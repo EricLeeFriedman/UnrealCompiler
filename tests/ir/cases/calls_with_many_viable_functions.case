@@ -1,0 +1,178 @@
+// More functions that can take a call's arguments than the list of candidates starts with room for: it grows while they are found.
+template <int I>
+struct Link : Link<I - 1> {};
+template <>
+struct Link<0> {
+    int v;
+};
+
+inline bool operator==(const Link<0>& a, int b) { return a.v + 0 == b; }
+inline bool operator==(const Link<1>& a, int b) { return a.v + 1 == b; }
+inline bool operator==(const Link<2>& a, int b) { return a.v + 2 == b; }
+inline bool operator==(const Link<3>& a, int b) { return a.v + 3 == b; }
+inline bool operator==(const Link<4>& a, int b) { return a.v + 4 == b; }
+inline bool operator==(const Link<5>& a, int b) { return a.v + 5 == b; }
+inline bool operator==(const Link<6>& a, int b) { return a.v + 6 == b; }
+inline bool operator==(const Link<7>& a, int b) { return a.v + 7 == b; }
+inline bool operator==(const Link<8>& a, int b) { return a.v + 8 == b; }
+inline bool operator==(const Link<9>& a, int b) { return a.v + 9 == b; }
+inline bool operator==(const Link<10>& a, int b) { return a.v + 10 == b; }
+inline bool operator==(const Link<11>& a, int b) { return a.v + 11 == b; }
+inline bool operator==(const Link<12>& a, int b) { return a.v + 12 == b; }
+inline bool operator==(const Link<13>& a, int b) { return a.v + 13 == b; }
+inline bool operator==(const Link<14>& a, int b) { return a.v + 14 == b; }
+inline bool operator==(const Link<15>& a, int b) { return a.v + 15 == b; }
+inline bool operator==(const Link<16>& a, int b) { return a.v + 16 == b; }
+inline bool operator==(const Link<17>& a, int b) { return a.v + 17 == b; }
+inline bool operator==(const Link<18>& a, int b) { return a.v + 18 == b; }
+inline bool operator==(const Link<19>& a, int b) { return a.v + 19 == b; }
+inline bool operator==(const Link<20>& a, int b) { return a.v + 20 == b; }
+inline bool operator==(const Link<21>& a, int b) { return a.v + 21 == b; }
+inline bool operator==(const Link<22>& a, int b) { return a.v + 22 == b; }
+inline bool operator==(const Link<23>& a, int b) { return a.v + 23 == b; }
+inline bool operator==(const Link<24>& a, int b) { return a.v + 24 == b; }
+inline bool operator==(const Link<25>& a, int b) { return a.v + 25 == b; }
+inline bool operator==(const Link<26>& a, int b) { return a.v + 26 == b; }
+inline bool operator==(const Link<27>& a, int b) { return a.v + 27 == b; }
+inline bool operator==(const Link<28>& a, int b) { return a.v + 28 == b; }
+inline bool operator==(const Link<29>& a, int b) { return a.v + 29 == b; }
+inline bool operator==(const Link<30>& a, int b) { return a.v + 30 == b; }
+inline bool operator==(const Link<31>& a, int b) { return a.v + 31 == b; }
+inline bool operator==(const Link<32>& a, int b) { return a.v + 32 == b; }
+inline bool operator==(const Link<33>& a, int b) { return a.v + 33 == b; }
+inline bool operator==(const Link<34>& a, int b) { return a.v + 34 == b; }
+inline bool operator==(const Link<35>& a, int b) { return a.v + 35 == b; }
+inline bool operator==(const Link<36>& a, int b) { return a.v + 36 == b; }
+inline bool operator==(const Link<37>& a, int b) { return a.v + 37 == b; }
+inline bool operator==(const Link<38>& a, int b) { return a.v + 38 == b; }
+inline bool operator==(const Link<39>& a, int b) { return a.v + 39 == b; }
+inline bool operator==(const Link<40>& a, int b) { return a.v + 40 == b; }
+inline bool operator==(const Link<41>& a, int b) { return a.v + 41 == b; }
+inline bool operator==(const Link<42>& a, int b) { return a.v + 42 == b; }
+inline bool operator==(const Link<43>& a, int b) { return a.v + 43 == b; }
+inline bool operator==(const Link<44>& a, int b) { return a.v + 44 == b; }
+inline int pick(const Link<0>& a) { return a.v + 0; }
+inline int pick(const Link<1>& a) { return a.v + 1; }
+inline int pick(const Link<2>& a) { return a.v + 2; }
+inline int pick(const Link<3>& a) { return a.v + 3; }
+inline int pick(const Link<4>& a) { return a.v + 4; }
+inline int pick(const Link<5>& a) { return a.v + 5; }
+inline int pick(const Link<6>& a) { return a.v + 6; }
+inline int pick(const Link<7>& a) { return a.v + 7; }
+inline int pick(const Link<8>& a) { return a.v + 8; }
+inline int pick(const Link<9>& a) { return a.v + 9; }
+inline int pick(const Link<10>& a) { return a.v + 10; }
+inline int pick(const Link<11>& a) { return a.v + 11; }
+inline int pick(const Link<12>& a) { return a.v + 12; }
+inline int pick(const Link<13>& a) { return a.v + 13; }
+inline int pick(const Link<14>& a) { return a.v + 14; }
+inline int pick(const Link<15>& a) { return a.v + 15; }
+inline int pick(const Link<16>& a) { return a.v + 16; }
+inline int pick(const Link<17>& a) { return a.v + 17; }
+inline int pick(const Link<18>& a) { return a.v + 18; }
+inline int pick(const Link<19>& a) { return a.v + 19; }
+inline int pick(const Link<20>& a) { return a.v + 20; }
+inline int pick(const Link<21>& a) { return a.v + 21; }
+inline int pick(const Link<22>& a) { return a.v + 22; }
+inline int pick(const Link<23>& a) { return a.v + 23; }
+inline int pick(const Link<24>& a) { return a.v + 24; }
+inline int pick(const Link<25>& a) { return a.v + 25; }
+inline int pick(const Link<26>& a) { return a.v + 26; }
+inline int pick(const Link<27>& a) { return a.v + 27; }
+inline int pick(const Link<28>& a) { return a.v + 28; }
+inline int pick(const Link<29>& a) { return a.v + 29; }
+inline int pick(const Link<30>& a) { return a.v + 30; }
+inline int pick(const Link<31>& a) { return a.v + 31; }
+inline int pick(const Link<32>& a) { return a.v + 32; }
+inline int pick(const Link<33>& a) { return a.v + 33; }
+inline int pick(const Link<34>& a) { return a.v + 34; }
+inline int pick(const Link<35>& a) { return a.v + 35; }
+inline int pick(const Link<36>& a) { return a.v + 36; }
+inline int pick(const Link<37>& a) { return a.v + 37; }
+inline int pick(const Link<38>& a) { return a.v + 38; }
+inline int pick(const Link<39>& a) { return a.v + 39; }
+inline int pick(const Link<40>& a) { return a.v + 40; }
+inline int pick(const Link<41>& a) { return a.v + 41; }
+inline int pick(const Link<42>& a) { return a.v + 42; }
+inline int pick(const Link<43>& a) { return a.v + 43; }
+inline int pick(const Link<44>& a) { return a.v + 44; }
+inline int operator+(const Link<0>& a, int b) { return a.v + b + 0; }
+inline int operator+(const Link<1>& a, int b) { return a.v + b + 1; }
+inline int operator+(const Link<2>& a, int b) { return a.v + b + 2; }
+inline int operator+(const Link<3>& a, int b) { return a.v + b + 3; }
+inline int operator+(const Link<4>& a, int b) { return a.v + b + 4; }
+inline int operator+(const Link<5>& a, int b) { return a.v + b + 5; }
+inline int operator+(const Link<6>& a, int b) { return a.v + b + 6; }
+inline int operator+(const Link<7>& a, int b) { return a.v + b + 7; }
+inline int operator+(const Link<8>& a, int b) { return a.v + b + 8; }
+inline int operator+(const Link<9>& a, int b) { return a.v + b + 9; }
+inline int operator+(const Link<10>& a, int b) { return a.v + b + 10; }
+inline int operator+(const Link<11>& a, int b) { return a.v + b + 11; }
+inline int operator+(const Link<12>& a, int b) { return a.v + b + 12; }
+inline int operator+(const Link<13>& a, int b) { return a.v + b + 13; }
+inline int operator+(const Link<14>& a, int b) { return a.v + b + 14; }
+inline int operator+(const Link<15>& a, int b) { return a.v + b + 15; }
+inline int operator+(const Link<16>& a, int b) { return a.v + b + 16; }
+inline int operator+(const Link<17>& a, int b) { return a.v + b + 17; }
+inline int operator+(const Link<18>& a, int b) { return a.v + b + 18; }
+inline int operator+(const Link<19>& a, int b) { return a.v + b + 19; }
+inline int operator+(const Link<20>& a, int b) { return a.v + b + 20; }
+inline int operator+(const Link<21>& a, int b) { return a.v + b + 21; }
+inline int operator+(const Link<22>& a, int b) { return a.v + b + 22; }
+inline int operator+(const Link<23>& a, int b) { return a.v + b + 23; }
+inline int operator+(const Link<24>& a, int b) { return a.v + b + 24; }
+inline int operator+(const Link<25>& a, int b) { return a.v + b + 25; }
+inline int operator+(const Link<26>& a, int b) { return a.v + b + 26; }
+inline int operator+(const Link<27>& a, int b) { return a.v + b + 27; }
+inline int operator+(const Link<28>& a, int b) { return a.v + b + 28; }
+inline int operator+(const Link<29>& a, int b) { return a.v + b + 29; }
+inline int operator+(const Link<30>& a, int b) { return a.v + b + 30; }
+inline int operator+(const Link<31>& a, int b) { return a.v + b + 31; }
+inline int operator+(const Link<32>& a, int b) { return a.v + b + 32; }
+inline int operator+(const Link<33>& a, int b) { return a.v + b + 33; }
+inline int operator+(const Link<34>& a, int b) { return a.v + b + 34; }
+inline int operator+(const Link<35>& a, int b) { return a.v + b + 35; }
+inline int operator+(const Link<36>& a, int b) { return a.v + b + 36; }
+inline int operator+(const Link<37>& a, int b) { return a.v + b + 37; }
+inline int operator+(const Link<38>& a, int b) { return a.v + b + 38; }
+inline int operator+(const Link<39>& a, int b) { return a.v + b + 39; }
+inline int operator+(const Link<40>& a, int b) { return a.v + b + 40; }
+inline int operator+(const Link<41>& a, int b) { return a.v + b + 41; }
+inline int operator+(const Link<42>& a, int b) { return a.v + b + 42; }
+inline int operator+(const Link<43>& a, int b) { return a.v + b + 43; }
+inline int operator+(const Link<44>& a, int b) { return a.v + b + 44; }
+
+int run() {
+    int bad = 0;
+    Link<0> l0 = {};
+    l0.v = 5;
+    if (!(l0 == 5) || l0 != 5) bad |= 1;
+    if (!(5 == l0) || 5 != l0) bad |= 2;
+    if (pick(l0) != 5) bad |= 4;
+    if (l0 + 1 != 6) bad |= 8;
+    Link<31> l31 = {};
+    l31.v = 5;
+    if (!(l31 == 36) || l31 != 36) bad |= 1;
+    if (!(36 == l31) || 36 != l31) bad |= 2;
+    if (pick(l31) != 36) bad |= 4;
+    if (l31 + 1 != 37) bad |= 8;
+    Link<32> l32 = {};
+    l32.v = 5;
+    if (!(l32 == 37) || l32 != 37) bad |= 1;
+    if (!(37 == l32) || 37 != l32) bad |= 2;
+    if (pick(l32) != 37) bad |= 4;
+    if (l32 + 1 != 38) bad |= 8;
+    Link<33> l33 = {};
+    l33.v = 5;
+    if (!(l33 == 38) || l33 != 38) bad |= 1;
+    if (!(38 == l33) || 38 != l33) bad |= 2;
+    if (pick(l33) != 38) bad |= 4;
+    if (l33 + 1 != 39) bad |= 8;
+    Link<44> l44 = {};
+    l44.v = 5;
+    if (!(l44 == 49) || l44 != 49) bad |= 1;
+    if (!(49 == l44) || 49 != l44) bad |= 2;
+    if (pick(l44) != 49) bad |= 4;
+    if (l44 + 1 != 50) bad |= 8;
+    return bad;
+}

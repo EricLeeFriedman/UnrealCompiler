@@ -1,0 +1,343 @@
+// A move that is deleted for what the class holds is no candidate: an rvalue is copied, by the class's own copy where it has one.
+int log;
+struct No {
+    int v = 1;
+    No() {}
+    No(const No& o) : v(o.v + 1) {}
+    No(No&&) = delete;
+    No& operator=(const No& o) {
+        v = o.v + 2;
+        return *this;
+    }
+    No& operator=(No&&) = delete;
+};
+struct L {
+    int v = 1;
+    L() {}
+    L(const L& o) : v(o.v + 1) {}
+    L(L&& o) : v(o.v + 5) {}
+    L& operator=(const L& o) {
+        v = o.v + 2;
+        return *this;
+    }
+    L& operator=(L&& o) {
+        v = o.v + 7;
+        return *this;
+    }
+};
+template <class C>
+C&& mv(C& c) {
+    return static_cast<C&&>(c);
+}
+struct H1 {
+    No n;
+    L l;
+};
+struct H2 {
+    L l;
+    No n;
+};
+struct H3 : L {
+    No n[2];
+    L l;
+};
+struct H4 {
+    H1 h;
+    L l;
+};
+struct H5 {
+    const No n;
+    L l;
+};
+struct H6 {
+    L l;
+    int& r = log;
+};
+int implicit_ones() {
+    {
+        H1 a;
+        H1 b(mv(a));
+        log = log * 3 + b.l.v;
+        b = mv(a);
+        log = log * 3 + b.l.v;
+    }
+    {
+        H2 a;
+        H2 b(mv(a));
+        log = log * 3 + b.l.v;
+        b = mv(a);
+        log = log * 3 + b.l.v;
+        auto f = [x = mv(a)]() mutable { return x.l.v; };
+        log = log * 3 + f();
+        auto g = mv(f);
+        log = log * 3 + g();
+    }
+    {
+        H3 a;
+        H3 b(mv(a));
+        log = log * 3 + b.l.v;
+        b = mv(a);
+        log = log * 3 + b.l.v + b.v;
+    }
+    {
+        H4 a;
+        H4 b(mv(a));
+        log = log * 3 + b.l.v + b.h.l.v;
+        b = mv(a);
+        log = log * 3 + b.l.v + b.h.l.v;
+    }
+    {
+        H6 a;
+        H6 b(mv(a));
+        log = log * 3 + b.l.v;
+    }
+    return log;
+}
+struct A {
+    No n;
+    int k = 5;
+    A() {}
+    A(const A& o) : n(o.n), k(o.k + 10) {}
+    A(A&&) = default;
+    A& operator=(const A& o) {
+        k = o.k + 100;
+        return *this;
+    }
+    A& operator=(A&&) = default;
+};
+struct B : No {
+    int k = 6;
+    B() {}
+    B(const B& o) : No(o), k(o.k + 10) {}
+    B(B&&) = default;
+    B& operator=(const B& o) {
+        k = o.k + 100;
+        return *this;
+    }
+    B& operator=(B&&) = default;
+};
+struct R {
+    int& r;
+    int k = 7;
+    R() : r(log) {}
+    R(const R& o) : r(o.r), k(o.k + 10) {}
+    R(R&&) = default;
+    R& operator=(const R& o) {
+        k = o.k + 100;
+        return *this;
+    }
+    R& operator=(R&&) = default;
+};
+struct K {
+    const int c = 1;
+    int k = 8;
+    K() {}
+    K& operator=(const K& o) {
+        k = o.k + 100;
+        return *this;
+    }
+    K& operator=(K&&) = default;
+};
+struct U {
+    union {
+        No n;
+        int k;
+    };
+    U() : k(9) {}
+    U(const U& o) : k(o.k + 10) {}
+    U(U&&) = default;
+    ~U() {}
+    U& operator=(const U& o) {
+        k = o.k + 100;
+        return *this;
+    }
+    U& operator=(U&&) = default;
+};
+struct T {
+    No n;
+    int k = 3;
+    T() {}
+    template <class V>
+    T(V&& v) : k(v.k + 1000) {}
+    T(T&&) = default;
+    T(const T&) = delete;
+};
+template <class C>
+struct Q {
+    C c;
+    int k = 4;
+    Q() {}
+    Q(const Q& o) : k(o.k + 10) {}
+    Q(Q&&) = default;
+    Q& operator=(const Q& o) {
+        k = o.k + 100;
+        return *this;
+    }
+    Q& operator=(Q&&) = default;
+};
+template <class C>
+void go() {
+    C a;
+    C b(mv(a));
+    log = log * 3 + b.k;
+    C c;
+    c = mv(b);
+    log = log * 3 + c.k;
+}
+struct Holds {
+    A a;
+    B b;
+    Q<No> q;
+};
+int own_copies() {
+    go<A>();
+    go<B>();
+    go<R>();
+    go<U>();
+    go<Q<No>>();
+    go<Q<int>>();
+    K k, k2;
+    k2 = mv(k);
+    log = log * 3 + k2.k;
+    Holds h;
+    Holds i(mv(h));
+    log = log * 3 + i.a.k;
+    log = log * 3 + i.b.k;
+    log = log * 3 + i.q.k;
+    h = mv(i);
+    log = log * 3 + h.a.k;
+    log = log * 3 + h.b.k;
+    log = log * 3 + h.q.k;
+    return log;
+}
+namespace nonconst {
+int seen;
+struct C0 {
+    int m;
+    C0() : m(1) {}
+    C0(C0& o) : m(o.m + 10) {}
+};
+struct C1 : C0 {
+    template <class V>
+    C1(V&&) {
+        m = 100;
+    }
+};
+struct Mem {
+    C0 c;
+    template <class V>
+    Mem(V&&) {
+        c.m = 200;
+    }
+};
+struct Arr {
+    C0 c[2];
+    template <class V>
+    Arr(V&&) {
+        c[1].m = 300;
+    }
+};
+struct Un {
+    union {
+        int u;
+    };
+    C0 c;
+    Un() {}
+    template <class V>
+    Un(V&&) {
+        c.m = 400;
+    }
+};
+struct Dee : C1 {
+    using C1::C1;
+};
+struct Con {
+    C0 c;
+    Con() {}
+    template <class V>
+    Con(V&) {
+        c.m = 500;
+    }
+};
+void take(C1 c) { seen = seen * 7 + c.m; }
+int copies_of_nonconst() {
+    C1 a(1);
+    C1 b(a);
+    C1 c = a;
+    take(a);
+    auto l = [x = a] { return x.m; };
+    Mem m(1);
+    Mem n(m);
+    auto l2 = [y = m] { return y.c.m; };
+    Arr r(1);
+    Arr s = r;
+    Un u;
+    Un w = u;
+    Dee d(1);
+    Dee e = d;
+    Con k;
+    Con k2 = k;
+    seen = seen * 7 + b.m;
+    seen = seen * 7 + c.m;
+    seen = seen * 7 + l();
+    seen = seen * 7 + n.c.m;
+    seen = seen * 7 + l2();
+    seen = seen * 7 + s.c[1].m;
+    seen = seen * 7 + w.c.m;
+    seen = seen * 7 + e.m;
+    seen = seen * 7 + k2.c.m;
+    return seen;
+}
+}  // namespace nonconst
+struct Hidden {
+    No n;
+    int k = 1;
+    Hidden() {}
+    Hidden(const Hidden& o) : k(o.k + 10) {}
+    Hidden& operator=(const Hidden& o) {
+        k = o.k + 100;
+        return *this;
+    }
+
+private:
+    Hidden(Hidden&&) = default;
+    Hidden& operator=(Hidden&&) = default;
+};
+int hidden_move() {
+    Hidden a;
+    Hidden b(mv(a));
+    a = mv(b);
+    return a.k;
+}
+struct Moved {
+    Moved(Moved&&) {}
+    Moved() {}
+    template <class D = int>
+    Moved& operator=(Moved&&) {
+        return *this;
+    }
+};
+struct HoldsMoved {
+    Moved m;
+    int k = 1;
+};
+static_assert(__is_assignable(Moved&, Moved) && __is_assignable(HoldsMoved&, HoldsMoved) && !__is_assignable(Moved&, Moved&) &&
+              !__is_nothrow_assignable(Moved&, Moved));
+struct Quiet {
+    Quiet(const Quiet&) noexcept;
+    Quiet(Quiet&&) = delete;
+    Quiet& operator=(const Quiet&) noexcept;
+    Quiet& operator=(Quiet&&) = delete;
+};
+struct HoldsQuiet {
+    Quiet q;
+};
+static_assert(__is_nothrow_constructible(HoldsQuiet, HoldsQuiet) && __is_nothrow_assignable(HoldsQuiet&, HoldsQuiet));
+int closures() {
+    No n;
+    L l;
+    auto f = [n, l]() { return l.v * 100 + n.v; };
+    auto g = mv(f);
+    return g();
+}
+int run() { return implicit_ones() * 31 + own_copies() * 17 + nonconst::copies_of_nonconst() * 7 + hidden_move() * 3 + closures(); }

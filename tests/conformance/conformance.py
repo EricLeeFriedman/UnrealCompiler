@@ -1738,6 +1738,7 @@ LIBCXX_NOT_COUNTED_LIKE = (
     (r"std/numerics/rand/rand\.eng/rand\.eng\.(mers|sub)/(assign|copy|ctor_result_type|ctor_sseq|default|discard|eval|io|seed_result_type|seed_sseq|values)\.pass\.cpp"
      r"|std/numerics/rand/rand\.adapt/rand\.adapt\.disc/(assign|copy|ctor_result_type|ctor_sseq|default|discard|eval|io|seed_result_type|seed_sseq|values)\.pass\.cpp"
      r"|std/numerics/rand/rand\.adapt/rand\.adapt\.ibits/(assign|copy|ctor_result_type|ctor_sseq|default|discard|io|seed_result_type|seed_sseq|values)\.pass\.cpp"
+     r"|std/numerics/rand/rand\.adapt/rand\.adapt\.shuf/eval\.pass\.cpp"
      r"|std/numerics/rand/rand\.predef/(mt19937_64|ranlux48|ranlux48_base)\.pass\.cpp"
      r"|std/algorithms/alg\.sorting/alg\.sort/sort/pstl\.sort\.pass\.cpp"
      r"|libcxx/algorithms/robust_against_cpp20_hostile_iterators\.compile\.pass\.cpp",
@@ -1912,6 +1913,7 @@ def program_tests(cache):
 
 PROGRAMS_NOT_COUNTED = (
     ("tools/lldb-server/register-reading/main.cpp", "64-bit values in a list of uint64_t, which the machine's C library says is unsigned long, 4 bytes in Windows's data model: they narrow, which clang for our target rejects too"),
+    ("test/asan/TestCases/copy_container_annotations.cpp", "reinterpret_cast<uintptr_t> of a size_t, with uintptr_t as above: two integer types, which clang for our target rejects too"),
 )
 
 

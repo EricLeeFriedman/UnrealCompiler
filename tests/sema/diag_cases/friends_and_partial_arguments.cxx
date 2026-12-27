@@ -36,3 +36,25 @@ template <class T> struct Dependent : T {
     using Unrelated::foo;
     using T::bar;
 };
+
+template <class T, int N> struct Same {};
+template <class T, int N> struct Same<T, N> {};  // error
+template <class T, int N> struct Same<T*, N> {};
+template <class T> concept Small = sizeof(T) < 4;
+template <class T> struct Constrained {};
+template <Small T> struct Constrained<T> {};
+template <class T> requires Small<T> struct Constrained<T*> {};
+struct Repeated : Base {
+    using Base::foo;
+    using Base::foo;  // error
+};
+struct ExplicitPointer {
+    explicit operator int*() const;
+};
+struct ImplicitPointer : ExplicitPointer {
+    operator char*() const;
+};
+void delete_through(ExplicitPointer a, ImplicitPointer b) {
+    delete b;
+    delete a;  // error
+}

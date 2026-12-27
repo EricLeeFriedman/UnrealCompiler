@@ -6,6 +6,11 @@
 
 namespace uc {
 
+bool is_scalar_value(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    return (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void) || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || c.kind == TypeKind::Record || c.kind == TypeKind::MemberPointer;
+}
+
 namespace {
 
 const u32 kMaxCases = 512;  // of one switch: the labels after these are not compared
@@ -24,11 +29,6 @@ struct SwitchLabels {
     u64 values[kMaxCases];
     u32 count;
 };
-
-bool is_scalar_value(Sema* s, QualType type) {
-    const Type c = canonical_type(s, type);
-    return (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void) || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || c.kind == TypeKind::Record || c.kind == TypeKind::MemberPointer;
-}
 
 // Whether the statement at `node`, "int x = 1;", declares a variable that a jump may not go past: one with an initializer, or one of a
 // type that is not trivial.

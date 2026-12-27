@@ -365,6 +365,10 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why);
 // The alignment a field of type `t` requires whatever "#pragma pack" says (an alignment attribute on
 // its typedef or class, or what a closure's captures require), 0 if none; ~0u if not known yet.
 u32 sema_required_align(Sema* s, QualType t);
+// Whether `target` is certainly no base of class `cls`, nor one of theirs (sema_expr.cpp).
+bool certainly_not_a_base(Sema* s, u32 cls, u32 target, u32 depth);
+// Whether the field `decl`, named "S::field" for its value, has no object of S there (sema_expr.cpp).
+bool field_of_no_object(Typer* t, u32 decl);
 // The direct bases of a class in an instance: its definition's base clause, read once.
 bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, Why* why);
 // The type conversion function `fn` converts to, read in `inst`: what is written after
@@ -398,6 +402,8 @@ inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
 void check_instance_mistakes(Sema* s, u32 decl, u32 inst);
+// Whether a value of type `type` is a number, an enumeration's, a pointer or an object: one that a function returning void cannot return.
+bool is_scalar_value(Sema* s, QualType type);
 void check_hidden_virtual(Sema* s, u32 decl);
 void check_initializer_moves(Sema* s, u32 decl);
 void check_const_variable_given_value(Sema* s, u32 decl);
@@ -637,6 +643,10 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
 // Of sema_traits: whether the assignments the class is given are deleted: 0 neither, 1 the copy (the move may not be), 2 both
 // (a member that is const or a reference), 3 the copy because the class declares a move and no copy, -1 not told.
 int implicit_assignment_deleted(Sema* s, QualType self);
+// Of sema_traits: whether the move constructor (with `assign`, the move assignment) that class `self` is given or declares "= default" is
+// deleted for what its bases and members are; and whether `fn` is such a one. It is no candidate, [over.match.funcs]/8.
+bool move_deleted_by_parts(Sema* s, QualType self, bool assign);
+bool defaulted_move_deleted(Sema* s, u32 fn, u32 inst);
 // Whether the class `self` declares no copy or move assignment and brings none in from a base, so is given its own beside
 // whatever else it declares.
 // The bases whose given assignments "using" brings in.
@@ -782,6 +792,7 @@ struct Typer {
     bool called_all_the_same;  // judging the initializer of a variable: a function whose list has too many braces, or a value that narrows, is called (an error at most)
     bool deleted_operator;  // set by operator_expr when the operator function it chose is declared "= delete" and certainly the one meant
     bool invalid;       // judging: something typed is certainly ill-formed with these template arguments
+    bool names_checked; // typing the member a sizeof or alignof names, whose name is to be there as anywhere
 };
 UC_ASSERT_PLAIN_DATA(Typer);
 // For a check of a function's statements (sema_statements.cpp): the typer of its body.
@@ -1614,6 +1625,8 @@ OverloadResult braced_constructor(Sema* s, QualType cls, u32 list, Env env);
 // resolve_constructor, but with `sure`, Overload::None only where the class's constructors were
 // all seen and none can take the arguments: an answer, not a gap.
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure);
+// How many arguments a call of function `fn` must give; `*count` is how many parameters it declares before a pack, `*pack` whether it has one.
+u32 params_needed(Sema* s, u32 fn, u32* count, bool* pack);
 // "T x = a", where a is an object of a class that neither is T nor derives from it
 // ([over.match.copy]): whether a makes the object itself, by its class's conversion function
 // to T, because no constructor of T takes a by standard conversions alone. The constructors
@@ -1849,7 +1862,7 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
 u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
 // The same of "delete object", which takes whichever pointer the class converts to: it converts to more than one, [conv]/5.
 bool class_conversion_several(Sema* s, const Expr& object);
-// Whether the class certainly has no conversion function at all, so that no object of it converts to a pointer.
+// Whether the class certainly has no conversion function that "delete" can use, so that no object of it converts to a pointer.
 bool class_converts_to_nothing(Sema* s, const Type& c);
 // The same of "switch (object)", which takes whichever integer or enumeration the class converts to.
 bool class_conversion_several_integers(Sema* s, const Expr& object);
@@ -1900,6 +1913,7 @@ bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
 // Whether the function chosen takes a by-value parameter of a class that the lvalue given cannot be copied to.
 bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc, u32 user);
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
+bool class_copy_never_made(Sema* s, u32 decl, u32 inst, bool assign, u32 depth);
 // Whether the lvalue `arg` of the class `cls`, not const, makes another by the "C(C&)" the class is given, where its "C(const C&)" is deleted
 // or not there: a member or base takes no const object, and another's constructor template takes this one.
 bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg);

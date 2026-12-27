@@ -1197,6 +1197,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
         case DiagCode::AutoWithoutInitializer: return "a variable declared 'auto' has no initializer to deduce its type from";
         case DiagCode::MissingNoexcept: return "the declaration says \"noexcept\" and this definition does not";
+        case DiagCode::VariableArrayStatic: return "a static array's length must be a constant";
         case DiagCode::VariableArrayInitialized: return "an array whose length is not a constant cannot be given an initializer";
         case DiagCode::UnexpandedPack: return "a parameter pack is used without \"...\"";
         case DiagCode::IncompleteArgument: return "an argument is passed by value as an object of a class that is never defined";
@@ -1303,6 +1304,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::TemplateKindRedeclared: return "a class and a class template cannot share one name";
         case DiagCode::PartialDefaultArgument: return "a partial specialization's parameter cannot have a default argument";
         case DiagCode::PartialArgumentDependentType: return "a specialized value argument whose type depends on the partial specialization's parameters";
+        case DiagCode::UsingRepeated: return "the same using-declaration is written twice in a class";
         case DiagCode::PartialParameterUnused: return "a partial specialization's parameter that its arguments do not use can never be deduced";
         case DiagCode::FunctionPartialSpecialization: return "a function template cannot be partially specialized";
         case DiagCode::InstantiationUndefined: return "an explicit instantiation of a template that is not defined";
@@ -1310,6 +1312,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberHeadDiffers: return "the template parameters do not match the class template's";
         case DiagCode::ConceptRedefined: return "a concept is defined twice";
         case DiagCode::DeletedNotFirst: return "a function is deleted by its first declaration, not a later one";
+        case DiagCode::DefaultedForm: return "this declaration has a form that cannot be written \"= default\"";
+        case DiagCode::EnumeratorAndMember: return "an enumerator and a member of its class cannot share one name";
         case DiagCode::DeletedOverride: return "a deleted function and a function that is not cannot override one another";
         case DiagCode::DestructorName: return "a destructor is named after its class";
         case DiagCode::DelegatingNotAlone: return "a constructor that leaves it to another initializes nothing beside it";

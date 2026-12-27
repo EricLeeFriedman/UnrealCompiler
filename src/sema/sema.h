@@ -616,6 +616,7 @@ enum class DiagCode : u16 {
     IncompleteArgument,
     UnexpandedPack,
     VariableArrayInitialized,
+    VariableArrayStatic,
     MissingNoexcept,
     MemberOfFunction,  // "f.x"
     MemberNotCalled,
@@ -762,6 +763,7 @@ enum class DiagCode : u16 {
     PartialDefaultArgument,
     PartialParameterUnused,
     PartialArgumentDependentType,
+    UsingRepeated,
     FunctionPartialSpecialization,
     InstantiationUndefined,
     MemberWithoutTemplateArguments,
@@ -770,6 +772,8 @@ enum class DiagCode : u16 {
     DeletedNotFirst,
     DestructorName,
     DeletedOverride,
+    DefaultedForm,
+    EnumeratorAndMember,
     NarrowingConversion,
     ExplicitInCopyList,  // "T x = {1};" where the constructor chosen is explicit
     TooManyInitializers,
@@ -896,6 +900,16 @@ struct Expr {
 };
 UC_ASSERT_PLAIN_DATA(Expr);
 
+// Whether a class may have a friend among what a piece of code is written in, as last asked.
+struct FriendAnswer {
+    u32 cls;      // the class's definition
+    u32 from[3];  // the first declarations the code is in: the others follow from them
+    u32 count;
+    u32 answer;   // 0: not asked; else 1 (no) or 2 (it may), and 4 where that was a guess
+};
+UC_ASSERT_PLAIN_DATA(FriendAnswer);
+constexpr u32 kFriendAnswers = 256;
+
 // Where the object is made that takes the default initializer of `member` (0 for none): what "__builtin_LINE()" there is.
 struct DefaultSite {
     u32 member;
@@ -909,6 +923,7 @@ struct Sema {
     Arena arena;
     Arena scratch;                // for what lives during one call; nothing in `arena` grows into it
     bool unsure;                  // an answer in this file is a guess that clang may not share: no static_assert that needs more than plain numbers is said to be false
+    FriendAnswer friend_answers[kFriendAnswers];  // by class and code
     bool asked_early;             // that static_assert asks about a class that is defined after it
     u32 assert_at;                // the first token of the static_assert that is looked at, 0 for none
     bool print_limited;           // a type's name is being printed: print_budget more types in it, then nothing

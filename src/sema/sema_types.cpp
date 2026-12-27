@@ -1391,6 +1391,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::EnumDefinedInType: return "an enumeration cannot be defined in a parameter or a result type";
         case DiagCode::BindingNoValue: return "a structured binding needs an initializer";
         case DiagCode::BindingConstexpr: return "a structured binding cannot be declared \"constexpr\"";
+        case DiagCode::BindingSpecifier: return "a structured binding takes only \"static\", \"thread_local\", \"const\" and \"volatile\" besides \"auto\"";
+        case DiagCode::BindingMember: return "a structured binding cannot be a member of a class";
+        case DiagCode::FieldOutsideClass: return "a member that is not static cannot be defined outside its class";
         case DiagCode::ConstexprMismatch: return "one declaration of the function says \"constexpr\" and another does not";
         case DiagCode::ConstinitNotConstant: return "a constinit variable is not given a constant value";
         case DiagCode::ConstevalNotConstant: return "a call of a consteval function is given what is no constant";

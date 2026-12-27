@@ -918,10 +918,14 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
     u32 linked_count = 0;
     for (;;) {
         bool is_virtual = false;
+        bool has_access = false;
         for (;;) {
             if (skip_attributes(p)) continue;
             Kw k = kw(p);
             if (k != Kw::virtual_ && k != Kw::public_ && k != Kw::protected_ && k != Kw::private_) break;
+            if (k == Kw::virtual_ && is_virtual) fail(p, "'virtual' is written twice for this base class");  // (and read on)
+            if (k != Kw::virtual_ && has_access) fail(p, "a base class takes one access specifier");
+            has_access |= k != Kw::virtual_;
             is_virtual |= k == Kw::virtual_;
             bump(p);
         }
@@ -1063,6 +1067,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     bool is_final = false;
     while ((at_word(p, kWord_final_) || at_word(p, kWord_sealed) || at_word(p, kWord_abstract)) &&
            (peek(p).kind == Tok::LBrace || peek(p).kind == Tok::Colon || is_ident(peek(p)))) {
+        if (is_final && at_word(p, kWord_final_)) fail(p, "this class is marked 'final' already");  // (and read on)
         is_final = is_final || !at_word(p, kWord_abstract);
         bump(p);
     }
@@ -1856,9 +1861,14 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             u32 proto = 0;
             if (!parameter_clause(p, d, strict, &proto)) return false;
             if (*first == 0) *first = 1;
+            bool has_exceptions = false;
             for (;;) {
                 if (skip_attributes(p)) continue;
                 Kw k = kw(p);
+                if (k == Kw::noexcept_ || k == Kw::throw_) {
+                    if (has_exceptions) fail(p, "this function has an exception specification already");  // (and read on)
+                    has_exceptions = true;
+                }
                 if (k == Kw::const_ || k == Kw::volatile_ || k == Kw::restrict_ || k == Kw::unaligned) {
                     bump(p);
                 } else if (at(p, Tok::Amp) || at(p, Tok::AmpAmp)) {
@@ -1889,6 +1899,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                     if (throws_storage_class(p)) return fail(p, "expected a type");
                     if (at(p, Tok::LParen) && !skip_balanced(p)) return fail(p, "expected ')'");
                 } else if (at(p, Tok::Arrow)) {
+                    if (d->has_trailing_return) fail(p, "this function has a return type after '->' already");  // (and read on)
                     if (kw_of(peek(p)) == Kw::enum_) p->odd_forms.push(p->pos);
                     bump(p);
                     u32 saved_scope = p->scope;
@@ -2282,6 +2293,20 @@ static u32 lambda_initializer_end(const Parser* p) {
         }
     }
     return 0;
+}
+
+// After a condition's declarator: its ")" or parentheses that the condition ends after. (A declaration before the
+// condition's ";" needs no initializer.)
+static bool at_condition_end(const Parser* p) {
+    u32 t = p->pos;
+    if (p->toks.data[t].kind == Tok::LParen) {
+        for (u32 depth = 0; t < p->toks.count; ++t) {
+            if (p->toks.data[t].kind == Tok::LParen) ++depth;
+            else if (p->toks.data[t].kind == Tok::RParen && --depth == 0) break;
+        }
+        ++t;
+    }
+    return t < p->toks.count && p->toks.data[t].kind == Tok::RParen;
 }
 
 bool parse_initializer(Parser* p, u32 decl) {
@@ -3575,6 +3600,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 !(d.flags & (kNameIsConstructor | kNameIsDestructor | kNameIsConversion)) && !d.has_trailing_return && !(p->decls.data[decl].flags & kDeclFriend)) {
                 syntax_of(p, decl)->extra |= kSyntaxNoType;
             }
+            if (d.has_trailing_return && d.is_function && ds.has_type && !ds.is_auto && !p->lang_c && p->tentative == 0)
+                fail(p, "a return type after '->' takes 'auto' as the type before the name");  // (and read on)
             if (d.knr_open != 0 && d.is_function && !ds.is_typedef && decl != 0 && !knr_declarations(p, decl, d.knr_open)) return false;
             bool ok = true;
             // ("F f = 0;" of a typedef of a function type is a pure specifier as "f(int) = 0" is.)
@@ -3622,8 +3649,10 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                         syntax_of(p, decl)->extra |= what == Kw::default_ ? kSyntaxDefaulted : what == Kw::delete_ ? kSyntaxDeleted : kSyntaxPure;
                     }
                     const bool pure = peek(p).kind == Tok::Number;
+                    const bool deleted = kw_of(peek(p)) == Kw::delete_;
                     bump(p);
                     bump(p);
+                    if (at(p, Tok::LParen) && p->tentative == 0 && (!deleted || peek(p).kind != Tok::StringLiteral)) fail(p, deleted ? "expected a message in quotes after '= delete('" : "expected ';' after this");  // (and read on)
                     if (at(p, Tok::LParen) && !skip_balanced(p)) ok = fail(p, "expected ')'");
                     // (MSVC, and clang-cl with it, lets a pure function be defined where it is declared, "virtual void F() = 0 {}".)
                     if (ok && pure && ctx == DeclCtx::Class && at(p, Tok::LBrace)) {
@@ -3632,6 +3661,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                         return ok;
                     }
                 } else if (ok && (at(p, Tok::LBrace) || at(p, Tok::Colon) || at_kw(p, Kw::try_))) {
+                    if (ctx == DeclCtx::Block) fail(p, "a function cannot be defined inside another function");  // (and read on)
                     ok = function_definition(p, &d, decl, ctx);
                     declarator_leave(p, &d);
                     return ok;
@@ -3656,6 +3686,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     *range = true;
                     return true;
                 }
+                if (ok && ctx == DeclCtx::Condition && p->tentative == 0 && at_condition_end(p))
+                    fail(p, "a variable declared in a condition needs '=' or braces before its value");  // (and read on)
                 if (ok && !ds.is_typedef) ok = parse_initializer(p, decl);
             }
             declarator_leave(p, &d);
@@ -3757,7 +3789,11 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                     return true;
                 }
                 return parse_declaration(p, ctx);
-            case Kw::namespace_: return parse_namespace(p);
+            case Kw::namespace_:
+                // (An alias, "namespace M = N;", may stand anywhere.)
+                if (ctx != DeclCtx::Namespace && !(is_ident(peek(p)) && p->pos + 2 < p->toks.count && p->toks.data[p->pos + 2].kind == Tok::Equal))
+                    return fail(p, "a namespace can only be defined at file or namespace scope");
+                return parse_namespace(p);
             case Kw::inline_:
                 if (kw_of(peek(p)) == Kw::namespace_) return parse_namespace(p);
                 break;
@@ -3777,6 +3813,9 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
             }
             case Kw::extern_:
                 if (peek(p).kind == Tok::StringLiteral) {
+                    const Str linkage = pp_spelling(p->pp, &p->arena, peek(p));
+                    if (p->tentative == 0 && linkage.len != 0 && linkage.data[0] == '"' && !str_eq(linkage, str_lit("\"C\"")) && !str_eq(linkage, str_lit("\"C++\""))) fail(p, "unknown language in a linkage specification");  // (and read on)
+                    if (p->tentative == 0 && ctx != DeclCtx::Namespace) fail(p, "a linkage specification can only be at file or namespace scope");
                     // extern "C" and extern "C++": what is declared inside has that linkage.
                     bool is_c = peek(p).length == 3;
                     u32 saved_linkage = p->c_linkage;

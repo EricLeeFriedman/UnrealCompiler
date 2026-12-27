@@ -18021,6 +18021,10 @@ static void check_declaration_form(Sema* s, u32 decl) {
         const u32 after = skip_group(s, d.tok, p->toks.count);
         if (after < p->toks.count && tok_is(s, after, Tok::Semi)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::BindingNoValue);
         if (has_specifier(s, decl, Kw::constexpr_)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::BindingConstexpr);
+        if (has_specifier(s, decl, Kw::virtual_) || has_specifier(s, decl, Kw::explicit_) || has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::extern_) ||
+            has_specifier(s, decl, Kw::typedef_) || has_specifier(s, decl, Kw::mutable_))
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::BindingSpecifier);
+        if (d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::BindingMember);
         // ("auto [x, x] = a;": one name twice, but for "_", which stands for no name in particular.)
         for (u32 one = decl + 1; one < p->decls.count && p->decls.data[one].kind == DeclKind::Binding; ++one) {
             if (is_placeholder_name(s, p->decls.data[one].name)) continue;
@@ -18106,6 +18110,15 @@ static void check_redefinition(Sema* s, u32 decl) {
         if ((d.flags & kDeclTemplated) && !(p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclTemplated)) return;
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticOutsideClass);
         return;
+    }
+    if (d.kind == DeclKind::Var && !p->lang_c && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && declarator_is_qualified(s, d) &&
+        !(d.flags & (kDeclTemplated | kDeclFriend | kDeclHidden | kDeclSpecialization))) {
+        // "static int C::n;" and "int C::x;" of a member "x" that is not static.
+        if (has_specifier(s, decl, Kw::static_)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticOutsideClass);
+        const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
+        for (u32 one = named != nullptr ? *named : 0; one != 0; one = p->decls.data[one].prev_named) {
+            if (p->decls.data[one].scope == d.scope && p->decls.data[one].kind == DeclKind::Field) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FieldOutsideClass);
+        }
     }
     if (is_function && !p->lang_c && d.init != 0 && d.scope != 0 && d.name != 0 && d.name < kNameSpecial && !(d.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) {
         // A member of a class template given a body in the class and again outside it. (Only where the class declares the

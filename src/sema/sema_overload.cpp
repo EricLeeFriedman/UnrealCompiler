@@ -812,6 +812,23 @@ struct ConversionsHidden {
 };
 UC_ASSERT_PLAIN_DATA(ConversionsHidden);
 
+// Whether "using Base::operator int;" in class `cls` changes nothing about which functions convert it: its bases stand in one line, so it
+// chooses between none of theirs, and those are looked at with the bases.
+static bool brings_the_only_ones(Sema* s, Entity cls) {
+    for (u32 steps = 0; steps < 64; ++steps) {
+        u32 def = 0;
+        u32 env = 0;
+        u32 count = 0;
+        Why why = Why::None;
+        const BaseSpec* bases = nullptr;
+        if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why) || count > 1) return false;
+        if (count == 0) return true;
+        if (bases[0].decl == 0) return false;
+        cls = Entity{bases[0].decl, bases[0].inst};
+    }
+    return false;
+}
+
 // The conversion functions of class `from` and of its bases, [class.conv.fct]/5: one of a base is hidden by one of
 // the derived class that converts to the same type. `hiding` of those in `out` are of classes derived from this one. False where
 // the whole set is not told, for a template too unless `without_templates` says that those are no matter. With
@@ -834,6 +851,7 @@ static bool conversion_functions_from(Sema* s, Entity from, bool without_templat
         if (d.scope != scope) continue;
         if (d.kind == DeclKind::FunctionTemplate && without_templates) continue;
         if (d.kind == DeclKind::Function && (d.flags & kDeclTemplated) && without_templates) continue;
+        if (d.kind == DeclKind::UsingDecl && brings_the_only_ones(s, from)) continue;
         if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || has_trailing_requires(s, x) || has_explicit_object_param(p, x)) return false;
         const DeclSyntax* syntax = syntax_or_null(s, x);
         if (syntax == nullptr || (!hiding_alone && (syntax->extra & kSyntaxDeleted))) return false;
@@ -1038,7 +1056,7 @@ void conversion_functions(Sema* s, Entity from, QualType to, bool contextual, u3
     u32 steps = 0;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
-        if (d.scope != scope) continue;
+        if (d.scope != scope || (d.kind == DeclKind::UsingDecl && brings_the_only_ones(s, from))) continue;
         if (++steps > 128 || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) {
             *unknown = true;
             continue;
@@ -3415,6 +3433,23 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 }
             }
         }
+        if (target_kind == TypeKind::Array && arg.list_count == 1 && arg.list_nested == 0 && arg.designated == 0 && list_string(arg, 0) && may_be_string(s, arg.type) &&
+            type_of(s, target).b != 0 && !(type_of(s, target).flags & kTypeIncomplete) && is_character(canonical_type(s, type_of(s, target).a))) {
+            // (A string literal for an array of characters it fits in, "{"ab"}" for "const char (&)[6]".)
+            const Type at = type_of(s, target);
+            const Type text = canonical_type(s, arg.type);
+            const Builtin letter = canonical_type(s, text.a).builtin;
+            const Builtin element = canonical_type(s, at.a).builtin;
+            const bool fits = text.b <= at.b && (letter == element || (letter == Builtin::Char && (element == Builtin::SChar || element == Builtin::UChar)));
+            Conv made = conv_of(fits ? Rank::Exact : Rank::None);
+            if (!fits) return made;
+            made.is_ref = is_ref;
+            made.rref = tc.kind == TypeKind::RValueRef;
+            made.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
+            made.ref_quals = static_cast<u8>(is_ref ? target_quals : 0);
+            made.list_element = canonical(s, at.a) & ~kQualMask;
+            return made;
+        }
         if (target_kind == TypeKind::Array && arg.list_count != 0 && arg.list_count <= kMaxListElems && arg.designated == 0) {
             // An array of a known bound from initializers whose types are known, each converting to
             // its element, whatever its type: "make_shared<string[10][2]>({"Meow!", "Purr"})", the
@@ -4388,6 +4423,21 @@ static QualType made_by_constructor_of(Sema* s, const Expr& arg, QualType param)
     return held & ~kQualMask;
 }
 
+void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed);
+
+// An explicit object function, "f(this Self&& self, ...)", given `object` as its first argument. (Apart from add_candidate, which
+// recurses through the instances of templates.)
+UC_OUT_OF_LINE static void add_shifted_candidate(Set* set, u32 decl, u32 inst, const Expr& object, const Expr* args, u32 argc, bool reversed) {
+    Expr shifted[kMaxArgs];  // plain-data-ok: filled below, up to argc + 1
+    shifted[0] = object;
+    for (u32 i = 0; i < argc; ++i) shifted[i + 1] = args[i];
+    u32 before = set->list.count;
+    set->shifted = true;
+    add_candidate(set, decl, inst, nullptr, shifted, argc + 1, reversed);
+    set->shifted = false;
+    if (set->list.count > before) set->list.data[before].has_object = true;
+}
+
 // Adds function `fn` (or the function a template declares) as a candidate for the arguments.
 // `object` is what a member function is called on, or null.
 void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed) {
@@ -4439,14 +4489,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     if (explicit_object && !set->shifted && object != nullptr && object->type != 0 && argc < kMaxArgs) {
         // The object is the first argument, converted to the "this" parameter, which is the
         // function's first: the call is of a function that takes it as any other argument.
-        Expr shifted[kMaxArgs];  // plain-data-ok: filled below, up to argc + 1
-        shifted[0] = *object;
-        for (u32 i = 0; i < argc; ++i) shifted[i + 1] = args[i];
-        u32 before = set->list.count;
-        set->shifted = true;
-        add_candidate(set, decl, inst, nullptr, shifted, argc + 1, reversed);
-        set->shifted = false;
-        if (set->list.count > before) set->list.data[before].has_object = true;
+        add_shifted_candidate(set, decl, inst, *object, args, argc, reversed);
         return;
     }
     // (Named by its class, "S::f(s, 1)", it has no object to take as its first argument: no call, as
@@ -7511,8 +7554,9 @@ static void find_makers(Sema* s, OverloadResult* chosen, const Expr* args, u32 a
         const u32 maker = conversion_maker(s, args[i], s->type_lists.data[ft.b + i - skip], false, &chosen->deleted_arg, &ambiguous);
         if (ambiguous) chosen->deleted_arg = true;
         if (chosen->deleted_arg) return;
-        const u8 access = maker != 0 ? s->p->decls.data[maker].reserved & kDeclAccessMask : u8{0};
-        if (access == kDeclPrivate || access == kDeclProtected) chosen->hidden_maker = maker;
+        if (maker == 0 || !member_not_public(s, maker, args[i].type)) continue;
+        chosen->hidden_maker = maker;
+        chosen->hidden_from = args[i].type;
     }
 }
 
@@ -9391,7 +9435,7 @@ static bool gather_conversions(Sema* s, const Type& fc, QualType to, bool direct
         const u32 first_here = count;
         for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0 && known; x = p->decls.data[x].prev_named) {
             const Decl& d = p->decls.data[x];
-            if (d.scope != scope || (d.kind == DeclKind::Function && (d.flags & kDeclTemplated))) continue;
+            if (d.scope != scope || (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)) || (d.kind == DeclKind::UsingDecl && brings_the_only_ones(s, classes[next]))) continue;
             if (++steps > 128 || count == kMostConversions || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) {
                 known = false;
                 break;
@@ -9934,6 +9978,13 @@ int class_operand_conversion(Sema* s, const Expr& object, bool explicit_too, Exp
     return 1;
 }
 
+u32 class_operand_function(Sema* s, const Expr& object, bool explicit_too, OperandWanted wanted) {
+    u32 fn = 0;
+    u32 inst = 0;
+    const bool known = canonical_type(s, object.type).kind == TypeKind::Record;
+    return operand_function(s, known ? type_reference(s, object.type, object.category != kLvalue) : object.type, explicit_too, wanted, &fn, &inst) == 1 ? fn : 0;
+}
+
 // The conversion function class_scalar_conversion's answer is by, with the instance it is a
 // member in; 0 if there is none, or which is not decided.
 u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst) {
@@ -10440,6 +10491,7 @@ static Unified binds_directly(Sema* s, const Expr& value, QualType reference, bo
     const Conv bound = convert_argument(s, value, reference);
     if (bound.rank == Rank::Unknown) return Unified::Untold;
     if (bound.user_several) return Unified::Several;
+    if (bound.rank == Rank::None) return Unified::No;  // (by an explicit function alone, "explicit operator T&()")
     if (to.kind != TypeKind::Record) return class_refers_to(s, value, wanted, !rvalue) ? Unified::Yes : Unified::No;
     u32 inst = 0;
     const u32 fn = class_converter(s, type_reference(s, value.type, value.category != kLvalue), wanted, &inst, false, bound_to(s, wanted, rvalue));

@@ -140,13 +140,17 @@ bool specifiers_fit(Sema* s, u32 decl, const Specifiers& spec) {
         if (w & (kSpecMutable | kSpecThreadLocal | kSpecRegister | kSpecTypedef)) return false;
         if (p->lang_c) return true;
         if ((w & kSpecVirtual) && (!written_in_class || (w & (kSpecStatic | kSpecFriend)))) return false;
-        if ((w & kSpecExplicit) && d.name != kNameDeductionGuide && (!written_in_class || (d.name != kNameConstructor && d.name != kNameConversion))) return false;
+        if ((w & kSpecExplicit) && d.name != kNameDeductionGuide && (!written_in_class || (w & kSpecFriend) || (d.name != kNameConstructor && d.name != kNameConversion))) return false;
         return !((w & kSpecStatic) && (w & (kSpecExtern | kSpecFriend)));
     }
     if (w & (kSpecVirtual | kSpecExplicit | kSpecFriend | kSpecConsteval)) return false;
     if (d.kind == DeclKind::Param) return !(w & (kSpecStatic | kSpecExtern | kSpecThreadLocal | kSpecMutable | kSpecConstexpr | kSpecTypedef));
     if (w & kSpecTypedef) return !(w & (kSpecStatic | kSpecExtern | kSpecThreadLocal | kSpecMutable | kSpecConstexpr | kSpecRegister));
     if ((w & kSpecStatic) && (w & (kSpecExtern | kSpecMutable))) return false;
+    // ("extern int y = 0;" in a block declares what another file defines; "thread_local int m;" is no member of each object.)
+    const ScopeKind home = d.scope != 0 ? p->scopes.data[d.scope].kind : ScopeKind::Namespace;
+    if ((w & kSpecExtern) && d.init != 0 && (home == ScopeKind::Block || home == ScopeKind::Function) && !p->lang_c) return false;
+    if (written_in_class && (w & kSpecThreadLocal) && !(w & kSpecStatic) && !p->lang_c) return false;
     if (!in_class) return !(w & kSpecMutable);
     if (d.kind != DeclKind::Field || p->lang_c) return true;
     if (w & (kSpecExtern | kSpecRegister | kSpecThreadLocal | kSpecConstexpr | kSpecAuto)) return false;
@@ -289,7 +293,9 @@ void check_function_form(Sema* s, u32 fn, const DeclSyntax& x, const Specifiers&
         return;
     }
     // (A friend may be another class's member, "friend void A::f() const;".)
-    if ((type.flags & object_flags) && !(d.flags & kDeclFriend) && (!member || (x.extra & kSyntaxStatic))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionQualifiers);
+    // (A friend named with no "A::" declares a function that is no member.)
+    const bool another_class = (d.flags & kDeclFriend) && d.tok > 0 && tok_is(s, d.tok - 1, Tok::ColonColon);
+    if ((type.flags & object_flags) && !another_class && (!member || (x.extra & kSyntaxStatic))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionQualifiers);
 }
 
 // Whether class `derived` has `base` as a base; so where that cannot be told.
@@ -342,6 +348,8 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
         const Entity base = overridden.data[i];
         const DeclSyntax* bx = syntax_or_null(s, base.decl);
         if (bx != nullptr && (bx->extra & kSyntaxFinal)) code = DiagCode::OverridesFinal;
+        // ("void f() = delete;" over a function that is not deleted, or the other way round.)
+        if (bx != nullptr && code == DiagCode::None && !((x.extra | bx->extra) & kSyntaxDefaulted) && ((x.extra ^ bx->extra) & kSyntaxDeleted)) code = DiagCode::DeletedOverride;
         const QualType mine = decl_type(s, fn, 0);
         const QualType theirs = decl_type(s, base.decl, base.inst);
         if (d.name == kNameDestructor || mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) continue;
@@ -993,6 +1001,9 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         if (p->lang_c) return;
         if (specializes_nothing(s, decl)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializesNothing);
         return check_bases(s, decl);
+    }
+    if (d.kind == DeclKind::UsingDirective && !p->lang_c && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+        return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNamespaceDeclaration);
     }
     // ("using name;": a using-declaration names a member of a namespace or a class by its qualified name.)
     if (d.kind == DeclKind::UsingDecl && !p->lang_c && d.tok > 0 && (kw_at(s, d.tok - 1) == Kw::using_ || tok_is(s, d.tok - 1, Tok::Comma)) &&

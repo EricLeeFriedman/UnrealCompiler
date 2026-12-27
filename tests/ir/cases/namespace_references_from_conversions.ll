@@ -752,6 +752,8 @@ L0:
 
 @llvm.global_ctors = appending global [4 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__Eshared@@3AEBUFromHolds@@EB@@YAXXZ", ptr @"?shared@@3AEBUFromHolds@@EB" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?$of_type@UFromHolds@@@@3AEBUFromHolds@@EB@@YAXXZ", ptr @"??$of_type@UFromHolds@@@@3AEBUFromHolds@@EB" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?$of_type@UPoint@@@@3AEBUPoint@@EB@@YAXXZ", ptr @"??$of_type@UPoint@@@@3AEBUPoint@@EB" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
+@llvm.used = appending global [3 x ptr] [ptr @"?shared@@3AEBUFromHolds@@EB", ptr @"??$of_type@UFromHolds@@@@3AEBUFromHolds@@EB", ptr @"??$of_type@UPoint@@@@3AEBUPoint@@EB"], section "llvm.metadata"
+
 declare dso_local i32 @atexit(ptr)
 
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)

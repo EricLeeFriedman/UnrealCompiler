@@ -132,6 +132,8 @@ $"??8Name@@QEBA_NAEBU0@@Z" = comdat any
 
 @llvm.global_ctors = appending global [4 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?TypeName_@?$Policy@H@@2UName@@B@@YAXXZ", ptr @"?TypeName_@?$Policy@H@@2UName@@B" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?Count@?$Policy@H@@2HA@@YAXXZ", ptr @"?Count@?$Policy@H@@2HA" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?TypeName_@?$Policy@M@@2UName@@B@@YAXXZ", ptr @"?TypeName_@?$Policy@M@@2UName@@B" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?Count@?$Policy@M@@2HA@@YAXXZ", ptr @"?Count@?$Policy@M@@2HA" }]
 
+@llvm.used = appending global [4 x ptr] [ptr @"?TypeName_@?$Policy@H@@2UName@@B", ptr @"?Count@?$Policy@H@@2HA", ptr @"?TypeName_@?$Policy@M@@2UName@@B", ptr @"?Count@?$Policy@M@@2HA"], section "llvm.metadata"
+
 @.str.0 = private unnamed_addr constant [3 x i8] c"in\00", align 1
 
 @.str.1 = private unnamed_addr constant [3 x i8] c"in\00", align 1

@@ -91,6 +91,8 @@ $"?text@B@@SAPEBDXZ" = comdat any
 
 @llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?Value@?$Cap@UA@@@@2UName@@B@@YAXXZ", ptr @"?Value@?$Cap@UA@@@@2UName@@B" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?Value@?$Cap@UB@@@@2UName@@B@@YAXXZ", ptr @"?Value@?$Cap@UB@@@@2UName@@B" }]
 
+@llvm.used = appending global [2 x ptr] [ptr @"?Value@?$Cap@UA@@@@2UName@@B", ptr @"?Value@?$Cap@UB@@@@2UName@@B"], section "llvm.metadata"
+
 @.str.0 = private unnamed_addr constant [6 x i8] c"alpha\00", align 1
 
 @.str.1 = private unnamed_addr constant [3 x i8] c"be\00", align 1

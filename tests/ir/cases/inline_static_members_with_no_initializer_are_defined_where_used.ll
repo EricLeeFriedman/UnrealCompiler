@@ -116,6 +116,8 @@ $"?Lock@?$Allocator@N@@SAXXZ" = comdat any
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?Count@Table@@2UCounted@@A@@YAXXZ", ptr @"?Count@Table@@2UCounted@@A" }]
 
+@llvm.used = appending global [1 x ptr] [ptr @"?Count@Table@@2UCounted@@A"], section "llvm.metadata"
+
 define linkonce_odr dso_local void @"??__E?Count@Table@@2UCounted@@A@@YAXXZ"() comdat {
 L0:
   %t0 = call ptr @"??0Counted@@QEAA@XZ"(ptr @"?Count@Table@@2UCounted@@A")

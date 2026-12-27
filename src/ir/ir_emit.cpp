@@ -412,6 +412,7 @@ struct Module {
     u32 global_inits;              // how many functions there are that llvm.global_ctors runs when the program starts:
     Array<Str> global_init_names;  //   each one's name ("global.init.<n>", or for an inline variable "??__E" and its name),
     Array<Str> global_init_keys;   //   and for an inline variable that variable's name, the comdat that keeps it; else empty
+    Array<u32> global_init_apart;       //   whether it is an entry of its own, as those with a key are, and not run in order with the others
     Array<u32> global_init_priorities;  //   and the priority its variable's "__attribute__((init_priority(n)))" gives, 65535 if none
     Array<u32> global_init_orders;      //   and its variable's declaration, ~0u for a template's instance and the like
     Array<Str> attribute_ctors;    // C functions declared "__attribute__((constructor))", which run when the program starts too
@@ -752,6 +753,7 @@ struct Emit {
     u32 call_given_count;        //   is a member that takes one, then the arguments
     bool object_given_alone;     // set for one call with call_given: it is the object, and the arguments are written
     Str leading;                 // set for one call: its first argument, a size, before those written (operator new)
+    u32 leading_align;           //   and its second, the alignment of what is made; 0 if it is not told that
     u32 try_depth;               // how many try blocks and handlers deep what is generated is
     u32 eh_pad;                  // in a handler: 1 + the label of its catchpad, which a try in it is within
     u32 eh_dispatch;             // in a try block: 1 + the label of its catchswitch, where a try in it unwinds to
@@ -13188,6 +13190,12 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to, bool rvalue, bool cas
     return holder;
 }
 
+// Whether `one` is a string literal shorter than the array `to`: in braces, "const char (&r)[6] = {"ab"};", it begins an array
+// of that length, which the reference is bound to.
+bool begins_longer_array(Sema* s, const Expr& one, const Type& to) {
+    return one.is_string && to.kind == TypeKind::Array && !(to.flags & kTypeIncomplete) && canonical_type(s, one.type).b < to.b;
+}
+
 // The one element of the list `node` when a reference to `referred` made from the list is bound to
 // that element itself: one of the referred type, or of a class derived from it. 0 otherwise.
 u32 bound_element(Emit* e, u32 node, QualType referred) {
@@ -13201,6 +13209,7 @@ u32 bound_element(Emit* e, u32 node, QualType referred) {
     if ((canonical(s, element.type) & ~kQualMask) == (canonical(s, referred) & ~kQualMask)) return only;
     const Type ec = canonical_type(s, element.type);
     const Type rc = canonical_type(s, referred);
+    if (begins_longer_array(s, element, rc)) return 0;
     // (An array bound to one of its element type with no bound, "A (&)[]".)
     if (ec.kind == TypeKind::Array && rc.kind == TypeKind::Array && canonical(s, ec.a) == canonical(s, rc.a)) return only;
     bool derived = false;
@@ -13289,6 +13298,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     e->closure = nullptr;
     Str leading = e->leading;
     e->leading = Str{};
+    const u32 leading_align = e->leading_align;
+    e->leading_align = 0;
     QualType call_type = e->call_type;
     const Val* given = e->call_given;
     u32 given_count = e->call_given_count;
@@ -13543,6 +13554,21 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         args[0].text = leading;
         args[0].scalar = Scalar{kInt, 64, false};
         argc = 1;
+        if (leading_align != 0) {
+            Val told = {};
+            told.text = number_text(e, leading_align);
+            told.scalar = Scalar{kInt, 64, false};
+            if (ft.c > 1) passed[1] = vectorcall_param(s, ft, 1, takes_this, param_passing(e->m, s, s->type_lists.data[ft.b + 1]));
+            if (ft.c > 1 && is_reference(s, s->type_lists.data[ft.b + 1])) {
+                const Str holder = temp_slot(e, 8, 8);
+                if (e->why != nullptr) return Val{};
+                store(e, told, holder);
+                told.text = holder;
+                told.scalar = Scalar{kPointer, 64, false};
+            }
+            args[1] = told;
+            argc = 2;
+        }
     }
     // (An operator new's parameters are one ahead of what is written: the size comes first.)
     u32 ahead = argc;
@@ -15975,6 +16001,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         if (wants_function && e->site_class != 0) {
             const u32 named = p->decls.data[e->site_class].name;
             file = named != 0 && named < kNameSpecial ? ident_text(s, named) : str_lit("");
+        } else if (wants_function && signature.len == 0 && e->lambda_number != 0) {
+            file = str_lit("operator()");
         } else if (wants_function && signature.len == 0) {
             // The function the call is in, by its name alone, where its signature is not composed.
             const Decl& in = p->decls.data[e->fn];
@@ -15991,8 +16019,13 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                 file = Str{made, cls.len + (tilde ? 1 : 0)};
             } else if (in.name == kNameOperatorTok + static_cast<u32>(Tok::LParen)) {
                 file = str_lit("operator()");
-            } else if (in.name == kNameConversion || in.name >= kNameOperatorTok) {
-                // ("operator int", "operator+=": the words of its name as they are written, up to the
+            } else if (in.name == kNameConversion) {
+                const Str word = str_lit("operator ");
+                char* made = static_cast<char*>(arena_push(e->scratch, 512, 1));
+                std::memcpy(made, word.data, word.len);
+                file = Str{made, word.len + sema_print_converted_to(s, canonical(s, conversion_target(s, e->fn, e->inst)), made + word.len, static_cast<u32>(512 - word.len))};
+            } else if (in.name >= kNameOperatorTok) {
+                // ("operator+=": the words of its name as they are written, up to the
                 // parameters, a space only between two words.)
                 char* made = static_cast<char*>(arena_push(e->scratch, 256, 1));
                 u64 len = 0;
@@ -16861,7 +16894,7 @@ bool own_array_deleter(Sema* s, QualType type, bool over_aligned, OwnDeleter* ou
             const Type param = canonical_type(s, pt);
             if (param.kind == TypeKind::Builtin && builtin_is_integer(param.builtin) && k == 1 && !sized) {
                 sized = true;
-            } else if (param.kind == TypeKind::Enum && k == xf.c - 1 && align_type == 0) {
+            } else if (k == xf.c - 1 && align_type == 0 && is_alignment_type(s, pt)) {
                 align_type = pt;
             } else {
                 shape = false;
@@ -17077,8 +17110,7 @@ static int matching_delete(Sema* s, QualType made, bool is_array, bool global, b
             fits = 3;
         } else if (xf.c <= 3) {
             const Type second = canonical_type(s, s->type_lists.data[xf.b + 1]);
-            const Type last = canonical_type(s, s->type_lists.data[xf.b + xf.c - 1]);
-            const bool told = last.kind == TypeKind::Enum;
+            const bool told = is_alignment_type(s, s->type_lists.data[xf.b + xf.c - 1]);
             const bool sized = second.kind == TypeKind::Builtin && builtin_is_integer(second.builtin);
             if ((xf.c == 2 && (told || sized)) || (xf.c == 3 && told && sized)) fits = (sized ? 2 : 3) + (told ? (over_aligned ? 2 : -2) : 0);
         }
@@ -17143,7 +17175,7 @@ static void give_back_if_thrown(Emit* e, QualType made, bool is_array, bool glob
     } else {
         args = kept_text(e, "(ptr %.*s", S(memory));
         for (u32 k = 1; k < ft.c; ++k) {
-            const bool told = canonical_type(s, s->type_lists.data[ft.b + k]).kind == TypeKind::Enum;
+            const bool told = is_alignment_type(s, s->type_lists.data[ft.b + k]);
             args = told ? kept_text(e, "%.*s, i64 %u", S(args), align) : kept_text(e, "%.*s, i64 %.*s", S(args), S(bytes));
         }
         args = kept_text(e, "%.*s)", S(args));
@@ -17219,33 +17251,6 @@ static bool rows_given(Emit* e, u32 item, QualType row, u64* rows) {
     return true;
 }
 
-// The class's own "operator new[]" that "new" at `node` calls where it has no placement arguments. For a type aligned more than the
-// allocator aligns, the form told the alignment, "operator new[](size_t, std::align_val_t)", where the class declares one: `told` is
-// then the type it is told in. False if it has none that is known here.
-static bool own_array_allocator(Emit* e, u32 node, QualType element, u32 align, u32* allocator, u32* inst, QualType* told) {
-    Sema* s = e->s;
-    const Parser* p = s->p;
-    const Type c = canonical_type(s, element);
-    Why why = Why::None;
-    u32 found = 0;
-    u32 found_inst = 0;
-    if (align > 16 && lookup_in_class(s, c.a, c.d, kNameOperatorNewArray, &found, &found_inst, &why, 0) == Found::Yes) {
-        const Decl& ad = p->decls.data[found];
-        const u32* latest = p->names.find((u64{ad.scope} << 32) | ad.name);
-        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 32; x = p->decls.data[x].prev_named, ++steps) {
-            if (p->decls.data[x].scope != ad.scope || p->decls.data[x].kind != DeclKind::Function) continue;
-            const QualType xt = decl_type(s, x, found_inst);
-            const Type xf = xt != 0 && !is_unresolved(s, xt) ? canonical_type(s, xt) : Type{};
-            if (xf.kind == TypeKind::Function && xf.c == 2 && canonical_type(s, s->type_lists.data[xf.b + 1]).kind == TypeKind::Enum) {
-                *allocator = x;
-                *inst = found_inst;
-                *told = s->type_lists.data[xf.b + 1];
-            }
-        }
-    }
-    return (*allocator != 0 || body_callee(&e->typer, node, allocator, inst)) && home_scope(p, *allocator).kind == ScopeKind::Class;
-}
-
 // What the New at `node` names and is given.
 struct NewParts {
     QualType type;     // the pointer it gives
@@ -17310,7 +17315,6 @@ static Val new_array(Emit* e, u32 node, const NewParts& parts, NewCheck* check) 
     // Whose memory.
     u32 allocator = 0;
     u32 allocator_inst = 0;
-    QualType told = 0;
     const u32 where = parts.placement != 0 ? p->nodes.data[parts.placement].first : 0;
     const bool own = parts.placement == 0 && is_class && !parts.global && own_allocation(s, element, kNameOperatorNewArray);
     bool memory_given = false;
@@ -17319,7 +17323,7 @@ static Val new_array(Emit* e, u32 node, const NewParts& parts, NewCheck* check) 
         const TypeKind kind = typed.type != 0 ? canonical_type(s, typed.type).kind : TypeKind::None;
         memory_given = kind == TypeKind::Pointer || kind == TypeKind::Array;
         if (!memory_given) return fail(e, "new with these placement arguments");
-    } else if (own && !own_array_allocator(e, node, element, align, &allocator, &allocator_inst, &told)) {
+    } else if (own && (!body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class)) {
         return fail(e, "new of an array of a class with its own operator new[]");
     }
     // (No count where nothing is allocated, [expr.new]/16.)
@@ -17386,15 +17390,7 @@ static Val new_array(Emit* e, u32 node, const NewParts& parts, NewCheck* check) 
             if (arg_count == kMaxCallArgs) return fail(e, "new with these placement arguments");
             args[arg_count++] = arg;
         }
-        Val alignment = {};
-        if (told != 0) {
-            alignment.type = told;
-            alignment.text = number_text(e, align);
-            alignment.scalar = scalar_of(s, told);
-            e->call_given = &alignment;
-            e->call_given_count = 1;
-            e->call_type = canonical_type(s, decl_type(s, allocator, allocator_inst)).a;
-        }
+        if (body_allocation_told_alignment(&e->typer, node)) e->leading_align = align;
         e->leading = asked;
         const Val memory = emit_call(e, node, allocator, allocator_inst, 0, false, arg_count != 0 ? args : nullptr, arg_count, false);
         if (e->why != nullptr) return Val{};
@@ -17554,6 +17550,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             char* text = static_cast<char*>(arena_push(e->scratch, 24, 1));
             int len = std::snprintf(text, 24, "%llu", static_cast<unsigned long long>(size));
             e->leading = Str{text, static_cast<u64>(len)};
+            if (body_allocation_told_alignment(&e->typer, node)) e->leading_align = align;
             Val memory = emit_call(e, node, allocator, allocator_inst, 0, false, given, given_count, false);
             if (e->why != nullptr) return Val{};
             if (memory.scalar.kind != kPointer) return fail(e, "new with these placement arguments");
@@ -17568,49 +17565,12 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         u32 allocator_inst = 0;
         if (!global && own_allocation(s, made, kNameOperatorNew)) {
             // The class's own "operator new(size_t)": given the size, the memory is what it returns.
-            if (!body_callee(&e->typer, node, &allocator, &allocator_inst)) {
-                // (None takes the size alone: an over-aligned class's may be told the alignment only, as below.)
-                const Type made_class = canonical_type(s, made);
-                Why lookup_why = Why::None;
-                if (align <= 16 || lookup_in_class(s, made_class.a, made_class.d, kNameOperatorNew, &allocator, &allocator_inst, &lookup_why, 0) != Found::Yes) {
-                    return fail(e, "new of a class with its own operator new");
-                }
-            }
+            if (!body_callee(&e->typer, node, &allocator, &allocator_inst)) return fail(e, "new of a class with its own operator new");
             if (home_scope(p, allocator).kind != ScopeKind::Class) return fail(e, "new of a class with its own operator new");
-            Val alignment = {};
-            if (align > 16) {
-                // A type aligned more than the allocator aligns: the class's form told the alignment,
-                // "operator new(size_t, std::align_val_t)", where it declares one.
-                const Decl& ad = p->decls.data[allocator];
-                const u32* latest = p->names.find((u64{ad.scope} << 32) | ad.name);
-                u32 aligned = 0;
-                for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 32 && aligned == 0; x = p->decls.data[x].prev_named, ++steps) {
-                    if (p->decls.data[x].scope != ad.scope || p->decls.data[x].kind != DeclKind::Function) continue;
-                    QualType xt = decl_type(s, x, allocator_inst);
-                    const Type xf = xt != 0 && !is_unresolved(s, xt) ? canonical_type(s, xt) : Type{};
-                    if (xf.kind == TypeKind::Function && xf.c == 2 && canonical_type(s, s->type_lists.data[xf.b + 1]).kind == TypeKind::Enum) {
-                        aligned = x;
-                        alignment.type = s->type_lists.data[xf.b + 1];
-                    }
-                }
-                const Type chosen = canonical_type(s, decl_type(s, allocator, allocator_inst));
-                if (aligned == 0 && chosen.c != 1) return fail(e, "new of a class with its own operator new");
-                if (aligned != 0) {
-                    allocator = aligned;
-                    char* align_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
-                    int align_len = std::snprintf(align_text, 16, "%u", align);
-                    alignment.text = Str{align_text, static_cast<u64>(align_len)};
-                    alignment.scalar = scalar_of(s, alignment.type);
-                }
-            }
             char* text = static_cast<char*>(arena_push(e->scratch, 24, 1));
             int len = std::snprintf(text, 24, "%llu", static_cast<unsigned long long>(size));
             e->leading = Str{text, static_cast<u64>(len)};
-            if (alignment.text.len != 0) {
-                e->call_given = &alignment;
-                e->call_given_count = 1;
-                e->call_type = canonical_type(s, decl_type(s, allocator, allocator_inst)).a;
-            }
+            if (body_allocation_told_alignment(&e->typer, node)) e->leading_align = align;
             Val memory = emit_call(e, node, allocator, allocator_inst, 0, false, nullptr, 0, false);
             if (e->why != nullptr) return Val{};
             if (memory.scalar.kind != kPointer) return fail(e, "new of a class with its own operator new");
@@ -19782,7 +19742,9 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
                 return;
             }
             if (in.kind == NodeKind::InitList) init_list = init;
-            init = in.first != in.last ? 0 : in.first;
+            const u32 only = in.first != in.last ? 0 : in.first;
+            const bool shorter = init_list != 0 && referred_kind == TypeKind::Array && only != 0 && begins_longer_array(s, body_expr(&e->typer, only), canonical_type(s, canonical_type(s, field_type).a));
+            init = shorter ? 0 : only;
         }
     }
     if (init == 0 && init_list != 0) {
@@ -23442,8 +23404,11 @@ static Val expr_here(Emit* e, u32 node) {
             if (kw_at(s, n.tok) == Kw::builtin_available) return constant(e, type_builtin(s, Builtin::Bool), 1);
             if (kw_at(s, n.tok) == Kw::generic_) {
                 u32 control = n.first;
-                Expr typed = control != 0 ? body_expr(&e->typer, control) : Expr{};
-                u32 chosen = typed.type != 0 && !is_unresolved(s, typed.type) ? generic_association(s, node, lvalue_converted(s, typed), e->typer.env) : 0;
+                const bool of_type = control != 0 && s->p->nodes.data[control].kind == NodeKind::Type;
+                Expr typed = control != 0 && !of_type ? body_expr(&e->typer, control) : Expr{};
+                u32 chosen = of_type                                                 ? generic_association(s, node, 0, e->typer.env)
+                             : typed.type != 0 && !is_unresolved(s, typed.type) ? generic_association(s, node, generic_operand_type(s, typed), e->typer.env)
+                                                                                : 0;
                 if (chosen == 0) return fail(e, "a _Generic with no association for its operand's type");
                 return expr(e, chosen);
             }
@@ -25489,7 +25454,9 @@ static bool list_makes_referred(Emit* e, u32 first, QualType referred) {
     if (kind == NodeKind::InitList || kind == NodeKind::Designator || kind == NodeKind::Pack) return kind != NodeKind::Pack;
     const Expr one = body_expr(&e->typer, first);
     const Type from = one.type != 0 && !is_unresolved(s, one.type) ? canonical_type(s, one.type) : Type{};
-    return from.kind != TypeKind::None && (from.kind != TypeKind::Array || ((canonical(s, from.a) ^ canonical(s, to.a)) & ~kQualMask) != 0);
+    if (from.kind != TypeKind::Array) return from.kind != TypeKind::None;
+    if (begins_longer_array(s, one, to)) return true;
+    return ((canonical(s, from.a) ^ canonical(s, to.a)) & ~kQualMask) != 0;
 }
 
 void declare_local_inner(Emit* e, u32 decl, bool made_now) {
@@ -29437,6 +29404,14 @@ static bool in_unnamed_namespace(Sema* s, u32 decl) {
         sc = od.scope;
     }
     return false;
+}
+
+// Whether variable `decl`, an inline one or a variable template, is each object file's own all the
+// same: "static inline int s = f();", or one of an unnamed namespace. The program does not keep
+// one of them for all files that define it, as it does of other inline variables.
+static bool file_owns_inline(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    return in_unnamed_namespace(s, decl) || (p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Namespace && has_specifier(s, decl, Kw::static_));
 }
 
 static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
@@ -33845,7 +33820,7 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
             break;
         }
     }
-    if (node == 0) return Str{};
+    if (node == 0 || own_address_operator(s, node, Env{})) return Str{};
     const Node& n = p->nodes.data[node];
     {
         // (A function, "&F" or "F", for an array of pointers to functions: its address.)
@@ -34272,6 +34247,7 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
     ++m->global_inits;
     m->global_init_names.push(init_name);
     m->global_init_keys.push(Str{});
+    m->global_init_apart.push(0);
     m->global_init_priorities.push(65535);
     m->global_init_orders.push(~0u);
 }
@@ -34457,7 +34433,7 @@ static void emit_variable_here(Module* m, u32 var) {
             // object of its own (a string literal's): computed when the program starts, or
             // written as a constant there if it is one. (An object of a class too: what its
             // conversion function gives.)
-            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member || (in_class && has_specifier(s, var, Kw::constexpr_))) {
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member || (in_class && (has_specifier(s, var, Kw::constexpr_) || has_specifier(s, var, Kw::inline_)))) {
                 emit_global_made(m, var, type);
             } else {
                 putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
@@ -34469,7 +34445,7 @@ static void emit_variable_here(Module* m, u32 var) {
         if (sc.kind == kPointer && bits != 0) {
             // An address ("const TCHAR* const X = TEXT("...")", "&Y"): written as a constant
             // where it is one, else computed when the program starts.
-            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member || (in_class && has_specifier(s, var, Kw::constexpr_))) {
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member || (in_class && (has_specifier(s, var, Kw::constexpr_) || has_specifier(s, var, Kw::inline_)))) {
                 emit_global_made(m, var, type);
             } else {
                 putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
@@ -34976,6 +34952,7 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
     const Parser* p = e->s->p;
     u32 inner = node;
     for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+    if (inner != 0 && own_address_operator(e->s, inner, e->typer.env)) return Str{};  // (what an operator& gives is no address written here)
     const bool data = inner != 0 && canonical_type(e->s, pointer).kind == TypeKind::Pointer;
     // (What written_address makes is the address as if no cast were written: not where one moves it.)
     const bool cast_moves = data && casts_move(e, inner, 0);
@@ -37036,6 +37013,12 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     // (So is a static member declared constexpr in its class: inline.)
     if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner && has_specifier(s, var, Kw::constexpr_)) is_inline = true;
     if (d.init == 0 && zero_object(s, type, 0) && !is_inline && !specialized_template) return;  // (defined above, as zero)
+    // (An inline one that is this object file's alone is a variable like any other.)
+    const bool own_inline = is_inline && !specialized && file_owns_inline(s, var);
+    if (own_inline) {
+        is_inline = false;
+        shared_linkage = "internal ";
+    }
     u64 at = arena_pos(m->scratch);
     if (!sema_mangle(s, var, inst, m->scratch)) {
         m->failed_globals.push(var);
@@ -37143,8 +37126,9 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     }
     // An inline variable is each object file's that uses it, kept once in the program by its
     // comdat, which keeps the function that makes it too ("??__E" and the variable's name).
+    // (Named so too where the variable is this object file's alone: it may be made while another is, and no number is taken twice.)
     Str init_name = {};
-    if (is_inline) {
+    if (is_inline || own_inline) {
         // (A static member's is named by its whole mangled name, as clang names it:
         // "??__E?TypeName@?$Policy@H@@2VFName@@B@@YAXXZ".)
         bool member = p->scopes.data[d.scope].kind == ScopeKind::Class;
@@ -37174,6 +37158,12 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         // ("template <> int v<short>;": a definition, of zero.)
         putf(m->out, "@\"%.*s\" = %s global [%llu x i8] zeroinitializer, align %u\n\n", S(name), has_specifier(s, var, Kw::static_) ? "internal" : "dso_local",
              static_cast<unsigned long long>(size), align);
+        index = note_used(m, name, var, inst, false);
+        m->used.data[index].defined = true;
+        return;
+    }
+    if (own_inline && d.init == 0 && zero_object(s, type, 0)) {
+        putf(m->out, "@\"%.*s\" = internal global [%llu x i8] zeroinitializer, align %u\n\n", S(name), static_cast<unsigned long long>(size), align);
         index = note_used(m, name, var, inst, false);
         m->used.data[index].defined = true;
         return;
@@ -37583,6 +37573,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         ++m->global_inits;
         m->global_init_names.push(init_name);
         m->global_init_keys.push(is_inline || comdat ? name : Str{});
+        // (A template's too, "template <class T> static T Of = f();": before the variables that may read it, as clang has it.)
+        m->global_init_apart.push(is_inline || comdat || (own_inline && inst != 0));
         u32 priority_tok = gnu_attribute_at(s, var, str_lit("init_priority"));
         m->global_init_priorities.push(priority_tok != 0 ? gnu_attribute_priority(s, priority_tok) : 65535);
         m->global_init_orders.push(inst == 0 && !specialized ? var : ~0u);
@@ -37758,7 +37750,7 @@ static void emit_deleter(Module* m, QualType type) {
             const Type ft = dt != 0 && !is_unresolved(s, dt) ? canonical_type(s, dt) : Type{};
             if (ft.kind != TypeKind::Function || ft.c == 0 || (ft.flags & kTypeVariadic)) continue;
             if (is_destroying_delete(s, ft) && ft.c <= 4) {
-                const bool aligned = ft.c > 2 && canonical_type(s, s->type_lists.data[ft.b + ft.c - 1]).kind == TypeKind::Enum;
+                const bool aligned = ft.c > 2 && is_alignment_type(s, s->type_lists.data[ft.b + ft.c - 1]);
                 const bool told = ft.c - (aligned ? 1 : 0) == 3;
                 const int fits = 1 + (aligned == (align > 16) ? 2 : 0) + (told ? 0 : 1);
                 if (fits > destroying_fits) {
@@ -37778,7 +37770,7 @@ static void emit_deleter(Module* m, QualType type) {
             frees = by.decl;
             const QualType bt = decl_type(s, by.decl, by.inst);
             const Type ft = canonical_type(s, bt);
-            const bool aligned = ft.c > 1 && canonical_type(s, s->type_lists.data[ft.b + ft.c - 1]).kind == TypeKind::Enum;
+            const bool aligned = ft.c > 1 && is_alignment_type(s, s->type_lists.data[ft.b + ft.c - 1]);
             frees_sized = ft.c - (aligned ? 1 : 0) == 2;
             frees_aligned = aligned;
         }
@@ -41611,6 +41603,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->anonymous_unions.init(scratch, 4);
     m->making_globals.init(scratch, 8);
     m->global_init_names.init(scratch, 16);
+    m->global_init_apart.init(scratch, 16);
     m->global_init_priorities.init(scratch, 16);
     m->global_init_orders.init(scratch, 16);
     m->attribute_ctors.init(scratch, 4);
@@ -41970,13 +41963,13 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         u32 keyed = 0;
         u32 groups = 0;
         for (u32 i = 0; i < m->global_inits; ++i) {
-            if (m->global_init_keys.data[i].len != 0) {
+            if (m->global_init_apart.data[i] != 0) {
                 ++keyed;
                 continue;
             }
             u32 priority = m->global_init_priorities.data[i];
             bool seen = false;
-            for (u32 j = 0; j < i && !seen; ++j) seen = m->global_init_keys.data[j].len == 0 && m->global_init_priorities.data[j] == priority;
+            for (u32 j = 0; j < i && !seen; ++j) seen = m->global_init_apart.data[j] == 0 && m->global_init_priorities.data[j] == priority;
             if (seen) continue;
             ++groups;
             if (priority == 65535) {
@@ -41985,7 +41978,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                 putf(out, "define internal void @\"global.init.ordered.%u\"() {\nL0:\n", priority);
             }
             for (u32 j = i; j < m->global_inits; ++j) {
-                if (m->global_init_keys.data[j].len == 0 && m->global_init_priorities.data[j] == priority) putf(out, "  call void @\"%.*s\"()\n", S(m->global_init_names.data[j]));
+                if (m->global_init_apart.data[j] == 0 && m->global_init_priorities.data[j] == priority) putf(out, "  call void @\"%.*s\"()\n", S(m->global_init_names.data[j]));
             }
             put(out, str_lit("  ret void\n}\n\n"));
         }
@@ -41999,7 +41992,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         u32* by_order = push_array<u32>(m->scratch, keyed + 1);
         u32 sorted = 0;
         for (u32 i = 0; i < m->global_inits; ++i) {
-            if (m->global_init_keys.data[i].len == 0) continue;
+            if (m->global_init_apart.data[i] == 0) continue;
             u32 at = sorted++;
             for (; at != 0 && m->global_init_orders.data[by_order[at - 1]] > m->global_init_orders.data[i]; --at) by_order[at] = by_order[at - 1];
             by_order[at] = i;
@@ -42007,13 +42000,15 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         for (u32 k = 0; k < sorted; ++k) {
             const u32 i = by_order[k];
             Str key = m->global_init_keys.data[i];
-            putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ptr @\"%.*s\" }", written++ != 0 ? ", " : "", S(m->global_init_names.data[i]), S(key));
+            putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ptr ", written++ != 0 ? ", " : "", S(m->global_init_names.data[i]));
+            if (key.len != 0) putf(out, "@\"%.*s\" }", S(key));
+            if (key.len == 0) put(out, str_lit("null }"));
         }
         for (u32 i = 0; i < m->global_inits; ++i) {
-            if (m->global_init_keys.data[i].len != 0) continue;
+            if (m->global_init_apart.data[i] != 0) continue;
             u32 priority = m->global_init_priorities.data[i];
             bool seen = false;
-            for (u32 j = 0; j < i && !seen; ++j) seen = m->global_init_keys.data[j].len == 0 && m->global_init_priorities.data[j] == priority;
+            for (u32 j = 0; j < i && !seen; ++j) seen = m->global_init_apart.data[j] == 0 && m->global_init_priorities.data[j] == priority;
             if (seen) continue;
             if (priority == 65535) {
                 putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"global.init.ordered\", ptr null }", written++ != 0 ? ", " : "");
@@ -42030,33 +42025,43 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         }
         put(out, str_lit("]\n\n"));
     }
+    u32 thread_keyed = 0;
+    bool thread_shared = false;
     if (m->thread_init_names.count != 0) {
         // What makes the thread_local variables of namespaces, for each thread as it starts:
         // __tls_init, which the C runtime's ".CRT$XDU" table names, as clang has it. An inline
         // one's function has an entry of its own in that table, in the variable's comdat, so that
         // the program keeps one, not one in each object file's __tls_init, which would make it
         // again for each object file that defines it.
-        u32 keyed = 0;
         for (u32 i = 0; i < m->thread_init_names.count; ++i) {
             if (m->thread_init_keys.data[i].len == 0) continue;
-            ++keyed;
+            ++thread_keyed;
             putf(out, "@\"%.*s$initializer$\" = internal constant ptr @\"%.*s\", section \".CRT$XDU\", comdat($\"%.*s\")\n\n", S(m->thread_init_names.data[i]),
                  S(m->thread_init_names.data[i]), S(m->thread_init_keys.data[i]));
         }
-        bool shared = keyed != m->thread_init_names.count;
-        if (shared) {
+        thread_shared = thread_keyed != m->thread_init_names.count;
+        if (thread_shared) {
             put(out, str_lit("define internal void @__tls_init() {\nL0:\n"));
             for (u32 i = 0; i < m->thread_init_names.count; ++i) {
                 if (m->thread_init_keys.data[i].len == 0) putf(out, "  call void @\"%.*s\"()\n", S(m->thread_init_names.data[i]));
             }
             put(out, str_lit("  ret void\n}\n\n@\"__tls_init$initializer$\" = internal constant ptr @__tls_init, section \".CRT$XDU\"\n\n"));
         }
-        putf(out, "@llvm.used = appending global [%u x ptr] [", keyed + (shared ? 1 : 0));
+    }
+    u32 kept_keys = 0;
+    for (u32 i = 0; i < m->global_inits; ++i) kept_keys += m->global_init_keys.data[i].len != 0;
+    if (kept_keys + thread_keyed != 0 || thread_shared) {
+        // What the linker keeps though nothing names it (/OPT:REF drops the rest): an inline or
+        // selectany variable, with which its initialization would go, and the entries of ".CRT$XDU".
+        putf(out, "@llvm.used = appending global [%u x ptr] [", kept_keys + thread_keyed + (thread_shared ? 1 : 0));
         u32 written = 0;
+        for (u32 i = 0; i < m->global_inits; ++i) {
+            if (m->global_init_keys.data[i].len != 0) putf(out, "%sptr @\"%.*s\"", written++ != 0 ? ", " : "", S(m->global_init_keys.data[i]));
+        }
         for (u32 i = 0; i < m->thread_init_names.count; ++i) {
             if (m->thread_init_keys.data[i].len != 0) putf(out, "%sptr @\"%.*s$initializer$\"", written++ != 0 ? ", " : "", S(m->thread_init_names.data[i]));
         }
-        if (shared) putf(out, "%sptr @\"__tls_init$initializer$\"", written != 0 ? ", " : "");
+        if (thread_shared) putf(out, "%sptr @\"__tls_init$initializer$\"", written != 0 ? ", " : "");
         put(out, str_lit("], section \"llvm.metadata\"\n\n"));
     }
     // (Each only where the module does not use that function by name itself, defining or
@@ -42164,16 +42169,20 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         bool per_thread = (inline_member || var_template) && has_specifier(s, used.decl, Kw::thread_local_);
         // (Exported from each file that makes it where its class is, as clang-cl has it.)
         const char* shared = inline_member && used.inst != 0 && member_declared_exported(s, used.decl, used.inst) ? "weak_odr dso_local dllexport " : "linkonce_odr dso_local ";
+        // (This object file's alone in an unnamed namespace, or where the template says "static".)
+        const bool own_file = (inline_member || var_template) && file_owns_inline(s, used.decl);
+        if (own_file) shared = "internal ";
+        const char* in_comdat = own_file ? "" : ", comdat";
+        if (!own_file && (var_template || inline_member)) putf(out, "$\"%.*s\" = comdat any\n\n", S(used.name));
         if (inline_member && member_bits != 0) {
             // A static member declared inline (or constexpr) in its class with a number for its
             // value: defined here, and one kept by the program.
             QualType var_type = decl_type(s, used.decl, used.inst);
             Scalar sc = scalar_of(s, var_type);
             // (A floating one's bits are a double's, written in hexadecimal as LLVM takes them.)
-            putf(out, sc.kind == kFloat ? "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %s%s%s %s 0x%016llX, comdat, align %u\n\n"
-                                        : "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %s%s%s %s %llu, comdat, align %u\n\n",
-                 S(used.name), S(used.name), shared, per_thread ? "thread_local " : "", (qt_quals(canonical(s, var_type)) & kQualConst) ? "constant" : "global", mem_type(sc),
-                 static_cast<unsigned long long>(member_bits), variable_align(sc));
+            putf(out, sc.kind == kFloat ? "@\"%.*s\" = %s%s%s %s 0x%016llX%s, align %u\n\n" : "@\"%.*s\" = %s%s%s %s %llu%s, align %u\n\n", S(used.name),
+                 shared, per_thread ? "thread_local " : "", (qt_quals(canonical(s, var_type)) & kQualConst) ? "constant" : "global", mem_type(sc),
+                 static_cast<unsigned long long>(member_bits), in_comdat, variable_align(sc));
             continue;
         }
         if (var_template || inline_member) {
@@ -42187,7 +42196,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             }
             // (Not one that is given its value when the program starts, or a mutable member.)
             const bool is_constant = (quals & kQualConst) != 0 && (inline_member || has_specifier(s, used.decl, Kw::constexpr_)) && !has_mutable_member(s, held, 0);
-            putf(out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %s%s%s ", S(used.name), S(used.name), shared, per_thread ? "thread_local " : "", is_constant ? "constant" : "global");
+            putf(out, "@\"%.*s\" = %s%s%s ", S(used.name), shared, per_thread ? "thread_local " : "", is_constant ? "constant" : "global");
             u64 at = arena_pos(out);
             u32 var_align = 1;
             if (!put_object_type(s, out, var_type, &var_align)) {
@@ -42198,7 +42207,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                 sema_size_align(s, var_type, &var_size, &var_align, &size_why);
                 putf(out, "[%llu x i8]", static_cast<unsigned long long>(var_size));
             }
-            putf(out, " zeroinitializer, comdat, align %u\n\n", var_align);
+            putf(out, " zeroinitializer%s, align %u\n\n", in_comdat, var_align);
             continue;
         }
         {

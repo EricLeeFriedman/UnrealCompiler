@@ -18,3 +18,9 @@ void use(C c, C* pc) {
   C full{{1, 2}};
   c = {1, 2};
 }
+struct B { B(S); };
+struct D : B { D() : B({1}) {} }; // error
+struct A : S { A() : S{1} {} }; // error
+struct M { S m; M() : m{1} {} // error
+    M(int) : m({1}) {} // error
+    M(char) : m{1, 2} {} };

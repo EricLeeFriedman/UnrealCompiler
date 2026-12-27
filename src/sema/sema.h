@@ -436,7 +436,7 @@ struct SemaOptions {
     // is built. 1: the standard's rules, as clang has them without those two.
     u32 strict;
     // 1: the checks of what is written look only at declarations and bodies in source files, not headers: what
-    // ucc.exe asks for, where checking every header's bodies again would nearly double a compile. 0: everything.
+    // jcc.exe asks for, where checking every header's bodies again would nearly double a compile. 0: everything.
     u32 source_files_only;
     Str main_file;  // with source_files_only: the file compiled, a source file whatever it is named; empty for none
 };
@@ -557,6 +557,8 @@ enum class DiagCode : u16 {
     UndeclaredIdentifier,
     UnknownTypeName,
     AmbiguousCall,
+    ResultNotDeducedYet,
+    NoFinalOverrider,
     AmbiguousOperator,
     NoMatchingConstructor,
     NoDeductionGuide,
@@ -683,6 +685,7 @@ enum class DiagCode : u16 {
     HandlerOfBaseFirst,
     ThrowFromNoexcept, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
     ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
+    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,
@@ -801,6 +804,21 @@ enum class DiagCode : u16 {
     DefinesNoMember,
     FunctionWithoutType,
     MemberRedeclared,
+    MemberNamedAsItsClass,
+    NamespaceAsValue,
+    TypedefAsTag,
+    BoolSigned,
+    LeaveOutsideTry,
+    TypeDefinedInAlias,
+    NewAutoList,
+    EnumNotDefinedHere,
+    TemplateTemplateWithoutParams,
+    SpecializationInFriend,
+    QualifiedUnnamedBitField,
+    ReferenceToReference,
+    AutoInOwnInitializer,
+    JumpIntoHandler,
+    DeclaredAsAnotherKind,
     SpecifiersDoNotFit,
     SpecialFunctionForm,
     FunctionQualifiers,

@@ -1,0 +1,26 @@
+// "List all(T(std::begin(array)), T(std::end(array)));" makes a variable, though "array" names a type inside std: a parameter's name is
+// never qualified.
+namespace std {
+template <class T, int N> struct array {
+    T kept[N];
+};
+template <class T, int N> T* begin(T (&a)[N]) { return a; }
+template <class T, int N> T* end(T (&a)[N]) { return a + N; }
+}  // namespace std
+struct List {
+    int* first;
+    int* last;
+    List(int* a, int* b) : first(a), last(b) {}
+    int sum() const {
+        int total = 0;
+        for (int* at = first; at != last; ++at) total += *at;
+        return total;
+    }
+};
+template <class T> int summed() {
+    int array[4] = {1, 2, 3, 4};
+    List all(T(std::begin(array)), T(std::end(array)));
+    auto total = all.sum();
+    return total;
+}
+int run() { return summed<int*>() - 10; }

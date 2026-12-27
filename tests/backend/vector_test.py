@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Operations on vectors, by our own code generator, the interpreter and LLVM.
 
-    vector_test.py <ucc-backend> <ucc-objrun> <work folder> [first seed] [seeds]
+    vector_test.py <jcc-backend> <jcc-objrun> <work folder> [first seed] [seeds]
 
 Makes modules of functions that each do one operation (arithmetic, a compare, a select, a cast, a
 shuffle, an insert or extract, an intrinsic) on vectors of random elements and length, or many in a
@@ -9,7 +9,7 @@ loop with more values than there are registers, or in one another's results, for
 processor with SSE2 alone, with SSSE3 and with SSE4.2, and a program that gives each of them numbers
 with the hard cases among them and prints what comes out. The interpreter says what is right; our code
 generator must print the same, with our optimizer before it and without, and so must LLVM when there is a clang of version 20 or later
-($UCC_LLVM_CLANG, ~/llvm20/bin/clang, or clang-20 or clang on PATH).
+($JCC_LLVM_CLANG, ~/llvm20/bin/clang, or clang-20 or clang on PATH).
 """
 import os
 import platform
@@ -684,7 +684,7 @@ def one_module(seed, level, backend, objrun, clang, work):
 
 def main():
     if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "AMD64"):
-        print("SKIPPED: ucc-objrun runs objects on Linux x86-64 only")
+        print("SKIPPED: jcc-objrun runs objects on Linux x86-64 only")
         return 0
     backend, objrun, work = sys.argv[1:4]
     first, count = int(sys.argv[4]) if len(sys.argv) > 4 else 1, int(sys.argv[5]) if len(sys.argv) > 5 else 2

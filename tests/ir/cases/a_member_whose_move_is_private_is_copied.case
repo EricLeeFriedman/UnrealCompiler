@@ -1,0 +1,95 @@
+// A class is given no move where a base or a member has one that the class may not use: private, or for a member protected. It is copied then,
+// and so is each of its parts. A friend moves it.
+int trace;
+void note(int digit) { trace = trace * 10 + digit; }
+struct Part {
+    Part() {}
+    Part(const Part&) { note(1); }
+    Part& operator=(const Part&) {
+        note(3);
+        return *this;
+    }
+
+private:
+    Part(Part&&) { note(2); }
+    Part& operator=(Part&&) {
+        note(4);
+        return *this;
+    }
+    friend struct Friend;
+};
+struct Moves {
+    Moves() {}
+    Moves(const Moves&) { note(5); }
+    Moves(Moves&&) { note(6); }
+};
+struct Open {
+    Open() {}
+    Open(const Open&) { note(7); }
+
+protected:
+    Open(Open&&) { note(8); }
+};
+struct ByTemplate {
+    ByTemplate() {}
+    ByTemplate(const ByTemplate&) { note(9); }
+
+private:
+    template <class T>
+    ByTemplate(T&&) {}
+};
+struct Holds {
+    Moves first;
+    Part m;
+};
+struct Derives : Part {};
+struct Elements {
+    Part m[2];
+};
+struct Defaults {
+    Part m;
+    Defaults() {}
+    Defaults(const Defaults&) = default;
+    Defaults(Defaults&&) = default;
+};
+struct Friend {
+    Part m;
+};
+struct HoldsOpen {
+    Open m;
+};
+struct DerivesOpen : Open {};
+struct HoldsByTemplate {
+    ByTemplate m;
+};
+template <class T>
+int moved() {
+    trace = 0;
+    T a;
+    T b(static_cast<T&&>(a));
+    return trace;
+}
+template <class T>
+int assigned() {
+    trace = 0;
+    T a;
+    T b;
+    b = static_cast<T&&>(a);
+    return trace;
+}
+
+int run() {
+    int wrong = 0;
+    if (moved<Holds>() != 51) wrong |= 1;
+    if (moved<Derives>() != 1) wrong |= 2;
+    if (moved<Elements>() != 11) wrong |= 4;
+    if (moved<Defaults>() != 1) wrong |= 8;
+    if (moved<Friend>() != 2) wrong |= 16;
+    if (moved<HoldsOpen>() != 7) wrong |= 32;
+    if (moved<DerivesOpen>() != 8) wrong |= 64;
+    if (moved<HoldsByTemplate>() != 9) wrong |= 128;
+    if (assigned<Elements>() != 33) wrong |= 256;
+    if (assigned<Derives>() != 3) wrong |= 512;
+    if (assigned<Friend>() != 4) wrong |= 1024;
+    return wrong;
+}

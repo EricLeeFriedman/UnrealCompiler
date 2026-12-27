@@ -55,7 +55,7 @@ is split, and the bisector then reports the module and says so.
 
 ```sh
 python3 tools/backend/bisect_backends.py --work /tmp/bisect --good llvm-O2 --bad ours \
-    --runner "build/release/bin/ucc-objrun {objects}"  a.ll b.ll c.ll
+    --runner "build/release/bin/jcc-objrun {objects}"  a.ll b.ll c.ll
 ```
 
 A build with every module from the reference backend (`--good`) works, and one with every module
@@ -111,7 +111,7 @@ python tools/backend/hybrid.py bisect --ours 10% --check "python tools/bench/ful
 ```sh
 python3 tools/backend/fuzz.py setup --tools ~/fuzz-tools
 python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good llvm-O2 --bad ours-opt \
-    --seconds 3600 --ucc-frontend build/bin/ucc-frontend
+    --seconds 3600 --jcc-frontend build/bin/jcc-frontend
 ```
 
 `setup` fetches and builds Csmith and YARPGen at the commits pinned in `fuzz.py`. `run` makes
@@ -120,7 +120,7 @@ made again from its generator and seed. Both generators make C programs with no 
 behaviour that print a checksum of their variables.
 
 Each program is compiled once to a module for `x86_64-pc-windows-msvc`, by clang with LLVM's
-passes off, and with `--ucc-frontend` by our frontend as well, so a backend fault is not confused
+passes off, and with `--jcc-frontend` by our frontend as well, so a backend fault is not confused
 with a frontend one. Each module is built by both backends, both programs run, and they must
 print the same. Off Windows the modules are retargeted to the host and linked there, as the
 conformance suites do; with `--runner`, or when one of the backends is `ours`, the objects are

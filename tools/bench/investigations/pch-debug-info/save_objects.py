@@ -3,7 +3,7 @@ overwrites them. usage: save_objects.py <outdir> [cache dir]
 """
 import json, os, shutil, sys
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".."))
-cache = sys.argv[2] if len(sys.argv) > 2 else os.path.join(REPO, "bench-results", "quick-cache", "ucc")
+cache = sys.argv[2] if len(sys.argv) > 2 else os.path.join(REPO, "bench-results", "quick-cache", "jcc")
 out = sys.argv[1]; os.makedirs(out, exist_ok=True)
 cap = json.load(open(os.path.join(cache, "capture.json")))
 n = 0

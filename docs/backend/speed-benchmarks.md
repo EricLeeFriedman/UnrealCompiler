@@ -90,7 +90,7 @@ How the program keeps its numbers honest:
   give the same checksum, on every compiler.
 
 `python build.py test bench.data` checks the answers at 1% of the size: built by the host
-compiler, as a Windows `-O2` object under `ucc-objrun`, and as LLVM IR under the interpreter. The
+compiler, as a Windows `-O2` object under `jcc-objrun`, and as LLVM IR under the interpreter. The
 expected checksums are in `tests/bench/data_bench.scale1.txt`.
 
 ### `vector`
@@ -137,7 +137,7 @@ options and writes the same JSON as `data`. Two things differ:
 
 To build it, copy `tests/bench/ue_core` to `Engine/Source/Programs/UeCoreBench` in the engine tree
 and build the `UeCoreBench` target for Win64 Development with each compiler
-([ubt-compiler-ucc.md](../ubt-compiler-ucc.md) for ours). The program is
+([ubt-compiler-jcc.md](../ubt-compiler-jcc.md) for ours). The program is
 `Engine/Binaries/Win64/UeCoreBench.exe`.
 
 The engine's build picks the compiler: `Build.bat UeCoreBench Win64 Development` for MSVC, and
@@ -339,7 +339,7 @@ What this says:
 `tools/backend/data_bench_linux.py` runs `data` as each backend makes it under the object runner, on any
 Linux machine, in under a minute, and with `--program vector` the other. On 2026-12-23 our unoptimized code took 5.9 times as long as LLVM `-O2`'s
 on the counted kernels. [optimizer.md](optimizer.md#where-the-time-goes) has the table and what it says.
-With `--ucc-frontend` our backend gets the module that our own frontend writes. Use it before a change is called measured: the two
+With `--jcc-frontend` our backend gets the module that our own frontend writes. Use it before a change is called measured: the two
 modules differ, and what a build runs is ours.
 
 On `vector` our optimized code took 1.25 times as long as LLVM `-O2`'s on 2026-12-23, and 1.03 on 2026-12-24 once

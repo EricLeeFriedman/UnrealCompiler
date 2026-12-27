@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-r"""Tests ucc-objrun, the loader that runs Windows x64 objects on Linux x86-64.
+r"""Tests jcc-objrun, the loader that runs Windows x64 objects on Linux x86-64.
 
-    python3 tests/objrun/objrun_test.py <ucc-objrun> [--clang clang] [--backend ucc-backend] [NAME ...]
+    python3 tests/objrun/objrun_test.py <jcc-objrun> [--clang clang] [--backend jcc-backend] [NAME ...]
 
 Each case is a small program with the output it must give. clang compiles it for
 x86_64-pc-windows-msvc, without optimization and with (-O2), against the small C library headers
-the conformance suites use, and ucc-objrun runs the objects. The expected text is written out
+the conformance suites use, and jcc-objrun runs the objects. The expected text is written out
 here, not taken from another run: it is what the program prints on Windows.
 
 Each case is then run twice more with no object at all: clang writes the module as LLVM IR text,
-and ucc-objrun runs that with the backend's interpreter (src/backend/interp.cpp). With --backend, our
+and jcc-objrun runs that with the backend's interpreter (src/backend/interp.cpp). With --backend, our
 own backend makes the objects of the same modules as well.
 
 Prints "SKIPPED: ..." where there is nothing to test with (another host, or no clang).
@@ -271,7 +271,7 @@ case("a_fault_names_its_function", r"""
 #include <stdio.h>
 static int __attribute__((noinline)) read_through(volatile int* p) { return *p; }
 int main(void) { printf("before\n"); return read_through(0); }
-""", status=-11, stdout="before\n", stderr="ucc-objrun: SIGSEGV in read_through+0x")
+""", status=-11, stdout="before\n", stderr="jcc-objrun: SIGSEGV in read_through+0x")
 
 case("recursion_ten_thousand_deep", r"""
 #include <stdio.h>
@@ -728,10 +728,10 @@ sha256msg2 0125c567 89ac6def 58fbe45f 31bc9108
 
 case("abort_ends_by_its_signal", "#include <stdlib.h>\n#include <stdio.h>\nint main(void) { printf(\"flushed\\n\"); abort(); }\n", status=-6, stdout="flushed\n")
 
-case("an_undefined_symbol_is_refused", "int missing_function(int);\nint main(void) { return missing_function(1); }\n", status=120, stderr="ucc-objrun: undefined symbol: missing_function")
+case("an_undefined_symbol_is_refused", "int missing_function(int);\nint main(void) { return missing_function(1); }\n", status=120, stderr="jcc-objrun: undefined symbol: missing_function")
 
 case("a_symbol_defined_twice_is_refused", {"main.c": "int twice = 1;\nint main(void) { return 0; }\n", "other.c": "int twice = 2;\n"}, status=120,
-     stderr="ucc-objrun: defined twice: twice")
+     stderr="jcc-objrun: defined twice: twice")
 
 # ---- exceptions ----
 
@@ -746,7 +746,7 @@ int main() {
 """}, stdout="~0\n~1\n~2\n~9\ncaught 42\n", unwinds=True)
 
 case("an_uncaught_exception_is_reported", {"main.cpp": "namespace app { struct Error { int code; }; }\nint main() { throw app::Error{3}; }\n"}, status=121,
-     stderr="ucc-objrun: an uncaught C++ exception ended the program: struct app::Error")
+     stderr="jcc-objrun: an uncaught C++ exception ended the program: struct app::Error")
 
 case("catches_choose_by_type", {"main.cpp": r"""
 #include <stdio.h>
@@ -1022,7 +1022,7 @@ int main() {
     try { try { Bad b; } catch (int v) { printf("alone it is caught: %d\n", v); } Bad b; raise(); } catch (...) { puts("caught?"); }
     return 0;
 }
-"""}, status=-6, stdout="start\nalone it is caught: 2\n", stderr="ucc-objrun: std::terminate was called", unwinds=True)
+"""}, status=-6, stdout="start\nalone it is caught: 2\n", stderr="jcc-objrun: std::terminate was called", unwinds=True)
 
 case("nothing_to_throw_again", {"main.cpp": "#include <stdio.h>\nint main() { puts(\"a\"); try { throw; } catch (...) { puts(\"b\"); } }\n"}, status=-6, stdout="a\n", stderr="std::terminate", unwinds=True)
 
@@ -1390,7 +1390,7 @@ still works 2
 """, unwinds=True)
 
 case("an_uncaught_structured_exception_is_reported", {"main.c": "void RaiseException(unsigned long, unsigned long, unsigned long, void*);\nint main(void) { RaiseException(0xE0001234, 0, 0, 0); return 0; }\n"}, status=121,
-     stderr="ucc-objrun: an uncaught structured exception 0xE0001234 ended the program, raised in main+0x", unwinds=True)
+     stderr="jcc-objrun: an uncaught structured exception 0xE0001234 ended the program, raised in main+0x", unwinds=True)
 
 case("local_unwind_runs_the_finally_blocks_it_leaves", {"main.c": r"""
 #include <stdio.h>
@@ -1715,7 +1715,7 @@ def run_case(objrun, clang, name, level, folder, interpreted=False, backend=None
             module, obj = obj, os.path.join(folder, file + ".obj")
             built = subprocess.run([backend, "compile", module, "-o", obj], cwd=folder, capture_output=True, text=True)
             if built.returncode != 0:
-                return f"ucc-backend: {built.stderr}"
+                return f"jcc-backend: {built.stderr}"
         objects.append(obj)
     command = [objrun] + (["--entry", entry] if entry else []) + objects + (["--", *arguments] if arguments else [])
     try:
@@ -1747,7 +1747,7 @@ def main():
         sys.exit(__doc__)
     objrun, only = os.path.abspath(arguments[0]), arguments[1:]
     if not (sys.platform.startswith("linux") and os.uname().machine == "x86_64"):
-        print("SKIPPED: ucc-objrun runs on Linux x86-64")
+        print("SKIPPED: jcc-objrun runs on Linux x86-64")
         return 0
     if not shutil.which(clang):
         print(f"SKIPPED: no {clang} to make Windows objects with")

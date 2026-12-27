@@ -434,7 +434,7 @@ enum : u32 {
 
 // Decl::reserved, in its high bits: the access a member is declared with in its class (0 outside a class),
 // and of a Function, FunctionTemplate, Var or Field whether it is declared with C linkage.
-// The low bits are ucc-parse's notes.
+// The low bits are jcc-parse's notes.
 inline constexpr u8 kDeclPrivate = 1 << 4;
 inline constexpr u8 kDeclProtected = 2 << 4;
 inline constexpr u8 kDeclPublic = 3 << 4;
@@ -644,6 +644,10 @@ struct Parser {
     u32 extra_qualified_count;
     u32 declares_nothing[64];  // "int;", "typedef struct A {};": the first tokens, the first of them
     u32 declares_nothing_count;
+    u32 unqualified_friends[64];  // "friend class B;" of a B outside the innermost namespace: the names
+    u32 unqualified_friend_count;
+    u32 exported_declarations[64];  // "extern template struct __declspec(dllexport) A<int>;": the "extern"s
+    u32 exported_declaration_count;
     u32 has_reference_parameters;  // ... a template parameter that is a reference, "template <const int& R>"
     u32 longest_text;   // no string literal of the program has more characters than this (with the adjacent ones it is written in)
     u32 c_linkage;      // > 0: inside extern "C" (in C, everywhere)

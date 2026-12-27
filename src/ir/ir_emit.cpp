@@ -18961,6 +18961,39 @@ static void made_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     if (kind == TypeKind::Record || (kind == TypeKind::Array && !(canonical_type(s, type).flags & kTypeIncomplete))) made_part(e, to, bits / 8, type & ~kQualMask);
 }
 
+// The elements of an array that a list makes, counted, so that an exception ends those that are whole. They are listed once, before
+// the first: what an element's initializer makes is listed above them and so ended first, as clang does. `element` may be an array
+// itself; the count is of objects, `each` of them in an element. No slot: nothing is to be ended.
+struct ElementsMade {
+    Str slot;
+    u64 each;
+};
+
+static ElementsMade elements_begin(Emit* e, Str array, QualType element) {
+    ElementsMade made = {};
+    made.each = 1;
+    for (u32 steps = 0; steps < 8 && canonical_type(e->s, element).kind == TypeKind::Array; ++steps) {
+        made.each *= canonical_type(e->s, element).b;
+        element = canonical_type(e->s, element).a;
+    }
+    element &= ~kQualMask;
+    if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr || !needs_destruction(e->s, element, 0)) return made;
+    const Str slot = temp_slot(e, 8, 8);
+    if (e->why != nullptr) return made;
+    ensure_block(e);
+    putf(e->out, "  store i64 0, ptr %.*s, align 8\n", S(slot));
+    made_part(e, array, 0, element, slot);
+    made.slot = slot;
+    return made;
+}
+
+// The first `count` objects are made.
+static void elements_made(Emit* e, const ElementsMade& made, u64 count) {
+    if (made.slot.len == 0 || e->why != nullptr) return;
+    ensure_block(e);
+    putf(e->out, "  store i64 %llu, ptr %.*s, align 8\n", static_cast<unsigned long long>(count), S(made.slot));
+}
+
 void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_size) {
     if (count > 64) {
         ensure_block(e);
@@ -19045,8 +19078,9 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
     }
     u64 index = 0;
     const u32 parts = e->temp_count;
+    const ElementsMade made = elements_begin(e, to, c.a);
     const auto element_made = [&]() {
-        if (e->m->unwind && index < c.b) made_part(e, to, index * element_size, c.a & ~kQualMask);
+        if (index < c.b) elements_made(e, made, (index + 1) * made.each);
         ++index;
     };
     auto element_from = [&](u32 item) {
@@ -19130,7 +19164,7 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             literal_for_array(e, item, c.a) == 0) {
             // A row with its braces left out: its elements are the items from here on ("int a[2][3] = { 1, 2, 3, 4 }").
             next = array_items_into(e, item, offset_address(e, to, index * element_size), c.a, true);
-            ++index;
+            element_made();
             continue;
         }
         if (p->nodes.data[item].kind == NodeKind::Designator && !elided && tok_is(s, p->nodes.data[item].tok, Tok::LSquare) && p->nodes.data[item].first != 0 &&
@@ -21257,6 +21291,9 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     u32 at = 0;
     u32 use = 0;
     const u32 parts = e->temp_count;
+    // (Elements of a list that lives on are its block's to end, one by one; the others are counted while they are made.)
+    ElementsMade listed = {};
+    if (is_class && !lives) listed = elements_begin(e, array, element);
     for (u32 i = 0; i < count && e->why == nullptr; ++i) {
         bool pack = p->nodes.data[nodes[i]].kind == NodeKind::Pack;
         u32 node = pack ? p->nodes.data[nodes[i]].first : nodes[i];
@@ -21279,10 +21316,8 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
                     made_part(e, place, 0, element, Str{}, kPartLasting);
                 } else if (lives) {
                     push_clean(e, place, element);
-                } else if (!lasting) {
-                    push_temp(e, place, element);
-                } else if (at + 1 < total) {
-                    made_part(e, array, size * at, element);
+                } else {
+                    elements_made(e, listed, at + 1);
                 }
             } else {
                 Val value = convert(e, rvalue_for(e, node, element), element, false);
@@ -21299,6 +21334,10 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     if (lasting) {
         parts_done(e, parts);
         end_static_member_temporary(e, array, type_array(s, element, total, false));
+    } else if (is_class && !lives) {
+        // (The elements end as the one array they are, before what was made to make them.)
+        parts_done(e, parts);
+        push_temp(e, array, type_array(s, element, total, false));
     }
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(array), S(made));
     Str after = offset_address(e, made, 8);
@@ -40860,8 +40899,9 @@ static void emit_constructor_closure(Module* m, u32 decl, IrStats* stats) {
 
 // The members of class `cls` (a class template's pattern, or a class inside one) in instance
 // `inst`, which this translation unit instantiates explicitly: each member function defined,
-// each static data member, and those of the classes inside it, as clang-cl makes them.
-static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth) {
+// each static data member, and those of the classes inside it, as clang-cl makes them. Not what is defined
+// only after `at`, the explicit instantiation: that is made where it is used, [temp.explicit]/11.
+static void instantiate_members(Module* m, const RecordLayout* layout, u32 at, u32 depth) {
     Sema* s = m->s;
     const Parser* p = s->p;
     u32 inst = layout->inst;
@@ -40883,7 +40923,7 @@ static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth
             if (cd.own_scope == 0 || depth > 8 || (cd.flags & kDeclSpecialization)) continue;
             Why why = Why::None;
             const RecordLayout* inner = layout_of(s, tag_key(s, child), inst, &why);
-            if (inner != nullptr && inner->decl != layout->decl) instantiate_members(m, inner, depth + 1);
+            if (inner != nullptr && inner->decl != layout->decl && inner->decl < at) instantiate_members(m, inner, at, depth + 1);
             continue;
         }
         if (cd.kind == DeclKind::Var) {
@@ -40892,6 +40932,7 @@ static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth
             // defined elsewhere, or by an explicit specialization, which is its own.)
             u32 outside = cd.init == 0 ? sema_template_member_definition(s, child) : 0;
             if (cd.init == 0 && outside == 0 && !has_specifier(s, child, Kw::inline_)) continue;
+            if (outside > at) continue;
             u32 made = outside != 0 && p->decls.data[outside].init != 0 ? outside : child;
             QualType type = decl_type(s, made, inst);
             if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) continue;
@@ -40904,7 +40945,7 @@ static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth
         // [temp.explicit]/10.)
         if (has_trailing_requires(s, child) && trailing_clause_holds(s, child, inst) != 1) continue;
         u32 definition = definition_of(s, child, inst);
-        if (!has_body(s, definition)) continue;
+        if (!has_body(s, definition) || definition > at) continue;
         bool added = false;
         m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
         if (added) m->wanted.push(Entity{definition, inst});
@@ -41017,7 +41058,7 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
         Why why = Why::None;
         const RecordLayout* layout = layout_of(s, p->decls.data[s->insts.data[here.inst].tmpl].target, here.inst, &why);
         if (layout == nullptr) continue;
-        instantiate_members(m, layout, 0);
+        instantiate_members(m, layout, here.decl, 0);
         if (class_is_exported(s, here.decl) || class_is_exported(s, layout->decl)) export_class_specials(m, layout_type(s, layout), stats, 0);
     }
     // A member function of a class template's instance, "template X<int>::X(const int&);".

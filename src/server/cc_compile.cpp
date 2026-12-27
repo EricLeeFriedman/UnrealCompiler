@@ -18,7 +18,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace uc::ucc {
+namespace uc::jcc {
 
 const char* const kCcBackendFlags[8] = {"--target=x86_64-pc-windows-msvc", "-msse4.2", "-mcx16", "-w", "-O2", "-ffunction-sections", "-fdata-sections",
                                         "-mno-incremental-linker-compatible"};
@@ -301,7 +301,7 @@ UC_ASSERT_PLAIN_DATA(Frontend);
 static bool frontend_init(Arena* arena, Frontend* f, bool place) {
     f->roots = push_struct_zero<Arena>(arena);
     if (place) arena_place_begin(kPchBase);
-    bool ok = arena_init(f->roots, {.reserve_size = megabytes(64), .name = "ucc roots"});
+    bool ok = arena_init(f->roots, {.reserve_size = megabytes(64), .name = "jcc roots"});
     if (ok) {
         f->session = push_struct_zero<PpSession>(f->roots);
         f->pp = push_struct_zero<Pp>(f->roots);
@@ -309,7 +309,7 @@ static bool frontend_init(Arena* arena, Frontend* f, bool place) {
         f->keywords = push_struct_zero<KeywordTable>(f->roots);
         f->keyword_arena = push_struct_zero<Arena>(f->roots);
         ok = pp_session_init(f->session) && pp_init(f->pp, f->session) &&
-             arena_init(f->keyword_arena, {.reserve_size = megabytes(64), .name = "ucc keywords"});
+             arena_init(f->keyword_arena, {.reserve_size = megabytes(64), .name = "jcc keywords"});
         if (ok) {
             keyword_table_init(f->keywords, f->session, f->keyword_arena);
             ok = parser_init(f->parser, f->keywords);
@@ -336,7 +336,7 @@ static void frontend_destroy(Frontend* f) {
 static void forget_module(Arena* arena, const CcSettings& settings, const CcCompile& cc, Str ll) {
     if (settings.keep_ir) return;
     os_delete_file(os_of(arena, ll));
-    os_delete_file(os_of(arena, concat(arena, cc.object, str_lit(".ucc.share"))));
+    os_delete_file(os_of(arena, concat(arena, cc.object, str_lit(".jcc.share"))));
 }
 
 // The LLVM step: clang compiles the module `ll` to the compile's object. True if it made it.
@@ -446,7 +446,7 @@ static i32 run_ours(Arena* arena, const CcSettings& settings, const CcCompile& c
     Str object = ok ? be::backend_object(backend, &error) : Str{};
     i32 code = 0;
     if (object.data != nullptr) {
-        Str tmp = concat(arena, cc.object, str_lit(".ucc.tmp"));
+        Str tmp = concat(arena, cc.object, str_lit(".jcc.tmp"));
         if (!os_write_file(os_of(arena, tmp), bytes_of(object)) || !os_replace_file(os_of(arena, tmp), os_of(arena, cc.object))) {
             os_delete_file(os_of(arena, tmp));
             code = kCcWriteFailed;
@@ -461,8 +461,8 @@ static i32 run_ours(Arena* arena, const CcSettings& settings, const CcCompile& c
         if (n) memcpy(report->function, error.function.data, n);
         report->function[n] = 0;
         if (settings.verbose || settings.backend == kCcBackendOursOnly)
-            errf("ucc: %s: our backend does not compile the module%s: %s%s%s\n", cc.source.data,
-                 settings.backend == kCcBackendOursOnly ? ", and UCC_BACKEND=ours-only does not let LLVM" : "; LLVM does", report->why,
+            errf("jcc: %s: our backend does not compile the module%s: %s%s%s\n", cc.source.data,
+                 settings.backend == kCcBackendOursOnly ? ", and JCC_BACKEND=ours-only does not let LLVM" : "; LLVM does", report->why,
                  n ? ", in " : "", report->function);
     }
     prof->backend_object_ns = since(&mark);
@@ -471,7 +471,7 @@ static i32 run_ours(Arena* arena, const CcSettings& settings, const CcCompile& c
     return code;
 }
 
-// Appends the compile's phase record to <object>.ucc.prof: one line of JSON, the format
+// Appends the compile's phase record to <object>.jcc.prof: one line of JSON, the format
 // docs/profiling.md describes. A split compile's two halves each add a line.
 static void write_profile(Arena* arena, const CcSettings& settings, const CcProfile& p, i32 code) {
     static const char* const kStages[] = {"whole", "ir", "llvm"};
@@ -496,7 +496,7 @@ static void write_profile(Arena* arena, const CcSettings& settings, const CcProf
     os_append_file(os_of(arena, concat(arena, p.object, str_from_cstr(kCcProfileSuffix))), {reinterpret_cast<const u8*>(line), static_cast<u64>(n)});
 }
 
-// The preprocessor's options for the compile `cc`, as tools/ucc-frontend sets them for one job.
+// The preprocessor's options for the compile `cc`, as tools/jcc-frontend sets them for one job.
 // False if clang-cl could not list the predefined macros.
 static bool compile_options(Arena* arena, const CcSettings& settings, const CcCompile& cc, PpOptions* options) {
     Str cwd = utf8_of(arena, os_cwd(arena));
@@ -586,8 +586,8 @@ static bool look_over_prefix(Arena* arena, const CcCompile& cc, Parser* parser) 
     Sema* sema = push_struct_zero<Sema>(arena);
     Arena* out = push_struct_zero<Arena>(arena);
     Arena* scratch = push_struct_zero<Arena>(arena);
-    bool ok = arena_init(out, {.reserve_size = gigabytes(4), .name = "ucc prefix module"}) &&
-              arena_init(scratch, {.reserve_size = gigabytes(4), .name = "ucc prefix scratch"}) && sema_init(sema);
+    bool ok = arena_init(out, {.reserve_size = gigabytes(4), .name = "jcc prefix module"}) &&
+              arena_init(scratch, {.reserve_size = gigabytes(4), .name = "jcc prefix scratch"}) && sema_init(sema);
     if (ok) {
         SemaOptions options = {};
         options.default_pack = cc.pack;
@@ -610,7 +610,7 @@ static bool write_image(Arena* arena, const CcSettings& settings, const CcCompil
     bool made = frontend_init(arena, &image, true);
     bool written = false;
     // (Where a sanitizer keeps its own memory at the image's addresses there is no image.)
-    if (made && !image.placed && settings.verbose) errf("ucc: %s: the image's addresses are taken\n", cc.source.data);
+    if (made && !image.placed && settings.verbose) errf("jcc: %s: the image's addresses are taken\n", cc.source.data);
     if (made && image.placed) {
         PpOptions prefix = options;
         prefix.forced_includes = {&header, 1};
@@ -691,7 +691,7 @@ CcImageState cc_refresh_pch_image(Arena* arena, const CcSettings& settings, Str 
 }
 
 // The last line of a split compile's module when its first half found that LLVM is to make the object (kCcBackendAuto).
-static const char kLlvmLine[] = "; ucc-backend: llvm\n";
+static const char kLlvmLine[] = "; jcc-backend: llvm\n";
 
 // What a compile's report says of an object that LLVM is to make.
 static void leave_to_llvm(CcBackendReport* report) {
@@ -712,7 +712,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     if (settings.stage == kCcStageLlvm) {
         // The second half: the module the first half left beside the object, with the share
         // step's decisions applied. None means clang-cl made the object in the first half.
-        Str ll = concat(arena, cc.object, str_lit(".ucc.ll"));
+        Str ll = concat(arena, cc.object, str_lit(".jcc.ll"));
         if (!os_file_exists(os_of(arena, ll))) return os_file_exists(os_of(arena, cc.object)) ? 0 : kCcLlvmFailed;
         since(&mark);
         CcShareApplied shared = cc_share_apply(cc.object, ll);
@@ -723,13 +723,13 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
                                                "the patched module cannot be written"};
             // An owner left unshared may drop functions other modules of the link now call: say so
             // whether verbose or not, so an undefined symbol at the link has its cause beside it.
-            errf("ucc: %s: the share step's decisions were not applied (%s); compiled unshared%s\n", cc.source.data, kWhy[shared.status],
+            errf("jcc: %s: the share step's decisions were not applied (%s); compiled unshared%s\n", cc.source.data, kWhy[shared.status],
                  shared.owned != 0 ? ", so the link may miss functions this module was to keep for it" : "");
         }
         if (settings.backend != kCcBackendLlvm) {
             Arena* module = push_struct_zero<Arena>(arena);
             Bytes read = {};
-            if (!arena_init(module, {.reserve_size = gigabytes(4), .name = "ucc module"}) || !os_read_file(module, os_of(arena, ll), &read, gigabytes(3)))
+            if (!arena_init(module, {.reserve_size = gigabytes(4), .name = "jcc module"}) || !os_read_file(module, os_of(arena, ll), &read, gigabytes(3)))
                 return kCcSetupFailed;
             // (os_read_file leaves one byte after the text, which our backend wants 16 zeros after.)
             memset(const_cast<u8*>(read.data) + read.size, 0, 1);
@@ -742,7 +742,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             mark = os_now_ns();
             if (code == 0) {
                 forget_module(arena, settings, cc, ll);
-                if (settings.verbose) errf("ucc: %s by our frontend: our backend %.1f ms\n", cc.source.data, (mark - started) / 1e6);
+                if (settings.verbose) errf("jcc: %s by our frontend: our backend %.1f ms\n", cc.source.data, (mark - started) / 1e6);
                 return 0;
             }
             if (code != kCcBackendRefused || settings.backend == kCcBackendOursOnly) return code;
@@ -750,7 +750,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
         bool made = run_llvm(arena, settings, cc, ll);
         prof->llvm_ns = since(&mark);
         if (!made) return kCcLlvmFailed;
-        if (settings.verbose) errf("ucc: %s by our frontend: LLVM %.1f ms\n", cc.source.data, (os_now_ns() - started) / 1e6);
+        if (settings.verbose) errf("jcc: %s by our frontend: LLVM %.1f ms\n", cc.source.data, (os_now_ns() - started) / 1e6);
         return 0;
     }
     PpOptions options = {};
@@ -800,12 +800,12 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             image_stamp = cc_pch_image_stamp(arena, pch);
             if (image_stamp != 0) {
                 image_path = concat(arena, pch, str_from_cstr(kCcPchImageSuffix));
-                // An image another build of ucc made (the package was upgraded, and UBT, which
+                // An image another build of jcc made (the package was upgraded, and UBT, which
                 // does not know of the image, kept the PCH) is made again by the first compile
                 // that finds it, once, rather than every compile reading the header itself.
                 CcImageState state = refresh_image(arena, settings, pch, image_path, image_stamp);
                 if (state == kCcImageRemade || state == kCcImageFailed)
-                    errf("ucc: %s was made by another build of ucc; %s\n", image_path.data,
+                    errf("jcc: %s was made by another build of jcc; %s\n", image_path.data,
                          state == kCcImageRemade ? "made it again for this one" : "it could not be made again, so compiles read the header");
             }
         }
@@ -821,7 +821,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     u64 predefined = os_now_ns();
     prof->pch_image_ns = since(&mark);
 
-    // The frontend, set up as tools/ucc-frontend sets it up for one job, at the image's addresses
+    // The frontend, set up as tools/jcc-frontend sets it up for one job, at the image's addresses
     // when it is to read one.
     Frontend front = {};
     bool use_image = !creates_pch && image_path.len != 0;
@@ -830,15 +830,15 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     Arena* out_arena = push_struct_zero<Arena>(arena);
     Arena* scratch = push_struct_zero<Arena>(arena);
     Sema* sema = push_struct_zero<Sema>(arena);
-    if (!arena_init(out_arena, {.reserve_size = gigabytes(4), .name = "ucc module"}) ||
-        !arena_init(scratch, {.reserve_size = gigabytes(4), .name = "ucc scratch"}) || !sema_init(sema))
+    if (!arena_init(out_arena, {.reserve_size = gigabytes(4), .name = "jcc module"}) ||
+        !arena_init(scratch, {.reserve_size = gigabytes(4), .name = "jcc scratch"}) || !sema_init(sema))
         return kCcSetupFailed;
     PpSession* session = front.session;
     Pp* pp = front.pp;
     Parser* parser = front.parser;
     bool parsed = false;
     u32 prefix_decls = 0;
-    if (use_image && !front.placed && settings.verbose) errf("ucc: %s: the image's addresses are taken\n", cc.source.data);
+    if (use_image && !front.placed && settings.verbose) errf("jcc: %s: the image's addresses are taken\n", cc.source.data);
     if (use_image && front.placed) {
         PpOptions prefix = options;
         prefix.prefix_only = true;
@@ -849,16 +849,16 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
         if (torn) {
             // (The mapping failed half way, and the placed arenas with it: a frontend of its own,
             // anywhere, reads the header itself. The lost ranges stay with the process.)
-            if (settings.verbose) errf("ucc: %s: %s could not be mapped\n", cc.source.data, image_path.data);
+            if (settings.verbose) errf("jcc: %s: %s could not be mapped\n", cc.source.data, image_path.data);
             front = {};
             if (!frontend_init(arena, &front, false)) return kCcSetupFailed;
             session = front.session;
             pp = front.pp;
             parser = front.parser;
         }
-        else if (settings.verbose && !front.from_image) errf("ucc: %s: %s is not an image for this compile\n", cc.source.data, image_path.data);
+        else if (settings.verbose && !front.from_image) errf("jcc: %s: %s is not an image for this compile\n", cc.source.data, image_path.data);
         if (front.from_image) {
-            // (Then the rest, as tools/ucc-frontend goes on from a precompiled prefix. The image's
+            // (Then the rest, as tools/jcc-frontend goes on from a precompiled prefix. The image's
             // directory listings are from when the PCH was made, before the actions between it
             // and this compile wrote their headers.)
             file_tree_forget_listings(&session->tree);
@@ -884,7 +884,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
         parsed = parse_translation_unit_tokens(parser);
         prof->parse_ns += since(&mark);
         if (pch_prefix && parsed && pp->error_count == 0 && parser->error_count == 0) {
-            // (Then the rest, as tools/ucc-frontend goes on from a precompiled prefix.)
+            // (Then the rest, as tools/jcc-frontend goes on from a precompiled prefix.)
             prefix_decls = parser->decls.count;
             options.prefix_only = false;
             if (!pp_enter_main(pp, options)) return kCcErrors;
@@ -896,20 +896,20 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
         }
     }
     // (The preprocessor's warnings, -Wundef's: clang-cl says them.)
-    const bool warned = parsed && pp->warning_count != 0 && !str_eq(utf8_of(arena, os_getenv(arena, "UCC_CHECK")), str_lit("off"));
+    const bool warned = parsed && pp->warning_count != 0 && !str_eq(utf8_of(arena, os_getenv(arena, "JCC_CHECK")), str_lit("off"));
     if (!parsed || pp->error_count != 0 || parser->error_count != 0 || warned) {
-        if (settings.verbose) errf("ucc: %s: %u errors in our frontend\n", cc.source.data, pp->error_count + parser->error_count);
+        if (settings.verbose) errf("jcc: %s: %u errors in our frontend\n", cc.source.data, pp->error_count + parser->error_count);
         for (u32 i = 0; settings.verbose && i < pp->diags.count && i < 20; ++i) {
             Str file = {};
             u32 line = 0;
             pp_presumed(pp, pp->diags.data[i].loc, &file, &line);
-            errf("ucc:   %.*s(%u): %.*s\n", static_cast<int>(file.len), file.data, line, static_cast<int>(pp->diags.data[i].message.len), pp->diags.data[i].message.data);
+            errf("jcc:   %.*s(%u): %.*s\n", static_cast<int>(file.len), file.data, line, static_cast<int>(pp->diags.data[i].message.len), pp->diags.data[i].message.data);
         }
         for (u32 i = 0; settings.verbose && i < parser->diags.count && i < 20; ++i) {
             Str file = {};
             u32 line = 0;
             parse_token_place(parser, parser->diags.data[i].tok, &file, &line);
-            errf("ucc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, parser->diags.data[i].message);
+            errf("jcc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, parser->diags.data[i].message);
         }
         return kCcErrors;
     }
@@ -919,8 +919,8 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     sema_options.vtordisp = cc.vtordisp;
     sema_options.warnings = cc.warnings;
     sema_options.warnings_more = cc.warnings_more;
-    // UCC_CHECK: which code is checked after it is generated; unset, what source files have.
-    const Str check = utf8_of(arena, os_getenv(arena, "UCC_CHECK"));
+    // JCC_CHECK: which code is checked after it is generated; unset, what source files have.
+    const Str check = utf8_of(arena, os_getenv(arena, "JCC_CHECK"));
     sema_options.source_files_only = str_eq(check, str_lit("all")) ? 0u : 1u;
     sema_options.main_file = cc.source;
     sema_options.mark_defaulted_values = 1;
@@ -940,7 +940,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     Arena* share_index = nullptr;
     if (settings.stage == kCcStageIr && !creates_pch) {
         share_index = push_struct_zero<Arena>(arena);
-        if (!arena_init(share_index, {.reserve_size = gigabytes(1), .name = "ucc share index"})) return kCcSetupFailed;
+        if (!arena_init(share_index, {.reserve_size = gigabytes(1), .name = "jcc share index"})) return kCcSetupFailed;
         ir_options.share_index = share_index;
     }
     IrStats stats = {};
@@ -951,19 +951,19 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     prof->generated = stats.generated;
     if (has_line_starting(module, "; not generated")) {
         if (settings.verbose) {
-            errf("ucc: %s: %u of %u functions generated\n", cc.source.data, stats.generated, stats.functions);
+            errf("jcc: %s: %u of %u functions generated\n", cc.source.data, stats.generated, stats.functions);
             // (Each one left out, and why: the module's "; not generated" lines.)
             const char* prefix = "; not generated";
             u64 n = strlen(prefix);
             for (u64 at = 0; at < module.len;) {
                 const void* nl = memchr(module.data + at, '\n', module.len - at);
                 u64 end = nl ? static_cast<u64>(static_cast<const char*>(nl) - module.data) : module.len;
-                if (end - at >= n && memcmp(module.data + at, prefix, n) == 0) errf("ucc:   %.*s\n", static_cast<int>(end - at), module.data + at);
+                if (end - at >= n && memcmp(module.data + at, prefix, n) == 0) errf("jcc:   %.*s\n", static_cast<int>(end - at), module.data + at);
                 at = end + 1;
             }
         }
         // (With keep_ir, the module is left for a look at what is missing.)
-        if (settings.keep_ir) os_write_file(os_of(arena, concat(arena, cc.object, str_lit(".ucc.ll"))), bytes_of(module));
+        if (settings.keep_ir) os_write_file(os_of(arena, concat(arena, cc.object, str_lit(".jcc.ll"))), bytes_of(module));
         return kCcIncomplete;
     }
     // Sema's checks, which generating code does not run. A file they say anything of goes to clang-cl, which
@@ -972,7 +972,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     if (!str_eq(check, str_lit("off"))) {
         sema_check(sema, scratch);
         const u64 checked_ns = since(&mark);
-        if (settings.verbose) errf("ucc: %s: checked in %.1f ms, %u to report\n", cc.source.data, checked_ns / 1e6, sema->diags.count);
+        if (settings.verbose) errf("jcc: %s: checked in %.1f ms, %u to report\n", cc.source.data, checked_ns / 1e6, sema->diags.count);
         // (What each is: clang-cl says it in its own words, or nothing where we are wrong.)
         for (u32 i = 0; settings.verbose && i < sema->diags.count && i < 20; ++i) {
             const SemaDiag& diag = sema->diags.data[i];
@@ -981,7 +981,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             // (A warning of what a macro writes is at the macro's use, as clang says it.)
             if (diag.severity == static_cast<u8>(DiagSeverity::Error)) parse_token_place(parser, diag.tok, &file, &line);
             else parse_token_use(parser, diag.tok, &file, &line);
-            errf("ucc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(diag.code)));
+            errf("jcc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(diag.code)));
         }
         prof->sema_ir_ns += checked_ns;
         if (sema->diags.count != 0) return kCcErrors;
@@ -990,7 +990,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
 
     // Beside the object. Not in the temporary folder, even under UBA, which keeps a process's
     // temporary files to itself: the LLVM step, another process, would not find it there.
-    Str ll = concat(arena, cc.object, str_lit(".ucc.ll"));
+    Str ll = concat(arena, cc.object, str_lit(".jcc.ll"));
     OsStr ll_path = os_of(arena, ll);
     // (Our own backend reads the module in memory: a file only if LLVM needs one after all.)
     const bool to_llvm = settings.backend == kCcBackendAuto && (pp_macro_is_on(pp, "UE_BUILD_SHIPPING") || pp_macro_is_on(pp, "UE_BUILD_TEST"));
@@ -1007,12 +1007,12 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     if (share_index != nullptr) {
         // The first half ends here: the module and its index, for the share step and the second.
         Str index = {reinterpret_cast<const char*>(share_index->base), arena_pos(share_index)};
-        bool written = os_write_file(os_of(arena, concat(arena, cc.object, str_lit(".ucc.share"))), bytes_of(index));
+        bool written = os_write_file(os_of(arena, concat(arena, cc.object, str_lit(".jcc.share"))), bytes_of(index));
         if (!written || (cc.depfile.len && !os_write_file(os_of(arena, cc.depfile), bytes_of(depfile_text)))) return kCcWriteFailed;
         os_write_stdout(bytes_of(includes_text));
         prof->write_ns = since(&mark);
         if (settings.verbose)
-            errf("ucc: %s by our frontend, to its module: predefines %.1f ms, preprocess and parse%s %.1f ms, sema and IR %.1f ms\n", cc.source.data,
+            errf("jcc: %s by our frontend, to its module: predefines %.1f ms, preprocess and parse%s %.1f ms, sema and IR %.1f ms\n", cc.source.data,
                  (predefined - started) / 1e6, front.from_image ? " from the image" : "", (parsed_at - predefined) / 1e6, (emitted - parsed_at) / 1e6);
         return 0;
     }
@@ -1061,7 +1061,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
         if (!os_write_file(os_of(arena, cc.pch), bytes_of(text))) return kCcWriteFailed;
     }
     if (settings.verbose)
-        errf("ucc: %s by our frontend: predefines%s %.1f ms, preprocess and parse%s %.1f ms, sema and IR %.1f ms, %s %.1f ms\n", cc.source.data,
+        errf("jcc: %s by our frontend: predefines%s %.1f ms, preprocess and parse%s %.1f ms, sema and IR %.1f ms, %s %.1f ms\n", cc.source.data,
              image_written ? " and image" : "", (predefined - started) / 1e6, from_image ? " from the image" : "", (parsed_at - predefined) / 1e6,
              (emitted - parsed_at) / 1e6, prof->object_bytes ? "our backend" : "LLVM", (done - emitted) / 1e6);
     return 0;
@@ -1075,4 +1075,4 @@ i32 cc_compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcBacke
     return code;
 }
 
-}  // namespace uc::ucc
+}  // namespace uc::jcc

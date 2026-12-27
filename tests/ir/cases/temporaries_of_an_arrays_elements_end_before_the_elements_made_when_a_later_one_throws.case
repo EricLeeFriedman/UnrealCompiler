@@ -1,0 +1,35 @@
+// When a later element of an array throws, the temporaries of the elements made so far end first, then the elements: in a local
+// array, the array behind a std::initializer_list, rows, and "new T[n]{...}".
+namespace std { template <class E> class initializer_list { const E* b; const E* e; public: initializer_list() : b(0), e(0) {} const E* begin() const { return b; } const E* end() const { return e; } }; }
+static int cnt;
+static int lim;
+static unsigned h;
+static void mix(int x) { h = h * 31u + x; }
+static void may(int x) { if (++cnt == lim) throw x; mix(x); }
+struct X {
+    int id;
+    X(int i) : id(i) { may(i); }
+    ~X() { mix(id + 1000); }
+};
+struct Tm {
+    int v;
+    Tm(int i) : v(i) { may(i); }
+    ~Tm() { mix(v + 2000); }
+};
+static X mk(int i, const Tm &) { return X(i); }
+static void take(std::initializer_list<X>) { may(5); }
+
+int run() {
+    h = 0;
+    for (lim = 1; lim < 14; ++lim) {
+        cnt = 0;
+        try { take({mk(1, Tm(10)), mk(2, Tm(20)), X(3)}); } catch (int e) { mix(e); }
+        cnt = 0;
+        try { X a[3] = {mk(1, Tm(10)), mk(2, Tm(20)), 3}; } catch (int e) { mix(e); }
+        cnt = 0;
+        try { X a[2][2] = {{mk(1, Tm(10)), mk(2, Tm(20))}, {mk(3, Tm(30)), mk(4, Tm(40))}}; } catch (int e) { mix(e); }
+        cnt = 0;
+        try { X *p = new X[3]{mk(1, Tm(10)), mk(2, Tm(20)), mk(3, Tm(30))}; delete[] p; } catch (int e) { mix(e); }
+    }
+    return (int)h;
+}

@@ -3,15 +3,15 @@
 
     compare_cost.py --clang CLANG [options] MODULE.ll ...
 
-Every module is compiled by `ucc-backend times`, which times each step of our backend, and by clang
-with the flags ucc.exe's LLVM step has (src/server/cc_compile.cpp), at -O0 and at -O2. A module our
+Every module is compiled by `jcc-backend times`, which times each step of our backend, and by clang
+with the flags jcc.exe's LLVM step has (src/server/cc_compile.cpp), at -O0 and at -O2. A module our
 backend does not compile is counted, with why, and left out of everything else. An argument @file
 stands for the paths in that file, one per line. docs/backend-testing.md, "What it costs", says how
 to read the report.
 
 CPU time. Ours is the time of the four steps in one process (reading and verifying the text,
-generating code, laying out the object, writing the file), as ucc.exe runs them in the frontend's
-process. LLVM's is the user and system time of the clang process that ucc.exe starts, and the same
+generating code, laying out the object, writing the file), as jcc.exe runs them in the frontend's
+process. LLVM's is the user and system time of the clang process that jcc.exe starts, and the same
 less what clang takes for an empty module (its start). Each is the best of --repeat runs. The
 machine should have nothing else to do, or the numbers are too high, ours as well as LLVM's.
 
@@ -20,7 +20,7 @@ Frames. For every function in both objects, the stack its prologue takes, from t
 The return address and space allocated while the function runs (alloca) are not in it.
 
 Options:
-    --backend EXE    ucc-backend (default: the one in build/)
+    --backend EXE    jcc-backend (default: the one in build/)
     --opt            our backend with its optimizer
     --levels L,...   LLVM's levels (default O0,O2)
     --repeat N       runs of each compile, the quickest counts (default 3)
@@ -154,7 +154,7 @@ def ours(args, module, out):
                        capture_output=True, encoding="utf-8", errors="replace")
     fields = r.stdout.rstrip("\n").split("\t")
     if r.returncode < 0 or len(fields) < 2:
-        return None, "ucc-backend ended with %d: %s" % (r.returncode, r.stderr.strip()[-300:]), ""
+        return None, "jcc-backend ended with %d: %s" % (r.returncode, r.stderr.strip()[-300:]), ""
     if fields[1] == "-":
         return None, fields[2], fields[3] if len(fields) > 3 else ""
     times = {step: float(us) / 1000 for step, us in zip(STEPS, fields[1:5])}
@@ -250,7 +250,7 @@ def report(args, results, refused, starts, out):
 def main(argv=None, out=sys.stdout):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--clang", required=True)
-    parser.add_argument("--backend", default=backends.default_ucc_backend())
+    parser.add_argument("--backend", default=backends.default_jcc_backend())
     parser.add_argument("--opt", action="store_const", const=["--opt"], default=[])
     parser.add_argument("--levels", default="O0,O2", type=lambda s: s.split(","))
     parser.add_argument("--repeat", type=int, default=3)
@@ -267,7 +267,7 @@ def main(argv=None, out=sys.stdout):
     for path in args.paths:
         modules += open(path[1:], encoding="utf-8").read().split("\n") if path.startswith("@") else [path]
     modules = [m for m in modules if m]
-    work = args.work or tempfile.mkdtemp(prefix="ucc-cost-")
+    work = args.work or tempfile.mkdtemp(prefix="jcc-cost-")
     os.makedirs(work, exist_ok=True)
     try:
         empty = os.path.join(work, "empty.ll")

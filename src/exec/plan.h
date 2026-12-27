@@ -1,4 +1,4 @@
-// The build plan: ucc-build's own input file, which any build system can write (docs/build-systems.md has the format).
+// The build plan: jcc-build's own input file, which any build system can write (docs/build-systems.md has the format).
 //
 // It is read into the same Graph as the action file of UBT's -WriteOutdatedActions (graph_load), and everything
 // after that is the same for both. A plan comes from code that people write to connect a build system, so a key that

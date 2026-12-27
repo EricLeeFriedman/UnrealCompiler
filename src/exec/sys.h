@@ -1,4 +1,4 @@
-// What ucc-build needs from the operating system beyond the driver's layer
+// What jcc-build needs from the operating system beyond the driver's layer
 // (server/os.h): whole files, a lock, and child processes whose output is captured.
 //
 // Paths and command lines are UTF-8 here and converted at the call. Windows is the product; the
@@ -93,7 +93,7 @@ Str program_data_dir(Arena* arena);
 // ---------------------------------------------------------------- locking
 
 // A mutex and a condition variable. All-zero is not usable: call the init function first. They
-// are never destroyed; ucc-build's live as long as the process.
+// are never destroyed; jcc-build's live as long as the process.
 struct Lock {
     u64 storage[8];
 };
@@ -201,7 +201,7 @@ constexpr u32 kWorkerStartTimeoutMs = 60 * 1000;
 bool worker_start(Spawner* spawner, Arena* arena, const SpawnDesc& desc, WorkerProcess* worker);
 // Has a running worker compile, and waits. True if it compiled the file: `*result` is then as spawn_and_wait
 // gives it. When false, `*result` is empty, and the worker may have ended (`running`).
-bool worker_run(WorkerProcess* worker, Arena* arena, ucc::Bytes request, SpawnResult* result);
+bool worker_run(WorkerProcess* worker, Arena* arena, jcc::Bytes request, SpawnResult* result);
 // Ends the worker, which has no compile, and waits for it.
 void worker_stop(WorkerProcess* worker);
 

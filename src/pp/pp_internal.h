@@ -43,6 +43,6 @@ bool pp_include_exists(Pp* pp, Str name, bool angled, bool next);
 // What clang answers for `__has_feature(name)` and its relatives; `builtin` is the PpName of
 // the built-in asked. Returns false, with *value 0, for a name the tables do not hold
 // (pp_features.cpp).
-bool pp_feature_lookup(u32 builtin, Str name, i64* value);
+bool pp_feature_lookup(u32 builtin, Str name, bool lang_c, i64* value);
 
 }  // namespace uc

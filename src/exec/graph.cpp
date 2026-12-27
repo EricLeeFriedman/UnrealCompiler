@@ -513,7 +513,7 @@ u32 graph_route_to_workers(Graph* graph, Slice<StrId> compilers, u32 min_compile
     auto takes = [&](const Action& a, StrId compiler) {
         return a.kind == ActionKind::Compile && a.route == Route::Spawn && a.command_path == compiler &&
                a.environment == 0 &&  // (a worker has the build's)
-               !starts_with(graph_str(graph, a.command_args), str_lit("--ucc-"));
+               !starts_with(graph_str(graph, a.command_args), str_lit("--jcc-"));
     };
     u32 most = 0;
     for (StrId compiler : compilers) {
@@ -573,7 +573,7 @@ static StrId with_suffix(Graph* graph, StrId args, Str suffix) {
 }
 
 u32 graph_share_pch_debug_info(Graph* graph) {
-    const Str extra = str_lit(ucc::kPchDebugInfoArg);
+    const Str extra = str_lit(jcc::kPchDebugInfoArg);
     u32 changed = 0;
     for (u32 i = 0; i < graph->actions.count; ++i) {
         if (!graph->compiles[i].creates_pch) continue;
@@ -784,7 +784,7 @@ u32 graph_split_for_sharing(Graph* graph, Slice<StrId> shims, u32 min_compiles) 
         Str object = object_output(graph, graph->actions[chosen[first[k]]]);
         put(&path, Str{object.data, object.len - path_leaf(object).len});
         put(&path, name);
-        put(&path, ".ucc-share.rsp");
+        put(&path, ".jcc-share.rsp");
         Str list_path = text_str(&path);
         Text list = {};
         text_init(&list, &graph->scratch);
@@ -816,7 +816,7 @@ u32 graph_split_for_sharing(Graph* graph, Slice<StrId> shims, u32 min_compiles) 
         share.command_path = c0.command_path;
         Text args = {};
         text_init(&args, &graph->scratch);
-        put(&args, "--ucc-share @\"");
+        put(&args, "--jcc-share @\"");
         put(&args, graph_str(graph, lists[k]));
         put(&args, "\"");
         share.command_args = strtab_intern(&graph->strings, text_str(&args));
@@ -829,7 +829,7 @@ u32 graph_split_for_sharing(Graph* graph, Slice<StrId> shims, u32 min_compiles) 
             u32 c = chosen[i];
             Action llvm = graph->actions[c];
             llvm.id = next_id++;
-            llvm.command_args = with_prefix(graph, "--ucc-stage=llvm", graph->actions[c].command_args);
+            llvm.command_args = with_prefix(graph, "--jcc-stage=llvm", graph->actions[c].command_args);
             llvm.dependency_list = {};
             llvm.flags &= static_cast<u8>(~(kActionRemote | kActionInUba));
             // (Most of a compile's time is LLVM's.)
@@ -837,7 +837,7 @@ u32 graph_split_for_sharing(Graph* graph, Slice<StrId> shims, u32 min_compiles) 
             llvm_of[c] = graph->actions.count + 1;
             graph->actions.push(llvm);
             Action* ir = &graph->actions[c];
-            ir->command_args = with_prefix(graph, "--ucc-stage=ir", ir->command_args);
+            ir->command_args = with_prefix(graph, "--jcc-stage=ir", ir->command_args);
             ir->cost_ms = ir->cost_ms / 5;
             ir->flags &= static_cast<u8>(~(kActionRemote | kActionInUba));
             ir->outputs = {};  // the LLVM half makes the object (and is what the history times by it)

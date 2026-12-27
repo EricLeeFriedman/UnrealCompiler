@@ -31,8 +31,8 @@ same bytes with and without them; run that check before suspecting them.
 - **What it does:** each C or C++ compile runs our frontend and then our own backend or the LLVM step
   ([below](#our-own-backend-in-place-of-llvm)). A compile our frontend cannot finish (an error, a function or initializer left out, a module LLVM rejects,
   a crash, or the time limit) is compiled by clang-cl instead.
-- **When it is on:** `frontend = 1` in `ucc.cfg` (the package's default).
-- **Turn it off:** `UCC_FRONTEND=0` for one build, or `frontend = 0`.
+- **When it is on:** `frontend = 1` in `jcc.cfg` (the package's default).
+- **Turn it off:** `JCC_FRONTEND=0` for one build, or `frontend = 0`.
 - **Effect on the output:** changes the objects (our code generation, not clang's).
 - **Risks:** correctness: any frontend miscompile. One link can hold objects from both frontends,
   so they must agree on names, layouts and inline functions; `tools/ir/compare_suite_*.py` check
@@ -44,7 +44,7 @@ same bytes with and without them; run that check before suspecting them.
 - **What it does:** a compile whose frontend and LLVM step pass 600 s of processor time (or four
   times that on the clock) is stopped and compiled by clang-cl.
 - **When it is on:** always on the frontend route.
-- **Turn it off:** raise `frontend_timeout_s` in `ucc.cfg`.
+- **Turn it off:** raise `frontend_timeout_s` in `jcc.cfg`.
 - **Effect on the output:** changes which compiler made an object, never the object our frontend
   would have made.
 - **Risks:** behaviour: on a slow or overloaded machine more files fall back, so two machines can
@@ -57,13 +57,13 @@ same bytes with and without them; run that check before suspecting them.
   parsing it.
 - **When it is on:** by default on the frontend route, on the machine that made the image and
   on remote agents, which read it from that machine.
-- **Turn it off:** `pch_image = 0` in `ucc.cfg`, or `UCC_NO_PCH_IMAGE=1`.
+- **Turn it off:** `pch_image = 0` in `jcc.cfg`, or `JCC_NO_PCH_IMAGE=1`.
 - **Effect on the output:** output-neutral. A compile's module is the same bytes with the image
   as without (checked on 179 sampled editor unity files).
 - **Risks:** correctness: an image used for a compile it does not fit (other predefines, packing,
   language, working folder, compiler build, or `__DATE__`/`__TIME__` in the header). Each of these
   is checked and falls back to text; a missed condition would be a silent wrong parse. Disk: over
-  3 GB for an editor build. After a package upgrade the images are the old build's: ucc-build,
+  3 GB for an editor build. After a package upgrade the images are the old build's: jcc-build,
   and otherwise the first compile that finds one, makes each again from the arguments the `.pch`
   lists, from the headers as they are then; a header changed without UBT compiling the PCH again
   would be read as changed, which a compile reading it as text does too.
@@ -80,7 +80,7 @@ same bytes with and without them; run that check before suspecting them.
   `__attribute__` words it writes, which sema otherwise looks for in every token and expression.
 - **When it is on:** in every compile that uses a precompiled header image; with debug information,
   only where the PCH's object describes the header's types (`pch_debug_info = 1`, the default).
-- **Turn it off:** with the image: `pch_image = 0` in `ucc.cfg`, or `UCC_NO_PCH_IMAGE=1`.
+- **Turn it off:** with the image: `pch_image = 0` in `jcc.cfg`, or `JCC_NO_PCH_IMAGE=1`.
 - **Effect on the output:** output-neutral. On 2,488 unity files put together from the
   editor's sources, each module is the same bytes as from the compiler without this, and on a sample of 42
   without the image too. `sema.pch` checks a small prefix with each such case. With debug information the
@@ -102,7 +102,7 @@ same bytes with and without them; run that check before suspecting them.
 - **What it does:** the PCH's object describes every class the header defines, and compiles that
   use the PCH only declare them (`-fpch-debuginfo` for clang-cl, the same in ours).
 - **When it is on:** `pch_debug_info = 1` (the package's default), in builds with debug info.
-- **Turn it off:** take `pch_debug_info` out of `ucc.cfg` (`install-toolchain.ps1 -NoPchDebugInfo`).
+- **Turn it off:** take `pch_debug_info` out of `jcc.cfg` (`install-toolchain.ps1 -NoPchDebugInfo`).
 - **Effect on the output:** changes the objects (debug sections only; code is the same).
 - **Risks:** behaviour: the debugger shows a type as incomplete if the PCH's object is not in the
   link. Correctness of the program: none. Binary size: objects and PDB input get smaller.
@@ -133,7 +133,7 @@ same bytes with and without them; run that check before suspecting them.
 - **Measured:** not measured on its own.
 
 ### Our compiler built from a recorded profile
-- **What it does:** the published `ucc.exe` is built twice: once to record which of its code runs while it compiles files of
+- **What it does:** the published `jcc.exe` is built twice: once to record which of its code runs while it compiles files of
   this repository, then again with clang laying out and inlining the code by that record (`tools/bench/pgo.py`).
 - **When it is on:** in every published package. `build.py` alone does not do it.
 - **Turn it off:** build with `python build.py --config release --lto`; nothing in a package can switch it.
@@ -150,45 +150,45 @@ same bytes with and without them; run that check before suspecting them.
   minimum) plus the instruction sets the compile asks for, with each function and variable in its
   own section. `__forceinline` and `noinline` are passed on as clang-cl passes them.
 - **When it is on:** always on the frontend route.
-- **Turn it off:** `UCC_FRONTEND=0` gives clang-cl's own flags from UBT.
+- **Turn it off:** `JCC_FRONTEND=0` gives clang-cl's own flags from UBT.
 - **Effect on the output:** changes the objects.
 - **Risks:** correctness: code that needs an instruction set UBT asks for and we do not pass on
   fails in the LLVM step (seen once with `_tpause`). Binary size: own-section functions let the
   linker drop what is unused.
 - **Measured:** [full-build.md](full-build.md).
 
-### Build order, job count and the memory brake (`ucc-build`)
+### Build order, job count and the memory brake (`jcc-build`)
 - **What it does:** runs every action of the build from one scheduler: costliest chain first,
   from the last build's times or from the size of each module, with a brake on memory.
-- **When it is on:** builds run through `ucc-build`, and CMake's through `ucc-ninja` ([ninja.md](ninja.md)).
-- **Turn it off:** `UCC_BUILD_DISABLE=1` gives UBT's own executor; for CMake, `CMAKE_MAKE_PROGRAM` set to Ninja.
+- **When it is on:** builds run through `jcc-build`, and CMake's through `jcc-ninja` ([ninja.md](ninja.md)).
+- **Turn it off:** `JCC_BUILD_DISABLE=1` gives UBT's own executor; for CMake, `CMAKE_MAKE_PROGRAM` set to Ninja.
 - **Effect on the output:** output-neutral: the same commands run, in another order
   (`compare_with_ubt.py`).
 - **Risks:** correctness: a missing dependency between two actions shows up as a race here where
   UBT's order happened to hide it. Behaviour and binary size: none.
 - **Measured:** [build-scheduler.md](build-scheduler.md).
 
-### ISPC files compiled once (`ucc-build`)
+### ISPC files compiled once (`jcc-build`)
 - **What it does:** UBT compiles each `.ispc` file twice, for its header and for its objects. One run
   writes both; the action for the objects only gives them a new time. Where the two runs stay apart,
   the header's gets `-O0`.
-- **When it is on:** builds run through `ucc-build`: one run in builds of 500 actions or more without
+- **When it is on:** builds run through `jcc-build`: one run in builds of 500 actions or more without
   agents, `-O0` in the others.
-- **Turn it off:** `ucc-build --no-ispc-once`, or `UCC_BUILD_DISABLE=1` for UBT's own executor.
+- **Turn it off:** `jcc-build --no-ispc-once`, or `JCC_BUILD_DISABLE=1` for UBT's own executor.
 - **Effect on the output:** output-neutral: the objects come from UBT's own arguments, and ISPC's
   headers do not depend on the optimisation level (45 of 45 the same).
 - **Risks:** correctness: a header that did depend on it would be the one the objects were made with.
   Behaviour: a module's C++ files start after its ISPC objects. Binary size: none.
 - **Measured:** [build-scheduler.md](build-scheduler.md#ispc-files-compiled-once).
 
-### Adaptive job count (`ucc-build`)
+### Adaptive job count (`jcc-build`)
 - **What it does:** starts more actions than one per physical core while the machine's CPU is less
   than 100% busy and memory is 10 points or more short of the memory brake, up to two per logical
   core, and closes slots again when memory gets close
   ([build-scheduler.md](build-scheduler.md#adaptive-job-count)).
-- **When it is on:** builds through `ucc-build` without `--jobs`, and through `ucc-ninja` without `-j`.
+- **When it is on:** builds through `jcc-build` without `--jobs`, and through `jcc-ninja` without `-j`.
 - **Turn it off:** `--jobs <n>` (`-j <n>`; fixed count), or `--max-jobs` no higher than `--jobs`; through
-  UBT, `UCC_BUILD_ARGS=--jobs <n>`.
+  UBT, `JCC_BUILD_ARGS=--jobs <n>`.
 - **Effect on the output:** output-neutral: the same commands, only started at other times.
 - **Risks:** correctness: the same as more jobs (a missing dependency shows up as a race sooner).
   Behaviour: more memory in use at once; a large file can still start in a slot above the floor
@@ -206,8 +206,8 @@ same bytes with and without them; run that check before suspecting them.
   What comes from a precompiled header's image is not checked at all in the compiles that use it: the compile that makes
   the header checks it, once.
   A `static_assert` in a header is always evaluated; one that is true is not looked at for other mistakes.
-- **When it is on:** every compile of ours through `ucc.exe`.
-- **Turn it off:** `UCC_CHECK=all` checks headers too. (`UCC_CHECK=off` checks nothing.)
+- **When it is on:** every compile of ours through `jcc.exe`.
+- **Turn it off:** `JCC_CHECK=all` checks headers too. (`JCC_CHECK=off` checks nothing.)
 - **Effect on the output:** output-neutral: it only decides which files are handed to clang-cl for their messages.
 - **Risks:** an error or warning in a header's code that code generation does not meet, a header template's instance
   included, is not reported. Nor is a wrong declaration in a system header. A plain `clang-cl` compile reports it.
@@ -221,7 +221,7 @@ same bytes with and without them; run that check before suspecting them.
 - **What it does:** in a link with at least three of our compiles, each inline function of ten
   lines or more that three or more modules define is generated in two owner modules
   (`weak_odr`) and kept only for inlining elsewhere (`available_externally`).
-- **When it is on:** only when asked: `UCC_BUILD_ARGS=--share-inline`, or `plan --share-inline`.
+- **When it is on:** only when asked: `JCC_BUILD_ARGS=--share-inline`, or `plan --share-inline`.
   Not with remote agents.
 - **Turn it off:** leave the option out.
 - **Effect on the output:** changes the objects (which objects hold each shared function). The
@@ -266,11 +266,11 @@ with the shared PCH image, cold code compiled without optimization, a fast path 
 files, per-module optimization tiers from UBT's settings, and functions of one module compiled on
 several threads.
 
-### One compiler process for many compiles (workers, `ucc-build`)
-- **What it does:** `ucc-build` keeps one process of our compiler per job and gives it one compile after another, in place of two
+### One compiler process for many compiles (workers, `jcc-build`)
+- **What it does:** `jcc-build` keeps one process of our compiler per job and gives it one compile after another, in place of two
   processes for each file.
-- **When it is on:** builds with our own backend (`backend` in `ucc.cfg`, or `UCC_BACKEND`) through `ucc-build` or `ucc-ninja`, with at least 100 compiles of ours and no agents.
-- **Turn it off:** `ucc-build --no-workers`; for `ucc-ninja`, Ninja in its place.
+- **When it is on:** builds with our own backend (`backend` in `jcc.cfg`, or `JCC_BACKEND`) through `jcc-build` or `jcc-ninja`, with at least 100 compiles of ours and no agents.
+- **Turn it off:** `jcc-build --no-workers`; for `jcc-ninja`, Ninja in its place.
 - **Effect on the output:** output-neutral: `exec.workers` compares objects, dependency files and log with and without.
 - **Risks:** correctness: something one compile leaves in the process could change the next one's object; every arena of a compile is
   given back, and a process whose compile did not succeed ends. Behaviour: a file with an error is tried once more. Binary size: none.
@@ -290,10 +290,10 @@ several threads.
 - **What it does:** our backend ([backend/codegen.md](backend/codegen.md)) makes the object from our
   frontend's module, in the same process and without writing the module to disk. LLVM makes the
   whole object when our backend does not compile the module.
-- **When it is on:** with `backend = auto`, which the package's `ucc.cfg` has, for every configuration but Shipping and Test; or
-  with `UCC_BACKEND=ours` or `ours-only` in the environment, for all.
-- **Turn it off:** `backend = llvm` in `ucc.cfg`, or `UCC_BACKEND=llvm` for one build. Unreal Build Tool rebuilds by itself.
-- **Effect on the output:** changes the objects (other code; with `auto` or `UCC_BACKEND_OPT=1` optimized by our own optimizer,
+- **When it is on:** with `backend = auto`, which the package's `jcc.cfg` has, for every configuration but Shipping and Test; or
+  with `JCC_BACKEND=ours` or `ours-only` in the environment, for all.
+- **Turn it off:** `backend = llvm` in `jcc.cfg`, or `JCC_BACKEND=llvm` for one build. Unreal Build Tool rebuilds by itself.
+- **Effect on the output:** changes the objects (other code; with `auto` or `JCC_BACKEND_OPT=1` optimized by our own optimizer,
   otherwise unoptimised whatever `/O` says).
 - **Risks:** correctness: any miscompile of ours; one link holds objects of both backends, which
   must agree on calls, unwinding and COMDATs. Behaviour: the program runs a little slower than LLVM `-O2`'s, and much slower

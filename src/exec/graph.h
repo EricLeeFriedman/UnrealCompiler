@@ -170,7 +170,7 @@ void graph_estimate_from_inputs(Graph* graph, Arena* scratch, u32 action);
 void graph_analyze(Graph* graph);
 
 // Gives every clang-cl compile that creates a PCH the argument that makes it write the debug
-// info of the PCH's types once, into the PCH's object file (ucc::kPchDebugInfoArg). The
+// info of the PCH's types once, into the PCH's object file (jcc::kPchDebugInfoArg). The
 // translation units that use the PCH then stop describing those types again, each in full,
 // which is a large part of their compile time; UBT already links the PCH's object file into
 // every module that uses it. Returns how many compiles have the argument. Call after
@@ -209,17 +209,17 @@ constexpr u32 kWorkerMinCompiles = 100;
 Str graph_clang_cl(const Graph* graph);
 
 // Hands every compile whose command is `clang_cl` to our frontend: the command becomes `shim`,
-// ucc-shim built with our frontend, with the same arguments. The shim compiles each C++ file to
+// jcc-shim built with our frontend, with the same arguments. The shim compiles each C++ file to
 // its object itself and gives everything else to the real clang-cl, which the caller names to it
-// in UCC_REAL_COMPILER (docs/packaging.md). Returns how many compiles were handed over.
+// in JCC_REAL_COMPILER (docs/packaging.md). Returns how many compiles were handed over.
 u32 graph_route_to_frontend(Graph* graph, Str clang_cl, Str shim);
 
 // Splits the compiles of each link that our frontend runs into their halves, with the share step
-// between them (ucc::cc_share, src/server/cc_share.h): each compile whose command is one of
-// `shims` (ucc.exe, or ucc-shim as --frontend routes to it) and whose object goes to links only,
-// one of them making a DLL or executable (the others import libraries), becomes `<shim> --ucc-stage=ir <its arguments>`; one action per link, after those,
-// runs `<shim> --ucc-share @<list>`, the list being written beside the link's first such
-// object (<link output's name>.ucc-share.rsp); and after that, `<shim> --ucc-stage=llvm <its arguments>` makes each object,
+// between them (jcc::cc_share, src/server/cc_share.h): each compile whose command is one of
+// `shims` (jcc.exe, or jcc-shim as --frontend routes to it) and whose object goes to links only,
+// one of them making a DLL or executable (the others import libraries), becomes `<shim> --jcc-stage=ir <its arguments>`; one action per link, after those,
+// runs `<shim> --jcc-share @<list>`, the list being written beside the link's first such
+// object (<link output's name>.jcc-share.rsp); and after that, `<shim> --jcc-stage=llvm <its arguments>` makes each object,
 // which the links then wait on. A link with fewer than `min_compiles` such compiles is left as
 // it is, as is a compile that creates a precompiled header. Relinks the graph and returns how
 // many links were split; 0 if a list cannot be written, with nothing changed.

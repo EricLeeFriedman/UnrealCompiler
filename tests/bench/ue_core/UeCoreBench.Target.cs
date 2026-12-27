@@ -1,5 +1,5 @@
 // The `ue-core` speed benchmark: a console program that links Unreal's Core module.
-// See docs/backend/speed-benchmarks.md in the UnrealCompiler repository.
+// See docs/backend/speed-benchmarks.md in the JCC repository.
 
 using UnrealBuildTool;
 using System.Collections.Generic;

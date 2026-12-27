@@ -15,7 +15,7 @@
   <PropertyGroup>
     <JccEnabled Condition="'$(JccEnabled)' == '' and '$(Platform)' == 'x64'">true</JccEnabled>
     <JccToolPath Condition="'$(JccToolPath)' == ''">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'Win64', 'toolchain', 'bin'))</JccToolPath>
-    <JccToolExe Condition="'$(JccToolExe)' == ''">ucc.exe</JccToolExe>
+    <JccToolExe Condition="'$(JccToolExe)' == ''">jcc.exe</JccToolExe>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(JccEnabled)' == 'true'">

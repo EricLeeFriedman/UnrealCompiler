@@ -1,6 +1,6 @@
 # The baseline code generator
 
-`ucc-backend compile module.ll -o module.obj` turns a module of [our IR](ir.md) into a Windows x64
+`jcc-backend compile module.ll -o module.obj` turns a module of [our IR](ir.md) into a Windows x64
 object, with no LLVM in it. It is the second half of our own backend, after [the optimizer](optimizer.md),
 and all of it when nothing is optimized (`/Od`): one pass over
 each function that chooses instructions, assigns registers and writes bytes together. The design
@@ -25,7 +25,7 @@ parts are, what is not generated yet, and how it is tested.
 | `coff.h`, `coff.cpp` | The object writer: sections, COMDATs, symbols, relocations, `.pdata` and `.xdata` |
 | `cg_debug.cpp`, `codeview.h`, `codeview.cpp`, `codeview_types.h`, `codeview_types.cpp`, `blake3.h`, `blake3.cpp`, `metadata.h`, `metadata.cpp` | [Debug information](#debug-information): the symbols, the types, the hash of a type, and reading the metadata nodes they come from |
 | `coro.h`, `coro.cpp` | Before all of it: coroutines made into ordinary functions ([coroutines.md](coroutines.md)) |
-| `compile.h`, `compile.cpp` | The steps in a row, as `ucc.exe` calls them when our backend makes the object ([the switch](../self-host.md#the-switch)); and the command: many modules in one run, each `module.ll -o object.obj` |
+| `compile.h`, `compile.cpp` | The steps in a row, as `jcc.exe` calls them when our backend makes the object ([the switch](../self-host.md#the-switch)); and the command: many modules in one run, each `module.ll -o object.obj` |
 
 ## Smaller and faster forms
 
@@ -256,7 +256,7 @@ nothing can have been stored since and the address is still in its register: it 
 
 **Generated twice.** A function in which registers that were lent to values turn out to be missing is generated again, with fewer
 lent, from instructions the first time has changed already. So what the analysis changes has to give the same code when it is run on
-its own result. `ucc-backend compile --twice` generates every function twice, and the tests compare the two objects.
+its own result. `jcc-backend compile --twice` generates every function twice, and the tests compare the two objects.
 
 **What may be in a register.** A value or variable that only the function itself uses keeps its
 callee-saved register: the unwinder brings those back to what they were at the call before it goes on.
@@ -299,7 +299,7 @@ Against LLVM's objects: the states and tables describe the same tries, handlers 
 
 The linker drops what a program doesn't use (`/OPT:REF`) and folds equal functions (`/OPT:ICF`) by COMDAT, and never looks inside
 a plain section. So with `/Gy`, which `/O1` and `/O2` have in them, every function gets a COMDAT of its own, and with `/Gw`
-every variable does (`sections_of_their_own`). `ucc-backend compile` has `--function-sections` and `--data-sections` for them.
+every variable does (`sections_of_their_own`). `jcc-backend compile` has `--function-sections` and `--data-sections` for them.
 
 - A COMDAT made for this holds one symbol, whose name it has, and no other object may have one of that name: only what may be
   dropped changes, not which copy is kept. Those the module already has stay as they are.
@@ -386,9 +386,9 @@ python3 tests/conformance/conformance.py run backend-torture --candidate ours --
     --cache ~/conformance-cache --out ours.json          # and with --mixed
 python3 tests/backend/encoder_test.py build/release/bin/encoder_forms
 python3 tools/backend/compare_objects.py --command compile \
-    --backend build/release/bin/ucc-backend --clang ~/llvm20/bin/clang tests/ir/cases/lambda*.ll
+    --backend build/release/bin/jcc-backend --clang ~/llvm20/bin/clang tests/ir/cases/lambda*.ll
 python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good llvm-O2 --bad ours \
-    --ucc-frontend build/release/bin/ucc-frontend --seconds 300
+    --jcc-frontend build/release/bin/jcc-frontend --seconds 300
 ```
 
 - **The encoder.** `tests/backend/encoder_forms.cpp` writes every instruction form the generator

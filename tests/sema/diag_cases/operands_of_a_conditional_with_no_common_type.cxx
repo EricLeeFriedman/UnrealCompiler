@@ -85,11 +85,11 @@ void some(bool c) {
     c ? f : nullptr;
 }
 // (An explicit conversion function to a reference is none here: one way alone is left, by Made's constructor.)
-struct Plain {
-    Plain();
+struct Unadorned {
+    Unadorned();
 };
 struct Made {
-    Made(const Plain&);
-    explicit operator Plain&() const;
+    Made(const Unadorned&);
+    explicit operator Unadorned&() const;
 };
-void one_way(bool c, Made m, Plain p) { c ? m : p; }
+void one_way(bool c, Made m, Unadorned p) { c ? m : p; }

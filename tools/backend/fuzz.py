@@ -3,7 +3,7 @@ r"""Random C programs through two backends, compared (docs/backend-bisect.md).
 
     python3 tools/backend/fuzz.py setup --tools <dir>
     python3 tools/backend/fuzz.py run --tools <dir> --work <dir> --good llvm-O2 --bad llvm-O0 \
-        [--seconds N | --count N] [--seed N] [--generator csmith|yarpgen|both] [--ucc-frontend <exe>]
+        [--seconds N | --count N] [--seed N] [--generator csmith|yarpgen|both] [--jcc-frontend <exe>]
     python3 tools/backend/fuzz.py check --tools <dir> --work <dir> --good ... --bad ... <program.c> [more.c]
 
 `setup` fetches Csmith and YARPGen at the commits pinned below and builds them (git, cmake and a
@@ -12,7 +12,7 @@ C++ compiler are needed).
 `run` makes programs until the time or the count is up. Each program is made from a seed, so a
 failure is made again from its generator and seed. A program is compiled once to a module for
 x86_64-pc-windows-msvc, by clang with LLVM's passes off (the form our frontend writes) and, with
---ucc-frontend, by our frontend as well. Each module is built by the reference backend (--good)
+--jcc-frontend, by our frontend as well. Each module is built by the reference backend (--good)
 and by the other (--bad), and both programs are run. Both generators make programs with no
 undefined behaviour that print a checksum of their variables, so the two must print the same.
 
@@ -39,7 +39,7 @@ How programs run, one of:
   (default)     The module is retargeted to this machine and linked by clang, as
                 tests/conformance/conformance.py runs programs off Windows.
   --runner CMD  The objects are made for Windows and CMD runs them, with {objects} in it. When one
-                of the backends is our own (`ours`, `ours-opt`), CMD is ucc-objrun unless given.
+                of the backends is our own (`ours`, `ours-opt`), CMD is jcc-objrun unless given.
 
 `check` does one program from its source files: exit status 0 when the backends differ and 1 when
 they agree. It is the test a source reducer (cvise, creduce) wants: `--reduce` on `run` starts one
@@ -137,11 +137,11 @@ def modules_of(args, generator, frontend, folder, sources):
             job = os.path.join(folder, "job-" + source[:-2])
             os.makedirs(job, exist_ok=True)
             conformance.write_job(job, os.path.join(folder, source), "c", CSMITH_PREFIX if csmith else "", includes=[include] if csmith else [])
-            rc, out = conformance.run_frontend(args.ucc_frontend, job, ir=True)
+            rc, out = conformance.run_frontend(args.jcc_frontend, job, ir=True)
             counts = re.search(r"functions (\d+) generated (\d+)", out)
             if rc != 0 or counts is None or counts.group(1) != counts.group(2):
                 return None, "our frontend: " + out[-600:]
-            shutil.copyfile(os.path.join(job, "ucc.ll"), module)
+            shutil.copyfile(os.path.join(job, "jcc.ll"), module)
         modules.append(module)
     return modules, ""
 
@@ -269,7 +269,7 @@ def save_failure(args, generator, seed, frontend, folder, sources, program, deta
                                                             else "the program does not end" if verdict == "hang" else "the compiler crashes" if verdict == "crash" else "the programs differ"))
     report = [title, "", "Backends: reference `%s`, other `%s`." % (args.good, args.bad), "", detail, "", "Bisected:", "", "```", found, "```", "",
               "Made again by: `python3 tools/backend/fuzz.py run --generator %s --seed %d --count 1%s --good ... --bad ...`"
-              % (generator, seed, "" if frontend == "clang" else " --ucc-frontend <exe>"), ""]
+              % (generator, seed, "" if frontend == "clang" else " --jcc-frontend <exe>"), ""]
     with open(os.path.join(kept, "report.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(report))
     with open(os.path.join(kept, "bisect.log"), "w", encoding="utf-8") as f:
@@ -334,11 +334,11 @@ def ready(args):
     args.good_backend = bisect_backends.backend_from(args.good, args.clang)
     args.bad_backend = bisect_backends.backend_from(args.bad, args.clang)
     args.slowest_backend = bisect_backends.backend_from(args.slowest, args.clang)
-    if getattr(args, "ucc_frontend", None):
-        args.ucc_frontend = os.path.abspath(args.ucc_frontend)
+    if getattr(args, "jcc_frontend", None):
+        args.jcc_frontend = os.path.abspath(args.jcc_frontend)
     if not args.runner and any(b in backends.OURS for b in (args.good, args.bad, args.slowest)):
         args.runner = '"%s" {objects}' % backends.default_objrun()   # (our own backend writes Windows objects only)
-    args.frontends = ["clang"] + (["ucc"] if getattr(args, "ucc_frontend", None) else [])
+    args.frontends = ["clang"] + (["jcc"] if getattr(args, "jcc_frontend", None) else [])
 
 
 def run(args):
@@ -433,7 +433,7 @@ def main():
         p.add_argument("--slowest", default="llvm-O0",
                        help="the slowest backend known to be right: a program it ends and --bad does not is a hang (default llvm-O0)")
         p.add_argument("--clang", default="clang")
-        p.add_argument("--ucc-frontend", help="also compile each program with our frontend")
+        p.add_argument("--jcc-frontend", help="also compile each program with our frontend")
         p.add_argument("--runner", help="a command that runs Windows objects, with {objects}")
         p.add_argument("--timeout", type=float, default=10, help="seconds a program may run (default 10)")
         p.add_argument("--any-exit", action="store_true", help="count programs whose reference build exits with another status than 0")

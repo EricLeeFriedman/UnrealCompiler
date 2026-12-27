@@ -6,9 +6,9 @@
 
 #include "server/os.h"
 
-namespace uc::ucc {
+namespace uc::jcc {
 
-// Added to compiles that create a precompiled header when ucc.cfg sets pch_debug_info. clang-cl
+// Added to compiles that create a precompiled header when jcc.cfg sets pch_debug_info. clang-cl
 // then writes the debug info of every type in the PCH once, into the PCH's object file, and the
 // translation units that use the PCH refer to those types instead of each describing them again.
 constexpr char kPchDebugInfoArg[] = "/clang:-fpch-debuginfo";
@@ -22,4 +22,4 @@ bool args_create_pch(Arena* arena, Bytes args);
 // A copy of `args` with one more argument at the end. `arg` is ASCII and needs no quoting.
 Bytes args_append(Arena* arena, Bytes args, const char* arg);
 
-}  // namespace uc::ucc
+}  // namespace uc::jcc

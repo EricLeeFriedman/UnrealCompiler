@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""A whole build system in one file, as an example of connecting one to ucc-build (docs/build-systems.md).
+"""A whole build system in one file, as an example of connecting one to jcc-build (docs/build-systems.md).
 
 It compiles every src/*.cpp of a project and links them into one program, and builds only what is out of
 date. What a real build system would do differently is where the sources and flags come from; the rest is
 what every converter needs: find what is outdated, write the plan, run it, remember what succeeded.
 
-    python small_build.py <project> --compiler <ucc.exe> --linker <lld-link.exe> --scheduler <ucc-build.exe>
+    python small_build.py <project> --compiler <jcc.exe> --linker <lld-link.exe> --scheduler <jcc-build.exe>
                           [--cflag=/O2 ...] [--ldflag=/debug ...]
 
 Run it where INCLUDE and LIB name Visual Studio's and the Windows SDK's folders (a developer command prompt).

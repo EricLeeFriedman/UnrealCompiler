@@ -233,7 +233,7 @@ bool find_include_node(Pp* pp, Str name, bool angled, u32 search_from, Found* ou
     return true;
 }
 
-// Marks what it finds kFsFound: the files a compile needs, for ucc-frontend --deps.
+// Marks what it finds kFsFound: the files a compile needs, for jcc-frontend --deps.
 bool find_include(Pp* pp, Str name, bool angled, u32 search_from, Found* out) {
     if (!find_include_node(pp, name, angled, search_from, out)) return false;
     pp->session->tree.nodes.data[out->node].flags |= kFsFound;
@@ -1283,11 +1283,11 @@ int expand_feature_query(Pp* pp, const PpToken& name, u32 builtin, PpToken* out)
         // (Exceptions and RTTI are as this compile has them, which its macros say: clang's answer to these two
         // is its flags'.)
         const bool of_flags = (builtin == kPpName_has_feature || builtin == kPpName_has_extension) &&
-                              (str_eq(asked, str_lit("cxx_exceptions")) || str_eq(asked, str_lit("cxx_rtti")));
+                              !pp->options.lang_c && (str_eq(asked, str_lit("cxx_exceptions")) || str_eq(asked, str_lit("cxx_rtti")));
         if (of_flags) {
             const Str macro = str_eq(asked, str_lit("cxx_rtti")) ? str_lit("__cpp_rtti") : str_lit("__cpp_exceptions");
             value = pp_is_macro(pp, strtab_intern(&pp->session->idents, macro).value) ? 1 : 0;
-        } else if (!pp_feature_lookup(builtin, asked, &value)) {
+        } else if (!pp_feature_lookup(builtin, asked, pp->options.lang_c, &value)) {
             PpUnknownQuery unknown = {builtin, push_str(&pp->misc, asked)};
             pp->unknown_queries.push(unknown);
         }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Numbers that the optimizer packs into vectors are what they are without that.
 
-    pack_fuzz.py <ucc-frontend> <ucc-backend> <ucc-objrun> <work folder> [--seed N] [--programs N]
+    pack_fuzz.py <jcc-frontend> <jcc-backend> <jcc-objrun> <work folder> [--seed N] [--programs N]
 
 Makes C++ programs that work on small vectors, as a game's code does: three doubles or four floats, passed by reference, where
 two may be the same or lie across each other, returned, changed member by member and in loops. Each program prints all of its
@@ -205,7 +205,7 @@ def main():
     parser.add_argument("--programs", type=int, default=300)
     args = parser.parse_args()
     if platform.system() != "Linux" or platform.machine().lower() not in ("x86_64", "amd64"):
-        print("SKIPPED: ucc-objrun runs on Linux x86-64 only")
+        print("SKIPPED: jcc-objrun runs on Linux x86-64 only")
         return 0
     work = pathlib.Path(args.work).resolve()
     work.mkdir(parents=True, exist_ok=True)

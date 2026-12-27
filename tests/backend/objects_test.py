@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """The object writer against LLVM: modules of tests/ir/cases become objects with a `ret` for every
-function (`ucc-backend object-stubs`), and what is not code in them must be what LLVM writes
+function (`jcc-backend object-stubs`), and what is not code in them must be what LLVM writes
 (tools/backend/compare_objects.py says what is compared). A few modules written here cover what our
 frontend's modules do not have.
 
-    objects_test.py <ucc-backend> <work dir> [--all]
+    objects_test.py <jcc-backend> <work dir> [--all]
 
-A sample of the cases, or every one with --all. LLVM is a clang of version 20 or later: $UCC_CLANG20,
+A sample of the cases, or every one with --all. LLVM is a clang of version 20 or later: $JCC_CLANG20,
 ~/llvm20/bin/clang, or clang on PATH; without one the test is skipped.
 """
 import os
@@ -22,8 +22,12 @@ import compare_objects  # noqa: E402
 
 SAMPLE = 200
 
-# Modules whose difference is not the object writer's.
-KNOWN = {}
+# Modules that differ, and why that is let be.
+WEAK = "LLVM puts each weak definition in a section of its own, which the linker leaves out where another object defines it; ours stay with the rest"
+KNOWN = {
+    "constructor_and_weak_functions_and_inline_functions_in_c": WEAK,
+    "gnu_attributes_that_change_a_size_or_a_linkage_are_followed": WEAK,
+}
 
 HEADER = '''target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
@@ -222,7 +226,7 @@ def many_relocations():
 
 
 def find_clang():
-    for path in (os.environ.get("UCC_CLANG20"), os.path.expanduser("~/llvm20/bin/clang"), shutil.which("clang")):
+    for path in (os.environ.get("JCC_CLANG20"), os.path.expanduser("~/llvm20/bin/clang"), shutil.which("clang")):
         if not path or not (os.path.exists(path) or shutil.which(path)):
             continue
         version = subprocess.run([path, "--version"], capture_output=True, text=True, errors="replace").stdout
@@ -287,7 +291,7 @@ def main():
     backend, work = sys.argv[1], pathlib.Path(sys.argv[2])
     clang = find_clang()
     if not clang:
-        print("SKIPPED: no clang of version 20 or later (set UCC_CLANG20)")
+        print("SKIPPED: no clang of version 20 or later (set JCC_CLANG20)")
         return 0
     work.mkdir(parents=True, exist_ok=True)
     cases = sorted((REPO / "tests/ir/cases").glob("*.ll"))

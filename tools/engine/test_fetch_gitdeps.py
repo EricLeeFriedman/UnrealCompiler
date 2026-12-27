@@ -18,7 +18,7 @@ def sha1(data: bytes) -> str:
 
 class FetchGitDeps(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix="ucc gitdeps ")
+        self.tmp = tempfile.TemporaryDirectory(prefix="jcc gitdeps ")
         self.root = Path(self.tmp.name)
         self.engine = self.root / "engine"
         (self.engine / "Engine" / "Build").mkdir(parents=True)

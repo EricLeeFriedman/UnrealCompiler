@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two tests of one number after each other, which our optimizer makes into one (opt_clean.cpp).
 
-    range_test.py <ucc-backend> <ucc-objrun> <work folder>
+    range_test.py <jcc-backend> <jcc-objrun> <work folder>
 
 Makes a module of functions that test a number against two constants, with every pair of predicates, joined
 as "and" or "or" and written as jumps or with the answer kept in a phi. Each is asked about the numbers near
@@ -21,7 +21,7 @@ PREDICATES = list(UNSIGNED) + list(SIGNED)
 
 def main():
     if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "AMD64"):
-        print("SKIPPED: ucc-objrun runs objects on Linux x86-64 only")
+        print("SKIPPED: jcc-objrun runs objects on Linux x86-64 only")
         return 0
     backend, objrun, work = sys.argv[1:4]
     os.makedirs(work, exist_ok=True)

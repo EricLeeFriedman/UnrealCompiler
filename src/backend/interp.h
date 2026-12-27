@@ -1,6 +1,6 @@
 // The backend's interpreter: runs a module of the backend's IR (ir.h) as it is, with no code made.
 //
-// It is the reference for what our IR means. A program is run from its modules by ucc-objrun
+// It is the reference for what our IR means. A program is run from its modules by jcc-objrun
 // (tests/objrun), beside objects LLVM made and against the same stand-in C runtime, so the
 // interpreter's run of a module can be compared with LLVM's object of the same module, and a module
 // can be run before and after one of our own passes.
@@ -15,10 +15,10 @@
 //     directions and the two kinds of code mix in one program.
 //   - A call from interpreted code to interpreted code does not go through machine code.
 //
-// What it does not do: C++ exceptions and SEH (nothing unwinds in ucc-objrun either), threads,
+// What it does not do: C++ exceptions and SEH (nothing unwinds in jcc-objrun either), threads,
 // inline assembly with text, x86_fp80 and half arithmetic.
 //
-// Runs on Linux x86-64 only, where ucc-objrun does.
+// Runs on Linux x86-64 only, where jcc-objrun does.
 #pragma once
 
 #include "backend/ir.h"

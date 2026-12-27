@@ -6,7 +6,7 @@
 
 #include <cstring>
 
-namespace uc::ucc {
+namespace uc::jcc {
 
 static bool is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'; }
 
@@ -603,4 +603,4 @@ bool cc_without_our_pchs(Arena* arena, Slice<Str> args, Slice<Str>* out) {
     return true;
 }
 
-}  // namespace uc::ucc
+}  // namespace uc::jcc

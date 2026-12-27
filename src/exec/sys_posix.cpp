@@ -1,4 +1,4 @@
-// POSIX side of exec/sys.h. Linux is where CI runs ucc-build's tests; it is not a product
+// POSIX side of exec/sys.h. Linux is where CI runs jcc-build's tests; it is not a product
 // target.
 #ifndef _WIN32
 
@@ -156,14 +156,14 @@ void keep_system_awake() {}  // Windows only: the product's builds run there
 static u32 g_parent;
 
 static void watch_parent(void*) {
-    while (kill(static_cast<pid_t>(g_parent), 0) == 0 || errno != ESRCH) ucc::os_sleep_ms(100);
-    ucc::os_exit(1);
+    while (kill(static_cast<pid_t>(g_parent), 0) == 0 || errno != ESRCH) jcc::os_sleep_ms(100);
+    jcc::os_exit(1);
 }
 
 void end_with_process(u32 pid) {
     g_parent = pid;
-    ucc::OsThread thread = {};
-    ucc::os_thread_start(&thread, watch_parent, nullptr);
+    jcc::OsThread thread = {};
+    jcc::os_thread_start(&thread, watch_parent, nullptr);
 }
 
 bool env_set(Arena* scratch, Str name, Str value) {
@@ -211,8 +211,8 @@ Slice<Str> program_args(Arena* arena, int argc, char** argv) {
 
 // Physical cores are left unknown here: these platforms are for development
 // (docs/developing-on-linux.md),
-// and one job per logical core is what ucc-build has always run on them.
-CpuCores cpu_cores() { return CpuCores{0, ucc::os_cpu_count()}; }
+// and one job per logical core is what jcc-build has always run on them.
+CpuCores cpu_cores() { return CpuCores{0, jcc::os_cpu_count()}; }
 
 u64 physical_memory_bytes() {
     long pages = sysconf(_SC_PHYS_PAGES);
@@ -344,7 +344,7 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
         return result;
     }
 
-    u64 started = ucc::os_now_ns();
+    u64 started = jcc::os_now_ns();
     pid_t pid = 0;
     heap_allow_begin("posix_spawn file actions allocate in glibc");
     posix_spawn_file_actions_t actions;  // plain-data-ok: initialised by the call on the next line
@@ -404,7 +404,7 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
     }
     // desc.below_normal_priority is not applied here: the product is Windows.
     result.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
-    result.wall_ns = ucc::os_now_ns() - started;
+    result.wall_ns = jcc::os_now_ns() - started;
     result.cpu_ns = timeval_ns(usage.ru_utime) + timeval_ns(usage.ru_stime);
     return result;
 }
@@ -421,13 +421,13 @@ static void worker_close(WorkerProcess* worker, bool kill_it) {
 
 // Reads what the worker prints, into `arena`, up to its reply. False if it ended without one, or if
 // `timeout_ms` (0: none) went by.
-static bool worker_read(WorkerProcess* worker, Arena* arena, u64 timeout_ms, Str* text, ucc::WorkerReply* reply) {
+static bool worker_read(WorkerProcess* worker, Arena* arena, u64 timeout_ms, Str* text, jcc::WorkerReply* reply) {
     char* start = static_cast<char*>(arena_push(arena, 0, 1));
     u64 len = 0;
-    u64 deadline = ucc::os_now_ns() + timeout_ms * 1000000;
+    u64 deadline = jcc::os_now_ns() + timeout_ms * 1000000;
     const u64 kChunk = 64 * 1024;
     for (;;) {
-        u64 now = ucc::os_now_ns();
+        u64 now = jcc::os_now_ns();
         if (timeout_ms != 0 && now >= deadline) return false;
         pollfd waiting = {worker->output_fd, POLLIN, 0};
         int ready = poll(&waiting, 1, timeout_ms != 0 ? static_cast<int>(min_of<u64>((deadline - now) / 1000000 + 1, 1000000)) : -1);
@@ -442,7 +442,7 @@ static bool worker_read(WorkerProcess* worker, Arena* arena, u64 timeout_ms, Str
         len += static_cast<u64>(n);
         if (len < sizeof(*reply)) continue;
         std::memcpy(reply, start + len - sizeof(*reply), sizeof(*reply));
-        if (reply->magic != ucc::kWorkerReplyMagic) continue;
+        if (reply->magic != jcc::kWorkerReplyMagic) continue;
         *text = {start, len - sizeof(*reply)};
         return true;
     }
@@ -482,7 +482,7 @@ bool worker_start(Spawner*, Arena* arena, const SpawnDesc& desc, WorkerProcess* 
     worker->request_fd = in[1];
     worker->output_fd = out[0];
     Str text = {};
-    ucc::WorkerReply hello = {};
+    jcc::WorkerReply hello = {};
     bool ok = worker_read(worker, arena, kWorkerStartTimeoutMs, &text, &hello);
     temp_end(temp);
     if (!ok) {
@@ -494,11 +494,11 @@ bool worker_start(Spawner*, Arena* arena, const SpawnDesc& desc, WorkerProcess* 
     return true;
 }
 
-bool worker_run(WorkerProcess* worker, Arena* arena, ucc::Bytes request, SpawnResult* result) {
+bool worker_run(WorkerProcess* worker, Arena* arena, jcc::Bytes request, SpawnResult* result) {
     *result = {};
-    u64 started = ucc::os_now_ns();
+    u64 started = jcc::os_now_ns();
     u64 mark = arena_pos(arena);
-    ucc::WorkerReply reply = {};
+    jcc::WorkerReply reply = {};
     bool sent = true;
     for (u64 done = 0; done < request.size && sent;) {
         ssize_t n = write(worker->request_fd, request.data + done, request.size - done);
@@ -508,14 +508,14 @@ bool worker_run(WorkerProcess* worker, Arena* arena, ucc::Bytes request, SpawnRe
     }
     Str text = {};
     bool replied = sent && worker_read(worker, arena, u64{worker->timeout_s} * 1000, &text, &reply);
-    if (!replied || (reply.code != 0 && reply.code != ucc::kWorkerNotOurs)) worker_close(worker, !replied);
+    if (!replied || (reply.code != 0 && reply.code != jcc::kWorkerNotOurs)) worker_close(worker, !replied);
     if (!replied || reply.code != 0) {
         arena_reset_to(arena, mark);
         return false;
     }
     result->started = true;
     result->output = text;
-    result->wall_ns = ucc::os_now_ns() - started;
+    result->wall_ns = jcc::os_now_ns() - started;
     result->cpu_ns = reply.cpu_ns;
     return true;
 }

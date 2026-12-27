@@ -3,7 +3,7 @@
 and without it, and compiled with our optimizer and without it. The object of the first must be the object of the second plus .debug$S, .debug$T and .debug$H
 sections, and what is in those must hold together and describe every function (docs/backend/codegen.md, "Debug information").
 
-    debug_info_test.py <ucc-frontend> <ucc-backend> <work dir> [<folder of C or C++ files>]
+    debug_info_test.py <jcc-frontend> <jcc-backend> <work dir> [<folder of C or C++ files>]
 
 With a folder, those of its files that the frontend compiles with no flags and no headers are tried as well.
 

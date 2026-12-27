@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Tests install_ucc.py on a stand-in UBT made of the lines its edits anchor to, as they read in
-UE 5.8.4. A real engine check: python install_ucc.py --engine <engine> --check.
+"""Tests install_jcc.py on a stand-in UBT made of the lines its edits anchor to, as they read in
+UE 5.8.4. A real engine check: python install_jcc.py --engine <engine> --check.
 
     python -m unittest discover -s tools/engine -p "test_*.py"
 """
@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import install_ucc  # noqa: E402
+import install_jcc  # noqa: E402
 
 FILES = {
     "Platform/Windows/UEBuildWindows.cs": """﻿namespace UnrealBuildTool
@@ -197,7 +197,7 @@ FILES = {
 {
 	public ActionExecutor GetExecutor(BuildConfiguration buildConfiguration, int actionCount, IEnumerable<TargetDescriptor> targetDescriptors, ILogger logger)
 	{
-		{ ActionExecutor? uccBuild = UccBuildExecutor.TryCreate(logger); if (uccBuild != null) { return uccBuild; } } // UnrealCompiler: ucc-build executor
+		{ ActionExecutor? jccBuild = JccBuildExecutor.TryCreate(logger); if (jccBuild != null) { return jccBuild; } } // UnrealCompiler: ucc-build executor
 		return null;
 	}
 	public ActionExecutor? PrecreateExecutor(BuildConfiguration buildConfiguration, IEnumerable<TargetDescriptor> targetDescriptors, ILogger logger)
@@ -218,7 +218,7 @@ def run(*args, home=None):
     env = {k: v for k, v in os.environ.items() if k not in USER_DIRS}
     if home is not None:
         env.update({k: str(home / k) for k in USER_DIRS})
-    return subprocess.run([sys.executable, str(HERE / "install_ucc.py"), *args], capture_output=True, text=True, timeout=60, env=env)
+    return subprocess.run([sys.executable, str(HERE / "install_jcc.py"), *args], capture_output=True, text=True, timeout=60, env=env)
 
 
 EXISTING_INI = """[/Script/EngineSettings.GameMapsSettings]
@@ -240,13 +240,13 @@ USER_XML = """<?xml version="1.0" encoding="utf-8" ?>
 """
 
 
-class InstallUcc(unittest.TestCase):
+class InstallJcc(unittest.TestCase):
     def setUp(self):
-        self._temp = tempfile.TemporaryDirectory(prefix="ucc engine ")
+        self._temp = tempfile.TemporaryDirectory(prefix="jcc engine ")
         self.engine = Path(self._temp.name)
         self.originals = {}
         for name, text in FILES.items():
-            path = self.engine / install_ucc.UBT / name
+            path = self.engine / install_jcc.UBT / name
             path.parent.mkdir(parents=True, exist_ok=True)
             data = text.replace("\n", "\r\n").encode("utf-8")  # as the engine has them
             path.write_bytes(data)
@@ -256,7 +256,7 @@ class InstallUcc(unittest.TestCase):
         self._temp.cleanup()
 
     def text(self, name):
-        return (self.engine / install_ucc.UBT / name).read_bytes().decode("utf-8")
+        return (self.engine / install_jcc.UBT / name).read_bytes().decode("utf-8")
 
     def test_apply_check_uninstall(self):
         self.assertEqual(run("--engine", str(self.engine), "--check").returncode, 1)
@@ -267,60 +267,60 @@ class InstallUcc(unittest.TestCase):
         windows = self.text("Platform/Windows/UEBuildWindows.cs")
         self.assertTrue(windows.startswith("﻿"))  # the byte order mark is kept
         lines = windows.split("\r\n")
-        self.assertIn("\t\tUcc, " + install_ucc.MARKER, lines)
-        self.assertLess(lines.index("\t\tUcc, " + install_ucc.MARKER), lines.index("\t\tIntel,"))  # before IsMSVC's range
+        self.assertIn("\t\tJcc, " + install_jcc.MARKER, lines)
+        self.assertLess(lines.index("\t\tJcc, " + install_jcc.MARKER), lines.index("\t\tIntel,"))  # before IsMSVC's range
         self.assertEqual(lines[lines.index("\t\tpublic static bool IsClang(this WindowsCompiler Compiler)") + 2],
-                         "\t\t\tif (Compiler == WindowsCompiler.Ucc) { return true; } " + install_ucc.MARKER)
-        self.assertIn("\t\t\t\tcase WindowsCompiler.Ucc: " + install_ucc.MARKER, lines)
+                         "\t\t\tif (Compiler == WindowsCompiler.Jcc) { return true; } " + install_jcc.MARKER)
+        self.assertIn("\t\t\t\tcase WindowsCompiler.Jcc: " + install_jcc.MARKER, lines)
         self.assertNotIn("\n", windows.replace("\r\n", ""))  # line ends stay CRLF
         # A target's makefile keeps the package's version and the backend, so a change of either makes it again.
-        at = next(i for i, l in enumerate(lines) if "UccPackage.BuildMetadata(ProjectFile)" in l)
+        at = next(i for i, l in enumerate(lines) if "JccPackage.BuildMetadata(ProjectFile)" in l)
         self.assertEqual(lines[at - 1].strip(), "base.GetExternalBuildMetadata(ProjectFile, Metadata);")
 
         sdk = self.text("Platform/Windows/MicrosoftPlatformSDK.cs").split("\r\n")
-        at = next(i for i, l in enumerate(sdk) if "WindowsCompiler.Ucc" in l)
-        self.assertIn("UccPackage.FindToolChainDirectory(Logger)", sdk[at])
+        at = next(i for i, l in enumerate(sdk) if "WindowsCompiler.Jcc" in l)
+        self.assertIn("JccPackage.FindToolChainDirectory(Logger)", sdk[at])
         self.assertIn("else if (Compiler == WindowsCompiler.Intel)", sdk[at + 1])
 
-        self.assertIn("UccPackage.CompilerFile(UccDir)", sdk[at])  # bin/ucc.exe, not bin/clang-cl.exe
+        self.assertIn("JccPackage.CompilerFile(JccDir)", sdk[at])  # bin/jcc.exe, not bin/clang-cl.exe
 
         env = self.text("Platform/Windows/VCEnvironment.cs")
-        self.assertEqual(env.count("WindowsCompiler.Ucc"), 2)
-        self.assertIn("return UccPackage.CompilerFile(CompilerDir);", env)
+        self.assertEqual(env.count("WindowsCompiler.Jcc"), 2)
+        self.assertIn("return JccPackage.CompilerFile(CompilerDir);", env)
 
         # Each compile records the package's version with clang's, so a new package recompiles.
         action = self.text("Platform/Windows/VCCompileAction.cs").split("\r\n")
-        at = next(i for i, l in enumerate(action) if "UccPackage.CompileVersion(" in l)
+        at = next(i for i, l in enumerate(action) if "JccPackage.CompileVersion(" in l)
         self.assertEqual(action[at - 1].strip(), "CompilerVersion = environment.CompilerVersion.ToString();")
-        self.assertIn("if (CompilerType == WindowsCompiler.Ucc)", action[at])
-        self.assertEqual(sum("UccPackage" in l for l in action), 1)  # not in the copy constructor
+        self.assertIn("if (CompilerType == WindowsCompiler.Jcc)", action[at])
+        self.assertEqual(sum("JccPackage" in l for l in action), 1)  # not in the copy constructor
 
-        # Live coding knows ucc.exe wherever it knows clang-cl.exe: the line after each one.
+        # Live coding knows jcc.exe wherever it knows clang-cl.exe: the line after each one.
         reload = self.text("System/HotReload.cs").split("\r\n")
         clang = [i for i, l in enumerate(reload) if '"clang-cl.exe"' in l]
         self.assertEqual(len(clang), 3)
         for i in clang:
-            self.assertIn("UccPackage.CompilerFileName", reload[i + 1])
+            self.assertIn("JccPackage.CompilerFileName", reload[i + 1])
             self.assertEqual(reload[i + 1].split("Action.")[0].strip(), reload[i].split("Action.")[0].strip())  # same || or && !
         # Its own intermediate folders: the environment, its folder name, and who picks it.
         target = self.text("Configuration/UEBuildTarget.cs").split("\r\n")
-        self.assertLess(target.index("\t\tUcc, " + install_ucc.MARKER), target.index("\t}"))  # in the enum
-        folder = next(i for i, l in enumerate(target) if "case UnrealIntermediateEnvironment.Ucc:" in l)
-        self.assertIn('TargetFolderName += "Ucc"; break;', target[folder])
+        self.assertLess(target.index("\t\tJcc, " + install_jcc.MARKER), target.index("\t}"))  # in the enum
+        folder = next(i for i, l in enumerate(target) if "case UnrealIntermediateEnvironment.Jcc:" in l)
+        self.assertIn('TargetFolderName += "Jcc"; break;', target[folder])
         self.assertIn("case UnrealIntermediateEnvironment.ProfilingCompile:", target[folder + 1])
         rules = self.text("Configuration/Rules/TargetRules.cs").split("\r\n")
-        picks = next(i for i, l in enumerate(rules) if "IntermediateEnvironment = UnrealIntermediateEnvironment.Ucc;" in l)
-        self.assertIn("WindowsCompiler.Ucc", rules[picks])
+        picks = next(i for i, l in enumerate(rules) if "IntermediateEnvironment = UnrealIntermediateEnvironment.Jcc;" in l)
+        self.assertIn("WindowsCompiler.Jcc", rules[picks])
         self.assertEqual(rules[picks + 1].strip(), "if (bIWYU)")  # IWYU and non-unity still win
         descriptor = self.text("Configuration/Descriptors/TargetDescriptor.cs").split("\r\n")
-        at = next(i for i, l in enumerate(descriptor) if "UccPackage.UsesUcc(this)" in l)
+        at = next(i for i, l in enumerate(descriptor) if "JccPackage.UsesJcc(this)" in l)
         self.assertEqual(descriptor[at + 1].strip(), "return UnrealIntermediateEnvironment.Default;")
 
         factory = self.text("Executors/ExecutorFactory.cs")
-        self.assertEqual(factory.count("UccBuildExecutor.TryCreate(targetDescriptors, logger)"), 2)
+        self.assertEqual(factory.count("JccBuildExecutor.TryCreate(targetDescriptors, logger)"), 2)
         self.assertNotIn("TryCreate(logger)", factory)  # an older install's hook is replaced
-        restricted = self.engine / install_ucc.RESTRICTED
-        self.assertTrue((restricted / "UccPackage.cs").is_file() and (restricted / "UccBuildExecutor.cs").is_file())
+        restricted = self.engine / install_jcc.RESTRICTED
+        self.assertTrue((restricted / "JccPackage.cs").is_file() and (restricted / "JccBuildExecutor.cs").is_file())
 
         # Again: nothing doubles.
         self.assertEqual(run("--engine", str(self.engine)).returncode, 0)
@@ -332,8 +332,8 @@ class InstallUcc(unittest.TestCase):
         for name, data in self.originals.items():
             expected = data if name != "Executors/ExecutorFactory.cs" else b"\r\n".join(
                 line for line in data.split(b"\r\n") if b"ucc-build executor" not in line)
-            self.assertEqual((self.engine / install_ucc.UBT / name).read_bytes(), expected, name)
-        self.assertFalse((self.engine / "Engine/Restricted/UnrealCompiler").exists())
+            self.assertEqual((self.engine / install_jcc.UBT / name).read_bytes(), expected, name)
+        self.assertFalse((self.engine / "Engine/Restricted/JCC").exists())
 
     def project(self, ini=None):
         project = self.engine / "MyGame"
@@ -347,7 +347,7 @@ class InstallUcc(unittest.TestCase):
         return (uproject.parent / "Config" / "DefaultEngine.ini").read_bytes()
 
     def test_project_compiler_replaces_and_restores(self):
-        """--project sets Compiler=Ucc in the project's ini, keeping every other line and the line
+        """--project sets Compiler=Jcc in the project's ini, keeping every other line and the line
         it replaced (as a comment); --uninstall --project puts the file back as it was."""
         uproject = self.project(EXISTING_INI)
         before = self.ini(uproject)
@@ -355,16 +355,39 @@ class InstallUcc(unittest.TestCase):
         result = run("--engine", str(self.engine), "--project", str(uproject), home=home)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         text = self.ini(uproject).decode("utf-8")
-        self.assertIn("; UnrealCompiler: was Compiler=Default\r\nCompiler=Ucc\r\n", text)
+        self.assertIn("; JCC: was Compiler=Default\r\nCompiler=Jcc\r\n", text)
         self.assertIn("DefaultGraphicsRHI=DefaultGraphicsRHI_DX12", text)
         self.assertIn("r.Nanite=1", text)
-        self.assertIn("compiler: Ucc, set in", result.stdout)
+        self.assertIn("compiler: Jcc, set in", result.stdout)
         self.assertEqual(run("--engine", str(self.engine), "--project", str(uproject), home=home).returncode, 0)
-        self.assertEqual(self.ini(uproject).decode("utf-8").count("Compiler=Ucc"), 1)  # again: nothing doubles
+        self.assertEqual(self.ini(uproject).decode("utf-8").count("Compiler=Jcc"), 1)  # again: nothing doubles
         check = run("--engine", str(self.engine), "--check", "--project", str(uproject), home=home)
         self.assertEqual(check.returncode, 0, check.stdout)
-        self.assertIn("compiler: Ucc, set in", check.stdout)
+        self.assertIn("compiler: Jcc, set in", check.stdout)
         self.assertIn("DefaultEngine.ini", check.stdout)
+        self.assertEqual(run("--engine", str(self.engine), "--uninstall", "--project", str(uproject), home=home).returncode, 0)
+        self.assertEqual(self.ini(uproject), before)
+
+    def test_an_install_from_before_the_rename_is_replaced(self):
+        """The old installer (tools/package/old-names), then ours: only our lines and files are left, and the
+        project's Compiler=Ucc is Compiler=Jcc. Uninstalling puts back the compiler it had before both."""
+        old = HERE.parent / "package" / "old-names" / "install_ucc.py"
+        uproject = self.project(EXISTING_INI)
+        before = self.ini(uproject)
+        home = self.engine / "home"
+        subprocess.run([sys.executable, str(old), "--engine", str(self.engine), "--project", str(uproject)], check=True, capture_output=True, timeout=60)
+        self.assertIn(b"Compiler=Ucc", self.ini(uproject))
+        self.assertTrue((self.engine / "Engine/Restricted/UnrealCompiler").exists())
+        self.assertIn("compiler: Ucc", run("--engine", str(self.engine), "--check", "--project", str(uproject), home=home).stdout)
+
+        result = run("--engine", str(self.engine), "--project", str(uproject), home=home)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(run("--engine", str(self.engine), "--check", home=home).returncode, 0)
+        for name in FILES:
+            self.assertNotIn("Ucc", self.text(name), name)
+        self.assertFalse((self.engine / "Engine/Restricted/UnrealCompiler").exists())
+        self.assertIn(b"; JCC: was Compiler=Default\r\nCompiler=Jcc\r\n", self.ini(uproject))
+        self.assertNotIn(b"Ucc", self.ini(uproject))
         self.assertEqual(run("--engine", str(self.engine), "--uninstall", "--project", str(uproject), home=home).returncode, 0)
         self.assertEqual(self.ini(uproject), before)
 
@@ -372,7 +395,7 @@ class InstallUcc(unittest.TestCase):
         uproject = self.project()
         self.assertEqual(run("--engine", str(self.engine), "--project", str(uproject.parent), home=self.engine / "home").returncode, 0)
         self.assertEqual(self.ini(uproject).decode("utf-8").split("\r\n")[:2],
-                         ["[/Script/WindowsTargetPlatform.WindowsTargetSettings]", "Compiler=Ucc"])
+                         ["[/Script/WindowsTargetPlatform.WindowsTargetSettings]", "Compiler=Jcc"])
         self.assertEqual(run("--engine", str(self.engine), "--uninstall", "--project", str(uproject), home=self.engine / "home").returncode, 0)
         self.assertNotIn("Compiler", self.ini(uproject).decode("utf-8"))
 
@@ -399,7 +422,7 @@ class InstallUcc(unittest.TestCase):
         self.assertIn("APPDATA", check.stdout)
 
     def test_missing_anchor_changes_nothing(self):
-        path = self.engine / install_ucc.UBT / "Platform/Windows/VCEnvironment.cs"
+        path = self.engine / install_jcc.UBT / "Platform/Windows/VCEnvironment.cs"
         path.write_bytes(path.read_bytes().replace(b"ClangCustom) && bAllowClangLinker", b"Renamed) && bAllowClangLinker"))
         before = {p: p.read_bytes() for p in self.engine.rglob("*.cs")}
         result = run("--engine", str(self.engine))

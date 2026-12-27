@@ -5,10 +5,10 @@ The compiler lives here.
 - `base/`: the memory core. Arenas, per-thread scratch arenas, arena-backed arrays, hash
   tables and string interning, and the guard that proves nothing uses the heap. Everything
   else builds on it. See [docs/memory.md](../docs/memory.md).
-- `server/`: the driver shim UBT runs (`ucc.exe` under
-  `Compiler=Ucc`, `clang-cl.exe` in the drop-in toolchain). See
+- `server/`: the driver shim UBT runs (`jcc.exe` under
+  `Compiler=Jcc`, `clang-cl.exe` in the drop-in toolchain). See
   [docs/driver.md](../docs/driver.md).
-- `exec/`: the build scheduler, `ucc-build`. It takes every action of an Unreal Build Tool build
+- `exec/`: the build scheduler, `jcc-build`. It takes every action of an Unreal Build Tool build
   up front, groups translation units with identical settings, and runs the actions. See
   [docs/build-scheduler.md](../docs/build-scheduler.md).
 - `lex/`: the lexer, the first stage of our own frontend. See

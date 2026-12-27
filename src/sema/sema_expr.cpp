@@ -31904,7 +31904,7 @@ bool body_name(Typer* t, u32 node, u32* decl, u32* inst) { return resolve_name(t
 
 // "&f" naming function templates (no arguments written), given for a pointer to a function of
 // type `wanted`: the instance whose arguments that type deduces, where one template gives it.
-bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 name_tok) {
+bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 name_tok, const TArg* written, u32 written_count) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[found];
     // (Those a using-directive or a using-declaration brings beside them too.)
@@ -31916,7 +31916,7 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
     // instance, [over.over]/5: "&H::Send" of "void Send(a, b, c)" beside "template <class T> void
     // Send(a, b, c, const T&)", given to a delegate's "TMemFunPtrType<...>::Type".
     u32 plain = 0;
-    for (u32 h = 0; h < head_count; ++h) {
+    for (u32 h = 0; written == nullptr && h < head_count; ++h) {
         for (u32 x = heads[h], steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
             const Decl& other = p->decls.data[x];
             if (other.scope != p->decls.data[heads[h]].scope || other.kind != DeclKind::Function || (other.flags & (kDeclTemplated | kDeclSpecialization))) continue;
@@ -31938,7 +31938,7 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
             const Decl& other = p->decls.data[x];
             if (other.scope != p->decls.data[heads[h]].scope || other.kind != DeclKind::FunctionTemplate || other.target == 0) continue;
             u32 made = 0;
-            if (deduce_call(s, x, found_inst, nullptr, 0, &to, kDeduceAddress, &made) != 1 || made == 0) continue;
+            if (deduce_call(s, x, found_inst, written, written_count, &to, kDeduceAddress, &made) != 1 || made == 0) continue;
             QualType type = expr_decl_type(s, other.target, made);
             if (type == 0 || is_unresolved(s, type) || type_without_noexcept(s, canonical(s, type) & ~kQualMask) != type_without_noexcept(s, wanted)) continue;
             // (One declared again is the same function.)

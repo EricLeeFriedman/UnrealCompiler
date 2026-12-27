@@ -1924,7 +1924,8 @@ u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_cons
 int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out);
 // Of the function templates named as function template `found` is (in instance `found_inst`),
 // the one instance whose function is of type `wanted`, the address given to a pointer to it.
-bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 name_tok = 0);
+// (With `written`: "&f<short>", the arguments written, which functions that are no templates do not take.)
+bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 name_tok = 0, const TArg* written = nullptr, u32 written_count = 0);
 
 // ---- type traits (sema_traits.cpp) ----------------------------------------------------------
 

@@ -1,0 +1,73 @@
+// Function and variable templates named through a using-declaration of a namespace or a block, as addresses and as template arguments,
+// and a class template specialized outside the inline namespace it is declared in.
+namespace N {
+inline namespace v {
+template <class T> int f(T) { return 1; }
+template <class T> int f(T*) { return 2; }
+template <> int f(short) { return 3; }
+template <class T> int g(T) { return 4; }
+int h(int) { return 5; }
+int h(long) { return 6; }
+template <class T> int var = 7;
+template <class T> struct C {
+    struct In { int k(); };
+    int m(T);
+    static int d;
+};
+}
+template <> struct C<long> {
+    struct In { int k(); };
+    int m(long);
+    static int d;
+};
+int C<long>::m(long) { return 8; }
+int C<long>::d = 9;
+int C<long>::In::k() { return 10; }
+}
+template <> struct N::C<char> {
+    int m(char);
+};
+int N::C<char>::m(char) { return 11; }
+
+namespace M {
+using N::f;
+using N::g;
+using N::h;
+using N::var;
+template <class T> int f(T, int) { return 12; }
+int f(char) { return 13; }
+}
+
+int call(int (*p)(int)) { return p(1); }
+template <class A, int (*P)(A)> int targ(A a) { return P(a); }
+
+int through_namespace() {
+    int (*p)(short) = M::f;
+    auto q = &M::g<int>;
+    int r = p(1) + q(1) + call(M::g) + M::var<int>;
+    r = r * 31 + static_cast<int (*)(int*)>(&M::f)(nullptr);
+    r = r * 31 + targ<short, M::f>(1) + targ<int, M::f<int>>(1) + targ<char, M::f>('c') + targ<int*, &M::f>(nullptr) + targ<long, M::h>(1);
+    return r;
+}
+
+int through_block() {
+    using N::f;
+    using N::g;
+    using N::h;
+    using N::var;
+    int (*p)(long) = h;
+    auto q = g<long>;
+    int r = p(1) + q(1) + call(g) + call(h) + var<int>;
+    r = r * 31 + static_cast<int (*)(int*)>(f)(nullptr);
+    return r * 31 + targ<short, f>(1) + targ<short, &f<short>>(1) + targ<int, g>(1);
+}
+
+template <class T> int in_template() {
+    using N::f;
+    int (*p)(T) = f;
+    return p(1) + static_cast<int (*)(T*)>(&f)(nullptr);
+}
+
+int members() { return N::C<long>{}.m(1) + N::C<long>::d + N::C<long>::In{}.k() + N::C<char>{}.m('c'); }
+
+int run() { return through_namespace() + through_block() * 3 + in_template<int>() * 5 + in_template<short>() * 7 + members() * 11; }

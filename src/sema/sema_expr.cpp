@@ -31809,6 +31809,56 @@ u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
     temp_end(temp);
     return found;
 }
+// Whether function specialization `spec`, "template <> void f<int>(long);", certainly is of none of the function templates of
+// its name here: each cannot take its arguments, or makes a function of other parameters or another result.
+bool specializes_no_template(Sema* s, u32 spec) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[spec];
+    const QualType type = decl_type(s, spec, 0);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type ft = canonical_type(s, type);
+    if (ft.kind != TypeKind::Function || ft.c > 32) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Array<TArg> written = {};
+    written.init(&s->scratch, 8);
+    Why why = Why::None;
+    bool none = !tok_is(s, d.tok + 1, Tok::Less) || read_template_args(s, d.tok + 1, Env{0, spec}, &written, &why);
+    Expr args[32] = {};
+    for (u32 i = 0; i < ft.c; ++i) args[i] = of_declared(s, s->type_lists.data[ft.b + i], false);
+    const auto same = [s](QualType a, QualType b) { return (canonical(s, a) & ~kQualMask) == (canonical(s, b) & ~kQualMask); };
+    u32 homes[16] = {};
+    const u32 home_count = with_inline_namespaces(p, d.scope, homes, 16);
+    u32 templates = 0;
+    for (u32 i = 0; i < home_count && none; ++i) {
+        const u32* latest = p->names.find((u64{homes[i]} << 32) | d.name);
+        u32 x = latest != nullptr ? *latest : 0;
+        for (u32 steps = 0; x != 0 && none; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& xd = p->decls.data[x];
+            if (steps == 64) none = false;
+            if (xd.scope != homes[i]) continue;
+            // (A name brought in by a using-declaration may be a template's.)
+            if (xd.kind == DeclKind::UsingDecl) none = false;
+            if (xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
+            ++templates;
+            u32 made = 0;
+            const int deduced = deduce_call(s, x, 0, written.data, written.count, args, ft.c, &made);
+            if (deduced == 0) continue;
+            const QualType made_type = deduced == 1 && made != 0 ? decl_type(s, xd.target, made) : 0;
+            if (made_type == 0 || is_unresolved(s, made_type)) {
+                none = false;
+                continue;
+            }
+            // (Qualifiers, "noexcept" and calling conventions are not what is compared.)
+            const Type mt = canonical_type(s, made_type);
+            bool differs = mt.kind == TypeKind::Function && (mt.c != ft.c || !same(mt.a, ft.a));
+            for (u32 k = 0; k < ft.c && mt.kind == TypeKind::Function && !differs; ++k) differs = !same(s->type_lists.data[mt.b + k], s->type_lists.data[ft.b + k]);
+            none = differs;
+        }
+    }
+    temp_end(temp);
+    return none && templates != 0;
+}
+
 Expr expr_operator_builtin(Sema* s, Tok op, const Expr* operands) { return builtin_binary(s, op, operands[0], operands[1]); }
 u32 specialized_member_inst(Sema* s, u32 fn) { return member_specialization_inst(s, fn); }
 QualType member_class_type(Sema* s, u32 cls, u32 inst) { return member_class_record(s, cls, inst); }

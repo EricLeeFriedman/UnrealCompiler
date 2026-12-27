@@ -1395,6 +1395,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AddressOfProperty: return "a property has no address";
         case DiagCode::NotVirtual: return "\"= 0\", override and final are for a virtual function, and override for one that overrides another";
         case DiagCode::MemberBoundToTemporary: return "a member that is a reference is bound to a temporary";
+        case DiagCode::NoTemplateToSpecialize: return "no function template matches this specialization";
         case DiagCode::MemberTemplateHeaders: return "the template parameter lists do not match those of the member being defined";
         case DiagCode::SpecializedElsewhere: return "a template is specialized or instantiated in a namespace that is not its own";
         case DiagCode::NewReference: return "a reference cannot be made by 'new'";

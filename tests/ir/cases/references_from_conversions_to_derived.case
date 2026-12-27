@@ -1,0 +1,64 @@
+// A reference to a base, bound to what a conversion function returns a reference to, an object of a derived class: the temporary that is
+// converted is destroyed with the expression, and does not last as long as the reference.
+int alive, bad, at;
+void check(bool good) {
+    ++at;
+    if (!good && bad == 0) bad = at;
+}
+struct Base {
+    int value = 1;
+};
+struct Before {
+    int first = 2;
+};
+struct Derived : Before, Base {};
+Derived object;
+struct Gives {
+    Gives() { ++alive; }
+    Gives(const Gives&) { ++alive; }
+    ~Gives() { --alive; }
+    operator Derived&() { return object; }
+};
+struct GivesValue {
+    Derived held;
+    GivesValue() { ++alive; }
+    GivesValue(const GivesValue& other) : held(other.held) { ++alive; }
+    ~GivesValue() { --alive; }
+    operator Derived&&() { return static_cast<Derived&&>(object); }
+};
+struct Members {
+    const Base& base;
+    const Derived& derived;
+    Base&& moved;
+};
+void locals(bool which) {
+    const Base& base = Gives();
+    check(alive == 0 && &base == &object);
+    const Derived& derived = Gives();
+    check(alive == 0 && &derived == &object);
+    Base&& moved = GivesValue();
+    check(alive == 0 && &moved == &object);
+    const Base& either = which ? Gives() : Gives();
+    check(alive == 0 && &either == &object);
+    const Base& last = (check(true), Gives());
+    check(alive == 0 && &last == &object);
+}
+void statics() {
+    static const Base& base = Gives();
+    static const Derived& derived = Gives();
+    check(alive == 0 && &base == &object && &derived == &object);
+}
+void members() {
+    Members members{Gives(), Gives(), GivesValue()};
+    check(alive == 0 && &members.base == &object && &members.derived == &object && &members.moved == &object);
+    static Members lasting{Gives(), Gives(), GivesValue()};
+    check(alive == 0 && &lasting.base == &object && &lasting.derived == &object && &lasting.moved == &object);
+}
+const Base& global = Gives();
+int run() {
+    check(alive == 0 && &global == &object);
+    locals(true);
+    statics();
+    members();
+    return bad;
+}

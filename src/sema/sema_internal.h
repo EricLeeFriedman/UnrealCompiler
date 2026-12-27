@@ -1227,8 +1227,10 @@ struct BindingOf {
     u32 whole;   // the Decomposition
     u32 index;   // which name of it, from 0
     u8 kind;
+    bool parts_told;  // `parts` is known, also where they are not as many as the names
+    bool no_get;      // no "get<index>" takes the object
     u8 reserved;
-    u16 reserved2;
+    u64 parts;            // how many the object has
     QualType whole_type;  // the Decomposition's type, a reference type for a reference
     // kBindField: the member, of class `holder` (the object's class or a base of it).
     u32 field;
@@ -1828,6 +1830,18 @@ bool class_given(Sema* s, const Expr& object, QualType to);
 // The conversion function of `from` that gives an object of a class derived from `to` where class_converter finds none: by reference, or
 // by value.
 u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst, bool explicit_too, Bound bound);
+// Whether one operand of "c ? a : b", one of the two of a class, is made to match the other, [expr.cond]/4.
+enum class Unified : u8 {
+    Untold,
+    No,
+    Yes,
+    Several,  // by two functions alike
+};
+// *made: what `from` is then.
+Unified operand_unified(Sema* s, const Expr& from, const Expr& to, Expr* made);
+// How many conversion functions of a class, explicit ones aside, give something other than a class, or a type of kind `only` alone; -1
+// where that is not told.
+int class_gives_scalars(Sema* s, QualType type, TypeKind only = TypeKind::None);
 u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst, bool explicit_too, Bound bound);
 u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member

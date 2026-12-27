@@ -1,0 +1,69 @@
+// Names of structured bindings for bit-fields, read and captured in lambdas: their own bits, and not those around them.
+struct Bits {
+    int low : 3;
+    unsigned high : 4;
+    int whole;
+    bool flag : 1;
+};
+enum class Small : char { two = 2 };
+struct Narrow {
+    char letter : 5;
+    short number : 9;
+    Small small : 3;
+    long long wide : 40;
+};
+int bad, at;
+void check(bool good) {
+    ++at;
+    if (!good && bad == 0) bad = at;
+}
+template <class T>
+void in_template(T one) {
+    Bits bits{-2, 9, 5, true};
+    const auto [low, high, whole, flag] = bits;
+    [&] { check(low == -2 && high == 9 && whole == 5 && flag); }();
+    [=](auto more) { check(low + more == -1 && high == 9u && flag == true); }(one);
+}
+int run() {
+    Bits bits{-2, 9, 5, true};
+    // By reference, one that is const.
+    const auto [low, high, whole, flag] = bits;
+    [&] {
+        check(low == -2 && high == 9 && flag);
+        [&] { check(low == -2 && high == 9 && flag); }();
+        [=] { check(low == -2 && high == 9 && flag); }();
+    }();
+    [&](auto more) { check(low + more == -1 && high == 9u); }(1);
+    // A copy is a variable of its own.
+    auto [a, b, c, d] = bits;
+    auto copies = [=]() mutable {
+        const int before = a;
+        a = 100;
+        b = 109;
+        d = false;
+        [=] { check(a == 100 && b == 109 && !d); }();
+        return before;
+    };
+    check(copies() == -2 && copies() == 100);
+    check(a == -2 && b == 9 && d);
+    [b, e = a, &c] {
+        check(b == 9 && e == -2);
+        c = 6;
+    }();
+    check(c == 6);
+    // Of a static object, which is not captured.
+    static auto [s, t, u, v] = bits;
+    [&] {
+        s = 1;
+        t += 3;
+        v = false;
+    }();
+    check(s == 1 && t == 12 && u == 5 && !v);
+    [](auto) { check(s == 1 && t == 12); }(0);
+    in_template(1);
+    // Of types that are not int.
+    auto [letter, number, small, wide] = Narrow{-7, 200, Small::two, -(1ll << 38)};
+    [letter, number, small, wide] { check(letter == -7 && number == 200 && small == Small::two && wide == -(1ll << 38)); }();
+    [=] { [=] { check(letter == -7 && number == 200 && small == Small::two && wide == -(1ll << 38)); }(); }();
+    return bad;
+}

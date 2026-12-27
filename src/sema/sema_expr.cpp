@@ -7854,6 +7854,39 @@ static QualType objects_in(Sema* s, QualType type) {
     return type;
 }
 
+// Whether `fn`, declared to return "auto" or "decltype(auto)", has no definition yet at the token `use`.
+static bool result_not_deduced_yet(Sema* s, u32 fn, u32 use) {
+    const Parser* p = s->p;
+    // ("auto" among the specifiers and no "-> T" after the parameters. The type is not asked: it is deduced by then.)
+    const u32 name = p->decls.data[fn].tok;
+    if (!has_specifier(s, fn, Kw::auto_) || !tok_is(s, name, Tok::Identifier) || !tok_is(s, name + 1, Tok::LParen)) return false;
+    for (u32 tok = skip_group(s, name + 1, p->toks.count), steps = 0; tok > name + 1 && tok < p->toks.count && steps < 64; ++tok, ++steps) {
+        if (tok_is(s, tok, Tok::Arrow)) return false;
+        if (tok_is(s, tok, Tok::LBrace) || tok_is(s, tok, Tok::Semi) || tok_is(s, tok, Tok::Equal)) break;
+        if (tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, p->toks.count) - 1;
+    }
+    const u32 definition = definition_of(s, fn, 0);
+    const DeclSyntax* x = syntax_or_null(s, definition != 0 ? definition : fn);
+    if (x != nullptr && (x->extra & kSyntaxDeleted)) return false;
+    const u32 body = definition != 0 ? p->decls.data[definition].init : 0;
+    if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) return true;
+    // (In its class too: a result is deduced where the body stands, not once the class is complete.)
+    return p->decls.data[definition].tok > use;
+}
+
+// Whether every function `found` may be is one of no template that has no result at the token `use`.
+static bool none_deduced_yet(Sema* s, u32 found, u32 use) {
+    const Parser* p = s->p;
+    const u32 scope = p->decls.data[found].scope;
+    if (p->scopes.data[scope].flags & kScopeTemplated) return false;
+    u32 steps = 0;
+    for (u32 x = found; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope != scope) continue;
+        if (++steps > 16 || p->decls.data[x].kind != DeclKind::Function || (p->decls.data[x].flags & kDeclTemplated) || !result_not_deduced_yet(s, x, use)) return false;
+    }
+    return steps != 0;
+}
+
 // "new C" where the operator new chosen is deleted. (Not of a C aligned more than the allocator aligns, for which one that is
 // told the alignment comes first.)
 static void report_deleted_allocation(Typer* t, u32 tok, u32 function, QualType made) {
@@ -8284,6 +8317,8 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
 static int list_of_made(Typer* t, QualType element, u32 first, u32 depth);
 static bool list_binds(Typer* t, QualType param, u32 list);
 
+static bool result_not_deduced_yet(Sema* s, u32 fn, u32 use);
+static bool none_deduced_yet(Sema* s, u32 found, u32 use);
 static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned, bool templated);
 static void report_braces_for_hidden(Sema* s, QualType type, u32 first);
 static void report_variable_array_initialized(Sema* s, u32 decl);
@@ -12258,6 +12293,10 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     if (by_count_ok) {
         bool certain = false;
         u32 fn = pick_function(s, found, inst, argc, object_quals, object_category, &certain);
+        // ("auto f(); f();": what it returns is in a definition that has not been read.)
+        if (inst == 0 && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && !p->lang_c && none_deduced_yet(s, found, target->tok)) {
+            sema_report(s, target->tok, DiagSeverity::Error, DiagCode::ResultNotDeducedYet);
+        }
         // (A function the count alone picks is still resolved when an argument is a number, an enum or a
         // pointer, so that one it cannot convert to is found: "void f(int*); f(1.5);".)
         if (fn != 0 && certain && argc != 0 && !t->in_template && !p->lang_c && listed == argc) {

@@ -738,6 +738,8 @@ static u32 find_tag_definition(Sema* s, u32 decl) {
 }
 
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written);
+static bool in_instance_of_template(const Sema* s, u32 decl, u32 inst);
+static bool enum_type_written(const Sema* s, u32 decl);
 
 // Whether the expression is made of numbers and operators alone, no name: what does not depend on
 // anything, and so is told the same wherever it is.
@@ -2915,6 +2917,20 @@ static QualType implicit_function_type(Sema* s, u32 library) {
 
 static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written);
 
+// Whether `decl` is read as part of the instance `inst` of a template, its arguments all known.
+static bool in_instance_of_template(const Sema* s, u32 decl, u32 inst) {
+    return inst != 0 && (s->p->decls.data[decl].flags & kDeclDefinition) && !(s->insts.data[inst].flags & (kInstDependent | kInstRaw));
+}
+
+// Whether the enumeration `decl` is written with a type, or is an "enum class", which has one (int) all the same.
+static bool enum_type_written(const Sema* s, u32 decl) {
+    const DeclSyntax* syntax = syntax_or_null(s, decl);
+    return (s->p->decls.data[decl].flags & kDeclScoped) != 0 || (syntax != nullptr && syntax->spec_first != 0);
+}
+
+// Whether the enumeration `decl` has a type of its own and not by its values. (Microsoft's int, outside templates, is one.)
+bool enum_type_is_fixed(Sema* s, u32 decl, u32 inst) { return !in_instance_of_template(s, decl, inst) || enum_type_written(s, decl); }
+
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     if (inst == 0 || decl == 0 || decl >= s->p->decls.count) return read_decl_type_in(s, decl, inst, as_written);
     if (!instance_begin(s, decl)) return type_unresolved(s, Why::Cycle, s->p->decls.data[decl].tok);
@@ -2981,6 +2997,8 @@ static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) 
     u32 type_cuts = 0;
     if (!as_written && !bound) {
         if (info->state & kInfoTypeDone) return info->type;
+        // (An enumeration's, asked for by one of the values that tell it, "enum E { a, b = sizeof(a) };": up to its closing brace an int's.)
+        if ((info->state & kInfoTypeBusy) && d.kind == DeclKind::Enum && in_instance_of_template(s, decl, inst) && !enum_type_written(s, decl)) return type_builtin(s, Builtin::Int);
         if (info->state & kInfoTypeBusy) return type_unresolved(s, Why::Cycle, d.tok);
         info->state |= kInfoTypeBusy;
         type_cuts = s->depth_cuts;
@@ -3016,8 +3034,8 @@ static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) 
                 result = read_specifiers(&r);
                 if (result == 0) result = type_unresolved(s, Why::Syntax, syntax->spec_first);
             } else {
-                // Without a fixed type, Microsoft's enums are int.
-                result = type_builtin(s, Builtin::Int);
+                // Without a fixed type, Microsoft's enums are int: but not in an instance of a template.
+                result = in_instance_of_template(s, decl, inst) && !enum_type_written(s, decl) ? instance_enum_type(s, decl, inst) : type_builtin(s, Builtin::Int);
             }
             break;
         case DeclKind::Decomposition:

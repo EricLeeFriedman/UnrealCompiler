@@ -1,0 +1,140 @@
+// [class.protected]: what a class has from a protected base is for a class derived from it only in objects of that derived class. "requires"
+// says no for an object of the class between, but for what needs no object, in the class's own code and in that of its friends.
+struct Base {
+    int x;
+    static int of_all;
+    using Type = int;
+    void f();
+    static void g();
+    operator int() const;
+    int operator+(int);
+    int operator[](int);
+    int operator()(int);
+    int operator*();
+    int* operator->();
+};
+struct Between : protected Base {
+protected:
+    int own;
+    void h();
+};
+struct Beside : protected Base {};
+void takes_int(int);
+void takes_base(const Base&);
+
+#define BIT(at, ...) (requires { __VA_ARGS__; } ? 1u << at : 0u)
+#define ANSWERS(c, C)                                                                                                                     \
+    (BIT(0, c.x) | BIT(1, c.f()) | BIT(2, c + 1) | BIT(3, c[1]) | BIT(4, c(1)) | BIT(5, *c) | BIT(6, takes_int(c)) | BIT(7, -c) |         \
+     BIT(8, static_cast<int>(c)) | BIT(9, c ? 1 : 2) | BIT(10, c.own) | BIT(11, c.h()) | BIT(12, c.Base::x) | BIT(13, c.operator int()) | \
+     BIT(14, &C::x) | BIT(15, c.of_all) | BIT(16, c.g()) | BIT(17, sizeof(typename C::Type)) | BIT(18, C::g()) | BIT(19, takes_base(c)) | \
+     BIT(20, static_cast<Base&>(c)) | BIT(21, static_cast<C&>(static_cast<Base&>(c))))
+
+struct Friend;
+template <class C>
+unsigned friendly(C& c);
+struct Derived : Between {
+    template <class C>
+    unsigned member(C& c) {
+        return ANSWERS(c, C);
+    }
+    template <class C>
+    static unsigned of_class(C& c) {  // (cl.exe and clang ask for no such object in a static member function)
+        return ANSWERS(c, C);
+    }
+    struct Inside {
+        template <class C>
+        unsigned member(C& c) {
+            return ANSWERS(c, C);
+        }
+    };
+    friend Friend;
+    template <class C>
+    friend unsigned friendly(C& c);
+};
+struct Friend {
+    template <class C>
+    unsigned member(C& c) {
+        return ANSWERS(c, C);
+    }
+};
+template <class C>
+unsigned friendly(C& c) {
+    return ANSWERS(c, C);
+}
+struct Further : Derived {
+    template <class C>
+    unsigned member(C& c) {
+        return ANSWERS(c, C);
+    }
+};
+
+// "C::f()" of a member function that is not static, where there is no object of its class, and a conversion that is private beside an
+// operator that is not.
+struct Plain {
+    void f();
+    static void s();
+};
+struct Asks {
+    template <class C>
+    static constexpr bool calls_f = requires { C::f(); };
+    template <class C>
+    static constexpr bool calls_s = requires { C::s(); };
+    template <class C>
+    auto by_type(int) -> decltype(C::f(), 1);
+    template <class C>
+    char by_type(...);
+};
+template <class C>
+struct Derives : C {
+    static constexpr bool calls_f = requires { C::f(); };
+    bool in_member() {
+        return requires { C::f(); };
+    }
+};
+class Number {
+    operator int() const;
+
+public:
+    int operator-(int);
+    bool operator==(int) const;
+};
+template <class C>
+concept Subtracts = requires(C c) { c - 1; } && requires(C c) { c != 1; };
+template <class C>
+concept Divides = requires(C c) { c / 1; };
+
+int run() {
+    Between between;
+    Beside beside;
+    Derived derived;
+    Further further;
+    const unsigned found[] = {
+        derived.member(between),
+        derived.member(beside),
+        derived.member(derived),
+        derived.member(further),
+        Derived::of_class(between),
+        Derived::of_class(beside),
+        Derived::of_class(derived),
+        Derived::Inside().member(between),
+        Derived::Inside().member(derived),
+        Friend().member(between),
+        Friend().member(derived),
+        Friend().member(further),
+        friendly(between),
+        friendly(derived),
+        further.member(between),
+        further.member(derived),
+        further.member(further),
+    };
+    const unsigned wanted[] = {
+        4165632, 0, 4194303, 4194303, 4191231, 0, 4194303, 4165632, 4194303, 0, 4194303, 4194303, 0, 4194303, 4165632, 4165632, 4194303,
+    };
+    for (int i = 0; i < 17; ++i) {
+        if (found[i] != wanted[i]) return i + 1;
+    }
+    if (Asks::calls_f<Plain> || !Asks::calls_s<Plain> || sizeof(Asks().by_type<Plain>(0)) != 1 || Derives<Plain>::calls_f ||
+        !Derives<Plain>().in_member())
+        return 20;
+    return Subtracts<Number> && !Divides<Number> ? 0 : 21;
+}

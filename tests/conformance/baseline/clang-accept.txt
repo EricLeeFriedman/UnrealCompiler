@@ -201,6 +201,7 @@ Parser/namelookup-bug-2.c
 Parser/parmvardecl_conversion.c
 Parser/pragma-options.cpp
 Parser/recursion-limits.cpp
+Parser/slh-asm-goto-no-warn.cpp
 Parser/top-level-semi-cxx0x.cpp
 Parser/types.c
 Parser/warn-misleading-indentation.cpp
@@ -307,6 +308,7 @@ Sema/no-warn-unused-const-variables.c
 Sema/no-warn-void-ptr-uneval.c
 Sema/no_stack_protector.cpp
 Sema/outof-range-enum-constant-compare.c
+Sema/overloaded-func-transparent-union.c
 Sema/pid_t.c
 Sema/pr25786.c
 Sema/pragma-align-mac68k.c
@@ -394,7 +396,9 @@ SemaCXX/constexpr-explicit-object-lambda.cpp
 SemaCXX/constexpr-single-element-array.cpp
 SemaCXX/constexpr-turing-cxx2a.cpp
 SemaCXX/constexpr-turing.cpp
+SemaCXX/constexpr-vectors.cpp
 SemaCXX/coreturn-eh.cpp
+SemaCXX/coroutine-builtins.cpp
 SemaCXX/coroutine-dealloc.cpp
 SemaCXX/coroutine-no-move-ctor.cpp
 SemaCXX/crash-GH121274.cpp
@@ -427,6 +431,7 @@ SemaCXX/gh53815.cpp
 SemaCXX/gh84473.cpp
 SemaCXX/gnu-case-ranges.cpp
 SemaCXX/gnu-flags.cpp
+SemaCXX/goto2.cpp
 SemaCXX/has_unique_object_reps_bitint.cpp
 SemaCXX/imaginary-constants.cpp
 SemaCXX/indirect-goto.cpp
@@ -488,6 +493,7 @@ SemaCXX/using-decl-pr4441.cpp
 SemaCXX/using-decl-pr4450.cpp
 SemaCXX/value-dependent-exprs.cpp
 SemaCXX/vararg-default-arg.cpp
+SemaCXX/vla-construct.cpp
 SemaCXX/warn-inline-namespace-reopened-noninline-disable.cpp
 SemaCXX/warn-self-assign-overloaded-disable.cpp
 SemaCXX/warn-static-const-float.cpp

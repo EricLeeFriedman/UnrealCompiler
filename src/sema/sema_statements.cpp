@@ -4046,7 +4046,22 @@ void check_const_variable_given_value(Sema* s, u32 decl) {
     if (p->lang_c || d.kind != DeclKind::Var || d.init != 0 || d.name == 0 || d.name >= kNameSpecial) return;
     if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack | kDeclLambda)) return;
     const Scope& home = p->scopes.data[d.scope];
-    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || home.kind == ScopeKind::Class) return;
+    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams) return;
+    if (home.kind == ScopeKind::Class) {
+        // "const S C::m;" outside the class defines the member, which needs the value unless the class gave it one.
+        if (d.tok == 0 || !tok_is(s, d.tok - 1, Tok::ColonColon)) return;
+        // (The class's own declaration is found among its members. An array without a bound there is left be.)
+        bool declared = false;
+        for (u32 member = home.owner != 0 ? p->decls.data[home.owner].first_child : 0; member != 0; member = p->decls.data[member].next) {
+            const Decl& m = p->decls.data[member];
+            if (member == decl || m.name != d.name || m.kind != DeclKind::Var) continue;
+            if (m.init != 0) return;
+            declared = true;
+        }
+        if (!declared) return;
+        const QualType own = decl_type(s, decl, 0);
+        if (own == 0 || is_unresolved(s, own) || canonical_type(s, own).kind == TypeKind::Array) return;
+    }
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr || x->decl_end <= d.tok || (!tok_is(s, x->decl_end, Tok::Semi) && !tok_is(s, x->decl_end, Tok::Comma))) return;
     // ('extern "C" const int x;' only declares it, [dcl.link]/8.)

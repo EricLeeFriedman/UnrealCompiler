@@ -72,3 +72,8 @@ namespace ok_sub2 { enum E { e }; void g(E s, int* p) { p[s]; s[p]; } }
 namespace rr1 { struct S {}; void g() { (void)(int&&)(S()); } } // error
 namespace rr2 { struct S {}; void g() { (void)static_cast<int&&>(S()); } } // error
 namespace ok_rr { struct S {}; struct T { operator int() const; }; enum E { e }; void g(S s, T t) { (void)(int&&)s; (void)(int&)s; (void)(int&&)t; (void)(float&&)T(); (void)(int&&)(5); (void)(float&&)(5); (void)(int&&)(e); } }
+namespace ri1 { void g() { int&& i = reinterpret_cast<int&&>(0); } } // error
+namespace ok_ri { int f(int); void g(char* p) { int (&r)(int) = reinterpret_cast<int (&&)(int)>(f); int&& i = reinterpret_cast<int&&>(*p); int& j = reinterpret_cast<int&>(*p); } }
+namespace th1 { struct X { X(); X(X&&); X(const X&) = delete; }; void f(X x) { try { throw x; } catch (...) {} } } // error
+namespace th2 { struct X { X(); X(X&&); X(const X&) = delete; }; void f() { X x; try { X y; throw x; } catch (...) {} } } // error
+namespace ok_th { struct X { X(); X(X&&); X(const X&) = delete; }; void f(X x) { if (1) throw x; } void g() { try { X y; throw y; } catch (...) {} } void h(int i) { try { if (i) { X z; { throw z; } } } catch (...) {} } void k() { X w; try {} catch (...) { throw w; } } }

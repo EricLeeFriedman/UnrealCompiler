@@ -1,0 +1,17 @@
+// "B<__PRETTY_FUNCTION__>{}" and "B<__func__>{}" where the parameter is of a class that deduces its arguments from the string,
+// and a constexpr local declared with a class template's name as a template argument.
+template <int N> struct A { constexpr A(const char (&s)[N]) { for (int i = 0; i < N; i++) v[i] = s[i]; } char v[N + 1]{}; };
+template <A s> struct B { const char *get() { return s.v; } };
+template <typename T> const char *pretty() { return B<__PRETTY_FUNCTION__>{}.get(); }
+const char *plain() { return B<__func__>{}.get(); }
+static int local() { constexpr A a = "ab"; return B<a>{}.get()[1]; }
+static unsigned h;
+static void add(const char *s) { while (*s) h = h * 31u + static_cast<unsigned char>(*s++); }
+
+int run() {
+    h = 0;
+    add(pretty<int>());
+    add(pretty<char>());
+    add(plain());
+    return (int)(h % 1000000007u) + local();
+}

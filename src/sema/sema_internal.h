@@ -447,7 +447,7 @@ bool is_virtual_base_of(Sema* s, Entity base, Entity derived, bool* result, Why*
 // A string literal written as a template argument: the array of its characters, kept in
 // Sema::const_cells, as a kArgObject. False if `node` is not a string literal this reads.
 // (`suffixed`: also one with a suffix of the program's own, whose characters are what is wanted.)
-bool string_arg(Sema* s, const Node& n, bool suffixed, TArg* out);
+bool string_arg(Sema* s, const Node& n, Env env, bool suffixed, TArg* out);
 // The unit at `index` of the string `arg`, as string_arg made it.
 bool string_arg_unit(Sema* s, const TArg& arg, u32 index, u64* out);
 // "[] { return 4; }" as a template argument, a lambda that captures nothing and names no parameter of a template around it: the
@@ -1014,7 +1014,7 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena);
 // And in the body of the lambda `t` is in; empty where it is not composed.
 Str lambda_pretty_function_text(Typer* t, Arena* arena);
 // And at token `tok`, in what is run at compile time in `env`: of the lambda it is written in, or of the function.
-Str evaluated_function_text(Sema* s, u32 tok, Env env, Arena* arena);
+Str evaluated_function_text(Sema* s, const Node& n, Env env, Arena* arena);
 // __FUNCSIG__ as cl.exe writes it (sema_print.cpp); empty where it is not followed.
 Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena);
 // __FUNCTION__ as cl.exe writes it: the signature's name alone, without a function template's
@@ -1081,6 +1081,8 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
 // The type of variable `decl` declared with a class template's name and no arguments,
 // "TGuard guard(mutex);": see deduce_class_arguments. 0 if it is not declared so.
 QualType deduced_class_variable(Typer* t, u32 decl, u32 depth);
+// The same for a local, read from outside its function's body.
+QualType deduced_class_local(Sema* s, u32 decl);
 // Whether the program declares an "operator," anywhere: where it declares none, a comma is the
 // built-in one whatever its operands are.
 bool declares_comma_operator(Sema* s);

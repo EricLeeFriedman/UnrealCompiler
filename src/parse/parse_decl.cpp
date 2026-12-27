@@ -1063,7 +1063,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         // No body: a forward declaration, a friend, or a use of the name.
         if (!named) return fail(p, "expected a class name or '{'");
         u32 found = find_tag(p, n.decl, false);
-        if (found == 0 && n.kind == NameKind::Value && !qualified && n.name != 0) {
+        if (found == 0 && (n.kind == NameKind::Value || n.kind == NameKind::FuncTemplate) && !qualified && n.name != 0) {
             // A variable or function of the name hides the class from ordinary lookup but not
             // from "struct X", which looks only for classes ("struct x a = {x};" with a
             // parameter x): the scopes around are searched for one.
@@ -1096,6 +1096,8 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         // A friend names a class declared before without declaring it again.
         if (ds->is_friend && found != 0 && p->head_count == 0) declares = false;
         if (ds->is_friend && !qualified && !has_args && p->head_count == 0 && found != 0 && p->tentative == 0 && !p->lang_c) note_unqualified_friend(p, found, tok);
+        if (elaborated && !declares && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef) p->odd_forms.push(key_tok);
+        if (ds->is_friend && has_args && !qualified && p->head_count != 0) p->odd_forms.push(key_tok);
         if (elaborated && !declares && !qualified) note_name_rivals(p, n.name, tok, found, 0, NameFilter::Tag);
         const bool keyed = (is_class || is_struct) && !has_args && p->tentative == 0;
         if (keyed && !declares && found != 0) p->tag_uses.push(TagUse{key_tok, found, 0});
@@ -1389,7 +1391,7 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
 
     if (!at(p, Tok::LBrace)) {
         if (!named) return fail(p, "expected an enum name or '{'");
-        if (found == 0 && n.kind == NameKind::Value && !qualified && n.name != 0) {
+        if (found == 0 && (n.kind == NameKind::Value || n.kind == NameKind::FuncTemplate) && !qualified && n.name != 0) {
             // ("enum E E()": a function of the name hides the enum from ordinary lookup but not from "enum E".)
             found = tag_behind(p, n.name, true);
         }
@@ -1869,6 +1871,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                     if (throws_storage_class(p)) return fail(p, "expected a type");
                     if (at(p, Tok::LParen) && !skip_balanced(p)) return fail(p, "expected ')'");
                 } else if (at(p, Tok::Arrow)) {
+                    if (kw_of(peek(p)) == Kw::enum_) p->odd_forms.push(p->pos);
                     bump(p);
                     u32 saved_scope = p->scope;
                     p->scope = proto;
@@ -2809,6 +2812,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
             switch (k) {
                 case Kw::typedef_: ds->is_typedef = true; friend_storage(p, ds); bump(p); continue;
                 case Kw::friend_:
+                    if (p->pos > 1 && p->toks.data[p->pos - 1].kind == Tok::Greater && (p->toks.data[p->pos - 2].kind == Tok::Less || kw_of(peek(p)) == Kw::typename_)) p->odd_forms.push(p->pos);
                     if (ctx != DeclCtx::Class && p->tentative == 0) fail(p, "'friend' is only for a class's members");
                     ds->is_friend = true; if (ds->is_typedef || ds->is_static || ds->is_extern) fail(p, "a storage class is invalid in a friend declaration"); bump(p); continue;
                 case Kw::static_: ds->is_static = true; friend_storage(p, ds); bump(p); continue;
@@ -3072,6 +3076,10 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                 }
                 default:
                     if (is_builtin_type(k)) {
+                        if (k == Kw::bool_ || k == Kw::signed_ || k == Kw::unsigned_) {
+                            const Kw after = kw_of(peek(p));
+                            if (after == Kw::bool_ || after == Kw::signed_ || after == Kw::unsigned_) p->odd_forms.push(p->pos);
+                        }
                         ds->has_type = true;
                         bump(p);
                         continue;
@@ -3200,6 +3208,7 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
     for (;;) {
         skip_attributes(p);
         if (at_kw(p, Kw::template_)) {
+            if (p->pos >= 2 && peek(p).kind == Tok::Less) p->odd_forms.push(p->pos - 2);
             u32 first_tok = p->pos;
             bump(p);
             TemplateHead inner = {};

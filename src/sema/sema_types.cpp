@@ -606,6 +606,12 @@ static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, W
             *size = ty.b;
             u32 a = 1;
             while (a < ty.b) a <<= 1;
+            // (An ext_vector_type of bool is one bit a lane: as many bytes as hold them, a power of two. `b` counts its lanes.)
+            const Type& element = type_of(s, canonical(s, ty.a));
+            if (element.kind == TypeKind::Builtin && element.builtin == Builtin::Bool) {
+                for (a = 1; a * 8 < ty.b; a <<= 1) {}
+                *size = a;
+            }
             *align = a;
             return true;
         }
@@ -1366,6 +1372,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::LeaveOutsideTry: return "\"__leave\" outside a \"__try\" block";
         case DiagCode::TypeDefinedInAlias: return "a class cannot be defined in an alias template";
         case DiagCode::NamespaceAsValue: return "a namespace is named where a value is needed";
+        case DiagCode::PartialSpecializationFriend: return "a partial specialization cannot be a friend";
+        case DiagCode::FriendTypeElaborated: return "a friend that is a type of a template needs \"class\", \"struct\" or \"union\"";
+        case DiagCode::ConversionReturnType: return "a conversion function cannot write part of a return type after \"operator auto\"";
         case DiagCode::TypedefAsTag: return "a typedef is named after \"struct\", \"class\" or \"union\"";
         case DiagCode::MemberNamedAsItsClass: return "a member that is no constructor or data field has the name of its class";
         case DiagCode::DeclaredAsAnotherKind: return "one name is declared in one scope as two kinds of thing";

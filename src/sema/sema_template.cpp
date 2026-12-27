@@ -9145,7 +9145,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
         }
         if (closure_value_arg(s, *node, env, out)) return true;
         // A string literal, for a parameter of a class type made from one.
-        if (string_arg(s, p->nodes.data[*node], false, out)) return true;
+        if (string_arg(s, p->nodes.data[*node], env, false, out)) return true;
         // A variable, for a parameter that is a reference or a pointer (convert_arg makes it its
         // value for one that is not).
         // (One of a number is its value but for a reference, which few programs have as a parameter.)

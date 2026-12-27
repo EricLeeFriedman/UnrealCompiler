@@ -4777,6 +4777,18 @@ static bool friend_class_encloses(Sema* s, u32 decl, u32 tok) {
     return false;
 }
 
+// Whether token `tok` is in the declarator of the friend `decl`, after its name and before its body: it is not declared yet there,
+// "friend auto f(number<decltype(f(number<0>{}))::value + 1>)" names the f declared before.
+static bool in_own_declarator(Sema* s, u32 decl, u32 tok) {
+    const Parser* p = s->p;
+    u32 at = p->decls.data[decl].tok;
+    if (tok <= at) return false;
+    while (at < tok && !tok_is(s, at, Tok::LBrace) && !tok_is(s, at, Tok::Semi) && !tok_is(s, at, Tok::Eof)) {
+        at = tok_is(s, at, Tok::LParen) ? skip_group(s, at, p->toks.count) : at + 1;
+    }
+    return at >= tok;
+}
+
 // The declarations of `name` in one scope, each function once: a function declared again has
 // the same type, and its default arguments may be on either declaration, so the one with the
 // fewest required parameters is kept.
@@ -4839,7 +4851,9 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
     const Parser* p = s->p;
     if (first == 0) return;
     u32 scope = p->decls.data[first].scope;
-    if (p->lang_c && set->phase != 2) {
+    // (__attribute__((overloadable)) gives C functions of one name apart from each other, as C++ has them.)
+    const bool c_overloads = p->lang_c && expr_says_overloadable(s, first);
+    if (p->lang_c && !c_overloads && set->phase != 2) {
         // C has one function of a name: its declarations, "void abort();" after "void
         // abort(void);", are of it. Called as the latest with a prototype declares it (C17
         // 6.2.7p3, the composite type), else as the latest. (Those lookup found from `first`
@@ -4859,7 +4873,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
         if (chosen != 0) add_candidate(set, chosen, inst, object, args, argc, reversed);
         return;
     }
-    if (p->lang_c) return;
+    if (p->lang_c && !c_overloads) return;
     u32 from = set->list.count;
     u32 steps = 0;
     bool any_inherited = false;
@@ -4882,6 +4896,12 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
         bool declared_before = d.tok < set->before || (is_friend && set->before != 0 && friend_class_encloses(s, x, set->before));
         if (set->phase == 1 && !declared_before) continue;
         if (set->phase == 2 && declared_before) continue;
+        // (Nor, there, is one declared further down: the class is not complete in a declarator.)
+        bool too_soon = is_friend && set->before != 0 && in_own_declarator(s, x, set->before);
+        for (u32 earlier = is_friend && d.tok > set->before ? d.prev_named : 0, hops = 0; earlier != 0 && !too_soon && hops < 64; earlier = p->decls.data[earlier].prev_named, ++hops) {
+            too_soon = (p->decls.data[earlier].flags & kDeclFriend) != 0 && in_own_declarator(s, earlier, set->before);
+        }
+        if (too_soon) continue;
         if (is_friend && !friends_too) {
             // A function declared only as a friend is found through its class alone: by
             // argument-dependent lookup, if the class is one of the arguments' classes.
@@ -7963,7 +7983,7 @@ LiteralCall string_literal_call(Sema* s, u32 function, const Node& n, u32 suffix
     // be, even if the function that takes the characters is there too ([lex.ext]/5). And GNU's
     // "template <class C, C... Cs>", whose arguments are the characters.
     TArg string = {};
-    if (string_arg(s, n, true, &string)) {
+    if (string_arg(s, n, Env{}, true, &string)) {
         OverloadResult made = resolve_literal_operator(s, function, suffixed, suffix, nullptr, 0, &string, 1, true);
         const u32 length = static_cast<u32>(type_of(s, string.type).b) - 1;
         if (made.kind == Overload::None && out.r.kind == Overload::None && length < 1024) {

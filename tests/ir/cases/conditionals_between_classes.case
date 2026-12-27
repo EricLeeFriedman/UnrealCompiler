@@ -47,6 +47,8 @@ Made made(base);
 Bits bits{7};
 const int number = 8;
 #define KIND(e) kind<decltype((e))>
+int never_throws(int x) noexcept { return x + 1; }
+int may_throw(int x) { return x + 2; }
 int run() {
     int bad = 0;
     int at = 0;
@@ -73,6 +75,9 @@ int run() {
     int Base::*member = &Base::v;
     int Derived::*own = &Derived::v;
     check(derived.*(yes ? member : own) == 3 && kind<decltype(yes ? member : own)> == 1);
+    // Two functions of which one is noexcept: one of them, not a pointer.
+    int (&function)(int) = yes ? never_throws : may_throw;
+    check(&function == &never_throws && (no ? never_throws : may_throw)(1) == 3 && KIND(yes ? may_throw : never_throws) == 11);
     // Two null pointers.
     check(kind<decltype(yes ? nullptr : 0)> == 1 && (yes ? nullptr : 0) == nullptr);
     return bad;

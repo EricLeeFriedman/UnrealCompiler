@@ -7756,6 +7756,13 @@ static void report_bindings(Typer* t, u32 whole) {
         BindingOf first = {};
         binding_of(t, whole + 1, &first);
         wrong = first.parts_told && first.parts != count;
+        for (u32 i = 0; i < count && !wrong && first.parts_told; ++i) {
+            BindingOf one = {};
+            if (i != 0 && binding_of(t, whole + 1 + i, &one) && one.kind != kBindTuple) break;
+            if (!(i == 0 ? first : one).no_get) continue;
+            sema_report(s, p->decls.data[whole].tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+            return;
+        }
     }
     if (wrong) sema_report(s, p->decls.data[whole].tok, DiagSeverity::Error, DiagCode::BindingCount);
 }
@@ -13183,6 +13190,7 @@ static void report_not_an_lvalue(Typer* t, const Node& n, const Expr& e) {
         sema_report(s, tok, DiagSeverity::Error, DiagCode::NotAnLvalue);
         return;
     }
+    if (op == Tok::Amp && e.bit_width != 0) return sema_report(s, tok, DiagSeverity::Error, DiagCode::NotAnLvalue);  // (a bit-field has no address)
     if (!number && c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && !(c.kind == TypeKind::Enum && (op == Tok::Equal || s->p->lang_c))) return;
     // (In C an assignment, "++x", "a, b" and "c ? a : b" are values whatever their operands are.)
     const Node* operand = &s->p->nodes.data[n.first];
@@ -17354,6 +17362,11 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             return e;
         }
     }
+    if (!s->p->lang_c && ca.kind == TypeKind::Function && cb.kind == TypeKind::Function && a.category == kLvalue && b.category == kLvalue) {
+        // (Two functions of which one is noexcept: one of the type that may throw, which a reference to is bound to either.)
+        const QualType plain = noexcept_composite(s, ta, tb);
+        if (plain != 0) return lvalue(canonical(s, plain));
+    }
     if (ca.kind == TypeKind::Array && cb.kind == TypeKind::Array && a.category == b.category && a.category != kPrvalue) {
         // (Two arrays of one shape whose elements differ in their qualifiers alone, "c ? a :
         // std::as_const(a)" of an int[2][2]: one of the more qualified, if it is.)
@@ -19339,6 +19352,19 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Sizeof:
         case NodeKind::Alignof: {
+            // (A bit-field has no size of its own, "sizeof(s.bits)".)
+            u32 sized = n.first;
+            while (sized != 0 && p->nodes.data[sized].kind == NodeKind::Paren) sized = p->nodes.data[sized].first;
+            if (sized != 0 && (p->nodes.data[sized].kind == NodeKind::Name || p->nodes.data[sized].kind == NodeKind::Member) && (as_written(t) || t->judging)) {
+                ++s->unevaluated;
+                const bool bits = type_expr(t, sized, depth + 1).bit_width != 0;
+                --s->unevaluated;
+                if (bits && t->judging) {
+                    t->invalid = true;
+                    return unknown();
+                }
+                if (bits) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+            }
             // (Of a type the arguments do not fit, "decltype(sizeof(typename T::Custom))": no
             // type, as substitution fails.)
             const Node operand = n.first != 0 ? p->nodes.data[n.first] : Node{};
@@ -26271,6 +26297,7 @@ bool binding_of(Typer* t, u32 binding, BindingOf* out) {
             // (A member template get, "e.get<i>()", is called on the object; else the free get<i>(e).)
             OverloadResult r = has_member_get ? resolve_call(s, t->function, member_get, get_name.value, member_get_inst, &given, nullptr, 0, false, &index, 1)
                                               : resolve_call(s, t->function, 0, get_name.value, 0, nullptr, &given, 1, true, &index, 1);
+            out->no_get = r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate);
             if (r.kind != Overload::Chosen || r.value.type == 0) return false;
             want_body(s, r.decl, r.inst);
             out->kind = kBindTuple;
@@ -30299,6 +30326,15 @@ static void report_copy_captured(Typer* t, u32 tok, u32 decl) {
     report_deleted_copy(t, tok, value.type & ~kQualMask, value);
 }
 
+// Whether `decl` is a name of a structured binding for a bit-field that is not const, which no reference is bound to. (Not one of a
+// static object, which is not captured.)
+static bool binds_bit_field(Typer* t, u32 decl) {
+    const Parser* p = t->s->p;
+    BindingOf b = {};
+    if (decl == 0 || decl >= p->decls.count || p->decls.data[decl].kind != DeclKind::Binding || p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Namespace) return false;
+    return binding_of(t, decl, &b) && b.value.bit_width != 0 && !(qt_quals(canonical(t->s, b.value.type)) & kQualConst) && !has_specifier(t->s, b.whole, Kw::static_);
+}
+
 // What the body of the lambda at Node `lambda`, whose introducer ends before `end`, takes by copy because "[=]" says so.
 static void report_default_copies(Typer* t, u32 lambda, u32 end) {
     Sema* s = t->s;
@@ -30322,6 +30358,11 @@ static void report_default_copies(Typer* t, u32 lambda, u32 end) {
         const u32 decl = p->tok_ref.data[tok];
         if (decl == 0 || decl >= p->decls.count) continue;
         const Decl& d = p->decls.data[decl];
+        // ("[&]" of a structured binding of a bit-field.)
+        if (d.kind == DeclKind::Binding && d.tok < p->nodes.data[lambda].tok && body_capture_mode(s, lambda, d.name) == 2 && binds_bit_field(t, decl)) {
+            sema_report(s, tok, DiagSeverity::Error, DiagCode::BadCapture);
+            return;
+        }
         // (A variable declared before the lambda, named here and not in its own declaration.)
         if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) continue;
         if (d.tok >= p->nodes.data[lambda].tok || body_capture_mode(s, lambda, d.name) != 1) continue;
@@ -30368,10 +30409,13 @@ static void report_captures(Typer* t, u32 lambda) {
                     wrong = wrong || (by_default == Tok::Amp && amp) || (by_default == Tok::Equal && !amp);
                     const u32 decl = p->tok_ref.data[name];
                     if (!amp && !wrong && next == name + 1) report_copy_captured(t, name, decl);
-                    if (decl != 0 && decl < p->decls.count && p->decls.data[decl].kind == DeclKind::Var) {
-                        const Decl& d = p->decls.data[decl];
+                    wrong = wrong || (amp && binds_bit_field(t, decl));
+                    u32 variable = decl < p->decls.count ? decl : 0;
+                    while (variable != 0 && p->decls.data[variable].kind == DeclKind::Binding) --variable;  // (the object it is a part of)
+                    if (variable != 0 && (p->decls.data[variable].kind == DeclKind::Var || p->decls.data[variable].kind == DeclKind::Decomposition)) {
+                        const Decl& d = p->decls.data[variable];
                         const ScopeKind home = p->scopes.data[d.scope].kind;
-                        wrong = wrong || home == ScopeKind::Namespace || has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_);
+                        wrong = wrong || home == ScopeKind::Namespace || has_specifier(s, variable, Kw::static_) || has_specifier(s, variable, Kw::thread_local_);
                     }
                 }
                 if (wrong) sema_report(s, name, DiagSeverity::Error, DiagCode::BadCapture);
@@ -30380,7 +30424,7 @@ static void report_captures(Typer* t, u32 lambda) {
         if (next + 1 >= end) break;
         tok = next;
     }
-    if (by_default == Tok::Equal) report_default_copies(t, lambda, end);
+    if (by_default == Tok::Equal || by_default == Tok::Amp) report_default_copies(t, lambda, end);
 }
 
 // A "break" or "continue" in a lambda's body that no loop (or switch) of that body is around.

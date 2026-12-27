@@ -1216,7 +1216,8 @@ struct BindingOf {
     u32 index;   // which name of it, from 0
     u8 kind;
     bool parts_told;  // `parts` is known, also where they are not as many as the names
-    u16 reserved2;
+    bool no_get;      // no "get<index>" takes the object
+    u8 reserved;
     u64 parts;            // how many the object has
     QualType whole_type;  // the Decomposition's type, a reference type for a reference
     // kBindField: the member, of class `holder` (the object's class or a base of it).

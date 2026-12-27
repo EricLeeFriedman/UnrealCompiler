@@ -59,29 +59,47 @@ L0:
 
 @"?bits@@3UBits@@A" = dso_local global [4 x i8] c"\07\00\00\00", align 4
 
+define dso_local i32 @"?never_throws@@YAHH@Z"(i32 %a0) {
+L0:
+  %v65 = alloca i32, align 4
+  store i32 %a0, ptr %v65, align 4
+  %t0 = load i32, ptr %v65, align 4
+  %t1 = add nsw i32 %t0, 1
+  ret i32 %t1
+}
+
+define dso_local i32 @"?may_throw@@YAHH@Z"(i32 %a0) {
+L0:
+  %v67 = alloca i32, align 4
+  store i32 %a0, ptr %v67, align 4
+  %t0 = load i32, ptr %v67, align 4
+  %t1 = add nsw i32 %t0, 2
+  ret i32 %t1
+}
+
 define internal void @"lambda.0"(ptr %closure, i1 zeroext %a0) {
 L0:
-  %v67 = alloca ptr, align 8
-  %v66 = alloca ptr, align 8
-  %v69 = alloca i8, align 1
+  %v71 = alloca ptr, align 8
+  %v70 = alloca ptr, align 8
+  %v73 = alloca i8, align 1
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   %r0 = load ptr, ptr %c0, align 8
-  store ptr %r0, ptr %v67, align 8
+  store ptr %r0, ptr %v71, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 8
   %r1 = load ptr, ptr %c1, align 8
-  store ptr %r1, ptr %v66, align 8
+  store ptr %r1, ptr %v70, align 8
   %t0 = zext i1 %a0 to i8
-  store i8 %t0, ptr %v69, align 1
-  %t1 = load ptr, ptr %v67, align 8
+  store i8 %t0, ptr %v73, align 1
+  %t1 = load ptr, ptr %v71, align 8
   %t2 = load i32, ptr %t1, align 4
   %t3 = add nsw i32 %t2, 1
   store i32 %t3, ptr %t1, align 4
-  %t4 = load i8, ptr %v69, align 1
+  %t4 = load i8, ptr %v73, align 1
   %t5 = trunc i8 %t4 to i1
   %t6 = xor i1 %t5, true
   br i1 %t6, label %L1, label %L2
 L1:
-  %t7 = load ptr, ptr %v66, align 8
+  %t7 = load ptr, ptr %v70, align 8
   %t8 = load i32, ptr %t7, align 4
   %t9 = icmp eq i32 %t8, 0
   br label %L2
@@ -89,9 +107,9 @@ L2:
   %t10 = phi i1 [ false, %L0 ], [ %t9, %L1 ]
   br i1 %t10, label %L3, label %L4
 L3:
-  %t11 = load ptr, ptr %v67, align 8
+  %t11 = load ptr, ptr %v71, align 8
   %t12 = load i32, ptr %t11, align 4
-  %t13 = load ptr, ptr %v66, align 8
+  %t13 = load ptr, ptr %v70, align 8
   store i32 %t12, ptr %t13, align 4
   br label %L4
 L4:
@@ -106,19 +124,20 @@ L0:
   %m3 = alloca [4 x i8], align 4
   %m4 = alloca [4 x i8], align 4
   %m5 = alloca [4 x i8], align 4
-  %v66 = alloca i32, align 4
-  %v67 = alloca i32, align 4
-  %v68 = alloca [16 x i8], align 8
   %v70 = alloca i32, align 4
   %v71 = alloca i32, align 4
-  store i32 0, ptr %v66, align 4
-  store i32 0, ptr %v67, align 4
-  store ptr %v67, ptr %m0, align 8
+  %v72 = alloca [16 x i8], align 8
+  %v74 = alloca i32, align 4
+  %v75 = alloca i32, align 4
+  %v77 = alloca ptr, align 8
+  store i32 0, ptr %v70, align 4
+  store i32 0, ptr %v71, align 4
+  store ptr %v71, ptr %m0, align 8
   %t0 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr %v66, ptr %t0, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v68, ptr align 8 %m0, i64 16, i1 false)
+  store ptr %v70, ptr %t0, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v72, ptr align 8 %m0, i64 16, i1 false)
   %t1 = icmp eq i32 21, 21
-  call void @"lambda.0"(ptr %v68, i1 zeroext %t1)
+  call void @"lambda.0"(ptr %v72, i1 zeroext %t1)
   %t2 = load i8, ptr @"?no@@3_NA", align 1
   %t3 = trunc i8 %t2 to i1
   br i1 %t3, label %L1, label %L2
@@ -130,9 +149,9 @@ L2:
 L3:
   %t5 = phi ptr [ @"?base@@3UBase@@A", %L1 ], [ %t4, %L2 ]
   %t6 = icmp eq ptr %t5, @"?gives@@3UGives@@A"
-  call void @"lambda.0"(ptr %v68, i1 zeroext %t6)
+  call void @"lambda.0"(ptr %v72, i1 zeroext %t6)
   %t7 = icmp eq i32 2, 2
-  call void @"lambda.0"(ptr %v68, i1 zeroext %t7)
+  call void @"lambda.0"(ptr %v72, i1 zeroext %t7)
   %t8 = load i8, ptr @"?yes@@3_NA", align 1
   %t9 = trunc i8 %t8 to i1
   br i1 %t9, label %L4, label %L5
@@ -145,7 +164,7 @@ L5:
 L6:
   %t12 = load i32, ptr %m1, align 4
   %t13 = icmp eq i32 %t12, 101
-  call void @"lambda.0"(ptr %v68, i1 zeroext %t13)
+  call void @"lambda.0"(ptr %v72, i1 zeroext %t13)
   %t14 = load i8, ptr @"?no@@3_NA", align 1
   %t15 = trunc i8 %t14 to i1
   br i1 %t15, label %L7, label %L8
@@ -158,7 +177,7 @@ L8:
 L9:
   %t18 = load i32, ptr %m2, align 4
   %t19 = icmp eq i32 %t18, 102
-  call void @"lambda.0"(ptr %v68, i1 zeroext %t19)
+  call void @"lambda.0"(ptr %v72, i1 zeroext %t19)
   %t20 = icmp eq i32 11, 11
   br i1 %t20, label %L10, label %L11
 L10:
@@ -175,7 +194,7 @@ L14:
   br label %L11
 L11:
   %t25 = phi i1 [ false, %L9 ], [ %t24, %L14 ]
-  call void @"lambda.0"(ptr %v68, i1 zeroext %t25)
+  call void @"lambda.0"(ptr %v72, i1 zeroext %t25)
   %t26 = icmp eq i32 11, 11
   br i1 %t26, label %L15, label %L16
 L15:
@@ -193,9 +212,9 @@ L19:
   br label %L16
 L16:
   %t32 = phi i1 [ false, %L11 ], [ %t31, %L19 ]
-  call void @"lambda.0"(ptr %v68, i1 zeroext %t32)
+  call void @"lambda.0"(ptr %v72, i1 zeroext %t32)
   %t33 = icmp eq i32 12, 12
-  call void @"lambda.0"(ptr %v68, i1 zeroext %t33)
+  call void @"lambda.0"(ptr %v72, i1 zeroext %t33)
   %t34 = icmp eq i32 1, 1
   br i1 %t34, label %L20, label %L21
 L20:
@@ -231,7 +250,7 @@ L29:
   br label %L26
 L26:
   %t46 = phi i1 [ false, %L21 ], [ %t45, %L29 ]
-  call void @"lambda.0"(ptr %v68, i1 zeroext %t46)
+  call void @"lambda.0"(ptr %v72, i1 zeroext %t46)
   %t47 = icmp eq i32 1, 1
   br i1 %t47, label %L30, label %L31
 L30:
@@ -250,7 +269,7 @@ L34:
   br label %L31
 L31:
   %t53 = phi i1 [ false, %L26 ], [ %t52, %L34 ]
-  call void @"lambda.0"(ptr %v68, i1 zeroext %t53)
+  call void @"lambda.0"(ptr %v72, i1 zeroext %t53)
   %t54 = icmp eq i32 1, 1
   br i1 %t54, label %L35, label %L36
 L35:
@@ -270,17 +289,17 @@ L39:
   br label %L36
 L36:
   %t62 = phi i1 [ false, %L31 ], [ %t61, %L39 ]
-  call void @"lambda.0"(ptr %v68, i1 zeroext %t62)
-  store i32 0, ptr %v70, align 4
-  store i32 0, ptr %v71, align 4
+  call void @"lambda.0"(ptr %v72, i1 zeroext %t62)
+  store i32 0, ptr %v74, align 4
+  store i32 0, ptr %v75, align 4
   %t63 = load i8, ptr @"?yes@@3_NA", align 1
   %t64 = trunc i8 %t63 to i1
   br i1 %t64, label %L40, label %L41
 L40:
-  %t65 = load i32, ptr %v70, align 4
+  %t65 = load i32, ptr %v74, align 4
   br label %L42
 L41:
-  %t66 = load i32, ptr %v71, align 4
+  %t66 = load i32, ptr %v75, align 4
   br label %L42
 L42:
   %t67 = phi i32 [ %t65, %L40 ], [ %t66, %L41 ]
@@ -294,26 +313,61 @@ L43:
   br label %L44
 L44:
   %t73 = phi i1 [ false, %L42 ], [ %t72, %L43 ]
-  call void @"lambda.0"(ptr %v68, i1 zeroext %t73)
-  %t74 = icmp eq i32 1, 1
-  br i1 %t74, label %L45, label %L46
+  call void @"lambda.0"(ptr %v72, i1 zeroext %t73)
+  %t74 = load i8, ptr @"?yes@@3_NA", align 1
+  %t75 = trunc i8 %t74 to i1
+  br i1 %t75, label %L45, label %L46
 L45:
-  %t75 = load i8, ptr @"?yes@@3_NA", align 1
-  %t76 = trunc i8 %t75 to i1
-  br i1 %t76, label %L47, label %L48
+  br label %L47
+L46:
+  br label %L47
 L47:
-  br label %L49
+  %t76 = phi ptr [ @"?never_throws@@YAHH@Z", %L45 ], [ @"?may_throw@@YAHH@Z", %L46 ]
+  store ptr %t76, ptr %v77, align 8
+  %t77 = load ptr, ptr %v77, align 8
+  %t78 = icmp eq ptr %t77, @"?never_throws@@YAHH@Z"
+  br i1 %t78, label %L48, label %L49
 L48:
+  %t79 = load i8, ptr @"?no@@3_NA", align 1
+  %t80 = trunc i8 %t79 to i1
+  br i1 %t80, label %L50, label %L51
+L50:
+  br label %L52
+L51:
+  br label %L52
+L52:
+  %t81 = phi ptr [ @"?never_throws@@YAHH@Z", %L50 ], [ @"?may_throw@@YAHH@Z", %L51 ]
+  %t82 = call i32 %t81(i32 1)
+  %t83 = icmp eq i32 %t82, 3
   br label %L49
 L49:
-  %t77 = phi ptr [ null, %L47 ], [ null, %L48 ]
-  %t78 = icmp eq ptr %t77, null
-  br label %L46
-L46:
-  %t79 = phi i1 [ false, %L44 ], [ %t78, %L49 ]
-  call void @"lambda.0"(ptr %v68, i1 zeroext %t79)
-  %t80 = load i32, ptr %v66, align 4
-  ret i32 %t80
+  %t84 = phi i1 [ false, %L47 ], [ %t83, %L52 ]
+  br i1 %t84, label %L53, label %L54
+L53:
+  %t85 = icmp eq i32 11, 11
+  br label %L54
+L54:
+  %t86 = phi i1 [ false, %L49 ], [ %t85, %L53 ]
+  call void @"lambda.0"(ptr %v72, i1 zeroext %t86)
+  %t87 = icmp eq i32 1, 1
+  br i1 %t87, label %L55, label %L56
+L55:
+  %t88 = load i8, ptr @"?yes@@3_NA", align 1
+  %t89 = trunc i8 %t88 to i1
+  br i1 %t89, label %L57, label %L58
+L57:
+  br label %L59
+L58:
+  br label %L59
+L59:
+  %t90 = phi ptr [ null, %L57 ], [ null, %L58 ]
+  %t91 = icmp eq ptr %t90, null
+  br label %L56
+L56:
+  %t92 = phi i1 [ false, %L54 ], [ %t91, %L59 ]
+  call void @"lambda.0"(ptr %v72, i1 zeroext %t92)
+  %t93 = load i32, ptr %v70, align 4
+  ret i32 %t93
 }
 
 define linkonce_odr dso_local ptr @"??0Base@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {

@@ -71,6 +71,11 @@ template <class I> struct Starts {
     template <class U> Starts(U* x) : a{1}, b(2) { b = 3; }
     int one() { return I::none(a); }
 };
+// ("&" of a value, which an operator function may take.)
+struct Addressed { int* operator&(); };
+struct AddressedOutside {};
+int operator&(const AddressedOutside&);
+template <class T> void address_of_value() { &T(); }
 void use(A a, Has h, Converts<A> c, int i) {
     type_missing(a), type_in_alias(a), type_in_cast(a), type_in_sizeof(a), type_of_template(a), type_of_undefined(a), type_of_nested(a), type_of_base(a);
     template_missing(a), value_missing(a), value_in_sizeof(a), subscript(a), subscript_used(a), call(a), remove(a), number(a), address(a), hidden(a);
@@ -80,4 +85,6 @@ void use(A a, Has h, Converts<A> c, int i) {
     bool b = c;
     const A& r = c;
     Starts<A> starts(&i);
+    address_of_value<Addressed>(), address_of_value<AddressedOutside>();
+    &Addressed(), &AddressedOutside();
 }

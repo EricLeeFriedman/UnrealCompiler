@@ -13824,7 +13824,14 @@ static void report_not_an_lvalue(Typer* t, const Node& n, const Expr& e) {
         return;
     }
     if (op == Tok::Amp && e.bit_width != 0) return sema_report(s, tok, DiagSeverity::Error, DiagCode::NotAnLvalue);  // (a bit-field has no address)
-    if (op == Tok::Amp && c.kind == TypeKind::Record && e.category != kLvalue && !s->p->lang_c) return sema_report(s, tok, DiagSeverity::Error, DiagCode::NotAnLvalue);
+    if (op == Tok::Amp && c.kind == TypeKind::Record && e.category != kLvalue && !s->p->lang_c) {
+        // (An operator function may take a value.)
+        const u32 outer_tok = t->op_tok;
+        t->op_tok = tok;
+        if (typed_operator(t, kNameOperatorTok + static_cast<u32>(op), &e, 1, false).kind == Overload::None) sema_report(s, tok, DiagSeverity::Error, DiagCode::NotAnLvalue);
+        t->op_tok = outer_tok;
+        return;
+    }
     if (!number && c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && !(c.kind == TypeKind::Enum && (op == Tok::Equal || s->p->lang_c))) return;
     // (In C an assignment, "++x", "a, b" and "c ? a : b" are values whatever their operands are.)
     const Node* operand = &s->p->nodes.data[n.first];

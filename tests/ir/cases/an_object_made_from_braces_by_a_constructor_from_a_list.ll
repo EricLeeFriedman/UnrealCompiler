@@ -79,47 +79,49 @@ L0:
   store ptr %t23, ptr %t22, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m11, ptr align 8 %m9, i64 16, i1 false)
   %t24 = call ptr @"??0Bag@@QEAA@V?$initializer_list@UItem@@@std@@@Z"(ptr %v72, ptr %m11)
-  call void @"??1Item@@QEAA@XZ"(ptr %t20)
-  call void @"??1Item@@QEAA@XZ"(ptr %t18)
+  %t25 = getelementptr inbounds i8, ptr %m10, i64 8
+  call void @"??1Item@@QEAA@XZ"(ptr %t25)
+  %t26 = getelementptr inbounds i8, ptr %m10, i64 4
+  call void @"??1Item@@QEAA@XZ"(ptr %t26)
   call void @"??1Item@@QEAA@XZ"(ptr %m10)
-  %t25 = call i32 @"?sum@?$Arr@H@@QEBAHXZ"(ptr %v67)
-  %t26 = call i32 @"?sum@?$Arr@H@@QEBAHXZ"(ptr %v68)
-  %t27 = mul nsw i32 %t26, 100
-  %t28 = add nsw i32 %t25, %t27
-  %t29 = call i32 @"?sum@?$Arr@_J@@QEBAHXZ"(ptr %v69)
-  %t30 = mul nsw i32 %t29, 1000
-  %t31 = add nsw i32 %t28, %t30
-  %t32 = call i32 @"?sum@?$Arr@H@@QEBAHXZ"(ptr %v70)
-  %t33 = add nsw i32 %t31, %t32
+  %t27 = call i32 @"?sum@?$Arr@H@@QEBAHXZ"(ptr %v67)
+  %t28 = call i32 @"?sum@?$Arr@H@@QEBAHXZ"(ptr %v68)
+  %t29 = mul nsw i32 %t28, 100
+  %t30 = add nsw i32 %t27, %t29
+  %t31 = call i32 @"?sum@?$Arr@_J@@QEBAHXZ"(ptr %v69)
+  %t32 = mul nsw i32 %t31, 1000
+  %t33 = add nsw i32 %t30, %t32
+  %t34 = call i32 @"?sum@?$Arr@H@@QEBAHXZ"(ptr %v70)
+  %t35 = add nsw i32 %t33, %t34
   store i32 6, ptr %m14, align 4
-  %t34 = getelementptr inbounds i8, ptr %m14, i64 4
-  store i32 7, ptr %t34, align 4
-  %t35 = getelementptr inbounds i8, ptr %m14, i64 8
-  store i32 8, ptr %t35, align 4
+  %t36 = getelementptr inbounds i8, ptr %m14, i64 4
+  store i32 7, ptr %t36, align 4
+  %t37 = getelementptr inbounds i8, ptr %m14, i64 8
+  store i32 8, ptr %t37, align 4
   store ptr %m14, ptr %m13, align 8
-  %t36 = getelementptr inbounds i8, ptr %m13, i64 8
-  %t37 = getelementptr inbounds i8, ptr %m14, i64 12
-  store ptr %t37, ptr %t36, align 8
+  %t38 = getelementptr inbounds i8, ptr %m13, i64 8
+  %t39 = getelementptr inbounds i8, ptr %m14, i64 12
+  store ptr %t39, ptr %t38, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m15, ptr align 8 %m13, i64 16, i1 false)
-  %t38 = call ptr @"??0?$Arr@H@@QEAA@V?$initializer_list@H@std@@@Z"(ptr %m12, ptr %m15)
-  %t39 = call i32 @"?take@@YAHU?$Arr@H@@@Z"(ptr %m12)
-  %t40 = add nsw i32 %t33, %t39
-  %t41 = call i32 @"??$all@HHH@@YAHHHH@Z"(i32 1, i32 1, i32 2)
-  %t42 = add nsw i32 %t40, %t41
-  %t43 = load i32, ptr %v72, align 4
-  %t44 = mul nsw i32 %t43, 7
-  %t45 = add nsw i32 %t42, %t44
-  %t46 = getelementptr inbounds i8, ptr %v72, i64 4
-  %t47 = load i32, ptr %t46, align 4
-  %t48 = add nsw i32 %t45, %t47
-  store i32 %t48, ptr %v73, align 4
-  %t49 = load i32, ptr %v73, align 4
-  %t50 = mul nsw i32 %t49, 10
-  %t51 = call ptr @"?ended@@YAAEAHXZ"()
-  %t52 = load i32, ptr %t51, align 4
-  %t53 = add nsw i32 %t50, %t52
+  %t40 = call ptr @"??0?$Arr@H@@QEAA@V?$initializer_list@H@std@@@Z"(ptr %m12, ptr %m15)
+  %t41 = call i32 @"?take@@YAHU?$Arr@H@@@Z"(ptr %m12)
+  %t42 = add nsw i32 %t35, %t41
+  %t43 = call i32 @"??$all@HHH@@YAHHHH@Z"(i32 1, i32 1, i32 2)
+  %t44 = add nsw i32 %t42, %t43
+  %t45 = load i32, ptr %v72, align 4
+  %t46 = mul nsw i32 %t45, 7
+  %t47 = add nsw i32 %t44, %t46
+  %t48 = getelementptr inbounds i8, ptr %v72, i64 4
+  %t49 = load i32, ptr %t48, align 4
+  %t50 = add nsw i32 %t47, %t49
+  store i32 %t50, ptr %v73, align 4
+  %t51 = load i32, ptr %v73, align 4
+  %t52 = mul nsw i32 %t51, 10
+  %t53 = call ptr @"?ended@@YAAEAHXZ"()
+  %t54 = load i32, ptr %t53, align 4
+  %t55 = add nsw i32 %t52, %t54
   call void @"??1Item@@QEAA@XZ"(ptr %v71)
-  ret i32 %t53
+  ret i32 %t55
 }
 
 define linkonce_odr dso_local i32 @"?sum@?$Arr@H@@QEBAHXZ"(ptr %this) comdat {

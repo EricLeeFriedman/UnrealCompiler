@@ -163,11 +163,12 @@ L0:
   %t22 = getelementptr inbounds ptr, ptr %t21, i64 0
   %t23 = load ptr, ptr %t22, align 8
   %t24 = call i32 %t23(ptr %t0, ptr %m1, ptr %v82, ptr %m0)
-  %t25 = getelementptr inbounds i8, ptr %t10, i64 8
-  call void @"??1Val@@QEAA@XZ"(ptr %t25)
-  call void @"??1Str@@QEAA@XZ"(ptr %t10)
-  %t26 = getelementptr inbounds i8, ptr %m3, i64 8
+  %t25 = getelementptr inbounds i8, ptr %m3, i64 24
+  %t26 = getelementptr inbounds i8, ptr %t25, i64 8
   call void @"??1Val@@QEAA@XZ"(ptr %t26)
+  call void @"??1Str@@QEAA@XZ"(ptr %t25)
+  %t27 = getelementptr inbounds i8, ptr %m3, i64 8
+  call void @"??1Val@@QEAA@XZ"(ptr %t27)
   call void @"??1Str@@QEAA@XZ"(ptr %m3)
   ret i32 %t24
 }

@@ -3148,7 +3148,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                     if (is_bool(s, decl_type(s, x, 0))) check_truth(w, v.init);
                     if (p->nodes.data[v.init].kind == NodeKind::InitList) check_listed(w, v.init, decl_type(s, x, 0));
                     if (p->nodes.data[v.init].kind == NodeKind::ParenInit) check_listed_constructed(w, decl_type(s, x, 0), v.init, p->nodes.data[v.init].first, true);
-                    else if (p->nodes.data[v.init].kind != NodeKind::ParenInit) check_constant_conversion(w, v.init, decl_type(s, x, 0));
+                    if (p->nodes.data[v.init].kind != NodeKind::ParenInit) check_constant_conversion(w, v.init, decl_type(s, x, 0));
                     else if (p->nodes.data[v.init].first == p->nodes.data[v.init].last) check_constant_conversion(w, p->nodes.data[v.init].first, decl_type(s, x, 0));
                     // (One that is static is zero until then, which clang says under another name.)
                     if (!has_specifier(s, x, Kw::static_)) check_unset_reads(w, v.init, decl_type(s, x, 0), Unset{x, false, 0, 0});

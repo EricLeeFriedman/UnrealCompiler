@@ -21515,7 +21515,7 @@ static int aggregate_part(Typer* t, QualType type, bool has_default, GivenAt* in
         if (converts == 0 && (!in->braces || !class_is_aggregate(s, type))) return 0;
         if (converts == 0) return aggregate_from(t, type, in, depth + 1);
         ++in->at;
-        return expr_copy_deleted(s, value, type) || made_by_unusable(t, value, type) ? 0 : 1;
+        return expr_copy_deleted(s, value, type) || made_by_unusable(t, value, type) || copy_impossible(s, type, value, t->function != 0 ? t->function : t->cls) ? 0 : 1;
     }
     ++in->at;
     if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return takes_barred_base(t, value, type, false) || made_by_unusable(t, value, type) ? 0 : expr_converts(s, value, type);
@@ -23339,17 +23339,21 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     if (of_array && (ec.kind == TypeKind::LValueRef || ec.kind == TypeKind::RValueRef || ec.kind == TypeKind::Function || (ec.kind == TypeKind::Builtin && ec.builtin == Builtin::Void))) return 0;
                     if (of_array && ec.kind == TypeKind::Record && (class_is_abstract(s, element) || end_barred(t, element) || ((values == 0 || p->nodes.data[values].first == 0) && class_value_inits(s, element) == 0))) return 0;
                 }
-                if (array && values != 0 && p->nodes.data[values].kind == NodeKind::InitList && given != 0 && !is_unresolved(s, given)) {
-                    // ("new T[n]{a, b}": as an array of so many is made; where the bound is no constant, of one more than are given.)
+                if (values != 0 && given != 0 && !is_unresolved(s, given) && (array || canonical_type(s, given).kind == TypeKind::Array) && (p->nodes.data[values].kind == NodeKind::InitList || p->nodes.data[values].first != 0)) {
+                    // ("new T[n]{a, b}": as an array of so many is made; where the bound is no constant, of one more than are given, and
+                    // with none, "new T[]{a, b}" and "new T[n](a, b)", of as many.)
                     const u32 first = p->nodes.data[values].first;
+                    const bool listed = p->nodes.data[values].kind == NodeKind::InitList;
+                    const Type gc = canonical_type(s, given);
+                    const bool open = gc.kind == TypeKind::Array && (gc.flags & kTypeIncomplete) != 0;
                     QualType whole = given;
-                    if (canonical_type(s, given).kind != TypeKind::Array) {
-                        u64 count = 1;
+                    if (gc.kind != TypeKind::Array || open) {
+                        u64 count = listed && !open ? 1 : 0;
                         bool packs = false;
-                        for (u32 item = first; item != 0; item = p->nodes.data[item].next, ++count) packs = packs || p->nodes.data[item].kind == NodeKind::Pack;
-                        whole = packs ? 0 : type_array(s, given, count, false);
+                        for (u32 item = first; item != 0; item = p->nodes.data[item].next, ++count) packs = packs || p->nodes.data[item].kind == NodeKind::Pack || p->nodes.data[item].kind == NodeKind::String;
+                        whole = packs || count == 0 ? 0 : type_array(s, open ? gc.a : given, count, false);
                     }
-                    if (whole != 0 && object_made(t, whole, Form::Braces, first, depth) == 0) return 0;
+                    if (whole != 0 && object_made(t, whole, listed ? Form::Braces : Form::Parens, first, depth) == 0) return 0;
                 }
                 const QualType made = array ? 0 : given;
                 if (made != 0 && !is_unresolved(s, made)) {

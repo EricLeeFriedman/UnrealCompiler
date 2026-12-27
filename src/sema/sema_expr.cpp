@@ -34988,7 +34988,13 @@ static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note,
     Why why = Why::None;
     s->asked_early = false;
     s->assert_at = first_token(p, note.node, 0);
-    const bool evaluated = !p->lang_c && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && eval_truth_node(s, note.node, t->env, &v, &why);
+    // (C89, with no "__STDC_VERSION__", has other block scopes than the C99 ones everything is looked up in here: not judged.)
+    bool c89 = false;
+    if (p->lang_c) {
+        StrId version = {};
+        c89 = !strtab_find(&p->pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= p->pp->macro_of.count || p->pp->macro_of.data[version.value] == 0;
+    }
+    const bool evaluated = !c89 && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && eval_truth_node(s, note.node, t->env, &v, &why);
     if (evaluated && v.object == 0 && v.bits == 0) {
         // (What is asked may have been worked out before: by the types that are named.)
         for (u32 tok = s->assert_at; tok < p->tok_ref.count && !tok_is(s, tok, Tok::Semi); ++tok) {

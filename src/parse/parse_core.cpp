@@ -796,6 +796,7 @@ bool close_angle(Parser* p) {
 // alignas(...) at the current token: its operand is parsed, so semantic analysis can evaluate
 // it, and kept in Parser::bounds under the alignas token. Looked at first, so that an operand
 // this cannot parse is only stepped over, as it was before.
+static bool number_is_alignment(Str digits);
 static bool parse_alignas(Parser* p) {
     if (p->tentative != 0 || peek(p).kind != Tok::LParen) return false;
     u32 keyword = p->pos;
@@ -822,6 +823,17 @@ static bool parse_alignas(Parser* p) {
     u32 node = is_type ? node_type(p, first) : p->node;
     nest_end(p, saved);
     eat(p, Tok::Ellipsis);
+    // ("alignas(3)" and "alignas(-4)": a number alone that is no alignment.)
+    if (ok && is_value) {
+        const bool negated = p->toks.data[first].kind == Tok::Minus && first + 1 < p->pos && p->toks.data[first + 1].kind == Tok::Number && p->toks.data[first + 2].kind == Tok::RParen;
+        const bool alone = p->toks.data[first].kind == Tok::Number && p->toks.data[first + 1].kind == Tok::RParen;
+        if (negated || (alone && !number_is_alignment(pp_spelling(p->pp, &p->arena, p->toks.data[first])))) {
+            const u32 saved_pos = p->pos;
+            p->pos = first;
+            fail(p, "the requested alignment is not a power of two, or is too large");
+            p->pos = saved_pos;
+        }
+    }
     // Once committed, the tokens are taken whatever happens: the look ahead said they parse.
     if (ok && expect(p, Tok::RParen, "expected ')' after alignas") && node != 0) p->bounds.put(keyword, node);
     return true;
@@ -837,7 +849,7 @@ struct AttrArity {
 
 static constexpr AttrArity kAttrArity[] = {
     // takes no arguments
-    {"noreturn", 0, 0}, {"cdecl", 0, 0}, {"fastcall", 0, 0}, {"stdcall", 0, 0}, {"thiscall", 0, 0}, {"vectorcall", 0, 0},
+    {"align", 1, 1}, {"noreturn", 0, 0}, {"cdecl", 0, 0}, {"fastcall", 0, 0}, {"stdcall", 0, 0}, {"thiscall", 0, 0}, {"vectorcall", 0, 0},
     {"noinline", 0, 0}, {"nomerge", 0, 0}, {"always_inline", 0, 0}, {"unused", 0, 0}, {"loader_uninitialized", 0, 0},
     {"mig_server_routine", 0, 0}, {"nocf_check", 0, 0}, {"internal_linkage", 0, 0}, {"xray_always_instrument", 0, 0},
     {"xray_never_instrument", 0, 0}, {"flatten", 0, 0}, {"no_speculative_load_hardening", 0, 0}, {"no_split_stack", 0, 0},
@@ -1000,7 +1012,7 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
                     p->pos = not_string;
                     fail(p, "the argument of this attribute must be a string literal");
                 }
-                if (str_eq(name, str_lit("aligned")) && count == 1 && not_string != 0 && p->toks.data[not_string].kind == Tok::Number &&
+                if ((str_eq(name, str_lit("aligned")) || (!brackets && str_eq(name, str_lit("align")))) && count == 1 && not_string != 0 && p->toks.data[not_string].kind == Tok::Number &&
                     p->toks.data[not_string + 1].kind == Tok::RParen && p->toks.data[not_string - 1].kind == Tok::LParen && p->toks.data[not_string - 2].kind == Tok::Identifier && !number_is_alignment(pp_spelling(p->pp, &p->arena, p->toks.data[not_string]))) {
                     p->pos = not_string;
                     fail(p, "the requested alignment is not a power of two, or is too large");
@@ -1086,14 +1098,37 @@ static void note_property_clause(Parser* p, u32 first, u32 end) {
     }
 }
 
+// Notes whether "likely" or "unlikely" is an item of the "[[ ]]" list in the tokens [start, end).
+static void note_likelihood(Parser* p, u32 start, u32 end, u32* seen) {
+    for (u32 i = start + 2; i + 2 < end; ++i) {
+        const PpToken& t = p->toks.data[i];
+        const Tok before = p->toks.data[i - 1].kind;
+        const Tok after = p->toks.data[i + 1].kind;
+        if (t.kind != Tok::Identifier || (before != Tok::LSquare && before != Tok::Comma) || (after != Tok::RSquare && after != Tok::Comma)) continue;
+        Str name = pp_spelling(p->pp, &p->arena, t);
+        if (str_eq(name, str_lit("likely"))) *seen |= 1;
+        if (str_eq(name, str_lit("unlikely"))) *seen |= 2;
+    }
+}
+
 bool skip_attributes(Parser* p) {
     bool any = false;
+    u32 likelihood = 0;
     for (;;) {
         if (at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare) {
             u32 start = p->pos;
             if (!skip_balanced(p)) return any;
             if (p->pos >= start + 4 && is_ident(p->toks.data[start + 2]) && p->toks.data[start + 3].kind == Tok::LParen) p->odd_forms.push(start);
             if (p->pos >= start + 4) check_attribute_list(p, start + 2, p->pos - 2, true);
+            if (p->tentative == 0 && likelihood != 3) {
+                note_likelihood(p, start, p->pos, &likelihood);
+                if (likelihood == 3) {
+                    const u32 saved = p->pos;
+                    p->pos = start;
+                    fail(p, "'likely' and 'unlikely' cannot both be written on one statement");
+                    p->pos = saved;
+                }
+            }
             if (gnu_brackets_to_attribute(p, start, p->pos)) parse_aligned_operands(p, start + 3, p->pos - 2);
         } else if (at_kw(p, Kw::alignas_) && parse_alignas(p)) {
             // parsed

@@ -54,7 +54,9 @@ call. So a chain of any length takes no stack. The ramp makes an ordinary call, 
 
 Exception pads are copied like other instructions, so each part has the handlers of the code it holds. An
 `llvm.coro.end` on the way an exception leaves by marks the coroutine as done, and in the resumed parts leaves the function
-from its `cleanuppad`. Our frontend does not write that call yet. Handlers themselves are the code
+from its `cleanuppad`. In the ramp it does nothing, and that cleanup is run for nothing; LLVM takes it out even at `-O0`. The
+tests that compare our objects with LLVM's (`tools/backend/compare_objects.py`) therefore have LLVM leave coroutines
+unsimplified. Handlers themselves are the code
 generator's ([codegen.md](codegen.md#exceptions)).
 
 ## Limits

@@ -3890,6 +3890,12 @@ bool eval_member(Eval* e, u32 node, Value* out, u32 depth) {
 
 }  // namespace
 
+static bool variable_of_a_block(const Sema* s, u32 decl) {
+    const Decl& d = s->p->decls.data[decl];
+    const ScopeKind home = s->p->scopes.data[d.scope].kind;
+    return d.kind == DeclKind::Var && home != ScopeKind::Namespace && home != ScopeKind::Class;
+}
+
 bool has_specifier(Sema* s, u32 decl, Kw kw) {
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr) return false;
@@ -3918,9 +3924,12 @@ bool has_specifier(Sema* s, u32 decl, Kw kw) {
                 tok_at(s, tok + 2).kind == Tok::RParen) {
                 return true;
             }
+            // (A variable of a block that is imported, "__declspec(dllimport) int n;", is the DLL's: extern, as clang-cl has it.)
+            const bool may_import = kw == Kw::extern_ && tok > sx->spec_first && (kw_at(s, tok - 1) == Kw::declspec || kw_at(s, tok - 1) == Kw::attribute) && variable_of_a_block(s, decl);
             u32 depth = 0;
             for (; tok < sx->spec_end; ++tok) {
                 Tok inner = tok_at(s, tok).kind;
+                if (may_import && inner == Tok::Identifier && str_eq(ident_text(s, tok_at(s, tok).ident), str_lit("dllimport"))) return true;
                 if (inner == Tok::LParen) ++depth;
                 if (inner == Tok::RParen && --depth == 0) break;
             }

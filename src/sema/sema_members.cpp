@@ -596,15 +596,22 @@ bool void_parameter_is_wrong(Sema* s, u32 fn, const Type& ft) {
 }
 
 // "int f(int x = 1, int y);" where nothing declared f before, which might have given y its default.
-u32 parameter_without_default(const Sema* s, u32 fn) {
+u32 parameter_without_default(Sema* s, u32 fn) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
     if (d.name == 0 || d.prev_named != 0 || (d.flags & kDeclFriend) || d.parent != p->scopes.data[d.scope].owner) return 0;
     bool given = false;
+    u32 index = 0;
     for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& param = p->decls.data[c];
-        if (!is_param_of(s, fn, c) || (param.flags & kDeclPack)) continue;
-        if (given && param.init == 0) return c;
+        if (!is_param_of(s, fn, c)) continue;
+        ++index;
+        if (param.flags & kDeclPack) continue;
+        if (given && param.init == 0) {
+            // (Not one of the function that is returned a pointer to, "int (*f(int a = 1))(int);".)
+            const QualType type = decl_type(s, fn, 0);
+            return type != 0 && !is_unresolved(s, type) && index > canonical_type(s, type).c ? 0 : c;
+        }
         given = param.init != 0;
     }
     return 0;

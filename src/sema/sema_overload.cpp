@@ -132,7 +132,6 @@ Conv conv_of(Rank rank) {
     return c;
 }
 
-
 // Conv `c` (Rank::User) goes through the one conversion function `fn` (0 or ~0u: none was told),
 // and `after` is the standard conversion after it.
 void note_user_function(Conv* c, u32 fn, const Conv& after) {
@@ -5199,7 +5198,6 @@ bool has_own_template_args(Sema* s, Entity cls) {
     return tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, cls.decl);
 }
 
-
 // The innermost namespace around scope `sc`, with those inline in it, and where it is inline itself the one around it.
 static void associate_namespace(const Parser* p, Associated* a, u32 sc) {
     while (sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace) sc = p->scopes.data[sc].parent;
@@ -7516,7 +7514,6 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
     temp_end(temp);
     return fits;
 }
-
 
 // Of the function chosen for `args`: whether one of them is converted to its parameter by a constructor or conversion function that is
 // deleted, or by one that is not public. (`skip`: how many of `args` are no arguments of a parameter, the object of a member operator.)
@@ -10418,6 +10415,102 @@ u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explici
     if (derived) return 0;
     if (fn != 0 && bound != Bound::Value) *inst = deduced_for_reference(s, fn, *inst, type_reference(s, canonical(s, to), bound == Bound::RRef));
     return fn;
+}
+
+int class_gives_scalars(Sema* s, QualType type, TypeKind only) {
+    const Type c = canonical_type(s, type);
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    if (c.kind != TypeKind::Record || may_convert_by_template(s, type) || !all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) return -1;
+    int scalars = 0;
+    for (u32 i = 0; i < count; ++i) {
+        if (found[i].is_explicit) continue;
+        Type target = canonical_type(s, found[i].target);
+        if (target.kind == TypeKind::LValueRef || target.kind == TypeKind::RValueRef) target = canonical_type(s, target.a);
+        if (target.kind == TypeKind::Closure) return -1;
+        scalars += target.kind != TypeKind::Record && (only == TypeKind::None || target.kind == only) ? 1 : 0;
+    }
+    return scalars;
+}
+
+// Whether `reference`, to a class or to anything else, is bound to `value` itself or to what a conversion function returns a reference
+// to, no temporary made, as clang-cl has it: a "const T&" to an xvalue too, which it then still is (*xvalue), but not the part of one.
+static Unified binds_directly(Sema* s, const Expr& value, QualType reference, bool* xvalue) {
+    const Type rc = canonical_type(s, reference);
+    const bool rvalue = rc.kind == TypeKind::RValueRef;
+    const QualType wanted = canonical(s, rc.a);
+    const Type from = canonical_type(s, value.type);
+    const Type to = type_of(s, wanted);
+    if (from.kind != TypeKind::Record) return Unified::No;  // (a class is only made from it)
+    if (to.kind == TypeKind::Record) {
+        const int up = from.a == to.a && from.d == to.d ? 0 : base_distance(s, Entity{from.a, from.d}, Entity{to.a, to.d}, 0);
+        if (up == -2) return Unified::Untold;
+        if (up >= 0) {
+            *xvalue = rvalue || (value.category == kXvalue && up == 0);
+            const bool takes = rvalue ? value.category == kXvalue : value.category == kLvalue || (value.category == kXvalue && qt_quals(wanted) == kQualConst);
+            return takes && (qt_quals(canonical(s, value.type)) & ~qt_quals(wanted)) == 0 ? Unified::Yes : Unified::No;
+        }
+    } else if (to.kind == TypeKind::Array || to.kind == TypeKind::Function) {
+        return class_gives_scalars(s, value.type, to.kind) != 0 ? Unified::Untold : Unified::No;
+    }
+    *xvalue = rvalue;
+    const Conv bound = convert_argument(s, value, reference);
+    if (bound.rank == Rank::Unknown) return Unified::Untold;
+    if (bound.user_several) return Unified::Several;
+    if (to.kind != TypeKind::Record) return class_refers_to(s, value, wanted, !rvalue) ? Unified::Yes : Unified::No;
+    u32 inst = 0;
+    const u32 fn = class_converter(s, type_reference(s, value.type, value.category != kLvalue), wanted, &inst, false, bound_to(s, wanted, rvalue));
+    if (fn == 0) return Unified::No;
+    const QualType target = conversion_target(s, fn, inst);
+    if (target == 0 || is_unresolved(s, target)) return Unified::Untold;
+    const Type given = canonical_type(s, target);
+    *xvalue = given.kind == TypeKind::RValueRef;
+    const bool direct = given.kind == TypeKind::LValueRef ? !rvalue : given.kind == TypeKind::RValueRef && (rvalue || qt_quals(wanted) == kQualConst);
+    return direct && (qt_quals(canonical(s, given.a)) & ~qt_quals(wanted)) == 0 ? Unified::Yes : Unified::No;
+}
+
+Unified operand_unified(Sema* s, const Expr& from, const Expr& to, Expr* made) {
+    const QualType own = canonical(s, to.type);
+    const Type fc = canonical_type(s, from.type);
+    const Type tc = type_of(s, own);
+    if (to.category != kPrvalue) {
+        bool xvalue = false;
+        const Unified bound = binds_directly(s, from, type_reference(s, own, to.category == kXvalue), &xvalue);
+        if (bound == Unified::Yes) {
+            *made = Expr{};
+            made->type = own;
+            made->category = xvalue ? kXvalue : kLvalue;
+        }
+        if (bound != Unified::No) return bound;
+    }
+    QualType value = tc.kind == TypeKind::Record ? own : own & ~kQualMask;
+    if (fc.kind == TypeKind::Record && tc.kind == TypeKind::Record) {
+        const bool same = fc.a == tc.a && fc.d == tc.d;
+        const int up = same ? 0 : base_distance(s, Entity{fc.a, fc.d}, Entity{tc.a, tc.d}, 0);
+        const int down = same ? 0 : base_distance(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, 0);
+        if (up == -2 || down == -2) return Unified::Untold;
+        if (up >= 0 ? (qt_quals(canonical(s, from.type)) & ~qt_quals(own)) != 0 : down >= 0) return Unified::No;
+        // (A value of its own class is there already.)
+        if (same && from.category == kPrvalue) {
+            *made = Expr{};
+            made->type = value;
+            made->category = kPrvalue;
+            return Unified::Yes;
+        }
+    } else if (tc.kind == TypeKind::Array || tc.kind == TypeKind::Function) {
+        return Unified::No;
+    }
+    const Conv c = convert_argument(s, from, value);
+    if (c.rank == Rank::Unknown) return Unified::Untold;
+    if (c.rank == Rank::None || c.deleted_copy) return Unified::No;
+    if (c.user_several) return Unified::Several;
+    // (By a function that is deleted: not converted.)
+    Expr given = {};
+    if (fc.kind == TypeKind::Record && tc.kind != TypeKind::Record && class_makes_value(s, from, value, false, &given) == 0) return Unified::No;
+    *made = Expr{};
+    made->type = value;
+    made->category = kPrvalue;
+    return Unified::Yes;
 }
 
 u32 class_or_derived_converter(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, Bound bound) {

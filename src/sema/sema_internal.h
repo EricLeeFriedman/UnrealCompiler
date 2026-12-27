@@ -373,6 +373,10 @@ bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 // Whether member function `fn` is static: it says so, or it is an allocation or deallocation function.
 bool is_static_member(Sema* s, u32 fn);
+struct Typer;
+// Whether a type, or in a template the type of the value at `node`, is known and depends on no parameter (sema_statements.cpp).
+bool depends_on_nothing(Sema* s, QualType type, u32 depth);
+bool settled_value(Typer* t, u32 node, u32 depth);
 // The functions named `name` that class definition `cls` declares itself: the first in Sema::member_fn_list, + 1, or 0.
 u32 member_functions(Sema* s, u32 cls, u32 name);
 // Adds to `out` the functions of the bases of class definition `cls` (in `inst`) that `fn` overrides.
@@ -1231,8 +1235,10 @@ struct BindingOf {
     u32 whole;   // the Decomposition
     u32 index;   // which name of it, from 0
     u8 kind;
+    bool parts_told;  // `parts` is known, also where they are not as many as the names
+    bool no_get;      // no "get<index>" takes the object
     u8 reserved;
-    u16 reserved2;
+    u64 parts;            // how many the object has
     QualType whole_type;  // the Decomposition's type, a reference type for a reference
     // kBindField: the member, of class `holder` (the object's class or a base of it).
     u32 field;
@@ -1411,7 +1417,8 @@ enum class Overload : u8 {
 enum : u32 { kMaxNestedInstances = 4096 };
 enum : u32 { kMostLevels = 1100 };         // of bases or of members in members, one class in the next, and of the walks through them
 enum : u32 { kMostChainedBodies = 1024 };  // and of function bodies, checked one after another, each asking for the next
-enum : u64 { kInstanceStackBytes = u64{24} << 20 };
+// (Under AddressSanitizer each frame is several times its size, and the tests' compiler has 112.)
+enum : u64 { kInstanceStackBytes = u64{UC_ASAN ? 96 : 24} << 20 };
 bool instance_begin(Sema* s, u32 decl);
 void instance_too_deep(Sema* s, u32 decl);  // reports it
 inline void instance_end(Sema* s) { --s->instances_nested; }
@@ -1836,6 +1843,18 @@ bool class_given(Sema* s, const Expr& object, QualType to);
 // The conversion function of `from` that gives an object of a class derived from `to` where class_converter finds none: by reference, or
 // by value.
 u32 class_conversion_to_base(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst, bool explicit_too, Bound bound);
+// Whether one operand of "c ? a : b", one of the two of a class, is made to match the other, [expr.cond]/4.
+enum class Unified : u8 {
+    Untold,
+    No,
+    Yes,
+    Several,  // by two functions alike
+};
+// *made: what `from` is then.
+Unified operand_unified(Sema* s, const Expr& from, const Expr& to, Expr* made);
+// How many conversion functions of a class, explicit ones aside, give something other than a class, or a type of kind `only` alone; -1
+// where that is not told.
+int class_gives_scalars(Sema* s, QualType type, TypeKind only = TypeKind::None);
 u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst, bool explicit_too, Bound bound);
 u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member

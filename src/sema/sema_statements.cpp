@@ -3420,7 +3420,7 @@ static bool written_never_void(Sema* s, u32 name) {
 }
 
 // Whether `type` is known and depends on no template parameter.
-static bool depends_on_nothing(Sema* s, QualType type, u32 depth) {
+bool depends_on_nothing(Sema* s, QualType type, u32 depth) {
     if (type == 0 || depth > 16 || is_unresolved(s, type)) return false;
     const Type c = canonical_type(s, type);
     switch (c.kind) {
@@ -3441,7 +3441,7 @@ static bool depends_on_nothing(Sema* s, QualType type, u32 depth) {
 
 // Whether the value at `node`, in a template, has a type that depends on no parameter: that of every operand, as clang
 // asks before it judges what a value initializes.
-static bool settled_value(Typer* t, u32 node, u32 depth) {
+bool settled_value(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Node& n = s->p->nodes.data[node];
     switch (n.kind) {

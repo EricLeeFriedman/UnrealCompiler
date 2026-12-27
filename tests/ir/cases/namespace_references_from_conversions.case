@@ -1,0 +1,109 @@
+// References of a namespace, a class and a template, bound to objects of another class: to what a conversion function returns a reference
+// to, or else to a temporary made from the object, which lasts as long as the reference.
+int alive;
+struct Point {
+    int at;
+    Point(int x) : at(x) { ++alive; }
+    Point(const Point& other) : at(other.at + 100) { ++alive; }
+    ~Point() { --alive; }
+};
+struct Near : Point {
+    using Point::Point;
+};
+struct Holds {
+    Point point;
+    Holds(int x) : point(x) {}
+    operator Point&() { return point; }
+};
+struct HoldsNear {
+    Near near{9};
+    operator Near&() { return near; }
+};
+struct MakesPoint {
+    operator Point() const { return Point(4); }
+};
+struct Other {
+    long first = 1;
+};
+struct Both : Other, Near {
+    using Near::Near;
+};
+struct MakesBoth {
+    operator Both() const { return Both(5); }
+};
+struct FromHolds {
+    int at;
+    FromHolds(const Holds& holds) : at(holds.point.at + 1) {}
+};
+struct Number {
+    operator int() const { return 7; }
+};
+struct NumberHeld {
+    int number = 8;
+    operator int&() { return number; }
+};
+struct Any {
+    template <class T>
+    operator T() const {
+        return T(5);
+    }
+};
+struct Row {
+    int row[3] = {1, 2, 3};
+    using Three = int[3];
+    operator Three&() { return row; }
+};
+int target = 6;
+struct Pointer {
+    operator int*() const { return &target; }
+};
+Holds holds(3);
+HoldsNear holds_near;
+NumberHeld held;
+Row row;
+MakesPoint makes;
+const Point& to_part = holds;
+Point& to_part_too = holds;
+const Point& to_base = holds_near;
+const Point& made(makes);
+const Point& made_by_temporary = MakesPoint();
+const Point& part_of_made = MakesBoth();
+Point&& moved = MakesPoint();
+const FromHolds& constructed = holds;
+const FromHolds& from_list = {holds};
+const int& number = Number();
+const long& longer = Number();
+const double& real = Number();
+const int& to_number = held;
+int& to_number_too = held;
+const short& any = Any();
+const int (&three)[3] = row;
+int (&three_too)[3] = row;
+int* const& pointer = Pointer();
+const bool& set = Pointer();
+struct Statics {
+    static const FromHolds& constructed;
+    static const int& number;
+};
+const FromHolds& Statics::constructed = holds;
+const int& Statics::number = Number();
+inline const FromHolds& shared = holds;
+template <class T>
+const T& of_type = holds;
+int run() {
+    if (&to_part != &holds.point || &to_part_too != &holds.point || &to_base != &holds_near.near) return 1;
+    if (made.at != 4 || made_by_temporary.at != 4 || part_of_made.at != 5 || moved.at != 4) return 2;
+    if (constructed.at != 4 || from_list.at != 4) return 3;
+    if (number != 7 || longer != 7 || real != 7.0 || any != 5) return 4;
+    if (&to_number != &held.number || &to_number_too != &held.number) return 5;
+    if (&three != &row.row || &three_too != &row.row || three[1] != 2) return 6;
+    if (pointer != &target || !set) return 7;
+    if (Statics::constructed.at != 4 || Statics::number != 7 || shared.at != 4 || of_type<FromHolds>.at != 4 || &of_type<Point> != &holds.point)
+        return 8;
+    // (What was made and is still referred to, and the two that are held.)
+    if (alive != 6) return 9;
+    const int(&here)[3] = row;
+    static const int(&lasting)[3] = row;
+    if (&here != &row.row || &lasting != &row.row) return 10;
+    return 0;
+}

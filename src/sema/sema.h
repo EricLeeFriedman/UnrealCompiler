@@ -745,6 +745,7 @@ enum class DiagCode : u16 {
     ClassRedefined,
     UnionMembersInitialized,
     MemberInitializedTwice,
+    DelegatingNotAlone,  // "D() : D(1), x(2)"
     NarrowingConversion,
     ExplicitInCopyList,  // "T x = {1};" where the constructor chosen is explicit
     TooManyInitializers,
@@ -1157,6 +1158,7 @@ struct Sema {
     u32 error_count;              // the errors among them
     HashMap<u32, u32> bad_template_ids; // names of class template-ids, by token, whose arguments the template cannot take
     HashMap<u32, u32> declared_free;   // the names declared somewhere that is no class (built with declared_names)
+    HashMap<u32, u32> declared_global; // the names declared somewhere no "N::" or "C::" is needed (built with declared_names)
     HashMap<u32, u32> declared_first;  // the first token any declaration of a name is at (built with declared_names)
     HashMap<u32, u32> declared_names;  // every name some declaration has, by identifier: built the first time a name is
     u32 open_records[64];            // the records init_fields is making now, to stop one that makes itself
@@ -1187,6 +1189,7 @@ bool sema_name_is_declared_outside_blocks(Sema* s, u32 ident);
 // Whether every declaration of the name is after token `tok` (and there is one): not found where `tok` is used.
 bool sema_name_only_in_classes(Sema* s, u32 ident);  // every declaration of it is a member of a class
 bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok);
+bool sema_name_out_of_reach(Sema* s, u32 ident, u32 from);  // every declaration is in a class or a namespace not seen from scope `from`
 // Our own wording for a diagnostic.
 const char* sema_diag_text(DiagCode code);
 

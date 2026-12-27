@@ -1,0 +1,68 @@
+// A class that declares a copy constructor for an object that is const beside one for an object that is not: what holds one copies it as a
+// const one. Each copy is trivial, or may throw, as its own constructor says, and the object is passed as the trivial one lets it be.
+struct Quiet {
+    Quiet() {}
+    Quiet(const Quiet&) noexcept {}
+    Quiet(Quiet&) {}
+};
+struct Plain {
+    int value;
+    Plain() : value(1) {}
+    Plain(const Plain&) = default;
+    Plain(Plain& other) : value(other.value + 100) {}
+};
+struct HoldsQuiet {
+    Quiet m;
+};
+struct HoldsPlain {
+    Plain m;
+};
+struct FromPlain : Plain {};
+struct FromOther {
+    Quiet m;
+    FromOther() {}
+    FromOther(FromOther&) = default;
+};
+// (None of its copies is there: clang counts it as not trivially copyable, and what holds it.)
+template <int I>
+struct Refused {
+    Refused(const Refused&)
+        requires(I == 1);
+    Refused(Refused&&)
+        requires(I == 1);
+};
+struct HoldsRefused {
+    Refused<0> m;
+};
+template <class T>
+int answers() {
+    int bits = 0;
+    if constexpr (__is_nothrow_constructible(T, T&)) bits |= 1;
+    if constexpr (__is_nothrow_constructible(T, const T&)) bits |= 2;
+    if constexpr (__is_nothrow_constructible(T, T)) bits |= 4;
+    if constexpr (__is_trivially_constructible(T, T&)) bits |= 8;
+    if constexpr (__is_trivially_constructible(T, const T&)) bits |= 16;
+    if constexpr (__is_trivially_constructible(T, T)) bits |= 32;
+    if constexpr (__is_trivially_copyable(T)) bits |= 64;
+    if constexpr (__is_constructible(T, T)) bits |= 128;
+    return bits;
+}
+int taken(HoldsPlain a, FromPlain b, Plain c) { return a.m.value + b.value + c.value; }
+
+int run() {
+    int wrong = 0;
+    if (answers<Quiet>() != 134) wrong |= 1;
+    if (answers<Plain>() != 182) wrong |= 2;
+    if (answers<HoldsQuiet>() != 135) wrong |= 4;
+    if (answers<HoldsPlain>() != 255) wrong |= 8;
+    if (answers<FromPlain>() != 255) wrong |= 16;
+    if (answers<FromOther>() != 0) wrong |= 32;
+    if (answers<Refused<0>>() != 0) wrong |= 64;
+    if (answers<HoldsRefused>() != 0) wrong |= 128;
+    HoldsPlain a;
+    FromPlain b;
+    Plain c;
+    if (taken(a, b, c) != 103) wrong |= 256;
+    if (taken(a, b, static_cast<const Plain&>(c)) != 3) wrong |= 512;
+    return wrong;
+}

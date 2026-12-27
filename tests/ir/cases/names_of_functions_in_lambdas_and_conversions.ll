@@ -271,10 +271,10 @@ L0:
 
 define internal void @"lambda.5"(ptr %closure, ptr %a0, ptr %a1) {
 L0:
-  %v116 = alloca ptr, align 8
   %v117 = alloca ptr, align 8
-  store ptr %a0, ptr %v116, align 8
-  store ptr %a1, ptr %v117, align 8
+  %v118 = alloca ptr, align 8
+  store ptr %a0, ptr %v117, align 8
+  store ptr %a1, ptr %v118, align 8
   call void @"?add@@YAXPEBD@Z"(ptr @.str.20)
   ret void
 }
@@ -295,6 +295,10 @@ L0:
   %m5 = alloca [1 x i8], align 1
   %m6 = alloca [1 x i8], align 1
   %m7 = alloca [1 x i8], align 1
+  %m8 = alloca [1 x i8], align 1
+  %m9 = alloca [1 x i8], align 1
+  %m10 = alloca [1 x i8], align 1
+  %m11 = alloca [1 x i8], align 1
   %v104 = alloca [1 x i8], align 1
   %v105 = alloca i32, align 4
   %v106 = alloca ptr, align 8
@@ -305,6 +309,7 @@ L0:
   %v111 = alloca [4 x i8], align 4
   %v112 = alloca [1 x i8], align 1
   %v114 = alloca i32, align 4
+  %v115 = alloca [2 x ptr], align 8
   call void @"??$fa@$MD09@@YAXXZ"()
   call void @"??$fa@$MD0A@@@YAXXZ"()
   call void @"??$fa@$M_W09@@YAXXZ"()
@@ -338,6 +343,11 @@ L0:
   store i8 99, ptr %m7, align 1
   call void @"lambda.5"(ptr %v112, ptr %v114, ptr %m7)
   call void @"lambda.6"(ptr %v112)
+  call void @llvm.memset.p0.i64(ptr align 8 %v115, i8 0, i64 16, i1 false)
+  call void @"?g@?$N@$$BY01QEAH@@QEAAXXZ"(ptr %m8)
+  call void @"?g@?$N@AEAY01REAH@@QEAAXXZ"(ptr %m9)
+  call void @"?g@?$N@P6AXX_E@@QEAAXXZ"(ptr %m10)
+  call void @"?g@?$N@P8S@@EBAXX_E@@QEAAXXZ"(ptr %m11)
   %t7 = load i32, ptr @"?sum@@3HA", align 4
   ret i32 %t7
 }
@@ -450,6 +460,46 @@ L0:
 
 $"?f@M@ns@@QEAAXXZ" = comdat any
 
+define linkonce_odr dso_local void @"?g@?$N@$$BY01QEAH@@QEAAXXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.30)
+  ret void
+}
+
+$"?g@?$N@$$BY01QEAH@@QEAAXXZ" = comdat any
+
+define linkonce_odr dso_local void @"?g@?$N@AEAY01REAH@@QEAAXXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.31)
+  ret void
+}
+
+$"?g@?$N@AEAY01REAH@@QEAAXXZ" = comdat any
+
+define linkonce_odr dso_local void @"?g@?$N@P6AXX_E@@QEAAXXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.32)
+  ret void
+}
+
+$"?g@?$N@P6AXX_E@@QEAAXXZ" = comdat any
+
+define linkonce_odr dso_local void @"?g@?$N@P8S@@EBAXX_E@@QEAAXXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.33)
+  ret void
+}
+
+$"?g@?$N@P8S@@EBAXX_E@@QEAAXXZ" = comdat any
+
 define linkonce_odr dso_local i64 @"?current@source_location@std@@SA?AU12@PEBU__impl@12@@Z"(ptr %a0) comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
@@ -535,6 +585,14 @@ L0:
 
 @.str.29 = private unnamed_addr constant [55 x i8] c"auto ns::M::f()::(anonymous class)::operator()() const\00", align 1
 
+@.str.30 = private unnamed_addr constant [47 x i8] c"void N<int *const[2]>::g() [T = int *const[2]]\00", align 1
+
+@.str.31 = private unnamed_addr constant [61 x i8] c"void N<int *volatile (&)[2]>::g() [T = int *volatile (&)[2]]\00", align 1
+
+@.str.32 = private unnamed_addr constant [59 x i8] c"void N<void (*)() noexcept>::g() [T = void (*)() noexcept]\00", align 1
+
+@.str.33 = private unnamed_addr constant [77 x i8] c"void N<void (S::*)() const noexcept>::g() [T = void (S::*)() const noexcept]\00", align 1
+
 define internal i32 @"lambda.1"(ptr %closure) {
 L0:
   call void @"?add@@YAXPEBD@Z"(ptr @.str.1)
@@ -558,4 +616,6 @@ $"?a@M@ns@@2HA" = comdat any
 @.srcloc.1 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.28, ptr @.str.29, i32 22, i32 200 }
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

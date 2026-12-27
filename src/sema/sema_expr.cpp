@@ -31360,11 +31360,20 @@ static void report_copy_captured(Typer* t, u32 tok, u32 decl) {
 }
 
 // Whether `decl` is a name of a structured binding for a bit-field that is not const, which no reference is bound to. (Not one of a
-// static object, which is not captured.)
-static bool binds_bit_field(Typer* t, u32 decl) {
+// static object, which is not captured, nor in the lambda at Node `lambda` where that is in the binding's own initializer: its type is
+// not known there, "auto [a, b] = [&] { int a = 1; ... }();".)
+static bool binds_bit_field(Typer* t, u32 decl, u32 lambda) {
     const Parser* p = t->s->p;
     BindingOf b = {};
     if (decl == 0 || decl >= p->decls.count || p->decls.data[decl].kind != DeclKind::Binding || p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Namespace) return false;
+    const u32 at = p->nodes.data[lambda].tok;
+    u32 tok = p->decls.data[decl].tok;
+    while (tok < at && !tok_is(t->s, tok, Tok::Semi) && !tok_is(t->s, tok, Tok::RParen)) {
+        const Tok kind = tok_at(t->s, tok).kind;
+        tok = kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace ? skip_group(t->s, tok, p->toks.count) : tok + 1;
+        if (tok > at && kind != Tok::LSquare) return false;  // (in parentheses or braces of the initializer)
+    }
+    if (tok >= at) return false;
     return binding_of(t, decl, &b) && b.value.bit_width != 0 && !(qt_quals(canonical(t->s, b.value.type)) & kQualConst) && !has_specifier(t->s, b.whole, Kw::static_);
 }
 
@@ -31392,7 +31401,7 @@ static void report_default_copies(Typer* t, u32 lambda, u32 end) {
         if (decl == 0 || decl >= p->decls.count) continue;
         const Decl& d = p->decls.data[decl];
         // ("[&]" of a structured binding of a bit-field.)
-        if (d.kind == DeclKind::Binding && d.tok < p->nodes.data[lambda].tok && body_capture_mode(s, lambda, d.name) == 2 && binds_bit_field(t, decl)) {
+        if (d.kind == DeclKind::Binding && d.tok < p->nodes.data[lambda].tok && body_capture_mode(s, lambda, d.name) == 2 && binds_bit_field(t, decl, lambda)) {
             sema_report(s, tok, DiagSeverity::Error, DiagCode::BadCapture);
             return;
         }
@@ -31442,7 +31451,7 @@ static void report_captures(Typer* t, u32 lambda) {
                     wrong = wrong || (by_default == Tok::Amp && amp) || (by_default == Tok::Equal && !amp);
                     const u32 decl = p->tok_ref.data[name];
                     if (!amp && !wrong && next == name + 1) report_copy_captured(t, name, decl);
-                    wrong = wrong || (amp && binds_bit_field(t, decl));
+                    wrong = wrong || (amp && binds_bit_field(t, decl, lambda));
                     u32 variable = decl < p->decls.count ? decl : 0;
                     while (variable != 0 && p->decls.data[variable].kind == DeclKind::Binding) --variable;  // (the object it is a part of)
                     if (variable != 0 && (p->decls.data[variable].kind == DeclKind::Var || p->decls.data[variable].kind == DeclKind::Decomposition)) {

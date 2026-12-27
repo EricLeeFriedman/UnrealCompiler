@@ -17032,6 +17032,40 @@ static void check_constexpr_import(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
 }
 
+// "A<int> a; template <> struct A<int> {};": instance `inst`, made for what stands at token `used`, was made before the
+// specialization of it was declared.
+static bool specialized_after(Sema* s, u32 inst, u32 used) {
+    const u32 written = inst != 0 ? explicit_specialization_of(s, inst) : 0;
+    if (written == 0 || s->p->decls.data[written].tok <= used || (s->p->decls.data[written].reserved & kClassInstantiation)) return false;
+    sema_report(s, s->p->decls.data[written].tok, DiagSeverity::Error, DiagCode::SpecializedAfterUse);
+    return true;
+}
+
+// The same of a base class, "struct B : A<int> {};", and of an explicit instantiation, "template struct A<int>;".
+static void check_specialized_after(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Class || d.scope == 0 || p->lang_c || (p->scopes.data[d.scope].flags & kScopeTemplated) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    if (d.reserved & kClassInstantiation) {
+        specialized_after(s, specialization_inst(s, decl), d.tok);
+        return;
+    }
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (!(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclHidden)) || sx == nullptr) return;
+    // (A base clause has a ":" among the specifiers: most classes are done here.)
+    bool colon = false;
+    for (u32 t = sx->spec_first; t < sx->spec_end && !colon; ++t) colon = tok_is(s, t, Tok::Colon);
+    if (!colon || decl_is_dependent(s, decl)) return;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (!class_bases(s, decl, 0, &bases, &count, &why)) return;
+    for (u32 i = 0; i < count; ++i) {
+        if (specialized_after(s, bases[i].inst, d.tok)) return;
+        if (!class_bases(s, decl, 0, &bases, &count, &why)) return;
+    }
+}
+
 // A variable or field whose type is a class the translation unit never defines: an error, wherever
 // the object is. (A class defined later is incomplete up to its definition, which is not judged; nor are
 // templates, extern declarations, static data members that are not inline, or what is not plainly a class.)
@@ -17052,6 +17086,9 @@ static void check_incomplete_object(Sema* s, u32 decl) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
         return;
     }
+    Type element = canonical_type(s, type);
+    while (element.kind == TypeKind::Array && element.a != 0) element = canonical_type(s, element.a);
+    if (element.kind == TypeKind::Record && specialized_after(s, element.d, d.tok)) return;
     if (!never_defined_class(s, type)) {
         // An object (or array of them) of an abstract class.
         Type c = canonical_type(s, type);
@@ -31927,6 +31964,62 @@ u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
     temp_end(temp);
     return found;
 }
+// Whether function specialization `spec`, "template <> void f<int>(long);", certainly is of none of the function templates of
+// its name here: each cannot take its arguments, or makes a function of other parameters or another result.
+bool specializes_no_template(Sema* s, u32 spec) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[spec];
+    const QualType type = decl_type(s, spec, 0);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type ft = canonical_type(s, type);
+    u32 inst = 0;
+    if (ft.kind != TypeKind::Function || ft.c > 32 || specialized_template(s, spec, &inst) != 0) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Array<TArg> written = {};
+    written.init(&s->scratch, 8);
+    Why why = Why::None;
+    bool none = !tok_is(s, d.tok + 1, Tok::Less) || read_template_args(s, d.tok + 1, Env{0, spec}, &written, &why);
+    Expr args[32] = {};
+    for (u32 i = 0; i < ft.c; ++i) args[i] = of_declared(s, s->type_lists.data[ft.b + i], false);
+    const auto same = [s](QualType a, QualType b) { return (canonical(s, a) & ~kQualMask) == (canonical(s, b) & ~kQualMask); };
+    u32 homes[16] = {};
+    const u32 home_count = with_inline_namespaces(p, d.scope, homes, 16);
+    u32 templates = 0;
+    for (u32 i = 0; i < home_count && none; ++i) {
+        const u32* latest = p->names.find((u64{homes[i]} << 32) | d.name);
+        u32 x = latest != nullptr ? *latest : 0;
+        for (u32 steps = 0; x != 0 && none; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& xd = p->decls.data[x];
+            if (steps == 64) none = false;
+            if (xd.scope != homes[i]) continue;
+            // (A name brought in by a using-declaration may be a template's.)
+            if (xd.kind == DeclKind::UsingDecl) none = false;
+            if (xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
+            ++templates;
+            // (By its parameters, and by its whole type where a parameter of the template is in the result alone, [temp.deduct.decl].)
+            Expr whole = {};
+            whole.type = canonical(s, type) & ~kQualMask;
+            for (u32 form = 0; form < 2 && none; ++form) {
+                u32 made = 0;
+                const int deduced = form == 0 ? deduce_call(s, x, 0, written.data, written.count, args, ft.c, &made) : deduce_call(s, x, 0, written.data, written.count, &whole, kDeduceAddress, &made);
+                if (deduced == 0) continue;
+                const QualType made_type = deduced == 1 && made != 0 ? decl_type(s, xd.target, made) : 0;
+                if (made_type == 0 || is_unresolved(s, made_type)) {
+                    none = false;
+                    continue;
+                }
+                // (Qualifiers, "noexcept" and calling conventions are not what is compared.)
+                const Type mt = canonical_type(s, made_type);
+                bool differs = mt.kind == TypeKind::Function && (mt.c != ft.c || !same(mt.a, ft.a));
+                for (u32 k = 0; k < ft.c && mt.kind == TypeKind::Function && !differs; ++k) differs = !same(s->type_lists.data[mt.b + k], s->type_lists.data[ft.b + k]);
+                none = differs;
+            }
+        }
+    }
+    temp_end(temp);
+    return none && templates != 0;
+}
+
 Expr expr_operator_builtin(Sema* s, Tok op, const Expr* operands) { return builtin_binary(s, op, operands[0], operands[1]); }
 u32 specialized_member_inst(Sema* s, u32 fn) { return member_specialization_inst(s, fn); }
 QualType member_class_type(Sema* s, u32 cls, u32 inst) { return member_class_record(s, cls, inst); }
@@ -36491,6 +36584,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_using_repeated(s, decl);
     for (u32 decl : checked.decls) check_template_declaration(s, decl);
     for (u32 decl : checked.decls) check_incomplete_object(s, decl);
+    for (u32 decl : checked.decls) check_specialized_after(s, decl);
     for (u32 decl : checked.decls) check_template_id(s, decl);
     for (u32 decl : checked.decls) check_unexpanded_packs(s, decl);
     for (u32 decl : checked.decls) check_reference_initialized(s, decl);

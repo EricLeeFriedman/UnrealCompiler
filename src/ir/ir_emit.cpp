@@ -654,6 +654,8 @@ struct Emit {
     u32 list_site;         // while a list makes an object: the braced list with kSiteList (its closing brace is looked for only when
                            //   asked), or the ")" token of one in parentheses, which is what "__builtin_LINE()" in the default member
                            //   initializers of what it leaves out says
+    bool keeps_elements;   // array_items_into is to leave the elements it lists listed, and their count's slot in kept_elements
+    Str kept_elements;
     u32 object_site;       // while an object is made: where that is written, which is what call_site is in its constructor's default
                            //   arguments (see construct_into). A token, or a node with kSiteList or kSiteStart
     u32 site_class;        // while such an initializer is made by no list and no constructor written: its class,
@@ -697,8 +699,8 @@ struct Emit {
     u32 clean_made_as[128];    //   and which of them all each is, counted from 1
     u32 clean_count;
     u32 clean_made;            // how many have been made in the function
-    u32 variable_bounds[32];   // the variable-length arrays declared so far: the node of each bound,
-    Str variable_counts[32];   //   and how many elements it was evaluated to where it was declared
+    u32 variable_bounds[128];   // the variable-length arrays declared so far: the node of each bound,
+    Str variable_counts[128];   //   and how many elements it was evaluated to where it was declared
     u32 variable_count;
     u32 temp_count;
     u32 temp_floor;  // the temporaries below this one wait for an expression the statements being generated are inside (a statement expression's)
@@ -17018,12 +17020,14 @@ static void construct_element(Emit* e, QualType element, u32 init, Str at) {
 // The objects of a new array, "new T[n]", each made by "init" (0: its default constructor), in
 // order from the first.
 // (From the `from`th on; `zeroed`: with zeros written first where a value-initialized object has them.)
-void construct_each(Emit* e, QualType made, u32 init, Str first, Str elements, u64 size, u64 from = 0, bool zeroed = false) {
-    Str index = temp_slot(e, 8, 8);
+// (With `counted`, the slot that says how many of an array listed already are made: these are counted in it too, so that an
+// exception ends the whole as the one array, after what was made to make it.)
+void construct_each(Emit* e, QualType made, u32 init, Str first, Str elements, u64 size, u64 from = 0, bool zeroed = false, Str counted = Str{}) {
+    Str index = counted.len != 0 ? counted : temp_slot(e, 8, 8);
     if (e->why != nullptr) return;
     putf(e->out, "  store i64 %llu, ptr %.*s, align 8\n", static_cast<unsigned long long>(from), S(index));
     const u32 parts = e->temp_count;
-    made_part(e, first, 0, made & ~kQualMask, index);
+    if (counted.len == 0) made_part(e, first, 0, made & ~kQualMask, index);
     u32 head = e->labels++;
     u32 body = e->labels++;
     u32 done = e->labels++;
@@ -17499,7 +17503,9 @@ static Val new_array(Emit* e, u32 node, const NewParts& parts, NewCheck* check) 
         v.text = offset_address(e, memory, cookie);
         putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(total), S(memory));
     }
+    e->kept_elements = Str{};
     if (given != 0) {
+        e->keeps_elements = !fixed;
         if (array_items_into(e, first, v.text, type_array(s, parts.row, given, false), false) != 0) return fail(e, "new of an array with initializers");
         if (e->why != nullptr) return Val{};
         if (fixed) return v;
@@ -17507,7 +17513,15 @@ static Val new_array(Emit* e, u32 node, const NewParts& parts, NewCheck* check) 
     }
     if (made_each) {
         if (parts.init != 0 && s->p->nodes.data[parts.init].kind == NodeKind::InitList) e->object_site = kSiteList | parts.init;
-        construct_each(e, element, given == 0 ? parts.init : 0, v.text, total, size, given * per, given != 0);
+        if (e->kept_elements.len != 0) {
+            // (The listed ones stay listed, under what was made to make them; the others are ended first, a list of their own,
+            // as clang has it.)
+            Str others = temp_name(e);
+            putf(e->out, "  %.*s = sub i64 %.*s, %llu\n", S(others), S(total), static_cast<unsigned long long>(given * per));
+            construct_each(e, element, 0, offset_address(e, v.text, given * per * size), others, size, 0, true);
+        } else {
+            construct_each(e, element, given == 0 ? parts.init : 0, v.text, total, size, given * per, given != 0);
+        }
     } else if (valued) {
         Str after = bytes;
         if (given != 0) {
@@ -19071,6 +19085,39 @@ static bool made_from_no_elements(Emit* e, QualType type, OverloadResult* made) 
     return true;
 }
 
+// The rows from the `from`th to the `count`th of the array of rows at `to`, which a list leaves out, their objects made by
+// their default constructor and each row, once whole, counted in `made`.
+static void construct_rows(Emit* e, QualType object, Str to, u64 from, u64 count, const ElementsMade& made, u64 size) {
+    const Str row = temp_slot(e, 8, 8);
+    if (e->why != nullptr) return;
+    ensure_block(e);
+    putf(e->out, "  store i64 %llu, ptr %.*s, align 8\n", static_cast<unsigned long long>(from), S(row));
+    const u32 head = e->labels++;
+    const u32 body = e->labels++;
+    const u32 done = e->labels++;
+    branch(e, head);
+    begin_block(e, head);
+    const Str at = temp_name(e);
+    const Str more = temp_name(e);
+    putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(at), S(row));
+    putf(e->out, "  %.*s = icmp ult i64 %.*s, %llu\n", S(more), S(at), static_cast<unsigned long long>(count));
+    branch_if(e, more, body, done);
+    begin_block(e, body);
+    const Str first = temp_name(e);
+    putf(e->out, "  %.*s = getelementptr inbounds [%llu x i8], ptr %.*s, i64 %.*s\n", S(first), static_cast<unsigned long long>(made.each * size), S(to), S(at));
+    construct_each(e, object, 0, first, number_text(e, made.each), size);
+    if (e->why != nullptr) return;
+    ensure_block(e);
+    const Str next = temp_name(e);
+    const Str objects = temp_name(e);
+    putf(e->out, "  %.*s = add i64 %.*s, 1\n", S(next), S(at));
+    putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(objects), S(next), static_cast<unsigned long long>(made.each));
+    putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(objects), S(made.slot));
+    putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(next), S(row));
+    branch(e, head);
+    begin_block(e, done);
+}
+
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -19130,6 +19177,8 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
     }
     u64 index = 0;
     const u32 parts = e->temp_count;
+    const bool keeps = e->keeps_elements;
+    e->keeps_elements = false;
     const ElementsMade made = elements_begin(e, to, c.a);
     const auto element_made = [&]() {
         if (index < c.b) elements_made(e, made, (index + 1) * made.each);
@@ -19275,10 +19324,21 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
         sema_size_align(s, object, &object_size, &align, &why) && object_size != 0) {
         const u32 site_before = e->object_site;
         if (e->list_site != 0) e->object_site = e->list_site;
-        make_elements(e, object & ~kQualMask, offset_address(e, to, index * element_size), (c.b - index) * element_size / object_size, object_size);
+        // (Those made are counted with the listed ones; of a row left out, the elements made are a list of their own until
+        // the row is whole, and so ended first, as clang has it.)
+        if (made.slot.len != 0 && made.each != 1) {
+            construct_rows(e, object & ~kQualMask, to, index, c.b, made, object_size);
+        } else if (made.slot.len != 0) {
+            ensure_block(e);
+            construct_each(e, object & ~kQualMask, 0, to, number_text(e, c.b * element_size / object_size), object_size, index * made.each, false, made.slot);
+        } else {
+            make_elements(e, object & ~kQualMask, offset_address(e, to, index * element_size), (c.b - index) * element_size / object_size, object_size);
+        }
         e->object_site = site_before;
     }
-    parts_done(e, parts);
+    // (With `keeps`, the elements stay listed, first, for the caller to count its own in.)
+    e->kept_elements = keeps ? made.slot : Str{};
+    parts_done(e, keeps && made.slot.len != 0 ? parts + 1 : parts);
     return item;
 }
 
@@ -25212,7 +25272,7 @@ static void evaluate_bounds(Emit* e, QualType type) {
         }
         Str count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
         if (e->why != nullptr) return;
-        if (e->variable_count >= 32) {
+        if (e->variable_count >= 128) {
             fail(e, "too many variable-length array bounds");
             return;
         }
@@ -32882,7 +32942,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 char* held = static_cast<char*>(arena_push(e->scratch, 16, 1));
                 const int length = std::snprintf(held, 16, "%%b%u", i);
                 putf(e->out, "  %%b%u = load i64, ptr %%c%u, align 8\n", i, i);
-                if (e->variable_count == 32) {
+                if (e->variable_count == 128) {
                     fail(e, "too many variable-length array bounds");
                     break;
                 }

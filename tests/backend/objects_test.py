@@ -197,6 +197,17 @@ define internal void @g() {
 }
 
 
+# What has no bytes gets a section of its own too, with /Gw.
+NO_BYTES = '''
+@external = global [0 x i8] zeroinitializer, align 1
+@structure = global {} zeroinitializer
+@constant = constant [0 x i8] zeroinitializer
+@internal = internal global [0 x i32] zeroinitializer
+@address = global ptr @internal
+@thread = thread_local global [0 x i8] zeroinitializer
+'''
+
+
 def many_sections():
     """More sections than the older object format can number."""
     count = 65300
@@ -290,6 +301,9 @@ def main():
     # name there that LLVM is told by clang's front end: string_names looks at those. Nor with coroutines, whose parts the stubs lack.)
     plain = [str(path) for path in cases if path.stem not in KNOWN and
              not re.search(r"private unnamed_addr constant|@llvm\.coro\.", path.read_text(encoding="utf-8"))]
+    no_bytes = work / "no_bytes.ll"
+    no_bytes.write_text(HEADER + NO_BYTES, encoding="utf-8", newline="\n")
+    plain.append(str(no_bytes))
     results += compare_objects.compare_modules(plain, backend, clang, str(work / "sections"), command="object-stubs --function-sections --data-sections",
                                                clang_flags=("-ffunction-sections", "-fdata-sections"))
     if not string_names(backend, work):

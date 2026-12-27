@@ -9,6 +9,7 @@
 //
 // Checked against the types clang's -ast-dump gives (tools/sema/compare_types.py).
 #include <bit>
+#include <cstdio>
 #include <cstring>
 
 #include "sema/sema_internal.h"
@@ -29895,7 +29896,7 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena) {
         } else {
             // (One with no name is called after its place among the template's parameters.)
             char invented[24] = {};
-            const int length = __builtin_snprintf(invented, sizeof(invented), "auto:%u = ", own_count + i + 1);
+            const int length = std::snprintf(invented, sizeof(invented), "auto:%u = ", own_count + i + 1);
             put(Str{invented, static_cast<u32>(length)});
         }
         if (p->decls.data[autos[i]].flags & kDeclPack) {

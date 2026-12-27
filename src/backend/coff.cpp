@@ -403,7 +403,7 @@ Str string_name(const u8* bytes, u32 size, u32 unit, char* out) {
 bool share_string(Module* m, u32 symbol) {
     Symbol* s = &m->symbols.data[symbol];
     const Variable& v = m->variables.data[s->body];
-    if (s->linkage != L_PRIVATE || !(s->flags & SF_CONSTANT) || !(s->flags & SF_UNNAMED_ADDR) || s->tls || v.reloc_count || v.size > 0xFFFFFFFFull) return false;
+    if (s->linkage != L_PRIVATE || !(s->flags & SF_CONSTANT) || !(s->flags & SF_UNNAMED_ADDR) || s->tls || v.reloc_count || !v.size || v.size > 0xFFFFFFFFull) return false;
     const Type type = m->types.data[s->type];
     if (type.kind != TY_ARRAY) return false;
     const u64 unit = type_size(m, type.elem);
@@ -445,7 +445,7 @@ void sections_of_their_own(Module* m, CoffOptions options, Arena* scratch) {
             if (!options.function_sections) continue;
         } else if (s->kind == SYM_VARIABLE) {
             // (One with attributes may be in the section a #pragma chose: see place_variables.)
-            if (!options.data_sections || s->attrs || !m->variables.data[s->body].size) continue;
+            if (!options.data_sections || s->attrs) continue;
             if (share_string(m, i)) kind = COMDAT_ANY;
         } else {
             continue;

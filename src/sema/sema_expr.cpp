@@ -7954,11 +7954,19 @@ static bool report_base_access(Typer* t, u32 tok, Entity derived, Entity base) {
 
 namespace {
 void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node, bool direct, bool returned);
+static bool plain_class(Sema* s, QualType type);
+static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned, bool templated = false);
 }  // namespace
 
 // "T x = e;" or "return e;" in a template, where neither depends on a parameter.
 void report_written_conversion(Typer* t, QualType type, u32 value_node, bool returned) {
-    report_invalid_conversion(t->s, t, type, value_node, false, returned);
+    Sema* s = t->s;
+    report_invalid_conversion(s, t, type, value_node, false, returned);
+    // (In a template: "U u = 1.5;" of a class and a value that depend on no parameter, which no instance can make right.)
+    if (t->in_template && !t->judging && s->unevaluated == 0 && !s->p->lang_c && type != 0 && !is_unresolved(s, type) && value_node != 0 && s->p->nodes.data[value_node].next == 0 &&
+        s->p->nodes.data[value_node].kind != NodeKind::InitList && plain_class(s, type) && depends_on_nothing(s, type, 0) && settled_value(t, value_node, 0)) {
+        report_class_not_made(t, type, value_node, type_expr(t, value_node, 0), returned, true);
+    }
 }
 
 // An object of a class that an expression statement makes and leaves there: it is destroyed.
@@ -8276,7 +8284,7 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
 static int list_of_made(Typer* t, QualType element, u32 first, u32 depth);
 static bool list_binds(Typer* t, QualType param, u32 list);
 
-static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned);
+static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned, bool templated);
 static void report_braces_for_hidden(Sema* s, QualType type, u32 first);
 static void report_variable_array_initialized(Sema* s, u32 decl);
 static QualType fixed_enum_type(Sema* s, const Type& type);
@@ -13464,7 +13472,7 @@ static void report_converted_by_deleted(Typer* t, u32 tok, const Expr& value, Qu
 }
 
 // "v = x;" or "return x;" for a class "v" or result that nothing converts `value` to.
-static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned) {
+static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned, bool templated) {
     // (A value of the class itself that cannot be copied: said by report_deleted_copy.)
     if (value.category == kLvalue && value.type != 0 && !is_unresolved(t->s, value.type)) {
         const Type made = canonical_type(t->s, to);
@@ -13472,7 +13480,7 @@ static void report_class_not_made(Typer* t, QualType to, u32 value_node, const E
         if (made.kind == TypeKind::Record && from.kind == TypeKind::Record && made.a == from.a && made.d == from.d && !t->in_template && t->body_inst == 0 && copy_is_deleted(t->s, to, value)) return;
     }
     Sema* s = t->s;
-    if (!checked_here(t) || s->p->lang_c || to == 0 || is_unresolved(s, to)) return;
+    if (!(templated || checked_here(t)) || s->p->lang_c || to == 0 || is_unresolved(s, to)) return;
     // (Or an instance of a class template, one that is complete and depends on nothing.)
     if (!plain_class(s, to)) {
         const Type made = canonical_type(s, to);
@@ -19463,6 +19471,68 @@ static int deduced_type_made(Typer* t, QualType type, u32 first, bool braces) {
     return constructors_for(s, cls, given, count, false, braces, true).kind == Overload::None ? 0 : -1;
 }
 
+// Whether an explicit cast of a value that is no class to `to` is certainly none the language has: "(T)x" and "T(x)" (c_style), or
+// "static_cast<T>(x)". Classes and templates of values are judged elsewhere.
+static bool cast_never_possible(Sema* s, QualType to, const Expr& from, bool c_style) {
+    const Type tc = canonical_type(s, to);
+    const bool ref = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+    const Type fc = canonical_type(s, from.type);
+    if (fc.kind == TypeKind::Record) return false;
+    const Type sc = canonical_type(s, decayed(s, from));
+    const bool from_void = sc.kind == TypeKind::Builtin && sc.builtin == Builtin::Void;
+    const bool from_nullptr = sc.kind == TypeKind::Builtin && sc.builtin == Builtin::NullPtr;
+    const bool from_integer = (sc.kind == TypeKind::Builtin && builtin_is_integer(sc.builtin)) || sc.kind == TypeKind::Enum;
+    const bool from_floating = sc.kind == TypeKind::Builtin && is_floating(sc.builtin);
+    const bool from_pointer = sc.kind == TypeKind::Pointer;
+    const bool from_member = sc.kind == TypeKind::MemberPointer;
+    if (!from_void && !from_nullptr && !from_integer && !from_floating && !from_pointer && !from_member) return false;
+    if (ref) {
+        const Type rc = canonical_type(s, tc.a);
+        const bool glvalue = from.category == kLvalue || from.category == kXvalue;
+        const bool number = rc.kind == TypeKind::Enum || (rc.kind == TypeKind::Builtin && (builtin_is_integer(rc.builtin) || is_floating(rc.builtin)));
+        // ("(T&)x" reads any object as a T, and drops const.)
+        const u32 quals = qt_quals(canonical(s, tc.a));
+        const bool binds_temporary = tc.kind == TypeKind::RValueRef || quals == kQualConst;
+        if (c_style) return !glvalue && !binds_temporary;
+        if (rc.kind == TypeKind::Record) return tc.kind == TypeKind::LValueRef && !binds_temporary;
+        if (!number) return false;
+        const bool same = (canonical(s, from.type) & ~kQualMask) == (canonical(s, tc.a) & ~kQualMask);
+        if (same) return glvalue ? (qt_quals(canonical(s, from.type)) & ~quals) != 0 : tc.kind == TypeKind::LValueRef && !binds_temporary;
+        if (!binds_temporary || from_void) return true;
+        // (A temporary is made as "T t(x);" would.)
+        if (rc.kind == TypeKind::Enum) return true;
+        if (rc.builtin == Builtin::Bool) return false;
+        return from_pointer || from_member || from_nullptr || (sc.kind == TypeKind::Enum && is_scoped_enum(s, sc));
+    }
+    const bool to_bool = tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Bool;
+    const bool to_integer = tc.kind == TypeKind::Builtin && builtin_is_integer(tc.builtin);
+    const bool to_floating = tc.kind == TypeKind::Builtin && is_floating(tc.builtin);
+    const bool to_nullptr = tc.kind == TypeKind::Builtin && tc.builtin == Builtin::NullPtr;
+    if (!to_integer && !to_floating && !to_nullptr && tc.kind != TypeKind::Enum && tc.kind != TypeKind::Pointer && tc.kind != TypeKind::MemberPointer) return false;
+    if (from_void) return true;
+    if (to_bool) return false;
+    if (to_floating) return !from_integer && !from_floating;
+    if (to_integer) {
+        if (from_integer || from_floating) return false;
+        // ("(long long)p" keeps a pointer's value, and nothing else makes a number of one.)
+        if (!c_style || from_member) return true;
+        return from_nullptr && builtin_size(tc.builtin) < 8;
+    }
+    if (tc.kind == TypeKind::Enum) return !from_integer && !from_floating;
+    if (from.is_null || from_nullptr) return false;
+    if (to_nullptr) return true;
+    if (tc.kind == TypeKind::MemberPointer) return !from_member;
+    if (from_member || from_floating) return true;
+    if (from_integer) return !c_style;
+    if (c_style) return false;
+    // (A pointer to a function and one to an object are not made of each other, but through "void*".)
+    const Type tp = canonical_type(s, tc.a);
+    const Type fp = canonical_type(s, sc.a);
+    const bool to_void = tp.kind == TypeKind::Builtin && tp.builtin == Builtin::Void;
+    const bool of_void = fp.kind == TypeKind::Builtin && fp.builtin == Builtin::Void;
+    return (tp.kind == TypeKind::Function) != (fp.kind == TypeKind::Function) && !to_void && !of_void;
+}
+
 Expr cast_expr(Typer* t, const Node& n) {
     Sema* s = t->s;
     if (n.kind == NodeKind::Construct && n.first != 0 && kw_at(s, s->p->nodes.data[n.first].tok) == Kw::auto_) {
@@ -19499,11 +19569,20 @@ Expr cast_expr(Typer* t, const Node& n) {
         !is_unresolved(s, type)) {
         const Expr given = type_expr(t, value_node, 1);
         // (An overloaded function's name has no type of its own here.)
-        if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind != TypeKind::Function && named_cast_not_allowed(s, kw_at(s, n.tok), type, given)) {
+        if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind != TypeKind::Function &&
+            (named_cast_not_allowed(s, kw_at(s, n.tok), type, given) || (kw_at(s, n.tok) == Kw::static_cast_ && cast_never_possible(s, type, given, false)))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
         }
     }
     const Kw word = n.kind == NodeKind::NamedCast ? kw_at(s, n.tok) : Kw::static_cast_;
+    // ("(T)x" and "T(x)" between types that no cast goes between.)
+    if (n.kind != NodeKind::NamedCast && typed_for_code(t) && value_node != 0 && s->p->nodes.data[value_node].next == 0 &&
+        s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack && !is_unresolved(s, type)) {
+        const Expr given = type_expr(t, value_node, 1);
+        if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind != TypeKind::Function && cast_never_possible(s, type, given, true)) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+        }
+    }
     if (typed_for_code(t) && (word == Kw::static_cast_ || word == Kw::dynamic_cast_) && value_node != 0 &&
         s->p->nodes.data[value_node].next == 0 && s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack &&
         (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer)) {
@@ -19519,14 +19598,17 @@ Expr cast_expr(Typer* t, const Node& n) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
         }
     }
-    if (word == Kw::static_cast_ && n.kind != NodeKind::Construct && typed_for_code(t) && c.kind == TypeKind::Record &&
+    // (A "const S&" or an "S&&" of a value that is no class is bound to an S that is made of it.)
+    const bool bound = (c.kind == TypeKind::LValueRef && qt_quals(canonical(s, c.a)) == kQualConst) || c.kind == TypeKind::RValueRef;
+    const bool to_made = bound && canonical_type(s, c.a).kind == TypeKind::Record;
+    if (word == Kw::static_cast_ && n.kind != NodeKind::Construct && typed_for_code(t) && (c.kind == TypeKind::Record || (to_made && n.kind == NodeKind::NamedCast)) &&
         value_node != 0 && s->p->nodes.data[value_node].next == 0 && s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack &&
         !is_unresolved(s, type)) {
         // ("static_cast<S>(x)" and "(S)x" make an S as "S(x)" does. An S that is about to be made is the object itself, by no constructor.)
         const Expr given = type_expr(t, value_node, 1);
         const bool same = given.type != 0 && given.category == kPrvalue && ((canonical(s, given.type) ^ canonical(s, type)) & ~kQualMask) == 0;
-        if (given.type != 0 && !is_unresolved(s, given.type) && !same) {
-            const OverloadResult r = resolve_constructor(s, canonical(s, type) & ~kQualMask, &given, 1, false, false);
+        if (given.type != 0 && !is_unresolved(s, given.type) && !same && !(to_made && canonical_type(s, given.type).kind == TypeKind::Record)) {
+            const OverloadResult r = resolve_constructor(s, canonical(s, to_made ? c.a : type) & ~kQualMask, &given, 1, false, false);
             report_no_constructor(s, t, n.tok, r);
             report_deleted_constructor(s, t, n.tok, r);
             report_constructor_base(s, t, n.tok, r);

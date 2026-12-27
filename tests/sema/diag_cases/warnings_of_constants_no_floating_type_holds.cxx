@@ -24,3 +24,10 @@ float g(float v, double d, int i) {
 float minus_one(float x) { return x < -3 ? -1 : x + -2; }
 #define NO_FLOAT_HOLDS 0x7fffffff
 float above(float x) { return x > NO_FLOAT_HOLDS ? NO_FLOAT_HOLDS : x; } // error
+void compound(float f) { f += 16777217; } // error
+void compound_fits(float f) { f *= 16777216; }
+struct Held {
+    float m = 16777217; // error
+    float n;
+    Held() : n(2147483647) {} // error
+};

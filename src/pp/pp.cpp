@@ -1731,10 +1731,17 @@ void do_line(Pp* pp, PpContext* c, const Directive& d) {
     u32 hash_offset = c->file->tokens[d.hash_tok].loc;
     PpFile* file_tables = c->tu_file != 0 ? &pp->session->files.data[f->file] : &pp->predefines;
     u32 real_next = pp_file_line(pp->session, file_tables, hash_offset) + 1;
-    f->line_from = c->loc_base + hash_offset;
-    f->line_delta = static_cast<i32>(static_cast<i64>(line) - real_next);
-    f->line_system = system;
-    if (name.len != 0) f->line_name = line_file_name(pp, name);
+    PpLineMark* mark = push_array<PpLineMark>(&pp->misc, 1);
+    const PpLineMark* before = f->line;
+    // (Where the last two jumps are of one length this one spans both, so a text of many markers, preprocessed or generated, is no list to walk.)
+    const PpLineMark* over = before != nullptr ? before->jump : nullptr;
+    const u32 at_over = over != nullptr ? over->count : 0;
+    const u32 at_far = over != nullptr && over->jump != nullptr ? over->jump->count : 0;
+    const bool both = over != nullptr && before->count - at_over == at_over - at_far;
+    *mark = {c->loc_base + hash_offset, static_cast<i32>(static_cast<i64>(line) - real_next), before != nullptr ? before->name : Str{}, system,
+             before, both ? over->jump : before, before != nullptr ? before->count + 1 : 1, 0};
+    if (name.len != 0) mark->name = line_file_name(pp, name);
+    f->line = mark;
 }
 
 // Runs the directive at the file level's cursor. Returns true if it put a token in `*out`.
@@ -2138,7 +2145,7 @@ bool pp_begin(Pp* pp, const PpOptions& options) {
     for (u32 name = kPpNameFirstBuiltin; name <= kPpNameLastBuiltin; ++name) {
         PpMacro builtin = {};
         builtin.builtin = static_cast<u8>(name);
-        if (name == kPpName_has_c_attribute) continue;  // C only: an ordinary identifier in C++
+        if (name == kPpName_has_c_attribute && !options.lang_c) continue;  // C only: an ordinary identifier in C++
         set_macro(pp, name, pp->macros.push(builtin));
     }
 
@@ -2256,6 +2263,13 @@ bool pp_macro_is_on(const Pp* pp, const char* name) {
     return body.kind == Tok::Number && !(body.length == 1 && file.text.data[body.loc] == '0');
 }
 
+// The "#line" in force at `loc` of the file, or null.
+static const PpLineMark* line_mark_at(const PpTuFile& f, u32 loc) {
+    const PpLineMark* mark = f.line;
+    while (mark != nullptr && loc < mark->from) mark = mark->jump != nullptr && loc < mark->jump->from ? mark->jump : mark->before;
+    return mark;
+}
+
 bool pp_presumed(Pp* pp, u32 loc, Str* file, u32* line) {
     if (loc >= kPpScratchBase) return false;
     u32 index = tu_file_at(pp, loc);
@@ -2263,9 +2277,9 @@ bool pp_presumed(Pp* pp, u32 loc, Str* file, u32* line) {
     PpFile* tables = f.file != 0 ? &pp->session->files.data[f.file] : &pp->predefines;
     *line = pp_file_line(pp->session, tables, loc - f.loc_base);
     *file = f.name;
-    if (f.line_from != 0 && loc >= f.line_from) {
-        *line = static_cast<u32>(static_cast<i64>(*line) + f.line_delta);
-        if (f.line_name.len != 0) *file = f.line_name;
+    if (const PpLineMark* mark = line_mark_at(f, loc)) {
+        *line = static_cast<u32>(static_cast<i64>(*line) + mark->delta);
+        if (mark->name.len != 0) *file = mark->name;
     }
     return true;
 }
@@ -2282,13 +2296,15 @@ static const PpTuFile& tu_file_near(const Pp* pp, u32 loc, u32* near) {
 bool pp_in_system_header(const Pp* pp, u32 loc, u32* near) {
     if (loc >= kPpScratchBase) return false;
     const PpTuFile& f = tu_file_near(pp, loc, near);
-    return f.system != 0 || (f.line_system != 0 && loc >= f.line_from);
+    const PpLineMark* mark = line_mark_at(f, loc);
+    return f.system != 0 || (mark != nullptr && mark->system != 0);
 }
 
 Str pp_presumed_file(const Pp* pp, u32 loc, u32* near) {
     if (loc >= kPpScratchBase) return Str{};
     const PpTuFile& f = tu_file_near(pp, loc, near);
-    return f.line_from != 0 && loc >= f.line_from && f.line_name.len != 0 ? f.line_name : f.name;
+    const PpLineMark* mark = line_mark_at(f, loc);
+    return mark != nullptr && mark->name.len != 0 ? mark->name : f.name;
 }
 
 bool pp_in_macro_definition(Pp* pp, u32 loc) {

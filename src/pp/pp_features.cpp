@@ -94,10 +94,19 @@ bool pp_feature_lookup(u32 builtin, Str name, bool lang_c, i64* value) {
     switch (builtin) {
         case kPpName_has_feature: return find_feature(name, false, lang_c, value);
         case kPpName_has_extension: return find_feature(name, true, lang_c, value);
-        case kPpName_has_builtin: return find(kHasBuiltin, name, value);
+        case kPpName_has_builtin:
+            // (In C the traits of C++ are none, and GNU C's own comparison of types is one.)
+            if (lang_c && str_eq(name, str_lit("__builtin_types_compatible_p"))) return *value = 1, true;
+            if (lang_c && !starts_with(name, "__is_target")) {
+                static const char* const kOfCxx[] = {"__is_", "__has_", "__reference_", "__array_", "__make_", "__type_pack", "__underlying", "__remove_", "__add_", "__decay"};
+                for (const char* of_cxx : kOfCxx) {
+                    if (starts_with(name, of_cxx)) return true;
+                }
+            }
+            return find(kHasBuiltin, name, value);
         case kPpName_has_constexpr_builtin: return find(kHasConstexprBuiltin, name, value);
         case kPpName_has_attribute: return find_name(kHasAttribute, name, value);
-        case kPpName_has_cpp_attribute: return find_name(kHasCppAttribute, name, value);
+        case kPpName_has_cpp_attribute: return lang_c || find_name(kHasCppAttribute, name, value);
         case kPpName_has_c_attribute: return find_name(kHasCAttribute, name, value);
         case kPpName_has_declspec_attribute: return find(kHasDeclspecAttribute, name, value);
         case kPpName_has_warning: return find(kHasWarning, name, value);

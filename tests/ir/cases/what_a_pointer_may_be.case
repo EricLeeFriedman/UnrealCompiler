@@ -1,0 +1,24 @@
+// "_Nonnull", "_Nullable" and "_Null_unspecified" say what a pointer may be, for warnings: they are no part of a type or a name.
+#if !__has_feature(nullability)
+#error what is written here is understood
+#endif
+struct X { int m; int f(int* _Nullable p) const { return p ? *p : m; } };
+typedef int X::* _Nonnull Member;
+typedef const char* _Nonnull Text;
+int first(int* _Nonnull p, const char* _Nullable* _Nonnull names, Text t) { return *p + names[0][0] + t[0]; }
+int through(int (* _Nonnull f)(int* _Nullable), int* _Null_unspecified const p) { return f(p); }
+int value(int* _Nullable p) { return p != nullptr ? *p : 7; }
+struct _Nullable Smart { int* p; Smart(int* _Nullable q) : p(q) {} };
+int smart(Smart _Nonnull s) { return *s.p; }
+template <class T> T* _Nonnull same(T* _Nonnull p) { return p; }
+template <class T> struct Is { static const int same_type = 0; };
+template <> struct Is<int*> { static const int same_type = 1; };
+int run() {
+    int five = 5;
+    int* _Nonnull p = &five;
+    const char* _Nullable names[2] = {"a", nullptr};
+    Member m = &X::m;
+    X x = {9};
+    auto l = [](int* _Nonnull q) -> int* _Nullable { return q; };
+    return first(p, names, "b") + through(value, nullptr) * 3 + x.*m + x.f(p) + smart(Smart(p)) + *same(p) + Is<int* _Nonnull>::same_type + *l(p) + *static_cast<int* _Nonnull>(p);
+}

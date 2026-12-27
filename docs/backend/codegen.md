@@ -295,6 +295,18 @@ generated, because either may come first.
 Against LLVM's objects: the states and tables describe the same tries, handlers and cleanups
 (`compare_objects.py`); the funclets have no symbols of their own (`?catch$2@...`), which LLVM names for people to read.
 
+## Sections of their own
+
+The linker drops what a program doesn't use (`/OPT:REF`) and folds equal functions (`/OPT:ICF`) by COMDAT, and never looks inside
+a plain section. So with `/Gy`, which `/O1` and `/O2` have in them, every function gets a COMDAT of its own, and with `/Gw`
+every variable does (`sections_of_their_own`). `ucc-backend compile` has `--function-sections` and `--data-sections` for them.
+
+- A COMDAT made for this holds one symbol, whose name it has, and no other object may have one of that name: only what may be
+  dropped changes, not which copy is kept. Those the module already has stay as they are.
+- With `/Gw` a **string literal** gets the name clang and MSVC give it (`string_name`: `??_C@_`, its size, a checksum and its first
+  characters), and the linker keeps one of all the equal ones, whichever compiler made them.
+- Two variables whose distance is in a constant stay in one section, since the assembler has to know it.
+
 ## Debug information
 
 A module whose flags ask for CodeView (`frontend_debug_info = 1`, or clang's `-g -gcodeview`) gets
@@ -384,7 +396,8 @@ python3 tools/backend/fuzz.py run --tools ~/fuzz-tools --work /tmp/fuzz --good l
   assembly reads. `encoder_test.py` has LLVM's `llvm-mc` disassemble the bytes and
   compares. **An instruction added to the generator is added there too.**
 - **Objects.** `compare_objects.py` compares everything in the object that does not follow from the
-  code with LLVM's object: data bytes, relocations, sections, COMDATs, symbols.
+  code with LLVM's object: data bytes, relocations, sections, COMDATs, symbols. `objects_test.py` does so for the recorded
+  modules, with and without sections of their own, and has the names of string literals as clang gives them.
 - **Debug information.** `compare_debug_info.py` compares it with LLVM's for the same module: the
   functions, their names and flags, the source files, the first line of each function, the line of
   every call, every type and its hash, each function's variables and their types, and the global variables, and of a module with calls

@@ -28,6 +28,7 @@ struct Backend {
     Arena object;   // the object's bytes
     OptSettings opt;
     u32 more_features;  // see Module
+    CoffOptions sections;
 };
 UC_ASSERT_PLAIN_DATA(Backend);
 
@@ -60,7 +61,7 @@ bool backend_opt_argument(OptSettings* opt, const char* argument);
 // before it generates code.
 bool backend_prepare(Backend* b, BackendError* error);
 
-// `argv` holds the arguments after the command, those of backend_opt_argument first: a module, -o, its object, any number of times.
+// `argv` holds the arguments after the command, those of backend_opt_argument, --function-sections and --data-sections (CoffOptions) first: a module, -o, its object, any number of times.
 // Returns the exit status.
 int compile_main(bool stubs, int argc, char** argv);
 // `ucc-backend opt`: a module's text to the text of the module the code would be generated from.

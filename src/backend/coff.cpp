@@ -60,7 +60,7 @@ void put32(u8* p, u32 v) { memcpy(p, &v, 4); }
 
 // ---- the checksum ---------------------------------------------------------------------------------
 
-// CRC-32 as LLVM and MSVC put it in a section's symbol: from 0, not inverted. Eight bytes a step.
+// CRC-32 as LLVM and MSVC put it in a section's symbol: from 0, not inverted. (In a string literal's name: from all ones.) Eight bytes a step.
 struct CrcTables {
     u32 t[8][256];
 };
@@ -78,8 +78,7 @@ constexpr CrcTables make_crc_tables() {
 }
 constexpr CrcTables CRC = make_crc_tables();
 
-u32 crc_of(const u8* p, u64 size) {
-    u32 crc = 0;
+u32 crc_of(const u8* p, u64 size, u32 crc) {
     for (; size >= 8; p += 8, size -= 8) {
         u32 low, high;
         memcpy(&low, p, 4);
@@ -346,6 +345,118 @@ u32 section_take(Writer* w, u32 section, u32 align_log2, u64 size) {
 
 // ---- 1. place -------------------------------------------------------------------------------------
 
+// A number in a name as MSVC writes it: 1 to 10 as a digit, others in hexadecimal with the letters A to P, and '@'.
+u32 name_number(char* out, u32 value) {
+    if (value >= 1 && value <= 10) {
+        out[0] = static_cast<char>('0' + value - 1);
+        return 1;
+    }
+    u32 at = 0;
+    u32 shift = 28;
+    while (shift != 0 && !(value >> shift)) shift -= 4;
+    for (;; shift -= 4) {
+        out[at++] = static_cast<char>('A' + (value >> shift & 15));
+        if (shift == 0) break;
+    }
+    out[at++] = '@';
+    return at;
+}
+
+constexpr u32 STRING_NAME_MAX = 5 + 1 + 9 + 9 + 64 * 4 + 1;
+
+// The name clang and MSVC give a string literal, by which the linker keeps one of all the equal ones: "??_C@_", 1 for two-byte
+// characters, the size, a checksum of the bytes and the first 32 characters.
+Str string_name(const u8* bytes, u32 size, u32 unit, char* out) {
+    const bool wide = unit == 2;
+    memcpy(out, "??_C@_", 6);
+    u32 at = 6;
+    out[at++] = wide ? '1' : '0';
+    at += name_number(out + at, size);
+    at += name_number(out + at, crc_of(bytes, size, 0xFFFFFFFFu));
+    for (u32 i = 0; i < min_of(size, wide ? 64u : 32u); i++) {
+        const u8 c = bytes[wide ? i ^ 1 : i];
+        const u8 letter = c & 0x7F;
+        const bool is_letter = (letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z');
+        static const char special[] = ",/\\:. \n\t'-";
+        const void* found = c ? memchr(special, c, sizeof(special) - 1) : nullptr;
+        if ((c < 0x80 && is_letter) || (c >= '0' && c <= '9') || c == '_' || c == '$') {
+            out[at++] = static_cast<char>(c);
+        } else if (is_letter) {
+            out[at++] = '?';
+            out[at++] = static_cast<char>(letter);
+        } else if (found) {
+            out[at++] = '?';
+            out[at++] = static_cast<char>('0' + (static_cast<const char*>(found) - special));
+        } else {
+            out[at++] = '?';
+            out[at++] = '$';
+            out[at++] = static_cast<char>('A' + (c >> 4));
+            out[at++] = static_cast<char>('A' + (c & 15));
+        }
+    }
+    out[at++] = '@';
+    return Str{out, at};
+}
+
+// A private constant that is an array of characters, nothing more: it gets the name every object gives it, and is then a
+// COMDAT the linker keeps one of. False if it is something else, or this module has that name already.
+bool share_string(Module* m, u32 symbol) {
+    Symbol* s = &m->symbols.data[symbol];
+    const Variable& v = m->variables.data[s->body];
+    if (s->linkage != L_PRIVATE || !(s->flags & SF_CONSTANT) || !(s->flags & SF_UNNAMED_ADDR) || s->tls || v.reloc_count || v.size > 0xFFFFFFFFull) return false;
+    const Type type = m->types.data[s->type];
+    if (type.kind != TY_ARRAY) return false;
+    const u64 unit = type_size(m, type.elem);
+    if (m->types.data[type.elem].kind != TY_INT || (unit != 1 && unit != 2 && unit != 4) || (s->align_log2_plus1 && (1ull << (s->align_log2_plus1 - 1)) > unit)) return false;
+    static constexpr u8 zeros[8] = {};
+    if (v.zero && v.size > sizeof(zeros)) return false;
+    char text[STRING_NAME_MAX];
+    const StrId name = strtab_intern(&m->strings, string_name(v.zero ? zeros : m->data.data + v.data, static_cast<u32>(v.size), static_cast<u32>(unit), text));
+    if (name.value >= m->symbol_of_name.count) {
+        const u32 old = m->symbol_of_name.count;
+        const u32 grown = max_of(name.value + 1, old * 2);
+        memset(m->symbol_of_name.push_n(grown - old), 0, u64{grown - old} * sizeof(u32));
+    }
+    if (m->symbol_of_name.data[name.value]) return false;
+    m->symbol_of_name.data[name.value] = symbol;
+    s->name = name;
+    s->linkage = L_LINKONCE_ODR;
+    s->flags &= static_cast<u8>(~SF_NUMBERED);
+    return true;
+}
+
+// Puts what the options ask for in COMDATs named after the one symbol in each: from there on it is placed, unwound and
+// described to debuggers as every COMDAT is. No other object may have one of that name, but for string literals.
+void sections_of_their_own(Module* m, CoffOptions options, Arena* scratch) {
+    // (A distance between two variables is a number of the object only if both are in one section.)
+    u8* together = push_array_zero<u8>(scratch, m->symbols.count);
+    for (const RareReloc& r : m->rare_relocs) {
+        if (!r.addr.minus || !is_emitted(m->symbols.data[r.addr.minus])) continue;
+        together[r.addr.minus] = 1;
+        together[r.addr.symbol] = 1;
+    }
+    const u32 count = m->symbols.count;
+    for (u32 i = 1; i < count; i++) {
+        Symbol* s = &m->symbols.data[i];
+        if (s->comdat || s->section || !s->name.value || together[i] || !is_emitted(*s)) continue;
+        if (s->linkage != L_EXTERNAL && s->linkage != L_INTERNAL && s->linkage != L_PRIVATE) continue;
+        u8 kind = COMDAT_NODEDUPLICATE;
+        if (s->kind == SYM_FUNCTION) {
+            if (!options.function_sections) continue;
+        } else if (s->kind == SYM_VARIABLE) {
+            // (One with attributes may be in the section a #pragma chose: see place_variables.)
+            if (!options.data_sections || s->attrs || !m->variables.data[s->body].size) continue;
+            if (share_string(m, i)) kind = COMDAT_ANY;
+        } else {
+            continue;
+        }
+        Comdat own = {};
+        own.name = s->name;
+        own.kind = kind;
+        s->comdat = m->comdats.push(own);
+    }
+}
+
 // The symbols that comdats are named after.
 void find_comdat_keys(Writer* w) {
     const Module* m = w->m;
@@ -359,7 +470,7 @@ void find_comdat_keys(Writer* w) {
         u32 object = key ? base_object(w, key) : 0;
         if (!object || m->symbols.data[object].comdat != s.comdat || !is_emitted(m->symbols.data[object])) {
             fail(w, "the comdat of %s is not named after a symbol that is in it", name_text(w, i).text);
-        } else if (m->symbols.data[key].linkage == L_PRIVATE) {
+        } else if (m->symbols.data[key].linkage == L_PRIVATE && m->comdats.data[s.comdat].kind != COMDAT_NODEDUPLICATE) {
             fail(w, "a comdat named after a private symbol, %s", name_text(w, key).text);
         } else if (key != object && is_weak(m->symbols.data[key].linkage)) {
             fail(w, "a comdat named after a weak alias, %s", name_text(w, key).text);
@@ -1030,10 +1141,10 @@ void name_defined(Writer* w, u32 symbol) {
     Place* place = &w->places[symbol];
     if (place->row) return;
     bool function = is_function(w, symbol);
-    if (s.linkage == L_PRIVATE && !function) return;
+    if (s.linkage == L_PRIVATE && !function && w->comdat_keys[s.comdat] != symbol) return;
     SymbolRow row = {};
     row.name = plain_name(w, symbol);
-    if (s.linkage == L_PRIVATE) row.name = join(w->scratch, str_lit(".L"), row.name);
+    if (s.linkage == L_PRIVATE && function) row.name = join(w->scratch, str_lit(".L"), row.name);
     row.value = place->value;
     row.section = place->section ? w->sections[place->section].number : 0;  // (0 for a common symbol)
     row.cls = is_local(s.linkage) ? CLASS_STATIC : CLASS_EXTERNAL;
@@ -1474,7 +1585,7 @@ void write_headers(Writer* w, u32 symbol_table) {
         put16(h + 32, overflow ? 0xFFFF : s->reloc_count);
         put16(h + 34, 0);
         put32(h + 36, s->flags | (s->align_log2 + 1u) << 20);
-        if (s->raw) s->checksum = crc_of(w->file + s->raw, s->size);
+        if (s->raw) s->checksum = crc_of(w->file + s->raw, s->size, 0);
     }
 }
 
@@ -1649,10 +1760,11 @@ Str write_object(Writer* w, Arena* out) {
 
 }  // namespace
 
-Str coff_write(Module* m, const Codegen* cg, Arena* out, Arena* scratch, CoffError* error) {
+Str coff_write(Module* m, const Codegen* cg, CoffOptions options, Arena* out, Arena* scratch, CoffError* error) {
     UC_CHECK(out != scratch);
     error->message[0] = 0;
     Temp temp = temp_begin(scratch);
+    if (options.function_sections || options.data_sections) sections_of_their_own(m, options, scratch);
     Writer writer = {};
     writer.m = m;
     writer.cg = cg;

@@ -3864,6 +3864,13 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
                 // from here on are its elements.)
                 if (inner->own_value_count == 4) break;
                 u32 elements = s->explicit_own_count - k;
+                // (More were deduced from the arguments after those written, "operator()<double>(1, 2, 3)".)
+                bool longer = false;
+                for (u32 j = 0; j < inner->own_value_count; ++j) {
+                    longer = longer || (inner->own_values[j] == written[k] && inner->own_value_args[j].kind == ArgKind::Pack &&
+                                        static_cast<u32>(inner->own_value_args[j].value) > elements);
+                }
+                if (longer) break;
                 TArg pack = {};
                 pack.kind = ArgKind::Pack;
                 pack.value = (u64{s->targs.count} << 32) | elements;
@@ -28336,6 +28343,34 @@ static bool closure_typer(const Typer* t, QualType closure, Typer* there, bool* 
     return true;
 }
 
+// The template parameters of a lambda's own and what the arguments written for a call make them.
+struct WrittenParams {
+    u32 params[8];
+    TArg slots[8];  // ArgKind::None for one not written
+    u32 count;
+    u32 pack;  // 1 + the place of its pack; 0 if it has none
+};
+UC_ASSERT_PLAIN_DATA(WrittenParams);
+
+// Whether parameter `param`'s type names template parameters of the lambda's own, all of them told by the `written_count`
+// arguments written for the call, and no "auto": "(T t)" of "operator()<double>".
+static bool told_by_written(Sema* s, u32 param, const WrittenParams& told, u32 written_count) {
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    if (sx == nullptr || (s->p->decls.data[param].flags & kDeclPack)) return false;
+    bool named_any = false;
+    for (u32 tok = sx->spec_first; tok < sx->decl_end; ++tok) {
+        if (kw_at(s, tok) == Kw::auto_) return false;
+        const u32 named = tok_at(s, tok).kind == Tok::Identifier ? s->p->tok_ref.data[tok] : 0;
+        if (named == 0) continue;
+        for (u32 i = 0; i < told.count; ++i) {
+            if (told.params[i] != named) continue;
+            if (i >= written_count || told.slots[i].kind == ArgKind::None) return false;
+            named_any = true;
+        }
+    }
+    return named_any;
+}
+
 // How many parameters the call operator of `closure` has: those written, a pack of an enclosing template's opened up,
 // "[c, m](Args&&... args) {...}" in a "template <class... Args>".
 static u32 closure_param_count(const Typer* t, QualType closure) {
@@ -28408,6 +28443,17 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     QualType params[kMaxCallArgs] = {};
     bool generic = false;
     u32 count = 0;
+    WrittenParams told = {};
+    if (explicit_count != 0) {
+        told.count = lambda_template_params(s, c.a, told.params, 8);
+        for (u32 i = 0; i < told.count; ++i) {
+            if (p->decls.data[told.params[i]].flags & kDeclPack) {
+                told.pack = i + 1;
+                break;
+            }
+            if (i < explicit_count) told.slots[i] = explicit_types[i];
+        }
+    }
     u32 own[8] = {};
     u32 own_count = 0;
     TArg own_slots[8] = {};
@@ -28428,8 +28474,13 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                 continue;
             }
             if (n.op - written - 1 != 0) return 0;  // (one of its own that others follow: not deduced)
-            for (; count < argc; ++count) {
-                params[count] = auto_param_type(s, param, args[count]);
+            for (u32 element = 0; count < argc; ++count, ++element) {
+                // (An element of a type the written arguments tell, "operator()<long>(2)" of "(U... u)".)
+                Expr given = args[count];
+                if (told.pack != 0 && told.pack - 1 + element < explicit_count && explicit_types[told.pack - 1 + element].kind == ArgKind::Type) {
+                    given = prvalue(explicit_types[told.pack - 1 + element].type);
+                }
+                params[count] = auto_param_type(s, param, given);
                 if (params[count] == 0) return 0;
             }
             break;
@@ -28468,6 +28519,15 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
             if (bound != 0 && !is_unresolved(s, bound)) {
                 type = bound;
                 generic = true;
+            }
+        }
+        if ((type == 0 || is_unresolved(s, type)) && explicit_count != 0 && told_by_written(s, param, told, explicit_count)) {
+            // (Of a type the arguments written for the call tell, "operator()<double>(3)" of "(T t)": that type, which
+            // the argument converts to.)
+            const QualType from_written = own_param_type(s, param, there.env, told.params, told.slots, told.count);
+            if (from_written != 0 && !is_unresolved(s, from_written)) {
+                generic = true;
+                type = from_written;
             }
         }
         if (type == 0 || is_unresolved(s, type)) {

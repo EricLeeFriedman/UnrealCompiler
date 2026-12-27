@@ -25508,8 +25508,15 @@ static u32 lambdas_within(Sema* s, u32 decl, u32 tok, u32* out) {
     return count - outside;
 }
 
-Str evaluated_function_text(Sema* s, u32 tok, Env env, Arena* arena) {
+Str evaluated_function_text(Sema* s, const Node& n, Env env, Arena* arena) {
+    const u32 tok = n.tok;
     Typer t = {};
+    // ("__func__" and "__FUNCTION__" in a constant written in a function, "B<__func__>{}": that function's name.)
+    if (!str_eq(ident_text(s, tok_at(s, tok).ident), str_lit("__PRETTY_FUNCTION__"))) {
+        if (env.of == 0 || s->p->decls.data[env.of].kind != DeclKind::Function) return Str{};
+        typer_begin_inst(s, &t, env.of, env.inst);
+        return function_name_of(&t, n, arena);
+    }
     t.lambda_count = env.of != 0 ? lambdas_within(s, env.of, tok, t.lambdas) : 0;
     if (t.lambda_count == 0) return pretty_function_text(s, env.of, env.inst, arena);
     t.s = s;
@@ -35979,6 +35986,16 @@ QualType generic_control_type(Sema* s, u32 node, Env env) {
 }
 
 QualType lvalue_converted(Sema* s, const Expr& e) { return decayed(s, e); }
+
+QualType deduced_class_local(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    u32 scope = p->decls.data[decl].scope;
+    while (scope > 1 && p->scopes.data[scope].kind != ScopeKind::Function) scope = p->scopes.data[scope].parent;
+    if (scope <= 1 || p->scopes.data[scope].owner == 0) return 0;
+    Typer t = {};
+    typer_begin(s, &t, p->scopes.data[scope].owner);
+    return t.in_template ? 0 : deduced_class_variable(&t, decl, 0);
+}
 
 void body_typer_begin(Sema* s, Typer* t, u32 function) { typer_begin_body(s, t, function); }
 

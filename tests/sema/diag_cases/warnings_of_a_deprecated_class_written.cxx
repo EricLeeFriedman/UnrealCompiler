@@ -18,3 +18,5 @@ void V::g(Old) {} // error
 void (*fp)(Old); // error
 typedef void F(const Old&); // error
 [[deprecated]] void k(Old);
+
+struct [[deprecated]] Within { friend bool operator==(const Within&, const Within&) { return true; } friend void of(const Within*); };

@@ -6332,6 +6332,10 @@ static bool written_in_deprecated(Sema* s, u32 decl) {
         if (owner == 0 || owner >= p->decls.count) continue;
         if (p->decls.data[owner].kind == DeclKind::Function ? in_deprecated(s, owner) : decl_is_deprecated(s, owner) || deprecated_after_body(s, owner)) return true;
     }
+    // (A friend written in a class is the namespace's, and what is written there is the class's all the same.)
+    for (u32 owner = d.parent, steps = 0; owner != 0 && owner < p->decls.count && steps < 64; owner = p->decls.data[owner].parent, ++steps) {
+        if (p->decls.data[owner].kind == DeclKind::Class && (decl_is_deprecated(s, owner) || deprecated_after_body(s, owner))) return true;
+    }
     return false;
 }
 

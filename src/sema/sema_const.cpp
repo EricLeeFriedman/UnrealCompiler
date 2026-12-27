@@ -14599,6 +14599,8 @@ bool eval_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     return false;
 }
 
+bool member_is_virtual(Sema* s, u32 fn, u32 inst) { return is_virtual_function(s, fn, inst); }
+
 bool template_args_invalid(Sema* s, u32 less, Env env) {
     if (!tok_is(s, less, Tok::Less) || skip_template_args(s, less) == 0) return false;
     Temp temp = temp_begin(&s->scratch);

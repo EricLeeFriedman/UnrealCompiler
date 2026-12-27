@@ -1087,6 +1087,7 @@ bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok) {
 const char* sema_diag_text(DiagCode code) {
     switch (code) {
         case DiagCode::AmbiguousOperator: return "more than one operator function fits these operands equally well";
+        case DiagCode::ResultNotDeducedYet: return "this function's 'auto' result is used before a definition that says what it is";
         case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
         case DiagCode::StaticFunctionInBlock: return "a function declared in a block cannot be static";
         case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
@@ -1297,7 +1298,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::InlineInBlock: return "a function declared in a block cannot be inline";
         case DiagCode::JumpBypassesVariable: return "a goto jumps past the declaration of a variable that is initialized or has a non-trivial constructor or destructor";
         case DiagCode::DefaultArgumentUsesParameter: return "a default argument names a parameter of its function";
-        case DiagCode::DecrementOfBool: return "a bool is decremented";
+        case DiagCode::DecrementOfBool: return "a bool is incremented or decremented";
         case DiagCode::StringTooLong: return "a string does not fit the array it initializes";
         case DiagCode::OperatorNeedsClassParameter: return "an operator function needs a parameter of class or enumeration type";
         case DiagCode::DeclaresNothing: return "a declaration that declares nothing";
@@ -1356,6 +1357,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PropertyWithoutAccessor: return "this property declares no get or put function for what is done with it";
         case DiagCode::AddressOfProperty: return "a property has no address";
         case DiagCode::NotVirtual: return "\"= 0\", override and final are for a virtual function, and override for one that overrides another";
+        case DiagCode::NoFinalOverrider: return "two bases override a virtual function of a virtual base, and this class does not";
         case DiagCode::OverridesFinal: return "this function overrides one that is final";
         case DiagCode::OverridesOtherReturn: return "a virtual function returns another type than the function it overrides";
         case DiagCode::BitFieldForm: return "a bit-field needs an integer type and a width from 1 to that type's";

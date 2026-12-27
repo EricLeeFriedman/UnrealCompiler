@@ -259,6 +259,20 @@ TEST(pp_unknown_feature_names_are_recorded) {
     fixture_end(&f);
 }
 
+TEST(pp_features_of_cxx_and_of_c) {
+    // Whatever is a feature is an extension too; C has those of C11, and none of C++'s.
+    const char* text = "__has_feature(cxx_alias_templates) __has_extension(cxx_alias_templates) __has_extension(__cxx_lambdas__) __has_feature(c_static_assert) "
+                       "__has_extension(c_static_assert) __has_feature(is_literal) __has_extension(cxx_fixed_enum) __has_extension(uc_no_such_feature)\n";
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK_TOKENS(run_text(&f, text), "1 1 1 0 1 1 1 0");
+    unit_begin(&f);
+    unit_file(&f, "main.cpp", text);
+    f.options.lang_c = true;
+    CHECK_TOKENS(unit_run(&f), "0 0 0 1 1 0 1 0");
+    fixture_end(&f);
+}
+
 TEST(pp_predefines_and_command_line_macros) {
     Fixture f = {};
     fixture_begin(&f);

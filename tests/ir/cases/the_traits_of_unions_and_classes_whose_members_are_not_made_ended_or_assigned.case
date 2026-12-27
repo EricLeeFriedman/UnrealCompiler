@@ -12,7 +12,7 @@ union U3 { const int a; int b; };
 union U4 { Fixed a; Ended b; };
 union U5 { Assigned a; Ended b; };
 union U6 { Moved m; U6(U6&&) = default; };
-union U7 { Hidden h; int i = 1; };
+union U7 { Hidden h; int i; };
 union U8 { volatile int i; Uncopied j; };
 struct Holds { U1 u; };
 struct Whole { int a; Fixed b; };

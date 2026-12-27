@@ -591,6 +591,8 @@ static bool inherited_bases(Sema* s, u32 def, u32 env, InheritedBase* out, u32* 
 
 }  // namespace
 
+u32 params_needed(Sema* s, u32 fn, u32* count, bool* pack) { return required_params(s, fn, count, pack); }
+
 u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualType* path, u32 cap) {
     const Type c = canonical_type(s, type);
     u32 def = 0;

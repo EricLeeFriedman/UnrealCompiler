@@ -6475,6 +6475,22 @@ QualType declared_type(Emit* e, u32 decl) {
     return type;
 }
 
+// Whether the number at `node` is worked out with a call: of a function, or of a constructor.
+static bool calls_something(const Parser* p, u32 node, u32 depth) {
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Call: case NodeKind::Construct: return true;
+        case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Binary: case NodeKind::Conditional: case NodeKind::Member:
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (calls_something(p, child, depth + 1)) return true;
+            }
+            return false;
+        case NodeKind::CStyleCast: case NodeKind::NamedCast: return calls_something(p, n.last, depth + 1);
+        default: return false;
+    }
+}
+
 // The value of a constant expression, as a constant of the node's type.
 Val constant_expr(Emit* e, u32 node, QualType type) {
     Value value = {};
@@ -8498,13 +8514,14 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
             return object.is_lvalue ? load(e, object) : object;
         }
     }
-    if (e->why == nullptr && typed.type == 0 && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::MemberPointer &&
+    if (e->why == nullptr && untyped_function(typed) && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::MemberPointer &&
         body_member_function_for(&e->typer, node, target, &decl, &inst)) {
         // "&C::f" of several member functions of C: the one of the function type the pointer
         // to a member is of, as a pointer of that type.
         return member_function_value(e, decl, inst, canonical(s, target) & ~kQualMask);
     }
-    if (e->why != nullptr || typed.type != 0 || !body_function_for(&e->typer, node, target, &decl, &inst)) return rvalue(e, node);
+    // ("g<int>", which says all of one function, and of another once the pointer's type is known, is typed as that one.)
+    if (e->why != nullptr || (typed.type != 0 && typed.address_count == 0) || !body_function_for(&e->typer, node, target, &decl, &inst)) return rvalue(e, node);
     // (A function declared in a block, "extern int f();", is the namespace's.)
     if (home_scope(p, decl).kind == ScopeKind::Class) {
         // (A function that takes the object as its first parameter, "f(this S&)", is called as a plain one.)
@@ -8725,7 +8742,8 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
     while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
     u32 decl = 0;
     u32 inst = 0;
-    if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || !body_name(&e->typer, named, &decl, &inst) || !using_member_function(s, &decl, &inst)) {
+    if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || !body_name(&e->typer, named, &decl, &inst) ||
+        (!using_member_function(s, &decl, &inst) && !body_callee(&e->typer, named, &decl, &inst))) {
         return fail(e, "a pointer to a member function that is not named");
     }
     // (Or found as a function that is not a template beside it, "&C::f<A>" beside "C::f()".)
@@ -10039,7 +10057,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     made = rvalue_for(e, number_init, declared & ~kQualMask);
                 } else if (number) {
                     // (Of several functions, "constexpr FP a = f;", the one of the variable's type.)
-                    const bool several = sc.kind == kPointer && body_expr(&e->typer, number_init).type == 0;
+                    const bool several = sc.kind == kPointer && untyped_function(body_expr(&e->typer, number_init));
                     made = convert(e, several ? rvalue_for(e, number_init, declared & ~kQualMask) : rvalue(e, number_init), declared & ~kQualMask, false);
                 } else {
                     // An object: made in a temporary slot, as "T(init)" would be.
@@ -17720,7 +17738,10 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
     } else {
         // (An object of a class: direct-initialization, an explicit conversion function to the
         // type too, "new bool(SharedPtr)".)
-        Val given = expr(e, in.first);
+        // (Of a name several functions go by: the one of the type made.)
+        const Expr first = body_expr(&e->typer, in.first);
+        const bool of_functions = untyped_function(first) && (sc.kind == kPointer || sc.kind == kMember);
+        Val given = of_functions ? rvalue_for(e, in.first, made, true) : expr(e, in.first);
         if (e->why == nullptr && given.is_lvalue && given.scalar.kind == kNone && canonical_type(s, given.type).kind == TypeKind::Record) {
             given = through_conversion_to(e, given, made, body_expr(&e->typer, in.first).category != kLvalue, true);
         } else if (given.is_lvalue) {
@@ -22214,7 +22235,7 @@ Val cast_expr(Emit* e, u32 node) {
         v.scalar = scalar_of(s, typed.type);
         return v;
     }
-    if (body_expr(&e->typer, operand_node).type == 0) {
+    if (untyped_function(body_expr(&e->typer, operand_node))) {
         // "static_cast<bool (C::*)(FName, int16)>(&C::f)" of several functions f: the one of the
         // type cast to.
         const TypeKind to = canonical_type(s, typed.type).kind;
@@ -23535,7 +23556,7 @@ static Val expr_here(Emit* e, u32 node) {
                     // ("ThunkType(Lambda)": the function the lambda converts to.)
                     Expr from = body_expr(&e->typer, operand);
                     // ("Fn(name)" of overloaded functions or a template: the one of that type.)
-                    if (from.type == 0 || canonical_type(s, from.type).kind == TypeKind::Function) return rvalue_for(e, operand, typed.type, true);
+                    if (untyped_function(from) || canonical_type(s, from.type).kind == TypeKind::Function) return rvalue_for(e, operand, typed.type, true);
                     if (from.type != 0 && canonical_type(s, from.type).kind == TypeKind::Closure) return rvalue_for(e, operand, typed.type);
                 }
                 // (Of an object, its conversion function, an explicit one too: "bool(x)".)
@@ -26355,7 +26376,9 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
                 bool is_base = false;
                 virtual_base = virtual_base || (is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &is_base, &base_why, 0) && is_base);
             }
-            if (from != 0 && from != referred && canonical_type(s, referred).kind == TypeKind::Record && !virtual_base &&
+            // (Or from functions of one name, "const TDelegate& D = &N::f;": the one its constructor takes.)
+            const bool of_functions = from == 0 && converter == 0 && written != NodeKind::InitList && takes_temporary && given.type == 0;
+            if ((from != 0 || of_functions) && from != referred && canonical_type(s, referred).kind == TypeKind::Record && !virtual_base &&
                 (!from_class || (!(class_offset(s, from, referred, &offset, &down) && !down) && (converter == 0 || by_value)))) {
                 u64 size = 0;
                 u32 align = 0;
@@ -26509,9 +26532,23 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         // (Typed first as the body types it: the evaluation would otherwise be first to make the
         // instances the call names, "const int32 OldNum = WithScriptArray([this](auto* A) {...})",
         // and what it cannot type of them there would be kept.)
-        if ((has_specifier(s, decl, Kw::constexpr_) || const_number) && (sc.kind == kInt || sc.kind == kBool) && p->nodes.data[init].kind == NodeKind::Call &&
-            body_expr(&e->typer, init).type != 0 && scalar_node(s, init, e->typer.env, &known, &known_why) && known.object == 0) {
-            value = convert(e, constant_of(e, canonical(s, type) & ~kQualMask, known), type & ~kQualMask, false);
+        const bool fixed = has_specifier(s, decl, Kw::constexpr_);
+        const bool number = sc.kind == kInt || sc.kind == kBool;
+        const bool floats = fixed && sc.kind == kFloat && floating_type(s, type);
+        if (((number && (fixed || const_number)) || floats) && calls_something(p, init, 0) && body_expr(&e->typer, init).type != 0 &&
+            (floats ? eval_arg_node(s, init, e->typer.env, &known, &known_why) : scalar_node(s, init, e->typer.env, &known, &known_why)) && known.object == 0 &&
+            (known.type == 0 || floating_type(s, known.type) == floats)) {
+            Val made = {};
+            if (floats) {
+                double given = 0;
+                std::memcpy(&given, &known.bits, sizeof(given));
+                made.type = canonical(s, known.type) & ~kQualMask;
+                made.scalar = scalar_of(s, made.type);
+                made.text = double_text(e->scratch, given);
+            } else {
+                made = constant_of(e, canonical(s, type) & ~kQualMask, known);
+            }
+            value = convert(e, made, type & ~kQualMask, false);
         } else {
             value = convert(e, rvalue_for(e, init, type, direct_initialized(s, d.init)), type & ~kQualMask, false);
         }

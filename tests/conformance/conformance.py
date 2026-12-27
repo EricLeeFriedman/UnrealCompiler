@@ -827,6 +827,7 @@ NOT_COUNTED = {
     "SemaCXX/align-x86.cpp": "alignments of 32-bit macOS: clang says its static_asserts are false for Windows too",
     "SemaCXX/source_location.cpp": "without -fms-compatibility, which this compiler always has, __FUNCTION__ is the name alone: its other runs compile",
     "SemaCXX/align-x86-abi7.cpp": "an enumeration's alignment for macOS: 4 for Windows, where clang says its static_assert is false too",
+    "Sema/align-x86-abi7.c": "an enumeration's alignment for macOS: 4 for Windows, where clang says its static_asserts are false too",
     "CXX/special/class.copy/p12-0x.cpp": "a second run with -fclang-abi-compat=14, which this compiler does not have: its static_asserts are of Clang 14's answers",
     "CXX/special/class.copy/p25-0x.cpp": "a second run with -fclang-abi-compat=14, which this compiler does not have: its static_asserts are of Clang 14's answers",
     "C/C99/n590.c": "\"#include __FILE__\" of a path with a backslash, which is written twice in the string: only Windows opens that",
@@ -1469,7 +1470,9 @@ def stl_ours(args, folder, sources, flags, link, compile_only):
         # (With the functions our module left out, and why: what JCC_VERBOSE prints.)
         compiled_path = os.path.join(folder, "jcc.compile.txt")
         compiled = open(compiled_path, encoding="utf-8", errors="replace").read() if os.path.exists(compiled_path) else ""
-        missing = [line.strip() for line in compiled.splitlines() if "not generated" in line or ": error" in line]
+        # (Our frontend's own errors, "jcc:   file(line): what", stand before those of the clang-cl that compiled the file instead.)
+        missing = [line.strip() for line in compiled.splitlines()
+                   if "not generated" in line or ": error" in line or line.startswith("jcc:   ")]
         why = [line.split("\t")[-1] for line in lines if not line.startswith("ours")] + missing[:6]
         return ("error" if status == "error" else "fallback"), "\n".join(why)[:1200] or detail or "no frontend log"
     why = made_by_llvm(args, lines) if status == "pass" else ""

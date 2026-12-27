@@ -285,21 +285,12 @@ L0:
 define internal i32 @"lambda.21"(ptr %closure, i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [1 x i8], align 1
   %v94 = alloca [1 x i8], align 1
   %v95 = alloca i32, align 4
   store i8 %a0, ptr %v94, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %m0)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v95, align 4
-  %t2 = call i32 @"lambda.22"(ptr %m1)
-  ret i32 %t2
+  store i32 5, ptr %v95, align 4
+  %t0 = call i32 @"lambda.22"(ptr %m0)
+  ret i32 %t0
 }
 
 define dso_local i32 @"?cx7@@YAHXZ"() {

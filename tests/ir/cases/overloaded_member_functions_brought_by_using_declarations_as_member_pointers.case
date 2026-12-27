@@ -1,0 +1,62 @@
+// "&D::m" where D has functions of its own by the name and using-declarations bring more, from a class and from a template's
+// instance: the one of the pointer's type, called at its own class's place in the object, and never one whose type does not fit
+// only because the using-declaration comes last. The class of such a pointer is the one that declares the function.
+struct S { int x; };
+struct B {
+    int v[4];
+    int m(S*) { return v[0] + 1; }
+    int m(char*) const { return v[0] + 2; }
+    static int s(int) { return 3; }
+    static int s(char) { return 4; }
+    template <class T> int t(T*) { return v[0] + 5; }
+};
+template <class Q> struct Bt {
+    int w[5];
+    int m(int) { return w[0] + 6; }
+    virtual int m(long) { return w[0] + 7; }
+    static int s(S*) { return 8; }
+    static int s(long) { return 9; }
+    int o(const int&) { return w[0] + 10; }
+};
+struct D : B, Bt<int> {
+    int x[7];
+    int m(char) { return x[0] + 11; }
+    static int s(short) { return 12; }
+    template <class T> int t(T) { return x[0] + 13; }
+    template <class T, class U = long> int o(T*) { return x[0] + 14; }
+    using B::m;
+    using Bt<int>::m;
+    using B::s;
+    using Bt<int>::s;
+    using B::t;
+    using Bt<int>::o;
+};
+template <class A, class C> int size_of_class(int (C::*)(A)) { return sizeof(C); }
+template <class A> int call(int (*f)(A)) { return f(A()); }
+template <class C, class R, class A> int apply(C& c, R (C::*p)(A), A a) { return (c.*p)(a); }
+struct Holds {
+    int k;
+    template <class C> Holds(int (C::*p)(int)) : k(sizeof(C)) {}
+    Holds(int (D::*p)(char)) : k(1000) {}
+    Holds(int (*f)(long)) : k(f(1) + 2000) {}
+};
+int run() {
+    D d = {};
+    d.v[0] = 100;
+    d.w[0] = 200;
+    d.x[0] = 300;
+    int (D::*a)(S*) = &D::m;
+    int (D::*b)(char*) const = &D::m;
+    int (D::*c)(long) = &D::m;
+    int (D::*e)(char) = &D::m;
+    int total = (d.*a)(nullptr) + (d.*b)(nullptr) * 3 + (d.*c)(1) * 5 + (d.*e)('a') * 7;
+    int (D::*f)(int) = &D::t;
+    int (D::*g)(S*) = &D::o;
+    int (D::*h)(const int&) = &D::o;
+    total = total * 3 + (d.*f)(1) + (d.*g)(nullptr) * 3 + (d.*h)(1) * 5 + (d.*static_cast<int (D::*)(S*)>(&D::o))(nullptr) * 7;
+    int (*i)(long) = D::s;
+    total = total * 3 + i(1) + call<short>(D::s) * 3 + call<S*>(&D::s) * 5 + call<char>(&D::s) * 7;
+    Holds j(D::s);
+    total = total * 3 + size_of_class<S*>(&D::m) + size_of_class<int>(&D::m) * 3 + size_of_class<char>(&D::m) * 5 + j.k;
+    return total * 3 + apply<D, int, int>(d, &D::m, 1) + apply<D, int, S*>(d, &D::m, nullptr) * 3;
+}

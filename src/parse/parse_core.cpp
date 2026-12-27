@@ -634,6 +634,11 @@ void parse_token_use(Parser* p, u32 tok, Str* file, u32* line) {
     if (tok < p->toks.count) pp_presumed(p->pp, token_use_loc(p, tok), file, line);
 }
 
+void parse_token_error_place(Parser* p, u32 tok, Str* file, u32* line) {
+    if (tok < p->toks.count && parse_token_is_argument(p, tok)) parse_token_place(p, tok, file, line);
+    else parse_token_use(p, tok, file, line);
+}
+
 Str parse_token_use_file(const Parser* p, u32 tok, u32* near) { return tok < p->toks.count ? pp_presumed_file(p->pp, token_use_loc(p, tok), near) : Str{}; }
 
 // ---- tokens ---------------------------------------------------------------------------------

@@ -2182,6 +2182,13 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         pointer.type = s->type_lists.data[arg.address_inst + one];
         return convert(s, pointer, to, false, false, depth);
     }
+    if (arg.address_count != 0 && to != 0 && canonical_type(s, arg.type).kind != TypeKind::Builtin && !is_unresolved(s, to) && function_wanted(s, to) == 0) {
+        // ("&f<int>" to what is no function's address, the "F&&" of a template: the one function its arguments say all of.)
+        Expr one = arg;
+        one.address_set = 0;
+        one.address_count = 0;
+        return convert(s, one, to, user_ok, contextual, depth);
+    }
     if (arg.address_set != 0 && to != 0 && !is_unresolved(s, to)) {
         // "&f" of function templates: to a pointer to a function, or to a member, of a type
         // one of them deduces, exactly; to nothing else.
@@ -2195,11 +2202,17 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
             return made;
         }
         // (Or to a reference to a function, [over.over]: "x * f" of "operator*(X, int (&)(int))".)
-        QualType function = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef ? canonical(s, tc.a) & ~kQualMask : 0;
+        const QualType function = function_wanted(s, to);
         u32 decl = 0;
         u32 inst = 0;
-        if (function == 0 || type_of(s, function).kind != TypeKind::Function) return conv_of(Rank::None);
-        return conv_of(template_function_for(s, arg.address_set, arg.address_inst, function, &decl, &inst) ? Rank::Exact : Rank::None);
+        if (function == 0 || !template_argument_for(s, arg, function, &decl, &inst)) return conv_of(Rank::None);
+        // (A pointer to one that is noexcept is converted to one that need not be, which is the worse of two.)
+        const QualType given = tc.kind == TypeKind::Pointer ? expr_decl_type(s, decl, inst) : 0;
+        if (given == 0 || is_unresolved(s, given)) return conv_of(Rank::Exact);
+        Expr pointer = {};
+        pointer.type = type_pointer(s, canonical(s, given) & ~kQualMask);
+        pointer.category = kPrvalue;
+        return convert_value(s, pointer, to, false, false, depth);
     }
     if (arg.type == 0 || to == 0 || is_unresolved(s, to) || is_unresolved(s, arg.type)) return conv_of(Rank::Unknown);
     const Type tc = canonical_type(s, to);
@@ -4574,7 +4587,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         int r = 0;
         u64 key = hash_u64((u64{decl} << 32) | inst);
         for (u32 i = 0; i < argc; ++i) {
-            key = hash_u64(key ^ ((u64{args[i].type} << 8) | (u64{args[i].category} << 1) | u64{args[i].is_null}) ^ (u64{args[i].address_set} << 40) ^ args[i].address_inst);
+            key = hash_u64(key ^ ((u64{args[i].type} << 8) | (u64{args[i].category} << 1) | u64{args[i].is_null}) ^ (u64{args[i].address_set} << 40) ^ (u64{args[i].address_args} << 24) ^ args[i].address_inst);
             // (A list's shape too: "const C (&)[N]" given "{a, b}" and then "{a, b, c}" deduces
             // another N from the same element type.)
             if (args[i].is_list) {
@@ -6543,6 +6556,14 @@ bool using_member_function(Sema* s, u32* decl, u32* inst) {
     u32 found = *decl;
     u32 found_inst = *inst;
     if (!using_base_function(s, &found, &found_inst)) return false;
+    // (Nor beside the class's own functions of the name, or those another using-declaration brings.)
+    const Decl& u = p->decls.data[*decl];
+    if (p->scopes.data[u.scope].kind == ScopeKind::Class) {
+        const u32* own = p->names.find((u64{u.scope} << 32) | u.name);
+        for (u32 x = own != nullptr ? *own : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+            if (x != *decl && p->decls.data[x].scope == u.scope) return false;
+        }
+    }
     // (One function of that name in the base: of several, which is meant is not chosen here.)
     const Decl& fd = p->decls.data[found];
     if (fd.kind != DeclKind::Function) return false;
@@ -7701,6 +7722,42 @@ u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads) {
             }
         }
     }
+    return count;
+}
+
+u32 member_chains(Sema* s, u32 decl, u32 inst, u32* heads, u32* insts) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (decl == 0 || d.name == 0 || d.scope == 0) return 0;
+    const u32* own = p->names.find((u64{d.scope} << 32) | d.name);
+    if (own == nullptr || *own == 0) return 0;
+    heads[0] = *own;
+    insts[0] = inst;
+    u32 count = 1;
+    for (u32 h = 0; h < count; ++h) {
+        const u32 scope = p->decls.data[heads[h]].scope;
+        for (u32 x = heads[h], steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+            if (p->decls.data[x].scope != scope || p->decls.data[x].kind != DeclKind::UsingDecl) continue;
+            u32 found = 0;
+            u32 found_inst = 0;
+            if (used_base_member(s, x, insts[h], &found, &found_inst) != Found::Yes) return 0;
+            const u32* latest = p->names.find((u64{p->decls.data[found].scope} << 32) | d.name);
+            bool have = latest == nullptr || *latest == 0;
+            for (u32 k = 0; k < count && !have; ++k) have = heads[k] == *latest && insts[k] == found_inst;
+            if (have) continue;
+            if (count == kMostNamespaces) return 0;
+            heads[count] = *latest;
+            insts[count++] = found_inst;
+        }
+    }
+    return count;
+}
+
+u32 named_chains(Sema* s, u32 decl, u32 inst, u32 name_tok, u32* heads, u32* insts) {
+    const Parser* p = s->p;
+    if (p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class) return member_chains(s, decl, inst, heads, insts);
+    const u32 count = function_chains(s, decl, name_tok, heads);
+    for (u32 h = 0; h < count; ++h) insts[h] = inst;
     return count;
 }
 

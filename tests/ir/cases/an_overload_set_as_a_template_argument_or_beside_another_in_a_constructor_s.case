@@ -1,0 +1,43 @@
+// A set of functions given as a template argument for a pointer, a reference or "auto", through a using-declaration and beside
+// function templates; and two such names among a constructor's arguments, or one beside a list.
+struct S { int x; };
+namespace n {
+int f(int) noexcept { return 1; }
+int f(double) { return 2; }
+template <class T> int f(T*) { return 3; }
+template <class T> int g(T) { return 4; }
+template <class T, class U> int g(T, U) { return 5; }
+int g(char) { return 6; }
+}
+namespace w {
+using n::f;
+using n::g;
+int f(S) { return 7; }
+}
+struct C {
+    template <class T> static int s(T) { return 8; }
+    static int s(int) { return 9; }
+};
+template <int (*F)(int)> int by_pointer() { return F(1) + 10; }
+template <int (&F)(double)> int by_reference() { return F(1.5) + 20; }
+template <int (*F)(S*)> int by_class() { return F(nullptr) + 40; }
+template <auto F> int by_auto() { return F(1) + 60; }
+typedef int (*One)(int);
+typedef int (*Two)(S*, int);
+struct Pair { int a; int b; };
+struct Both {
+    int k;
+    Both(One o, Two t) : k(o(1) + t(nullptr, 2) * 10) {}
+    Both(One o, Pair p) : k(o(2) * 100 + p.a * 10 + p.b) {}
+};
+struct Refers {
+    int k;
+    explicit Refers(int (&f)(double)) : k(f(2.5) + 500) {}
+};
+int run() {
+    int total = by_pointer<w::f>() + by_reference<w::f>() * 3 + by_class<&w::f>() * 7 + by_pointer<&w::g>() * 11 + by_reference<n::g>() * 13;
+    total = total * 3 + by_pointer<&C::s>() + by_reference<C::s>() * 3 + by_auto<n::g<double>>() * 5;
+    Both x(w::g, n::g), y(C::s, {3, 4}), z = {w::f, {5, 6}};
+    Refers r(w::f);
+    return total * 3 + x.k + y.k * 3 + z.k * 5 + r.k * 7;
+}

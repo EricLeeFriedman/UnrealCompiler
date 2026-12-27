@@ -40,3 +40,6 @@ enum class S::T::E { A = One, B = Two };
 }
 template <class T> concept Any = true;
 template <template <class Q> requires Any<Q> class X> struct Takes {};
+// (The compiler's own functions need no declaration, whatever scope declares them too.)
+namespace other { extern "C" void* _ReturnAddress(void); }
+void given(void* = _ReturnAddress()); inline void* back() { return _ReturnAddress(); }

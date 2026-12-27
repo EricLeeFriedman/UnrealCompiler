@@ -1095,7 +1095,7 @@ int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn);
 bool class_is_abstract(Sema* s, QualType type);
 bool has_virtual_destructor(Sema* s, u32 decl, u32 inst);  // (false where that is not known)
 bool member_is_virtual(Sema* s, u32 fn, u32 inst);
-bool first_object(Sema* s, Entity cls, u32* def, u32* env);
+bool first_object(Sema* s, Entity cls, u32* def, u32* env, bool* polymorphic);
 bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst);
 // Whether the class has a vtable; false where that cannot be told.
 bool class_is_dynamic(Sema* s, u32 decl, u32 inst);

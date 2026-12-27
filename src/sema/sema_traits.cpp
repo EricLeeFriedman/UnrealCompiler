@@ -7364,13 +7364,15 @@ bool class_end_barred(Sema* s, QualType type, u32 user) {
     return class_end_refused(s, type, user == 0 || !class_may_use(s, Entity{c.a, c.d}, user));
 }
 
-// Whether an object of class `cls`, defined at `*def` in `*env`, is asked about for the first time.
-bool first_object(Sema* s, Entity cls, u32* def, u32* env) {
+// Whether an object of class `cls`, defined at `*def` in `*env`, is asked about for the first time. (`*polymorphic`: it may have virtual functions.)
+bool first_object(Sema* s, Entity cls, u32* def, u32* env, bool* polymorphic) {
     Why why = Why::None;
     if (!class_pattern(s, cls.decl, cls.inst, def, env, &why)) return false;
     DeclInfo* info = info_of(s, *def, *env);
     if (info->reserved & kObjectMade) return false;
     info->reserved |= kObjectMade;
+    u32 facts = 0;
+    *polymorphic = class_facts(s, cls.decl, cls.inst, &facts, &why, 0) && (facts & (kClassPolymorphic | kClassUnknown));
     return true;
 }
 

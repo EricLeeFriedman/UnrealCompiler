@@ -7873,7 +7873,8 @@ static void want_object(Sema* s, QualType type, u32 depth) {
     const Type c = canonical_type(s, type);
     u32 def = 0;
     u32 env = 0;
-    if (c.kind != TypeKind::Record || (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) || !class_defined(s, c.a, c.d) || !first_object(s, Entity{c.a, c.d}, &def, &env)) return;
+    bool polymorphic = false;
+    if (c.kind != TypeKind::Record || (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) || !class_defined(s, c.a, c.d) || !first_object(s, Entity{c.a, c.d}, &def, &env, &polymorphic)) return;
     // (A class that is no template's, with a destructor of its own, ends its parts where that is defined.)
     for (u32 child = p->decls.data[def].first_child; child != 0 && env == 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
@@ -7883,7 +7884,7 @@ static void want_object(Sema* s, QualType type, u32 depth) {
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::Function && !(d.flags & (kDeclFriend | kDeclTemplated))) {
-            if (env != 0 && (d.name == kNameDestructor || member_is_virtual(s, child, env))) want_body(s, child, env);
+            if (env != 0 && (d.name == kNameDestructor || (polymorphic && member_is_virtual(s, child, env)))) want_body(s, child, env);
         } else if (d.kind == DeclKind::Field && !(p->decls.data[def].flags & kDeclUnion)) {
             want_object(s, decl_type(s, child, env), depth + 1);
         }
@@ -15537,6 +15538,13 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     }
     if (!p->lang_c && (to.kind == TypeKind::Record || to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef || to.kind == TypeKind::Enum || to.kind == TypeKind::Pointer || to.kind == TypeKind::Builtin)) {
         Expr object = type_expr(t, value_node, 0);
+        // (A value that has the type already, and what a reference to that type is bound to: nothing is converted.)
+        const bool refers = to.kind == TypeKind::LValueRef;
+        if (object.type != 0 && !object.is_list && (refers ? object.category == kLvalue && object.bit_width == 0 : to.kind != TypeKind::Record && to.kind != TypeKind::RValueRef)) {
+            const QualType wanted = canonical(s, refers ? to.a : type);
+            const QualType given = canonical(s, object.type);
+            if (((wanted ^ given) & ~kQualMask) == 0 && (!refers || (qt_quals(given) & ~qt_quals(wanted)) == 0)) return;
+        }
         if (report_given_base(t, p->nodes.data[value_node].tok, object, type, direct)) return;
         if (returned && returned_as_rvalue(p, value_node, object)) {
             // (And as it is where that makes nothing: an error only where neither says which.)

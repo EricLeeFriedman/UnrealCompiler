@@ -565,6 +565,7 @@ enum class DiagCode : u16 {
     MemberTemplateHeaders,
     NoTemplateToSpecialize,
     SpecializedAfterUse,
+    InstantiatedUndefined,
     AmbiguousOperator,
     NoMatchingConstructor,
     NoDeductionGuide,

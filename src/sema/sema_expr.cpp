@@ -29262,6 +29262,8 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
         ScopeKind kind = p->scopes.data[sc].kind;
         // (A class in a function: the function, "main()::M::f", past the blocks in it.)
         if (kind == ScopeKind::Block) continue;
+        // (A lambda's body is one too; the lambdas are found by where the class is written.)
+        if (kind == ScopeKind::Function && (owner == 0 || p->decls.data[owner].kind != DeclKind::Function || (p->decls.data[owner].flags & kDeclLambda))) continue;
         if ((kind != ScopeKind::Namespace && kind != ScopeKind::Class && kind != ScopeKind::Function) || owner == 0 || depth == 32 ||
             (p->decls.data[owner].flags & (kDeclInline | kDeclTemplated | kDeclSpecialization))) {
             return Str{};

@@ -4150,7 +4150,7 @@ static QualType closure_result_typed(Typer* t, u32 lambda, const QualType* bound
     u64 variant = 0;
     // (Template arguments written for this call, "f.operator()<T>()": bound with its types.)
     TArg explicit_types[kMaxExplicitOwn] = {};
-    u32 explicit_count = bound != nullptr ? s->explicit_own_count : 0;
+    u32 explicit_count = s->explicit_own_count;
     for (u32 i = 0; i < explicit_count; ++i) explicit_types[i] = s->explicit_own[i];
     s->explicit_own_count = 0;
     if (bound != nullptr) {
@@ -4166,7 +4166,11 @@ static QualType closure_result_typed(Typer* t, u32 lambda, const QualType* bound
         for (u32 i = 0; i < explicit_count; ++i) s->explicit_own[i] = explicit_types[i];
         s->explicit_own_count = explicit_count;
     };
-    if (const QualType* known = s->closure_results.find(key)) return *known;
+    // (Asked without a call's types, the arguments written for the call stay for the next.)
+    if (const QualType* known = s->closure_results.find(key)) {
+        if (bound == nullptr) restore_explicit();
+        return *known;
+    }
     s->closure_results.put(key, 0);
     const u32 cuts = s->depth_cuts;
     QualType result = 0;
@@ -4361,6 +4365,7 @@ static QualType closure_result_typed(Typer* t, u32 lambda, const QualType* bound
     // (Not kept where the limit on judged operands cut it short: asked again.)
     if (result == 0 && cut_short(s, cuts)) s->closure_results.remove(key);
     else s->closure_results.put(key, result);
+    if (bound == nullptr) restore_explicit();
     return result;
 }
 

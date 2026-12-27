@@ -10669,12 +10669,15 @@ bool named_in_angles(const Sema* s, u32 open, u32 name) {
         const PpToken& word = tok_at(s, t);
         // (Not where it only qualifies, "typename T::type", which deduces nothing; "R T::*" does.)
         if (word.kind == Tok::Identifier && word.ident == name && !(tok_is(s, t + 1, Tok::ColonColon) && !tok_is(s, t + 2, Tok::Star))) return true;
-        if (word.kind == Tok::LParen) ++parens;
-        if (word.kind == Tok::RParen && parens != 0) --parens;
-        if (word.kind == Tok::Semi || word.kind == Tok::LBrace) return false;
+        // (In parentheses or braces, "A<decltype(f({T()})), U>", a '>' may be an operator.)
+        if (word.kind == Tok::LParen || word.kind == Tok::LBrace) ++parens;
+        if ((word.kind == Tok::RParen || word.kind == Tok::RBrace) && parens != 0) --parens;
         if (parens != 0) continue;
+        if (word.kind == Tok::Semi) return false;
         if (word.kind == Tok::Less) ++depth;
-        if (word.kind == Tok::Greater && --depth == 0) return false;
+        const u32 closed = angles_closed(word);
+        if (closed >= depth) return false;
+        depth -= closed;
     }
     return false;
 }

@@ -34037,6 +34037,98 @@ static void check_attribute_subjects(Sema* s, u32 decl) {
     }
 }
 
+// Attributes clang drops with a warning for what they are written on (-Wignored-attributes). Only those of which it is plain.
+static void check_ignored_attributes(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!(s->options.warnings & kWarnIgnoredAttributes) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLambda))) return;
+    if (d.tok == 0 || d.tok >= p->toks.count) return;
+    enum : u32 { kWarnUnusedName, kStandalone, kXray, kNodiscard, kMaybeUnused, kArtificial, kMalloc, kNonnullName, kReturnsTwice, kNodebug, kNoescape, kUsed, kUnsafeBuffer, kLooked };
+    static constexpr Str kNames[kLooked] = {str_lit("warn_unused"),   str_lit("standalone_debug"), str_lit("xray_always_instrument"), str_lit("nodiscard"),
+                                            str_lit("maybe_unused"),  str_lit("artificial"),       str_lit("malloc"),                 str_lit("nonnull"),
+                                            str_lit("returns_twice"), str_lit("nodebug"),          str_lit("noescape"),               str_lit("used"),
+                                            str_lit("unsafe_buffer_usage")};
+    u32 written[kLooked] = {};
+    bool ignored[kLooked] = {};
+    if (d.kind == DeclKind::Namespace || d.kind == DeclKind::Class) {
+        // (Only what stands between the key and the name: a body has attributes of its own.)
+        u32 key = d.tok - 1;
+        for (u32 back = 0; back < 32 && key > 0; ++back, --key) {
+            const Kw kw = kw_at(s, key);
+            if (kw == Kw::namespace_ || kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_) break;
+            if (tok_is(s, key, Tok::Semi) || tok_is(s, key, Tok::LBrace) || tok_is(s, key, Tok::RBrace)) return;
+        }
+        DeclSyntax head = {};
+        head.spec_first = key + 1;
+        head.decl_end = d.tok;
+        if (!declared_attributes(s, &head, d.tok, kNames, kLooked, written)) return;
+        ignored[kXray] = d.kind == DeclKind::Class;
+        ignored[kNodiscard] = ignored[kMaybeUnused] = d.kind == DeclKind::Namespace;
+    } else {
+        if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef) return;
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x == nullptr || x->decl_end > p->toks.count) return;
+        if (!declared_attributes(s, x, d.tok, kNames, kLooked, written)) return;
+        // (Of a class written among the specifiers, the attributes there are the class's.)
+        bool is_static = false, is_extern = false, is_inline = false;
+        for (u32 t = x->spec_first; t < x->spec_end && t < p->toks.count; ++t) {
+            const Kw kw = kw_at(s, t);
+            if (kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_ || kw == Kw::enum_) return;
+            is_static |= kw == Kw::static_;
+            is_extern |= kw == Kw::extern_;
+            is_inline |= kw == Kw::inline_ || kw == Kw::constexpr_ || kw == Kw::consteval_;
+            if (tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).reserved == 0) {
+                const Str word = ident_text(s, tok_at(s, t).ident);
+                is_inline |= str_eq(word, str_lit("__inline")) || str_eq(word, str_lit("__inline__")) || str_eq(word, str_lit("__forceinline"));
+            }
+        }
+        const bool variable = d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param;
+        const ScopeKind scope = p->scopes.data[d.scope].kind;
+        ignored[kWarnUnusedName] = true;
+        ignored[kStandalone] = variable || d.kind == DeclKind::Function;
+        ignored[kReturnsTwice] = d.kind == DeclKind::Typedef;
+        ignored[kNodebug] = d.kind == DeclKind::Param;
+        ignored[kUnsafeBuffer] = d.kind == DeclKind::Param;
+        ignored[kArtificial] = d.kind == DeclKind::Function && scope == ScopeKind::Namespace && !is_inline && tok_is(s, x->decl_end, Tok::LBrace);
+        ignored[kUsed] = d.kind == DeclKind::Var && is_extern && !is_static && tok_is(s, x->decl_end, Tok::Semi);
+        for (u32 t = d.tok + 1; t < x->decl_end && ignored[kUsed]; ++t) ignored[kUsed] = !tok_is(s, t, Tok::Equal) && !tok_is(s, t, Tok::LBrace);
+
+        const bool wants_type = (written[kNodiscard] && variable) || (written[kNoescape] && d.kind == DeclKind::Param) ||
+                                ((written[kMalloc] || written[kNonnullName]) && d.kind == DeclKind::Function);
+        if (wants_type && !decl_is_dependent(s, decl)) {
+            const QualType type = decl_type(s, decl, 0);
+            if (type != 0 && !is_unresolved(s, type)) {
+                const Type t = canonical_type(s, type);
+                const bool to = t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef;
+                if (variable) {
+                    // (A pointer or reference to a function keeps "nodiscard". An array or member pointer is left alone.)
+                    const bool function = (to && canonical_type(s, t.a).kind == TypeKind::Function) || t.kind == TypeKind::MemberPointer || t.kind == TypeKind::Array;
+                    ignored[kNodiscard] = !function;
+                    ignored[kNoescape] = d.kind == DeclKind::Param && !to && t.kind != TypeKind::MemberPointer;
+                } else if (t.kind == TypeKind::Function && !(t.flags & (kTypeNoProto | kTypeUnresolvedPart))) {
+                    const TypeKind returns = canonical_type(s, t.a).kind;
+                    ignored[kMalloc] = returns != TypeKind::Pointer && returns != TypeKind::LValueRef && returns != TypeKind::RValueRef;
+                    // ("nonnull" with no index, of a function that takes no pointer.)
+                    if (written[kNonnullName] && !tok_is(s, written[kNonnullName] + 1, Tok::Comma) &&
+                        attribute_arguments(s, written[kNonnullName]) == 0 && !(t.flags & kTypeVariadic)) {
+                        bool pointer = false;
+                        for (u32 u = d.tok + 1; u < x->decl_end && !pointer; ++u) pointer = tok_is(s, u, Tok::Star) || tok_is(s, u, Tok::LSquare);
+                        for (u32 u = d.tok + 1; u < x->decl_end && !pointer; ++u) {
+                            // (A parameter of a named type may be a pointer by another name.)
+                            pointer = tok_at(s, u).kind == Tok::Identifier && tok_at(s, u).reserved == 0 && (tok_is(s, u + 1, Tok::Identifier) || tok_is(s, u + 1, Tok::Comma) || tok_is(s, u + 1, Tok::RParen)) &&
+                                      (tok_is(s, u - 1, Tok::LParen) || tok_is(s, u - 1, Tok::Comma));
+                        }
+                        ignored[kNonnullName] = !pointer;
+                    }
+                }
+            }
+        }
+    }
+    for (u32 i = 0; i < kLooked; ++i) {
+        if (written[i] != 0 && ignored[i]) sema_report(s, written[i], DiagSeverity::Warning, DiagCode::IgnoredAttribute);
+    }
+}
+
 // Whether a name, used at global scope or in a function there, is declared only as classes and aliases of named namespaces, and no
 // "using" directive anywhere could bring one here.
 static bool only_out_of_reach(Sema* s, u32 ident, u32 scope) {
@@ -35890,6 +35982,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_operator_parameters(s, decl);
     for (u32 decl : checked.decls) check_function_only_attributes(s, decl);
     for (u32 decl : checked.decls) check_attribute_subjects(s, decl);
+    for (u32 decl : checked.decls) check_ignored_attributes(s, decl);
     for (u32 decl : checked.decls) check_using_declaration(s, decl);
     for (u32 decl : checked.decls) check_using_of_private(s, decl);
     for (u32 decl : checked.decls) check_using_in_template_class(s, decl);

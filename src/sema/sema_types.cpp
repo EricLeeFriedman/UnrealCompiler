@@ -763,7 +763,8 @@ static u64 warning_bit(DiagCode code) {
         case DiagCode::ShadowedGlobal: return kWarnShadow;
         case DiagCode::ImplicitFallthrough: return kWarnImplicitFallthrough;
         case DiagCode::BaseInaccessible: return kWarnInaccessibleBase;
-        case DiagCode::IgnoredFunctionAttribute: return kWarnIgnoredAttributes;
+        case DiagCode::IgnoredFunctionAttribute:
+        case DiagCode::IgnoredAttribute: return kWarnIgnoredAttributes;
         case DiagCode::InfiniteRecursion: return kWarnInfiniteRecursion;
         case DiagCode::ReturnStackAddress: return kWarnReturnStackAddress;
         case DiagCode::SizeofPointerMemaccess: return kWarnSizeofPointerMemaccess;
@@ -1357,6 +1358,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FunctionConflicting: return "a function is declared again with a different type";
         case DiagCode::FunctionOnlyAttribute: return "this attribute applies to functions only";
         case DiagCode::IgnoredFunctionAttribute: return "this attribute applies to functions only and is ignored here";
+        case DiagCode::IgnoredAttribute: return "this attribute does not apply to this declaration and is ignored";
         case DiagCode::AttributeNeedsExternalName: return "this attribute needs a variable or function that other files can see";
         case DiagCode::AttributeIndexOutOfBounds: return "this attribute names a parameter that the function does not have";
         case DiagCode::AttributeArgumentCount: return "this attribute does not take that number of arguments";

@@ -842,6 +842,7 @@ enum class DiagCode : u16 {
     MemberOfItsOwnClass,
     FunctionOnlyAttribute,
     IgnoredFunctionAttribute,
+    IgnoredAttribute,
     AttributeNeedsExternalName,
     AttributeIndexOutOfBounds,
     AttributeArgumentCount,

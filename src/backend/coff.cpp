@@ -174,6 +174,7 @@ struct Writer {
     Place* pool_places;      // by constant
     u32* extern_rows;        // by Codegen::externs: the row, plus one
     u32* comdat_keys;        // by comdat: the symbol it is named after
+    u32* same_as;            // by symbol: the string literal that stands for it, 0 for none; null when none is looked for
     u32* aliases;            // the module's aliases, in its order
     u32 alias_count;
     Array<Structor> structors;
@@ -399,8 +400,9 @@ Str string_name(const u8* bytes, u32 size, u32 unit, char* out) {
 }
 
 // A private constant that is an array of characters, nothing more: it gets the name every object gives it, and is then a
-// COMDAT the linker keeps one of. False if it is something else, or this module has that name already.
-bool share_string(Module* m, u32 symbol) {
+// COMDAT the linker keeps one of. False if it is something else. Where the module has the same literal already, this one is not
+// defined any more, and what refers to it refers to `*same`.
+bool share_string(Module* m, u32 symbol, u32* same) {
     Symbol* s = &m->symbols.data[symbol];
     const Variable& v = m->variables.data[s->body];
     if (s->linkage != L_PRIVATE || !(s->flags & SF_CONSTANT) || !(s->flags & SF_UNNAMED_ADDR) || s->tls || v.reloc_count || !v.size || v.size > 0xFFFFFFFFull) return false;
@@ -417,7 +419,16 @@ bool share_string(Module* m, u32 symbol) {
         const u32 grown = max_of(name.value + 1, old * 2);
         memset(m->symbol_of_name.push_n(grown - old), 0, u64{grown - old} * sizeof(u32));
     }
-    if (m->symbol_of_name.data[name.value]) return false;
+    if (const u32 first = m->symbol_of_name.data[name.value]) {
+        const Symbol& one = m->symbols.data[first];
+        if (one.kind != SYM_VARIABLE || !is_emitted(one) || !one.comdat || m->comdats.data[one.comdat].kind != COMDAT_ANY) return false;
+        const Variable& other = m->variables.data[one.body];
+        // (Two literals may have one checksum, and the characters in the name are the first ones.)
+        if (other.size != v.size || other.reloc_count || other.zero != v.zero || (!v.zero && memcmp(m->data.data + other.data, m->data.data + v.data, v.size))) return false;
+        *same = first;
+        s->flags &= static_cast<u8>(~SF_DEFINED);
+        return true;
+    }
     m->symbol_of_name.data[name.value] = symbol;
     s->name = name;
     s->linkage = L_LINKONCE_ODR;
@@ -427,7 +438,8 @@ bool share_string(Module* m, u32 symbol) {
 
 // Puts what the options ask for in COMDATs named after the one symbol in each: from there on it is placed, unwound and
 // described to debuggers as every COMDAT is. No other object may have one of that name, but for string literals.
-void sections_of_their_own(Module* m, CoffOptions options, Arena* scratch) {
+// `same_as`, by symbol: for a literal the module has twice, the one that is kept.
+void sections_of_their_own(Module* m, CoffOptions options, u32* same_as, Arena* scratch) {
     // (A distance between two variables is a number of the object only if both are in one section.)
     u8* together = push_array_zero<u8>(scratch, m->symbols.count);
     for (const RareReloc& r : m->rare_relocs) {
@@ -446,7 +458,8 @@ void sections_of_their_own(Module* m, CoffOptions options, Arena* scratch) {
         } else if (s->kind == SYM_VARIABLE) {
             // (One with attributes may be in the section a #pragma chose: see place_variables.)
             if (!options.data_sections || s->attrs) continue;
-            if (share_string(m, i)) kind = COMDAT_ANY;
+            if (share_string(m, i, &same_as[i])) kind = COMDAT_ANY;
+            if (same_as[i]) continue;
         } else {
             continue;
         }
@@ -1257,6 +1270,11 @@ void name_symbols(Writer* w, bool floating_point) {
     }
     for (u32 i = 0; i < w->alias_count; i++) name_defined(w, w->aliases[i]);
 
+    for (u32 i = 1; w->same_as && i < m->symbols.count; i++) {
+        if (!w->same_as[i]) continue;
+        w->places[i].row = w->places[w->same_as[i]].row;
+    }
+
     // What other objects define: only what this one refers to, and every symbol that may be missing.
     for (u32 i = 1; i < m->symbols.count; i++) {
         const Symbol& s = m->symbols.data[i];
@@ -1764,8 +1782,11 @@ Str coff_write(Module* m, const Codegen* cg, CoffOptions options, Arena* out, Ar
     UC_CHECK(out != scratch);
     error->message[0] = 0;
     Temp temp = temp_begin(scratch);
-    if (options.function_sections || options.data_sections) sections_of_their_own(m, options, scratch);
     Writer writer = {};
+    if (options.function_sections || options.data_sections) {
+        writer.same_as = push_array_zero<u32>(scratch, m->symbols.count);
+        sections_of_their_own(m, options, writer.same_as, scratch);
+    }
     writer.m = m;
     writer.cg = cg;
     writer.scratch = scratch;

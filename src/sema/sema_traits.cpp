@@ -1247,7 +1247,7 @@ static Answer constexpr_default(Sema* s, Entity cls, u32 depth) {
 enum : u32 { kAskUniqueBits = 1u << 16, kAskDefaultByMembers = kAskUniqueBits + 2 };
 
 static u64 class_answer_key(Sema* s, u32 question, QualType a, QualType b) {
-    const u32 parts[4] = {question, a, b, s->access_inside != 0 ? 1u : 0u};
+    const u32 parts[4] = {question, a, b, (s->access_inside != 0 ? 1u : 0u) | (s->end_let != 0 && a == s->end_let ? 2u : 0u)};
     return hash_bytes(parts, sizeof(parts));
 }
 
@@ -4331,7 +4331,7 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
     return chosen_type != 0 && !is_unresolved(s, chosen_type) && by_value_copy_impossible_to(s, canonical_type(s, chosen_type), args, argc, user);
 }
 
-bool by_value_copy_impossible_to(Sema* s, const Type ft, const Expr* args, u32 argc, u32 user) {
+bool by_value_copy_impossible_to(Sema* s, const Type ft, const Expr* args, u32 argc, u32 user, bool let_end) {
     if (ft.kind != TypeKind::Function) return false;
     for (u32 i = 0; i < argc && i < ft.c; ++i) {
         if (args[i].type == 0 || is_unresolved(s, args[i].type) || args[i].is_list || args[i].category == kPrvalue) continue;
@@ -4370,7 +4370,7 @@ bool by_value_copy_impossible_to(Sema* s, const Type ft, const Expr* args, u32 a
         const bool inside = user != 0 && class_may_use(s, Entity{pc.a, pc.d}, user);
         if (inside) ++s->access_inside;
         // (An xvalue is moved, not copied: the class's constructors say.)
-        bool impossible = (args[i].category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d) && !copied_from_non_const(s, param & ~kQualMask, args[i])) || class_constructible_from(s, object, args[i]) == 0;
+        bool impossible = (args[i].category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d) && !copied_from_non_const(s, param & ~kQualMask, args[i])) || class_constructible_from(s, object, args[i], let_end) == 0;
         // (That is direct-initialization: an explicit constructor may be the one that cannot make it, and is none here.)
         if (impossible && !of_itself) {
             const OverloadResult copied = resolve_constructor(s, object, &args[i], 1, true, false);
@@ -4382,7 +4382,7 @@ bool by_value_copy_impossible_to(Sema* s, const Type ft, const Expr* args, u32 a
             impossible = copied.kind != Overload::Chosen || direct.kind != Overload::Chosen || (taken == TypeKind::LValueRef || taken == TypeKind::RValueRef ? chosen_unusable(s, copied.decl, object) : copied.decl == direct.decl && copied.inst == direct.inst) || by_value_copy_impossible(s, copied, &args[i], 1, user);
         }
         // (Nor of the class itself: where the copy that is deleted is explicit, another constructor may take the object.)
-        if (impossible && of_itself) {
+        if ((impossible || let_end) && of_itself) {
             const int copied = copied_past_explicit(s, object, args[i]);
             if (copied >= 0) impossible = copied == 0;
         }
@@ -4561,7 +4561,7 @@ bool class_destructor_never_made(Sema* s, u32 decl, u32 inst, u32 depth) {
 
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst) { return implicit_copy_deleted(s, decl, inst); }
 
-int class_constructible_from(Sema* s, QualType cls, const Expr& arg) {
+int class_constructible_from(Sema* s, QualType cls, const Expr& arg, bool let_end) {
     if (arg.type == 0 || is_unresolved(s, arg.type)) return -1;
     QualType given = arg.type;
     if (arg.category == kLvalue) given = type_reference(s, given, false);
@@ -4569,7 +4569,11 @@ int class_constructible_from(Sema* s, QualType cls, const Expr& arg) {
     QualType types[2] = {cls, given};
     Value value = {};
     Why why = Why::None;
-    if (!trait_value(s, Trait::IsConstructible, types, 2, &value, &why)) return -1;
+    const QualType outer = s->end_let;
+    s->end_let = let_end ? canonical(s, cls) : 0;
+    const bool told = trait_value(s, Trait::IsConstructible, types, 2, &value, &why);
+    s->end_let = outer;
+    if (!told) return -1;
     return value.bits != 0 ? 1 : 0;
 }
 
@@ -5506,7 +5510,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 break;
             }
             // (Nor of one that cannot be ended from here: the object is a variable's, [meta.unary.prop]/9.)
-            if (class_end_refused(s, t0, s->access_inside == 0)) {
+            if ((s->end_let == 0 || canonical(s, t0) != s->end_let) && class_end_refused(s, t0, s->access_inside == 0)) {
                 result = Answer::No;
                 break;
             }

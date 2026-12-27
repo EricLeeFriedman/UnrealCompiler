@@ -2539,6 +2539,7 @@ u32 slot_count(Sema* s, QualType t, u32 depth) {
         case TypeKind::Builtin:
         case TypeKind::Enum:
         case TypeKind::Pointer:
+        case TypeKind::MemberPointer:
         case TypeKind::LValueRef:  // (a member that is a reference: a pointer to what it is bound to)
         case TypeKind::RValueRef:
             return 1;
@@ -3222,6 +3223,14 @@ bool keep_result(Eval* e, Value* v, u32 keep) {
 
 // The value of a slot of type `type` at `at` in a block, as an expression reads it: an array is
 // a pointer to its first element, a class an object.
+// The null pointer to a member that `type` is of, what a slot given no value holds.
+static Value null_member_pointer(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    Value null = make_value(canonical_type(s, c.a).kind == TypeKind::Function ? 0 : kNullDataMember, 64, false);
+    null.type = canonical(s, type) & ~kQualMask;
+    return null;
+}
+
 Value slot_value(Sema* s, Value* slots, u32 object, u32 at, QualType type) {
     const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     if (c.kind == TypeKind::Array || c.kind == TypeKind::Record) {
@@ -3230,6 +3239,7 @@ Value slot_value(Sema* s, Value* slots, u32 object, u32 at, QualType type) {
         if (c.kind == TypeKind::Record) v.type = canonical(s, type) & ~kQualMask;
         return v;
     }
+    if (c.kind == TypeKind::MemberPointer && slots[at].width == 0 && slots[at].type == 0) return null_member_pointer(s, type);
     return slots[at];
 }
 
@@ -4543,6 +4553,7 @@ static void unset_as_zero(Eval* e, u32 node, Value* v, u32 depth) {
     Sema* s = e->s;
     QualType held = expression_type(e, node, depth + 1);
     const Type hc = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
+    if (hc.kind == TypeKind::MemberPointer) *v = null_member_pointer(s, held);
     if (hc.kind != TypeKind::Builtin && hc.kind != TypeKind::Enum) return;
     bool ok = false;
     Value zero = convert_to(s, int_value(0), canonical(s, held) & ~kQualMask, &ok);
@@ -4553,6 +4564,17 @@ static void unset_as_zero(Eval* e, u32 node, Value* v, u32 depth) {
 static Value assigned_as(Eval* e, u32 node, const Value& was, const Value& v, u32 depth) {
     Sema* s = e->s;
     QualType type = was.type;
+    if (v.object == 0 && v.type != 0 && !is_unresolved(s, v.type)) {
+        // A pointer to a member, or "nullptr" to one: its type says which of its numbers is null.
+        const Type vc = canonical_type(s, v.type);
+        const bool null = vc.kind == TypeKind::Builtin && vc.builtin == Builtin::NullPtr;
+        if (vc.kind == TypeKind::MemberPointer || null) {
+            const QualType to = type != 0 && !null ? type : expression_type(e, node, depth + 1);
+            bool ok = false;
+            const Value converted = to != 0 && !is_unresolved(s, to) && canonical_type(s, to).kind == TypeKind::MemberPointer ? convert_to(s, v, canonical(s, to) & ~kQualMask, &ok) : Value{};
+            if (ok) return converted;
+        }
+    }
     if (type == 0) {
         // (A number of 64 bits or an unsigned int says so itself, and one from 0 to 127 is the same in every integer type: most writes
         // are done here. An int's place looks like a short's or an unsigned char's.)
@@ -6647,7 +6669,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
             if (!move_slots(e, type, v, part)) return fail(e, Why::Call);
             continue;
         }
-        if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) {
+        if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer && kind != TypeKind::MemberPointer) {
             // (An array of numbers given nothing is zeros; a member of class type has a
             // constructor of its own to run, not followed yet.)
             QualType element = type;
@@ -6656,7 +6678,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
             // ("Hash{}" and "Hash()" are zeros too.)
             const Node in = init != 0 ? p->nodes.data[init] : Node{};
             bool zeros = init == 0 || ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit || in.kind == NodeKind::MemInit) && in.first == 0);
-            if (zeros && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer)) continue;
+            if (zeros && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer || inner == TypeKind::MemberPointer)) continue;
             const Type at_type = canonical_type(s, type);
             if (zeros && at_type.kind == TypeKind::Array && inner == TypeKind::Record) {
                 // An array of objects given nothing or "()": each made as one is by "{}" (its
@@ -6711,7 +6733,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 }
                 continue;
             }
-            if (at_type.kind == TypeKind::Array && (in.kind == NodeKind::InitList || (in.kind == NodeKind::ParenInit && in.first != 0)) && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer)) {
+            if (at_type.kind == TypeKind::Array && (in.kind == NodeKind::InitList || (in.kind == NodeKind::ParenInit && in.first != 0)) && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer || inner == TypeKind::MemberPointer)) {
                 // "V{a, b}" or "V{{a}, {b}}" of an array of numbers or pointers: an element from
                 // each, the rest zeros.
                 u32 at = 0;
@@ -7670,7 +7692,7 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
                 offset += slots;
                 continue;
             }
-            if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return fail(e, Why::Call);
+            if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer && kind != TypeKind::MemberPointer) return fail(e, Why::Call);
             const Node in = p->nodes.data[init];
             const bool direct = direct_initialized(s, init);
             if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
@@ -16520,6 +16542,35 @@ bool write_object_in(Sema* s, QualType t, const Value* slots, u32 length, u32* a
             u64 bits = c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool ? (v.bits != 0 ? 1 : 0) : v.bits;
             if (!v.is_unsigned && v.width == 32) bits = static_cast<u64>(value_signed(v));
             for (u64 i = 0; i < bytes; ++i) out[offset + i] = static_cast<u8>(bits >> (8 * i));
+            return true;
+        }
+        case TypeKind::MemberPointer: {
+            // (Of a class with one base at most, whose pointers to members are an offset or an address alone.)
+            u64 bytes = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            const bool function = canonical_type(s, c.a).kind == TypeKind::Function;
+            if (*at >= length || !sema_size_align(s, t, &bytes, &align, &why) || bytes != (function ? 8u : 4u) || offset + bytes > size) return false;
+            Value v = slots[(*at)++];
+            if (v.object != 0) return false;
+            if (v.width == 0 && v.type == 0) v = null_member_pointer(s, t);
+            if (!function) {
+                u64 bits = v.bits;
+                if (!data_member_value(s, v) || ((canonical(s, v.type) ^ canonical(s, t)) & ~kQualMask) != 0) return false;
+                if (bits == kNullDataMember) bits = null_data_member_is_zero(s, t) ? 0 : 0xFFFFFFFFu;
+                for (u64 i = 0; i < bytes; ++i) out[offset + i] = static_cast<u8>(bits >> (8 * i));
+                return true;
+            }
+            const u32 member = static_cast<u32>(v.bits);
+            const u32 member_inst = static_cast<u32>(v.bits >> 32);
+            if (member == 0) return v.bits == 0;
+            // (A virtual one's is that of a function that calls through the table.)
+            if (v.type == 0 || ((canonical(s, v.type) ^ canonical(s, t)) & ~kQualMask) != 0 || is_virtual_function(s, member, member_inst) || sink == nullptr || sink->count == sink->cap) return false;
+            ConstString& made = sink->strings[sink->count++];
+            made = {};
+            made.at = offset;
+            made.function = member;
+            made.function_inst = member_inst;
             return true;
         }
         case TypeKind::Vector: {

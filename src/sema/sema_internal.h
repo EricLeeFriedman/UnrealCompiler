@@ -277,8 +277,6 @@ bool variable_template_value(Sema* s, u32 tmpl, u32 parent, const TArg* args, u3
 bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count, u32* pattern, u32* inst_out, Why* why);
 
 enum class Found : u8 { No, Yes, Unknown };
-// A member `name` of a class, looked for in its definition and then in its bases. With Yes,
-// *decl is the latest declaration of the name and *member_inst the instance it is in.
 // Notes that the class template instance `inst`, of the class `decl`, is instantiated by what the code does with it: its static_asserts
 // are to hold.
 inline void needs_whole(Sema* s, u32 decl, u32 inst) {
@@ -287,6 +285,10 @@ inline void needs_whole(Sema* s, u32 decl, u32 inst) {
     *last = inst;
     s->looked_into.push(Entity{decl, inst});
 }
+// The member `fn` of a class template, one of Sema::virtual_asked, in the class's instance `inst` (sema_members.cpp).
+void check_instance_override(Sema* s, u32 fn, u32 inst);
+// A member `name` of a class, looked for in its definition and then in its bases. With Yes,
+// *decl is the latest declaration of the name and *member_inst the instance it is in.
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth);
 // Whether the lookup of a member `name` in a class is certainly ambiguous, [class.member.lookup]: it is declared in two of
 // the class's base subobjects, neither hiding the other, and the declarations differ or are of a member that is not static.

@@ -234,8 +234,8 @@ void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32
             case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::While: case NodeKind::Do: case NodeKind::For:
             case NodeKind::Handler: case NodeKind::SehTry: case NodeKind::SehExcept: case NodeKind::SehFinally:
                 if (a.kind == NodeKind::If || a.kind == NodeKind::While || a.kind == NodeKind::Do || a.kind == NodeKind::For) check_parentheses(w, a);
-                // ("if constexpr": one branch is not taken.)
-                if (a.kind != NodeKind::If || a.op == 0) statements(w, a.first, labels, past, depth + 1);
+                // ("if constexpr": one branch is not taken, though in a template what depends on no argument is judged in both.)
+                if (a.kind != NodeKind::If || a.op == 0 || (w->t->in_template && !p->lang_c)) statements(w, a.first, labels, past, depth + 1);
                 break;
             default: break;  // an expression: no statement of this function inside
         }

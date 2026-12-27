@@ -5497,6 +5497,15 @@ void push_clean_flagged(Emit* e, Str address, QualType type, Str flag, Str held)
     eh_mark(e);
 }
 
+// (In `clean_held`: the entry is an array's elements, as many as the slot in `clean_flag` says.)
+static const char kCleanElements[] = "*elements";
+
+// Notes that the objects of class `type` from `first` on, as many as the slot `count` says, are to be ended backwards
+// when their block is left.
+static void push_clean_elements(Emit* e, Str first, QualType type, Str count) {
+    push_clean_flagged(e, first, type, count, str_lit(kCleanElements));
+}
+
 // Notes that the stack kept in the slot `saved` is to be restored when the block is left: what
 // a variable-length array was allocated from. (Listed as an object with no type.)
 void push_stack_restore(Emit* e, Str saved) {
@@ -5511,6 +5520,39 @@ void push_stack_restore(Emit* e, Str saved) {
     e->clean_flag[e->clean_count] = Str{};
     e->clean_held[e->clean_count] = Str{};
     e->clean_type[e->clean_count++] = 0;
+}
+
+// Ends the objects of class `type` from `first` on, as many as the slot `count` says, the last one first.
+static void end_elements(Emit* e, Str first, QualType type, Str count) {
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    Str left = temp_slot(e, 8, 8);
+    if (e->why != nullptr || !sema_size_align(e->s, type, &size, &align, &why)) return;
+    ensure_block(e);
+    Str all = temp_name(e);
+    putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(all), S(count));
+    putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(all), S(left));
+    u32 head = e->labels++;
+    u32 body = e->labels++;
+    u32 done = e->labels++;
+    branch(e, head);
+    begin_block(e, head);
+    Str at = temp_name(e);
+    Str more = temp_name(e);
+    putf(e->out, "  %.*s = load i64, ptr %.*s, align 8\n", S(at), S(left));
+    putf(e->out, "  %.*s = icmp ne i64 %.*s, 0\n", S(more), S(at));
+    branch_if(e, more, body, done);
+    begin_block(e, body);
+    Str next = temp_name(e);
+    Str element = temp_name(e);
+    putf(e->out, "  %.*s = sub i64 %.*s, 1\n", S(next), S(at));
+    putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(next), S(left));
+    putf(e->out, "  %.*s = getelementptr inbounds [%llu x i8], ptr %.*s, i64 %.*s\n", S(element), static_cast<unsigned long long>(size), S(first), S(next));
+    destroy_object(e, element, type, 0);
+    ensure_block(e);
+    branch(e, head);
+    begin_block(e, done);
 }
 
 // Notes that `fn` (a mangled name) is to be called with the address of the variable at `address`
@@ -5854,6 +5896,10 @@ void destroy_down_to(Emit* e, u32 down_to) {
             Str stack = temp_name(e);
             putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(stack), S(e->clean_at[i]));
             putf(e->out, "  call void @llvm.stackrestore.p0(ptr %.*s)\n", S(stack));
+            continue;
+        }
+        if (e->clean_held[i].data == kCleanElements) {
+            end_elements(e, e->clean_at[i], e->clean_type[i], e->clean_flag[i]);
             continue;
         }
         if (e->clean_flag[i].len != 0) {
@@ -25187,14 +25233,21 @@ void variable_array(Emit* e, u32 decl, QualType type) {
     }
     QualType element = c.a;
     u32 align = 0;
-    // (Its elements are not constructed or destroyed here: of a class with either to do, it is left.)
     QualType innermost = element;
     while (canonical_type(s, innermost).kind == TypeKind::Array) innermost = canonical_type(s, innermost).a;
-    if (canonical_type(s, innermost).kind == TypeKind::Record && (!default_does_nothing(e, innermost, 0) || needs_destruction(s, innermost, 0))) {
-        fail(e, "a variable-length array of a class with a constructor or a destructor");
-        return;
+    // (Of a class with a constructor or a destructor: its elements are made in order where it is declared, and ended
+    // backwards where its block is left.)
+    const bool objects = canonical_type(s, innermost).kind == TypeKind::Record && (!default_does_nothing(e, innermost, 0) || needs_destruction(s, innermost, 0));
+    u64 one = 0;
+    if (objects) {
+        Why why = Why::None;
+        u32 one_align = 0;
+        if (!sema_size_align(s, innermost, &one, &one_align, &why) || one == 0 || one_align > 16 || (needs_destruction(s, innermost, 0) && ending_throws(s, innermost) == 1)) {
+            fail(e, "a variable-length array of a class of this kind");
+            return;
+        }
     }
-    if (!is_variable_array(s, type) || contains_variable_array(s, element)) {
+    if (objects || !is_variable_array(s, type) || contains_variable_array(s, element)) {
         // "double work[x][y][z]": every bound is evaluated here, outermost first, and the whole is one allocation of
         // bytes (a subscript steps by the size of one element, variable_bytes, from the bounds kept here).
         evaluate_bounds(e, type);
@@ -25216,6 +25269,21 @@ void variable_array(Emit* e, u32 decl, QualType type) {
         note_address(e, 'v', decl, Str{}, 0);
         e->m->uses_stacksave = true;
         push_stack_restore(e, saved);
+        if (!objects) return;
+        Str count = temp_name(e);
+        putf(e->out, "  %.*s = udiv i64 %.*s, %llu\n", S(count), S(total), static_cast<unsigned long long>(one));
+        char* slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
+        const Str first = {slot, static_cast<u64>(std::snprintf(slot, 16, "%%v%u", decl))};
+        if (!default_does_nothing(e, innermost, 0)) construct_each(e, innermost, 0, first, count, one);
+        if (e->why != nullptr) return;
+        flush_temps(e);
+        ensure_block(e);
+        if (needs_destruction(s, innermost, 0)) {
+            Str made = temp_slot(e, 8, 8);
+            if (e->why != nullptr) return;
+            putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(count), S(made));
+            push_clean_elements(e, first, innermost, made);
+        }
         return;
     }
     u64 at = arena_pos(e->out);
@@ -39917,7 +39985,8 @@ static u32 eh_target_now(Emit* e) {
         if (e->clean_eh_key[at] != e->clean_made_as[at] || e->clean_eh_in[at] != code) {
             e->clean_eh_key[at] = e->clean_made_as[at];
             e->clean_eh_in[at] = code;
-            e->clean_eh_out[at] = eh_node(e, e->clean_at[at], e->clean_flag[at], e->clean_held[at], e->clean_type[at], r.pad, code);
+            const bool elements = e->clean_held[at].data == kCleanElements;
+            e->clean_eh_out[at] = eh_node(e, e->clean_at[at], e->clean_flag[at], elements ? Str{} : e->clean_held[at], e->clean_type[at], r.pad, code, elements ? u8{kPartElements} : u8{kPartNone});
         }
         code = e->clean_eh_out[at];
     }

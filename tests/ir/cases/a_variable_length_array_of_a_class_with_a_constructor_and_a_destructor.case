@@ -1,0 +1,23 @@
+static int made, ended, order;
+struct S {
+    int at;
+    S() : at(++made) {}
+    ~S() { order = order * 7 + at; ++ended; }
+};
+struct D {
+    int v;
+    ~D() { order = order * 5 + v; }
+};
+int one(int n) { S a[n]; return a[n - 1].at; }
+int two(int n) { S a[n][n + 1]; return static_cast<int>(sizeof(a) / sizeof(S)); }
+void trivial_ctor(int n) { D d[n]; for (int i = 0; i < n; ++i) d[i].v = i; }
+void loop(int n) { for (int i = 0; i < n; ++i) { S a[i]; if (i == 2) break; if (i == 1) continue; } }
+void early(int n) { { S a[n]; if (n > 1) return; } ++ended; }
+int run() {
+    int r = one(3) + two(2) * 100;
+    trivial_ctor(3);
+    loop(5);
+    early(2);
+    early(1);
+    return r + made * 10000 + ended * 1000000 + (order & 1023) * 100000000;
+}

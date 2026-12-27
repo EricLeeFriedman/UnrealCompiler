@@ -11105,6 +11105,21 @@ bool class_conversion_several_integers(Sema* s, const Expr& object) {
     return false;
 }
 
+bool class_converts_to_nothing(Sema* s, const Type& c) {
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    u32 to_any = 0;
+    u32 to_pointer = 0;
+    if (!all_conversion_functions(s, Entity{c.a, c.d}, true, found, &count) || !conversion_templates(s, Entity{c.a, c.d}, false, &to_any, &to_pointer, 0) || to_any + to_pointer != 0) return false;
+    // ("delete" uses no explicit one.)
+    for (u32 i = 0; i < count; ++i) {
+        if (found[i].is_explicit) continue;
+        const QualType to = expr_of_declared(s, found[i].target, false).type;
+        if (to == 0 || is_unresolved(s, to) || canonical_type(s, to).kind == TypeKind::Pointer) return false;
+    }
+    return true;
+}
+
 bool class_conversion_several(Sema* s, const Expr& object) {
     const Type c = canonical_type(s, object.type);
     if (c.kind != TypeKind::Record) return false;

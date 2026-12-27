@@ -762,6 +762,7 @@ enum class DiagCode : u16 {
     PartialDefaultArgument,
     PartialParameterUnused,
     PartialArgumentDependentType,
+    UsingRepeated,
     FunctionPartialSpecialization,
     InstantiationUndefined,
     MemberWithoutTemplateArguments,

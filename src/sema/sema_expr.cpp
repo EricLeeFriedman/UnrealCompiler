@@ -20406,7 +20406,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     if (class_conversion_several(s, object)) sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
                     const Type c = canonical_type(s, object.type);
                     if ((c.kind == TypeKind::Builtin && (is_arithmetic(c) || c.builtin == Builtin::NullPtr)) || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Function ||
-                        converts_to_nothing(s, object)) {
+                        (c.kind == TypeKind::Record && class_converts_to_nothing(s, c))) {
                         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotDeletable);
                     }
                 }
@@ -28523,6 +28523,55 @@ static bool names_earlier_param(Sema* s, u32 lambda, u32 param) {
     return false;
 }
 
+// A generic lambda called in code that is no template: a member its body names of a parameter, "x.Norm()" or "x->Norm()",
+// that the class the argument gave that parameter does not have. Nothing of a body that may leave a part out by the type is said.
+static void check_generic_lambda_members(Sema* s, u32 lambda, const Expr* args, u32 argc) {
+    const Parser* p = s->p;
+    const Node n = p->nodes.data[lambda];
+    u32 params[8];  // plain-data-ok: the first `count` are written
+    u32 count = 0;
+    bool generic = false;
+    for (u32 param = n.ref, i = 0; param != 0 && i < n.op && count < 8; param = p->decls.data[param].next, ++i) {
+        if (p->decls.data[param].flags & kDeclPack) return;
+        const DeclSyntax* x = syntax_or_null(s, param);
+        for (u32 t = x != nullptr ? x->spec_first : 0; x != nullptr && t < x->spec_end; ++t) generic = generic || kw_at(s, t) == Kw::auto_;
+        params[count++] = param;
+    }
+    if (!generic || argc > count || tok_at(s, n.tok).kind != Tok::LSquare) return;
+    // The body: the first "{" after the captures and what follows them.
+    u32 tok = skip_group(s, n.tok, p->toks.count);
+    for (u32 steps = 0; steps < 200 && !tok_is(s, tok, Tok::LBrace); ++steps) {
+        if (kw_at(s, tok) == Kw::requires_ || tok_is(s, tok, Tok::Semi)) return;
+        tok = tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::LSquare) ? skip_group(s, tok, p->toks.count) : tok + 1;
+    }
+    if (!tok_is(s, tok, Tok::LBrace)) return;
+    const u32 end = skip_group(s, tok, p->toks.count);
+    for (u32 t = tok + 1; t < end; ++t) {
+        const Kw kw = kw_at(s, t);
+        if (kw == Kw::requires_ || kw == Kw::constexpr_ || kw == Kw::if_exists || kw == Kw::if_not_exists) return;
+    }
+    for (u32 t = tok + 1; t + 2 < end; ++t) {
+        if (tok_at(s, t).kind != Tok::Identifier || (!tok_is(s, t + 1, Tok::Period) && !tok_is(s, t + 1, Tok::Arrow))) continue;
+        const u32 ref = p->tok_ref.data[t];
+        u32 i = 0;
+        while (i < argc && params[i] != ref) ++i;
+        const PpToken& member = tok_at(s, t + 2);
+        if (i == argc || member.kind != Tok::Identifier || member.reserved != 0 || tok_is(s, t + 3, Tok::ColonColon) || args[i].type == 0 || is_unresolved(s, args[i].type)) continue;
+        Type c = canonical_type(s, args[i].type);
+        if (tok_is(s, t + 1, Tok::Arrow)) {
+            if (c.kind != TypeKind::Pointer) continue;
+            c = canonical_type(s, c.a);
+        }
+        if (c.kind != TypeKind::Record || c.a == 0 || !class_defined(s, c.a, c.d) || (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)))) continue;
+        u32 found = 0;
+        u32 found_inst = 0;
+        Why why = Why::None;
+        if (lookup_in_class(s, c.a, c.d, member.ident, &found, &found_inst, &why, 0) == Found::No && !may_have_using_enum(s, Entity{c.a, c.d}, 0)) {
+            sema_report(s, t + 2, DiagSeverity::Error, DiagCode::NoMember);
+        }
+    }
+}
+
 QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32 argc) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -28543,6 +28592,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
         ++required;
     }
     if (pack == 0 ? argc > n.op || argc < required : argc + 1 < n.op) return 0;
+    if (pack == 0 && typed_for_code(t) && t->body_inst == 0) check_generic_lambda_members(s, c.a, args, argc);
     Typer there = {};
     bool here = false;
     if (!closure_typer(t, closure, &there, &here)) return 0;
@@ -33877,6 +33927,26 @@ static void check_using_in_template_class(Sema* s, u32 decl) {
     if (class_has_no_member(s, type, word.ident)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMember);
 }
 
+// "using B::a; using B::a;": a class declares a name it takes from a base once.
+static void check_using_repeated(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::UsingDecl || d.name == 0 || d.name >= kNameSpecial || p->lang_c || (d.flags & (kDeclSpecialization | kDeclInheriting))) return;
+    if (d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
+    // (The plain "using B::a;".)
+    const auto plain = [&](u32 tok) {
+        return tok >= 3 && tok_at(s, tok).kind == Tok::Identifier && tok_is(s, tok - 1, Tok::ColonColon) && tok_at(s, tok - 2).kind == Tok::Identifier && kw_at(s, tok - 3) == Kw::using_ &&
+               (tok_is(s, tok + 1, Tok::Semi));
+    };
+    if (!plain(d.tok)) return;
+    const u32 owner = p->scopes.data[d.scope].owner;
+    for (u32 c = p->decls.data[owner].first_child; c != 0 && c != decl; c = p->decls.data[c].next) {
+        const Decl& o = p->decls.data[c];
+        if (o.kind != DeclKind::UsingDecl || o.scope != d.scope || o.name != d.name || !plain(o.tok) || tok_at(s, o.tok - 2).ident != tok_at(s, d.tok - 2).ident) continue;
+        return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingRepeated);
+    }
+}
+
 // "using Base::x;" in a class, of a member that is private in that base.
 static void check_using_of_private(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -34375,6 +34445,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_using_declaration(s, decl);
     for (u32 decl : checked.decls) check_using_of_private(s, decl);
     for (u32 decl : checked.decls) check_using_in_template_class(s, decl);
+    for (u32 decl : checked.decls) check_using_repeated(s, decl);
     for (u32 decl : checked.decls) check_template_declaration(s, decl);
     for (u32 decl : checked.decls) check_incomplete_object(s, decl);
     for (u32 decl : checked.decls) check_template_id(s, decl);

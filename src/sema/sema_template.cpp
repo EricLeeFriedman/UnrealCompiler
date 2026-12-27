@@ -11155,6 +11155,11 @@ void check_template_declaration(Sema* s, u32 decl) {
     check_specialized_where_declared(s, decl);
     check_member_headers(s, decl);
     const Scope& home = p->scopes.data[d.scope];
+    if (d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && !(d.reserved & kFunctionInstantiation) && home.kind == ScopeKind::Namespace &&
+        !(home.flags & kScopeTemplated) && d.name != 0 && d.name < kNameSpecial && d.tok != 0 && specializes_no_template(s, decl)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoTemplateToSpecialize);
+        return;
+    }
     const u32 owner = home.kind == ScopeKind::Class ? home.owner : 0;
     // ("enum { e }; int e;": a member and an enumerator of one name.)
     if (owner != 0 && d.name != 0 && d.name < kNameSpecial && (d.kind == DeclKind::Enumerator || d.kind == DeclKind::Field || d.kind == DeclKind::Var || d.kind == DeclKind::Function)) {

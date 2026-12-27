@@ -1234,7 +1234,7 @@ enum : u8 {
 struct CoAwait {
     CoCall transform;         // promise.await_transform(x) or promise.yield_value(x), or 0
     Expr transformed;         //   what it gives
-    CoCall operator_co_await; // a member "operator co_await" of that, or 0
+    CoCall operator_co_await; // "operator co_await" of that, a member or not, or 0
     Expr awaiter;             // the awaiter, as it is made: a prvalue is a temporary
     CoCall ready;
     CoCall suspend;
@@ -1426,6 +1426,7 @@ u32 specialized_variable(Sema* s, u32 spec);
 // The same for a member template's specialization in instance `owner` of its class template,
 // "template <> template <> int C<int>::f<int>(int)".
 u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst);
+bool specializes_no_template(Sema* s, u32 spec);
 // Fills Sema::special_defs and special_list with the explicit specializations of function
 // templates, the first time it is called.
 void special_definitions(Sema* s);

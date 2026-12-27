@@ -1920,6 +1920,7 @@ def program_tests(cache):
 
 
 PROGRAMS_NOT_COUNTED = (
+    ("test/msan/Linux/syscalls.cpp", "(long)nullptr, with a long of 4 bytes in Windows's data model: clang for our target rejects it too"),
     ("test/fuzzer/CompressedTest.cpp", "a size_t* given as zlib's uLongf*, unsigned long, 4 bytes in Windows's data model: clang for our target rejects it too"),
     ("lang/cpp/dynamic-value/anonymous-b.cpp", "std::auto_ptr, which C++17 took away: clang rejects it too"),
     ("lang/cpp/dynamic-value/pass-to-base.cpp", "std::auto_ptr, which C++17 took away: clang rejects it too"),

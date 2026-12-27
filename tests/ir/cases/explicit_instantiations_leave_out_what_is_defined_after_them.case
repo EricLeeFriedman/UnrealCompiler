@@ -1,0 +1,16 @@
+// Members defined only after "template struct X<int>;" are made where they are used, and not by it.
+template<class T> struct X {
+  T before(T v);
+  T inside(T v) { return v + 1; }
+  T after(T v);
+  T unused(T v);
+  static int value;
+  struct Later;
+};
+template<class T> T X<T>::before(T v) { return v + 2; }
+template struct X<int>;
+template<class T> T X<T>::after(T v) { return v + 3; }
+template<class T> T X<T>::unused(T v) { return v->nothing; }
+template<class T> int X<T>::value = 40;
+template<class T> struct X<T>::Later { T m; T bad() { return m->nothing; } };
+int run() { X<int> x; return x.after(1) + x.before(2) * 10 + x.inside(3) * 100 + X<int>::value; }

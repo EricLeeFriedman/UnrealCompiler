@@ -1,0 +1,19 @@
+// "&v" of a class with an operator& of its own, in a global's initializer: what that returns, not the address of v.
+struct V { int* held; int** operator&() { return &held; } };
+V v;
+int** out = &v;
+int** bracketed = (&(v));
+struct Next { int a; Next* operator&() { return this + 1; } };
+Next rows[2];
+Next* row = &rows[0];
+struct Plain { int a; };
+Plain plain;
+Plain* address = &plain;
+struct T { int m; constexpr const int* operator&() const { return &m; } };
+constexpr T t{4};
+int number = *&t;
+struct U {};
+constexpr int operator&(const U&) { return 7; }
+constexpr U u;
+int sized[&u];
+int run() { return (out == &v.held) + (row == rows + 1) * 2 + number + sizeof(sized); }

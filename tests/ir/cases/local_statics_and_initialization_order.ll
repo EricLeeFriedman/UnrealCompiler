@@ -272,6 +272,8 @@ L0:
 
 @llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__Er3@@3UR@@A@@YAXXZ", ptr @"?r3@@3UR@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
+@llvm.used = appending global [1 x ptr] [ptr @"?r3@@3UR@@A"], section "llvm.metadata"
+
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.26.0" = internal global [4 x i8] zeroinitializer, align 4

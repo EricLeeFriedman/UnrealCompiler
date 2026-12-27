@@ -412,6 +412,7 @@ struct Module {
     u32 global_inits;              // how many functions there are that llvm.global_ctors runs when the program starts:
     Array<Str> global_init_names;  //   each one's name ("global.init.<n>", or for an inline variable "??__E" and its name),
     Array<Str> global_init_keys;   //   and for an inline variable that variable's name, the comdat that keeps it; else empty
+    Array<u32> global_init_apart;       //   whether it is an entry of its own, as those with a key are, and not run in order with the others
     Array<u32> global_init_priorities;  //   and the priority its variable's "__attribute__((init_priority(n)))" gives, 65535 if none
     Array<u32> global_init_orders;      //   and its variable's declaration, ~0u for a template's instance and the like
     Array<Str> attribute_ctors;    // C functions declared "__attribute__((constructor))", which run when the program starts too
@@ -13188,6 +13189,12 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to, bool rvalue, bool cas
     return holder;
 }
 
+// Whether `one` is a string literal shorter than the array `to`: in braces, "const char (&r)[6] = {"ab"};", it begins an array
+// of that length, which the reference is bound to.
+bool begins_longer_array(Sema* s, const Expr& one, const Type& to) {
+    return one.is_string && to.kind == TypeKind::Array && !(to.flags & kTypeIncomplete) && canonical_type(s, one.type).b < to.b;
+}
+
 // The one element of the list `node` when a reference to `referred` made from the list is bound to
 // that element itself: one of the referred type, or of a class derived from it. 0 otherwise.
 u32 bound_element(Emit* e, u32 node, QualType referred) {
@@ -13201,6 +13208,7 @@ u32 bound_element(Emit* e, u32 node, QualType referred) {
     if ((canonical(s, element.type) & ~kQualMask) == (canonical(s, referred) & ~kQualMask)) return only;
     const Type ec = canonical_type(s, element.type);
     const Type rc = canonical_type(s, referred);
+    if (begins_longer_array(s, element, rc)) return 0;
     // (An array bound to one of its element type with no bound, "A (&)[]".)
     if (ec.kind == TypeKind::Array && rc.kind == TypeKind::Array && canonical(s, ec.a) == canonical(s, rc.a)) return only;
     bool derived = false;
@@ -15975,6 +15983,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         if (wants_function && e->site_class != 0) {
             const u32 named = p->decls.data[e->site_class].name;
             file = named != 0 && named < kNameSpecial ? ident_text(s, named) : str_lit("");
+        } else if (wants_function && signature.len == 0 && e->lambda_number != 0) {
+            file = str_lit("operator()");
         } else if (wants_function && signature.len == 0) {
             // The function the call is in, by its name alone, where its signature is not composed.
             const Decl& in = p->decls.data[e->fn];
@@ -15991,8 +16001,13 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                 file = Str{made, cls.len + (tilde ? 1 : 0)};
             } else if (in.name == kNameOperatorTok + static_cast<u32>(Tok::LParen)) {
                 file = str_lit("operator()");
-            } else if (in.name == kNameConversion || in.name >= kNameOperatorTok) {
-                // ("operator int", "operator+=": the words of its name as they are written, up to the
+            } else if (in.name == kNameConversion) {
+                const Str word = str_lit("operator ");
+                char* made = static_cast<char*>(arena_push(e->scratch, 512, 1));
+                std::memcpy(made, word.data, word.len);
+                file = Str{made, word.len + sema_print_converted_to(s, canonical(s, conversion_target(s, e->fn, e->inst)), made + word.len, static_cast<u32>(512 - word.len))};
+            } else if (in.name >= kNameOperatorTok) {
+                // ("operator+=": the words of its name as they are written, up to the
                 // parameters, a space only between two words.)
                 char* made = static_cast<char*>(arena_push(e->scratch, 256, 1));
                 u64 len = 0;
@@ -19782,7 +19797,9 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
                 return;
             }
             if (in.kind == NodeKind::InitList) init_list = init;
-            init = in.first != in.last ? 0 : in.first;
+            const u32 only = in.first != in.last ? 0 : in.first;
+            const bool shorter = init_list != 0 && referred_kind == TypeKind::Array && only != 0 && begins_longer_array(s, body_expr(&e->typer, only), canonical_type(s, canonical_type(s, field_type).a));
+            init = shorter ? 0 : only;
         }
     }
     if (init == 0 && init_list != 0) {
@@ -23442,8 +23459,11 @@ static Val expr_here(Emit* e, u32 node) {
             if (kw_at(s, n.tok) == Kw::builtin_available) return constant(e, type_builtin(s, Builtin::Bool), 1);
             if (kw_at(s, n.tok) == Kw::generic_) {
                 u32 control = n.first;
-                Expr typed = control != 0 ? body_expr(&e->typer, control) : Expr{};
-                u32 chosen = typed.type != 0 && !is_unresolved(s, typed.type) ? generic_association(s, node, lvalue_converted(s, typed), e->typer.env) : 0;
+                const bool of_type = control != 0 && s->p->nodes.data[control].kind == NodeKind::Type;
+                Expr typed = control != 0 && !of_type ? body_expr(&e->typer, control) : Expr{};
+                u32 chosen = of_type                                                 ? generic_association(s, node, 0, e->typer.env)
+                             : typed.type != 0 && !is_unresolved(s, typed.type) ? generic_association(s, node, generic_operand_type(s, typed), e->typer.env)
+                                                                                : 0;
                 if (chosen == 0) return fail(e, "a _Generic with no association for its operand's type");
                 return expr(e, chosen);
             }
@@ -25489,7 +25509,9 @@ static bool list_makes_referred(Emit* e, u32 first, QualType referred) {
     if (kind == NodeKind::InitList || kind == NodeKind::Designator || kind == NodeKind::Pack) return kind != NodeKind::Pack;
     const Expr one = body_expr(&e->typer, first);
     const Type from = one.type != 0 && !is_unresolved(s, one.type) ? canonical_type(s, one.type) : Type{};
-    return from.kind != TypeKind::None && (from.kind != TypeKind::Array || ((canonical(s, from.a) ^ canonical(s, to.a)) & ~kQualMask) != 0);
+    if (from.kind != TypeKind::Array) return from.kind != TypeKind::None;
+    if (begins_longer_array(s, one, to)) return true;
+    return ((canonical(s, from.a) ^ canonical(s, to.a)) & ~kQualMask) != 0;
 }
 
 void declare_local_inner(Emit* e, u32 decl, bool made_now) {
@@ -29437,6 +29459,14 @@ static bool in_unnamed_namespace(Sema* s, u32 decl) {
         sc = od.scope;
     }
     return false;
+}
+
+// Whether variable `decl`, an inline one or a variable template, is each object file's own all the
+// same: "static inline int s = f();", or one of an unnamed namespace. The program does not keep
+// one of them for all files that define it, as it does of other inline variables.
+static bool file_owns_inline(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    return in_unnamed_namespace(s, decl) || (p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Namespace && has_specifier(s, decl, Kw::static_));
 }
 
 static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
@@ -33845,7 +33875,7 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
             break;
         }
     }
-    if (node == 0) return Str{};
+    if (node == 0 || own_address_operator(s, node, Env{})) return Str{};
     const Node& n = p->nodes.data[node];
     {
         // (A function, "&F" or "F", for an array of pointers to functions: its address.)
@@ -34272,6 +34302,7 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
     ++m->global_inits;
     m->global_init_names.push(init_name);
     m->global_init_keys.push(Str{});
+    m->global_init_apart.push(0);
     m->global_init_priorities.push(65535);
     m->global_init_orders.push(~0u);
 }
@@ -34457,7 +34488,7 @@ static void emit_variable_here(Module* m, u32 var) {
             // object of its own (a string literal's): computed when the program starts, or
             // written as a constant there if it is one. (An object of a class too: what its
             // conversion function gives.)
-            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member || (in_class && has_specifier(s, var, Kw::constexpr_))) {
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member || (in_class && (has_specifier(s, var, Kw::constexpr_) || has_specifier(s, var, Kw::inline_)))) {
                 emit_global_made(m, var, type);
             } else {
                 putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
@@ -34469,7 +34500,7 @@ static void emit_variable_here(Module* m, u32 var) {
         if (sc.kind == kPointer && bits != 0) {
             // An address ("const TCHAR* const X = TEXT("...")", "&Y"): written as a constant
             // where it is one, else computed when the program starts.
-            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member || (in_class && has_specifier(s, var, Kw::constexpr_))) {
+            if (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member || (in_class && (has_specifier(s, var, Kw::constexpr_) || has_specifier(s, var, Kw::inline_)))) {
                 emit_global_made(m, var, type);
             } else {
                 putf(m->out, "; not generated: the initializer of %.*s\n\n", S(name));
@@ -34976,6 +35007,7 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
     const Parser* p = e->s->p;
     u32 inner = node;
     for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+    if (inner != 0 && own_address_operator(e->s, inner, e->typer.env)) return Str{};  // (what an operator& gives is no address written here)
     const bool data = inner != 0 && canonical_type(e->s, pointer).kind == TypeKind::Pointer;
     // (What written_address makes is the address as if no cast were written: not where one moves it.)
     const bool cast_moves = data && casts_move(e, inner, 0);
@@ -37036,6 +37068,12 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     // (So is a static member declared constexpr in its class: inline.)
     if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner && has_specifier(s, var, Kw::constexpr_)) is_inline = true;
     if (d.init == 0 && zero_object(s, type, 0) && !is_inline && !specialized_template) return;  // (defined above, as zero)
+    // (An inline one that is this object file's alone is a variable like any other.)
+    const bool own_inline = is_inline && !specialized && file_owns_inline(s, var);
+    if (own_inline) {
+        is_inline = false;
+        shared_linkage = "internal ";
+    }
     u64 at = arena_pos(m->scratch);
     if (!sema_mangle(s, var, inst, m->scratch)) {
         m->failed_globals.push(var);
@@ -37143,8 +37181,9 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     }
     // An inline variable is each object file's that uses it, kept once in the program by its
     // comdat, which keeps the function that makes it too ("??__E" and the variable's name).
+    // (Named so too where the variable is this object file's alone: it may be made while another is, and no number is taken twice.)
     Str init_name = {};
-    if (is_inline) {
+    if (is_inline || own_inline) {
         // (A static member's is named by its whole mangled name, as clang names it:
         // "??__E?TypeName@?$Policy@H@@2VFName@@B@@YAXXZ".)
         bool member = p->scopes.data[d.scope].kind == ScopeKind::Class;
@@ -37174,6 +37213,12 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         // ("template <> int v<short>;": a definition, of zero.)
         putf(m->out, "@\"%.*s\" = %s global [%llu x i8] zeroinitializer, align %u\n\n", S(name), has_specifier(s, var, Kw::static_) ? "internal" : "dso_local",
              static_cast<unsigned long long>(size), align);
+        index = note_used(m, name, var, inst, false);
+        m->used.data[index].defined = true;
+        return;
+    }
+    if (own_inline && d.init == 0 && zero_object(s, type, 0)) {
+        putf(m->out, "@\"%.*s\" = internal global [%llu x i8] zeroinitializer, align %u\n\n", S(name), static_cast<unsigned long long>(size), align);
         index = note_used(m, name, var, inst, false);
         m->used.data[index].defined = true;
         return;
@@ -37583,6 +37628,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         ++m->global_inits;
         m->global_init_names.push(init_name);
         m->global_init_keys.push(is_inline || comdat ? name : Str{});
+        // (A template's too, "template <class T> static T Of = f();": before the variables that may read it, as clang has it.)
+        m->global_init_apart.push(is_inline || comdat || (own_inline && inst != 0));
         u32 priority_tok = gnu_attribute_at(s, var, str_lit("init_priority"));
         m->global_init_priorities.push(priority_tok != 0 ? gnu_attribute_priority(s, priority_tok) : 65535);
         m->global_init_orders.push(inst == 0 && !specialized ? var : ~0u);
@@ -41611,6 +41658,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->anonymous_unions.init(scratch, 4);
     m->making_globals.init(scratch, 8);
     m->global_init_names.init(scratch, 16);
+    m->global_init_apart.init(scratch, 16);
     m->global_init_priorities.init(scratch, 16);
     m->global_init_orders.init(scratch, 16);
     m->attribute_ctors.init(scratch, 4);
@@ -41970,13 +42018,13 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         u32 keyed = 0;
         u32 groups = 0;
         for (u32 i = 0; i < m->global_inits; ++i) {
-            if (m->global_init_keys.data[i].len != 0) {
+            if (m->global_init_apart.data[i] != 0) {
                 ++keyed;
                 continue;
             }
             u32 priority = m->global_init_priorities.data[i];
             bool seen = false;
-            for (u32 j = 0; j < i && !seen; ++j) seen = m->global_init_keys.data[j].len == 0 && m->global_init_priorities.data[j] == priority;
+            for (u32 j = 0; j < i && !seen; ++j) seen = m->global_init_apart.data[j] == 0 && m->global_init_priorities.data[j] == priority;
             if (seen) continue;
             ++groups;
             if (priority == 65535) {
@@ -41985,7 +42033,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                 putf(out, "define internal void @\"global.init.ordered.%u\"() {\nL0:\n", priority);
             }
             for (u32 j = i; j < m->global_inits; ++j) {
-                if (m->global_init_keys.data[j].len == 0 && m->global_init_priorities.data[j] == priority) putf(out, "  call void @\"%.*s\"()\n", S(m->global_init_names.data[j]));
+                if (m->global_init_apart.data[j] == 0 && m->global_init_priorities.data[j] == priority) putf(out, "  call void @\"%.*s\"()\n", S(m->global_init_names.data[j]));
             }
             put(out, str_lit("  ret void\n}\n\n"));
         }
@@ -41999,7 +42047,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         u32* by_order = push_array<u32>(m->scratch, keyed + 1);
         u32 sorted = 0;
         for (u32 i = 0; i < m->global_inits; ++i) {
-            if (m->global_init_keys.data[i].len == 0) continue;
+            if (m->global_init_apart.data[i] == 0) continue;
             u32 at = sorted++;
             for (; at != 0 && m->global_init_orders.data[by_order[at - 1]] > m->global_init_orders.data[i]; --at) by_order[at] = by_order[at - 1];
             by_order[at] = i;
@@ -42007,13 +42055,15 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         for (u32 k = 0; k < sorted; ++k) {
             const u32 i = by_order[k];
             Str key = m->global_init_keys.data[i];
-            putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ptr @\"%.*s\" }", written++ != 0 ? ", " : "", S(m->global_init_names.data[i]), S(key));
+            putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ptr ", written++ != 0 ? ", " : "", S(m->global_init_names.data[i]));
+            if (key.len != 0) putf(out, "@\"%.*s\" }", S(key));
+            if (key.len == 0) put(out, str_lit("null }"));
         }
         for (u32 i = 0; i < m->global_inits; ++i) {
-            if (m->global_init_keys.data[i].len != 0) continue;
+            if (m->global_init_apart.data[i] != 0) continue;
             u32 priority = m->global_init_priorities.data[i];
             bool seen = false;
-            for (u32 j = 0; j < i && !seen; ++j) seen = m->global_init_keys.data[j].len == 0 && m->global_init_priorities.data[j] == priority;
+            for (u32 j = 0; j < i && !seen; ++j) seen = m->global_init_apart.data[j] == 0 && m->global_init_priorities.data[j] == priority;
             if (seen) continue;
             if (priority == 65535) {
                 putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"global.init.ordered\", ptr null }", written++ != 0 ? ", " : "");
@@ -42030,33 +42080,43 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         }
         put(out, str_lit("]\n\n"));
     }
+    u32 thread_keyed = 0;
+    bool thread_shared = false;
     if (m->thread_init_names.count != 0) {
         // What makes the thread_local variables of namespaces, for each thread as it starts:
         // __tls_init, which the C runtime's ".CRT$XDU" table names, as clang has it. An inline
         // one's function has an entry of its own in that table, in the variable's comdat, so that
         // the program keeps one, not one in each object file's __tls_init, which would make it
         // again for each object file that defines it.
-        u32 keyed = 0;
         for (u32 i = 0; i < m->thread_init_names.count; ++i) {
             if (m->thread_init_keys.data[i].len == 0) continue;
-            ++keyed;
+            ++thread_keyed;
             putf(out, "@\"%.*s$initializer$\" = internal constant ptr @\"%.*s\", section \".CRT$XDU\", comdat($\"%.*s\")\n\n", S(m->thread_init_names.data[i]),
                  S(m->thread_init_names.data[i]), S(m->thread_init_keys.data[i]));
         }
-        bool shared = keyed != m->thread_init_names.count;
-        if (shared) {
+        thread_shared = thread_keyed != m->thread_init_names.count;
+        if (thread_shared) {
             put(out, str_lit("define internal void @__tls_init() {\nL0:\n"));
             for (u32 i = 0; i < m->thread_init_names.count; ++i) {
                 if (m->thread_init_keys.data[i].len == 0) putf(out, "  call void @\"%.*s\"()\n", S(m->thread_init_names.data[i]));
             }
             put(out, str_lit("  ret void\n}\n\n@\"__tls_init$initializer$\" = internal constant ptr @__tls_init, section \".CRT$XDU\"\n\n"));
         }
-        putf(out, "@llvm.used = appending global [%u x ptr] [", keyed + (shared ? 1 : 0));
+    }
+    u32 kept_keys = 0;
+    for (u32 i = 0; i < m->global_inits; ++i) kept_keys += m->global_init_keys.data[i].len != 0;
+    if (kept_keys + thread_keyed != 0 || thread_shared) {
+        // What the linker keeps though nothing names it (/OPT:REF drops the rest): an inline or
+        // selectany variable, with which its initialization would go, and the entries of ".CRT$XDU".
+        putf(out, "@llvm.used = appending global [%u x ptr] [", kept_keys + thread_keyed + (thread_shared ? 1 : 0));
         u32 written = 0;
+        for (u32 i = 0; i < m->global_inits; ++i) {
+            if (m->global_init_keys.data[i].len != 0) putf(out, "%sptr @\"%.*s\"", written++ != 0 ? ", " : "", S(m->global_init_keys.data[i]));
+        }
         for (u32 i = 0; i < m->thread_init_names.count; ++i) {
             if (m->thread_init_keys.data[i].len != 0) putf(out, "%sptr @\"%.*s$initializer$\"", written++ != 0 ? ", " : "", S(m->thread_init_names.data[i]));
         }
-        if (shared) putf(out, "%sptr @\"__tls_init$initializer$\"", written != 0 ? ", " : "");
+        if (thread_shared) putf(out, "%sptr @\"__tls_init$initializer$\"", written != 0 ? ", " : "");
         put(out, str_lit("], section \"llvm.metadata\"\n\n"));
     }
     // (Each only where the module does not use that function by name itself, defining or
@@ -42164,16 +42224,20 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         bool per_thread = (inline_member || var_template) && has_specifier(s, used.decl, Kw::thread_local_);
         // (Exported from each file that makes it where its class is, as clang-cl has it.)
         const char* shared = inline_member && used.inst != 0 && member_declared_exported(s, used.decl, used.inst) ? "weak_odr dso_local dllexport " : "linkonce_odr dso_local ";
+        // (This object file's alone in an unnamed namespace, or where the template says "static".)
+        const bool own_file = (inline_member || var_template) && file_owns_inline(s, used.decl);
+        if (own_file) shared = "internal ";
+        const char* in_comdat = own_file ? "" : ", comdat";
+        if (!own_file && (var_template || inline_member)) putf(out, "$\"%.*s\" = comdat any\n\n", S(used.name));
         if (inline_member && member_bits != 0) {
             // A static member declared inline (or constexpr) in its class with a number for its
             // value: defined here, and one kept by the program.
             QualType var_type = decl_type(s, used.decl, used.inst);
             Scalar sc = scalar_of(s, var_type);
             // (A floating one's bits are a double's, written in hexadecimal as LLVM takes them.)
-            putf(out, sc.kind == kFloat ? "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %s%s%s %s 0x%016llX, comdat, align %u\n\n"
-                                        : "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %s%s%s %s %llu, comdat, align %u\n\n",
-                 S(used.name), S(used.name), shared, per_thread ? "thread_local " : "", (qt_quals(canonical(s, var_type)) & kQualConst) ? "constant" : "global", mem_type(sc),
-                 static_cast<unsigned long long>(member_bits), variable_align(sc));
+            putf(out, sc.kind == kFloat ? "@\"%.*s\" = %s%s%s %s 0x%016llX%s, align %u\n\n" : "@\"%.*s\" = %s%s%s %s %llu%s, align %u\n\n", S(used.name),
+                 shared, per_thread ? "thread_local " : "", (qt_quals(canonical(s, var_type)) & kQualConst) ? "constant" : "global", mem_type(sc),
+                 static_cast<unsigned long long>(member_bits), in_comdat, variable_align(sc));
             continue;
         }
         if (var_template || inline_member) {
@@ -42187,7 +42251,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             }
             // (Not one that is given its value when the program starts, or a mutable member.)
             const bool is_constant = (quals & kQualConst) != 0 && (inline_member || has_specifier(s, used.decl, Kw::constexpr_)) && !has_mutable_member(s, held, 0);
-            putf(out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = %s%s%s ", S(used.name), S(used.name), shared, per_thread ? "thread_local " : "", is_constant ? "constant" : "global");
+            putf(out, "@\"%.*s\" = %s%s%s ", S(used.name), shared, per_thread ? "thread_local " : "", is_constant ? "constant" : "global");
             u64 at = arena_pos(out);
             u32 var_align = 1;
             if (!put_object_type(s, out, var_type, &var_align)) {
@@ -42198,7 +42262,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                 sema_size_align(s, var_type, &var_size, &var_align, &size_why);
                 putf(out, "[%llu x i8]", static_cast<unsigned long long>(var_size));
             }
-            putf(out, " zeroinitializer, comdat, align %u\n\n", var_align);
+            putf(out, " zeroinitializer%s, align %u\n\n", in_comdat, var_align);
             continue;
         }
         {

@@ -424,6 +424,8 @@ $"??BB@@QEBA_NXZ" = comdat any
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?z@?$U@UQ@@@@2HA@@YAXXZ", ptr @"?z@?$U@UQ@@@@2HA" }]
 
+@llvm.used = appending global [1 x ptr] [ptr @"?z@?$U@UQ@@@@2HA"], section "llvm.metadata"
+
 define linkonce_odr dso_local void @"??__E?z@?$U@UQ@@@@2HA@@YAXXZ"() comdat {
 L0:
   %m0 = alloca [1 x i8], align 1

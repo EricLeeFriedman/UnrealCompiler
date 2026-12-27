@@ -23,6 +23,8 @@ $"?make@?$Holder@H@@SAAEAHXZ" = comdat any
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?ref@?$Holder@H@@2AEAHEA@@YAXXZ", ptr @"?ref@?$Holder@H@@2AEAHEA" }]
 
+@llvm.used = appending global [1 x ptr] [ptr @"?ref@?$Holder@H@@2AEAHEA"], section "llvm.metadata"
+
 define linkonce_odr dso_local void @"??__E?ref@?$Holder@H@@2AEAHEA@@YAXXZ"() comdat {
 L0:
   %t0 = call ptr @"?make@?$Holder@H@@SAAEAHXZ"()

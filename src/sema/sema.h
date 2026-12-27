@@ -923,6 +923,7 @@ struct Sema {
     Array<u32> link;              // by declaration: the next declaration, or specialization, of the same template
     Array<u32> param_pos;         // by template parameter: its index in its list + 1, | (depth + 1) << 16 once known
     u8 comma_operators;           // whether the program declares an operator, at all: 0 not looked yet, 1 no, 2 yes
+    u8 address_operators;         // the same of operator&
     HashMap<u64, u64> range_vars; // the variable a range-based for declares, to the statement's node: filled
     bool range_vars_filled;       //   from every such statement, the first time one is asked for
     HashMap<u64, u64> callees;    // a Call node (| the instance its body is typed in << 32) to the function it
@@ -1225,6 +1226,8 @@ void sema_print_type(Sema* s, QualType t, Arena* out);
 // "bool", trailing default template arguments left out. Into out[0, cap), as
 // sema_print_type_to.
 u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap);
+// The same as it is in the name of a function that converts to it, "operator Y": a class by its name alone, no "N::" and no arguments.
+u32 sema_print_converted_to(Sema* s, QualType t, char* out, u32 cap);
 // The same into out[0, cap): how many characters, cap if it did not fit. (For a caller whose
 // text is on the scratch arena, which printing uses.)
 u32 sema_print_type_to(Sema* s, QualType t, char* out, u32 cap);

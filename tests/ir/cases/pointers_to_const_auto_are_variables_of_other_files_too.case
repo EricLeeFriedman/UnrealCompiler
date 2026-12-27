@@ -1,0 +1,15 @@
+// "const auto* p = &x;" outside functions: what p points to is const, not p, which other files can name and change.
+int x = 5;
+int y = 6;
+const auto* first = &x;
+auto const* second = &x;
+const auto* const third = &x;
+static const auto* fourth = &x;
+constexpr auto* fifth = &x;
+constexpr auto& sixth = x;
+struct A { int m; };
+const auto A::* seventh = &A::m;
+const auto *eighth = &x, ninth = 7;
+void change() { first = &y; second = &y; fourth = &y; eighth = &y; *fifth = 8; sixth = 9; }
+int read() { return *first + *second + *third + *fourth + *eighth + ninth; }
+int run() { int before = read(); change(); A a{3}; return before * 1000 + read() * 10 + x + a.*seventh; }

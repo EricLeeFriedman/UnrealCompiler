@@ -556,6 +556,8 @@ void check_left_behind(BugWalk* w, u32 node, TypeKind kind) {
             Why why = Why::None;
             dangles = (from.a == to.a && from.d == to.d) || (is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, &why, 0) && derived);
         }
+        // ("return pointer;" from one that returns a reference to a class: the object made from it is a temporary.)
+        dangles = dangles || (to.kind == TypeKind::Record && from.kind != TypeKind::Record);
         // ("return 3 + n;": the number is put in a temporary; "return tr().n;" is a part of one.)
         dangles = dangles || (to.kind == TypeKind::Builtin && from.kind == TypeKind::Builtin && given.category == kPrvalue);
         const u32 part = unparenthesized(p, node);
@@ -1034,9 +1036,23 @@ bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth) {
 // Whether a pointer or reference of type `to` given `value` is left pointing into a temporary.
 bool value_dangles(BugWalk* w, u32 value, QualType to, bool reference) {
     Sema* s = w->s;
+    const Expr given = body_expr(w->t, value);
+    if (reference && to != 0 && !is_unresolved(s, to) && given.type != 0 && !is_unresolved(s, given.type)) {
+        // ("const FName& name = *make_string();": the reference keeps an object made from the value, which may keep nothing of it.)
+        Type object = canonical_type(s, to);
+        if (object.kind == TypeKind::LValueRef || object.kind == TypeKind::RValueRef) {
+            to = object.a;
+            object = canonical_type(s, to);
+        }
+        const Type from = canonical_type(s, given.type);
+        bool derived = false;
+        Why why = Why::None;
+        const bool bound = object.kind != TypeKind::Record || (from.kind == TypeKind::Record && ((from.a == object.a && from.d == object.d) ||
+                                                                (is_base_of(s, Entity{object.a, object.d}, Entity{from.a, from.d}, &derived, &why, 0) && derived)));
+        if (!bound) return object_dangles(w, value, to);
+    }
     if (points_into_temporary(w, value, reference, 0)) return true;
     // ("const char* p = object;" through a conversion function.)
-    const Expr given = body_expr(w->t, value);
     if (reference || to == 0 || is_unresolved(s, to) || given.type == 0 || is_unresolved(s, given.type) || canonical_type(s, given.type).kind != TypeKind::Record) return false;
     u32 inst = 0;
     return bound_to_temporary(w, class_conversion_to(s, given.type, to, &inst, false), value, false, 0);

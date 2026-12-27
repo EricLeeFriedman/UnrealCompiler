@@ -56,6 +56,7 @@ bool declared_nothrow_spec(Sema* s, u32 fn) {
     if (sx == nullptr) return false;
     // (The attributes are before its type too, "__declspec(nothrow) int f();", or after it. Any other group is passed over: "nothrow"
     // is an ordinary name there, "enable_if_t<T::nothrow> f();", "f() noexcept(N == nothrow::yes)".)
+    bool says = false;
     for (u32 t = sx->spec_first != 0 && sx->spec_first < sx->decl_first ? sx->spec_first : sx->decl_first; t < sx->decl_end; ++t) {
         const Kw kw = kw_at(s, t);
         const bool attribute = kw == Kw::declspec || kw == Kw::attribute;
@@ -66,7 +67,7 @@ bool declared_nothrow_spec(Sema* s, u32 fn) {
         if (attribute || (tok_is(s, open, Tok::LSquare) && tok_is(s, open + 1, Tok::LSquare))) {
             for (u32 a = open; a < end; ++a) {
                 const PpToken& at = tok_at(s, a);
-                if (at.kind == Tok::Identifier && (str_eq(ident_text(s, at.ident), str_lit("nothrow")) || str_eq(ident_text(s, at.ident), str_lit("__nothrow__")))) return true;
+                if (at.kind == Tok::Identifier && (str_eq(ident_text(s, at.ident), str_lit("nothrow")) || str_eq(ident_text(s, at.ident), str_lit("__nothrow__")))) says = true;
             }
         }
         t = end - 1;
@@ -76,8 +77,9 @@ bool declared_nothrow_spec(Sema* s, u32 fn) {
     u32 after = tok < sx->decl_end ? skip_group(s, tok, sx->decl_end) : 0;
     for (u32 t = after; t != 0 && t + 2 < sx->decl_end; ++t) {
         if (kw_at(s, t) == Kw::throw_) return tok_is(s, t + 1, Tok::LParen) && tok_is(s, t + 2, Tok::RParen);
+        if (kw_at(s, t) == Kw::noexcept_) return false;  // (Beside a noexcept the attribute says nothing: "noexcept(false)" may throw.)
     }
-    return false;
+    return says;
 }
 
 bool declared_may_throw(Sema* s, u32 fn) {
@@ -336,7 +338,7 @@ static bool const_throughout(Sema* s, QualType type) {
 struct AssignSeen {
     u32 decl;
     u32 adds;
-    bool move;
+    QualType takes;  // its parameter's type
     bool constrained;
 };
 UC_ASSERT_PLAIN_DATA(AssignSeen);
@@ -752,7 +754,10 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 extra &= ~kSyntaxDeleted;
                 beaten = true;
             }
-            if (is_ctor && required == 0) {
+            // (A default constructor whose requires-clause does not hold in this instance is none, "S() requires false = default;".)
+            const int default_holds = is_ctor && required == 0 && has_trailing_requires(s, c) ? trailing_clause_holds(s, c, inst) : 1;
+            if (default_holds < 0) facts |= kClassUnknown;
+            if (is_ctor && required == 0 && default_holds != 0) {
                 facts |= kClassDefaultCtor;
                 if (provided) facts |= kClassNonTrivialDefault;
                 if (provided) own_default = true;
@@ -826,7 +831,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     // (Not "operator=(const volatile T&) = delete": a volatile source is no copy of the usual kind.)
                     if ((extra & kSyntaxDeleted) && !move && !(by_ref && (qt_quals(canonical(s, pt.a)) & kQualVolatile))) adds |= kClassDeletedCopyAssign;
                     if (assign_count < kAssignsKept) {
-                        assigns[assign_count] = AssignSeen{c, adds, move, constrained};
+                        assigns[assign_count] = AssignSeen{c, adds, canonical(s, first), constrained};
                         ++assign_count;
                     } else {
                         facts |= adds;
@@ -851,7 +856,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         bool beaten = false;
         for (u32 j = 0; j < assign_count && !beaten; ++j) {
             const AssignSeen& b = assigns[j];
-            beaten = j != i && b.move == a.move && b.constrained && (!a.constrained || trailing_clause_order(s, b.decl, a.decl) < 0);
+            beaten = j != i && b.takes == a.takes && b.constrained && (!a.constrained || trailing_clause_order(s, b.decl, a.decl) < 0);
         }
         if (!beaten) facts |= a.adds;
     }
@@ -936,6 +941,27 @@ static bool declares_deleted_move(Sema* s, Entity cls, bool assign) {
         if (pt.kind != TypeKind::RValueRef || qt_quals(canonical(s, pt.a)) != 0) continue;  // ("T&&", not "const T&&")
         const Type target = canonical_type(s, pt.a);
         if (target.kind == TypeKind::Record && target.a == tag_key(s, cls.decl) && (target.d == cls.inst || target.d == env)) return true;
+    }
+    return false;
+}
+
+// Whether class `cls` declares a constructor template that may be called with nothing, "template <class... Ts> A(Ts&&...)": clang counts
+// it as a default constructor that is not trivial, whatever its requires-clause says, where the class itself is asked about.
+static bool default_constructor_template(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, decl, inst, &def, &env, &why)) return false;
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& member = p->decls.data[c];
+        if (member.kind != DeclKind::FunctionTemplate || member.name != kNameConstructor || member.target == 0) continue;
+        bool needs = false;
+        for (u32 param = p->decls.data[member.target].first_child; param != 0 && !needs; param = p->decls.data[param].next) {
+            const Decl& d = p->decls.data[param];
+            needs = d.kind == DeclKind::Param && d.init == 0 && !(d.flags & kDeclPack);
+        }
+        if (!needs) return true;
     }
     return false;
 }
@@ -1466,6 +1492,7 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
     bool copyable = !(facts & (kClassNonTrivialCopy | kClassNonTrivialMove | kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign | kClassNonTrivialDtor));
     bool has_default = !(facts & kClassUserCtor) || (facts & kClassDefaultCtor);
     bool trivial_default = has_default && !(facts & kClassNonTrivialDefault);
+    if (trivial_default && (trait == Trait::IsTrivial || trait == Trait::IsPod || trait == Trait::HasTrivialConstructor)) trivial_default = !default_constructor_template(s, c.a, c.d);
     bool unknown = (facts & kClassUnknown) != 0;
     switch (trait) {
         case Trait::IsEmpty: {
@@ -4555,6 +4582,54 @@ static Answer based_aggregate_from(Sema* s, QualType type, const QualType* given
     return aggregate_rest_made(s, self, count) == Answer::No ? Answer::No : all;
 }
 
+// Whether the aggregate `type` made from values of the types `given` in parentheses calls nothing: each base and member is made so from its
+// value, or from nothing past the last one. Unknown for any other class, for a value of the class itself, and where a member past the
+// values has an initializer that is no number.
+static Answer aggregate_trivially_from(Sema* s, QualType type, const QualType* given, u32 count) {
+    const Type c = canonical_type(s, type);
+    const QualType self = canonical(s, type) & ~kQualMask;
+    const Type first = canonical_type(s, given[0]);
+    const QualType value = first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef ? canonical(s, first.a) : canonical(s, given[0]);
+    if (count == 1 && (value & ~kQualMask) == self) return Answer::Unknown;
+    Why why = Why::None;
+    Value told = {};
+    if (!trait_value(s, Trait::IsAggregate, &self, 1, &told, &why) || told.bits == 0) return Answer::Unknown;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (layout == nullptr || (layout->flags & kLayoutUnion) || layout->vbase_count != 0 || !class_pattern(s, c.a, c.d, &def, &env, &why) ||
+        !class_bases(s, def, env, &bases, &base_count, &why)) {
+        return Answer::Unknown;
+    }
+    if (count > base_count + layout->field_count) return Answer::No;
+    if (class_trait(s, Trait::HasTrivialDestructor, self, &why) != Answer::Yes) return Answer::No;
+    Answer all = Answer::Yes;
+    for (u32 i = 0; i < base_count + layout->field_count; ++i) {
+        QualType operands[2] = {0, i < count ? given[i] : 0};
+        u32 init = 0;
+        if (i < base_count) {
+            if (bases[i].decl != 0) operands[0] = type_record(s, tag_key(s, bases[i].decl), bases[i].inst);
+        } else {
+            const u32 field = s->field_decls.data[layout->first_field + i - base_count];
+            operands[0] = decl_type(s, field, layout->inst);
+            init = i >= count ? s->p->decls.data[field].init : 0;
+        }
+        const bool known = operands[0] != 0 && !is_unresolved(s, operands[0]);
+        if (init != 0) {
+            const NodeKind kind = s->p->nodes.data[init].kind;
+            if (known && is_scalar_type(canonical_type(s, operands[0])) && (kind == NodeKind::Number || kind == NodeKind::Bool || kind == NodeKind::Nullptr || kind == NodeKind::Char)) continue;
+            all = Answer::Unknown;
+        } else if (!known || !trait_value(s, Trait::IsTriviallyConstructible, operands, i < count ? 2 : 1, &told, &why)) {
+            all = Answer::Unknown;
+        } else if (told.bits == 0) {
+            return Answer::No;
+        }
+    }
+    return all;
+}
+
 // Whether an object of `type`, or an array of them, certainly cannot be ended: its class's destructor is deleted or, asked from
 // `outside` the class, not public.
 static bool class_end_refused(Sema* s, QualType type, bool outside) {
@@ -5171,6 +5246,13 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 // (One with bases: they are made from the first values, its members from those after.)
                 const Answer made = based_aggregate_from(s, t0, types + 1, count - 1);
                 if (made == Answer::No || (made == Answer::Yes && trait == Trait::IsConstructible)) {
+                    result = made;
+                    break;
+                }
+            }
+            if (count >= 2 && c0.kind == TypeKind::Record && !is_ref && trait == Trait::IsTriviallyConstructible && !by_conversion_function && !s->p->before_cxx20) {
+                const Answer made = aggregate_trivially_from(s, t0, types + 1, count - 1);
+                if (made != Answer::Unknown) {
                     result = made;
                     break;
                 }

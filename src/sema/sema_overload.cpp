@@ -3415,6 +3415,23 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 }
             }
         }
+        if (target_kind == TypeKind::Array && arg.list_count == 1 && arg.list_nested == 0 && arg.designated == 0 && list_string(arg, 0) && may_be_string(s, arg.type) &&
+            type_of(s, target).b != 0 && !(type_of(s, target).flags & kTypeIncomplete) && is_character(canonical_type(s, type_of(s, target).a))) {
+            // (A string literal for an array of characters it fits in, "{"ab"}" for "const char (&)[6]".)
+            const Type at = type_of(s, target);
+            const Type text = canonical_type(s, arg.type);
+            const Builtin letter = canonical_type(s, text.a).builtin;
+            const Builtin element = canonical_type(s, at.a).builtin;
+            const bool fits = text.b <= at.b && (letter == element || (letter == Builtin::Char && (element == Builtin::SChar || element == Builtin::UChar)));
+            Conv made = conv_of(fits ? Rank::Exact : Rank::None);
+            if (!fits) return made;
+            made.is_ref = is_ref;
+            made.rref = tc.kind == TypeKind::RValueRef;
+            made.list_array_count = static_cast<u8>(min_of<u64>(at.b, 255));
+            made.ref_quals = static_cast<u8>(is_ref ? target_quals : 0);
+            made.list_element = canonical(s, at.a) & ~kQualMask;
+            return made;
+        }
         if (target_kind == TypeKind::Array && arg.list_count != 0 && arg.list_count <= kMaxListElems && arg.designated == 0) {
             // An array of a known bound from initializers whose types are known, each converting to
             // its element, whatever its type: "make_shared<string[10][2]>({"Meow!", "Purr"})", the
@@ -10448,6 +10465,7 @@ static Unified binds_directly(Sema* s, const Expr& value, QualType reference, bo
     const Conv bound = convert_argument(s, value, reference);
     if (bound.rank == Rank::Unknown) return Unified::Untold;
     if (bound.user_several) return Unified::Several;
+    if (bound.rank == Rank::None) return Unified::No;  // (by an explicit function alone, "explicit operator T&()")
     if (to.kind != TypeKind::Record) return class_refers_to(s, value, wanted, !rvalue) ? Unified::Yes : Unified::No;
     u32 inst = 0;
     const u32 fn = class_converter(s, type_reference(s, value.type, value.category != kLvalue), wanted, &inst, false, bound_to(s, wanted, rvalue));

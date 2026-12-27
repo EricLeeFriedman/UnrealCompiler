@@ -83,6 +83,8 @@ $"??0R@@QEAA@H@Z" = comdat any
 
 @llvm.global_ctors = appending global [5 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?r@?$S@D@@2UR@@A@@YAXXZ", ptr @"?r@?$S@D@@2UR@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?r@?$S@H@@2UR@@A@@YAXXZ", ptr @"?r@?$S@H@@2UR@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?ir@?$S@D@@2UR@@A@@YAXXZ", ptr @"?ir@?$S@D@@2UR@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?$vt@F@@3UR@@A@@YAXXZ", ptr @"??$vt@F@@3UR@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?$vt@N@@3UR@@A@@YAXXZ", ptr @"??$vt@N@@3UR@@A" }]
 
+@llvm.used = appending global [5 x ptr] [ptr @"?r@?$S@D@@2UR@@A", ptr @"?r@?$S@H@@2UR@@A", ptr @"?ir@?$S@D@@2UR@@A", ptr @"??$vt@F@@3UR@@A", ptr @"??$vt@N@@3UR@@A"], section "llvm.metadata"
+
 define linkonce_odr dso_local void @"??__E?r@?$S@D@@2UR@@A@@YAXXZ"() comdat {
 L0:
   %t0 = trunc i64 1 to i32

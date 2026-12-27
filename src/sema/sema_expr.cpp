@@ -29631,7 +29631,14 @@ static bool written_in_function(Sema* s, u32 fn, u32 tok, bool unsure = false) {
 static bool at_top_level(const Typer* t, u32 tok) {
     Sema* s = t->s;
     if (s->p->lang_c || t->lambda_count != 0) return false;
-    if (t->function == 0 || s->p->decls.data[t->function].kind != DeclKind::Function) return true;
+    if (t->function == 0 || s->p->decls.data[t->function].kind != DeclKind::Function) {
+        // (A member of a class in a function is in that function, "struct { char name[sizeof(__FUNCTION__)]; } s;": not told here.)
+        for (u32 scope = t->env.of != 0 ? s->p->decls.data[t->env.of].scope : 0; scope != 0; scope = s->p->scopes.data[scope].parent) {
+            const ScopeKind kind = s->p->scopes.data[scope].kind;
+            if (kind == ScopeKind::Function || kind == ScopeKind::Block) return false;
+        }
+        return true;
+    }
     return !written_in_function(s, t->function, tok, true);
 }
 

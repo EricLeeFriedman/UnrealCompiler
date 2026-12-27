@@ -8403,6 +8403,7 @@ static void report_braces_for_hidden(Sema* s, QualType type, u32 first);
 static void report_variable_array_initialized(Sema* s, u32 decl);
 static QualType fixed_enum_type(Sema* s, const Type& type);
 static bool may_be_moved_out(Sema* s, u32 node, u32 inst = 0);
+static bool outlives_the_try(Sema* s, u32 tok, u32 node);
 static void report_deleted_copy(Typer* t, u32 tok, QualType param, const Expr& arg);
 static bool copy_is_deleted(Sema* s, QualType to, const Expr& value);
 static void report_condition(Typer* t, u32 node, bool integral);
@@ -15521,6 +15522,27 @@ static bool may_be_moved_out(Sema* s, u32 node, u32 inst) {
     return type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::LValueRef;
 }
 
+// Whether the variable named at `node`, thrown at the token `tok`, was declared outside the "try" block the "throw" is in: it
+// lives on in the handlers, so it is copied and not moved.
+static bool outlives_the_try(Sema* s, u32 tok, u32 node) {
+    const Parser* p = s->p;
+    for (u32 steps = 0; steps < 8 && p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0; ++steps) node = p->nodes.data[node].first;
+    const Node& named = p->nodes.data[node];
+    if (named.kind != NodeKind::Name || named.ref == 0) return false;
+    const u32 declared = p->decls.data[named.ref].tok;
+    // (Back over the blocks the "throw" is in, to the nearest "try" block or the function's own.)
+    u32 depth = 0;
+    for (u32 at = tok, walked = 0; at > declared && walked < 4096; --at, ++walked) {
+        if (tok_is(s, at, Tok::RBrace)) {
+            ++depth;
+        } else if (tok_is(s, at, Tok::LBrace)) {
+            if (depth != 0) --depth;
+            else if (kw_at(s, at - 1) == Kw::try_) return true;
+        }
+    }
+    return false;
+}
+
 // Whether the declaration `x` may be a function of type `wanted`, which `target` has too: it is, a template makes one, or its type is not known.
 static bool may_be_function_of_type(Typer* t, u32 x, QualType wanted, const Expr* target) {
     Sema* s = t->s;
@@ -19612,6 +19634,8 @@ static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& fr
     const bool to_number = is_arithmetic(tc) || tc.kind == TypeKind::Enum;
     const bool from_number = is_arithmetic(dc) || dc.kind == TypeKind::Enum;
     if (tc.kind == TypeKind::LValueRef && !glvalue && (word == Kw::const_cast_ || word == Kw::reinterpret_cast_)) return true;
+    // ("reinterpret_cast<int&&>(0)": only an object is read as another, though a function is what an rvalue reference may be of.)
+    if (tc.kind == TypeKind::RValueRef && !glvalue && word == Kw::reinterpret_cast_ && canonical_type(s, tc.a).kind != TypeKind::Function) return true;
     if (word == Kw::const_cast_) {
         if (tc.kind == TypeKind::MemberPointer) return canonical_type(s, tc.a).kind == TypeKind::Function;
         if (to_ref) return canonical_type(s, tc.a).kind == TypeKind::Function || !similar_types(s, tc.a, from.type);
@@ -19911,6 +19935,17 @@ Expr cast_expr(Typer* t, const Node& n) {
         if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind != TypeKind::Function &&
             (named_cast_not_allowed(s, kw_at(s, n.tok), type, given) || (kw_at(s, n.tok) == Kw::static_cast_ && cast_never_possible(s, type, given, false)))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+        }
+    }
+    // (C: "(struct S)1" and "(int)s" of a structure. A structure cast to itself and anything cast to a union are GNU extensions.)
+    if (s->p->lang_c && n.kind == NodeKind::CStyleCast && !t->judging && s->unevaluated == 0 && value_node != 0 && s->p->nodes.data[value_node].next == 0 &&
+        s->p->nodes.data[value_node].kind != NodeKind::InitList && !is_unresolved(s, type)) {
+        const Expr given = type_expr(t, value_node, 1);
+        if (given.type != 0 && !is_unresolved(s, given.type)) {
+            const Type from = canonical_type(s, decayed(s, given));
+            const bool to_struct = c.kind == TypeKind::Record && !(s->p->decls.data[c.a].flags & kDeclUnion) && (canonical(s, type) & ~kQualMask) != (canonical(s, given.type) & ~kQualMask);
+            const bool to_scalar = c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && is_arithmetic(c));
+            if (to_struct || (to_scalar && from.kind == TypeKind::Record)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
         }
     }
     const Kw word = n.kind == NodeKind::NamedCast ? kw_at(s, n.tok) : Kw::static_cast_;
@@ -21283,7 +21318,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
                 }
                 // ("throw a;" copies what is no local to move from.)
-                if (n.kind == NodeKind::Throw && object.type != 0 && !is_unresolved(s, object.type) && canonical_type(s, object.type).kind == TypeKind::Record && !may_be_moved_out(s, n.first, t->body_inst != 0 ? t->env.inst : 0)) {
+                if (n.kind == NodeKind::Throw && object.type != 0 && !is_unresolved(s, object.type) && canonical_type(s, object.type).kind == TypeKind::Record &&
+                    (!may_be_moved_out(s, n.first, t->body_inst != 0 ? t->env.inst : 0) || outlives_the_try(s, n.tok, n.first))) {
                     report_deleted_copy(t, n.tok, canonical(s, object.type) & ~kQualMask, object);
                 }
                 if (n.kind == NodeKind::Delete && object.type != 0 && !is_unresolved(s, object.type)) {

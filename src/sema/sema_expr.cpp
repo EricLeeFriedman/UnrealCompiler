@@ -13409,10 +13409,10 @@ static bool pointers_meet(Sema* s, QualType a, QualType b) {
     const Type x = canonical_type(s, one);
     const Type y = canonical_type(s, two);
     if (x.kind != y.kind || (x.kind != TypeKind::Pointer && x.kind != TypeKind::MemberPointer)) return true;
+    // (Pointers to members: to the same member type, "noexcept" or not, in classes one of which derives from the other.)
+    if (x.kind == TypeKind::MemberPointer && bare_type(s, x.a, 0) != bare_type(s, y.a, 0)) return false;
     const QualType left = x.kind == TypeKind::Pointer ? x.a : x.b;
     const QualType right = x.kind == TypeKind::Pointer ? y.a : y.b;
-    if (x.kind == TypeKind::MemberPointer && canonical(s, x.a) != canonical(s, y.a)) return false;
-    if (canonical_type(s, left).kind == TypeKind::Function) return type_without_noexcept(s, left) == type_without_noexcept(s, right);
     const Type l = canonical_type(s, left);
     const Type r = canonical_type(s, right);
     if (l.kind != TypeKind::Record || r.kind != TypeKind::Record) return false;

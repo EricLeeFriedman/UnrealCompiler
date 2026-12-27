@@ -1,0 +1,79 @@
+// What "c ? a : b" is where one of the two is of a class ([expr.cond]): its type and category, and the copies and conversions made.
+template <class T>
+constexpr int kind = 1;
+template <class T>
+constexpr int kind<const T> = 2;
+template <class T>
+constexpr int kind<T&> = 10 + kind<T>;
+template <class T>
+constexpr int kind<T&&> = 20 + kind<T>;
+struct Base {
+    int v;
+    Base(int x) : v(x) {}
+    Base(const Base& o) : v(o.v + 100) {}
+    Base(Base&& o) : v(o.v + 1000) {}
+};
+struct Derived : Base {
+    Derived(int x) : Base(x) {}
+};
+struct Gives {
+    Base held;
+    operator const Base&() const { return held; }
+    operator Base&&() { return static_cast<Base&&>(held); }
+};
+struct ToRef {
+    Base held;
+    operator Base&() { return held; }
+};
+struct ToBase {
+    int v;
+    operator Base() const { return Base(v); }
+};
+struct Made {
+    int v;
+    Made(const Base& b) : v(b.v * 2) {}
+};
+struct Bits {
+    int f : 5;
+};
+bool yes = true, no = false;
+Base base(1);
+const Base fixed(2);
+Derived derived(3);
+Gives gives{Base(4)};
+ToRef to_ref{Base(5)};
+ToBase to_base{6};
+Made made(base);
+Bits bits{7};
+const int number = 8;
+#define KIND(e) kind<decltype((e))>
+int run() {
+    int bad = 0;
+    int at = 0;
+    auto check = [&](bool good) {
+        ++at;
+        if (!good && bad == 0) bad = at;
+    };
+    // An xvalue and what converts to one; beside an lvalue of const, a value.
+    check(KIND(yes ? static_cast<Base&&>(base) : static_cast<Gives&&>(gives)) == 21);
+    check(&static_cast<const Base&>(no ? static_cast<Base&&>(base) : static_cast<Gives&&>(gives)) == &gives.held);
+    check(KIND(yes ? static_cast<Base&&>(base) : fixed) == 2);
+    check((yes ? static_cast<Base&&>(base) : fixed).v == 101);
+    check((no ? static_cast<Base&&>(base) : fixed).v == 102);
+    // The part of an object is an lvalue; a conversion function's lvalue too.
+    check(KIND(yes ? base : derived) == 11 && &(no ? base : derived) == &derived);
+    check(KIND(yes ? to_ref : base) == 11 && &(yes ? to_ref : base) == &to_ref.held);
+    check(KIND(yes ? static_cast<Derived&&>(derived) : fixed) == 12);
+    // Values.
+    check(KIND(yes ? to_base : base) == 1 && (yes ? to_base : base).v == 6 && (no ? to_base : base).v == 101);
+    check(KIND(yes ? made : base) == 1 && (no ? made : base).v == 2);
+    // A bit-field that would gain a const is a value of int.
+    check(KIND(yes ? bits.f : number) == 1 && (yes ? bits.f : number) == 7);
+    // Pointers to members of a class and of its base.
+    int Base::*member = &Base::v;
+    int Derived::*own = &Derived::v;
+    check(derived.*(yes ? member : own) == 3 && kind<decltype(yes ? member : own)> == 1);
+    // Two null pointers.
+    check(kind<decltype(yes ? nullptr : 0)> == 1 && (yes ? nullptr : 0) == nullptr);
+    return bad;
+}

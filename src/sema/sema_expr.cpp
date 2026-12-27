@@ -1927,9 +1927,9 @@ Expr function_name_type(Typer* t, const Node& n) {
     u32 owner_inst = 0;
     // (clang-cl has a member of a class in a function by its own name alone.)
     const bool local_member = !t->clang_names && member_of_local_class(s, t->function);
-    // (A conversion function's "__func__" is by the type it converts to, wherever it is.)
-    const bool own_conversion = !qualified && fn.name == kNameConversion;
-    if (local_member || own_conversion || !function_name_place(t, &owner, &prefix, &owner_inst)) {
+    // (A conversion function's "__func__" is by the type it converts to, wherever it is, and "operator new" is itself.)
+    const bool own_name = !qualified && (fn.name == kNameConversion || allocation_function_name(fn.name).len != 0);
+    if (local_member || own_name || !function_name_place(t, &owner, &prefix, &owner_inst)) {
         // (The name alone, "__func__" or "L__FUNCTION__", is the function's own, however it is nested: a
         // member of a class template's partial specialization, say, which has no instance to print.)
         if (qualified && !local_member) return unknown();
@@ -30379,7 +30379,7 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     u32 owner = 0;
     Str prefix = {};
     u32 owner_inst = 0;
-    if ((!t->clang_names && member_of_local_class(s, t->function)) || (!qualified && fn.name == kNameConversion)) return own_function_name(s, t->function, arena, t->body_inst);
+    if ((!t->clang_names && member_of_local_class(s, t->function)) || (!qualified && (fn.name == kNameConversion || allocation_function_name(fn.name).len != 0))) return own_function_name(s, t->function, arena, t->body_inst);
     if (!function_name_place(t, &owner, &prefix, &owner_inst)) return qualified ? Str{} : own_function_name(s, t->function, arena);
     if (owner_inst != 0) return instance_member_name(t, qualified, owner, owner_inst, prefix, arena);
     // "static " or "virtual ", the scopes outermost first, then the name.

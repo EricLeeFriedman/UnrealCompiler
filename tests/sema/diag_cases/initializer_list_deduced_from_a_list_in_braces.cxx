@@ -18,5 +18,7 @@ void f() {
     const std::initializer_list three{1.5};
     static_assert(same<decltype(three), const std::initializer_list<double>>);
     for (int v : std::initializer_list{7, 8}) (void)v;
+    auto lists = std::initializer_list{one, one};
+    static_assert(same<decltype(lists), std::initializer_list<std::initializer_list<int>>>);
     std::initializer_list mixed = {1, 2.0}; // error
 }

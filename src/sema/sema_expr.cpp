@@ -2952,7 +2952,8 @@ static QualType list_deduced_class(Typer* t, u32 key, u32 owner, u32 list_node, 
             element = own;
         }
         // (One element that is a list already is what is copied, below.)
-        if (element != 0 && !is_a_list(s, element)) {
+        const u32 first = s->p->nodes.data[list_node].first;
+        if (element != 0 && (s->p->nodes.data[first].next != 0 || !is_a_list(s, element))) {
             TArg arg = {};
             arg.kind = ArgKind::Type;
             arg.type = element;

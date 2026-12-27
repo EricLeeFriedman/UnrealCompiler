@@ -12211,7 +12211,7 @@ Expr builtin_unary(Sema* s, Tok op, const Expr& e) {
         u32 align = 0;
         Why why = Why::None;
         if (!sema_size_align(s, vc.a, &size, &align, &why)) return unknown();
-        Builtin element = size == 8 ? Builtin::LongLong : size == 4 ? Builtin::Long : size == 2 ? Builtin::Short : size == 1 ? Builtin::Char : Builtin::None;
+        Builtin element = size == 16 ? Builtin::Int128 : size == 8 ? Builtin::LongLong : size == 4 ? Builtin::Long : size == 2 ? Builtin::Short : size == 1 ? Builtin::Char : Builtin::None;
         if (element == Builtin::None) return unknown();
         return prvalue(type_vector(s, type_builtin(s, element), static_cast<u32>(vc.b)));
     }
@@ -12364,7 +12364,7 @@ Expr builtin_binary(Sema* s, Tok op, const Expr& a, const Expr& b) {
                 u32 align = 0;
                 Why why = Why::None;
                 if (!sema_size_align(s, vc.a, &size, &align, &why)) return unknown();
-                Builtin element = size == 8 ? Builtin::LongLong : size == 4 ? Builtin::Long : size == 2 ? Builtin::Short : size == 1 ? Builtin::Char : Builtin::None;
+                Builtin element = size == 16 ? Builtin::Int128 : size == 8 ? Builtin::LongLong : size == 4 ? Builtin::Long : size == 2 ? Builtin::Short : size == 1 ? Builtin::Char : Builtin::None;
                 if (element == Builtin::None) return unknown();
                 return prvalue(type_vector(s, type_builtin(s, element), static_cast<u32>(vc.b)));
             }

@@ -1053,8 +1053,7 @@ Scalar scalar_of(Sema* s, QualType type) {
         case TypeKind::Vector: {
             // So many numbers side by side, which the machine has registers for.
             Scalar element = scalar_of(s, c.a);
-            // (Of "__int128" no vector type is written here.)
-            if ((element.kind != kInt && element.kind != kFloat) || element.bits == 0 || element.bits > 64) return none;
+            if ((element.kind != kInt && element.kind != kFloat) || element.bits == 0) return none;
             u32 lanes = c.b * 8 / element.bits;
             if (lanes == 0 || lanes > 256 || (lanes & (lanes - 1)) != 0) return none;
             Scalar v = {};
@@ -1180,15 +1179,16 @@ const char* reg_type(Scalar sc) {
         case kVector: {
             static const char* const floats[2][9] = {{"<1 x float>", "<2 x float>", "<4 x float>", "<8 x float>", "<16 x float>", "<32 x float>", "<64 x float>", "<128 x float>", "<256 x float>"},
                                                      {"<1 x double>", "<2 x double>", "<4 x double>", "<8 x double>", "<16 x double>", "<32 x double>", "<64 x double>", "<128 x double>", "<256 x double>"}};
-            static const char* const ints[4][9] = {{"<1 x i8>", "<2 x i8>", "<4 x i8>", "<8 x i8>", "<16 x i8>", "<32 x i8>", "<64 x i8>", "<128 x i8>", "<256 x i8>"},
+            static const char* const ints[5][9] = {{"<1 x i8>", "<2 x i8>", "<4 x i8>", "<8 x i8>", "<16 x i8>", "<32 x i8>", "<64 x i8>", "<128 x i8>", "<256 x i8>"},
                                                    {"<1 x i16>", "<2 x i16>", "<4 x i16>", "<8 x i16>", "<16 x i16>", "<32 x i16>", "<64 x i16>", "<128 x i16>", "<256 x i16>"},
                                                    {"<1 x i32>", "<2 x i32>", "<4 x i32>", "<8 x i32>", "<16 x i32>", "<32 x i32>", "<64 x i32>", "<128 x i32>", "<256 x i32>"},
-                                                   {"<1 x i64>", "<2 x i64>", "<4 x i64>", "<8 x i64>", "<16 x i64>", "<32 x i64>", "<64 x i64>", "<128 x i64>", "<256 x i64>"}};
+                                                   {"<1 x i64>", "<2 x i64>", "<4 x i64>", "<8 x i64>", "<16 x i64>", "<32 x i64>", "<64 x i64>", "<128 x i64>", "<256 x i64>"},
+                                                   {"<1 x i128>", "<2 x i128>", "<4 x i128>", "<8 x i128>", "<16 x i128>", "<32 x i128>", "<64 x i128>", "<128 x i128>", "<256 x i128>"}};
             u32 lanes = 0;
             while ((1u << lanes) < sc.lanes) ++lanes;
             if (lanes > 8) return nullptr;
             if (sc.lane_float) return floats[sc.bits == 64 ? 1 : 0][lanes];
-            return ints[sc.bits == 8 ? 0 : sc.bits == 16 ? 1 : sc.bits == 32 ? 2 : 3][lanes];
+            return ints[sc.bits == 8 ? 0 : sc.bits == 16 ? 1 : sc.bits == 32 ? 2 : sc.bits == 128 ? 4 : 3][lanes];
         }
         default: return nullptr;
     }

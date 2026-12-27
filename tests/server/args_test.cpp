@@ -191,6 +191,14 @@ static void test_cc_args(Arena* arena) {
     CHECK(read({"/c", "a.cpp", "/Foa.obj", "-vd0"}).vtordisp == 1);
     CHECK(read({"/c", "pch.cpp", "/Ycpch.h", "/Fopch.obj"}).not_ours != nullptr);
     CHECK(read({"/c", "a.c", "/Foa.obj", "/W0", "-Wshadow"}).warnings == 0 && read({"/c", "a.cpp", "/Foa.obj", "-w", "/W4"}).warnings == 0);
+    // Sections of their own for functions (/Gy, which /O1 and /O2 turn on) and for variables (/Gw): the last one counts.
+    cc = read({"/c", "a.cpp", "/Foa.obj", "/Ox"});
+    CHECK(!cc.function_sections && !cc.data_sections);
+    cc = read({"/c", "a.cpp", "/Foa.obj", "/Ox", "/Gy", "/Gw"});
+    CHECK(cc.function_sections && cc.data_sections);
+    cc = read({"/c", "a.cpp", "/Foa.obj", "/O2", "-Gw", "/Gw-"});
+    CHECK(cc.function_sections && !cc.data_sections);
+    CHECK(!read({"/c", "a.cpp", "/Foa.obj", "/O2", "/Gy-"}).function_sections);
     // C: a .c file, or /TC; /TP makes a .c file C++, and the last of the two counts.
     cc = read({"/c", "a.c", "/Foa.obj"});
     CHECK(cc.not_ours == nullptr && cc.lang_c);

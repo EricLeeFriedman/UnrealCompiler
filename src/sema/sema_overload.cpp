@@ -6810,7 +6810,7 @@ static bool declares_assignment_from(Sema* s, QualType self, QualType param) {
     return false;
 }
 
-// Whether class `self` declares an "operator=" (no template) whose requires-clause does not hold: it is given none all the same, though
+// Whether class `self` declares a copy or move assignment whose requires-clause does not hold: it is given none all the same, though
 // that one takes nothing, "C& operator=(const C&) requires (N != 3);".
 static bool declares_refused_assignment(Sema* s, QualType self) {
     const Parser* p = s->p;
@@ -6823,7 +6823,15 @@ static bool declares_refused_assignment(Sema* s, QualType self) {
     const u32* found = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
-        if (d.scope == scope && d.kind == DeclKind::Function && !(d.flags & kDeclTemplated) && has_trailing_requires(s, x) && trailing_clause_holds(s, x, env) == 0) return true;
+        if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || !has_trailing_requires(s, x)) continue;
+        // (One that takes another type, "operator=(int)", leaves the class what it is given.)
+        const QualType type = decl_type(s, x, env);
+        const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        if (ft.kind != TypeKind::Function || ft.c != 1) continue;
+        const QualType param = s->type_lists.data[ft.b];
+        const Type taken = canonical_type(s, param);
+        const QualType of = taken.kind == TypeKind::LValueRef || taken.kind == TypeKind::RValueRef ? taken.a : param;
+        if ((canonical(s, of) & ~kQualMask) == (canonical(s, self) & ~kQualMask) && trailing_clause_holds(s, x, env) == 0) return true;
     }
     return false;
 }

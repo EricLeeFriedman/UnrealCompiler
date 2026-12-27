@@ -140,10 +140,12 @@ enum : u64 {
     kMoreExternInitializer = u64{1} << 34,       // "extern int x = 1;"
     kMoreMain = u64{1} << 35,                    // "int main;", "return true;" from main
     kMoreUnevaluated = u64{1} << 36,             // "sizeof(x++)"
+    kMoreUserLiteral = u64{1} << 37,             // "operator""s" without "_"
+    kMoreSpecializationStorage = u64{1} << 38,   // "template <> static void f<int>()"
 
     kMoreClangDefault = kMoreParenthesesEquality | kMoreOverloadedShiftParentheses | kMoreReorderInitList | kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion |
                         kMoreConstantLogicalOperand | kMoreExceptions | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreUnknownAttributes | kMorePureCall | kMoreNullDereference |
-                        kMoreUnsequenced | kMoreXorAsPower | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreAbsoluteValue | kMoreVexingParse | kMoreDefaultedDeleted | kMoreExtraQualification | kMoreMissingDeclarations | kMoreDeprecatedVolatile | kMoreBitwiseForLogical | kMoreUnqualifiedFriend | kMoreExportedDeclaration | kMoreConstantToFloat | kMoreInlineReopened | kMoreExternInitializer | kMoreMain | kMoreUnevaluated,
+                        kMoreUnsequenced | kMoreXorAsPower | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreAbsoluteValue | kMoreVexingParse | kMoreDefaultedDeleted | kMoreExtraQualification | kMoreMissingDeclarations | kMoreDeprecatedVolatile | kMoreBitwiseForLogical | kMoreUnqualifiedFriend | kMoreExportedDeclaration | kMoreConstantToFloat | kMoreInlineReopened | kMoreExternInitializer | kMoreMain | kMoreUnevaluated | kMoreUserLiteral | kMoreSpecializationStorage,
     kMoreAll = kMoreClangDefault | kMoreMismatchedTags | kMoreLogicalOpParentheses | kMoreForLoopAnalysis | kMoreMissingBraces,  // (-Wall)
     kMoreExtra = kMoreAll | kMoreMissingFieldInitializers,
 };
@@ -172,6 +174,7 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
         {"bitwise-instead-of-logical", kMoreBitwiseForLogical}, {"microsoft-unqualified-friend", kMoreUnqualifiedFriend}, {"dllexport-explicit-instantiation-decl", kMoreExportedDeclaration},
         {"implicit-const-int-float-conversion", kMoreConstantToFloat},
         {"inline-namespace-reopened-noninline", kMoreInlineReopened}, {"extern-initializer", kMoreExternInitializer}, {"main", kMoreMain}, {"unevaluated-expression", kMoreUnevaluated},
+        {"user-defined-literals", kMoreUserLiteral}, {"explicit-specialization-storage-class", kMoreSpecializationStorage},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return more;
     Str name = {flag.data + 2, flag.len - 2};

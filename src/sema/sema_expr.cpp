@@ -35023,6 +35023,41 @@ static void check_ignored_attributes(Sema* s, u32 decl) {
     }
 }
 
+// "operator""s" without "_" (-Wuser-defined-literals), and "template <> static void f<int>()"
+// (-Wexplicit-specialization-storage-class).
+static void check_written_specializers(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Function && d.kind != DeclKind::Var) || d.tok == 0 || d.tok >= p->toks.count || (d.flags & kDeclHidden) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr || x->decl_end > p->toks.count) return;
+    if ((s->options.warnings_more & kMoreUserLiteral) && d.name == kNameLiteralOperator) {
+        for (u32 t = x->spec_first; t + 1 < x->decl_end; ++t) {
+            if (kw_at(s, t) != Kw::operator_ || tok_at(s, t + 1).kind != Tok::StringLiteral) continue;
+            // ("operator""_x" is one token with the suffix, "operator"" _x" two.)
+            Str text = pp_spelling(p->pp, &s->scratch, p->toks.data[t + 1]);
+            u32 at = 0;
+            while (at < text.len && text.data[at] != '"') ++at;
+            at += 2;
+            if (at >= text.len && tok_at(s, t + 2).kind == Tok::Identifier) {
+                text = ident_text(s, tok_at(s, t + 2).ident);
+                at = 0;
+            }
+            if (at < text.len && text.data[at] != '_') sema_report(s, t + 1, DiagSeverity::Warning, DiagCode::ReservedLiteralSuffix);
+            break;
+        }
+    }
+    if ((s->options.warnings_more & kMoreSpecializationStorage) && (d.flags & kDeclSpecialization) && x->spec_first >= 3 && kw_at(s, x->spec_first - 3) == Kw::template_ &&
+        tok_is(s, x->spec_first - 2, Tok::Less) && tok_is(s, x->spec_first - 1, Tok::Greater)) {
+        for (u32 t = x->spec_first; t < x->spec_end; ++t) {
+            if (kw_at(s, t) == Kw::static_ || kw_at(s, t) == Kw::extern_) {
+                sema_report(s, t, DiagSeverity::Warning, DiagCode::SpecializationStorage);
+                break;
+            }
+        }
+    }
+}
+
 // "extern int x = 1;", and a variable named "main" (-Wextern-initializer, -Wmain).
 static void check_global_variable_form(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -36966,6 +37001,9 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         for (u32 decl : checked.decls) check_global_variable_form(s, decl);
     }
     check_unevaluated_effects(s);
+    if (s->options.warnings_more & (kMoreUserLiteral | kMoreSpecializationStorage)) {
+        for (u32 decl : checked.decls) check_written_specializers(s, decl);
+    }
     if (s->options.warnings_more & kMoreExportedDeclaration) {
         for (u32 k = 0; k < p->exported_declaration_count; ++k) sema_report(s, p->exported_declarations[k], DiagSeverity::Warning, DiagCode::ExportedDeclaration);
     }

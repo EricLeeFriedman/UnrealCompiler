@@ -32725,7 +32725,7 @@ bool expr_says_own_return(Sema* s, u32 decl) {
 // Whether `decl` is declared weak: there may be none of it.
 bool expr_says_weak(Sema* s, u32 decl) {
     const DeclSyntax* x = syntax_or_null(s, decl);
-    return x != nullptr && (attribute_names(s, x->spec_first, x->decl_end, str_lit("weak"), str_lit("__weak__")) || attribute_names(s, x->spec_first, x->decl_end, str_lit("selectany"), str_lit("selectany")));
+    return x != nullptr && (attribute_names(s, x->spec_first, x->decl_end, str_lit("weak"), str_lit("__weak__")) || attribute_names(s, x->spec_first, x->decl_end, str_lit("selectany"), str_lit("weak_import")));
 }
 
 // Whether the class `decl` owns what it points to: marked [[gsl::Owner]], or one of the standard library's, which clang
@@ -34553,7 +34553,7 @@ static void check_global_variable_form(Sema* s, u32 decl) {
     if (x == nullptr || x->spec_end > p->toks.count) return;
     bool written_extern = false, is_static = false, selectany = false;
     for (u32 t = x->spec_first; t < x->spec_end; ++t) {
-        written_extern |= kw_at(s, t) == Kw::extern_ && tok_at(s, t + 1).kind != Tok::StringLiteral;
+        written_extern |= kw_at(s, t) == Kw::extern_ && tok_at(s, t + 1).kind != Tok::StringLiteral && !str_eq(ident_text(s, tok_at(s, t).ident), str_lit("__private_extern__"));
         is_static |= kw_at(s, t) == Kw::static_;
         selectany |= tok_at(s, t).kind == Tok::Identifier && str_eq(attribute_name(s, t), str_lit("selectany"));
     }
@@ -34585,8 +34585,10 @@ static void check_unevaluated_effects(Sema* s) {
     for (u32 n = checks_begin_nodes(s); n < p->nodes.count; ++n) {
         const Node& size = p->nodes.data[n];
         if (size.kind != NodeKind::Sizeof || size.first == 0 || p->nodes.data[size.first].kind == NodeKind::Type) continue;
-        u32 pending[16];
+        u32 pending[16] = {};
         u32 count = 0;
+        u32 effect = 0;  // the first operator that changes something
+        bool variable = false;
         pending[count++] = size.first;
         while (count != 0) {
             const Node& node = p->nodes.data[pending[--count]];
@@ -34605,13 +34607,17 @@ static void check_unevaluated_effects(Sema* s) {
                         plain = t.kind == TypeKind::Pointer || is_arithmetic(t);
                     }
                 }
-                if (plain) {
-                    sema_report(s, node.tok, DiagSeverity::Warning, DiagCode::UnevaluatedEffect);
-                    break;
-                }
+                if (plain && effect == 0) effect = node.tok;
+            }
+            // (Of a variable-length array it is evaluated, "sizeof(*(n = 1, &array))".)
+            if (p->lang_c && node.kind == NodeKind::Name && node.ref != 0 && node.ref < p->decls.count && p->decls.data[node.ref].kind == DeclKind::Var) {
+                const QualType type = decl_type(s, node.ref, 0);
+                const Type t = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                variable = variable || (t.kind == TypeKind::Array && (t.flags & kTypeVariable));
             }
             for (u32 child = node.first; child != 0 && count < 16; child = p->nodes.data[child].next) pending[count++] = child;
         }
+        if (effect != 0 && !variable) sema_report(s, effect, DiagSeverity::Warning, DiagCode::UnevaluatedEffect);
     }
 }
 

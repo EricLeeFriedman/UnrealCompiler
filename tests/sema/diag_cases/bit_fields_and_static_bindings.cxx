@@ -57,3 +57,24 @@ void tuples(Tuple& tuple) {
     auto& [good] = tuple;
     auto [bad] = tuple;  // error
 }
+// A lambda in the initializer of the names themselves.
+void own_initializer(const Bits& object) {
+    const auto [low, flag, whole] = [&] {
+        int low = object.low;
+        return Bits{low, true, low};
+    }();
+    auto [first, second, third](object.flag ? object : [&] {
+        int first = 1;
+        return Bits{first, true, first};
+    }());
+    for (auto [one, two, three] : *[&] {
+             static Bits rows[1][2];
+             int one = 0;
+             return &rows[one];
+         }()) {
+        [&] { return three; }();
+        [&] { return one; }();  // error
+    }
+    [&] { return low + whole; }();
+    [&] { return first; }();  // error
+}

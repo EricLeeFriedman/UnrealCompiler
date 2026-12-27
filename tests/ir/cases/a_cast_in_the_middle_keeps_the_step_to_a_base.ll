@@ -3,29 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?d@@3UD@@A" = dso_local global [12 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00", align 4
 
-define internal void @"global.init.0"() {
-L0:
-  store i32 1, ptr @"?ds@@3PAUD@@A", align 4
-  %t0 = getelementptr inbounds i8, ptr @"?ds@@3PAUD@@A", i64 4
-  store i32 2, ptr %t0, align 4
-  %t1 = getelementptr inbounds i8, ptr @"?ds@@3PAUD@@A", i64 8
-  store i32 3, ptr %t1, align 4
-  %t2 = getelementptr inbounds i8, ptr @"?ds@@3PAUD@@A", i64 12
-  store i32 1, ptr %t2, align 4
-  %t3 = getelementptr inbounds i8, ptr %t2, i64 4
-  store i32 2, ptr %t3, align 4
-  %t4 = getelementptr inbounds i8, ptr %t2, i64 8
-  store i32 3, ptr %t4, align 4
-  %t5 = getelementptr inbounds i8, ptr @"?ds@@3PAUD@@A", i64 24
-  store i32 1, ptr %t5, align 4
-  %t6 = getelementptr inbounds i8, ptr %t5, i64 4
-  store i32 2, ptr %t6, align 4
-  %t7 = getelementptr inbounds i8, ptr %t5, i64 8
-  store i32 3, ptr %t7, align 4
-  ret void
-}
-
-@"?ds@@3PAUD@@A" = dso_local global [36 x i8] zeroinitializer, align 4
+@"?ds@@3PAUD@@A" = dso_local global [36 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00", align 4
 
 @"?p@@3PEAUB@@EA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?d@@3UD@@A", i64 4) }>, align 8
 
@@ -80,12 +58,4 @@ L0:
   %t36 = add nsw i32 %t33, %t35
   ret i32 %t36
 }
-
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 

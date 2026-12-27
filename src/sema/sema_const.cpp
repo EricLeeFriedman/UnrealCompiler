@@ -5893,7 +5893,7 @@ static bool fill_array(Eval* e, QualType array, const Node& in, u32 object, u32 
     Sema* s = e->s;
     const Parser* p = s->p;
     const Type c = canonical_type(s, array);
-    if (c.kind != TypeKind::Array || depth > 16) return fail(e, Why::Call);
+    if (c.kind != TypeKind::Array || depth > 128) return fail(e, Why::Call);
     u32 stride = slot_count(s, c.a, 0);
     bool rows = canonical_type(s, c.a).kind == TypeKind::Array;
     u64 have = 0;
@@ -7301,6 +7301,19 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
                 offset += slots;
                 continue;
             }
+            if (kind == TypeKind::Array) {
+                // ("int a[3]{f(2)};", or "char s[4] = "ab";".)
+                Eval in_class = *e;
+                enter_default_member(&in_class, layout->inst, field, e->braces != 0 ? closing_brace(s, e->braces) : 0);
+                const bool listed = p->nodes.data[init].kind == NodeKind::InitList;
+                u32 given = listed ? p->nodes.data[init].first : init;
+                if (!(listed ? fill_slots_of(&in_class, ft, object, at + offset, init, &given, depth + 1) : fill_slots(&in_class, ft, object, at + offset, &given, false, depth + 1)) || given != 0) {
+                    return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+                }
+                if (is_union) break;
+                offset += slots;
+                continue;
+            }
             if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return fail(e, Why::Call);
             const Node in = p->nodes.data[init];
             const bool direct = direct_initialized(s, init);
@@ -7313,7 +7326,11 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
             enter_default_member(&in_class, layout->inst, field, e->braces != 0 ? closing_brace(s, e->braces) : 0);
             if (init != 0 && !eval(&in_class, init, &v, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
             Value converted = {};
-            const bool ok = scalar_value(e, v, init, ft, direct, &converted, depth + 1);
+            bool ok = scalar_value(&in_class, v, init, ft, direct, &converted, depth + 1);
+            if (!ok && kind == TypeKind::Pointer && v.object != 0 && !is_record_value(s, v) && !loses_class(s, ft, v)) {
+                converted = v;  // (an address the evaluator holds)
+                ok = true;
+            }
             u64 have = 0;
             Value* cells = block_slots(e, object, &have);
             if (!ok || cells == nullptr || at + offset >= have) return fail(e, Why::Call);
@@ -7457,6 +7474,22 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
                 if (!fill_array_pack(e, p->nodes.data[*item], c.a, count, object, at, &index, depth + 1)) return false;
                 *item = p->nodes.data[*item].next;
                 i = static_cast<u32>(index) - 1;  // (the loop steps past the last)
+                continue;
+            }
+            if (*item != 0 && p->nodes.data[*item].kind == NodeKind::Pack) {
+                // ("{P(sizeof(T))...}" of objects, or of arrays: one for each of the packs' elements.)
+                const Node& pack = p->nodes.data[*item];
+                Opened o = {};
+                if (!open_packs(e, pack.first, pack.tok, &o) || o.count > count - i) return fail(e, Why::Call);
+                for (u32 k = 0; k < o.count; ++k) {
+                    u32 pattern = pack.first;
+                    if (!pack_step_begin(e, o, k)) return fail(e, Why::Call);
+                    const bool filled = fill_slots(e, c.a, object, at + (i + k) * each, &pattern, false, depth + 1);
+                    pack_step_end(e, o);
+                    if (!filled || pattern != 0) return fail(e, Why::Call);
+                }
+                *item = pack.next;
+                i += o.count - 1;  // (the loop steps past the last; of no elements, back to this one)
                 continue;
             }
             if (!fill_slots(e, c.a, object, at + i * each, item, false, depth + 1)) return false;
@@ -7913,7 +7946,7 @@ static bool lists_array(Eval* e, QualType element, u32 node, Value* out, u32 dep
     }
     const u32 length = items * 2;
     Cells* cells = e->cells;
-    if (cells == nullptr || depth > 16 || slot_count(s, element, 0) != 2 || u64{cells->count} + length + 1 > cells->cap) return fail(e, Why::Call);
+    if (cells == nullptr || depth > 128 || slot_count(s, element, 0) != 2 || u64{cells->count} + length + 1 > cells->cap) return fail(e, Why::Call);
     const u32 base = cells->count;
     cells->data[base] = make_value(length, 64, true);
     cells->count += length + 1;
@@ -8123,7 +8156,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, u32 site, Value* o
     }
     if (init != 0 && (in.kind == NodeKind::InitList || (vector && in.kind == NodeKind::ParenInit)) && (vector || filled_aggregate(s, type))) {
         // "{a, b}" of an aggregate: its members from those.
-        return aggregate_object(e, canonical(s, type) & ~kQualMask, init, in.first, out, depth);
+        return aggregate_object(e, canonical(s, type) & ~kQualMask, list_node != 0 ? list_node : init, in.first, out, depth);
     }
     if (list_node != 0 || init == 0) {
         bool taken = false;
@@ -14304,7 +14337,9 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
         }
         QualType type = decl_type(s, decl, inst);
         const Type tc = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-        made_by_default = is_constexpr && tc.kind == TypeKind::Record;
+        // (Or an array of them, "constexpr Part Parts[4];".)
+        const QualType element = tc.kind == TypeKind::Array && !(tc.flags & kTypeIncomplete) ? innermost_element(s, type) : 0;
+        made_by_default = is_constexpr && (tc.kind == TypeKind::Record || (element != 0 && !is_unresolved(s, element) && canonical_type(s, element).kind == TypeKind::Record));
         if (!made_by_default && tc.kind == TypeKind::Record) {
             // (Or of a class that holds nothing, "static const tracked_t tracked;" as asio
             // declares it for MSVC: copying it reads nothing, so a constant may.)
@@ -14409,7 +14444,7 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
                     v.object = at;
                 }
                 reason = ok ? Why::None : e.why == Why::None ? Why::Constant : e.why;
-            } else if (kind == TypeKind::Array && (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && !(array.flags & kTypeIncomplete) && !is_unresolved(s, array.a) &&
+            } else if (kind == TypeKind::Array && (init == 0 || in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && !(array.flags & kTypeIncomplete) && !is_unresolved(s, array.a) &&
                        canonical_type(s, innermost_element(s, array.a)).kind == TypeKind::Record) {
                 // An array of objects, "static inline constexpr FRigVMCompiledInFunctionArgument
                 // RigVMFunctionParameters_Execute[] = { { .Name = TEXT("Item"), ... }, ... };": its
@@ -16133,7 +16168,9 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     TypeKind kind = canonical_type(s, record).kind;
     // (Or an array of them from a list, "static constexpr FPoolDesc AllPoolDesc[N] = {
     // MakePoolDesc<64>(224), ...}": its elements' bytes too.)
-    bool array = kind == TypeKind::Array && d.init != 0 && (s->p->nodes.data[d.init].kind == NodeKind::InitList || s->p->nodes.data[d.init].kind == NodeKind::ParenInit);
+    // (Or one of objects given nothing, "constexpr Part Parts[4];": each made by its default constructor.)
+    const TypeKind of = kind == TypeKind::Array && !is_unresolved(s, innermost_element(s, record)) ? canonical_type(s, innermost_element(s, record)).kind : TypeKind::None;
+    bool array = d.init != 0 ? kind == TypeKind::Array && (s->p->nodes.data[d.init].kind == NodeKind::InitList || s->p->nodes.data[d.init].kind == NodeKind::ParenInit) : of == TypeKind::Record;
     if (kind != TypeKind::Record && kind != TypeKind::Vector && !array) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
@@ -16147,7 +16184,7 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
     e.named_at = d.tok;
     Value v = {};
-    bool ok = array ? aggregate_object(&e, record, d.init, s->p->nodes.data[d.init].first, &v, 1)
+    bool ok = array ? aggregate_object(&e, record, d.init, d.init != 0 ? s->p->nodes.data[d.init].first : 0, &v, 1)
                     : local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && (canonical(s, v.type) & ~kQualMask) == record;
     ok = ok && all_deleted(&e, v);
     u64 have = 0;

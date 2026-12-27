@@ -6482,6 +6482,7 @@ static bool calls_something(const Parser* p, u32 node, u32 depth) {
     switch (n.kind) {
         case NodeKind::Call: case NodeKind::Construct: return true;
         case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Binary: case NodeKind::Conditional: case NodeKind::Member:
+        case NodeKind::InitList: case NodeKind::ParenInit: case NodeKind::Designator: case NodeKind::Subscript:
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                 if (calls_something(p, child, depth + 1)) return true;
             }
@@ -7920,10 +7921,12 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     // LocalNetAnalyticsMap)": its bytes in each thread's copy from the start, its ending registered
     // the first time through in that thread.)
     StaticMaking making = {};
-    bool destroyed = !ok && needs_destruction(s, type, 0);
+    // (A constexpr one is ended while compiling, as every constexpr variable is: nothing of it is left to run.)
+    const bool ends = needs_destruction(s, type, 0) && !has_specifier(s, decl, Kw::constexpr_);
+    bool destroyed = !ok && ends;
     u64 flexible = flexible_extra(s, type, d.init);
     if (!ok && !reference && (d.init != 0 || tables_only || c.kind == TypeKind::Record) && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || c.kind == TypeKind::Vector || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
-        sema_size_align(s, type, &size, &align, &why) && (destroyed || !needs_destruction(s, type, 0))) {
+        sema_size_align(s, type, &size, &align, &why) && (destroyed || !ends)) {
         size += flexible;
         QualType element = c.kind == TypeKind::Array ? canonical(s, c.a) : canonical(s, type);
         is_constant = !destroyed && (((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_)) && !has_mutable_member(s, type, 0);
@@ -9928,13 +9931,13 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // (A const vector from its elements in braces, "static const __m128 STBIR_ones = {1.0f,
             // 1.0f, 1.0f, 1.0f};" in stb_image_resize2: the variable itself, as such an object is.)
             bool vector_list = sc.kind == kVector && init_kind == NodeKind::InitList && p->scopes.data[d.scope].kind == ScopeKind::Namespace;
-            if (((!number && (layout != nullptr || is_array) && (d.init != 0 || layout != nullptr) && has_specifier(s, decl, Kw::constexpr_)) || vector_list) &&
+            if (((!number && (layout != nullptr || is_array) && has_specifier(s, decl, Kw::constexpr_)) || vector_list) &&
                 !decl_is_dependent(s, decl)) {
                 // An object or an array: the variable itself, which its address and references
                 // name (a constexpr static member is inline: each object file that uses it
                 // defines it). Made when the program starts, with the function that names it.
                 // (An object with no initializer, "inline constexpr struct FTag {...} Tag;", is
-                // made by its default constructor.)
+                // made by its default constructor, and so is each of an array.)
                 if (!made_at_start(e, decl, 0, declared)) return fail(e, "a constant object that is not made when the program starts");
                 Str global = mangled(e, decl, 0);
                 if (global.len == 0) return fail(e, "a variable with no mangled name yet");
@@ -25824,6 +25827,47 @@ static bool list_makes_referred(Emit* e, u32 first, QualType referred) {
     return ((canonical(s, from.a) ^ canonical(s, to.a)) & ~kQualMask) != 0;
 }
 
+static bool holds_lambda(const Parser* p, u32 node, u32 depth);
+
+// A constexpr variable of a block that is an object, an array or a pointer, whose initializer calls a function or a constructor: its value,
+// worked out while compiling, is copied into it. (Run in the program, the function would find is_constant_evaluated() false.) False where
+// it is none of that, or its value is not told: made as any other then.
+static bool constant_local(Emit* e, u32 decl, QualType type) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    const u32 init = p->decls.data[decl].init;
+    if ((c.kind != TypeKind::Record && c.kind != TypeKind::Array && c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer) || p->lang_c || !has_specifier(s, decl, Kw::constexpr_)) {
+        return false;
+    }
+    QualType element = canonical(s, type) & ~kQualMask;
+    while (canonical_type(s, element).kind == TypeKind::Array) element = canonical(s, canonical_type(s, element).a) & ~kQualMask;
+    const RecordLayout* layout = canonical_type(s, element).kind == TypeKind::Record ? plain_layout(s, element) : nullptr;
+    // (A class's own code may ask as well: its constructor, or a member's initializer of an aggregate. An empty one has nothing to copy.)
+    if (layout != nullptr ? (layout->flags & kLayoutEmpty) != 0 : !calls_something(p, init, 0)) return false;
+    if (holds_lambda(p, init, 0)) return false;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, type, &size, &align, &why)) return false;
+    Str text = {};
+    const bool made = constant_value_text(e, true, canonical(s, type) & ~kQualMask, decl, e->inst, size, false, &text, nullptr);
+    e->why = nullptr;
+    if (made) {
+        Module* m = e->m;
+        const u32 index = m->static_definitions.count;
+        const u64 at = arena_pos(m->scratch);
+        putf(m->scratch, "@.const.%u = private unnamed_addr constant ", index);
+        put(m->scratch, text);
+        putf(m->scratch, ", align %u\n\n", align);
+        m->static_definitions.push(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
+        m->uses_memcpy = true;
+        ensure_block(e);
+        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %%v%u, ptr align %u @.const.%u, i64 %llu, i1 false)\n", align, decl, align, index, static_cast<unsigned long long>(size));
+    }
+    return made;
+}
+
 void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -26055,6 +26099,9 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %%v%u, ptr align %u %.*s, i64 %u, i1 false)\n", align, decl, align, S(made.text), size);
         flush_temps(e);
         return;
+    }
+    if (!made_now && constant_local(e, decl, type)) {
+        return;  // (Nor is it ended in the program: that is worked out too.)
     }
     if (canonical_type(s, type).kind == TypeKind::Record) {
         // An object: made by the constructor chosen for what is written, if any is.
@@ -37490,7 +37537,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     bool reference = is_reference(s, held);
     bool constant_made = false;
     if (!reference) {
-        bool destroyed = needs_destruction(s, held, 0);
+        bool destroyed = needs_destruction(s, held, 0) && !has_specifier(s, var, Kw::constexpr_);  // (that is ended while compiling)
         const Type hc = canonical_type(s, held);
         QualType element = hc.kind == TypeKind::Array ? canonical(s, hc.a) : canonical(s, type);
         bool is_constant = !destroyed && ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 && !has_mutable_member(s, held, 0);

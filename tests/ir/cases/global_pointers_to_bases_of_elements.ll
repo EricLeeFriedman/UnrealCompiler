@@ -1,50 +1,11 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
+@"?table@@3PAUBoth@@A" = dso_local global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00", align 4
+
+@"?rows@@3PAY01UBoth@@A" = dso_local global [48 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00", align 4
+
 define internal void @"global.init.0"() {
-L0:
-  store i32 1, ptr @"?table@@3PAUBoth@@A", align 4
-  %t0 = getelementptr inbounds i8, ptr @"?table@@3PAUBoth@@A", i64 4
-  store i32 2, ptr %t0, align 4
-  %t1 = getelementptr inbounds i8, ptr @"?table@@3PAUBoth@@A", i64 8
-  store i32 3, ptr %t1, align 4
-  %t2 = getelementptr inbounds i8, ptr @"?table@@3PAUBoth@@A", i64 12
-  store i32 1, ptr %t2, align 4
-  %t3 = getelementptr inbounds i8, ptr %t2, i64 4
-  store i32 2, ptr %t3, align 4
-  %t4 = getelementptr inbounds i8, ptr %t2, i64 8
-  store i32 3, ptr %t4, align 4
-  ret void
-}
-
-@"?table@@3PAUBoth@@A" = dso_local global [24 x i8] zeroinitializer, align 4
-
-define internal void @"global.init.1"() {
-L0:
-  %m0 = alloca [8 x i8], align 8
-  store i64 0, ptr %m0, align 8
-  br label %L1
-L1:
-  %t0 = load i64, ptr %m0, align 8
-  %t1 = icmp ult i64 %t0, 4
-  br i1 %t1, label %L2, label %L3
-L2:
-  %t2 = getelementptr inbounds [12 x i8], ptr @"?rows@@3PAY01UBoth@@A", i64 %t0
-  store i32 1, ptr %t2, align 4
-  %t3 = getelementptr inbounds i8, ptr %t2, i64 4
-  store i32 2, ptr %t3, align 4
-  %t4 = getelementptr inbounds i8, ptr %t2, i64 8
-  store i32 3, ptr %t4, align 4
-  %t5 = add i64 %t0, 1
-  store i64 %t5, ptr %m0, align 8
-  br label %L1
-L3:
-  ret void
-}
-
-@"?rows@@3PAY01UBoth@@A" = dso_local global [48 x i8] zeroinitializer, align 4
-
-define internal void @"global.init.2"() {
 L0:
   %t0 = call ptr @"??0Shared@@QEAA@XZ"(ptr @"?shared@@3UShared@@A", i32 1)
   ret void
@@ -52,7 +13,7 @@ L0:
 
 @"?shared@@3UShared@@A" = dso_local global [24 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.3"() {
+define internal void @"global.init.1"() {
 L0:
   %t0 = call ptr @"??0Shared@@QEAA@XZ"(ptr @"?many@@3PAUShared@@A", i32 1)
   %t1 = getelementptr inbounds i8, ptr @"?many@@3PAUShared@@A", i64 24
@@ -70,7 +31,7 @@ L0:
 
 @"?list@@3PAPEAUSecond@@A" = dso_local global <{ ptr, ptr, ptr }> <{ ptr getelementptr (i8, ptr @"?table@@3PAUBoth@@A", i64 16), ptr getelementptr (i8, ptr @"?rows@@3PAY01UBoth@@A", i64 28), ptr getelementptr (i8, ptr @"?rows@@3PAY01UBoth@@A", i64 40) }>, align 8
 
-define internal void @"global.init.4"() {
+define internal void @"global.init.2"() {
 L0:
   %m0 = alloca [8 x i8], align 8
   store ptr null, ptr %m0, align 8
@@ -92,7 +53,7 @@ L2:
 
 @"?of_virtual@@3PEAUSecond@@EA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.5"() {
+define internal void @"global.init.3"() {
 L0:
   %m0 = alloca [8 x i8], align 8
   %t0 = sext i32 1 to i64
@@ -234,8 +195,6 @@ L0:
   call void @"global.init.1"()
   call void @"global.init.2"()
   call void @"global.init.3"()
-  call void @"global.init.4"()
-  call void @"global.init.5"()
   ret void
 }
 

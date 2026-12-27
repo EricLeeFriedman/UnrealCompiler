@@ -17363,6 +17363,48 @@ static bool declared_imported(Sema* s, u32 decl) {
     return false;
 }
 
+// "dllexport", "dllimport" and "__declspec(thread)" on what cannot have them: a thing other files cannot name, a local that
+// does not live as long as the program, and a definition of what is imported.
+static void check_declspec_storage(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Function) || d.tok < 2 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend)) ||
+        (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
+    bool imported = false;
+    bool exported = false;
+    bool thread = false;
+    bool inlined = false;
+    for (u32 t = d.tok, steps = 0; t > 1 && steps < 48; ++steps) {
+        --t;
+        const PpToken& word = tok_at(s, t);
+        if (word.kind == Tok::Semi || word.kind == Tok::LBrace || word.kind == Tok::RBrace) break;
+        // (Of a class named in the declaration, "class __declspec(dllimport) Foo* p;", not of what is declared.)
+        const Kw kw = kw_at(s, t);
+        if (kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_) return;
+        inlined = inlined || kw == Kw::inline_;
+        if (word.kind != Tok::Identifier) continue;
+        const Str text = ident_text(s, word.ident);
+        imported = imported || str_eq(text, str_lit("dllimport"));
+        exported = exported || str_eq(text, str_lit("dllexport"));
+        inlined = inlined || str_eq(text, str_lit("__forceinline")) || str_eq(text, str_lit("__inline")) || str_eq(text, str_lit("__inline__"));
+        thread = thread || (str_eq(text, str_lit("thread")) && tok_is(s, t - 1, Tok::LParen) && kw_at(s, t - 2) == Kw::declspec);
+    }
+    if (!imported && !exported && !thread) return;
+    const ScopeKind home = p->scopes.data[d.scope].kind;
+    const bool local = home != ScopeKind::Namespace && home != ScopeKind::Class;
+    const bool is_static = has_specifier(s, decl, Kw::static_);
+    if (thread && d.kind == DeclKind::Var && local && !is_static && !has_specifier(s, decl, Kw::extern_)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeclspecStorage);
+        return;
+    }
+    if (!imported && !exported) return;
+    if ((d.kind == DeclKind::Var && local && !has_specifier(s, decl, Kw::extern_)) || (home == ScopeKind::Namespace && is_static) ||
+        // (A definition of what is imported; not where an earlier declaration says what it is, or it may be inlined.)
+        (imported && !exported && !inlined && d.init != 0 && d.prev_named == 0 && home == ScopeKind::Namespace && !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_))) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeclspecStorage);
+    }
+}
+
 // A constexpr variable given the address of a variable or function that is imported from a DLL,
 // "constexpr int* p = &imported;": the address is only known when the program is loaded, so it
 // is no constant ([expr.const]; clang-cl and MinGW both say so).
@@ -37219,6 +37261,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     const Checked checked = decls_to_check(s, arena);
     for (u32 decl : checked.decls) check_constexpr_variable(s, decl);
     for (u32 decl : checked.decls) check_constexpr_import(s, decl);
+    for (u32 decl : checked.decls) check_declspec_storage(s, decl);
     for (u32 decl : checked.decls) check_function_statements(s, decl);
     if ((s->options.warnings_more & kMoreDeprecatedVolatile) && !p->lang_c) {
         for (u32 decl : checked.decls) check_volatile_signature(s, decl);

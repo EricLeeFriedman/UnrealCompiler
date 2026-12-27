@@ -29,3 +29,5 @@ int members(Holder h, Holder* p) { return sizeof(h.m = 3) // error
     + sizeof(p->m++); } // error
 template <class T> int in_template(int a) { return sizeof(a++); } // error
 int use_template = in_template<int>(1);
+template <class T> int has_step(T t) { return sizeof(t++) + sizeof(++t); }
+int use_has_step = has_step(1);

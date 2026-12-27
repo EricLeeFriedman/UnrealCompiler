@@ -2412,6 +2412,8 @@ static void check_unevaluated_operand(BugWalk* w, const Node& size) {
         if ((step || node.kind == NodeKind::Assign) && node.first != 0 && written_here(p, node.tok)) {
             const Type t = value_type(w, node.first);
             if (t.kind == TypeKind::Pointer || t.kind == TypeKind::Builtin) {
+                // (In a template "sizeof(t++)" of a "T t" asks whether T has that operator, and is no mistake.)
+                if (w->t->body_inst != 0 && !surely_independent(s, size.first, 0)) return;
                 sema_report(s, node.tok, DiagSeverity::Warning, DiagCode::UnevaluatedEffect);
                 return;
             }

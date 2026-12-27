@@ -304,12 +304,37 @@ static char** make_argv(Arena* arena, const SpawnDesc& desc) {
     return argv;
 }
 
+// This process's environment with `vars` over it; the environment itself if there are none.
+static char** make_environment(Arena* arena, Slice<SpawnVar> vars) {
+    if (vars.count == 0) return environ;
+    u64 have = 0;
+    while (environ[have]) ++have;
+    char** out = push_array<char*>(arena, have + vars.count + 1);
+    u64 count = 0;
+    for (u64 i = 0; i < have; ++i) {
+        bool replaced = false;
+        for (SpawnVar v : vars) replaced |= std::strncmp(environ[i], v.name.data, v.name.len) == 0 && environ[i][v.name.len] == '=';
+        if (!replaced) out[count++] = environ[i];
+    }
+    for (SpawnVar v : vars) {
+        char* text = push_array<char>(arena, v.name.len + v.value.len + 2);
+        std::memcpy(text, v.name.data, v.name.len);
+        text[v.name.len] = '=';
+        if (v.value.len != 0) std::memcpy(text + v.name.len + 1, v.value.data, v.value.len);
+        text[v.name.len + 1 + v.value.len] = 0;
+        out[count++] = text;
+    }
+    out[count] = nullptr;
+    return out;
+}
+
 SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc) {
     SpawnResult result = {};
     result.exit_code = -1;
     Temp temp = temp_begin(arena);
 
     char** argv = make_argv(arena, desc);
+    char** environment = make_environment(arena, desc.environment);
     const char* cwd = desc.working_dir.len ? push_str(arena, desc.working_dir).data : nullptr;
 
     int fds[2] = {-1, -1};
@@ -330,7 +355,7 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
         posix_spawn_file_actions_adddup2(&actions, fds[1], 2);
     }
     if (cwd) posix_spawn_file_actions_addchdir_np(&actions, cwd);
-    int rc = posix_spawn(&pid, argv[0], &actions, nullptr, argv, environ);
+    int rc = posix_spawn(&pid, argv[0], &actions, nullptr, argv, environment);
     posix_spawn_file_actions_destroy(&actions);
     heap_allow_end();
     if (fds[1] >= 0) close(fds[1]);

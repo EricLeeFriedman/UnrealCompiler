@@ -71,6 +71,10 @@ after each and a rollback.
 `UnrealEditor`), so the first build with it compiles everything once, and switching back and
 forth with your usual compiler afterwards only relinks.
 
+For a CMake project, see [docs/ninja.md](docs/ninja.md). To connect any other build system, see
+[docs/build-systems.md](docs/build-systems.md): it defines what the compiler and the build scheduler take, with a
+complete example.
+
 ## Layout
 
 | Path | What lives there |
@@ -78,7 +82,7 @@ forth with your usual compiler afterwards only relinks.
 | `src/` | The compiler, build scheduler and driver |
 | `src/base/` | Arenas, arrays, hash tables and the other building blocks ([docs/memory.md](docs/memory.md)) |
 | `src/server/` | The driver UBT runs (`ucc.exe` under `Compiler=Ucc`, `clang-cl.exe` in the drop-in toolchain) ([docs/driver.md](docs/driver.md)) |
-| `src/exec/` | The build scheduler (`ucc-build`): runs the whole action list of a UBT build ([docs/build-scheduler.md](docs/build-scheduler.md)), or a CMake project's `build.ninja` (`ucc-ninja`, [docs/ninja.md](docs/ninja.md)) |
+| `src/exec/` | The build scheduler (`ucc-build`): runs a whole build that any build system planned ([docs/build-systems.md](docs/build-systems.md)), such as UBT's ([docs/build-scheduler.md](docs/build-scheduler.md)), or a CMake project's `build.ninja` (`ucc-ninja`, [docs/ninja.md](docs/ninja.md)) |
 | `src/lex/` | The lexer |
 | `tools/lex/` | Compares our lexer with clang's on engine source |
 | `src/pp/` | The preprocessor |

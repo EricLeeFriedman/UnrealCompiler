@@ -141,6 +141,13 @@ UC_ASSERT_PLAIN_DATA(Spawner);
 
 bool spawner_init(Spawner* spawner);
 
+// A variable for a child process, over what this process's environment has.
+struct SpawnVar {
+    Str name;
+    Str value;
+};
+UC_ASSERT_PLAIN_DATA(SpawnVar);
+
 struct SpawnDesc {
     Str command_path;  // the executable, as a full path
     Str arguments;     // a command line without the program name, quoted the Windows way
@@ -149,6 +156,7 @@ struct SpawnDesc {
     // True: the child shares this process's stdin, stdout and stderr, and nothing is captured.
     bool inherit_stdio;
     bool below_normal_priority;
+    Slice<SpawnVar> environment;  // on top of this process's environment, which the child has in any case
 };
 
 struct SpawnResult {

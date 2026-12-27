@@ -415,6 +415,54 @@ static wchar_t* spawn_command_line(Arena* arena, const SpawnDesc& desc, OsStr* p
     return command;
 }
 
+static bool same_name(const wchar_t* entry, OsStr name) {
+    u32 i = 0;
+    while (i < name.len && entry[i] != 0 && towupper(entry[i]) == towupper(name.ptr[i])) ++i;
+    return i == name.len && entry[i] == L'=';
+}
+
+// This process's environment with `vars` over it, as CreateProcessW takes it (with CREATE_UNICODE_ENVIRONMENT):
+// NAME=value strings, each with its NUL, and a NUL after the last. Null, which has the child inherit ours, if there are
+// no variables.
+static wchar_t* make_environment(Arena* arena, Slice<SpawnVar> vars) {
+    if (vars.count == 0) return nullptr;
+    wchar_t* ours = GetEnvironmentStringsW();
+    if (!ours) return nullptr;
+    u64 size = 0;
+    while (ours[size] != 0) size += wcslen(ours + size) + 1;
+    OsStr* names = push_array<OsStr>(arena, vars.count);
+    OsStr* values = push_array<OsStr>(arena, vars.count);
+    u64 room = size + 2;
+    for (u64 i = 0; i < vars.count; ++i) {
+        names[i] = wide(arena, vars.data[i].name);
+        values[i] = wide(arena, vars.data[i].value);
+        room += u64{names[i].len} + values[i].len + 2;
+    }
+    wchar_t* out = push_array<wchar_t>(arena, room);
+    u64 at = 0;
+    for (u64 from = 0; from < size;) {
+        const u64 n = wcslen(ours + from) + 1;
+        bool replaced = false;
+        for (u64 i = 0; i < vars.count; ++i) replaced |= same_name(ours + from, names[i]);
+        if (!replaced) {
+            std::memcpy(out + at, ours + from, n * sizeof(wchar_t));
+            at += n;
+        }
+        from += n;
+    }
+    FreeEnvironmentStringsW(ours);
+    for (u64 i = 0; i < vars.count; ++i) {
+        std::memcpy(out + at, names[i].ptr, names[i].len * sizeof(wchar_t));
+        at += names[i].len;
+        out[at++] = L'=';
+        std::memcpy(out + at, values[i].ptr, values[i].len * sizeof(wchar_t));
+        at += values[i].len;
+        out[at++] = 0;
+    }
+    out[at] = 0;
+    return out;
+}
+
 // Starts the command, suspended, with `input` as its stdin and `output` as its stdout and stderr, both
 // inheritable. 0, or why not. `arena` holds temporaries.
 static DWORD start_captured(Spawner* spawner, Arena* arena, const SpawnDesc& desc, HANDLE input, HANDLE output, PROCESS_INFORMATION* process) {
@@ -447,8 +495,8 @@ static DWORD start_captured(Spawner* spawner, Arena* arena, const SpawnDesc& des
         // without a console would open a window without CREATE_NO_WINDOW; from one with, it would
         // get a console of its own with it, which is another process (conhost.exe) for each.
         DWORD flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | (spawner->console ? 0 : CREATE_NO_WINDOW) |
-                      (desc.below_normal_priority ? BELOW_NORMAL_PRIORITY_CLASS : 0);
-        created = CreateProcessW(program.ptr, command, nullptr, nullptr, TRUE, flags, nullptr, cwd,
+                      (desc.below_normal_priority ? BELOW_NORMAL_PRIORITY_CLASS : 0) | CREATE_UNICODE_ENVIRONMENT;
+        created = CreateProcessW(program.ptr, command, nullptr, nullptr, TRUE, flags, make_environment(arena, desc.environment), cwd,
                                  &startup.StartupInfo, process) != 0;
     }
     DWORD error = created ? 0 : GetLastError();
@@ -483,10 +531,10 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
         OsStr program = {};
         wchar_t* command = spawn_command_line(arena, desc, &program);
         const wchar_t* cwd = desc.working_dir.len ? wide(arena, desc.working_dir).ptr : nullptr;
-        DWORD priority = desc.below_normal_priority ? BELOW_NORMAL_PRIORITY_CLASS : 0;
+        DWORD flags = (desc.below_normal_priority ? BELOW_NORMAL_PRIORITY_CLASS : 0) | CREATE_UNICODE_ENVIRONMENT;
         STARTUPINFOW startup = {};
         startup.cb = sizeof(startup);
-        if (!CreateProcessW(program.ptr, command, nullptr, nullptr, TRUE, priority, nullptr, cwd, &startup, &process)) {
+        if (!CreateProcessW(program.ptr, command, nullptr, nullptr, TRUE, flags, make_environment(arena, desc.environment), cwd, &startup, &process)) {
             result.os_error = GetLastError();
             temp_end(temp);
             return result;

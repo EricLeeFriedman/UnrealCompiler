@@ -236,6 +236,8 @@ bool json_bool(JsonReader* r, bool* out) {
     return fail(r, "expected true or false");
 }
 
+bool json_is_string(JsonReader* r) { return !r->error && peek(r) == '"'; }
+
 bool json_null(JsonReader* r) {
     if (r->error) return false;
     return peek(r) == 'n' && match_word(r, str_lit("null"));

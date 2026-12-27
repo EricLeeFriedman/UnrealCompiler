@@ -3,6 +3,7 @@
 `ucc-ninja` runs a `build.ninja`, the build file that CMake and other generators write for
 [Ninja](https://ninja-build.org), with the scheduler of [`ucc-build`](build-scheduler.md). It takes
 Ninja's command line, so whatever runs Ninja can run it instead. Neither CMake nor the project changes.
+For a build system that cannot write a `build.ninja`, see [build-systems.md](build-systems.md).
 
 The gain over Ninja is what `ucc-build` has over Unreal Build Tool's executor: the whole build is known
 before the first command starts.

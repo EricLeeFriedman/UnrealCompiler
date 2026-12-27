@@ -1,13 +1,13 @@
 // ucc-build: the build scheduler.
 //
-// Unreal Build Tool decides what a build has to do; this program does it. UBT is asked to write
-// its outdated actions to a file instead of running them (-WriteOutdatedActions), and ucc-build
-// reads that file, so it knows the whole build before the first process starts: every compile
+// A build system decides what a build has to do; this program does it. The build system writes a
+// build plan (docs/build-systems.md), or, for Unreal Build Tool, the file its -WriteOutdatedActions
+// makes. ucc-build reads that, so it knows the whole build before the first process starts: every compile
 // with its settings, every dependency between actions. It groups the translation units that are
 // compiled with identical settings, finds each one's precompiled header, and runs the actions
 // in one process, the ones the most work is waiting on first.
 //
-// Every action is run as the command UBT wrote, which is the fallback compiler (clang-cl or
+// Every action is run as the command the build system wrote, which is the fallback compiler (clang-cl or
 // cl) for compiles. With --frontend, clang-cl compiles go to ucc-shim instead, which compiles
 // each C++ file with our frontend and hands the rest to that clang-cl (docs/packaging.md).
 #include "base/arena.h"
@@ -16,6 +16,7 @@
 #include "exec/history.h"
 #include "exec/our_compilers.h"
 #include "exec/pch_images.h"
+#include "exec/plan.h"
 #include "exec/report.h"
 #include "exec/run.h"
 #include "exec/sys.h"
@@ -31,14 +32,16 @@ namespace uc::exec {
 using ucc::errf;
 
 static const char kUsage[] =
-    "ucc-build: runs the actions of an Unreal Build Tool build\n"
+    "ucc-build: runs the commands of a build, planned by any build system\n"
     "\n"
+    "  ucc-build run [options] <plan.json>\n"
+    "      Run the actions in a build plan (docs/build-systems.md), or in a file written by\n"
+    "      Unreal Build Tool's -WriteOutdatedActions=<file>.\n"
+    "  ucc-build analyze [options] <plan.json>\n"
+    "      Describe the actions without running them. For a build plan, also look for mistakes in it,\n"
+    "      such as a missing dependency, and exit with 1 if there are any.\n"
     "  ucc-build ubt [options] -- <UnrealBuildTool> <its arguments>\n"
-    "      Run UBT to plan the build, then run the actions it planned.\n"
-    "  ucc-build run [options] <actions.json>\n"
-    "      Run the actions in a file written by UBT's -WriteOutdatedActions=<file>.\n"
-    "  ucc-build analyze [options] <actions.json>\n"
-    "      Describe the actions without running them.\n"
+    "      Run Unreal Build Tool to plan the build, then run the actions it planned.\n"
     "\n"
     "options:\n"
     "  --jobs <n>         actions to run at once (default: one per physical core, and more while\n"
@@ -48,8 +51,8 @@ static const char kUsage[] =
     "  --cpu-target <p>   start more while the CPU is less than p% busy (default 100)\n"
     "  --memory-limit <p> start nothing new while p% of memory is in use (default 90, 100 = never hold)\n"
     "  --stop-on-error    start nothing new after the first failure\n"
-    "  --no-pch-debug-info  run PCH compiles exactly as UBT wrote them\n"
-    "  --no-ispc-once     run ISPC's commands exactly as UBT wrote them: twice for each file\n"
+    "  --no-pch-debug-info  run PCH compiles exactly as planned\n"
+    "  --no-ispc-once     run ISPC's commands exactly as planned: twice for each file\n"
     "  --share-inline     compile each inline function once per DLL: our frontend's compiles of a\n"
     "                     link run in two halves with a share step between them (not with --uba)\n"
     "  --no-workers       start our compiler for every file; without, a large build that uses our\n"
@@ -60,7 +63,7 @@ static const char kUsage[] =
     "  --profile          with --report: our frontend's compiles record where their time went\n"
     "                     (preprocess, parse, sema and IR, LLVM, ...) in the report (docs/profiling.md)\n"
     "  --history <file>   schedule by the action times in this file, and add this run's to it\n"
-    "  --parent <pid>     end the build when this process ends, however it does (UBT's executor)\n"
+    "  --parent <pid>     end the build when this process ends, however it does\n"
     "  --quiet            print only failures and the summary\n"
     "  --uba <dir>        run as an Unreal Build Accelerator host with the UbaHost.dll in <dir>\n"
     "                     (Engine/Binaries/Win64/UnrealBuildAccelerator/x64), so agents on other\n"
@@ -78,6 +81,7 @@ static const char kUsage[] =
 
 struct Options {
     Str command;
+    Str refused;  // the argument parse_options could not take, if it was one
     Str actions_path;
     Str report_path;
     Str history_path;
@@ -116,6 +120,7 @@ static bool parse_options(Slice<Str> args, Options* options) {
     for (u64 i = 1; i < args.count; ++i) {
         Str arg = args[i];
         bool has_value = i + 1 < args.count;
+        options->refused = arg;
         if (str_eq(arg, str_lit("--"))) {
             if (!is_ubt) return false;
             options->ubt = Slice<Str>{args.data + i + 1, args.count - i - 1};
@@ -178,6 +183,7 @@ static bool parse_options(Slice<Str> args, Options* options) {
             return false;
         }
     }
+    options->refused = {};
     // The UBA options other than --uba mean nothing without it.
     bool uba_settings = options->uba.horde || options->uba.agents.len || options->uba.max_remote || options->uba.port ||
                         options->uba.root_dir.len || options->uba.crypto.len || options->uba.control;
@@ -190,6 +196,35 @@ static bool parse_options(Slice<Str> args, Options* options) {
 // owners (ucc::kCcShareOwners), so with three modules one copy in three is saved.
 static const u32 kShareMinCompiles = 3;
 
+// Reads the file at `path`, a build plan or UBT's actions, into `graph`. False, and said why, if that cannot be done.
+static bool load(Arena* arena, Graph* graph, Str path, bool* is_plan) {
+    Str json = {};
+    if (!file_read(arena, path, &json)) {
+        errf("ucc-build: cannot read %s\n", push_str(arena, path).data);
+        return false;
+    }
+    GraphError error = {};
+    *is_plan = plan_is(arena, json);
+    const Str cwd = str_from_cstr(ucc::os_to_utf8(arena, ucc::os_cwd(arena)));
+    if (*is_plan ? plan_load(graph, json, cwd, &error) : graph_load(graph, json, &error)) {
+        if (graph_link(graph, &error)) return true;
+    }
+    if (!error.in_text) {
+        errf("ucc-build: %s: %s (action %u)\n", push_str(arena, path).data, error.message, error.action);
+        return false;
+    }
+    u32 line = 1;
+    u64 start = 0;
+    for (u64 i = 0; i < error.offset; ++i) {
+        if (json.data[i] != '\n') continue;
+        ++line;
+        start = i + 1;
+    }
+    errf("ucc-build: %s is not a %s: %s at line %u, column %llu\n", push_str(arena, path).data, *is_plan ? "build plan" : "UBT action file",
+         error.message, line, static_cast<unsigned long long>(error.offset - start + 1));
+    return false;
+}
+
 // Loads, analyses and (unless only analysing) runs the actions in `path`. Returns the exit code.
 static int build(Arena* arena, const Options& options, Str path) {
     Graph* graph = push_struct_zero<Graph>(arena);
@@ -197,25 +232,11 @@ static int build(Arena* arena, const Options& options, Str path) {
         errf("ucc-build: could not reserve memory for the dependency graph\n");
         return 2;
     }
-    GraphError error = {};
-    {
-        Temp temp = temp_begin(arena);
-        Str json = {};
-        bool ok = file_read(arena, path, &json);
-        if (!ok) {
-            errf("ucc-build: cannot read %s\n", push_str(arena, path).data);
-        } else if (!graph_load(graph, json, &error)) {
-            errf("ucc-build: %s is not a UBT action file: %s at byte %llu\n", push_str(arena, path).data,
-                 error.message, static_cast<unsigned long long>(error.offset));
-            ok = false;
-        }
-        temp_end(temp);  // the text is not needed again: everything kept is in the graph
-        if (!ok) return 2;
-    }
-    if (!graph_link(graph, &error)) {
-        errf("ucc-build: %s (action %u)\n", error.message, error.action);
-        return 2;
-    }
+    bool is_plan = false;
+    Temp temp = temp_begin(arena);
+    const bool loaded = load(arena, graph, path, &is_plan);
+    temp_end(temp);  // the text is not needed again: everything kept is in the graph
+    if (!loaded) return 2;
     graph_analyze(graph);
     u32 pch_debug_info = options.no_pch_debug_info ? 0 : graph_share_pch_debug_info(graph);
     // (Agents take the compiles this machine has no slot for, so with them nothing is gained by
@@ -285,6 +306,8 @@ static int build(Arena* arena, const Options& options, Str path) {
             }
         }
     }
+    u32 mistakes = 0;
+    if (is_plan && !run) mistakes = plan_check(graph, our_compilers(arena, graph, options.frontend_shim), &text);
     print(text_str(&text));
     text.chars.clear();
 
@@ -293,7 +316,7 @@ static int build(Arena* arena, const Options& options, Str path) {
     Slice<Str> records = {};
     bool ok = true;
     if (run && graph->actions.count != 0) {
-        // UBT's own environment changes (PATH for the toolchain, among others) reach the tools
+        // The build's own environment changes (PATH for the toolchain, among others) reach the tools
         // by being set here and inherited.
         for (u32 i = 0; i < graph->env.count; ++i)
             env_set(arena, graph_str(graph, graph->env[i].name), graph_str(graph, graph->env[i].value));
@@ -309,6 +332,19 @@ static int build(Arena* arena, const Options& options, Str path) {
             if (str_eq(dir, previous)) continue;
             previous = dir;
             dir_create(arena, dir);
+        }
+        // Response files are written as their actions start, but for agents, which look at a file system the
+        // build's start fixes, they are written now.
+        for (u32 i = 0; i < graph->actions.count; ++i) {
+            const Action& action = graph->actions[i];
+            if (action.response_file.value == 0) continue;
+            const Str file = graph_str(graph, action.response_file);
+            dir_create(arena, Str{file.data, file.len - path_leaf(file).len - 1});
+            SpawnResult unwritten = {};
+            if (options.uba.binaries_dir.len != 0 && !write_response_file(arena, *graph, action, &unwritten)) {
+                errf("%s", push_str(arena, unwritten.output).data);
+                return 1;
+            }
         }
         if (options.share_inline && options.uba.binaries_dir.len == 0) {
             u32 split = graph_split_for_sharing(graph, our_compilers(arena, graph, options.frontend_shim), kShareMinCompiles);
@@ -420,7 +456,7 @@ static int build(Arena* arena, const Options& options, Str path) {
         if (!file_write(arena, options.report_path, text_str(&text)))
             errf("ucc-build: cannot write %s\n", push_str(arena, options.report_path).data);
     }
-    return ok ? 0 : 1;
+    return ok && mistakes == 0 ? 0 : 1;
 }
 
 // Runs UBT with -WriteOutdatedActions, then the actions it wrote.
@@ -471,7 +507,12 @@ static int run_main(int argc, char** argv) {
     if (!arena_init(&arena, {.reserve_size = gigabytes(8), .name = "ucc-build"})) return 2;
     Options options = {};
     if (!parse_options(program_args(&arena, argc, argv), &options)) {
-        errf("%s", kUsage);
+        if (options.refused.len != 0) {
+            errf("ucc-build: cannot use %s, or the value after it. ucc-build without arguments lists the options.\n",
+                 push_str(&arena, options.refused).data);
+        } else {
+            errf("%s", kUsage);
+        }
         return 2;
     }
     if (str_eq(options.command, str_lit("ubt"))) return build_with_ubt(&arena, options);

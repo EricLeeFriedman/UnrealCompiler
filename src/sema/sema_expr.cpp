@@ -13329,8 +13329,8 @@ static QualType bare_type(Sema* s, QualType type, u32 depth) {
 
 // Whether two pointers, or two pointers to members, may be compared: of one type but for qualifiers, or of a class and its base.
 static bool pointers_meet(Sema* s, QualType a, QualType b) {
-    const QualType one = bare_type(s, a, 0);
-    const QualType two = bare_type(s, b, 0);
+    const QualType one = bare_type(s, type_without_noexcept(s, a), 0);
+    const QualType two = bare_type(s, type_without_noexcept(s, b), 0);
     if (one == two) return true;
     const Type x = canonical_type(s, one);
     const Type y = canonical_type(s, two);
@@ -13338,6 +13338,7 @@ static bool pointers_meet(Sema* s, QualType a, QualType b) {
     const QualType left = x.kind == TypeKind::Pointer ? x.a : x.b;
     const QualType right = x.kind == TypeKind::Pointer ? y.a : y.b;
     if (x.kind == TypeKind::MemberPointer && canonical(s, x.a) != canonical(s, y.a)) return false;
+    if (canonical_type(s, left).kind == TypeKind::Function) return type_without_noexcept(s, left) == type_without_noexcept(s, right);
     const Type l = canonical_type(s, left);
     const Type r = canonical_type(s, right);
     if (l.kind != TypeKind::Record || r.kind != TypeKind::Record) return false;
@@ -13364,6 +13365,10 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
     const auto number = [](Scalar k) { return k == Scalar::Integer || k == Scalar::Floating; };
     const auto address = [](Scalar k) { return k == Scalar::Object || k == Scalar::Void || k == Scalar::Function; };
     const auto apart = [](Scalar k) { return k == Scalar::Nullptr || k == Scalar::Member; };
+    // (C steps a "void*" and a pointer to a function by bytes, a GNU extension.)
+    // (And "p -= q" of two pointers or "n += p", made with a warning.)
+    if (s->p->lang_c && (op == Tok::Plus || op == Tok::PlusEqual || op == Tok::Minus || op == Tok::MinusEqual) &&
+        (a == Scalar::Void || a == Scalar::Function || b == Scalar::Void || b == Scalar::Function || ((op == Tok::PlusEqual || op == Tok::MinusEqual) && (a == Scalar::Object || b == Scalar::Object) && !(a == Scalar::Object && b == Scalar::Floating)))) return;
     bool bad = false;
     switch (op) {
         case Tok::Percent: case Tok::LessLess: case Tok::GreaterGreater: case Tok::Amp: case Tok::Pipe: case Tok::Caret:
@@ -13510,6 +13515,15 @@ static void report_converted_by_deleted(Typer* t, u32 tok, const Expr& value, Qu
     }
 }
 
+// Whether `node` is a call whose type "void" is certain: "v()". (Not of a template's, which another may have been meant for, nor of
+// a statement expression, whose type is not always found.)
+static bool plainly_void_call(Sema* s, u32 node) {
+    const Parser* p = s->p;
+    if (p->nodes.data[node].kind != NodeKind::Call) return false;
+    const Node& callee = p->nodes.data[p->nodes.data[node].first];
+    return !tok_is(s, callee.tok + 1, Tok::Less);
+}
+
 // "v = x;" or "return x;" for a class "v" or result that nothing converts `value` to.
 static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned, bool templated) {
     // (A value of the class itself that cannot be copied: said by report_deleted_copy.)
@@ -13539,6 +13553,7 @@ static void report_class_not_made(Typer* t, QualType to, u32 value_node, const E
                from.kind != TypeKind::Builtin) {
         return;
     }
+    if (from.kind == TypeKind::Builtin && from.builtin == Builtin::Void && !plainly_void_call(s, value_node)) return;
     if (expr_converts(s, value, canonical(s, to) & ~kQualMask) != 0) return report_converted_by_deleted(t, s->p->nodes.data[value_node].tok, value, to);
     // ("return x;" and "return (x);" of a local or a parameter is first taken as an rvalue, [class.copy.elision].)
     if (returned && value.category == kLvalue && may_be_moved_out(s, value_node)) {
@@ -15693,7 +15708,8 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
         // (A class that may be converted to it, a function whose overload the type chooses and an array are left alone.)
         const bool number = from.kind == TypeKind::Builtin && from.builtin != Builtin::Void;
         // (What no conversion makes an enumeration or a number of: a pointer of any kind, an array, "f()" of a void f.)
-        const bool other = from.kind == TypeKind::Pointer || from.kind == TypeKind::MemberPointer || from.kind == TypeKind::Array || from.kind == TypeKind::Builtin;
+        const bool other = from.kind == TypeKind::Pointer || from.kind == TypeKind::MemberPointer || from.kind == TypeKind::Array ||
+                           (from.kind == TypeKind::Builtin && (from.builtin != Builtin::Void || plainly_void_call(s, value_node)));
         if (to_enum && !number && from.kind != TypeKind::Enum && !other) return;
         if (to_reference) {
             if (!number && from.kind != TypeKind::Enum && from.kind != TypeKind::Record && !other) return;

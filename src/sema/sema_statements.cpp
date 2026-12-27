@@ -3762,7 +3762,12 @@ void check_statement_mistakes(Sema* s, u32 decl) {
                                   ? decl_type_written(s, decl)
                                   : 0;
         const Type function = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-        if (function.kind == TypeKind::Function && function.a != 0 && !is_unresolved(s, function.a)) w.gives = function.a;
+        // ("C auto& f()" and "C decltype(auto) f()" of a concept C: the specifier list begins with the concept, so look back.)
+        bool placeholder = false;
+        for (u32 tok = d.tok, steps = 0; tok > 0 && steps < 8 && !tok_is(s, tok - 1, Tok::Semi) && !tok_is(s, tok - 1, Tok::LBrace) && !tok_is(s, tok - 1, Tok::RBrace); --tok, ++steps) {
+            placeholder = placeholder || kw_at(s, tok - 1) == Kw::auto_ || kw_at(s, tok - 1) == Kw::decltype_;
+        }
+        if (function.kind == TypeKind::Function && function.a != 0 && !is_unresolved(s, function.a) && !placeholder) w.gives = function.a;
     } else {
         // (A conversion to what is not "void" gives it. "operator auto()" takes its type from what it returns.)
         const QualType target = conversion_target(s, decl, 0);

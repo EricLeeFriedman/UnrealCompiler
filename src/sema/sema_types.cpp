@@ -717,6 +717,9 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::IntegerToPointer: return kMoreIntToPointerCast;
         case DiagCode::PointerToSmallerInteger: return kMorePointerToIntCast;
         case DiagCode::UnknownAttribute: return kMoreUnknownAttributes;
+        case DiagCode::ExtraQualification: return kMoreExtraQualification;
+        case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return kMoreDeprecatedVolatile;
+        case DiagCode::NothingDeclared: case DiagCode::TypedefNoName: return kMoreMissingDeclarations;
         case DiagCode::PureVirtualCall: return kMorePureCall;
         case DiagCode::NullDereference: return kMoreNullDereference;
         case DiagCode::Unsequenced: return kMoreUnsequenced;
@@ -1164,6 +1167,13 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::IntegerToPointer: return "this integer is smaller than the pointer it is cast to";
         case DiagCode::PointerToSmallerInteger: return "this pointer is cast to an integer that is smaller than it";
         case DiagCode::UnknownAttribute: return "this attribute is not known, and is ignored";
+        case DiagCode::ExtraQualification: return "the class's own name is not needed before a member's inside it";
+        case DiagCode::NothingDeclared: return "this declaration declares nothing";
+        case DiagCode::TypedefNoName: return "this typedef names nothing";
+        case DiagCode::VolatileChanged: return "changing a volatile object in one step is deprecated";
+        case DiagCode::VolatileValue: return "using the value of an assignment to a volatile object is deprecated";
+        case DiagCode::VolatileParameter: return "a volatile parameter is deprecated";
+        case DiagCode::VolatileResult: return "a volatile return type is deprecated";
         case DiagCode::PureVirtualCall: return "a pure virtual function is called from a constructor or destructor of its class";
         case DiagCode::NullDereference: return "a null pointer is written or read through";
         case DiagCode::Unsequenced: return "a variable is changed and also used, in no set order";
@@ -1314,6 +1324,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::DeletedNotFirst: return "a function is deleted by its first declaration, not a later one";
         case DiagCode::DefaultedForm: return "this declaration has a form that cannot be written \"= default\"";
         case DiagCode::DelegationCycle: return "a constructor leaves it to itself";
+        case DiagCode::SpecifierRepeated: return "\"override\" or \"final\" is written twice";
+        case DiagCode::MemberAddressForm: return "a pointer to a member function is written &Class::function";
         case DiagCode::UnionInitializedTwice: return "two members of one union are initialized";
         case DiagCode::EnumeratorAndMember: return "an enumerator and a member of its class cannot share one name";
         case DiagCode::DeletedOverride: return "a deleted function and a function that is not cannot override one another";

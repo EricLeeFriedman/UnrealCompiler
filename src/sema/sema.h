@@ -681,6 +681,7 @@ enum class DiagCode : u16 {
     MissingBraces,
     HandlerOfBaseFirst,
     ThrowFromNoexcept, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
+    ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,
@@ -773,7 +774,7 @@ enum class DiagCode : u16 {
     DestructorName,
     DeletedOverride,
     DefaultedForm,
-    EnumeratorAndMember, DelegationCycle, UnionInitializedTwice,
+    EnumeratorAndMember, DelegationCycle, UnionInitializedTwice, MemberAddressForm, SpecifierRepeated,
     NarrowingConversion,
     ExplicitInCopyList,  // "T x = {1};" where the constructor chosen is explicit
     TooManyInitializers,

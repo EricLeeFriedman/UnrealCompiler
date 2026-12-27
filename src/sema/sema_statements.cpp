@@ -3239,6 +3239,35 @@ bool may_end_at(BugWalk* w, const Node& n, u32 child, bool branches, int chosen,
     return (loop.kind != NodeKind::While && loop.kind != NodeKind::For) || !breaks_from(s->p, loop.last, 0);
 }
 
+// Whether `node` is an object of a volatile type that is no class.
+bool volatile_object(BugWalk* w, u32 node) {
+    const Expr e = body_expr(w->t, node);
+    if (e.type == 0 || is_unresolved(w->s, e.type) || !(qt_quals(canonical(w->s, e.type)) & kQualVolatile)) return false;
+    return canonical_type(w->s, e.type).kind != TypeKind::Record;
+}
+
+// "++v" and "v--" of a volatile "v", which C++20 deprecates. (Of "v += 1" clang says nothing.)
+void check_volatile_use(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreDeprecatedVolatile) || node == 0 || p->lang_c) return;
+    const Node& n = p->nodes.data[node];
+    if (!written_here(p, n.tok)) return;
+    const bool changes = n.kind == NodeKind::Postfix || (n.kind == NodeKind::Unary && (tok_is(s, n.tok, Tok::PlusPlus) || tok_is(s, n.tok, Tok::MinusMinus)));
+    if (changes && volatile_object(w, n.first)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::VolatileChanged);
+}
+
+// "x = (v = 1)": the value of an assignment to a volatile object, used.
+void check_volatile_value(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreDeprecatedVolatile) || p->lang_c) return;
+    node = unparenthesized(p, node);
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Assign) return;
+    const Node& n = p->nodes.data[node];
+    if (tok_is(s, n.tok, Tok::Equal) && written_here(p, n.tok) && volatile_object(w, n.first)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::VolatileValue);
+}
+
 // Every node of a function's body. `guarded`: under something that may keep it from being reached.
 void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     Sema* s = w->s;
@@ -3301,6 +3330,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                 const Decl& v = p->decls.data[x];
                 if (v.kind == DeclKind::Var && v.parent == n.last && v.init != 0) {
                     check_move_into(w, v.init, decl_type(s, x, 0));
+                    check_volatile_value(w, v.init);
                     check_dangling_local(w, x, v.init);
                     if (is_bool(s, decl_type(s, x, 0))) check_truth(w, v.init);
                     if (p->nodes.data[v.init].kind == NodeKind::InitList) check_listed(w, v.init, decl_type(s, x, 0));
@@ -3416,6 +3446,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             check_null_dereference(w, n.first); check_null_dereference(w, n.last);
             break;
         case NodeKind::Assign: if (tok_is(s, n.tok, Tok::Equal) && value_type(w, n.first).kind == TypeKind::Builtin && value_type(w, n.first).builtin == Builtin::Bool) check_truth(w, n.last);
+            if (tok_is(s, n.tok, Tok::Equal)) check_volatile_value(w, n.last);
             check_arithmetic(w, n); check_self_assignment(w, n); check_self_move(w, n); check_self_assignment_of_class(w, n); check_changed_parameter(w, n.first, n.tok);
             check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last);
             if (tok_is(s, n.tok, Tok::Equal) && p->nodes.data[n.last].kind != NodeKind::InitList && value_type(w, n.first).kind == TypeKind::Builtin) check_constant_conversion(w, n.last, body_expr(w->t, n.first).type);
@@ -3436,6 +3467,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     bool left = false;
     const bool unreached = w->unreached;
     if (n.kind == NodeKind::Postfix || (n.kind == NodeKind::Unary && (tok_is(s, n.tok, Tok::PlusPlus) || tok_is(s, n.tok, Tok::MinusMinus)))) check_changed_parameter(w, n.first, n.tok);
+    if (n.kind == NodeKind::Postfix || n.kind == NodeKind::Unary) check_volatile_use(w, node);
     u32 condition = 0;
     const int chosen = branches && !unreached && minds_reach(s) ? chosen_branch(w, n, &condition) : -1;
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {

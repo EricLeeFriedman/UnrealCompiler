@@ -559,6 +559,8 @@ enum class DiagCode : u16 {
     AmbiguousCall,
     ResultNotDeducedYet,
     NoFinalOverrider,
+    MemberBoundToTemporary,
+    NewReference,
     AmbiguousOperator,
     NoMatchingConstructor,
     NoDeductionGuide,

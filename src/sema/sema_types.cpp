@@ -1376,6 +1376,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PropertyWithoutAccessor: return "this property declares no get or put function for what is done with it";
         case DiagCode::AddressOfProperty: return "a property has no address";
         case DiagCode::NotVirtual: return "\"= 0\", override and final are for a virtual function, and override for one that overrides another";
+        case DiagCode::MemberBoundToTemporary: return "a member that is a reference is bound to a temporary";
+        case DiagCode::NewReference: return "a reference cannot be made by 'new'";
         case DiagCode::NoFinalOverrider: return "two bases override a virtual function of a virtual base, and this class does not";
         case DiagCode::OverridesFinal: return "this function overrides one that is final";
         case DiagCode::OverridesOtherReturn: return "a virtual function returns another type than the function it overrides";

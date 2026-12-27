@@ -4335,6 +4335,28 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
     return trait_value(s, trait, types, count, out, why);
 }
 
+// Whether class `type` has a private or protected special member of the kind `what` (part_refuses_special's) that is not deleted,
+// which a friend of it may use.
+bool has_hidden_special(Sema* s, QualType type, u32 what) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return false;
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return true;
+    const u32 name = what == 4 ? kNameDestructor : what == 2 || what == 3 ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : kNameConstructor;
+    for (u32 m = p->decls.data[def].first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl& member = p->decls.data[m];
+        const u8 access = member.reserved & kDeclAccessMask;
+        if (member.name != name || (access != kDeclPrivate && access != kDeclProtected)) continue;
+        const DeclSyntax* x = syntax_or_null(s, m);
+        if (x == nullptr || !(x->extra & kSyntaxDeleted)) return true;
+    }
+    return false;
+}
+
 // Whether a part (a base, or a member that is not static) of type `type` keeps a class from having the special member `what`
 // of its own: 0 the copy constructor, 1 the move constructor, 2 and 3 the copy and move assignments, 4 the destructor.
 bool part_refuses_special(Sema* s, QualType type, u32 what) {
@@ -4371,18 +4393,7 @@ bool part_refuses_special(Sema* s, QualType type, u32 what) {
     if (!known || v.bits != 0) return false;
     // Where the part's class has a private or protected one that is not deleted, its friend or derived class may use that; and
     // an abstract class is a base all the same: nothing is said of either.
-    const Parser* p = s->p;
-    u32 def = 0;
-    u32 env = 0;
-    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
-    const u32 name = what == 4 ? kNameDestructor : assigns ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : kNameConstructor;
-    for (u32 m = p->decls.data[def].first_child; m != 0; m = p->decls.data[m].next) {
-        const Decl& member = p->decls.data[m];
-        const u8 access = member.reserved & kDeclAccessMask;
-        if (member.name != name || (access != kDeclPrivate && access != kDeclProtected)) continue;
-        const DeclSyntax* x = syntax_or_null(s, m);
-        if (x == nullptr || !(x->extra & kSyntaxDeleted)) return false;
-    }
+    if (has_hidden_special(s, element, what)) return false;
     QualType one[1] = {element & ~kQualMask};
     Value abstract = {};
     return what == 4 || (trait_value(s, Trait::IsAbstract, one, 1, &abstract, &why) && abstract.bits == 0);

@@ -21,3 +21,8 @@ struct MO { MO() = default; MO(MO&&) = default; MO& operator=(MO&&) = default; }
 struct S { MO m[2]; S() = default; S(S&&) = default; S& operator=(S&&) = default; };
 template<class T> struct H { T t; H(const H&) = default; };
 struct Y { H<int> h; Y(const Y&) = default; };
+namespace N { class Maker; }
+class Hidden { friend class N::Maker; Hidden() = default; };
+namespace N { class Maker : Hidden { public: Maker() = default; }; }
+struct State { private: friend struct Archive; State(); State(const State&); State& operator=(const State&); virtual ~State() = 0; };
+struct Archive : State { Archive() = default; Archive(const Archive&) = default; Archive& operator=(const Archive&) = default; };

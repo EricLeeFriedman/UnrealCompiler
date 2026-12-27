@@ -33321,6 +33321,7 @@ static void check_defaulted_deleted(Sema* s, u32 decl) {
     for (u32 i = 0; i < count; ++i) {
         if (bases[i].decl != 0) parts.push(type_record(s, bases[i].decl, bases[i].inst));
     }
+    const u32 base_parts = parts.count;
     for (u32 m = p->decls.data[cls].first_child; m != 0; m = p->decls.data[m].next) {
         const Decl& member = p->decls.data[m];
         if (member.kind != DeclKind::Field) continue;
@@ -33333,6 +33334,8 @@ static void check_defaulted_deleted(Sema* s, u32 decl) {
         deleted = makes ? parts.data[i] != 0 && !is_unresolved(s, parts.data[i]) && canonical_type(s, parts.data[i]).kind == TypeKind::Record && part_refuses_special(s, parts.data[i], 4)
                         : part_refuses_special(s, parts.data[i], what);
     }
+    // (A base's private constructor is its friend's to call, and which classes those are is not all told: nothing is said.)
+    for (u32 i = 0; makes && deleted && i < base_parts; ++i) deleted = !has_hidden_special(s, parts.data[i], 0);
     temp_end(temp);
     if (deleted) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::DefaultedDeleted);
 }

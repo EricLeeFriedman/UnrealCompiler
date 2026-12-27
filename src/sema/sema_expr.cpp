@@ -1169,7 +1169,7 @@ Builtin promoted(Sema* s, const Expr& e) {
     if (c.kind == TypeKind::Enum) {
         if (is_scoped_enum(s, c)) return Builtin::None;
         u32 def = enum_definition_in(s, c.a, c.d);
-        QualType under = expr_decl_type(s, def != 0 ? def : c.a, c.d);
+        QualType under = c.d == 0 ? decl_type_written(s, def != 0 ? def : c.a) : enum_number_type(s, def != 0 ? def : c.a, c.d);
         if (under == 0 || is_unresolved(s, under)) return Builtin::None;
         c = canonical_type(s, under);
     }
@@ -10460,15 +10460,20 @@ static bool without_this(Typer* t) {
 
 // Whether "this" where `t` types is certainly no object of class `cls`, nor of one derived from it.
 static bool this_is_no(Typer* t, u32 cls) {
-    const Parser* p = t->s->p;
-    if (t->cls == 0 || cls == 0 || (p->decls.data[t->cls].flags & kDeclLocal)) return false;
-    for (u32 at = t->cls, depth = 0; at != 0 && depth < 16; ++depth) {
-        const bool known = !decl_is_dependent(t->s, at) || (at == t->cls && t->cls_inst != 0 && !(t->s->insts.data[t->cls_inst].flags & (kInstDependent | kInstRaw)));
-        if (!known || is_or_derives(t->s, Entity{at, at == t->cls ? t->cls_inst : 0}, cls, 0)) return false;
-        const Scope& around = p->scopes.data[p->decls.data[at].scope];
-        at = around.kind == ScopeKind::Class ? around.owner : 0;
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    u32 at = t->cls;
+    u32 inst = t->cls_inst;
+    if (at == 0 && t->function != 0 && p->decls.data[t->function].kind == DeclKind::Function && p->scopes.data[p->decls.data[t->function].scope].kind == ScopeKind::Class) {
+        // (A requirement written in a member function is typed without its class.)
+        bool outside = false;
+        at = p->scopes.data[p->decls.data[t->function].scope].owner;
+        inst = owner_inst(s, t->function, t->body_inst, &outside);
+        if (outside) return false;
     }
-    return true;
+    if (at == 0 || cls == 0 || (p->decls.data[at].flags & kDeclLocal)) return false;
+    const bool known = !decl_is_dependent(s, at) || (inst != 0 && !(s->insts.data[inst].flags & (kInstDependent | kInstRaw)));
+    return known && !is_or_derives(s, Entity{at, inst}, cls, 0);
 }
 
 static bool weighed_assignment(Typer* t, const Expr* operands, u64 key, Expr* out);
@@ -11032,7 +11037,7 @@ static int operand_conversion(Sema* s, const Expr& from, QualType param) {
     if (fc.kind == TypeKind::Enum) {
         u32 def = enum_definition_in(s, fc.a, fc.d);
         QualType under = decl_type(s, def != 0 ? def : fc.a, fc.d);
-        if (under != 0 && !is_unresolved(s, under) && (canonical(s, under) & ~kQualMask) == to) return 1;
+        if (under != 0 && !is_unresolved(s, under) && (canonical(s, under) & ~kQualMask) == to && enum_type_is_fixed(s, def != 0 ? def : fc.a, fc.d)) return 1;
     }
     const Type tc = canonical_type(s, to);
     Expr plain = from;
@@ -11210,7 +11215,9 @@ static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType
     if (c.kind == TypeKind::Pointer && f.kind == TypeKind::Pointer) from = f.a;
     if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && f.kind == TypeKind::Record) from = value.type;
     if (from == 0 || is_unresolved(s, from) || is_unresolved(s, c.a)) return false;
-    return report_base_not_told(t, tok, from, c.a, false, true, any_access) || (cast && !dynamic && report_base_not_told(t, tok, from, c.a, true, false, any_access));
+    // (clang does not ask whether the base may be used of "static_cast<Base&&>(object)".)
+    const bool moved = cast && !dynamic && c.kind == TypeKind::RValueRef && value.category != kPrvalue;
+    return report_base_not_told(t, tok, from, c.a, false, true, any_access || moved) || (cast && !dynamic && report_base_not_told(t, tok, from, c.a, true, false, any_access));
 }
 
 // A value converted to `to`, a class or a reference to one, by a constructor that takes a base of its class: see report_base_not_told.
@@ -11869,7 +11876,17 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             object_quals = this_is_const(t) ? u32{kQualConst} : 0u;
             object_or_null = &object;
             if (t->this_known) object = lvalue((t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0)) | object_quals);
-            qualified_member = qualified && (without_this(t) || (t->judging && this_is_no(t, p->scopes.data[p->decls.data[found].scope].owner)));
+            qualified_member = qualified && without_this(t);
+            if (qualified && !qualified_member && t->judging) {
+                // (By the class it is named as a member of, which may be derived from the one that declares it.)
+                QualType qualifier = 0;
+                bool is_namespace = false;
+                Why qualifier_why = Why::None;
+                const bool read = read_qualifier(s, target->extra, target->tok - 1, t->env, &qualifier, &is_namespace, &qualifier_why) && !is_namespace && qualifier != 0 &&
+                                  !is_unresolved(s, qualifier) && canonical_type(s, qualifier).kind == TypeKind::Record;
+                const Type named = read ? canonical_type(s, qualifier) : Type{};
+                qualified_member = this_is_no(t, read ? definition_of(s, Entity{named.a, named.d}) : p->scopes.data[p->decls.data[found].scope].owner);
+            }
         }
         if (!qualified && !is_member && !(p->decls.data[found].flags & kDeclLocal)) {
             // An unqualified call of a function that is not a member: which functions are
@@ -18896,6 +18913,8 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         if (drops || !taken) return 0;
         // (Down from what is no lvalue: only as a temporary made from it is, "struct Derived : Base { Derived(const Base&); }".)
         if (up == 0 && tc.kind == TypeKind::LValueRef && from.category != kLvalue) return expr_converts(s, from, to);
+        // (As a value to be moved from, clang takes a base that is hidden or in the class twice, too.)
+        if (up != 0 && tc.kind == TypeKind::RValueRef) return 1;
         if (up > 1 && !is_direct_base(s, given, wanted)) return 0;
         if (up != 0) return base_conversion_barred(s, given, wanted) ? -1 : 1;
         if (down > 1 || is_virtual) return 0;
@@ -20988,7 +21007,10 @@ static int scalar_from(Typer* t, const Expr& from, u32 node, QualType to, bool b
     const int converts = expr_converts(s, from, to);
     if (converts <= 0 || !braces || tc.kind != TypeKind::Builtin || tc.builtin == Builtin::NullPtr) return converts;
     if (fc.kind == TypeKind::Enum) {
-        const QualType underlying = decl_type(s, fc.a, fc.d);
+        // (Its promotion is no narrowing.)
+        const u32 def = enum_definition_in(s, fc.a, fc.d);
+        const QualType number = enum_number_type(s, def != 0 ? def : fc.a, fc.d);
+        const QualType underlying = number == (canonical(s, to) & ~kQualMask) ? number : decl_type(s, def != 0 ? def : fc.a, fc.d);
         return underlying != 0 && !is_unresolved(s, underlying) ? item_converts_to_number(t, node, underlying, to) : -1;
     }
     // (A pointer made a bool narrows.)
@@ -22276,8 +22298,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 const QualType named = node_type(t, n.first);
                 if (named != 0 && !is_unresolved(s, named) && (kw_at(s, n.tok) == Kw::static_cast_ || kw_at(s, n.tok) == Kw::dynamic_cast_) && canonical_type(s, from.type).kind == TypeKind::Record) {
                     Type nc = canonical_type(s, named);
+                    const bool moved = nc.kind == TypeKind::RValueRef && from.category != kPrvalue && kw_at(s, n.tok) == Kw::static_cast_;
                     if (nc.kind == TypeKind::LValueRef || nc.kind == TypeKind::RValueRef) nc = canonical_type(s, nc.a);
-                    if (nc.kind == TypeKind::Record && base_hidden(t, canonical_type(s, from.type), nc)) return 0;
+                    if (!moved && nc.kind == TypeKind::Record && base_hidden(t, canonical_type(s, from.type), nc)) return 0;
                 }
                 const int judged = named != 0 && !is_unresolved(s, named) ? named_cast_judged(s, kw_at(s, n.tok), named, from) : -1;
                 if (judged >= 0) return judged;

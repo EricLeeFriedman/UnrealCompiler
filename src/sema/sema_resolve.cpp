@@ -1823,10 +1823,6 @@ QualType read_specifiers(Reader* r) {
                         if (ct.kind == TypeKind::Enum) {
                             u32 def = enum_definition_in(s, ct.a, ct.d);
                             QualType under = decl_type(s, def != 0 ? def : ct.a, ct.d);
-                            const u32 written = def != 0 ? def : ct.a;
-                            if (in_instance_of_template(s, written, ct.d) && under != 0 && !is_unresolved(s, under) && !enum_type_written(s, written)) {
-                                under = instance_enum_type(s, written, ct.d, true);
-                            }
                             // Printed as it is written, with the operand's type in it.
                             named = under != 0 ? type_written(s, canonical(s, under), t, close, r->env.inst) : type_unresolved(s, Why::Incomplete, t);
                         } else {
@@ -2932,6 +2928,9 @@ static bool enum_type_written(const Sema* s, u32 decl) {
     return (s->p->decls.data[decl].flags & kDeclScoped) != 0 || (syntax != nullptr && syntax->spec_first != 0);
 }
 
+// Whether the enumeration `decl` has a type of its own and not by its values. (Microsoft's int, outside templates, is one.)
+bool enum_type_is_fixed(Sema* s, u32 decl, u32 inst) { return !in_instance_of_template(s, decl, inst) || enum_type_written(s, decl); }
+
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     if (inst == 0 || decl == 0 || decl >= s->p->decls.count) return read_decl_type_in(s, decl, inst, as_written);
     if (!instance_begin(s, decl)) return type_unresolved(s, Why::Cycle, s->p->decls.data[decl].tok);
@@ -3036,7 +3035,7 @@ static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) 
                 if (result == 0) result = type_unresolved(s, Why::Syntax, syntax->spec_first);
             } else {
                 // Without a fixed type, Microsoft's enums are int: but not in an instance of a template.
-                result = in_instance_of_template(s, decl, inst) && !enum_type_written(s, decl) ? instance_enum_type(s, decl, inst, false) : type_builtin(s, Builtin::Int);
+                result = in_instance_of_template(s, decl, inst) && !enum_type_written(s, decl) ? instance_enum_type(s, decl, inst) : type_builtin(s, Builtin::Int);
             }
             break;
         case DeclKind::Decomposition:

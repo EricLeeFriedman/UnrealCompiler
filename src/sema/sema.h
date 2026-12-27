@@ -371,6 +371,7 @@ enum : u8 {
     kFactOverrideUnknown = 1 << 3,  // Function: what it overrides could not be decided
     kFactAlignUnknown = 1 << 4,     // Field: it has an alignas that could not be evaluated: `why`
     kFactUnsignedValue = 1 << 5,    // Enumerator: `value` is not negative, whatever its highest bit
+    kFactSignedNumbers = 1 << 6,    // Enum: of an unsigned type, but its numbers are of the signed one, which holds its values: enum_number_type
 };
 
 // What sema knows about a declaration, or about a declaration in an instance.
@@ -984,6 +985,7 @@ struct Sema {
     Entity returns_deducing[kMaxReturnsDeducing];
     u32 returns_deducing_count;
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
+    u32 warnings_only;  // the walk for the warnings of an instance, whose errors the reading of its body has said
     u32 returns_asked;                  // not 0 while a body is typed only to know what its function returns (deduced_return): what it calls is
                                         //   not used by that, as debug information asks of functions that nothing calls
     u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to

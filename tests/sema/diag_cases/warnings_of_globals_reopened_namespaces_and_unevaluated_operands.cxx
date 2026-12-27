@@ -4,6 +4,7 @@ namespace V {} // error
 inline namespace V {}
 namespace Other {}
 namespace Other {}
+extern "C" { extern int in_c_linkage = 1; }
 extern int initialized = 1; // error
 extern int declared;
 extern const int constant = 1;

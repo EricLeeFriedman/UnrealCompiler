@@ -3384,7 +3384,7 @@ void check_bitwise_of_truths(BugWalk* w, const Node& n) {
 static void check_bool_from_main(BugWalk* w, u32 value) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    const Node& n = p->nodes.data[unparenthesized(p, value)];
+    const Node& n = p->nodes.data[value];  // (not "return (true);": clang lets it be)
     if (!(s->options.warnings_more & kMoreMain) || n.kind != NodeKind::Bool || !own_code(p, n.tok)) return;
     const Decl& function = p->decls.data[w->function];
     const u32 owner = p->scopes.data[function.scope].owner;

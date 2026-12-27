@@ -34559,7 +34559,8 @@ static void check_global_variable_form(Sema* s, u32 decl) {
     }
     const bool named_main = (s->options.warnings_more & kMoreMain) && (home.owner == 0 || home.owner == p->global_decl) && d.name != 0 && d.name < kNameSpecial &&
                             str_eq(ident_text(s, d.name), str_lit("main")) && !is_static;
-    const bool initialized = (s->options.warnings_more & kMoreExternInitializer) && written_extern && d.init != 0;
+    // (In 'extern "C" { }' the "extern" may be there to say it is no declaration only: clang lets it be.)
+    const bool initialized = (s->options.warnings_more & kMoreExternInitializer) && written_extern && d.init != 0 && (p->lang_c || !(d.reserved & kDeclCLinkage));
     if (!named_main && !initialized) return;
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;

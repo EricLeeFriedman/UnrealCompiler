@@ -5,7 +5,7 @@
 
 namespace uc::exec {
 
-static const char kHeader[] = "ucc-build history 1\n";
+static const char kHeader[] = "jcc-build history 1\n";
 
 u64 history_key(const Graph& graph, u32 action) {
     const Action& a = graph.actions[action];

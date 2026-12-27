@@ -70,7 +70,7 @@ The same editor and machine, from UBT's start to its end, without debug informat
 About 3.5 s of each is UBT before its first action, up to 2 s of that in its makefile check, where it waits for `git status`. The Engine module's
 compile and link take 0.7 to 1.4 s and 1.5 s.
 
-## Not built: import libraries written by ucc-build
+## Not built: import libraries written by jcc-build
 
 965 of the 2,108 processes a clean build still starts write import libraries. They take 61 s of 20 jobs' time together, so at
 most 3 s of the build, and no link waited for one: each still had 26 s or more to wait for a free job. In a small module's edit it

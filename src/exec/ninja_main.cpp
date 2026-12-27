@@ -1,7 +1,7 @@
-// ucc-ninja: runs a build.ninja with our scheduler (docs/ninja.md).
+// jcc-ninja: runs a build.ninja with our scheduler (docs/ninja.md).
 //
 // It takes Ninja's command line, so a program that runs Ninja runs this instead: CMake with
-// -DCMAKE_MAKE_PROGRAM=<path>/ucc-ninja. Like ucc-build, it has the whole build before the first command
+// -DCMAKE_MAKE_PROGRAM=<path>/jcc-ninja. Like jcc-build, it has the whole build before the first command
 // starts. It runs our compiler's compiles in processes that stay for the build (exec/our_compilers.h).
 #include "base/arena.h"
 #include "exec/cmdline.h"
@@ -17,16 +17,16 @@
 
 namespace uc::exec {
 
-using ucc::errf;
+using jcc::errf;
 
 // The version of Ninja whose build files and options this takes. CMake asks for it. 1.11 is the first with which it
 // writes dyndep files for C++20 modules, which ninja_file.h does not read.
 static const char kNinjaVersion[] = "1.10.2\n";
 
 static const char kUsage[] =
-    "ucc-ninja: runs a build.ninja; takes Ninja's command line\n"
+    "jcc-ninja: runs a build.ninja; takes Ninja's command line\n"
     "\n"
-    "  ucc-ninja [options] [targets...]\n"
+    "  jcc-ninja [options] [targets...]\n"
     "\n"
     "options:\n"
     "  -C <dir>     change to this directory first\n"
@@ -44,7 +44,7 @@ static const char kUsage[] =
     "  --report <file>  write the timings of the commands as JSON\n"
     "  --version    the version of Ninja this stands in for\n";
 
-static const char kLogName[] = ".ucc_ninja_log";
+static const char kLogName[] = ".jcc_ninja_log";
 // CMake may change what CMake depends on, but not for ever.
 static const u32 kMaxRegenerations = 100;
 
@@ -70,7 +70,7 @@ struct Session {
 };
 UC_ASSERT_PLAIN_DATA(Session);
 
-static void print(Str text) { ucc::os_write_stdout({reinterpret_cast<const u8*>(text.data), text.len}); }
+static void print(Str text) { jcc::os_write_stdout({reinterpret_cast<const u8*>(text.data), text.len}); }
 
 static bool parse_count(Str text, u32* out) {
     if (text.len == 0 || text.len > 9) return false;
@@ -88,7 +88,7 @@ enum class Parsed { Run, Usage, Help, Version };
 static Parsed parse_options(Arena* arena, Slice<Str> args, Options* options) {
     options->build_file = str_lit("build.ninja");
     options->run.stop_on_error = true;
-    options->run.program = "ucc-ninja";
+    options->run.program = "jcc-ninja";
     Array<Str> targets = {};
     targets.init(arena);
     for (u64 i = 0; i < args.count; ++i) {
@@ -156,7 +156,7 @@ static Parsed parse_options(Arena* arena, Slice<Str> args, Options* options) {
 static void print_error(Arena* arena, const NinjaError& error) {
     Text text = {};
     text_init(&text, arena);
-    put(&text, "ucc-ninja: error: ");
+    put(&text, "jcc-ninja: error: ");
     if (error.file.len != 0) {
         put(&text, error.file);
         put_char(&text, ':');
@@ -170,14 +170,14 @@ static void print_error(Arena* arena, const NinjaError& error) {
         put_char(&text, '\'');
     }
     put_char(&text, '\n');
-    ucc::os_write_stderr({reinterpret_cast<const u8*>(text.chars.data), text.chars.count});
+    jcc::os_write_stderr({reinterpret_cast<const u8*>(text.chars.data), text.chars.count});
 }
 
 // Reads the build file, if the caller needs one, and the log beside it.
 static bool session_open(Session* session, const Options& options, bool with_build_file) {
     Arena* arena = &session->arena;
-    if (!ninja_init(&session->file, str_from_cstr(ucc::os_to_utf8(arena, ucc::os_cwd(arena))))) {
-        errf("ucc-ninja: could not reserve memory\n");
+    if (!ninja_init(&session->file, str_from_cstr(jcc::os_to_utf8(arena, jcc::os_cwd(arena))))) {
+        errf("jcc-ninja: could not reserve memory\n");
         return false;
     }
     NinjaError error = {};
@@ -198,7 +198,7 @@ static bool session_open(Session* session, const Options& options, bool with_bui
     }
     put(&path, kLogName);
     if (!ninja_log_init(&session->log, text_str(&path))) {
-        errf("ucc-ninja: could not reserve memory\n");
+        errf("jcc-ninja: could not reserve memory\n");
         return false;
     }
     ninja_log_load(&session->log, &session->file);
@@ -253,7 +253,7 @@ static void put_reasons(Text* text, const NinjaFile* file, const NinjaPlan& plan
     for (u32 edge : plan.order) {
         const NinjaEdgeState& state = plan.states[edge];
         if (!state.dirty || ninja_is_phony(file->edges[edge])) continue;
-        put(text, "ucc-ninja: ");
+        put(text, "jcc-ninja: ");
         put(text, ninja_str(file, file->paths[file->edges[edge].outputs.first].text));
         put(text, state.must_run ? " is made: " : " may be made: ");
         put(text, ninja_node_text(file, state.reason_node));
@@ -264,7 +264,7 @@ static void put_reasons(Text* text, const NinjaFile* file, const NinjaPlan& plan
 }
 
 static void put_summary(Text* text, const RunSummary& summary) {
-    put(text, "ucc-ninja: ");
+    put(text, "jcc-ninja: ");
     put_u64(text, summary.succeeded);
     put(text, " commands ran");
     if (summary.failed != 0) {
@@ -288,7 +288,7 @@ static int build(Session* session, const Options& options, Slice<u32> targets, b
     NinjaPlan plan = {};
     NinjaError error = {};
     if (!ninja_plan_init(&plan)) {
-        errf("ucc-ninja: could not reserve memory\n");
+        errf("jcc-ninja: could not reserve memory\n");
         return 1;
     }
     if (!ninja_plan_make(&plan, &session->file, &session->log, targets, &error)) {
@@ -311,11 +311,11 @@ static int build(Session* session, const Options& options, Slice<u32> targets, b
     GraphError graph_error = {};
     NinjaRun run = {};
     if (!graph_init(&graph) || !spawner_init(&run.runner.spawner)) {
-        errf("ucc-ninja: could not prepare to start processes\n");
+        errf("jcc-ninja: could not prepare to start processes\n");
         return 1;
     }
     if (!ninja_plan_graph(&plan, &session->file, &session->log, options.verbose, &graph, &graph_error)) {
-        errf("ucc-ninja: %s\n", graph_error.message);
+        errf("jcc-ninja: %s\n", graph_error.message);
         return 1;
     }
     run.file = &session->file;
@@ -348,17 +348,17 @@ static int build(Session* session, const Options& options, Slice<u32> targets, b
     if (!options.run.quiet && !options.dry_run && summary.succeeded + summary.failed > 1) put_summary(&text, summary);
     if (run.runner.workers) {
         compile_workers_stop(run.runner.workers);
-        put(&text, "ucc-ninja: ");
+        put(&text, "jcc-ninja: ");
         put_workers_summary(&text, *run.runner.workers);
     }
-    if (run.log_failed) put(&text, "ucc-ninja: the log of this build could not be written, so the next one will do its work again\n");
-    if (!ok) put(&text, "ucc-ninja: the build stopped: a command failed\n");
+    if (run.log_failed) put(&text, "jcc-ninja: the log of this build could not be written, so the next one will do its work again\n");
+    if (!ok) put(&text, "jcc-ninja: the build stopped: a command failed\n");
     print(text_str(&text));
     text.chars.clear();
     if (options.report_path.len != 0) {
         graph_analyze(&graph);
         put_report_json(&text, graph, &results, &summary);
-        if (!file_write(arena, options.report_path, text_str(&text))) errf("ucc-ninja: cannot write %s\n", push_str(arena, options.report_path).data);
+        if (!file_write(arena, options.report_path, text_str(&text))) errf("jcc-ninja: cannot write %s\n", push_str(arena, options.report_path).data);
     }
     graph_destroy(&graph);
     ninja_plan_destroy(&plan);
@@ -378,7 +378,7 @@ static int run_build(Session* session, const Options& options) {
         if (code != 0) return code;
         if (!ran) break;
         if (round == kMaxRegenerations) {
-            errf("ucc-ninja: the build file is still out of date after making it %u times (is a clock wrong?)\n", round);
+            errf("jcc-ninja: the build file is still out of date after making it %u times (is a clock wrong?)\n", round);
             return 1;
         }
         session_close(session);
@@ -387,7 +387,7 @@ static int run_build(Session* session, const Options& options) {
     targets.init(&session->arena);
     if (!find_targets(session, options.targets, &targets)) return 1;
     const int code = build(session, options, targets.slice(), &ran);
-    if (!ran && code == 0 && !options.run.quiet) print(str_lit("ucc-ninja: no work to do.\n"));
+    if (!ran && code == 0 && !options.run.quiet) print(str_lit("jcc-ninja: no work to do.\n"));
     return code;
 }
 
@@ -559,7 +559,7 @@ static int run_tool(Session* session, const Options& options) {
 
 static int run_main(int argc, char** argv) {
     static Session session;
-    if (!arena_init(&session.arena, {.reserve_size = gigabytes(4), .name = "ucc-ninja"})) return 1;
+    if (!arena_init(&session.arena, {.reserve_size = gigabytes(4), .name = "jcc-ninja"})) return 1;
     Arena* arena = &session.arena;
     Options options = {};
     const Parsed parsed = parse_options(arena, program_args(arena, argc, argv), &options);
@@ -581,7 +581,7 @@ static int run_main(int argc, char** argv) {
             put(&text, "'\n");
             print(text_str(&text));
         }
-        if (!ucc::os_set_cwd(ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(options.dir.data), options.dir.len}))) {
+        if (!jcc::os_set_cwd(jcc::os_from_utf8(arena, {reinterpret_cast<const u8*>(options.dir.data), options.dir.len}))) {
             print_error(arena, {"cannot change to", options.dir, {}, 0});
             return 1;
         }

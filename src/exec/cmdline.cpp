@@ -93,13 +93,13 @@ void put_arg(Text* text, Str arg) {
     put_char(text, '"');
 }
 
-static bool is_absolute(Str path) {
+bool path_is_absolute(Str path) {
     if (path.len >= 1 && is_slash(path.data[0])) return true;
     return path.len >= 2 && path.data[1] == ':';
 }
 
 Str path_normalize(Arena* arena, Str cwd, Str path) {
-    bool join = !is_absolute(path) && cwd.len != 0;
+    bool join = !path_is_absolute(path) && cwd.len != 0;
     // One slash is written before every component, so a relative path with nothing to join to
     // grows by one; the other one is the terminator.
     u64 capacity = path.len + (join ? cwd.len + 1 : 0) + 2;

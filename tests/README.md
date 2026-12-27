@@ -7,28 +7,28 @@
 - `server/`: the shim's settings and argument handling, and the shim end to end against a
   fake compiler.
 - `exec/`: the build scheduler: its JSON reader, the dependency graph and its analysis, the
-  scheduling loop with a stand-in for process spawning, and `ucc-build` end to end with scripts
+  scheduling loop with a stand-in for process spawning, and `jcc-build` end to end with scripts
   as the tools.
   See [docs/build-scheduler.md](../docs/build-scheduler.md).
-- `lex/`: unit tests for the lexer, and `ucc-lex`, the tool `tools/lex/compare_with_clang.py`
+- `lex/`: unit tests for the lexer, and `jcc-lex`, the tool `tools/lex/compare_with_clang.py`
   uses to compare our tokens with clang's on engine source. See
   [docs/frontend.md](../docs/frontend.md).
 - `pp/`: unit tests for the preprocessor (`cases.txt` with clang's expected tokens in the
-  generated `pp_cases.inc`), and `ucc-preprocess`, the tool `tools/pp/compare_with_clang.py` uses to
+  generated `pp_cases.inc`), and `jcc-preprocess`, the tool `tools/pp/compare_with_clang.py` uses to
   compare whole translation units with `clang -E`.
 - `parse/`: unit tests for the parser (`cases.txt` with clang's list of declarations and its
-  function bodies in the generated `parse_cases.inc`), and `ucc-parse`, the tool
+  function bodies in the generated `parse_cases.inc`), and `jcc-parse`, the tool
   `tools/parse/compare_with_clang.py` and `compare_bodies.py` use to compare whole translation
   units with clang's `-ast-list` and `-ast-dump`.
 - `sema/`: unit tests for semantic analysis (`cases.txt` with clang's record layouts in the
-  generated `sema_cases.inc`), and `ucc-frontend`, the tool `tools/sema/compare_layouts.py` uses to
+  generated `sema_cases.inc`), and `jcc-frontend`, the tool `tools/sema/compare_layouts.py` uses to
   compare the record layouts of whole translation units with clang's
   `-fdump-record-layouts-complete`.
 
 - `conformance/`: public compiler test suites (GCC's torture tests, clang's `-verify` tests) run
   against our frontend, and the baseline of the tests that pass. See
   [docs/conformance.md](../docs/conformance.md).
-- `objrun/`: `ucc-objrun`, which loads Windows x64 objects on Linux x86-64 and runs them against
+- `objrun/`: `jcc-objrun`, which loads Windows x64 objects on Linux x86-64 and runs them against
   a stand-in C runtime, and its tests. The backend suites of `conformance/` use it to compare the
   object one backend writes with the object another writes. See
   [docs/backend-testing.md](../docs/backend-testing.md).

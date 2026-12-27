@@ -1,4 +1,4 @@
-// ucc-objrun's stand-in for the part of Windows that unwinds the stack, and for the two exception
+// jcc-objrun's stand-in for the part of Windows that unwinds the stack, and for the two exception
 // handlers a compiler names in its functions: __CxxFrameHandler3 (C++) and __C_specific_handler
 // (__try). It reads the program's own .pdata and .xdata, so what a backend writes there is tested.
 //
@@ -241,7 +241,7 @@ u64 read_stack(u64 address) {
     char where[600] = {};
     if (rip) g_describe(rip, where, sizeof(where));
     fflush(stdout);
-    fprintf(stderr, "ucc-objrun: %s%s%s\n", what, rip ? " " : "", where);
+    fprintf(stderr, "jcc-objrun: %s%s%s\n", what, rip ? " " : "", where);
     fflush(stderr);
     _exit(OBJRUN_UNSUPPORTED);
 }
@@ -468,7 +468,7 @@ u64 call_funclet(u64 funclet, u64 first, u64 frame) { return reinterpret_cast<UC
         handler();
     }
     fflush(nullptr);
-    fprintf(stderr, "ucc-objrun: std::terminate was called\n");
+    fprintf(stderr, "jcc-objrun: std::terminate was called\n");
     fflush(stderr);
     abort();
 }
@@ -482,12 +482,12 @@ bool is_cxx(const ExceptionRecord* r) { return r->code == CXX_EXCEPTION && r->pa
         char name[300] = {};
         rt_thrown_type_name(&raise->record, name, sizeof(name));
         fflush(stdout);
-        fprintf(stderr, "ucc-objrun: an uncaught C++ exception ended the program: %s\n", name);
+        fprintf(stderr, "jcc-objrun: an uncaught C++ exception ended the program: %s\n", name);
     } else {
         char where[600] = {};
         g_describe(raise->record.address, where, sizeof(where));
         fflush(stdout);
-        fprintf(stderr, "ucc-objrun: an uncaught structured exception 0x%08X ended the program, raised in %s\n", raise->record.code, where);
+        fprintf(stderr, "jcc-objrun: an uncaught structured exception 0x%08X ended the program, raised in %s\n", raise->record.code, where);
     }
     fflush(stderr);
     _exit(OBJRUN_UNSUPPORTED);

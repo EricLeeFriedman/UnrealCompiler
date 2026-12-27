@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """The object writer against LLVM: modules of tests/ir/cases become objects with a `ret` for every
-function (`ucc-backend object-stubs`), and what is not code in them must be what LLVM writes
+function (`jcc-backend object-stubs`), and what is not code in them must be what LLVM writes
 (tools/backend/compare_objects.py says what is compared). A few modules written here cover what our
 frontend's modules do not have.
 
-    objects_test.py <ucc-backend> <work dir> [--all]
+    objects_test.py <jcc-backend> <work dir> [--all]
 
-A sample of the cases, or every one with --all. LLVM is a clang of version 20 or later: $UCC_CLANG20,
+A sample of the cases, or every one with --all. LLVM is a clang of version 20 or later: $JCC_CLANG20,
 ~/llvm20/bin/clang, or clang on PATH; without one the test is skipped.
 """
 import os
@@ -226,7 +226,7 @@ def many_relocations():
 
 
 def find_clang():
-    for path in (os.environ.get("UCC_CLANG20"), os.path.expanduser("~/llvm20/bin/clang"), shutil.which("clang")):
+    for path in (os.environ.get("JCC_CLANG20"), os.path.expanduser("~/llvm20/bin/clang"), shutil.which("clang")):
         if not path or not (os.path.exists(path) or shutil.which(path)):
             continue
         version = subprocess.run([path, "--version"], capture_output=True, text=True, errors="replace").stdout
@@ -291,7 +291,7 @@ def main():
     backend, work = sys.argv[1], pathlib.Path(sys.argv[2])
     clang = find_clang()
     if not clang:
-        print("SKIPPED: no clang of version 20 or later (set UCC_CLANG20)")
+        print("SKIPPED: no clang of version 20 or later (set JCC_CLANG20)")
         return 0
     work.mkdir(parents=True, exist_ok=True)
     cases = sorted((REPO / "tests/ir/cases").glob("*.ll"))

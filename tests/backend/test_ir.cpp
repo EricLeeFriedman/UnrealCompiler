@@ -1,5 +1,5 @@
 // Unit tests for the backend's IR: what the reader builds from LLVM IR text, what the printer
-// writes back, and what the verifier refuses. (Whole modules are covered by `ucc-backend roundtrip`
+// writes back, and what the verifier refuses. (Whole modules are covered by `jcc-backend roundtrip`
 // over tests/ir/cases and by the printed-O2 runs of the backend suites: docs/backend-testing.md.)
 #include "backend/blake3.h"
 #include "backend/ir.h"

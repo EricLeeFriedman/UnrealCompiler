@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Tests of ucc-ninja, which runs a build.ninja with our scheduler (docs/ninja.md).
+"""Tests of jcc-ninja, which runs a build.ninja with our scheduler (docs/ninja.md).
 
 The commands of the build files here are runs of one small Python script, which notes that it ran and writes
 the hash of what it read. Where Ninja is installed, random build files and random edits are run by both, which
-have to run the same commands and leave the same files; where CMake is, it builds a small project with ucc-ninja
+have to run the same commands and leave the same files; where CMake is, it builds a small project with jcc-ninja
 as its CMAKE_MAKE_PROGRAM.
 
 Works on Windows and Linux. Run through build.py test, or directly:
-  python ninja_test.py --ucc-ninja path/to/ucc-ninja
+  python ninja_test.py --jcc-ninja path/to/jcc-ninja
 """
 
 import argparse
@@ -22,7 +22,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-UCC_NINJA = None
+JCC_NINJA = None
 NINJA = shutil.which("ninja")
 CMAKE = shutil.which("cmake")
 WINDOWS = os.name == "nt"
@@ -101,8 +101,8 @@ class Build:
     """A directory with a build file, and what running it did."""
 
     def __init__(self, program=None):
-        self.dir = Path(tempfile.mkdtemp(prefix="ucc_ninja_"))
-        self.program = program or UCC_NINJA
+        self.dir = Path(tempfile.mkdtemp(prefix="jcc_ninja_"))
+        self.program = program or JCC_NINJA
         self.write("tool.py", TOOL)
 
     def __enter__(self):
@@ -370,9 +370,9 @@ class NinjaTest(unittest.TestCase):
             for name in ("x", "b.cpp"):
                 b.write(name, "1")
             self.check(b, ["a", "b", "o"], "-j1")
-            log = (b.dir / ".ucc_ninja_log").read_bytes()
+            log = (b.dir / ".jcc_ninja_log").read_bytes()
             for size in range(0, len(log), 23):
-                (b.dir / ".ucc_ninja_log").write_bytes(log[:size])
+                (b.dir / ".jcc_ninja_log").write_bytes(log[:size])
                 code, _, text = b.run()
                 self.assertEqual(code, 0, text)
                 self.assertEqual(b.run()[1], [])
@@ -413,7 +413,7 @@ class NinjaTest(unittest.TestCase):
                 self.assertEqual(p.returncode, 0, p.stdout)
                 return p.stdout
 
-            cmake("-G", "Ninja", "-S", "src", "-B", "b", "-DCMAKE_MAKE_PROGRAM=" + UCC_NINJA)
+            cmake("-G", "Ninja", "-S", "src", "-B", "b", "-DCMAKE_MAKE_PROGRAM=" + JCC_NINJA)
             cmake("--build", "b")
             self.assertEqual(subprocess.run([b.dir / "b/m"]).returncode, 5)
             self.assertIn("no work to do", cmake("--build", "b"))
@@ -524,7 +524,7 @@ def compare_with_ninja(seed):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ucc-ninja", required=True)
+    parser.add_argument("--jcc-ninja", required=True)
     args, rest = parser.parse_known_args()
-    UCC_NINJA = str(Path(args.ucc_ninja).resolve())
+    JCC_NINJA = str(Path(args.jcc_ninja).resolve())
     unittest.main(argv=[sys.argv[0], *rest])

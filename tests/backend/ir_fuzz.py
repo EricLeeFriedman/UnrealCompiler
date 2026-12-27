@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Random functions in LLVM IR, through our backend and through LLVM without optimization.
 
-    ir_fuzz.py UCC_BACKEND UCC_OBJRUN [--seeds A B] [--seconds N] [-j N] [--clang clang] [--work DIR] [--keep]
+    ir_fuzz.py JCC_BACKEND JCC_OBJRUN [--seeds A B] [--seconds N] [-j N] [--clang clang] [--work DIR] [--keep]
 
 wide_fuzz.py writes C++, so what our backend reads there has the shape a frontend gives it. This writes the backend's input
 itself, with what C++ seldom or never makes: integers of any width, vectors and numbers mixed freely, values that nothing

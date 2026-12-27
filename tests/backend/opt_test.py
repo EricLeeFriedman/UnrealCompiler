@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The optimizer (docs/backend/optimizer.md) on small modules made for it.
 
-    opt_test.py <ucc-backend> <ucc-objrun> <work folder>
+    opt_test.py <jcc-backend> <jcc-objrun> <work folder>
 
 Every tests/backend/opt/*.ll is a program that returns 0 when all is well. The interpreter runs it as it is
 and as the optimizer leaves it, and our code generator compiles it with the optimizer, with each pass off by
@@ -84,7 +84,7 @@ def check(backend, objrun, work, module, is_own):
 
 def main():
     if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "AMD64"):
-        print("SKIPPED: ucc-objrun runs objects on Linux x86-64 only")
+        print("SKIPPED: jcc-objrun runs objects on Linux x86-64 only")
         return 0
     backend, objrun, work = sys.argv[1:4]
     modules = sorted(glob.glob(os.path.join(HERE, "opt", "*.ll")))

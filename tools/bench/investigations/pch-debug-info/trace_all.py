@@ -3,14 +3,14 @@ cores, with -ftime-trace and any extra flags. Objects, .d files and traces go to
 the quick cache's own outputs are left alone. Prints wall seconds and the sum of the compiles.
 
 usage: trace_all.py <outdir> [extra clang-cl args...]
-env:   CACHE  quick cache to take the commands from (default bench-results/quick-cache/ucc)
+env:   CACHE  quick cache to take the commands from (default bench-results/quick-cache/jcc)
        CLANG  compiler to run (default C:\Program Files\LLVM\bin\clang-cl.exe)
 """
 import json, os, subprocess, sys, time, ctypes
 from concurrent.futures import ThreadPoolExecutor
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".."))
-CACHE = os.environ.get("CACHE", os.path.join(REPO, "bench-results", "quick-cache", "ucc"))
+CACHE = os.environ.get("CACHE", os.path.join(REPO, "bench-results", "quick-cache", "jcc"))
 CLANG = os.environ.get("CLANG", r"C:\Program Files\LLVM\bin\clang-cl.exe")
 out = sys.argv[1]
 extra = sys.argv[2:]

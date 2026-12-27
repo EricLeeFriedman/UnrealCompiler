@@ -97,7 +97,7 @@ rem MSVC and clang-cl, 1 warm-up + 3 measured repetitions each
 tools\bench\bench.bat quick
 
 rem Our driver shim against its baseline
-tools\bench\bench.bat quick --toolchains clang-custom,ucc --repeat 5
+tools\bench\bench.bat quick --toolchains clang-custom,jcc --repeat 5
 ```
 
 Output goes to `bench-results/<timestamp>-quick[-label]/`: `summary.md`, `summary.csv`,
@@ -124,8 +124,8 @@ UBA cache are all turned off by the flags in `executor_args`. See [setup.md](set
 ## Driver shim toolchains
 
 Two more toolchains exist for measuring our driver shim and are not in the default matrix:
-`clang-custom` (the real clang-cl, selected through `LLVM_CUSTOM_PATH`, without UBA) and `ucc` (the
-same, through our shim). Select them with `--toolchains clang-custom,ucc`. See
+`clang-custom` (the real clang-cl, selected through `LLVM_CUSTOM_PATH`, without UBA) and `jcc` (the
+same, through our shim). Select them with `--toolchains clang-custom,jcc`. See
 [driver.md](driver.md).
 
 Their UBT command lines are identical; only `LLVM_CUSTOM_PATH` differs. UBT reuses a target's

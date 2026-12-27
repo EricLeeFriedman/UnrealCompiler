@@ -16,7 +16,7 @@ Checked against the pinned 5.8.4 UBT source:
   (`VCCompileAction`). The shim forwards that command line untouched, so it needs no knowledge of
   clang-cl flags or response files.
 
-`install-toolchain.ps1` builds such a folder at `<repo>\ucc-toolchain`:
+`install-toolchain.ps1` builds such a folder at `<repo>\jcc-toolchain`:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1          # create or refresh
@@ -24,11 +24,11 @@ powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1 -Check 
 ```
 
 It copies the built shim in, copies the real `lld-link.exe`, links `lib` to the real
-LLVM `lib` with a junction and writes `ucc.cfg`. Run it again after every rebuild.
+LLVM `lib` with a junction and writes `jcc.cfg`. Run it again after every rebuild.
 
 To build through it: set `LLVM_CUSTOM_PATH` to the folder and pass
 `-Compiler=ClangCustom -CompilerVersion=20.1.8 -NoUBA`.
-The benchmark's `ucc` toolchain does exactly that.
+The benchmark's `jcc` toolchain does exactly that.
 
 With `-Frontend`, the shim compiles each `.cpp` and `.c` file to its object with our frontend and LLVM
 itself, and gives clang-cl the rest (anything ours cannot complete), so
@@ -40,18 +40,18 @@ its objects against `tools/bench/full_build.py`'s. See
 the overhead per compile. See [docs/driver.md](../../docs/driver.md).
 
 ClangCustom differs from `-Compiler=Clang` in two places in UBT, both at link time
-(`VCToolChain.AppendLinkArguments`), so compare `ucc` against the `clang-custom` benchmark
+(`VCToolChain.AppendLinkArguments`), so compare `jcc` against the `clang-custom` benchmark
 toolchain, not against `clang`.
 
 ## 2. Custom toolchain in UBT (C#), not started
 
 Subclass the Windows toolchain so actions carry PCH relationships, module and include paths.
 
-## 3. Build scheduler (`ucc-build`), in use
+## 3. Build scheduler (`jcc-build`), in use
 
-`tools/engine/install-ucc.ps1` adds a small executor to UBT (and `Compiler=Ucc`) that finds our package
+`tools/engine/install-jcc.ps1` adds a small executor to UBT (and `Compiler=Jcc`) that finds our package
 ([docs/packaging.md](../../docs/packaging.md)) and hands every build's actions
-to `ucc-build`, which takes the whole action list of a build from UBT's `-WriteOutdatedActions` export,
+to `jcc-build`, which takes the whole action list of a build from UBT's `-WriteOutdatedActions` export,
 works out groups of translation units with identical settings, PCH use and priorities, and runs
 the actions itself. `compare_with_ubt.py` times it against
 UBT's own executor on the same action file, and `build_report.py` summarises where a run's time

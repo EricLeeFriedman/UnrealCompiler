@@ -1,6 +1,6 @@
 // The `ue-core` speed benchmark: the kernels. Each one works Core's own types the way engine and
 // game code does, on inputs made from a fixed seed. See docs/backend/speed-benchmarks.md in the
-// UnrealCompiler repository.
+// JCC repository.
 
 #include "UeCoreBench.h"
 

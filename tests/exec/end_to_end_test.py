@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""End-to-end test of ucc-build, the build scheduler.
+"""End-to-end test of jcc-build, the build scheduler.
 
 Writes action files in the format of UBT's -WriteOutdatedActions, whose tools are small Python
-scripts, and runs the real ucc-build on them. Covers: order by dependency, captured output,
+scripts, and runs the real jcc-build on them. Covers: order by dependency, captured output,
 working directory, quoting, UBT's environment block, failures (outputs deleted, dependents
 skipped, exit code), --stop-on-error, the JSON report, --history, and the `ubt` mode with a stand-in for
 UnrealBuildTool.
 
 Works on Windows and Linux. Run through build.py test, or directly:
-  python end_to_end_test.py --ucc-build path/to/ucc-build
+  python end_to_end_test.py --jcc-build path/to/jcc-build
 """
 
 import argparse
@@ -21,7 +21,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-UCC_BUILD = None
+JCC_BUILD = None
 
 # The one tool every action runs. argv: mode, then mode-specific arguments.
 TOOL = r'''
@@ -73,7 +73,7 @@ shutil.copyfile(sys.argv[1], target[0].split("=", 1)[1])
 
 
 def quote(arg: str) -> str:
-    """Quote one argument the way Windows programs expect; ucc-build splits by the same rules."""
+    """Quote one argument the way Windows programs expect; jcc-build splits by the same rules."""
     return subprocess.list2cmdline([arg])
 
 
@@ -116,14 +116,14 @@ class Build:
         return path
 
 
-def ucc_build(*args, cwd=None, env=None):
-    return subprocess.run([str(UCC_BUILD)] + [str(a) for a in args], cwd=cwd, stdout=subprocess.PIPE,
+def jcc_build(*args, cwd=None, env=None):
+    return subprocess.run([str(JCC_BUILD)] + [str(a) for a in args], cwd=cwd, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=True, timeout=100, env=env)
 
 
 class EndToEnd(unittest.TestCase):
     def setUp(self):
-        self._temp = tempfile.TemporaryDirectory(prefix="ucc build test ")  # a space, on purpose
+        self._temp = tempfile.TemporaryDirectory(prefix="jcc build test ")  # a space, on purpose
         self.root = Path(self._temp.name)
 
     def tearDown(self):
@@ -133,15 +133,15 @@ class EndToEnd(unittest.TestCase):
         b = Build(self.root)
         b.add(["write", self.root / "a.txt", "A"], status="a")
         b.add(["write", self.root / "b.txt", "B"], status="b")
-        result = ucc_build("run", b.write(), "--jobs", "8", "--memory-limit", "100")
+        result = jcc_build("run", b.write(), "--jobs", "8", "--memory-limit", "100")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         # No more slots than actions, and no memory brake to mention.
-        self.assertIn("ucc-build: running up to 2 actions at once, one per action of this build (8 otherwise, as --jobs asks)\n",
+        self.assertIn("jcc-build: running up to 2 actions at once, one per action of this build (8 otherwise, as --jobs asks)\n",
                       result.stdout.replace("\r\n", "\n"))
-        result = ucc_build("run", b.write(), "--jobs", "1")
-        self.assertIn("ucc-build: running up to 1 action at once, as --jobs asks; no new action starts while 90% or more of memory is in use",
+        result = jcc_build("run", b.write(), "--jobs", "1")
+        self.assertIn("jcc-build: running up to 1 action at once, as --jobs asks; no new action starts while 90% or more of memory is in use",
                       result.stdout)
-        result = ucc_build("run", b.write(), "--quiet")
+        result = jcc_build("run", b.write(), "--quiet")
         self.assertNotIn("running up to", result.stdout)
 
     def test_runs_in_dependency_order(self):
@@ -151,16 +151,16 @@ class EndToEnd(unittest.TestCase):
         b.add(["write", self.root / "a.txt", "A"], status="a")
         b.add(["write", self.root / "b.txt", "B"], status="b")
         report = self.root / "report.json"
-        result = ucc_build("run", b.write(), "--jobs", "3", "--report", report)
+        result = jcc_build("run", b.write(), "--jobs", "3", "--report", report)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.root / "all.txt").read_text(), "AB")
-        self.assertIn("ucc-build: 3 actions (3 compile, 0 link, 0 other), longest chain 2", result.stdout)
-        self.assertIn("ucc-build: 3 succeeded, 0 failed, 0 skipped", result.stdout)
+        self.assertIn("jcc-build: 3 actions (3 compile, 0 link, 0 other), longest chain 2", result.stdout)
+        self.assertIn("jcc-build: 3 succeeded, 0 failed, 0 skipped", result.stdout)
         self.assertIn("/3] Test a\nwrote a.txt\n", result.stdout.replace("\r\n", "\n"))
         self.assertIn("[3/3] Test all", result.stdout)
         # The machine and how much of it the run uses, as UBT's own executors report it.
-        self.assertRegex(result.stdout, r"ucc-build: CPU (\d+ physical cores, )?\d+ logical cores")
-        self.assertIn("ucc-build: running up to 3 actions at once, as --jobs asks", result.stdout)
+        self.assertRegex(result.stdout, r"jcc-build: CPU (\d+ physical cores, )?\d+ logical cores")
+        self.assertIn("jcc-build: running up to 3 actions at once, as --jobs asks", result.stdout)
         self.assertRegex(result.stdout, r"\(\d+\.\d+ CPU s, 3 jobs, \d+\.\d running on average, [1-3] at most\)")
 
         data = json.loads(report.read_text(encoding="utf-8"))
@@ -175,14 +175,14 @@ class EndToEnd(unittest.TestCase):
         b = Build(self.root)
         b.add(["write", self.root / "a.txt", "A"], status="hidden-status", show_status=False)
         b.add(["write", self.root / "b.txt", "B"], status="hidden-log", show_log=False)
-        result = ucc_build("run", b.write())
+        result = jcc_build("run", b.write())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("hidden-status", result.stdout)
         self.assertIn("wrote a.txt", result.stdout)
         self.assertIn("Test hidden-log", result.stdout)
         self.assertNotIn("wrote b.txt", result.stdout)
 
-        quiet = ucc_build("run", b.write(), "--quiet")
+        quiet = jcc_build("run", b.write(), "--quiet")
         self.assertEqual(quiet.returncode, 0)
         self.assertNotIn("wrote", quiet.stdout)
         self.assertNotIn("Test", quiet.stdout)
@@ -192,11 +192,11 @@ class EndToEnd(unittest.TestCase):
         work = self.root / "work dir"
         work.mkdir()
         b = Build(self.root)
-        b.env = {"UCC_E2E_VAR": 'from "UBT" \\ here', "UCC_E2E_OTHER": "x"}
-        b.add(["env", self.root / "env.txt", "UCC_E2E_VAR"], cwd=work)
+        b.env = {"JCC_E2E_VAR": 'from "UBT" \\ here', "JCC_E2E_OTHER": "x"}
+        b.add(["env", self.root / "env.txt", "JCC_E2E_VAR"], cwd=work)
         odd = ["plain", "two words", 'quo"te', "back\\slash\\", "trailing space\\", "", "caf\u00e9"]
         b.add(["args", self.root / "args.txt"] + odd)
-        result = ucc_build("run", b.write())
+        result = jcc_build("run", b.write())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         value, cwd = (self.root / "env.txt").read_text().split("\n")
         self.assertEqual(value, 'from "UBT" \\ here')
@@ -214,7 +214,7 @@ class EndToEnd(unittest.TestCase):
         b.add(["write", self.root / "never2.txt", "x"], after=[3, ok], status="after-after-bad")
         b.add(["write", self.root / "fine.txt", "x"], after=[ok], status="after-ok")
         report = self.root / "report.json"
-        result = ucc_build("run", b.write(), "--jobs", "2", "--report", report)
+        result = jcc_build("run", b.write(), "--jobs", "2", "--report", report)
         out = result.stdout.replace("\r\n", "\n")
         self.assertEqual(result.returncode, 1, out + result.stderr)
         self.assertFalse(partial.exists())  # deleted: UBT asked for that
@@ -222,8 +222,8 @@ class EndToEnd(unittest.TestCase):
         self.assertFalse((self.root / "never.txt").exists())
         self.assertFalse((self.root / "never2.txt").exists())
         self.assertTrue((self.root / "fine.txt").exists())
-        self.assertIn("to stdout\nerror: it failed\nucc-build: bad failed with exit code 3\n", out)
-        self.assertIn("ucc-build: bad-kept failed with exit code 4", out)
+        self.assertIn("to stdout\nerror: it failed\njcc-build: bad failed with exit code 3\n", out)
+        self.assertIn("jcc-build: bad-kept failed with exit code 4", out)
         self.assertIn("2 succeeded, 2 failed, 2 skipped", out)
         states = {a["status"]: a["state"] for a in json.loads(report.read_text(encoding="utf-8"))["action_list"]}
         self.assertEqual(states, {"ok": "ok", "bad": "failed", "bad-kept": "failed", "after-bad": "skipped",
@@ -232,22 +232,22 @@ class EndToEnd(unittest.TestCase):
     def test_failure_output_shown_when_quiet(self):
         b = Build(self.root)
         b.add(["fail", "2", self.root / "x.obj"], status="bad", show_status=False, show_log=False)
-        result = ucc_build("run", b.write(), "--quiet")
+        result = jcc_build("run", b.write(), "--quiet")
         self.assertEqual(result.returncode, 1)
         # (As UBT's ActionLogger: without its own status line, the output's first line stands in.)
         self.assertIn("[1/1] Test to stdout\nerror: it failed\n", result.stdout)
-        self.assertIn("ucc-build: bad failed with exit code 2", result.stdout)
+        self.assertIn("jcc-build: bad failed with exit code 2", result.stdout)
 
     def test_every_action_has_a_progress_line(self):
-        # A compiler that names its input first (cl, and so ucc.exe) gets the line UBT gives it:
+        # A compiler that names its input first (cl, and so jcc.exe) gets the line UBT gives it:
         # "[n/total] <description> <that first line>", the line not printed again after it.
         b = Build(self.root)
         b.add(["write", self.root / "a.txt", "a"], status="a.cpp", show_status=False, show_log=True)
         b.add(["write", self.root / "b.txt", "b"], status="b.cpp", show_status=True, show_log=True)
-        result = ucc_build("run", b.write())
+        result = jcc_build("run", b.write())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         lines = [line[line.index("]") + 2:] if line.startswith("[") else line
-                 for line in result.stdout.splitlines() if not line.startswith("ucc-build:")]
+                 for line in result.stdout.splitlines() if not line.startswith("jcc-build:")]
         self.assertCountEqual(lines, ["Test wrote a.txt", "Test b.cpp", "wrote b.txt"], result.stdout)
 
     def test_stop_on_error(self):
@@ -256,7 +256,7 @@ class EndToEnd(unittest.TestCase):
         b.add(["write", self.root / "chained.txt", "x"], after=[first])
         for i in range(6):
             b.add(["write", self.root / f"later{i}.txt", "x"])
-        result = ucc_build("run", b.write(), "--jobs", "1", "--stop-on-error")
+        result = jcc_build("run", b.write(), "--jobs", "1", "--stop-on-error")
         self.assertEqual(result.returncode, 1)
         self.assertIn("0 succeeded, 1 failed, 7 skipped", result.stdout)
         self.assertEqual(list(self.root.glob("later*.txt")), [])
@@ -265,9 +265,9 @@ class EndToEnd(unittest.TestCase):
         b = Build(self.root)
         b.add(["quiet"])
         b.actions[0]["CommandPath"] = str(self.root / "no-such-compiler")
-        result = ucc_build("run", b.write())
+        result = jcc_build("run", b.write())
         self.assertEqual(result.returncode, 1)
-        self.assertIn("ucc-build: could not start", result.stdout)
+        self.assertIn("jcc-build: could not start", result.stdout)
         self.assertIn("0 succeeded, 1 failed", result.stdout)
 
     def test_runs_in_parallel(self):
@@ -275,7 +275,7 @@ class EndToEnd(unittest.TestCase):
         for i in range(4):
             b.add(["sleep", "2", self.root / f"s{i}.txt"], show_status=False)
         report = self.root / "report.json"
-        result = ucc_build("run", b.write(), "--jobs", "4", "--report", report)
+        result = jcc_build("run", b.write(), "--jobs", "4", "--report", report)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         run = json.loads(report.read_text(encoding="utf-8"))["run"]
         self.assertEqual(run["peak_running"], 4)
@@ -290,7 +290,7 @@ class EndToEnd(unittest.TestCase):
         out = self.root / "new dir" / "deeper" / "out.txt"
         b.add(["write", out, "made"], outputs=[out])
         b.add(["write", out.with_name("second.txt"), "made"], outputs=[out.with_name("second.txt")])
-        result = ucc_build("run", b.write())
+        result = jcc_build("run", b.write())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(out.read_text(), "made")
         self.assertTrue(out.with_name("second.txt").exists())
@@ -308,18 +308,18 @@ class EndToEnd(unittest.TestCase):
             return {a["id"]: a for a in listed}
 
         # First run: nothing is known, so the actions start in file order.
-        result = ucc_build("run", actions, "--jobs", "1", "--history", history, "--report", report)
+        result = jcc_build("run", actions, "--jobs", "1", "--history", history, "--report", report)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("times from earlier runs", result.stdout)
         self.assertEqual(sequences()[quick]["sequence"], 1)
         lines = history.read_text().splitlines()
-        self.assertEqual(lines[0], "ucc-build history 1")
+        self.assertEqual(lines[0], "jcc-build history 1")
         self.assertEqual(len(lines), 3)
         times = sorted(int(line.split()[1]) for line in lines[1:])
         self.assertGreaterEqual(times[1], 500)
 
         # Second run: the slow action is known to be the longer one and goes first.
-        result = ucc_build("run", actions, "--jobs", "1", "--history", history, "--report", report)
+        result = jcc_build("run", actions, "--jobs", "1", "--history", history, "--report", report)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("times from earlier runs for 2 actions", result.stdout)
         by_id = sequences()
@@ -333,7 +333,7 @@ class EndToEnd(unittest.TestCase):
         script.write_text("import sys\nfor i in range(20000):\n    sys.stdout.write('line %06d of output\\n' % i)\n")
         b.add(["quiet"], status="big")
         b.actions[0]["CommandArguments"] = quote(str(script))
-        result = ucc_build("run", b.write())
+        result = jcc_build("run", b.write())
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = [l for l in result.stdout.splitlines() if l.startswith("line ")]
         self.assertEqual(len(lines), 20000)
@@ -344,25 +344,25 @@ class EndToEnd(unittest.TestCase):
         b = Build(self.root)
         b.add(["write", self.root / "a.txt", "A"])
         report = self.root / "report.json"
-        result = ucc_build("analyze", b.write(), "--report", report)
+        result = jcc_build("analyze", b.write(), "--report", report)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((self.root / "a.txt").exists())
-        self.assertIn("ucc-build: 1 actions", result.stdout)
+        self.assertIn("jcc-build: 1 actions", result.stdout)
         data = json.loads(report.read_text(encoding="utf-8"))
         self.assertNotIn("run", data)
         self.assertNotIn("state", data["action_list"][0])
 
     def test_nothing_to_do(self):
         b = Build(self.root)
-        result = ucc_build("run", b.write())
+        result = jcc_build("run", b.write())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("ucc-build: 0 actions", result.stdout)
+        self.assertIn("jcc-build: 0 actions", result.stdout)
 
     def test_uba_unavailable_builds_here(self):
         # Without UbaHost.dll in the --uba folder, the build runs on this machine as usual.
         b = Build(self.root)
         b.add(["write", self.root / "a.txt", "A"], status="a")
-        result = ucc_build("run", b.write(), "--uba", self.root / "no uba here", "--uba-agents", "helper")
+        result = jcc_build("run", b.write(), "--uba", self.root / "no uba here", "--uba-agents", "helper")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.root / "a.txt").read_text(), "A")
         self.assertIn("cannot load", result.stderr)
@@ -373,25 +373,25 @@ class EndToEnd(unittest.TestCase):
         b = Build(self.root)
         for option in (["--uba-horde"], ["--uba-agents", "helper"], ["--uba-remote", "8"], ["--uba-port", "1"],
                        ["--uba-root", self.root]):
-            self.assertEqual(ucc_build("run", b.write(), *option).returncode, 2, option)
-        self.assertEqual(ucc_build("run", b.write(), "--uba", self.root, "--uba-port", "70000").returncode, 2)
-        self.assertEqual(ucc_build("run", b.write(), "--uba", self.root, "--uba-remote", "0").returncode, 2)
+            self.assertEqual(jcc_build("run", b.write(), *option).returncode, 2, option)
+        self.assertEqual(jcc_build("run", b.write(), "--uba", self.root, "--uba-port", "70000").returncode, 2)
+        self.assertEqual(jcc_build("run", b.write(), "--uba", self.root, "--uba-remote", "0").returncode, 2)
 
     def test_bad_input(self):
-        self.assertEqual(ucc_build().returncode, 2)
-        self.assertEqual(ucc_build("frobnicate", "x").returncode, 2)
-        self.assertEqual(ucc_build("run").returncode, 2)
-        missing = ucc_build("run", self.root / "missing.json")
+        self.assertEqual(jcc_build().returncode, 2)
+        self.assertEqual(jcc_build("frobnicate", "x").returncode, 2)
+        self.assertEqual(jcc_build("run").returncode, 2)
+        missing = jcc_build("run", self.root / "missing.json")
         self.assertEqual(missing.returncode, 2)
         self.assertIn("cannot read", missing.stderr)
         broken = self.root / "broken.json"
         broken.write_text('{"Actions": [{"Id": 0, "Type": "Compile"')
-        result = ucc_build("run", broken)
+        result = jcc_build("run", broken)
         self.assertEqual(result.returncode, 2)
         self.assertIn("is not a UBT action file", result.stderr)
         cycle = self.root / "cycle.json"
         cycle.write_text('{"Actions": [{"Id": 0, "PrerequisiteActions": [1]}, {"Id": 1, "PrerequisiteActions": [0]}]}')
-        result = ucc_build("run", cycle)
+        result = jcc_build("run", cycle)
         self.assertEqual(result.returncode, 2)
         self.assertIn("cycle", result.stderr)
 
@@ -403,7 +403,7 @@ class EndToEnd(unittest.TestCase):
         fake_ubt.write_text(FAKE_UBT)
         actions = self.root / "from ubt.json"
 
-        result = ucc_build("ubt", "--actions", actions, "--jobs", "2", "--", sys.executable, fake_ubt, prepared,
+        result = jcc_build("ubt", "--actions", actions, "--jobs", "2", "--", sys.executable, fake_ubt, prepared,
                            "BlankCppEditor", "Win64", "-Project=C:\\some dir\\X.uproject")
         out = result.stdout.replace("\r\n", "\n")
         self.assertEqual(result.returncode, 0, out + result.stderr)
@@ -413,18 +413,18 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual((self.root / "built.txt").read_text(), "built")
         self.assertFalse(actions.exists())  # deleted afterwards
 
-        kept = ucc_build("ubt", "--actions", actions, "--keep-actions", "--", sys.executable, fake_ubt, prepared)
+        kept = jcc_build("ubt", "--actions", actions, "--keep-actions", "--", sys.executable, fake_ubt, prepared)
         self.assertEqual(kept.returncode, 0, kept.stdout + kept.stderr)
         self.assertTrue(actions.exists())
 
         # Without --actions the file goes to the temporary directory and is cleaned up.
-        default = ucc_build("ubt", "--", sys.executable, fake_ubt, prepared)
+        default = jcc_build("ubt", "--", sys.executable, fake_ubt, prepared)
         self.assertEqual(default.returncode, 0, default.stdout + default.stderr)
         self.assertIn("1 succeeded", default.stdout)
 
         # UBT's own failure is passed on and nothing runs, even with a stale action file around.
         (self.root / "built.txt").unlink()
-        failed = ucc_build("ubt", "--actions", actions, "--", sys.executable, fake_ubt, prepared, "-Fail")
+        failed = jcc_build("ubt", "--actions", actions, "--", sys.executable, fake_ubt, prepared, "-Fail")
         self.assertEqual(failed.returncode, 6)
         self.assertFalse((self.root / "built.txt").exists())
 
@@ -445,54 +445,54 @@ class EndToEnd(unittest.TestCase):
 
     @staticmethod
     def frontend_env() -> dict:
-        env = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("JCC_")}
         if sys.platform == "win32":
             env["PYTHONHOME"] = sys.base_prefix
         return env
 
     def test_frontend_route(self):
         clang_cl = self.stand_in(self.root / "llvm" / "clang-cl")
-        shim = self.stand_in(self.root / "package" / "ucc-shim")
+        shim = self.stand_in(self.root / "package" / "jcc-shim")
         b = Build(self.root)
-        first = b.add(["who", self.root / "a.txt", "UCC_REAL_COMPILER"], status="a")
-        second = b.add(["who", self.root / "b.txt", "UCC_REAL_COMPILER"], status="b")
-        b.add(["who", self.root / "cl.txt", "UCC_REAL_COMPILER"], status="cl")  # another compiler
-        link = b.add(["who", self.root / "link.txt", "UCC_REAL_COMPILER"], status="link")
+        first = b.add(["who", self.root / "a.txt", "JCC_REAL_COMPILER"], status="a")
+        second = b.add(["who", self.root / "b.txt", "JCC_REAL_COMPILER"], status="b")
+        b.add(["who", self.root / "cl.txt", "JCC_REAL_COMPILER"], status="cl")  # another compiler
+        link = b.add(["who", self.root / "link.txt", "JCC_REAL_COMPILER"], status="link")
         for i in (first, second, link):
             b.actions[i]["CommandPath"] = str(clang_cl)
         b.actions[link]["Type"] = "Link"
         env = self.frontend_env()
-        result = ucc_build("run", b.write(), "--frontend", shim, env=env)
+        result = jcc_build("run", b.write(), "--frontend", shim, env=env)
         out = result.stdout.replace("\r\n", "\n")
         self.assertEqual(result.returncode, 0, out + result.stderr)
-        self.assertIn(f"ucc-build: our frontend: 2 of 3 compiles go to it, with {clang_cl} for what it cannot compile\n", out)
+        self.assertIn(f"jcc-build: our frontend: 2 of 3 compiles go to it, with {clang_cl} for what it cannot compile\n", out)
         for name in ("a.txt", "b.txt"):
             self.assertEqual((self.root / name).read_text().split("\n"), [shim.name, str(clang_cl)])
         # Not a clang-cl compile: run as written, and the variable reaches it too.
         self.assertEqual((self.root / "cl.txt").read_text().split("\n")[0], Path(sys.executable).name)
         self.assertEqual((self.root / "link.txt").read_text().split("\n")[0], clang_cl.name)
 
-        # A clang-cl with ucc.cfg beside it is our shim already (install-toolchain.ps1): left alone.
-        (clang_cl.parent / "ucc.cfg").write_text("frontend = 1\n")
-        result = ucc_build("run", b.write(), "--frontend", shim, env=env)
+        # A clang-cl with jcc.cfg beside it is our shim already (install-toolchain.ps1): left alone.
+        (clang_cl.parent / "jcc.cfg").write_text("frontend = 1\n")
+        result = jcc_build("run", b.write(), "--frontend", shim, env=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("ucc-build: our frontend: the build's clang-cl is already our shim\n", result.stdout)
+        self.assertIn("jcc-build: our frontend: the build's clang-cl is already our shim\n", result.stdout)
         self.assertEqual((self.root / "a.txt").read_text().split("\n"), [clang_cl.name, "<unset>"])
 
         # No clang-cl compiles at all (an MSVC build): nothing goes to the shim, and it says why.
         for action in b.actions:
             action["CommandPath"] = sys.executable
-        result = ucc_build("run", b.write(), "--frontend", shim, env=env)
+        result = jcc_build("run", b.write(), "--frontend", shim, env=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("our frontend: not used, this build does not compile with clang-cl", result.stdout)
 
 
 def main() -> int:
-    global UCC_BUILD
+    global JCC_BUILD
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ucc-build", required=True)
+    parser.add_argument("--jcc-build", required=True)
     args, rest = parser.parse_known_args()
-    UCC_BUILD = Path(args.ucc_build).resolve()
+    JCC_BUILD = Path(args.jcc_build).resolve()
     return 0 if unittest.main(argv=[sys.argv[0]] + rest, exit=False).result.wasSuccessful() else 1
 
 

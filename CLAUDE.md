@@ -1,4 +1,4 @@
-# UnrealCompiler: instructions for Claude
+# JCC: instructions for Claude
 
 Read [docs/coding-standards.md](docs/coding-standards.md) before writing C++ here. The rules
 that are easiest to break by habit:

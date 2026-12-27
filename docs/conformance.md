@@ -12,7 +12,7 @@ that applies to us passing.
 python3 build.py --compiler clang++
 python3 tests/conformance/conformance.py fetch --cache ~/conformance-cache
 python3 tests/conformance/conformance.py run torture --cache ~/conformance-cache \
-    --ucc-frontend build/release/bin/ucc-frontend --out torture.json
+    --jcc-frontend build/release/bin/jcc-frontend --out torture.json
 python3 tests/conformance/conformance.py check torture.json
 ```
 
@@ -37,7 +37,7 @@ declarations of the C library functions the tests call, and the types and limits
 ABI (`long` is 32 bits, `long double` is `double`). No Microsoft or system headers are needed.
 
 **Programs that run** (the GCC torture tests, and llvm-test-suite's `SingleSource` C programs:
-its unit tests, C regression tests and small benchmarks). `ucc-frontend --ir` writes the module, which is
+its unit tests, C regression tests and small benchmarks). `jcc-frontend --ir` writes the module, which is
 linked and run: exit status 0 passes. Off Windows the module is retargeted to the host first, as
 `tools/ir/gen_ir_cases.py` does. The same program compiled by clang for the same target, with the
 same headers, linked and run the same way, is the reference: a test whose reference fails is not
@@ -49,20 +49,20 @@ left out, as is one program that prints a `long double` with the host's `%Lf`.
 
 **MultiSource programs** (`multisource`). The C programs of llvm-test-suite's `MultiSource/Benchmarks`
 (folders whose `CMakeLists.txt` builds every `.c` file beside it as one program). Each file goes through
-`ucc-frontend --ir` with the `-D` and `-I` flags its `CMakeLists.txt` gives, and passes when there is no
+`jcc-frontend --ir` with the `-D` and `-I` flags its `CMakeLists.txt` gives, and passes when there is no
 error and every function is generated. They are not run yet. A file clang itself rejects with the small
 C library (POSIX headers, most of them) is not counted.
 
 **MultiSource C++ programs** (`multisource-cxx`). The C++ programs of the same folders (`Prolangs-C++`,
 `DOE-ProxyApps-C++`, `tramp3d-v4`, and others whose `CMakeLists.txt` lists `.cpp` files). Each file goes through
-`ucc-frontend --ir` against the host's libstdc++ headers (the frontend only has the Windows data model, so
+`jcc-frontend --ir` against the host's libstdc++ headers (the frontend only has the Windows data model, so
 glibc's headers parse but nothing can be linked), and passes when clang++ accepts it, there is no error and every
 function is generated. They are not run.
 
 **C++ programs** (`singlesource-cxx`, Windows only). llvm-test-suite's `SingleSource` C++
 programs need a C++ standard library, so they run on a Windows CI runner against its own Visual
 Studio headers and libraries, which are not kept here. clang-cl compiles the reference program and
-`ucc.exe` (our frontend on) compiles ours with the same command line (`/std:c++20 /EHsc`, and
+`jcc.exe` (our frontend on) compiles ours with the same command line (`/std:c++20 /EHsc`, and
 `/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`, as the runner's STL is newer than the LLVM); both
 are linked by clang-cl and run, and the exit status and output must match. A program our frontend
 hands to clang-cl is a `fallback`, which fails. A program clang-cl's own build of fails is not
@@ -79,7 +79,7 @@ cannot build needs `cl.exe` to compile it. The report says "clang-cl cannot buil
 test and how many there are. The reference is built at `/O2` (the
 matrix's own optimization flag is dropped), as our backend always optimizes, so a test whose result
 depends on the optimization level is judged the same way on both sides. Ours is built through
-`ucc.exe` with the same command line and must run and exit 0 (or, for a `.compile.pass.cpp` test, compile). Tests
+`jcc.exe` with the same command line and must run and exit 0 (or, for a `.compile.pass.cpp` test, compile). Tests
 built by their own scripts are not counted. CI runs it in two halves (`--shard`).
 
 **With our own backend** (`--backend ours`, Windows only). `singlesource-cxx`, `msvc-stl` and the C
@@ -88,7 +88,7 @@ is then the suite `<suite>.backend-ours`, with a baseline of its own:
 [backend-testing.md](backend-testing.md#on-windows).
 
 **libc++'s own tests** (`libcxx`). The `.pass.cpp` files of `libcxx/test/std` and `libcxx/test/libcxx`,
-each compiled by `ucc-frontend --check` against libc++'s headers (`tests/conformance/libcxx` holds the
+each compiled by `jcc-frontend --check` against libc++'s headers (`tests/conformance/libcxx` holds the
 `__config_site` and assertion handler cmake would write): it passes when we report no error. The test's
 `REQUIRES`, `UNSUPPORTED` and `ADDITIONAL_COMPILE_FLAGS` lines pick the newest standard it allows (one needing
 a feature the runner does not model is not counted; the experimental library is on, as libc++'s lit configuration has it). The machine is read as Linux, with its C library's
@@ -98,14 +98,14 @@ counted: `LIBCXX_NOT_COUNTED_LIKE` in `conformance.py` says why for each. Not ru
 `.fail.cpp` and `.sh.cpp` tests, and the module tests.
 
 **Test programs of other LLVM projects** (`programs`). The C and C++ test programs of lldb (`test/API`),
-compiler-rt (`test`) and libc++abi (`test`), each compiled by `ucc-frontend --check` (C++ against libc++'s
+compiler-rt (`test`) and libc++abi (`test`), each compiled by `jcc-frontend --check` (C++ against libc++'s
 headers, C against the machine's C library), with the `-D` options of its RUN lines. They are ordinary code
 clang compiles, so any error from us is a false positive. Not counted: tests for sanitizers only, for Darwin
 or Windows, or that say `REQUIRES: linux` (the job has the Windows target's predefined macros), Blocks,
 `XFAIL` tests, and files that include a header the machine does not have.
 
 **GCC's C++ tests** (`gxx-run`, `gxx-accept`). GCC 14's `gcc/testsuite/g++.dg`. `gxx-run` takes the `dg-do run`
-tests (the torture folder included): compiled by `ucc-frontend --ir`, linked and run, passing on exit status 0.
+tests (the torture folder included): compiled by `jcc-frontend --ir`, linked and run, passing on exit status 0.
 `gxx-accept` takes the compile tests with no `dg-error` line, as valid code: no error from `--ir` or `--check`, and
 every function generated. A test that names no `-std` is compiled as C++17, or as C++20, C++23 or C++26 in the
 `cpp2a`, `cpp23` and `cpp26` folders, as GCC's own runner does. clang compiles each test first, for the same target and the small sysroot: one it
@@ -121,7 +121,7 @@ by `split-file`), Apple's frameworks, or exceptions turned off.
 **More valid code** (`clang-valid`). clang's tests with RUN lines that are not `-verify` and do not
 expect clang to fail (`not %clang_cc1`), for an x86 target: `CodeGen`, `CodeGenCXX`, `CodeGenCoroutines`,
 and other folders such as `Layout`, `Headers`, `Frontend`, `AST` and `Analysis`. Each is compiled by
-`ucc-frontend --check` and passes with no error, so every failure is a false positive. Files that need
+`jcc-frontend --check` and passes with no error, so every failure is a false positive. Files that need
 `-ffixed-point` are not counted.
 
 **Diagnostics** (clang's `-verify` tests). Each `%clang_cc1 ... -verify` RUN line becomes one job,
@@ -168,7 +168,7 @@ no matching function or constructor, an ambiguous call, a call of a deleted func
 operands, an invalid conversion, a redefinition, an assignment to a const variable, `this` outside
 a member function, a cast that is not allowed, a member declared twice, a special member or an
 overriding function of the wrong form, and a few more. Where it cannot be sure the code is wrong it still says
-nothing. `ucc-frontend`, which the suites run, gives a warning only if a `-W` flag turns it on (see
+nothing. `jcc-frontend`, which the suites run, gives a warning only if a `-W` flag turns it on (see
 [frontend.md](frontend.md#diagnostics)); the clang-verify harness passes each test's own `-W` flags.
 
 ## The plan

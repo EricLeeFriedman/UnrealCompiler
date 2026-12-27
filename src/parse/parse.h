@@ -434,7 +434,7 @@ enum : u32 {
 
 // Decl::reserved, in its high bits: the access a member is declared with in its class (0 outside a class),
 // and of a Function, FunctionTemplate, Var or Field whether it is declared with C linkage.
-// The low bits are ucc-parse's notes.
+// The low bits are jcc-parse's notes.
 inline constexpr u8 kDeclPrivate = 1 << 4;
 inline constexpr u8 kDeclProtected = 2 << 4;
 inline constexpr u8 kDeclPublic = 3 << 4;

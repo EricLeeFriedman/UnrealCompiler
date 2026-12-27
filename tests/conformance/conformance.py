@@ -2,33 +2,33 @@
 r"""Runs public compiler test suites against our frontend (docs/conformance.md).
 
     python3 tests/conformance/conformance.py fetch --cache <dir>
-    python3 tests/conformance/conformance.py run <suite> --cache <dir> --ucc-frontend <exe> --out <results.json>
+    python3 tests/conformance/conformance.py run <suite> --cache <dir> --jcc-frontend <exe> --out <results.json>
     python3 tests/conformance/conformance.py check <results.json> [--update]
 
 Suites:
   programs       Test programs of lldb, compiler-rt and libc++abi (ordinary C and C++), compiled by
-                 `ucc-frontend --check` against libc++'s headers; any error is a false positive.
+                 `jcc-frontend --check` against libc++'s headers; any error is a false positive.
   torture        GCC's C torture tests (gcc.c-torture/execute, as llvm-test-suite carries them).
-                 Each program is compiled by `ucc-frontend --ir`, linked and run; exit status 0
+                 Each program is compiled by `jcc-frontend --ir`, linked and run; exit status 0
                  passes. clang compiles the same program the same way as the reference: a test
                  whose reference fails (a GCC extension clang rejects, say) is not counted.
   clang-verify   clang's -verify tests (clang/test: Lexer, Preprocessor, Parser, Sema, SemaCXX,
                  SemaTemplate, CXX, C, AST, Misc, FixIt, Layout), in C and C++. Each
-                 `%clang_cc1 ... -verify` RUN line is one ucc job. Today's check: every line that
+                 `%clang_cc1 ... -verify` RUN line is one jcc job. Today's check: every line that
                  expects an error or a warning gets one of that kind from us, and no other line
                  does; a test that says expected-no-diagnostics gets none. What is expected in an
                  #if block the RUN line does not compile is not looked for, as clang does not read
                  it. Notes and wording are not compared yet.
   clang-valid    clang's CodeGen, CodeGenCXX and CodeGenCoroutines tests: valid code that clang compiles (RUN lines that
-                 are not `-verify` and not `not %clang_cc1`, for an x86 target), each compiled by `ucc-frontend --check`:
+                 are not `-verify` and not `not %clang_cc1`, for an x86 target), each compiled by `jcc-frontend --check`:
                  passes with no error. Every failure is a false positive.
   libcxx         libc++'s own tests (libcxx/test/std and test/libcxx, the `.pass.cpp`), each compiled by
-                 `ucc-frontend --check` against libc++'s headers: passes with no error.
-  clang-accept   Of those, the tests that expect no diagnostics, compiled by `ucc-frontend --ir`
+                 `jcc-frontend --check` against libc++'s headers: passes with no error.
+  clang-accept   Of those, the tests that expect no diagnostics, compiled by `jcc-frontend --ir`
                  for each such RUN line: no error, and every function generated. Valid code is
                  accepted and compiled, not only not rejected.
   singlesource   llvm-test-suite's other single-file C programs (SingleSource: UnitTests,
-                 Regression/C, Benchmarks), each compiled by `ucc-frontend --ir`, linked and run:
+                 Regression/C, Benchmarks), each compiled by `jcc-frontend --ir`, linked and run:
                  it passes when its output and exit status are the reference program's. Programs
                  for other targets (other CPUs' vector extensions, Objective-C) are not run, and
                  a program whose reference fails (a header the small C library lacks) is not
@@ -36,21 +36,21 @@ Suites:
   multisource    llvm-test-suite's MultiSource/Benchmarks programs written in C: every file must reach IR
                  with no error and nothing left ungenerated (not yet run).
   gxx-run        GCC's C++ tests (gcc/testsuite/g++.dg) that run a program (`dg-do run`, g++.dg/torture
-                 included): compiled by `ucc-frontend --ir`, linked and run; exit status 0 passes.
+                 included): compiled by `jcc-frontend --ir`, linked and run; exit status 0 passes.
                  clang compiles the same program the same way as the reference; a test whose
                  reference fails (a GNU-only extension, a C++ library header the small sysroot
                  lacks) is not counted, and neither is one that needs a target, a flag or a
                  second source file we do not give it.
   gxx-accept     g++.dg's compile tests with no `dg-error` line: valid code, compiled by
-                 `ucc-frontend --ir` and `--check` with no error and every function generated,
+                 `jcc-frontend --ir` and `--check` with no error and every function generated,
                  where clang accepts it too.
   singlesource-cxx  Its C++ programs, on Windows only, against the machine's Visual Studio headers
                  and libraries (run it in a developer prompt): clang-cl compiles the reference, and
-                 ucc.exe (--ucc, the shim with our frontend on) compiles ours with the same command
+                 jcc.exe (--jcc, the shim with our frontend on) compiles ours with the same command
                  line. A program our frontend did not compile itself is a "fallback".
 
   With --backend ours, on Windows, torture, singlesource, singlesource-cxx and msvc-stl have their
-  objects made by our own backend (UCC_BACKEND=ours for the shim, ucc-backend for the C suites),
+  objects made by our own backend (JCC_BACKEND=ours for the shim, jcc-backend for the C suites),
   and the results and the baseline are those of <suite>.backend-ours. A program that passes, but
   with an object LLVM made because our backend does not compile the module, is "llvm": not a pass.
 
@@ -58,8 +58,8 @@ Suites:
                  The backend's suites (docs/backend-testing.md): the same C programs, and the
                  modules recorded in tests/ir/cases, each compiled to a Windows object by a
                  reference backend (--reference, LLVM at -O2) and by a candidate (--candidate), both
-                 run by ucc-objrun (--objrun) and compared: exit status and output. The module is
-                 clang's (--ir clang) or our frontend's (--ir ucc), so a backend's fault is not
+                 run by jcc-objrun (--objrun) and compared: exit status and output. The module is
+                 clang's (--ir clang) or our frontend's (--ir jcc), so a backend's fault is not
                  taken for the frontend's. Linux x86-64.
 
 The suites are not copied into this repository: `fetch` clones them at the commits pinned below.
@@ -269,7 +269,7 @@ def write_job(folder, main, language, predefines_extra="", includes=(), embeds=(
     with open(os.path.join(folder, "t.job"), "w") as f:
         f.write("\n".join(lines) + "\n")
     with open(os.path.join(folder, "t.list"), "w") as f:
-        f.write(f"{os.path.join(folder, 't.job')}\t{os.path.join(folder, 'ucc')}\n")
+        f.write(f"{os.path.join(folder, 't.job')}\t{os.path.join(folder, 'jcc')}\n")
 
 
 def run_frontend(exe, folder, ir, check=False, warn_flags=()):
@@ -316,17 +316,17 @@ def our_module(args, folder):
     """What to link as our program: the module our frontend wrote, or with --backend ours the object
     our backend makes of it. (name, "") or (None, why our backend does not compile it)."""
     if args.backend != "ours":
-        return "ucc.ll", ""
-    # (UCC_BACKEND_OPT turns the optimizer on here as it does in the shim: 1, or the optimizer's flags.)
-    optimize = os.environ.get("UCC_BACKEND_OPT", "")
+        return "jcc.ll", ""
+    # (JCC_BACKEND_OPT turns the optimizer on here as it does in the shim: 1, or the optimizer's flags.)
+    optimize = os.environ.get("JCC_BACKEND_OPT", "")
     flags = [] if optimize in ("", "0") else ["--opt"] + ([] if optimize == "1" else optimize.split())
-    rc, out = sh([args.ucc_backend, "compile", *flags, "ucc.ll", "-o", "ucc.obj"], folder, 120)
+    rc, out = sh([args.jcc_backend, "compile", *flags, "jcc.ll", "-o", "jcc.obj"], folder, 120)
     if rc == 0:
-        return "ucc.obj", ""
+        return "jcc.obj", ""
     if rc != 1:
         return None, f"our backend crashed or ran out of time (exit {rc})\n{out[-600:]}"
-    # (ucc.ll: not generated: <function>: <why>, with the function last, as the shim's log has it)
-    m = re.match(r"ucc\.ll: not generated: (.*?): (.*)$", out.strip().splitlines()[-1] if out.strip() else "")
+    # (jcc.ll: not generated: <function>: <why>, with the function last, as the shim's log has it)
+    m = re.match(r"jcc\.ll: not generated: (.*?): (.*)$", out.strip().splitlines()[-1] if out.strip() else "")
     return None, f"not generated: {m.group(2)}\nin {m.group(1)}" if m else out[-600:]
 
 
@@ -373,7 +373,7 @@ def run_single_source_test(args, path):
         if status != "pass":
             return "not-counted", f"clang's program: {status} {expected[-800:]}"
         write_job(folder, path, "c", includes=[os.path.dirname(path)])
-        rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+        rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
         if rc is None:
             return "crash", out[-800:]
         errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -385,7 +385,7 @@ def run_single_source_test(args, path):
         module, why = our_module(args, folder)
         if not module:
             return "llvm", why
-        status, got = compile_and_run(args.clang, folder, module, "ucc", level)
+        status, got = compile_and_run(args.clang, folder, module, "jcc", level)
         if status != "pass":
             return status, got
         if got != expected:
@@ -471,8 +471,8 @@ def run_multi_source_cxx_test(args, folder_path):
             with open(os.path.join(folder, "t.job"), "w") as f:
                 f.write("\n".join(lines) + "\n")
             with open(os.path.join(folder, "t.list"), "w") as f:
-                f.write(f"{os.path.join(folder, 't.job')}\t{os.path.join(folder, 'ucc')}\n")
-            rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+                f.write(f"{os.path.join(folder, 't.job')}\t{os.path.join(folder, 'jcc')}\n")
+            rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
             if rc is None:
                 return "crash", f"{name}: {out[-600:]}"
             errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -574,7 +574,7 @@ def run_multi_source_test(args, folder_path):
             os.mkdir(folder)
             shutil.copy(os.path.join(work, "defs.h"), folder)
             write_job(folder, path, "c", predefines_extra="\n" + defines, includes=[folder_path, *includes])
-            rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+            rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
             if rc is None:
                 return "crash", f"{name}: {out[-600:]}"
             errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -585,8 +585,8 @@ def run_multi_source_test(args, folder_path):
             if counts and counts.group(1) != counts.group(2):
                 problems.append(("not-generated", f"{name}: " + not_generated_reasons(folder)[:600]))
                 continue
-            shutil.copy(os.path.join(folder, "ucc.ll"), os.path.join(work, f"ucc{number}.ll"))
-            ours.append(f"ucc{number}.ll")
+            shutil.copy(os.path.join(folder, "jcc.ll"), os.path.join(work, f"jcc{number}.ll"))
+            ours.append(f"jcc{number}.ll")
         if problems:
             return problems[0][0], "\n".join(d for _, d in problems)[:1500]
         if timed:
@@ -597,7 +597,7 @@ def run_multi_source_test(args, folder_path):
         status, expected = link_many_and_run(args.clang, work, reference, "ref", arguments, stdin, "-O0")
         if status != "pass" or not expected.startswith("exit 0\n"):
             return "pass", f"ir-only: clang's program: {status} {expected[:200]}"
-        status, got = link_many_and_run(args.clang, work, ours, "ucc", arguments, stdin, "-O0")
+        status, got = link_many_and_run(args.clang, work, ours, "jcc", arguments, stdin, "-O0")
         if status != "pass":
             return status, got
         reference_output = os.path.join(folder_path, os.path.basename(folder_path) + ".reference_output")
@@ -617,7 +617,7 @@ def run_multi_source_test(args, folder_path):
 
 
 def not_generated_reasons(folder):
-    text = open(os.path.join(folder, "ucc.ll"), encoding="utf-8", errors="replace").read()
+    text = open(os.path.join(folder, "jcc.ll"), encoding="utf-8", errors="replace").read()
     return "\n".join(re.findall(r"^; not generated: [^:]*: (.*)$", text, re.M))
 
 
@@ -647,7 +647,7 @@ def run_torture_test(args, path):
         if status != "pass":
             return "not-counted", f"clang's program: {status} {detail}"
         write_job(folder, path, "c")
-        rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+        rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
         if rc is None:
             return "crash", out[-800:]
         errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -657,11 +657,11 @@ def run_torture_test(args, path):
         if counts and counts.group(1) != counts.group(2):
             return "not-generated", not_generated_reasons(folder)
         if asks_to_wrap(path):
-            let_integers_wrap(os.path.join(folder, "ucc.ll"))
+            let_integers_wrap(os.path.join(folder, "jcc.ll"))
         module, why = our_module(args, folder)
         if not module:
             return "llvm", why
-        status, detail = link_and_run(args.clang, folder, module, "ucc")
+        status, detail = link_and_run(args.clang, folder, module, "jcc")
         return ("pass", "") if status == "pass" else (status, detail)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -763,7 +763,7 @@ def skipped_lines(args, folder, path, text, run, cxx, extra, includes):
     kept = open(job).read()
     with open(job, "w") as f:
         f.write(kept.replace(f"\nmain {path}\n", f"\nmain {copied}\n"))
-    _, out = run_frontend(args.ucc_frontend, folder, ir=False)
+    _, out = run_frontend(args.jcc_frontend, folder, ir=False)
     with open(job, "w") as f:
         f.write(kept)
     our_marks = {int(m.group(1)) for m in re.finditer(r"^\s*error .*?\((\d+)\): #error", out, re.M)}
@@ -926,7 +926,7 @@ def run_verify_test(args, relative):
             # (A test run without -fms-compatibility wants the standard's errors.)
             if "-fms-compatibility" not in run:
                 warn_flags.append("--strict")
-            rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True, warn_flags=warn_flags)
+            rc, out = run_frontend(args.jcc_frontend, folder, ir=False, check=True, warn_flags=warn_flags)
             if rc is None:
                 return "crash", out[-800:]
             got, other_files = collections.Counter(), 0
@@ -1008,7 +1008,7 @@ def run_accept_test(args, relative):
                 continue
             compiled = True
             only_pp = preprocesses_only(run)
-            rc, out = run_frontend(args.ucc_frontend, folder, ir=not only_pp, check=only_pp, warn_flags=re.findall(r"\s(-Wno-[\w+-]+)", run))
+            rc, out = run_frontend(args.jcc_frontend, folder, ir=not only_pp, check=only_pp, warn_flags=re.findall(r"\s(-Wno-[\w+-]+)", run))
             if rc is None:
                 return "crash", out[-800:]
             errors = error_lines_of(out, run)
@@ -1017,7 +1017,7 @@ def run_accept_test(args, relative):
             if errors:
                 return "error", "\n".join(errors)[:800]
             # (And the errors sema reports anywhere in the translation unit, in bodies it does not generate.)
-            rc, out_check = run_frontend(args.ucc_frontend, folder, ir=False, check=True, warn_flags=re.findall(r"\s(-Wno-[\w+-]+)", run))
+            rc, out_check = run_frontend(args.jcc_frontend, folder, ir=False, check=True, warn_flags=re.findall(r"\s(-Wno-[\w+-]+)", run))
             if rc is None:
                 return "crash", out_check[-800:]
             errors = error_lines_of(out_check, run)
@@ -1085,7 +1085,7 @@ def run_valid_test(args, relative):
             if "-ffreestanding" in run:
                 includes.append(os.path.join(args.cache, "llvm-project", "clang", "lib", "Headers"))
             write_job(folder, path, "c++" if cxx else "c", extra, includes)
-            rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+            rc, out = run_frontend(args.jcc_frontend, folder, ir=False, check=True)
             if rc is None:
                 return "crash", out[-800:]
             errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -1113,7 +1113,7 @@ def verify_tests(cache):
 
 # The C++ programs of SingleSource, compiled on Windows against the machine's own Visual Studio
 # headers and libraries (the INCLUDE and LIB of a developer prompt): clang-cl's program is the
-# reference, and ours is compiled by ucc.exe (the shim, which sends a compile to our frontend)
+# reference, and ours is compiled by jcc.exe (the shim, which sends a compile to our frontend)
 # with the same command line. Nothing of Microsoft's is kept here: the runner has it.
 # (The runner's newest STL asks for a newer clang than the suite's LLVM, and stops at its version
 # check unless told to go on: both compilers are told, so both read the same headers.)
@@ -1233,7 +1233,7 @@ def gxx_reference(args, folder, path, std, run):
 
 def gxx_compile(args, folder, path, std, run):
     write_job(folder, path, "c++", std_defines(f"-std=gnu++{std}", True), [os.path.dirname(path)])
-    rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+    rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
     if rc is None:
         return "crash", out[-800:]
     errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -1241,7 +1241,7 @@ def gxx_compile(args, folder, path, std, run):
         return "error", "\n".join(errors)[:800]
     if not run:
         # (And the errors sema reports anywhere in the translation unit, in bodies it does not generate.)
-        rc, out_check = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+        rc, out_check = run_frontend(args.jcc_frontend, folder, ir=False, check=True)
         if rc is None:
             return "crash", out_check[-800:]
         errors = [line.strip() for line in out_check.splitlines() if line.strip().startswith("error ")]
@@ -1266,18 +1266,18 @@ def run_gxx_test(args, relative, run):
         status, detail = gxx_compile(args, folder, path, std, run)
         if status != "pass" or not run:
             return status, detail
-        status, detail = link_and_run(args.clang, folder, "ucc.ll", "ucc")
+        status, detail = link_and_run(args.clang, folder, "jcc.ll", "jcc")
         return ("pass", "") if status == "pass" else (status, detail)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def ucc_environment(args, folder):
+def jcc_environment(args, folder):
     """The shim's settings for one test's compiles; its log goes to <folder>/frontend.log."""
-    env = {"UCC_REAL_COMPILER": args.clang_cl, "UCC_CLANG": os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
-           "UCC_FRONTEND_LOG": os.path.join(folder, "frontend.log"), "UCC_CACHE_DIR": os.path.join(folder, "cache"), "UCC_VERBOSE": "1"}
+    env = {"JCC_REAL_COMPILER": args.clang_cl, "JCC_CLANG": os.path.join(os.path.dirname(args.clang_cl), "clang.exe"),
+           "JCC_FRONTEND_LOG": os.path.join(folder, "frontend.log"), "JCC_CACHE_DIR": os.path.join(folder, "cache"), "JCC_VERBOSE": "1"}
     # (Always set, so that a run is what its name says whatever the caller's environment has.)
-    env["UCC_BACKEND"] = args.backend
+    env["JCC_BACKEND"] = args.backend
     return env
 
 
@@ -1324,13 +1324,13 @@ def run_single_source_cxx_test(args, path):
         status, expected = cxx_compile_and_run(args, folder, args.clang_cl, "ref", path, level)
         if status != "pass":
             return "not-counted", f"clang-cl's program: {status} {expected[-800:]}"
-        env = ucc_environment(args, folder)
-        status, got = cxx_compile_and_run(args, folder, args.ucc, "ucc", path, level, env)
+        env = jcc_environment(args, folder)
+        status, got = cxx_compile_and_run(args, folder, args.jcc, "jcc", path, level, env)
         lines = frontend_log(folder)
         # (Compiled by clang-cl, not by us: why our frontend did not make the object.)
         if not any(line.startswith("ours") for line in lines):
-            # (With the functions our module left out, and why: what UCC_VERBOSE prints.)
-            compiled = open(os.path.join(folder, "ucc.compile.txt"), encoding="utf-8", errors="replace").read()
+            # (With the functions our module left out, and why: what JCC_VERBOSE prints.)
+            compiled = open(os.path.join(folder, "jcc.compile.txt"), encoding="utf-8", errors="replace").read()
             missing = [line.strip() for line in compiled.splitlines() if "not generated" in line]
             why = "\n".join([line.split("\t")[-1] for line in lines] + missing)
             return "fallback", why[:800] or "no frontend log"
@@ -1437,16 +1437,16 @@ STL_NO_CLANG_CL = "clang-cl cannot build it: "
 
 
 def stl_ours(args, folder, sources, flags, link, compile_only):
-    """(status, detail) of the test built with our frontend, through ucc.exe."""
-    env = ucc_environment(args, folder)
-    status, detail = stl_build_and_run(args, folder, args.ucc, "ucc", sources, flags, link, compile_only, env)
+    """(status, detail) of the test built with our frontend, through jcc.exe."""
+    env = jcc_environment(args, folder)
+    status, detail = stl_build_and_run(args, folder, args.jcc, "jcc", sources, flags, link, compile_only, env)
     lines = frontend_log(folder)
     ours = sum(1 for line in lines if line.startswith("ours"))
     if status == "error" and ours >= len(sources):
         return "error", detail
     if ours < len(sources):
-        # (With the functions our module left out, and why: what UCC_VERBOSE prints.)
-        compiled_path = os.path.join(folder, "ucc.compile.txt")
+        # (With the functions our module left out, and why: what JCC_VERBOSE prints.)
+        compiled_path = os.path.join(folder, "jcc.compile.txt")
         compiled = open(compiled_path, encoding="utf-8", errors="replace").read() if os.path.exists(compiled_path) else ""
         missing = [line.strip() for line in compiled.splitlines() if "not generated" in line or ": error" in line]
         why = [line.split("\t")[-1] for line in lines if not line.startswith("ours")] + missing[:6]
@@ -1679,12 +1679,12 @@ def backend_module(args, folder, path, flags):
             return "not-counted", "clang: " + out[-800:]
         return None, os.path.join(folder, "clang.ll")
     write_job(folder, path, "c++" if cxx else "c", includes=[os.path.dirname(path)], library=cxx, predefines_extra=std_defines("-std=c++14", True) if cxx else "")
-    rc, out = run_frontend(args.ucc_frontend, folder, ir=True)
+    rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
     errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
     counts = re.search(r"functions (\d+) generated (\d+)", out)
     if rc is None or errors or (counts and counts.group(1) != counts.group(2)):
         return "not-counted", "our frontend did not write the whole module (the frontend's suites count that)"
-    return None, os.path.join(folder, "ucc.ll")
+    return None, os.path.join(folder, "jcc.ll")
 
 
 def run_backend_program(args, path, flags):
@@ -1721,7 +1721,7 @@ def run_backend_case(args, name):
 
 # ---- libc++'s own tests ------------------------------------------------------------------------
 # libcxx/test/std and libcxx/test/libcxx: each `.pass.cpp` is compiled against libc++'s headers by
-# `ucc-frontend --check`, and passes when it reports no error. The tests carry lit directives (which
+# `jcc-frontend --check`, and passes when it reports no error. The tests carry lit directives (which
 # standard they need, which features): the newest standard each test allows is the one it is
 # compiled with. The C library's headers are the machine's (/usr/include): this suite runs on Linux.
 LIBCXX = "llvm-project/libcxx"
@@ -1892,7 +1892,7 @@ def run_libcxx_test(args, relative):
         job += [f"S {os.path.join(args.cache, 'llvm-project', 'clang', 'lib', 'Headers')}", "S /usr/include", "S /usr/include/x86_64-linux-gnu"]
         with open(os.path.join(folder, "t.job"), "w") as f:
             f.write("\n".join(job) + "\n")
-        rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+        rc, out = run_frontend(args.jcc_frontend, folder, ir=False, check=True)
         if rc is None:
             return "crash", out[-800:]
         errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -1956,7 +1956,7 @@ def run_program_test(args, relative):
         job += [f"S {os.path.join(args.cache, 'llvm-project', 'clang', 'lib', 'Headers')}", "S /usr/include", "S /usr/include/x86_64-linux-gnu"]
         with open(os.path.join(folder, "t.job"), "w") as f:
             f.write("\n".join(job) + "\n")
-        rc, out = run_frontend(args.ucc_frontend, folder, ir=False, check=True)
+        rc, out = run_frontend(args.jcc_frontend, folder, ir=False, check=True)
         if rc is None:
             return "crash", out[-800:]
         errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -2002,23 +2002,23 @@ OUR_BACKEND_SUITES = ("torture", "singlesource", "singlesource-cxx", "msvc-stl")
 
 
 def run(args):
-    args.ucc_frontend = os.path.abspath(args.ucc_frontend) if args.ucc_frontend else None
+    args.jcc_frontend = os.path.abspath(args.jcc_frontend) if args.jcc_frontend else None
     args.cache = os.path.abspath(args.cache)
     if args.backend == "ours":
         if args.suite not in OUR_BACKEND_SUITES:
             sys.exit(f"conformance.py: --backend ours is for {', '.join(OUR_BACKEND_SUITES)}")
         if args.suite in ("torture", "singlesource"):
-            if os.name != "nt" or not args.ucc_frontend:
-                sys.exit("conformance.py: --backend ours runs on Windows, with --ucc-frontend for the C suites (on Linux: the backend-* suites with --candidate ours)")
-            args.ucc_backend = os.path.join(os.path.dirname(args.ucc_frontend), "ucc-backend.exe")
+            if os.name != "nt" or not args.jcc_frontend:
+                sys.exit("conformance.py: --backend ours runs on Windows, with --jcc-frontend for the C suites (on Linux: the backend-* suites with --candidate ours)")
+            args.jcc_backend = os.path.join(os.path.dirname(args.jcc_frontend), "jcc-backend.exe")
     suite_name = args.suite + (".backend-ours" if args.backend == "ours" else "")
     if args.suite == "singlesource-cxx":
-        if os.name != "nt" or not args.ucc or not args.clang_cl:
-            sys.exit("conformance.py: singlesource-cxx runs on Windows, in a developer prompt, with --ucc and --clang-cl")
-        args.ucc = os.path.abspath(args.ucc)
+        if os.name != "nt" or not args.jcc or not args.clang_cl:
+            sys.exit("conformance.py: singlesource-cxx runs on Windows, in a developer prompt, with --jcc and --clang-cl")
+        args.jcc = os.path.abspath(args.jcc)
         args.clang_cl = os.path.abspath(args.clang_cl)
         # (The shim reads its settings beside it: our frontend for every compile it can take.)
-        with open(os.path.join(os.path.dirname(args.ucc), "ucc.cfg"), "w") as f:
+        with open(os.path.join(os.path.dirname(args.jcc), "jcc.cfg"), "w") as f:
             f.write(f"real_compiler = {args.clang_cl}\nfrontend = 1\n")
         root = os.path.join(args.cache, SINGLE_SOURCE)
         tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
@@ -2026,13 +2026,13 @@ def run(args):
                        for n in names if n.endswith(".cpp") and not SINGLE_SOURCE_SKIP.search("/" + os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")))
         one = lambda t: run_single_source_cxx_test(args, os.path.join(root, t))
     elif args.suite == "msvc-stl":
-        if os.name != "nt" or not args.ucc or not args.clang_cl:
-            sys.exit("conformance.py: msvc-stl runs on Windows, in a developer prompt, with --ucc and --clang-cl")
-        args.ucc = os.path.abspath(args.ucc)
+        if os.name != "nt" or not args.jcc or not args.clang_cl:
+            sys.exit("conformance.py: msvc-stl runs on Windows, in a developer prompt, with --jcc and --clang-cl")
+        args.jcc = os.path.abspath(args.jcc)
         args.clang_cl = os.path.abspath(args.clang_cl)
         if not shutil.which(args.cl):
             sys.exit(f"conformance.py: msvc-stl needs cl.exe ({args.cl}): run it in a developer prompt")
-        with open(os.path.join(os.path.dirname(args.ucc), "ucc.cfg"), "w") as f:
+        with open(os.path.join(os.path.dirname(args.jcc), "jcc.cfg"), "w") as f:
             f.write(f"real_compiler = {args.clang_cl}\nfrontend = 1\n")
         args.stl_tests = os.path.join(args.cache, "msvc-stl", "tests", "std", "tests")
         args.stl_include = os.path.join(args.cache, "msvc-stl", "tests", "std", "include")
@@ -2043,10 +2043,10 @@ def run(args):
         one = lambda t: run_stl_test(args, t)
     elif args.suite.startswith("backend-"):
         if not (sys.platform.startswith("linux") and os.uname().machine == "x86_64"):
-            sys.exit("conformance.py: the backend suites run on Linux x86-64 (ucc-objrun loads the objects)")
+            sys.exit("conformance.py: the backend suites run on Linux x86-64 (jcc-objrun loads the objects)")
         args.objrun = os.path.abspath(args.objrun) if args.objrun else backends.default_objrun()
-        if args.ir == "ucc" and not args.ucc_frontend and args.suite != "backend-cases":
-            sys.exit("conformance.py: --ir ucc needs --ucc-frontend")
+        if args.ir == "jcc" and not args.jcc_frontend and args.suite != "backend-cases":
+            sys.exit("conformance.py: --ir jcc needs --jcc-frontend")
         if args.suite == "backend-cases":
             tests = sorted(n[:-3] for n in os.listdir(os.path.join(REPO, "tests", "ir", "cases")) if n.endswith(".ll"))
             one = lambda t: run_backend_case(args, t)
@@ -2188,19 +2188,19 @@ def main():
     p = sub.add_parser("run")
     p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "programs", "libcxx", "gxx-run", "gxx-accept",
                                     "backend-torture", "backend-singlesource", "backend-singlesource-cxx", "backend-cases"])
-    p.add_argument("--objrun", help="backend suites: ucc-objrun (default: the one in build/)")
+    p.add_argument("--objrun", help="backend suites: jcc-objrun (default: the one in build/)")
     p.add_argument("--reference", default="llvm-O2", help="backend suites: the backend whose object is right (tools/backend/backends.py)")
     p.add_argument("--candidate", default="llvm-O0", help="backend suites: the backend under test: llvm-O0, llvm-O1, llvm-O2, printed-O0, printed-O2, interp (our interpreter), or a command with {in} and {out}")
     p.add_argument("--candidate-timeout", type=int, help="backend suites: seconds the candidate's program may run (default 360; 1800 for interp)")
     p.add_argument("--candidate-name", help="backend suites: what a --candidate command is called in the suite's name and baseline")
     p.add_argument("--mixed", action="store_true",
                    help="backend suites: the candidate compiles a random half of each module's functions and the reference the rest, in one program")
-    p.add_argument("--ir", choices=["clang", "ucc"], default="clang", help="backend suites: whose module of each C program the backends compile")
+    p.add_argument("--ir", choices=["clang", "jcc"], default="clang", help="backend suites: whose module of each C program the backends compile")
     p.add_argument("--backend", choices=["llvm", "ours"], default="llvm", help="torture, singlesource, singlesource-cxx, msvc-stl, on Windows: who makes our objects")
     p.add_argument("--shard", help="msvc-stl: k/n, every n-th test from the k-th")
     p.add_argument("--cache", required=True)
-    p.add_argument("--ucc-frontend", help="ucc-frontend (every suite but singlesource-cxx)")
-    p.add_argument("--ucc", help="singlesource-cxx: ucc.exe (ucc-shim.exe), which sends compiles to our frontend")
+    p.add_argument("--jcc-frontend", help="jcc-frontend (every suite but singlesource-cxx)")
+    p.add_argument("--jcc", help="singlesource-cxx: jcc.exe (jcc-shim.exe), which sends compiles to our frontend")
     p.add_argument("--clang-cl", help="singlesource-cxx: LLVM's clang-cl, the reference and the linker")
     p.add_argument("--clang", default="clang")
     p.add_argument("--cl", default="cl", help="msvc-stl: MSVC's compiler, for a test clang-cl cannot build")

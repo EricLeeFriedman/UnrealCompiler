@@ -6,6 +6,7 @@
 #include "exec/graph.h"
 #include "exec/history.h"
 #include "exec/json.h"
+#include "exec/plan.h"
 #include "exec/report.h"
 #include "exec/run.h"
 #include "exec/text.h"
@@ -188,7 +189,7 @@ static void test_paths(Arena* arena) {
 // A small build in the shape UBT exports: a PCH, three translation units that use it (two with
 // the same settings, one with an extra define), one without it, a link and a copy step.
 static const char kBuild[] = R"json({
-  "Environment": { "UCC_TEST_VAR": "value with \"quotes\"", "PATH": "C:\\tools" },
+  "Environment": { "JCC_TEST_VAR": "value with \"quotes\"", "PATH": "C:\\tools" },
   "Actions": [
     { "Id": 0, "Type": "Compile", "WorkingDirectory": "D:\\Engine\\Source",
       "CommandPath": "C:\\LLVM\\bin\\clang-cl.exe", "CommandArguments": "@\"../Int/Core/PCH.Core.h.obj.rsp\" ",
@@ -261,7 +262,7 @@ static void test_graph_load(Arena* arena) {
     Graph* g = load(arena, kBuild);
     CHECK(g->actions.count == 7);
     CHECK(g->env.count == 2);
-    CHECK(same(graph_str(g, g->env[0].name), "UCC_TEST_VAR"));
+    CHECK(same(graph_str(g, g->env[0].name), "JCC_TEST_VAR"));
     CHECK(same(graph_str(g, g->env[0].value), "value with \"quotes\""));
 
     const Action& pch = g->actions[0];
@@ -488,6 +489,53 @@ static void test_graph_errors(Arena* arena) {
     graph_destroy(graph);
 }
 
+// ---------------------------------------------------------------- the build plan
+
+static Graph* plan(Arena* arena, const char* json, GraphError* error) {
+    Graph* graph = push_struct_zero<Graph>(arena);
+    CHECK(graph_init(graph));
+    bool ok = plan_load(graph, s(json), s("D:\\start"), error) && graph_link(graph, error);
+    CHECK(ok == (error->message == nullptr));
+    return graph;
+}
+
+static void test_plan(Arena* arena) {
+    CHECK(plan_is(arena, s(R"({"version":1,"actions":[]})")));
+    CHECK(plan_is(arena, s(R"({"directory":"C:/x","actions":[]})")));
+    CHECK(!plan_is(arena, s(kBuild)));
+
+    GraphError error = {};
+    Graph* g = plan(arena, R"({"version": 1, "directory": "C:/game", "environments": {"x64": {"LIB": "C:/lib"}},
+        "actions": [
+            {"id": 7, "kind": "link", "program": "bin/lld-link.exe", "arguments": ["/out:my game.exe"], "outputs": ["out\\my game.exe"],
+             "after": [3], "environment": "x64"},
+            {"id": 3, "kind": "compile", "program": "uc-no-such.exe", "arguments": "/c  \"a b.cpp\"", "outputs": ["D:/obj/a.obj"]}
+        ]})", &error);
+    CHECK(error.message == nullptr);
+    CHECK(g->actions.count == 2);
+    const Action& link = g->actions[0];
+    const Action& compile = g->actions[1];
+    CHECK(link.kind == ActionKind::Link && compile.kind == ActionKind::Compile);
+    CHECK(same(graph_str(g, link.working_dir), "C:/game"));
+    CHECK(same(graph_str(g, compile.command_path), "uc-no-such.exe"));  // a name alone is left if PATH does not have it
+    CHECK(same(graph_str(g, compile.command_args), "/c  \"a b.cpp\""));
+    CHECK(same(graph_str(g, link.command_args), "\"/out:my game.exe\""));
+    CHECK(link.prereqs.count == 1 && g->edges[link.prereqs.first] == 1);
+    CHECK(link.environment != 0 && compile.environment == 0);
+    graph_destroy(g);
+
+    g = plan(arena, R"({"version": 1, "actions": []})", &error);
+    CHECK(error.message == nullptr && g->actions.count == 0);
+    graph_destroy(g);
+    g = plan(arena, R"({"version": 2, "actions": []})", &error);
+    CHECK(error.message != nullptr);
+    graph_destroy(g);
+    error = {};
+    g = plan(arena, R"({"version": 1, "actions": [{"program": "a", "output": ["b"]}]})", &error);
+    CHECK(error.message != nullptr && error.in_text);
+    graph_destroy(g);
+}
+
 // ---------------------------------------------------------------- the scheduler
 
 // Stands in for running a process: records the order actions start in, fails the ones named.
@@ -509,7 +557,7 @@ static SpawnResult fake_run(void* context, Arena* arena, const Graph& graph, u32
     result.started = !((fake->no_start_mask >> action) & 1);
     result.exit_code = result.started ? (((fake->fail_mask >> action) & 1) ? 3 : 0) : -1;
     result.os_error = result.started ? 0 : 2;
-    if (fake->sleep_ms) ucc::os_sleep_ms(fake->sleep_ms);
+    if (fake->sleep_ms) jcc::os_sleep_ms(fake->sleep_ms);
     result.wall_ns = 1000;
     result.cpu_ns = 500;
     Str status = graph_str(&graph, graph.actions[action].status);
@@ -793,7 +841,7 @@ static void test_history(Arena* arena) {
     // Times for A.cpp, z.c and the link; B.cpp shares A's group, C.cpp is alone in its own.
     Text old = {};
     text_init(&old, arena);
-    put(&old, "ucc-build history 1\n");
+    put(&old, "jcc-build history 1\n");
     put_history_line(&old, history_key(*g, 1), 4000);
     put(&old, "not an entry\n0123456789abcdef x\n\n");
     put_history_line(&old, history_key(*g, 4), 9000);
@@ -845,7 +893,7 @@ static void test_history(Arena* arena) {
     text_init(&fresh, arena);
     put_history(&fresh, g, results, text_str(&old));
     put_char(&fresh, '\0');
-    CHECK(strncmp(fresh.chars.data, "ucc-build history 1\n", 20) == 0);
+    CHECK(strncmp(fresh.chars.data, "jcc-build history 1\n", 20) == 0);
     CHECK(strstr(fresh.chars.data, "0000000000001234 77\n") != nullptr);
     CHECK(strstr(fresh.chars.data, "not an entry") == nullptr);
     u32 lines = 0;
@@ -866,7 +914,7 @@ static void test_history(Arena* arena) {
     Graph* grouped = load(arena, kBuild);
     Text peaks = {};
     text_init(&peaks, arena);
-    put(&peaks, "ucc-build history 1\n");
+    put(&peaks, "jcc-build history 1\n");
     {
         char line[64];
         int n = snprintf(line, sizeof(line), "%016llx 4000 2500\n", static_cast<unsigned long long>(history_key(*grouped, 1)));
@@ -955,7 +1003,7 @@ static void test_run_ir_by_size(Arena* arena) {
     Graph* timed = load(arena, json.chars.data);
     Text history = {};
     text_init(&history, arena);
-    put(&history, "ucc-build history 1\n");
+    put(&history, "jcc-build history 1\n");
     const u32 ms[3] = {9000, 2000, 3000};
     for (u32 m = 0; m < 3; ++m) put_history_line(&history, history_key(*timed, 2 * m + 1), ms[m]);
     history_apply(timed, text_str(&history));
@@ -1015,7 +1063,7 @@ static SpawnResult fake_remote_run(void* context, Arena* arena, const Graph& gra
 static SpawnResult fake_slow_local(void* context, Arena* arena, const Graph& graph, u32 action) {
     FakeRemote* fake = static_cast<FakeRemote*>(context);
     // The first local action waits until an agent has run something, so both kinds of slot get work.
-    for (u32 spins = 0; atomic_load(&fake->hold) != 0 && spins < 2000; ++spins) ucc::os_sleep_ms(1);
+    for (u32 spins = 0; atomic_load(&fake->hold) != 0 && spins < 2000; ++spins) jcc::os_sleep_ms(1);
     return fake_run(&fake->local, arena, graph, action);
 }
 
@@ -1069,7 +1117,7 @@ static void test_run_remote(Arena* arena) {
     graph_destroy(g);
 }
 
-// ucc-build as a UBA host (exec/uba.h), against a stand-in for UbaHost.dll: an "agent" thread
+// jcc-build as a UBA host (exec/uba.h), against a stand-in for UbaHost.dll: an "agent" thread
 // asks for work, one action is given back, one fails remotely, and both then run here.
 #if defined(_WIN32)
 #define UBA_TEXT(x) L##x
@@ -1101,7 +1149,7 @@ struct FakeUba {
     u32 summaries;   // UBA's summary printed
     u32 requests;    // atomic: the agent's requests for work
     u32 stop_agent;  // atomic
-    ucc::OsThread agent;
+    jcc::OsThread agent;
     bool listening;
     u32 clients;
     char registered[4][512];
@@ -1118,17 +1166,17 @@ static void fake_agent(void*) {
     while (atomic_load(&g_uba.stop_agent) == 0) {
         atomic_add(&g_uba.requests, 1u);
         g_uba.available(g_uba.available_user, false);
-        ucc::os_sleep_ms(1);
+        jcc::os_sleep_ms(1);
     }
 }
 static bool fake_listen(void*, int port, const UbaChar*, const UbaChar*) {
     g_uba.listening = port == 1345;
-    return ucc::os_thread_start(&g_uba.agent, fake_agent, nullptr);
+    return jcc::os_thread_start(&g_uba.agent, fake_agent, nullptr);
 }
 static bool fake_add_client(void*, const UbaChar*, int, const UbaChar*) { return ++g_uba.clients != 0; }
 static void fake_network_stop(void*) {
     atomic_store(&g_uba.stop_agent, 1u);
-    ucc::os_thread_join(&g_uba.agent);
+    jcc::os_thread_join(&g_uba.agent);
 }
 static void fake_destroy(void*) {}
 static void* fake_storage(void*, const UbaChar*, u64, bool, void*, const UbaChar*) { return fake_handle(3); }
@@ -1230,7 +1278,7 @@ static UbaApi fake_uba_api() {
 
 static SpawnResult fake_held_local(void* context, Arena* arena, const Graph& graph, u32 action) {
     // The local slot holds its first action until agents have had three, so they get work.
-    for (u32 spins = 0; atomic_load(&g_uba.hold_local) != 0 && spins < 5000; ++spins) ucc::os_sleep_ms(1);
+    for (u32 spins = 0; atomic_load(&g_uba.hold_local) != 0 && spins < 5000; ++spins) jcc::os_sleep_ms(1);
     return fake_run(static_cast<FakeRun*>(context), arena, graph, action);
 }
 
@@ -1291,7 +1339,7 @@ static void test_uba(Arena* arena) {
     Text root = {};
     text_init(&root, arena);
     put(&root, temp_dir(arena));
-    put(&root, "/ucc-exec-test-uba");
+    put(&root, "/jcc-exec-test-uba");
     UbaOptions options = {};
     options.root_dir = text_str(&root);
     options.max_remote = 2;
@@ -1381,6 +1429,7 @@ int main() {
     test_graph_msvc(&arena);
     test_graph_ispc(&arena);
     test_graph_errors(&arena);
+    test_plan(&arena);
     test_run_order(&arena);
     test_run_stamp(&arena);
     test_run_priority(&arena);

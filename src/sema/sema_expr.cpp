@@ -34083,11 +34083,37 @@ static bool scope_has_no_other_names(Sema* s, u32 colons) {
     return !(d.flags & (kDeclTemplated | kDeclDependent)) && !scope_is_templated(p, d.scope) && !decl_is_dependent(s, decl);
 }
 
+// Whether something is reported at the token as an error.
+static bool error_reported_at(const Sema* s, u32 tok) {
+    for (u32 i = 0; i < s->diags.count; ++i) {
+        if (s->diags.data[i].tok == tok && s->diags.data[i].severity == static_cast<u8>(DiagSeverity::Error)) return true;
+    }
+    return false;
+}
+
+// A name in an expression that the file declares, but nowhere it is looked for, or only further on: in a template that nothing uses, a lambda... Not of a
+// call with arguments or template arguments, whose types may tell where a function is found.
+static void check_names_in_reach(Sema* s, u32 end) {
+    Parser* p = s->p;
+    for (u32 i = 0; i < p->unfound_names.count; ++i) {
+        const UnfoundName at = p->unfound_names.data[i];
+        if (at.tok < checks_begin_tokens(s) || at.tok >= end || tok_is(s, at.tok + 1, Tok::Less) || (tok_is(s, at.tok + 1, Tok::LParen) && !tok_is(s, at.tok + 2, Tok::RParen))) continue;
+        if (!parse_name_still_unfound(p, at)) continue;
+        // ("f()" in a template waits for an instance, where a base may have it: clang-cl takes it so of any class.)
+        if (tok_is(s, at.tok + 1, Tok::LParen) && name_place(s, at.tok).templated) continue;
+        const u32 ident = tok_at(s, at.tok).ident;
+        // ("&&name" may be the address of a label.)
+        bool label = false;
+        for (u32 u = 1; u < end && !label && tok_is(s, at.tok - 1, Tok::AmpAmp); ++u) label = tok_at(s, u).kind == Tok::Identifier && tok_at(s, u).ident == ident && is_label(s, u);
+        if (!label && !error_reported_at(s, at.tok)) sema_report(s, at.tok, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
+    }
+}
+
 // A name that no declaration of the file declares, wherever it stands: in the parameters of a prototype, in the body of
 // a template that nothing uses, in an array's bound... What is no name to look up is left alone: a member after "."
 // or "->", a label, an attribute, the words of an asm statement, what follows "::" where the scope is not known.
 static void check_names_declared(Sema* s) {
-    const Parser* p = s->p;
+    Parser* p = s->p;
     if (p->module_unit != 0 || p->module_imported) return;  // (what a module exports is not read: any name may be declared there)
     // By identifier: whether something declares it.
     const u32 idents = p->pp->session->idents.entries.count;
@@ -34198,10 +34224,14 @@ static void check_names_declared(Sema* s) {
             // a function may be found by the types of the arguments then.
             if (place.templated && (place.dependent_base || call)) continue;
         }
-        bool reported = false;
-        for (u32 i = 0; i < s->diags.count && !reported; ++i) reported = s->diags.data[i].tok == t && s->diags.data[i].severity == static_cast<u8>(DiagSeverity::Error);
-        if (!reported) sema_report(s, t, DiagSeverity::Error, code);
+        if (!error_reported_at(s, t)) sema_report(s, t, DiagSeverity::Error, code);
     }
+    for (u32 i = 0; i < p->unfound_names.count; ++i) {
+        UnfoundName& at = p->unfound_names.data[i];
+        const u32 ident = at.tok < p->toks.count ? tok_at(s, at.tok).ident : 0;
+        if (ident >= idents || !declared[ident]) at.tok = end;  // (judged above)
+    }
+    check_names_in_reach(s, end);
 }
 
 // Attributes that do not fit what they are written on: a weak or "selectany" name that other

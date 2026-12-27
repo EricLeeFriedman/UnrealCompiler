@@ -35058,11 +35058,11 @@ static void check_global_variable_form(Sema* s, u32 decl) {
     if (initialized) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::ExternInitialized);
 }
 
-// "sizeof(x++)": the operand is not evaluated (-Wunevaluated-expression). Only of what changes a variable of a built-in type,
-// or anything in C: an operator of a class may change nothing.
+// "sizeof(x++)" in C: the operand is not evaluated (-Wunevaluated-expression).
 static void check_unevaluated_effects(Sema* s) {
     const Parser* p = s->p;
-    if (!(s->options.warnings_more & kMoreUnevaluated)) return;
+    // (In C++ only of a built-in type, which the walks of function bodies know.)
+    if (!(s->options.warnings_more & kMoreUnevaluated) || !p->lang_c) return;
     for (u32 n = checks_begin_nodes(s); n < p->nodes.count; ++n) {
         const Node& size = p->nodes.data[n];
         if (size.kind != NodeKind::Sizeof || size.first == 0 || p->nodes.data[size.first].kind == NodeKind::Type) continue;
@@ -35076,19 +35076,7 @@ static void check_unevaluated_effects(Sema* s) {
             if (node.kind == NodeKind::Lambda || node.kind == NodeKind::Type || node.kind == NodeKind::Sizeof) continue;
             const bool step = (node.kind == NodeKind::Unary && (node.op == static_cast<u8>(Tok::PlusPlus) || node.op == static_cast<u8>(Tok::MinusMinus))) || node.kind == NodeKind::Postfix;
             if ((step || node.kind == NodeKind::Assign) && node.first != 0 && (p->toks.data[node.tok].flags & kPpFileLoc)) {
-                bool plain = p->lang_c;
-                u32 changed = node.first;
-                while (p->nodes.data[changed].kind == NodeKind::Paren && p->nodes.data[changed].first != 0) changed = p->nodes.data[changed].first;
-                const Node& target = p->nodes.data[changed];
-                if (!plain && target.kind == NodeKind::Name && target.ref != 0 && target.ref < p->decls.count && !(p->decls.data[target.ref].flags & (kDeclTemplated | kDeclDependent))) {
-                    const QualType type = decl_type(s, target.ref, 0);
-                    if (type != 0 && !is_unresolved(s, type)) {
-                        Type t = canonical_type(s, type);
-                        if (t.kind == TypeKind::LValueRef) t = canonical_type(s, t.a);
-                        plain = t.kind == TypeKind::Pointer || is_arithmetic(t);
-                    }
-                }
-                if (plain && effect == 0) effect = node.tok;
+                if (effect == 0) effect = node.tok;
             }
             // (Of a variable-length array it is evaluated, "sizeof(*(n = 1, &array))".)
             if (p->lang_c && node.kind == NodeKind::Name && node.ref != 0 && node.ref < p->decls.count && p->decls.data[node.ref].kind == DeclKind::Var) {

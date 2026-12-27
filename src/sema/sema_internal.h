@@ -365,11 +365,11 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why);
 // The alignment a field of type `t` requires whatever "#pragma pack" says (an alignment attribute on
 // its typedef or class, or what a closure's captures require), 0 if none; ~0u if not known yet.
 u32 sema_required_align(Sema* s, QualType t);
-// The direct bases of a class in an instance: its definition's base clause, read once.
 // Whether `target` is certainly no base of class `cls`, nor one of theirs (sema_expr.cpp).
 bool certainly_not_a_base(Sema* s, u32 cls, u32 target, u32 depth);
 // Whether the field `decl`, named "S::field" for its value, has no object of S there (sema_expr.cpp).
 bool field_of_no_object(Typer* t, u32 decl);
+// The direct bases of a class in an instance: its definition's base clause, read once.
 bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, Why* why);
 // The type conversion function `fn` converts to, read in `inst`: what is written after
 // "operator". 0 if `fn` is not written that way.

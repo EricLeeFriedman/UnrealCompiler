@@ -3780,10 +3780,12 @@ void check_instance_mistakes(Sema* s, u32 decl, u32 inst) {
     w.t = &t;
     w.function = decl;
     const Node& body = p->nodes.data[d.init];
+    ++s->warnings_only;
     for (u32 child = body.first; child != 0; child = p->nodes.data[child].next) {
         instance_walk(&w, child, 0);
         if (!w.unreached && minds_reach(s)) w.unreached = !surely_completes(&t, child, 0, true);
     }
+    --s->warnings_only;
 }
 
 // The lambdas in the initializer of a variable that no function holds, whose bodies no function's walk reaches.

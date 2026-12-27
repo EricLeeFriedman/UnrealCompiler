@@ -800,6 +800,7 @@ static u64 warning_bit(DiagCode code) {
 
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
     if (s->report_muted != 0 || (s->instances_too_deep && code != DiagCode::TemplateTooDeep)) return;
+    if (s->warnings_only != 0 && severity == DiagSeverity::Error) return;
     // A name made by ## has no place of its own (its spelling is in scratch text): the diagnostic goes
     // where the tokens before it are.
     while (tok != 0 && tok < s->p->toks.count && s->p->toks.data[tok].loc >= kPpScratchBase) --tok;

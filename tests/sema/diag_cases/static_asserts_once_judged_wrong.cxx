@@ -163,3 +163,27 @@ int array_or_class(const char (&t)[6]);
 long long array_or_class(FromPointer);
 static_assert(sizeof(array_or_class({"xy"})) == 4);
 }  // namespace shorter_strings
+
+// A trivial destructor is not called, so what it says of throwing does not matter to an expression that makes an object.
+namespace trivial_destructors_that_may_throw {
+struct D {
+    ~D() noexcept(false) = default;
+    D() = default;
+    D(const D&) = default;
+    D(int) noexcept;
+};
+struct Holds {
+    D d;
+};
+struct Ends {
+    D d;
+    ~Ends() noexcept(false);
+};
+template <bool B> struct Told {
+    ~Told() noexcept(B) = default;
+};
+static_assert(noexcept(D()) && noexcept(D{}) && noexcept(D(1)) && noexcept(static_cast<D>(1)) && noexcept(Told<false>()));
+static_assert(__is_nothrow_constructible(D) && __is_nothrow_constructible(D, const D&) && __is_nothrow_constructible(D[2]));
+static_assert(__is_nothrow_constructible(Holds) && !__is_nothrow_constructible(Ends) && !noexcept(Ends()));
+static_assert(!noexcept(static_cast<D*>(nullptr)->~D()));
+}  // namespace trivial_destructors_that_may_throw

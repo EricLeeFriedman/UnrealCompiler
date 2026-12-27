@@ -63,7 +63,8 @@ def preprocess_only(args):
             pass
         elif arg.startswith(("/Fo", "-Fo", "/Fp", "-Fp", "/Yu", "-Yu", "/Yc", "-Yc", "/Yl", "-Yl", "/Fd", "-Fd")):
             pass
-        elif arg in ("/clang:-MD", "/clang:-MMD", "/clang:-fpch-debuginfo") or arg.startswith(("/clang:-MF", "/clang:-MT")):
+        elif arg.replace("-clang:", "/clang:", 1) in ("/clang:-MD", "/clang:-MMD", "/clang:-fpch-debuginfo") or \
+                arg.startswith(("/clang:-MF", "-clang:-MF", "/clang:-MT", "-clang:-MT")):
             pass
         elif arg == "-Xclang" and i + 1 < len(args) and args[i + 1] in (
                 "-fno-pch-timestamp", "-fvalidate-ast-input-files-content", "-gcodeview-ghash"):

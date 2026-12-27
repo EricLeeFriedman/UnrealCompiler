@@ -54,13 +54,15 @@ struct RunOptions {
     u32 cpu_target_percent;     // start more while the CPU is less busy than this; 0 = kDefaultCpuTargetPercent
     u32 adapt_interval_ms;      // 0 = kDefaultAdaptIntervalMs
     bool (*cpu_times)(CpuTimes*);  // null = cpu_times. For tests.
-    bool stop_on_error;  // after the first failure start nothing new (running actions finish)
+    bool stop_on_error;  // after a failure start nothing new (running actions finish)
+    u32 failures_allowed;  // with stop_on_error: this many failures do not stop the run yet
     bool quiet;          // print only failures
     // The memory brake: while this much of physical memory is in use, in percent, no further
     // action starts unless none is running. 0 = kDefaultMemoryLimitPercent; 100 = no brake.
     u32 memory_limit_percent;
     u32 (*memory_load)();  // reads the percentage; null = memory_load_percent. For tests.
     RemoteRunner remote;   // all-zero: no remote execution
+    const char* program;   // the name messages start with; null = "ucc-build"
 };
 UC_ASSERT_PLAIN_DATA(RunOptions);
 
@@ -91,6 +93,7 @@ struct RunSummary {
     u32 succeeded;
     u32 failed;
     u32 skipped;
+    u32 up_to_date;    // actions whose command turned out not to be needed (SpawnResult::up_to_date)
     u32 peak_running;  // actions running at once, here and on agents, at the most
     u32 memory_holds;  // times the memory brake began holding actions back
     u32 max_jobs;      // the adaptive ceiling; equal to `jobs` when not adapting

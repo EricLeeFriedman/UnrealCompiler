@@ -6838,7 +6838,16 @@ static bool copies_by_value(Sema* s, u32 fn, u32 parent, QualType made) {
     return pc.d == parent && tag_key(s, pc.a) == tag_key(s, s->p->scopes.data[scope].owner);
 }
 
-int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
+static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out);
+
+int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst) {
+    ++s->deducing;
+    const int deduced = deduce_call_in(s, tmpl, parent, written, written_count, args, argc, inst);
+    --s->deducing;
+    return deduced;
+}
+
+static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
     const Parser* p = s->p;
     // (kDeduceAddress: the function's address is taken, "&f<A>": nothing is deduced from a call,
     // and its parameters take nothing.)

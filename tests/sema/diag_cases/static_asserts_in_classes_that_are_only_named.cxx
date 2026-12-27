@@ -49,3 +49,14 @@ Never<int> g5();
 using G6 = Never<int>;
 int g7() { return sizeof(Never<int>*); }
 template <class T> int g8() { return sizeof(Never<T>); }
+
+// Nor where a function template is weighed whose arguments did not fit before the class is reached.
+template <bool, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using type = T; };
+struct True { static constexpr bool value = true; };
+struct False { static constexpr bool value = false; };
+template <class...> using ToTrue = True;
+template <class... P> ToTrue<typename EnableIf<P::value>::type...> all(int);
+template <class...> False all(...);
+template <class... P> using All = decltype(all<P...>(0));
+static_assert(!All<False, Never<int>>::value);

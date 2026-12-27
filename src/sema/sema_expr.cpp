@@ -7814,6 +7814,8 @@ static bool as_written(const Typer* t) { return typed_for_code(t); }
 static bool typed_for_code(const Typer* t) {
     if (t->s->p->lang_c || t->in_template || t->judging || t->s->unevaluated != 0) return false;
     if (t->body_inst == 0) return true;
+    // (Nor an instance read only to know what it returns: what it calls may be asked about while it is worked out itself.)
+    if (t->s->returns_asked != 0) return false;
     // (Nor a function template with none of its own arguments, whose return type is looked at to deduce them.)
     const Inst& in = t->s->insts.data[t->body_inst];
     return !(in.flags & (kInstDependent | kInstRaw)) && (in.bind_count != 0 || in.tmpl == 0 || t->s->p->decls.data[in.tmpl].kind != DeclKind::FunctionTemplate);

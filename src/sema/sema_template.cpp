@@ -1906,10 +1906,12 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                     }
                     if (slot >= 0 && !bind_slot(d, slot, bound)) return false;
                 }
+            } else if (at.flags & kTypeNoexceptParam) {
+                // (One of a template it is compared with, "noexcept(Z)", is taken by neither, as clang 20 has it; clang 18 has both take it.)
+                return false;
             }
-            // (A pattern that does not throw takes only a function type that does not; one that may, either. One of a template it is
-            // compared with, "noexcept(Z)", is taken by both, as clang has it.)
-            if ((pt.flags & kTypeNoexcept) && !(at.flags & (kTypeNoexcept | kTypeNoexceptParam))) return false;
+            // (A pattern that does not throw takes only a function type that does not; one that may, either.)
+            if ((pt.flags & kTypeNoexcept) && !(at.flags & kTypeNoexcept)) return false;
             // (The calling convention is part of the type: "R __vectorcall(A...)" and "R(A...)".)
             if ((pt.flags ^ at.flags) & kTypeVectorcall) return false;
             if (!deduce_type(d, pt.a, at.a, depth + 1)) return false;
@@ -2464,7 +2466,7 @@ bool type_is_told(Sema* s, QualType type, u32 depth) {
         case TypeKind::DependentArray: return t.b != 0 && type_is_told(s, t.a, depth + 1);
         case TypeKind::MemberPointer: return type_is_told(s, t.a, depth + 1) && type_is_told(s, t.b, depth + 1);
         case TypeKind::Function: {
-            bool told = !(t.flags & kTypeNoexceptParam) && type_is_told(s, t.a, depth + 1);
+            bool told = type_is_told(s, t.a, depth + 1);
             for (u32 i = 0; i < t.c && told; ++i) told = type_is_told(s, s->type_lists.data[t.b + i], depth + 1);
             return told;
         }

@@ -364,6 +364,15 @@ static bool names_the_template(Parser* p, u32 first, u32 close, u32 template_qua
     return next != 0 && next == names.count;
 }
 
+// "namespace N { template <> struct C<long> { ... }; }" where C is a template of an inline namespace of N, or one a using-declaration
+// names: the specialization `cls` is a member of the namespace of the template `found`, whatever namespace it is written in.
+static void specialize_in_template_namespace(Parser* p, u32 cls, u32 found) {
+    for (u32 steps = 0; steps < 8 && found != 0 && p->decls.data[found].kind == DeclKind::UsingDecl; ++steps) found = p->decls.data[found].target;
+    if (found == 0 || p->decls.data[found].kind != DeclKind::ClassTemplate) return;
+    const u32 home = p->decls.data[found].scope;
+    if (p->scopes.data[home].kind == ScopeKind::Namespace && p->scopes.data[p->decls.data[cls].scope].kind == ScopeKind::Namespace) p->decls.data[cls].scope = home;
+}
+
 // "template <class A> class E<Twice<A>, X>::It { ... }", where "E<...>::" leads to the scope of
 // one partial specialization of E, which links to the others: the class It declared in the
 // specialization whose arguments are written with these tokens, and the scope it is in. 0 if
@@ -1126,6 +1135,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         } else if (has_args || c.is_specialization) {
             cls = declare_unnamed(p, DeclKind::Class, n.name, tok, scope, base_flags | kDeclSpecialization);
             p->decls.data[cls].target = found;
+            specialize_in_template_namespace(p, cls, found);
             if (p->explicit_instantiation != 0 && !c.is_specialization) {
                 p->decls.data[cls].reserved |= kClassInstantiation;
             } else if (found != 0 && p->decls.data[found].kind == DeclKind::ClassTemplate) {
@@ -1212,6 +1222,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     } else if (has_args || c.is_specialization) {
         cls = declare_unnamed(p, DeclKind::Class, name, tok, scope, base_flags | kDeclSpecialization | kDeclDefinition);
         p->decls.data[cls].target = found;
+        specialize_in_template_namespace(p, cls, found);
         if (found != 0 && p->decls.data[found].kind == DeclKind::ClassTemplate) p->decls.data[found].reserved |= kTemplateSpecialized;
         adopt(p, &c.quals, cls);
         adopt(p, &c.own, cls);

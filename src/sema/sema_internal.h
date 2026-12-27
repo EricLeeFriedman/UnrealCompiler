@@ -611,7 +611,8 @@ bool is_function_address(const Sema* s, const Value& v);
 bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out, u32 depth);
 // A template argument that names functions of several types, a static member function's or a
 // namespace's, "I::Free" of overloaded Frees: *out a Dependent with kArgOverloads. False if not.
-bool overloads_arg(Sema* s, u32 node, Env env, TArg* out);
+// (`one_read`: the argument was read as one function already, which only those of other types beside it change.)
+bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out);
 // Of the functions a kArgOverloads argument names, the one of function type `target` (with `member` of the member functions that are not static), as a Value
 // with kArgFunction. False if there is none of that type (*out a Dependent then) or if that is not
 // told (*out unchanged).

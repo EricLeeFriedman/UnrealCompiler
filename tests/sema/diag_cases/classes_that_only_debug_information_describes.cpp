@@ -27,3 +27,23 @@ int made() {
     Reason<8> reason = {};
     return attribute.value + static_cast<int>(sizeof(reason));
 }
+// Nor what the members of a class are declared with, where only a pointer to the class is there.
+template <int I>
+struct Named {
+    static_assert(I != 8, "not this one either");
+    using type = int;
+    static const int count = 1;
+};
+template <int I>
+struct Pointee {
+    typename Named<I>::type value;
+    static const int count = Named<I>::count;
+    typename Named<I>::type get();
+};
+Pointee<8>* pointer;
+template <int I>
+struct Holder {
+    Pointee<I>* pointer;
+    Pointee<I> get();
+};
+Holder<8> holder;

@@ -6,8 +6,8 @@ build's exit. docs/benchmark-headline.md says how to prepare the machine and rea
   msvc      stock UBT, MSVC
   clang-cl  stock UBT, clang-cl 20.1.8
   ours      our build scheduler and frontend: UBT exports its actions, full_build.py plans them and
-            ucc-build runs the plan (full_build.py build --fallback); with --package, the compiles
-            are the package's ucc.exe, and --backend says who makes the objects
+            jcc-build runs the plan (full_build.py build --fallback); with --package, the compiles
+            are the package's jcc.exe, and --backend says who makes the objects
 
     tools\bench\headline.bat state
     tools\bench\headline.bat run msvc --repeat 3
@@ -61,15 +61,15 @@ def ubt(cfg: Dict[str, Any], v: "bench.Vars", proj: Dict[str, Any], row: str, ex
     """UBT on the target with the row's toolchain, unity on, without timing captures, on this
     machine only (bench.json's executor_args), and at most `jobs` actions at once. Debug info is
     off, or with `debug_info` as UBT makes it by default (full, with PDBs). Our modules follow:
-    full_build.py plan's --debug-info, or the package's ucc.cfg (package_debug_info)."""
+    full_build.py plan's --debug-info, or the package's jcc.cfg (package_debug_info)."""
     return bench.ubt_command(cfg, v, proj, TOOLCHAIN[row], "on", timing=False,
                              extra=[*([] if debug_info else ["-NoDebugInfo"]), f"-MaxParallelActions={jobs}", *extra])
 
 
 def package_debug_info(package: Path) -> Optional[bool]:
-    """Whether the package's ucc.exe makes debug info (frontend_debug_info in its ucc.cfg), or
-    None when the package has no ucc.cfg to read."""
-    found = sorted(package.rglob("ucc.cfg")) if package.is_dir() else []
+    """Whether the package's jcc.exe makes debug info (frontend_debug_info in its jcc.cfg), or
+    None when the package has no jcc.cfg to read."""
+    found = sorted(package.rglob("jcc.cfg")) if package.is_dir() else []
     if not found:
         return None
     on = []
@@ -88,15 +88,15 @@ def row_commands(args: argparse.Namespace, row: str, cfg: Dict[str, Any], v: "be
     full_build = [py, str(HERE / "full_build.py"), "--work", str(work)]
     actions = work / "actions.json"
     if args.package:
-        ucc_build = str(Path(args.package) / "Win64" / "ucc-build.exe")
+        jcc_build = str(Path(args.package) / "Win64" / "jcc-build.exe")
         plan = ["--package", args.package]
-        build = [*full_build, "build", "--jobs", str(args.jobs), "--ucc-build", ucc_build]
+        build = [*full_build, "build", "--jobs", str(args.jobs), "--jcc-build", jcc_build]
     else:
-        plan = ["--ucc-frontend", args.ucc_frontend, "--clang", args.clang, "--clang-cl", args.clang_cl,
+        plan = ["--jcc-frontend", args.jcc_frontend, "--clang", args.clang, "--clang-cl", args.clang_cl,
                 *(["--debug-info"] if args.debug_info else [])]
-        build = [*full_build, "build", "--jobs", str(args.jobs), "--fallback", "--ucc-build", args.ucc_build]
+        build = [*full_build, "build", "--jobs", str(args.jobs), "--fallback", "--jcc-build", args.jcc_build]
     if args.history:
-        build += ["--history", str(Path(args.results) / "ucc-build-history.txt")]
+        build += ["--history", str(Path(args.results) / "jcc-build-history.txt")]
     return [
         # UBT writes its action graph and runs UHT, building nothing.
         ("export", ubt(cfg, v, proj, "ours", [f"-WriteOutdatedActions={actions}", f"-Log={work / 'ubt-export.log'}"], args.jobs, args.debug_info)),
@@ -106,12 +106,12 @@ def row_commands(args: argparse.Namespace, row: str, cfg: Dict[str, Any], v: "be
 
 
 def package_env(args: argparse.Namespace, work: Path) -> Dict[str, str]:
-    """What the package's ucc.exe reads: the backend, and a log and an empty cache of the repetition's own."""
-    return {"UCC_BACKEND": args.backend, "UCC_FRONTEND_LOG": str(work / "frontend.log"), "UCC_CACHE_DIR": str(work / "cache")}
+    """What the package's jcc.exe reads: the backend, and a log and an empty cache of the repetition's own."""
+    return {"JCC_BACKEND": args.backend, "JCC_FRONTEND_LOG": str(work / "frontend.log"), "JCC_CACHE_DIR": str(work / "cache")}
 
 
 def compiled_by(log: Path) -> Dict[str, int]:
-    """How many compiles each compiler and backend made, from ucc.exe's log (shim_main.cpp's frontend_log)."""
+    """How many compiles each compiler and backend made, from jcc.exe's log (shim_main.cpp's frontend_log)."""
     counts: Dict[str, int] = {}
     if log.exists():
         for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -165,12 +165,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     cfg, v, proj = setup(args)
     runner = bench.Runner(args.dry_run, args.quiet)
     rows = ROWS if "all" in args.rows else list(dict.fromkeys(args.rows))
-    # The package's debug info is set in its ucc.cfg: it must say what the stock rows are told.
+    # The package's debug info is set in its jcc.cfg: it must say what the stock rows are told.
     if "ours" in rows and args.package:
         packaged = package_debug_info(Path(args.package))
         if packaged is not None and packaged != args.debug_info:
-            print(f"ours: the package's ucc.cfg has debug info {'on' if packaged else 'off'} and this run has it "
-                  f"{'on' if args.debug_info else 'off'}: set frontend_debug_info in ucc.cfg, or "
+            print(f"ours: the package's jcc.cfg has debug info {'on' if packaged else 'off'} and this run has it "
+                  f"{'on' if args.debug_info else 'off'}: set frontend_debug_info in jcc.cfg, or "
                   f"{'add' if packaged else 'drop'} --debug-info")
             return 2
     stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -216,8 +216,8 @@ def state_report(args: argparse.Namespace, engine: Path) -> List[Tuple[bool, str
     anchor = engine if engine.exists() else REPO
     free_gb = shutil.disk_usage(anchor).free / 2**30
     lines.append((free_gb >= FREE_DISK_GB, f"{free_gb:.0f} GB free on the engine's drive (want {FREE_DISK_GB})"))
-    history = Path(args.results) / "ucc-build-history.txt"
-    lines.append((True, f"ucc-build history: {'present, used only with run ours --history' if history.exists() else 'none (a first build)'} ({history})"))
+    history = Path(args.results) / "jcc-build-history.txt"
+    lines.append((True, f"jcc-build history: {'present, used only with run ours --history' if history.exists() else 'none (a first build)'} ({history})"))
     if os.name != "nt":
         lines.append((False, "not Windows: power plan and Defender not checked"))
         return lines
@@ -237,7 +237,7 @@ def state_report(args: argparse.Namespace, engine: Path) -> List[Tuple[bool, str
         realtime_off = bool(doc.get("rt"))
         lines.append((realtime_off or not missing, "Defender: " + ("real-time scanning off" if realtime_off else
                                                                 ("folders excluded" if not missing else f"not excluded: {', '.join(missing)}"))))
-    busy = powershell("(Get-Process UnrealBuildTool,clang-cl,clang,cl,link,lld-link,ucc-build,ucc-frontend -ErrorAction SilentlyContinue | Measure-Object).Count")
+    busy = powershell("(Get-Process UnrealBuildTool,clang-cl,clang,cl,link,lld-link,jcc-build,jcc-frontend -ErrorAction SilentlyContinue | Measure-Object).Count")
     lines.append((busy in ("0", None), f"other build processes running: {busy if busy is not None else 'unknown'}"))
     return lines
 
@@ -278,13 +278,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     r.add_argument("--quiet", action="store_true", help="logs only, no build output on screen")
     r.add_argument("--debug-info", action="store_true", help="every row makes full debug info and PDBs, as UBT does by default")
     r.add_argument("--history", action="store_true",
-                   help="ours: ucc-build schedules by the times of earlier runs (results/ucc-build-history.txt) and adds this run's")
-    r.add_argument("--ucc-frontend", "--sema-dump", default=str(REPO / "build" / "release" / "bin" / ("ucc-frontend.exe" if os.name == "nt" else "ucc-frontend")))
-    r.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
+                   help="ours: jcc-build schedules by the times of earlier runs (results/jcc-build-history.txt) and adds this run's")
+    r.add_argument("--jcc-frontend", "--sema-dump", default=str(REPO / "build" / "release" / "bin" / ("jcc-frontend.exe" if os.name == "nt" else "jcc-frontend")))
+    r.add_argument("--jcc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "jcc-build.exe"))
     r.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe")
     r.add_argument("--clang-cl", default=r"C:\Program Files\LLVM\bin\clang-cl.exe")
-    r.add_argument("--package", metavar="DIR", help="ours: this package's ucc.exe and ucc-build.exe (docs/packaging.md), in place of the four programs above")
-    r.add_argument("--backend", choices=["llvm", "ours", "ours-only"], default="llvm", help="with --package: who makes the objects (UCC_BACKEND)")
+    r.add_argument("--package", metavar="DIR", help="ours: this package's jcc.exe and jcc-build.exe (docs/packaging.md), in place of the four programs above")
+    r.add_argument("--backend", choices=["llvm", "ours", "ours-only"], default="llvm", help="with --package: who makes the objects (JCC_BACKEND)")
     sub.add_parser("state", help="check the machine before a run")
     c = sub.add_parser("check", help="the built editor starts and quits, and passes the tests")
     c.add_argument("--tests", nargs="*", default=["System.Core"])

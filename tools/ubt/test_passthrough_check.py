@@ -4,7 +4,7 @@ The pure tests run anywhere:
     python -m unittest discover -s tools/ubt
 
 The end-to-end test needs the built shim and fake compiler. build.py test passes them in through
-UCC_TEST_SHIM and UCC_TEST_COMPILER; without those it is skipped.
+JCC_TEST_SHIM and JCC_TEST_COMPILER; without those it is skipped.
 """
 from __future__ import annotations
 
@@ -72,15 +72,15 @@ class PureTests(unittest.TestCase):
         self.assertEqual(s["mismatches"], [])
 
 
-@unittest.skipUnless(os.environ.get("UCC_TEST_SHIM"), "needs the built shim and fake compiler (run via build.py test)")
+@unittest.skipUnless(os.environ.get("JCC_TEST_SHIM"), "needs the built shim and fake compiler (run via build.py test)")
 class EndToEndTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp(prefix="ucc-pc-")).resolve()
-        self.compiler = Path(os.environ["UCC_TEST_COMPILER"]).resolve()
+        self.root = Path(tempfile.mkdtemp(prefix="jcc-pc-")).resolve()
+        self.compiler = Path(os.environ["JCC_TEST_COMPILER"]).resolve()
         bin_dir = self.root / "toolchain" / "bin"
         bin_dir.mkdir(parents=True)
-        shutil.copy2(os.environ["UCC_TEST_SHIM"], bin_dir / f"clang-cl{EXE}")
-        (bin_dir / "ucc.cfg").write_text(f"real_compiler = {self.compiler}\n", encoding="utf-8")
+        shutil.copy2(os.environ["JCC_TEST_SHIM"], bin_dir / f"clang-cl{EXE}")
+        (bin_dir / "jcc.cfg").write_text(f"real_compiler = {self.compiler}\n", encoding="utf-8")
 
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)

@@ -32,7 +32,7 @@ UC_ASSERT_PLAIN_DATA(Checker);
 struct CheckWorker {
     Checker* checker;
     Arena arena;
-    ucc::OsThread thread;
+    jcc::OsThread thread;
 };
 UC_ASSERT_PLAIN_DATA(CheckWorker);
 
@@ -80,7 +80,7 @@ void check_main(void* arg) {
         Temp temp = temp_begin(&w->arena);
         Text args = {};
         text_init(&args, &w->arena);
-        put(&args, "--ucc-pch-image");
+        put(&args, "--jcc-pch-image");
         put_arg(&args, check.pch);
         SpawnDesc desc = {};
         desc.command_path = graph_str(c->graph, check.compiler);
@@ -89,11 +89,11 @@ void check_main(void* arg) {
         SpawnResult r = spawn_and_wait(c->spawner, &w->arena, desc);
         i32 code = r.started ? r.exit_code : -1;
         u32* count = &c->images->errors;
-        if (code == ucc::kCcImageNone) count = nullptr;
-        else if (code == ucc::kCcImageCurrent) count = &c->images->current;
-        else if (code == ucc::kCcImageRemade) count = &c->images->remade;
-        else if (code == ucc::kCcImageStale) count = &c->images->kept;
-        else if (code == ucc::kCcImageFailed) count = &c->images->failed;
+        if (code == jcc::kCcImageNone) count = nullptr;
+        else if (code == jcc::kCcImageCurrent) count = &c->images->current;
+        else if (code == jcc::kCcImageRemade) count = &c->images->remade;
+        else if (code == jcc::kCcImageStale) count = &c->images->kept;
+        else if (code == jcc::kCcImageFailed) count = &c->images->failed;
         if (count) atomic_add(count, 1u);
         temp_end(temp);
     }
@@ -103,7 +103,7 @@ void check_main(void* arg) {
 
 PchImages pch_images_refresh(Arena* arena, Spawner* spawner, const Graph& graph, Slice<StrId> compilers, u32 jobs) {
     PchImages images = {};
-    u64 started = ucc::os_now_ns();
+    u64 started = jcc::os_now_ns();
     Array<PchCheck> checks = {};
     checks.init(arena, 16);
     // (Compiles with the same settings name the same forced include with the same string.)
@@ -143,23 +143,23 @@ PchImages pch_images_refresh(Arena* arena, Spawner* spawner, const Graph& graph,
     for (u32 i = 0; i < count; ++i) {
         workers[i].checker = &checker;
         if (!arena_init(&workers[i].arena, {.reserve_size = gigabytes(1), .name = "pch image check"})) break;
-        if (!ucc::os_thread_start(&workers[i].thread, check_main, &workers[i])) {
+        if (!jcc::os_thread_start(&workers[i].thread, check_main, &workers[i])) {
             arena_destroy(&workers[i].arena);
             break;
         }
         ++running;
     }
-    for (u32 i = 0; i < running; ++i) ucc::os_thread_join(&workers[i].thread);
+    for (u32 i = 0; i < running; ++i) jcc::os_thread_join(&workers[i].thread);
     for (u32 i = 0; i < running; ++i) arena_destroy(&workers[i].arena);
     // (With no thread at all, nothing was checked.)
     if (running == 0) images.errors = checks.count;
-    images.wall_ns = ucc::os_now_ns() - started;
+    images.wall_ns = jcc::os_now_ns() - started;
     return images;
 }
 
 void put_pch_images_summary(Text* text, const PchImages& images) {
     if (images.remade + images.failed + images.kept + images.errors == 0) return;
-    put(text, "ucc-build: precompiled header images: ");
+    put(text, "jcc-build: precompiled header images: ");
     bool first = true;
     auto part = [&](u32 n, const char* what) {
         if (n == 0) return;
@@ -168,9 +168,9 @@ void put_pch_images_summary(Text* text, const PchImages& images) {
         put_u64(text, n);
         put(text, what);
     };
-    part(images.remade, " made by another build of ucc and made again");
-    part(images.failed, " made by another build of ucc could not be made again, so their compiles read the header");
-    part(images.kept, " made by another build of ucc were left (under UBA), so their compiles read the header");
+    part(images.remade, " made by another build of jcc and made again");
+    part(images.failed, " made by another build of jcc could not be made again, so their compiles read the header");
+    part(images.kept, " made by another build of jcc were left (under UBA), so their compiles read the header");
     part(images.errors, " could not be checked");
     put(text, " (");
     put_seconds(text, images.wall_ns);

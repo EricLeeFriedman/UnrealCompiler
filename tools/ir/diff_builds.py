@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Compares the LLVM IR two builds of ucc-frontend make of the same compiles.
+"""Compares the LLVM IR two builds of jcc-frontend make of the same compiles.
 
-    python tools/ir/diff_builds.py --old <ucc-frontend> --new <ucc-frontend> --jobs-dir <dir of *.job> \
+    python tools/ir/diff_builds.py --old <jcc-frontend> --new <jcc-frontend> --jobs-dir <dir of *.job> \
         --predefines-dir <dir> [--windows-root <dir>] [--step 7] [--offset 0] [--work <scratch dir>]
 
 Every STEP-th job file of the directory (in name order, starting at OFFSET) is compiled by both builds

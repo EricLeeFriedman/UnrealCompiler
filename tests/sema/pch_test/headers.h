@@ -1,4 +1,4 @@
-// A header's own unused names and shadows: ucc.exe checks source files only (--check-sources).
+// A header's own unused names and shadows: jcc.exe checks source files only (--check-sources).
 static int header_global;
 inline int header_parameter(int unused) { return 0; }
 inline void header_locals() {

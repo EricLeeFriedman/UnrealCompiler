@@ -17,14 +17,14 @@
 
 namespace uc::exec {
 
-using ucc::OsStr;
+using jcc::OsStr;
 
 static OsStr wide(Arena* arena, Str text) {
-    return ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(text.data), text.len});
+    return jcc::os_from_utf8(arena, {reinterpret_cast<const u8*>(text.data), text.len});
 }
 
 static Str narrow(Arena* arena, const wchar_t* text, u32 len) {
-    const char* utf8 = ucc::os_to_utf8(arena, OsStr{text, len});
+    const char* utf8 = jcc::os_to_utf8(arena, OsStr{text, len});
     return str_from_cstr(utf8);
 }
 
@@ -171,8 +171,8 @@ void end_with_process(u32 pid) {
         if (GetLastError() == ERROR_INVALID_PARAMETER) ExitProcess(1);  // there is no such process: it ended already
         return;
     }
-    ucc::OsThread thread = {};
-    ucc::os_thread_start(&thread, watch_parent, process);
+    jcc::OsThread thread = {};
+    jcc::os_thread_start(&thread, watch_parent, process);
 }
 
 bool env_set(Arena* scratch, Str name, Str value) {
@@ -255,7 +255,7 @@ CpuCores cpu_cores() {
             at += info->Size;
         }
     }
-    cores.logical = ucc::os_cpu_count();
+    cores.logical = jcc::os_cpu_count();
     return cores;
 }
 
@@ -339,7 +339,7 @@ static wchar_t* put_number(wchar_t* at, u64 value) {
 // is an ordinary inheritable handle for the child.
 static bool make_output_pipe(HANDLE* read_end, HANDLE* write_end) {
     wchar_t name[96];
-    wchar_t* at = put_ascii(name, "\\\\.\\pipe\\ucc-build-");
+    wchar_t* at = put_ascii(name, "\\\\.\\pipe\\jcc-build-");
     at = put_number(at, GetCurrentProcessId());
     *at++ = L'-';
     at = put_number(at, atomic_add(&g_pipe_serial, 1));
@@ -415,6 +415,54 @@ static wchar_t* spawn_command_line(Arena* arena, const SpawnDesc& desc, OsStr* p
     return command;
 }
 
+static bool same_name(const wchar_t* entry, OsStr name) {
+    u32 i = 0;
+    while (i < name.len && entry[i] != 0 && towupper(entry[i]) == towupper(name.ptr[i])) ++i;
+    return i == name.len && entry[i] == L'=';
+}
+
+// This process's environment with `vars` over it, as CreateProcessW takes it (with CREATE_UNICODE_ENVIRONMENT):
+// NAME=value strings, each with its NUL, and a NUL after the last. Null, which has the child inherit ours, if there are
+// no variables.
+static wchar_t* make_environment(Arena* arena, Slice<SpawnVar> vars) {
+    if (vars.count == 0) return nullptr;
+    wchar_t* ours = GetEnvironmentStringsW();
+    if (!ours) return nullptr;
+    u64 size = 0;
+    while (ours[size] != 0) size += wcslen(ours + size) + 1;
+    OsStr* names = push_array<OsStr>(arena, vars.count);
+    OsStr* values = push_array<OsStr>(arena, vars.count);
+    u64 room = size + 2;
+    for (u64 i = 0; i < vars.count; ++i) {
+        names[i] = wide(arena, vars.data[i].name);
+        values[i] = wide(arena, vars.data[i].value);
+        room += u64{names[i].len} + values[i].len + 2;
+    }
+    wchar_t* out = push_array<wchar_t>(arena, room);
+    u64 at = 0;
+    for (u64 from = 0; from < size;) {
+        const u64 n = wcslen(ours + from) + 1;
+        bool replaced = false;
+        for (u64 i = 0; i < vars.count; ++i) replaced |= same_name(ours + from, names[i]);
+        if (!replaced) {
+            std::memcpy(out + at, ours + from, n * sizeof(wchar_t));
+            at += n;
+        }
+        from += n;
+    }
+    FreeEnvironmentStringsW(ours);
+    for (u64 i = 0; i < vars.count; ++i) {
+        std::memcpy(out + at, names[i].ptr, names[i].len * sizeof(wchar_t));
+        at += names[i].len;
+        out[at++] = L'=';
+        std::memcpy(out + at, values[i].ptr, values[i].len * sizeof(wchar_t));
+        at += values[i].len;
+        out[at++] = 0;
+    }
+    out[at] = 0;
+    return out;
+}
+
 // Starts the command, suspended, with `input` as its stdin and `output` as its stdout and stderr, both
 // inheritable. 0, or why not. `arena` holds temporaries.
 static DWORD start_captured(Spawner* spawner, Arena* arena, const SpawnDesc& desc, HANDLE input, HANDLE output, PROCESS_INFORMATION* process) {
@@ -447,8 +495,8 @@ static DWORD start_captured(Spawner* spawner, Arena* arena, const SpawnDesc& des
         // without a console would open a window without CREATE_NO_WINDOW; from one with, it would
         // get a console of its own with it, which is another process (conhost.exe) for each.
         DWORD flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | (spawner->console ? 0 : CREATE_NO_WINDOW) |
-                      (desc.below_normal_priority ? BELOW_NORMAL_PRIORITY_CLASS : 0);
-        created = CreateProcessW(program.ptr, command, nullptr, nullptr, TRUE, flags, nullptr, cwd,
+                      (desc.below_normal_priority ? BELOW_NORMAL_PRIORITY_CLASS : 0) | CREATE_UNICODE_ENVIRONMENT;
+        created = CreateProcessW(program.ptr, command, nullptr, nullptr, TRUE, flags, make_environment(arena, desc.environment), cwd,
                                  &startup.StartupInfo, process) != 0;
     }
     DWORD error = created ? 0 : GetLastError();
@@ -478,15 +526,15 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
     PROCESS_INFORMATION process = {};
     HANDLE accounting = nullptr;
     HANDLE read_end = nullptr;
-    u64 started = ucc::os_now_ns();
+    u64 started = jcc::os_now_ns();
     if (desc.inherit_stdio) {
         OsStr program = {};
         wchar_t* command = spawn_command_line(arena, desc, &program);
         const wchar_t* cwd = desc.working_dir.len ? wide(arena, desc.working_dir).ptr : nullptr;
-        DWORD priority = desc.below_normal_priority ? BELOW_NORMAL_PRIORITY_CLASS : 0;
+        DWORD flags = (desc.below_normal_priority ? BELOW_NORMAL_PRIORITY_CLASS : 0) | CREATE_UNICODE_ENVIRONMENT;
         STARTUPINFOW startup = {};
         startup.cb = sizeof(startup);
-        if (!CreateProcessW(program.ptr, command, nullptr, nullptr, TRUE, priority, nullptr, cwd, &startup, &process)) {
+        if (!CreateProcessW(program.ptr, command, nullptr, nullptr, TRUE, flags, make_environment(arena, desc.environment), cwd, &startup, &process)) {
             result.os_error = GetLastError();
             temp_end(temp);
             return result;
@@ -522,7 +570,7 @@ SpawnResult spawn_and_wait(Spawner* spawner, Arena* arena, const SpawnDesc& desc
     DWORD exit_code = 0;
     GetExitCodeProcess(process.hProcess, &exit_code);
     result.exit_code = static_cast<i32>(exit_code);
-    result.wall_ns = ucc::os_now_ns() - started;
+    result.wall_ns = jcc::os_now_ns() - started;
     JOBOBJECT_BASIC_ACCOUNTING_INFORMATION totals = {};
     FILETIME created_at = {}, exited_at = {}, kernel = {}, user = {};
     if (accounting && QueryInformationJobObject(accounting, JobObjectBasicAccountingInformation, &totals,
@@ -568,13 +616,13 @@ static void worker_close(WorkerProcess* worker, bool kill_it) {
 
 // Reads what the worker prints, into `arena`, up to its reply. False if it ended without one, or if
 // it used `cpu_ms` more processor time or `wall_ms` went by.
-static bool worker_read(WorkerProcess* worker, Arena* arena, u64 cpu_ms, u64 wall_ms, Str* text, ucc::WorkerReply* reply) {
+static bool worker_read(WorkerProcess* worker, Arena* arena, u64 cpu_ms, u64 wall_ms, Str* text, jcc::WorkerReply* reply) {
     HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!event) return false;
     char* start = static_cast<char*>(arena_push(arena, 0, 1));
     u64 len = 0;
     u64 cpu_limit = worker_cpu_ticks(worker) + cpu_ms * 10000;
-    u64 deadline = ucc::os_now_ns() + wall_ms * 1000000;
+    u64 deadline = jcc::os_now_ns() + wall_ms * 1000000;
     bool replied = false;
     while (!replied) {
         u64 before = arena_pos(arena);
@@ -591,7 +639,7 @@ static bool worker_read(WorkerProcess* worker, Arena* arena, u64 cpu_ms, u64 wal
             bool late = false;
             while (!late && waited == WAIT_TIMEOUT) {
                 waited = WaitForMultipleObjects(2, handles, FALSE, 1000);
-                late = waited == WAIT_TIMEOUT && (ucc::os_now_ns() >= deadline || (cpu_ms != 0 && worker_cpu_ticks(worker) >= cpu_limit));
+                late = waited == WAIT_TIMEOUT && (jcc::os_now_ns() >= deadline || (cpu_ms != 0 && worker_cpu_ticks(worker) >= cpu_limit));
             }
             if (late || (waited != WAIT_OBJECT_0 && WaitForSingleObject(event, kDrainGraceMs) != WAIT_OBJECT_0)) CancelIoEx(worker->output, &overlapped);
             ok = GetOverlappedResult(worker->output, &overlapped, &got, TRUE) != 0;  // also waits out a cancel
@@ -602,7 +650,7 @@ static bool worker_read(WorkerProcess* worker, Arena* arena, u64 cpu_ms, u64 wal
         len += got;
         if (len < sizeof(*reply)) continue;
         std::memcpy(reply, start + len - sizeof(*reply), sizeof(*reply));
-        replied = reply->magic == ucc::kWorkerReplyMagic;
+        replied = reply->magic == jcc::kWorkerReplyMagic;
     }
     CloseHandle(event);
     if (replied) *text = {start, len - sizeof(*reply)};
@@ -642,7 +690,7 @@ bool worker_start(Spawner* spawner, Arena* arena, const SpawnDesc& desc, WorkerP
     CloseHandle(process.hThread);
     temp = temp_begin(arena);
     Str text = {};
-    ucc::WorkerReply hello = {};
+    jcc::WorkerReply hello = {};
     bool ok = worker_read(worker, arena, 0, kWorkerStartTimeoutMs, &text, &hello);
     temp_end(temp);
     if (!ok) {
@@ -654,9 +702,9 @@ bool worker_start(Spawner* spawner, Arena* arena, const SpawnDesc& desc, WorkerP
     return true;
 }
 
-bool worker_run(WorkerProcess* worker, Arena* arena, ucc::Bytes request, SpawnResult* result) {
+bool worker_run(WorkerProcess* worker, Arena* arena, jcc::Bytes request, SpawnResult* result) {
     *result = {};
-    u64 started = ucc::os_now_ns();
+    u64 started = jcc::os_now_ns();
     u64 mark = arena_pos(arena);
     u64 cpu = worker_cpu_ticks(worker);
     bool sent = true;
@@ -668,18 +716,18 @@ bool worker_run(WorkerProcess* worker, Arena* arena, ucc::Bytes request, SpawnRe
     }
     // (The limits the driver gives a compile's process: the processor time, and 4 times that by the clock.)
     Str text = {};
-    ucc::WorkerReply reply = {};
+    jcc::WorkerReply reply = {};
     u64 limit_ms = u64{worker->timeout_s} * 1000;
     bool replied = sent && worker_read(worker, arena, limit_ms, 4 * limit_ms, &text, &reply);
     if (replied && reply.code == 0) {
         u64 used = worker_cpu_ticks(worker) - cpu;
         result->started = true;
         result->output = text;
-        result->wall_ns = ucc::os_now_ns() - started;
+        result->wall_ns = jcc::os_now_ns() - started;
         result->cpu_ns = used != 0 ? used * 100 : reply.cpu_ns;
         return true;
     }
-    if (!replied || reply.code != ucc::kWorkerNotOurs) worker_close(worker, !replied);
+    if (!replied || reply.code != jcc::kWorkerNotOurs) worker_close(worker, !replied);
     arena_reset_to(arena, mark);
     return false;
 }

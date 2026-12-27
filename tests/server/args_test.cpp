@@ -9,7 +9,7 @@
 #include <initializer_list>
 
 using namespace uc;
-using namespace uc::ucc;
+using namespace uc::jcc;
 
 static int g_failures;
 #define CHECK(x)                                                    \
@@ -99,22 +99,22 @@ static void test_args(Arena* arena) {
 #endif
 
     // Response files the way UBT writes them: one argument per line, paths in quotes.
-    write_file("ucc_args_test_plain.rsp",
-               "\"Private/a.cpp\"\r\n@\"ucc_args_test_pch.rsp\"\r\n/Yu\"pch.h\"\r\n/D\"X=/Yc\"\r\n");
-    write_file("ucc_args_test_pch.rsp", "\xEF\xBB\xBF\"Private/pch.cpp\"\n/Yc\"pch.h\"\n/Fp\"pch.h.pch\"\n");
-    write_file("ucc_args_test space.rsp", "/c -Ycpch.h");
-    CHECK(!args_create_pch(arena, make_args(arena, {"@ucc_args_test_plain.rsp", "/nologo"})));  // nested files are not read
-    CHECK(args_create_pch(arena, make_args(arena, {"/nologo", "@ucc_args_test_pch.rsp"})));
-    CHECK(!args_create_pch(arena, make_args(arena, {"@ucc_args_test_missing.rsp"})));
+    write_file("jcc_args_test_plain.rsp",
+               "\"Private/a.cpp\"\r\n@\"jcc_args_test_pch.rsp\"\r\n/Yu\"pch.h\"\r\n/D\"X=/Yc\"\r\n");
+    write_file("jcc_args_test_pch.rsp", "\xEF\xBB\xBF\"Private/pch.cpp\"\n/Yc\"pch.h\"\n/Fp\"pch.h.pch\"\n");
+    write_file("jcc_args_test space.rsp", "/c -Ycpch.h");
+    CHECK(!args_create_pch(arena, make_args(arena, {"@jcc_args_test_plain.rsp", "/nologo"})));  // nested files are not read
+    CHECK(args_create_pch(arena, make_args(arena, {"/nologo", "@jcc_args_test_pch.rsp"})));
+    CHECK(!args_create_pch(arena, make_args(arena, {"@jcc_args_test_missing.rsp"})));
 #ifdef _WIN32
-    CHECK(args_create_pch(arena, make_args(arena, {"@\"ucc_args_test_pch.rsp\"", "/nologo"})));
-    CHECK(args_create_pch(arena, make_args(arena, {"@\"ucc_args_test space.rsp\""})));
+    CHECK(args_create_pch(arena, make_args(arena, {"@\"jcc_args_test_pch.rsp\"", "/nologo"})));
+    CHECK(args_create_pch(arena, make_args(arena, {"@\"jcc_args_test space.rsp\""})));
 #else
-    CHECK(args_create_pch(arena, make_args(arena, {"@ucc_args_test space.rsp"})));
+    CHECK(args_create_pch(arena, make_args(arena, {"@jcc_args_test space.rsp"})));
 #endif
-    remove("ucc_args_test_plain.rsp");
-    remove("ucc_args_test_pch.rsp");
-    remove("ucc_args_test space.rsp");
+    remove("jcc_args_test_plain.rsp");
+    remove("jcc_args_test_pch.rsp");
+    remove("jcc_args_test space.rsp");
 
     Bytes one = args_append(arena, make_args(arena, {"/c", "a.cpp"}), "/extra");
     CHECK(same(one, make_args(arena, {"/c", "a.cpp", "/extra"})));
@@ -149,12 +149,12 @@ static void test_cc_args(Arena* arena) {
     for (u32 i = 0; i < 8 && i < back.count; ++i) CHECK(str_eq(back[i], list[i]));
 
     // A UBT compile: response file, then the outputs UBT adds outside it.
-    write_file("ucc_cc_test.rsp", "\xEF\xBB\xBF\"Private/a.cpp\"\r\n/I \"Public\"\r\n/I\"Classes\"\r\n/imsvc \"C:/VS/include\"\r\n"
+    write_file("jcc_cc_test.rsp", "\xEF\xBB\xBF\"Private/a.cpp\"\r\n/I \"Public\"\r\n/I\"Classes\"\r\n/imsvc \"C:/VS/include\"\r\n"
                                   "/FI\"SharedPCH.h\"\r\n/Yu\"SharedPCH.h\"\r\n/Fp\"SharedPCH.h.pch\"\r\n/DWITH_X=1\r\n/Zp8\r\n/MD\r\n"
                                   "-Xclang -fno-pch-timestamp\r\n-Xclang -ffp-contract=off\r\n-resource-dir=C:/LLVM/lib/clang/20\r\n");
     Slice<Str> expanded = {};
     Str bad = {};
-    Str raw[] = {str_lit("@ucc_cc_test.rsp"), str_lit("/c"), str_lit("/Foout/a.cpp.obj"), str_lit("/clang:-MD"), str_lit("/clang:-MFout/a.cpp.d")};
+    Str raw[] = {str_lit("@jcc_cc_test.rsp"), str_lit("/c"), str_lit("/Foout/a.cpp.obj"), str_lit("/clang:-MD"), str_lit("/clang:-MFout/a.cpp.d")};
     CHECK(cc_expand(arena, {raw, 5}, &expanded, &bad));
     CcCompile cc = cc_read(arena, expanded);
     CHECK(cc.not_ours == nullptr);
@@ -172,9 +172,9 @@ static void test_cc_args(Arena* arena) {
     CHECK(cc.pack == 8);
     CHECK(same_list(cc.default_libs, {"msvcrt", "oldnames"}));
 
-    Str missing[] = {str_lit("@ucc_cc_test_missing.rsp")};
-    CHECK(!cc_expand(arena, {missing, 1}, &expanded, &bad) && str_eq(bad, str_lit("ucc_cc_test_missing.rsp")));
-    remove("ucc_cc_test.rsp");
+    Str missing[] = {str_lit("@jcc_cc_test_missing.rsp")};
+    CHECK(!cc_expand(arena, {missing, 1}, &expanded, &bad) && str_eq(bad, str_lit("jcc_cc_test_missing.rsp")));
+    remove("jcc_cc_test.rsp");
 
     // What goes to clang-cl, and the defaults.
     auto read = [&](std::initializer_list<const char*> args) {

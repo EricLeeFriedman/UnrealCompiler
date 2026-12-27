@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Random C++ programs that throw, through our backend and LLVM, compared (docs/backend-testing.md).
 
-    python3 tests/backend/eh_fuzz.py <ucc-backend> <ucc-objrun> --work <dir> [--clang <clang 20>] [--seeds FROM TO] [--optimize] [-j N]
+    python3 tests/backend/eh_fuzz.py <jcc-backend> <jcc-objrun> --work <dir> [--clang <clang 20>] [--seeds FROM TO] [--optimize] [-j N]
 
 A program is made from its seed: functions of nested try blocks, handlers by type, objects with
 destructors, loops left from inside handlers, exceptions thrown again and calls that throw through
@@ -9,7 +9,7 @@ several frames. Each prints a running checksum of everything that happens in ord
 that is missed, repeated or out of order shows, and so does a variable with a wrong value.
 
 clang writes a module for x86_64-pc-windows-msvc, at -O0 and at -O2; our backend compiles both, and
-ucc-objrun must print the same for them as for LLVM's object. The reference is made at -O0: at -O2
+jcc-objrun must print the same for them as for LLVM's object. The reference is made at -O0: at -O2
 LLVM 20 gives some variables used by nested handlers an older value. A program that differs while LLVM's
 -O2 object differs from the reference too is not counted against us.
 

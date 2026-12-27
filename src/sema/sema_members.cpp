@@ -474,7 +474,7 @@ void check_member_again(Sema* s, u32 decl) {
             const bool clash = both_functions ? functions_clash(s, decl, x)
                                               : (is_data_or_type(d.kind) && (is_data_or_type(other.kind) || other.kind == DeclKind::Function || other.kind == DeclKind::FunctionTemplate)) ||
                                                     (d.kind == DeclKind::Function && is_data_or_type(other.kind));
-            if (!clash) continue;
+            if (!clash || (d.kind == DeclKind::Field && other.kind == DeclKind::Field && is_placeholder_name(s, d.name))) continue;
             // (At the second of the two: for a member of an unnamed union, the class's own may come after it.)
             sema_report(s, x > decl ? other.tok : d.tok, DiagSeverity::Error, DiagCode::MemberRedeclared);
             return;
@@ -853,6 +853,18 @@ static void check_member_defined_again(Sema* s, u32 decl) {
         // (One that is inline may be declared again outside, "constexpr int A::v;".)
         if (!function && (has_specifier(s, x, Kw::constexpr_) || has_specifier(s, x, Kw::inline_))) return;
         if (function && plain && has_body(p, o) && !told_apart_otherwise(s, x) && one_function_type(s, decl, x)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined);
+    }
+    // (In a template, the one member of its name, defined in the class: whatever is defined outside is it again, or no member.)
+    if (function && !plain && d.name < kNameSpecial) {
+        u32 members = 0;
+        u32 in_class = 0;
+        for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& o = p->decls.data[x];
+            if (o.scope != d.scope || o.parent != p->scopes.data[d.scope].owner) continue;
+            ++members;
+            if (o.kind == d.kind && has_body(p, o) && !(o.flags & (kDeclFriend | kDeclHidden)) && !told_apart_otherwise(s, x)) in_class = x;
+        }
+        if (members == 1 && in_class != 0 && defines_primary_member(s, decl)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined);
     }
     outside_definitions(s);
     const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);

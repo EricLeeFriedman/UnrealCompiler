@@ -1,5 +1,5 @@
 // What cl.exe calls a function, in __FUNCSIG__, __FUNCTION__ and __FUNCDNAME__: the MSVC names
-// workflow compiles and runs this, and the log is what ucc's spellings are checked against.
+// workflow compiles and runs this, and the log is what jcc's spellings are checked against.
 #include <stdio.h>
 
 #define SAY() printf("%s | %s | %s | %s | %ls\n", __FUNCSIG__, __FUNCTION__, __FUNCDNAME__, __func__, L"" __FUNCTION__)

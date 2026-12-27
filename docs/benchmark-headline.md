@@ -27,7 +27,7 @@ Measured on 2026-12-22, two runs of each row, interleaved, 24 processes at once:
 - **Machine:** AMD Ryzen 9 5900X (12 cores, 24 threads), 64 GB, Windows. The power plan was Balanced and Defender was as
   Windows sets it, not as [below](#the-machine): the same for every row, but not the fastest this machine can do.
 - **The command:** `headline.py --jobs 24 run all --repeat 2 --package <folder> --backend ours`. The package was made
-  from commit 981e45c0 with debug information turned off in its `ucc.cfg`, as the other rows have none.
+  from commit 981e45c0 with debug information turned off in its `jcc.cfg`, as the other rows have none.
 
 ## What is built
 
@@ -39,7 +39,7 @@ The BlankCpp project's editor target, as the three rows build it:
 | Platform, configuration | `Win64 Development` | `bench.json` |
 | Unity | on (UBT's default; no `-DisableUnity`) | `bench.json`, `unity.on` |
 | Debug info | none: `-NoDebugInfo` for UBT; our modules are planned without it. With `run --debug-info`, all rows make UBT's default (full, with PDBs) | `headline.py` |
-| Processes | 12 at once: `-MaxParallelActions=12` for UBT, `--jobs 12` for ucc-build | `headline.py --jobs` |
+| Processes | 12 at once: `-MaxParallelActions=12` for UBT, `--jobs 12` for jcc-build | `headline.py --jobs` |
 | Executor flags | `-NoXGE -NoSNDBS -NoFASTBuild -UBADisableRemote -UBADisableHorde -nocache` (this machine only, no cache) | `bench.json`, `executor_args` |
 | Other UBT flags | `-WaitMutex -NoHotReloadFromIDE -Timestamps`; no `-Timing` or `/Bt+` captures | `bench.json`, `common_ubt_args` |
 
@@ -57,9 +57,9 @@ that folder and `<repo>` is this repository.
   ```
   python build.py
   ```
-  That makes `build\release\bin\ucc-frontend.exe` (our frontend) and
-  `build\release\bin\ucc-build.exe` (our build scheduler), the paths `headline.py` uses by
-  default (`--ucc-frontend`, `--ucc-build` to change them).
+  That makes `build\release\bin\jcc-frontend.exe` (our frontend) and
+  `build\release\bin\jcc-build.exe` (our build scheduler), the paths `headline.py` uses by
+  default (`--jcc-frontend`, `--jcc-build` to change them).
 
 ## The machine
 
@@ -80,11 +80,11 @@ It checks what it can and prints `FIX` beside anything that is off:
 3. **Free disk**: at least 150 GB on the engine's drive.
 4. **12 processes**: at least 12 logical processors. Every row runs 12 at once (`--jobs` changes
    it for all rows; compare only rows run with the same number).
-5. **History**: by default the ours row is a first build, with no ucc-build history, so it orders
+5. **History**: by default the ours row is a first build, with no jcc-build history, so it orders
    its actions without knowing their times. `state` reports whether a history file exists; it
    is only read with `run ours --history` (below).
 6. **Nothing else running**: no other build (UnrealBuildTool, clang-cl, cl, link, lld-link,
-   ucc-build, ucc-frontend processes), no editor, no updates or indexing. `state` counts the build
+   jcc-build, jcc-frontend processes), no editor, no updates or indexing. `state` counts the build
    processes; the rest is up to you.
 
 Not checked, but keep them the same across rows: the engine commit, the drive the engine is on,
@@ -130,13 +130,13 @@ UnrealBuildTool.exe <the clang-cl row's arguments> -WriteOutdatedActions=<work>\
 
 rem 2. Each C++ compile becomes our frontend plus the LLVM step; everything else stays UBT's.
 python tools\bench\full_build.py --work <work> plan --actions <work>\actions.json ^
-    --ucc-frontend build\release\bin\ucc-frontend.exe ^
+    --jcc-frontend build\release\bin\jcc-frontend.exe ^
     --clang "C:\Program Files\LLVM\bin\clang.exe" --clang-cl "C:\Program Files\LLVM\bin\clang-cl.exe"
 
-rem 3. ucc-build runs the plan: our frontends first, then what they could not compile goes to
+rem 3. jcc-build runs the plan: our frontends first, then what they could not compile goes to
 rem    clang-cl, then the LLVM steps, links and the rest.
 python tools\bench\full_build.py --work <work> build --jobs 12 --fallback ^
-    --ucc-build build\release\bin\ucc-build.exe
+    --jcc-build build\release\bin\jcc-build.exe
 ```
 
 The headline number uses none of `plan`'s `--pch`, `--stub-pch` or `--share-inline`; they are
@@ -146,21 +146,21 @@ pass's, and how many compiles went back to clang-cl.
 
 **With a package.** `run ours --package <folder>` builds as the shipped package does
 ([packaging.md](packaging.md)): each clang-cl compile, PCHs included, is one run of the package's
-`ucc.exe` with the same arguments, under the package's `ucc-build.exe`. That is our full setup: the
+`jcc.exe` with the same arguments, under the package's `jcc-build.exe`. That is our full setup: the
 frontend starts from shared PCH images and hands its module on in memory. `--backend ours` has our own
-backend make the objects (`UCC_BACKEND=ours`, [self-host.md](self-host.md#the-switch)); the default is
+backend make the objects (`JCC_BACKEND=ours`, [self-host.md](self-host.md#the-switch)); the default is
 LLVM. `results.json` then counts who made the objects under `compiled_by`, and each repetition has its
 own log and starts with an empty cache. Make the package with `tools\package\make_package.py`.
 
 **With debug information.** `run --debug-info` leaves `-NoDebugInfo` off every UBT command, so
 UBT's default applies (full debug info and PDBs), and plans our modules with `--debug-info`. A
-package takes the setting from its `ucc.cfg`: keep `frontend_debug_info = 1` (as packaged) for a
+package takes the setting from its `jcc.cfg`: keep `frontend_debug_info = 1` (as packaged) for a
 run with debug info and take the line out for one without. A run whose package disagrees stops
 before it builds. Report such a run as "with debug information". Our debug information leaves out
 some of what LLVM writes ([backend/codegen.md](backend/codegen.md#debug-information)).
 
-**With history.** `run ours --history` passes `--history <results>\ucc-build-history.txt` to
-ucc-build (both of `build`'s passes). ucc-build then orders its actions by the times of earlier
+**With history.** `run ours --history` passes `--history <results>\jcc-build-history.txt` to
+jcc-build (both of `build`'s passes). jcc-build then orders its actions by the times of earlier
 runs and adds this run's times to the file. Report such a run as "with history" and say how many
 runs the file had seen; the headline row is without it. To go back to a first build, delete the
 file.

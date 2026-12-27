@@ -263,6 +263,7 @@ bool function_template_redefined(Sema* s, u32 a, u32 b);
 bool function_template_written_again(Sema* s, u32 a, u32 b);
 // The same of `a` and `b`, two functions or two static data members defined outside one class template, "C<T>::f" and "C<U>::f".
 bool class_template_member_redefined(Sema* s, u32 a, u32 b);
+bool defines_primary_member(Sema* s, u32 decl);
 // The template arguments of the qualifier of a member defined outside its class, "C<A, B>::f": the token after its '<' and its
 // '>'. False if the qualifier has none.
 bool qualifier_args(Sema* s, u32 member, u32* first, u32* end);
@@ -278,10 +279,10 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
 
 enum class Found : u8 { No, Yes, Unknown };
 // Notes that the class template instance `inst`, of the class `decl`, is instantiated by what the code does with it: its static_asserts
-// are to hold.
+// are to hold. (Not what only debug information looks into, "Y<int>* y;": nothing instantiates that Y<int>, nor the types of its members.)
 inline void needs_whole(Sema* s, u32 decl, u32 inst) {
     u32* last = &s->looked_into_last[inst & (kLookedInto - 1)];
-    if (*last == inst || s->deducing != 0) return;  // (or 0, for a class that is no template's)
+    if (*last == inst || s->deducing != 0 || s->describing) return;  // (or 0, for a class that is no template's)
     *last = inst;
     s->looked_into.push(Entity{decl, inst});
 }
@@ -1887,6 +1888,7 @@ u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
 bool class_conversion_several(Sema* s, const Expr& object);
 // Whether the class certainly has no conversion function that "delete" can use, so that no object of it converts to a pointer.
 bool class_converts_to_nothing(Sema* s, const Type& c);
+bool class_has_no_conversions(Sema* s, const Type& c);  // certainly no conversion function, its own or a base's
 // The same of "switch (object)", which takes whichever integer or enumeration the class converts to.
 bool class_conversion_several_integers(Sema* s, const Expr& object);
 // Whether the class of `object` has certainly no conversion function to the enumeration `to`.
@@ -2012,5 +2014,10 @@ bool token_integer(const Sema* s, u32 tok, u64* out);
 
 // Whether each of a template-id's arguments is known: none dependent, unsupported or a pack's expansion.
 bool template_args_known(const Sema* s, const TArg* args, u32 count);
+
+// Puts namespace scope `scope` and its inline namespaces, and theirs, in `out`: a template of any of them can be specialized in it.
+u32 with_inline_namespaces(const Parser* p, u32 scope, u32* out, u32 cap);
+// Whether `name` is "_", which any number of variables, bindings and members of one place may have.
+bool is_placeholder_name(Sema* s, u32 name);
 
 }  // namespace uc

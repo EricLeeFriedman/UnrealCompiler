@@ -390,14 +390,14 @@ def main():
     parser.add_argument("command", choices=["set", "status", "bisect"])
     parser.add_argument("--work", default=str(REPO / "bench-results" / "full-build"), help="full_build.py's work folder")
     parser.add_argument("--ours", action="append", default=[], metavar="WHICH")
-    parser.add_argument("--ucc-backend", default=str(REPO / "build" / "release" / "bin" / ("ucc-backend" + exe)))
+    parser.add_argument("--jcc-backend", default=str(REPO / "build" / "release" / "bin" / ("jcc-backend" + exe)))
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe" if os.name == "nt" else "clang", help="LLVM, for the parts of a split module (bisect)")
     parser.add_argument("--check", help="bisect: the command that shows the failure")
     parser.add_argument("--timeout", type=float, default=1800, help="bisect: seconds the check may take; past that it fails")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     args = parser.parse_args()
     try:
-        hybrid = Hybrid(args.work, args.ucc_backend, args.clang, args.jobs)
+        hybrid = Hybrid(args.work, args.jcc_backend, args.clang, args.jobs)
         if args.command == "status":
             hybrid.status()
             return 0

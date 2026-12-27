@@ -5,7 +5,7 @@ every module there is a reference answer: the object LLVM writes. This page desc
 tools that use it. They need no Windows, no linker and no Unreal build, and run in seconds on any
 Linux x86-64 machine.
 
-- `ucc-objrun` loads Windows x64 COFF objects on Linux and runs them.
+- `jcc-objrun` loads Windows x64 COFF objects on Linux and runs them.
 - The backend suites of `tests/conformance/conformance.py` compile each module with a reference
   backend and with a candidate, run both objects, and report the first difference.
 
@@ -37,11 +37,11 @@ Options:
   ([the interpreter](#the-interpreter)), `ours` ([our code generator](#our-own-backend)), `ours-on-O2` (the same, given
   each module as LLVM's `-O2` passes leave it: our code generator alone, on optimized code), `ours-opt` (our own backend with
   [its optimizer](backend/optimizer.md)), `opt-O0` and `opt-interp` (the module our optimizer made, compiled by LLVM at `-O0` or
-  interpreted: our optimizer alone; `UCC_OPT_FLAGS=--no-pass=ir` and the like go to it), or a command with `{in}` and `{out}` in it, such as `"build/release/bin/ucc-backend {in} -o {out}"`. A command
+  interpreted: our optimizer alone; `JCC_OPT_FLAGS=--no-pass=ir` and the like go to it), or a command with `{in}` and `{out}` in it, such as `"build/release/bin/jcc-backend {in} -o {out}"`. A command
   needs `--candidate-name`, which names its baseline. The defaults are `llvm-O2` and `llvm-O0`.
-- `--ir clang` (the default) or `--ir ucc`: whose module of each program the backends compile.
+- `--ir clang` (the default) or `--ir jcc`: whose module of each program the backends compile.
   With clang's module a backend fault cannot be taken for a frontend fault. With ours
-  (`--ucc-frontend`), the backend sees the IR it will see in a real build.
+  (`--jcc-frontend`), the backend sees the IR it will see in a real build.
 - `--only <text>`, `--skip <text>` (give `check` the same `--skip`), `--jobs N`, `--objrun <exe>`,
   `--candidate-timeout <seconds>`.
 
@@ -55,7 +55,7 @@ One module by hand:
 
 ```sh
 python3 tools/backend/backends.py llvm-O2 module.ll [--entry '?run@@YAHXZ']
-build/release/bin/ucc-objrun a.obj b.obj -- program arguments
+build/release/bin/jcc-objrun a.obj b.obj -- program arguments
 ```
 
 ## What a test's result means
@@ -80,7 +80,7 @@ the same output.
 ## The object runner
 
 ```
-ucc-objrun [--entry <symbol>] <a.obj> [<b.obj> ...] [-- <program arguments>]
+jcc-objrun [--entry <symbol>] <a.obj> [<b.obj> ...] [-- <program arguments>]
 ```
 
 It places the objects in one block of memory as a linker would, binds what they leave undefined
@@ -117,10 +117,10 @@ Two choices make runs repeatable:
 
 Exit status: the program's own; 120 when the objects could not be loaded; 121 when the program
 needed what the runtime does not have or threw an exception nothing caught. The runner's own messages go to stderr and start with
-`ucc-objrun:`. A program that faults is reported like this, and then ends by the same signal:
+`jcc-objrun:`. A program that faults is reported like this, and then ends by the same signal:
 
 ```
-ucc-objrun: SIGSEGV in read_through+0x4 (main.c.obj), touching a null pointer
+jcc-objrun: SIGSEGV in read_through+0x4 (main.c.obj), touching a null pointer
 ```
 
 ### Exceptions
@@ -147,9 +147,9 @@ An exception nothing takes ends the program with a line that says what it was. A
 takes ends it by its signal, as before.
 
 ```
-ucc-objrun: an uncaught C++ exception ended the program: struct app::Error
-ucc-objrun: an uncaught structured exception 0xE0001234 ended the program, raised in main+0x21 (main.c.obj)
-ucc-objrun: the unwind information leads outside the stack in read+0x1c (main.c.obj)
+jcc-objrun: an uncaught C++ exception ended the program: struct app::Error
+jcc-objrun: an uncaught structured exception 0xE0001234 ended the program, raised in main+0x21 (main.c.obj)
+jcc-objrun: the unwind information leads outside the stack in read+0x1c (main.c.obj)
 ```
 
 One thing to know when writing tables: an address is looked up as it is, as Windows does, and the
@@ -238,7 +238,7 @@ the reference and the candidate are both `-O2` and the differences listed above 
 
 ## The interpreter
 
-The candidate `interp` compiles nothing: `ucc-objrun` is given the module itself and runs it from
+The candidate `interp` compiles nothing: `jcc-objrun` is given the module itself and runs it from
 the backend's IR ([backend/interp.md](backend/interp.md)). The program must do what LLVM `-O2`'s
 object of the same module does. This is the check that our IR means what LLVM IR means, and it is
 what later stages are compared with one module at a time.
@@ -360,7 +360,7 @@ through another, virtual calls, lambdas, variadic calls, atomics, and exceptions
 defined in LLVM IR, so LLVM `-O0` and our backend must print the same. `--reduce` makes a failure small. Its first 1,000
 programs found two with a wrong result, from an argument that only a handler uses, and nine instructions we did not generate.
 `--backends` says what is compared: our optimizer, our code generator alone or on LLVM `-O2`'s module, and `mixed`, a program with
-half its functions from us and half from LLVM. `--ucc-frontend` runs each program from our frontend's module too, with
+half its functions from us and half from LLVM. `--jcc-frontend` runs each program from our frontend's module too, with
 stand-ins for the intrinsics it does not know in clang's headers. CI gives it three minutes with new seeds every time.
 
 `tests/backend/ir_fuzz.py` writes LLVM IR itself, with what a frontend seldom gives: integers of any width, vectors and
@@ -418,11 +418,11 @@ and the Smoke filter, 1,049 tests. LLVM `-O2` on the same modules passes all of 
 ## On Windows
 
 The suites above run objects on Linux, where nothing unwinds. On Windows the programs are linked with the
-real C++ library and run as any other, through `ucc.exe` with
-[`UCC_BACKEND=ours`](self-host.md#the-switch):
+real C++ library and run as any other, through `jcc.exe` with
+[`JCC_BACKEND=ours`](self-host.md#the-switch):
 
 ```
-python tests/conformance/conformance.py run singlesource-cxx --backend ours --cache <dir> --ucc build\bin\ucc-shim.exe --clang-cl <clang-cl.exe> --out r.json
+python tests/conformance/conformance.py run singlesource-cxx --backend ours --cache <dir> --jcc build\bin\jcc-shim.exe --clang-cl <clang-cl.exe> --out r.json
 python tests/conformance/conformance.py check r.json
 ```
 
@@ -430,7 +430,7 @@ python tests/conformance/conformance.py check r.json
 |---|---|---|
 | Backend C++ programs (Windows) | `singlesource-cxx` | `singlesource-cxx.backend-ours.txt` |
 | Backend MSVC STL tests (0/2, 1/2) | `msvc-stl` | `msvc-stl.backend-ours.txt` |
-| Backend C programs (Windows) | `torture` and `singlesource`, their modules compiled by `ucc-backend` | `torture.backend-ours.txt`, `singlesource.backend-ours.txt` |
+| Backend C programs (Windows) | `torture` and `singlesource`, their modules compiled by `jcc-backend` | `torture.backend-ours.txt`, `singlesource.backend-ours.txt` |
 | Backend self-host | [`build.py selfhost --backend ours`](self-host.md#through-our-own-backend) | none: stage 2 passes its tests, stages 2 and 3 have the same objects |
 
 - **A test passes only if our backend made every object of it.** A program that does what it should,
@@ -451,8 +451,8 @@ The optimizer may lose no test that passes without it. Where CI runs it:
 |---|---|
 | Backend on optimized modules | the `backend-*` suites as whole modules, from clang's IR and ours, random programs and random exceptions |
 | Backend mixed objects | optimized functions beside LLVM `-O2`'s in one program (`backend-*.mixed.ours-opt.txt`) |
-| Backend self-host, Backend C++ programs, C programs and MSVC STL tests (Windows) | the same suites a second time with `UCC_BACKEND_OPT=--opt-check`, against the baselines of the run without it |
-| Backend optimizer passes (`backend-passes.yml`) | the Linux suites once for each pass, with that pass off (`UCC_OPT_FLAGS`) |
+| Backend self-host, Backend C++ programs, C programs and MSVC STL tests (Windows) | the same suites a second time with `JCC_BACKEND_OPT=--opt-check`, against the baselines of the run without it |
+| Backend optimizer passes (`backend-passes.yml`) | the Linux suites once for each pass, with that pass off (`JCC_OPT_FLAGS`) |
 
 The last one takes about two hours of runners, so it is not part of a pull request: it runs after merges
 into `main`, two passes at a time, and only the newest merge waits its turn.
@@ -466,7 +466,7 @@ python3 tools/backend/compare_cost.py --clang ~/llvm20/bin/clang tests/ir/cases/
 compiles each module with our backend and with clang at `-O0` and `-O2`, and reports:
 
 - **CPU time**, ours by step (reading and verifying the text, generating code, laying out the object,
-  writing the file) and LLVM's as the clang process `ucc.exe` would start, with and without what clang
+  writing the file) and LLVM's as the clang process `jcc.exe` would start, with and without what clang
   takes to start. `--min-speedup 10` exits with 1 when ours is not ten times quicker than both levels
   with that start left out.
 - **Object, code and unwind data sizes.**
@@ -486,7 +486,7 @@ These are the times of our code generator alone, without the optimizer. No modul
 suite, compiling takes 9 ms for each MB of text in the median module and at most 12.4 ms (1,329 modules in a row, those over 0.5 MB).
 
 Use large modules: on a small one, creating the object file is most of our time and the start of the process
-most of clang's. `UCC_KEEP_IR=1` leaves the modules of a real build beside its objects. In a real build, `ucc-build --profile` with our own backend
+most of clang's. `JCC_KEEP_IR=1` leaves the modules of a real build beside its objects. In a real build, `jcc-build --profile` with our own backend
 gives the same steps for every compile ([profiling.md](profiling.md#the-phase-record)).
 
 ## The list our backend has to pass

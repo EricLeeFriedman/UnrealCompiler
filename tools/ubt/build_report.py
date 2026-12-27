@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Says where a build's time went, from the file `ucc-build --report` writes after a run.
+"""Says where a build's time went, from the file `jcc-build --report` writes after a run.
 
   python build_report.py report.json [--top 15]
 

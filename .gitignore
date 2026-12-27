@@ -58,7 +58,7 @@ vcpkg_installed/
 # clangd cache
 .cache/
 
-# --- UnrealCompiler ---
+# --- JCC ---
 # Benchmark output
 bench-results/
 tools/bench/bench.local.json
@@ -78,4 +78,4 @@ projects/*/.vs/
 projects/*/*.sln
 
 # Toolchain folder built by tools/ubt/install-toolchain.ps1 (our shim posing as clang-cl)
-/ucc-toolchain/
+/jcc-toolchain/

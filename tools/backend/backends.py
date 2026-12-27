@@ -6,20 +6,20 @@ r"""The two steps every backend test is made of: a module to an object, and obje
 
 A backend is "llvm-O0", "llvm-O1" or "llvm-O2" (clang compiling the module for
 x86_64-pc-windows-msvc at that level: the reference), "printed-O0" or "printed-O2" (the same after
-our reader and printer), "interp" (no object: ucc-objrun runs the module itself with the backend's
-interpreter, once ucc-backend has checked it), "ours" (our own backend), "ours-on-O2" (our own
+our reader and printer), "interp" (no object: jcc-objrun runs the module itself with the backend's
+interpreter, once jcc-backend has checked it), "ours" (our own backend), "ours-on-O2" (our own
 backend on the module as LLVM's -O2 passes leave it: our code generator alone, on optimized IR),
 "ours-opt" (our own optimizer and backend), "opt-O0" and "opt-interp" (the module our optimizer made,
 compiled by LLVM without optimizing or run by the interpreter: our optimizer alone), or a command with
 {in} and {out} in it:
 
-    "build/release/bin/ucc-backend compile {in} -o {out}"
+    "build/release/bin/jcc-backend compile {in} -o {out}"
 
-Objects are run by ucc-objrun (tests/objrun), which loads Windows x64 objects on Linux x86-64: no
+Objects are run by jcc-objrun (tests/objrun), which loads Windows x64 objects on Linux x86-64: no
 Windows and no linker. The exit status is the program's; negative when a signal ended it; None
-when it ran out of time. 120 means ucc-objrun could not load the objects and 121 that the
+when it ran out of time. 120 means jcc-objrun could not load the objects and 121 that the
 program needed what its stand-in runtime lacks; either way the reason is on stderr, on a line
-that starts with "ucc-objrun:".
+that starts with "jcc-objrun:".
 
 As a command, it does both for one module and prints the result:
 
@@ -38,17 +38,17 @@ TRIPLE = "x86_64-pc-windows-msvc"
 LLVM_BACKENDS = {"llvm-O0": "-O0", "llvm-O1": "-O1", "llvm-O2": "-O2"}
 # LLVM again, on the module as our own reader and printer hand it on (docs/backend-testing.md).
 PRINTED_BACKENDS = {"printed-O0": "llvm-O0", "printed-O2": "llvm-O2"}
-# Our interpreter (src/backend/interp.cpp): the "object" is the module itself, which ucc-objrun runs.
+# Our interpreter (src/backend/interp.cpp): the "object" is the module itself, which jcc-objrun runs.
 INTERP_BACKEND = "interp"
-# Our own backend (src/backend/codegen.cpp), by `ucc-backend compile`.
+# Our own backend (src/backend/codegen.cpp), by `jcc-backend compile`.
 OUR_BACKEND = "ours"
 # The same on what LLVM's optimizer makes of the module: what our code generator does with optimized IR.
 OUR_BACKEND_ON_O2 = "ours-on-O2"
 # Our own optimizer (src/backend/opt.h) before our code generator, before LLVM at -O0, and before the interpreter. What is in
-# UCC_OPT_FLAGS goes to it too, as in UCC_OPT_FLAGS=--no-pass=ir.
+# JCC_OPT_FLAGS goes to it too, as in JCC_OPT_FLAGS=--no-pass=ir.
 OUR_OPTIMIZED = "ours-opt"
 OPTIMIZED_BACKENDS = {"opt-O0": "llvm-O0", "opt-interp": INTERP_BACKEND}
-# The backends of ours that make a Windows object (which only ucc-objrun or Windows runs).
+# The backends of ours that make a Windows object (which only jcc-objrun or Windows runs).
 OURS = (OUR_BACKEND, OUR_BACKEND_ON_O2, OUR_OPTIMIZED)
 REFUSED, UNSUPPORTED = 120, 121
 
@@ -73,15 +73,15 @@ def for_older_clang(text, major):
     return text
 
 
-def default_ucc_backend():
-    found = os.environ.get("UCC_BACKEND_EXE")
+def default_jcc_backend():
+    found = os.environ.get("JCC_BACKEND_EXE")
     if found:
         return found
     for config in ("release", "relwithdebinfo", "debug", ""):
-        candidate = os.path.join(REPO, "build", config, "bin", "ucc-backend")
+        candidate = os.path.join(REPO, "build", config, "bin", "jcc-backend")
         if os.path.exists(candidate):
             return candidate
-    return "ucc-backend"
+    return "jcc-backend"
 
 
 CRASHED = "the compiler crashed (status"  # at the end of compile_module's log, when it did
@@ -89,39 +89,39 @@ CRASHED = "the compiler crashed (status"  # at the end of compile_module's log, 
 
 def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
     """(ok, log): `ll_path` compiled to the COFF object `obj_path` by `backend`."""
-    opt_flags = shlex.split(os.environ.get("UCC_OPT_FLAGS", ""))
+    opt_flags = shlex.split(os.environ.get("JCC_OPT_FLAGS", ""))
     if backend in OPTIMIZED_BACKENDS:
         optimized = obj_path + ".opt.ll"
         try:
-            r = subprocess.run([default_ucc_backend(), "opt", *opt_flags, ll_path, "-o", optimized], capture_output=True, stdin=subprocess.DEVNULL,
+            r = subprocess.run([default_jcc_backend(), "opt", *opt_flags, ll_path, "-o", optimized], capture_output=True, stdin=subprocess.DEVNULL,
                                encoding="utf-8", errors="replace", timeout=timeout)
         except (subprocess.TimeoutExpired, OSError) as e:
-            return False, f"ucc-backend opt: {e}"
+            return False, f"jcc-backend opt: {e}"
         if r.returncode != 0:
-            return False, "ucc-backend opt: " + (r.stdout + r.stderr)
+            return False, "jcc-backend opt: " + (r.stdout + r.stderr)
         ll_path = optimized
         backend = OPTIMIZED_BACKENDS[backend]
     source = ll_path
     if backend == INTERP_BACKEND:
         try:
-            r = subprocess.run([default_ucc_backend(), "check", ll_path], capture_output=True, stdin=subprocess.DEVNULL,
+            r = subprocess.run([default_jcc_backend(), "check", ll_path], capture_output=True, stdin=subprocess.DEVNULL,
                                encoding="utf-8", errors="replace", timeout=timeout)
         except (subprocess.TimeoutExpired, OSError) as e:
-            return False, f"ucc-backend check: {e}"
+            return False, f"jcc-backend check: {e}"
         if r.returncode != 0:
-            return False, "ucc-backend check: " + (r.stdout + r.stderr)
+            return False, "jcc-backend check: " + (r.stdout + r.stderr)
         shutil.copyfile(ll_path, obj_path)
         return True, ""
     if backend in PRINTED_BACKENDS:
         # Through our IR first: read by our reader, written back by our printer, then LLVM.
         printed = obj_path + ".printed.ll"
         try:
-            r = subprocess.run([default_ucc_backend(), "print", "--split-coroutines", ll_path, "-o", printed], capture_output=True, stdin=subprocess.DEVNULL,
+            r = subprocess.run([default_jcc_backend(), "print", "--split-coroutines", ll_path, "-o", printed], capture_output=True, stdin=subprocess.DEVNULL,
                                encoding="utf-8", errors="replace", timeout=timeout)
         except (subprocess.TimeoutExpired, OSError) as e:
-            return False, f"ucc-backend print: {e}"
+            return False, f"jcc-backend print: {e}"
         if r.returncode != 0:
-            return False, "ucc-backend print: " + (r.stdout + r.stderr)
+            return False, "jcc-backend print: " + (r.stdout + r.stderr)
         ll_path = source = printed
         backend = PRINTED_BACKENDS[backend]
     if backend == OUR_BACKEND_ON_O2:
@@ -145,9 +145,9 @@ def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
                     f.write(adapted)
         command = [clang, f"--target={TRIPLE}", "-c", LLVM_BACKENDS[backend], "-w", "-x", "ir", source, "-o", obj_path]
     elif backend in (OUR_BACKEND, OUR_BACKEND_ON_O2):
-        command = [default_ucc_backend(), "compile", ll_path, "-o", obj_path]
+        command = [default_jcc_backend(), "compile", ll_path, "-o", obj_path]
     elif backend == OUR_OPTIMIZED:
-        command = [default_ucc_backend(), "compile", "--opt", "--opt-check", *opt_flags, ll_path, "-o", obj_path]
+        command = [default_jcc_backend(), "compile", "--opt", "--opt-check", *opt_flags, ll_path, "-o", obj_path]
     else:
         command = [part.replace("{in}", ll_path).replace("{out}", obj_path) for part in shlex.split(backend, posix=os.name != "nt")]
         if not any("{in}" in part for part in shlex.split(backend, posix=os.name != "nt")):
@@ -165,14 +165,14 @@ def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
 
 
 def default_objrun():
-    found = os.environ.get("UCC_OBJRUN")
+    found = os.environ.get("JCC_OBJRUN")
     if found:
         return found
     for config in ("release", "relwithdebinfo", "debug", ""):
-        candidate = os.path.join(REPO, "build", config, "bin", "ucc-objrun")
+        candidate = os.path.join(REPO, "build", config, "bin", "jcc-objrun")
         if os.path.exists(candidate):
             return candidate
-    return "ucc-objrun"
+    return "jcc-objrun"
 
 
 def run_objects(objects, timeout=60, args=(), entry=None, objrun=None, cwd=None):
@@ -187,9 +187,9 @@ def run_objects(objects, timeout=60, args=(), entry=None, objrun=None, cwd=None)
 
 
 def runner_lines(stderr):
-    """(what the program wrote to stderr, what ucc-objrun said)."""
+    """(what the program wrote to stderr, what jcc-objrun said)."""
     lines = stderr.splitlines(keepends=True)
-    return "".join(l for l in lines if not l.startswith("ucc-objrun:")), "".join(l for l in lines if l.startswith("ucc-objrun:"))
+    return "".join(l for l in lines if not l.startswith("jcc-objrun:")), "".join(l for l in lines if l.startswith("jcc-objrun:"))
 
 
 def main():

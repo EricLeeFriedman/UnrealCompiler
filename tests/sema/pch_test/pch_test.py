@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""The frontend's precompiled headers, end to end (src/parse/pch.h): ucc-frontend precompiles
+"""The frontend's precompiled headers, end to end (src/parse/pch.h): jcc-frontend precompiles
 prefix.h, then compiles main.cpp from it, and the module must be the one it makes without it.
 With --pch-obj, the prefix's exported function is defined in the precompiled prefix's own module
 and only declared in main.cpp's. A shared image (--prefix-includes 1: only the first forced
 include, as a UBT shared PCH) made by one module's job serves another module's, with its own
 definitions and include directories, and the same module as without it.
-With --check-sources (what ucc.exe checks after the module is made), mistakes.cxx has the same errors and warnings from
+With --check-sources (what jcc.exe checks after the module is made), mistakes.cxx has the same errors and warnings from
 the image as without it, though the prefix's own declarations are not checked again, and what is no mistake has none.
 With --pch-types (the frontend route, when the PCH's object describes its types), with the image
 or without, the prefix's classes are only declared for the debugger, and the code is as without it.
 
-    python pch_test.py <ucc-frontend> <scratch folder>
+    python pch_test.py <jcc-frontend> <scratch folder>
 """
 import re
 import shutil
@@ -55,7 +55,7 @@ def main(frontend, work):
     def run(*args):
         code, out, err = call(*args)
         if code != 0 or "not for this job" in out:
-            fail("ucc-frontend %s failed (%d):\n%s%s" % (" ".join(args), code, out, err))
+            fail("jcc-frontend %s failed (%d):\n%s%s" % (" ".join(args), code, out, err))
 
     def read(name):
         return (work / name).read_text()
@@ -89,7 +89,7 @@ def main(frontend, work):
         print("SKIPPED: " + err)
         return
     if code != 0:
-        fail("ucc-frontend --pch-out failed (%d):\n%s%s" % (code, out, err))
+        fail("jcc-frontend --pch-out failed (%d):\n%s%s" % (code, out, err))
     run("--jobs", w + "/pch.txt", "--ir", "--pch", w + "/t.pch")
     run("--jobs", w + "/obj.txt", "--ir", "--pch-obj", "--pch", w + "/t.pch")
     if read("plain.ll") != read("pch.ll"):

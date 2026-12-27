@@ -1,6 +1,6 @@
 // The `ue-core` speed benchmark: the program. It times each kernel in UeCoreKernels.cpp and prints
 // and records the result the same way the `data` benchmark does, so tools/backend/speed_bench.py
-// in the UnrealCompiler repository reads both.
+// in the JCC repository reads both.
 //
 //     UeCoreBench [--scale <percent>] [--reps <n>] [--only <text>] [--json <path>] [--checksums]
 

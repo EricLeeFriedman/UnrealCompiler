@@ -12,8 +12,12 @@
 //
 // It also does as much of clang as our frontend's route asks for (backend_switch_test.py):
 //   @FILE            the arguments in FILE, one level deep, double quotes grouping
-//   /P /FiFILE       write the predefined macros to FILE: a copy of the file $UCC_TEST_PREDEFINES names
+//   /P /FiFILE       write the predefined macros to FILE: a copy of the file $JCC_TEST_PREDEFINES names
 //   -x ir ... -o FILE   the LLVM step: write the record to FILE, after the words "LLVM's object"
+//
+// And as much of a compiler and a linker as a small build asks for (plan_test.py):
+//   /c               fail, if $JCC_TEST_ERROR is set
+//   /out:FILE        write the arguments, with those of response files, to FILE, one per line
 //
 // Test tool only: it uses the standard library freely.
 #include <chrono>
@@ -75,23 +79,30 @@ static std::vector<std::string> expand(const std::vector<std::string>& args) {
     return out;
 }
 
-// 0 or an exit code when `given` is one of the two things our frontend's route asks of clang; -1 if not.
+// 0 or an exit code when `given` is one of the two things our frontend's route asks of clang, or a link; -1 if not.
 static int as_clang(const std::vector<std::string>& given, const std::string& record) {
     std::vector<std::string> args = expand(given);
-    std::string listing, object, text;
-    bool preprocess = false, ir = false;
+    std::string listing, object, program, text;
+    bool preprocess = false, ir = false, compile = false;
     for (size_t i = 1; i < args.size(); ++i) {
         if (args[i] == "/P") preprocess = true;
+        else if (args[i] == "/c") compile = true;
         else if (args[i].rfind("/Fi", 0) == 0) listing = args[i].substr(3);
+        else if (args[i].rfind("/out:", 0) == 0) program = args[i].substr(5);
         else if (args[i] == "-x" && i + 1 < args.size()) ir = args[i + 1] == "ir";
         else if (args[i] == "-o" && i + 1 < args.size()) object = args[i + 1];
     }
     if (ir && !object.empty()) {
         text = "LLVM's object\n" + record;
     } else if (preprocess && !listing.empty()) {
-        const char* source = getenv("UCC_TEST_PREDEFINES");
+        const char* source = getenv("JCC_TEST_PREDEFINES");
         if (!source || !read_whole(source, &text)) return 2;
         object = listing;
+    } else if (!program.empty()) {
+        for (size_t i = 1; i < args.size(); ++i) text += args[i] + "\n";
+        object = program;
+    } else if (compile && getenv("JCC_TEST_ERROR")) {
+        return 1;
     } else {
         return -1;
     }
@@ -171,13 +182,13 @@ int wmain(int argc, wchar_t** argv) {
     _setmode(_fileno(stderr), _O_BINARY);
     std::vector<std::string> args;
     for (int i = 0; i < argc; ++i) args.push_back(to_utf8(argv[i]));
-    const wchar_t* env = _wgetenv(L"UCC_TEST_ENV");
+    const wchar_t* env = _wgetenv(L"JCC_TEST_ENV");
     return run(args, env ? to_utf8(env) : std::string("<unset>"));
 }
 #else
 int main(int argc, char** argv) {
     std::vector<std::string> args(argv, argv + argc);
-    const char* env = getenv("UCC_TEST_ENV");
+    const char* env = getenv("JCC_TEST_ENV");
     return run(args, env ? env : "<unset>");
 }
 #endif

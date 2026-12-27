@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of compare_cost.py: the frame sizes read from unwind codes, and the report made of them. With
-ucc-backend ($UCC_BACKEND_EXE) and a clang 20 ($UCC_CLANG20 or ~/llvm20/bin/clang), a whole run too."""
+jcc-backend ($JCC_BACKEND_EXE) and a clang 20 ($JCC_CLANG20 or ~/llvm20/bin/clang), a whole run too."""
 import io
 import json
 import os
@@ -12,8 +12,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import compare_cost  # noqa: E402
 
-CLANG = os.environ.get("UCC_CLANG20") or os.path.expanduser("~/llvm20/bin/clang")
-BACKEND = os.environ.get("UCC_BACKEND_EXE", "")
+CLANG = os.environ.get("JCC_CLANG20") or os.path.expanduser("~/llvm20/bin/clang")
+BACKEND = os.environ.get("JCC_BACKEND_EXE", "")
 
 MODULE = '''target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
@@ -61,7 +61,7 @@ class Frames(unittest.TestCase):
                          {"the same": 1, "up to 2 times": 1, "only ours has one": 1, "under half": 1, "over 4 times": 1})
         self.assertEqual([w["function"] for w in r["worst"]], ["much", "twice"])
 
-    @unittest.skipUnless(os.path.exists(BACKEND) and os.path.exists(CLANG) and hasattr(os, "wait4"), "no ucc-backend or no clang 20")
+    @unittest.skipUnless(os.path.exists(BACKEND) and os.path.exists(CLANG) and hasattr(os, "wait4"), "no jcc-backend or no clang 20")
     def test_run(self):
         with tempfile.TemporaryDirectory() as folder:
             module, bad, results = (os.path.join(folder, n) for n in ("m.ll", "bad.ll", "r.json"))

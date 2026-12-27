@@ -1,25 +1,25 @@
-// ucc-backend: the backend as a program, for tests and measurements.
+// jcc-backend: the backend as a program, for tests and measurements.
 //
-//   ucc-backend check <module.ll> ...            read each module and verify it
-//   ucc-backend roundtrip <module.ll> ...        the same, then print it, read the print and print that:
+//   jcc-backend check <module.ll> ...            read each module and verify it
+//   jcc-backend roundtrip <module.ll> ...        the same, then print it, read the print and print that:
 //                                                the second reading must verify and print the same text
-//   ucc-backend print [--split-coroutines] <module.ll> -o <out.ll>
+//   jcc-backend print [--split-coroutines] <module.ll> -o <out.ll>
 //                                                read a module and write it back as LLVM IR
 //                                                (--split-coroutines: with its coroutines made into ordinary
 //                                                functions, coro.h, and verified after that)
-//   ucc-backend bench [--repeat N] <module.ll> ...
+//   jcc-backend bench [--repeat N] <module.ll> ...
 //                                                read every module N times; print bytes per second
-//   ucc-backend compile [--opt] [--no-pass=<letters>] [--opt-limit=<n>] [--opt-check] [--function-sections] [--data-sections] <module.ll> -o <out.obj> ...
+//   jcc-backend compile [--opt] [--no-pass=<letters>] [--opt-limit=<n>] [--opt-check] [--function-sections] [--data-sections] <module.ll> -o <out.obj> ...
 //                                                generate code for a module and write its object
 //                                                (--opt: optimized, opt.h; --no-pass: without some of the passes;
 //                                                --opt-limit: only the first n changes; --opt-check: verified after;
 //                                                --twice: every function generated twice, for tests)
-//   ucc-backend opt [--no-pass=<letters>] [--opt-limit=<n>] <module.ll> -o <out.ll>
+//   jcc-backend opt [--no-pass=<letters>] [--opt-limit=<n>] <module.ll> -o <out.ll>
 //                                                write the optimized module as LLVM IR
-//   ucc-backend times [--repeat N] -o <out.obj> <module.ll> ...
+//   jcc-backend times [--repeat N] -o <out.obj> <module.ll> ...
 //                                                the same, printing what each step took for each module
 //                                                (tools/backend/compare_cost.py)
-//   ucc-backend object-stubs <module.ll> -o <out.obj> ...
+//   jcc-backend object-stubs <module.ll> -o <out.obj> ...
 //                                                write the module's object with a `ret` for every function
 //
 // An argument @file stands for the paths in that file, one per line.
@@ -46,13 +46,13 @@ namespace {
 double now_seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 int usage() {
-    fprintf(stderr, "usage: ucc-backend check <module.ll> ...\n"
-                    "       ucc-backend roundtrip <module.ll> ...\n"
-                    "       ucc-backend print [--split-coroutines] <module.ll> -o <out.ll>\n"
-                    "       ucc-backend compile [--opt] [--no-pass=<letters>] [--opt-limit=<n>] [--function-sections] [--data-sections] <module.ll> -o <out.obj> ...\n"
-                    "       ucc-backend opt [--no-pass=<letters>] [--opt-limit=<n>] <module.ll> -o <out.ll>\n"
-                    "       ucc-backend times [--repeat N] -o <out.obj> <module.ll> ...\n"
-                    "       ucc-backend bench [--repeat N] <module.ll> ...\n");
+    fprintf(stderr, "usage: jcc-backend check <module.ll> ...\n"
+                    "       jcc-backend roundtrip <module.ll> ...\n"
+                    "       jcc-backend print [--split-coroutines] <module.ll> -o <out.ll>\n"
+                    "       jcc-backend compile [--opt] [--no-pass=<letters>] [--opt-limit=<n>] [--function-sections] [--data-sections] <module.ll> -o <out.obj> ...\n"
+                    "       jcc-backend opt [--no-pass=<letters>] [--opt-limit=<n>] <module.ll> -o <out.ll>\n"
+                    "       jcc-backend times [--repeat N] -o <out.obj> <module.ll> ...\n"
+                    "       jcc-backend bench [--repeat N] <module.ll> ...\n");
     return 1;
 }
 
@@ -67,7 +67,7 @@ char** expand_arguments(Arena* arena, int* argc, char** argv) {
         }
         Str list = read_file(arena, argv[i] + 1);
         if (!list.data) {
-            fprintf(stderr, "ucc-backend: cannot read %s\n", argv[i] + 1);
+            fprintf(stderr, "jcc-backend: cannot read %s\n", argv[i] + 1);
             exit(1);
         }
         char* text = const_cast<char*>(list.data);
@@ -92,7 +92,7 @@ int main(int argc, char** argv) {
     Arena scratch = {};
     Arena arguments = {};
     if (!arena_init(&arguments, {.reserve_size = gigabytes(1), .name = "arguments"})) {
-        fprintf(stderr, "ucc-backend: cannot reserve memory\n");
+        fprintf(stderr, "jcc-backend: cannot reserve memory\n");
         return 1;
     }
     argv = expand_arguments(&arguments, &argc, argv);
@@ -104,12 +104,12 @@ int main(int argc, char** argv) {
     Module* m = nullptr;
     if (!arena_init(&files, {.reserve_size = gigabytes(64), .commit_chunk = megabytes(4), .name = "module text"}) ||
         !arena_init(&scratch, {.reserve_size = gigabytes(16), .commit_chunk = megabytes(1), .name = "backend scratch"})) {
-        fprintf(stderr, "ucc-backend: cannot reserve memory\n");
+        fprintf(stderr, "jcc-backend: cannot reserve memory\n");
         return 1;
     }
     m = push_struct_zero<Module>(&scratch);
     if (!module_init(m)) {
-        fprintf(stderr, "ucc-backend: cannot reserve memory\n");
+        fprintf(stderr, "jcc-backend: cannot reserve memory\n");
         return 1;
     }
     int status = 0;
@@ -131,7 +131,7 @@ int main(int argc, char** argv) {
             module_reset(m);
             Str text = read_file(&files, argv[i]);
             if (!text.data) {
-                fprintf(stderr, "ucc-backend: cannot read %s\n", argv[i]);
+                fprintf(stderr, "jcc-backend: cannot read %s\n", argv[i]);
                 status = 1;
                 continue;
             }
@@ -193,7 +193,7 @@ int main(int argc, char** argv) {
                 Str printed = ir_print(m, &files);
                 FILE* f = fopen(out_path, "wb");
                 if (!f || fwrite(printed.data, 1, printed.len, f) != printed.len) {
-                    fprintf(stderr, "ucc-backend: cannot write %s\n", out_path);
+                    fprintf(stderr, "jcc-backend: cannot write %s\n", out_path);
                     status = 1;
                 }
                 if (f) fclose(f);
@@ -213,7 +213,7 @@ int main(int argc, char** argv) {
         for (u32 i = 0; i < count; i++) {
             texts[i] = read_file(&files, argv[first + static_cast<int>(i)]);
             if (!texts[i].data) {
-                fprintf(stderr, "ucc-backend: cannot read %s\n", argv[first + static_cast<int>(i)]);
+                fprintf(stderr, "jcc-backend: cannot read %s\n", argv[first + static_cast<int>(i)]);
                 return 1;
             }
             bytes += texts[i].len;

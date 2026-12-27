@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs modules through our own code generator, for what no suite has in it (docs/backend/codegen.md).
 
-    codegen_test.py <ucc-backend> <ucc-objrun> <work folder>
+    codegen_test.py <jcc-backend> <jcc-objrun> <work folder>
 
 Every tests/backend/codegen/*.ll is a program that returns 0 when all is well. It is run by the
 interpreter first, which must agree that it is right, then compiled and run. (A module whose first
@@ -41,7 +41,7 @@ REFUSED = (
 
 def main():
     if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "AMD64"):
-        print("SKIPPED: ucc-objrun runs objects on Linux x86-64 only")
+        print("SKIPPED: jcc-objrun runs objects on Linux x86-64 only")
         return 0
     backend, objrun, work = sys.argv[1:4]
     os.makedirs(work, exist_ok=True)

@@ -17650,8 +17650,9 @@ static void check_declaration_form(Sema* s, u32 decl) {
         const u32 after = skip_group(s, d.tok, p->toks.count);
         if (after < p->toks.count && tok_is(s, after, Tok::Semi)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::BindingNoValue);
         if (has_specifier(s, decl, Kw::constexpr_)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::BindingConstexpr);
-        // ("auto [x, x] = a;": one name twice.)
+        // ("auto [x, x] = a;": one name twice, but for "_", which stands for no name in particular.)
         for (u32 one = decl + 1; one < p->decls.count && p->decls.data[one].kind == DeclKind::Binding; ++one) {
+            if (is_placeholder_name(s, p->decls.data[one].name)) continue;
             for (u32 other = decl + 1; other < one; ++other) {
                 if (p->decls.data[other].name == p->decls.data[one].name && p->decls.data[one].name != 0) sema_report(s, p->decls.data[one].tok, DiagSeverity::Error, DiagCode::LocalRedefined);
             }
@@ -17889,6 +17890,7 @@ static void check_redefinition(Sema* s, u32 decl) {
                 const Decl& o = p->decls.data[before];
                 if (o.scope != (pass == 0 ? d.scope : pass == 1 ? outer : outer2) || (o.kind != DeclKind::Var && o.kind != DeclKind::Param) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
                 if (o.kind == DeclKind::Var && (variable_is_extern(s, before) || has_specifier(s, before, Kw::typedef_))) continue;
+                if (is_placeholder_name(s, d.name) && !has_specifier(s, decl, Kw::static_)) return;
                 sema_report(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined);
                 return;
             }
@@ -20065,13 +20067,20 @@ static int deduced_type_made(Typer* t, QualType type, u32 first, bool braces) {
     return constructors_for(s, cls, given, count, false, braces, true).kind == Overload::None ? 0 : -1;
 }
 
-// Whether an explicit cast of a value that is no class to `to` is certainly none the language has: "(T)x" and "T(x)" (c_style), or
-// "static_cast<T>(x)". Classes and templates of values are judged elsewhere.
+// Whether an explicit cast to `to` of a value that is no class, or of one that converts to nothing, is certainly none the language has: "(T)x" and "T(x)" (c_style), or
+// "static_cast<T>(x)". Other classes and templates of values are judged elsewhere.
 static bool cast_never_possible(Sema* s, QualType to, const Expr& from, bool c_style) {
     const Type tc = canonical_type(s, to);
     const bool ref = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
     const Type fc = canonical_type(s, from.type);
-    if (fc.kind == TypeKind::Record) return false;
+    if (fc.kind == TypeKind::Record) {
+        // ("(int&&)s()" and "static_cast<int&&>(s)": a number would be made of the object, by a conversion function its class has
+        // not. "(int&&)s" of an lvalue reads the object as one.)
+        if (tc.kind != TypeKind::RValueRef || (c_style && from.category != kPrvalue)) return false;
+        const Type rc = canonical_type(s, tc.a);
+        const bool number = rc.kind == TypeKind::Enum || (rc.kind == TypeKind::Builtin && (builtin_is_integer(rc.builtin) || is_floating(rc.builtin)));
+        return number && class_has_no_conversions(s, fc);
+    }
     const Type sc = canonical_type(s, decayed(s, from));
     const bool from_void = sc.kind == TypeKind::Builtin && sc.builtin == Builtin::Void;
     const bool from_nullptr = sc.kind == TypeKind::Builtin && sc.builtin == Builtin::NullPtr;
@@ -31688,10 +31697,11 @@ bool body_this_is_const(const Typer* t) { return this_is_const(t); }
 
 bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); }
 
+bool is_placeholder_name(Sema* s, u32 name) { return name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("_")); }
+
 u32 definition_of(Sema* s, u32 fn, u32 inst) { return function_definition(s, fn, inst); }
 
-// Puts namespace scope `scope` and its inline namespaces, and theirs, in `out`: a template of any of them can be specialized in it.
-static u32 with_inline_namespaces(const Parser* p, u32 scope, u32* out, u32 cap) {
+u32 with_inline_namespaces(const Parser* p, u32 scope, u32* out, u32 cap) {
     out[0] = scope;
     u32 count = 1;
     if (p->scopes.data[scope].kind != ScopeKind::Namespace) return count;
@@ -33307,9 +33317,9 @@ static void check_return_values(Sema* s, Typer* t, QualType type, u32 node, bool
         switch (n.kind) {
             case NodeKind::Return:
                 if (canonical_type(s, type).kind == TypeKind::Builtin && canonical_type(s, type).builtin == Builtin::Void) {
-                    // (Of a template's instance: of any other function sema_statements.cpp judges it.)
+                    // (Of a template's instance: of any other function sema_statements.cpp judges it. Not of a lambda, in which clang takes "return {};".)
                     const Expr value = n.first != 0 && p->nodes.data[n.first].kind != NodeKind::InitList ? type_expr(t, n.first, 0) : Expr{};
-                    if ((value.type != 0 && !is_unresolved(s, value.type) && is_scalar_value(s, value.type)) || ((t->body_inst != 0 || t->lambda_count != 0) && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::InitList)) {
+                    if ((value.type != 0 && !is_unresolved(s, value.type) && is_scalar_value(s, value.type)) || (t->body_inst != 0 && t->lambda_count == 0 && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::InitList)) {
                         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ValueReturnedFromVoid);
                     }
                     continue;

@@ -69,6 +69,9 @@ namespace ok_mem { struct W { const int& a; int& b; int&& c; const int& d; W(int
 namespace sub4 { enum class S { a }; void g(S s, int* p) { s[p]; } } // error
 namespace sub5 { enum class S { a }; void g(S s, int* p) { p[s]; } } // error
 namespace ok_sub2 { enum E { e }; void g(E s, int* p) { p[s]; s[p]; } }
+namespace rr1 { struct S {}; void g() { (void)(int&&)(S()); } } // error
+namespace rr2 { struct S {}; void g() { (void)static_cast<int&&>(S()); } } // error
+namespace ok_rr { struct S {}; struct T { operator int() const; }; enum E { e }; void g(S s, T t) { (void)(int&&)s; (void)(int&)s; (void)(int&&)t; (void)(float&&)T(); (void)(int&&)(5); (void)(float&&)(5); (void)(int&&)(e); } }
 namespace ri1 { void g() { int&& i = reinterpret_cast<int&&>(0); } } // error
 namespace ok_ri { int f(int); void g(char* p) { int (&r)(int) = reinterpret_cast<int (&&)(int)>(f); int&& i = reinterpret_cast<int&&>(*p); int& j = reinterpret_cast<int&>(*p); } }
 namespace th1 { struct X { X(); X(X&&); X(const X&) = delete; }; void f(X x) { try { throw x; } catch (...) {} } } // error

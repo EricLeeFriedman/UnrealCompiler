@@ -11190,6 +11190,14 @@ bool class_converts_to_nothing(Sema* s, const Type& c) {
     return true;
 }
 
+bool class_has_no_conversions(Sema* s, const Type& c) {
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    u32 to_any = 0;
+    u32 to_pointer = 0;
+    return all_conversion_functions(s, Entity{c.a, c.d}, true, found, &count) && conversion_templates(s, Entity{c.a, c.d}, false, &to_any, &to_pointer, 0) && count + to_any + to_pointer == 0;
+}
+
 bool class_conversion_several(Sema* s, const Expr& object) {
     const Type c = canonical_type(s, object.type);
     if (c.kind != TypeKind::Record) return false;

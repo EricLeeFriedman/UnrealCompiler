@@ -1,4 +1,4 @@
-// ucc-objrun's stand-in for what C++ asks of the Windows runtime besides unwinding: dynamic_cast and
+// jcc-objrun's stand-in for what C++ asks of the Windows runtime besides unwinding: dynamic_cast and
 // typeid (from the RTTI tables the compiler writes), the names of types, arrays whose elements' constructors
 // may throw, and the exceptions the runtime itself throws (std::bad_alloc, std::bad_cast, std::bad_typeid).
 #include "objrun.h"

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Random programs with Windows' own exceptions (__try, __except, __finally), through our backend and LLVM, compared.
 
-    seh_fuzz.py UCC_BACKEND UCC_OBJRUN [--seeds A B] [--seconds N] [-j N] [--clang clang] [--work DIR]
-                [--ucc-frontend EXE] [--backends ours-opt,ours,ours-on-O2]
+    seh_fuzz.py JCC_BACKEND JCC_OBJRUN [--seeds A B] [--seconds N] [-j N] [--clang clang] [--work DIR]
+                [--jcc-frontend EXE] [--backends ours-opt,ours,ours-on-O2]
 
 A program is functions of nested __try blocks: filters that look at the exception and change variables of the function they
 are in, that take the exception, pass it on, or let the program go on where it was raised; __finally blocks that run after a
@@ -150,7 +150,7 @@ class Program:
 
 def check(args, seed):
     folder = os.path.join(args.work, str(seed))
-    verdict = wide_fuzz.compare(args, folder, Program(seed).text(), args.backends.split(","), ["clang"] + (["ucc"] if args.ucc_frontend else []), wraps=True)
+    verdict = wide_fuzz.compare(args, folder, Program(seed).text(), args.backends.split(","), ["clang"] + (["jcc"] if args.jcc_frontend else []), wraps=True)
     if verdict[0] == "same":
         shutil.rmtree(folder, ignore_errors=True)
     return verdict
@@ -164,7 +164,7 @@ def main():
     p.add_argument("--seconds", type=float, default=0, help="go on past B for so long")
     p.add_argument("-j", type=int, default=os.cpu_count())
     p.add_argument("--clang", default="clang")
-    p.add_argument("--ucc-frontend")
+    p.add_argument("--jcc-frontend")
     p.add_argument("--backends", default="ours-opt,ours,ours-on-O2")
     p.add_argument("--work", default="seh-fuzz-work")
     args = p.parse_args()

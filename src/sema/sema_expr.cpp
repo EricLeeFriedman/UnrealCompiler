@@ -34482,6 +34482,8 @@ static void check_names_in_reach(Sema* s, u32 end) {
         // ("f()" in a template waits for an instance, where a base may have it: clang-cl takes it so of any class.)
         if (tok_is(s, at.tok + 1, Tok::LParen) && name_place(s, at.tok).templated) continue;
         const u32 ident = tok_at(s, at.tok).ident;
+        // (Perhaps the compiler's own, "_ReturnAddress()", which needs no declaration, whatever scope declares it too.)
+        if (tok_is(s, at.tok + 1, Tok::LParen) && ident_text(s, ident).data[0] == '_') continue;
         // ("&&name" may be the address of a label.)
         bool label = false;
         for (u32 u = 1; u < end && !label && tok_is(s, at.tok - 1, Tok::AmpAmp); ++u) label = tok_at(s, u).kind == Tok::Identifier && tok_at(s, u).ident == ident && is_label(s, u);

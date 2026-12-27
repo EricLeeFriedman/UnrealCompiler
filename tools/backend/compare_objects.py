@@ -2,9 +2,9 @@
 """Compares Windows x64 COFF objects: one our object writer made, and LLVM's for the same module.
 
     compare_objects.py [options] OURS.obj THEIRS.obj
-    compare_objects.py [options] --backend UCC_BACKEND --clang CLANG [--work DIR] MODULE.ll ...
+    compare_objects.py [options] --backend JCC_BACKEND --clang CLANG [--work DIR] MODULE.ll ...
 
-The second form makes both objects first: ours with `ucc-backend COMMAND module.ll -o out.obj`
+The second form makes both objects first: ours with `jcc-backend COMMAND module.ll -o out.obj`
 (--command, default object-stubs; it may have options in it), theirs with `clang -c -O0`. An argument @file stands for the paths
 in that file, one per line. LLVM's objects are kept in the work folder and used again.
 

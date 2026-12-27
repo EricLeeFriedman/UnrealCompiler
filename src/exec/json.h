@@ -54,6 +54,9 @@ bool json_bool(JsonReader* r, bool* out);
 // Skips the value at the cursor, whatever it is.
 bool json_skip(JsonReader* r);
 
+// True if the value at the cursor is a string. Nothing is read.
+bool json_is_string(JsonReader* r);
+
 // True if the value at the cursor is `null`; it is consumed. Otherwise nothing is read.
 bool json_null(JsonReader* r);
 

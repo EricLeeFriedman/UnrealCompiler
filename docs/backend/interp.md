@@ -6,14 +6,14 @@ under it as LLVM's compiled code does, and every later stage of the backend (an 
 instruction selector) can be checked against it one module at a time. It is a test tool, built
 only on Linux x86-64, and is not part of the compiler.
 
-The code is `src/backend/interp.cpp`. `ucc-objrun` ([backend-testing.md](../backend-testing.md))
+The code is `src/backend/interp.cpp`. `jcc-objrun` ([backend-testing.md](../backend-testing.md))
 hosts it: a file it is given that is not a COFF object is read as LLVM IR text and interpreted.
 Objects and modules can be mixed in one program.
 
 ```sh
-build/release/bin/ucc-objrun module.ll                       # runs main
-build/release/bin/ucc-objrun --entry '?run@@YAHXZ' case.ll   # a module of tests/ir/cases
-build/release/bin/ucc-objrun half.ll other_half.obj          # interpreted and compiled, linked
+build/release/bin/jcc-objrun module.ll                       # runs main
+build/release/bin/jcc-objrun --entry '?run@@YAHXZ' case.ll   # a module of tests/ir/cases
+build/release/bin/jcc-objrun half.ll other_half.obj          # interpreted and compiled, linked
 python3 tests/conformance/conformance.py run backend-torture --candidate interp \
     --reference llvm-O2 --cache ~/conformance-cache --out interp.json
 ```
@@ -50,7 +50,7 @@ as the bytes it has in memory. Frames and the argument copies of a call come fro
 grows like a stack; nothing is allocated per instruction, block or call. `alloca` memory comes
 from a second stack that grows downward, as a machine's does: a later slot has a lower address,
 and a called function's slots are below its caller's, which a few programs look at.
-The interpreter's own code recurses with the program, on the thread's stack, so `ucc-objrun` gives
+The interpreter's own code recurses with the program, on the thread's stack, so `jcc-objrun` gives
 itself a 1 GB stack limit before it runs a module.
 
 The loop reads the 16-byte instruction, looks its type up in a table of the module's types (32
@@ -90,7 +90,7 @@ A program that needs one of these ends with status 121 and a line saying which, 
 report it as `unsupported`:
 
 - **Exceptions.** An `invoke` runs as a call. Nothing is unwound, so a `throw` ends the program as
-  it does for compiled objects under `ucc-objrun`.
+  it does for compiled objects under `jcc-objrun`.
 - **Inline assembly with text**, other than the forms above. The text is the machine's, and no
   reading of the IR gives it a meaning. The conformance suites give a function that holds such
   assembly to the reference backend and the rest of the program to the interpreter, which calls

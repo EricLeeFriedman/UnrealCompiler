@@ -1,10 +1,10 @@
 // The images of the precompiled headers a build uses (src/server/cc_compile.h). An image is only
-// for the build of ucc that made it, and UBT does not know of it: when the package is upgraded,
+// for the build of jcc that made it, and UBT does not know of it: when the package is upgraded,
 // UBT keeps every PCH that is up to date, with the image the old build made, and without this
-// every compile that uses one would read the header itself. Before a build starts, ucc-build
+// every compile that uses one would read the header itself. Before a build starts, jcc-build
 // has our compiler check the image of each PCH the build's compiles use and that no action of
-// the build makes (`<compiler> --ucc-pch-image <pch>`, which makes it again if another build of
-// ucc made it), and says what it found.
+// the build makes (`<compiler> --jcc-pch-image <pch>`, which makes it again if another build of
+// jcc made it), and says what it found.
 #pragma once
 
 #include "exec/graph.h"
@@ -14,8 +14,8 @@
 namespace uc::exec {
 
 struct PchImages {
-    u32 current;  // made by this build of ucc
-    u32 remade;   // made by another build of ucc, and made again
+    u32 current;  // made by this build of jcc
+    u32 remade;   // made by another build of jcc, and made again
     u32 failed;   // made by another build, and could not be made again: their compiles read the header
     u32 kept;     // made by another build, and left as they are (the check ran under UBA)
     u32 errors;   // the check itself did not run, or crashed

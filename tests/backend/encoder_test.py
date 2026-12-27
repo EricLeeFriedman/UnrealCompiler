@@ -5,7 +5,7 @@ operand for operand. And the assembler of inline assembly in the same way: each 
 
     encoder_test.py <encoder_forms>
 
-llvm-mc is of LLVM 20 or later: $UCC_LLVM_MC, ~/llvm20/bin/llvm-mc, or llvm-mc-20 or llvm-mc on PATH;
+llvm-mc is of LLVM 20 or later: $JCC_LLVM_MC, ~/llvm20/bin/llvm-mc, or llvm-mc-20 or llvm-mc on PATH;
 without one the test is skipped.
 """
 import concurrent.futures
@@ -17,7 +17,7 @@ import sys
 
 
 def find_llvm_mc():
-    for name in (os.environ.get("UCC_LLVM_MC"), os.path.expanduser("~/llvm20/bin/llvm-mc"), "llvm-mc-20", "llvm-mc"):
+    for name in (os.environ.get("JCC_LLVM_MC"), os.path.expanduser("~/llvm20/bin/llvm-mc"), "llvm-mc-20", "llvm-mc"):
         found = name and shutil.which(name)
         if not found:
             continue
@@ -65,8 +65,8 @@ def same(meant, got):
 
 def main():
     llvm_mc = find_llvm_mc()
-    if not llvm_mc and os.environ.get("UCC_LLVM_MC"):
-        print("$UCC_LLVM_MC is not an llvm-mc of LLVM 20 or later")
+    if not llvm_mc and os.environ.get("JCC_LLVM_MC"):
+        print("$JCC_LLVM_MC is not an llvm-mc of LLVM 20 or later")
         return 1
     if not llvm_mc:
         print("SKIPPED: no llvm-mc of LLVM 20 or later")

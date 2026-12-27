@@ -1,7 +1,7 @@
 // Test tool: parses translation units and writes the declarations found, one qualified name
 // per line in clang's -ast-list order, for tools/parse/compare_with_clang.py.
 //
-//   ucc-parse --jobs <list> [--passes <n>] [--kinds]
+//   jcc-parse --jobs <list> [--passes <n>] [--kinds]
 //       <list> names one job per line: "<job file>\t<output file>" (see tests/pp/pp_job.h).
 //       All jobs run in one session. Prints one line of timing and counts per job, the first
 //       syntax errors of each, then totals. With --kinds, each line of output is followed by
@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
         }
     }
     if (!list_path) {
-        fprintf(stderr, "usage: ucc-parse --jobs <list> [--passes <n>]\n");
+        fprintf(stderr, "usage: jcc-parse --jobs <list> [--passes <n>]\n");
         return 2;
     }
 
@@ -53,21 +53,21 @@ int main(int argc, char** argv) {
     Pp pp = {};
     Parser parser = {};
     KeywordTable keywords = {};
-    if (!arena_init(&arena, {.reserve_size = gigabytes(4), .name = "ucc-parse"}) ||
-        !arena_init(&job_arena, {.reserve_size = gigabytes(1), .name = "ucc-parse jobs"}) ||
-        !arena_init(&out_arena, {.reserve_size = gigabytes(4), .name = "ucc-parse output"}) || !pp_session_init(&session) ||
+    if (!arena_init(&arena, {.reserve_size = gigabytes(4), .name = "jcc-parse"}) ||
+        !arena_init(&job_arena, {.reserve_size = gigabytes(1), .name = "jcc-parse jobs"}) ||
+        !arena_init(&out_arena, {.reserve_size = gigabytes(4), .name = "jcc-parse output"}) || !pp_session_init(&session) ||
         !pp_init(&pp, &session)) {
-        fprintf(stderr, "ucc-parse: cannot reserve memory\n");
+        fprintf(stderr, "jcc-parse: cannot reserve memory\n");
         return 2;
     }
     keyword_table_init(&keywords, &session, &arena);
     if (!parser_init(&parser, &keywords)) {
-        fprintf(stderr, "ucc-parse: cannot reserve memory\n");
+        fprintf(stderr, "jcc-parse: cannot reserve memory\n");
         return 2;
     }
     Str list = {};
     if (!read_file(&arena, list_path, &list)) {
-        fprintf(stderr, "ucc-parse: cannot read %s\n", list_path);
+        fprintf(stderr, "jcc-parse: cannot read %s\n", list_path);
         return 2;
     }
     Array<Job> jobs = {};
@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
         job.job_path = push_str(&arena, Str{line.data, tab});
         job.out_path = push_str(&arena, Str{line.data + tab + 1, line.len - tab - 1});
         if (!parse_job(&arena, &job)) {
-            fprintf(stderr, "ucc-parse: cannot read job %s\n", job.job_path.data);
+            fprintf(stderr, "jcc-parse: cannot read job %s\n", job.job_path.data);
             return 2;
         }
         jobs.push(job);
@@ -146,7 +146,7 @@ int main(int argc, char** argv) {
             Str text = parse_print_declarations(&parser, &out_arena, kinds);
             FILE* out = fopen(job.out_path.data, "wb");
             if (!out) {
-                fprintf(stderr, "ucc-parse: cannot write %s\n", job.out_path.data);
+                fprintf(stderr, "jcc-parse: cannot write %s\n", job.out_path.data);
                 return 2;
             }
             fwrite(text.data, 1, text.len, out);
@@ -161,7 +161,7 @@ int main(int argc, char** argv) {
                 memcpy(path + job.out_path.len, ".bodies", 8);
                 out = fopen(path, "wb");
                 if (!out) {
-                    fprintf(stderr, "ucc-parse: cannot write %s\n", path);
+                    fprintf(stderr, "jcc-parse: cannot write %s\n", path);
                     return 2;
                 }
                 fwrite(text.data, 1, text.len, out);

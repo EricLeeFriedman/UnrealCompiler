@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """__vectorcall between our own code generator and LLVM's, both ways round.
 
-    vectorcall_test.py <ucc-backend> <ucc-objrun> <work folder> [first seed] [seeds]
+    vectorcall_test.py <jcc-backend> <jcc-objrun> <work folder> [first seed] [seeds]
 
 Makes C functions with random parameters and results (numbers, vectors, homogeneous vector
 aggregates, other structs) that check every argument, and a program that calls each and checks what
@@ -9,7 +9,7 @@ comes back. The same for vectors of odd sizes with the C calling convention, in 
 most of them an element at a time. clang makes LLVM IR of both at -O0 and -O2; both backends compile it, and the four pairs
 of objects are run.
 
-clang is of LLVM 20 or later: $UCC_LLVM_CLANG, ~/llvm20/bin/clang, or clang-20 or clang on PATH;
+clang is of LLVM 20 or later: $JCC_LLVM_CLANG, ~/llvm20/bin/clang, or clang-20 or clang on PATH;
 without one the test is skipped.
 """
 import os
@@ -52,7 +52,7 @@ TYPES = {
 
 
 def find_clang():
-    for name in (os.environ.get("UCC_LLVM_CLANG"), os.path.expanduser("~/llvm20/bin/clang"), "clang-20", "clang"):
+    for name in (os.environ.get("JCC_LLVM_CLANG"), os.path.expanduser("~/llvm20/bin/clang"), "clang-20", "clang"):
         found = name and shutil.which(name)
         version = found and re.search(r"clang version (\d+)", subprocess.run([found, "--version"], capture_output=True, encoding="utf-8").stdout)
         if version and int(version.group(1)) >= 20:
@@ -158,7 +158,7 @@ define i32 @main() {{
 def main():
     clang = find_clang()
     if not clang or not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "AMD64"):
-        print("SKIPPED: no clang of LLVM 20 or later" if not clang else "SKIPPED: ucc-objrun runs objects on Linux x86-64 only")
+        print("SKIPPED: no clang of LLVM 20 or later" if not clang else "SKIPPED: jcc-objrun runs objects on Linux x86-64 only")
         return 0
     backend, objrun, work = sys.argv[1:4]
     first, count = int(sys.argv[4]) if len(sys.argv) > 4 else 1, int(sys.argv[5]) if len(sys.argv) > 5 else 4

@@ -1,14 +1,14 @@
-// ucc-build as an Unreal Build Accelerator host: compiles run on other machines' agents, found
-// through Horde or named on the command line, while ucc-build keeps choosing what runs when
+// jcc-build as an Unreal Build Accelerator host: compiles run on other machines' agents, found
+// through Horde or named on the command line, while jcc-build keeps choosing what runs when
 // (docs/distributed-builds.md).
 //
-// UBA is Epic's: ucc-build loads UbaHost.dll from the engine at run time and calls its C
+// UBA is Epic's: jcc-build loads UbaHost.dll from the engine at run time and calls its C
 // interface (Engine/Source/Programs/UnrealBuildAccelerator/Host/Public/UbaHost.h). Nothing of it
 // is compiled in. The session it opens is the one UBT's own executor would open: the same
-// storage folder, port and agents, so a Horde pool set up for UBT serves ucc-build unchanged.
+// storage folder, port and agents, so a Horde pool set up for UBT serves jcc-build unchanged.
 //
 // What runs where:
-//   - Every action ucc-build starts on this machine runs as it always has (exec/run.h's
+//   - Every action jcc-build starts on this machine runs as it always has (exec/run.h's
 //     run_action: our frontend through the shim or a worker, the memory brake). When it
 //     succeeds, its outputs are registered with the session, so agents that read them later (a
 //     PCH, a generated header) get the new contents. UBT does the same for actions it runs
@@ -20,7 +20,7 @@
 //     runs again here. UBT retries remote failures locally too, for a narrower set of failures;
 //     one rule for all keeps an agent's problem from failing the build.
 //
-// Agents come from Horde through UBT itself (UccBuildExecutor asks for them with UBT's own login
+// Agents come from Horde through UBT itself (JccBuildExecutor asks for them with UBT's own login
 // and settings and passes them on: UbaOptions::control), through UbaCoordinatorHorde.dll, Epic's
 // coordinator for C++ hosts, or from a list of machines running `UbaAgent.exe -listen`.
 #pragma once
@@ -37,7 +37,7 @@ struct UbaOptions {
     bool horde;        // ask Horde for agents through UbaCoordinatorHorde.dll
     Str agents;        // comma-separated host[:port] of machines running UbaAgent -listen
     Str crypto;        // the 32-hex-digit key agents' connections are encrypted with; empty: none
-    // Agents come from the program that started ucc-build (UBT's UccBuildExecutor), which asks
+    // Agents come from the program that started jcc-build (UBT's JccBuildExecutor), which asks
     // Horde for them as UBT would: it writes "agent <host> <port> [<crypto>]" lines to our
     // standard input, and reads "@ucc-uba demand <n>" lines, the remote-capable actions waiting,
     // from our standard output.
@@ -49,7 +49,7 @@ UC_ASSERT_PLAIN_DATA(UbaOptions);
 // (UnrealBuildAcceleratorHordeConfig's MaxCores) would keep busy.
 constexpr u32 kUbaDefaultMaxRemote = 576;
 
-// The UbaHost.dll functions ucc-build calls, with the signatures of UbaHost.h. Handles are
+// The UbaHost.dll functions jcc-build calls, with the signatures of UbaHost.h. Handles are
 // opaque; C++ references there are pointers here. A test fills one with fakes (uba_start_with).
 #if defined(_WIN32)
 using UbaChar = wchar_t;

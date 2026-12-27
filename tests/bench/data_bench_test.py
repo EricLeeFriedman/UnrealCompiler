@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 r"""Tests the answers of the `data` and `vector` speed benchmarks: every build of it must compute the same checksums.
 
-    python3 tests/bench/data_bench_test.py <data_bench> [--program data|vector] [--objrun <ucc-objrun>] [--clang clang] [--backend <ucc-backend>]
+    python3 tests/bench/data_bench_test.py <data_bench> [--program data|vector] [--objrun <jcc-objrun>] [--clang clang] [--backend <jcc-backend>]
 
 Runs the program at 1% of its size and compares each kernel's checksum with data_bench.scale1.txt or vector_bench.scale1.txt,
 which holds the same number for a kernel and for its form with intrinsics. A build without SSE or
 without popcnt leaves those forms out, and that is not a failure.
 
 With --objrun, on Linux x86-64 with a clang: the program is also compiled for Windows, and run by
-ucc-objrun as an -O2 object and, from LLVM IR text (at -O0, `vector` at -O1), by the backend's interpreter;
+jcc-objrun as an -O2 object and, from LLVM IR text (at -O0, `vector` at -O1), by the backend's interpreter;
 and, with --backend, as our code generator makes it from that text, with our optimizer.
 """
 import os
@@ -68,7 +68,7 @@ def main():
             module, obj = os.path.join(folder, program + ".ll"), os.path.join(folder, program + ".obj")
             subprocess.check_call([clang] + WINDOWS + ["-x", "c++", level, "-S", "-emit-llvm", source, "-o", module])
             subprocess.check_call([clang] + WINDOWS + ["-x", "c++", "-O2", "-c", source, "-o", obj])
-            ok = check("a Windows object at -O2, run by ucc-objrun", [objrun, obj, "--"] + ARGUMENTS, want) and ok
+            ok = check("a Windows object at -O2, run by jcc-objrun", [objrun, obj, "--"] + ARGUMENTS, want) and ok
             if options["--backend"]:
                 ours = os.path.join(folder, "ours.obj")
                 subprocess.check_call([options["--backend"], "compile", "--opt", module, "-o", ours])
@@ -79,7 +79,7 @@ def main():
                                     {k: v for k, v in want.items() if name in k}) for name in kernels]
                 ok = all([run.result() for run in runs]) and ok
     else:
-        print("not run here: the Windows object and the interpreter (they need Linux x86-64, ucc-objrun and clang)")
+        print("not run here: the Windows object and the interpreter (they need Linux x86-64, jcc-objrun and clang)")
     return 0 if ok else 1
 
 

@@ -60,7 +60,7 @@ class RowTests(unittest.TestCase):
         _, plan, build = (s["command"] for s in result["reps"][0]["steps"])
         self.assertEqual(plan[-2:], ["--package", "/P"])
         self.assertNotIn("--fallback", build)
-        self.assertEqual(Path(build[build.index("--ucc-build") + 1]), Path("/P/Win64/ucc-build.exe"))
+        self.assertEqual(Path(build[build.index("--jcc-build") + 1]), Path("/P/Win64/jcc-build.exe"))
         self.assertIn("--history", build)
         self.assertEqual((result["package"], result["backend"]), ("/P", "ours"))
         self.assertNotIn("backend", dry_run("ours"))
@@ -77,7 +77,7 @@ class RowTests(unittest.TestCase):
 
     def test_package_debug_info_must_match(self):
         with tempfile.TemporaryDirectory() as package, tempfile.TemporaryDirectory() as results:
-            cfg = Path(package) / "llvm" / "bin" / "ucc.cfg"
+            cfg = Path(package) / "llvm" / "bin" / "jcc.cfg"
             cfg.parent.mkdir(parents=True)
             run = ["--engine", "/E", "--results", results, "--dry-run", "run", "ours", "--package", package]
             for line, on in (("frontend_debug_info = 1", True), ("frontend = 1", False)):
@@ -97,7 +97,7 @@ class RowTests(unittest.TestCase):
 
     def test_history_only_when_asked(self):
         build = dry_run("ours", "--history")["reps"][0]["steps"][-1]["command"]
-        self.assertTrue(build[build.index("--history") + 1].endswith("ucc-build-history.txt"))
+        self.assertTrue(build[build.index("--history") + 1].endswith("jcc-build-history.txt"))
 
     def test_jobs_and_repeat(self):
         with tempfile.TemporaryDirectory() as results:

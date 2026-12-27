@@ -2,14 +2,14 @@
 //
 // Every module defines, as `linkonce_odr` in its own COMDAT, each inline function and template
 // instance it uses, and LLVM optimizes and generates every copy, while the linker keeps one. When
-// ucc-build splits a link's compiles into their two halves (the frontend, `--ucc-stage=ir`, and
-// LLVM, `--ucc-stage=llvm`), it runs this step between them, once per link, over the modules of
-// that link. Each module comes with its index (<object>.ucc.share, IrOptions::share_index). Each
+// jcc-build splits a link's compiles into their two halves (the frontend, `--jcc-stage=ir`, and
+// LLVM, `--jcc-stage=llvm`), it runs this step between them, once per link, over the modules of
+// that link. Each module comes with its index (<object>.jcc.share, IrOptions::share_index). Each
 // function of at least kCcShareMinLines lines that kCcShareOwners + 1 or more modules define gets
 // kCcShareOwners owners: of the modules that define it, those with the smallest hash of
 // (function, module). In an owner the function becomes `weak_odr` (always kept, in its COMDAT);
 // in the others `available_externally`, without its COMDAT, so LLVM can still inline it there
-// but generates no code for it. The decisions go to <object>.ucc.shared, which the LLVM half
+// but generates no code for it. The decisions go to <object>.jcc.shared, which the LLVM half
 // applies to its module (cc_share_apply).
 //
 // Two owners, not one: a later build that compiles one of the link's modules again, alone and
@@ -25,7 +25,7 @@
 
 #include "base/arena.h"
 
-namespace uc::ucc {
+namespace uc::jcc {
 
 constexpr u32 kCcShareMinLines = 10;  // smaller ones are inlined nearly everywhere anyway
 constexpr u32 kCcShareOwners = 2;
@@ -66,4 +66,4 @@ UC_ASSERT_PLAIN_DATA(CcShareApplied);
 // rely on it for them, and the link may miss them unless the other owner has them.
 CcShareApplied cc_share_apply(Str object, Str ll);
 
-}  // namespace uc::ucc
+}  // namespace uc::jcc

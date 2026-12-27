@@ -2,7 +2,7 @@
 """A switch with thousands of case labels in a row before one statement, as Clang's over its builtins have, is generated. (It is made
 here, not kept in tests/ir/cases, as its module is a few hundred kilobytes.)
 
-    many_cases_test.py <ucc-frontend> <work dir>
+    many_cases_test.py <jcc-frontend> <work dir>
 """
 import pathlib
 import re

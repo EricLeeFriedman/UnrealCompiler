@@ -1,4 +1,4 @@
-// ucc-objrun's stand-in C runtime: the names a loaded Windows object leaves undefined, as
+// jcc-objrun's stand-in C runtime: the names a loaded Windows object leaves undefined, as
 // functions that take their arguments the Windows x64 way and do the work with the host's C
 // library. It is the runtime tests/conformance/sysroot/include declares (the C library the test
 // programs are compiled against), plus what the compiler itself calls (__chkstk, 128-bit

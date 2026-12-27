@@ -32,6 +32,9 @@ void put_arg(Text* text, Str arg);
 // is for comparing and for use as a key; it is not a path to open.
 Str path_normalize(Arena* arena, Str cwd, Str path);
 
+// Whether `path` starts at a root: with a slash, or a drive.
+bool path_is_absolute(Str path);
+
 // The part after the last slash or backslash.
 Str path_leaf(Str path);
 // The name of the directory holding the file: "a/b/c.obj" -> "b". Empty if there is none.

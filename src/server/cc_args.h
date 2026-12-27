@@ -10,7 +10,7 @@
 #include "base/core.h"
 #include "server/os.h"
 
-namespace uc::ucc {
+namespace uc::jcc {
 
 struct CcCompile {
     Str source;               // the one C++ or C file
@@ -84,7 +84,7 @@ Slice<Str> cc_system_dirs(Arena* arena, const CcCompile& cc, Str resource_includ
 // UBT knows of, so it stays on the machine that made it and is never sent to another (at
 // hundreds of megabytes a header, sending them would cost a distributed build more than they
 // save); a compile that finds no image there reads the header itself.
-constexpr char kCcPchMagic[] = "ucc precompiled header 1\n";
+constexpr char kCcPchMagic[] = "jcc precompiled header 1\n";
 constexpr char kCcPchImageLine[] = "image ";
 constexpr char kCcPchImageSuffix[] = ".img";
 constexpr char kCcPchArgLine[] = "arg ";
@@ -110,4 +110,4 @@ Slice<Str> cc_pch_creator_args(Arena* arena, Str path);
 // alone, when no forced include has one.
 bool cc_without_our_pchs(Arena* arena, Slice<Str> args, Slice<Str>* out);
 
-}  // namespace uc::ucc
+}  // namespace uc::jcc

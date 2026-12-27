@@ -6,15 +6,15 @@
     UBT's ClangCustom compiler takes its toolchain from the LLVM_CUSTOM_PATH environment variable
     and expects the layout of an LLVM install. This script creates that layout:
 
-        <Dest>\bin\clang-cl.exe    our driver shim (ucc-shim.exe)
-        <Dest>\bin\ucc.cfg         where the real clang-cl is, and the shim's settings
+        <Dest>\bin\clang-cl.exe    our driver shim (jcc-shim.exe)
+        <Dest>\bin\jcc.cfg         where the real clang-cl is, and the shim's settings
         <Dest>\bin\lld-link.exe    copy of the real linker (UBT links with lld-link from this folder)
         <Dest>\lib                 junction to the real LLVM lib folder (compiler headers, runtime libs)
 
     Nothing in the engine or in the LLVM install is changed. Run it again after rebuilding.
 
 .PARAMETER BuildDir
-    Where build.py built ucc-shim.exe (searched for the newest). Default: <repo>\build
+    Where build.py built jcc-shim.exe (searched for the newest). Default: <repo>\build
 
 .PARAMETER Config
     The folder name to prefer when the build folder holds several builds. Default: Release
@@ -23,15 +23,15 @@
     The real LLVM install. Default: %ProgramFiles%\LLVM
 
 .PARAMETER Dest
-    The toolchain folder to create. Default: <repo>\ucc-toolchain
+    The toolchain folder to create. Default: <repo>\jcc-toolchain
 
 .PARAMETER NoPchDebugInfo
-    Leave pch_debug_info out of ucc.cfg, so every compile runs exactly as UBT wrote it. By default
+    Leave pch_debug_info out of jcc.cfg, so every compile runs exactly as UBT wrote it. By default
     the shim adds /clang:-fpch-debuginfo to compiles that create a precompiled header (see
     docs/driver.md). Rebuild the PCHs after changing this.
 
 .PARAMETER Frontend
-    Our frontend compiles: ucc.cfg gets frontend = 1, so each compile of a C++ or C file to an
+    Our frontend compiles: jcc.cfg gets frontend = 1, so each compile of a C++ or C file to an
     object is made by our frontend and LLVM (the real clang.exe beside clang-cl.exe, at -O2), and
     falls back to clang-cl where ours cannot make a complete object. Each compile adds a line to
     <Dest>\frontend.log saying who compiled it, and why clang-cl did when it did. See
@@ -58,7 +58,7 @@ $ErrorActionPreference = 'Stop'
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if (-not $BuildDir) { $BuildDir = Join-Path $Repo 'build' }
 if (-not $LlvmDir) { $LlvmDir = Join-Path $env:ProgramFiles 'LLVM' }
-if (-not $Dest) { $Dest = Join-Path $Repo 'ucc-toolchain' }
+if (-not $Dest) { $Dest = Join-Path $Repo 'jcc-toolchain' }
 $Bin = Join-Path $Dest 'bin'
 
 function Get-FileVersion([string]$Path) {
@@ -84,7 +84,7 @@ $RealBackend = Join-Path $LlvmDir 'bin\clang.exe'
 $FrontendLog = Join-Path $Dest 'frontend.log'
 $RealLib = Join-Path $LlvmDir 'lib'
 $Shim = Join-Path $Bin 'clang-cl.exe'
-$Config = Join-Path $Bin 'ucc.cfg'
+$Config = Join-Path $Bin 'jcc.cfg'
 $Lib = Join-Path $Dest 'lib'
 
 if ($Check) {
@@ -109,7 +109,7 @@ if ($Frontend) { $needs += $RealBackend }
 foreach ($needed in $needs) {
     if (-not (Test-Path -LiteralPath $needed)) { throw "$needed not found. Install LLVM, or pass -LlvmDir." }
 }
-$BuiltShim = Find-Built 'ucc-shim.exe'
+$BuiltShim = Find-Built 'jcc-shim.exe'
 
 # UBT reads the file version of clang-cl.exe to decide which Clang it found, so the shim must
 # carry the version of the compiler it forwards to.
@@ -122,7 +122,7 @@ if ($realVersion -ne $shimVersion) {
 # Installs made before the compile server was removed have one, which may still be running and then
 # keeps its file locked: ask it to exit, and delete it. (Windows PowerShell 5 turns what a program
 # writes to stderr into an error when $ErrorActionPreference is 'Stop', even when redirected.)
-$OldServer = Join-Path $Bin 'ucc-server.exe'
+$OldServer = Join-Path $Bin 'jcc-server.exe'
 if (Test-Path -LiteralPath $OldServer) {
     $ErrorActionPreference = 'Continue'
     & $OldServer '--stop' 2>$null | Out-Null
@@ -171,6 +171,6 @@ Write-Host "  clang-cl.exe   driver shim, reports clang-cl $shimVersion"
 Write-Host "  real compiler  $RealClang"
 if ($Frontend) { Write-Host "  frontend       ours, LLVM step $RealBackend, log $FrontendLog" }
 Write-Host ""
-Write-Host "Build with it (the benchmark does this for the 'ucc' toolchain):"
+Write-Host "Build with it (the benchmark does this for the 'jcc' toolchain):"
 Write-Host "  set LLVM_CUSTOM_PATH=$Dest"
 Write-Host "  UnrealBuildTool.exe <Target> Win64 Development -Compiler=ClangCustom -CompilerVersion=$shimVersion -NoUBA"

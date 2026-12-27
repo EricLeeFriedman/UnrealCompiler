@@ -373,12 +373,17 @@ bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 // Whether member function `fn` is static: it says so, or it is an allocation or deallocation function.
 bool is_static_member(Sema* s, u32 fn);
+struct Typer;
+// Whether a type, or in a template the type of the value at `node`, is known and depends on no parameter (sema_statements.cpp).
+bool depends_on_nothing(Sema* s, QualType type, u32 depth);
+bool settled_value(Typer* t, u32 node, u32 depth);
 // The functions named `name` that class definition `cls` declares itself: the first in Sema::member_fn_list, + 1, or 0.
 u32 member_functions(Sema* s, u32 cls, u32 name);
 // Adds to `out` the functions of the bases of class definition `cls` (in `inst`) that `fn` overrides.
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
 // Reports what is wrong with each declaration whatever it is used for (sema_members.cpp).
 void check_declared(Sema* s);
+void check_trait_operands(Sema* s);  // (sema_traits.cpp)
 // The first declaration, node and token that the checks look at. With SemaOptions::source_files_only what comes from a precompiled header's image is
 // not looked at: the compile that makes the header checks it.
 inline u32 checks_begin(const Sema* s) { return s->options.source_files_only && s->p->looked_over > 1 ? s->p->looked_over : 1; }
@@ -386,7 +391,7 @@ inline u32 checks_begin_nodes(const Sema* s) { return checks_begin(s) > 1 ? s->p
 inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->p->looked_tokens : 0; }
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
-bool member_type_hidden(Sema* s, u32 from, u32 member, Entity named);
+void check_instance_mistakes(Sema* s, u32 decl, u32 inst);
 void check_hidden_virtual(Sema* s, u32 decl);
 void check_initializer_moves(Sema* s, u32 decl);
 void check_const_variable_given_value(Sema* s, u32 decl);
@@ -489,6 +494,7 @@ bool floating_at(Sema* s, u32 tok, double* out);
 bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 TArg arg_of_value(Sema* s, const Value& v);
 bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out);
+bool number_fits(Sema* s, const Value& v, QualType type);
 // Whether another function of the same scope, name and type differs from `decl` only in a "pass_object_size" parameter.
 bool object_size_twin(Sema* s, u32 decl);
 bool floating_type(const Sema* s, QualType t);
@@ -558,6 +564,9 @@ bool copies_trivially(Sema* s, QualType type);
 // Whether copying or moving an object of class `type` runs a constructor the program wrote, the class's own, a
 // base's or a member's. False where not told, and for what is no class.
 bool copies_by_constructor(Sema* s, QualType type);
+// Whether a trait was asked about the trivial copies, moves or assignments of a class whose copies are not of the usual kinds, for
+// which the answer (one for all copies of a class, one for all moves) may not be clang's.
+bool unusual_copies_asked(Sema* s);
 bool assigns_by_operator(Sema* s, QualType type);  // the same of assigning one, by an operator=
 // Whether a const object of class `type` is copied, not only one that is not: false of "T(T&)".
 bool copies_from_const(Sema* s, QualType type);
@@ -651,7 +660,7 @@ bool nan_payload(Str quoted, bool f32, u64* payload);
 bool quiet_nan_bits(Str quoted, bool f32, u64* bits);
 // Whether expression `node` names a variable or parameter that is not const, or calls, assigns
 // or increments: what __builtin_constant_p does not take for a constant.
-bool names_changing(Sema* s, u32 node, u32 depth);
+bool names_changing(Sema* s, u32 node, u32 depth, bool in_call = false);
 // GNU's "__builtin_choose_expr(c, a, b)" at `node`: a if the constant c is not zero, else b; 0
 // where c is no constant.
 u32 chosen_operand(Sema* s, u32 node, Env env);
@@ -957,6 +966,10 @@ u32 operator_name_at(Sema* s, u32 tok);
 Str body_function_name(Typer* t, u32 node, u32 tok, Arena* arena);
 // "__PRETTY_FUNCTION__" in function `fn` of instance `inst`, as clang spells it; empty where not followed.
 Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena);
+// And in the body of the lambda `t` is in; empty where it is not composed.
+Str lambda_pretty_function_text(Typer* t, Arena* arena);
+// And at token `tok`, in what is run at compile time in `env`: of the lambda it is written in, or of the function.
+Str evaluated_function_text(Sema* s, u32 tok, Env env, Arena* arena);
 // __FUNCSIG__ as cl.exe writes it (sema_print.cpp); empty where it is not followed.
 Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena);
 // __FUNCTION__ as cl.exe writes it: the signature's name alone, without a function template's
@@ -1029,6 +1042,7 @@ bool declares_comma_operator(Sema* s);
 // Whether the requires-clause after function `fn`'s declarator holds in `inst`: 1 (also if it
 // has none), 0, or -1 if it is not evaluated.
 bool has_trailing_requires(const Sema* s, u32 fn);
+bool function_template_constrained(const Sema* s, u32 tmpl);
 // Fills Sema::lambda_spans with the lambdas of the nodes made since it was last asked to.
 void lambda_spans_fill(Sema* s);
 // Which of the words sema_writes_gnu_attribute knows the program writes in an "__attribute__" (Sema::gnu_words).
@@ -1042,6 +1056,7 @@ bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn);
 enum class ClauseMatch : u8 { Differ, Unsure, Same };
 ClauseMatch compare_clauses(Sema* s, u32 a_fn, u32 b_fn);
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
+bool defined_later(Sema* s, QualType type, u32 depth);  // after the static_assert at Sema::assert_at
 // Of two functions' trailing requires-clauses, which subsumes the other, written as a conjunction
 // of parts token for token the same in each: -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither is seen
 // to ("requires random_access_range<B> && is_reference_v<R>" over "requires random_access_range<B>").
@@ -1273,10 +1288,18 @@ bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
 bool expr_says_lifetimebound(Sema* s, u32 decl);
 // Whether a declaration of the function says "__attribute__((overloadable))".
 bool expr_says_overloadable(Sema* s, u32 decl);
+// "ns::A::A()", what __PRETTY_FUNCTION__ says of the constructor class `cls` is given without declaring one: empty for a
+// template's, a local or an unnamed class.
+Str implicit_constructor_text(Sema* s, u32 cls, u32 inst, Arena* arena);
+// Under C++17 and before, whether the constructor, or the constructors the class declares, leave a class an aggregate:
+// "= default" or "= delete" where declared, not explicit (and none inherited). C++20 takes none.
+bool constructor_keeps_aggregate(Sema* s, u32 function);
+bool constructors_keep_aggregate(Sema* s, u32 decl, u32 inst, Why* why);
 // Whether a parameter of the union `to` takes a value of a member's type ("transparent_union").
 bool union_takes_member(Sema* s, QualType to);
 bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index);
 bool expr_says_noreturn(Sema* s, u32 decl);
+bool expr_says_own_return(Sema* s, u32 decl);
 bool expr_owner_class(Sema* s, u32 decl);
 bool expr_says_weak(Sema* s, u32 decl);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no
@@ -1383,6 +1406,18 @@ enum class Overload : u8 {
     Chosen,     // `value` is what the chosen function returns
     AllReturn,  // which is chosen is not decided, but every one that could be returns `value`
 };
+// Instances of templates that need one another, "A<I>" its "A<I - 1>": a type, a class's bases or layout, or a constant of one worked
+// out for another's. False, and reported, where they go too deep, which is most often without end; else instance_end follows.
+// (clang's limit is 1024 instances. One may count here for its type, its layout and a constant. And of the stack, where the
+// compiler has 32 megabytes, build.py's BIG_STACK.)
+enum : u32 { kMaxNestedInstances = 4096 };
+enum : u32 { kMostLevels = 1100 };         // of bases or of members in members, one class in the next, and of the walks through them
+enum : u32 { kMostChainedBodies = 1024 };  // and of function bodies, checked one after another, each asking for the next
+// (Under AddressSanitizer each frame is several times its size, and the tests' compiler has 112.)
+enum : u64 { kInstanceStackBytes = u64{UC_ASAN ? 96 : 24} << 20 };
+bool instance_begin(Sema* s, u32 decl);
+void instance_too_deep(Sema* s, u32 decl);  // reports it
+inline void instance_end(Sema* s) { --s->instances_nested; }
 // How deep operands that are only judged (Sema::unevaluated) may nest before one is not judged:
 // deep enough for a range adaptor's constraint that asks whether its view's call is noexcept,
 // which asks of the view's constructor ("lst | views::take(n)" of MSVC's STL), and a CPO's
@@ -1498,6 +1533,7 @@ bool may_convert_by_template(Sema* s, QualType type);
 int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands, u32 count, BestOperator* chosen);
 // The nearest class above that of `type` whose operator<=> is defaulted, which gives it an operator==; 0 where there is none. (`depth`: 0)
 QualType base_given_equality(Sema* s, QualType type, u32 depth);
+bool declares_equality(Sema* s, u32 def);
 
 // The operator function `name` (kNameOperatorTok + the token, kNameOperatorCall, ...) for the
 // operands, among the members of the first operand's class and the functions that are not
@@ -1522,7 +1558,11 @@ Assigns what_assigns(Sema* s, const Expr* operands);
 bool class_uses_base_assignment(Sema* s, QualType self);
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed);
 // A template argument as __PRETTY_FUNCTION__ writes it, a pack as "<a, b>": its length.
-u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, char* out, u32 cap);
+u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, bool typed, char* out, u32 cap);
+// Whether a template's parameter is a value one of a deduced type, "auto V".
+bool deduced_value_param(Sema* s, u32 param);
+// The explicit specialization instance `inst` of a template is made from, or 0.
+u32 explicit_specialization_of(Sema* s, u32 inst);
 // The heads of `name`'s declarations that unqualified lookup finds from namespace scope `scope`, at most `cap`.
 u32 namespace_overload_heads(Sema* s, u32 scope, u32 name, u32* heads, u32 cap);
 // The function a call of `name` means. `unqualified`: among the functions of that name that
@@ -1613,9 +1653,11 @@ bool conditional_operand_becomes_const(Sema* s, const Expr& operand, const Expr&
 // Whether an object of class `cls` can be made into `to` by one of its conversion functions,
 // its bases' included: 1 if so, 0 if not, -1 if that is not known.
 int converts_by_function(Sema* s, QualType cls, QualType to);
-// Whether class `record` is an aggregate with no bases, virtuals or user constructors, whose
+// Whether class `record` is an aggregate with no bases, virtuals or (C++20) constructors of its own, whose
 // members are all fields.
 bool plain_aggregate(Sema* s, QualType record);
+// Whether `cls` is an aggregate although it declares constructors (C++17 and before).
+bool aggregate_declaring_constructors(Sema* s, QualType cls);
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst);
 int const_default_inits(Sema* s, QualType type, u32 depth);
 // Whether the implicit default constructor of the class `type` is certainly deleted.
@@ -1728,7 +1770,10 @@ bool class_converts_to_no_number(Sema* s, QualType cls);
 // The conversion function to a pointer or reference to function whose function takes these arguments, a surrogate call
 // function ([over.call.object]), ranked among all of the class's and its bases' as overload resolution ranks. 0 where
 // there is none or it is not told.
-u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst, bool* tied = nullptr);
+// What else surrogate_function can tell where it chooses none: that two fit equally well, or that certainly none takes
+// the arguments.
+enum class Surrogates : u8 { Unknown, Tied, None };
+u32 surrogate_function(Sema* s, const Expr& object, const Expr* args, u32 argc, u32* inst, Surrogates* told = nullptr);
 // The same of those to what converts to a number (a scoped enumeration does not): for a cast to
 // a number.
 u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
@@ -1769,6 +1814,7 @@ bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // Whether an object of a class is certainly converted to `to`, a number, an enumeration, a pointer or an lvalue reference to
 // one, by no best conversion function: two are equally good, or the best is of a base that the class has twice.
 // (`direct`: "T x(object)" and a condition, which take an explicit function to that type too.)
+bool conversion_templates_tied(Sema* s, const Expr& object, QualType to);
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct);
 // How many explicit conversion functions of the class of `object` give a reference that a reference `to` binds to directly.
 u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
@@ -1830,10 +1876,14 @@ bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg);
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
 int assignable_types(Sema* s, QualType target, QualType source);
 bool class_may_use(Sema* s, Entity cls, u32 user);
+bool member_type_hidden(Sema* s, u32 from, u32 member, Entity named);
 bool class_end_barred(Sema* s, QualType type, u32 user);
 int constructing_throws(Sema* s, const QualType* types, u32 count);
 // Whether "to = from" of two objects of one class may throw, by the assignment operator it takes: 1, 0, or -1 if not told.
 int assigning_throws(Sema* s, const Expr& to, const Expr& from);
+
+// Whether making a `to`, a parameter's type, from `from` may throw: 1 if it may, 0 if not, -1 if that is not told.
+int making_throws(Sema* s, const Expr& from, QualType to);
 // Whether copying (or moving) a closure may throw: 0, 1, or -1 if not told.
 int closure_copy_throws(Sema* s, QualType closure, bool move);
 // Whether `type` is trivial (__is_trivial): 1, 0, or -1 where that is not decided.

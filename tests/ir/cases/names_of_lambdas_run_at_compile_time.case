@@ -1,0 +1,22 @@
+extern "C" int printf(const char*, ...);
+int sum = 0;
+int add(const char* t) { unsigned h = 5; for (; *t; ++t) h = h * 31u + (unsigned char)*t; sum = (int)((sum * 7u + h) % 100003u); return 1; }
+constexpr int len(const char* p) { int n = 0; while (p[n]) ++n; return n; }
+int g = [] { return (int)sizeof(__PRETTY_FUNCTION__); }();
+constexpr int g2 = [] { return len(__PRETTY_FUNCTION__); }();
+constexpr int g3 = [](auto x) { return len(__PRETTY_FUNCTION__); }(3ull);
+auto g4 = [] { return add(__PRETTY_FUNCTION__); }();
+auto g5 = [](auto x) { return add(__PRETTY_FUNCTION__); }(3);
+struct S { int a = [] { return (int)sizeof(__PRETTY_FUNCTION__); }(); static constexpr int b = [] { return (int)sizeof(__PRETTY_FUNCTION__); }(); };
+int f(int) { return [] { return (int)sizeof(__PRETTY_FUNCTION__); }(); }
+int f2(int) { constexpr int n = [] { return len(__PRETTY_FUNCTION__) * 100 + (int)sizeof(__func__); }(); return n; }
+int f3(int) { constexpr char c = [] { return __PRETTY_FUNCTION__[0]; }(); return c; }
+int f4(int) { static int c = [] { add(__PRETTY_FUNCTION__); return (int)sizeof(__PRETTY_FUNCTION__); }(); return c; }
+int f5(int) { constexpr int c = [](auto x) { return len(__PRETTY_FUNCTION__); }(3ull); int d = [](auto x) { return len(__PRETTY_FUNCTION__); }(3.5f); return c * 1000 + d; }
+template <class T> int f6(T) { constexpr int c = [] { return len(__PRETTY_FUNCTION__); }(); int d = [] { return [] { return len(__PRETTY_FUNCTION__); }(); }(); return c * 1000 + d; }
+int run() {
+    S s;
+    const int all[] = {g, g2, g3, g4, g5, s.a, s.b, f(1), f2(1), f3(1), f4(1), f5(1), f6(1)};
+    for (int n : all) sum = (int)((sum * 7u + (unsigned)n) % 100003u);
+    return sum;
+}

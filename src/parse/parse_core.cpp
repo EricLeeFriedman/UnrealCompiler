@@ -515,6 +515,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->skipped_groups.init(&p->arena);
     p->rivals.init(&p->arena);
     p->virtual_names.init(&p->arena);
+    p->trait_nodes.init(&p->arena);
     p->typedefs.init(&p->arena);
     p->outside_names.init(&p->arena);
     p->guesses.init(&p->arena);
@@ -593,6 +594,12 @@ static const PpCall* token_macro_call(const Parser* p, u32 tok) {
 static u32 token_use_loc(const Parser* p, u32 tok) {
     const PpCall* call = token_macro_call(p, tok);
     return call != nullptr ? call->loc : p->toks.data[tok].loc;
+}
+
+bool parse_token_is_argument(const Parser* p, u32 tok) {
+    const PpCall* call = token_macro_call(p, tok);
+    const u32 loc = p->toks.data[tok].loc;
+    return call != nullptr && loc > call->loc && loc < call->end;
 }
 
 u32 parse_token_use_end(const Parser* p, u32 tok) {
@@ -866,10 +873,10 @@ static bool number_is_alignment(Str digits) {
 static bool is_underscored(Str s) { return s.len > 4 && s.data[0] == '_' && s.data[1] == '_' && s.data[s.len - 1] == '_' && s.data[s.len - 2] == '_'; }
 
 // Whether clang may know the attribute at `name_tok` of a "[[ ]]": one of a vendor's scope it has, or one of the
-// standard's. (Of a scope it has, every name is taken as known.)
+// standard's. (Of a scope it has, every name is taken as known. clang-cl ignores "no_unique_address", and says so.)
 static bool attribute_is_known(Parser* p, bool scoped, u32 name_tok, Str name) {
     static const char* const kScopes[] = {"gnu", "__gnu__", "clang", "_Clang", "__clang__", "msvc", "gsl", "omp", "riscv", "sycl", "intel", "vk", "hlsl"};
-    static const char* const kStandard[] = {"noreturn", "_Noreturn", "carries_dependency", "deprecated", "fallthrough", "likely", "unlikely", "maybe_unused", "nodiscard", "no_unique_address",
+    static const char* const kStandard[] = {"noreturn", "_Noreturn", "carries_dependency", "deprecated", "fallthrough", "likely", "unlikely", "maybe_unused", "nodiscard",
                                             "assume", "indeterminate"};
     if (scoped) {
         const Str scope = pp_spelling(p->pp, &p->arena, p->toks.data[name_tok - 2]);

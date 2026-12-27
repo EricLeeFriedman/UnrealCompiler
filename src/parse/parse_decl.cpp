@@ -1723,6 +1723,13 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 r->lexical = d->outer_scope;
                 if (p->scopes.data[n.scope].flags & kScopeTemplated) r->flags |= kScopeTemplated;
                 d->redirect_scope = redirect;
+                // ("template <typename T> void O<T>::Q::f(T)" where Q is a typedef of a class that is no template's: the
+                // head is the member's own, as clang takes it.)
+                if (p->head_count == 1 && n.template_qualifiers == 1 && n.fixed_qualifiers == 0 && !d->has_template_args && !(p->scopes.data[n.scope].flags & kScopeTemplated) &&
+                    !p->heads.data[p->head_first].empty && n.name_tok >= 2 && p->toks.data[n.name_tok - 2].kind == Tok::Identifier) {
+                    d->template_qualifiers = 0;
+                    n.template_qualifiers = 0;
+                }
                 // ("TRotation<FReal, 3>::F(...)" of an explicit specialization: inside that
                 // specialization, whose bases' names the rest may use.)
                 if (p->head_count == 0 && n.fixed_qualifiers == n.template_qualifiers && !d->has_template_args) {
@@ -2074,7 +2081,12 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (guide_for != 0) made->target = guide_for;
     if (kind == DeclKind::Property) made->target = p->property_clause;
     // A specialization of a variable template: semantic analysis finds it from the template.
-    if (kind == DeclKind::Var && (c.is_specialization || d->has_template_args)) made->target = d->name_decl;
+    if (kind == DeclKind::Var && (c.is_specialization || d->has_template_args)) {
+        u32 of = d->name_decl;
+        // ("using impl::test;" and then "template <> bool lib::test<S> = true;": the template it names.)
+        for (u32 steps = 0; of != 0 && p->decls.data[of].kind == DeclKind::UsingDecl && p->decls.data[of].target != 0 && steps < 8; ++steps) of = p->decls.data[of].target;
+        made->target = of;
+    }
     if (kind == DeclKind::Typedef) {
         if (ds->is_dependent) {
             made->flags |= kDeclDependent;
@@ -3422,7 +3434,14 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                         u32 saved_scope = p->scope;
                         ParentSave saved_parent = parent_begin(p, decl);
                         if (d.proto_scope != 0) p->scope = d.proto_scope;
+                        // (A member function is not declared yet where its clause is: "void empty() requires requires { empty(r); }" names
+                        // what the namespace has.)
+                        const u64 own_name = decl != 0 && p->tentative == 0 && p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class ? u64{p->decls.data[decl].scope} << 32 | d.name : 0;
+                        u32* latest = own_name != 0 ? p->names.find(own_name) : nullptr;
+                        const u32 own = latest != nullptr && (*latest == decl || p->decls.data[*latest].target == decl) ? *latest : 0;
+                        if (own != 0) *latest = p->decls.data[own].prev_named;
                         ok = parse_requires_clause(p);
+                        if (own != 0) *p->names.find(own_name) = own;
                         p->scope = saved_scope;
                         parent_end(p, saved_parent);
                         if (!ok) break;
@@ -3443,9 +3462,16 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                         Kw what = kw_of(peek(p));
                         syntax_of(p, decl)->extra |= what == Kw::default_ ? kSyntaxDefaulted : what == Kw::delete_ ? kSyntaxDeleted : kSyntaxPure;
                     }
+                    const bool pure = peek(p).kind == Tok::Number;
                     bump(p);
                     bump(p);
                     if (at(p, Tok::LParen) && !skip_balanced(p)) ok = fail(p, "expected ')'");
+                    // (MSVC, and clang-cl with it, lets a pure function be defined where it is declared, "virtual void F() = 0 {}".)
+                    if (ok && pure && ctx == DeclCtx::Class && at(p, Tok::LBrace)) {
+                        ok = function_definition(p, &d, decl, ctx);
+                        declarator_leave(p, &d);
+                        return ok;
+                    }
                 } else if (ok && (at(p, Tok::LBrace) || at(p, Tok::Colon) || at_kw(p, Kw::try_))) {
                     ok = function_definition(p, &d, decl, ctx);
                     declarator_leave(p, &d);
@@ -3684,7 +3710,8 @@ static bool later_declarators_declare(Parser* p) {
         bump(p);  // ","
         listed = true;
         Declarator d = {};
-        const bool parsed = parse_declarator(p, &d, kDeclaratorNamed | kDeclaratorMaybeInit) && d.has_name;
+        // (No variable has template arguments of its own: "C(n), f<int>(m);" is an expression.)
+        const bool parsed = parse_declarator(p, &d, kDeclaratorNamed | kDeclaratorMaybeInit) && d.has_name && !d.has_template_args;
         declarator_leave(p, &d);
         if (!parsed) return false;
         const Tok after = tk(p);
@@ -3705,6 +3732,7 @@ bool starts_declaration(Parser* p) {
         return result;
     }
     if (t.kind != Tok::ColonColon && t.kind != Tok::Identifier) return false;
+    bool cast_or_auto = false;  // "auto(": a declaration only with an initializer, or a function's
     if (t.kind == Tok::Identifier && t.reserved != 0) {
         Kw k = kw_of(t);
         if (at_decl_specifier_keyword(k)) return true;
@@ -3716,20 +3744,12 @@ bool starts_declaration(Parser* p) {
             case Kw::atomic_:
                 if (peek(p).kind == Tok::LParen) return true;
                 break;
-            case Kw::auto_: {
+            case Kw::auto_:
                 if (peek(p).kind == Tok::LBrace) return false;
                 if (peek(p).kind != Tok::LParen) return true;
-                // ("auto (*p)[3] = &a;" declares; "auto(x)" is a cast.)
-                Tok inside = p->pos + 2 < p->toks.count ? p->toks.data[p->pos + 2].kind : Tok::None;
-                if (inside == Tok::Star || inside == Tok::Amp || inside == Tok::AmpAmp) return true;
-                // ("auto (a::*p)(void) = &a::f;": a pointer to member.)
-                u32 q = p->pos + 2;
-                while (q + 1 < p->toks.count && (p->toks.data[q].kind == Tok::Identifier || p->toks.data[q].kind == Tok::ColonColon)) {
-                    if (p->toks.data[q].kind == Tok::ColonColon && p->toks.data[q + 1].kind == Tok::Star) return true;
-                    ++q;
-                }
-                return false;
-            }
+                // ("auto (r) = 5;" declares, "auto(x) + 1" is a cast: told by what follows the declarator.)
+                cast_or_auto = true;
+                break;
             case Kw::decltype_:
             case Kw::typename_:
             case Kw::typeof_:
@@ -3757,8 +3777,8 @@ bool starts_declaration(Parser* p) {
             if (parse_declarator(p, &d, kDeclaratorNamed | kDeclaratorMaybeInit) && d.has_name) {
                 // "T(a)(1);" declares a, with (1) its initializer.
                 Tok after = tk(p);
-                result = after == Tok::Semi || after == Tok::Equal || after == Tok::Comma || after == Tok::LBrace || after == Tok::Colon ||
-                         after == Tok::LParen;
+                result = (after == Tok::Semi && (!cast_or_auto || d.is_function)) || after == Tok::Equal || after == Tok::Comma ||
+                         after == Tok::LBrace || after == Tok::Colon || after == Tok::LParen || at_kw(p, Kw::attribute);
                 if (after == Tok::LParen) {
                     // "T(a)(1)(2);" is a call: the initializer "(1)" is not followed by another "(".
                     u32 q = p->pos, depth = 0;

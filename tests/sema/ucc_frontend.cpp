@@ -64,9 +64,11 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
     // (As much stack as build.py's BIG_STACK has the Windows linker give it: an expression nested thousands deep recurses. The main
     // thread's grows up to the limit of the moment.)
+    // (And more under AddressSanitizer, whose frames are larger: see kInstanceStackBytes.)
+    constexpr rlim_t kStack = rlim_t{UC_ASAN ? 112 : 32} << 20;
     struct rlimit stack = {};
-    if (getrlimit(RLIMIT_STACK, &stack) == 0 && stack.rlim_cur < (32u << 20)) {
-        stack.rlim_cur = stack.rlim_max < (32u << 20) ? stack.rlim_max : (32u << 20);
+    if (getrlimit(RLIMIT_STACK, &stack) == 0 && stack.rlim_cur < kStack) {
+        stack.rlim_cur = stack.rlim_max < kStack ? stack.rlim_max : kStack;
         setrlimit(RLIMIT_STACK, &stack);
     }
 #endif
@@ -422,7 +424,9 @@ int main(int argc, char** argv) {
             for (u32 i = 0; i < sema.diags.count; ++i) {
                 Str file = {};
                 u32 line = 0;
-                parse_token_place(&parser, sema.diags.data[i].tok, &file, &line);
+                // (A warning of what a macro writes is at the macro's use, as clang says it.)
+                if (sema.diags.data[i].severity == static_cast<u8>(DiagSeverity::Error)) parse_token_place(&parser, sema.diags.data[i].tok, &file, &line);
+                else parse_token_use(&parser, sema.diags.data[i].tok, &file, &line);
                 printf("  %s %.*s(%u): %s\n", sema.diags.data[i].severity == static_cast<u8>(DiagSeverity::Error) ? "error" : "warning",
                        static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(sema.diags.data[i].code)));
             }

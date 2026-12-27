@@ -246,7 +246,12 @@ def std_defines(run, cxx):
         return ""
     value = table[m.group(1)]
     name = "__cplusplus" if cxx else "__STDC_VERSION__"
-    return f"#undef {name}\n" + (f"#define {name} {value}\n" if value else "")
+    lines = f"#undef {name}\n" + (f"#define {name} {value}\n" if value else "")
+    if cxx and value:
+        # (What the frontend reads the standard from, as clang-cl defines it; nothing before C++14 there.)
+        number = max(int(value.rstrip("L")), 201402)
+        lines += f"#undef _MSVC_LANG\n#define _MSVC_LANG {number}L\n"
+    return lines
 
 
 def write_job(folder, main, language, predefines_extra="", includes=(), embeds=(), library=False):
@@ -716,14 +721,14 @@ PP_DIRECTIVE = re.compile(r"\s*(?:#|%:)\s*(?!error\b|warning\b|pragma\b|embed\b)
 def skipped_lines(args, folder, path, text, run, cxx, extra, includes):
     """The numbers of the lines in #if blocks that the job in `folder` does not compile, by the host's clang and by our
     frontend both. Each is given a copy of the file with its directives alone and a mark in each block, and says which
-    marks it reads. Where the two differ nothing counts as skipped, and the difference is printed: it may be an error of
-    our preprocessor, which must not hide what the block expects. Without a clang nothing is skipped either."""
+    marks it reads. Where the two differ it is not known (None) which are skipped, and the difference is printed: it may be an
+    error of our preprocessor, which must not hide what the block expects. Without a clang it is not known either."""
     lines = text.splitlines()
     # (A run that includes the file ahead of itself reads it twice, each time with other blocks; one for 32-bit x86 reads
     # blocks that the target we compile for does not.)
     if not (args.clang and shutil.which(args.clang)) or "-include" in run or re.search(r"-triple[\s=]+i\d86", run) or \
             not any(CONDITIONAL.match(line) for line in lines):
-        return frozenset()
+        return None
     ours, clangs, blocks, block, depth, continued = [], [], {}, None, 0, False
     for number, line in enumerate(lines, 1):
         m = CONDITIONAL.match(line)
@@ -765,11 +770,11 @@ def skipped_lines(args, folder, path, text, run, cxx, extra, includes):
     _, out = sh([*command, copied], folder)
     clang_marks = {int(n) for n in re.findall(r"\buc_block_(\d+)\b", out)}
     if end not in our_marks or end not in clang_marks:
-        return frozenset()  # (a copy that was not read to its end: every comment is looked for)
+        return None  # (a copy that was not read to its end: every comment is looked for)
     if our_marks != clang_marks:
         print(f"{os.path.relpath(path, os.path.join(args.cache, CLANG_TEST))}: #if blocks at lines {sorted(our_marks - clang_marks)} are read by us "
               f"and not by clang, {sorted(clang_marks - our_marks)} by clang and not by us", file=sys.stderr)
-        return frozenset()
+        return None
     return frozenset(n for first, numbers in blocks.items() if first not in our_marks for n in numbers)
 
 
@@ -784,10 +789,20 @@ def compiles_nothing(text, skipped):
 OTHER_HOST = re.compile(r"REQUIRES:.*\bsystem-(?!windows|linux)\w+")
 
 # clang's tests that clang itself rejects for x86_64-pc-windows-msvc, whatever they are tested for: a bit-field wider than its type, or
-# an operator new whose size is an unsigned int or long and not the target's size_t.
+# an operator new whose size is an unsigned int or long and not the target's size_t, or sizes and names of 32-bit Windows or of Linux.
 OTHER_ABI = {
     "CodeGenCXX/bitfield-layout.cpp", "CodeGenCXX/no-unique-address.cpp", "CodeGenCXX/pr54845.cpp", "CodeGenCoroutines/coro-alloc.cpp",
     "CodeGenCXX/DynArrayInit.cpp", "SemaCXX/warn-new-overaligned-2.cpp", "SemaCXX/warn-new-overaligned-3.cpp",
+    "SemaCXX/funcdname.cpp", "SemaCXX/has_unique_object_reps_member_ptr.cpp", "SemaCXX/has_unique_object_reps_no_unique_addr.cpp", "SemaCXX/vtordisp-mode.cpp",
+}
+
+# clang's tests that are not counted as valid programs for another reason, each with it. (Their expected errors still are looked at.)
+NOT_COUNTED = {
+    "Parser/if-scope-c90.c": "needs -std=c90, a mode clang-cl does not have",
+    # "__assume(a != 0)" with no semicolon under _MSC_VER: clang-cl says "expected ';' after expression".
+    "CodeGen/builtin-assume.c": "clang-cl rejects it",
+    # Its only "expected-no-diagnostics" is in a comment inside "#ifdef _MSC_VER"; the error it expects is one we give.
+    "SemaCXX/builtins.cpp": "it expects an error for Windows too",
 }
 
 # (What a RUN line asks for that we do not have: another language or target, Apple's blocks and clang's other
@@ -857,6 +872,9 @@ def compiles_as_cxx(run, path):
 def run_verify_test(args, relative):
     if relative in OTHER_ABI:
         return "not-counted", "clang rejects it for Windows"
+    if relative.endswith(".cxx"):
+        # (Sema/format-strings-bitfield-promotion.cxx, whose "expected-no-diagnostics" clang 20.1.8 does not meet.)
+        return "not-counted", "clang's own test run leaves .cxx files out"
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     runs = [r for r in run_lines(text) if "%clang_cc1" in r and "-verify" in r and "|" not in r and not r.strip().startswith("not ")]
@@ -887,7 +905,7 @@ def run_verify_test(args, relative):
             embeds = [os.path.normpath(os.path.join(os.path.dirname(path), e.replace("%S", ".").replace("%p", ".")))
                       for e in re.findall(r"\s--embed-dir=(\S+)", run)]
             write_job(folder, path, "c++" if cxx else "c", extra, includes, embeds)
-            skipped = skipped_lines(args, folder, path, text, run, cxx, run_defines(run) + undefines, includes)
+            skipped = skipped_lines(args, folder, path, text, run, cxx, run_defines(run) + undefines, includes) or frozenset()
             expected, elsewhere = expected_diagnostics(text, prefixes, skipped)
             # (What is expected only in blocks no run compiles, with no code around them, is no check of anything.)
             if expected or elsewhere or not compiles_nothing(text, skipped) or not expected_diagnostics(text, prefixes)[0]:
@@ -933,6 +951,8 @@ def expects_an_error(text, prefixes):
 def run_accept_test(args, relative):
     if relative in OTHER_ABI:
         return "not-counted", "clang rejects it for Windows"
+    if relative in NOT_COUNTED:
+        return "not-counted", NOT_COUNTED[relative]
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     if "expected-no-diagnostics" not in text:
@@ -970,9 +990,9 @@ def run_accept_test(args, relative):
             # (Where it is not known which #if blocks are skipped, the run is taken as one that expects none.)
             prefixes = verify_prefixes(run)
             errors_elsewhere = expects_an_error(text, prefixes)
-            skipped = skipped_lines(args, folder, path, text, run, cxx, extra, includes) if errors_elsewhere else frozenset()
+            skipped = skipped_lines(args, folder, path, text, run, cxx, extra, includes) if errors_elsewhere else None
             all_read = errors_elsewhere and not any(CONDITIONAL.match(line) for line in text.splitlines())
-            if (skipped or all_read) and expected_diagnostics(text, prefixes, skipped)[0]:
+            if (skipped is not None or all_read) and expected_diagnostics(text, prefixes, skipped or frozenset())[0]:
                 continue
             compiled = True
             only_pp = preprocesses_only(run)
@@ -1022,6 +1042,8 @@ def valid_tests(cache):
 def run_valid_test(args, relative):
     if relative in OTHER_ABI:
         return "not-counted", "clang rejects it for Windows"
+    if relative in NOT_COUNTED:
+        return "not-counted", NOT_COUNTED[relative]
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     if "expected-error" in text or "-verify" in text:
@@ -1724,6 +1746,20 @@ LIBCXX_NOT_COUNTED_LIKE = (
      "an enumeration without a fixed type may be unsigned for it, and is always an int in Windows's ABI (the test says so where _WIN32 is defined)"),
     (r"std/containers/views/mdspan/mdspan/types\.pass\.cpp|libcxx/ranges/range\.adaptors/range\.move\.wrap/no_unique_address\.pass\.cpp",
      "needs [[no_unique_address]] to take no room, which Windows's ABI ignores"),
+    (r"libcxx/ranges/range\.adaptors/range\.(chunk\.by|elements)/(elements_view\.|sentinel\.)?no_unique_address\.compile\.pass\.cpp"
+     r"|libcxx/ranges/range\.factories/range\.single\.view/no_unique_address\.compile\.pass\.cpp"
+     r"|libcxx/utilities/expected/expected\.(expected|void)/no_unique_address\.compile\.pass\.cpp"
+     r"|std/algorithms/algorithms\.results/no_unique_address\.compile\.pass\.cpp"
+     r"|std/utilities/expected/expected\.(expected|void)/observers/has_value\.pass\.cpp",
+     "states the size a class has where [[no_unique_address]] members take no room and share it, which Windows's ABI does not do; clang for Windows refuses the same lines"),
+    (r"libcxx/utilities/function\.objects/refwrap/layout\.(binary|unary)\.compile\.pass\.cpp|libcxx/utilities/tuple/tuple\.tuple/empty_member\.pass\.cpp"
+     r"|libcxx/utilities/optional/optional\.object/optional_size\.pass\.cpp|libcxx/utilities/variant/variant\.variant/variant_size\.pass\.cpp",
+     "states the size a class has where several empty bases take no room, and in Windows's ABI only one does; clang for Windows refuses the same lines"),
+    (r"std/ranges/range\.access/(begin|end)\.sizezero\.pass\.cpp|std/utilities/smartptr/unique\.ptr/unique\.ptr\.create/make_unique\.sizezero\.pass\.cpp",
+     "a class that holds only an array of no elements has a size in Windows's ABI, and is to have none here; clang for Windows refuses the same line"),
+    (r"libcxx/type_traits/(datasizeof|is_trivially_comparable)\.compile\.pass\.cpp|std/depr/depr\.c\.headers/stdint_h\.pass\.cpp"
+     r"|std/language\.support/cstdint/cstdint\.syn/cstdint\.pass\.cpp",
+     "needs sizeof(std::int64_t) == 8, but the machine's C library says long for it: 4 bytes here"),
 )
 # What the harness makes of the machine: not Windows, as libc++'s own configuration reads it.
 LIBCXX_PREDEFINES = """#undef _MSC_VER

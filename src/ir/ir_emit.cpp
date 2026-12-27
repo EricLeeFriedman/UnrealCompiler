@@ -164,6 +164,7 @@ struct Capture {
     bool is_const;   // a copy of a const closure, whose type does not say so
     u32 element;     // of the enclosing function's parameter pack ("[&Args...]"): which element, + 1; else 0
     u32 used;        // the token that names it where it is captured
+    u32 bound;       // or no variable: how many elements a variable-length array declared outside has, by the node of its bound
     bool bits;       // by reference, a structured binding of a bit-field: what is held is the address of its byte
 };
 UC_ASSERT_PLAIN_DATA(Capture);
@@ -433,6 +434,9 @@ struct Module {
 };
 
 enum : u32 { kMaxTemps = 2048 };
+// The bases and members of a constructor's class that have destructors, which an exception that
+// leaves the constructor destroys (an engine's scene class has about a hundred).
+constexpr u32 kMaxParts = 4096;
 // EmitStacks::temp_part. (kPartElements: the elements of an array made so far, as many as the slot `temp_flag` says, `temp_type` the
 // type of one.)
 // kPartCall: a call to make as an exception passes, `temp_type` which function (kCall...), `temp_at` what is after "call void ".
@@ -475,6 +479,14 @@ UC_ASSERT_PLAIN_DATA(JumpedFrom);
 // The stacks of a function being generated whose entries are read only below their counts (in
 // Emit) and written in full when pushed: most of Emit's size, which emit_clear leaves as it is.
 struct EmitStacks {
+    u32 part_eh_in[kMaxParts];
+    u32 part_eh_out[kMaxParts];
+    Str part_at[kMaxParts];           // in a constructor: the bases and members made so far that have
+    QualType part_type[kMaxParts];      //   destructors, which an exception that leaves it destroys
+    u8 part_kind[kMaxParts];            //   (kPartNone, or kPartBase and on,
+    Str part_held[kMaxParts];           //   for kPartVirtual with its offset)
+    u32 part_region[kMaxParts];         //   (each with the region it was made in,
+    u32 part_clean[kMaxParts];          //   and how many of clean_at were alive: its parameters)
     u32 goto_chain[kMaxGotoLabels][16];        // for a label reached: the statements it is in, outermost first,
     u32 goto_chain_clean[kMaxGotoLabels][16];  //   with the objects alive where each began (Emit::goto_depth)
     Str temp_at[kMaxTemps];  // (Emit::temp_count) the temporaries of the expression being generated that have destructors to run
@@ -501,10 +513,6 @@ struct EhRegion {
     u32 next;
 };
 UC_ASSERT_PLAIN_DATA(EhRegion);
-
-// The bases and members of a constructor's class that have destructors, which an exception that
-// leaves the constructor destroys (an engine's scene class has about a hundred).
-constexpr u32 kMaxParts = 512;
 
 // A class on the way from an object's class to the base a constructor it inherits is of: the base it goes on to
 // among its own, and where it is in the object.
@@ -648,6 +656,8 @@ struct Emit {
                            //   arguments (see construct_into). A token, or a node with kSiteList or kSiteStart
     u32 site_class;        // while such an initializer is made by no list and no constructor written: its class,
                            //   which __builtin_FUNCTION() names and whose name is the place
+    u32 site_inst;         // (and that class's instance, 0 if it is of no template)
+    const Typer* lambda_body;  // while default arguments are generated in a lambda's function: its body's typer
     u32 epilogue;          // a destructor: the label where that begins
     bool coroutine;        // a coroutine: what of its promise `co` names, the slot the promise is in,
     Coroutine co;          //   the label co_return and the body's end go to (to final_suspend), the one
@@ -773,14 +783,6 @@ struct Emit {
     u32 clean_eh_in[128];        // for each of clean_at: the cleanup pad last made for it, as for
     u32 clean_eh_out[128];       //   EmitStacks::temp_eh_in, and which object it was made for
     u32 clean_eh_key[128];       //   (clean_made_as; 0 for none)
-    u32 part_eh_in[kMaxParts];
-    u32 part_eh_out[kMaxParts];
-    Str part_at[kMaxParts];           // in a constructor: the bases and members made so far that have
-    QualType part_type[kMaxParts];      //   destructors, which an exception that leaves it destroys
-    u8 part_kind[kMaxParts];            //   (kPartNone, or kPartBase and on,
-    Str part_held[kMaxParts];           //   for kPartVirtual with its offset)
-    u32 part_region[kMaxParts];         //   (each with the region it was made in,
-    u32 part_clean[kMaxParts];          //   and how many of clean_at were alive: its parameters)
     u32 part_count;
     EhRegion eh_regions[64];     // where an exception goes from what is generated: innermost last
     u32 eh_region_count;         //   (0: none are followed, as in a function made for a variable)
@@ -1180,15 +1182,16 @@ const char* reg_type(Scalar sc) {
         case kVector: {
             static const char* const floats[2][9] = {{"<1 x float>", "<2 x float>", "<4 x float>", "<8 x float>", "<16 x float>", "<32 x float>", "<64 x float>", "<128 x float>", "<256 x float>"},
                                                      {"<1 x double>", "<2 x double>", "<4 x double>", "<8 x double>", "<16 x double>", "<32 x double>", "<64 x double>", "<128 x double>", "<256 x double>"}};
-            static const char* const ints[4][9] = {{"<1 x i8>", "<2 x i8>", "<4 x i8>", "<8 x i8>", "<16 x i8>", "<32 x i8>", "<64 x i8>", "<128 x i8>", "<256 x i8>"},
+            static const char* const ints[5][9] = {{"<1 x i8>", "<2 x i8>", "<4 x i8>", "<8 x i8>", "<16 x i8>", "<32 x i8>", "<64 x i8>", "<128 x i8>", "<256 x i8>"},
                                                    {"<1 x i16>", "<2 x i16>", "<4 x i16>", "<8 x i16>", "<16 x i16>", "<32 x i16>", "<64 x i16>", "<128 x i16>", "<256 x i16>"},
                                                    {"<1 x i32>", "<2 x i32>", "<4 x i32>", "<8 x i32>", "<16 x i32>", "<32 x i32>", "<64 x i32>", "<128 x i32>", "<256 x i32>"},
-                                                   {"<1 x i64>", "<2 x i64>", "<4 x i64>", "<8 x i64>", "<16 x i64>", "<32 x i64>", "<64 x i64>", "<128 x i64>", "<256 x i64>"}};
+                                                   {"<1 x i64>", "<2 x i64>", "<4 x i64>", "<8 x i64>", "<16 x i64>", "<32 x i64>", "<64 x i64>", "<128 x i64>", "<256 x i64>"},
+                                                   {"<1 x i128>", "<2 x i128>", "<4 x i128>", "<8 x i128>", "<16 x i128>", "<32 x i128>", "<64 x i128>", "<128 x i128>", "<256 x i128>"}};
             u32 lanes = 0;
             while ((1u << lanes) < sc.lanes) ++lanes;
             if (lanes > 8) return nullptr;
             if (sc.lane_float) return floats[sc.bits == 64 ? 1 : 0][lanes];
-            return ints[sc.bits == 8 ? 0 : sc.bits == 16 ? 1 : sc.bits == 32 ? 2 : 3][lanes];
+            return ints[sc.bits == 8 ? 0 : sc.bits == 16 ? 1 : sc.bits == 32 ? 2 : sc.bits == 128 ? 4 : 3][lanes];
         }
         default: return nullptr;
     }
@@ -1230,7 +1233,7 @@ bool is_reference(Sema* s, QualType type) {
 }
 
 // How deep a chain of base classes or of members that are classes may be walked (a recursion on the stack: about 100 bytes a level).
-constexpr u32 kClassDepth = 1000;
+constexpr u32 kClassDepth = 1100;  // (clang goes 1024 instances deep)
 bool plain_class(Sema* s, const RecordLayout* layout, u32 depth);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 bool virtual_base_at(Sema* s, const RecordLayout* layout, u64 offset, BasePlace* found);
@@ -13615,9 +13618,11 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             e->typer = around;
             e->call_site = site_before;
             in_defaults = false;
+            if (e->lambda_body == &around) e->lambda_body = nullptr;
         }
         if (declared_default && !in_defaults) {
             in_defaults = true;
+            if (e->lambda_number != 0 && e->lambda_body == nullptr) e->lambda_body = &around;
             body_begin(s, &e->typer, default_owner, callee_inst);
             if (site_before == 0 && callee != 0 && p->decls.data[callee].name == kNameConstructor) {
                 e->call_site = node != 0 ? kSiteStart | node : e->object_site;
@@ -13879,6 +13884,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     e->variable_members = members_were;
     e->static_members = static_were;
     const u32 last_argument = e->temp_count;
+    if (e->lambda_body == &around) e->lambda_body = nullptr;
     e->typer = around;
     e->call_site = site_before;
     if (extra_zero && argc < ft.c && argc < kMaxCallArgs) {
@@ -15468,6 +15474,16 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         }
         return fail(e, "an atomic operation not generated yet");
     }
+    if (str_eq(name, str_lit("__atomic_always_lock_free")) && argc == 2) {
+        // A constant (see the evaluator). The pointer is not evaluated.
+        Value value = {};
+        Why why = Why::None;
+        if (!scalar_node(s, node, e->typer.env, &value, &why)) return fail(e, "a __atomic_always_lock_free of this");
+        v.type = type_builtin(s, Builtin::Bool);
+        v.scalar = scalar_of(s, v.type);
+        v.text = value.bits != 0 ? str_lit("true") : str_lit("false");
+        return v;
+    }
     bool c11 = name.len > 13 && std::memcmp(name.data, "__c11_atomic_", 13) == 0;
     if (c11 || (name.len > 9 && std::memcmp(name.data, "__atomic_", 9) == 0)) {
         // An atomic operation on what the first argument points to, always in the strictest
@@ -15948,6 +15964,11 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         // (std::source_location's is the whole signature, as in __PRETTY_FUNCTION__; none at namespace scope.)
         if (wants_record && (p->decls.data[e->fn].kind == DeclKind::Function || e->site_class != 0)) {
             if (e->site_class == 0 && e->lambda_number == 0) signature = pretty_function_text(s, e->fn, e->inst, e->scratch);
+            if (e->site_class == 0 && e->lambda_number != 0) {
+                Typer body = e->lambda_body != nullptr ? *e->lambda_body : e->typer;
+                signature = lambda_pretty_function_text(&body, e->scratch);
+            }
+            if (e->site_class != 0) signature = implicit_constructor_text(s, e->site_class, e->site_inst, e->scratch);
             if (signature.len == 0) return fail(e, "the name of a function for a std::source_location");
         }
         if (signature.len != 0) file = signature;
@@ -16252,6 +16273,13 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         use_intrinsic(e, "void @llvm.va_end.p0(ptr)");
         ensure_block(e);
         putf(e->out, "  call void @llvm.va_end.p0(ptr %.*s)\n", S(list.text));
+        return v;
+    }
+    if (!e->coroutine && ((str_eq(name, str_lit("__builtin_coro_id")) && argc == 4) || (str_eq(name, str_lit("__builtin_coro_alloc")) && argc == 0))) {
+        // (What a coroutine's own frame is asked for by: outside one clang generates nothing for them.)
+        v.type = str_eq(name, str_lit("__builtin_coro_id")) ? type_pointer(s, type_builtin(s, Builtin::Void)) : type_builtin(s, Builtin::Bool);
+        v.scalar = scalar_of(s, v.type);
+        v.text = v.scalar.kind == kPointer ? str_lit("null") : str_lit("false");
         return v;
     }
     if ((str_eq(name, str_lit("__builtin_coro_resume")) || str_eq(name, str_lit("__builtin_coro_destroy")) || str_eq(name, str_lit("__builtin_coro_done"))) && argc == 1) {
@@ -19213,7 +19241,8 @@ bool takes_elided(Emit* e, u32 item, QualType type) {
     const Parser* p = s->p;
     if (p->nodes.data[item].kind == NodeKind::InitList || p->nodes.data[item].kind == NodeKind::Designator) return false;
     const RecordLayout* layout = plain_layout(s, type);
-    if (layout == nullptr || (layout->flags & (kLayoutUserCtor | kLayoutPolymorphic)) || layout->vbase_count != 0) return false;
+    if (layout == nullptr || (layout->flags & kLayoutPolymorphic) || layout->vbase_count != 0) return false;
+    if ((layout->flags & kLayoutUserCtor) && !aggregate_declaring_constructors(s, type)) return false;
     // (A union takes one of them, for its first member: "{ 5, 6 }" for "struct { union { float
     // a; int b; }; float c; }".)
     if ((layout->flags & kLayoutUnion) && layout->field_count == 0) return false;
@@ -20046,7 +20075,7 @@ bool default_does_nothing(Emit* e, QualType type, u32 depth) {
 static u32 part_site(Emit* e, const RecordLayout& layout, bool* implicit) {
     const Parser* p = e->s->p;
     if (e->list_site != 0) return e->list_site;
-    const u32 cls = layout.name_decl != 0 ? layout.name_decl : layout.decl;
+    const u32 cls = layout.name_decl != 0 && !(p->decls.data[layout.decl].flags & kDeclSpecialization) ? layout.name_decl : layout.decl;
     if (e->fn != 0 && p->decls.data[e->fn].name == kNameConstructor && p->scopes.data[p->decls.data[e->fn].scope].owner == cls) return p->decls.data[e->fn].tok;
     *implicit = cls != 0;
     return cls != 0 ? implicit_constructor_token(e->s, layout) : 0;
@@ -20124,13 +20153,17 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     // closing brace, or the constructor, as clang has it.)
     const u32 site_before = e->call_site;
     const u32 class_before = e->site_class;
+    const u32 inst_before = e->site_inst;
     const u32 object_before = e->object_site;
     if (e->call_site == 0) {
         bool implicit = false;
         e->object_site = part_site(e, *layout, &implicit);
         if (fd.init != 0) {
             e->call_site = e->object_site;
-            if (implicit) e->site_class = layout->name_decl != 0 ? layout->name_decl : layout->decl;
+            if (implicit) {
+                e->site_class = layout->name_decl != 0 ? layout->name_decl : layout->decl;
+                e->site_inst = layout->inst;
+            }
         }
     }
     if (fd.init != 0) {
@@ -20153,6 +20186,7 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     e->this_at = at_before;
     e->call_site = site_before;
     e->site_class = class_before;
+    e->site_inst = inst_before;
     e->object_site = object_before;
 }
 
@@ -22763,13 +22797,13 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
     const u32 parts = e->part_count;
     e->co_node = node;
     if (e->m->unwind && e->eh_region_count != 0 && parts < kMaxParts) {
-        e->part_at[parts] = Str{};
-        e->part_type[parts] = 0;
-        e->part_kind[parts] = kPartFrame;
-        e->part_held[parts] = Str{};
-        e->part_clean[parts] = given_alive;
-        e->part_eh_out[parts] = 0;
-        e->part_region[e->part_count++] = e->eh_region_count - 1;
+        e->stacks.part_at[parts] = Str{};
+        e->stacks.part_type[parts] = 0;
+        e->stacks.part_kind[parts] = kPartFrame;
+        e->stacks.part_held[parts] = Str{};
+        e->stacks.part_clean[parts] = given_alive;
+        e->stacks.part_eh_out[parts] = 0;
+        e->stacks.part_region[e->part_count++] = e->eh_region_count - 1;
         eh_mark(e);
     }
     CoRamp ramp = {};
@@ -23079,8 +23113,8 @@ static Val expr_here(Emit* e, u32 node) {
             }
             // Of an expression the evaluator does not follow (a string literal): its type's size.
             Expr operand = n.first != 0 && p->nodes.data[n.first].kind != NodeKind::Type ? body_expr(&e->typer, n.first) : Expr{};
-            if (p->lang_c && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Type) {
-                // (Or of a type, "sizeof (c)" of C's "typedef int c[i + 2];".)
+            if (n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Type) {
+                // (Or of a type, "sizeof (c)" of "typedef int c[i + 2];".)
                 const Node tn = p->nodes.data[n.first];
                 operand.type = read_type_id(s, tn.tok, tn.extra, e->typer.env);
                 if (operand.type != 0 && is_unresolved(s, operand.type)) operand.type = 0;
@@ -25057,6 +25091,47 @@ void params_variable_bounds(Emit* e, const u32* params, u32 count) {
     }
 }
 
+// The count of the bound at `node`: as it was kept where its array was declared, or for a type written in a
+// parameter, "int (*)[width]", evaluated here.
+static Str bound_count(Emit* e, u32 node) {
+    for (u32 i = 0; i < e->variable_count; ++i) {
+        if (e->variable_bounds[i] == node) return e->variable_counts[i];
+    }
+    Val bound = rvalue(e, node);
+    if (e->why != nullptr || bound.scalar.kind != kInt) {
+        fail(e, "a variable-length array whose bound is not an integer");
+        return Str{};
+    }
+    return to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
+}
+
+// The variable bounds of `type`'s array levels, outermost first, each evaluated here and kept for
+// variable_bytes. One already kept (a typedef's, when what is declared by it is made) is not again.
+static void evaluate_bounds(Emit* e, QualType type) {
+    Sema* s = e->s;
+    for (QualType level = type; contains_variable_array(s, level) && e->why == nullptr; level = canonical_type(s, level).a) {
+        const Type lc = canonical_type(s, level);
+        if (!(lc.flags & kTypeVariable)) continue;
+        bool kept = false;
+        for (u32 i = 0; i < e->variable_count; ++i) kept = kept || e->variable_bounds[i] == lc.b;
+        if (kept) continue;
+        Val bound = rvalue(e, lc.b);
+        if (e->why != nullptr) return;
+        if (bound.scalar.kind != kInt) {
+            fail(e, "a variable-length array whose bound is not an integer");
+            return;
+        }
+        Str count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
+        if (e->why != nullptr) return;
+        if (e->variable_count >= 32) {
+            fail(e, "too many variable-length array bounds");
+            return;
+        }
+        e->variable_bounds[e->variable_count] = lc.b;
+        e->variable_counts[e->variable_count++] = count;
+    }
+}
+
 // A C variable-length array, "unsigned bits[n];": its bound is evaluated and its elements are
 // allocated where it is declared, on the stack as it was before, which is restored when its block
 // is left (as clang does: llvm.stacksave, a dynamic alloca, llvm.stackrestore).
@@ -25079,24 +25154,8 @@ void variable_array(Emit* e, u32 decl, QualType type) {
     if (!is_variable_array(s, type) || contains_variable_array(s, element)) {
         // "double work[x][y][z]": every bound is evaluated here, outermost first, and the whole is one allocation of
         // bytes (a subscript steps by the size of one element, variable_bytes, from the bounds kept here).
-        for (QualType level = type; contains_variable_array(s, level) && e->why == nullptr; level = canonical_type(s, level).a) {
-            const Type lc = canonical_type(s, level);
-            if (!(lc.flags & kTypeVariable)) continue;
-            Val bound = rvalue(e, lc.b);
-            if (e->why != nullptr) return;
-            if (bound.scalar.kind != kInt) {
-                fail(e, "a variable-length array whose bound is not an integer");
-                return;
-            }
-            Str count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
-            if (e->why != nullptr) return;
-            if (e->variable_count >= 32) {
-                fail(e, "too many variable-length array bounds");
-                return;
-            }
-            e->variable_bounds[e->variable_count] = lc.b;
-            e->variable_counts[e->variable_count++] = count;
-        }
+        evaluate_bounds(e, type);
+        if (e->why != nullptr) return;
         Str total = variable_bytes(e, type, 0);
         if (e->why != nullptr) return;
         if (total.len == 0) {
@@ -25126,14 +25185,12 @@ void variable_array(Emit* e, u32 decl, QualType type) {
     std::memcpy(kept, element_type.data, element_type.len);
     element_type = Str{kept, element_type.len};
     arena_reset_to(e->out, at);
-    Val bound = rvalue(e, c.b);
+    evaluate_bounds(e, type);
     if (e->why != nullptr) return;
-    if (bound.scalar.kind != kInt) {
-        fail(e, "a variable-length array whose bound is not an integer");
-        return;
+    Str count = {};
+    for (u32 i = 0; i < e->variable_count; ++i) {
+        if (e->variable_bounds[i] == c.b) count = e->variable_counts[i];
     }
-    Str count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
-    if (e->why != nullptr) return;
     flush_temps(e);
     ensure_block(e);
     // (The stack as it was, kept in a slot: the ways out of the block load it.)
@@ -25146,10 +25203,6 @@ void variable_array(Emit* e, u32 decl, QualType type) {
     note_address(e, 'v', decl, Str{}, 0);
     e->m->uses_stacksave = true;
     push_stack_restore(e, saved);
-    if (e->variable_count < 32) {
-        e->variable_bounds[e->variable_count] = c.b;
-        e->variable_counts[e->variable_count++] = count;
-    }
 }
 
 // The size in bytes of `type`, which is or holds a variable-length array, as an i64 computed
@@ -25182,6 +25235,12 @@ Str variable_bytes(Emit* e, QualType type, u32 depth) {
         if (e->variable_bounds[i] == c.b) count = e->variable_counts[i];
     }
     if (count.len == 0) {
+        // (In a lambda, a bound written outside it: evaluated where its array was declared, and not kept in the
+        // closure here.)
+        if (e->typer.lambda_count != 0 && s->p->nodes.data[c.b].tok < s->p->nodes.data[e->typer.lambdas[e->typer.lambda_count - 1]].tok) {
+            fail(e, "a lambda that takes the size of a variable-length array declared outside it");
+            return Str{};
+        }
         Val bound = rvalue(e, c.b);
         if (e->why != nullptr || bound.scalar.kind != kInt) return Str{};
         count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
@@ -26754,23 +26813,12 @@ void declaration_statement(Emit* e, const Node& n) {
             case DeclKind::Binding: break;  // given its address with its Decomposition
             case DeclKind::Param: break;  // a lambda's, in an operand not evaluated: "static_assert(... decltype([](const T&) {...}) ...)"
             case DeclKind::Typedef: {
-                // C's "typedef int c[i + 2];": its bound evaluated here, once, for "sizeof (c)".
-                QualType named = e->s->p->lang_c ? decl_type(e->s, decl, e->inst) : 0;
-                if (named == 0 || is_unresolved(e->s, named) || !is_variable_array(e->s, named)) break;
-                const Type c = canonical_type(e->s, named);
-                Val bound = rvalue(e, c.b);
-                if (e->why != nullptr) break;
-                if (bound.scalar.kind != kInt) {
-                    fail(e, "a variable-length array type whose bound is not an integer");
-                    break;
-                }
-                Str count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
-                if (e->why != nullptr) break;
+                // "typedef int c[i + 2];", "typedef int T[1][i];": each bound evaluated here, once, for
+                // "sizeof (c)" and for what is declared by the name.
+                QualType named = decl_type(e->s, decl, e->inst);
+                if (named == 0 || is_unresolved(e->s, named) || !contains_variable_array(e->s, named)) break;
+                evaluate_bounds(e, named);
                 flush_temps(e);
-                if (e->variable_count < 32) {
-                    e->variable_bounds[e->variable_count] = c.b;
-                    e->variable_counts[e->variable_count++] = count;
-                }
                 break;
             }
             case DeclKind::UsingDecl:
@@ -27139,7 +27187,19 @@ void range_for_statement(Emit* e, u32 node) {
     ensure_block(e);
     if (rf.is_array) {
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(over.text), S(it.text));
-        Str past = offset_address(e, over.text, rf.bound * step_bytes);
+        Str past = {};
+        if (contains_variable_array(s, rf.over.type)) {
+            // (Of a variable-length array: as many bytes as it was made with.)
+            const Str bytes = variable_bytes(e, rf.over.type, 0);
+            if (bytes.len == 0) {
+                fail(e, "a range-based for over a variable-length array whose size is not known");
+                return;
+            }
+            past = temp_name(e);
+            putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(past), S(over.text), S(bytes));
+        } else {
+            past = offset_address(e, over.text, rf.bound * step_bytes);
+        }
         putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(past), S(end.text));
     } else {
         // (A class that is an iterator is ended with the loop, if it has anything to end. A
@@ -27452,13 +27512,16 @@ static u32 cons_add(char* buf, u32 len, const char* fmt, ...) {
     return added < 0 ? len : len + static_cast<u32>(added) > 255 ? 255 : len + static_cast<u32>(added);
 }
 
+static void label_or_goto(Emit* e, const Node& n);
+
 void gnu_asm(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
     u32 end = n.extra != 0 ? n.extra : static_cast<u32>(p->toks.count);
     u32 tok = n.tok + 1;
-    while (kw_at(s, tok) == Kw::volatile_ || kw_at(s, tok) == Kw::inline_) ++tok;
+    bool jumps = false;  // "asm goto": it may go on at one of the labels of its fifth part
+    for (; kw_at(s, tok) == Kw::volatile_ || kw_at(s, tok) == Kw::inline_ || kw_at(s, tok) == Kw::goto_; ++tok) jumps = jumps || kw_at(s, tok) == Kw::goto_;
     if (!tok_is(s, tok, Tok::LParen)) {
         fail(e, "assembly in braces");
         return;
@@ -27488,6 +27551,8 @@ void gnu_asm(Emit* e, u32 node) {
     u32 operand_count = 0;
     Str clobbers[16] = {};
     u32 clobber_count = 0;
+    u32 labels[16] = {};  // the tokens that name them
+    u32 label_count = 0;
     u32 section = 0;
     while (tok < end && !tok_is(s, tok, Tok::RParen)) {
         if (tok_is(s, tok, Tok::Colon) || tok_is(s, tok, Tok::ColonColon)) {
@@ -27500,6 +27565,14 @@ void gnu_asm(Emit* e, u32 node) {
             continue;
         }
         u32 name = 0;
+        if (jumps && section == 4 && tok_at(s, tok).kind == Tok::Identifier) {
+            if (label_count == 16) {
+                fail(e, "assembly with this many labels");
+                return;
+            }
+            labels[label_count++] = tok++;
+            continue;
+        }
         if (tok_is(s, tok, Tok::LSquare)) {
             // "[name]" "constraint" (expression): the text may say "%[name]" for it.
             if (section == 0 || section > 2 || tok + 2 >= end || tok_at(s, tok + 1).kind != Tok::Identifier || !tok_is(s, tok + 2, Tok::RSquare) ||
@@ -27576,11 +27649,15 @@ void gnu_asm(Emit* e, u32 node) {
         bool equal = c.len != 0 && c.data[0] == '=';
         Str letters = plus || equal ? Str{c.data + 1, c.len - 1} : c;
         while (letters.len != 0 && letters.data[0] == '&') letters = Str{letters.data + 1, letters.len - 1};
+        // (Of alternatives, "m,r", the first of each operand's: a set that goes together.)
+        for (u64 k = 0; k < letters.len; ++k) {
+            if (letters.data[k] == ',') letters.len = k;
+        }
         bool reg = true;
         bool digits = !is_output[i];
         for (u64 k = 0; k < letters.len; ++k) {
             char l = letters.data[k];
-            if (l != 'r' && l != 'm' && l != 'g' && l != 'q' && l != 'x' && l != 'i' && l != 'n') reg = false;
+            if (l != 'r' && l != 'm' && l != 'g' && l != 'q' && l != 'x' && l != 'i' && l != 'n' && l != 'o') reg = false;
             if (l < '0' || l > '9') digits = false;
         }
         // (An input tied to a named output, "[name]": as its number.)
@@ -27624,6 +27701,10 @@ void gnu_asm(Emit* e, u32 node) {
         if (is_output[i]) {
             Val place = expr(e, children[i]);
             if (e->why != nullptr) return;
+            // (One no register holds, a class "+rm": in memory, where it may be.)
+            if (!memory && place.is_lvalue && (place.scalar.kind == kNone || place.scalar.kind == kVoid)) {
+                for (u64 k = 0; k < letters.len; ++k) memory = memory || letters.data[k] == 'm';
+            }
             if (memory) {
                 u64 size = 0;
                 u32 align = 0;
@@ -27660,7 +27741,11 @@ void gnu_asm(Emit* e, u32 node) {
             continue;
         }
         if (memory) {
+            // (Its object is wanted, "m" (D) of a constant: not its value.)
+            const u32 outer_place = e->place_of;
+            e->place_of = place_root(e->s->p, children[i]);
             Val place = expr(e, children[i]);
+            e->place_of = outer_place;
             if (e->why != nullptr) return;
             u64 size = 0;
             u32 align = 0;
@@ -27712,6 +27797,19 @@ void gnu_asm(Emit* e, u32 node) {
         }
         first = false;
     }
+    if (jumps) {
+        // (Its ways out come before what it clobbers. One with outputs, or whose text names a label, "%l", is left.)
+        bool named = false;
+        for (u64 i = 0; i + 1 < text.len; ++i) named = named || (text.data[i] == '%' && text.data[i + 1] == 'l');
+        if (output_operands != 0 || named || label_count == 0) {
+            fail(e, "an asm goto of this kind");
+            return;
+        }
+        for (u32 i = 0; i < label_count; ++i) {
+            clen = cons_add(cbuf, clen, "%s!i", first ? "" : ",");
+            first = false;
+        }
+    }
     for (u32 i = 0; i < clobber_count; ++i) {
         Str c = clobbers[i];
         if (str_eq(c, str_lit("cc"))) continue;  // (the flags, clobbered always)
@@ -27737,7 +27835,7 @@ void gnu_asm(Emit* e, u32 node) {
         result = temp_name(e);
         putf(e->out, "  %.*s = call %.*s asm sideeffect \"", S(result), S(shape));
     } else {
-        put(e->out, str_lit("  call void asm sideeffect \""));
+        put(e->out, jumps ? str_lit("  callbr void asm sideeffect \"") : str_lit("  call void asm sideeffect \""));
     }
     for (u64 i = 0; i < text.len; ++i) {
         char c = text.data[i];
@@ -27809,6 +27907,24 @@ void gnu_asm(Emit* e, u32 node) {
         comma = true;
     }
     put(e->out, str_lit(")\n"));
+    if (jumps) {
+        // Each way out is a block that goes to its label as "goto" does.
+        const u32 on = e->labels++;
+        const u32 from = e->labels;
+        e->labels += label_count;
+        putf(e->out, "      to label %%L%u [", on);
+        for (u32 i = 0; i < label_count; ++i) putf(e->out, "%slabel %%L%u", i != 0 ? ", " : "", from + i);
+        put(e->out, str_lit("]\n"));
+        e->terminated = true;
+        for (u32 i = 0; i < label_count && e->why == nullptr; ++i) {
+            begin_block(e, from + i);
+            Node jump = {};
+            jump.kind = NodeKind::Goto;
+            jump.extra = labels[i];
+            label_or_goto(e, jump);
+        }
+        begin_block(e, on);
+    }
     for (u32 k = 0; k < outputs; ++k) {
         Val made = {};
         made.text = result;
@@ -30568,6 +30684,31 @@ static bool scanned_depends(Emit* e, u32 lambda, u32 tok, u32 end) {
 
 // The variables the lambda at `lambda` names from around it, found in its body (and in the
 // bodies of the lambdas inside it, which capture from it what they capture from further out).
+void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth);
+
+// What the lambda at `lambda` captures for the variable bounds of `type`, an array type written in its body.
+static void capture_bounds(Emit* e, u32 lambda, QualType type, u32 first, u32 depth) {
+    Sema* s = e->s;
+    for (QualType level = type; level != 0 && !is_unresolved(s, level) && contains_variable_array(s, level) && e->why == nullptr; level = canonical_type(s, level).a) {
+        const Type lc = canonical_type(s, level);
+        if (!(lc.flags & kTypeVariable)) continue;
+        // (One written in the lambda is evaluated there, from what it names. One from outside was evaluated
+        // where it is written: the closure holds how many there were.)
+        const Parser* p = s->p;
+        if (p->nodes.data[lc.b].tok >= p->nodes.data[lambda].tok) {
+            find_captures(e, lambda, lc.b, first, depth + 1);
+            continue;
+        }
+        bool held = false;
+        for (u32 i = first; i < e->m->captures.count; ++i) held = held || e->m->captures.data[i].bound == lc.b;
+        if (held) continue;
+        Capture c = {};
+        c.bound = lc.b;
+        c.type = type_builtin(s, Builtin::ULongLong);
+        e->m->captures.push(c);
+    }
+}
+
 void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -30579,7 +30720,18 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     node = past_case_labels(p, node);
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Lambda) list_captures(e, lambda, node, first, depth);
-    // (An operand that is not evaluated captures nothing, "sizeof(t)".)
+    // (An operand that is not evaluated captures nothing, "sizeof(t)". A variable-length array type's bounds are
+    // evaluated, "sizeof(int[n])".)
+    if (n.kind == NodeKind::Sizeof && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Type) {
+        const Node& of = p->nodes.data[n.first];
+        capture_bounds(e, lambda, read_type_id(s, of.tok, of.extra, e->typer.env), first, depth);
+    }
+    if (n.kind == NodeKind::Sizeof && n.first != 0 && p->nodes.data[n.first].kind != NodeKind::Type) {
+        const u32 outside = typed_inside_begin(e, lambda);
+        const QualType of = body_expr(&e->typer, n.first).type;
+        e->typer.lambda_count = outside;
+        capture_bounds(e, lambda, of != 0 && !is_unresolved(s, of) && is_reference(s, of) ? canonical_type(s, of).a : of, first, depth);
+    }
     if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Noexcept) return;
     if (n.kind == NodeKind::Name && n.ref != 0) {
         e->capture_named = n.tok;
@@ -30683,6 +30835,8 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         // The variables it declares: what their initializers name.
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
             const Decl& d = p->decls.data[decl];
+            // ("int a[n];" and "typedef int T[n];" in the lambda.)
+            if (d.kind == DeclKind::Var || d.kind == DeclKind::Typedef) capture_bounds(e, lambda, decl_type(s, decl, e->typer.body_inst), first, depth);
             const DeclSyntax* spelled = d.kind == DeclKind::Var && d.init != 0 ? syntax_or_null(s, decl) : nullptr;
             bool may_refer = d.kind == DeclKind::Var && d.init != 0 && (tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp));
             for (u32 at = spelled != nullptr ? spelled->spec_first : 0; spelled != nullptr && at < spelled->spec_end; ++at) may_refer = may_refer || kw_at(s, at) == Kw::decltype_;
@@ -30931,6 +31085,7 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
         Val bits = {};
         c.bits = c.by_ref && !c.is_init && binding_bits(e, decl, &bits);
         e->m->captures.push(c);
+        if (!is_init) capture_bounds(e, lambda, c.type, first, depth);
     }
 }
 
@@ -31786,6 +31941,13 @@ Val lambda_expr(Emit* e, u32 node) {
         Scalar sc = scalar_of(s, c.type);
         u32 size = 0;
         u32 align = 1;
+        if (c.bound != 0) {
+            const Str held = bound_count(e, c.bound);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(held), S(field));
+            continue;
+        }
         if (c.is_init) {
             u32 init = p->decls.data[c.decl].init;
             PackUse use = {};
@@ -32393,6 +32555,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         }
         putf(e->out, " @\"lambda.%u\"(ptr %%closure", info.number);
         e->lambda_number = info.number + 1;
+        e->lambda_body = nullptr;
         if (result.how == kPassAddress) putf(e->out, ", ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
         u32 params[kMaxCallArgs] = {};
         Passing passed[kMaxCallArgs] = {};
@@ -32496,6 +32659,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 break;
             }
             const Capture& c = m->captures.data[info.first_capture + i];
+            if (c.bound != 0) continue;
             if (c.element != 0) {
                 // (An element of the enclosing function's parameter pack: its slot is as that
                 // function's is, and holds the address of the closure's copy or of the element.)
@@ -32578,6 +32742,18 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             }
             putf(e->out, "  %%c%u = getelementptr inbounds i8, ptr %%closure, i64 %u\n", i, c.offset);
             note_address(e, 'c', i, str_lit("%closure"), c.offset);
+            if (c.bound != 0) {
+                char* held = static_cast<char*>(arena_push(e->scratch, 16, 1));
+                const int length = std::snprintf(held, 16, "%%b%u", i);
+                putf(e->out, "  %%b%u = load i64, ptr %%c%u, align 8\n", i, i);
+                if (e->variable_count == 32) {
+                    fail(e, "too many variable-length array bounds");
+                    break;
+                }
+                e->variable_bounds[e->variable_count] = c.bound;
+                e->variable_counts[e->variable_count++] = Str{held, static_cast<u64>(length)};
+                continue;
+            }
             if (c.by_ref || (!c.is_init && canonical_type(s, c.type).kind == TypeKind::Function)) {  // (a copy of a reference to a function holds its address)
                 putf(e->out, "  %%r%u = load ptr, ptr %%c%u, align 8\n  store ptr %%r%u, ptr %%v%u, align 8\n", i, i, i, slot);
             } else {
@@ -39645,13 +39821,13 @@ static u32 eh_target_now(Emit* e) {
     // a function may have a few thousand temporaries in one expression, Slate's.)
     // (A constructor's parts are newer than its parameters and older than its body's variables.)
     for (u32 i = r.base_clean, part = 0; e->why == nullptr;) {
-        while (part < e->part_count && e->part_region[part] != e->eh_region_count - 1) ++part;
-        if (part < e->part_count && (e->part_clean[part] <= i || i >= e->clean_count)) {
-            if (e->part_eh_out[part] == 0 || e->part_eh_in[part] != code) {
-                e->part_eh_in[part] = code;
-                e->part_eh_out[part] = eh_node(e, e->part_at[part], Str{}, e->part_held[part], e->part_type[part], r.pad, code, e->part_kind[part]);
+        while (part < e->part_count && e->stacks.part_region[part] != e->eh_region_count - 1) ++part;
+        if (part < e->part_count && (e->stacks.part_clean[part] <= i || i >= e->clean_count)) {
+            if (e->stacks.part_eh_out[part] == 0 || e->stacks.part_eh_in[part] != code) {
+                e->stacks.part_eh_in[part] = code;
+                e->stacks.part_eh_out[part] = eh_node(e, e->stacks.part_at[part], Str{}, e->stacks.part_held[part], e->stacks.part_type[part], r.pad, code, e->stacks.part_kind[part]);
             }
-            code = e->part_eh_out[part++];
+            code = e->stacks.part_eh_out[part++];
             continue;
         }
         if (i >= e->clean_count) break;
@@ -39698,12 +39874,13 @@ void eh_part(Emit* e, Str at, QualType type, u8 kind, u64 offset) {
         fail(e, "this many members with destructors");
         return;
     }
-    e->part_at[e->part_count] = at;
-    e->part_type[e->part_count] = type;
-    e->part_kind[e->part_count] = kind;
-    e->part_held[e->part_count] = kind == kPartVirtual ? kept_text(e, "%llu", static_cast<unsigned long long>(offset)) : Str{};
-    e->part_clean[e->part_count] = e->clean_count;
-    e->part_region[e->part_count++] = e->eh_region_count - 1;
+    e->stacks.part_eh_out[e->part_count] = 0;
+    e->stacks.part_at[e->part_count] = at;
+    e->stacks.part_type[e->part_count] = type;
+    e->stacks.part_kind[e->part_count] = kind;
+    e->stacks.part_held[e->part_count] = kind == kPartVirtual ? kept_text(e, "%llu", static_cast<unsigned long long>(offset)) : Str{};
+    e->stacks.part_clean[e->part_count] = e->clean_count;
+    e->stacks.part_region[e->part_count++] = e->eh_region_count - 1;
     eh_mark(e);
 }
 
@@ -39739,7 +39916,7 @@ static bool eh_push(Emit* e, u32 pad, u32 next) {
 static void eh_pop(Emit* e) {
     if (e->eh_region_count > 1) --e->eh_region_count;
     // (A constructor's parts made in the try are destroyed before its handlers run.)
-    while (e->part_count != 0 && e->part_region[e->part_count - 1] >= e->eh_region_count) --e->part_count;
+    while (e->part_count != 0 && e->stacks.part_region[e->part_count - 1] >= e->eh_region_count) --e->part_count;
     eh_mark(e);
 }
 
@@ -41361,6 +41538,24 @@ static void declare_once(Arena* out, Module* m, Str text) {
     putf(out, "declare %.*s\n\n", S(text));
 }
 
+// What is made because something else asks for it: how long the chain is that each came by, by its place in the module's lists.
+// (A function, a class's table, a deleting destructor and a copy made for a class can each ask for the next.)
+struct AskedDepths {
+    Array<u32> wanted;
+    Array<u32> tables;
+    Array<u32> deleters;
+    Array<u32> specials;
+};
+UC_ASSERT_PLAIN_DATA(AskedDepths);
+
+// Those asked for since the last call, `depth` deep.
+static void note_asked(const Module* m, AskedDepths* depths, u32 depth) {
+    while (depths->wanted.count < m->wanted.count) depths->wanted.push(depth);
+    while (depths->tables.count < m->tables.count) depths->tables.push(depth);
+    while (depths->deleters.count < m->deleters.count) depths->deleters.push(depth);
+    while (depths->specials.count < m->specials.count) depths->specials.push(depth);
+}
+
 Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOptions options) {
     const Parser* p = s->p;
     u64 start = arena_pos(out);
@@ -41673,34 +41868,46 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     // The functions asked for, and the tables of the classes objects were made of; a table
     // asks for its functions, and a function may make objects of more classes.
     u32 wanted_done = 0;
-    Array<u32> wanted_depth = {};  // by place in m->wanted
-    wanted_depth.init(scratch, 64);
+    AskedDepths depths = {};
+    depths.wanted.init(scratch, 64);
+    depths.tables.init(scratch, 64);
+    depths.deleters.init(scratch, 64);
+    depths.specials.init(scratch, 64);
     u32 tables_done = 0;
     u32 deleters_done = 0;
     u32 ends_done = 0;
     u32 specials_done = 0;
     u32 deferred_done = 0;
+    u32 round_generated = ~0u;  // what there was when the last round of those tried again began
+    u32 round_lambdas = ~0u;
     u32 used_scanned = 0;
     u32 insts_scanned = 0;
     for (;;) {
         while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count ||
                specials_done < m->specials.count) {
+            note_asked(m, &depths, 0);
             for (; specials_done < m->specials.count; ++specials_done) {
                 emit_special(m, m->specials.data[specials_done], m->special_kinds.data[specials_done], m->special_decls.data[specials_done], false, stats, false);
+                note_asked(m, &depths, depths.specials.data[specials_done] + 1);
             }
-            for (; deleters_done < m->deleters.count; ++deleters_done) emit_deleter(m, m->deleters.data[deleters_done]);
+            for (; deleters_done < m->deleters.count; ++deleters_done) {
+                emit_deleter(m, m->deleters.data[deleters_done]);
+                note_asked(m, &depths, depths.deleters.data[deleters_done] + 1);
+            }
             for (; ends_done < m->static_end_names.count; ++ends_done) emit_static_end(m, ends_done);
+            note_asked(m, &depths, 0);
             for (; wanted_done < m->wanted.count; ++wanted_done) {
                 Entity wanted = m->wanted.data[wanted_done];
-                // (How many asked for it in a chain: those it asks for are one deeper.)
-                while (wanted_depth.count < wanted_done + 1) wanted_depth.push(0);
-                u32 depth = wanted_depth.data[wanted_done];
+                const u32 depth = depths.wanted.data[wanted_done];
                 m->too_deep = depth > 1024;
                 emit_one(m, wanted.decl, wanted.inst, stats);
                 m->too_deep = false;
-                while (wanted_depth.count < m->wanted.count) wanted_depth.push(depth + 1);
+                note_asked(m, &depths, depth + 1);
             }
-            for (; tables_done < m->tables.count; ++tables_done) emit_table(m, m->tables.data[tables_done]);
+            for (; tables_done < m->tables.count; ++tables_done) {
+                emit_table(m, m->tables.data[tables_done]);
+                note_asked(m, &depths, depths.tables.data[tables_done] + 1);
+            }
         }
         // Inline copies and moves defaulted outside their class that were called, "inline
         // X::X(const X&) = default;": generated as the class's own are, linkonce_odr.
@@ -41728,10 +41935,14 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         u32 generated_before = stats->generated;
         const u32 lambdas_before = m->lambda_order.count + m->lambdas.count;
         u32 end = m->deferred.count;
+        // (A round that asks for functions but had none of them, nor of the round before, generated: the next would do the same without end.)
+        const bool stuck = generated_before == round_generated && lambdas_before == round_lambdas;
+        round_generated = generated_before;
+        round_lambdas = lambdas_before;
         for (; deferred_done < end; ++deferred_done) emit_one(m, m->deferred.data[deferred_done].decl, m->deferred.data[deferred_done].inst, stats);
         // (One that asked for the function its closure is written in, not generated yet, waits
         // for that one.)
-        if (stats->generated == generated_before && m->lambda_order.count + m->lambdas.count == lambdas_before && wanted_done == m->wanted.count) {
+        if (stats->generated == generated_before && m->lambda_order.count + m->lambdas.count == lambdas_before && (wanted_done == m->wanted.count || stuck)) {
             m->no_deferring = true;
             for (u32 i = deferred_done; i < m->deferred.count; ++i) emit_one(m, m->deferred.data[i].decl, m->deferred.data[i].inst, stats);
             deferred_done = m->deferred.count;

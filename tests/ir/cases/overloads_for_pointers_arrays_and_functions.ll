@@ -425,11 +425,11 @@ L105:
   br label %L106
 L106:
   %t191 = call i32 @"??$ne1_picks@A6AXXZ@@YAHXZ"()
-  %t192 = icmp eq i32 %t191, 1
+  %t192 = icmp eq i32 %t191, 0
   br i1 %t192, label %L107, label %L108
 L107:
   %t193 = call i32 @"??$ne1_picks@A6AXX_E@@YAHXZ"()
-  %t194 = icmp eq i32 %t193, 1
+  %t194 = icmp eq i32 %t193, 0
   br label %L108
 L108:
   %t195 = phi i1 [ false, %L106 ], [ %t194, %L107 ]
@@ -442,11 +442,11 @@ L109:
   br label %L110
 L110:
   %t199 = call i32 @"??$ne2_picks@A6AXXZ@@YAHXZ"()
-  %t200 = icmp eq i32 %t199, 1
+  %t200 = icmp eq i32 %t199, 0
   br i1 %t200, label %L111, label %L112
 L111:
   %t201 = call i32 @"??$ne2_picks@A6AXX_E@@YAHXZ"()
-  %t202 = icmp eq i32 %t201, 1
+  %t202 = icmp eq i32 %t201, 0
   br label %L112
 L112:
   %t203 = phi i1 [ false, %L110 ], [ %t202, %L111 ]
@@ -459,7 +459,7 @@ L113:
   br label %L114
 L114:
   %t207 = call i32 @"??$ne3_picks@A6AXXZ@@YAHXZ"()
-  %t208 = icmp eq i32 %t207, 1
+  %t208 = icmp eq i32 %t207, 0
   br i1 %t208, label %L115, label %L116
 L115:
   %t209 = call i32 @"??$ne3_picks@A6AXX_E@@YAHXZ"()
@@ -493,7 +493,7 @@ L121:
   br label %L122
 L122:
   %t223 = call i32 @"??$ne5_picks@A6AXXZ@@YAHXZ"()
-  %t224 = icmp eq i32 %t223, 0
+  %t224 = icmp eq i32 %t223, 2
   br i1 %t224, label %L123, label %L124
 L123:
   %t225 = call i32 @"??$ne5_picks@A6AXX_E@@YAHXZ"()
@@ -531,7 +531,7 @@ L130:
   br i1 %t240, label %L131, label %L132
 L131:
   %t241 = call i32 @"??$ne7_picks@A6AXX_E@@YAHXZ"()
-  %t242 = icmp eq i32 %t241, 0
+  %t242 = icmp eq i32 %t241, 1
   br label %L132
 L132:
   %t243 = phi i1 [ false, %L130 ], [ %t242, %L131 ]
@@ -1781,40 +1781,35 @@ $"??$ar9_picks@AEAY121$$CBH@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$ne1_picks@A6AXXZ@@YAHXZ"() comdat {
 L0:
-  %t0 = trunc i64 1 to i32
-  ret i32 %t0
+  ret i32 0
 }
 
 $"??$ne1_picks@A6AXXZ@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$ne1_picks@A6AXX_E@@YAHXZ"() comdat {
 L0:
-  %t0 = trunc i64 1 to i32
-  ret i32 %t0
+  ret i32 0
 }
 
 $"??$ne1_picks@A6AXX_E@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$ne2_picks@A6AXXZ@@YAHXZ"() comdat {
 L0:
-  %t0 = trunc i64 1 to i32
-  ret i32 %t0
+  ret i32 0
 }
 
 $"??$ne2_picks@A6AXXZ@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$ne2_picks@A6AXX_E@@YAHXZ"() comdat {
 L0:
-  %t0 = trunc i64 1 to i32
-  ret i32 %t0
+  ret i32 0
 }
 
 $"??$ne2_picks@A6AXX_E@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$ne3_picks@A6AXXZ@@YAHXZ"() comdat {
 L0:
-  %t0 = trunc i64 1 to i32
-  ret i32 %t0
+  ret i32 0
 }
 
 $"??$ne3_picks@A6AXXZ@@YAHXZ" = comdat any
@@ -1845,7 +1840,8 @@ $"??$ne4_picks@A6AXX_E@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$ne5_picks@A6AXXZ@@YAHXZ"() comdat {
 L0:
-  ret i32 0
+  %t0 = trunc i64 2 to i32
+  ret i32 %t0
 }
 
 $"??$ne5_picks@A6AXXZ@@YAHXZ" = comdat any
@@ -1884,7 +1880,8 @@ $"??$ne7_picks@A6AXXZ@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$ne7_picks@A6AXX_E@@YAHXZ"() comdat {
 L0:
-  ret i32 0
+  %t0 = trunc i64 1 to i32
+  ret i32 %t0
 }
 
 $"??$ne7_picks@A6AXX_E@@YAHXZ" = comdat any

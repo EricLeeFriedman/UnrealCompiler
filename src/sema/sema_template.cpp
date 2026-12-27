@@ -1906,10 +1906,12 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                     }
                     if (slot >= 0 && !bind_slot(d, slot, bound)) return false;
                 }
+            } else if (at.flags & kTypeNoexceptParam) {
+                // (One of a template it is compared with, "noexcept(Z)", is taken by neither, as clang 20 has it; clang 18 has both take it.)
+                return false;
             }
-            // (A pattern that does not throw takes only a function type that does not; one that may, either. One of a template it is
-            // compared with, "noexcept(Z)", is taken by both, as clang has it.)
-            if ((pt.flags & kTypeNoexcept) && !(at.flags & (kTypeNoexcept | kTypeNoexceptParam))) return false;
+            // (A pattern that does not throw takes only a function type that does not; one that may, either.)
+            if ((pt.flags & kTypeNoexcept) && !(at.flags & kTypeNoexcept)) return false;
             // (The calling convention is part of the type: "R __vectorcall(A...)" and "R(A...)".)
             if ((pt.flags ^ at.flags) & kTypeVectorcall) return false;
             if (!deduce_type(d, pt.a, at.a, depth + 1)) return false;
@@ -2464,7 +2466,7 @@ bool type_is_told(Sema* s, QualType type, u32 depth) {
         case TypeKind::DependentArray: return t.b != 0 && type_is_told(s, t.a, depth + 1);
         case TypeKind::MemberPointer: return type_is_told(s, t.a, depth + 1) && type_is_told(s, t.b, depth + 1);
         case TypeKind::Function: {
-            bool told = !(t.flags & kTypeNoexceptParam) && type_is_told(s, t.a, depth + 1);
+            bool told = type_is_told(s, t.a, depth + 1);
             for (u32 i = 0; i < t.c && told; ++i) told = type_is_told(s, s->type_lists.data[t.b + i], depth + 1);
             return told;
         }
@@ -3202,7 +3204,12 @@ static int constraint_holds(Sema* s, u32 node, Env env, u32 depth) {
     Why why = Why::None;
     if (!eval_truth_node(s, node, env, &v, &why)) {
         // (An expression that cannot be formed with these arguments, "T{} + T{}" of a class with no "operator+", is not satisfied.)
-        return why == Why::Substitution || unevaluated_invalid(s, node, env) ? 0 : -1;
+        if (why == Why::Substitution || unevaluated_invalid(s, node, env)) return 0;
+        // (Nor one with a "decltype" that cannot, of a call with too many arguments.)
+        ++s->judged_operands;
+        const bool told = eval_truth_node(s, node, env, &v, &why);
+        --s->judged_operands;
+        if (!told) return why == Why::Substitution ? 0 : -1;
     }
     return v.bits != 0 ? 1 : 0;
 }
@@ -4304,7 +4311,9 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         // default. (Not where a guide is written for it, or the class is an alias's: those are not judged.)
         const Decl& td0 = p->decls.data[tmpl];
         const u32* written = p->names.find((u64{td0.scope} << 32) | kNameDeductionGuide);
-        if (written != nullptr && *written != 0) return false;
+        for (u32 g = written != nullptr ? *written : 0; g != 0; g = p->decls.data[g].prev_named) {
+            if (p->decls.data[g].target == td0.name) return false;
+        }
         Deduction none = {};
         deduction_begin(s, &none, tmpl);
         if (none.count == 0 || none.count >= kMaxParams) return false;
@@ -4455,6 +4464,16 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
 int requires_clause_holds(Sema* s, u32 tok, Env env) { return clause_holds(s, tok, env); }
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst) { return clause_holds(s, trailing_requires(s, fn), Env{inst, fn}); }
 bool has_trailing_requires(const Sema* s, u32 fn) { return trailing_requires(s, fn) != 0; }
+
+// Whether a function template has constraints: a concept for a parameter, or a requires-clause in its head or after its declarator.
+bool function_template_constrained(const Sema* s, u32 tmpl) {
+    const Parser* p = s->p;
+    if (has_requires(s, tmpl) || (p->decls.data[tmpl].target != 0 && has_trailing_requires(s, p->decls.data[tmpl].target))) return true;
+    for (u32 c = p->decls.data[tmpl].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::TemplateTypeParam && is_constrained_param(s, c)) return true;
+    }
+    return false;
+}
 
 // Whether the tokens from `a` and from `b`, `n` of each, are the same.
 static bool same_tokens(Sema* s, u32 a, u32 b, u32 n) {
@@ -6509,6 +6528,19 @@ static bool whole_class_asked(Sema* s, u32 node, Env env) {
     return c.kind == TypeKind::Record && class_pattern(s, c.a, c.d, &def, &member_inst, &why) && def != 0;
 }
 
+// Whether the default argument of the value parameter `param`, whose type is `type` here, certainly gives no value of it: "T = 1" of
+// a T that is void, a class or a pointer.
+static bool default_value_refused(Sema* s, u32 param, QualType type, Env env) {
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) return true;
+    const u32 init = s->p->decls.data[param].init;
+    // (A number for a number: number_fits.)
+    if (c.kind == TypeKind::Builtin || s->p->nodes.data[init].kind == NodeKind::InitList) return false;
+    bool invalid = false;
+    const Expr given = unevaluated_expr(s, init, env, &invalid);
+    return invalid || (given.type != 0 && !is_unresolved(s, given.type) && expr_converts(s, given, type) == 0);
+}
+
 // The default arguments of the template's parameters nothing was deduced for (a pack nothing
 // was deduced for is empty): 1, or 0 where one has none or its substitution fails, -1 where it
 // is not known.
@@ -6563,6 +6595,7 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
                     raw.reserved = kArgBraced;
                     raw.value = u64{pd.init} | (u64{env.inst} << 32);
                 } else if (!closure_value_arg(s, pd.init, env, &raw) && !object_value_arg(s, pd.init, env, &raw)) {
+                    if (!is_unresolved(s, value_type) && default_value_refused(s, param, value_type, env)) return 0;
                     if (!eval_arg_node(s, pd.init, env, &v, &w)) return w == Why::Substitution ? 0 : -1;
                     if (v.object != 0) return -1;
                     raw = arg_of_value(s, v);
@@ -6574,6 +6607,7 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
                 continue;
             }
             if (is_unresolved(s, value_type)) return unresolved_why(s, value_type) == Why::Substitution ? 0 : -1;
+            if (default_value_refused(s, param, value_type, env)) return 0;
             Value v = {};
             Why w = Why::None;
             if (s->only_checking && pd.name == 0 && whole_class_asked(s, pd.init, env)) {
@@ -6587,8 +6621,12 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
                 if (!floating_arg(s, value_type, arg_of_value(s, v), &d->slots[i])) return -1;
                 continue;
             } else if (!(canonical_type(s, value_type).kind == TypeKind::Record ? eval_node(s, pd.init, env, &v, &w) : eval_number_node(s, pd.init, env, &v, &w))) {
-                return w == Why::Substitution ? 0 : -1;
+                // (Nor is one that needs the whole of a class defined nowhere, "size_t N = sizeof(std::tuple_size<T>)".)
+                if (w == Why::Substitution || w == Why::Incomplete || (w != Why::Dependent && never_constant_node(s, pd.init, env, 0) != 0)) return 0;
+                s->unsure = s->unsure || w == Why::Call;  // (no constant perhaps, "int = deref(P)" of a null P)
+                return -1;
             }
+            if (!number_fits(s, v, value_type)) return 0;
             TArg value = {};
             value.kind = ArgKind::Value;
             value.type = canonical(s, value_type);
@@ -7653,6 +7691,11 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     QualType made = decl_type(s, fn, inst);
     if (made == 0) return -1;
     if (!is_unresolved(s, made) && !s->p->lang_c && empty_array_made(s, templated_type(s, tmpl, parent), made, 0)) return 0;
+    if (const Type mt = canonical_type(s, made); mt.kind == TypeKind::Function && mt.a != 0 && !is_unresolved(s, mt.a)) {
+        // (No function returns an array or a function, "T f()" with a T that is one.)
+        const TypeKind returned = canonical_type(s, mt.a).kind;
+        if (returned == TypeKind::Array || returned == TypeKind::Function) return 0;
+    }
     if (is_unresolved(s, made)) {
         // (A result the body says, "decltype(auto)", which is not worked out, where the
         // parameters are: the instance takes the call, and is chosen or not by them.)
@@ -7738,7 +7781,7 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
     }
     // (A parameter only a non-deduced context names, "TArray<typename T::Type>&": its default.)
     if (int filled = deduce_defaults(s, &d, tmpl, parent); filled != 1) return filled;
-    u32 inst = temp_inst(s, tmpl, parent, d.slots, d.count);
+    u32 inst = shared_temp_inst(s, tmpl, parent, d.slots, d.count);
     for (u32 i = 0; i < d.count; ++i) {
         if (!is_constrained_param(s, d.params[i])) continue;
         int fits = param_constraint_holds(s, d.params[i], d.slots[i], Env{inst, fn});
@@ -9158,9 +9201,9 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 return true;
             }
         }
-        // (A call of a function that is not constexpr, "e<d(T{}, T{})>": where a template's
-        // arguments are substituted, they do not fit.)
-        if (env.inst != 0 && w != Why::Dependent && calls_runtime_function(s, *node, env)) w = Why::Substitution;
+        // (A call of a function that is not constexpr, "e<d(T{}, T{})>", or a variable that is no
+        // constant: where a template's arguments are substituted, they do not fit.)
+        if (env.inst != 0 && w != Why::Dependent && (calls_runtime_function(s, *node, env) || never_constant_node(s, *node, env) == kNeverConstant)) w = Why::Substitution;
         *out = dependent_arg(w == Why::None ? Why::Constant : w);
         return true;
     }
@@ -9575,7 +9618,10 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
         }
         in->flags |= kInstBusy;
     }
-    if (s->depth > 1000) return fail_inst(s, inst, Why::Cycle, why);
+    if (s->depth > kMostLevels) {
+        instance_too_deep(s, s->insts.data[inst].tmpl);
+        return fail_inst(s, inst, Why::Cycle, why);
+    }
     const Inst copy = s->insts.data[inst];
     const TemplateInfo* ti = info_or_null(s, copy.tmpl);
     if (ti == nullptr) return fail_inst(s, inst, Why::Template, why);
@@ -9975,7 +10021,7 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
         Why reason = Why::None;
         ++s->depth;
         bool ambiguous = false;  // (not reported of a variable template yet)
-        Found found = s->depth > 1000 ? Found::Unknown : choose_spec(s, ti, parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Var, &chosen, &ambiguous, &reason);
+        Found found = s->depth > kMostLevels ? Found::Unknown : choose_spec(s, ti, parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Var, &chosen, &ambiguous, &reason);
         --s->depth;
         if (found != Found::Yes) return fail_inst(s, inst, reason == Why::None ? Why::Template : reason, why);
         // (The member template's definition written for the class instance `parent` alone, if there is one, is that
@@ -10097,7 +10143,8 @@ u32 enumerator_for_instance(Sema* s, u32 found, u32 inst) {
 
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth) {
     const Parser* p = s->p;
-    if (depth > 1000) {
+    if (depth > kMostLevels) {
+        if (inst != 0) instance_too_deep(s, class_decl);
         *why = Why::Cycle;
         return Found::Unknown;
     }

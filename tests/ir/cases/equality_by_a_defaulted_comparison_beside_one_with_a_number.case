@@ -1,0 +1,28 @@
+// "a == 5" of a class with an operator<=>(int) of its own beside a defaulted one: by the operator== the defaulted gives, written in the
+// class or as its friend, in a template, or in a base. And "9 > a" by the operator<=>(int), turned round: its result is no bool.
+namespace std { struct strong_ordering { signed char v; static const strong_ordering less, equal, greater; friend constexpr bool operator<(strong_ordering a, int) { return a.v < 0; } friend constexpr bool operator>(strong_ordering a, int) { return a.v > 0; } friend constexpr bool operator==(strong_ordering a, int) { return a.v == 0; } friend constexpr bool operator<(int, strong_ordering a) { return a.v > 0; } friend constexpr bool operator>(int, strong_ordering a) { return a.v < 0; } friend constexpr bool operator<=(strong_ordering a, int) { return a.v <= 0; } friend constexpr bool operator>=(strong_ordering a, int) { return a.v >= 0; } bool operator==(const strong_ordering&) const = default; }; inline constexpr strong_ordering strong_ordering::less{-1}; inline constexpr strong_ordering strong_ordering::equal{0}; inline constexpr strong_ordering strong_ordering::greater{1}; }
+int lg;
+struct Member { int n; Member(int k) : n(k) { lg = lg * 3 + 1; } std::strong_ordering operator<=>(const Member&) const = default; std::strong_ordering operator<=>(int k) const { lg = lg * 3 + 2; return n * 2 <=> k; } };
+struct Friend { int n, m; Friend(int k) : n(k), m(k) { lg = lg * 3 + 1; } friend std::strong_ordering operator<=>(const Friend&, const Friend&) = default; std::strong_ordering operator<=>(int k) const { lg = lg * 3 + 2; return n * 2 <=> k; } };
+template <class T> struct InTemplate { T n; InTemplate(T k) : n(k) { lg = lg * 3 + 1; } friend std::strong_ordering operator<=>(const InTemplate&, const InTemplate&) = default; std::strong_ordering operator<=>(int k) const { lg = lg * 3 + 2; return n * 2 <=> k; } };
+struct Derived : Member { int z = 3; Derived(int k) : Member(k) {} };
+struct DerivedToo : InTemplate<int> { int z = 3; DerivedToo(int k) : InTemplate<int>(k) {} };
+template <class T> int compared() {
+    T a(5);
+    lg = 0;
+    int r = (a == 5) + (5 == a) * 2 + (a != 5) * 4 + (4 == a) * 8 + (a < 11) * 16 + (9 > a) * 32 + (11 > a) * 64 + (a == a) * 128;
+    return r + lg * 256;
+}
+int run() {
+    Member a(5);
+    Friend b(5);
+    Derived d(5);
+    lg = 0;
+    int r = (a == 5) + (5 != b) * 2 + (9 > a) * 4 + (11 > b) * 8 + (d == 5) * 16 + (4 == d) * 32 + (12 > d) * 64;
+    r = r * 7 + lg;
+    r = r * 7 + compared<Member>();
+    r = r * 7 + compared<Friend>();
+    r = r * 7 + compared<InTemplate<int>>();
+    r = r * 7 + compared<DerivedToo>();
+    return r;
+}

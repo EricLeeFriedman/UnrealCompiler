@@ -1,0 +1,31 @@
+// A lambda that measures a variable-length array declared outside it, by the array or by a typedef,
+// holds how many elements it was declared with, whatever the bound's variable is since.
+int by_reference(int w) {
+    typedef int T[w];
+    char a[w];
+    w = 100;
+    return [&] {
+        a[1] = 3;
+        return static_cast<int>(sizeof(a) * 100 + sizeof(T)) + a[1] + w * 10000;
+    }();
+}
+int rows(int w) {
+    int m[2][w];
+    m[1][2] = 5;
+    w = 100;
+    return [&m] { return static_cast<int>(sizeof(m) * 1000 + sizeof(m[0]) * 10) + m[1][2]; }();
+}
+int nested(int w) {
+    char a[w];
+    w = 100;
+    return [&] { return [&] { a[0] = 2; return static_cast<int>(sizeof(a)) + a[0] + w; }(); }();
+}
+int declared_by_typedef(int w) {
+    typedef int T[w];
+    return [=] {
+        T b;
+        b[1] = 4;
+        return static_cast<int>(sizeof(T)) + b[1];
+    }();
+}
+int run() { return by_reference(7) + rows(3) * 100 + nested(4) * 10000000 + declared_by_typedef(5); }

@@ -111,10 +111,12 @@ CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p1.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p2.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p4.cpp
 CXX/dcl.dcl/dcl.enum/p2.cpp
+CXX/dcl.dcl/dcl.spec/dcl.constinit/p3.cpp
 CXX/dcl.dcl/dcl.spec/dcl.fct.spec/p3.cpp
 CXX/dcl.dcl/dcl.spec/dcl.inline/p1.cpp
 CXX/dcl.dcl/dcl.spec/dcl.inline/p5.cpp
 CXX/dcl.dcl/dcl.spec/dcl.stc/p9.cpp
+CXX/dcl.dcl/dcl.spec/dcl.type/dcl.spec.auto/p3-1z.cpp
 CXX/dcl.dcl/dcl.spec/dcl.type/dcl.type.decltype/p1.cpp
 CXX/dcl.dcl/dcl.spec/dcl.typedef/p3.cpp
 CXX/dcl.dcl/dcl.spec/dcl.typedef/p4.cpp
@@ -141,10 +143,12 @@ CXX/dcl.decl/dcl.meaning/dcl.fct/p3.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct/p8-0x.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct/p9-0x.cpp
 CXX/dcl.decl/dcl.name/p1.cpp
+CXX/dcl.decl/p4-0x.cpp
 CXX/drs/cwg2149.cpp
 CXX/drs/cwg273.cpp
 CXX/drs/cwg722.cpp
 CXX/except/except.spec/canonical.cpp
+CXX/except/except.spec/p11.cpp
 CXX/except/except.spec/p2-places-1z.cpp
 CXX/except/except.spec/template.cpp
 CXX/expr/expr.cast/p4-0x.cpp
@@ -251,6 +255,7 @@ CXX/temp/temp.decls/temp.alias/p2.cpp
 CXX/temp/temp.decls/temp.class.spec/p9-0x.cpp
 CXX/temp/temp.decls/temp.class.spec/p9.cpp
 CXX/temp/temp.decls/temp.class.spec/temp.class.order/p2.cpp
+CXX/temp/temp.decls/temp.class.spec/temp.class.spec.mfunc/p1-neg.cpp
 CXX/temp/temp.decls/temp.class.spec/temp.class.spec.mfunc/p1.cpp
 CXX/temp/temp.decls/temp.class/temp.mem.class/p1.cpp
 CXX/temp/temp.decls/temp.class/temp.mem.func/p1-retmem.cpp
@@ -321,9 +326,9 @@ CXX/temp/temp.spec/temp.explicit/p12.cpp
 CXX/temp/temp.spec/temp.explicit/p3-0x.cpp
 CXX/temp/temp.spec/temp.explicit/p6.cpp
 FixIt/fixit-cxx-init-order.cpp
-FixIt/fixit-nullability-declspec.cpp
 FixIt/fixit-static-assert.cpp
 FixIt/fixit-unrecoverable.cpp
+FixIt/fixit-vexing-parse-cxx0x.cpp
 FixIt/format-darwin-enum-class.cpp
 FixIt/member-mismatch.cpp
 FixIt/no-typo.c
@@ -367,6 +372,7 @@ Parser/cxx-ambig-paren-expr-asan.cpp
 Parser/cxx-bool.cpp
 Parser/cxx-concept-declaration.cpp
 Parser/cxx-concepts-ambig-constraint-expr.cpp
+Parser/cxx-declarator-attribute-crash.cpp
 Parser/cxx-extern-c-array.cpp
 Parser/cxx-extra-virtual-specifiers.cpp
 Parser/cxx-in-c.c
@@ -491,6 +497,7 @@ Sema/attr-noinline.c
 Sema/attr-nonnull.c
 Sema/attr-nothrow.c
 Sema/attr-returns-twice.c
+Sema/attr-selectany.c
 Sema/bitfield-layout.c
 Sema/bitfield-layout_1.c
 Sema/bitfield-promote.c
@@ -502,6 +509,7 @@ Sema/builtin_objc_msgSend.c
 Sema/builtins-decl.c
 Sema/builtins-gnu-mode.c
 Sema/builtins-x86.cpp
+Sema/c2x-nodiscard.c
 Sema/c2x-warn-strict-prototypes.c
 Sema/check-increment.c
 Sema/complex-imag.c
@@ -521,6 +529,8 @@ Sema/enum-constant-type.cpp
 Sema/enum-increment.c
 Sema/enum-packed.c
 Sema/eval-info.c
+Sema/expr-comma-c99.c
+Sema/expr-comma.c
 Sema/ext-int.c
 Sema/fallthrough-attr.c
 Sema/format-string-percentm.c
@@ -536,6 +546,7 @@ Sema/init-struct-qualified.c
 Sema/init-vector.c
 Sema/int-arith-convert.c
 Sema/invalid-cast.cpp
+Sema/invalid-member.cpp
 Sema/local-class-friend.cpp
 Sema/many-logical-ops.c
 Sema/mingw-macro-qualified-type.c
@@ -644,6 +655,7 @@ SemaCXX/attr-callback-broken.cpp
 SemaCXX/attr-callback.cpp
 SemaCXX/attr-cfi-canonical-jump-table.cpp
 SemaCXX/attr-cxx0x-fixit.cpp
+SemaCXX/attr-deprecated-replacement-fixit.cpp
 SemaCXX/attr-disable-tail-calls.cpp
 SemaCXX/attr-exclude_from_explicit_instantiation.explicit_instantiation.cpp
 SemaCXX/attr-exclude_from_explicit_instantiation.merge_redeclarations.cpp
@@ -668,6 +680,7 @@ SemaCXX/class-names.cpp
 SemaCXX/comma.cpp
 SemaCXX/composite-pointer-type.cpp
 SemaCXX/concept-fatal-error.cpp
+SemaCXX/constant-conversion.cpp
 SemaCXX/consteval-return-void.cpp
 SemaCXX/constexpr-array-init.cpp
 SemaCXX/constexpr-default-init-value-crash.cpp
@@ -722,6 +735,7 @@ SemaCXX/empty-class-layout.cpp
 SemaCXX/enum-increment.cpp
 SemaCXX/err-missing-noreturn-2.cpp
 SemaCXX/err_reference_bind_drops_quals.cpp
+SemaCXX/explicitly-defaulted.cpp
 SemaCXX/fntype-decl.cpp
 SemaCXX/format-strings-0x-nopedantic.cpp
 SemaCXX/friend-out-of-line.cpp
@@ -771,7 +785,6 @@ SemaCXX/no-implicit-builtin-decls.cpp
 SemaCXX/no-warn-composite-pointer-type.cpp
 SemaCXX/noescape-attr.cpp
 SemaCXX/nothrow-as-noexcept-ctor.cpp
-SemaCXX/nullability-declspec.cpp
 SemaCXX/nullptr-98.cpp
 SemaCXX/out-of-line-def-mismatch.cpp
 SemaCXX/overload-bitint.cpp
@@ -803,11 +816,13 @@ SemaCXX/ref-init-ambiguous.cpp
 SemaCXX/restrict-this.cpp
 SemaCXX/short-wchar-sign.cpp
 SemaCXX/single-element-init-list.cpp
+SemaCXX/source_location.cpp
 SemaCXX/specialization-diagnose-crash.cpp
 SemaCXX/static-cast-complete-type.cpp
 SemaCXX/static-initializers.cpp
 SemaCXX/subst-restrict.cpp
 SemaCXX/suppress-availability-error-cf-options.cpp
+SemaCXX/switch-0x.cpp
 SemaCXX/switch-implicit-fallthrough-macro.cpp
 SemaCXX/switch-implicit-fallthrough-off-by-default.cpp
 SemaCXX/tag-ambig.cpp
@@ -839,6 +854,7 @@ SemaCXX/vararg-default-arg.cpp
 SemaCXX/virtual-function-in-union.cpp
 SemaCXX/warn-absolute-value-header.cpp
 SemaCXX/warn-bitfield-enum-conversion.cpp
+SemaCXX/warn-inline-namespace-reopened-twice.cpp
 SemaCXX/warn-literal-conversion.cpp
 SemaCXX/warn-self-assign-overloaded-disable.cpp
 SemaCXX/warn-throw-out-noexcept-coro.cpp
@@ -915,6 +931,7 @@ SemaTemplate/member-access-expr.cpp
 SemaTemplate/member-function-template.cpp
 SemaTemplate/member-initializers.cpp
 SemaTemplate/member-specialization.cpp
+SemaTemplate/member-template-access-expr.cpp
 SemaTemplate/missing-class-keyword-crash.cpp
 SemaTemplate/nested-linkage.cpp
 SemaTemplate/nss-recovery.cpp
@@ -929,6 +946,7 @@ SemaTemplate/sugar-crashes.cpp
 SemaTemplate/temp-param-subst-linear.cpp
 SemaTemplate/temp_arg_pack.cpp
 SemaTemplate/temp_class_order.cpp
+SemaTemplate/temp_explicit_cxx0x.cpp
 SemaTemplate/temp_func_order.cpp
 SemaTemplate/template-args-deduction-aggregates.cpp
 SemaTemplate/template-class-traits.cpp

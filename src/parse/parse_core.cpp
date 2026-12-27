@@ -414,6 +414,8 @@ void take_tokens(Parser* p, u32 from) {
                 t.reserved = keywords->kw_of[t.ident];
             }
         }
+        // ("int* _Nonnull p": what a pointer may be is said for warnings alone, and is no part of a type.)
+        if (t.reserved == static_cast<u8>(Kw::nullability)) continue;
         // A built-in trait's name (and SEH's __except) is the keyword only before its "(": libstdc++ declares "struct __is_void", "__make_unsigned" and
         // others of the same names, which clang then reads as ordinary names.
         if (!p->lang_c && p->toks.count != 0 && (p->toks.last().reserved == static_cast<u8>(Kw::type_trait) || p->toks.last().reserved == static_cast<u8>(Kw::type_transform) || p->toks.last().reserved == static_cast<u8>(Kw::seh_except)) && t.kind != Tok::LParen) p->toks.last().reserved = 0;
@@ -520,6 +522,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->trait_nodes.init(&p->arena);
     p->typedefs.init(&p->arena);
     p->outside_names.init(&p->arena);
+    p->unfound_names.init(&p->arena);
     p->guesses.init(&p->arena);
     p->tok_ref.data = push_array_zero<u32>(&p->ref_arena, p->toks.count);
     p->tok_ref.count = p->toks.count;
@@ -596,6 +599,22 @@ static const PpCall* token_macro_call(const Parser* p, u32 tok) {
 static u32 token_use_loc(const Parser* p, u32 tok) {
     const PpCall* call = token_macro_call(p, tok);
     return call != nullptr ? call->loc : p->toks.data[tok].loc;
+}
+
+bool parse_name_still_unfound(Parser* p, const UnfoundName& at) {
+    if (p->tok_ref.data[at.tok] != 0) return false;
+    // (In "enum class A::E { x = Y };" what A declares is found by semantic analysis.)
+    const Scope& in = p->scopes.data[at.scope];
+    if (in.kind == ScopeKind::Enum && in.owner != 0 && p->decls.data[in.owner].tok != 0 && p->toks.data[p->decls.data[in.owner].tok - 1].kind == Tok::ColonColon) return false;
+    const u32 scope = p->scope;
+    p->scope = at.scope;
+    const u32 found = lookup_unqualified(p, p->toks.data[at.tok].ident);
+    p->scope = scope;
+    if (p->lookup_dependent || p->lookup_unseen != 0) return false;
+    if (found == 0) return true;
+    // (A variable or an enumerator of a namespace that is declared after it is used; of a class, a member function sees what comes later.)
+    const Decl& d = p->decls.data[found];
+    return (d.kind == DeclKind::Var || d.kind == DeclKind::Enumerator) && p->scopes.data[d.scope].kind == ScopeKind::Namespace && d.tok > at.tok && !(d.flags & kDeclHidden);
 }
 
 bool parse_token_is_argument(const Parser* p, u32 tok) {

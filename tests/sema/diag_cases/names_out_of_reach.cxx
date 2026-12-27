@@ -7,7 +7,7 @@ int f1() { return left; }  // error
 int f2() { return a; }  // error
 int f3() { return k; }  // error
 int f4() { return seen; }
-int f5() { return q; }
+int f5() { return q; }  // error
 int f6() { return R::hidden; }
 namespace N { int f7() { return left + a; } namespace M { int f8() { return left; } } }
 struct C1 { static int only; enum { e1 }; union { int u1; float u2; }; static int get(); };

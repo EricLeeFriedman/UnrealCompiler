@@ -263,6 +263,7 @@ bool function_template_redefined(Sema* s, u32 a, u32 b);
 bool function_template_written_again(Sema* s, u32 a, u32 b);
 // The same of `a` and `b`, two functions or two static data members defined outside one class template, "C<T>::f" and "C<U>::f".
 bool class_template_member_redefined(Sema* s, u32 a, u32 b);
+bool defines_primary_member(Sema* s, u32 decl);
 // The template arguments of the qualifier of a member defined outside its class, "C<A, B>::f": the token after its '<' and its
 // '>'. False if the qualifier has none.
 bool qualifier_args(Sema* s, u32 member, u32* first, u32* end);
@@ -322,6 +323,10 @@ u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out);
 // token where it is qualified (else 0): a head for each scope, the ones using-declarations name among them. Walk a head by
 // prev_named, taking the declarations of its scope. How many, 0 where `decl` is no member of a namespace or a class.
 u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads);
+// The function or function template that `decl` names where it is a using-declaration of a namespace or a block, "using N::f;", perhaps
+// through another. 0 where it is anything else; brings_functions says whether there is one.
+u32 brought_function(const Parser* p, u32 decl);
+bool brings_functions(const Parser* p, u32 decl);
 // The name token of `n` where it is qualified, "A::f", else 0.
 inline u32 qualified_tok(const Node& n) { return n.extra != 0 && n.extra != n.tok ? n.tok : 0; }
 // Whether `decl` is a member of an explicit specialization of a class template, and the declaration `of` is not in that one.
@@ -611,7 +616,8 @@ bool is_function_address(const Sema* s, const Value& v);
 bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out, u32 depth);
 // A template argument that names functions of several types, a static member function's or a
 // namespace's, "I::Free" of overloaded Frees: *out a Dependent with kArgOverloads. False if not.
-bool overloads_arg(Sema* s, u32 node, Env env, TArg* out);
+// (`one_read`: the argument was read as one function already, which only those of other types beside it change.)
+bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out);
 // Of the functions a kArgOverloads argument names, the one of function type `target` (with `member` of the member functions that are not static), as a Value
 // with kArgFunction. False if there is none of that type (*out a Dependent then) or if that is not
 // told (*out unchanged).
@@ -1886,6 +1892,7 @@ u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
 bool class_conversion_several(Sema* s, const Expr& object);
 // Whether the class certainly has no conversion function that "delete" can use, so that no object of it converts to a pointer.
 bool class_converts_to_nothing(Sema* s, const Type& c);
+bool class_has_no_conversions(Sema* s, const Type& c);  // certainly no conversion function, its own or a base's
 // The same of "switch (object)", which takes whichever integer or enumeration the class converts to.
 bool class_conversion_several_integers(Sema* s, const Expr& object);
 // Whether the class of `object` has certainly no conversion function to the enumeration `to`.
@@ -1923,7 +1930,8 @@ u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_cons
 int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out);
 // Of the function templates named as function template `found` is (in instance `found_inst`),
 // the one instance whose function is of type `wanted`, the address given to a pointer to it.
-bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 name_tok = 0);
+// (With `written`: "&f<short>", the arguments written, which functions that are no templates do not take.)
+bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 name_tok = 0, const TArg* written = nullptr, u32 written_count = 0);
 
 // ---- type traits (sema_traits.cpp) ----------------------------------------------------------
 
@@ -2010,5 +2018,10 @@ bool token_integer(const Sema* s, u32 tok, u64* out);
 
 // Whether each of a template-id's arguments is known: none dependent, unsupported or a pack's expansion.
 bool template_args_known(const Sema* s, const TArg* args, u32 count);
+
+// Puts namespace scope `scope` and its inline namespaces, and theirs, in `out`: a template of any of them can be specialized in it.
+u32 with_inline_namespaces(const Parser* p, u32 scope, u32* out, u32 cap);
+// Whether `name` is "_", which any number of variables, bindings and members of one place may have.
+bool is_placeholder_name(Sema* s, u32 name);
 
 }  // namespace uc

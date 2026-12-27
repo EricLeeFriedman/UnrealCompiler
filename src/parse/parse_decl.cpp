@@ -364,6 +364,22 @@ static bool names_the_template(Parser* p, u32 first, u32 close, u32 template_qua
     return next != 0 && next == names.count;
 }
 
+// "namespace N { template <> struct C<long> { ... }; }" where C is a template of an inline namespace of N: the
+// specialization `cls` is a member of the namespace of the template `found`.
+static void specialize_in_template_namespace(Parser* p, u32 cls, u32 found) {
+    for (u32 steps = 0; steps < 8 && found != 0 && p->decls.data[found].kind == DeclKind::UsingDecl; ++steps) found = p->decls.data[found].target;
+    if (found == 0 || p->decls.data[found].kind != DeclKind::ClassTemplate) return;
+    const u32 home = p->decls.data[found].scope;
+    if (p->scopes.data[home].kind != ScopeKind::Namespace) return;
+    // (Written in a namespace that the template's is no inline one of it is an error, and stays where it is.)
+    const u32 written_in = p->decls.data[cls].scope;
+    for (u32 around = home; around != written_in; around = p->scopes.data[around].parent) {
+        const u32 owner = p->scopes.data[around].owner;
+        if (owner == 0 || !(p->decls.data[owner].flags & kDeclInline)) return;
+    }
+    p->decls.data[cls].scope = home;
+}
+
 // "template <class A> class E<Twice<A>, X>::It { ... }", where "E<...>::" leads to the scope of
 // one partial specialization of E, which links to the others: the class It declared in the
 // specialization whose arguments are written with these tokens, and the scope it is in. 0 if
@@ -1126,6 +1142,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         } else if (has_args || c.is_specialization) {
             cls = declare_unnamed(p, DeclKind::Class, n.name, tok, scope, base_flags | kDeclSpecialization);
             p->decls.data[cls].target = found;
+            specialize_in_template_namespace(p, cls, found);
             if (p->explicit_instantiation != 0 && !c.is_specialization) {
                 p->decls.data[cls].reserved |= kClassInstantiation;
             } else if (found != 0 && p->decls.data[found].kind == DeclKind::ClassTemplate) {
@@ -1212,6 +1229,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     } else if (has_args || c.is_specialization) {
         cls = declare_unnamed(p, DeclKind::Class, name, tok, scope, base_flags | kDeclSpecialization | kDeclDefinition);
         p->decls.data[cls].target = found;
+        specialize_in_template_namespace(p, cls, found);
         if (found != 0 && p->decls.data[found].kind == DeclKind::ClassTemplate) p->decls.data[found].reserved |= kTemplateSpecialized;
         adopt(p, &c.quals, cls);
         adopt(p, &c.own, cls);
@@ -2394,7 +2412,10 @@ bool parse_namespace(Parser* p) {
             existing = namespace_in_inline_one(p, scope, name, 0);
             if (existing != 0) p->scopes.data[p->decls.data[existing].own_scope].reserved |= kScopeOpenedAround;
         }
-        if (existing != 0 && (p->decls.data[existing].flags & kDeclInline)) is_inline = true;
+        if (existing != 0 && (p->decls.data[existing].flags & kDeclInline)) {
+            if (!is_inline && name != kNameAnonNamespace && p->reopened_inline_namespace_count < 64) p->reopened_inline_namespaces[p->reopened_inline_namespace_count++] = name_tok;
+            is_inline = true;
+        }
         u32 ns = declare(p, DeclKind::Namespace, name, name_tok, scope, is_inline ? kDeclInline : 0);
         if (existing != 0) {
             p->scope = p->decls.data[existing].own_scope;
@@ -3233,7 +3254,12 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
             TemplateHead inner = {};
             ok = parse_template_parameter_list(p, &inner);
             if (!ok) break;
-            if (at_kw(p, Kw::requires_)) ok = parse_requires_clause(p);
+            if (at_kw(p, Kw::requires_)) {
+                const u32 around = p->scope;
+                if (inner.scope != 0) p->scope = inner.scope;
+                ok = parse_requires_clause(p);
+                p->scope = around;
+            }
             if (!ok) break;
             if (!eat_kw(p, Kw::class_) && !eat_kw(p, Kw::typename_)) {
                 ok = fail(p, "expected class or typename after a template template parameter's list");

@@ -2914,15 +2914,59 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
 }  // namespace
 static OverloadResult constructor_of_args(Typer* t, QualType type, u32 list, const Expr* args, u32 argc, bool copy_init, bool braces, u32 depth);
 
+// Whether `type` is a specialization of a class template named "initializer_list".
+static bool is_a_list(Sema* s, QualType type) {
+    const Type t = canonical_type(s, type);
+    if (t.kind != TypeKind::Record) return false;
+    const u32 name = s->p->decls.data[t.a].name;
+    return name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("initializer_list"));
+}
+
+// Whether the class template of `key` is std's "initializer_list".
+static bool is_std_initializer_list_template(Sema* s, u32 key) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[key];
+    if (d.name == 0 || d.name >= kNameSpecial || !str_eq(ident_text(s, d.name), str_lit("initializer_list"))) return false;
+    const u32 space = p->scopes.data[d.scope].owner;
+    const u32 name = space != 0 ? p->decls.data[space].name : 0;
+    return name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("std"));
+}
+
 // "T{a, b}" with a class template T: the arguments a constructor that takes a
 // std::initializer_list deduces from the list, its elements all of one type (or each known,
 // "{TEXT(\"bytes\"), TEXT(\"KiB\")}"). 0 if none does.
 static QualType list_deduced_class(Typer* t, u32 key, u32 owner, u32 list_node, u32 tok, u32 depth) {
+    // (std::initializer_list itself has no such constructor in the library: its copy from the list is what takes it, so
+    // "std::initializer_list x = {1, 2, 3};" is one of int, of elements all of one type once decayed.)
+    if (is_std_initializer_list_template(t->s, key)) {
+        Sema* s = t->s;
+        QualType element = 0;
+        for (u32 node = s->p->nodes.data[list_node].first; node != 0; node = s->p->nodes.data[node].next) {
+            const Expr one = type_expr(t, node, depth + 1);
+            if (one.type == 0 || is_unresolved(s, one.type)) return 0;
+            QualType own = canonical(s, one.type) & ~kQualMask;
+            const Type given = type_of(s, own);
+            if (given.kind == TypeKind::Array) own = type_pointer(s, given.a);
+            if (given.kind == TypeKind::Function) own = type_pointer(s, own);
+            if (element != 0 && own != element) return 0;
+            element = own;
+        }
+        // (One element that is a list already is what is copied, below.)
+        if (element != 0 && !is_a_list(s, element)) {
+            TArg arg = {};
+            arg.kind = ArgKind::Type;
+            arg.type = element;
+            const QualType made = apply_template(s, key, owner, &arg, 1, tok);
+            return made != 0 && !is_unresolved(s, made) ? made : 0;
+        }
+    }
     Expr list = list_argument(t, list_node, depth);
     if ((!list.list_uniform && list.list_elems == 0) || list.type == 0) return 0;
     // (One element of the class's own specialization, or of a class derived from one, is a
     // copy of it, which the elements as arguments say.)
     if (list.list_count == 1 && copied_specialization(t->s, key, list.type) != 0) return 0;
+    // (std::initializer_list itself has no such constructor in the library: its copy from the list is what takes it, so
+    // "std::initializer_list x = {1, 2, 3};" is one of int.)
     list.list_whole = true;
     return deduce_class_arguments(t->s, key, owner, &list, 1, tok);
 }

@@ -1049,7 +1049,7 @@ void put_type_inner(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
             if (ty.flags & kTypeRefLValue) put(&d, " &");
             if (ty.flags & kTypeRefRValue) put(&d, " &&");
             if (brief == kPrintDebug && (ty.flags & kTypeVectorcall)) put(&d, " __attribute__((vectorcall))");
-            if (brief == kPrintDebug && (ty.flags & kTypeNoexcept)) put(&d, " noexcept");
+            if (brief >= 2 && (ty.flags & kTypeNoexcept)) put(&d, " noexcept");
             put_type(s, out, ty.a, text_of(&d), brief);
             return;
         }

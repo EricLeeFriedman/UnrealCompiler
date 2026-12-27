@@ -297,6 +297,8 @@ L0:
   %m7 = alloca [1 x i8], align 1
   %m8 = alloca [1 x i8], align 1
   %m9 = alloca [1 x i8], align 1
+  %m10 = alloca [1 x i8], align 1
+  %m11 = alloca [1 x i8], align 1
   %v104 = alloca [1 x i8], align 1
   %v105 = alloca i32, align 4
   %v106 = alloca ptr, align 8
@@ -344,6 +346,8 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 8 %v115, i8 0, i64 16, i1 false)
   call void @"?g@?$N@$$BY01QEAH@@QEAAXXZ"(ptr %m8)
   call void @"?g@?$N@AEAY01REAH@@QEAAXXZ"(ptr %m9)
+  call void @"?g@?$N@P6AXX_E@@QEAAXXZ"(ptr %m10)
+  call void @"?g@?$N@P8S@@EBAXX_E@@QEAAXXZ"(ptr %m11)
   %t7 = load i32, ptr @"?sum@@3HA", align 4
   ret i32 %t7
 }
@@ -476,6 +480,26 @@ L0:
 
 $"?g@?$N@AEAY01REAH@@QEAAXXZ" = comdat any
 
+define linkonce_odr dso_local void @"?g@?$N@P6AXX_E@@QEAAXXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.32)
+  ret void
+}
+
+$"?g@?$N@P6AXX_E@@QEAAXXZ" = comdat any
+
+define linkonce_odr dso_local void @"?g@?$N@P8S@@EBAXX_E@@QEAAXXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.33)
+  ret void
+}
+
+$"?g@?$N@P8S@@EBAXX_E@@QEAAXXZ" = comdat any
+
 define linkonce_odr dso_local i64 @"?current@source_location@std@@SA?AU12@PEBU__impl@12@@Z"(ptr %a0) comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
@@ -562,6 +586,10 @@ L0:
 @.str.30 = private unnamed_addr constant [47 x i8] c"void N<int *const[2]>::g() [T = int *const[2]]\00", align 1
 
 @.str.31 = private unnamed_addr constant [61 x i8] c"void N<int *volatile (&)[2]>::g() [T = int *volatile (&)[2]]\00", align 1
+
+@.str.32 = private unnamed_addr constant [59 x i8] c"void N<void (*)() noexcept>::g() [T = void (*)() noexcept]\00", align 1
+
+@.str.33 = private unnamed_addr constant [77 x i8] c"void N<void (S::*)() const noexcept>::g() [T = void (S::*)() const noexcept]\00", align 1
 
 define internal i32 @"lambda.1"(ptr %closure) {
 L0:

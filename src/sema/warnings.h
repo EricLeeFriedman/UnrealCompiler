@@ -132,10 +132,13 @@ enum : u64 {
     kMoreExtraQualification = u64{1} << 26,      // "void C::f();" in C itself, "void N::g();" in N
     kMoreMissingDeclarations = u64{1} << 27,     // "int;", "typedef struct A {};"
     kMoreDeprecatedVolatile = u64{1} << 28,      // "++v" of a volatile, a volatile parameter
+    kMoreBitwiseForLogical = u64{1} << 29,       // "f() | g()" of two truth values
+    kMoreUnqualifiedFriend = u64{1} << 30,       // "friend class B;" of a B in a namespace outside
+    kMoreExportedDeclaration = u64{1} << 31,     // "extern template struct __declspec(dllexport) A<int>;"
 
     kMoreClangDefault = kMoreParenthesesEquality | kMoreOverloadedShiftParentheses | kMoreReorderInitList | kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion |
                         kMoreConstantLogicalOperand | kMoreExceptions | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreUnknownAttributes | kMorePureCall | kMoreNullDereference |
-                        kMoreUnsequenced | kMoreXorAsPower | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreAbsoluteValue | kMoreVexingParse | kMoreDefaultedDeleted | kMoreExtraQualification | kMoreMissingDeclarations | kMoreDeprecatedVolatile,
+                        kMoreUnsequenced | kMoreXorAsPower | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreAbsoluteValue | kMoreVexingParse | kMoreDefaultedDeleted | kMoreExtraQualification | kMoreMissingDeclarations | kMoreDeprecatedVolatile | kMoreBitwiseForLogical | kMoreUnqualifiedFriend | kMoreExportedDeclaration,
     kMoreAll = kMoreClangDefault | kMoreMismatchedTags | kMoreLogicalOpParentheses | kMoreForLoopAnalysis | kMoreMissingBraces,  // (-Wall)
     kMoreExtra = kMoreAll | kMoreMissingFieldInitializers,
 };
@@ -161,6 +164,7 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
         {"call-to-pure-virtual-from-ctor-dtor", kMorePureCall}, {"null-dereference", kMoreNullDereference}, {"unsequenced", kMoreUnsequenced}, {"sequence-point", kMoreUnsequenced},
         {"xor-used-as-pow", kMoreXorAsPower}, {"shift-count-negative", kMoreShiftCountNegative}, {"memset-transposed-args", kMoreTransposedMemset}, {"absolute-value", kMoreAbsoluteValue}, {"vexing-parse", kMoreVexingParse}, {"mismatched-tags", kMoreMismatchedTags}, {"defaulted-function-deleted", kMoreDefaultedDeleted},
         {"extra-qualification", kMoreExtraQualification}, {"microsoft-extra-qualification", kMoreExtraQualification}, {"missing-declarations", kMoreMissingDeclarations}, {"deprecated-volatile", kMoreDeprecatedVolatile},
+        {"bitwise-instead-of-logical", kMoreBitwiseForLogical}, {"microsoft-unqualified-friend", kMoreUnqualifiedFriend}, {"dllexport-explicit-instantiation-decl", kMoreExportedDeclaration},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return more;
     Str name = {flag.data + 2, flag.len - 2};

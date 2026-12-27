@@ -1115,6 +1115,8 @@ void check_template_as_tag(Sema* s, u32 decl, const DeclSyntax& x) {
         const u32 name = t + 1;
         const PpToken& word = tok_at(s, name);
         if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, name + 1, Tok::Less) || tok_is(s, name + 1, Tok::ColonColon)) continue;
+        // ("struct C { } c;" in a function is another C. Where the template is, check_template_declaration looks at it.)
+        if (tok_is(s, name + 1, Tok::LBrace) || tok_is(s, name + 1, Tok::Colon) || (tok_at(s, name + 1).kind == Tok::Identifier && tok_is(s, name + 2, Tok::LBrace))) continue;
         const u32 named = p->tok_ref.data[name];
         if (named == 0 || p->decls.data[named].kind != DeclKind::ClassTemplate) continue;
         for (u32 scope = d.scope; scope != 0; scope = p->scopes.data[scope].parent) {
@@ -1130,16 +1132,33 @@ void check_template_as_tag(Sema* s, u32 decl, const DeclSyntax& x) {
 void check_deleted_first(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden)) || d.scope == 0 || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
+    if ((d.flags & (kDeclTemplated | kDeclFriend | kDeclHidden)) || d.scope == 0 || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
+    // (An explicit specialization is the one declared before where its arguments are written alike, "f<int>".)
+    const bool specialization = (d.flags & kDeclSpecialization) != 0;
+    if (specialization && !tok_is(s, d.tok + 1, Tok::Less)) return;
     // (Not a conversion function: what it converts to is not in its type.)
     if (d.name == kNameConversion || (d.tok > 0 && tok_is(s, d.tok - 1, Tok::ColonColon))) return;
-    const QualType mine = decl_type(s, decl, 0);
-    if (mine == 0 || is_unresolved(s, mine)) return;
-    for (u32 x = d.prev_named, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+    // (A specialization's declarations are told by their words, "f<int>();".)
+    const QualType mine = specialization ? 0 : decl_type(s, decl, 0);
+    if (!specialization && (mine == 0 || is_unresolved(s, mine))) return;
+    // (Specializations are not listed by name: those before are looked for among all declarations.)
+    for (u32 x = specialization ? decl - 1 : d.prev_named, steps = 0; x != 0 && steps < (specialization ? 20000u : 64u); x = specialization ? x - 1 : p->decls.data[x].prev_named, ++steps) {
         const Decl& o = p->decls.data[x];
-        if (o.scope != d.scope || o.kind != DeclKind::Function || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden))) continue;
-        const QualType theirs = decl_type(s, x, 0);
-        if (theirs == 0 || canonical(s, theirs) != canonical(s, mine)) continue;
+        if (o.name != d.name) continue;
+        if (o.scope != d.scope || o.kind != DeclKind::Function || (o.flags & (kDeclTemplated | kDeclFriend | kDeclHidden)) || ((o.flags & kDeclSpecialization) != 0) != specialization) continue;
+        if (specialization) {
+            bool alike = true;
+            for (u32 k = 1; k < 32 && alike; ++k) {
+                const PpToken& a = tok_at(s, d.tok + k);
+                const PpToken& b = tok_at(s, o.tok + k);
+                alike = a.kind == b.kind && (a.kind != Tok::Identifier || a.ident == b.ident) && a.kind != Tok::Number && a.kind != Tok::CharConstant;
+                if (tok_is(s, d.tok + k, Tok::RParen)) break;
+            }
+            if (!alike) continue;
+        } else {
+            const QualType theirs = decl_type(s, x, 0);
+            if (theirs == 0 || canonical(s, theirs) != canonical(s, mine)) continue;
+        }
         return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedNotFirst);
     }
 }

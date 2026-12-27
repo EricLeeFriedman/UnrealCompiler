@@ -4479,7 +4479,8 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         // instance for those arguments is (function_definition).
         return;
     }
-    if (!c.is_template && argc == 1 && defaulted_move_deleted(s, fn, inst)) return;
+    // (An lvalue it does not take in any case.)
+    if (!c.is_template && argc == 1 && (args[0].is_list || args[0].category != kLvalue) && defaulted_move_deleted(s, fn, inst)) return;
     c.decl = fn;
     // "obj.f(args)" of a function declared "f(this Self&& self, ...)": the object is its first
     // argument, which is not judged here: the call is not known.
@@ -6831,7 +6832,7 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     // (A copy deleted by a member that can still be moved leaves the move to be told: not judged here.)
     // (A const object takes none of those it is given.)
     const bool constant = (qt_quals(canonical(s, operands[0].type)) & kQualConst) != 0;
-    can_move = can_move && !move_deleted_by_parts(s, self, true);
+    can_move = can_move && ((!list && operands[1].category == kLvalue) || !move_deleted_by_parts(s, self, true));
     int deleted = constant ? 0 : implicit_assignment_deleted(s, self);
     // (A class that declares a move assignment has a copy assignment all the same, a deleted one, which is weighed.)
     const bool own_deleted = brought.declares_own && deleted == 3;
@@ -8716,10 +8717,10 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             set.list.push(made);
         }
     }
-    if (argc == 1 && !declares_copy && !declares_move && !declares_assignment && !declares_destructor && !by_conversion && !move_deleted_by_parts(s, self, false)) {
+    if (argc == 1 && !declares_copy && !declares_move && !declares_assignment && !declares_destructor && !by_conversion) {
         Conv conv = convert_argument(s, args[0], type_reference(s, self, true));
         if (conv.rank == Rank::Unknown && from_scalar) conv.user_at_best = true;
-        if (conv.rank != Rank::None) {
+        if (conv.rank != Rank::None && !move_deleted_by_parts(s, self, false)) {
             Candidate made = {};
             made.implicit = kImplicitMove;
             made.result = nothing;

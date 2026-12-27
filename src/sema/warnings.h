@@ -129,7 +129,7 @@ enum : u64 {
     kMoreVexingParse = u64{1} << 23,             // "T x();" in a function declares a function
     kMoreMismatchedTags = u64{1} << 24,          // "class X" of what is elsewhere "struct X"
     kMoreDefaultedDeleted = u64{1} << 25,        // "S(const S&) = default;" where a member cannot be copied
-    kMoreExtraQualification = u64{1} << 26,      // "void C::f();" in C itself
+    kMoreExtraQualification = u64{1} << 26,      // "void C::f();" in C itself, "void N::g();" in N
     kMoreMissingDeclarations = u64{1} << 27,     // "int;", "typedef struct A {};"
     kMoreDeprecatedVolatile = u64{1} << 28,      // "++v" of a volatile, a volatile parameter
 

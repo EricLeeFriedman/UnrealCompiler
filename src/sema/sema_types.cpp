@@ -1167,7 +1167,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::IntegerToPointer: return "this integer is smaller than the pointer it is cast to";
         case DiagCode::PointerToSmallerInteger: return "this pointer is cast to an integer that is smaller than it";
         case DiagCode::UnknownAttribute: return "this attribute is not known, and is ignored";
-        case DiagCode::ExtraQualification: return "the class's own name is not needed before a member's inside it";
+        case DiagCode::ExtraQualification: return "the name of the class or namespace is not needed before a declaration inside it";
         case DiagCode::NothingDeclared: return "this declaration declares nothing";
         case DiagCode::TypedefNoName: return "this typedef names nothing";
         case DiagCode::VolatileChanged: return "changing a volatile object in one step is deprecated";

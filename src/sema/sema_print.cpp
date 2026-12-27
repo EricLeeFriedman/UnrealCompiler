@@ -358,6 +358,70 @@ void put_debug_character(Buf* out, char ch) {
     put(out, escaped != nullptr ? escaped : text);
 }
 
+// An object of a class given as a template argument, from its slots, as clang writes its value (APValue::printPretty):
+// "{1, {2, true}}", bases then members. False for what is not followed: a union, an array, a bit-field, and the like.
+static bool put_object_slots(Sema* s, Buf* out, QualType type, const Value* slots, u32 length, u32* at, u32 depth) {
+    if (depth > 16) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Record) {
+        Why why = Why::None;
+        const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+        if (layout == nullptr || layout->vbase_count != 0 || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr | kLayoutUnion))) return false;
+        put(out, "{");
+        bool first = true;
+        for (u32 i = 0; i < layout->base_count; ++i) {
+            const BasePlace b = s->bases.data[layout->first_base + i];
+            if (!first) put(out, ", ");
+            first = false;
+            if (!put_object_slots(s, out, type_record(s, b.decl, b.inst), slots, length, at, depth + 1)) return false;
+        }
+        if (layout->field_count == 0 && layout->base_count == 0) ++*at;  // (an empty class's one slot)
+        for (u32 i = 0; i < layout->field_count; ++i) {
+            const u32 field = s->field_decls.data[layout->first_field + i];
+            if (s->field_offsets.data[layout->first_field + i] % 8 != 0) return false;
+            if (!first) put(out, ", ");
+            first = false;
+            if (!put_object_slots(s, out, decl_type(s, field, layout->inst), slots, length, at, depth + 1)) return false;
+        }
+        put(out, "}");
+        return true;
+    }
+    const bool scalar = c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum;
+    if ((!scalar && c.kind != TypeKind::Pointer) || *at >= length) return false;
+    const Value v = slots[(*at)++];
+    if (c.kind == TypeKind::Pointer) {
+        const u32 var = constant_address_of_variable(s, v);
+        if (var == 0) {
+            if (v.object != 0 || v.bits != 0) return false;
+            put(out, "nullptr");
+            return true;
+        }
+        const u32 name = s->p->decls.data[var].name;
+        if (name == 0 || name >= kNameSpecial) return false;
+        put(out, "&");
+        put(out, ident_text(s, name));
+        return true;
+    }
+    if (v.object != 0) return false;
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool) {
+        put(out, v.bits != 0 ? "true" : "false");
+    } else if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble)) {
+        double value = 0;
+        std::memcpy(&value, &v.bits, sizeof(value));
+        char digits[40] = {};
+        std::snprintf(digits, sizeof(digits), "%e", value);
+        put(out, digits);
+    } else if (c.kind == TypeKind::Builtin && !builtin_is_integer(c.builtin)) {
+        return false;
+    } else if (!v.is_unsigned && value_signed(v) < 0) {
+        put(out, "-");
+        put_u64(out, 0 - static_cast<u64>(value_signed(v)));
+    } else {
+        put_u64(out, v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v)));
+    }
+    return true;
+}
+
 // "&C::m" for a pointer to a data member: the argument has the member's place in C, not which it is. False where that
 // does not say (a union's), or the class's layout is not known.
 static bool put_data_member(Sema* s, Buf* out, const TArg& arg, const Type& type, u8 brief) {
@@ -449,6 +513,15 @@ void put_value(Sema* s, Buf* out, const TArg& arg, u8 brief) {
     }
     if (brief == 2 && arg.reserved == 0 && (c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer || (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr))) {
         put(out, "nullptr");
+        return;
+    }
+    if (brief == 2 && (arg.reserved == kArgObject || arg.reserved == kArgParamObject) && c.kind == TypeKind::Record) {
+        // ("K{1, 2}"; "?" for one not followed, which no name is then composed with.)
+        u32 length = 0;
+        const Value* slots = constant_object_slots(s, static_cast<u32>(arg.value), &length);
+        u32 at = 0;
+        put_type(s, out, arg.type & ~kQualMask, Str{}, brief);
+        if (slots == nullptr || !put_object_slots(s, out, arg.type, slots, length, &at, 0)) put(out, "?");
         return;
     }
     if (arg.reserved == kArgFloating && brief == 2) {
@@ -694,7 +767,7 @@ void put_written_args(Sema* s, Buf* out, u32 spec, u32 parent) {
 // its suffix or cast ("7U", "-9LL", "(short)3", "u8'a'"), a null pointer "nullptr". False if it would not be read back right.
 static bool put_pretty_argument(Sema* s, Buf* out, const TArg& arg) {
     bool first = true;
-    if (arg.kind != ArgKind::Value || arg.type == 0 || arg.reserved == kArgFunction || arg.reserved == kArgVariable || arg.reserved == kArgMember) {
+    if (arg.kind != ArgKind::Value || arg.type == 0 || arg.reserved == kArgFunction || arg.reserved == kArgVariable || arg.reserved == kArgMember || arg.reserved == kArgObject || arg.reserved == kArgParamObject) {
         put_arg(s, out, arg, 2, &first);
         return true;
     }

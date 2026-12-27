@@ -6653,7 +6653,7 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
             named = true;
             u64 name_at = arena_pos(&s->scratch);
             Str name = body_function_name(&e->typer, node, t, &s->scratch);
-            if (name.len == 0) return fail(e, "a function's name where it is not known");
+            if (name.data == nullptr) return fail(e, "a function's name where it is not known");  // (empty at top level)
             for (u64 i = 0; i < name.len; ++i) push_units(e->scratch, static_cast<u8>(name.data[i]), unit, true);
             arena_reset_to(&s->scratch, name_at);
             continue;

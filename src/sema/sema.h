@@ -761,6 +761,7 @@ enum class DiagCode : u16 {
     TemplateArgumentsNeeded,
     PartialDefaultArgument,
     PartialParameterUnused,
+    PartialArgumentDependentType,
     FunctionPartialSpecialization,
     InstantiationUndefined,
     MemberWithoutTemplateArguments,

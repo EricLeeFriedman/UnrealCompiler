@@ -10800,6 +10800,71 @@ void check_partial_parameters(Sema* s, u32 decl) {
     }
 }
 
+// The arguments a partial specialization is written with: a value for a type parameter ("A<B{}>"), and a value whose parameter's
+// type still depends on the specialization's parameters ("template <class T> struct A<T, 0>;" of "template <class U, U V> struct A;").
+static void check_partial_arguments(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.target == 0 || !tok_is(s, d.tok + 1, Tok::Less)) return;
+    u32 primary[64];  // plain-data-ok: template_params fills what it counts
+    const u32 n = template_params(s, d.target, primary, 64);
+    u32 own[64];  // plain-data-ok: template_params fills what it counts
+    const u32 m = template_params(s, decl, own, 64);
+    if (n == 0 || n == 64 || m == 0 || m == 64) return;
+    // Where each argument begins and ends.
+    u32 first[64];  // plain-data-ok: the first `count` are written
+    u32 end[64];    // plain-data-ok: as first
+    u32 count = 0;
+    u32 angles = 0;
+    u32 nested = 0;
+    u32 begin = d.tok + 2;
+    for (u32 t = begin; count < 64 && t < p->toks.count; ++t) {
+        const Tok kind = tok_at(s, t).kind;
+        if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++nested;
+        else if ((kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) && nested != 0) --nested;
+        if (nested != 0) continue;
+        if (kind == Tok::Semi) return;
+        if (kind == Tok::Less) ++angles;
+        const bool closes = (kind == Tok::Greater && angles == 0) || (kind == Tok::GreaterGreater && angles < 2);
+        if (kind == Tok::Greater && angles != 0) --angles;
+        else if (kind == Tok::GreaterGreater && angles >= 2) angles -= 2;
+        if (!closes && !(kind == Tok::Comma && angles == 0)) continue;
+        first[count] = begin;
+        end[count++] = kind == Tok::GreaterGreater && angles == 1 ? t + 1 : t;
+        begin = t + 1;
+        if (closes) break;
+    }
+    const auto names_own = [&](u32 from, u32 to) {
+        for (u32 t = from; t < to; ++t) {
+            for (u32 k = 0; k < m; ++k) {
+                if (tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == p->decls.data[own[k]].name) return true;
+            }
+        }
+        return false;
+    };
+    for (u32 i = 0; i < count && i < n; ++i) {
+        const Decl& param = p->decls.data[primary[i]];
+        if (first[i] >= end[i]) return;
+        const Tok last = tok_at(s, end[i] - 1).kind;
+        if (param.kind == DeclKind::TemplateTypeParam) {
+            if (last == Tok::RBrace || (end[i] == first[i] + 1 && last == Tok::Number)) return sema_report(s, first[i], DiagSeverity::Error, DiagCode::TemplateArguments);
+            continue;
+        }
+        const DeclSyntax* x = param.kind == DeclKind::TemplateValueParam ? syntax_or_null(s, primary[i]) : nullptr;
+        if (x == nullptr) continue;
+        // (A parameter of the specialization given as it is, "V" or "V...", specializes nothing.)
+        const bool plain = tok_at(s, first[i]).kind == Tok::Identifier && names_own(first[i], first[i] + 1) && (end[i] == first[i] + 1 || (end[i] == first[i] + 2 && last == Tok::Ellipsis));
+        if (plain) continue;
+        for (u32 t = x->spec_first; t < x->decl_end; ++t) {
+            for (u32 j = 0; j < i && j < count; ++j) {
+                if (tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == p->decls.data[primary[j]].name && names_own(first[j], end[j])) {
+                    return sema_report(s, first[i], DiagSeverity::Error, DiagCode::PartialArgumentDependentType);
+                }
+            }
+        }
+    }
+}
+
 // "template struct A<int>;" where A is only declared.
 void check_instantiation_defined(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -10827,6 +10892,7 @@ void check_template_declaration(Sema* s, u32 decl) {
     const u32 owner = home.kind == ScopeKind::Class ? home.owner : 0;
     if ((d.kind == DeclKind::VarTemplate || d.kind == DeclKind::Var) && (d.flags & kDeclSpecialization) && d.target != 0 && p->decls.data[d.target].kind == DeclKind::VarTemplate) {
         check_partial_parameters(s, decl);
+        check_partial_arguments(s, decl);
         return;
     }
     if (d.kind == DeclKind::ClassTemplate || d.kind == DeclKind::AliasTemplate || d.kind == DeclKind::VarTemplate) {
@@ -10855,6 +10921,7 @@ void check_template_declaration(Sema* s, u32 decl) {
             return;
         }
         check_partial_parameters(s, decl);
+        check_partial_arguments(s, decl);
         return;
     }
     if (d.kind == DeclKind::Concept) {

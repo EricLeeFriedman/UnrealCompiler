@@ -716,6 +716,24 @@ static void check_bases_defined(Sema* s, u32 cls) {
     }
 }
 
+// "friend class TA;" of a class template TA: a friend is one class of it, or all of them ("template <class T> friend class TA;").
+static void check_friends_have_arguments(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, cls);
+    const Decl d = p->decls.data[cls];
+    if (p->lang_c || sx == nullptr || d.own_scope == 0) return;
+    u32 depth = 0;
+    for (u32 t = sx->spec_end; t + 3 < sx->decl_end; ++t) {
+        if (tok_is(s, t, Tok::LBrace)) ++depth;
+        else if (tok_is(s, t, Tok::RBrace)) --depth;
+        if (depth != 1 || kw_at(s, t) != Kw::friend_ || (t > 0 && tok_is(s, t - 1, Tok::Greater))) continue;
+        const Kw key = kw_at(s, t + 1);
+        if ((key == Kw::class_ || key == Kw::struct_) && tok_is(s, t + 3, Tok::Semi) && is_bare_template_name(s, t + 2, d.scope)) {
+            return sema_report(s, t + 2, DiagSeverity::Error, DiagCode::TemplateArgumentsNeeded);
+        }
+    }
+}
+
 // "struct B : TA {};": a base is written with its template arguments.
 static void check_bases_have_arguments(Sema* s, u32 cls) {
     const Parser* p = s->p;
@@ -738,6 +756,7 @@ void check_bases(Sema* s, u32 cls) {
     const Decl d = p->decls.data[cls];
     if (!(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || decl_is_dependent(s, cls)) return;
     check_bases_have_arguments(s, cls);
+    check_friends_have_arguments(s, cls);
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     Why why = Why::None;

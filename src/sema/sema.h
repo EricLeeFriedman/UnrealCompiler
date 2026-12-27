@@ -681,6 +681,7 @@ enum class DiagCode : u16 {
     MissingBraces,
     HandlerOfBaseFirst,
     ThrowFromNoexcept, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
+    ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,
@@ -773,7 +774,7 @@ enum class DiagCode : u16 {
     DestructorName,
     DeletedOverride,
     DefaultedForm,
-    EnumeratorAndMember,
+    EnumeratorAndMember, DelegationCycle, UnionInitializedTwice, MemberAddressForm, SpecifierRepeated,
     NarrowingConversion,
     ExplicitInCopyList,  // "T x = {1};" where the constructor chosen is explicit
     TooManyInitializers,
@@ -1119,6 +1120,7 @@ struct Sema {
     u32 copy_probe;                     // inside this many probes of whether a class can be copied (convert_value's), which do not nest
     QualType copied_class;        // the class copied_from_non_const asks about, and how deep such questions are: one asked again
     QualType value_copied;       // the class by_value_copy_impossible asks about
+    QualType end_let;            // the class class_constructible_from asks about without how an object of it is ended; 0 for none
     u32 copied_depth;             // while it is being answered (a constructor that takes the class by value) has no answer
     bool makers_judged;           // whether a constructor or a conversion function makes an object for a "T&&" is being told: not told again within
     u32 copied_cut;               // how many had none: a conversion judged by one is not kept

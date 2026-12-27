@@ -661,7 +661,8 @@ struct BroughtBases {
 bool base_is_not_public(Sema* s, QualType derived, QualType base);
 bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* templates, BroughtBases* brought);
 // Whether std::is_constructible<cls, the type of `arg`> holds, as arg is an expression: 1 or 0, -1 if not decided.
-int class_constructible_from(Sema* s, QualType cls, const Expr& arg);
+// `let_end`: whether its destructor can be called is not asked, as of what "new" makes.
+int class_constructible_from(Sema* s, QualType cls, const Expr& arg, bool let_end = false);
 // std::strong_ordering and its kin, by name: the class <compare> declares, or 0.
 QualType std_ordering(Sema* s, Str name);
 // The value of the expression at `node` as a double, where it is a number the evaluator works out:
@@ -789,6 +790,7 @@ struct Typer {
     u32 lambda_generated;     // the lambda whose function is being generated, and what that returns
     QualType lambda_returns;  //   (a coroutine's promise is found from it, its parameters bound or not)
     bool judging;       // whether what is typed is only being asked if it is valid (expr_valid)
+    bool in_decltype;   //   and is what a decltype is written with, not what a sizeof or noexcept in it is
     bool called_all_the_same;  // judging the initializer of a variable: a function whose list has too many braces, or a value that narrows, is called (an error at most)
     bool deleted_operator;  // set by operator_expr when the operator function it chose is declared "= delete" and certainly the one meant
     bool invalid;       // judging: something typed is certainly ill-formed with these template arguments
@@ -883,6 +885,7 @@ void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst);
 // The type and value category of the expression at `node` of that body; a type of 0 if it is
 // not known.
 Expr body_expr(Typer* t, u32 node);
+void report_discarded_object(Typer* t, u32 node);
 // Whether the list in braces at `list` holds an object of class `type` alone, "{a}", which a std::initializer_list is a copy of.
 bool body_list_of_itself(Typer* t, u32 list, QualType type);
 // Whether "return x;" at `node`, x typed as `value`, moves from x.
@@ -1912,8 +1915,11 @@ bool trait_is_a_number(Sema* s, u32 tok);
 bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
 // Whether the function chosen takes a by-value parameter of a class that the lvalue given cannot be copied to.
 bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc, u32 user);
+// The same of a function of type `ft`, a pointer's. `let_end`: as class_constructible_from has it.
+bool by_value_copy_impossible_to(Sema* s, Type ft, const Expr* args, u32 argc, u32 user, bool let_end = false);
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
-bool class_copy_never_made(Sema* s, u32 decl, u32 inst, bool assign, u32 depth);
+bool class_copy_never_made(Sema* s, u32 decl, u32 inst, bool assign, u32 depth, bool moving = false);
+bool class_destructor_never_made(Sema* s, u32 decl, u32 inst, u32 depth);
 // Whether the lvalue `arg` of the class `cls`, not const, makes another by the "C(C&)" the class is given, where its "C(const C&)" is deleted
 // or not there: a member or base takes no const object, and another's constructor template takes this one.
 bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg);

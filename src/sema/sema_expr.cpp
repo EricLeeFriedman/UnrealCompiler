@@ -11220,11 +11220,7 @@ static QualType static_member_class(Typer* t) {
 // Whether a parameter by value of a function of type `ft` cannot be made of its argument in `args`, a copy that is deleted for one.
 static bool copies_refused(Typer* t, const Type ft, const Expr* args, u32 argc) {
     // (In a decltype an object that cannot be ended is made all the same: see value_barred.)
-    for (u32 i = 0; t->in_decltype && i < argc && i < ft.c; ++i) {
-        const QualType param = t->s->type_lists.data[ft.b + i];
-        if (!is_unresolved(t->s, param) && canonical_type(t->s, param).kind == TypeKind::Record && end_barred(t, param)) return false;
-    }
-    return by_value_copy_impossible_to(t->s, ft, args, argc, t->function != 0 ? t->function : t->cls);
+    return by_value_copy_impossible_to(t->s, ft, args, argc, t->function != 0 ? t->function : t->cls, t->in_decltype);
 }
 
 // Where validity is judged: a class object passed to a by-value parameter of its own class is made by
@@ -21362,6 +21358,9 @@ static bool end_barred(Typer* t, QualType type) { return class_end_barred(t->s, 
 // The same of a value that an expression makes and ends. In a decltype clang-cl does not ask how one is ended.
 static bool value_barred(Typer* t, QualType type) { return !t->in_decltype && end_barred(t, type); }
 
+// The same of "T{...}": of an aggregate it does ask.
+static bool braced_value_barred(Typer* t, QualType type) { return (!t->in_decltype || class_is_aggregate(t->s, type)) && end_barred(t, type); }
+
 // The initializers of a list or of parentheses, typed: each beside its node, or the pack it is an element of. A list in braces has
 // no type.
 struct Given {
@@ -21657,17 +21656,6 @@ static bool void_given(Typer* t, u32 arg, u32 depth) {
     return false;
 }
 
-// Whether class `cls` declares a destructor of its own.
-static bool declares_destructor(Sema* s, QualType cls) {
-    const Type c = canonical_type(s, cls);
-    u32 def = 0;
-    u32 env = 0;
-    Why why = Why::None;
-    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
-    const u32* found = s->p->names.find((u64{s->p->decls.data[def].own_scope} << 32) | kNameDestructor);
-    return found != nullptr && *found != 0;
-}
-
 // Whether function `fn` is written "= default".
 static bool defaulted_function(Sema* s, u32 fn) {
     const DeclSyntax* fx = syntax_or_null(s, fn);
@@ -21755,10 +21743,10 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     }
     if (r.kind != Overload::Chosen) return -1;
     // (A copy that is given or defaulted may be deleted for what the class holds. What ends the object is another matter, "new T(t)" of a
-    // class that declares its destructor deleted; where the destructor it is given is, so is the copy.)
+    // class that declares its destructor deleted.)
     if (r.implicit != kImplicitNone && !itself) return -1;
     if (itself && (r.implicit != kImplicitNone || defaulted_function(s, r.decl))) {
-        const int copied = !end_barred(t, self) ? class_constructible_from(s, self, given.values[0]) : declares_destructor(s, self) ? 1 : 0;
+        const int copied = class_constructible_from(s, self, given.values[0], true);
         if (r.implicit != kImplicitNone || copied == 0) return copied;
     }
     const QualType type = decl_type(s, r.decl, r.inst);
@@ -22081,9 +22069,12 @@ static Type called_function_type(Typer* t, u32 node, u32 callee) {
 static bool parameter_not_ended(Typer* t, u32 node, u32 callee) {
     Sema* s = t->s;
     const Type ft = called_function_type(t, node, callee);
+    u32 arg = s->p->nodes.data[callee].next;
     for (u32 i = 0; i < ft.c; ++i) {
         const QualType param = s->type_lists.data[ft.b + i];
-        if (canonical_type(s, param).kind == TypeKind::Record && (value_barred(t, param) || class_is_abstract(s, param))) return true;
+        const bool braced = arg != 0 && s->p->nodes.data[arg].kind == NodeKind::InitList;
+        if (canonical_type(s, param).kind == TypeKind::Record && ((braced ? braced_value_barred(t, param) : value_barred(t, param)) || class_is_abstract(s, param))) return true;
+        if (arg != 0) arg = s->p->nodes.data[arg].next;
     }
     return false;
 }
@@ -22230,12 +22221,11 @@ static QualType new_type(Typer* t, u32 node, u32 written) {
 // Whether an object of class `type` may be made from `from`, an lvalue or an xvalue of the class, where `t` is: not surely refused.
 static bool copied_here(Typer* t, QualType type, const Expr& from) {
     Sema* s = t->s;
-    if (t->in_decltype && end_barred(t, type) && declares_destructor(s, type)) return true;  // (not told, see value_barred)
     const Type c = canonical_type(s, type);
     const u32 user = t->function != 0 ? t->function : t->cls;
     const bool inside = user != 0 && class_may_use(s, Entity{c.a, c.d}, user);
     if (inside) ++s->access_inside;
-    const int made = class_constructible_from(s, canonical(s, type) & ~kQualMask, from);
+    const int made = class_constructible_from(s, canonical(s, type) & ~kQualMask, from, t->in_decltype);  // (see value_barred)
     if (inside) --s->access_inside;
     return made != 0;
 }
@@ -22961,7 +22951,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     // ("T({a, b})": one argument, which the class's own copy or move takes too, the object made of the list.)
                     const int inner = expr_valid(t, operand, depth + 1);
                     if (inner <= 0) return inner;
-                    if (value_barred(t, target)) return 0;
+                    if (braced_value_barred(t, target)) return 0;
                     const bool copied = class_is_aggregate(s, target) && !class_not_aggregate(s, target);
                     int made = copied ? object_made(t, target, Form::CopyBraces, p->nodes.data[operand].first, depth) : 0;
                     if (made == 0) made = object_made(t, target, Form::Parens, operand, depth);
@@ -23066,7 +23056,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     const Type tc = canonical_type(s, target);
                     if (tc.kind == TypeKind::Closure) return class_list_value_inits(s, target);
                     if (tc.kind == TypeKind::LValueRef && !(canonical(s, tc.a) & kQualConst)) return 0;
-                    if (tc.kind == TypeKind::Record || tc.kind == TypeKind::Array) return value_barred(t, target) ? 0 : object_made(t, target, Form::Braces, 0, depth);
+                    if (tc.kind == TypeKind::Record || tc.kind == TypeKind::Array) return braced_value_barred(t, target) ? 0 : object_made(t, target, Form::Braces, 0, depth);
                 }
             }
             if (operand != 0 && p->nodes.data[operand].next == 0 && p->nodes.data[operand].kind == NodeKind::InitList && p->nodes.data[operand].first != 0) {
@@ -23079,7 +23069,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     // ("T{.a = 1}": its values, and then whether the class has such members, made from them.)
                     const int values = designated_values_valid(t, p->nodes.data[operand].first, depth);
                     if (values <= 0) return values;
-                    return value_barred(t, target) ? 0 : object_made(t, target, Form::Braces, p->nodes.data[operand].first, depth);
+                    return braced_value_barred(t, target) ? 0 : object_made(t, target, Form::Braces, p->nodes.data[operand].first, depth);
                 }
                 if (target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record) {
                     int all = 1;
@@ -23096,7 +23086,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         if (all > 0 && !lists && !typed_arguments(t, item, given, &count, depth)) all = -1;
                     }
                     if (all <= 0) return all;
-                    if (lists) return value_barred(t, target) ? 0 : object_made(t, target, Form::Braces, p->nodes.data[operand].first, depth);
+                    if (lists) return braced_value_barred(t, target) ? 0 : object_made(t, target, Form::Braces, p->nodes.data[operand].first, depth);
                     // (One value of the class itself, a temporary: it is the object, nothing
                     // constructed, [dcl.init.list]/3.2. "const_iterator<I>{ranges::begin(r)}" of
                     // ranges::cbegin.)
@@ -23104,7 +23094,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         (canonical(s, given[0].type) & ~kQualMask) == (canonical(s, target) & ~kQualMask)) {
                         return 1;
                     }
-                    if (value_barred(t, target)) return 0;
+                    // (Another object of the class: by its copy, no list is made.)
+                    const bool itself = count == 1 && given[0].type != 0 && (canonical(s, given[0].type) & ~kQualMask) == (canonical(s, target) & ~kQualMask);
+                    if (itself ? value_barred(t, target) : braced_value_barred(t, target)) return 0;
                     if (const int made = object_made(t, target, Form::Braces, p->nodes.data[operand].first, depth); made >= 0 || class_is_aggregate(s, target)) return made;
                     OverloadResult chosen = constructor_for(t, target, operand, true, 0);
                     if (chosen.kind == Overload::Unknown && chosen.why == kWhyNoCandidate) {
@@ -23192,7 +23184,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 Overload made = made_result.kind;
                 // (A class with no constructor of its own, one value: its first member made from it, C++20; not where it
                 // has none or the value does not convert: "X(1)" of an empty class.)
-                if (made == Overload::Chosen && made_result.implicit == kImplicitAggregate && !(t->in_decltype && end_barred(t, written)) && class_constructible_from(s, canonical(s, written) & ~kQualMask, from) == 0) return 0;
+                if (made == Overload::Chosen && made_result.implicit == kImplicitAggregate && class_constructible_from(s, canonical(s, written) & ~kQualMask, from, t->in_decltype) == 0) return 0;
                 if (constructor_barred(t, made_result) || (made == Overload::Chosen && by_value_copy_impossible(s, made_result, &from, 1, t->function != 0 ? t->function : t->cls))) return 0;
                 if (made == Overload::Chosen) return 1;
                 if (made == Overload::None || (made == Overload::Unknown && made_result.why == kWhyAmbiguous && made_result.surely_ambiguous)) return 0;

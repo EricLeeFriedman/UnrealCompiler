@@ -3454,7 +3454,11 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 for (;;) {
                     if (skip_attributes(p)) continue;
                     if (at_word(p, kWord_override_) || at_word(p, kWord_final_) || at_word(p, kWord_sealed) || at_word(p, kWord_abstract)) {
-                        if (decl != 0 && !at_word(p, kWord_abstract)) syntax_of(p, decl)->extra |= at_word(p, kWord_override_) ? kSyntaxOverride : kSyntaxFinal;
+                        if (decl != 0 && !at_word(p, kWord_abstract)) {
+                            const u32 bit = at_word(p, kWord_override_) ? kSyntaxOverride : kSyntaxFinal;
+                            u32& extra = syntax_of(p, decl)->extra;
+                            extra |= (extra & bit) ? bit | kSyntaxRepeated : bit;
+                        }
                         bump(p);
                     } else if (at_kw(p, Kw::requires_)) {
                         u32 saved_scope = p->scope;

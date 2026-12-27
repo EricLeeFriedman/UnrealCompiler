@@ -330,6 +330,7 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
         return;
     }
     if (d.name == kNameConstructor) return;
+    if (x.extra & kSyntaxRepeated) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecifierRepeated);
     Temp temp = temp_begin(&s->scratch);
     Array<Entity> overridden = {};
     overridden.init(&s->scratch);

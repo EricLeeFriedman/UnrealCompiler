@@ -1314,6 +1314,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::DeletedNotFirst: return "a function is deleted by its first declaration, not a later one";
         case DiagCode::DefaultedForm: return "this declaration has a form that cannot be written \"= default\"";
         case DiagCode::DelegationCycle: return "a constructor leaves it to itself";
+        case DiagCode::SpecifierRepeated: return "\"override\" or \"final\" is written twice";
+        case DiagCode::MemberAddressForm: return "a pointer to a member function is written &Class::function";
         case DiagCode::UnionInitializedTwice: return "two members of one union are initialized";
         case DiagCode::EnumeratorAndMember: return "an enumerator and a member of its class cannot share one name";
         case DiagCode::DeletedOverride: return "a deleted function and a function that is not cannot override one another";

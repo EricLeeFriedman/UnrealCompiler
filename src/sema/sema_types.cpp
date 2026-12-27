@@ -1411,6 +1411,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberBoundToTemporary: return "a member that is a reference is bound to a temporary";
         case DiagCode::NoTemplateToSpecialize: return "no function template matches this specialization";
         case DiagCode::SpecializedAfterUse: return "a template is specialized after it is used";
+        case DiagCode::InstantiatedUndefined: return "a function template that is never defined is explicitly instantiated";
         case DiagCode::MemberTemplateHeaders: return "the template parameter lists do not match those of the member being defined";
         case DiagCode::SpecializedElsewhere: return "a template is specialized or instantiated in a namespace that is not its own";
         case DiagCode::NewReference: return "a reference cannot be made by 'new'";

@@ -142,6 +142,8 @@ const char* operator_spelling(Tok tok);
 u32 template_of_class(Sema* s, u32 class_decl);
 // The template parameters a template declaration, or a specialization, declares, in order.
 u32 template_params(const Sema* s, u32 decl, u32* out, u32 cap);
+// Whether template `tmpl`'s parameter `param`, its `index`th, has a default argument on any of the template's declarations.
+bool template_param_has_default(Sema* s, u32 tmpl, u32 param, u32 index);
 // The rules of a template's declaration, a specialization's and a member's definition outside it that need only what is written.
 void check_template_declaration(Sema* s, u32 decl);
 inline bool is_template_param(DeclKind kind) {
@@ -219,6 +221,9 @@ enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as 
 // other one.
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
 int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
+// Which of the function templates `a` and `b` is the more specialized where a function's address is taken: by the whole types of their
+// functions, what they return too, [temp.deduct.partial]/3, and then by their constraints. -1 for `a`, 1 for `b`, 0 where neither is.
+int function_address_order(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
 // The same of a member function template of class `cls`, in the instance `member_inst`, and one that is no member: `argc` counts the
 // object, which the member takes as a first parameter. `swap`: as above.
 int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls, u32 free, u32 free_inst, u32 argc, bool swap = false, bool* apart = nullptr);
@@ -322,6 +327,10 @@ u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out);
 // The chains of declarations that make up what a function's name stands for, `decl` what was found and `name_tok` the name's
 // token where it is qualified (else 0): a head for each scope, the ones using-declarations name among them. Walk a head by
 // prev_named, taking the declarations of its scope. How many, 0 where `decl` is no member of a namespace or a class.
+// As function_chains of the class functions found as `decl` of instance `inst`: what the using-declarations there bring from bases too,
+// each with the instance of its class. 0 where that is not told.
+u32 member_chains(Sema* s, u32 decl, u32 inst, u32* heads, u32* insts);
+u32 named_chains(Sema* s, u32 decl, u32 inst, u32 name_tok, u32* heads, u32* insts);  // the one of the two that `decl` calls for
 u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads);
 // The function or function template that `decl` names where it is a using-declaration of a namespace or a block, "using N::f;", perhaps
 // through another. 0 where it is anything else; brings_functions says whether there is one.
@@ -1933,6 +1942,11 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
 // the one instance whose function is of type `wanted`, the address given to a pointer to it.
 // (With `written`: "&f<short>", the arguments written, which functions that are no templates do not take.)
 bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 name_tok = 0, const TArg* written = nullptr, u32 written_count = 0);
+// (`wanted` may be a pointer to that type, which takes no non-static member function, or a pointer to a member, which takes no other.)
+// What it is for a parameter or a variable of type `type`, a pointer or a reference to a function; 0 for any other type.
+QualType function_wanted(Sema* s, QualType type);
+// template_function_for, for an argument that names function templates (Expr::address_set).
+bool template_argument_for(Sema* s, const Expr& arg, QualType wanted, u32* decl, u32* inst);
 
 // ---- type traits (sema_traits.cpp) ----------------------------------------------------------
 

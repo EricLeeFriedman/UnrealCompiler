@@ -1,0 +1,67 @@
+// "f<int>" of a template with a pack, of several templates, or beside plain functions is a set of functions ([over.over]):
+// the type of the pointer, reference, member pointer or constructor parameter it is given to picks the one, the more specialized
+// template of two that fit; where the arguments say all of just one, it is that function also for a deduced parameter.
+struct S { int x; };
+template <class... T> int count(T...) { return sizeof...(T) * 10; }
+template <class T> int g(T) { return 1; }
+template <class T, class U> int g(T, U) { return 2; }
+template <class T> int g(const T*) { return 3; }
+template <class T> int g(T*) { return 4; }
+int g(double, int) { return 5; }
+struct Fn {
+    int k;
+    Fn(int (*f)(int)) : k(f(1) + 100) {}
+    Fn(int (*f)(S*)) : k(f(nullptr) + 200) {}
+    Fn(int (*f)(const S*)) : k(f(nullptr) + 300) {}
+};
+template <class T, int N = 1> struct Box {
+    template <class R, class A> R m(A a) { return R(a) + 1000; }
+    template <class A> int m(A a) const { return int(a) + 2000; }
+    template <class A> static int m(A a, A b) { return int(a + b) + 3000; }
+};
+template <class F> int size_of_result(F f) { return sizeof(f(1)); }
+template <class A> int with(int (*f)(A), A a) { return f(a) + 7; }
+template <class T> long twice(T t) { return t * 2; }
+template <class T> int in_a_template(T t) {
+    int (*p)(T, int) = count<T>;
+    int (*q)(T*) = &g<T>;
+    auto r = &twice<T>;
+    return p(t, 1) + q(&t) + int(r(t)) * 100;
+}
+// (A reference written for "T&&": the function's parameter is what the two make.)
+template <class R, class... T> R taken(T&&...) { return R(sizeof...(T)); }
+template <class R, class A, class B> R both(A&& a, B&& b) { return R(sizeof(a) * 10 + sizeof(b)); }
+template <class V, class R, bool N, class... T> R called(void*, T&&... a) noexcept(N) { return R(sizeof(V) + (0 + ... + int(a))); }
+template <class R, bool N, class... T> struct Holder {
+    R (*f)(void*, T&&...);
+    template <class V> void set() { f = called<V, R, N, T...>; }
+};
+int references() {
+    int (*a)(int&&, char&&) = taken<int, int&&>;
+    int (*b)(int&&, char&, long&&) = &taken<int, int, char&>;
+    int (*c)(int&&, char&&) = both<int, int&&>;
+    int (*d)(int&, S&&) = &both<int, int&>;
+    Holder<int, true, int&&, char&, long> h;
+    h.set<S>();
+    char z = 3;
+    int i = 0;
+    return a(1, 'a') + b(1, z, 2) * 3 + c(1, 'a') * 7 + d(i, S{}) * 11 + h.f(nullptr, 5, z, 6) * 13;
+}
+int run() {
+    int (*all)(int, int, char) = count<int, int>;
+    int (&none)(int) = count<>;
+    int (*two)(char, int) = g<char>;
+    int total = all(1, 2, 'a') * 3 + none(1) * 5 + two('a', 1) * 7;
+    Fn a = g<int>, b(g<const S*>), c{&g<S*>};
+    total = total * 3 + a.k + b.k * 5 + c.k * 11;
+    Box<int> box;
+    int (Box<int>::*m)(long) = &Box<int>::m<int>;
+    int (Box<int>::*n)(int) const = &Box<int>::m<int>;
+    int (*s)(int, int) = &Box<int>::m;
+    total = total * 3 + (box.*m)(4) + (box.*n)(5) * 5 + s(6, 7) * 11;
+    auto* made = new (int (*)(S*))(g);
+    total = total * 3 + (*made)(nullptr) + static_cast<int (*)(const S*)>(&g<S>)(nullptr) * 5 + ((int (*)(short, short))g<short>)(1, 1) * 11;
+    delete made;
+    total = total * 3 + references();
+    return total * 3 + size_of_result(&twice<int>) + size_of_result(twice<long long>) * 5 + with(&twice<int> == nullptr ? nullptr : &count<char>, 'a') + in_a_template(6) * 11;
+}

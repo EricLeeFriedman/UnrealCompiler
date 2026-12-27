@@ -1,0 +1,54 @@
+// The address of an overloaded name: the templates whose whole type, the result among it, is the wanted one, of them the more
+// specialized or the more constrained; a static member for a pointer to a function and another for a member pointer; and
+// a function that throws nothing ranks below one whose type is exactly the pointer's only by that conversion ([over.ics.scs]).
+template <class T> concept Num = __is_arithmetic(T);
+struct S { int x; };
+template <class T> int r(T) { return 1; }
+template <class T> long r(T) { return 2; }
+template <Num T> long r(T) { return 3; }
+template <class T> T r(int*) { return T(4); }
+struct C {
+    template <class T> static int k(T, T) { return 5; }
+    template <class T> int k(T) { return 6; }
+    template <class T> int k(T) const { return 7; }
+    int k(char) { return 8; }
+    static int k(short) noexcept { return 9; }
+};
+struct D : C {
+    using C::k;
+    template <class T> int k(T) { return 10; }
+    int k(long) { return 11; }
+};
+int plain(int) { return 12; }
+int plain(S*) noexcept { return 13; }
+int one(int (*f)(int)) { return f(1) + 100; }
+int one(int (*f)(S*)) { return f(nullptr) + 200; }
+template <class T> int h(T) noexcept { return 14; }
+template <Num T> int h(T) { return 15; }
+struct Fq {
+    int k;
+    Fq(int (*f)(int)) : k(f(1) + 300) {}
+    Fq(int (*f)(S*)) : k(f(nullptr) + 400) {}
+};
+int run() {
+    int (*a)(int) = r;
+    long (*b)(int) = r;
+    long (*c)(S*) = &r;
+    char (*d)(int*) = r;
+    int total = a(1) + b(1) * 5 + c(nullptr) * 25 + d(nullptr) * 125;
+    int (*e)(char, char) = &C::k;
+    int (C::*f)(char) = &C::k;
+    int (C::*g)(int) = &C::k;
+    int (C::*i)(int) const = &C::k;
+    int (*j)(short) = C::k;
+    C x;
+    total = total * 3 + e('a', 'b') + (x.*f)('a') * 5 + (x.*g)(1) * 25 + (x.*i)(1) * 125 + j(1) * 7;
+    D y;
+    int (D::*k)(int) = &D::k;
+    int (D::*l)(long) = &D::k;
+    int (*m)(int, int) = &D::k;
+    total = total * 3 + (y.*k)(1) + (y.*l)(1) * 5 + m(1, 2) * 25;
+    Fq n = h;
+    const Fq& o = plain;
+    return total * 3 + one(plain) + one(&h) * 5 + n.k * 25 + o.k * 7;
+}

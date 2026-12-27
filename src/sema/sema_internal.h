@@ -1734,6 +1734,8 @@ int converts_by_function(Sema* s, QualType cls, QualType to);
 // Whether class `record` is an aggregate with no bases, virtuals or (C++20) constructors of its own, whose
 // members are all fields.
 bool plain_aggregate(Sema* s, QualType record);
+// How many slots the members of union `layout` share in a constant; the one after them is the number of the member it has.
+u32 union_slots(Sema* s, const RecordLayout* layout, u32 depth);
 // Whether `cls` is an aggregate although it declares constructors (C++17 and before).
 bool aggregate_declaring_constructors(Sema* s, QualType cls);
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst);

@@ -111,6 +111,7 @@ struct Cells {
     Attempt* attempt;  // the innermost in progress
     u32 allocated;     // how many objects "new" made that "delete" has not ended
     bool for_image;    // for the bytes of an object in the function being generated, whose static variables have addresses (own_static)
+    bool out_of_union; // a member was named that its union did not have: what pointers and references read is looked at (in_use)
     bool misused;      // "new" or "delete" was used as no constant evaluation may (misuses_heap)
     Living* living;    // room for kMostLiving, in the order they were begun
     u32 living_count;
@@ -141,6 +142,13 @@ static void cells_make(Cells* cells, Arena* arena, u32 room) {
     cells->living = push_array<Living>(arena, kMostLiving);
 }
 
+// What a member that is looked for is wanted for: of a union only the one it has may be read.
+enum MemberUse : u8 {
+    kUseRead = 0,
+    kUseNamed = 1,     // its address or a reference to it, which any member has
+    kUseAssigned = 2,  // to be assigned to: the union has that member from here on
+};
+
 struct Eval {
     Sema* s;
     Env env;
@@ -158,6 +166,7 @@ struct Eval {
     u32 braces;                // the list in braces an aggregate is being made from, or 0
     u32 call_node;             // the call eval_call is about to make, for eval_call_in (which is given a copy)
     bool without_suffix;       // of the string evaluated its characters are wanted, whatever suffix it has
+    u8 member_use;             // what the expression being evaluated is wanted for (MemberUse)
     u32 seek;                  // a switch jumping to its label inside the body: that Case or Default node, until it is reached
     // Something was evaluated that no constant expression may do ([expr.const]): a variable that
     // is not constant read, a function that is not constexpr called, a division by zero, a
@@ -2488,6 +2497,35 @@ static QualType member_type(Sema* s, const RecordLayout* layout, u32 field) {
     return 0;
 }
 
+u32 slot_count(Sema* s, QualType t, u32 depth);
+
+}  // namespace
+
+// How many slots the members of union `layout` share, each from the first on. The slot after them holds the number of the member the
+// union has, among its fields: 0, its first, where nothing says another. 0 slots if no member can be held.
+u32 union_slots(Sema* s, const RecordLayout* layout, u32 depth) {
+    const RecordLayout own = *layout;  // (laying out a member's class may move the layouts)
+    u32 most = 0;
+    for (u32 i = 0; i < own.field_count; ++i) {
+        const QualType type = member_type(s, &own, s->field_decls.data[own.first_field + i]);
+        const u32 slots = type != 0 ? slot_count(s, type, depth + 1) : 0;
+        if (slots > most) most = slots;
+    }
+    return most;
+}
+
+namespace {
+
+// The unions a member is in, the unnamed ones of a class among them, as field_slot goes through them: for each, where the slot is that
+// says which member it has, the member that has to be, and how many slots the members share (they are before that slot).
+struct UnionsAround {
+    u32 told_at[4];
+    u32 member[4];
+    u32 shared[4];
+    u32 count;
+};
+UC_ASSERT_PLAIN_DATA(UnionsAround);
+
 u32 slot_count(Sema* s, QualType t, u32 depth) {
     if (t == 0 || depth > 16 || is_unresolved(s, t)) return 0;
     const Type c = canonical_type(s, t);
@@ -2509,11 +2547,11 @@ u32 slot_count(Sema* s, QualType t, u32 depth) {
             const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
             if (layout == nullptr || layout->vbase_count != 0) return 0;
             if (layout->flags & kLayoutUnion) {
-                // A union holds one member at a time: as many slots as its first, which is the
-                // one a constant gives a value. (An empty union: one slot.)
+                // A union holds one member at a time: as many slots as the one that takes the most, and one
+                // that says which member it is, the last (see union_slots). (An empty union: one slot.)
                 if (layout->field_count == 0) return 1;
-                QualType first = member_type(s, layout, s->field_decls.data[layout->first_field]);
-                return first != 0 ? slot_count(s, first, depth + 1) : 0;
+                const u32 most = union_slots(s, layout, depth);
+                return most == 0 || most >= 1u << 20 ? 0 : most + 1;
             }
             u64 total = 0;
             for (u32 i = 0; i < layout->base_count; ++i) {
@@ -2536,24 +2574,34 @@ u32 slot_count(Sema* s, QualType t, u32 depth) {
 }
 
 // Where field `field` is among the slots of an object of class type `record`, and its type.
-// Looked for in the class's own fields, then in its bases'.
-bool field_slot(Sema* s, QualType record, u32 field, u32* at, QualType* type, u32 depth) {
+// Looked for in the class's own fields, then in its bases'. *unions, if not null, is given the unions it is in.
+static bool field_slot(Sema* s, QualType record, u32 field, u32* at, QualType* type, u32 depth, UnionsAround* unions = nullptr) {
     const Type c = canonical_type(s, record);
     Why why = Why::None;
     const RecordLayout* layout = c.kind == TypeKind::Record && depth < 16 ? layout_of(s, c.a, c.d, &why) : nullptr;
     if (layout == nullptr || layout->vbase_count != 0) return false;
     if (layout->flags & kLayoutUnion) {
-        // (Only a union's first member has slots: see slot_count. Or, where that is an unnamed
-        // struct, its members'.)
-        if (layout->field_count == 0) return false;
-        u32 first = s->field_decls.data[layout->first_field];
-        if (first == field) {
+        // (Every member's slots begin where the union's do. Or those of an unnamed struct's or union's, its members'.)
+        const RecordLayout own = *layout;
+        for (u32 i = 0; i < own.field_count; ++i) {
+            const u32 f = s->field_decls.data[own.first_field + i];
+            const QualType ft = f == field || s->p->decls.data[f].kind == DeclKind::Class ? member_type(s, &own, f) : 0;
+            if (ft == 0 || slot_count(s, ft, depth + 1) == 0) {
+                if (f == field) return false;
+                continue;
+            }
             *at = 0;
-            *type = decl_type(s, field, layout->inst);
+            if (f == field) *type = ft;
+            else if (!field_slot(s, ft, field, at, type, depth + 1, unions)) continue;
+            if (unions != nullptr) {
+                if (unions->count == 4) return false;
+                unions->shared[unions->count] = union_slots(s, &own, depth);
+                unions->told_at[unions->count] = unions->shared[unions->count];
+                unions->member[unions->count++] = i;
+            }
             return true;
         }
-        QualType anonymous = s->p->decls.data[first].kind == DeclKind::Class ? member_type(s, layout, first) : 0;
-        return anonymous != 0 && field_slot(s, anonymous, field, at, type, depth + 1);
+        return false;
     }
     u32 offset = 0;
     u32 base_slots[16] = {};
@@ -2572,7 +2620,9 @@ bool field_slot(Sema* s, QualType record, u32 field, u32* at, QualType* type, u3
         }
         // (A member of an unnamed struct or union in it: in that one's slots.)
         u32 inner = 0;
-        if (s->p->decls.data[f].kind == DeclKind::Class && ft != 0 && field_slot(s, ft, field, &inner, type, depth + 1)) {
+        const u32 around = unions != nullptr ? unions->count : 0;
+        if (s->p->decls.data[f].kind == DeclKind::Class && ft != 0 && field_slot(s, ft, field, &inner, type, depth + 1, unions)) {
+            for (u32 k = around; unions != nullptr && k < unions->count; ++k) unions->told_at[k] += offset;
             *at = offset + inner;
             return true;
         }
@@ -2581,7 +2631,9 @@ bool field_slot(Sema* s, QualType record, u32 field, u32* at, QualType* type, u3
     for (u32 i = 0; i < layout->base_count && i < 16; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
         u32 inner = 0;
-        if (field_slot(s, type_record(s, b.decl, b.inst), field, &inner, type, depth + 1)) {
+        const u32 around = unions != nullptr ? unions->count : 0;
+        if (field_slot(s, type_record(s, b.decl, b.inst), field, &inner, type, depth + 1, unions)) {
+            for (u32 k = around; unions != nullptr && k < unions->count; ++k) unions->told_at[k] += base_slots[i];
             *at = base_slots[i] + inner;
             return true;
         }
@@ -2603,6 +2655,8 @@ bool new_block(Eval* e, QualType type, u32 length, Value* out) {
     out->type = type;
     return true;
 }
+
+static bool in_use(Eval* e, u32 object, u64 at, QualType wanted, bool make);
 
 // `length` slots from where `from` is to where `to` is.
 static bool copy_slots(Eval* e, u32 length, const Value& from, const Value& to) {
@@ -2645,6 +2699,7 @@ bool copy_object(Eval* e, const Value& given, Value* out, bool named = false) {
     u32 length = slot_count(s, from.type, 0);
     u64 have = 0;
     if (length == 0 || block_slots(e, from.object, &have) == nullptr || from.bits + length > have) return false;
+    if (named && !in_use(e, from.object, from.bits, from.type, false)) return false;
     // (Not one made before this evaluation with a member declared mutable: reading that member
     // is no constant, so "const FLazyName EditorName = IMetasoundEditorModule::ModuleName;" is
     // made when the program starts, as clang makes it.)
@@ -2800,7 +2855,15 @@ static bool each_part(Eval* e, QualType type, const Value& from, u8 category, co
         QualType slot_type = 0;
         const u32 slots = slot_count(s, held, 0);
         if (is_base) at += slots;
-        if (!is_base && !field_slot(s, canonical(s, type) & ~kQualMask, field, &slot, &slot_type, 0)) return false;
+        UnionsAround unions = {};
+        if (!is_base && !field_slot(s, canonical(s, type) & ~kQualMask, field, &slot, &slot_type, 0, &unions)) return false;
+        for (u32 k = 0; assigns && k < unions.count; ++k) {
+            Value told = from;
+            Value place = to;
+            told.bits += unions.told_at[k];
+            place.bits += unions.told_at[k];
+            if (!copy_slots(e, 1, told, place)) return false;
+        }
         const QualType element = innermost_element(s, held);
         Value part = from;
         Value place = to;
@@ -3346,7 +3409,7 @@ static bool object_begins_at(Sema* s, QualType t, u64 offset, QualType element, 
         const u32 length = slot_count(s, part, 0);
         if (length == 0) return false;
         if (offset >= at && offset - at < length && object_begins_at(s, part, offset - at, element, depth + 1)) return true;
-        at += length;
+        if ((layout->flags & kLayoutUnion) == 0) at += length;
     }
     return false;
 }
@@ -3450,6 +3513,7 @@ static bool slot_at_byte(Sema* s, QualType t, u64 byte, QualType wanted, u64* sl
             *slot = found;
             return true;
         }
+        if (layout->flags & kLayoutUnion) return false;  // (Another member than its first: whether the union has it is not looked at here.)
         before += length;
     }
     return false;
@@ -3504,6 +3568,102 @@ static bool object_at(Eval* e, Value at, QualType element, u64 stride, Value* ou
     return true;
 }
 
+// Whether what is `at` slots into block `object` is an object of type `wanted` now: the unions it is in have the members it is in.
+// `make`: one is made there, and they have them from here on. (Asked only where a member was named that its union did not have.)
+static bool in_use(Eval* e, u32 object, u64 at, QualType wanted, bool make) {
+    Sema* s = e->s;
+    if (!make && (e->cells == nullptr || !e->cells->out_of_union)) return true;
+    u64 have = 0;
+    Value* slots = object != 0 && !opaque_variable_block(s, object) ? block_slots(e, object, &have) : nullptr;
+    if (slots == nullptr || at >= have || wanted == 0 || is_unresolved(s, wanted)) return false;
+    wanted = canonical(s, wanted) & ~kQualMask;
+    QualType t = (object & kValuePersist) ? s->const_cells.data[(object & ~kValuePersist) - 1].type : e->cells->data[object - 1].type;
+    if (t == 0 || is_unresolved(s, t)) return true;  // (numbers alone)
+    const u32 whole = slot_count(s, t, 0);
+    if (whole == 0) return false;
+    u64 offset = at % whole;
+    for (u32 steps = 0; steps < 32; ++steps) {
+        t = canonical(s, t) & ~kQualMask;
+        if (offset == 0 && t == wanted) return true;
+        const Type c = canonical_type(s, t);
+        if (c.kind == TypeKind::Array) {
+            const u32 stride = slot_count(s, c.a, 0);
+            if (stride == 0) return false;
+            offset %= stride;
+            t = c.a;
+            continue;
+        }
+        if (c.kind != TypeKind::Record) return offset == 0;
+        Why why = Why::None;
+        const RecordLayout* found = layout_of(s, c.a, c.d, &why);
+        if (found == nullptr || found->vbase_count != 0) return false;
+        const RecordLayout layout = *found;  // (laying out a member's class may move the layouts)
+        if (layout.flags & kLayoutUnion) {
+            const u32 shared = union_slots(s, &layout, 0);
+            const u64 first = at - offset;
+            if (shared == 0 || offset >= shared || first + shared >= have) return false;
+            Value* told = slots + first + shared;
+            const u32 now = static_cast<u32>(told->bits);
+            u32 member = layout.field_count;
+            // (The one it has first, where several could be meant.)
+            for (u32 i = 0; i <= layout.field_count && member == layout.field_count; ++i) {
+                const u32 k = i == 0 ? now : i - 1;
+                if (k >= layout.field_count) continue;
+                const QualType type = member_type(s, &layout, s->field_decls.data[layout.first_field + k]);
+                if (offset < slot_count(s, type, 0) && object_begins_at(s, type, offset, wanted, 0)) member = k;
+                if (!make) break;
+            }
+            if (member == layout.field_count) return false;
+            if (member != now) {
+                if (is_persistent_slot(s, told)) return false;
+                for (u64 k = 0; k < shared; ++k) {
+                    note_write(e, &slots[first + k]);
+                    slots[first + k] = Value{};
+                }
+                note_write(e, told);
+                *told = make_value(member, 32, true);
+            }
+            t = member_type(s, &layout, s->field_decls.data[layout.first_field + member]);
+            continue;
+        }
+        QualType part = 0;
+        for (u32 i = 0; i < layout.base_count + layout.field_count && part == 0; ++i) {
+            const BasePlace b = i < layout.base_count ? s->bases.data[layout.first_base + i] : BasePlace{};
+            const QualType type = i < layout.base_count ? type_record(s, b.decl, b.inst) : member_type(s, &layout, s->field_decls.data[layout.first_field + i - layout.base_count]);
+            const u32 length = slot_count(s, type, 0);
+            if (length == 0) return false;
+            if (offset < length) part = type;
+            else offset -= length;
+        }
+        if (part == 0) return false;
+        t = part;
+    }
+    return false;
+}
+
+// The same of `place`, which the expression at `node` names.
+static bool place_in_use(Eval* e, u32 node, const Value* place, u32 depth) {
+    if (e->cells == nullptr || !e->cells->out_of_union || place == nullptr) return true;
+    Value entry = {};
+    if (!place_entry(e, place, &entry) || entry.object == 0) return true;
+    const u32 block = block_of(e->cells, entry.object);
+    if (block == 0) return true;
+    QualType type = expression_type(e, node, depth + 1);
+    if (type == 0 || is_unresolved(e->s, type)) return true;
+    const Type c = canonical_type(e->s, type);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) type = c.a;
+    return in_use(e, block, entry.object - block, type, false);
+}
+
+// The same of what reference `ref`, a parameter or a local that the name at `node` names, is bound to.
+static bool name_in_use(Eval* e, u32 node, u32 ref, u32 depth) {
+    for (u32 i = e->frame != nullptr && ref != 0 ? e->frame->count : 0; i-- > 0;) {
+        if (e->frame->decls[i] != ref) continue;
+        return e->frame->values[i].width != kWidthPlace || place_in_use(e, node, referred(e, &e->frame->values[i]), depth);
+    }
+    return true;
+}
+
 // An integer as a number of slots: it times `stride`, what a pointer moves by.
 static Value scaled(const Value& n, u64 stride);
 
@@ -3544,6 +3704,7 @@ static bool element_address(Eval* e, u32 node, Value* out, u32 depth) {
         u32 at = 0;
         QualType type = 0;
         Eval probe = *e;
+        probe.member_use = kUseNamed;
         if (!member_slot(&probe, node, &object, &at, &type, depth + 1) || ((object & kValuePersist) != 0 && p->nodes.data[root].kind != NodeKind::Subscript) || type == 0 || is_unresolved(s, type)) return false;
         const TypeKind kind = canonical_type(s, type).kind;
         if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer && kind != TypeKind::Record) return false;
@@ -3720,6 +3881,25 @@ static bool follow_reference(Eval* e, u32* object, u32* at, QualType* type) {
 
 // "o.f", "this->f", or "f" naming a field of the object a constructor makes: the block the
 // member is in, the slot it starts at and its type. False if the object is not one held here.
+// Whether the unions in `unions`, of the object `holder`, have the members it says. With `made`, they are given them, empty.
+static bool union_members(Eval* e, const Value& holder, const UnionsAround& unions, bool made) {
+    u64 have = 0;
+    Value* slots = block_slots(e, holder.object, &have);
+    for (u32 i = unions.count; i-- > 0;) {  // (the outermost first)
+        const u64 told = holder.bits + unions.told_at[i];
+        if (slots == nullptr || told >= have) return false;
+        if (slots[told].bits == unions.member[i]) continue;
+        if (!made || is_persistent_slot(e->s, &slots[told])) return false;
+        for (u64 k = told - unions.shared[i]; k < told; ++k) {
+            note_write(e, &slots[k]);
+            slots[k] = Value{};
+        }
+        note_write(e, &slots[told]);
+        slots[told] = make_value(unions.member[i], 32, true);
+    }
+    return true;
+}
+
 bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 depth, u32* bit_width) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -3768,7 +3948,15 @@ bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 de
         return fail(e, Why::Constant);
     }
     u32 offset = 0;
-    if (p->decls.data[field].kind != DeclKind::Field || !field_slot(s, holder.type, field, &offset, type, 0)) return fail(e, Why::Constant);
+    UnionsAround unions = {};
+    if (p->decls.data[field].kind != DeclKind::Field || !field_slot(s, holder.type, field, &offset, type, 0, &unions)) return fail(e, Why::Constant);
+    // (Only the member a union has is read; one that is assigned to becomes that, [class.union.general]/6.)
+    // (An object or an array is named here and read later, by a member or an element of it.)
+    if (unions.count != 0 && !union_members(e, holder, unions, e->member_use == kUseAssigned)) {
+        const TypeKind kind = e->cells != nullptr ? canonical_type(s, *type).kind : TypeKind::None;
+        if (e->cells == nullptr || (e->member_use != kUseNamed && kind != TypeKind::Record && kind != TypeKind::Array)) return fail(e, Why::Constant);
+        e->cells->out_of_union = true;
+    }
     *object = holder.object;
     *at = static_cast<u32>(holder.bits) + offset;
     if (bit_width != nullptr) {
@@ -3831,6 +4019,8 @@ bool eval_member(Eval* e, u32 node, Value* out, u32 depth) {
     if (!member_slot(e, node, &object, &at, &type, depth, &width)) return false;
     Value* slots = block_slots(e, object, &length);
     if (slots == nullptr || at >= length) return fail(e, Why::Constant);
+    const TypeKind kind = canonical_type(e->s, type).kind;
+    if (kind != TypeKind::Record && kind != TypeKind::Array && !in_use(e, object, at, type, false)) return fail(e, Why::Constant);
     *out = bit_field_value(e->s, slot_value(e->s, slots, object, at, type), type, width);
     e->member_bits = width;
     e->member_type = type;
@@ -4107,7 +4297,8 @@ static bool class_operand(Eval* e, u32 node) {
 
 static bool class_unary(Eval* e, u32 node, const Value& object, Value* out, u32 depth);
 
-Value* place_of(Eval* e, u32 node, u32 depth) {
+Value* place_of(Eval* e, u32 node, u32 depth);
+static Value* find_place(Eval* e, u32 node, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (node == 0 || depth > 64) {
@@ -4233,6 +4424,13 @@ Value* place_of(Eval* e, u32 node, u32 depth) {
     return nullptr;
 }
 
+Value* place_of(Eval* e, u32 node, u32 depth) {
+    Value* place = find_place(e, node, depth);
+    if (place == nullptr || e->member_use == kUseNamed || place_in_use(e, node, place, depth)) return place;
+    fail(e, Why::Constant);
+    return nullptr;
+}
+
 // For reference `out` to the lvalue at `node`, of type `type`, a number or a pointer: its place as a
 // frame's entry says it; or its value, where a constant holds it, or (`is_const`) where only that
 // is known. False, having failed, if it is none of them.
@@ -4243,9 +4441,12 @@ static bool refer_to(Eval* e, u32 node, QualType type, bool is_const, Value* out
     const auto never = e->never;
     while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
     if (node == 0) return fail(e, Why::Call);
+    const u8 use = e->member_use;
+    e->member_use = kUseNamed;
     Value* place = place_of(e, node, depth + 1);
+    e->member_use = use;
     if (place != nullptr) {
-        if (place->width == 0 && place->object == 0 && place->type == 0) {
+        if (place->width == 0 && place->object == 0 && place->type == 0 && place_in_use(e, node, place, depth)) {
             // (Of an object given no value yet, "B x{};": zero.)
             bool ok = false;
             const Value zero = convert_to(s, int_value(0), canonical(s, type) & ~kQualMask, &ok);
@@ -4342,7 +4543,10 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
         *out = *written;
         return true;
     }
+    const u8 use = e->member_use;
+    e->member_use = op == Tok::Equal && n.kind == NodeKind::Assign ? kUseAssigned : kUseRead;
     Value* place = place_of(e, n.first, depth + 1);
+    e->member_use = use;
     if (place == nullptr) return false;
     if (place->width == 0 && place->object == 0 && place->type == 0 && (op != Tok::Equal || n.kind != NodeKind::Assign)) {
         Value zero = *place;
@@ -4872,9 +5076,8 @@ static bool scalar_address(Eval* e, u32 node, Value* out, u32 depth) {
 
 // "&x" of an object of a class that this evaluation made: a pointer to its first slot. False, with nothing failed, for
 // anything else.
-static bool object_address(Eval* e, u32 address, Value* out, u32 depth) {
+static bool object_address(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
-    const u32 node = s->p->nodes.data[address].first;
     if (e->cells == nullptr) return false;
     bool invalid = false;
     const Expr x = unevaluated_expr(s, node, e->env, &invalid);
@@ -6232,37 +6435,6 @@ static bool construct_base_element(Eval* e, QualType base_type, u32 mi, const Ba
     return made;
 }
 
-// Whether member initializer or default initializer `init` (0: none) makes an object of `type`
-// that is all zeros: "short_rep()" of a ShortSooRep whose members' initializers are "= 0" and
-// "= {}".
-static bool zero_member(Eval* e, QualType type, u32 init, u32 depth) {
-    Sema* s = e->s;
-    const Parser* p = s->p;
-    const Type c = canonical_type(s, type);
-    const Node in = init != 0 ? p->nodes.data[init] : Node{};
-    bool listed = in.kind == NodeKind::MemInit || in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit;
-    bool empty = init == 0 || (listed && in.first == 0);
-    if (c.kind == TypeKind::Record) {
-        u32 length = slot_count(s, type, 0);
-        if (length == 0) return (empty && default_made_constant(s, canonical(s, type) & ~kQualMask, depth)) || fail(e, Why::Call);
-        Value v = {};
-        u64 have = 0;
-        if (!local_object(e, canonical(s, type) & ~kQualMask, init, &v, depth)) return false;
-        const Value* slots = block_slots(e, v.object, &have);
-        if (!is_record_value(s, v) || slots == nullptr || v.bits + length > have) return fail(e, Why::Call);
-        for (u32 k = 0; k < length; ++k) {
-            if (slots[v.bits + k].bits != 0 || slots[v.bits + k].object != 0) return fail(e, Why::Call);
-        }
-        return true;
-    }
-    if (empty) return true;
-    if (c.kind != TypeKind::Builtin && c.kind != TypeKind::Enum && c.kind != TypeKind::Pointer) return fail(e, Why::Call);
-    if (listed && in.first != in.last) return fail(e, Why::Call);
-    Value v = {};
-    if (!eval(e, listed ? in.first : init, &v, depth)) return false;
-    return (v.bits == 0 && v.object == 0) || fail(e, Why::Call);
-}
-
 static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, bool bases_made);
 
 bool init_fields(Eval* e, QualType record, u32 body, u32 depth, bool bases_made = false) {
@@ -6370,12 +6542,11 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
         if (type == 0 || is_unresolved(s, type)) return fail(e, Why::Call);
         TypeKind kind = canonical_type(s, type).kind;
         if (stand_ins & (u64{1} << i)) {
-            // A union's member other than its first: the union holds its first's slots only, so
-            // it is taken where its bytes are zeros, as those slots' are already.
-            Eval in_class = *e;
-            if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
-            if (!zero_member(&in_class, type, init, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
-            continue;
+            // (A union's member other than its first: the one it has.)
+            u32 at = 0;
+            QualType slot_type = 0;
+            UnionsAround unions = {};
+            if (!field_slot(s, record, field, &at, &slot_type, 0, &unions) || !union_members(e, e->this_value, unions, true)) return fail(e, Why::Call);
         }
         if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
             Eval in_class = *e;
@@ -6936,6 +7107,11 @@ static bool destroy_object(Eval* e, Value object, QualType type, u32 depth) {
         if (held == 0 || is_unresolved(s, held)) return false;
         if (ends_trivially(s, held)) continue;
         const Type hc = canonical_type(s, held);
+        if (s->p->decls.data[field].kind == DeclKind::Class && hc.kind == TypeKind::Record) {
+            // (The members of an unnamed union end where the program says.)
+            const RecordLayout* inner = layout_of(s, hc.a, hc.d, &why);
+            if (inner != nullptr && (inner->flags & kLayoutUnion)) continue;
+        }
         u32 at = 0;
         QualType slot_type = 0;
         if (hc.kind == TypeKind::LValueRef || hc.kind == TypeKind::RValueRef) continue;
@@ -7010,12 +7186,29 @@ static bool heap_block(Eval* e, QualType type, u32 length, Value* out) {
     return true;
 }
 
+// Whether what is evaluated is in std::construct_at, the only function whose "::new (p) T(args...)" a constant evaluation
+// may run ([expr.const]/6).
+static bool in_construct_at(const Eval* e) {
+    const Parser* p = e->s->p;
+    const u32 fn = e->env.of;
+    if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function || !str_eq(ident_text(e->s, p->decls.data[fn].name), str_lit("construct_at"))) return false;
+    u32 parent = p->decls.data[fn].parent;
+    while (parent > 1 && p->decls.data[parent].parent > 1) parent = p->decls.data[parent].parent;
+    return parent != 0 && p->decls.data[parent].kind == DeclKind::Namespace && str_eq(ident_text(e->s, p->decls.data[parent].name), str_lit("std"));
+}
+
 // "new T", "new T(args)" and "new T[n]{...}" by the global operator new, which a constant evaluation may use where it deletes
 // what they make ([expr.const]/5). None that is given arguments of its own.
 static bool eval_new(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    const u32 written = p->nodes.data[node].first;
+    u32 written = p->nodes.data[node].first;
+    u32 placement = 0;
+    if (written != 0 && p->nodes.data[written].kind == NodeKind::NewPlacement && in_construct_at(e)) {
+        placement = p->nodes.data[written].first;
+        written = p->nodes.data[written].next;
+        if (placement == 0 || p->nodes.data[placement].next != 0) return fail(e, Why::Call);
+    }
     if (e->cells == nullptr || written == 0 || p->nodes.data[written].kind != NodeKind::Type || !note_pointer(e)) return fail(e, Why::Call);
     bool invalid = false;
     const Expr x = unevaluated_expr(s, node, e->env, &invalid);
@@ -7048,7 +7241,7 @@ static bool eval_new(Eval* e, u32 node, Value* out, u32 depth) {
             array = true;
         }
     }
-    if (allocates_itself(s, element, array ? kNameOperatorNewArray : kNameOperatorNew)) return fail(e, Why::Call);
+    if (placement == 0 && allocates_itself(s, element, array ? kNameOperatorNewArray : kNameOperatorNew)) return fail(e, Why::Call);
     QualType whole = element;
     if (array && bound == 0) {
         whole = type_array(s, element, static_cast<u32>(length), false);
@@ -7063,6 +7256,32 @@ static bool eval_new(Eval* e, u32 node, Value* out, u32 depth) {
     const u64 slots = each != 0 && array ? u64{each} * canonical_type(s, whole).b : each;
     if (each == 0 || slots > e->cells->end) return fail(e, Why::Call);
     Value object = {};
+    if (placement != 0) {
+        if (slots == 0 || !eval(e, placement, &object, depth + 1)) return fail(e, Why::Call);
+        to_contents(s, &object);
+        u64 have = 0;
+        const Value* target = object.object != 0 && !is_record_value(s, object) && !opaque_variable_block(s, object.object) ? block_slots(e, object.object, &have) : nullptr;
+        if (target == nullptr || object.bits >= have || have - object.bits < slots || is_persistent_slot(s, target + object.bits)) return fail(e, Why::Call);
+        const u32 at = static_cast<u32>(object.bits);
+        Value made = {};
+        // (What it is made from is worked out first: it may be of the object that was there.)
+        if (!new_block(e, 0, static_cast<u32>(slots), &made)) return fail(e, Why::Call);
+        if (!array && canonical_type(s, element).kind == TypeKind::Record) {
+            if (!local_object(e, element, init, &made, depth + 1)) return false;
+            if (!is_record_value(s, made)) return fail(e, Why::Call);
+            // (The program ends it.)
+            if (Living* entry = living_at(e->cells, made, 0); entry != nullptr && entry->state == kLivingTemporary) entry->state = kLivingGone;
+        } else {
+            u32 item = in.first;
+            if (!fill_slots_of(e, whole, made.object, 0, init, &item, depth + 1) || item != 0) return fail(e, Why::Call);
+            const TypeKind held = canonical_type(s, innermost_element(s, element)).kind;
+            for (u64 i = 0; init == 0 && held != TypeKind::Record && i < slots; ++i) e->cells->data[made.object + i] = unknown_value();
+        }
+        if (!in_use(e, object.object, at, whole, true) || !move_slots(e, whole, made, object)) return fail(e, Why::Call);
+        *out = object;
+        out->type = canonical(s, x.type) & ~kQualMask;
+        return true;
+    }
     if (!array && canonical_type(s, element).kind == TypeKind::Record) {
         Value made = {};
         if (!local_object(e, element, init, &made, depth + 1)) return false;
@@ -7079,6 +7298,51 @@ static bool eval_new(Eval* e, u32 node, Value* out, u32 depth) {
     }
     *out = object;
     out->type = canonical(s, x.type) & ~kQualMask;
+    return true;
+}
+
+// "p->~T()" and "x.~T()", of a class or not: the object's destructor, and then nothing is there.
+static bool destructor_call(Eval* e, const Node& callee, Value* out, u32 depth) {
+    Sema* s = e->s;
+    if (e->cells == nullptr || !note_pointer(e)) return fail(e, Why::Call);
+    const bool arrow = callee.op == static_cast<u16>(Tok::Arrow);
+    const bool own = s->p->nodes.data[callee.first].kind == NodeKind::This;
+    QualType type = expression_type(e, callee.first, depth + 1);
+    Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) {
+        type = c.a;
+        c = canonical_type(s, type);
+    }
+    if (own || (arrow && c.kind != TypeKind::Pointer)) return fail(e, Why::Call);
+    if (arrow) type = c.a;
+    if (type == 0 || is_unresolved(s, type)) return fail(e, Why::Call);
+    type = canonical(s, type) & ~kQualMask;
+    c = canonical_type(s, type);
+    Value object = {};
+    if (!arrow && c.kind != TypeKind::Record) {
+        const Value* place = place_of(e, callee.first, depth + 1);
+        // (A local that is a number is no object of a block, and its end changes nothing.)
+        *out = Value{};
+        return place != nullptr;
+    }
+    if (!eval(e, callee.first, &object, depth + 1)) return false;
+    if (arrow) to_contents(s, &object);
+    u64 have = 0;
+    Value* slots = object.object != 0 && !opaque_variable_block(s, object.object) ? block_slots(e, object.object, &have) : nullptr;
+    const u32 length = slot_count(s, type, 0);
+    if (slots == nullptr || length == 0 || object.bits >= have || have - object.bits < length || is_persistent_slot(s, slots + object.bits)) return fail(e, Why::Call);
+    if (c.kind == TypeKind::Record && has_virtual_destructor(s, c.a, c.d)) return fail(e, Why::Call);  // (which one is not looked for here)
+    const u32 at = static_cast<u32>(object.bits);
+    if (!in_use(e, object.object, at, type, false)) return fail(e, Why::Constant);
+    Value ended = make_value(at, 64, true);
+    ended.object = object.object;
+    if (!destroy_object(e, ended, type, depth + 1)) return fail(e, Why::Call);
+    slots = block_slots(e, object.object, &have);
+    for (u32 i = 0; i < length; ++i) {
+        note_write(e, &slots[at + i]);
+        slots[at + i] = unknown_value();
+    }
+    *out = Value{};
     return true;
 }
 
@@ -7182,9 +7446,33 @@ bool plain_aggregate(Sema* s, QualType record) {
 
 namespace {
 
+// Whether class `record`, which declares no constructor and has no bases, has members in an unnamed struct or union.
+static bool holds_unnamed_classes(Sema* s, QualType record) {
+    const Type c = canonical_type(s, record);
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr || layout->vbase_count != 0 || layout->base_count != 0 || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr | kLayoutUserCtor))) return false;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        if (s->p->decls.data[s->field_decls.data[layout->first_field + i]].kind == DeclKind::Class) return true;
+    }
+    return false;
+}
+
+// Whether the designator at `item`, ".m = value", names a member of unnamed struct or union `type`.
+static bool designates_inside(Sema* s, u32 item, QualType type) {
+    const PpToken& word = tok_at(s, s->p->nodes.data[item].tok);
+    const Type c = canonical_type(s, type);
+    u32 field = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    return word.kind == Tok::Identifier && c.kind == TypeKind::Record && lookup_in_class(s, c.a, c.d, word.ident, &field, &inst, &why, 0) == Found::Yes;
+}
+
 // plain_aggregate, or an aggregate with bases (C++17), which come before its members in a list.
+// Or one with unnamed structs or unions in it, whose members a list fills as it would a named one's.
 static bool filled_aggregate(Sema* s, QualType record) {
     if (plain_aggregate(s, record)) return true;
+    if (canonical_type(s, record).kind == TypeKind::Record && holds_unnamed_classes(s, record)) return class_is_aggregate(s, record);
     const Type c = canonical_type(s, record);
     Why why = Why::None;
     const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
@@ -7194,6 +7482,16 @@ static bool filled_aggregate(Sema* s, QualType record) {
     u32 env = 0;
     if (!class_pattern(s, c.a, c.d, &def, &env, &why) || class_inherits_constructors(s, def)) return false;
     return class_is_aggregate(s, record);
+}
+
+// Union `layout`, whose slots begin at `at` of block `object`, is given its member number `member`.
+static bool union_given(Eval* e, const RecordLayout& layout, u32 object, u32 at, u32 member) {
+    u64 have = 0;
+    Value* slots = block_slots(e, object, &have);
+    const u64 told = u64{at} + union_slots(e->s, &layout, 0);
+    if (slots == nullptr || told >= have) return false;
+    slots[told] = make_value(member, 32, true);
+    return true;
 }
 
 // The members of aggregate `record`, whose slots begin at `at` of block `object`, from the
@@ -7208,23 +7506,19 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
     if (layout == nullptr || !filled_aggregate(s, record)) return fail(e, Why::Call);
     bool is_union = (layout->flags & kLayoutUnion) != 0;
     if (is_union && *item != 0 && p->nodes.data[*item].kind == NodeKind::Designator && layout->field_count != 0) {
-        // ".m = value" of a union: m's value, where m holds what its first member holds (the
-        // one whose slots a union has, see slot_count): of its type, or a pointer as it is.
-        // "Either{.WideLiteral = Literal}" (FLazyName).
+        // ".m = value" of a union: m's value.
         const Node& dn = p->nodes.data[*item];
         const PpToken& word = tok_at(s, dn.tok);
         if (word.kind != Tok::Identifier || dn.last == 0) return fail(e, Why::Call);
-        u32 first = s->field_decls.data[layout->first_field];
-        if (p->decls.data[first].kind != DeclKind::Field) return fail(e, Why::Call);
-        QualType first_type = decl_type(s, first, layout->inst);
         for (u32 i = 0; i < layout->field_count; ++i) {
             u32 field = s->field_decls.data[layout->first_field + i];
-            if (p->decls.data[field].kind != DeclKind::Field || p->decls.data[field].name != word.ident) continue;
-            QualType ft = decl_type(s, field, layout->inst);
-            if (ft == 0 || first_type == 0 || is_unresolved(s, ft) || is_unresolved(s, first_type)) return fail(e, Why::Call);
-            bool same = (canonical(s, ft) & ~kQualMask) == (canonical(s, first_type) & ~kQualMask);
-            bool pointers = canonical_type(s, ft).kind == TypeKind::Pointer && canonical_type(s, first_type).kind == TypeKind::Pointer;
-            if (!same && !pointers) return fail(e, Why::Call);
+            QualType ft = member_type(s, layout, field);
+            if (p->decls.data[field].kind != DeclKind::Field) {
+                if (!designates_inside(s, *item, ft)) continue;
+                return union_given(e, *layout, object, at, i) ? fill_members(e, ft, object, at, item, depth + 1) : fail(e, Why::Call);
+            }
+            if (p->decls.data[field].name != word.ident) continue;
+            if (ft == 0 || is_unresolved(s, ft) || slot_count(s, ft, 0) == 0 || !union_given(e, *layout, object, at, i)) return fail(e, Why::Call);
             u32 value = dn.last;
             if (!fill_slots(e, ft, object, at, &value, false, depth + 1)) return false;
             if (value != 0) return fail(e, Why::Call);
@@ -7233,11 +7527,12 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
         }
         return fail(e, Why::Call);
     }
-    // (Of nothing, "union { char c; char* at = &c; } u = {};": the member with an initializer of its own is made, whose
-    // slots the first member's are not.)
+    // (Of nothing, "union { char c; char* at = &c; } u = {};": the member with an initializer of its own is made.)
+    u32 made = 0;
     for (u32 i = 1; is_union && *item == 0 && i < layout->field_count; ++i) {
-        if (holds_default_init(s, layout, s->field_decls.data[layout->first_field + i], 0)) return fail(e, Why::Call);
+        if (holds_default_init(s, layout, s->field_decls.data[layout->first_field + i], 0)) made = i;
     }
+    if (made != 0 && !union_given(e, *layout, object, at, made)) return fail(e, Why::Call);
     u32 offset = 0;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
@@ -7256,12 +7551,22 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
         }
         offset += slots;
     }
-    for (u32 i = 0; i < layout->field_count; ++i) {
+    for (u32 i = made; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
-        QualType ft = decl_type(s, field, layout->inst);
+        QualType ft = member_type(s, layout, field);
         if (ft == 0 || is_unresolved(s, ft)) return fail(e, Why::Call);
         u32 slots = slot_count(s, ft, 0);
         if (slots == 0) return fail(e, Why::Call);
+        if (p->decls.data[field].kind == DeclKind::Class) {
+            // (An unnamed struct or union: what designates members of it, or as many as a named one would take.)
+            const bool others = *item != 0 && p->nodes.data[*item].kind == NodeKind::Designator && !designates_inside(s, *item, ft);
+            u32 none = 0;
+            const bool named = *item != 0 && p->nodes.data[*item].kind == NodeKind::Designator;
+            if (named && !others ? !fill_members(e, ft, object, at + offset, item, depth + 1) : !fill_slots(e, ft, object, at + offset, others ? &none : item, false, depth + 1)) return false;
+            if (is_union) break;
+            offset += slots;
+            continue;
+        }
         if (p->decls.data[field].name == 0 && p->decls.data[field].kind == DeclKind::Field) {
             // (An unnamed bit-field takes no value from the list.)
             offset += slots;
@@ -7350,7 +7655,7 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
             Value* held = is_bit_field ? block_slots(e, object, &have) : nullptr;
             if (held != nullptr && at + offset < have) held[at + offset] = bit_field_value(s, held[at + offset], ft, width);
         }
-        if (is_union) break;  // (only the first member of a union is given a value)
+        if (is_union) break;  // (one member of a union is given a value)
         offset += slots;
     }
     return true;
@@ -8920,8 +9225,10 @@ static QualType whole_object(Sema* s, QualType t, u64 offset, QualType named, u6
             const QualType type = member_type(s, layout, s->field_decls.data[layout->first_field + i]);
             const u32 length = slot_count(s, type, 0);
             if (length == 0) return 0;
-            if (offset < from + length) member = type;
-            else from += length;
+            // (Of a union, the member of that class: which one it has is not looked at here.)
+            const bool in_union = (layout->flags & kLayoutUnion) != 0;
+            if (offset < from + length && (!in_union || object_begins_at(s, type, offset, named, 0))) member = type;
+            else if (!in_union) from += length;
         }
         *at += from;
         offset -= from;
@@ -10445,6 +10752,13 @@ static bool named_conversion_call(Eval* e, const Node& callee, Value* out, u32 d
     return run_function(e, fn, inst, fn_type, nullptr, 0, object, out, depth + 1);
 }
 
+// Whether `callee` is the name "__builtin_addressof", which std::addressof calls.
+static bool is_address_builtin(Sema* s, const Node& callee) {
+    if (callee.kind != NodeKind::Name || callee.ref != 0 || callee.extra != callee.tok) return false;
+    const PpToken& word = tok_at(s, callee.tok);
+    return word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("__builtin_addressof"));
+}
+
 bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -10467,6 +10781,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         e->returned_place = wanted;
         return call_closure_value(e, closure, first_arg, out, depth);
     }
+    if (callee.kind == NodeKind::Member && callee.first != 0 && callee.tok > 0 && first_arg == 0 && tok_is(s, callee.tok - 1, Tok::Tilde)) return destructor_call(e, callee, out, depth);
     u32 found = 0;
     u32 inst = 0;
     Value this_value = {};
@@ -10524,6 +10839,15 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     if (first_arg == 0 && !object_call) {
         int placed = place_call(e, callee, out);
         if (placed != 0) return placed > 0;
+    }
+    if (first_arg != 0 && !object_call && is_address_builtin(s, callee) && p->nodes.data[first_arg].next == 0) {
+        // ("&x", whatever operator& x's class has.)
+        u32 of = first_arg;
+        while (p->nodes.data[of].kind == NodeKind::Paren && p->nodes.data[of].first != 0) of = p->nodes.data[of].first;
+        e->addressed = of;
+        if (element_address(e, of, out, depth)) return true;
+        if (e->why != Why::None) return false;
+        return referred_place(e, of, out) || scalar_address(e, of, out, depth) || object_address(e, of, out, depth) || variable_address(e, of, out) || fail(e, Why::Call);
     }
     if (!object_call) {
         int folded = floating_builtin_call(e, callee, first_arg, out, depth);
@@ -12161,7 +12485,15 @@ static bool class_assign(Eval* e, u32 node, const Node& n, Value* out, u32 depth
     } else if (!eval(e, right, &given, depth + 1)) {
         return false;
     }
-    if (lc.kind == TypeKind::Record && !eval(e, n.first, &left, depth + 1)) return false;
+    if (lc.kind == TypeKind::Record) {
+        // (A member of a union that is assigned to is the one the union has from here on, unless a function does the assignment.)
+        const u8 use = e->member_use;
+        const bool plain = static_cast<Tok>(n.op) == Tok::Equal && !assigns_by_operator(s, canonical(s, type_record(s, lc.a, lc.d)) & ~kQualMask);
+        e->member_use = plain ? kUseAssigned : kUseRead;
+        const bool found = eval(e, n.first, &left, depth + 1);
+        e->member_use = use;
+        if (!found) return false;
+    }
     if (!is_record_value(s, left)) return fail(e, Why::Call);
     u32 fn = 0;
     u32 fn_inst = 0;
@@ -13365,7 +13697,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             if (e->why != Why::None) return false;
             if (address && referred_place(e, n.first, out)) return true;
             if (address && scalar_address(e, n.first, out, depth)) return true;
-            if (address && object_address(e, node, out, depth)) return true;
+            if (address && object_address(e, n.first, out, depth)) return true;
             if (address && function_value(e, node, out)) return true;
             if (address && opaque_array_offset(e, node, out)) return true;
             if (address && variable_address(e, n.first, out)) return true;
@@ -13440,7 +13772,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 Value* slots = !is_record_value(s, v) ? block_slots(e, v.object, &length) : nullptr;
                 if (slots == nullptr) return fail(e, Why::Constant);
                 if (v.bits >= length) return fail(e, Why::Call);
-                if (slots[v.bits].width == kWidthUnknown) return fail(e, Why::Constant);
+                if (slots[v.bits].width == kWidthUnknown || !place_in_use(e, node, &slots[v.bits], depth)) return fail(e, Why::Constant);
                 *out = slots[v.bits];
                 return true;
             }
@@ -13586,6 +13918,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             // (A field of the object a constructor makes.)
             if (n.ref != 0 && is_record_value(s, e->this_value) && field_of_this(s, n.ref, e->this_value)) return eval_member(e, node, out, depth);
             if (n.ref != 0 && (s->p->decls.data[n.ref].kind == DeclKind::Function || s->p->decls.data[n.ref].kind == DeclKind::FunctionTemplate) && function_value(e, node, out)) return true;
+            if (e->cells != nullptr && e->cells->out_of_union && !name_in_use(e, node, n.ref, depth)) return fail(e, Why::Constant);
             return eval_name(e, n, out, depth);
         case NodeKind::This:
             if (!is_record_value(s, e->this_value)) return fail(e, Why::Constant);
@@ -16068,13 +16401,17 @@ bool write_object_in(Sema* s, QualType t, const Value* slots, u32 length, u32* a
                 }
             }
             if (layout->flags & kLayoutUnion) {
-                // Its first member's bytes; the rest of it is zero.
+                // The bytes of the member it has; the rest of it is zero.
                 if (layout->field_count == 0) {
                     ++*at;
                     return true;
                 }
-                QualType first = member_type(s, layout, s->field_decls.data[layout->first_field]);
-                return first != 0 && write_object(s, first, slots, length, at, out, size, offset, depth + 1, sink);
+                const u32 told = *at + union_slots(s, layout, 0);
+                if (told >= length || slots[told].bits >= layout->field_count) return false;
+                const QualType held = member_type(s, layout, s->field_decls.data[layout->first_field + static_cast<u32>(slots[told].bits)]);
+                if (held == 0 || !write_object(s, held, slots, told, at, out, size, offset, depth + 1, sink)) return false;
+                *at = told + 1;
+                return true;
             }
             for (u32 i = 0; i < layout->base_count; ++i) {
                 const BasePlace b = s->bases.data[layout->first_base + i];

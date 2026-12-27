@@ -70,4 +70,10 @@ template <class T> int in_template() {
 
 int members() { return N::C<long>{}.m(1) + N::C<long>::d + N::C<long>::In{}.k() + N::C<char>{}.m('c'); }
 
-int run() { return through_namespace() + through_block() * 3 + in_template<int>() * 5 + in_template<short>() * 7 + members() * 11; }
+// (Of all the templates the name brings, the one whose type with the arguments written is that of the pointer.)
+int written_out() {
+    int (*p)(int*) = M::f<int*>;
+    return p(nullptr) * 31 + static_cast<int (*)(int**)>(M::f<int*>)(nullptr);
+}
+
+int run() { return written_out() * 13 + through_namespace() + through_block() * 3 + in_template<int>() * 5 + in_template<short>() * 7 + members() * 11; }

@@ -5990,9 +5990,9 @@ static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u
     }
     const Decl& d = p->decls.data[decl];
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
-    // (Of a using-declaration: all it names, "using N::f;", and what goes by the name beside it.)
+    // (Outside a class: with those a using-declaration, "using N::f;", or an inline namespace brings beside them.)
     u32 heads[kMostNamespaces] = {};
-    u32 head_count = brought ? function_chains(s, decl, qualified_tok(n), heads) : 0;
+    u32 head_count = brought || p->scopes.data[d.scope].kind == ScopeKind::Namespace ? function_chains(s, decl, qualified_tok(n), heads) : 0;
     if (head_count == 0) heads[head_count++] = latest != nullptr ? *latest : decl;
     Temp temp = temp_begin(&s->scratch);
     Array<TArg> written = {};
@@ -6010,7 +6010,7 @@ static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u
         }
         if (p->decls.data[x].scope != p->decls.data[heads[h]].scope) continue;
         // (Functions that are not templates' beside them are not named with arguments.)
-        if (p->decls.data[x].kind == DeclKind::Function || (brought && p->decls.data[x].kind == DeclKind::UsingDecl)) continue;
+        if (p->decls.data[x].kind == DeclKind::Function || (head_count != 0 && p->decls.data[x].kind == DeclKind::UsingDecl)) continue;
         if (p->decls.data[x].kind != DeclKind::FunctionTemplate || ++steps > 16) {
             ok = false;
             break;
@@ -31997,7 +31997,8 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
     u32 insts[4] = {};
     u32 count = 0;
     bool none = false;
-    if (template_id_functions(t, n, found, found_inst, fns, insts, &count, &none)) {
+    const u32 of = p->scopes.data[p->decls.data[declared].scope].kind == ScopeKind::Class ? found : declared;
+    if (template_id_functions(t, n, of, found_inst, fns, insts, &count, &none)) {
         // "f<A>" of several templates: the instance whose function is of the type wanted.
         u32 matched = 0;
         for (u32 i = 0; i < count; ++i) {
@@ -32007,34 +32008,16 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
             *decl = fns[i];
             *inst = insts[i];
         }
-        if (matched == 0 && count == 0) {
+        if (matched == 0) {
             // ("&f<1>" given to a pointer to a function: what the arguments written do not say, the pointer's type does, [over.over].)
             Temp temp = temp_begin(&s->scratch);
             Array<TArg> written = {};
             written.init(&s->scratch, 8);
             Why why = Why::None;
             bool ok = read_body_template_args(t, n.tok + 1, &written, &why);
-            Expr to = {};
-            to.type = wanted;
-            const Decl& fd = p->decls.data[found];
-            const u32* latest = p->names.find((u64{fd.scope} << 32) | fd.name);
-            u32 steps = 0;
-            for (u32 x = latest != nullptr ? *latest : found; ok && x != 0; x = latest != nullptr ? p->decls.data[x].prev_named : 0) {
-                if (p->decls.data[x].scope != fd.scope || p->decls.data[x].kind == DeclKind::Function) continue;
-                if (p->decls.data[x].kind != DeclKind::FunctionTemplate || ++steps > 16) {
-                    ok = false;
-                    break;
-                }
-                u32 one = 0;
-                if (deduce_call(s, x, found_inst, written.data, written.count, &to, kDeduceAddress, &one) != 1 || p->decls.data[x].target == 0) continue;
-                QualType type = expr_decl_type(s, p->decls.data[x].target, one);
-                if (type == 0 || is_unresolved(s, type) || type_without_noexcept(s, canonical(s, type) & ~kQualMask) != type_without_noexcept(s, wanted)) continue;
-                ++matched;
-                *decl = p->decls.data[x].target;
-                *inst = one;
-            }
+            ok = ok && template_function_for(s, of, found_inst, wanted, decl, inst, qualified_tok(n), written.data, written.count);
             temp_end(temp);
-            return ok && matched == 1;
+            return ok;
         }
         return matched == 1;
     }

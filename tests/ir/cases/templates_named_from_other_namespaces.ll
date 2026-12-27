@@ -158,22 +158,37 @@ L0:
   ret i32 %t6
 }
 
+define dso_local i32 @"?written_out@@YAHXZ"() {
+L0:
+  %v109 = alloca ptr, align 8
+  store ptr @"??$f@PEAH@v@N@@YAHPEAH@Z", ptr %v109, align 8
+  %t0 = load ptr, ptr %v109, align 8
+  %t1 = call i32 %t0(ptr null)
+  %t2 = mul nsw i32 %t1, 31
+  %t3 = call i32 @"??$f@PEAH@v@N@@YAHPEAPEAH@Z"(ptr null)
+  %t4 = add nsw i32 %t2, %t3
+  ret i32 %t4
+}
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %t0 = call i32 @"?through_namespace@@YAHXZ"()
-  %t1 = call i32 @"?through_block@@YAHXZ"()
-  %t2 = mul nsw i32 %t1, 3
-  %t3 = add nsw i32 %t0, %t2
-  %t4 = call i32 @"??$in_template@H@@YAHXZ"()
-  %t5 = mul nsw i32 %t4, 5
+  %t0 = call i32 @"?written_out@@YAHXZ"()
+  %t1 = mul nsw i32 %t0, 13
+  %t2 = call i32 @"?through_namespace@@YAHXZ"()
+  %t3 = add nsw i32 %t1, %t2
+  %t4 = call i32 @"?through_block@@YAHXZ"()
+  %t5 = mul nsw i32 %t4, 3
   %t6 = add nsw i32 %t3, %t5
-  %t7 = call i32 @"??$in_template@F@@YAHXZ"()
-  %t8 = mul nsw i32 %t7, 7
+  %t7 = call i32 @"??$in_template@H@@YAHXZ"()
+  %t8 = mul nsw i32 %t7, 5
   %t9 = add nsw i32 %t6, %t8
-  %t10 = call i32 @"?members@@YAHXZ"()
-  %t11 = mul nsw i32 %t10, 11
+  %t10 = call i32 @"??$in_template@F@@YAHXZ"()
+  %t11 = mul nsw i32 %t10, 7
   %t12 = add nsw i32 %t9, %t11
-  ret i32 %t12
+  %t13 = call i32 @"?members@@YAHXZ"()
+  %t14 = mul nsw i32 %t13, 11
+  %t15 = add nsw i32 %t12, %t14
+  ret i32 %t15
 }
 
 define linkonce_odr dso_local i32 @"??$g@H@v@N@@YAHH@Z"(i32 %a0) comdat {
@@ -268,6 +283,24 @@ L0:
 }
 
 $"??$targ@H$1??$g@H@v@N@@YAHH@Z@@YAHH@Z" = comdat any
+
+define linkonce_odr dso_local i32 @"??$f@PEAH@v@N@@YAHPEAH@Z"(ptr %a0) comdat {
+L0:
+  %v14 = alloca ptr, align 8
+  store ptr %a0, ptr %v14, align 8
+  ret i32 1
+}
+
+$"??$f@PEAH@v@N@@YAHPEAH@Z" = comdat any
+
+define linkonce_odr dso_local i32 @"??$f@PEAH@v@N@@YAHPEAPEAH@Z"(ptr %a0) comdat {
+L0:
+  %v18 = alloca ptr, align 8
+  store ptr %a0, ptr %v18, align 8
+  ret i32 2
+}
+
+$"??$f@PEAH@v@N@@YAHPEAPEAH@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$in_template@H@@YAHXZ"() comdat {
 L0:

@@ -364,13 +364,20 @@ static bool names_the_template(Parser* p, u32 first, u32 close, u32 template_qua
     return next != 0 && next == names.count;
 }
 
-// "namespace N { template <> struct C<long> { ... }; }" where C is a template of an inline namespace of N, or one a using-declaration
-// names: the specialization `cls` is a member of the namespace of the template `found`, whatever namespace it is written in.
+// "namespace N { template <> struct C<long> { ... }; }" where C is a template of an inline namespace of N: the
+// specialization `cls` is a member of the namespace of the template `found`.
 static void specialize_in_template_namespace(Parser* p, u32 cls, u32 found) {
     for (u32 steps = 0; steps < 8 && found != 0 && p->decls.data[found].kind == DeclKind::UsingDecl; ++steps) found = p->decls.data[found].target;
     if (found == 0 || p->decls.data[found].kind != DeclKind::ClassTemplate) return;
     const u32 home = p->decls.data[found].scope;
-    if (p->scopes.data[home].kind == ScopeKind::Namespace && p->scopes.data[p->decls.data[cls].scope].kind == ScopeKind::Namespace) p->decls.data[cls].scope = home;
+    if (p->scopes.data[home].kind != ScopeKind::Namespace) return;
+    // (Written in a namespace that the template's is no inline one of it is an error, and stays where it is.)
+    const u32 written_in = p->decls.data[cls].scope;
+    for (u32 around = home; around != written_in; around = p->scopes.data[around].parent) {
+        const u32 owner = p->scopes.data[around].owner;
+        if (owner == 0 || !(p->decls.data[owner].flags & kDeclInline)) return;
+    }
+    p->decls.data[cls].scope = home;
 }
 
 // "template <class A> class E<Twice<A>, X>::It { ... }", where "E<...>::" leads to the scope of

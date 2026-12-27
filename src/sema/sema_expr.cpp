@@ -33351,6 +33351,16 @@ static void check_using_of_private(Sema* s, u32 decl) {
     bool is_namespace = false;
     Why why = Why::None;
     if (!read_qualifier(s, d.tok - 2, d.tok - 1, Env{0, decl}, &type, &is_namespace, &why) || is_namespace) return;
+    // ("using U::x;" of a class that is no base: only an enumerator is named from elsewhere.)
+    const Type named = canonical_type(s, type);
+    u32 member = 0;
+    u32 member_inst = 0;
+    if (named.kind == TypeKind::Record && class_member(s, type, ident_text(s, word.ident), &member, &member_inst) && p->decls.data[member].kind != DeclKind::Enumerator) {
+        bool derived = false;
+        if (is_base_of(s, Entity{named.a, named.d}, Entity{p->scopes.data[d.scope].owner, 0}, &derived, &why, 0) && !derived) {
+            return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNotABase);
+        }
+    }
     if (using_of_private_member(s, type, word.ident, d.scope)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
 }
 

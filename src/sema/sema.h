@@ -579,6 +579,7 @@ enum class DiagCode : u16 {
     CaseOutsideSwitch,
     TypeTraitArguments,  // "__is_same(T)"
     UndeclaredLabel,
+    UsingNotABase,  // "using U::x;" in a class U is no base of
     UnqualifiedUsing,  // "using name;"
     TemplateTooDeep,   // "template <int I> struct A { using type = typename A<I - 1>::type; };" with no end to it
     LabelRedefined,

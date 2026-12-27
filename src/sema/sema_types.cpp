@@ -1110,6 +1110,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
         case DiagCode::TypeTraitArguments: return "this type trait does not take that number of operands";
         case DiagCode::TemplateTooDeep: return "instances of templates need one another without end, or too many levels deep";
+        case DiagCode::UsingNotABase: return "a using-declaration in a class names a member of a class that is not its base";
         case DiagCode::UnqualifiedUsing: return "a using-declaration names its member with what it is a member of, \"using N::name;\"";
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
         case DiagCode::MultipleDefaults: return "a switch with more than one default label";

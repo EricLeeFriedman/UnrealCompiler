@@ -717,6 +717,8 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::IntegerToPointer: return kMoreIntToPointerCast;
         case DiagCode::PointerToSmallerInteger: return kMorePointerToIntCast;
         case DiagCode::UnknownAttribute: return kMoreUnknownAttributes;
+        case DiagCode::ExtraQualification: return kMoreExtraQualification;
+        case DiagCode::NothingDeclared: case DiagCode::TypedefNoName: return kMoreMissingDeclarations;
         case DiagCode::PureVirtualCall: return kMorePureCall;
         case DiagCode::NullDereference: return kMoreNullDereference;
         case DiagCode::Unsequenced: return kMoreUnsequenced;
@@ -1164,6 +1166,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::IntegerToPointer: return "this integer is smaller than the pointer it is cast to";
         case DiagCode::PointerToSmallerInteger: return "this pointer is cast to an integer that is smaller than it";
         case DiagCode::UnknownAttribute: return "this attribute is not known, and is ignored";
+        case DiagCode::ExtraQualification: return "the class's own name is not needed before a member's inside it";
+        case DiagCode::NothingDeclared: return "this declaration declares nothing";
+        case DiagCode::TypedefNoName: return "this typedef names nothing";
         case DiagCode::PureVirtualCall: return "a pure virtual function is called from a constructor or destructor of its class";
         case DiagCode::NullDereference: return "a null pointer is written or read through";
         case DiagCode::Unsequenced: return "a variable is changed and also used, in no set order";

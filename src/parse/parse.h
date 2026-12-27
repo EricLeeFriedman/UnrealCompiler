@@ -640,6 +640,10 @@ struct Parser {
     u32 has_properties;   // whether the program has a __declspec(property(...)) at all
     u32 unknown_attributes[64];  // the names in "[[ ]]" that are no attribute clang knows, the first of them
     u32 unknown_attribute_count;
+    u32 extra_qualified[64];  // "void C::f();" in C itself: the names, the first of them
+    u32 extra_qualified_count;
+    u32 declares_nothing[64];  // "int;", "typedef struct A {};": the first tokens, the first of them
+    u32 declares_nothing_count;
     u32 has_reference_parameters;  // ... a template parameter that is a reference, "template <const int& R>"
     u32 longest_text;   // no string literal of the program has more characters than this (with the adjacent ones it is written in)
     u32 c_linkage;      // > 0: inside extern "C" (in C, everywhere)

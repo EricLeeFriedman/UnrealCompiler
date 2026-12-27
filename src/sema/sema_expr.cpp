@@ -35005,6 +35005,23 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         asked.init(arena, 64);
         for (u32 decl : checked.decls) check_defaulted_deleted(s, &asked, decl);
     }
+    if (s->options.warnings_more & kMoreExtraQualification) {
+        for (u32 k = 0; k < p->extra_qualified_count; ++k) {
+            const u32 name = p->extra_qualified[k];
+            // ("friend void C::g();" in C is let be.)
+            bool friends = false;
+            for (u32 tok = name; tok != 0 && !friends && !tok_is(s, tok - 1, Tok::Semi) && !tok_is(s, tok - 1, Tok::LBrace) && !tok_is(s, tok - 1, Tok::RBrace); --tok) friends = kw_at(s, tok - 1) == Kw::friend_;
+            if (!friends) sema_report(s, name, DiagSeverity::Warning, DiagCode::ExtraQualification);
+        }
+    }
+    if (s->options.warnings_more & kMoreMissingDeclarations) {
+        for (u32 k = 0; k < p->declares_nothing_count; ++k) {
+            const u32 tok = p->declares_nothing[k];
+            bool type_alias = false;
+            for (u32 at = tok; at < tok + 4 && !type_alias; ++at) type_alias = kw_at(s, at) == Kw::typedef_;
+            sema_report(s, tok, DiagSeverity::Warning, type_alias ? DiagCode::TypedefNoName : DiagCode::NothingDeclared);
+        }
+    }
     if (s->options.warnings_more & kMoreUnknownAttributes) {
         for (u32 k = 0; k < p->unknown_attribute_count; ++k) {
             const u32 tok = p->unknown_attributes[k];

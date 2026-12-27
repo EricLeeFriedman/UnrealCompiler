@@ -1698,6 +1698,17 @@ bool parse_pointer_operators(Parser* p, bool* any) {
     }
 }
 
+// "void C::f();" written in C itself, under the template head of the member if it has one.
+static void note_extra_qualification(Parser* p, u32 qualifier, u32 name_tok) {
+    u32 scope = p->scopes.data[p->scope].kind == ScopeKind::Redirect ? p->scopes.data[p->scope].lexical : p->scope;
+    while (scope != 0 && p->scopes.data[scope].kind == ScopeKind::TemplateParams) scope = p->scopes.data[scope].parent;
+    if (scope == 0 || scope != qualifier || p->scopes.data[scope].kind != ScopeKind::Class) return;
+    for (u32 i = 0; i < p->extra_qualified_count; ++i) {
+        if (p->extra_qualified[i] == name_tok) return;
+    }
+    if (p->extra_qualified_count < 64) p->extra_qualified[p->extra_qualified_count++] = name_tok;
+}
+
 // `first`: what the name's first type operator is: 0 none yet, 1 a parameter list, 2 another.
 bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) {
     bool pointers = false;
@@ -1733,6 +1744,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 r->lexical = d->outer_scope;
                 if (p->scopes.data[n.scope].flags & kScopeTemplated) r->flags |= kScopeTemplated;
                 d->redirect_scope = redirect;
+                if (p->tentative == 0 && !p->lang_c) note_extra_qualification(p, n.scope, n.name_tok);
                 // ("template <typename T> void O<T>::Q::f(T)" where Q is a typedef of a class that is no template's: the
                 // head is the member's own, as clang takes it.)
                 if (p->head_count == 1 && n.template_qualifiers == 1 && n.fixed_qualifiers == 0 && !d->has_template_args && !(p->scopes.data[n.scope].flags & kScopeTemplated) &&
@@ -3352,6 +3364,21 @@ static bool knr_declarations(Parser* p, u32 fn, u32 open) {
     return true;
 }
 
+// "typedef struct A {};" and "int;". (Where "class", "enum" and their like are written, something may be declared all the same.)
+static void note_declaring_nothing(Parser* p, const DeclSpec& ds) {
+    if (!ds.is_typedef) {
+        if (ds.is_friend || ds.tag_decl != 0 || !ds.has_type || (ds.first_tok != 0 && kw_of(p->toks.data[ds.first_tok - 1]) == Kw::template_)) return;
+        for (u32 tok = ds.first_tok; tok < ds.end_tok; ++tok) {
+            const Kw word = kw_of(p->toks.data[tok]);
+            if (word == Kw::class_ || word == Kw::struct_ || word == Kw::union_ || word == Kw::enum_) return;
+        }
+    }
+    for (u32 i = 0; i < p->declares_nothing_count; ++i) {
+        if (p->declares_nothing[i] == ds.first_tok) return;
+    }
+    if (p->declares_nothing_count < 64) p->declares_nothing[p->declares_nothing_count++] = ds.first_tok;
+}
+
 bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
     DeclSpec ds = {};
     if (!parse_decl_specifiers(p, &ds, ctx)) return false;
@@ -3359,6 +3386,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
         // Only a type: "struct S { ... };", "friend class X;".
         give(p, &ds.orphans);
         if (!ds.has_type && p->pos == ds.first_tok) return fail(p, "expected a declaration");
+        if (p->tentative == 0 && !p->lang_c) note_declaring_nothing(p, ds);
         if ((ctx == DeclCtx::Class || ctx == DeclCtx::Block || (ctx == DeclCtx::Namespace && p->head_count == 0)) && ds.defines_tag && ds.tag_decl != 0 && p->tentative == 0) {
             // "union { int a; float b; };" in a class is a member object of that type. (In a
             // block, a local object of it, "union { const void* as_void; T as_T; };".)

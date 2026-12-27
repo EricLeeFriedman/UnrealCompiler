@@ -83,36 +83,33 @@ L1:
   store i32 %t20, ptr %v38, align 4
   br label %L2
 L2:
-  call void @llvm.memset.p0.i64(ptr align 4 %v39, i8 0, i64 8, i1 false)
-  store i32 30, ptr %v39, align 4
-  %t21 = getelementptr inbounds i8, ptr %v39, i64 4
-  store i32 31, ptr %t21, align 4
-  %t22 = load i32, ptr %v38, align 4
-  %t23 = mul nsw i32 %t22, 3
-  %t24 = sext i32 0 to i64
-  %t25 = mul i64 %t24, 4
-  %t26 = getelementptr inbounds i8, ptr %v39, i64 %t25
-  %t27 = load i32, ptr %t26, align 4
-  %t28 = mul nsw i32 %t27, 100
-  %t29 = add nsw i32 %t23, %t28
-  %t30 = sext i32 1 to i64
-  %t31 = mul i64 %t30, 4
-  %t32 = getelementptr inbounds i8, ptr %v39, i64 %t31
-  %t33 = load i32, ptr %t32, align 4
-  %t34 = add nsw i32 %t29, %t33
-  store i32 %t34, ptr %v38, align 4
-  %t35 = load i32, ptr %v38, align 4
-  %t36 = srem i32 %t35, 100000
-  %t37 = mul nsw i32 %t36, 100
-  %t38 = call i64 @"?now@source_location@std@@SA?AU12@PEBU__impl@12@@Z"(ptr @.srcloc.0)
-  store i64 %t38, ptr %m0, align 8
-  %t39 = load i64, ptr %m0, align 8
-  %t40 = call i32 @"?length@@YAHUsource_location@std@@@Z"(i64 %t39)
-  %t41 = mul nsw i32 %t40, 7
-  %t42 = add nsw i32 %t37, %t41
-  %t43 = call i32 @"?m@?$S@H@@QEBAHH@Z"(ptr %v40, i32 1)
-  %t44 = add nsw i32 %t42, %t43
-  ret i32 %t44
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v39, ptr align 4 @.const.0, i64 8, i1 false)
+  %t21 = load i32, ptr %v38, align 4
+  %t22 = mul nsw i32 %t21, 3
+  %t23 = sext i32 0 to i64
+  %t24 = mul i64 %t23, 4
+  %t25 = getelementptr inbounds i8, ptr %v39, i64 %t24
+  %t26 = load i32, ptr %t25, align 4
+  %t27 = mul nsw i32 %t26, 100
+  %t28 = add nsw i32 %t22, %t27
+  %t29 = sext i32 1 to i64
+  %t30 = mul i64 %t29, 4
+  %t31 = getelementptr inbounds i8, ptr %v39, i64 %t30
+  %t32 = load i32, ptr %t31, align 4
+  %t33 = add nsw i32 %t28, %t32
+  store i32 %t33, ptr %v38, align 4
+  %t34 = load i32, ptr %v38, align 4
+  %t35 = srem i32 %t34, 100000
+  %t36 = mul nsw i32 %t35, 100
+  %t37 = call i64 @"?now@source_location@std@@SA?AU12@PEBU__impl@12@@Z"(ptr @.srcloc.1)
+  store i64 %t37, ptr %m0, align 8
+  %t38 = load i64, ptr %m0, align 8
+  %t39 = call i32 @"?length@@YAHUsource_location@std@@@Z"(i64 %t38)
+  %t40 = mul nsw i32 %t39, 7
+  %t41 = add nsw i32 %t36, %t40
+  %t42 = call i32 @"?m@?$S@H@@QEBAHH@Z"(ptr %v40, i32 1)
+  %t43 = add nsw i32 %t41, %t42
+  ret i32 %t43
 }
 
 define linkonce_odr dso_local i64 @"?now@source_location@std@@SA?AU12@PEBU__impl@12@@Z"(ptr %a0) comdat {
@@ -138,7 +135,7 @@ L0:
   %v35 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v35, align 4
-  %t0 = call i64 @"?now@source_location@std@@SA?AU12@PEBU__impl@12@@Z"(ptr @.srcloc.1)
+  %t0 = call i64 @"?now@source_location@std@@SA?AU12@PEBU__impl@12@@Z"(ptr @.srcloc.2)
   store i64 %t0, ptr %m0, align 8
   %t1 = load i64, ptr %m0, align 8
   %t2 = call i32 @"?length@@YAHUsource_location@std@@@Z"(i64 %t1)
@@ -155,11 +152,11 @@ $"?m@?$S@H@@QEBAHH@Z" = comdat any
 
 @.str.3 = private unnamed_addr constant [33 x i8] c"int S<int>::m(T) const [T = int]\00", align 1
 
-@.srcloc.0 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.0, ptr @.str.1, i32 34, i32 35 }
+@.const.0 = private unnamed_addr constant [8 x i8] c"\1E\00\00\00\1F\00\00\00", align 4
 
-@.srcloc.1 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.2, ptr @.str.3, i32 11, i32 55 }
+@.srcloc.1 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.0, ptr @.str.1, i32 34, i32 35 }
+
+@.srcloc.2 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.2, ptr @.str.3, i32 11, i32 55 }
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

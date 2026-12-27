@@ -1,0 +1,24 @@
+// What a class gives a member that is an array ("int a[3]{f(2)};", a string, objects, pointers), in an aggregate a list fills and in one
+// made by a constructor; a pack's elements each making an object of an array; an array of objects given nothing: all worked out while
+// compiling. And a constexpr variable is not ended in the program, wherever it is.
+extern "C" int printf(const char*, ...);
+constexpr bool ce() { return __builtin_is_constant_evaluated(); }
+constexpr int f(int k) { return ce() ? k * 2 : k; }
+static constexpr int table[4] = {5, 6, 7, 8};
+constexpr const int* at(int k) { return ce() ? &table[k % 4] : table; }
+struct Numbers { int m; int a[3]{f(2)}; char s[4] = "ab"; };
+struct Made { int m; int a[3] = {f(3), f(4)}; constexpr Made(int k = 1) : m(f(k)) {} };
+struct Point { const int* p = at(3); int n = f(1); };
+struct Points { Point a[3]{Point{at(2), 2}}; };
+struct Whole { Numbers a[2]{Numbers{f(1), {f(1), f(2)}}}; Made b[2]; };
+int ended;
+struct Ends { int v; constexpr Ends(int k) : v(f(k)) {} constexpr ~Ends() { if (!ce()) ended += v; } };
+constexpr Numbers n1 = Numbers{f(1)}; constexpr Made n2; constexpr Points n3; constexpr Whole n4; constexpr Made n5[3]; constexpr Ends n6(7);
+template <class... T> int pack(T...) { static constexpr Made a[] = {Made(sizeof(T))...}; constexpr Made b[4] = {Made(9), Made(sizeof(T))...}; return a[1].m * 100 + b[2].m * 10 + b[3].m; }
+template <class T> int ends() { { constexpr T a(1); constexpr T b[2] = {2, 3}; static constexpr T c(4); ended += (a.v + b[1].v + c.v) * 100; } return ended; }
+int run() {
+  printf("%d %d %s %d %d %d ", n1.m, n1.a[0], n1.s, n2.m, n2.a[1], n5[2].m);
+  printf("%d %d %d %d %d ", *n3.a[0].p, *n3.a[2].p, n3.a[1].n, n4.a[0].a[1], n4.a[1].a[0]);
+  printf("%d %d %d\n", pack('a', 1, 2.0), ends<Ends>(), n4.b[1].a[0] + n6.v);
+  return 0;
+}

@@ -2011,4 +2011,7 @@ bool token_integer(const Sema* s, u32 tok, u64* out);
 // Whether each of a template-id's arguments is known: none dependent, unsupported or a pack's expansion.
 bool template_args_known(const Sema* s, const TArg* args, u32 count);
 
+// Whether `name` is "_", which any number of variables, bindings and members of one place may have.
+bool is_placeholder_name(Sema* s, u32 name);
+
 }  // namespace uc

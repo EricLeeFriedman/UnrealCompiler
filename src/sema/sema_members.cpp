@@ -456,8 +456,6 @@ bool functions_clash(Sema* s, u32 a, u32 b) {
 
 bool is_data_or_type(DeclKind kind) { return kind == DeclKind::Field || kind == DeclKind::Var || kind == DeclKind::Typedef || kind == DeclKind::Enumerator; }
 
-bool is_placeholder_name(Sema* s, u32 name) { return name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("_")); }
-
 // A member declared again in the class it is written in, "int a; char a;", "void f(); int f();".
 void check_member_again(Sema* s, u32 decl) {
     const Parser* p = s->p;

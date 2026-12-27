@@ -28,3 +28,6 @@ constinit int* pv = &v; constinit int cj = ci; constinit int ck = cf(); constini
 auto d(bool q) { if constexpr (false) return 'x'; else { if (q) return 1; return 2; } }
 auto e() { if constexpr (sizeof(int) == 4) return 1; else return 1.5; }
 }
+
+namespace ok_placeholders { struct P { int a, b; }; struct M { int _; int _; }; void f(P p) { auto [_, _] = p; auto _ = 1; } void g() { int _ = 1; int _ = 2; } }
+namespace bad_placeholders { void f() { static int _ = 1; static int _ = 2; } }  // error

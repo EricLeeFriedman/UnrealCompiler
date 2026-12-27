@@ -31643,6 +31643,8 @@ bool body_this_is_const(const Typer* t) { return this_is_const(t); }
 
 bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); }
 
+bool is_placeholder_name(Sema* s, u32 name) { return name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("_")); }
+
 u32 definition_of(Sema* s, u32 fn, u32 inst) { return function_definition(s, fn, inst); }
 
 // Puts namespace scope `scope` and its inline namespaces, and theirs, in `out`: a template of any of them can be specialized in it.

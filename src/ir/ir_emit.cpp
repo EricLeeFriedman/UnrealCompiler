@@ -13168,6 +13168,12 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to, bool rvalue, bool cas
     return holder;
 }
 
+// Whether `one` is a string literal shorter than the array `to`: in braces, "const char (&r)[6] = {"ab"};", it begins an array
+// of that length, which the reference is bound to.
+bool begins_longer_array(Sema* s, const Expr& one, const Type& to) {
+    return one.is_string && to.kind == TypeKind::Array && !(to.flags & kTypeIncomplete) && canonical_type(s, one.type).b < to.b;
+}
+
 // The one element of the list `node` when a reference to `referred` made from the list is bound to
 // that element itself: one of the referred type, or of a class derived from it. 0 otherwise.
 u32 bound_element(Emit* e, u32 node, QualType referred) {
@@ -13181,6 +13187,7 @@ u32 bound_element(Emit* e, u32 node, QualType referred) {
     if ((canonical(s, element.type) & ~kQualMask) == (canonical(s, referred) & ~kQualMask)) return only;
     const Type ec = canonical_type(s, element.type);
     const Type rc = canonical_type(s, referred);
+    if (begins_longer_array(s, element, rc)) return 0;
     // (An array bound to one of its element type with no bound, "A (&)[]".)
     if (ec.kind == TypeKind::Array && rc.kind == TypeKind::Array && canonical(s, ec.a) == canonical(s, rc.a)) return only;
     bool derived = false;
@@ -15955,6 +15962,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         if (wants_function && e->site_class != 0) {
             const u32 named = p->decls.data[e->site_class].name;
             file = named != 0 && named < kNameSpecial ? ident_text(s, named) : str_lit("");
+        } else if (wants_function && signature.len == 0 && e->lambda_number != 0) {
+            file = str_lit("operator()");
         } else if (wants_function && signature.len == 0) {
             // The function the call is in, by its name alone, where its signature is not composed.
             const Decl& in = p->decls.data[e->fn];
@@ -15971,8 +15980,13 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                 file = Str{made, cls.len + (tilde ? 1 : 0)};
             } else if (in.name == kNameOperatorTok + static_cast<u32>(Tok::LParen)) {
                 file = str_lit("operator()");
-            } else if (in.name == kNameConversion || in.name >= kNameOperatorTok) {
-                // ("operator int", "operator+=": the words of its name as they are written, up to the
+            } else if (in.name == kNameConversion) {
+                const Str word = str_lit("operator ");
+                char* made = static_cast<char*>(arena_push(e->scratch, 512, 1));
+                std::memcpy(made, word.data, word.len);
+                file = Str{made, word.len + sema_print_converted_to(s, canonical(s, conversion_target(s, e->fn, e->inst)), made + word.len, static_cast<u32>(512 - word.len))};
+            } else if (in.name >= kNameOperatorTok) {
+                // ("operator+=": the words of its name as they are written, up to the
                 // parameters, a space only between two words.)
                 char* made = static_cast<char*>(arena_push(e->scratch, 256, 1));
                 u64 len = 0;
@@ -19762,7 +19776,9 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
                 return;
             }
             if (in.kind == NodeKind::InitList) init_list = init;
-            init = in.first != in.last ? 0 : in.first;
+            const u32 only = in.first != in.last ? 0 : in.first;
+            const bool shorter = init_list != 0 && referred_kind == TypeKind::Array && only != 0 && begins_longer_array(s, body_expr(&e->typer, only), canonical_type(s, canonical_type(s, field_type).a));
+            init = shorter ? 0 : only;
         }
     }
     if (init == 0 && init_list != 0) {
@@ -25471,7 +25487,9 @@ static bool list_makes_referred(Emit* e, u32 first, QualType referred) {
     if (kind == NodeKind::InitList || kind == NodeKind::Designator || kind == NodeKind::Pack) return kind != NodeKind::Pack;
     const Expr one = body_expr(&e->typer, first);
     const Type from = one.type != 0 && !is_unresolved(s, one.type) ? canonical_type(s, one.type) : Type{};
-    return from.kind != TypeKind::None && (from.kind != TypeKind::Array || ((canonical(s, from.a) ^ canonical(s, to.a)) & ~kQualMask) != 0);
+    if (from.kind != TypeKind::Array) return from.kind != TypeKind::None;
+    if (begins_longer_array(s, one, to)) return true;
+    return ((canonical(s, from.a) ^ canonical(s, to.a)) & ~kQualMask) != 0;
 }
 
 void declare_local_inner(Emit* e, u32 decl, bool made_now) {

@@ -1808,6 +1808,16 @@ u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap) {
     return len;
 }
 
+u32 sema_print_converted_to(Sema* s, QualType t, char* out, u32 cap) {
+    const Type c = canonical_type(s, t);
+    const u32 name = c.kind == TypeKind::Record ? s->p->decls.data[c.a].name : 0;
+    if (name == 0 || name >= kNameSpecial) return sema_print_type_cxx(s, t, out, cap);
+    const Str text = ident_text(s, name);
+    const u32 len = text.len < cap ? static_cast<u32>(text.len) : cap;
+    std::memcpy(out, text.data, len);
+    return len;
+}
+
 // Whether a template's parameter is a value one of a deduced type ("auto V"): clang writes its argument with what its
 // type is (TemplateParameterList::shouldIncludeTypeForArgument).
 bool deduced_value_param(Sema* s, u32 param) {

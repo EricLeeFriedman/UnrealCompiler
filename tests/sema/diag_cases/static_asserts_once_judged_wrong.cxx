@@ -142,3 +142,24 @@ __attribute__((nothrow)) void f8() noexcept(false); static_assert(!noexcept(f8()
 __declspec(nothrow) void f9() noexcept(false); static_assert(!noexcept(f9()));
 __declspec(nothrow) void f10(); static_assert(noexcept(f10()));
 }
+
+// A string in braces for a reference to a longer array of characters.
+namespace shorter_strings {
+constexpr int second_and_last(const char (&t)[6]) { return t[1] * 10 + t[5]; }
+static_assert(second_and_last({"xy"}) == 'y' * 10);
+constexpr int moved(char (&&t)[6]) { return t[1]; }
+static_assert(moved({"xy"}) == 'y');
+constexpr int wide(const wchar_t (&t)[6]) { return t[1]; }
+static_assert(wide({L"xy"}) == 'y');
+constexpr int bytes(const unsigned char (&t)[6]) { return t[0]; }
+static_assert(bytes({"xy"}) == 'x');
+constexpr int short_or_number(const char (&t)[3]) { return t[0]; }
+constexpr int short_or_number(int) { return 1; }
+static_assert(short_or_number({"xy"}) == 'x');
+struct FromPointer {
+    FromPointer(const char*);
+};
+int array_or_class(const char (&t)[6]);
+long long array_or_class(FromPointer);
+static_assert(sizeof(array_or_class({"xy"})) == 4);
+}  // namespace shorter_strings

@@ -28213,9 +28213,9 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
     u64 start = arena->pos;
     auto put = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
     bool ok = true;
-    auto put_type = [&](QualType t) {
+    auto put_type = [&](QualType t, bool named = false) {
         char printed[512];  // plain-data-ok: filled up to `len`
-        u32 len = is_unresolved(s, t) ? 0 : sema_print_type_cxx(s, t, printed, sizeof(printed));
+        u32 len = is_unresolved(s, t) ? 0 : (named ? sema_print_converted_to : sema_print_type_cxx)(s, t, printed, sizeof(printed));
         bool good = len != 0 && len < sizeof(printed);
         for (u32 c = 0; c < len && good; ++c) good = printed[c] != '?' && printed[c] != '`';
         if (good) put(Str{printed, len});
@@ -28259,7 +28259,7 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
         if (placeholder.len != 0) {
             put(placeholder);
         } else {
-            put_type(canonical(s, conversion_target(s, fn, 0)));
+            put_type(canonical(s, conversion_target(s, fn, 0)), true);
         }
     } else {
         put(ident_text(s, d.name));
@@ -28598,9 +28598,9 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
         if (good) put(Str{printed, len});
         ok = ok && good;
     };
-    auto put_type = [&](QualType t) {
+    auto put_type = [&](QualType t, bool named = false) {
         char printed[512];  // plain-data-ok: filled up to `len`
-        put_printed(printed, sema_print_type_cxx(s, t, printed, sizeof(printed)));
+        put_printed(printed, (named ? sema_print_converted_to : sema_print_type_cxx)(s, t, printed, sizeof(printed)));
     };
     // (In a member or a friend of a class template, the class's name alone, "S &", is written with its parameters, "S<T, N> &".)
     auto put_written_type = [&](QualType t) {
@@ -28692,7 +28692,7 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
         if (placeholder.len != 0) {
             put(placeholder);
         } else {
-            put_type(canonical(s, conversion_target(s, fn, inst)));
+            put_type(canonical(s, conversion_target(s, fn, inst)), true);
         }
     } else {
         put(ident_text(s, d.name));

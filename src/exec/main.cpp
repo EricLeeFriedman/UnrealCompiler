@@ -251,15 +251,7 @@ static int build(Arena* arena, const Options& options, Str path) {
         // A build whose clang-cl is already our shim (the LLVM_CUSTOM_PATH toolchain of
         // tools/ubt/install-toolchain.ps1, which keeps jcc.cfg beside it) has our frontend
         // through it; routing it again would make the shim its own real compiler.
-        if (clang_cl.len != 0) {
-            Str dir = Str{clang_cl.data, clang_cl.len - path_leaf(clang_cl).len};
-            Text cfg = {};
-            text_init(&cfg, arena);
-            put(&cfg, dir);
-            put(&cfg, "jcc.cfg");
-            Str cfg_path = text_str(&cfg);
-            clang_cl_is_shim = jcc::os_file_exists(jcc::os_from_utf8(arena, {reinterpret_cast<const u8*>(cfg_path.data), cfg_path.len}));
-        }
+        if (clang_cl.len != 0) clang_cl_is_shim = config_beside(arena, clang_cl).len != 0;
         if (clang_cl.len != 0 && !clang_cl_is_shim) {
             frontend = graph_route_to_frontend(graph, clang_cl, options.frontend_shim);
             env_set(arena, str_lit("JCC_REAL_COMPILER"), clang_cl);

@@ -37,7 +37,8 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-FORMAT = 5  # JccPackage.Format: change both together
+FORMAT = 6  # JccPackage.Format: change both together
+OLD_FORMAT = 5  # old-names/UccPackage.cs's
 LLVM_MAJOR = "20"  # the LLVM our IR text is written for
 ENGINE_FILES = ["tools/engine/install-jcc.ps1", "tools/engine/install_jcc.py",
                 "tools/engine/ubt/JccPackage.cs", "tools/engine/ubt/JccBuildExecutor.cs"]
@@ -54,6 +55,19 @@ backend = auto
 cache_dir = %LOCALAPPDATA%\\JCC\\cache
 frontend_log = %LOCALAPPDATA%\\JCC\\frontend.log
 """
+
+# The package under the names from before the rename to JCC (--old-names, docs/packaging.md#the-old-names): the
+# same programs, for engines that have the old engine change.
+OLD_ENGINE_FILES = ["tools/package/old-names/" + name for name in ("install-ucc.ps1", "install_ucc.py", "UccPackage.cs", "UccBuildExecutor.cs")]
+OLD_SHIM_CONFIG = SHIM_CONFIG.replace("jcc.exe", "ucc.exe").replace("%LOCALAPPDATA%\\JCC\\", "%LOCALAPPDATA%\\UnrealCompiler\\")
+
+
+def package_name(old_names: bool) -> str:
+    return "UnrealCompiler" if old_names else "JCC"
+
+
+def manifest_name(old_names: bool) -> str:
+    return "ucc-package.txt" if old_names else "jcc-package.txt"
 
 
 def find_program(build_dir: Path, name: str, config: str) -> Path:
@@ -127,28 +141,29 @@ def copy_llvm(llvm: Path, license_file: Path, toolchain: Path) -> str:
     return version
 
 
-def build_package(out: Path, build_dir: Path, config: str, version: str, llvm: Path, license_file: Path) -> None:
+def build_package(out: Path, build_dir: Path, config: str, version: str, llvm: Path, license_file: Path, old_names: bool) -> None:
+    ours = "ucc" if old_names else "jcc"
     toolchain = out / "Win64" / "toolchain"
     llvm_version = copy_llvm(llvm, license_file, toolchain)
-    for name in ("jcc-build", "jcc-ninja"):
-        shutil.copy2(find_program(build_dir, name, config), out / "Win64" / (name + ".exe"))
-    shutil.copy2(find_program(build_dir, "jcc-shim", config), toolchain / "bin" / "jcc.exe")
-    (toolchain / "bin" / "jcc.cfg").write_text(SHIM_CONFIG, newline="\r\n")
+    for name in ("build", "ninja"):
+        shutil.copy2(find_program(build_dir, "jcc-" + name, config), out / "Win64" / f"{ours}-{name}.exe")
+    shutil.copy2(find_program(build_dir, "jcc-shim", config), toolchain / "bin" / (ours + ".exe"))
+    (toolchain / "bin" / (ours + ".cfg")).write_text(OLD_SHIM_CONFIG if old_names else SHIM_CONFIG, newline="\r\n")
     (out / "Engine").mkdir()
-    for name in ENGINE_FILES:
+    for name in OLD_ENGINE_FILES if old_names else ENGINE_FILES:
         shutil.copy2(REPO / name, out / "Engine")
-    shutil.copy2(REPO / "tools/package/README-package.md", out / "README.md")
+    shutil.copy2(REPO / ("tools/package/old-names/README-package.md" if old_names else "tools/package/README-package.md"), out / "README.md")
     shutil.copy2(REPO / "LICENSE.md", out / "LICENSE.md")
     built = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     manifest = [
-        "# JCC package (docs/packaging.md). UBT reads format and version.",
-        f"format = {FORMAT}",
+        f"# {package_name(old_names)} package (docs/packaging.md). UBT reads format and version.",
+        f"format = {OLD_FORMAT if old_names else FORMAT}",
         f"version = {version}",
         f"commit = {git('rev-parse', 'HEAD') or 'unknown'}",
         f"built = {built}",
         f"llvm = {llvm_version}",
     ]
-    (out / "jcc-package.txt").write_text("\n".join(manifest) + "\n", newline="\r\n")
+    (out / manifest_name(old_names)).write_text("\n".join(manifest) + "\n", newline="\r\n")
 
 
 def main() -> int:
@@ -157,6 +172,7 @@ def main() -> int:
     parser.add_argument("--config", default="Release", help="folder name to prefer where the build folder holds several builds")
     parser.add_argument("--dest", type=Path, help="the package folder to create or replace, ending in JCC")
     parser.add_argument("--zip", type=Path, help="also write the package as a zip with one JCC folder")
+    parser.add_argument("--old-names", action="store_true", help="the package under the names from before the rename: UnrealCompiler, ucc.exe, Compiler=Ucc")
     parser.add_argument("--version", help="default: the commit's short hash and date")
     parser.add_argument("--llvm", type=Path, default=None, help=f"an LLVM {LLVM_MAJOR} install (default: %%ProgramFiles%%\\LLVM)")
     parser.add_argument("--llvm-license", type=Path, help="LLVM's LICENSE.TXT (default: <llvm>/LICENSE.TXT)")
@@ -166,15 +182,15 @@ def main() -> int:
 
     version = args.version or "{}-{}".format(git("log", "-1", "--format=%cs") or "0000-00-00", git("rev-parse", "--short", "HEAD") or "local")
     with tempfile.TemporaryDirectory(prefix="jcc-package-") as temp:
-        staged = Path(temp) / "JCC"
+        staged = Path(temp) / package_name(args.old_names)
         llvm = (args.llvm or default_llvm()).resolve()
-        build_package(staged, args.build_dir.resolve(), args.config, version, llvm, (args.llvm_license or llvm / "LICENSE.TXT").resolve())
+        build_package(staged, args.build_dir.resolve(), args.config, version, llvm, (args.llvm_license or llvm / "LICENSE.TXT").resolve(), args.old_names)
         if args.dest:
             dest = args.dest.resolve()
             if dest.exists():
                 # Only ever replace a package: never a folder that holds something else.
-                if not (dest / "jcc-package.txt").is_file():
-                    sys.exit(f"make_package: {dest} exists and is not a JCC package; not replacing it")
+                if not (dest / manifest_name(args.old_names)).is_file():
+                    sys.exit(f"make_package: {dest} exists and is not a {package_name(args.old_names)} package; not replacing it")
                 make_writable(dest)  # source control may have made it read-only
                 shutil.rmtree(dest)
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -186,7 +202,7 @@ def main() -> int:
             with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
                 for path in sorted(staged.rglob("*")):
                     if path.is_file():
-                        z.write(path, Path("JCC") / path.relative_to(staged))
+                        z.write(path, Path(package_name(args.old_names)) / path.relative_to(staged))
             print(f"make_package: package {version} in {zip_path}")
     return 0
 

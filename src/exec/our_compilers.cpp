@@ -8,12 +8,21 @@
 
 namespace uc::exec {
 
-static Str config_beside(Arena* arena, Str command) {
-    Text cfg = {};
-    text_init(&cfg, arena);
-    put(&cfg, Str{command.data, command.len - path_leaf(command).len});
-    put(&cfg, "jcc.cfg");
-    return text_str(&cfg);
+static bool file_exists(Arena* arena, Str path) {
+    return jcc::os_file_exists(jcc::os_from_utf8(arena, {reinterpret_cast<const u8*>(path.data), path.len}));
+}
+
+Str config_beside(Arena* arena, Str compiler) {
+    // ucc.cfg: the name before the rename (docs/packaging.md#the-old-names).
+    const char* const names[] = {"jcc.cfg", "ucc.cfg"};
+    for (const char* name : names) {
+        Text cfg = {};
+        text_init(&cfg, arena);
+        put(&cfg, Str{compiler.data, compiler.len - path_leaf(compiler).len});
+        put(&cfg, name);
+        if (file_exists(arena, text_str(&cfg))) return text_str(&cfg);
+    }
+    return {};
 }
 
 Slice<StrId> our_compilers(Arena* arena, Graph* graph, Str frontend_shim) {
@@ -31,8 +40,7 @@ Slice<StrId> our_compilers(Arena* arena, Graph* graph, Str frontend_shim) {
         if (known) continue;
         others.push(a.command_path);
         Str command = graph_str(graph, a.command_path);
-        Str cfg_path = config_beside(arena, command);
-        if (command.len != path_leaf(command).len && jcc::os_file_exists(jcc::os_from_utf8(arena, {reinterpret_cast<const u8*>(cfg_path.data), cfg_path.len})))
+        if (command.len != path_leaf(command).len && config_beside(arena, command).len != 0)
             found.push(a.command_path);
     }
     return {found.data, found.count};

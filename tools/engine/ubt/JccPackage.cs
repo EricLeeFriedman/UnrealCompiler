@@ -30,7 +30,14 @@ namespace UnrealBuildTool
 	static class JccPackage
 	{
 		/// <summary>The package format this engine change reads (jcc-package.txt's "format").</summary>
-		public const int Format = 5;
+		public const int Format = 6;
+
+		/// <summary>An environment variable of ours, JCC_..., or by its name before the rename, UCC_...</summary>
+		public static string? Variable(string name)
+		{
+			string? value = Environment.GetEnvironmentVariable(name);
+			return String.IsNullOrEmpty(value) ? Environment.GetEnvironmentVariable("UCC_" + name.Substring("JCC_".Length)) : value;
+		}
 
 		/// <summary>
 		/// The package to use, or null. `why` names the package and its version, or says why there is none.
@@ -138,7 +145,7 @@ namespace UnrealBuildTool
 		/// </summary>
 		static string ReadBackend(DirectoryReference folder)
 		{
-			string? backend = Environment.GetEnvironmentVariable("JCC_BACKEND");
+			string? backend = Variable("JCC_BACKEND");
 			FileReference config = FileReference.Combine(folder, "jcc.cfg");
 			if (String.IsNullOrEmpty(backend) && FileReference.Exists(config))
 			{
@@ -148,7 +155,7 @@ namespace UnrealBuildTool
 			{
 				return "";
 			}
-			string? optimizer = Environment.GetEnvironmentVariable("JCC_BACKEND_OPT");
+			string? optimizer = Variable("JCC_BACKEND_OPT");
 			return String.IsNullOrEmpty(optimizer) ? $" backend {backend}" : $" backend {backend} {optimizer}";
 		}
 

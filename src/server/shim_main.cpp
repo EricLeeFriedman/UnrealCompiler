@@ -606,6 +606,11 @@ static int shim_main(int argc, char** argv) {
     OsStr dir = os_exe_dir(&arena);
     OsStr config_path = os_path_join(&arena, dir, "jcc.cfg");
     Bytes config_text = {};
+    // A toolchain folder made before the rename has the file under its old name.
+    if (!os_file_exists(config_path)) {
+        const OsStr old_path = os_path_join(&arena, dir, "ucc.cfg");
+        if (os_file_exists(old_path)) config_path = old_path;
+    }
     if (!os_read_file(&arena, config_path, &config_text)) {
         errf("jcc: cannot read %s\n", os_to_utf8(&arena, config_path));
         return kShimFailure;

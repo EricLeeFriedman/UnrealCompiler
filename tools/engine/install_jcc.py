@@ -31,7 +31,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 MARKER = "// JCC: jcc"
-OLD_MARKERS = ["// JCC: jcc-build executor"]  # earlier installs, taken out on every run
+OLD_MARKERS = ["// UnrealCompiler: ucc"]  # installs from before the rename to JCC, taken out on every run
 UBT = Path("Engine/Source/Programs/UnrealBuildTool")
 RESTRICTED = Path("Engine/Restricted/JCC/Source/Programs/UnrealBuildTool")
 SOURCES = ["JccPackage.cs", "JccBuildExecutor.cs"]
@@ -197,8 +197,9 @@ def apply(engine: Path, uninstall: bool) -> list:
             if (target / name).exists():
                 (target / name).chmod((target / name).stat().st_mode | stat.S_IWRITE)
             shutil.copyfile(source, target / name)
-    # Earlier installs copied the binaries into the engine; the package replaces that.
-    shutil.rmtree(engine / "Engine/Binaries/Win64/JCC", ignore_errors=True)
+    # What installs from before the rename to JCC left. (UBT compiles every folder under Restricted.)
+    shutil.rmtree(engine / "Engine/Restricted/UnrealCompiler", ignore_errors=True)
+    shutil.rmtree(engine / "Engine/Binaries/Win64/UnrealCompiler", ignore_errors=True)
     return []
 
 
@@ -240,6 +241,7 @@ def check(engine: Path) -> list:
 
 SECTION = "[/Script/WindowsTargetPlatform.WindowsTargetSettings]"
 WAS = "; JCC: was "  # the line before ours: the Compiler= line it replaced
+OLD_WAS = "; UnrealCompiler: was "  # the same, before the rename to JCC
 NS = "https://www.unrealengine.com/BuildConfiguration"
 
 
@@ -302,6 +304,13 @@ def set_project_compiler(project: Path) -> str:
               and "=" in lines[i]]
         if at and lines[at[-1]].strip().partition("=")[2].strip() == "Jcc":
             return f"{path}: Compiler=Jcc already"
+        if at and lines[at[-1]].strip() == "Compiler=Ucc":  # our name before the rename
+            i = at[-1]
+            lines[i] = "Compiler=Jcc"
+            if i > 0 and lines[i - 1].startswith(OLD_WAS):
+                lines[i - 1] = WAS + lines[i - 1][len(OLD_WAS):]
+            write_ini(path, lines, newline, bom)
+            return f"{path}: Compiler=Ucc is now Compiler=Jcc"
         if at:
             old = lines[at[-1]]
             lines[at[-1]:at[-1] + 1] = [WAS + old.strip(), "Compiler=Jcc"]
@@ -384,6 +393,8 @@ def compiler_line(engine: Path, project: Path | None) -> str:
         return "compiler: not set, so UBT's default (Visual Studio); set Compiler=Jcc with --project"
     if compiler.lower() == "jcc":
         return f"compiler: Jcc, set in {source}"
+    if compiler.lower() == "ucc":
+        return f"compiler: Ucc, set in {source}: the name before the rename, which this engine change does not know; set Jcc there"
     return f"compiler: {compiler}, set in {source}; builds use Jcc only with -Compiler=Jcc"
 
 

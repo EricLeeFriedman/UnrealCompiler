@@ -246,11 +246,16 @@ jobs:
           $version = "$(git log -1 --format=%cd --date=format:%Y-%m-%d)-$(git rev-parse --short HEAD)"
           python tools/package/make_package.py --build-dir build/package --llvm llvm --llvm-license llvm/LICENSE.TXT --version $version --zip dist/JCC-Win64.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The same programs under the names from before the rename (docs/packaging.md#the-old-names).
+          python tools/package/make_package.py --old-names --build-dir build/package --llvm llvm --llvm-license llvm/LICENSE.TXT --version $version --zip dist/UnrealCompiler-Win64.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "version=$version" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
           name: JCC-Win64
-          path: dist/JCC-Win64.zip
+          path: |
+            dist/JCC-Win64.zip
+            dist/UnrealCompiler-Win64.zip
       - name: Publish a release (main only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: pwsh
@@ -258,8 +263,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "jcc-${{ steps.make.outputs.version }}"
-          $notes = "JCC package $tag for Unreal Engine 5.8 on Win64, with LLVM $($env:LLVM_VERSION). Unzip into <project>\ThirdParty, then follow docs/use-compiler-jcc.md."
-          gh release create $tag dist/JCC-Win64.zip --target $env:GITHUB_SHA --title "JCC $tag" --notes $notes
+          $notes = "JCC package $tag for Unreal Engine 5.8 on Win64, with LLVM $($env:LLVM_VERSION). Unzip into <project>\ThirdParty, then follow docs/use-compiler-jcc.md. UnrealCompiler-Win64.zip is the same package under its old names, for engines that build with Compiler=Ucc."
+          gh release create $tag dist/JCC-Win64.zip dist/UnrealCompiler-Win64.zip --target $env:GITHUB_SHA --title "JCC $tag" --notes $notes
 
   # The one check main requires: every build passed, or none was needed.
   # The public test suites (tests/conformance, docs/conformance.md): no test in

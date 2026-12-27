@@ -1,6 +1,17 @@
 #include "server/config.h"
 
+#include <cstring>
+
 namespace uc::jcc {
+
+const char* os_old_env_name(const char* name, char (&out)[64]) {
+    const u64 len = strlen(name);
+    if (strncmp(name, "JCC_", 4) != 0 || len >= sizeof(out)) return nullptr;
+    memcpy(out, name, len + 1);
+    out[0] = 'U';
+    out[1] = 'C';
+    return out;
+}
 
 static bool is_space(u8 c) { return c == ' ' || c == '\t' || c == '\r'; }
 

@@ -72,12 +72,13 @@ const char* os_to_utf8(Arena* arena, OsStr text) {
 }
 
 OsStr os_getenv(Arena* arena, const char* name) {
+    char old[64];
     wchar_t wide_name[64];
     u32 i = 0;
     for (; name[i] && i < 63; ++i) wide_name[i] = static_cast<wchar_t>(name[i]);
     wide_name[i] = 0;
     DWORD needed = GetEnvironmentVariableW(wide_name, nullptr, 0);  // includes the terminator
-    if (needed == 0) return {};
+    if (needed == 0) return os_old_env_name(name, old) ? os_getenv(arena, old) : OsStr{};
     wchar_t* out = push_array<wchar_t>(arena, needed);
     DWORD n = GetEnvironmentVariableW(wide_name, out, needed);
     if (n == 0 || n >= needed) return {};

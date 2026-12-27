@@ -197,7 +197,7 @@ FILES = {
 {
 	public ActionExecutor GetExecutor(BuildConfiguration buildConfiguration, int actionCount, IEnumerable<TargetDescriptor> targetDescriptors, ILogger logger)
 	{
-		{ ActionExecutor? jccBuild = JccBuildExecutor.TryCreate(logger); if (jccBuild != null) { return jccBuild; } } // JCC: jcc-build executor
+		{ ActionExecutor? jccBuild = JccBuildExecutor.TryCreate(logger); if (jccBuild != null) { return jccBuild; } } // UnrealCompiler: ucc-build executor
 		return null;
 	}
 	public ActionExecutor? PrecreateExecutor(BuildConfiguration buildConfiguration, IEnumerable<TargetDescriptor> targetDescriptors, ILogger logger)
@@ -331,7 +331,7 @@ class InstallJcc(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for name, data in self.originals.items():
             expected = data if name != "Executors/ExecutorFactory.cs" else b"\r\n".join(
-                line for line in data.split(b"\r\n") if b"jcc-build executor" not in line)
+                line for line in data.split(b"\r\n") if b"ucc-build executor" not in line)
             self.assertEqual((self.engine / install_jcc.UBT / name).read_bytes(), expected, name)
         self.assertFalse((self.engine / "Engine/Restricted/JCC").exists())
 
@@ -365,6 +365,29 @@ class InstallJcc(unittest.TestCase):
         self.assertEqual(check.returncode, 0, check.stdout)
         self.assertIn("compiler: Jcc, set in", check.stdout)
         self.assertIn("DefaultEngine.ini", check.stdout)
+        self.assertEqual(run("--engine", str(self.engine), "--uninstall", "--project", str(uproject), home=home).returncode, 0)
+        self.assertEqual(self.ini(uproject), before)
+
+    def test_an_install_from_before_the_rename_is_replaced(self):
+        """The old installer (tools/package/old-names), then ours: only our lines and files are left, and the
+        project's Compiler=Ucc is Compiler=Jcc. Uninstalling puts back the compiler it had before both."""
+        old = HERE.parent / "package" / "old-names" / "install_ucc.py"
+        uproject = self.project(EXISTING_INI)
+        before = self.ini(uproject)
+        home = self.engine / "home"
+        subprocess.run([sys.executable, str(old), "--engine", str(self.engine), "--project", str(uproject)], check=True, capture_output=True, timeout=60)
+        self.assertIn(b"Compiler=Ucc", self.ini(uproject))
+        self.assertTrue((self.engine / "Engine/Restricted/UnrealCompiler").exists())
+        self.assertIn("compiler: Ucc", run("--engine", str(self.engine), "--check", "--project", str(uproject), home=home).stdout)
+
+        result = run("--engine", str(self.engine), "--project", str(uproject), home=home)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(run("--engine", str(self.engine), "--check", home=home).returncode, 0)
+        for name in FILES:
+            self.assertNotIn("Ucc", self.text(name), name)
+        self.assertFalse((self.engine / "Engine/Restricted/UnrealCompiler").exists())
+        self.assertIn(b"; JCC: was Compiler=Default\r\nCompiler=Jcc\r\n", self.ini(uproject))
+        self.assertNotIn(b"Ucc", self.ini(uproject))
         self.assertEqual(run("--engine", str(self.engine), "--uninstall", "--project", str(uproject), home=home).returncode, 0)
         self.assertEqual(self.ini(uproject), before)
 

@@ -1,6 +1,6 @@
 # JCC
 
-A Windows C++ compiler for Unreal Engine 5.8 Development Editor builds. Our own frontend
+JCC, the Jooballin C Compiler, is a Windows C++ compiler for Unreal Engine 5.8 Development Editor builds. Our own frontend
 (preprocessor, parser, semantic analysis and LLVM IR generation) compiles each C++ file, and our
 own backend optimizes it and writes the object. The internals are data-oriented, with arenas and no
 heap allocation. LLVM 20, which ships in the same package, still makes the code of Shipping and
@@ -11,6 +11,9 @@ It plugs into Unreal Build Tool (UBT) as a compiler of its own, `Compiler=Jcc`, 
 patch to nine UBT files. It also has a build scheduler, `jcc-build`, a standalone program that
 runs a UBT build's whole action list with whatever compiler the build uses
 ([docs/build-scheduler.md](docs/build-scheduler.md)).
+
+JCC was called UnrealCompiler until December 2026. The old names still work for a while
+([docs/packaging.md](docs/packaging.md#the-old-names)).
 
 ## How a build runs
 

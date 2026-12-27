@@ -37,7 +37,10 @@ u32 os_pid();
 OsStr os_from_utf8(Arena* arena, Bytes utf8);
 OsStr os_from_cstr(Arena* arena, const char* text);
 const char* os_to_utf8(Arena* arena, OsStr text);  // for messages
-OsStr os_getenv(Arena* arena, const char* name);   // empty when unset
+// Empty when unset. A JCC_ variable that is unset is read by its old name, UCC_ (docs/packaging.md#the-old-names).
+OsStr os_getenv(Arena* arena, const char* name);
+// `name` with UCC_ for JCC_ in `out`, or null for a name that does not begin so.
+const char* os_old_env_name(const char* name, char (&out)[64]);
 OsStr os_exe_dir(Arena* arena);                    // directory of the running executable
 OsStr os_path_join(Arena* arena, OsStr dir, const char* leaf);
 // The whole file. False if it cannot be read, or is larger than `limit` bytes (0: 1 MiB, for

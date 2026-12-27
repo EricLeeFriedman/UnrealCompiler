@@ -79,7 +79,7 @@ class Test:
         (work / "unit.cpp").write_text(source, encoding="utf-8")
         if self.log.exists():
             self.log.unlink()
-        e = {k: v for k, v in os.environ.items() if not k.startswith("JCC_")}
+        e = {k: v for k, v in os.environ.items() if not k.startswith(("JCC_", "UCC_"))}
         e.update(JCC_TEST_PREDEFINES=str(PREDEFINES))
         if backend is not None:
             e["JCC_BACKEND"] = backend
@@ -191,6 +191,18 @@ class Test:
             self.check(code == 0 and llvm(obj), "JCC_BACKEND=%s wins over jcc.cfg: %d %s" % (env, code, err))
         code, err, obj, log = self.compile("auto", shipping, JCC_BACKEND_OPT="0")
         self.check(code == 0 and obj == plain, "JCC_BACKEND_OPT=0: not optimized: %d %s" % (code, err))
+        # The names from before the rename: UCC_ variables, and ucc.cfg where there is no jcc.cfg.
+        code, err, obj, log = self.compile("auto", shipping, UCC_BACKEND="llvm")
+        self.check(code == 0 and llvm(obj), "UCC_BACKEND=llvm: %d %s" % (code, err))
+        code, err, obj, log = self.compile("auto", shipping, UCC_BACKEND="llvm", JCC_BACKEND="auto")
+        self.check(code == 0 and obj == optimized, "JCC_BACKEND wins over UCC_BACKEND: %d %s" % (code, err))
+        os.replace(self.bin / "jcc.cfg", self.bin / "ucc.cfg")
+        code, err, obj, log = self.compile("auto", shipping)
+        self.check(code == 0 and obj == optimized, "ucc.cfg: %d %s" % (code, err))
+        self.configure("backend = llvm")
+        code, err, obj, log = self.compile("auto", shipping)
+        self.check(code == 0 and llvm(obj), "jcc.cfg wins over ucc.cfg: %d %s" % (code, err))
+        (self.bin / "ucc.cfg").unlink()
         self.configure("backend = our")
         code, err, obj, _ = self.compile("typo", GOOD)
         self.check(code == FAILURE and obj is None and "jcc.cfg" in err, "a value in jcc.cfg that means nothing is an error: %d %r" % (code, err))

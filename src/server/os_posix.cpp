@@ -62,6 +62,8 @@ const char* os_to_utf8(Arena*, OsStr text) { return text.ptr ? text.ptr : ""; }
 
 OsStr os_getenv(Arena* arena, const char* name) {
     const char* value = getenv(name);
+    char old[64];
+    if (!value && os_old_env_name(name, old)) value = getenv(old);
     return value ? os_from_cstr(arena, value) : OsStr{};
 }
 

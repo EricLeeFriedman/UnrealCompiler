@@ -77,13 +77,13 @@ namespace UnrealBuildTool
 		/// </summary>
 		public static ActionExecutor? TryCreate(IEnumerable<TargetDescriptor> targetDescriptors, ILogger logger)
 		{
-			if (Environment.GetEnvironmentVariable("JCC_BUILD_DISABLE") == "1")
+			if (JccPackage.Variable("JCC_BUILD_DISABLE") == "1")
 			{
 				Report(logger, "JCC executor: not used, JCC_BUILD_DISABLE is 1");
 				return null;
 			}
 			UnrealBuildAcceleratorConfig? uba = null;
-			UnrealBuildAcceleratorHordeConfig? horde = Environment.GetEnvironmentVariable("JCC_BUILD_LOCAL") == "1" ? null : HordeDistribution(targetDescriptors, logger, out uba);
+			UnrealBuildAcceleratorHordeConfig? horde = JccPackage.Variable("JCC_BUILD_LOCAL") == "1" ? null : HordeDistribution(targetDescriptors, logger, out uba);
 			if (horde != null && !FileReference.Exists(FileReference.Combine(UbaBinaries, "UbaHost.dll")))
 			{
 				Report(logger, $"JCC executor: not used, Unreal Build Accelerator distributes this build through Horde ({horde.HordeServer}) and {UbaBinaries} has no UbaHost.dll; set JCC_BUILD_LOCAL=1 to use jcc-build on this machine only");
@@ -99,7 +99,7 @@ namespace UnrealBuildTool
 			DirectoryReference workDirectory = DirectoryReference.Combine(project ?? Unreal.EngineDirectory, "Intermediate", "JccBuild");
 			string through = horde != null ? $", with Horde agents from {horde.HordeServer} (pool {horde.HordePool ?? "default"}) through Unreal Build Accelerator" : "";
 			Report(logger, $"JCC executor: using {package} ({why}){through}");
-			return new JccBuildExecutor(package, workDirectory, Environment.GetEnvironmentVariable("JCC_BUILD_ARGS") ?? "", uba, horde, logger);
+			return new JccBuildExecutor(package, workDirectory, JccPackage.Variable("JCC_BUILD_ARGS") ?? "", uba, horde, logger);
 		}
 
 		/// <summary>

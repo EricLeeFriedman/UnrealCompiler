@@ -149,6 +149,28 @@ package's format does not change.
 
 Changing `Compiler` changes every compile's command line, so UBT rebuilds everything once.
 
+## The old names
+
+JCC was called UnrealCompiler until December 2026, with `ucc` where the names now say `jcc`. The old
+names keep working for a while:
+
+| Old name | What happens |
+|---|---|
+| `UnrealCompiler-Win64.zip` | Each release has it beside `JCC-Win64.zip`: the same programs under the old names (`ucc.exe`, `ucc-build.exe`, `ucc.cfg`), with the engine change they need (`Compiler=Ucc`). An engine that has that change updates from it as before (`make_package.py --old-names`, `tools/package/old-names/`). |
+| `UCC_...` environment variables | Read where the `JCC_...` one is not set, except `UCC_ROOT`: it names an old package, which only the old engine change uses. |
+| `ucc.cfg` beside the compiler | Read where there is no `jcc.cfg`. |
+
+Moving from the old names, once per engine:
+
+1. Put the `JCC` folder from `JCC-Win64.zip` in the ThirdParty folder that has `UnrealCompiler`.
+2. Run `JCC\Engine\install-jcc.ps1 -Project <path to .uproject>`. It takes the old engine change out, adds the
+   new one, and turns the project's `Compiler=Ucc` into `Compiler=Jcc`. Under source control, open the
+   nine UBT files and the project's `DefaultEngine.ini` first. A `Compiler` setting in a
+   `BuildConfiguration.xml`, or `-Compiler=Ucc` in a build script, is yours to change.
+3. Build. Everything compiles once, in new intermediate folders (`<Target>Jcc`).
+4. Delete `ThirdParty\UnrealCompiler`, the `<Target>Ucc` intermediate folders and
+   `%LOCALAPPDATA%\UnrealCompiler`.
+
 ## Licensing
 
 JCC itself is under the MIT license (the repository's `LICENSE.md`), whose notice must go

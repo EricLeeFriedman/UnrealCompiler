@@ -97,6 +97,23 @@ class MakePackage(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((dest / "stale.txt").exists())
 
+    def test_old_names(self):
+        """--old-names: the same programs as the engine change from before the rename requires them."""
+        dest = self.root / "ThirdParty" / "UnrealCompiler"
+        result = make(self.build, "--old-names", "--dest", str(dest))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        old_cs = (HERE / "old-names" / "UccPackage.cs").read_text()
+        for name in re.findall(r'"([^"]+)"', re.search(r"RequiredFiles =\s*\{([^}]*)\}", old_cs).group(1)):
+            self.assertTrue((dest / name).is_file(), name)
+        fields = dict(line.split(" = ", 1) for line in (dest / "ucc-package.txt").read_text().splitlines() if not line.startswith("#"))
+        self.assertEqual(fields["format"], re.search(r"public const int Format = (\d+);", old_cs).group(1))
+        self.assertEqual((dest / "Win64" / "toolchain" / "bin" / "ucc.exe").read_bytes(), b"jcc-shim")
+        self.assertIn("%LOCALAPPDATA%\\UnrealCompiler\\cache", (dest / "Win64" / "toolchain" / "bin" / "ucc.cfg").read_text())
+        for name in ("install-ucc.ps1", "install_ucc.py", "UccPackage.cs", "UccBuildExecutor.cs"):
+            self.assertEqual((dest / "Engine" / name).read_bytes(), (HERE / "old-names" / name).read_bytes())
+        self.assertFalse([p.name for p in dest.rglob("*") if "jcc" in p.name.lower()])
+        self.assertIn("JCC", (dest / "README.md").read_text())
+
     def test_never_replaces_another_folder(self):
         dest = self.root / "ThirdParty" / "JCC"
         dest.mkdir(parents=True)

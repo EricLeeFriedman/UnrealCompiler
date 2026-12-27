@@ -1097,6 +1097,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         if (ds->is_friend && found != 0 && p->head_count == 0) declares = false;
         if (ds->is_friend && !qualified && !has_args && p->head_count == 0 && found != 0 && p->tentative == 0 && !p->lang_c) note_unqualified_friend(p, found, tok);
         if (elaborated && !declares && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef) p->odd_forms.push(key_tok);
+        if (ds->is_friend && has_args && !qualified && p->head_count != 0) p->odd_forms.push(key_tok);
         if (elaborated && !declares && !qualified) note_name_rivals(p, n.name, tok, found, 0, NameFilter::Tag);
         const bool keyed = (is_class || is_struct) && !has_args && p->tentative == 0;
         if (keyed && !declares && found != 0) p->tag_uses.push(TagUse{key_tok, found, 0});
@@ -2811,7 +2812,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
             switch (k) {
                 case Kw::typedef_: ds->is_typedef = true; friend_storage(p, ds); bump(p); continue;
                 case Kw::friend_:
-                    if (p->pos > 1 && p->toks.data[p->pos - 1].kind == Tok::Greater && p->toks.data[p->pos - 2].kind == Tok::Less) p->odd_forms.push(p->pos);
+                    if (p->pos > 1 && p->toks.data[p->pos - 1].kind == Tok::Greater && (p->toks.data[p->pos - 2].kind == Tok::Less || kw_of(peek(p)) == Kw::typename_)) p->odd_forms.push(p->pos);
                     if (ctx != DeclCtx::Class && p->tentative == 0) fail(p, "'friend' is only for a class's members");
                     ds->is_friend = true; if (ds->is_typedef || ds->is_static || ds->is_extern) fail(p, "a storage class is invalid in a friend declaration"); bump(p); continue;
                 case Kw::static_: ds->is_static = true; friend_storage(p, ds); bump(p); continue;

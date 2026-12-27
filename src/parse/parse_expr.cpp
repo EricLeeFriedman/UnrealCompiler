@@ -444,6 +444,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
 
         if (at_kw(p, Kw::operator_)) {
             out->name_tok = p->pos;
+            if (kw_of(peek(p)) == Kw::auto_) p->odd_forms.push(p->pos);
             {
                 // A::operator T: T is looked up in A first.
                 u32 saved_scope = p->scope;

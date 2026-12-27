@@ -11436,10 +11436,9 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
     if (cells->count >= cells->cap) return fail(e, Why::Constant);
     QualType char_type = type_builtin(s, Builtin::Char);
     if (n.extra == n.tok + 1 && kw_at(s, n.tok) == Kw::func_name) {
-        // "__PRETTY_FUNCTION__" in the function being run: its name, as clang has it.
-        if (!str_eq(ident_text(s, tok_at(s, n.tok).ident), str_lit("__PRETTY_FUNCTION__"))) return fail(e, Why::Constant);
+        // "__PRETTY_FUNCTION__" in the function being run: its name, as clang has it. ("__func__" too.)
         Temp temp = temp_begin(&s->scratch);
-        Str text = evaluated_function_text(s, n.tok, e->env, &s->scratch);
+        Str text = evaluated_function_text(s, n, e->env, &s->scratch);
         bool fits = text.len != 0 && cells->count + text.len + 2 <= cells->cap;
         u32 base = cells->count;
         if (fits) {
@@ -15331,12 +15330,12 @@ bool string_arg_unit(Sema* s, const TArg& arg, u32 index, u64* out) {
     return true;
 }
 
-bool string_arg(Sema* s, const Node& n, bool suffixed, TArg* out) {
+bool string_arg(Sema* s, const Node& n, Env env, bool suffixed, TArg* out) {
     if (n.kind != NodeKind::String) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     cells_make(&own, &s->scratch, 4096);
-    Eval e = {s, Env{}, Why::None, nullptr, 0, &own};
+    Eval e = {s, env, Why::None, nullptr, 0, &own};
     e.without_suffix = suffixed;
     Value v = {};
     // (Kept among the constants' objects already, as a string is.)

@@ -7963,7 +7963,7 @@ LiteralCall string_literal_call(Sema* s, u32 function, const Node& n, u32 suffix
     // be, even if the function that takes the characters is there too ([lex.ext]/5). And GNU's
     // "template <class C, C... Cs>", whose arguments are the characters.
     TArg string = {};
-    if (string_arg(s, n, true, &string)) {
+    if (string_arg(s, n, Env{}, true, &string)) {
         OverloadResult made = resolve_literal_operator(s, function, suffixed, suffix, nullptr, 0, &string, 1, true);
         const u32 length = static_cast<u32>(type_of(s, string.type).b) - 1;
         if (made.kind == Overload::None && out.r.kind == Overload::None && length < 1024) {

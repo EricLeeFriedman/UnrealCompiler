@@ -10457,6 +10457,7 @@ static Unified binds_directly(Sema* s, const Expr& value, QualType reference, bo
     const Conv bound = convert_argument(s, value, reference);
     if (bound.rank == Rank::Unknown) return Unified::Untold;
     if (bound.user_several) return Unified::Several;
+    if (bound.rank == Rank::None) return Unified::No;  // (by an explicit function alone, "explicit operator T&()")
     if (to.kind != TypeKind::Record) return class_refers_to(s, value, wanted, !rvalue) ? Unified::Yes : Unified::No;
     u32 inst = 0;
     const u32 fn = class_converter(s, type_reference(s, value.type, value.category != kLvalue), wanted, &inst, false, bound_to(s, wanted, rvalue));

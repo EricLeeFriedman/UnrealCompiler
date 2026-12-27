@@ -84,3 +84,12 @@ void some(bool c) {
     c ? static_cast<void*>(&a) : &b;
     c ? f : nullptr;
 }
+// (An explicit conversion function to a reference is none here: one way alone is left, by Made's constructor.)
+struct Plain {
+    Plain();
+};
+struct Made {
+    Made(const Plain&);
+    explicit operator Plain&() const;
+};
+void one_way(bool c, Made m, Plain p) { c ? m : p; }

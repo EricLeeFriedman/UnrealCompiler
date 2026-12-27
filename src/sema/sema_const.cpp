@@ -8751,11 +8751,11 @@ bool writes_through(Sema* s, QualType pt) {
 bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth);
 
 
-// Calls inside calls are as deep as the stack allows them, a megabyte of it, and two on Windows, where
-// a thread has 64 (build.py's BIG_STACK) and a call takes 20 KB from our own optimizer: deep enough for a
+// Calls inside calls are as deep as the stack allows them, a megabyte of it, and five on Windows, where
+// a thread has 160 (build.py's BIG_STACK) and a call takes 20 KB from our own optimizer: deep enough for a
 // function that calls itself once for each character of a string (Unreal's
 // GetTypeSubstr), and far from the end of a thread's stack.
-// (Under AddressSanitizer each frame is several times its size: four megabytes.)
+// (Under AddressSanitizer each frame is several times its size: ten megabytes.)
 #if defined(__has_feature)
 #if __has_feature(address_sanitizer)
 #define UC_EVAL_BIG_FRAMES 1
@@ -8769,9 +8769,9 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
 #define UC_EVAL_BIG_FRAMES 1
 #endif
 #if defined(UC_EVAL_BIG_FRAMES)
-enum : u64 { kEvalStackBytes = u64{4} << 20 };
+enum : u64 { kEvalStackBytes = u64{10} << 20 };
 #elif defined(_WIN32)
-enum : u64 { kEvalStackBytes = u64{2} << 20 };
+enum : u64 { kEvalStackBytes = u64{5} << 20 };
 #else
 enum : u64 { kEvalStackBytes = u64{1} << 20 };
 #endif

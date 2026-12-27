@@ -541,7 +541,7 @@ constexpr u32 kTreeDepth = 4000;
 // How much of the stack generating a function takes before it is given up: less than the program has (build.py's BIG_STACK on Windows,
 // 8 MB on Linux). A call in a chain takes about 10 KB, more in a build that is not optimised.
 #if defined(_WIN32)
-constexpr u64 kEmitStackBytes = u64{28} << 20;
+constexpr u64 kEmitStackBytes = u64{70} << 20;
 #else
 constexpr u64 kEmitStackBytes = u64{6} << 20;
 #endif

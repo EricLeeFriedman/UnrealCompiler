@@ -71,13 +71,13 @@ int run() {
     if (!(ar7_picks<int(&)[3]>() == 2 && ar7_picks<const int(&)[3]>() == 1 && ar7_picks<int(&&)[3]>() == 1 && ar7_picks<int(&)[3][2]>() == 2 && ar7_picks<const int(&)[3][2]>() == 1)) ++bad;
     if (!(ar8_picks<int(&)[3]>() == 2 && ar8_picks<const int(&)[3]>() == 2 && ar8_picks<int(&&)[3]>() == 1 && ar8_picks<int(&)[3][2]>() == 2 && ar8_picks<const int(&)[3][2]>() == 2)) ++bad;
     if (!(ar9_picks<int(&)[3]>() == 2 && ar9_picks<const int(&)[3]>() == 0 && ar9_picks<int(&&)[3]>() == 1 && ar9_picks<int(&)[3][2]>() == 2 && ar9_picks<const int(&)[3][2]>() == 2)) ++bad;
-    if (!(ne1_picks<void(&)()>() == 1 && ne1_picks<void(&)()noexcept>() == 1)) ++bad;
-    if (!(ne2_picks<void(&)()>() == 1 && ne2_picks<void(&)()noexcept>() == 1)) ++bad;
-    if (!(ne3_picks<void(&)()>() == 1 && ne3_picks<void(&)()noexcept>() == 1)) ++bad;
+    if (!(ne1_picks<void(&)()>() == 0 && ne1_picks<void(&)()noexcept>() == 0)) ++bad;
+    if (!(ne2_picks<void(&)()>() == 0 && ne2_picks<void(&)()noexcept>() == 0)) ++bad;
+    if (!(ne3_picks<void(&)()>() == 0 && ne3_picks<void(&)()noexcept>() == 1)) ++bad;
     if (!(ne4_picks<void(&)()>() == 1 && ne4_picks<void(&)()noexcept>() == 1)) ++bad;
-    if (!(ne5_picks<void(&)()>() == 0 && ne5_picks<void(&)()noexcept>() == 1)) ++bad;
+    if (!(ne5_picks<void(&)()>() == 2 && ne5_picks<void(&)()noexcept>() == 1)) ++bad;
     if (!(ne6_picks<void(&)()>() == 2 && ne6_picks<void(&)()noexcept>() == 1)) ++bad;
-    if (!(ne7_picks<void(&)()>() == 2 && ne7_picks<void(&)()noexcept>() == 0)) ++bad;
+    if (!(ne7_picks<void(&)()>() == 2 && ne7_picks<void(&)()noexcept>() == 1)) ++bad;
     if (!(ne8_picks<void(&)()>() == 1 && ne8_picks<void(&)()noexcept>() == 1)) ++bad;
     if (!(ne9_picks<void(&)()>() == 1 && ne9_picks<void(&)()noexcept>() == 1)) ++bad;
     if (!(qq1_picks<int**>() == 0 && qq1_picks<int*>() == 0 && qq1_picks<void(&)()>() == 0 && qq1_picks<int(&)[3]>() == 0 && qq1_picks<int(&&)[3]>() == 0 && qq1_picks<int*&>() == 0)) ++bad;

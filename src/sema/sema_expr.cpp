@@ -9651,11 +9651,9 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
                 if (floating) { ok = false; break; }
                 // (The rank of the integer after the promotions: int, long or long long.)
                 u32 rank = b == Builtin::Long || b == Builtin::ULong ? 1 : b == Builtin::LongLong || b == Builtin::ULongLong ? 2 : b == Builtin::Int128 || b == Builtin::UInt128 ? 3 : 0;
-                // (A bit-field of no more bits than an int has is promoted to one, whatever its type. In C++ clang takes one as its
-                // own type too.)
-                const bool to_int = arg_types[v.arg].bit_width != 0 && arg_types[v.arg].bit_width <= 33;
-                if (to_int && p->lang_c) rank = 0;
-                if (v.length == 0 || v.length == 1 || v.length == 2) ok = rank == 0 || to_int;
+                // (A bit-field of no more bits than an int has is promoted to one, whatever its type.)
+                if (arg_types[v.arg].bit_width != 0 && arg_types[v.arg].bit_width <= 33) rank = 0;
+                if (v.length == 0 || v.length == 1 || v.length == 2) ok = rank == 0;
                 else if (v.length == 3) ok = rank == 1;
                 else if (v.length == 4) ok = rank == 2;
                 break;
@@ -13927,6 +13925,7 @@ struct NamedFunctions {
     u32 fns[4];
     u32 insts[4];
     QualType pointers[4];
+    bool templates;  // the name is of function templates too, which the functions leave out
 };
 UC_ASSERT_PLAIN_DATA(NamedFunctions);
 
@@ -13947,6 +13946,10 @@ static bool functions_as_operand(Typer* t, u32 node, NamedFunctions* found, Expr
         return true;
     }
     if (!argument_function_set(t, node, &found->name, found->fns, found->insts, found->pointers, &found->count) || found->count == 0) return false;
+    const Node& name = s->p->nodes.data[found->name];
+    for (u32 d = tok_is(s, name.tok + 1, Tok::Less) ? 0 : name.ref, steps = 0; d != 0 && steps < 4096 && !found->templates; d = s->p->decls.data[d].prev_named, ++steps) {
+        found->templates = s->p->decls.data[d].kind == DeclKind::FunctionTemplate;
+    }
     *out = prvalue(found->pointers[0]);
     out->address_set = kFunctionSet;
     out->address_inst = s->type_lists.count;
@@ -13990,7 +13993,7 @@ static bool operator_of_functions(Typer* t, u32 name, const Expr& object, u32 no
     const OverloadResult r = typed_operator(t, name, pair, 2, false);
     const u32 tok = t->op_tok;
     const auto wrong = [&](DiagCode code) {
-        if (checked_here(t) && t->body_inst == 0) sema_report(s, tok, DiagSeverity::Error, code);
+        if (checked_here(t) && t->body_inst == 0 && !named.templates) sema_report(s, tok, DiagSeverity::Error, code);
         return false;
     };
     if (operators_tied(t, r)) return wrong(DiagCode::AmbiguousOperator);
@@ -14078,6 +14081,8 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     const bool of_functions = operands[1].type == 0 && op != Tok::ArrowStar && op != Tok::PeriodStar && operands[0].type != 0 && canonical_type(s, operands[0].type).kind == TypeKind::Record &&
                               functions_as_operand(t, right_node, &named, &operands[1]);
     if (operands[0].type == 0 || operands[1].type == 0) return unknown();
+    // (An operator that takes none of the functions may take what one of the templates of the name makes: not told.)
+    if (of_functions && named.templates && typed_operator(t, kNameOperatorTok + static_cast<u32>(op), operands, 2, false).kind != Overload::Chosen) return unknown();
     // "b->*b" where operator->* takes the two operands is an ordinary operator call, not
     // the built-in member selection below, which needs a pointer to member on the right.
     bool user_member_op = false;

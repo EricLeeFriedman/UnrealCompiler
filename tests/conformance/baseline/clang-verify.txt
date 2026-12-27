@@ -487,7 +487,6 @@ Sema/ext-int.c
 Sema/fallthrough-attr.c
 Sema/format-string-percentm.c
 Sema/format-strings-bitfield-promotion.c
-Sema/format-strings-bitfield-promotion.cxx
 Sema/format-strings-int-typedefs.c
 Sema/gnu-attributes.c
 Sema/i386-linux-android.c

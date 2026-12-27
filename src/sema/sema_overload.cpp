@@ -5540,6 +5540,7 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     // (On the scratch arena: too big for the stack the evaluator's calls nest on. Its arrays
     // are filled as they are counted.)
     Temp temp = temp_begin(&s->scratch);
+    const Candidate* const list = set->list.data;
     Associated& assoc = *push_struct<Associated>(&s->scratch);
     assoc.class_count = 0;
     assoc.scope_count = 0;
@@ -5620,7 +5621,8 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     }
     set->phase = 0;
     set->friend_classes = nullptr;
-    temp_end(temp);
+    // (Not where the list of candidates grew: it is above `temp` then, and lives until the caller is done with the set.)
+    if (set->list.data == list) temp_end(temp);
 }
 
 // The members named `name` of the class `object` is.

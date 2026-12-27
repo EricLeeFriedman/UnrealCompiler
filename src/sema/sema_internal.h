@@ -2013,6 +2013,8 @@ bool token_integer(const Sema* s, u32 tok, u64* out);
 // Whether each of a template-id's arguments is known: none dependent, unsupported or a pack's expansion.
 bool template_args_known(const Sema* s, const TArg* args, u32 count);
 
+// Puts namespace scope `scope` and its inline namespaces, and theirs, in `out`: a template of any of them can be specialized in it.
+u32 with_inline_namespaces(const Parser* p, u32 scope, u32* out, u32 cap);
 // Whether `name` is "_", which any number of variables, bindings and members of one place may have.
 bool is_placeholder_name(Sema* s, u32 name);
 

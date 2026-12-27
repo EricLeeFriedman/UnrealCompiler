@@ -10998,6 +10998,15 @@ void check_specialized_where_declared(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Function) {
         // (Its template is one of the functions of the name declared here, or in an inline namespace here.)
         if (qualified || d.name >= kNameSpecial) return;
+        u32 homes[16] = {};
+        const u32 home_count = with_inline_namespaces(p, d.scope, homes, 16);
+        for (u32 i = 0; i < home_count; ++i) {
+            const u32* latest = p->names.find((u64{homes[i]} << 32) | d.name);
+            for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+                if (p->decls.data[x].kind == DeclKind::FunctionTemplate) return;
+            }
+        }
+        // (Rare: a template that is elsewhere, or no function template at all.)
         const u32 count = p->decls.count;
         bool templates = false;
         for (u32 x = 1; x < count && x < decl; ++x) {

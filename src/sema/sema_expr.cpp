@@ -31654,8 +31654,7 @@ bool is_placeholder_name(Sema* s, u32 name) { return name != 0 && name < kNameSp
 
 u32 definition_of(Sema* s, u32 fn, u32 inst) { return function_definition(s, fn, inst); }
 
-// Puts namespace scope `scope` and its inline namespaces, and theirs, in `out`: a template of any of them can be specialized in it.
-static u32 with_inline_namespaces(const Parser* p, u32 scope, u32* out, u32 cap) {
+u32 with_inline_namespaces(const Parser* p, u32 scope, u32* out, u32 cap) {
     out[0] = scope;
     u32 count = 1;
     if (p->scopes.data[scope].kind != ScopeKind::Namespace) return count;

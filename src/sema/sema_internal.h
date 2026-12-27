@@ -639,6 +639,10 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
 // Of sema_traits: whether the assignments the class is given are deleted: 0 neither, 1 the copy (the move may not be), 2 both
 // (a member that is const or a reference), 3 the copy because the class declares a move and no copy, -1 not told.
 int implicit_assignment_deleted(Sema* s, QualType self);
+// Of sema_traits: whether the move constructor (with `assign`, the move assignment) that class `self` is given or declares "= default" is
+// deleted for what its bases and members are; and whether `fn` is such a one. It is no candidate, [over.match.funcs]/8.
+bool move_deleted_by_parts(Sema* s, QualType self, bool assign);
+bool defaulted_move_deleted(Sema* s, u32 fn, u32 inst);
 // Whether the class `self` declares no copy or move assignment and brings none in from a base, so is given its own beside
 // whatever else it declares.
 // The bases whose given assignments "using" brings in.

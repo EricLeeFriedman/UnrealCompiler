@@ -242,6 +242,7 @@ struct Inst {
     u16 shown;       // how many arguments its printed name has, + 1, once that is worked out
     u32 call_params; // the instance of a generic lambda's body for one call's types (lambda_call_inst): where the parameters its
                      //   arguments are for are in Sema::call_params, + 1; 0 for a template's
+    u32 base_level;  // a class that is a base: how many classes of instances were gone through down to it from one that is none
 };
 UC_ASSERT_PLAIN_DATA(Inst);
 
@@ -576,7 +577,10 @@ enum class DiagCode : u16 {
     StaticAssertFailed,
     JumpOutsideLoop,
     CaseOutsideSwitch,
+    TypeTraitArguments,  // "__is_same(T)"
     UndeclaredLabel,
+    UnqualifiedUsing,  // "using name;"
+    TemplateTooDeep,   // "template <int I> struct A { using type = typename A<I - 1>::type; };" with no end to it
     LabelRedefined,
     InlineNotOnFunction,
     VoidParameterNamed,
@@ -606,6 +610,7 @@ enum class DiagCode : u16 {
     UnexpandedPack,
     VariableArrayInitialized,
     MissingNoexcept,
+    MemberOfFunction,  // "f.x"
     MemberNotCalled,
     NoValueReturned,
     FieldWithoutObject,
@@ -740,6 +745,7 @@ enum class DiagCode : u16 {
     ClassRedefined,
     UnionMembersInitialized,
     MemberInitializedTwice,
+    DelegatingNotAlone,  // "D() : D(1), x(2)"
     NarrowingConversion,
     ExplicitInCopyList,  // "T x = {1};" where the constructor chosen is explicit
     TooManyInitializers,
@@ -1085,6 +1091,9 @@ struct Sema {
     u32 closure_waits;                  // how many times what a class is was not known for want of the captures of a
                                         //   lambda: an answer it changed during is not kept, it may be known later
     u32 cut_retries;                    // how many failures were not recorded for that (limited by kMaxCutRetries)
+    u32 instances_nested;               // how many instances of templates are being worked out, one asked for by another
+    bool instances_too_deep;            // more than may be: reported, and nothing after it is
+    u64 instances_stack;                // where the stack was at the outermost of them
     u32 depth_cuts;                     // how many times the limit on that nesting cut an operand short
     HashMap<u64, u64> argument_lambdas;  // the Lambda nodes whose closures are template arguments (closure_value_arg), and how: ArgumentLambda
     HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and
@@ -1148,6 +1157,7 @@ struct Sema {
     u32 error_count;              // the errors among them
     HashMap<u32, u32> bad_template_ids; // names of class template-ids, by token, whose arguments the template cannot take
     HashMap<u32, u32> declared_free;   // the names declared somewhere that is no class (built with declared_names)
+    HashMap<u32, u32> declared_global; // the names declared somewhere no "N::" or "C::" is needed (built with declared_names)
     HashMap<u32, u32> declared_first;  // the first token any declaration of a name is at (built with declared_names)
     HashMap<u32, u32> declared_names;  // every name some declaration has, by identifier: built the first time a name is
     u32 open_records[64];            // the records init_fields is making now, to stop one that makes itself
@@ -1155,6 +1165,7 @@ struct Sema {
     u32 open_made[64];               // the classes construct is making now, likewise
     u32 open_made_count;
     bool declared_names_built;         //   asked about (sema_name_is_declared)
+    bool printing_function_class;  // the class a function is named a member of is being printed
 };
 UC_ASSERT_PLAIN_DATA(Sema);
 
@@ -1177,6 +1188,7 @@ bool sema_name_is_declared_outside_blocks(Sema* s, u32 ident);
 // Whether every declaration of the name is after token `tok` (and there is one): not found where `tok` is used.
 bool sema_name_only_in_classes(Sema* s, u32 ident);  // every declaration of it is a member of a class
 bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok);
+bool sema_name_out_of_reach(Sema* s, u32 ident, u32 from);  // every declaration is in a class or a namespace not seen from scope `from`
 // Our own wording for a diagnostic.
 const char* sema_diag_text(DiagCode code);
 

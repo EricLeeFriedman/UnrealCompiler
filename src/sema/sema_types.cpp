@@ -796,7 +796,7 @@ static u64 warning_bit(DiagCode code) {
 }
 
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
-    if (s->report_muted != 0) return;
+    if (s->report_muted != 0 || (s->instances_too_deep && code != DiagCode::TemplateTooDeep)) return;
     // A name made by ## has no place of its own (its spelling is in scratch text): the diagnostic goes
     // where the tokens before it are.
     while (tok != 0 && tok < s->p->toks.count && s->p->toks.data[tok].loc >= kPpScratchBase) --tok;
@@ -813,6 +813,28 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
     SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code)};
     s->diags.push(diag);
     s->error_count += severity == DiagSeverity::Error;
+}
+
+void instance_too_deep(Sema* s, u32 decl) {
+    if (s->instances_too_deep) return;
+    // (An error in code that is only judged too, as in clang: what it would be is not known.)
+    s->instances_too_deep = true;
+    const u32 muted = s->report_muted;
+    s->report_muted = 0;
+    sema_report(s, s->p->decls.data[decl].tok, DiagSeverity::Error, DiagCode::TemplateTooDeep);
+    s->report_muted = muted;
+}
+
+bool instance_begin(Sema* s, u32 decl) {
+    if (s->instances_too_deep) return false;
+    const u64 here = UC_STACK_HERE();
+    if (s->instances_nested == 0) s->instances_stack = here;
+    if (s->instances_nested < kMaxNestedInstances && s->instances_stack - here <= kInstanceStackBytes) {
+        ++s->instances_nested;
+        return true;
+    }
+    instance_too_deep(s, decl);
+    return false;
 }
 
 DeclWalk walk_decls(const Parser* p, u32 looked_over, const Array<u32>& list, Arena* scratch) {
@@ -946,6 +968,7 @@ static void name_tables_begin(Sema* s) {
     s->declared_names.init(&s->arena, 1 << 12);
     s->declared_first.init(&s->arena, 1 << 12);
     s->declared_free.init(&s->arena, 1 << 12);
+    s->declared_global.init(&s->arena, 1 << 12);
     // (A "using enum" may bring a scoped enumeration's names to anywhere.)
     bool using_enum = false;
     for (u32 i = 1; i < p->scopes.count && !using_enum; ++i) using_enum = (p->scopes.data[i].flags & kScopeUsingEnum) != 0;
@@ -967,6 +990,12 @@ static void name_tables_begin(Sema* s) {
             }
         }
         if (decl.scope == 0 || (p->scopes.data[decl.scope].kind != ScopeKind::Class && !scoped_name) || (decl.flags & kDeclFriend)) s->declared_free.put(decl.name, 1);
+        // (Or is declared where no "N::" is needed: at file scope, in a block, as a parameter.)
+        u32 held = decl.scope;
+        while (held != 0 && p->scopes.data[held].kind == ScopeKind::Enum) held = p->scopes.data[held].parent;
+        if (held == 0 || p->scopes.data[held].parent == 0 || (p->scopes.data[held].kind != ScopeKind::Namespace && p->scopes.data[held].kind != ScopeKind::Class) || (decl.flags & kDeclFriend)) {
+            s->declared_global.put(decl.name, 1);
+        }
         const u32* have = s->declared_names.find(decl.name);
         if (have == nullptr || (!local && *have == 2)) s->declared_names.put(decl.name, local ? 2 : 1);
     }
@@ -980,6 +1009,7 @@ static void name_tables_begin(Sema* s) {
             if (tok.kind == Tok::Identifier && tok.reserved == 0) {
                 s->declared_names.put(tok.ident, 1);
                 s->declared_free.put(tok.ident, 1);
+                s->declared_global.put(tok.ident, 1);
             }
         }
     }
@@ -1007,6 +1037,35 @@ bool sema_name_only_in_classes(Sema* s, u32 ident) {
     if (s->p->module_unit != 0) return false;
     name_tables_begin(s);
     return s->declared_names.find(ident) != nullptr && s->declared_free.find(ident) == nullptr;
+}
+
+// Whether every declaration of the name is a member of a class, or of a namespace that code in `from` cannot see into:
+// not one around it, not one a using-directive names (or an inline or anonymous one), so that "N::" was left out.
+bool sema_name_out_of_reach(Sema* s, u32 ident, u32 from) {
+    const Parser* p = s->p;
+    if (p->module_unit != 0) return false;
+    name_tables_begin(s);
+    if (s->declared_names.find(ident) == nullptr || s->declared_global.find(ident) != nullptr) return false;
+    for (u32 d = 1; d < p->decls.count; ++d) {
+        const Decl& decl = p->decls.data[d];
+        if (decl.name != ident) continue;
+        u32 scope = decl.scope;
+        // (An enumerator, or a member of an unnamed union or struct, is a name of what is around it too.)
+        while (p->scopes.data[scope].kind == ScopeKind::Enum || (p->scopes.data[scope].kind == ScopeKind::Class && p->decls.data[p->scopes.data[scope].owner].name == 0)) {
+            scope = p->scopes.data[scope].parent;
+        }
+        if (scope == 0 || (p->scopes.data[scope].kind != ScopeKind::Namespace && p->scopes.data[scope].kind != ScopeKind::Class)) return false;
+        for (u32 around = from; around != 0; around = p->scopes.data[around].parent) {
+            if (around == scope) return false;
+        }
+        // (A class is seen into from itself only, as the caller has no base to look in; a namespace also through a
+        // using-directive that names it, and an inline or anonymous one from around it.)
+        if (p->scopes.data[scope].kind == ScopeKind::Class) continue;
+        for (u32 i = 0; i < p->links.count; ++i) {
+            if (p->links.data[i].scope == scope) return false;
+        }
+    }
+    return true;
 }
 
 bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok) {
@@ -1046,6 +1105,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberInTwoBases: return "a member of this name is in two base classes of the object's class";
         case DiagCode::JumpOutsideLoop: return "break or continue is not in a loop (or a switch, for break)";
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
+        case DiagCode::TypeTraitArguments: return "this type trait does not take that number of operands";
+        case DiagCode::TemplateTooDeep: return "instances of templates need one another without end, or too many levels deep";
+        case DiagCode::UnqualifiedUsing: return "a using-declaration names its member with what it is a member of, \"using N::name;\"";
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
         case DiagCode::MultipleDefaults: return "a switch with more than one default label";
         case DiagCode::LabelRedefined: return "a label of this name is already in the function";
@@ -1136,6 +1198,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::DeducedFromBraces: return "no return type is deduced from a braced list";
         case DiagCode::AutoDeducedDiffers: return "\"auto\" stands for another type here than in the declarator before";
         case DiagCode::ReturnTypesDiffer: return "this 'return' deduces another type than an earlier one does";
+        case DiagCode::MemberOfFunction: return "a function has no members; to use what it returns, call it";
         case DiagCode::MemberNotCalled: return "a member function is named and not called";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
         case DiagCode::NoRange: return "there is no \"begin\" for a range-based for over this";
@@ -1220,6 +1283,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ListElementsDiffer: return "\"auto\" cannot be deduced from this list: its elements have no type or different ones";
         case DiagCode::TooManyInitializers: return "more initializers than there is something to initialize";
         case DiagCode::MemberInitializedTwice: return "a member is initialized twice";
+        case DiagCode::DelegatingNotAlone: return "a constructor that leaves it to another initializes nothing beside it";
         case DiagCode::UnionMembersInitialized: return "more than one member of a union has a default member initializer";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
         case DiagCode::AnonymousBitFieldInit: return "an unnamed bit-field cannot have a default member initializer";

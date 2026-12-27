@@ -165,6 +165,7 @@ struct Capture {
     u32 element;     // of the enclosing function's parameter pack ("[&Args...]"): which element, + 1; else 0
     u32 used;        // the token that names it where it is captured
     u32 bound;       // or no variable: how many elements a variable-length array declared outside has, by the node of its bound
+    bool bits;       // by reference, a structured binding of a bit-field: what is held is the address of its byte
 };
 UC_ASSERT_PLAIN_DATA(Capture);
 
@@ -656,6 +657,7 @@ struct Emit {
     u32 site_class;        // while such an initializer is made by no list and no constructor written: its class,
                            //   which __builtin_FUNCTION() names and whose name is the place
     u32 site_inst;         // (and that class's instance, 0 if it is of no template)
+    const Typer* lambda_body;  // while default arguments are generated in a lambda's function: its body's typer
     u32 epilogue;          // a destructor: the label where that begins
     bool coroutine;        // a coroutine: what of its promise `co` names, the slot the promise is in,
     Coroutine co;          //   the label co_return and the body's end go to (to final_suspend), the one
@@ -717,6 +719,7 @@ struct Emit {
     u64 slots_at;          //   slots go: a lambda's function is written before the one it is in
     u32 captured[64];      // a lambda's function: the variables it captures, whose slot holds the
     u32 captured_count;    //   address of the variable (or of the closure's copy of it)
+    u64 captured_bits;     //   (one bit each: that of a structured binding of a bit-field, Capture::bits)
     u32 scanned[kMaxLambdaDepth];  // while a lambda's captures are looked for: the lambdas inside it whose bodies are gone through
     u32 scanned_count;
     u32 capture_named;             // the token that names what is captured
@@ -1053,8 +1056,7 @@ Scalar scalar_of(Sema* s, QualType type) {
         case TypeKind::Vector: {
             // So many numbers side by side, which the machine has registers for.
             Scalar element = scalar_of(s, c.a);
-            // (Of "__int128" no vector type is written here.)
-            if ((element.kind != kInt && element.kind != kFloat) || element.bits == 0 || element.bits > 64) return none;
+            if ((element.kind != kInt && element.kind != kFloat) || element.bits == 0) return none;
             u32 lanes = c.b * 8 / element.bits;
             if (lanes == 0 || lanes > 256 || (lanes & (lanes - 1)) != 0) return none;
             Scalar v = {};
@@ -1180,15 +1182,16 @@ const char* reg_type(Scalar sc) {
         case kVector: {
             static const char* const floats[2][9] = {{"<1 x float>", "<2 x float>", "<4 x float>", "<8 x float>", "<16 x float>", "<32 x float>", "<64 x float>", "<128 x float>", "<256 x float>"},
                                                      {"<1 x double>", "<2 x double>", "<4 x double>", "<8 x double>", "<16 x double>", "<32 x double>", "<64 x double>", "<128 x double>", "<256 x double>"}};
-            static const char* const ints[4][9] = {{"<1 x i8>", "<2 x i8>", "<4 x i8>", "<8 x i8>", "<16 x i8>", "<32 x i8>", "<64 x i8>", "<128 x i8>", "<256 x i8>"},
+            static const char* const ints[5][9] = {{"<1 x i8>", "<2 x i8>", "<4 x i8>", "<8 x i8>", "<16 x i8>", "<32 x i8>", "<64 x i8>", "<128 x i8>", "<256 x i8>"},
                                                    {"<1 x i16>", "<2 x i16>", "<4 x i16>", "<8 x i16>", "<16 x i16>", "<32 x i16>", "<64 x i16>", "<128 x i16>", "<256 x i16>"},
                                                    {"<1 x i32>", "<2 x i32>", "<4 x i32>", "<8 x i32>", "<16 x i32>", "<32 x i32>", "<64 x i32>", "<128 x i32>", "<256 x i32>"},
-                                                   {"<1 x i64>", "<2 x i64>", "<4 x i64>", "<8 x i64>", "<16 x i64>", "<32 x i64>", "<64 x i64>", "<128 x i64>", "<256 x i64>"}};
+                                                   {"<1 x i64>", "<2 x i64>", "<4 x i64>", "<8 x i64>", "<16 x i64>", "<32 x i64>", "<64 x i64>", "<128 x i64>", "<256 x i64>"},
+                                                   {"<1 x i128>", "<2 x i128>", "<4 x i128>", "<8 x i128>", "<16 x i128>", "<32 x i128>", "<64 x i128>", "<128 x i128>", "<256 x i128>"}};
             u32 lanes = 0;
             while ((1u << lanes) < sc.lanes) ++lanes;
             if (lanes > 8) return nullptr;
             if (sc.lane_float) return floats[sc.bits == 64 ? 1 : 0][lanes];
-            return ints[sc.bits == 8 ? 0 : sc.bits == 16 ? 1 : sc.bits == 32 ? 2 : 3][lanes];
+            return ints[sc.bits == 8 ? 0 : sc.bits == 16 ? 1 : sc.bits == 32 ? 2 : sc.bits == 128 ? 4 : 3][lanes];
         }
         default: return nullptr;
     }
@@ -1230,7 +1233,7 @@ bool is_reference(Sema* s, QualType type) {
 }
 
 // How deep a chain of base classes or of members that are classes may be walked (a recursion on the stack: about 100 bytes a level).
-constexpr u32 kClassDepth = 1000;
+constexpr u32 kClassDepth = 1100;  // (clang goes 1024 instances deep)
 bool plain_class(Sema* s, const RecordLayout* layout, u32 depth);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 bool virtual_base_at(Sema* s, const RecordLayout* layout, u64 offset, BasePlace* found);
@@ -3013,6 +3016,12 @@ Val given_converted(Emit* e, Val given, QualType to) {
     if (from == 0 || canonical_type(s, from).kind != TypeKind::Record || canonical_type(s, wanted).kind == TypeKind::Record || !given.is_lvalue) return given;
     u32 converter_inst = 0;
     u32 converter = class_conversion_to(s, object_type(s, given), wanted, &converter_inst, false);
+    const Type array = canonical_type(s, wanted);
+    if (converter == 0 && array.kind == TypeKind::Array && (canonical(s, array.a) & kQualConst) != 0) {
+        // (To an array whose elements are not const, "const int (&r)[3] = x" by "operator int (&)[3]()".)
+        const QualType plain = type_array(s, canonical(s, array.a) & ~u32{kQualConst}, array.b, (array.flags & kTypeIncomplete) != 0);
+        converter = class_conversion_to(s, object_type(s, given), canonical(s, plain), &converter_inst, false);
+    }
     QualType returned = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
     if (returned == 0) {
         fail(e, "a value of a class given where one of another type is taken");
@@ -8924,6 +8933,30 @@ static bool local_number(Emit* e, u32 decl, Value* out) {
     return ok;
 }
 
+// Whether `decl` is a name of a structured binding for a bit-field, whose slot here holds the address of the byte its lowest bit is in: how
+// many bits it has, and how far up, in *named. (Not in a lambda that holds a copy of it.)
+static bool binding_bits(Emit* e, u32 decl, Val* named) {
+    Sema* s = e->s;
+    BindingOf b = {};
+    if (s->p->decls.data[decl].kind != DeclKind::Binding || e->why != nullptr) return false;
+    for (u32 i = 0; i < e->captured_count; ++i) {
+        if (e->captured[i] == decl && ((e->captured_bits >> i) & 1) == 0) return false;
+    }
+    if (!binding_of(&e->typer, decl, &b) || b.value.bit_width == 0 || b.kind != kBindField) return false;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, b.holder, &why);
+    u64 offset = 0;
+    u32 bit = 0;
+    u32 owner_inst = 0;
+    if (layout == nullptr || !field_place(s, layout, b.field, &offset, 0, &bit, &owner_inst)) {
+        fail(e, "a structured binding of a member whose place is not known");
+        return false;
+    }
+    named->bit_width = static_cast<u8>(b.value.bit_width - 1);
+    named->bit_shift = static_cast<u8>(bit);
+    return true;
+}
+
 Val declared_expr(Emit* e, u32 node, u32 decl) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -8944,6 +8977,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         captured.type = typed.type;
         captured.scalar = scalar_of(s, typed.type);
         captured.is_lvalue = true;
+        binding_bits(e, decl, &captured);
         return captured;
     }
     if (e->seh_parent != nullptr && seh_outside(e, decl)) {
@@ -9337,19 +9371,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         QualType bound = declared_type(e, decl);
         if (bound == 0 || is_unresolved(s, bound)) return fail(e, "a structured binding that is not followed");
         Val named = local_value(e, decl, bound);
-        BindingOf b = {};
-        if (e->why == nullptr && binding_of(&e->typer, decl, &b) && b.value.bit_width != 0 && b.kind == kBindField) {
-            // A bit-field: its slot holds the address of the byte its lowest bit is in; how many
-            // bits, and how far up, are the member's.
-            Why why = Why::None;
-            const RecordLayout* layout = sema_type_layout(s, b.holder, &why);
-            u64 offset = 0;
-            u32 bit = 0;
-            u32 owner_inst = 0;
-            if (layout == nullptr || !field_place(s, layout, b.field, &offset, 0, &bit, &owner_inst)) return fail(e, "a structured binding of a member whose place is not known");
-            named.bit_width = static_cast<u8>(b.value.bit_width - 1);
-            named.bit_shift = static_cast<u8>(bit);
-        }
+        binding_bits(e, decl, &named);
         return named;
     }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Param) return fail(e, "a name that is not a variable");
@@ -13596,9 +13618,11 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             e->typer = around;
             e->call_site = site_before;
             in_defaults = false;
+            if (e->lambda_body == &around) e->lambda_body = nullptr;
         }
         if (declared_default && !in_defaults) {
             in_defaults = true;
+            if (e->lambda_number != 0 && e->lambda_body == nullptr) e->lambda_body = &around;
             body_begin(s, &e->typer, default_owner, callee_inst);
             if (site_before == 0 && callee != 0 && p->decls.data[callee].name == kNameConstructor) {
                 e->call_site = node != 0 ? kSiteStart | node : e->object_site;
@@ -13860,6 +13884,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     e->variable_members = members_were;
     e->static_members = static_were;
     const u32 last_argument = e->temp_count;
+    if (e->lambda_body == &around) e->lambda_body = nullptr;
     e->typer = around;
     e->call_site = site_before;
     if (extra_zero && argc < ft.c && argc < kMaxCallArgs) {
@@ -15939,6 +15964,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         // (std::source_location's is the whole signature, as in __PRETTY_FUNCTION__; none at namespace scope.)
         if (wants_record && (p->decls.data[e->fn].kind == DeclKind::Function || e->site_class != 0)) {
             if (e->site_class == 0 && e->lambda_number == 0) signature = pretty_function_text(s, e->fn, e->inst, e->scratch);
+            if (e->site_class == 0 && e->lambda_number != 0) {
+                Typer body = e->lambda_body != nullptr ? *e->lambda_body : e->typer;
+                signature = lambda_pretty_function_text(&body, e->scratch);
+            }
             if (e->site_class != 0) signature = implicit_constructor_text(s, e->site_class, e->site_inst, e->scratch);
             if (signature.len == 0) return fail(e, "the name of a function for a std::source_location");
         }
@@ -18953,6 +18982,17 @@ void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_
     parts_done(e, parts);
 }
 
+// Whether "{}" makes an object of class `type` by a constructor from a std::initializer_list, given an empty one: no default
+// constructor takes that. (An element or a member that a list leaves out is made from "{}".)
+static bool made_from_no_elements(Emit* e, QualType type, OverloadResult* made) {
+    const RecordLayout* layout = plain_layout(e->s, type);
+    if (layout == nullptr || !(layout->flags & kLayoutUserCtor)) return false;
+    const OverloadResult r = resolve_constructor(e->s, type & ~kQualMask, nullptr, 0, true, true);
+    if (r.kind != Overload::Chosen || r.list_element == 0) return false;
+    if (made != nullptr) *made = r;
+    return true;
+}
+
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -19054,7 +19094,12 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             array_into(e, item, address, c.a);
         } else if (p->nodes.data[item].kind == NodeKind::InitList) {
             // "{}" is a number's zero, "{x}" is x.
-            const Node& list = p->nodes.data[item];
+            // (Also in more braces than one, "{{x}}".)
+            u32 inner = item;
+            while (p->nodes.data[inner].first != 0 && p->nodes.data[inner].first == p->nodes.data[inner].last && p->nodes.data[p->nodes.data[inner].first].kind == NodeKind::InitList) {
+                inner = p->nodes.data[inner].first;
+            }
+            const Node& list = p->nodes.data[inner];
             QualType element = c.a & ~kQualMask;
             if (canonical_type(s, element).kind == TypeKind::Vector && lists_elements(e, item)) {
                 vector_list_into(e, item, address, element);
@@ -19472,6 +19517,8 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             if (sc.kind != kNone && sc.kind != kVoid && p->nodes.data[from].kind == NodeKind::InitList) {
                 // A number or a pointer in braces, ".FirstArraySlice = {}" (zero) or "{v}".
                 u32 inner = p->nodes.data[from].first;
+                // (Also in more braces than one, "{{v}}".)
+                while (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0) inner = p->nodes.data[inner].first;
                 if (inner == 0 && is_bit_field) {
                     store_member(e, constant(e, field_type & ~kQualMask, 0), address, layout, field, bits);
                     return true;
@@ -19786,6 +19833,7 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
         fail(e, "a reference with no initializer");
         return;
     }
+    bool part_referred = false;  // (part of what a conversion function gives a reference to: no temporary is kept)
     {
         // A const or rvalue reference to a class, given a value of the class or one it is made
         // from ("{ InItemData.Entry ? ... : nullptr, SortValue }" for UAF's FItemData, whose
@@ -19853,7 +19901,7 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
             putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(bound), S(address));
             return;
         }
-        const bool part_referred = from_other && init_list == 0 && conversion_to_derived_reference(e, written, rt.a, rt.kind == TypeKind::RValueRef, false);
+        part_referred = from_other && init_list == 0 && conversion_to_derived_reference(e, written, rt.a, rt.kind == TypeKind::RValueRef, false);
         // (A value of a class derived from it is an object of its own, below, whose base the member refers to.)
         if (written.type != 0 && ((written.category == kPrvalue && from == target) || !binds) && !part_referred) {
             const RecordLayout* layout = plain_layout(s, target);
@@ -19886,7 +19934,7 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     }
     // (In a static variable's initializer, "R{T(1).m}": the temporary the member is part of
     // lasts as long as the variable too.)
-    if (lasting && canonical_type(s, canonical_type(s, field_type).a).kind != TypeKind::Function) {
+    if (lasting && !part_referred && canonical_type(s, canonical_type(s, field_type).a).kind != TypeKind::Function) {
         const Str part = static_member_of_temporary(e, init, canonical_type(s, field_type).a, true);
         if (e->why != nullptr) return;
         if (part.len != 0) {
@@ -19903,7 +19951,7 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     u32 temps_before = e->temp_count;
     const u32 outer_node = e->extend_node;
     const Str outer_at = e->extended_at;
-    const u32 operand = e->variable_members && e->static_members.len == 0 ? extended_operand(e, init) : 0;
+    const u32 operand = e->variable_members && e->static_members.len == 0 && !part_referred ? extended_operand(e, init) : 0;
     e->extend_node = operand;
     e->extended_at = Str{};
     const QualType bound_type = canonical(s, canonical_type(s, field_type).a) & ~kQualMask;
@@ -20027,7 +20075,7 @@ bool default_does_nothing(Emit* e, QualType type, u32 depth) {
 static u32 part_site(Emit* e, const RecordLayout& layout, bool* implicit) {
     const Parser* p = e->s->p;
     if (e->list_site != 0) return e->list_site;
-    const u32 cls = layout.name_decl != 0 ? layout.name_decl : layout.decl;
+    const u32 cls = layout.name_decl != 0 && !(p->decls.data[layout.decl].flags & kDeclSpecialization) ? layout.name_decl : layout.decl;
     if (e->fn != 0 && p->decls.data[e->fn].name == kNameConstructor && p->scopes.data[p->decls.data[e->fn].scope].owner == cls) return p->decls.data[e->fn].tok;
     *implicit = cls != 0;
     return cls != 0 ? implicit_constructor_token(e->s, layout) : 0;
@@ -20588,7 +20636,7 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
             init = inner;
         }
     }
-    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && is_initializer_list(s, type, &list_element)) {
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && is_initializer_list(s, type, &list_element) && !body_list_of_itself(&e->typer, init, type)) {
         // "f({a, b})" for a std::initializer_list<E>: made from the elements, by no constructor.
         u32 nodes[256] = {};
         u32 count = 0;
@@ -20665,6 +20713,7 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
                      p->nodes.data[n.first].kind == NodeKind::Pack && body_pack_use(&e->typer, n.first, &use) && use.count == 0;
     }
     OverloadResult r = copies_temporary ? copied : body_constructor(&e->typer, type, init, direct);
+    if (init == 0 && r.kind != Overload::Chosen && r.why == kWhyNoCandidate) made_from_no_elements(e, type, &r);
     if (by_constructor && init != 0 && (r.kind != Overload::Chosen || r.converter != 0)) {
         const OverloadResult only = constructors_by_standard(s, canonical(s, type) & ~kQualMask, body_expr(&e->typer, init));
         if (only.kind == Overload::Chosen) r = only;
@@ -25428,6 +25477,21 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
     push_cleanup_call(e, Str{slot_text, static_cast<u64>(slot_len)}, name);
 }
 
+// Whether braces with `first` first in them, given to a reference to `referred`, make an object that it is bound to, where that is an array or
+// the members are designated: not of one array of that type, "const int (&r)[2] = {a};", which is what the reference is bound to.
+static bool list_makes_referred(Emit* e, u32 first, QualType referred) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Type to = canonical_type(s, referred);
+    if (to.kind != TypeKind::Array) return to.kind == TypeKind::Record && first != 0 && p->nodes.data[first].kind == NodeKind::Designator;
+    if (first == 0 || p->nodes.data[first].next != 0) return true;
+    const NodeKind kind = p->nodes.data[first].kind;
+    if (kind == NodeKind::InitList || kind == NodeKind::Designator || kind == NodeKind::Pack) return kind != NodeKind::Pack;
+    const Expr one = body_expr(&e->typer, first);
+    const Type from = one.type != 0 && !is_unresolved(s, one.type) ? canonical_type(s, one.type) : Type{};
+    return from.kind != TypeKind::None && (from.kind != TypeKind::Array || ((canonical(s, from.a) ^ canonical(s, to.a)) & ~kQualMask) != 0);
+}
+
 void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -25753,9 +25817,10 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         }
         // ("T x(args...)" where the pack has nothing here: "T x{}".)
         PackUse use = {};
-        if (in->first == 0 || (in->first == in->last && p->nodes.data[in->first].kind == NodeKind::Pack && body_pack_use(&e->typer, in->first, &use) && use.count == 0)) {
+        const bool listed = in->kind == NodeKind::InitList && is_reference(s, type) && list_makes_referred(e, in->first, canonical(s, canonical_type(s, type).a));
+        if (!listed && (in->first == 0 || (in->first == in->last && p->nodes.data[in->first].kind == NodeKind::Pack && body_pack_use(&e->typer, in->first, &use) && use.count == 0))) {
             zero = true;
-        } else if (in->first != in->last || (p->nodes.data[in->first].kind == NodeKind::InitList && is_reference(s, type) &&
+        } else if (listed || in->first != in->last || (p->nodes.data[in->first].kind == NodeKind::InitList && is_reference(s, type) &&
                                              canonical_type(s, canonical_type(s, type).a).kind == TypeKind::Record)) {
             QualType referred = is_reference(s, type) ? canonical(s, canonical_type(s, type).a) : 0;
             u32 referred_quals = qt_quals(referred);
@@ -25881,6 +25946,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             return;
         }
         QualType referred = canonical(s, canonical_type(s, type).a) & ~kQualMask;
+        bool by_reference = false;  // (what a conversion function gives a reference to: no temporary is kept)
         {
             // An object of a class that neither is the one referred to nor derives from it, and
             // gives none by a conversion function that returns a reference: a temporary of the
@@ -25966,7 +26032,9 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
                     virtual_base = true;
                 }
             }
-            if (from_class && written != NodeKind::InitList && conversion_to_derived_reference(e, given, rt.a, rt.kind == TypeKind::RValueRef, direct)) virtual_base = true;
+            by_reference = from_class && written != NodeKind::InitList && conversion_to_derived_reference(e, given, rt.a, rt.kind == TypeKind::RValueRef, direct);
+            if (by_reference) virtual_base = true;
+            by_reference = by_reference || (converts_to != 0 && !by_value && !is_unresolved(s, converts_to));
             if (from_class && from != referred && canonical_type(s, referred).kind == TypeKind::Record) {
                 const Type fc = canonical_type(s, from);
                 const Type tc = canonical_type(s, referred);
@@ -26030,7 +26098,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
                 return;
             }
         }
-        if (e->static_members.len != 0) {
+        if (e->static_members.len != 0 && !by_reference) {
             Str bound = static_member_of_temporary(e, init, canonical_type(s, type).a, false);
             if (e->why != nullptr) return;
             if (bound.len != 0) {
@@ -26045,7 +26113,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         u32 outer_place = e->place_of;
         const u32 named_place = place_root(p, init);
         e->place_of = named_place != 0 && names_referred_type(e, named_place, canonical_type(s, type).a) ? named_place : 0;
-        const u32 operand = extended_operand(e, init);
+        const u32 operand = by_reference ? 0 : extended_operand(e, init);
         e->extend_node = operand;
         e->extended_at = Str{};
         // (A reference to a function is given its address, as a pointer to it would be: which of a
@@ -31014,6 +31082,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
                          (has_specifier(s, decl, Kw::const_) || has_specifier(s, decl, Kw::constexpr_));
         }
         c.used = e->capture_named;
+        Val bits = {};
+        c.bits = c.by_ref && !c.is_init && binding_bits(e, decl, &bits);
         e->m->captures.push(c);
         if (!is_init) capture_bounds(e, lambda, c.type, first, depth);
     }
@@ -31935,8 +32005,9 @@ Val lambda_expr(Emit* e, u32 node) {
             from.type = c.type;
             from.scalar = sc;
             from.is_lvalue = true;
+            binding_bits(e, c.decl, &from);
             Val value = load(e, from);
-            value.scalar = sc;  // (a copy is of the variable's own type)
+            if (from.bit_width == 0) value.scalar = sc;  // (a copy is of the variable's own type)
             store(e, convert(e, value, c.type, false), field);
         } else if (cc.kind == TypeKind::Function) {
             // (A reference to a function: its address, which is what the name gives.)
@@ -32484,6 +32555,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         }
         putf(e->out, " @\"lambda.%u\"(ptr %%closure", info.number);
         e->lambda_number = info.number + 1;
+        e->lambda_body = nullptr;
         if (result.how == kPassAddress) putf(e->out, ", ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
         u32 params[kMaxCallArgs] = {};
         Passing passed[kMaxCallArgs] = {};
@@ -32610,6 +32682,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 continue;
             }
             u32 decl = c.decl;
+            if (m->captures.data[info.first_capture + i].bits) e->captured_bits |= u64{1} << e->captured_count;
             e->captured[e->captured_count++] = decl;
             putf(e->out, "  %%v%u = alloca ptr, align 8\n", decl);
             debug_capture(e, decl, c.type);
@@ -37161,6 +37234,40 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         bool binds = typed.type != 0 && typed.category != kPrvalue && !(in.kind != NodeKind::InitList && casts_to_temporary(e, single)) && !names_bit_field(e, single) &&
                      (from == referred || (canonical_type(s, from).kind == TypeKind::Array && similar_types(s, from, referred)) || in_virtual_base(s, from, referred) || (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, referred).kind == TypeKind::Record &&
                                            class_offset(s, from, referred, &offset, &down) && !down));
+        // (An object of another class: what a conversion function of it gives a reference to, or else a temporary of the type referred to
+        // made from it. Not one of a class derived from that, which is left.)
+        bool given_reference = false;
+        bool made_of_other = false;
+        u32 part_of = 0;  // (one that returns an object of a derived class, whose part it is bound to)
+        u32 part_inst = 0;
+        QualType part_whole = 0;
+        if (!binds && !made_by_cast && typed.type != 0 && canonical_type(s, from).kind == TypeKind::Record && from != referred && !in_virtual_base(s, from, referred) &&
+            (canonical_type(s, referred).kind != TypeKind::Record || !class_offset(s, from, referred, &offset, &down) || down)) {
+            const Type rt = canonical_type(s, held);
+            const Bound bound_as = bound_to(s, rt.a, rt.kind == TypeKind::RValueRef);
+            const bool direct = in.kind == NodeKind::ParenInit;
+            u32 converter_inst = 0;
+            if (in.kind != NodeKind::InitList && canonical_type(s, referred).kind == TypeKind::Array) {
+                given_reference = true;  // (which no function returns)
+            } else if (in.kind != NodeKind::InitList && canonical_type(s, referred).kind == TypeKind::Record) {
+                const u32 converter = class_converter(s, referred_by(s, typed), canonical(s, rt.a), &converter_inst, direct, bound_as);
+                const QualType target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+                given_reference = (target != 0 && !is_unresolved(s, target) && is_reference(s, target)) || conversion_to_derived_reference(e, typed, rt.a, rt.kind == TypeKind::RValueRef, direct);
+            } else if (in.kind != NodeKind::InitList && scalar_of(s, referred).kind != kNone) {
+                // (To a number or a pointer: as referent_for finds it.)
+                u32 fn = 0;
+                QualType in_class = 0;
+                if (value_conversion(s, type_reference(s, canonical(s, typed.type), typed.category != kLvalue), held, direct, &fn, &converter_inst, &in_class) != 1) fn = 0;
+                const QualType target = fn != 0 ? conversion_target(s, fn, converter_inst) : 0;
+                if (target != 0 && !is_unresolved(s, target) && is_reference(s, target)) {
+                    const QualType to = canonical(s, canonical_type(s, target).a) & ~kQualMask;
+                    given_reference = to == referred || similar_pointers(s, to, referred);
+                }
+            }
+            if (!given_reference && in.kind != NodeKind::InitList) part_of = conversion_to_derived_object(e, typed, rt.a, bound_as, direct, false, &part_inst, &part_whole);
+            made_of_other = !given_reference && part_of == 0;
+        }
+        offset = given_reference || made_of_other ? 0 : offset;
         Str bound = {};
         // (A function, or a template's name for one of its instances: its address.)
         const bool names_function = canonical_type(s, referred).kind == TypeKind::Function && in.kind != NodeKind::InitList;
@@ -37199,10 +37306,15 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
                 if (e->why == nullptr && !referent.is_lvalue) fail(e, "a reference of a namespace bound to a temporary");
                 bound = reference_to(e, referent, referred);
             }
-        } else if (!made_by_cast && typed.type != 0 && canonical_type(s, from).kind == TypeKind::Record && from != referred) {
+        } else if (given_reference) {
+            const Val converted = referent_for(e, with_address(e, expr(e, single)), held, in.kind == NodeKind::ParenInit);
+            if (e->why == nullptr) bound = reference_to(e, converted, canonical_type(s, held).a, bound_by(s, held), in.kind == NodeKind::ParenInit);
+        } else if (!made_by_cast && !made_of_other && typed.type != 0 && canonical_type(s, from).kind == TypeKind::Record && from != referred) {
             // "const Base& r = make_derived();": the temporary is the whole object, of its own class,
             // which is what is ended with the program, and the reference is bound to its base.
             u64 base_at = 0;
+            const QualType given = from;
+            if (part_of != 0) from = canonical(s, part_whole) & ~kQualMask;
             if (canonical_type(s, referred).kind != TypeKind::Record || !class_offset(s, from, referred, &base_at, &down) || down || in_virtual_base(s, from, referred) ||
                 !sema_size_align(s, from, &temporary_size, &temporary_align, &why) || plain_layout(s, from) == nullptr) {
                 fail(e, "a reference of a namespace bound to a temporary of another class");
@@ -37213,7 +37325,11 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
                 e->static_members = place;
                 e->static_thread = per_thread;
                 e->static_member_count = 1;
-                construct_into(e, from, single == init ? init : single, single == init && in.kind == NodeKind::InitList, temporary);
+                if (part_of != 0) {
+                    converted_into(e, single, typed, given, from, part_of, part_inst, temporary);
+                } else {
+                    construct_into(e, from, single == init ? init : single, single == init && in.kind == NodeKind::InitList, temporary);
+                }
                 e->static_members = Str{};
                 bound = temporary;
                 if (base_at != 0) {
@@ -37312,7 +37428,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
                 e->variable_members = false;
                 e->static_members = Str{};
             } else {
-                Val value = convert(e, rvalue(e, single), referred, false);
+                Val value = convert(e, made_of_other ? rvalue_for(e, single, referred, single != init) : rvalue(e, single), referred, false);
                 store(e, value, temporary);
             }
             bound = temporary;
@@ -37363,7 +37479,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         // (A std::initializer_list: its elements are a variable of the module that lasts as long
         // as it does, not a slot of this function.)
         QualType list_element = 0;
-        if (!per_thread && kind == NodeKind::InitList && is_initializer_list(s, held, &list_element)) {
+        if (!per_thread && kind == NodeKind::InitList && is_initializer_list(s, held, &list_element) && !body_list_of_itself(&e->typer, init, held)) {
             e->list_backing = place;
             e->static_member_count = 1;  // (its elements are "?$RT1@")
         }
@@ -38444,6 +38560,8 @@ static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 d
     if (d.decl[kind] != 0 && !d.defaulted[kind]) return false;
     // (A constructor whose parameters all have defaults is the default constructor.)
     if (kind == kSpecialDefault && d.decl[kind] == 0 && d.defaults_given) return false;
+    // (Nor is there one where others are declared: "{}" makes an object by one that takes a std::initializer_list.)
+    if (kind == kSpecialDefault && d.decl[kind] == 0 && (copy.flags & kLayoutUserCtor)) return false;
     // (A move that is the copy: the copy's.)
     if (d.decl[kind] == 0 && !implicitly_declared(d, kind) && (kind == kSpecialMove || kind == kSpecialMoveAssign)) {
         return special_trivial(s, &copy, kind == kSpecialMove ? kSpecialCopy : kSpecialCopyAssign, depth + 1);
@@ -38478,7 +38596,7 @@ static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth) {
     const RecordLayout copy = *layout;
     if ((copy.flags & kLayoutPolymorphic) || copy.vbase_count != 0) return false;
     DeclaredSpecials d = declared_specials(s, &copy);
-    if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && d.defaults_given)) return false;
+    if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && (d.defaults_given || (copy.flags & kLayoutUserCtor)))) return false;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         Why why = Why::None;
@@ -41420,6 +41538,24 @@ static void declare_once(Arena* out, Module* m, Str text) {
     putf(out, "declare %.*s\n\n", S(text));
 }
 
+// What is made because something else asks for it: how long the chain is that each came by, by its place in the module's lists.
+// (A function, a class's table, a deleting destructor and a copy made for a class can each ask for the next.)
+struct AskedDepths {
+    Array<u32> wanted;
+    Array<u32> tables;
+    Array<u32> deleters;
+    Array<u32> specials;
+};
+UC_ASSERT_PLAIN_DATA(AskedDepths);
+
+// Those asked for since the last call, `depth` deep.
+static void note_asked(const Module* m, AskedDepths* depths, u32 depth) {
+    while (depths->wanted.count < m->wanted.count) depths->wanted.push(depth);
+    while (depths->tables.count < m->tables.count) depths->tables.push(depth);
+    while (depths->deleters.count < m->deleters.count) depths->deleters.push(depth);
+    while (depths->specials.count < m->specials.count) depths->specials.push(depth);
+}
+
 Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOptions options) {
     const Parser* p = s->p;
     u64 start = arena_pos(out);
@@ -41732,34 +41868,46 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     // The functions asked for, and the tables of the classes objects were made of; a table
     // asks for its functions, and a function may make objects of more classes.
     u32 wanted_done = 0;
-    Array<u32> wanted_depth = {};  // by place in m->wanted
-    wanted_depth.init(scratch, 64);
+    AskedDepths depths = {};
+    depths.wanted.init(scratch, 64);
+    depths.tables.init(scratch, 64);
+    depths.deleters.init(scratch, 64);
+    depths.specials.init(scratch, 64);
     u32 tables_done = 0;
     u32 deleters_done = 0;
     u32 ends_done = 0;
     u32 specials_done = 0;
     u32 deferred_done = 0;
+    u32 round_generated = ~0u;  // what there was when the last round of those tried again began
+    u32 round_lambdas = ~0u;
     u32 used_scanned = 0;
     u32 insts_scanned = 0;
     for (;;) {
         while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count ||
                specials_done < m->specials.count) {
+            note_asked(m, &depths, 0);
             for (; specials_done < m->specials.count; ++specials_done) {
                 emit_special(m, m->specials.data[specials_done], m->special_kinds.data[specials_done], m->special_decls.data[specials_done], false, stats, false);
+                note_asked(m, &depths, depths.specials.data[specials_done] + 1);
             }
-            for (; deleters_done < m->deleters.count; ++deleters_done) emit_deleter(m, m->deleters.data[deleters_done]);
+            for (; deleters_done < m->deleters.count; ++deleters_done) {
+                emit_deleter(m, m->deleters.data[deleters_done]);
+                note_asked(m, &depths, depths.deleters.data[deleters_done] + 1);
+            }
             for (; ends_done < m->static_end_names.count; ++ends_done) emit_static_end(m, ends_done);
+            note_asked(m, &depths, 0);
             for (; wanted_done < m->wanted.count; ++wanted_done) {
                 Entity wanted = m->wanted.data[wanted_done];
-                // (How many asked for it in a chain: those it asks for are one deeper.)
-                while (wanted_depth.count < wanted_done + 1) wanted_depth.push(0);
-                u32 depth = wanted_depth.data[wanted_done];
+                const u32 depth = depths.wanted.data[wanted_done];
                 m->too_deep = depth > 1024;
                 emit_one(m, wanted.decl, wanted.inst, stats);
                 m->too_deep = false;
-                while (wanted_depth.count < m->wanted.count) wanted_depth.push(depth + 1);
+                note_asked(m, &depths, depth + 1);
             }
-            for (; tables_done < m->tables.count; ++tables_done) emit_table(m, m->tables.data[tables_done]);
+            for (; tables_done < m->tables.count; ++tables_done) {
+                emit_table(m, m->tables.data[tables_done]);
+                note_asked(m, &depths, depths.tables.data[tables_done] + 1);
+            }
         }
         // Inline copies and moves defaulted outside their class that were called, "inline
         // X::X(const X&) = default;": generated as the class's own are, linkonce_odr.
@@ -41787,10 +41935,14 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         u32 generated_before = stats->generated;
         const u32 lambdas_before = m->lambda_order.count + m->lambdas.count;
         u32 end = m->deferred.count;
+        // (A round that asks for functions but had none of them, nor of the round before, generated: the next would do the same without end.)
+        const bool stuck = generated_before == round_generated && lambdas_before == round_lambdas;
+        round_generated = generated_before;
+        round_lambdas = lambdas_before;
         for (; deferred_done < end; ++deferred_done) emit_one(m, m->deferred.data[deferred_done].decl, m->deferred.data[deferred_done].inst, stats);
         // (One that asked for the function its closure is written in, not generated yet, waits
         // for that one.)
-        if (stats->generated == generated_before && m->lambda_order.count + m->lambdas.count == lambdas_before && wanted_done == m->wanted.count) {
+        if (stats->generated == generated_before && m->lambda_order.count + m->lambdas.count == lambdas_before && (wanted_done == m->wanted.count || stuck)) {
             m->no_deferring = true;
             for (u32 i = deferred_done; i < m->deferred.count; ++i) emit_one(m, m->deferred.data[i].decl, m->deferred.data[i].inst, stats);
             deferred_done = m->deferred.count;

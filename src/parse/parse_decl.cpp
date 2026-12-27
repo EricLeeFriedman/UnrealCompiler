@@ -3462,9 +3462,16 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                         Kw what = kw_of(peek(p));
                         syntax_of(p, decl)->extra |= what == Kw::default_ ? kSyntaxDefaulted : what == Kw::delete_ ? kSyntaxDeleted : kSyntaxPure;
                     }
+                    const bool pure = peek(p).kind == Tok::Number;
                     bump(p);
                     bump(p);
                     if (at(p, Tok::LParen) && !skip_balanced(p)) ok = fail(p, "expected ')'");
+                    // (MSVC, and clang-cl with it, lets a pure function be defined where it is declared, "virtual void F() = 0 {}".)
+                    if (ok && pure && ctx == DeclCtx::Class && at(p, Tok::LBrace)) {
+                        ok = function_definition(p, &d, decl, ctx);
+                        declarator_leave(p, &d);
+                        return ok;
+                    }
                 } else if (ok && (at(p, Tok::LBrace) || at(p, Tok::Colon) || at_kw(p, Kw::try_))) {
                     ok = function_definition(p, &d, decl, ctx);
                     declarator_leave(p, &d);

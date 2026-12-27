@@ -883,7 +883,9 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             const SemaDiag& diag = sema->diags.data[i];
             Str file = {};
             u32 line = 0;
-            parse_token_place(parser, diag.tok, &file, &line);
+            // (A warning of what a macro writes is at the macro's use, as clang says it.)
+            if (diag.severity == static_cast<u8>(DiagSeverity::Error)) parse_token_place(parser, diag.tok, &file, &line);
+            else parse_token_use(parser, diag.tok, &file, &line);
             errf("ucc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(diag.code)));
         }
         prof->sema_ir_ns += checked_ns;

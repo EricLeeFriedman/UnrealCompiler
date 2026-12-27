@@ -1,0 +1,74 @@
+// Elements and members that a list leaves out are made from "{}": of a class with no default constructor, by its constructor
+// from a std::initializer_list, given an empty one.
+namespace std {
+using size_t = decltype(sizeof(0));
+template <class E> class initializer_list {
+    const E* first;
+    const E* last;
+
+public:
+    constexpr initializer_list() noexcept : first(nullptr), last(nullptr) {}
+    constexpr size_t size() const noexcept { return static_cast<size_t>(last - first); }
+    constexpr const E* begin() const noexcept { return first; }
+    constexpr const E* end() const noexcept { return last; }
+};
+}  // namespace std
+
+int made = 0;
+int gone = 0;
+struct Values {
+    int sum;
+    Values(std::initializer_list<double> list) : sum(100) {
+        ++made;
+        for (double d : list) sum += static_cast<int>(d);
+    }
+    Values(const Values& other) : sum(other.sum) {}
+    ~Values() { ++gone; }
+};
+struct Row { Values first[3]; Values last; };
+struct Class { Values own[2]; Class(const Values& v) : own{v} {} };
+struct Derived : Values { int n; };
+template <class T> struct Of { T held[2]; };
+
+static int sum_of(const Values (&all)[3]) { return all[0].sum * 10000 + all[1].sum * 100 + all[2].sum; }
+
+struct Number { int a; int* p; };
+struct Holds { Number n; int b; };
+static int number(const Number& n) { return n.a + (n.p == nullptr ? 0 : *n.p); }
+
+Values outside[4] = {{1.0}};
+
+int run() {
+    const Values one{5.0};
+    made = 0;
+    if (sum_of({one}) != 105 * 10000 + 100 * 100 + 100 || made != 2) return 1;
+    made = 0;
+    Values here[70] = {one, one};
+    if (made != 68) return 2;
+    for (int i = 2; i < 70; ++i) if (here[i].sum != 100) return 3;
+    made = 0;
+    Row row{{one}};
+    if (made != 3 || row.first[1].sum != 100 || row.last.sum != 100) return 4;
+    made = 0;
+    Class c(one);
+    if (made != 1 || c.own[0].sum != 105 || c.own[1].sum != 100) return 5;
+    made = 0;
+    int n = 5;
+    Values* many = new Values[static_cast<unsigned>(n)]{one, {7.0}};
+    if (made != 4 || many[1].sum != 107 || many[4].sum != 100) return 6;
+    gone = 0;
+    delete[] many;
+    if (gone != 5) return 7;
+    made = 0;
+    Derived d{};
+    if (made != 1 || d.sum != 100 || d.n != 0) return 8;
+    Of<Values> of{{one}};
+    if (of.held[1].sum != 100) return 9;
+    if (outside[0].sum != 101 || outside[3].sum != 100) return 10;
+    Values rows[2][2] = {{one}, {}};
+    if (rows[0][1].sum != 100 || rows[1][1].sum != 100) return 11;
+    if (number({{{n}}}) != 5 || number({{{{}}}}) != 0) return 12;
+    Holds h{{{{n}}, {{&n}}}, {{{n}}}};
+    if (number(h.n) != 10 || h.b != 5) return 13;
+    return 0;
+}

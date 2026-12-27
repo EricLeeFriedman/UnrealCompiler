@@ -1,0 +1,4 @@
+extern "C" int printf(const char*, ...);
+template <class T> struct Ct { template <class U> Ct(U) {} template <class V> operator V*() { return nullptr; } auto m() { return [this](int) mutable { printf(__PRETTY_FUNCTION__); }; } };
+int waits() { Ct<int> c(2.5); char* p = c; c.m()(1); return p == nullptr; }
+int run() { return 3; }

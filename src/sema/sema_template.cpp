@@ -6145,6 +6145,14 @@ bool class_template_member_redefined(Sema* s, u32 a, u32 b) {
     return certainly_written_alike(s, a, b, of[0], of[1]);
 }
 
+// Whether a definition outside a class template, "template <class T> void A<T>::f() {}", is of the template's own member, with no
+// condition of its own.
+bool defines_primary_member(Sema* s, u32 decl) {
+    u32 first = 0;
+    u32 end = 0;
+    return qualifier_args(s, decl, &first, &end) && qualifier_is_primary(s, decl) && leading_requires(s, decl) == 0 && trailing_requires(s, decl) == 0;
+}
+
 // Whether two function templates are the same one declared twice, so that defining both is a
 // redefinition: function_template_again, and the parameter and return types are the same with
 // the template parameters in the same places (not "f(T, U)" and "f(U, T)"). Only the plain
@@ -11057,6 +11065,41 @@ static Headers headers_before(Sema* s, u32 name) {
     return out;
 }
 
+// "template <class T> struct A<T*> {}; template <class U> struct A<U*> {};": a partial specialization defined twice.
+static void check_partial_defined_again(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!(d.flags & kDeclDefinition) || d.target == 0 || !tok_is(s, d.tok + 1, Tok::Less) || leading_requires(s, decl) != 0) return;
+    const u32 end = skip_template_args(s, d.tok + 1);
+    const u32 home = template_home_scope(p, decl);
+    Deduction mine = {};
+    Deduction theirs = {};
+    deduction_begin(s, &mine, decl);
+    if (end <= d.tok + 3 || mine.count == 0 || p->scopes.data[home].kind != ScopeKind::Namespace) return;
+    for (u32 i = 0; i < mine.count; ++i) {
+        if (param_constraint_word(s, mine.params[i]) != 0) return;
+    }
+    // (Filed with the explicit specializations of its template, which have no parameters of their own.)
+    const u32* last = s->spec_last.find(d.target);
+    const u32 first = last != nullptr ? *last : 0;
+    s->spec_last.put(d.target, decl);
+    if (first != 0) s->spec_prev.put(decl, first);
+    for (u32 x = first, steps = 0; x != 0 && steps < 256; ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (template_home_scope(p, x) == home && tok_is(s, o.tok + 1, Tok::Less) && leading_requires(s, x) == 0) {
+            deduction_begin(s, &theirs, x);
+            bool same = theirs.count == mine.count;
+            for (u32 i = 0; i < theirs.count && same; ++i) same = param_constraint_word(s, theirs.params[i]) == 0;
+            if (same && clauses_alike(s, d.tok + 2, end - 1, mine, o.tok + 2, skip_template_args(s, o.tok + 1) - 1, theirs)) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
+                return;
+            }
+        }
+        const u32* prev = s->spec_prev.find(x);
+        x = prev != nullptr ? *prev : 0;
+    }
+}
+
 // "template<> void A<int>::f() {}" where "A<int>" is a class the program wrote out, whose members are no specializations;
 // "template<class T> template<> void A<T>::f()", nothing specialized inside what is not; and a member of a partial
 // specialization defined under another number of parameters than it has.
@@ -11146,6 +11189,7 @@ void check_template_declaration(Sema* s, u32 decl) {
         }
         check_partial_parameters(s, decl);
         check_partial_arguments(s, decl);
+        check_partial_defined_again(s, decl);
         return;
     }
     if (d.kind == DeclKind::Concept) {

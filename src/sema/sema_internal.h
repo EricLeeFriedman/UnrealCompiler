@@ -263,6 +263,7 @@ bool function_template_redefined(Sema* s, u32 a, u32 b);
 bool function_template_written_again(Sema* s, u32 a, u32 b);
 // The same of `a` and `b`, two functions or two static data members defined outside one class template, "C<T>::f" and "C<U>::f".
 bool class_template_member_redefined(Sema* s, u32 a, u32 b);
+bool defines_primary_member(Sema* s, u32 decl);
 // The template arguments of the qualifier of a member defined outside its class, "C<A, B>::f": the token after its '<' and its
 // '>'. False if the qualifier has none.
 bool qualifier_args(Sema* s, u32 member, u32* first, u32* end);

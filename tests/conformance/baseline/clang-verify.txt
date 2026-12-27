@@ -19,7 +19,6 @@ C/C11/n1514.c
 C/C23/n2359.c
 C/C23/n2412.c
 C/C23/n2670.c
-C/C23/n2886.c
 C/C23/n2930.c
 C/C23/n3017.c
 C/C23/n3033_2.c
@@ -178,6 +177,7 @@ CXX/expr/p3.cpp
 CXX/expr/p8.cpp
 CXX/expr/p9.cpp
 CXX/lex/lex.literal/lex.ccon/p1.cpp
+CXX/lex/lex.literal/lex.ext/p1.cpp
 CXX/lex/lex.literal/lex.ext/p2.cpp
 CXX/lex/lex.literal/lex.ext/p6.cpp
 CXX/lex/lex.literal/lex.ext/p7.cpp
@@ -282,6 +282,7 @@ CXX/temp/temp.decls/temp.variadic/p2.cpp
 CXX/temp/temp.decls/temp.variadic/partial-ordering.cpp
 CXX/temp/temp.decls/temp.variadic/sizeofpack.cpp
 CXX/temp/temp.deduct.guide/p2.cpp
+CXX/temp/temp.explicit/p8.cpp
 CXX/temp/temp.fct.spec/temp.arg.explicit/p3-0x.cpp
 CXX/temp/temp.fct.spec/temp.arg.explicit/p9-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/cwg1170.cpp
@@ -295,6 +296,7 @@ CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.call/p4.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p2.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.conv/p3.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p11.cpp
+CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p12.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p3.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.partial/p9-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/temp.deduct.type/p1.cpp
@@ -545,6 +547,7 @@ Sema/init-struct-qualified.c
 Sema/init-vector.c
 Sema/int-arith-convert.c
 Sema/invalid-cast.cpp
+Sema/invalid-init-diag.c
 Sema/invalid-member.cpp
 Sema/local-class-friend.cpp
 Sema/many-logical-ops.c
@@ -853,6 +856,7 @@ SemaCXX/vararg-default-arg.cpp
 SemaCXX/virtual-function-in-union.cpp
 SemaCXX/warn-absolute-value-header.cpp
 SemaCXX/warn-bitfield-enum-conversion.cpp
+SemaCXX/warn-explicit-specialization-storage-class.cpp
 SemaCXX/warn-inline-namespace-reopened-twice.cpp
 SemaCXX/warn-literal-conversion.cpp
 SemaCXX/warn-self-assign-overloaded-disable.cpp

@@ -810,6 +810,29 @@ static void check_variable_template_again(Sema* s, u32 decl) {
     }
 }
 
+// "float A::x;" of "static int x;": a static data member defined with another type than it is declared with. (Not in a template.)
+static void check_member_defined_as_declared(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (!outside_templates(s, decl)) return;
+    const u32 owner = p->scopes.data[d.scope].owner;
+    const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (o.scope != d.scope || o.kind != DeclKind::Var || o.parent != owner || x == decl) continue;
+        const QualType declared = decl_type(s, x, 0);
+        const QualType defined = decl_type(s, decl, 0);
+        if (declared == 0 || defined == 0 || is_unresolved(s, declared) || is_unresolved(s, defined)) return;
+        const Type a = canonical_type(s, declared);
+        const Type b = canonical_type(s, defined);
+        // (An array declared with no bound is defined with one; "auto" is what it is deduced to.)
+        if (a.kind == TypeKind::Array && b.kind == TypeKind::Array) return;
+        if (has_specifier(s, x, Kw::constexpr_) || has_specifier(s, x, Kw::auto_) || has_specifier(s, decl, Kw::auto_)) return;
+        if (canonical(s, declared) != canonical(s, defined)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableRedefined);
+        return;
+    }
+}
+
 static void check_defined_again(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -822,7 +845,10 @@ static void check_defined_again(Sema* s, u32 decl) {
         if (!(d.flags & kDeclFriend)) check_default_argument_again(s, decl);
         if (home.kind == ScopeKind::Namespace) check_friend_defined_again(s, decl);
     }
-    if (home.kind == ScopeKind::Class && d.parent != home.owner && !(d.flags & (kDeclFriend | kDeclHidden | kDeclLocal))) check_member_defined_again(s, decl);
+    if (home.kind == ScopeKind::Class && d.parent != home.owner && !(d.flags & (kDeclFriend | kDeclHidden | kDeclLocal))) {
+        check_member_defined_again(s, decl);
+        if (d.kind == DeclKind::Var) check_member_defined_as_declared(s, decl);
+    }
 }
 
 // ---- what needs no look at its type ----

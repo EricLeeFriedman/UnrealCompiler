@@ -745,6 +745,7 @@ enum class DiagCode : u16 {
     ClassRedefined,
     UnionMembersInitialized,
     MemberInitializedTwice,
+    DelegatingNotAlone,  // "D() : D(1), x(2)"
     NarrowingConversion,
     ExplicitInCopyList,  // "T x = {1};" where the constructor chosen is explicit
     TooManyInitializers,

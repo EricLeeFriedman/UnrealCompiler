@@ -1638,6 +1638,7 @@ u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, bool typed, char*
 bool deduced_value_param(Sema* s, u32 param);
 // The explicit specialization instance `inst` of a template is made from, or 0.
 u32 explicit_specialization_of(Sema* s, u32 inst);
+bool template_has_specializations(Sema* s, u32 inst);
 // The heads of `name`'s declarations that unqualified lookup finds from namespace scope `scope`, at most `cap`.
 u32 namespace_overload_heads(Sema* s, u32 scope, u32 name, u32* heads, u32 cap);
 // The function a call of `name` means. `unqualified`: among the functions of that name that

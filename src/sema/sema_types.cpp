@@ -731,6 +731,8 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::ExternInitialized: return kMoreExternInitializer;
         case DiagCode::VariableNamedMain: case DiagCode::BoolFromMain: return kMoreMain;
         case DiagCode::UnevaluatedEffect: return kMoreUnevaluated;
+        case DiagCode::ReservedLiteralSuffix: return kMoreUserLiteral;
+        case DiagCode::SpecializationStorage: return kMoreSpecializationStorage;
         case DiagCode::ConstantNotExact: return kMoreConstantToFloat;
         case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return kMoreDeprecatedVolatile;
         case DiagCode::NothingDeclared: case DiagCode::TypedefNoName: return kMoreMissingDeclarations;
@@ -1193,6 +1195,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ExternInitialized: return "an \"extern\" variable has an initializer";
         case DiagCode::VariableNamedMain: return "a variable named \"main\" that other files can see has undefined behavior";
         case DiagCode::BoolFromMain: return "a truth value is returned from \"main\"";
+        case DiagCode::ReservedLiteralSuffix: return "a literal's suffix that does not start with \"_\" is reserved";
+        case DiagCode::SpecializationStorage: return "an explicit specialization cannot have a storage class";
         case DiagCode::UnevaluatedEffect: return "what this changes is never evaluated here";
         case DiagCode::ExportedDeclaration: return "an explicit instantiation declaration should not be \"dllexport\"";
         case DiagCode::VolatileChanged: return "changing a volatile object in one step is deprecated";
@@ -1407,6 +1411,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberBoundToTemporary: return "a member that is a reference is bound to a temporary";
         case DiagCode::NoTemplateToSpecialize: return "no function template matches this specialization";
         case DiagCode::SpecializedAfterUse: return "a template is specialized after it is used";
+        case DiagCode::InstantiatedUndefined: return "a function template that is never defined is explicitly instantiated";
         case DiagCode::MemberTemplateHeaders: return "the template parameter lists do not match those of the member being defined";
         case DiagCode::SpecializedElsewhere: return "a template is specialized or instantiated in a namespace that is not its own";
         case DiagCode::NewReference: return "a reference cannot be made by 'new'";

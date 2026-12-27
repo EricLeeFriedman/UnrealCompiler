@@ -230,6 +230,7 @@ CLANG_DEFAULT_WARNINGS = [
     "-Wdefaulted-function-deleted", "-Wextra-qualification", "-Wmissing-declarations", "-Wdeprecated-volatile",
     "-Wbitwise-instead-of-logical", "-Wmicrosoft-unqualified-friend", "-Wdllexport-explicit-instantiation-decl", "-Wimplicit-const-int-float-conversion",
     "-Winline-namespace-reopened-noninline", "-Wextern-initializer", "-Wmain", "-Wunevaluated-expression",
+    "-Wuser-defined-literals", "-Wexplicit-specialization-storage-class",
 ]
 
 

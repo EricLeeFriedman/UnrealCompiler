@@ -487,12 +487,33 @@ void check_member_again(Sema* s, u32 decl) {
 }
 
 // The same of a member function template, "template <class T> A(T); template <class U> A(U);". Only those written alike are told.
+static bool has_body(const Parser* p, const Decl& d) { return d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body; }
+
+// "template <class T> template <class U> void A<T>::g(U) {}" where g, the one member of its name, is defined in the class.
+void check_member_template_defined_again(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (d.name >= kNameSpecial || !has_body(p, p->decls.data[d.target])) return;
+    u32 members = 0;
+    u32 in_class = 0;
+    const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (o.scope != d.scope || o.parent != p->scopes.data[d.scope].owner) continue;
+        ++members;
+        if (o.kind == DeclKind::FunctionTemplate && o.target != 0 && has_body(p, p->decls.data[o.target]) && !(o.flags & (kDeclFriend | kDeclHidden))) in_class = x;
+    }
+    if (members != 1 || in_class == 0 || params_written(s, d.target) != params_written(s, p->decls.data[in_class].target)) return;
+    if (!(p->decls.data[p->scopes.data[d.scope].owner].flags & (kDeclTemplated | kDeclSpecialization)) || defines_primary_member(s, d.target)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined);
+}
+
 void check_member_template_again(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[decl];
-    if (d.name == 0 || d.name == kNameDeductionGuide || d.target == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || p->scopes.data[d.scope].owner != d.parent) return;
+    if (d.name == 0 || d.name == kNameDeductionGuide || d.target == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
     const auto passed_over = [&](const Decl& of) { return (of.flags | p->decls.data[of.target].flags) & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda); };
     if (passed_over(d)) return;
+    if (p->scopes.data[d.scope].owner != d.parent) return check_member_template_defined_again(s, decl);
     const u32 count = params_written(s, d.target);
     for (u32 x = d.prev_named, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& other = p->decls.data[x];
@@ -807,7 +828,6 @@ void check_bases(Sema* s, u32 cls) {
 
 // ---- defined twice ----
 
-static bool has_body(const Parser* p, const Decl& d) { return d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body; }
 
 // Whether attributes, a requires-clause or a version for one processor may make function `fn` another than one of its type.
 static bool told_apart_otherwise(Sema* s, u32 fn) {

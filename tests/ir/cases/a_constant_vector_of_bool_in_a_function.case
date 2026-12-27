@@ -1,0 +1,8 @@
+using B4 __attribute__((ext_vector_type(4))) = bool;
+void usage() {
+    constexpr B4 a{true, false, true, false};
+    constexpr auto b = a & B4{true, true, false, false};
+    static_assert(b[0] && !b[1] && !b[2]);
+    constexpr auto c = a < B4{false, false, true, true};
+}
+int run() { usage(); return 7; }

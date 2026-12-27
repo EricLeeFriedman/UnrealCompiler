@@ -10235,9 +10235,17 @@ Val seh_recovered(Emit* e, u32 decl, QualType declared) {
     return v;
 }
 
+// Whether `type` is an ext_vector_type of bool, whose bits are packed: not yet held or computed with.
+static bool is_bool_vector(Sema* s, QualType type) {
+    const Type& c = canonical_type(s, type);
+    return c.kind == TypeKind::Vector && scalar_of(s, c.a).kind == kBool;
+}
+
 // The local variable or parameter `decl`, of the declared type `declared`, in its slot.
 Val local_value(Emit* e, u32 decl, QualType declared) {
     Sema* s = e->s;
+    // (A constexpr one has no slot, below: whatever would read it is not generated.)
+    if (is_bool_vector(s, declared)) return fail(e, "a vector of bool");
     Val v = {};
     v.is_lvalue = true;
     char* slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
@@ -25816,6 +25824,8 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         if (ended) push_clean(e, Str{ended_text, static_cast<u64>(ended_len)}, type & ~kQualMask);
         return;
     }
+    // (A constexpr vector of bool: its initializer is a constant, and nothing is stored for it.)
+    if (is_bool_vector(s, type) && has_specifier(s, decl, Kw::constexpr_)) return;
     if (canonical_type(s, type).kind == TypeKind::Vector && p->nodes.data[d.init].kind == NodeKind::InitList) {
         // A vector from a list: zeros, then each element in its place.
         char* vslot = static_cast<char*>(arena_push(e->scratch, 16, 1));
@@ -29177,6 +29187,7 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
             }
             if (contains_variable_array(s, type)) continue;  // (made where it is declared)
             if (canonical_type(s, type).kind == TypeKind::Function) continue;  // ("decltype(f) g;" declares a function)
+            if (is_bool_vector(s, type) && has_specifier(s, decl, Kw::constexpr_)) continue;
             if (made_in_result(e, decl)) {
                 // (Made where the result is, which the return statements return.)
                 putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %%ret, i64 0\n", decl);
@@ -31875,6 +31886,13 @@ bool closures_wanted(Emit* e, QualType type) {
 // Where the local variable or parameter `decl` is, in the function being generated.
 Str local_address(Emit* e, u32 decl) {
     Sema* s = e->s;
+    // (A constexpr vector of bool has no slot: whatever would be given its address is not generated.)
+    if (has_specifier(s, decl, Kw::constexpr_) && s->p->decls.data[decl].kind == DeclKind::Var) {
+        const QualType type = declared_type(e, decl);
+        if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Vector && scalar_of(s, canonical_type(s, type).a).kind == kBool) {
+            fail(e, "a vector of bool");
+        }
+    }
     char* slot = static_cast<char*>(arena_push(e->scratch, 16, 1));
     int len = std::snprintf(slot, 16, "%%v%u", decl);
     bool held = false;  // the slot holds the variable's address

@@ -2977,8 +2977,6 @@ static QualType list_deduced_class(Typer* t, u32 key, u32 owner, u32 list_node, 
     // (One element of the class's own specialization, or of a class derived from one, is a
     // copy of it, which the elements as arguments say.)
     if (list.list_count == 1 && copied_specialization(t->s, key, list.type) != 0) return 0;
-    // (std::initializer_list itself has no such constructor in the library: its copy from the list is what takes it, so
-    // "std::initializer_list x = {1, 2, 3};" is one of int.)
     list.list_whole = true;
     return deduce_class_arguments(t->s, key, owner, &list, 1, tok);
 }

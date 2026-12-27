@@ -872,6 +872,9 @@ def compiles_as_cxx(run, path):
 def run_verify_test(args, relative):
     if relative in OTHER_ABI:
         return "not-counted", "clang rejects it for Windows"
+    if relative.endswith(".cxx"):
+        # (Sema/format-strings-bitfield-promotion.cxx, whose "expected-no-diagnostics" clang 20.1.8 does not meet.)
+        return "not-counted", "clang's own test run leaves .cxx files out"
     path = os.path.join(args.cache, CLANG_TEST, relative)
     text = open(path, encoding="utf-8", errors="replace").read()
     runs = [r for r in run_lines(text) if "%clang_cc1" in r and "-verify" in r and "|" not in r and not r.strip().startswith("not ")]

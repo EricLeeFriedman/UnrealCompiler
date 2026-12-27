@@ -329,6 +329,7 @@ enum : u8 {
     kConstCopyTrivial = 1,  // the first is trivial
     kConstCopyQuiet = 2,    // ... is not declared to be one that may throw
     kConstCopyDeleted = 4,  // ... is deleted, as a base's or member's is
+    kObjectMade = 128,      // (of any class: what an object of it uses was asked for, first_object)
 };
 
 const u32 kClassInherited = kClassUnknown | kClassNonTrivialDefault | kClassNonTrivialCopy | kClassNonTrivialMove |
@@ -977,7 +978,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         if (base_count != 0 && !(facts & (kClassNotStandardLayout | kClassUnknown)) && begins_with_base(s, self, self, 0)) facts |= kClassNotStandardLayout;
     }
     if (copy_const && non_const_copy != 0) {
-        info_of(s, def, inst)->reserved = static_cast<u8>(((facts & kClassNonTrivialCopy) ? 0 : kConstCopyTrivial) | ((facts & kClassThrowingCopy) ? 0 : kConstCopyQuiet) | (const_copy_deleted ? kConstCopyDeleted : 0));
+        info_of(s, def, inst)->reserved |= static_cast<u8>(((facts & kClassNonTrivialCopy) ? 0 : kConstCopyTrivial) | ((facts & kClassThrowingCopy) ? 0 : kConstCopyQuiet) | (const_copy_deleted ? kConstCopyDeleted : 0));
     }
     return facts | non_const_copy;
 }
@@ -7361,6 +7362,16 @@ bool class_end_barred(Sema* s, QualType type, u32 user) {
     const Type c = canonical_type(s, type);
     if (c.kind != TypeKind::Record) return false;
     return class_end_refused(s, type, user == 0 || !class_may_use(s, Entity{c.a, c.d}, user));
+}
+
+// Whether an object of class `cls`, defined at `*def` in `*env`, is asked about for the first time.
+bool first_object(Sema* s, Entity cls, u32* def, u32* env) {
+    Why why = Why::None;
+    if (!class_pattern(s, cls.decl, cls.inst, def, env, &why)) return false;
+    DeclInfo* info = info_of(s, *def, *env);
+    if (info->reserved & kObjectMade) return false;
+    info->reserved |= kObjectMade;
+    return true;
 }
 
 // Whether the implicit default constructor of the class `type` is certainly deleted: it has a reference or a const member that

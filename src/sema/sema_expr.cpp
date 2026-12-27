@@ -22178,6 +22178,8 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
         bool found_invalid = t->invalid && !was_invalid;
         // (An answer the limit on judged operands cut short is not kept, so it is asked again.)
         if ((found_invalid || e.type == 0 || is_unresolved(s, e.type)) && cut_short(s, cuts)) return e;
+        // (What failed while reports are dropped is typed again where they are not, to be said there.)
+        if (s->report_muted != 0 && (e.type == 0 || is_unresolved(s, e.type))) return e;
         s->inst_exprs.put(key, u64{e.type} | (u64{e.category} << 32) | (u64{e.is_null} << 34) | (u64{found_invalid} << 35) | (u64{e.is_string} << 36) | (u64{e.bit_width} << 40));
         return e;
     }
@@ -22202,6 +22204,7 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
     Expr e = type_expr_uncached(t, node, depth);
     if (e.address_count != 0) return e;
     if ((e.type == 0 || is_unresolved(s, e.type)) && cut_short(s, cuts)) return e;
+    if (s->report_muted != 0 && (e.type == 0 || is_unresolved(s, e.type))) return e;
     if (node < s->expr_types.count) {
         s->expr_types.data[node] = e.type != 0 ? e.type : 1;
         s->expr_info.data[node] = static_cast<u8>(e.category | (e.is_null ? 4 : 0) | (e.is_string ? 8 : 0));
@@ -29891,6 +29894,17 @@ static QualType defaulted_ordering(Sema* s, u32 fn, u32 inst) {
     return std_ordering(s, category == 2 ? str_lit("partial_ordering") : category == 1 ? str_lit("weak_ordering") : str_lit("strong_ordering"));
 }
 
+// Whether no other function or template of its name is declared beside function `fn`, or the template it is of.
+static bool alone_of_its_name(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named, ++steps) {
+        if (steps == 16 || (x != fn && x != d.parent && p->decls.data[x].scope == d.scope)) return false;
+    }
+    return true;
+}
+
 QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType written) {
     if (QualType ordering = defaulted_ordering(s, fn, inst); ordering != 0) return ordering;
     // Kept, beside what lambdas return: worked out once, and 0 while it is being worked out
@@ -29925,6 +29939,9 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
     // (Not kept where the limit on judged operands cut it short: asked again.)
     if ((result == 0 || is_unresolved(s, result)) && cut_short(s, cuts)) s->closure_results.remove(key);
     else s->closure_results.put(key, result);
+    // (A template's one function of its name whose "return" could not be typed is still the one a call means: its body is looked
+    // into, to say what is wrong there.)
+    if ((result == 0 || is_unresolved(s, result)) && inst != 0 && alone_of_its_name(s, fn)) want_body(s, fn, inst);
     return result;
 }
 
@@ -37325,7 +37342,8 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         }
         if (body.decl < p->decls.count && !checked.here[body.decl]) continue;
         QualType type = decl_type(s, body.decl, body.inst);
-        if (type == 0 || is_unresolved(s, type)) continue;
+        // (A function whose "auto" nothing could be deduced for is looked into: what fails is in its "return".)
+        if (type == 0 || (is_unresolved(s, type) && !written_deduced(s, body.decl))) continue;
         check_parts_made(s, body.decl, body.inst);
         check_instance_objects(s, body.decl, body.inst);
         a.function = 0;

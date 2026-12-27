@@ -19128,7 +19128,7 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             literal_for_array(e, item, c.a) == 0) {
             // A row with its braces left out: its elements are the items from here on ("int a[2][3] = { 1, 2, 3, 4 }").
             next = array_items_into(e, item, offset_address(e, to, index * element_size), c.a, true);
-            ++index;
+            element_made();
             continue;
         }
         if (p->nodes.data[item].kind == NodeKind::Designator && !elided && tok_is(s, p->nodes.data[item].tok, Tok::LSquare) && p->nodes.data[item].first != 0 &&
@@ -21280,8 +21280,6 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
                     made_part(e, place, 0, element, Str{}, kPartLasting);
                 } else if (lives) {
                     push_clean(e, place, element);
-                } else if (!lasting) {
-                    push_temp(e, place, element);
                 } else if (at + 1 < total) {
                     made_part(e, array, size * at, element);
                 }
@@ -21300,6 +21298,10 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     if (lasting) {
         parts_done(e, parts);
         end_static_member_temporary(e, array, type_array(s, element, total, false));
+    } else if (is_class && !lives) {
+        // (The elements end as the one array they are, before what was made to make them.)
+        parts_done(e, parts);
+        push_temp(e, array, type_array(s, element, total, false));
     }
     putf(e->out, "  store ptr %.*s, ptr %.*s, align 8\n", S(array), S(made));
     Str after = offset_address(e, made, 8);

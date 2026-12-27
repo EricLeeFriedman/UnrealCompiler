@@ -10446,7 +10446,9 @@ static void report_not_assignable(Typer* t, u32 tok, const Expr& to, const Expr&
     ++s->access_inside;
     const int assignable = assignable_types(s, type_reference(s, self, to.category != kLvalue), source);
     --s->access_inside;
-    if (assignable == 0 && !may_assign_constant(s, Entity{c.a, c.d}, false, 0)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    // ("a = b" of a class whose own assignment cannot be made for a base or a member.)
+    const bool never = !list && !declares && from.category == kLvalue && g.kind == TypeKind::Record && (given & ~kQualMask) == self && class_copy_never_made(s, c.a, c.d, true, 0);
+    if (never || (assignable == 0 && !may_assign_constant(s, Entity{c.a, c.d}, false, 0))) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
 }
 
 // "a = b" of a const object of a class none of whose operator= takes one, and of a lambda that captures or of a lambda and something
@@ -13053,7 +13055,11 @@ static void report_converted_by_deleted(Typer* t, u32 tok, const Expr& value, Qu
     Why why = Why::None;
     if (from.kind == TypeKind::Record && (tag_key(s, from.a) == tag_key(s, object.a) || !is_base_of(s, Entity{object.a, object.d}, Entity{from.a, from.d}, &derived, &why, 0) || derived)) return;
     const OverloadResult r = resolve_constructor(s, held, &value, 1, true, false);
-    if (r.kind == Overload::Chosen && r.converter == 0) report_deleted_constructor(s, t, tok, r);
+    if (r.kind == Overload::Chosen && r.converter == 0) {
+        report_deleted_constructor(s, t, tok, r);
+        // ("f(1)" where the constructor that takes it is private.)
+        if (r.implicit == kImplicitNone && r.decl != 0 && s->p->decls.data[r.decl].name == kNameConstructor) report_function_access(t, tok, r.decl, held);
+    }
 }
 
 // "v = x;" or "return x;" for a class "v" or result that nothing converts `value` to.
@@ -15054,8 +15060,11 @@ static void report_list_for_reference(Typer* t, QualType referred, u32 list) {
 // Whether the constructor that copies the lvalue `value` into an object of its class `to` is deleted.
 static bool copy_is_deleted(Sema* s, QualType to, const Expr& value) {
     const Type made = canonical_type(s, to);
-    if (class_implicit_copy_deleted(s, made.a, made.d) && !copied_from_non_const(s, canonical(s, to) & ~kQualMask, value)) return true;
+    // (A volatile object is not what an implicit copy takes: what is chosen for it says.)
+    if (!(qt_quals(canonical(s, value.type)) & kQualVolatile) && class_implicit_copy_deleted(s, made.a, made.d) && !copied_from_non_const(s, canonical(s, to) & ~kQualMask, value)) return true;
     const OverloadResult r = resolve_constructor(s, canonical(s, to) & ~kQualMask, &value, 1, true, false);
+    // (A constructor the class declares, a template too, is what is called where it is chosen.)
+    if ((r.kind != Overload::Chosen || r.implicit != kImplicitNone) && !(qt_quals(canonical(s, value.type)) & kQualVolatile) && class_copy_never_made(s, made.a, made.d, false, 0)) return true;
     if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0 || r.decl >= s->p->decls.count) return false;
     const DeclSyntax* x = syntax_or_null(s, r.decl);
     return x != nullptr && (x->extra & kSyntaxDeleted);
@@ -15314,10 +15323,24 @@ static void report_constructor_called(Sema* s, Typer* t, u32 tok, u32 init, cons
     }
 }
 
+static bool no_parameter(Sema* s, u32 fn, u32 inst) {
+    const QualType type = decl_type(s, fn, inst);
+    return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function && canonical_type(s, type).c == 0;
+}
+
 // "S s;": an error where the default constructor is deleted, one written "= delete" or an implicit one that cannot make a part.
 static void report_made_by_deleted(Sema* s, Typer* t, u32 tok, QualType type, const OverloadResult& r) {
     if (r.kind != Overload::Chosen || s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
-    if (r.implicit == kImplicitNone) return report_deleted_constructor(s, t, tok, r);
+    if (r.implicit == kImplicitNone) {
+        // ("A() = default;" of a class with a reference or a const member that nothing gives a value: deleted all the same.)
+        const DeclSyntax* x = r.decl != 0 ? syntax_or_null(s, r.decl) : nullptr;
+        if (x != nullptr && (x->extra & (kSyntaxDefaulted | kSyntaxDeleted)) == kSyntaxDefaulted && s->p->decls.data[r.decl].name == kNameConstructor && no_parameter(s, r.decl, r.inst) &&
+            implicit_default_deleted(s, type)) {
+            sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+            return;
+        }
+        return report_deleted_constructor(s, t, tok, r);
+    }
     if (implicit_default_deleted(s, type)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
 }
 

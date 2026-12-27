@@ -64,9 +64,11 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
     // (As much stack as build.py's BIG_STACK has the Windows linker give it: an expression nested thousands deep recurses. The main
     // thread's grows up to the limit of the moment.)
+    // (And more under AddressSanitizer, whose frames are larger: see kInstanceStackBytes.)
+    constexpr rlim_t kStack = rlim_t{UC_ASAN ? 240 : 64} << 20;
     struct rlimit stack = {};
-    if (getrlimit(RLIMIT_STACK, &stack) == 0 && stack.rlim_cur < (32u << 20)) {
-        stack.rlim_cur = stack.rlim_max < (32u << 20) ? stack.rlim_max : (32u << 20);
+    if (getrlimit(RLIMIT_STACK, &stack) == 0 && stack.rlim_cur < kStack) {
+        stack.rlim_cur = stack.rlim_max < kStack ? stack.rlim_max : kStack;
         setrlimit(RLIMIT_STACK, &stack);
     }
 #endif
@@ -86,6 +88,7 @@ int main(int argc, char** argv) {
     u32 prefix_includes = 0;        // --prefix-includes: the prefix is the first n forced includes
     bool share = false;             // with --ir, write <output file>.share (--share-index)
     u64 warnings = 0;               // -W flags: the sema warnings that are on
+    u64 warnings_more = 0;
     u32 strict = 0;                 // --strict: the standard's rules, not clang-cl's (SemaOptions::strict)
     bool check_sources = false;     // --check-sources: with --ir, the checks of ucc.exe after the module
     bool pch_types = false;         // --pch-types: the first forced include's classes are declared only
@@ -130,6 +133,7 @@ int main(int argc, char** argv) {
             trace_path = argv[++i];
         } else if (argv[i][0] == '-' && argv[i][1] == 'W') {
             warnings = sema_apply_warning_flag(warnings, str_from_cstr(argv[i]));
+            warnings_more = sema_apply_more_warning_flag(warnings_more, str_from_cstr(argv[i]));
         } else {
             list_path = nullptr;
             break;
@@ -248,6 +252,7 @@ int main(int argc, char** argv) {
             options.default_pack = job.pack;
             options.mark_defaulted_values = 1;
             options.warnings = warnings;
+            options.warnings_more = warnings_more;
             options.strict = strict;
             sema_begin(&sema, &parser, options);
             IrOptions object_options = ir_options;
@@ -345,6 +350,7 @@ int main(int argc, char** argv) {
             if (trace_path != nullptr && last) options.trace = &trace_arena;
             options.mark_defaulted_values = types ? 0 : 1;
             options.warnings = warnings;
+            options.warnings_more = warnings_more;
             options.strict = strict;
             options.source_files_only = check_sources ? 1 : 0;
             options.main_file = job.options.main_file;
@@ -418,7 +424,9 @@ int main(int argc, char** argv) {
             for (u32 i = 0; i < sema.diags.count; ++i) {
                 Str file = {};
                 u32 line = 0;
-                parse_token_place(&parser, sema.diags.data[i].tok, &file, &line);
+                // (A warning of what a macro writes is at the macro's use, as clang says it.)
+                if (sema.diags.data[i].severity == static_cast<u8>(DiagSeverity::Error)) parse_token_place(&parser, sema.diags.data[i].tok, &file, &line);
+                else parse_token_use(&parser, sema.diags.data[i].tok, &file, &line);
                 printf("  %s %.*s(%u): %s\n", sema.diags.data[i].severity == static_cast<u8>(DiagSeverity::Error) ? "error" : "warning",
                        static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(sema.diags.data[i].code)));
             }

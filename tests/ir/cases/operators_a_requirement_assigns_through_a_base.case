@@ -1,0 +1,55 @@
+// What a requirement is told of "=" and "[]": as clang tells it.
+template<class T> T&& dv() noexcept;
+template<class L, class R> concept Assign = requires { dv<L>() = dv<R>(); };
+template<class L, class R> concept At = requires (L t, R u) { t[u]; };
+
+// "using Base::operator=;" brings in what the base declares and what it is given.
+struct Base { int x; };
+struct Derived : Base { using Base::operator=; };
+struct Declares { Declares& operator=(int) { return *this; } };
+struct Brought : Declares { using Declares::operator=; };
+struct ToBase { operator Base(); };
+
+// Two constructors make the object from a double alike.
+struct Tied { Tied(int); Tied(long); Tied& operator=(const char*); };
+
+// An explicit constructor makes no operand.
+struct Explicit { explicit Explicit(int); Explicit(double); Explicit& operator=(const char*); };
+
+// Two conversion functions, neither the better.
+struct IntOrLong { operator int() const; operator long() const; };
+struct Target { Target& operator=(int); };
+struct ByObject { operator Target(); operator int(); };
+struct ByReference { operator const Target&(); operator int(); };
+struct ByLong { operator Target(); operator long(); };
+struct ByBoth { operator Target&(); operator Target&&(); };
+
+struct Undefined;
+struct Number { operator int(); };
+struct Moves { Moves(); Moves(Moves&&); };
+struct Other {};
+
+int run() {
+    int r = 0;
+    r = r * 2 + Assign<Derived&, Base>;
+    r = r * 2 + Assign<Derived&, Base&>;
+    r = r * 2 + Assign<Derived&, ToBase>;
+    r = r * 2 + Assign<Derived, Derived>;
+    r = r * 2 + Assign<Derived&, int>;
+    r = r * 2 + Assign<Brought&, int>;
+    r = r * 2 + Assign<Brought&, Declares>;
+    r = r * 2 + __is_assignable(Derived&, Base&);
+    r = r * 2 + Assign<Tied&, double>;
+    r = r * 2 + Assign<Tied&, int>;
+    r = r * 2 + Assign<double&, IntOrLong>;
+    r = r * 2 + Assign<int&, IntOrLong>;
+    r = r * 2 + Assign<Target&, ByObject>;
+    r = r * 2 + Assign<Target&, ByReference>;
+    r = r * 2 + Assign<Target&, ByLong>;
+    r = r * 2 + __is_assignable(Target&, ByBoth);
+    r = r * 2 + At<Undefined*, Number>;
+    r = r * 2 + At<int*, Number>;
+    r = r * 2 + Assign<Moves&, Other>;
+    r = r * 2 + Assign<Explicit&, long>;
+    return r;
+}

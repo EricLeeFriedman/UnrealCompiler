@@ -30,9 +30,9 @@ L0:
   %this.addr = alloca ptr, align 8
   %v78 = alloca ptr, align 8
   %v83 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c0, ptr %v78, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 8
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v83, align 8
@@ -96,11 +96,11 @@ L0:
   store i32 %a0, ptr %v78, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = call ptr @"??$?0V<lambda_2>@?1??go@Queue@@QEAAXH@Z@@?$Fn@$$A6AXAEAU?$Common@URes@@@@@Z@@QEAA@$$QEAV<lambda_2>@?1??go@Queue@@QEAAXH@Z@@Z"(ptr %m0, ptr %m1)
-  %t2 = load i32, ptr %v78, align 4
-  store i32 %t2, ptr %m3, align 4
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = getelementptr inbounds i8, ptr %m3, i64 8
-  store ptr %t3, ptr %t4, align 8
+  %t2 = getelementptr inbounds i8, ptr %m3, i64 8
+  %t3 = load i32, ptr %v78, align 4
+  store i32 %t3, ptr %t2, align 4
+  %t4 = load ptr, ptr %this.addr, align 8
+  store ptr %t4, ptr %m3, align 8
   %t5 = call ptr @"??$?0V<lambda_1>@?1??go@Queue@@QEAAXH@Z@@?$Fn@$$A6AXAEAU?$Common@URes@@@@@Z@@QEAA@$$QEAV<lambda_1>@?1??go@Queue@@QEAAXH@Z@@Z"(ptr %m2, ptr %m3)
   call void @"??$add@URes@@@Queue@@QEAAXH$$QEAU?$Fn@$$A6AXAEAU?$Common@URes@@@@@Z@@0@Z"(ptr %t0, i32 1, ptr %m2, ptr %m0)
   %t6 = load ptr, ptr %this.addr, align 8

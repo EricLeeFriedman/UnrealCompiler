@@ -1,0 +1,39 @@
+// Lambdas of "pattern..." that hold lambdas of their own, folds over their own "auto... b", parameters and
+// locals of a template's pack type, and two packs of which the first is written.
+unsigned h = 7;
+void mix(int v) { h = h * 31 + static_cast<unsigned>(v); }
+template <class... F> void g(F... f) { (mix(static_cast<int>(f())), ...); }
+template <class... F> void given(F&&... f) { (mix(static_cast<int>(f(1))), ...); }
+template <class... A> void nested(A... a) {
+    g([&] { return [a] { return a + 2; }(); }...);
+    g([a] { auto l = [a] { return a + 3; }; return l(); }...);
+    g([a] { return [n = a] { return n + 4; }(); }...);
+    g([a]() -> int { return [a] { return a + 5; }(); }...);
+}
+template <class... A> int folds(A... a) { return ([a](auto... b) { return (b + ...) + a; }(1, 2) + ...); }
+template <class... T> struct S {
+    template <class... U> static void f(U... u) {
+        given([u](T t) { return static_cast<int>(u + t + sizeof(T)); }...);
+        given([](const T& t) { return t; }...);
+        given([](T&& t) { return T(t + 2); }...);
+        given([u](auto t) { T v = static_cast<T>(t); return static_cast<int>(v + u + sizeof(v)); }...);
+    }
+};
+template <class... A, class... B> void two(A... a, B... b) { g([&] { return a; }..., [b] { return b + 1; }...); }
+template <class... F> void add(int k, F... f) { (mix(f(k)), ...); }
+// (A pack named more often than any count of names kept, and then a second.)
+template <class... T, class... U> void often(void (*)(T...), void (*)(U...)) {
+    add(3, [](auto x) { T a = 1; T b = a; T c = static_cast<T>(b + static_cast<T>(sizeof(T))); T d = c; T e = static_cast<T>(d); T f = e; T g = f; T i = g; U j = 2; return static_cast<int>(i + j) + x; }...);
+}
+void first(int, short) {}
+void second(long long, char) {}
+
+int run() {
+    nested(1, 2, 3);
+    mix(folds(1, 2, 3));
+    S<int, short>::f(1, 2);
+    two<int, long long>(1, 2, 3, 4);
+    two<char>('\1', 2, 3);
+    often(first, second);
+    return static_cast<int>(h % 1000000);
+}

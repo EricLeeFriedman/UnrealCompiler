@@ -1,0 +1,44 @@
+// What a closure holds, as its size tells: a constant only read is not captured, "constexpr" or a
+// "const" integer alike; one the capture list names is, and so is one an object is made from by
+// reference, one a variadic function or a pack takes is read, and one thrown away is captured.
+struct Any { int v; Any(const int& r) : v(r) {} };
+struct AnyT { int v; template <class T> AnyT(const T& r) : v(r + 1) {} };
+int fn(int a) { return a; }
+int fv(int a, ...) { return a; }
+
+#define SIZE(...)                                                         \
+    do {                                                                  \
+        auto l = __VA_ARGS__;                                             \
+        r = r * 31 + static_cast<unsigned>(sizeof(l) * 100 + l());        \
+    } while (0)
+
+int run() {
+    unsigned r = 0;
+    constexpr int k = 5;
+    const int c = 7;
+    auto two = [](int a, const int& b) { return a + b; };
+    auto f = [](int a) { return a; };
+    auto gp = [](auto... a) { return (0 + ... + static_cast<int>(a)); };
+    int (*pv)(int, ...) = fv;
+    SIZE([=] { return f(c); });
+    SIZE([=] { return two(c, 1); });
+    SIZE([=] { return gp(k, c); });
+    SIZE([=] { return pv(k, c); });
+    SIZE([=] { return fn(c); });
+    SIZE([=] { return k == c; });
+    SIZE([=] { return (k, 1); });
+    SIZE([=] { return Any(k).v; });
+    SIZE([=] { return Any(c).v; });
+    SIZE([=] { return static_cast<Any>(k).v; });
+    SIZE([=] { return AnyT(k).v; });
+    SIZE([k] { return fn(k); });
+    SIZE([c] { return fn(c); });
+    SIZE([k] { return 1; });
+    SIZE([&k] { return fn(k); });
+    SIZE([=] { return [k] { return k; }(); });
+    SIZE([=] { return [=] { return f(k) + c; }(); });
+    SIZE([] { return k + c; });
+    SIZE([=] { const int& q = c; return q; });
+    SIZE([=] { return *&c; });
+    return static_cast<int>(r % 1000000);
+}

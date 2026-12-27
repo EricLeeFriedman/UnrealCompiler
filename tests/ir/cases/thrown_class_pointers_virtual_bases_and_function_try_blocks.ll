@@ -32,7 +32,7 @@ L0:
   %t0 = call ptr @"??0Diamond@@QEAA@XZ"(ptr %v41, i32 1)
   %t1 = getelementptr inbounds i8, ptr %v41, i64 24
   store i32 4, ptr %t1, align 4
-  %t2 = call ptr @"??0Diamond@@QEAA@AEBU0@@Z"(ptr %m0, ptr %v41, i32 1)
+  %t2 = call ptr @"??0Diamond@@QEAA@$$QEAU0@@Z"(ptr %m0, ptr %v41, i32 1)
   call void @_CxxThrowException(ptr %m0, ptr @"_TI4?AUDiamond@@")
   unreachable
 }
@@ -281,6 +281,49 @@ L2:
 }
 
 $"??0Diamond@@QEAA@XZ" = comdat any
+
+define linkonce_odr dso_local ptr @"??0Diamond@@QEAA@$$QEAU0@@Z"(ptr %this, ptr %other, i32 %is_most_derived) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %whole = icmp ne i32 %is_most_derived, 0
+  br i1 %whole, label %L1, label %L2
+L1:
+  %t0 = getelementptr inbounds i8, ptr %this, i64 16
+  store ptr @"??_8Diamond@@7B@", ptr %t0, align 8
+  %t1 = getelementptr inbounds i8, ptr %this, i64 32
+  %t2 = getelementptr inbounds i8, ptr %other, i64 16
+  %t3 = load ptr, ptr %t2, align 8
+  %t4 = getelementptr inbounds i8, ptr %t3, i64 4
+  %t5 = load i32, ptr %t4, align 4
+  %t6 = sext i32 %t5 to i64
+  %t7 = getelementptr inbounds i8, ptr %t2, i64 %t6
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t1, ptr align 4 %t7, i64 12, i1 false)
+  %t8 = getelementptr inbounds i8, ptr %this, i64 44
+  %t9 = getelementptr inbounds i8, ptr %other, i64 16
+  %t10 = load ptr, ptr %t9, align 8
+  %t11 = getelementptr inbounds i8, ptr %t10, i64 8
+  %t12 = load i32, ptr %t11, align 4
+  %t13 = sext i32 %t12 to i64
+  %t14 = getelementptr inbounds i8, ptr %t9, i64 %t13
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t8, ptr align 4 %t14, i64 4, i1 false)
+  br label %L2
+L2:
+  store ptr @"??_7Base@@6B@", ptr %this, align 8
+  %t15 = getelementptr inbounds i8, ptr %this, i64 8
+  %t16 = getelementptr inbounds i8, ptr %other, i64 8
+  %t17 = load i32, ptr %t16, align 4
+  store i32 %t17, ptr %t15, align 4
+  store ptr @"??_7Diamond@@6B@", ptr %this, align 8
+  %t18 = getelementptr inbounds i8, ptr %this, i64 24
+  %t19 = getelementptr inbounds i8, ptr %other, i64 24
+  %t20 = load i32, ptr %t19, align 4
+  store i32 %t20, ptr %t18, align 4
+  store ptr @"??_7Diamond@@6B@", ptr %this, align 8
+  ret ptr %this
+}
+
+$"??0Diamond@@QEAA@$$QEAU0@@Z" = comdat any
 
 define linkonce_odr dso_local void @"??1Base@@UEAA@XZ"(ptr %this) comdat {
 L0:

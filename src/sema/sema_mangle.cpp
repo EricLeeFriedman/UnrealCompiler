@@ -84,10 +84,13 @@ Str unnamed_type_name(Sema* s, u32 cls, u32 inst) {
     const u32 own = tag_key(s, cls);
     for (u32 x = d.next, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].next, ++steps) {
         const Decl& xd = p->decls.data[x];
-        if (xd.kind != DeclKind::Field && xd.kind != DeclKind::Var) continue;
+        // (Or a typedef of a pointer to it, "typedef struct { ... } *BP;". Not of an array: below.)
+        if (xd.kind != DeclKind::Field && xd.kind != DeclKind::Var && xd.kind != DeclKind::Typedef) continue;
         if (xd.name == 0 || xd.name >= kNameSpecial) continue;
         QualType type = decl_type(s, x, local ? inst : 0);
         if (type == 0 || is_unresolved(s, type)) continue;
+        // (A typedef of an array of it names nothing: a variable declared after does.)
+        if (xd.kind == DeclKind::Typedef && canonical_type(s, type).kind != TypeKind::Pointer) continue;
         // (Of it, or an array of it or a pointer to it: "struct { ... } Table[4];".)
         Type tc = canonical_type(s, type);
         while (tc.kind == TypeKind::Array || tc.kind == TypeKind::Pointer) tc = canonical_type(s, tc.a);
@@ -818,6 +821,7 @@ static u32 lambda_in_body_around(Sema* s, u32 body, u32 lambda) {
 }
 
 bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length, u32* at, bool with_type, u32 depth);
+static bool put_variable_name(Mangler* m, u32 var, u32 var_inst);
 
 // A union's value: "7", the union, the member that holds it, its value and "@" ("7TV@@i@0A@@"). Its
 // slot is the first member's, which is the only one a constant gives a value here: not written where
@@ -884,9 +888,19 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
             return true;
         }
         case TypeKind::Pointer: {
-            // A null one, "PEBD0A@". (An address is not written here.)
+            // A null one, "PEBD0A@", or a variable's address, "PEAHE?n@@3HA". (Of its elements and members it is not written here.)
             if (*at >= length) return false;
             const Value v = slots[(*at)++];
+            const u32 var = constant_address_of_variable(s, v);
+            const QualType var_type = var != 0 ? decl_type(s, var, 0) : 0;
+            const Type to = canonical_type(s, c.a);
+            const TypeKind var_kind = var_type != 0 ? canonical_type(s, var_type).kind : TypeKind::None;
+            const bool untyped = to.kind == TypeKind::Builtin && to.builtin == Builtin::Void && var_kind != TypeKind::Array && var_kind != TypeKind::Record;
+            if (var_type != 0 && (untyped || ((canonical(s, var_type) ^ canonical(s, c.a)) & ~kQualMask) == 0)) {
+                if (with_type && !put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
+                put(m, 'E');
+                return put_variable_name(m, var, 0);
+            }
             if (v.object != 0 || v.bits != 0) return false;
             if (with_type && !put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
             put(m, str_lit("0A@"));
@@ -953,6 +967,37 @@ static bool put_variable_name(Mangler* m, u32 var, u32 var_inst) {
     return ok;
 }
 
+// An array type on its own, "S<int[3]>": "$$BY", how many bounds it has, each bound, the element, with "$$C" and its qualifiers
+// before one that has them (unless they are left out, as "typeid" does).
+static bool put_array_type(Mangler* m, QualType q, bool qualified) {
+    Sema* s = m->s;
+    u64 bounds[8] = {};
+    u32 count = 0;
+    QualType element = q;
+    u32 quals = 0;
+    for (;;) {
+        const Type ec = type_of(s, element);
+        if (ec.kind != TypeKind::Array) break;
+        // (Only the first bound can be left out: "T[]", written as a bound of 0.)
+        if (count == 8 || ((ec.flags & kTypeIncomplete) && count != 0)) return false;
+        quals |= qt_quals(element);
+        bounds[count++] = (ec.flags & kTypeIncomplete) ? 0 : ec.b;
+        element = canonical(s, ec.a);
+    }
+    quals |= qt_quals(element);
+    put(m, str_lit("$$BY"));
+    put_number(m, count);
+    for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
+    // (A pointer says its own in its letter: "$$BY02QEAH".)
+    const TypeKind of = type_of(s, element).kind;
+    if (of == TypeKind::Pointer || of == TypeKind::MemberPointer) return put_type(m, qualified ? element | quals : element & ~kQualMask, false);
+    if (qualified && (quals & (kQualConst | kQualVolatile))) {
+        put(m, str_lit("$$C"));
+        put(m, qualifier_code(quals));
+    }
+    return put_type(m, element & ~kQualMask, false);
+}
+
 bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
     Sema* s = m->s;
     if (depth > 8) return false;
@@ -962,26 +1007,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
             QualType q = canonical(s, arg.type);
             TypeKind kind = type_of(s, q).kind;
             if (kind == TypeKind::Array) {
-                // An array: "$$BY", how many bounds it has, each bound, the element, with
-                // "$$C" and its qualifiers before one that has them.
-                u64 bounds[8] = {};
-                u32 count = 0;
-                QualType element = q;
-                u32 quals = 0;
-                for (;;) {
-                    const Type ec = type_of(s, element);
-                    if (ec.kind != TypeKind::Array) break;
-                    // (Only the first bound can be left out: "T[]", written as a bound of 0.)
-                    if (count == 8 || ((ec.flags & kTypeIncomplete) && count != 0)) return false;
-                    quals |= qt_quals(element);
-                    bounds[count++] = (ec.flags & kTypeIncomplete) ? 0 : ec.b;
-                    element = canonical(s, ec.a);
-                }
-                quals |= qt_quals(element);
-                put(m, str_lit("$$BY"));
-                put_number(m, count);
-                for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
-                return put_array_element(m, element, quals);
+                return put_array_type(m, q, true);
             }
             if (kind == TypeKind::Function) {
                 // A function type, "TFunctionRef<void (int)>": "$$A6" and the function. One
@@ -999,7 +1025,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 }
                 return put_function(m, fc, false, 0, false, true);
             }
-            bool pointer = kind == TypeKind::Pointer || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
+            bool pointer = kind == TypeKind::Pointer || kind == TypeKind::MemberPointer || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
             if (!pointer && (qt_quals(q) & (kQualConst | kQualVolatile))) {
                 put(m, str_lit("$$C"));
                 put(m, qualifier_code(qt_quals(q)));
@@ -1201,8 +1227,10 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
             }
             if ((vt.kind == TypeKind::Pointer && arg.value == 0) || (vt.kind == TypeKind::Builtin && vt.builtin == Builtin::NullPtr && !m->auto_value)) {
                 // A null pointer, as "std::enable_if_t<...>* = nullptr" is given, or the
-                // std::nullptr_t one is ("enable_if_t<..., std::nullptr_t> = nullptr"): zero.
-                put(m, str_lit("$0A@"));
+                // std::nullptr_t one is ("enable_if_t<..., std::nullptr_t> = nullptr"): zero. (For a parameter declared "auto" "$M" and its type first.)
+                put(m, m->auto_value ? str_lit("$M") : str_lit("$"));
+                if (m->auto_value && !put_type(m, canonical(s, arg.type) & ~kQualMask, false)) return false;
+                put(m, str_lit("0A@"));
                 return true;
             }
             if (vt.kind == TypeKind::MemberPointer && arg.reserved == 0) {
@@ -1683,9 +1711,18 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false, u32
         for (u32 param = p->nodes.data[lambda].ref, i = 0; param != 0 && i < p->nodes.data[lambda].op && !bound; param = p->decls.data[param].next, ++i) bound = param == first;
         for (u32 i = 0; i < own_count && !bound; ++i) bound = own[i] == first;
     }
+    // (Or its instance for one element of an expansion that repeats the lambda: named by that too, so that each has a name.)
+    bool of_element = false;
+    const u32 element_params = inst != 0 ? s->insts.data[inst].call_params : 0;
+    if (element_params != 0) {
+        u32 packs[8] = {};
+        const u32 pack_total = lambda_unexpanded_packs(s, lambda, packs, 8);
+        const u32 bind_count = s->insts.data[inst].bind_count;
+        for (u32 i = 0; i < pack_total && !of_element; ++i) of_element = packs[i] == s->call_params.data[element_params - 1 + bind_count - 1];
+    }
     if (is_generic && !generic && !bound) return false;
     const u32 call = inst;
-    if (bound) {
+    if (bound || of_element) {
         put(m, str_lit("??$?R"));
         const Inst in = s->insts.data[inst];
         // (A template's arguments have names and types numbered of their own.)
@@ -1695,10 +1732,11 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false, u32
         for (u32 pass = 0; pass < 2; ++pass) {
             // Those written, "[]<class T>", then what each "auto" is.
             for (u32 k = 0; k < in.bind_count; ++k) {
-                const u32 param = s->call_params.data[params - 1 + k];
+                const u32 param = s->call_params.data[in.call_params - 1 + k];
                 if ((p->decls.data[param].kind == DeclKind::Param) != (pass == 1)) continue;
                 TArg arg = s->targs.data[in.first_bind + k];
-                if (pass == 1 && names_auto(s, param)) arg = auto_argument(s, param, arg);
+                if (pass == 1 && (p->decls.data[param].flags & kDeclPack) && arg.kind == ArgKind::Type) arg.type = canonical(s, arg.type);
+                else if (pass == 1 && names_auto(s, param)) arg = auto_argument(s, param, arg);
                 else if (pass == 1) continue;
                 if (!put_template_arg(m, arg, 0)) return false;
             }
@@ -2017,7 +2055,8 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             std::memmove(text, text + 1, end - at - 1);
             arena_reset_to(m->out, end - 1);
             if (mc.kind == TypeKind::Array) return put_array_pointed(m, member, true);
-            if (!function) return put_type(m, member & ~kQualMask, false);
+            // (A pointer says its own qualifiers again, in its letter: "int* const S::*" is "PERS@@QEAH".)
+            if (!function) return put_type(m, mc.kind == TypeKind::Pointer || mc.kind == TypeKind::MemberPointer ? member : member & ~kQualMask, false);
             put(m, 'E');
             // (A reference qualifier, "void (C::*)() const&": 'G' for &, 'H' for &&, before how "this" is qualified.)
             if (mc.flags & kTypeRefLValue) put(m, 'G');
@@ -3491,7 +3530,15 @@ bool sema_mangle_type(Sema* s, QualType type, Arena* out, bool unmarked) {
     m.out = out;
     m.unmarked = unmarked;
     u64 start = out->pos;
-    if (!put_type(&m, canonical(s, type), false) || out->pos == start) {
+    // (An array or a function type itself, "typeid(int[3])": as a template's argument, the array's elements without their qualifiers.)
+    const TypeKind kind = canonical_type(s, type).kind;
+    TArg alone = {};
+    alone.kind = ArgKind::Type;
+    alone.type = type;
+    const bool ok = kind == TypeKind::Array      ? put_array_type(&m, canonical(s, type), false)
+                    : kind == TypeKind::Function ? put_template_arg(&m, alone, 0)
+                                                 : put_type(&m, canonical(s, type), false);
+    if (!ok || out->pos == start) {
         out->pos = start;
         return false;
     }
@@ -3734,7 +3781,9 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out, Mangler* wi
     if (c_linkage && (d.name == 0 || d.name >= kNameSpecial)) c_linkage = false;
     // (A member of a class written inside extern "C" { }: its name has C++ linkage, [dcl.link].)
     if (c_linkage && p->scopes.data[d.scope].kind == ScopeKind::Class) c_linkage = false;
-    if (c_linkage && (!internal || p->lang_c)) {
+    if (p->lang_c && d.kind == DeclKind::Function && expr_says_overloadable(s, decl)) {
+        // (__attribute__((overloadable)): C++'s overloading and names, which are not done in C.)
+    } else if (c_linkage && (!internal || p->lang_c)) {
         // C linkage: the name itself. (In C, a static function's too, as clang names it: the
         // file has one function of each name.)
         // (One declared in a block, "extern void abort(void);" in main: the namespace's.)
@@ -3774,6 +3823,9 @@ bool sema_mangle(Sema* s, u32 decl, u32 inst, Arena* out) {
         return true;
     }
     u64 start = out->pos;
+    // (Beside one that differs only in "pass_object_size", which clang names apart and we do not:
+    // no name, so that neither is generated or called.)
+    if (s->p->decls.data[decl].kind == DeclKind::Function && object_size_twin(s, decl)) return false;
     if (!mangle_uncached(s, decl, inst, out, nullptr)) return false;
     u32 len = static_cast<u32>(out->pos - start);
     u64 at = s->mangled_text.count;

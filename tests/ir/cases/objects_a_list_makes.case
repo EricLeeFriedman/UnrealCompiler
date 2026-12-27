@@ -1,0 +1,76 @@
+// Objects that braces make: static ones of a class whose only fitting constructor takes a std::initializer_list, elements
+// that hold one, those a reference to an array or to an aggregate is bound to, and a number in several braces.
+namespace std {
+using size_t = decltype(sizeof(0));
+template <class E> class initializer_list {
+    const E* first;
+    const E* last;
+
+public:
+    constexpr initializer_list() noexcept : first(nullptr), last(nullptr) {}
+    constexpr size_t size() const noexcept { return static_cast<size_t>(last - first); }
+    constexpr const E* begin() const noexcept { return first; }
+    constexpr const E* end() const noexcept { return last; }
+};
+}  // namespace std
+
+struct Values {
+    int sum;
+    Values(std::initializer_list<int> list) : sum(7) {
+        for (int v : list) sum += v;
+    }
+};
+struct Holds { Values v; int n; };
+struct Text {
+    int length;
+    Text(const char* s) : length(0) {
+        while (s[length] != 0) ++length;
+    }
+};
+struct Plain { int v; long long w; };
+struct Pair { int a; int b; Pair() : a(3), b(4) {} Pair(int x, int y) : a(x), b(y) {} };
+
+Values at_file[2]{};
+Holds holds_at_file{};
+
+static int statics() {
+    static Values one{};
+    static Values two[2]{};
+    static Holds three{};
+    static Holds four[2] = {{{1}, 2}};
+    return one.sum == 7 && two[0].sum == 7 && two[1].sum == 7 && three.v.sum == 7 && three.n == 0 && four[0].v.sum == 8 && four[1].v.sum == 7 && four[1].n == 0;
+}
+
+static int elements() {
+    Holds left[3] = {{{5}, 1}};
+    Holds* made = new Holds[2]{{{1, 2}, 3}};
+    const int sum = left[0].v.sum * 100 + left[1].v.sum * 10 + left[2].v.sum + made[0].v.sum + made[1].v.sum;
+    delete[] made;
+    return sum == 1200 + 70 + 7 + 10 + 7;
+}
+
+static int references() {
+    const Text(&one)[1] = {"four"};
+    const Pair(&none)[2] = {};
+    const Pair(&some)[2] = {{1, 2}};
+    const Plain& designated = {.w = 3};
+    const int(&numbers)[3] = {5};
+    int own[2] = {8, 9};
+    int(&same)[2] = {own};
+    same[1] = 10;
+    return one[0].length == 4 && none[1].a == 3 && none[0].b == 4 && some[0].b == 2 && some[1].a == 3 && designated.v == 0 && designated.w == 3 && numbers[0] == 5 &&
+           numbers[2] == 0 && own[1] == 10;
+}
+
+static int numbers(int n) {
+    int in_braces[3] = {{{n}}, {n}, n};
+    return in_braces[0] == n && in_braces[1] == n && in_braces[2] == n;
+}
+
+int run() {
+    if (at_file[0].sum != 7 || at_file[1].sum != 7 || holds_at_file.v.sum != 7) return 1;
+    if (!statics()) return 2;
+    if (!elements()) return 3;
+    if (!references()) return 4;
+    return numbers(6) ? 0 : 5;
+}

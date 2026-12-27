@@ -1,0 +1,59 @@
+// What a requires-expression says of expressions with the types it is given, each answer one bit of a number.
+struct S { int m; operator int() const; bool operator==(const S&) const = default; };
+struct D : S { };
+struct N { N(int); N(const N&) = delete; };
+struct M { M(M&&); M& operator=(M&&); M(int, int); };
+struct Pc { operator char*() const; Pc& operator=(int); Pc(const char*); };
+struct Ab { virtual void f() = 0; };
+struct Ag { int a; char b; };
+struct Pt { S* operator->(); };
+enum E { e0 };
+enum class Ec { a };
+template <class T> void take(T);
+template <class T> concept A0 = requires(T a, const T t, int n) { new T[3]; };
+template <class T> concept A1 = requires(T a, const T t, int n) { new T[3]{}; };
+template <class T> concept A2 = requires(T a, const T t, int n) { T(a); };
+template <class T> concept A3 = requires(T a, const T t, int n) { a.~T(); };
+template <class T> concept A4 = requires(T a, const T t, int n) { t ? 1 : 2; };
+template <class T> concept A5 = requires(T a, const T t, int n) { true ? a : 1; };
+template <class T> concept A6 = requires(T a, const T t, int n) { t->m; };
+template <class T> concept A7 = requires(T a, const T t, int n) { new T[n]; };
+template <class T, class U> concept B0 = requires(T t, U u, void (*f)(T), int n) { new T[2]{u}; };
+template <class T, class U> concept B1 = requires(T t, U u, void (*f)(T), int n) { new T[n]{u}; };
+template <class T, class U> concept B2 = requires(T t, U u, void (*f)(T), int n) { T{u}; };
+template <class T, class U> concept B3 = requires(T t, U u, void (*f)(T), int n) { take<T>({u}); };
+template <class T, class U> concept B4 = requires(T t, U u, void (*f)(T), int n) { take<T>({u, u}); };
+template <class T, class U> concept B5 = requires(T t, U u, void (*f)(T), int n) { [](T) {}(u); };
+template <class T, class U> concept B6 = requires(T t, U u, void (*f)(T), int n) { f(u); };
+template <class T, class U> concept B7 = requires(T t, U u, void (*f)(T), int n) { t = u; };
+template <class T, class U> concept B8 = requires(T t, U u, void (*f)(T), int n) { t = {u}; };
+template <class T, class U> concept B9 = requires(T t, U u, void (*f)(T), int n) { t = {u, u}; };
+template <class T, class U> concept B10 = requires(T t, U u, void (*f)(T), int n) { t == u; };
+template <class T, class U> concept B11 = requires(T t, U u, void (*f)(T), int n) { &t == &u; };
+template <class T, class U> concept B12 = requires(T t, U u, void (*f)(T), int n) { t ? u : t; };
+template <class T, class U> concept B13 = requires(T t, U u, void (*f)(T), int n) { static_cast<T&>(u); };
+template <class T, class U> concept B14 = requires(T t, U u, void (*f)(T), int n) { static_cast<T&&>(u); };
+template <class T, class U> concept B15 = requires(T t, U u, void (*f)(T), int n) { reinterpret_cast<T&>(u); };
+template <class T> constexpr unsigned long long one = (A0<T> ? 1ull : 0) | (A1<T> ? 2ull : 0) | (A2<T> ? 4ull : 0) | (A3<T> ? 8ull : 0) | (A4<T> ? 16ull : 0) | (A5<T> ? 32ull : 0) | (A6<T> ? 64ull : 0) | (A7<T> ? 128ull : 0);
+template <class T, class U> constexpr unsigned long long two = (B0<T, U> ? 1ull : 0) | (B1<T, U> ? 2ull : 0) | (B2<T, U> ? 4ull : 0) | (B3<T, U> ? 8ull : 0) | (B4<T, U> ? 16ull : 0) | (B5<T, U> ? 32ull : 0) | (B6<T, U> ? 64ull : 0) | (B7<T, U> ? 128ull : 0) | (B8<T, U> ? 256ull : 0) | (B9<T, U> ? 512ull : 0) | (B10<T, U> ? 1024ull : 0) | (B11<T, U> ? 2048ull : 0) | (B12<T, U> ? 4096ull : 0) | (B13<T, U> ? 8192ull : 0) | (B14<T, U> ? 16384ull : 0) | (B15<T, U> ? 32768ull : 0);
+constexpr unsigned long long mix(unsigned long long a, unsigned long long b) { return (a ^ b) * 1099511628211ull; }
+template <class... T> constexpr unsigned long long ones() { unsigned long long h = 14695981039346656037ull; ((h = mix(h, one<T>)), ...); return h; }
+template <class T, class... U> constexpr unsigned long long twos() { unsigned long long h = 14695981039346656037ull; ((h = mix(h, two<T, U>)), ...); return h; }
+template <class T> constexpr unsigned long long row = twos<T, int, double, E, Ec, int*, char*, S, D, N, Pc, Ag, const S, const char[3]>();
+template <class... T> constexpr unsigned long long rows() { unsigned long long h = 14695981039346656037ull; ((h = mix(h, row<T>)), ...); return h; }
+constexpr unsigned long long va = ones<int, double, int*, E, Ec, S, D, const S, N, M, Pc, Ab, Ag, Pt>();
+constexpr unsigned long long vb = ones<void, int&, const S&, int&&, int[3], int()>();
+constexpr unsigned long long vc = rows<int, double, bool, E, Ec>();
+constexpr unsigned long long vd = rows<int*, const int*, char*, void*>();
+constexpr unsigned long long ve = rows<S, D, N, M, Pc, Ag>();
+constexpr unsigned long long vf = (__is_assignable(N&, int) ? 1 : 0) | (__is_assignable(Pc&, const char*) ? 2 : 0) | (__is_assignable(N&, const N&) ? 4 : 0) | (__is_assignable(const N&, int) ? 8 : 0) | (__is_assignable(N, int) ? 16 : 0);
+int run() {
+    int bad = 0;
+    if (va != 7605636712576281716ull) bad |= 1;
+    if (vb != 6176948156074053762ull) bad |= 2;
+    if (vc != 6652985623756516650ull) bad |= 4;
+    if (vd != 6141671025894115736ull) bad |= 8;
+    if (ve != 484029944075956493ull) bad |= 16;
+    if (vf != 23ull) bad |= 32;
+    return bad;
+}

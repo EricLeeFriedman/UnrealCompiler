@@ -1,0 +1,47 @@
+// lambdas_with_captures_in_a_generic_lambda: a lambda with captures, written in a generic lambda, has a parameter of that one's type
+// "A" in each call of it, the one generated first and those after, whether or not its body says anything of that parameter.
+struct V {
+    double x;
+    double y;
+};
+int sum = 0;
+template <class T, class F> void with_one(F f) {
+    T t{};
+    f(t);
+}
+template <class F> void number_first(F f) {
+    f(int{});
+    f(V{});
+}
+template <class F> void class_first(F f) {
+    f(V{});
+    f(int{});
+    f(short{});
+}
+void passed_on(int k) {
+    auto outer = [k]<typename A>(A) { with_one<A>([k](const A& a) { sum += k; }); };
+    number_first(outer);
+}
+void passed_on_again(int k) {
+    auto outer = [k]<typename A>(A) { with_one<A>([k](const A& a) { sum += k; }); };
+    class_first(outer);
+}
+void called(int k) {
+    auto outer = [k]<typename A>(A) {
+        auto inner = [k](const A& a) { sum += k; };
+        A t{};
+        inner(t);
+    };
+    number_first(outer);
+}
+void named(int k) {
+    auto outer = [k]<typename A>(A) { with_one<A>([k](const A& a) { sum += k + static_cast<int>(sizeof(a)); }); };
+    number_first(outer);
+}
+int run() {
+    passed_on(100);
+    passed_on_again(1000);
+    called(10000);
+    named(100000);
+    return sum;
+}

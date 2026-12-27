@@ -224,10 +224,11 @@ enum class NodeKind : u8 {
                    // child. 1: "typename T::X;", the type's tokens are [tok, extra). 2: "{ e } ->
                    // C<A>;", the child is e and the constraint's tokens are [ref, extra), none if
                    // ref is 0. 3: "requires e;", the child must be true. `reserved` has
-                   // kRequirementNoexcept for "{ e } noexcept".
+                   // kRequirementNoexcept for "{ e } noexcept", and kRequirementNamed
+                   // for "__if_exists (e)", which asks only whether there is such a member.
 };
 
-enum : u8 { kRequirementNoexcept = 1 };
+enum : u8 { kRequirementNoexcept = 1, kRequirementNamed = 2 };
 
 struct Node {
     NodeKind kind;
@@ -320,6 +321,15 @@ struct NameRival {
 };
 UC_ASSERT_PLAIN_DATA(NameRival);
 
+// A class written with "class" or "struct" (`tok`), for -Wmismatched-tags: the declaration it is (`decl`), and whether it is
+// the one with the body (1), one that declares it (2) or one that only names it (0).
+struct TagUse {
+    u32 tok;
+    u32 decl;
+    u32 defines;
+};
+UC_ASSERT_PLAIN_DATA(TagUse);
+
 // An unqualified name written in a class with a base the parser cannot look in (kScopeUnseenMember) and found further out, or in no
 // scope: "g" in "struct Mix<Base> : Base {}; struct D : Mix<Base> { int f() { return g(); } };" with a g() of the namespace's. Semantic
 // analysis looks in the class of scope `cls`, and in those around it, first.
@@ -408,6 +418,7 @@ enum : u32 {
     kSyntaxPure = 1 << 1,      // "= 0"
     kSyntaxOverride = 1 << 2,  // override
     kSyntaxFinal = 1 << 6,     // final, sealed
+    kSyntaxRepeated = 1 << 9,  // one of the two written twice
     kSyntaxHandler = 1 << 8,   // Var: a handler's, "catch (int a[3])", whose type is adjusted as a parameter's is
     kSyntaxImplicitC = 1 << 7, // Function: declared by a call: in C of a name never declared, "int f()",
                                // or of "__builtin_<f>", with c_library_signature(extra >> 8 - 1)
@@ -499,6 +510,7 @@ UC_ASSERT_PLAIN_DATA(PackChange);
 struct DiagChange {
     u32 tok;
     u64 off;
+    u64 off_more;
 };
 UC_ASSERT_PLAIN_DATA(DiagChange);
 
@@ -549,6 +561,8 @@ struct Parser {
     Array<StaticAssertNote> static_asserts;
     Array<u32> skipped_groups;      // the first tokens, "(", of the __if_exists and __if_not_exists whose groups were stepped over
     Array<NameRival> rivals;
+    Array<TagUse> tag_uses;
+    Array<u32> trait_nodes;         // the TypeTrait nodes read to their ")"; `op` is how many operands each has, 0xFFFF with a "..."
     Array<u32> virtual_names;       // the names of functions written "virtual", each as often as it is
     Array<u32> typedefs;            // every declaration that is a Typedef or an AliasTemplate, in order
     Array<OutsideName> outside_names;
@@ -567,7 +581,7 @@ struct Parser {
                                     //   its Node (0 if it was only parsed while looking ahead)
     HashMap<u32, u32> requires_clauses;  // a requires-clause's "requires" token to its expression's Node
     HashMap<u32, u32> requires_ends;     // the token after a requires-clause with a lambda in it to its "requires" token
-    bool cxx_designator_chains;     // a C++ list has a chain of designators, ".a.b = 1" (a clang extension)
+    bool cxx_designator_chains;     // a C++ list has a chain of designators, ".a.b = 1", a range or several "[n] =" (clang extensions)
     HashMap<u32, u32> decltypes;    // a decl-specifier's "decltype" token to its operand's Node
     HashMap<u32, u32> knr_lists;    // in C, an identifier list's "(" to the function it declares,
                                     //   "f(a, b) int a; char* b; {...}": its parameters' types are theirs
@@ -587,6 +601,8 @@ struct Parser {
     u64 diag_off;                   // the same after the tokens taken so far, and what pushes kept
     u32 diag_depth;
     u64 diag_stack[32];
+    u64 diag_off_more;              // the same of the second word (kMore bits)
+    u64 diag_stack_more[32];
     Array<PackChange> optimize_changes; // #pragma clang optimize off and MSVC's optimize("", off), in token order: 1, functions
                                     //   defined after it are not optimized (bit 0 clang's, bit 1 MSVC's)
     u32 optimize_off;               // the same after the tokens taken so far
@@ -622,6 +638,12 @@ struct Parser {
     u32 tentative;      // > 0: looking ahead; nothing is declared and errors only fail the attempt
     u32 property_clause;  // the "property" token of the last __declspec(property(...)) stepped over, or 0
     u32 has_properties;   // whether the program has a __declspec(property(...)) at all
+    u32 unknown_attributes[64];  // the names in "[[ ]]" that are no attribute clang knows, the first of them
+    u32 unknown_attribute_count;
+    u32 extra_qualified[64];  // "void C::f();" in C itself: the names, the first of them
+    u32 extra_qualified_count;
+    u32 declares_nothing[64];  // "int;", "typedef struct A {};": the first tokens, the first of them
+    u32 declares_nothing_count;
     u32 has_reference_parameters;  // ... a template parameter that is a reference, "template <const int& R>"
     u32 longest_text;   // no string literal of the program has more characters than this (with the adjacent ones it is written in)
     u32 c_linkage;      // > 0: inside extern "C" (in C, everywhere)
@@ -698,14 +720,24 @@ Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullpt
 // The same line for one function that has a body, whatever it is inside.
 Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);
 
+// Calls `annotate` for each expression in the initializer of `decl`, a variable, a member or a parameter, as parse_print_body does for those
+// of a body. Nothing is written.
+void parse_visit_initializer(Parser* p, u32 decl, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);
+
 // "file:line" of a token, for messages.
 void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);
 // The same, but for a token that a macro's body has, where the macro was used: what a debugger steps to.
 void parse_token_use(Parser* p, u32 tok, Str* file, u32* line);
 // The file alone (`near`: pp_presumed_file's).
+// Where token `tok` is written; for one of a macro's expansion where the use of the macro ends, which is where __LINE__ and
+// __builtin_LINE() have it.
+u32 parse_token_use_end(const Parser* p, u32 tok);
+// Whether the token of a macro's expansion is written among the arguments of the macro's use.
+bool parse_token_is_argument(const Parser* p, u32 tok);
 Str parse_token_use_file(const Parser* p, u32 tok, u32* near);
 // The warnings #pragma diagnostic / #pragma warning have turned off at token `tok`, as kWarn bits.
 u64 parse_warnings_off_at(const Parser* p, u32 tok);
+u64 parse_more_warnings_off_at(const Parser* p, u32 tok);
 
 // Whether a function defined at token `tok` is one "#pragma clang optimize off" (Unreal's UE_DISABLE_OPTIMIZATION) or
 // "#pragma optimize("", off)" says not to optimize.

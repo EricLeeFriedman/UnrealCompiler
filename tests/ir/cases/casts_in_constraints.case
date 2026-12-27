@@ -1,0 +1,23 @@
+// A cast in a constraint is held to the rules of casts: "T(x)" of a reference is "(T)x", and
+// an operator that does not take its operands makes the constraint false, no error.
+struct B { int b; };
+struct D : B {};
+struct N { N(int); int n; };
+struct R { operator B&(); };
+struct X { explicit operator B(); explicit operator int(); };
+template<class T> T&& make() noexcept;
+template<class T> concept Below = T(-1) < T(0);
+template<class T> concept Made = requires { T(-1); };
+template<class T, class U> concept Called = requires(U (*f)()) { T(f()); };
+template<class T, class U> concept Written = requires(U (*f)()) { (T)f(); };
+template<class T, class U> concept Static = requires(U& u) { static_cast<T>(u); };
+template<class T, class U> concept Again = requires(U (*f)()) { reinterpret_cast<T>(f()); };
+extern "C" {
+extern const int below[] = {Below<int>, Below<unsigned>, Below<int&>, Below<const int&>, Below<void>, Below<B>, Below<N>};
+extern const int made[] = {Made<int&>, Made<int&&>, Made<const int&>, Made<N>, Made<B*>, Made<N&&>};
+extern const int called[] = {Called<B&, D>, Called<const B&, D>, Called<B&&, D>, Called<N&&, int>, Called<N&, int>, Called<B&&, R>, Called<B&, R>, Called<B&&, X>, Called<int&&, X>, Called<void, X>};
+extern const int written[] = {Written<int&, long long>, Written<int&&, long long>, Written<N&&, long long>, Written<int (&&)[2], int>};
+extern const int stat[] = {Static<B&&, X>, Static<B&, X>, Static<B&&, R>, Static<N&&, int>, Static<N&, int>};
+extern const int again[] = {Again<int&&, int>, Again<int&, int>, Again<long long, decltype(nullptr)>, Again<int, decltype(nullptr)>};
+}
+int run() { return below[0] + made[3] + called[1] - 3; }

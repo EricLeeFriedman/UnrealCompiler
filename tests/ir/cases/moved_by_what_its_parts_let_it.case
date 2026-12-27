@@ -1,0 +1,50 @@
+// Whether a class is copied, moved and assigned trivially, or at all, where a union in it, a defaulted function or a template beside them
+// decides which of its functions is chosen.
+struct Tag {};
+struct MoveOnly { int i; MoveOnly() = default; MoveOnly(const MoveOnly&) = delete; MoveOnly(MoveOnly&&) = default; MoveOnly& operator=(MoveOnly&&) = default; };
+// Copied by its bytes, moved by a function; and one that is not moved at all.
+struct WritesMove { int i; WritesMove() = default; WritesMove(const WritesMove&) = default; WritesMove(WritesMove&& o) : i(o.i) {} WritesMove& operator=(const WritesMove&) = default; WritesMove& operator=(WritesMove&& o) { i = o.i; return *this; } };
+struct NoMove { int i; NoMove() = default; NoMove(const NoMove&) = default; NoMove(NoMove&&) = delete; NoMove& operator=(const NoMove&) = default; NoMove& operator=(NoMove&&) = delete; };
+struct NoCopyAssign { int i; NoCopyAssign() = default; NoCopyAssign& operator=(const NoCopyAssign&) = delete; };
+struct WritesCopy { int i; WritesCopy() = default; WritesCopy(const WritesCopy& o) : i(o.i) {} WritesCopy(WritesCopy&&) = default; WritesCopy& operator=(const WritesCopy& o) { i = o.i; return *this; } WritesCopy& operator=(WritesCopy&&) = default; };
+
+// A constructor template that an object of the class would have to be made a Tag for, and one that takes any lvalue.
+template <class T> struct Tagged { T value; Tagged(); template <class... A> explicit Tagged(Tag, A&&...); };
+template <class T> struct Takes { T value; Takes(); template <class A> Takes(A&&); };
+template <class T> struct Copies : T { Copies() = default; Copies(const Copies&) : T() {} Copies(Copies&&) = default; };
+// A union, whose move is left out where its member's is not trivial.
+template <class T> struct Maybe { union { char none; T value; }; bool any; constexpr Maybe() : none(0), any(false) {} };
+template <class T> struct Defaults : T { Defaults() = default; Defaults& operator=(const Defaults&) = default; Defaults& operator=(Defaults&&) = default; };
+template <class T> struct Assigns { T value; template <class U> Assigns& operator=(U&&); };
+
+template <class T> constexpr int moves = __is_trivially_constructible(T, T) ? 2 : __is_constructible(T, T) ? 1 : 0;
+template <class T> constexpr int copies = __is_trivially_constructible(T, const T&) ? 2 : __is_constructible(T, const T&) ? 1 : 0;
+template <class T> constexpr int from_lvalue = __is_trivially_constructible(T, T&) ? 2 : __is_constructible(T, T&) ? 1 : 0;
+template <class T> constexpr int move_assigns = __is_trivially_assignable(T&, T) ? 2 : __is_assignable(T&, T) ? 1 : 0;
+template <class T> constexpr int copy_assigns = __is_trivially_assignable(T&, const T&) ? 2 : __is_assignable(T&, const T&) ? 1 : 0;
+template <class T> constexpr int assigns_lvalue = __is_trivially_assignable(T&, T&) ? 2 : __is_assignable(T&, T&) ? 1 : 0;
+
+int run() {
+    int wrong = 0;
+    wrong += moves<Tagged<MoveOnly>> != 2;
+    wrong += copies<Tagged<MoveOnly>> != 0;
+    wrong += moves<Copies<Tagged<MoveOnly>>> != 2;
+    wrong += moves<Takes<MoveOnly>> != 2;
+    wrong += copies<Takes<int>> != 2;
+    wrong += from_lvalue<Takes<int>> != 1;
+    wrong += from_lvalue<Tagged<int>> != 2;
+    wrong += move_assigns<Maybe<WritesMove>> != 2;
+    wrong += moves<Maybe<WritesMove>> != 2;
+    wrong += move_assigns<Maybe<NoMove>> != 2;
+    wrong += move_assigns<Maybe<WritesCopy>> != 2;
+    wrong += copy_assigns<Maybe<WritesCopy>> != 0;
+    wrong += move_assigns<Maybe<NoCopyAssign>> != 0;
+    wrong += move_assigns<Defaults<Maybe<WritesMove>>> != 2;
+    wrong += move_assigns<Defaults<Maybe<NoMove>>> != 2;
+    wrong += move_assigns<Defaults<Maybe<NoCopyAssign>>> != 0;
+    wrong += copy_assigns<Defaults<Maybe<WritesCopy>>> != 0;
+    wrong += move_assigns<Assigns<NoMove>> != 1;
+    wrong += assigns_lvalue<Assigns<WritesMove>> != 1;
+    wrong += copy_assigns<Assigns<WritesMove>> != 2;
+    return wrong;
+}

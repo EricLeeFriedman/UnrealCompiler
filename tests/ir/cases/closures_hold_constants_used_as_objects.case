@@ -1,0 +1,347 @@
+// What closures hold of the constants around them, as their sizes tell: one
+// that an object is made from, that a reference is bound to or that is thrown
+// away is captured. In a lambda with "auto" parameters clang decides where it
+// is written, and captures what an expression that depends on them names, read
+// or not.
+enum E { E1 = 3 };
+int glob = 2;
+int nonc() { return glob; }
+template <class T> T &&mv(T &t) { return static_cast<T &&>(t); }
+struct Any {
+  int v;
+  Any(const int &r) : v(r) {}
+};
+struct ByV {
+  int v;
+  ByV(int r) : v(r) {}
+};
+struct Two {
+  int v;
+  Two(const int &a, int b) : v(a + b) {}
+};
+struct Ag {
+  int a;
+  const int &b;
+};
+int fr(const int &a) { return a; }
+int fv(int a) { return a; }
+template <class T> int ft(const T &a) { return a; }
+template <class T> int fw(T a) { return a; }
+template <class... T> int fp(const T &...a) { return (0 + ... + a); }
+int va(int, ...) { return 1; }
+struct AgA {
+  int a;
+  Any b;
+};
+struct AgR {
+  const int &a;
+};
+struct AgN {
+  Ag g;
+  int z;
+};
+struct AgB : Ag {
+  int z;
+};
+struct Mt {
+  template <class T> Mt(const T &t) : v(t + 1) {}
+  int v;
+};
+Any ra(const Any &a) { return a; }
+int ga(Any a) { return a.v; }
+int gg(Ag g) { return g.a + g.b; }
+int gr(AgR g) { return g.a; }
+int gl(const int (&a)[2]) { return a[0] + a[1]; }
+struct Mb {
+  Any q;
+  Mb(int x) : q(x) {}
+};
+#define NAMES                                                                  \
+  constexpr int k = 5;                                                         \
+  const int c = 7;                                                             \
+  const int r = nonc();                                                        \
+  constexpr E e = E1;                                                          \
+  const bool b = true;                                                         \
+  const long long L = 1ll << 40;                                               \
+  constexpr double d = 2.5;                                                    \
+  const float f = 1.5f;                                                        \
+  const char *const s = "x";                                                   \
+  const int arr[2] = {1, 2};                                                   \
+  constexpr int ca[3] = {1, 2, 3};                                             \
+  const volatile int vc = 4;                                                   \
+  unsigned sum = 0;
+#define SIZE(...)                                                              \
+  {                                                                            \
+    auto l = __VA_ARGS__;                                                      \
+    sum = sum * 31 + static_cast<unsigned>(sizeof(l) * 1000 + (int)l());       \
+  }
+#define SIZE_AUTO(...)                                                         \
+  {                                                                            \
+    auto l = __VA_ARGS__;                                                      \
+    sum = sum * 31 + static_cast<unsigned>(sizeof(l) * 1000 + (int)l(1));      \
+  }
+unsigned objects0() {
+  NAMES
+  SIZE([=] {
+    Ag g{k, c};
+    return g.a + g.b;
+  })
+  SIZE([=] {
+    Ag g = {c, k};
+    return g.a + g.b;
+  })
+  SIZE([=] { return Ag{k, c}.b; })
+  SIZE([=] { return gg({k, c}); })
+  SIZE([=] { return gr({c}); })
+  SIZE([=] { return gr(AgR{c}); })
+  SIZE([=] {
+    AgN g{{k, c}, c};
+    return g.g.b + g.z;
+  })
+  SIZE([=] {
+    AgN g{k, c, c};
+    return g.g.b + g.z;
+  })
+  SIZE([=] {
+    AgB g{{k, c}, c};
+    return g.b + g.z;
+  })
+  SIZE([=] {
+    AgA g{k, c};
+    return g.a + g.b.v;
+  })
+  SIZE([=] {
+    Any z[2] = {k, c};
+    return z[0].v + z[1].v;
+  })
+  SIZE([=] {
+    Any z[]{c, c};
+    return z[0].v + z[1].v;
+  })
+  SIZE([=] {
+    Any z = c;
+    return z.v;
+  })
+  SIZE([=] {
+    Any z{c};
+    return z.v;
+  })
+  return sum;
+}
+unsigned objects1() {
+  NAMES
+  SIZE([=] {
+    Any *z = new Any(c);
+    return z->v;
+  })
+  SIZE([=] { return ga(c); })
+  SIZE([=] { return ra(c).v; })
+  SIZE([=] { return gl({k, c}); })
+  SIZE([=] {
+    auto f = [&]() -> Any { return c; };
+    return f().v;
+  })
+  SIZE([=] {
+    auto f = [=]() -> Any { return {c}; };
+    return f().v;
+  })
+  SIZE([=] { return Mt(c).v + Mt{k}.v; })
+  SIZE([=] {
+    Mt z[2] = {c, k};
+    return z[0].v;
+  })
+  SIZE([=] {
+    Any z(true ? c : k);
+    return z.v;
+  })
+  SIZE([=] {
+    AgR g{.a = c};
+    return g.a;
+  })
+  SIZE([=] {
+    Ag g{.a = c, .b = k};
+    return g.a + g.b;
+  })
+  SIZE([=] {
+    const int &r = c;
+    return r;
+  })
+  SIZE([=] {
+    const int &r{c};
+    return r;
+  })
+  SIZE([=] {
+    Any z = true ? Any(c) : Any(k);
+    return z.v;
+  })
+  return sum;
+}
+unsigned objects2() {
+  NAMES
+  SIZE([=] {
+    Any z(0);
+    z = c;
+    return z.v;
+  })
+  SIZE([=] { return Two(k, c).v; })
+  SIZE([=] {
+    Two z(c, k);
+    return z.v;
+  })
+  SIZE([=] {
+    Two z{c, k};
+    return z.v;
+  })
+  SIZE([=] { return Two{c, k}.v; })
+  SIZE([=] {
+    (void)c;
+    return 1;
+  })
+  SIZE([=] {
+    c;
+    return 1;
+  })
+  SIZE([=] { return static_cast<const int &>(c); })
+  SIZE([=] { return (const int &)c; })
+  SIZE([=] {
+    const int &&q = mv(c);
+    return q;
+  })
+  SIZE([=] { return ((c), 1); })
+  SIZE([=] {
+    Any *z = new Any[2]{c, k};
+    return z[1].v;
+  })
+  SIZE([=] {
+    AgR *z = new AgR{c};
+    return z->a;
+  })
+  SIZE([=] {
+    static Any z = c;
+    return z.v;
+  })
+  return sum;
+}
+unsigned objects3() {
+  NAMES
+  SIZE([=] { return Mb(c).q.v; })
+  SIZE([=] {
+    const int *z[] = {&c, &k};
+    return *z[1];
+  })
+  SIZE([=] {
+    struct {
+      const int &q;
+    } z{c};
+    return z.q;
+  })
+  SIZE([=] {
+    const long &q = c;
+    return q;
+  })
+  SIZE([=] {
+    Any z = (c);
+    return z.v;
+  })
+  SIZE([=] { return Any((c, k)).v; })
+  SIZE([=] { return ByV(c).v; })
+  SIZE([=] {
+    ByV z = c;
+    return z.v;
+  })
+  SIZE([=] { return AgR(c).a; })
+  SIZE([=] { return Ag(k, c).b; })
+  SIZE([=] {
+    if (const int &q = c)
+      return q;
+    return 0;
+  })
+  return sum;
+}
+unsigned depending0() {
+  NAMES
+  SIZE_AUTO([=](auto q) { return q + c; })
+  SIZE_AUTO([=](auto q) { return q + k; })
+  SIZE_AUTO([=](auto q) { return c; })
+  SIZE_AUTO([=](auto q) {
+    int z = c;
+    return z + q;
+  })
+  SIZE_AUTO([=](auto q) {
+    int z = k;
+    return z + q;
+  })
+  SIZE_AUTO([=](auto q) { return fv(c) + (int)sizeof(q); })
+  SIZE_AUTO([=](auto q) { return fv(k) + (int)sizeof(q); })
+  SIZE_AUTO([=](auto q) { return (int)sizeof(q) + c; })
+  SIZE_AUTO([=](auto q) { return q ? c : k; })
+  SIZE_AUTO([=](auto q) {
+    if (q)
+      return c;
+    return k;
+  })
+  SIZE_AUTO([=](auto q) { return fw(q) + c; })
+  SIZE_AUTO([=](auto q) { return fw(c); })
+  SIZE_AUTO([=](auto q) {
+    int z = q + c;
+    return z;
+  })
+  SIZE_AUTO([=](auto q) {
+    decltype(q) z = c;
+    return z;
+  })
+  return sum;
+}
+unsigned depending1() {
+  NAMES
+  SIZE_AUTO([=](auto q) {
+    int z[c];
+    return (int)sizeof z;
+  })
+  SIZE_AUTO([=](auto q) { return [=] { return q + c; }(); })
+  SIZE_AUTO([=](auto q) { return [=] { return c; }(); })
+  SIZE_AUTO([=](auto q) { return [=](auto w) { return w + k; }(q); })
+  SIZE_AUTO([=](auto q) { return (int)(q + L); })
+  SIZE_AUTO([=](auto q) { return q + (int)e; })
+  SIZE_AUTO([=](auto q) { return q * (int)d; })
+  SIZE_AUTO([=](auto q) { return (int)sizeof(q + c); })
+  SIZE_AUTO([=](auto q) {
+    fw(q);
+    return c + k;
+  })
+  SIZE_AUTO([=](auto q) { return static_cast<decltype(q)>(c); })
+  SIZE_AUTO([=](auto... q) { return (q + ... + c); })
+  SIZE_AUTO([=]<class T>(T q) { return T(k); })
+  SIZE_AUTO([=](auto q) {
+    if constexpr (sizeof(q) == 4)
+      return c;
+    else
+      return 0;
+  })
+  SIZE_AUTO([=](auto q) {
+    for (int i = 0; i < c; ++i)
+      q += 1;
+    return q;
+  })
+  return sum;
+}
+unsigned depending2() {
+  NAMES
+  SIZE_AUTO([=](auto q) {
+    for (int i = 0; i < k; ++i)
+      q += i;
+    return q;
+  })
+  return sum;
+}
+int run() {
+  unsigned sum = 0;
+  sum = sum * 31 + objects0();
+  sum = sum * 31 + objects1();
+  sum = sum * 31 + objects2();
+  sum = sum * 31 + objects3();
+  sum = sum * 31 + depending0();
+  sum = sum * 31 + depending1();
+  sum = sum * 31 + depending2();
+  return static_cast<int>(sum & 0x7fffffff);
+}

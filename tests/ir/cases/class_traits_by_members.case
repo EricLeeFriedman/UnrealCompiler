@@ -1,0 +1,81 @@
+// Traits of classes: standard layout, literal types, and copies and moves by virtual bases, unions and an operator= from something else.
+typedef float Four __attribute__((__vector_size__(16)));
+struct Base {};
+struct Reference {
+    int& r;
+};
+struct FirstIsBase : Base {
+    Base b;
+    int i;
+};
+struct LaterIsBase : Base {
+    int i;
+    Base b;
+};
+struct FirstHoldsBase : Base {
+    FirstIsBase f;
+};
+struct FirstDerives : Base {
+    LaterIsBase f;
+};
+union BaseOrInt {
+    int i;
+    Base b;
+};
+struct UnionHoldsBase : Base {
+    BaseOrInt u;
+};
+struct NoMove {
+    NoMove() = default;
+    NoMove(NoMove&&) = delete;
+};
+struct Assigns {
+    Assigns& operator=(const Assigns&);
+};
+template <class T>
+struct Virtually : virtual T {};
+template <class T>
+struct FromInt : T {
+    FromInt& operator=(int);
+};
+template <class T>
+union Union {
+    T t;
+    Union& operator=(const Union&) = default;
+};
+struct Lanes {
+    Four f;
+};
+struct Defaulted {
+    int i;
+    Defaulted() = default;
+    Defaulted(const Defaulted&) = delete;
+};
+struct Dynamic {
+    int i;
+    virtual void f();
+};
+struct Written {
+    int i;
+    Written();
+};
+struct HoldsWritten {
+    Written w;
+};
+
+template <bool B>
+struct Bool {
+    enum { value = B };
+};
+
+int run() {
+    if (Bool<__is_standard_layout(Reference)>::value || Bool<__is_standard_layout(FirstIsBase)>::value || !Bool<__is_standard_layout(LaterIsBase)>::value) return 1;
+    if (Bool<__is_standard_layout(FirstHoldsBase)>::value || !Bool<__is_standard_layout(FirstDerives)>::value || Bool<__is_standard_layout(UnionHoldsBase)>::value) return 2;
+    if (Bool<__is_constructible(Virtually<NoMove>, Virtually<NoMove>&&)>::value || Bool<__is_constructible(FromInt<NoMove>, FromInt<NoMove>&&)>::value) return 3;
+    if (!Bool<__is_constructible(Virtually<Base>, Virtually<Base>&&)>::value || !Bool<__is_constructible(FromInt<Base>, FromInt<Base>&&)>::value) return 4;
+    if (!Bool<__is_assignable(Virtually<Base>&, const Virtually<Base>&)>::value || Bool<__is_assignable(Virtually<NoMove>&, Virtually<NoMove>)>::value) return 5;
+    if (Bool<__is_assignable(Union<Assigns>&, const Union<Assigns>&)>::value || !Bool<__is_assignable(Union<Base>&, const Union<Base>&)>::value) return 6;
+    if (!Bool<__is_assignable(Lanes&, const Lanes&)>::value) return 7;
+    if (!Bool<__is_literal_type(Defaulted)>::value || !Bool<__is_literal_type(Dynamic)>::value || Bool<__is_literal_type(HoldsWritten)>::value || Bool<__is_literal_type(Virtually<Base>)>::value) return 8;
+    return 0;
+}

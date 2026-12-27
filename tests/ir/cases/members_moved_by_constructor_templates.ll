@@ -179,13 +179,11 @@ L0:
 
 define dso_local i32 @"?b2@@YAHXZ"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
   %v98 = alloca [4 x i8], align 4
   %v99 = alloca [4 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v98, i8 0, i64 4, i1 false)
   %t0 = call ptr @"??$mv@UA@@@@YA$$QEAUA@@AEAU0@@Z"(ptr %v98)
-  %t1 = call ptr @"??$?0UFW@@@FW@@QEAA@$$QEAU0@@Z"(ptr %m0, ptr %t0)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v99, ptr align 4 %m0, i64 4, i1 false)
+  %t1 = call ptr @"??$?0UFW@@@FW@@QEAA@$$QEAU0@@Z"(ptr %v99, ptr %t0)
   %t2 = call i32 @"lambda.0"(ptr %v99)
   %t3 = call i32 @"?t@@YAHH@Z"(i32 %t2)
   ret i32 %t3

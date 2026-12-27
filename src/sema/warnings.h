@@ -85,7 +85,12 @@ enum : u64 {
     // -Wdangling-gsl, -Wdangling-field and -Wdangling-assignment (on in clang): a pointer or reference left pointing into a
     // temporary. ("-Wdangling" holds -Wreturn-stack-address too.)
     kWarnDangling = u64{1} << 61,
-    kWarnStatementDefaults = kWarnDangling | kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnReturnStackAddress | kWarnSizeofPointerMemaccess | kWarnDynamicClassMemaccess | kWarnMismatchedNewDelete | kWarnDivisionByZero |
+    // -Wuninitialized (on in clang), as far as it is told without following the paths of a function: a variable used in its
+    // own initializer, and a member used in a constructor's initializers before it is set.
+    kWarnUninitialized = u64{1} << 62,
+    // -Warray-bounds (on in clang): a constant index outside the array it is applied to.
+    kWarnArrayBounds = u64{1} << 63,
+    kWarnStatementDefaults = kWarnArrayBounds | kWarnUninitialized | kWarnDangling | kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnReturnStackAddress | kWarnSizeofPointerMemaccess | kWarnDynamicClassMemaccess | kWarnMismatchedNewDelete | kWarnDivisionByZero |
                              kWarnShiftCountOverflow | kWarnStringPlusInt | kWarnEmptyBody |
                              kWarnSelfAssignField | kWarnLogicalNotParentheses | kWarnShiftParentheses | kWarnSizeofDiv | kWarnSizeofArrayArgument | kWarnStringCompare | kWarnSwitchBool |
                              kWarnFormatSecurity | kWarnDeleteIncomplete,
@@ -96,9 +101,75 @@ enum : u64 {
     kWarnEverything = kWarnStatementDefaults | kWarnStatementAll | kWarnParentheses | kWarnReorder | kWarnUndef | kWarnMacroRedefined | kWarnExtraTokens | kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor | kWarnShadow | kWarnUnusedComparison | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedResult | kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue | kWarnReturnType | kWarnUnusedLabel | kWarnUnusedParameter | kWarnSignCompare | kWarnTautologicalCompare | kWarnInaccessibleBase | kWarnBitfieldEnum,
 };
 
+// The warnings for which the word above has no bit left: a second word of them, kept beside it.
+enum : u64 {
+    kMoreLogicalOpParentheses = u64{1} << 0,     // "a || b && c"
+    kMoreParenthesesEquality = u64{1} << 1,      // "if ((a == b))"
+    kMoreOverloadedShiftParentheses = u64{1} << 2,
+    kMoreReorderInitList = u64{1} << 3,          // ".b = 1, .a = 2"
+    kMorePointerBool = u64{1} << 4,              // a function, array or "&x" tested for truth
+    kMoreUndefinedBool = u64{1} << 5,            // "this" or "&reference" tested for truth
+    kMoreForLoopAnalysis = u64{1} << 6,
+    kMoreConstantConversion = u64{1} << 7,       // "char c = 300;"
+    kMoreLiteralConversion = u64{1} << 8,        // "int x = 3.7;"
+    kMoreConstantLogicalOperand = u64{1} << 9,   // "x && 5"
+    kMoreMissingFieldInitializers = u64{1} << 10,
+    kMoreMissingBraces = u64{1} << 11,
+    kMoreExceptions = u64{1} << 12,              // a handler behind one of its base, a throw from what does not throw
+    kMoreIntToPointerCast = u64{1} << 13,        // "(int*)i"
+    kMorePointerToIntCast = u64{1} << 14,        // "(int)p"
+    kMoreUnknownAttributes = u64{1} << 15,       // "[[foo::bar]]"
+    kMorePureCall = u64{1} << 16,                // "f();" of a pure virtual in a constructor
+    kMoreNullDereference = u64{1} << 17,         // "*(int*)0 = 1;"
+    kMoreUnsequenced = u64{1} << 18,             // "i++ + i"
+    kMoreXorAsPower = u64{1} << 19,              // "2 ^ 8"
+    kMoreShiftCountNegative = u64{1} << 20,
+    kMoreTransposedMemset = u64{1} << 21,        // "memset(p, 32, 0)"
+    kMoreAbsoluteValue = u64{1} << 22,           // "abs(u)" of an unsigned, "fabsf(d)" of a double
+    kMoreVexingParse = u64{1} << 23,             // "T x();" in a function declares a function
+    kMoreMismatchedTags = u64{1} << 24,          // "class X" of what is elsewhere "struct X"
+    kMoreDefaultedDeleted = u64{1} << 25,        // "S(const S&) = default;" where a member cannot be copied
+    kMoreExtraQualification = u64{1} << 26,      // "void C::f();" in C itself
+    kMoreMissingDeclarations = u64{1} << 27,     // "int;", "typedef struct A {};"
+    kMoreDeprecatedVolatile = u64{1} << 28,      // "++v" of a volatile, a volatile parameter
+
+    kMoreClangDefault = kMoreParenthesesEquality | kMoreOverloadedShiftParentheses | kMoreReorderInitList | kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion |
+                        kMoreConstantLogicalOperand | kMoreExceptions | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreUnknownAttributes | kMorePureCall | kMoreNullDereference |
+                        kMoreUnsequenced | kMoreXorAsPower | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreAbsoluteValue | kMoreVexingParse | kMoreDefaultedDeleted | kMoreExtraQualification | kMoreMissingDeclarations | kMoreDeprecatedVolatile,
+    kMoreAll = kMoreClangDefault | kMoreMismatchedTags | kMoreLogicalOpParentheses | kMoreForLoopAnalysis | kMoreMissingBraces,  // (-Wall)
+    kMoreExtra = kMoreAll | kMoreMissingFieldInitializers,
+};
+
 // The preprocessor's warnings among `warnings` (PpOptions::warnings).
 inline u32 sema_pp_warnings(u64 warnings) {
     return ((warnings & kWarnUndef) ? kPpWarnUndef : 0u) | ((warnings & kWarnMacroRedefined) ? kPpWarnMacroRedefined : 0u) | ((warnings & kWarnExtraTokens) ? kPpWarnExtraTokens : 0u);
+}
+
+// The same of the second word: returns `more` with the flag applied.
+inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
+    struct Named {
+        const char* name;
+        u64 bits;
+    };
+    static const Named kNamed[] = {
+        {"parentheses", kMoreLogicalOpParentheses | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses}, {"logical-op-parentheses", kMoreLogicalOpParentheses}, {"parentheses-equality", kMoreParenthesesEquality},
+        {"overloaded-shift-op-parentheses", kMoreOverloadedShiftParentheses}, {"reorder", kMoreReorderInitList}, {"reorder-init-list", kMoreReorderInitList}, {"pointer-bool-conversion", kMorePointerBool}, {"undefined-bool-conversion", kMoreUndefinedBool},
+        {"bool-conversion", kMorePointerBool | kMoreUndefinedBool}, {"conversion", kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion}, {"for-loop-analysis", kMoreForLoopAnalysis}, {"loop-analysis", kMoreForLoopAnalysis},
+        {"all", kMoreAll}, {"extra", kMoreExtra}, {"everything", kMoreExtra}, {"constant-conversion", kMoreConstantConversion}, {"literal-conversion", kMoreLiteralConversion},
+        {"constant-logical-operand", kMoreConstantLogicalOperand}, {"missing-field-initializers", kMoreMissingFieldInitializers}, {"missing-braces", kMoreMissingBraces}, {"exceptions", kMoreExceptions},
+        {"int-to-pointer-cast", kMoreIntToPointerCast}, {"pointer-to-int-cast", kMorePointerToIntCast}, {"unknown-attributes", kMoreUnknownAttributes}, {"attributes", kMoreUnknownAttributes},
+        {"call-to-pure-virtual-from-ctor-dtor", kMorePureCall}, {"null-dereference", kMoreNullDereference}, {"unsequenced", kMoreUnsequenced}, {"sequence-point", kMoreUnsequenced},
+        {"xor-used-as-pow", kMoreXorAsPower}, {"shift-count-negative", kMoreShiftCountNegative}, {"memset-transposed-args", kMoreTransposedMemset}, {"absolute-value", kMoreAbsoluteValue}, {"vexing-parse", kMoreVexingParse}, {"mismatched-tags", kMoreMismatchedTags}, {"defaulted-function-deleted", kMoreDefaultedDeleted},
+        {"extra-qualification", kMoreExtraQualification}, {"microsoft-extra-qualification", kMoreExtraQualification}, {"missing-declarations", kMoreMissingDeclarations}, {"deprecated-volatile", kMoreDeprecatedVolatile},
+    };
+    if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return more;
+    Str name = {flag.data + 2, flag.len - 2};
+    const bool off = name.len > 3 && name.data[0] == 'n' && name.data[1] == 'o' && name.data[2] == '-';
+    if (off) name = Str{name.data + 3, name.len - 3};
+    for (const Named& n : kNamed) {
+        if (str_eq(name, str_from_cstr(n.name))) return off ? (more & ~n.bits) : (more | n.bits);
+    }
+    return more;
 }
 
 // `flag` is one command-line argument ("-Wunused-variable", "-Wno-unused"); returns `warnings` with it applied.
@@ -115,9 +186,9 @@ inline u64 sema_apply_warning_flag(u64 warnings, Str flag) {
         {"unreachable-code", kWarnUnreachableCode}, {"unreachable-code-aggressive", kWarnUnreachableCode | kWarnUnreachableJump}, {"unreachable-code-break", kWarnUnreachableJump}, {"unreachable-code-return", kWarnUnreachableJump},
         {"sizeof-pointer-div", kWarnSizeofDiv}, {"sizeof-array-div", kWarnSizeofDiv}, {"sizeof-array-argument", kWarnSizeofArrayArgument}, {"string-compare", kWarnStringCompare}, {"switch-bool", kWarnSwitchBool},
         {"self-move", kWarnSelfMove}, {"move", kWarnSelfMove | kWarnPessimizingMove | kWarnRedundantMove}, {"pessimizing-move", kWarnPessimizingMove}, {"redundant-move", kWarnRedundantMove}, {"char-subscripts", kWarnCharSubscripts}, {"bool-operation", kWarnBoolOperation}, {"delete-incomplete", kWarnDeleteIncomplete}, {"self-assign-field", kWarnSelfAssignField}, {"reorder", kWarnReorder}, {"reorder-ctor", kWarnReorder}, {"macro-redefined", kWarnMacroRedefined}, {"extra-tokens", kWarnExtraTokens},
-        {"return-stack-address", kWarnReturnStackAddress}, {"sizeof-pointer-memaccess", kWarnSizeofPointerMemaccess}, {"dynamic-class-memaccess", kWarnDynamicClassMemaccess}, {"mismatched-new-delete", kWarnMismatchedNewDelete}, {"division-by-zero", kWarnDivisionByZero}, {"shift-count-overflow", kWarnShiftCountOverflow}, {"string-plus-int", kWarnStringPlusInt}, {"empty-body", kWarnEmptyBody}, {"infinite-recursion", kWarnInfiniteRecursion}, {"self-assign", kWarnSelfAssign | kWarnSelfAssignField}, {"range-loop-construct", kWarnRangeLoopConstruct}, {"overloaded-virtual", kWarnOverloadedVirtual},
+        {"return-stack-address", kWarnReturnStackAddress}, {"sizeof-pointer-memaccess", kWarnSizeofPointerMemaccess}, {"dynamic-class-memaccess", kWarnDynamicClassMemaccess}, {"mismatched-new-delete", kWarnMismatchedNewDelete}, {"division-by-zero", kWarnDivisionByZero}, {"shift-count-overflow", kWarnShiftCountOverflow}, {"string-plus-int", kWarnStringPlusInt}, {"empty-body", kWarnEmptyBody}, {"infinite-recursion", kWarnInfiniteRecursion}, {"self-assign", kWarnSelfAssign | kWarnSelfAssignField}, {"self-assign-overloaded", kWarnSelfAssign}, {"range-loop-construct", kWarnRangeLoopConstruct}, {"overloaded-virtual", kWarnOverloadedVirtual},
         {"conversion", kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnBitfieldEnum}, {"constant-conversion", kWarnBitfieldConstant | kWarnSingleBitfieldConstant}, {"bitfield-constant-conversion", kWarnBitfieldConstant | kWarnSingleBitfieldConstant}, {"single-bit-bitfield-constant-conversion", kWarnSingleBitfieldConstant}, {"bitfield-enum-conversion", kWarnBitfieldEnum},
-        {"dangling", kWarnDangling | kWarnReturnStackAddress}, {"dangling-field", kWarnDangling}, {"dangling-assignment", kWarnDangling}, {"dangling-gsl", kWarnDangling},
+        {"array-bounds", kWarnArrayBounds}, {"uninitialized", kWarnUninitialized}, {"dangling", kWarnDangling | kWarnReturnStackAddress}, {"dangling-field", kWarnDangling}, {"dangling-assignment", kWarnDangling}, {"dangling-gsl", kWarnDangling},
         {"delete-non-virtual-dtor", kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor},
         {"delete-non-abstract-non-virtual-dtor", kWarnDeleteNonVirtualDtor}, {"delete-abstract-non-virtual-dtor", kWarnDeleteAbstractNonVirtualDtor}, {"ignored-attributes", kWarnIgnoredAttributes}, {"inaccessible-base", kWarnInaccessibleBase},
         {"deprecated", kWarnDeprecated}, {"deprecated-declarations", kWarnDeprecatedDeclarations}, {"deprecated-copy", kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided},

@@ -441,7 +441,7 @@ u32 required_by_type(Sema* s, QualType t) {
             case TypeKind::Closure: {
                 // What its captures require, as the generator laid it out.
                 const u64* known = s->closure_sizes.find(closure_key(ty.a, ty.d, ty.b));
-                u32 required = known != nullptr ? static_cast<u32>((*known & ~kClosureHasObjects) >> kClosureRequiredShift) : 0;
+                u32 required = known != nullptr ? static_cast<u32>((*known & ~(kClosureHasObjects | kClosureEndsObjects)) >> kClosureRequiredShift) : 0;
                 return required > 1 ? required : 0;
             }
             case TypeKind::Record: {
@@ -511,7 +511,7 @@ bool says_after_class_key(const Sema* s, u32 def, Str word) {
     for (u32 tok = name_tok, steps = 0; tok > 0 && steps < 64; ++steps) {
         --tok;
         Kw k = kw_at(s, tok);
-        if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) return false;
+        if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_ || k == Kw::enum_) return false;
         const PpToken& at = tok_at(s, tok);
         if (at.kind == Tok::Semi || at.kind == Tok::LBrace || at.kind == Tok::RBrace) return false;
         if (at.kind == Tok::Identifier && str_eq(ident_text(s, at.ident), word)) return true;
@@ -535,7 +535,7 @@ bool field_says_packed(const Sema* s, u32 field) {
     return false;
 }
 
-// Whether the class `def` says "__attribute__((packed))" between its class-key and its name, or
+// Whether the class or enumeration `def` says "__attribute__((packed))" between its class-key and its name, or
 // just after its body, "union u { int a; } __attribute__((__packed__));": its fields are
 // aligned to 1, as #pragma pack(1) has them.
 static bool packed_in_text(const Sema* s, u32 def) {
@@ -543,8 +543,15 @@ static bool packed_in_text(const Sema* s, u32 def) {
     const Parser* p = s->p;
     u32 tok = p->decls.data[def].tok;
     u32 count = p->toks.count;
+    // (One with no name is at its class-key, "typedef struct __attribute__((packed)) { ... } S;", with the attribute after it.)
+    const Kw key = kw_at(s, tok);
+    const bool unnamed = key == Kw::struct_ || key == Kw::class_ || key == Kw::union_ || key == Kw::enum_;
     while (tok < count && !tok_is(s, tok, Tok::LBrace)) {
         if (tok_is(s, tok, Tok::Semi)) return false;
+        if (unnamed && tok != 0 && tok_at(s, tok).kind == Tok::Identifier && (tok_is(s, tok - 1, Tok::LParen) || tok_is(s, tok - 1, Tok::Comma) || tok_is(s, tok - 1, Tok::ColonColon))) {
+            const Str word = ident_text(s, tok_at(s, tok).ident);
+            if (str_eq(word, str_lit("packed")) || str_eq(word, str_lit("__packed__"))) return true;
+        }
         ++tok;
     }
     u32 depth = 0;
@@ -569,12 +576,16 @@ static bool packed_in_text(const Sema* s, u32 def) {
     return false;
 }
 
+}  // namespace
+
 // (Asked for each instance of a class template, and it goes over the whole class.)
 bool says_packed(Sema* s, u32 def) {
     u32* known = s->class_words.find_or_add(def, 0);
     if ((*known & kClassWordsPackedAsked) == 0) *known |= kClassWordsPackedAsked | (packed_in_text(s, def) ? kClassWordsPacked : 0);
     return (*known & kClassWordsPacked) != 0;
 }
+
+namespace {
 
 Element base_element(Builder* b, const RecordLayout* layout) {
     Element e = {layout->nv_size, layout->align};
@@ -909,7 +920,10 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     }
     const DeclSyntax* sx = syntax_or_null(s, def);
     if (sx == nullptr || sx->spec_end == 0) return fail(why, Why::Syntax);
-    if (s->depth > 1000) return fail(why, Why::Cycle);
+    if (s->depth > kMostLevels) {
+        if (inst != 0) instance_too_deep(s, def);
+        return fail(why, Why::Cycle);
+    }
     ++s->depth;
 
     Temp temp = temp_begin(&s->scratch);
@@ -989,13 +1003,13 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
             fields.push(f);
         } else if (member.kind == DeclKind::Function && !(member.flags & kDeclFriend)) {
             if (member.name == kNameConstructor || member.name == kNameDestructor) facts->user_ctor_dtor = true;
-            if (member.name == kNameConstructor) facts->user_ctor = true;
+            if (member.name == kNameConstructor && !constructor_keeps_aggregate(s, c)) facts->user_ctor = true;
             u8 m = method_facts(s, c, inst, &unknown_override);
             if (m & kFactVirtual) facts->polymorphic = true;
             if ((m & kFactVirtual) && !(m & kFactOverrides)) facts->new_slot = true;
         } else if (member.kind == DeclKind::FunctionTemplate && (member.name == kNameConstructor || member.name == kNameDestructor)) {
             facts->user_ctor_dtor = true;
-            if (member.name == kNameConstructor) facts->user_ctor = true;
+            if (member.name == kNameConstructor && !constructor_keeps_aggregate(s, member.target)) facts->user_ctor = true;
         }
     }
     if (ok && unknown_override) {
@@ -1386,7 +1400,23 @@ bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, W
     u32 n = 0;
     Why reason = Why::None;
     const u32 cuts = s->depth_cuts;
-    bool ok = read_bases(s, def, inst, list, kMostBases, &n, &reason);
+    bool ok = false;
+    if (inst == 0) {
+        ok = read_bases(s, def, inst, list, kMostBases, &n, &reason);
+    } else if (instance_begin(s, def)) {
+        ok = read_bases(s, def, inst, list, kMostBases, &n, &reason);
+        instance_end(s);
+    }
+    // ("template <int I> struct A : A<I - 1> {};" with no end: each class's bases are known, and whoever goes up through them would
+    // not come back.)
+    for (u32 i = 0; ok && inst != 0 && inst < s->insts.count && i < n; ++i) {
+        if (list[i].inst == 0 || list[i].inst >= s->insts.count) continue;  // (a closure's is none of a template)
+        const u32 level = s->insts.data[inst].base_level + 1;
+        if (level > s->insts.data[list[i].inst].base_level) s->insts.data[list[i].inst].base_level = level;
+        if (level <= kMostLevels) continue;
+        instance_too_deep(s, def);
+        ok = false;
+    }
     DeclInfo* info = info_of(s, def, inst);
     if (!ok && cut_short(s, cuts)) {
         // (Cut short by the limit on judged operands: not recorded, asked again from a shallower depth.)
@@ -1415,7 +1445,7 @@ bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u3
         return true;
     }
     *result = false;
-    if (depth > 1000) return fail(why, Why::Cycle);
+    if (depth > kMostLevels) return fail(why, Why::Cycle);
     u32 def = 0;
     u32 env = 0;
     if (!class_pattern(s, derived.decl, derived.inst, &def, &env, why)) return false;
@@ -1437,7 +1467,10 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why) {
     DeclInfo* info = info_of(s, def, env);
     if (info->state & kInfoLayoutDone) {
         *why = info->why;
-        return info->layout != 0 ? &s->layouts.data[info->layout - 1] : nullptr;
+        if (info->layout == 0) return nullptr;
+        RecordLayout* known = &s->layouts.data[info->layout - 1];
+        if ((known->flags & kLayoutDescribed) && !s->describing) known->flags = static_cast<u16>(known->flags & ~kLayoutDescribed);
+        return known;
     }
     if (info->state & kInfoLayoutBusy) {
         *why = Why::Cycle;
@@ -1454,7 +1487,13 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why) {
         const u32 tmpl = s->insts.data[env].tmpl;
         if (tmpl != 0 && s->p->decls.data[tmpl].kind == DeclKind::ClassTemplate && s->p->decls.data[tmpl].target != 0) name_decl = s->p->decls.data[tmpl].target;
     }
-    bool ok = build(s, def, env, name_decl, &layout, &reason);
+    bool ok = false;
+    if (env == 0) {
+        ok = build(s, def, env, name_decl, &layout, &reason);
+    } else if (instance_begin(s, def)) {
+        ok = build(s, def, env, name_decl, &layout, &reason);
+        instance_end(s);
+    }
     info = info_of(s, def, env);
     info->state = static_cast<u16>((info->state & ~kInfoLayoutBusy) | kInfoLayoutDone);
     if (!ok) {
@@ -1465,6 +1504,7 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why) {
         if (reason == Why::Closure || cut_short(s, cuts)) info->state = static_cast<u16>(info->state & ~kInfoLayoutDone);
         return nullptr;
     }
+    if (s->describing) layout.flags |= kLayoutDescribed;
     info->layout = s->layouts.push(layout) + 1;
     info->why = Why::None;
     return &s->layouts.data[info->layout - 1];
@@ -1503,7 +1543,7 @@ const RecordLayout* sema_type_layout(Sema* s, QualType record, Why* why) {
 // those of its unnamed members, and those of its bases.
 bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u32 depth, u32* bit, u32* owner_inst) {
     const Parser* p = s->p;
-    if (depth > 1000) return false;
+    if (depth > kMostLevels) return false;
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 decl = s->field_decls.data[layout->first_field + i];
         u64 bits = s->field_offsets.data[layout->first_field + i];
@@ -1606,7 +1646,7 @@ static bool nv_part_place(Sema* s, const RecordLayout* layout, const RecordLayou
         *offset = 0;
         return true;
     }
-    if (depth > 1000) return false;
+    if (depth > kMostLevels) return false;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
         Why why = Why::None;

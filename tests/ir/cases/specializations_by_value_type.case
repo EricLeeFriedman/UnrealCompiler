@@ -1,0 +1,39 @@
+// A specialization for a value of one type beside one for a value of any type: the first is the
+// more specialized, whichever is written last and whatever the constraints say.
+template<auto...> struct Av {};
+template<class...> struct L {};
+template<int> struct In {};
+template<class T> concept Small = sizeof(T) <= 4;
+template<class> struct A { enum { v = 0 }; };
+template<int N> struct A<Av<N>> { enum { v = 1 }; };
+template<auto V> struct A<Av<V>> { enum { v = 2 }; };
+template<class> struct B { enum { v = 0 }; };
+template<int N> struct B<Av<N>> { enum { v = 1 }; };
+template<auto V> requires Small<decltype(V)> struct B<Av<V>> { enum { v = 2 }; };
+template<class> struct C { enum { v = 0 }; };
+template<const int* P> struct C<Av<P>> { enum { v = 1 }; };
+template<auto* P> struct C<Av<P>> { enum { v = 2 }; };
+template<auto V> struct C<Av<V>> { enum { v = 3 }; };
+template<class> struct D { enum { v = 0 }; };
+template<int N> struct D<L<In<N>, Av<N>>> { enum { v = 1 }; };
+template<int M, auto V> struct D<L<In<M>, Av<V>>> { enum { v = 2 }; };
+template<class> struct E { enum { v = 0 }; };
+template<int... N> struct E<Av<N...>> { enum { v = 1 }; };
+template<auto... V> struct E<Av<V...>> { enum { v = 2 }; };
+template<const int*> struct Pc {};
+template<int (*)(int)> struct Pf {};
+template<class> struct F { enum { v = 0 }; };
+template<const int* P> struct F<Pc<P>> { enum { v = 1 }; };
+template<int (*P)(int)> struct F<Pf<P>> { enum { v = 2 }; };
+int variable = 0;
+int quiet(int) noexcept;
+extern const int one = 1;
+extern "C" {
+extern const int chosen[] = {A<Av<0>>::v, A<Av<'a'>>::v, B<Av<0>>::v, B<Av<'a'>>::v, C<Av<&one>>::v, C<Av<1>>::v, C<Av<nullptr>>::v, D<L<In<0>, Av<0>>>::v, D<L<In<0>, Av<1>>>::v, E<Av<0, 1>>::v, E<Av<0, 'a'>>::v};
+extern const int converted[] = {F<Pc<&variable>>::v, F<Pf<quiet>>::v};
+}
+int run() {
+    int sum = converted[0] * 2 + converted[1] - 4;
+    for (int c : chosen) sum = sum * 4 + c;
+    return sum - (((((((((((1 * 4 + 2) * 4 + 1) * 4 + 2) * 4 + 1) * 4 + 3) * 4 + 3) * 4 + 1) * 4 + 2) * 4) + 1) * 4 + 2);
+}

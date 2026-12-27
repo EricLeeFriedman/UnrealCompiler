@@ -1,0 +1,39 @@
+// "template<C auto V>": the concept is asked of the value's type, by a call, a specialization, and a class, variable or alias template.
+template<class T> concept Tiny = sizeof(T) < 4;
+template<class T> concept Tiny1 = Tiny<T> && sizeof(T) == 1;
+template<class T, class U> concept Is = __is_same(T, U);
+template<auto> struct Av {};
+template<class> struct K { enum { v = 0 }; };
+template<Tiny1 auto V> struct K<Av<V>> { enum { v = 1 }; };
+template<Tiny auto V> struct K<Av<V>> { enum { v = 2 }; };
+template<Is<int> auto V> struct K<Av<V>> { enum { v = 3 }; };
+template<Tiny auto V> constexpr int f(int) { return 1; }
+template<auto V> constexpr int f(...) { return 2; }
+template<Tiny1 auto V> constexpr int g() { return 1; }
+template<Tiny auto V> constexpr int g() { return 2; }
+template<class T, Is<T> auto V> constexpr int h(int) { return 1; }
+template<class T, auto V> constexpr int h(...) { return 2; }
+template<Tiny auto... V> struct Many {};
+template<Tiny auto V> inline constexpr int one = 1;
+template<Tiny T> inline constexpr int two = 1;
+template<class T> requires Tiny<T> inline constexpr int three = 1;
+template<Tiny auto V> using Four = int;
+template<Tiny T> using Five = int;
+template<auto... V> concept MakesMany = requires { typename Many<V...>; };
+template<auto V> concept HasOne = requires { one<V>; };
+template<class T> concept HasTwo = requires { two<T>; };
+template<class T> concept HasThree = requires { three<T>; };
+template<auto V> concept HasFour = requires { typename Four<V>; };
+template<class T> concept HasFive = requires { typename Five<T>; };
+extern "C" {
+extern const int specialized[] = {K<Av<'a'>>::v, K<Av<short(1)>>::v, K<Av<1>>::v, K<Av<1u>>::v};
+extern const int called[] = {f<'a'>(0), f<1>(0), g<'a'>(), g<short(1)>(), h<int, 1>(0), h<int, 1u>(0), h<bool, true>(0)};
+extern const int formed[] = {MakesMany<>, MakesMany<'a', true>, MakesMany<'a', 1>, HasOne<'a'>, HasOne<1>, HasTwo<char>, HasTwo<int>, HasThree<char>, HasThree<int>, HasFour<'a'>, HasFour<1>, HasFive<char>, HasFive<int>};
+}
+int run() {
+    unsigned sum = 0;
+    for (int c : specialized) sum = sum * 4 + static_cast<unsigned>(c);
+    for (int c : called) sum = sum * 4 + static_cast<unsigned>(c);
+    for (int c : formed) sum = sum * 2 + static_cast<unsigned>(c);
+    return sum == 1664301738u ? 0 : 1;
+}

@@ -1,0 +1,47 @@
+// Copies by the "C(C&)" a class is given where a base also has a constructor template; a base's constructor template hidden by the class's
+// own of the same form; and an array of a size not known here whose last initializer leaves its braces out.
+typedef unsigned long long u64;
+inline void* operator new[](u64, void* p) noexcept { return p; }
+int log = 7;
+void note(int x) { log = log * 31 + x; }
+
+struct NonConst { int v = 1; NonConst() {} NonConst(NonConst& o) : v(o.v) { note(1); } NonConst(NonConst&& o) : v(o.v) { note(2); } };
+struct Any { int v = 1; Any() {} Any(const Any&&) { note(3); } template <class T> Any(T&&) requires (sizeof(T) == sizeof(int)) { note(4 + __is_lvalue_reference(T)); } };
+struct Both : Any { NonConst m; Both() = default; };
+struct AnyAlone : Any { };
+int take(Both b) { note(b.v); return b.m.v; }
+static_assert(__is_constructible(Both, Both&) && !__is_constructible(Both, const Both&));
+static_assert(!__is_constructible(AnyAlone, AnyAlone&));
+
+struct Base { int v = 7; Base() {} Base(const Base& o) : v(o.v) {} template <class T> Base(T) : v(sizeof(T)) { note(6); } operator int() const& { note(7); return v; } };
+struct Hides : Base { using Base::Base; Hides() {} template <class T> explicit Hides(T) { note(8); } };
+struct Keeps : Base { using Base::Base; Keeps() {} };
+struct Other { };
+int which(Hides) { return 1; }
+int which(int) { return 2; }
+static_assert(!__is_convertible(Other, Hides) && __is_convertible(Other, Keeps));
+
+struct T { long long a[2]; int b; };
+struct U { int a; int b{5}; };
+struct I { U u; int c; };
+long long room[40];
+int sum(int n) { int h = 7; for (int i = 0; i < n; ++i) h = h * 31 + (int)room[i]; return h; }
+void fill() { for (auto& r : room) r = 99; }
+int rows(int n) { fill(); new (room) T[n]{{}, T{}, {1}, 3}; return sum(24); }
+int rest(int n) { fill(); new (room) U[n]{{3}, {}, 1}; return sum(6); }
+int nested(int n) { fill(); new (room) I[n]{{3}, 1}; return sum(7); }
+
+int run() {
+    Both b;
+    note(take(b));
+    Both c = b;
+    note(take(static_cast<Both&&>(c)));
+    Base base;
+    note(which(base));
+    note(which(static_cast<Base&&>(base)));
+    note(rows(5));
+    note(rows(6));
+    note(rest(4));
+    note(nested(3));
+    return log;
+}

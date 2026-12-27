@@ -18,10 +18,10 @@ L0:
   %v24 = alloca i32, align 4
   %v27 = alloca ptr, align 8
   %v28 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v22, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 8
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v24, align 4
@@ -46,10 +46,10 @@ L0:
   %v23 = alloca [16 x i8], align 8
   store ptr %this, ptr %this.addr, align 8
   store i32 0, ptr %v22, align 4
-  store ptr %v22, ptr %m0, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr %t0, ptr %t1, align 8
+  %t0 = getelementptr inbounds i8, ptr %m0, i64 8
+  store ptr %v22, ptr %t0, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  store ptr %t1, ptr %m0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v23, ptr align 8 %m0, i64 16, i1 false)
   call void @"lambda.1"(ptr %v23, i32 5, ptr @"?Create@S@@QEAAPEAUNode@@HH@Z")
   %t2 = load i32, ptr %v22, align 4

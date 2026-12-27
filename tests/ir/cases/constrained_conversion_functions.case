@@ -1,0 +1,58 @@
+// Conversion functions of which one has a requires-clause, and constants worked out by conversion functions.
+template <class T>
+concept Small = sizeof(T) == 4;
+template <class T>
+concept Signed = Small<T> && T(-1) < T(0);
+template <class T>
+struct First {
+    constexpr operator int() const requires Small<T> { return 1; }
+    constexpr operator int() const { return 2; }
+};
+template <class T>
+struct Last {
+    constexpr operator int() const { return 2; }
+    constexpr operator int() const requires Small<T> { return 1; }
+};
+template <class T>
+struct Three {
+    constexpr operator int() const requires Signed<T> { return 1; }
+    constexpr operator int() const requires Small<T> { return 2; }
+    constexpr operator int() const { return 3; }
+};
+template <class T>
+struct Truth {
+    constexpr explicit operator bool() const requires Small<T> { return true; }
+    constexpr explicit operator bool() const { return false; }
+};
+struct Pointer {
+    const int* p;
+    constexpr operator const int*() const { return p; }
+};
+struct Number {
+    int n;
+    constexpr operator int() const { return n; }
+};
+constexpr int numbers[3] = {4, 5, 6};
+
+extern const int initialized = First<int>();
+extern const int added = First<int>() + 1;
+extern const int named = Last<int>().operator int();
+extern const int cast = static_cast<int>(Last<char>());
+extern const int subsumed = Three<int>() * 100 + Three<unsigned>() * 10 + Three<char>();
+extern const int condition = Truth<int>() ? 1 : 2;
+extern const int element = Pointer{numbers}[1];
+extern const int first = *Pointer{numbers};
+extern const int index = numbers[Number{2}];
+
+int run() {
+    First<int> f;
+    Last<unsigned> l;
+    Three<unsigned> t;
+    if (f + 0 != 1 || l + 0 != 1 || t + 0 != 2) return 1;
+    int i = f;
+    if (i != 1 || f.operator int() != 1 || (int)First<char>() != 2) return 2;
+    if (!Truth<int>() || Truth<char>()) return 3;
+    if (initialized != 1 || added != 2 || named != 1 || cast != 2 || subsumed != 123 || condition != 1) return 4;
+    if (element != 5 || first != 4 || index != 6) return 5;
+    return 0;
+}

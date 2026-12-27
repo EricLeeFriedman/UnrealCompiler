@@ -433,6 +433,8 @@ static i32 run_ours(Arena* arena, const CcSettings& settings, const CcCompile& c
     if (!ok) snprintf(error.message, sizeof(error.message), "no memory for it");
     if (!cc.no_optimize) backend->opt = settings.optimizer;
     backend->more_features = more_features(cc);
+    backend->sections.function_sections = cc.function_sections;
+    backend->sections.data_sections = cc.data_sections;
     ok = ok && be::backend_read(backend, text, &error);
     prof->backend_read_ns = since(&mark);
     if (ok) {
@@ -852,6 +854,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     sema_options.default_pack = cc.pack;
     sema_options.vtordisp = cc.vtordisp;
     sema_options.warnings = cc.warnings;
+    sema_options.warnings_more = cc.warnings_more;
     // UCC_CHECK: which code is checked after it is generated; unset, what source files have.
     const Str check = utf8_of(arena, os_getenv(arena, "UCC_CHECK"));
     sema_options.source_files_only = str_eq(check, str_lit("all")) ? 0u : 1u;
@@ -908,7 +911,9 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             const SemaDiag& diag = sema->diags.data[i];
             Str file = {};
             u32 line = 0;
-            parse_token_place(parser, diag.tok, &file, &line);
+            // (A warning of what a macro writes is at the macro's use, as clang says it.)
+            if (diag.severity == static_cast<u8>(DiagSeverity::Error)) parse_token_place(parser, diag.tok, &file, &line);
+            else parse_token_use(parser, diag.tok, &file, &line);
             errf("ucc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(diag.code)));
         }
         prof->sema_ir_ns += checked_ns;

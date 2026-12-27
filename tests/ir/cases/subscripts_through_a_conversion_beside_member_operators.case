@@ -1,0 +1,25 @@
+// A class with an operator[] that does not take the index, and a conversion function to a pointer: "[]" is the built-in one.
+static const char str[] = "abc";
+static int cells[4] = {10, 20, 30, 40};
+struct K {};
+struct B { operator const char*() & { return str; } };
+struct D { operator const char*() & { return str; } template <class U> bool operator[](U) const requires(__is_class(U)) { return true; } };
+struct N { operator const char*() & { return str; } bool operator[](int*) const { return true; } };
+struct W { operator int*() & { return cells; } template <class U> bool operator[](U*) const { return true; } };
+struct R { operator int*() && { return cells + 1; } int operator[](K) { return 1; } };
+struct C { const int* p; constexpr operator const int*() const { return p; } constexpr int operator[](K) const { return 7; } };
+constexpr int nums[3] = {1, 2, 3};
+constexpr int ce() { C c{nums}; return c[2] * 100 + c[K{}] * 10 + c[true]; }
+constexpr int v = ce();
+template <class X, class Y> int f(X x, Y y) { return static_cast<X>(x)[static_cast<Y>(y)]; }
+template <class X> int h(X x) { return x[1]; }
+template <class T> int usable() { return requires { static_cast<T (*)()>(nullptr)()[1]; }; }
+int run() {
+  B b; D d; N n; W w; R r; K k;
+  int sum = f<B&, bool>(b, true) + f<D&, bool>(d, true) + f<N&, bool>(n, true);
+  sum = sum * 7 + b[true] + d[1] + n[1] + h<B&>(b) + h<D&>(d) + h<N&>(n);
+  w[2] = 5; w[2] += w[0]; ++w[3]; int* p = &w[1]; *p = 77;
+  sum = sum * 7 + w[0] + w[1] * 3 + w[2] * 5 + w[3] * 11;
+  sum = sum * 7 + static_cast<R&&>(r)[1] + r[k] + v + ce();
+  return sum * 64 + usable<D&>() + usable<const D&>() * 2 + usable<D>() * 4 + usable<R>() * 8 + usable<R&>() * 16;
+}

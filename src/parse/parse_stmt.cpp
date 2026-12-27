@@ -230,6 +230,7 @@ static bool exists_in_instance(Parser* p, u32 first, u32 condition, NameExists w
     u32 made = node_new(p, NodeKind::If, first);
     u32 whole = node_new(p, NodeKind::Requires, condition);
     u32 requirement = node_new(p, NodeKind::Requirement, condition);
+    if (requirement != 0) p->nodes.data[requirement].reserved |= kRequirementNamed;
     p->pos = condition + 1;
     if (!parse_expression(p)) return false;
     node_add(p, requirement, p->node);

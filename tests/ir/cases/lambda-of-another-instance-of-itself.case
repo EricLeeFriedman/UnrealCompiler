@@ -1,0 +1,23 @@
+// A closure made from another instance of the lambda that calls it: its return type, and its
+// size, are those of its own instance and its own call's types.
+template <class F> auto wrap(F f, int x) { return [=](auto... xs) -> decltype(f(x, xs...)) { return f(x, xs...); }; }
+static auto exec2(int f) { return [=](auto x) { auto b = [=] { return x + f; }; return b; }; }
+template <class TF, bool L> struct impl {
+    static auto exec(TF f) {
+        return [=](auto x) {
+            auto b = [=](auto... xs) -> decltype(f(x, xs...)) { return f(x, xs...); };
+            return impl<decltype(b), (sizeof(x) < 4)>::exec(b);
+        };
+    }
+};
+template <class TF> struct impl<TF, true> { static auto exec(TF f) { return f(); } };
+int run() {
+    auto sum = [](int x, int y) { return x * 10 + y; };
+    auto b1 = wrap(sum, 1);
+    auto b2 = wrap(b1, 2);
+    auto s3 = exec2(3);
+    auto b = s3(4);
+    auto s = impl<decltype(sum), false>::exec(sum);
+    auto a = s(5);
+    return b2() * 10000 + b() * 100 + a(char(6));
+}

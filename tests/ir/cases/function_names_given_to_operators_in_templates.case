@@ -1,0 +1,38 @@
+// Functions named by a template or by several, assigned to objects that a constructor makes of them, and in templates.
+struct X { int g; X() : g(0) {} X(int (*f)(int)) : g(f(3)) {} };
+struct Y { int g; Y() : g(0) {} Y(int (*f)(int)) : g(f(3)) {} Y& operator=(int) { g = 0; return *this; } };
+struct A { int g; A& operator=(int (*f)(int)) { g = f(3); return *this; } A& operator+=(int (*f)(int)) { g += f(3); return *this; } };
+struct Z : A { using A::operator=; };
+struct W : A { W& operator=(int) { g = 1; return *this; } };
+template <class T> struct F { T (*f)(T); F& operator=(T (*g)(T)) { f = g; return *this; } };
+struct N { friend N& operator<<(N& n, int (*f)(int)) { n.g = f(4); return n; } friend int operator-(const N& n, int (*f)(int)) { return n.g - f(1); } int g; };
+template <class T> int tf(T a) { return static_cast<int>(a) + 5; }
+int fo(int a) { return a * 2; }
+int fo(long long a) { return -1; }
+int check(int have, int want) { return have == want ? 0 : 1; }
+template <class T> int inside() {
+    T a = {}; int bad = 0;
+    a = tf; bad += check(a.g, 8);
+    a = fo; bad += check(a.g, 6);
+    a = &tf; bad += check(a.g, 8);
+    a = &fo; bad += check(a.g, 6);
+    a += fo; bad += check(a.g, 12);
+    a += tf; bad += check(a.g, 20);
+    return bad;
+}
+template <class T> int member() {
+    F<T> f = {}; f = tf; int bad = check(static_cast<int>(f.f(1)), 6);
+    f = fo; return bad + check(static_cast<int>(f.f(1)), sizeof(T) == 4 ? 2 : -1);
+}
+int friends() {
+    N n = {1}; int bad = 0;
+    n << fo; bad += check(n.g, 8);
+    n << tf; bad += check(n.g, 9);
+    n << &tf << &fo; bad += check(n.g, 8);
+    return bad + check(n - fo, 6) + check(n - tf, 2);
+}
+int run() {
+    int bad = 0;
+    Z z = {}; z = tf; bad += check(z.g, 8); z = fo; bad += check(z.g, 6);
+    return bad + inside<A>() * 10 + member<int>() * 100 + friends() * 1000;
+}

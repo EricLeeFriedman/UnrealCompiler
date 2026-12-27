@@ -1,0 +1,31 @@
+// "__builtin_FUNCTION()" in a default argument is the function that leaves the argument out: in a lambda "operator()".
+unsigned text(const char* a) {
+    unsigned r = 0;
+    while (*a) r = r * 33 + (unsigned char)*a++;
+    return r;
+}
+const char* name(const char* p = __builtin_FUNCTION()) { return p; }
+template <typename F> const char* called(F f) { return f(); }
+struct Q {
+    const char* m = __builtin_FUNCTION();
+    Q() {}
+    Q(int) : m(name()) {}
+    operator unsigned() { return text(name()) + text(m); }
+};
+int run() {
+    unsigned r = text(name());
+    auto one = [] { return name(); };
+    auto two = [] { return __builtin_FUNCTION(); };
+    auto three = [](int, const char* p = __builtin_FUNCTION()) { return p; };
+    auto four = [&](auto v) { return [&] { return v + text(name()); }(); };
+    auto five = [n = name()] { return n; };
+    r = r * 31 + text(one());
+    r = r * 31 + text(two());
+    r = r * 31 + text(three(1));
+    r = r * 31 + four(2);
+    r = r * 31 + text(five());
+    r = r * 31 + text(called([] { return Q().m; }));
+    r = r * 31 + text(called([] { struct L { static const char* f() { return name(); } }; return L::f(); }));
+    r = r * 31 + Q() * 3 + Q(1);
+    return (int)(r % 1000000007u);
+}

@@ -82,3 +82,5 @@ L0:
 
 @llvm.global_ctors = appending global [3 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__ENAME_B@@3UName@@A@@YAXXZ", ptr @"?NAME_B@@3UName@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__Ecomputed@@3HA@@YAXXZ", ptr @"?computed@@3HA" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
+@llvm.used = appending global [2 x ptr] [ptr @"?NAME_B@@3UName@@A", ptr @"?computed@@3HA"], section "llvm.metadata"
+

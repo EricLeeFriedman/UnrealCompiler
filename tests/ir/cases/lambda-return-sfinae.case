@@ -1,0 +1,47 @@
+// A lambda whose return type, "-> decltype(...)", a call's types make ill-formed has no function for that call; and inside a
+// generic lambda, what is made of "decltype(Bound)" is the class of the variable "Bound".
+template <typename T> T&& dv();
+template <typename...> using void_t = void;
+template <typename, typename = void> struct zc { static constexpr bool value = false; constexpr operator bool() const { return value; } };
+template <typename T> struct zc<T, void_t<decltype(dv<T>()())>> { static constexpr bool value = true; constexpr operator bool() const { return value; } };
+template <class F, bool B> struct W { static int go(F f) { return B * 100 + f(2); } };
+template <class F> struct X { static int go(F f) { return f(5); } };
+
+int two(int a, int b) { return a + b; }
+int none(void*, int) { return 7; }
+
+template <class T> int asked(T t) {
+  auto h = [](auto y) -> decltype(two(1, y)) { return 0; };
+  return requires { h(t); };
+}
+
+template <class T> int packed(T t) {
+  auto h = [](auto... xs) -> decltype(two(1, xs...)) { return 0; };
+  return requires { h(); } * 10 + requires { h(t); };
+}
+
+template <class X_> int detected(X_ x) {
+  auto h = [=](auto... xs) -> decltype(two(x, xs...)) { return two(x, xs...); };
+  return zc<decltype(h)>::value * 10 + h(3);
+}
+
+int run() {
+  int r = asked("s") * 2 + asked(1);
+  r = r * 100 + packed(1);
+  r = r * 100 + detected(1);
+  auto o = [](auto x) {
+    auto bf = [=](auto... xs) -> decltype(two(x, xs...)) { return two(x, xs...); };
+    return zc<decltype(bf)>::value * 10 + bf(2);
+  };
+  r = r * 100 + o(1);
+  auto p = [](auto x) {
+    auto bf = [=](auto... xs) -> decltype(two(x, xs...)) { return two(x, xs...); };
+    return W<decltype(bf), zc<decltype(bf)>{}>::go(bf);
+  };
+  r = r * 100 + p(3);
+  auto q = [](auto x) {
+    auto bf = [=](auto y) { return two(x, y); };
+    return X<decltype(bf)>::go(bf);
+  };
+  return r * 100 + q(4);
+}

@@ -1,0 +1,9 @@
+// "x - &f" of a name that is a template and a function: the one the operator's parameter takes.
+struct X {};
+template <class T> T twice(T x) { return x * 2; }
+int twice(int x) { return x * 3; }
+int operator-(X, int (*f)(int)) { return f(5); }
+int operator+(X, float (*f)(float)) { return static_cast<int>(f(5.0f)); }
+struct Protected { protected: Protected() noexcept {} };
+struct Derived : Protected {};
+int run() { X x; return (x - &twice) * 10 + (x + twice) + __is_nothrow_constructible(Derived) * 1000; }

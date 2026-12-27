@@ -1,0 +1,67 @@
+// A closure that holds an object a constructor template may copy, or whose copy constructor does something, but whose destructor does
+// nothing: it is copied by that constructor, and nothing is done when it ends, returned, passed, or kept by a reference.
+template <class T>
+struct Not {
+    ~Not() = default;
+    template <class A>
+        requires(__is_constructible(T, A))
+    Not(A&& a) : p((A&&)a), copies(0) {}
+    Not(Not&&) = default;
+    Not(const Not&) = default;
+    T p;
+    int copies;
+};
+struct Counted {
+    int copies;
+    Counted() : copies(0) {}
+    Counted(const Counted& o) : copies(o.copies + 1) {}
+};
+int ended = 0;
+struct Ended {
+    int v;
+    ~Ended() { ended += v; }
+};
+void nothing() {}
+void (*may_throw)() = nothing;
+template <class P>
+int inner(P pred) {
+    may_throw();
+    return pred();
+}
+template <class P>
+int outer(P pred) {
+    return inner(pred);
+}
+int not_null(Not<const int*> b) {
+    auto l = [b] { return *b.p; };
+    may_throw();
+    return outer(l) + inner([b] { return *b.p; });
+}
+static auto maker(Counted c) {
+    return [c] { return c.copies; };
+}
+int counted(bool some) {
+    Counted c;
+    const auto& kept = some ? maker(c) : maker(Counted());
+    auto l = [c] { return c.copies; };
+    auto around = [l] { return l(); };
+    static auto lasting = [c] { return c.copies; };
+    return kept() * 1000 + outer(around) * 100 + lasting() * 10 + l();
+}
+int with_a_destructor() {
+    {
+        Ended e{1};
+        auto l = [e] { return e.v; };
+        auto around = [l, e] {
+            may_throw();
+            return l();
+        };
+        ended += 100 * around();
+    }
+    return ended;
+}
+int run() {
+    int three = 3;
+    const int answers = not_null(&three) * 100000 + counted(true) + counted(false);
+    return answers * 1000 + with_a_destructor();
+}

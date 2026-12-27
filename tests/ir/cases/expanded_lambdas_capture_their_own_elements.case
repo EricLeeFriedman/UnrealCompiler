@@ -1,0 +1,22 @@
+// A lambda that is itself expanded, "g([&a] { ... }...)", captures its own element of each pack it
+// names, not every element: its size tells, and so do the copies a "[a]" one makes.
+int copies = 0;
+struct C { int v; C(int x) : v(x) {} C(const C& o) : v(o.v) { ++copies; } };
+unsigned h = 7;
+template <class... F> void g(F... f) { ((h = h * 31 + f() * 10 + static_cast<unsigned>(sizeof(f))), ...); }
+template <class... A> void by_reference(A... a) { g([&a] { return static_cast<int>(a); }...); }
+template <class... A> void by_copy(A... a) { g([a] { return static_cast<int>(a); }...); }
+template <class... A> void by_default(A... a) { g([=] { return static_cast<int>(a) + 1; }...); g([&] { return static_cast<int>(a) + 2; }...); }
+template <class... A> void objects(A... a) { g([a] { return a.v; }...); }
+template <class... A> void with_others(A... a) { int total = 1000; g([&, a] { return total + static_cast<int>(a); }...); }
+template <class... A> struct S { template <class... B> static void two(A... a, B... b) { g([=] { return static_cast<int>(a) * 10 + static_cast<int>(b); }...); } };
+
+int run() {
+    by_reference(1, 2.0, 3);
+    by_copy(static_cast<char>(1), 2, static_cast<short>(3));
+    by_default(4, 5);
+    objects(C(1), C(2), C(3));
+    with_others(1, 2.0);
+    S<int, int>::two(1, 2, 3, 4);
+    return static_cast<int>((h + copies) % 1000000);
+}

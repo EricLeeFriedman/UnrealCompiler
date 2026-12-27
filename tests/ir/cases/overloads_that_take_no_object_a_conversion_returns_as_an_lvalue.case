@@ -1,0 +1,56 @@
+// A "T&&" parameter is not bound to an object whose class converts by "operator T&()", [over.ics.ref]/3, though a constructor of T would take
+// it: overload choice looks at what makes a T best and no further. The one function of a call that has no overload choice does bind it.
+int seen = 0;
+void note(int x) { seen = seen * 10 + x; }
+
+struct Text { Text() {} Text(const Text&) { note(2); } Text(Text&&) { note(3); } template <class T> Text(T) { note(8); } };
+Text shared;
+struct Owner { operator Text&() const { note(6); return shared; } };
+
+struct View { View() {} View(const View&) { note(2); } View(const struct Cell&) { note(9); } };
+View cell_view;
+struct Cell { operator View&() { note(6); return cell_view; } operator View&() const { note(7); return cell_view; } };
+
+struct Fixed { Fixed() {} Fixed(const Fixed&) { note(2); } Fixed(const struct Row&) { note(9); } };
+struct Row { operator const Fixed&() const; };
+Fixed fixed;
+Row::operator const Fixed&() const { note(6); return fixed; }
+
+void take(Text&) { note(1); }
+void take(Text&&) { note(4); }
+void keep(const Text&) { note(5); }
+void keep(Text&&) { note(4); }
+void show(View&) { note(1); }
+void show(View&&) { note(4); }
+void only(Fixed&&) { note(4); }
+char pick2(...);
+int pick2(Text&&);
+
+struct Sink { void put(Text&&) { note(4); } static void set(Text&&) { note(4); } };
+void one(Text&&) { note(4); }
+
+template <class F> int from(F f) { seen = 0; f(); return seen; }
+
+int run() {
+    const Owner k;
+    Cell c;
+    Row r;
+    Sink s;
+    void (*p)(Text&&) = one;
+    if (from([&] { take(Owner()); }) != 61) return 1;
+    if (from([&] { take(k); }) != 61) return 2;
+    if (from([&] { keep(k); }) != 65) return 3;
+    if (from([&] { show(c); }) != 61) return 4;
+    if (from([&] { show(Cell()); }) != 61) return 5;
+    if (sizeof(char[sizeof(decltype(pick2(k)))]) != 1) return 6;
+    if (from([&] { only(r); }) != 94) return 7;
+    // No overload choice, or none for the reference of a variable.
+    if (from([&] { s.put(k); }) != 84) return 8;
+    if (from([&] { Sink::set(k); }) != 84) return 9;
+    if (from([&] { p(k); }) != 84) return 10;
+    if (from([&] { (one)(k); }) != 84) return 11;
+    if (from([&] { Text&& t = k; (void)t; }) != 8) return 12;
+    if (from([&] { one(static_cast<Text&&>(k)); }) != 84) return 13;
+    if (from([&] { Text t = k; (void)t; }) != 62) return 14;
+    return 0;
+}

@@ -362,17 +362,16 @@ L2:
   %t8 = load ptr, ptr %v98, align 8
   %t9 = call ptr @"??$mv@AEAV<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV1?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P84@EAAXUFun@@HI@Z@Z@$$QEAUSend@@H@Z@@@YA$$QEAV<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV0?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@$$QEAUSend@@H@Z@AEAV0?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@1@SAX34H@Z@@Z"(ptr %t8)
   %t10 = call ptr @"??0Send@@QEAA@$$QEAU0@@Z"(ptr %v103, ptr %t9)
-  %t11 = call i32 @atexit(ptr @"static.end.0")
   call void @_Init_thread_footer(ptr @"?$TSS0@?1???$?0V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV0?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@$$QEAUSend@@H@Z@@Fun@@QEAA@V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV2?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P85@EAAXU1@HI@Z@Z@$$QEAUSend@@H@Z@@Z@4HA")
   br label %L3
 L3:
-  %t12 = load ptr, ptr %this.addr, align 8
-  %t13 = getelementptr inbounds i8, ptr %t12, i64 8
-  store ptr @"?keep@?1???$?0V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV0?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@$$QEAUSend@@H@Z@@Fun@@QEAA@V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV2?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P85@EAAXU1@HI@Z@Z@$$QEAUSend@@H@Z@@Z@4V2?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@3@SAX34H@Z@A", ptr %t13, align 8
+  %t11 = load ptr, ptr %this.addr, align 8
+  %t12 = getelementptr inbounds i8, ptr %t11, i64 8
+  store ptr @"?keep@?1???$?0V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV0?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@$$QEAUSend@@H@Z@@Fun@@QEAA@V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV2?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P85@EAAXU1@HI@Z@Z@$$QEAUSend@@H@Z@@Z@4V2?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@3@SAX34H@Z@A", ptr %t12, align 8
+  %t13 = load ptr, ptr %this.addr, align 8
+  store ptr @"lambda.4.invoke", ptr %t13, align 8
   %t14 = load ptr, ptr %this.addr, align 8
-  store ptr @"lambda.4.invoke", ptr %t14, align 8
-  %t15 = load ptr, ptr %this.addr, align 8
-  ret ptr %t15
+  ret ptr %t14
 }
 
 $"??$?0V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV0?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@$$QEAUSend@@H@Z@@Fun@@QEAA@V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV1?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P84@EAAXU0@HI@Z@Z@$$QEAUSend@@H@Z@@Z" = comdat any
@@ -392,18 +391,11 @@ L0:
 
 $"??RSend@@QEAAXH@Z" = comdat any
 
-define internal void @"static.end.0"() {
-L0:
-  ret void
-}
-
 @_Init_thread_epoch = external thread_local global i32, align 4
 
 declare dso_local void @_Init_thread_header(ptr)
 
 declare dso_local void @_Init_thread_footer(ptr)
-
-declare dso_local i32 @atexit(ptr)
 
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 

@@ -1,0 +1,31 @@
+// A partial specialization's value parameter takes no number that its type does not hold.
+template <int N, int M> struct R { enum { v = 0 }; };
+template <char N> struct R<N, 2> { enum { v = 4 }; };
+template <unsigned N, int M> struct S { enum { v = 0 }; };
+template <signed char N> struct S<N, 2> { enum { v = 4 }; };
+template <long long N> struct L { enum { v = 0 }; };
+template <int N> struct L<N> { enum { v = 1 }; };
+template <int N> struct U { enum { v = 0 }; };
+template <unsigned N> struct U<N> { enum { v = 1 }; };
+template <int N> constexpr int value = 0;
+template <char N> constexpr int value<N> = 1;
+
+int answers0() {
+    int n = 0;
+    n = n * 2 + int(R<3, 2>::v == 4);
+    n = n * 2 + int(R<300, 2>::v == 4);
+    n = n * 2 + int(R<128, 2>::v == 4);
+    n = n * 2 + int(R<-1, 2>::v == 4);
+    n = n * 2 + int(S<100, 2>::v == 4);
+    n = n * 2 + int(S<200, 2>::v == 4);
+    n = n * 2 + int(S<~0u, 2>::v == 4);
+    n = n * 2 + int(L<(1ll << 33)>::v);
+    n = n * 2 + int(L<-5>::v);
+    n = n * 2 + int(U<-5>::v);
+    n = n * 2 + int(U<5>::v);
+    n = n * 2 + int(value<30>);
+    n = n * 2 + int(value<300>);
+    return n;
+}
+
+int run() { return answers0(); }

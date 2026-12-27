@@ -1,0 +1,144 @@
+// Operands of operators, and of "b ? x : i", that are of a class with several conversion functions: each function run says which it is.
+
+int used = 0;
+int number = 7;
+const char* text = "abc";
+
+template <class T, class U> constexpr bool same = false;
+template <class T> constexpr bool same<T, T> = true;
+
+// "b ? x : i" is the lvalue that x gives beside the lvalue i.
+struct GivesPlace {
+    operator int&() const { used = 1; return number; }
+};
+struct GivesAny {
+    template <class T> operator T&() { used = 2; static T held = T(); return held; }
+};
+
+// Of a base class, chosen over the class's own const one, in a compound assignment's right operand and in arithmetic.
+struct Letter {
+    operator char() { used = 3; return 'a'; }
+};
+struct Sum : Letter {
+    operator int() const { used = 4; return 40; }
+};
+enum class Scoped { zero, one };
+struct TruthOrScoped {
+    operator bool() const { used = 5; return true; }
+    operator Scoped() { used = 6; return Scoped::one; }
+};
+
+// What "x += y" changes: chosen for the other operand.
+struct Changed {
+    operator const char&() & { used = 7; return *text; }
+    operator int*&() & { used = 8; static int* held = nullptr; return held; }
+    operator unsigned&() const { used = 9; static unsigned held = 4; return held; }
+};
+
+// A comparison of two pointers of different types is one of "const void*".
+struct AnyPointer {
+    operator void*&() const& { used = used * 10 + 1; static void* held = nullptr; return held; }
+};
+struct IntPointer {
+    operator char&&() && { used = used * 10 + 2; static char held = 0; return static_cast<char&&>(held); }
+    operator const int*() const { used = used * 10 + 3; return &number; }
+};
+
+// "!x" and "b && x" ask for a bool, an explicit conversion to it too.
+struct Truth {
+    explicit operator double() const { used = 10; return 0.0; }
+    explicit operator bool() { used = 11; return true; }
+};
+
+// Its own const operator= is what assigns to a const object, not the one it is given.
+struct Part {
+    int value;
+};
+struct Assigned : Part {
+    int own;
+    int operator=(Part p) const { used = 12; return p.value; }
+};
+
+// An operator= for rvalues alone, and "1.0 += x" by an operator function.
+struct Rvalue {
+    int value;
+    int operator=(Rvalue other) && { used = 13; return other.value; }
+};
+int operator+=(double left, Truth) { return static_cast<int>(left) + 14; }
+
+int conditional(bool b) {
+    int i = 3;
+    const GivesPlace x = {};
+    static_assert(same<decltype(b ? x : i), int&>);
+    (b ? x : i) = 5;
+    if (used != 1 || number != 5 || i != 3) return 1;
+    (b ? i : x) = 6;
+    if (i != 6 || number != 5) return 2;
+    GivesAny any = {};
+    static_assert(same<decltype(b ? any : i), int&>);
+    if (&(b ? any : i) == &i || used != 2) return 3;
+    return 0;
+}
+
+int arithmetic() {
+    Sum sum = {};
+    int i = 2;
+    i += sum;
+    if (used != 3 || i != 99) return 4;
+    used = 0;
+    if (sum * 2 != 194 || used != 3) return 5;
+    used = 0;
+    if (-sum != -97 || used != 3) return 6;
+    TruthOrScoped t = {};
+    i -= t;
+    if (used != 5 || i != 98) return 7;
+    return 0;
+}
+
+int changed() {
+    Changed x = {};
+    x += 1.0;
+    if (used != 9) return 8;
+    used = 0;
+    x *= 2;
+    if (used != 9 || static_cast<unsigned&>(x) != 10) return 9;
+    return 0;
+}
+
+int compared() {
+    AnyPointer a = {};
+    IntPointer p = {};
+    used = 0;
+    if (a == p || (used != 13 && used != 31)) return 10;
+    used = 0;
+    if (!(p != a) || (used != 13 && used != 31)) return 11;
+    return 0;
+}
+
+int asked(bool b) {
+    Truth t = {};
+    if (!t || used != 11) return 12;
+    used = 0;
+    if (!(b && t) || used != 11) return 13;
+    return 0;
+}
+
+int assigned() {
+    Assigned from = {};
+    from.value = 21;
+    const Assigned to = {};
+    if ((to = from) != 21 || used != 12) return 14;
+    Rvalue r = {22};
+    if ((static_cast<Rvalue&&>(r) = r) != 22 || used != 13) return 15;
+    if ((1.0 += Truth{}) != 15) return 16;
+    return 0;
+}
+
+int run() {
+    if (const int bad = conditional(true)) return bad;
+    if (const int bad = arithmetic()) return bad;
+    if (const int bad = changed()) return bad;
+    if (const int bad = compared()) return bad;
+    if (const int bad = asked(true)) return bad;
+    return assigned();
+}

@@ -141,6 +141,23 @@ inline bool str_eq(Str a, Str b) {
     return a.len == b.len && (a.len == 0 || std::memcmp(a.data, b.data, a.len) == 0);
 }
 
+// The lengths of the names in a table of structs with a `name` (each under 256), worked out when this is compiled: what a search of the table compares first.
+template <u32 N>
+struct NameLengths {
+    u8 of[N];
+};
+
+template <class T, u32 N>
+constexpr NameLengths<N> name_lengths(const T (&table)[N]) {
+    NameLengths<N> lengths = {};
+    for (u32 i = 0; i < N; ++i) {
+        u32 len = 0;
+        while (table[i].name[len] != 0) ++len;
+        lengths.of[i] = static_cast<u8>(len);
+    }
+    return lengths;
+}
+
 template <class T>
 struct Slice {
     T* data;

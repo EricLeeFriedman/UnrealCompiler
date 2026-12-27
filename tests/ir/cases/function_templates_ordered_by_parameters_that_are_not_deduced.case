@@ -1,0 +1,26 @@
+// Of two function templates, one whose parameter names a template parameter only where nothing is deduced is not deduced from the other, a default
+// or not; a pack of pointers is not deduced from an array, nor from a pointer to a member.
+template <class T> struct Id { using type = T; };
+template <class T> concept Small = sizeof(T) <= 4;
+struct S { int m; int g(int); };
+int a[3];
+
+template <class T> int f1(T) { return 1; }
+template <class U = int> int f1(typename Id<U>::type) { return 2; }
+template <class U = int, class... Ts> int f2(typename Id<U>::type, Ts...) { return 1; }
+template <Small U = int, class... Ts> int f2(U, Ts&&...) { return 2; }
+template <class U = int, class... Ts> int f3(typename Id<U>::type, const Ts&...) { return 1; }
+template <Small T> int f3(T, ...) { return 2; }
+template <class U = int> int f4(U, ...) { return 1; }
+template <class U = int> int f4(typename Id<U>::type) { return 2; }
+template <Small T, class... Ts> int f5(T, Ts*...) { return 1; }
+template <class T> int f5(T, T*) { return 2; }
+template <class U, class... Ts> int f6(U, Ts*...) { return 1; }
+template <class U> int f6(U, int S::*) { return 2; }
+template <class U = void> int f7(int*) { return 1; }
+template <class T> int f7(T*) { return 2; }
+
+int run() {
+    int i = 0;
+    return f1(0) + f1(i) * 3 + f2(i) * 9 + f3(i) * 27 + f3(0) * 81 + f4(i) * 243 + f5(i, &i) * 729 + f6(i, &S::m) * 2187 + f6(i, a) * 6561 + f7(&i) * 19683;
+}

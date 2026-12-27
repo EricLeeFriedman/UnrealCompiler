@@ -1,0 +1,13 @@
+// A requires-expression in a fold, one with a parameter of the pack's type: judged for each element.
+struct S {};
+struct P { int v; };
+template <class... T> bool all() { return (true && ... && requires (T t) { t + 1; }); }
+template <class... T> constexpr bool any() { return (requires (T t) { t + 1; } || ...); }
+template <class... T> constexpr int count = (0 + ... + (requires (T t) { t.v; } ? 1 : 10));
+template <class... T, class... A> int with_pack(A... a) { return (true && ... && requires (T t, A... x) { t + 1; sizeof...(x); }); }
+int run() {
+    static_assert(any<S, int>());
+    static_assert(!any<S, P>());
+    int n = all<int, char>() + all<int, S>() * 2 + all<S, int>() * 4 + with_pack<int, char>(1, 2, 3) * 8;
+    return n + count<S, P, int> * 100;
+}

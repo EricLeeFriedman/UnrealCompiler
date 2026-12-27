@@ -1,0 +1,17 @@
+// A class with no name declared by a typedef of a pointer to it has a name to mangle: functions and templates take it.
+typedef struct { int d; } *BP;
+template <class T> struct A { int get(T p) { return p->d + 1; } };
+static int twice(BP p) { return p->d * 2; }
+
+static int local() {
+  typedef struct { int a; } *LP;
+  int x[1] = {5};
+  A<decltype(static_cast<BP>(nullptr))> a;
+  LP q = reinterpret_cast<LP>(x);
+  return q->a + a.get(reinterpret_cast<BP>(x));
+}
+
+int run() {
+  int v[1] = {7};
+  return twice(reinterpret_cast<BP>(v)) * 100 + local();
+}

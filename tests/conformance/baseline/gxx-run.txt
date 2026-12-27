@@ -105,6 +105,7 @@ cpp1y/lambda-deduce-mult.C
 cpp1y/lambda-generic-95451.C
 cpp1y/lambda-generic-const4.C
 cpp1y/lambda-generic-const4a.C
+cpp1y/lambda-generic-nested1.C
 cpp1y/lambda-generic-static1.C
 cpp1y/lambda-generic-static2.C
 cpp1y/lambda-generic-variadic21.C

@@ -1,0 +1,10 @@
+// "sizeof" of a variable-length array in C++, of its rows too.
+struct P { int x; int y; };
+int f(int n) {
+    int a[n];
+    P b[n][n + 1];
+    a[n - 1] = 7;
+    b[1][2].y = 5;
+    return static_cast<int>(sizeof(a) + sizeof(b) * 100 + sizeof(b[0]) * 10000 + sizeof(b) / sizeof(b[0]) * 1000000) + a[n - 1] + b[1][2].y;
+}
+int run() { return f(2) * 3 + f(5); }

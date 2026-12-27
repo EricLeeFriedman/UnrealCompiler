@@ -1,0 +1,411 @@
+// Constants worked out through pointers to the rows of an array of arrays, "int (*p)[3]", through references to arrays, and through
+// members that are references, bound to an array or to an object, an array or a number made for them.
+namespace rows {
+constexpr int A[2][3] = {{1, 2, 3}, {4, 5, 6}};
+constexpr int case_1() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    int(*p)[3] = a;
+    p = p + 1;
+    return p[0][0];
+}
+constexpr int case_2() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    int(*p)[3] = a + 1;
+    return p[0][0];
+}
+constexpr int case_3() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    int(*p)[3] = a;
+    ++p;
+    return p[0][0];
+}
+constexpr int case_4() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    return *a[1];
+}
+constexpr int case_5() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    return **(a + 1);
+}
+constexpr int case_6() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    return *(*(a + 1) + 1);
+}
+constexpr int case_7() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    return (a + 1)[0][1];
+}
+constexpr int case_8() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    int t = 0;
+    for (auto p = a; p != a + 2; ++p) t = t * 10 + (*p)[1];
+    return t;
+}
+constexpr int case_9() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    return (int)((a + 2) - a);
+}
+constexpr int case_10() {
+    int t = 0;
+    for (auto p = A; p != A + 2; p++) t = t * 10 + (*p)[1];
+    return t;
+}
+constexpr int case_11() { return (int)(&A[1] - &A[0]); }
+constexpr int case_12() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    auto* p = &a[1];
+    return (*p)[2] + p[-1][0];
+}
+constexpr int case_13() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    auto* p = &a[1];
+    p -= 1;
+    return (*p)[2];
+}
+constexpr int g(const int (*p)[3], int n) {
+    int t = 0;
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < 3; ++j) t = t * 10 + p[i][j];
+    return t;
+}
+constexpr int case_14() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    return g(a, 2);
+}
+constexpr int case_15() { return g(A, 2); }
+constexpr int case_16() { return g(A + 1, 1); }
+constexpr int case_17() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    return g(a + 1, 1);
+}
+constexpr int case_18() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    return g(&a[1], 1);
+}
+constexpr int case_19() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    int(&r)[2][3] = a;
+    r[1][1] = 9;
+    return a[1][1];
+}
+constexpr int case_20() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    auto& r = a[1];
+    r[1] = 9;
+    return a[1][1];
+}
+constexpr int case_21() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    const auto& r = *(a + 1);
+    return r[1];
+}
+constexpr int case_22() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    int t = 0;
+    for (auto& r : a) {
+        r[0] = 7;
+    }
+    for (auto& r : a) t += r[0];
+    return t;
+}
+constexpr int h(int (&r)[3]) {
+    r[0] = 8;
+    return r[1];
+}
+constexpr int case_23() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    int k = h(a[1]);
+    return a[1][0] * 10 + k;
+}
+constexpr int case_24() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    int k = h(*(a + 1));
+    return a[1][0] * 10 + k;
+}
+struct S {
+    int x, y;
+};
+constexpr int case_25() {
+    S a[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    auto p = a + 1;
+    return (*p)[1].x * 10 + p[0]->y;
+}
+constexpr int case_26() {
+    S a[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    auto& r = a[1];
+    r[0].x = 9;
+    return a[1][0].x;
+}
+struct M {
+    int m[2][3];
+    constexpr int k() {
+        auto p = m;
+        ++p;
+        return (*p)[1];
+    }
+    constexpr int k2() {
+        auto& r = m[1];
+        r[2] = 5;
+        return m[1][2];
+    }
+};
+constexpr int case_27() {
+    M m{{{1, 2, 3}, {4, 5, 6}}};
+    return m.k();
+}
+constexpr int case_28() {
+    M m{{{1, 2, 3}, {4, 5, 6}}};
+    return m.k2();
+}
+constexpr int case_29() {
+    M m{{{1, 2, 3}, {4, 5, 6}}};
+    auto p = m.m + 1;
+    return p[0][1] + (*p)[2];
+}
+constexpr int case_30() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    int* p = *a;
+    int* q = *(a + 1);
+    return *p + *q;
+}
+constexpr int case_31() {
+    int a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    return a[1] == *(a + 1) && a + 1 > a && a + 1 != a;
+}
+extern const int all[];
+const int all[] = {case_1(),  case_2(),  case_3(),  case_4(),  case_5(),  case_6(),  case_7(),  case_8(),  case_9(),  case_10(), case_11(),
+                   case_12(), case_13(), case_14(), case_15(), case_16(), case_17(), case_18(), case_19(), case_20(), case_21(), case_22(),
+                   case_23(), case_24(), case_25(), case_26(), case_27(), case_28(), case_29(), case_30(), case_31()};
+constexpr int expected[] = {4, 4, 4, 4, 4, 5, 5, 25, 2, 25, 1, 7, 3, 123456, 123456, 456, 456, 456, 9, 9, 5, 14, 85, 85, 76, 9, 5, 5, 11, 5, 1};
+}  // namespace rows
+namespace references {
+struct S {
+    int a;
+    int b;
+};
+struct R {
+    const int& r;
+};
+struct RA {
+    const int (&r)[3];
+};
+struct RS {
+    const S& s;
+};
+struct RR {
+    int&& r;
+};
+struct RM {
+    int (&r)[3];
+};
+struct RD {
+    const double& d;
+};
+struct RP {
+    const char* const& p;
+};
+struct Mix {
+    int a;
+    const S& s;
+    const int& i;
+    int z;
+};
+struct C {
+    int v;
+    constexpr C(int x) : v(x * 2) {}
+};
+struct RC {
+    const C& c;
+};
+struct RSA {
+    const S (&a)[2];
+};
+struct Der : S {
+    int c;
+};
+constexpr int case_1() {
+    R r{5};
+    return r.r;
+}
+constexpr int case_2() {
+    RS r{{1, 2}};
+    return r.s.b;
+}
+constexpr int case_3() {
+    RA r{{1, 2, 3}};
+    return r.r[2];
+}
+constexpr int case_4() {
+    RR r{4};
+    r.r = 7;
+    return r.r;
+}
+constexpr int case_5() {
+    int a[3] = {1, 2, 3};
+    RM r{a};
+    r.r[1] = 9;
+    return a[1] + r.r[0];
+}
+constexpr int case_6() {
+    int a[3] = {1, 2, 3};
+    RA r{a};
+    a[1] = 9;
+    return r.r[1];
+}
+constexpr int case_7() {
+    int k = 3;
+    RD r{(double)k};
+    k = 4;
+    return (int)(r.d * 2);
+}
+constexpr int case_8() {
+    float k = 3;
+    RD r{k};
+    k = 4;
+    return (int)(r.d * 2);
+}
+constexpr int case_9() {
+    RP r{"abc"};
+    return r.p[1];
+}
+constexpr int case_10() {
+    Mix m{1, {2, 3}, 4, 5};
+    return m.a * 1000 + m.s.b * 100 + m.i * 10 + m.z;
+}
+constexpr int case_11() {
+    Mix m{1, S{2, 3}, 4, 5};
+    return m.a * 1000 + m.s.b * 100 + m.i * 10 + m.z;
+}
+constexpr int case_12() {
+    RC r{{4}};
+    return r.c.v;
+}
+constexpr int case_13() {
+    RC r{C(4)};
+    return r.c.v;
+}
+constexpr int case_14() {
+    RSA r{{{1, 2}, {3, 4}}};
+    return r.a[1].a * 10 + r.a[0].b;
+}
+constexpr int case_15() {
+    S s{1, 2};
+    RS r{s};
+    s.b = 8;
+    return r.s.b;
+}
+constexpr int case_16() {
+    Der d{{1, 2}, 3};
+    RS r{d};
+    d.b = 8;
+    return r.s.b;
+}
+constexpr int case_17() {
+    RS r{Der{{1, 2}, 3}};
+    return r.s.b;
+}
+constexpr int g(const RA& r) { return r.r[0] * 100 + r.r[2]; }
+constexpr int case_19() { return g({{4, 5, 6}}); }
+constexpr int case_20() { return g(RA{{4, 5, 6}}); }
+constexpr int case_21() {
+    R r[2] = {{5}, {6}};
+    int t = 0;
+    for (auto& x : r) t = t * 10 + x.r;
+    return t;
+}
+constexpr int case_22() {
+    int t = 0;
+    for (int i = 0; i < 200; ++i) {
+        R r{i};
+        RS q{{i, 1}};
+        t += r.r + q.s.b;
+    }
+    return t;
+}
+constexpr int case_23() {
+    R r{'a'};
+    return r.r;
+}
+constexpr int case_24() {
+    short q = 5;
+    R r{q};
+    q = 6;
+    return r.r;
+}
+constexpr int case_25() {
+    RS r{.s = {.a = 3, .b = 4}};
+    return r.s.b;
+}
+constexpr int case_26() {
+    const int(&x)[2][2] = {{1, 2}, {3, 4}};
+    const S(&y)[2] = {{1, 2}};
+    int(&&z)[2] = {5, 6};
+    z[0] = 8;
+    return x[1][0] * 1000 + y[0].b * 100 + y[1].b * 10 + z[0];
+}
+constexpr int case_27() {
+    const int(&x)[] = {1, 2, 3};
+    return x[2] + (int)(sizeof(x));
+}
+constexpr int case_28() {
+    const char(&x)[4] = "abc";
+    return x[1];
+}
+constexpr int case_30() {
+    int a[2] = {1, 2};
+    int(&x)[2] = {a};
+    x[0] = 5;
+    return a[0];
+}
+constexpr int case_31() {
+    int a[2] = {1, 2};
+    auto&& x = a;
+    x[0] = 5;
+    const auto& y = a;
+    return y[0];
+}
+struct Has {
+    S s;
+    int k;
+};
+struct Hd {
+    Has h;
+};
+struct RH {
+    const Has& h;
+};
+struct RHd {
+    const Hd& h;
+};
+constexpr int case_32() {
+    RH r{{S{1, 2}, 3}};
+    return r.h.s.b * 10 + r.h.k;
+}
+constexpr int case_34() {
+    RHd r{{Has{S{1, 2}, 3}}};
+    return r.h.h.s.b * 10 + r.h.h.k;
+}
+constexpr int case_35() {
+    S s{3, 4};
+    RH r{{s, 3}};
+    s.b = 9;
+    return r.h.s.b * 10 + r.h.k;
+}
+constexpr int case_36() {
+    RHd r{Hd{Has{S{1, 2}, 3}}};
+    return r.h.h.s.b;
+}
+extern const int all[];
+const int all[] = {case_1(),  case_2(),  case_3(),  case_4(),  case_5(),  case_6(),  case_7(),  case_8(),  case_9(),  case_10(), case_11(),
+                   case_12(), case_13(), case_14(), case_15(), case_16(), case_17(), case_19(), case_20(), case_21(), case_22(), case_23(),
+                   case_24(), case_25(), case_26(), case_27(), case_28(), case_30(), case_31(), case_32(), case_34(), case_35(), case_36()};
+constexpr int expected[] = {5,   2,   3,  7,     10, 9, 6, 6,    98, 1345, 1345, 8, 8,  32, 8,  8, 2,
+                            406, 406, 56, 20100, 97, 5, 4, 3208, 15, 98,   5,    5, 23, 23, 43, 2};
+}  // namespace references
+constexpr int known[rows::case_14() == 123456 && references::case_10() == 1345 ? 2 : 1] = {0, 0};
+int run() {
+    int wrong = known[1];
+    for (int i = 0; i < int(sizeof(rows::expected) / sizeof(int)); ++i) wrong += rows::all[i] != rows::expected[i];
+    for (int i = 0; i < int(sizeof(references::expected) / sizeof(int)); ++i) wrong += references::all[i] != references::expected[i];
+    return wrong;
+}

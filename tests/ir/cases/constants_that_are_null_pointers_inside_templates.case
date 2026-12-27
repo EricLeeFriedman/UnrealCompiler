@@ -1,0 +1,53 @@
+// Constants of value 0 given to a function of a pointer inside a template: a null pointer, unless the value depends on the template's parameters
+// and its type does not, which settles the call where the template is written.
+constexpr int zero() { return 0; }
+char (&f(int*))[1];
+char (&f(...))[2];
+template <class T, T V, int N> int f0() { const int z = zero(); return sizeof(f(z)); }
+template <class T, T V, int N> int f1() { const T z = T(); return sizeof(f(z)); }
+template <class T, T V, int N> int f2() { const int z = (1, 0); return sizeof(f(z)); }
+template <class T, T V, int N> int f3() { static const int z = zero(); return sizeof(f(z)); }
+template <class T, T V, int N> int f4() { const auto z = zero(); return sizeof(f(z)); }
+template <class T, T V, int N> int f5() { const int y = zero(); const int z = y; return sizeof(f(z)); }
+template <class T, T V, int N> int f6() { const int z = sizeof(T) - sizeof(T); return sizeof(f(z)); }
+template <class T, T V, int N> int f7() { const int z = N; return sizeof(f(z)); }
+template <class T, T V, int N> int f8() { const int z = noexcept(T()) - 1; return sizeof(f(z)); }
+template <class T, T V, int N> int f9() { return sizeof(f(V)); }
+template <class T, T V, int N> int f10() { return sizeof(f(V * 0)); }
+template <class T, T V, int N> int f11() { return sizeof(f(V + N)); }
+template <class T, T V, int N> int f12() { return sizeof(f(N)); }
+template <class T, T V, int N> int f13() { return sizeof(f(N * 0)); }
+template <class T, T V, int N> int f14() { return sizeof(f(noexcept(T()) - 1)); }
+template <class T, T V, int N> int f15() { return sizeof(f(noexcept(int()) - 1)); }
+template <class T, T V, int N> int f16() { return sizeof(f(T(0))); }
+template <class T, T V, int N> int f17() { const int z = 0; return sizeof(f(z + V)); }
+template <class T, T V, int N> int f18() { const int z = 0; return sizeof(f(z + N)); }
+template <int N> struct Members {
+    static const int own = N;
+    static const int fixed = 0;
+    static int answers() { return sizeof(f(own)) * 10 + sizeof(f(fixed)); }
+};
+
+int run() {
+    int n = Members<0>::answers();
+    n = n * 2 + f0<int, 0, 0>();
+    n = n * 2 + f1<int, 0, 0>();
+    n = n * 2 + f2<int, 0, 0>();
+    n = n * 2 + f3<int, 0, 0>();
+    n = n * 2 + f4<int, 0, 0>();
+    n = n * 2 + f5<int, 0, 0>();
+    n = n * 2 + f6<int, 0, 0>();
+    n = n * 2 + f7<int, 0, 0>();
+    n = n * 2 + f8<int, 0, 0>();
+    n = n * 2 + f9<int, 0, 0>();
+    n = n * 2 + f10<int, 0, 0>();
+    n = n * 2 + f11<int, 0, 0>();
+    n = n * 2 + f12<int, 0, 0>();
+    n = n * 2 + f13<int, 0, 0>();
+    n = n * 2 + f14<int, 0, 0>();
+    n = n * 2 + f15<int, 0, 0>();
+    n = n * 2 + f16<int, 0, 0>();
+    n = n * 2 + f17<int, 0, 0>();
+    n = n * 2 + f18<int, 0, 0>();
+    return n;
+}

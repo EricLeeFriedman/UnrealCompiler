@@ -1,0 +1,303 @@
+// Where a closure holds "this" beside what the arguments of a call by a member
+// function's name use. Clang knows the function of an overload set or a
+// template only after them where the call depends on a template's parameters,
+// so "this" comes after them there.
+#define R(...)                                                                 \
+  auto l = __VA_ARGS__;                                                        \
+  unsigned h = sizeof(l) * 7 + (unsigned)l();                                  \
+  const unsigned char *q = (const unsigned char *)&l;                          \
+  int at = -1;                                                                 \
+  for (unsigned i = 0; i + 8 <= sizeof(l); i += 8)                             \
+    if (*(C *const *)(q + i) == this)                                          \
+      at = (int)i;                                                             \
+  return (int)(h * 100 + (unsigned)at);
+struct Ba {
+  int w;
+  int bo(int a) { return a + w; }
+  int bo(char *) { return 1; }
+  template <class T> int bt(T a) { return a + w; }
+};
+template <class P> struct DB {
+  int w;
+  int go(int a) { return a + w; }
+  template <class T> int gt(T a) { return a + w; }
+};
+#define BODY                                                                   \
+  template <class B> int ded(B b) { return b + v; }                            \
+  template <class B, class D> int two(B b, D d) { return b + v + d; }          \
+  int ov(int a) { return a + v; }                                              \
+  int ov(char *) { return 1; }                                                 \
+  int one(int a) { return a + v; }                                             \
+  template <class B> static int st(B b) { return b; }                          \
+  int mx(int a) { return a + v; }                                              \
+  static int mx(char *) { return 1; }                                          \
+  template <class T> int nx(T a) { return a + v; }                             \
+  static int nx(char *) { return 1; }                                          \
+  template <int K> int num(int a) { return a * K + v; }                        \
+  template <class B> int operator()(B b) { return b + v; }                     \
+  static int s2(int a) { return a; }                                           \
+  static int s2(char *) { return 1; }                                          \
+  int b1(int n, int m) {                                                       \
+    R([&] { return ded(n); })                                                  \
+  }                                                                            \
+  int b2(int n, int m) {                                                       \
+    R([&] { return ded<char>(n); })                                            \
+  }                                                                            \
+  int b3(int n, int m) {                                                       \
+    R([&] { return ov(n); })                                                   \
+  }                                                                            \
+  int b4(int n, int m) {                                                       \
+    R([&] { return one(n); })                                                  \
+  }                                                                            \
+  int b5(int n, int m) {                                                       \
+    R([&] { return this->ded(n); })                                            \
+  }                                                                            \
+  int b6(int n, int m) {                                                       \
+    R([&] { return this->template ded<int>(n); })                              \
+  }                                                                            \
+  int b7(int n, int m) {                                                       \
+    R([&] { return two(n, m); })                                               \
+  }                                                                            \
+  int b8(int n, int m) {                                                       \
+    R([&] { return two(n, v) + m; })                                           \
+  }                                                                            \
+  int b9(int n, int m) {                                                       \
+    R([&] { return ded(ded(n)) + m; })                                         \
+  }                                                                            \
+  int c1(int n, int m) {                                                       \
+    R([&] { return ded(one(n) + m); })                                         \
+  }                                                                            \
+  int c2(int n, int m) {                                                       \
+    R([=] { return ov(n) + m; })                                               \
+  }                                                                            \
+  int c3(int n, int m) {                                                       \
+    R([=] { return m + ov(n); })                                               \
+  }                                                                            \
+  int c4(int n, int m) {                                                       \
+    R([&] { return bo(n); })                                                   \
+  }                                                                            \
+  int c5(int n, int m) {                                                       \
+    R([&] { return bt(n); })                                                   \
+  }                                                                            \
+  int c6(int n, int m) {                                                       \
+    R([&] { return Ba::bt(n); })                                               \
+  }                                                                            \
+  int c7(int n, int m) {                                                       \
+    R([&] { return C::ded(n); })                                               \
+  }                                                                            \
+  int c8(int n, int m) {                                                       \
+    R([&] { return st(n) + m; })                                               \
+  }                                                                            \
+  int c9(int n, int m) {                                                       \
+    R([&] { return mx(n) + m; })                                               \
+  }                                                                            \
+  int d1(int n, int m) {                                                       \
+    R([&] { return nx(n) + m; })                                               \
+  }                                                                            \
+  int d2(int n, int m) {                                                       \
+    R([&] { return num<3>(n) + m; })                                           \
+  }                                                                            \
+  int d3(int n, int m) {                                                       \
+    R([&] { return (*this)(n); })                                              \
+  }                                                                            \
+  int d4(int n, int m) {                                                       \
+    R([&] { return [&] { return ded(n) + m; }(); })                            \
+  }                                                                            \
+  int d5(int n, int m) {                                                       \
+    R([&] { return n ? ded(m) : 0; })                                          \
+  }                                                                            \
+  int d6(int n, int m) {                                                       \
+    R([=] { return ded(3) + n; })                                              \
+  }                                                                            \
+  int d7(int n, int m) {                                                       \
+    const int k = 3;                                                           \
+    R([&] { return ded(k) + n; })                                              \
+  }                                                                            \
+  int d8(int n, int m) {                                                       \
+    const int k = 3;                                                           \
+    R([=] { return two(k, n) + m; })                                           \
+  }                                                                            \
+  int d9(int n, int m) {                                                       \
+    R([&] { return s2(n) + v + m; })                                           \
+  }                                                                            \
+  int e1(int n, int m) {                                                       \
+    R([&] {                                                                    \
+      auto g = [&](auto x) { return ded(x) + n; };                             \
+      return g(m);                                                             \
+    })                                                                         \
+  }                                                                            \
+  int e2(int n, int m) { return 0; }                                           \
+  int e3(int n, int m) {                                                       \
+    R([&] {                                                                    \
+      int a = ded(n);                                                          \
+      return a + m;                                                            \
+    })                                                                         \
+  }                                                                            \
+  int e4(int n, int m) {                                                       \
+    R([&] { return C::ov(n) + m; })                                            \
+  }                                                                            \
+  int e5(int n, int m) {                                                       \
+    R([&] { return ded(sizeof(n) + m); })                                      \
+  }                                                                            \
+  int e6(int n, int m) {                                                       \
+    R([&] { return Ba::bo(n); })                                               \
+  }                                                                            \
+  template <class Q> int f1(Q n, int m) {                                      \
+    R([&] { return ded(n) + m; })                                              \
+  }                                                                            \
+  template <class Q> int f2(Q n, int m) {                                      \
+    R([&] { return ov(n) + m; })                                               \
+  }                                                                            \
+  template <class Q> int f3(int n, Q m) {                                      \
+    R([&] { return ded(n) + m; })                                              \
+  }                                                                            \
+  template <class Q> int f4(int n, Q m) {                                      \
+    R([&] { return ov(n) + m; })                                               \
+  }                                                                            \
+  template <class Q> int f5(int n, Q m) {                                      \
+    R([&] { return one(n) + m; })                                              \
+  }                                                                            \
+  template <class Q> int f6(int n, Q m) {                                      \
+    R([&] { return ded<Q>(n) + m; })                                           \
+  }                                                                            \
+  template <class Q> int f7(Q n, int m) {                                      \
+    R([&] { return one(n) + m; })                                              \
+  }
+template <class P> struct C : Ba {
+  int v;
+  BODY
+};
+namespace n {
+struct C : Ba {
+  int v;
+  BODY
+};
+} // namespace n
+template <class P> struct E : DB<P> {
+  using C = E;
+  int v;
+  using DB<P>::go;
+  using DB<P>::gt;
+  int a1(int n, int m) {
+    R([&] { return go(n) + m; })
+  }
+  int a2(int n, int m) {
+    R([&] { return gt(n) + m; })
+  }
+  int a3(int n, int m) {
+    R([&] { return this->gt(n) + m; })
+  }
+  int a4(int n, int m) {
+    R([&] { return DB<P>::gt(n) + m; })
+  }
+  int a5(int n, int m) {
+    R([&] { return DB<P>::go(n) + m; })
+  }
+  int a6(int n, int m) {
+    R([&] { return this->go(n) + m; })
+  }
+};
+template <class P> struct G : DB<P> {
+  using C = G;
+  int v;
+  int a7(int n, int m) {
+    R([&] { return DB<P>::template gt<int>(n) + m; })
+  }
+  int a8(int n, int m) {
+    R([&] { return DB<P>::w + m + n; })
+  }
+};
+C<int> s = {{7}, 9};
+n::C t = {{7}, 9};
+E<int> e = {{7}, 9};
+G<int> g = {{7}, 9};
+int run() {
+  unsigned h = 0;
+  h = h * 31 + (unsigned)s.b1(2, 3);
+  h = h * 31 + (unsigned)s.b2(2, 3);
+  h = h * 31 + (unsigned)s.b3(2, 3);
+  h = h * 31 + (unsigned)s.b4(2, 3);
+  h = h * 31 + (unsigned)s.b5(2, 3);
+  h = h * 31 + (unsigned)s.b6(2, 3);
+  h = h * 31 + (unsigned)s.b7(2, 3);
+  h = h * 31 + (unsigned)s.b8(2, 3);
+  h = h * 31 + (unsigned)s.b9(2, 3);
+  h = h * 31 + (unsigned)s.c1(2, 3);
+  h = h * 31 + (unsigned)s.c2(2, 3);
+  h = h * 31 + (unsigned)s.c3(2, 3);
+  h = h * 31 + (unsigned)s.c4(2, 3);
+  h = h * 31 + (unsigned)s.c5(2, 3);
+  h = h * 31 + (unsigned)s.c6(2, 3);
+  h = h * 31 + (unsigned)s.c7(2, 3);
+  h = h * 31 + (unsigned)s.c8(2, 3);
+  h = h * 31 + (unsigned)s.c9(2, 3);
+  h = h * 31 + (unsigned)s.d1(2, 3);
+  h = h * 31 + (unsigned)s.d2(2, 3);
+  h = h * 31 + (unsigned)s.d3(2, 3);
+  h = h * 31 + (unsigned)s.d4(2, 3);
+  h = h * 31 + (unsigned)s.d5(2, 3);
+  h = h * 31 + (unsigned)s.d6(2, 3);
+  h = h * 31 + (unsigned)s.d7(2, 3);
+  h = h * 31 + (unsigned)s.d8(2, 3);
+  h = h * 31 + (unsigned)s.d9(2, 3);
+  h = h * 31 + (unsigned)s.e1(2, 3);
+  h = h * 31 + (unsigned)s.e2(2, 3);
+  h = h * 31 + (unsigned)s.e3(2, 3);
+  h = h * 31 + (unsigned)s.e4(2, 3);
+  h = h * 31 + (unsigned)s.e5(2, 3);
+  h = h * 31 + (unsigned)s.e6(2, 3);
+  h = h * 31 + (unsigned)s.f1(2, 3);
+  h = h * 31 + (unsigned)s.f2(2, 3);
+  h = h * 31 + (unsigned)s.f3(2, 3);
+  h = h * 31 + (unsigned)s.f4(2, 3);
+  h = h * 31 + (unsigned)s.f5(2, 3);
+  h = h * 31 + (unsigned)s.f6(2, 3);
+  h = h * 31 + (unsigned)s.f7(2, 3);
+  h = h * 31 + (unsigned)t.b1(2, 3);
+  h = h * 31 + (unsigned)t.b2(2, 3);
+  h = h * 31 + (unsigned)t.b3(2, 3);
+  h = h * 31 + (unsigned)t.b4(2, 3);
+  h = h * 31 + (unsigned)t.b5(2, 3);
+  h = h * 31 + (unsigned)t.b6(2, 3);
+  h = h * 31 + (unsigned)t.b7(2, 3);
+  h = h * 31 + (unsigned)t.b8(2, 3);
+  h = h * 31 + (unsigned)t.b9(2, 3);
+  h = h * 31 + (unsigned)t.c1(2, 3);
+  h = h * 31 + (unsigned)t.c2(2, 3);
+  h = h * 31 + (unsigned)t.c3(2, 3);
+  h = h * 31 + (unsigned)t.c4(2, 3);
+  h = h * 31 + (unsigned)t.c5(2, 3);
+  h = h * 31 + (unsigned)t.c6(2, 3);
+  h = h * 31 + (unsigned)t.c7(2, 3);
+  h = h * 31 + (unsigned)t.c8(2, 3);
+  h = h * 31 + (unsigned)t.c9(2, 3);
+  h = h * 31 + (unsigned)t.d1(2, 3);
+  h = h * 31 + (unsigned)t.d2(2, 3);
+  h = h * 31 + (unsigned)t.d3(2, 3);
+  h = h * 31 + (unsigned)t.d4(2, 3);
+  h = h * 31 + (unsigned)t.d5(2, 3);
+  h = h * 31 + (unsigned)t.d6(2, 3);
+  h = h * 31 + (unsigned)t.d7(2, 3);
+  h = h * 31 + (unsigned)t.d8(2, 3);
+  h = h * 31 + (unsigned)t.d9(2, 3);
+  h = h * 31 + (unsigned)t.e1(2, 3);
+  h = h * 31 + (unsigned)t.e2(2, 3);
+  h = h * 31 + (unsigned)t.e3(2, 3);
+  h = h * 31 + (unsigned)t.e4(2, 3);
+  h = h * 31 + (unsigned)t.e5(2, 3);
+  h = h * 31 + (unsigned)t.e6(2, 3);
+  h = h * 31 + (unsigned)t.f1(2, 3);
+  h = h * 31 + (unsigned)t.f2(2, 3);
+  h = h * 31 + (unsigned)t.f3(2, 3);
+  h = h * 31 + (unsigned)t.f4(2, 3);
+  h = h * 31 + (unsigned)t.f5(2, 3);
+  h = h * 31 + (unsigned)t.f6(2, 3);
+  h = h * 31 + (unsigned)t.f7(2, 3);
+  h = h * 31 + (unsigned)e.a1(2, 3);
+  h = h * 31 + (unsigned)e.a2(2, 3);
+  h = h * 31 + (unsigned)e.a3(2, 3);
+  h = h * 31 + (unsigned)e.a5(2, 3);
+  h = h * 31 + (unsigned)e.a6(2, 3);
+  h = h * 31 + (unsigned)g.a8(2, 3);
+  return (int)(h & 0x7fffffff);
+}

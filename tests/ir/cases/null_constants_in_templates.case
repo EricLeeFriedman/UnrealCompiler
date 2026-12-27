@@ -1,0 +1,43 @@
+// What is a null pointer by its value inside a template: a constant that no value parameter and no size of a dependent type takes part in.
+int f(int*) { return 1; }
+int f(...) { return 0; }
+const int zero = 0;
+template<class T> const T made = 0;
+template<class T> struct S { static const int m = 0; static const T t = 0; };
+template<int N> struct I { static const int n = N; };
+int answers = 0;
+void told(int answer) { answers = answers * 2 + answer; }
+template<class T, int N> void ask() {
+    const int z = 0;
+    const T tz = 0;
+    const int zz = z;
+    const int n = N;
+    const int size = sizeof(T) - sizeof(T);
+    const int cast = T(0);
+    told(f(z));
+    told(f(tz));
+    told(f(zz));
+    told(f(zero));
+    told(f(T()));
+    told(f((T)0));
+    told(f(made<T>));
+    told(f(S<T>::m));
+    told(f(S<T>::t));
+    told(f(I<N>::n));
+    told(f(sizeof(int) - 4));
+    told(f(sizeof(z) - 4));
+    told(f(n));
+    told(f(size));
+    told(f(cast));
+    told(f(N));
+    told(f(N + 0));
+    told(f(sizeof(T) - sizeof(T)));
+    told(f(int{}));
+    told(f(int()));
+}
+int run() {
+    ask<int, 0>();
+    told(f(int{}));
+    told(f(int()));
+    return answers == ((((1 << 12) - 1) << 8) + 1) * 4 + 1 ? 0 : 1;
+}

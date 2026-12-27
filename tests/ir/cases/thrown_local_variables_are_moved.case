@@ -1,0 +1,49 @@
+// "throw x;" moves from a local variable that ends with the try block the throw is in, or that no try block of the function is around;
+// one of outside that try block, static, or of outside the lambda is copied.
+struct Text {
+    int v;
+    Text(int a) : v(a) {}
+    Text(const Text& o) : v(o.v + 1) {}
+    Text(Text&& o) : v(o.v + 100) {}
+};
+struct Moved {
+    int v;
+    Moved(int a) : v(a) {}
+    Moved(Moved&& o) : v(o.v + 100) {}
+};
+struct Const {
+    int v;
+    Const(int a) : v(a) {}
+    Const(const Const& o) : v(o.v + 1) {}
+    Const(const Const&& o) : v(o.v + 1000) {}
+};
+int failed = 0;
+int at = 0;
+void is(int value, int wanted) {
+    ++at;
+    if (value != wanted && failed == 0) failed = at;
+}
+void parameter(Text x) { throw x; }
+void around(Text x) {
+    try { throw x; } catch (Text& y) { is(y.v, 2); }
+}
+void made() {
+    Text x(1);
+    { throw (x); }
+}
+int run() {
+    try { Text x(1); throw x; } catch (Text& y) { is(y.v, 101); }
+    try { Moved x(1); if (x.v) { throw x; } } catch (Moved& y) { is(y.v, 101); }
+    try { const Const x(1); throw x; } catch (Const& y) { is(y.v, 1001); }
+    try { parameter(Text(1)); } catch (Text& y) { is(y.v, 101); }
+    try { made(); } catch (Text& y) { is(y.v, 101); }
+    around(Text(1));
+    { Text x(1); try { throw x; } catch (Text& y) { is(y.v, 2); } }
+    try { static Text x(1); throw x; } catch (Text& y) { is(y.v, 2); }
+    try { Text x(1); Text& r = x; throw r; } catch (Text& y) { is(y.v, 2); }
+    try { Text x(1); throw x.v ? x : x; } catch (Text& y) { is(y.v, 2); }
+    try { Text x(1); [&] { throw x; }(); } catch (Text& y) { is(y.v, 2); }
+    try { [] { Text x(1); throw x; }(); } catch (Text& y) { is(y.v, 101); }
+    try { Text x(1); try { throw 1; } catch (int) { throw x; } } catch (Text& y) { is(y.v, 101); }
+    return failed;
+}

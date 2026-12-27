@@ -1411,8 +1411,10 @@ def compare(args, folder, text, backends, frontends, wraps=False):
                 continue
             why = build_mixed(args, module, obj) if mixed else build(args, backend, module, obj)
             if why:
-                # (LLVM may have taken an alloca into a handler with the function it is in.)
-                theirs = why.startswith("mixed: llvm") or (backend == "ours-on-O2" and "an alloca of a size not known here, in an exception handler" in why)
+                # (LLVM's optimizer writes what no frontend of ours does, as vectors of i128, llvm.load.relative, a getelementptr with a
+                # vector of indexes, or an alloca taken into a handler with the function it is in. That our code generator says no to
+                # it is not wrong; a crash is, and so is a no to what our own optimizer or a frontend wrote.)
+                theirs = why.startswith("mixed: llvm") or (backend == "ours-on-O2" and (": not generated: " in why or ": not read: " in why))
                 return "not made" if theirs else "not compiled", why, frontend, backend
             got = result(args, [obj, obj + ".rest.obj"] if mixed else [obj])
             if got[:2] == expected[:2]:

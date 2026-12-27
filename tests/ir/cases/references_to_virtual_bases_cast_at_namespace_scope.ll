@@ -250,7 +250,6 @@ L6:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [8 x i8], align 8
   %t0 = load ptr, ptr @"?r1@@3AEAUB@@EA", align 8
   %t1 = load ptr, ptr %t0, align 8
   %t2 = getelementptr inbounds ptr, ptr %t1, i64 0
@@ -341,27 +340,14 @@ L0:
   %t87 = call i32 %t86(ptr %t83)
   %t88 = mul nsw i32 %t87, 100
   %t89 = add nsw i32 %t79, %t88
-  store ptr null, ptr %m0, align 8
-  %t90 = icmp eq ptr @"?d@@3UD@@A", null
-  br i1 %t90, label %L2, label %L1
-L1:
-  %t91 = getelementptr inbounds i8, ptr @"?d@@3UD@@A", i64 8
-  %t92 = load ptr, ptr %t91, align 8
-  %t93 = getelementptr inbounds i8, ptr %t92, i64 4
-  %t94 = load i32, ptr %t93, align 4
-  %t95 = sext i32 %t94 to i64
-  %t96 = getelementptr inbounds i8, ptr %t91, i64 %t95
-  store ptr %t96, ptr %m0, align 8
-  br label %L2
-L2:
-  %t97 = load ptr, ptr %m0, align 8
-  %t98 = load ptr, ptr %t97, align 8
-  %t99 = getelementptr inbounds ptr, ptr %t98, i64 0
-  %t100 = load ptr, ptr %t99, align 8
-  %t101 = call i32 %t100(ptr %t97)
-  %t102 = mul nsw i32 %t101, 1000
-  %t103 = add nsw i32 %t89, %t102
-  ret i32 %t103
+  %t90 = load ptr, ptr @"?cv@@3QEAXEA", align 8
+  %t91 = load ptr, ptr %t90, align 8
+  %t92 = getelementptr inbounds ptr, ptr %t91, i64 0
+  %t93 = load ptr, ptr %t92, align 8
+  %t94 = call i32 %t93(ptr %t90)
+  %t95 = mul nsw i32 %t94, 1000
+  %t96 = add nsw i32 %t89, %t95
+  ret i32 %t96
 }
 
 define linkonce_odr dso_local ptr @"??0D@@QEAA@XZ"(ptr %this, i32 %is_most_derived) comdat {
@@ -426,10 +412,34 @@ L0:
   call void @"global.init.7"()
   call void @"global.init.8"()
   call void @"global.init.9"()
+  call void @"global.init.10"()
   ret void
 }
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
+
+define internal void @"global.init.10"() {
+L0:
+  %m0 = alloca [8 x i8], align 8
+  store ptr null, ptr %m0, align 8
+  %t0 = icmp eq ptr @"?d@@3UD@@A", null
+  br i1 %t0, label %L2, label %L1
+L1:
+  %t1 = getelementptr inbounds i8, ptr @"?d@@3UD@@A", i64 8
+  %t2 = load ptr, ptr %t1, align 8
+  %t3 = getelementptr inbounds i8, ptr %t2, i64 4
+  %t4 = load i32, ptr %t3, align 4
+  %t5 = sext i32 %t4 to i64
+  %t6 = getelementptr inbounds i8, ptr %t1, i64 %t5
+  store ptr %t6, ptr %m0, align 8
+  br label %L2
+L2:
+  %t7 = load ptr, ptr %m0, align 8
+  store ptr %t7, ptr @"?cv@@3QEAXEA", align 8
+  ret void
+}
+
+@"?cv@@3QEAXEA" = internal global [8 x i8] zeroinitializer, align 8
 
 $"??_8D@@7B@" = comdat any
 

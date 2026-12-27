@@ -1,0 +1,23 @@
+// GNU's "a ?: b" of a number and an object of a class that a number makes: the number is what is tested, once.
+int calls;
+struct Weight {
+    float v;
+    Weight(float f) : v(f) { ++calls; }
+    Weight(const Weight& w) : v(w.v) {}
+    ~Weight() { calls += 10; }
+};
+struct Named { const char* name; Named(const char* n, int = 3) : name(n) {} };
+float next() { return 2.5f; }
+float none() { return 0.0f; }
+Weight pick(Weight& w) { return next() ?: w; }
+Weight other(Weight& w) { return none() ?: w; }
+Named named(const char* n, Named d) { return n ?: d; }
+int run() {
+    Weight w(7.0f);
+    calls = 0;
+    const float a = pick(w).v;
+    const int after = calls;
+    const float b = other(w).v;
+    const float c = (next() ?: w).v;
+    return a == 2.5f && after == 11 && b == 7.0f && c == 2.5f && calls == 32 && *named("x", Named("y")).name == 'x' && *named(nullptr, Named("y")).name == 'y' ? 0 : 1;
+}

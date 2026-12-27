@@ -313,22 +313,29 @@ L0:
 
 define internal i32 @"lambda.26"(ptr %closure, i32 %a0) {
 L0:
+  %v98 = alloca ptr, align 8
   %v99 = alloca i32, align 4
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %r0 = load ptr, ptr %c0, align 8
+  store ptr %r0, ptr %v98, align 8
   store i32 %a0, ptr %v99, align 4
-  %t0 = load i32, ptr %v99, align 4
-  %t1 = add nsw i32 1, %t0
-  ret i32 %t1
+  %t0 = load ptr, ptr %v98, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = load i32, ptr %v99, align 4
+  %t3 = add nsw i32 %t1, %t2
+  ret i32 %t3
 }
 
 define internal i32 @"lambda.24"(ptr %closure, i8 %a0) {
 L0:
-  %m0 = alloca [1 x i8], align 1
+  %m0 = alloca [8 x i8], align 8
   %v97 = alloca [1 x i8], align 1
   %v98 = alloca i32, align 4
   store i8 %a0, ptr %v97, align 1
   %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v97)
   %t1 = zext i1 %t0 to i32
   store i32 %t1, ptr %v98, align 4
+  store ptr %v98, ptr %m0, align 8
   %t2 = call i32 @"lambda.26"(ptr %m0, i32 1)
   ret i32 %t2
 }

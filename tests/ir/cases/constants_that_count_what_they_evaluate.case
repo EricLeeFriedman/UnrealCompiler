@@ -1,0 +1,71 @@
+// What a constexpr function writes while its value is worked out: each expression is evaluated once, and in its order.
+struct Pair { int a, b; };
+struct Nested { int i; Pair pair; };
+struct Sum {
+    int s;
+    constexpr Sum(Pair p, int k) : s(p.a * 100 + p.b * 10 + k) {}
+};
+struct Num {
+    int v;
+    constexpr Num& operator+=(int k) { v = v * 10 + k; return *this; }
+};
+struct Held {
+    int v;
+    constexpr Held(int& k) : v(++k) {}
+    constexpr operator Num() const { return {v}; }
+};
+
+constexpr int inc(int& k) { return ++k; }
+constexpr int digits(Pair p) { return p.a * 10 + p.b; }
+constexpr int nested(const Nested& n) { return n.i * 100 + n.pair.a * 10 + n.pair.b; }
+constexpr int first_two(const int (&a)[2]) { return a[0] * 10 + a[1]; }
+constexpr Num made(int& k) { return {++k}; }
+
+// Items in braces, of a list that is for a class.
+constexpr int braces_for_a_call() { int k = 0; int r = digits({inc(k), inc(k)}); return r * 10 + k; }
+constexpr int braces_in_braces() { int k = 0; int r = nested({inc(k), {inc(k), inc(k)}}); return r * 10 + k; }
+constexpr int braces_for_an_array() { int k = 0; int r = first_two({inc(k), inc(k)}); return r * 10 + k; }
+constexpr int braces_for_a_constructor() { int k = 0; Sum s({inc(k), inc(k)}, 7); return s.s * 10 + k; }
+int runs_braces_then_one() { int k = 0; Sum s({inc(k), inc(k)}, inc(k)); return s.s * 10 + k; }
+constexpr int braces_then_one() { int k = 0; Sum s({inc(k), inc(k)}, inc(k)); return s.s * 10 + k; }
+constexpr int braces_then_read() { int k = 0; Sum s({inc(k), inc(k)}, k); return s.s * 10 + k; }
+constexpr int braces_left_out() { int k = 0; Pair p[2] = {inc(k), inc(k), inc(k)}; return (p[0].a * 100 + p[0].b * 10 + p[1].a) * 10 + k; }
+
+// What is evaluated for its effect only.
+constexpr int cast_to_void() { int k = 0; int r = ((void)inc(k), k); return r * 10 + k; }
+
+// A left operand of && and || that decides nothing.
+constexpr int left_of_or() { int k = 0; bool b = Num(Held(k)).v > 5 || true; return k * 10 + b; }
+constexpr int left_of_and() { int k = 0; bool b = Num(Held(k)).v && false; return k * 10 + b; }
+
+// The right operand of an assignment comes first.
+constexpr int right_first() { int k = 1; int v = (made(k) += (k = k * 3)).v; return v * 10 + k; }
+
+extern const int value0 = braces_for_a_call();
+extern const int value1 = braces_in_braces();
+extern const int value2 = braces_for_an_array();
+extern const int value3 = braces_for_a_constructor();
+extern const int value4 = braces_then_one();
+extern const int value5 = braces_then_read();
+extern const int value6 = braces_left_out();
+extern const int value7 = cast_to_void();
+extern const int value8 = left_of_or();
+extern const int value9 = left_of_and();
+extern const int value10 = right_first();
+
+// (As ordinary code the arguments are evaluated from the last one on.)
+int run() {
+    int bad = runs_braces_then_one() != 2313;
+    bad = bad * 2 + (value0 != 122);
+    bad = bad * 2 + (value1 != 1233);
+    bad = bad * 2 + (value2 != 122);
+    bad = bad * 2 + (value3 != 1272);
+    bad = bad * 2 + (value4 != 1233);
+    bad = bad * 2 + (value5 != 1222);
+    bad = bad * 2 + (value6 != 1233);
+    bad = bad * 2 + (value7 != 11);
+    bad = bad * 2 + (value8 != 11);
+    bad = bad * 2 + (value9 != 10);
+    bad = bad * 2 + (value10 != 434);
+    return bad;
+}

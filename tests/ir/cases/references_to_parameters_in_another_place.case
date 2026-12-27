@@ -1,0 +1,20 @@
+// Two references to a template parameter each, "T&" and "const U&", tell which template is the more specialized only where the parameters are
+// at one place in their lists, as clang has it.
+struct C {};
+template <class T> int h(C&, T&&) { return 1; }
+template <class T, class U> int h(T&, const U&) { return 2; }
+struct V { int at; };
+template <class T> struct W { T at; };
+template <class T, class U> bool operator==(T&, const W<U>&) { return true; }
+template <class T, class U> bool operator==(const W<T>&, const U&) { return false; }
+template <class T, class U> int alike(T&, const U&) { return 1; }
+template <class T, class U> int alike(const T&, const U&) { return 2; }
+int run() {
+    C c;
+    const int n = 1;
+    if (h(c, n) != 1) return 1;
+    const V v = {1};
+    const W<int> w = {1};
+    if (!(v == w)) return 2;
+    return alike(n, n) == 2 ? 0 : 3;
+}

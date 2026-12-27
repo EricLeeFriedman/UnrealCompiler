@@ -133,7 +133,6 @@ compiler-rt/test/asan/TestCases/backtrace_symbols_interceptor.cpp
 compiler-rt/test/asan/TestCases/calloc-overflow.cpp
 compiler-rt/test/asan/TestCases/contiguous_container.cpp
 compiler-rt/test/asan/TestCases/contiguous_container_crash.cpp
-compiler-rt/test/asan/TestCases/copy_container_annotations.cpp
 compiler-rt/test/asan/TestCases/debug_double_free.cpp
 compiler-rt/test/asan/TestCases/debug_locate.cpp
 compiler-rt/test/asan/TestCases/debug_mapping.cpp

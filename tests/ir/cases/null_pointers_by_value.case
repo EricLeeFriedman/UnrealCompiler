@@ -1,0 +1,26 @@
+// A constant of value 0 that is no literal is a null pointer constant for clang-cl: a function that takes a pointer is chosen for it
+// over "..." and over a conversion that is no better, in a call, by a constructor and inside a constant.
+struct Made { int which; constexpr Made(int*) : which(1) {} constexpr Made(...) : which(2) {} };
+int plain(...) { return 2; }
+int plain(int*) { return 1; }
+constexpr int constant(int*) { return 1; }
+constexpr int constant(...) { return 2; }
+constexpr int is_null(const int* p) { return p == nullptr; }
+template <int N> int passed() { return plain(N); }
+const int zero = 0;
+const int one = 1;
+constexpr int folded = constant(0) * 1000 + constant(zero) * 100 + constant(one) * 10 + is_null(0);
+struct Holder { static const int none = 0; };
+
+int run() {
+    if (plain(zero) != 1 || plain(one) != 2 || plain(false) != 1 || plain('\0') != 1) return 1;
+    if (plain(1 - 1) != 1 || plain((int)0) != 1 || plain(Holder::none) != 1) return 2;
+    if (plain((1, 0)) != 2) return 3;
+    if (Made(zero).which != 1 || Made(one).which != 2) return 4;
+    Made copied = zero;
+    if (copied.which != 1) return 5;
+    if (folded != 1121) return 6;
+    if (passed<0>() != 2) return 7;
+    int local = 0;
+    return plain(local) == 2 ? 0 : 8;
+}

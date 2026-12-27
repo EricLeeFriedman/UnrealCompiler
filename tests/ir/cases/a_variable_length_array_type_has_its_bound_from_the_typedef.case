@@ -1,0 +1,29 @@
+// "typedef int T[n];" evaluates n once, at the typedef: what is declared by T, and "sizeof", keep it.
+// A lambda whose "sizeof(int[n])" or array bound reads n captures n.
+template <class T>
+int typed(int w) {
+    typedef T A[w];
+    A a;
+    a[w - 1] = 1;
+    return static_cast<int>(sizeof(A) + sizeof a + sizeof(T[w][2])) + a[w - 1];
+}
+int measured(int w) {
+    typedef int T[w];
+    typedef int U[1][w];
+    char a[w];
+    w = 100;
+    T b;
+    b[0] = 1;
+    return static_cast<int>(sizeof(T) * 10000 + sizeof(a) * 1000 + sizeof(U) * 10 + sizeof(b)) + b[0];
+}
+int in_a_lambda(int w) {
+    return [=] {
+        int b[w];
+        b[w - 1] = 2;
+        return static_cast<int>(sizeof(b) + sizeof(int[w + 1])) + b[w - 1];
+    }();
+}
+int nested(int w) {
+    return [&] { return [=] { return static_cast<int>(sizeof(char[w])); }(); }();
+}
+int run() { return typed<short>(5) + measured(7) + in_a_lambda(3) * 100 + nested(8) * 10000; }

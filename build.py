@@ -90,7 +90,7 @@ COMPONENTS = {
 # (The libraries a Windows program links by default in Visual Studio.)
 WINDOWS_LIBS = ["kernel32.lib", "user32.lib", "gdi32.lib", "winspool.lib", "shell32.lib", "ole32.lib", "oleaut32.lib",
                 "uuid.lib", "comdlg32.lib", "advapi32.lib"]
-BIG_STACK = 32 << 20  # as large as clang's own: generating a deeply nested expression recurses
+BIG_STACK = 64 << 20  # reserved, not used: templates that need one another a thousand deep, clang's limit, recurse
 
 
 class Program:
@@ -237,7 +237,7 @@ def compile_flags(tc, args, program):
         if tc.id != "cl":
             # A newer MSVC STL than the clang it is used with (as UE's own clang-cl builds allow).
             f += ["/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"]
-        f += ["/MTd", "/Od", "/Z7", "/RTC1"] if debug else ["/MT", "/O2", "/Ob2", "/DNDEBUG"] if release else \
+        f += ["/MTd", "/Od", "/Z7", "/RTC1"] if debug else ["/MT", "/O2", "/Ob2", "/Gw", "/DNDEBUG"] if release else \
              ["/MT", "/O2", "/Ob1", "/Z7", "/DNDEBUG"]
         if release and tc.id == "clang-cl":
             f += ["/clang:-O3"]
@@ -519,12 +519,12 @@ def tests(bin_dir, info, out):
                      {"skip": "SKIPPED:"})
     t["ir.debug_info"] = ([py, str(REPO / "tests/ir/debug_info_test.py"), b("ucc-frontend"), str(out / "tests" / "ir_debug_info")], {})
     t["ir.many_cases"] = ([py, str(REPO / "tests/ir/many_cases_test.py"), b("ucc-frontend"), str(out / "tests" / "ir_many_cases")], {})
-    t["sema.diag"] = ([py, str(REPO / "tests/sema/diag_test.py"), b("ucc-frontend")], {})
+    t["sema.diag"] = ([py, str(REPO / "tests/sema/diag_test.py"), b("ucc-frontend")], {"timeout": 300})  # (with a sanitizer)
     t["exec.unit"] = ([b("uc_exec_test")], {})
     t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--ucc-build", b("ucc-build")], {})
     t["exec.ninja"] = ([py, str(REPO / "tests/exec/ninja_test.py"), "--ucc-ninja", b("ucc-ninja")], {"timeout": 300})
     t["exec.workers"] = ([py, str(REPO / "tests/exec/worker_test.py"), "--ucc-build", b("ucc-build"), "--shim", b("ucc-shim"),
-                          "--compiler", b("ucc_fake_compiler")], {})
+                          "--compiler", b("ucc_fake_compiler")], {"timeout": 300})  # (with a sanitizer)
     t["objrun"] = ([py, str(REPO / "tests/objrun/objrun_test.py"), b("ucc-objrun"), "--backend", b("ucc-backend")], {"skip": "SKIPPED:", "timeout": 300})
     t["bench.data"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("data_bench"), "--objrun", b("ucc-objrun"), "--backend", b("ucc-backend")], {"timeout": 600})
     t["bench.vector"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("vector_bench"), "--program", "vector", "--objrun", b("ucc-objrun"),

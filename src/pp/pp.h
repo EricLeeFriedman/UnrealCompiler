@@ -282,6 +282,7 @@ enum : u8 { kPpCtxFile, kPpCtxBody, kPpCtxBuffer, kPpCtxArg };
 struct PpCall {
     u32 tok;  // in Pp::out; in Parser::calls, in Parser::toks
     u32 loc;  // of the macro's name
+    u32 end;  // where the call ends: its ")", or the name again
 };
 UC_ASSERT_PLAIN_DATA(PpCall);
 
@@ -375,6 +376,7 @@ struct Pp {
                              //   prefix that expanded them is only for the same date and time)
     u32 expansion_end;     // location __LINE__ reports inside a macro body: where the outermost call ends
     u32 call_loc;          // the last macro call written in a file: where its name is
+    u32 near_file;         // in tu_files, the one pp_in_system_header was asked about last: the next is often in it too
     u32 include_depth;
     u32 arg_depth;         // > 0 while a macro argument is being expanded ahead of substitution
     u16 pending_flags;     // leading space owed to the next token, from an expansion that produced nothing

@@ -543,16 +543,16 @@ tokens are being read.
 
 ### Constants
 
-`sema_const.cpp` evaluates integer constant expressions on the parser's syntax tree, with the
+`sema_const.cpp` evaluates constant expressions on the parser's syntax tree, with the
 usual arithmetic conversions of x64 Windows (int and long are 32 bits): literals with their
-suffixes, enumerators (an enum without a fixed type is int, as Microsoft's are), const and
+suffixes, enumerators (an enum without a fixed type is int, as Microsoft's are; one in a template
+has the size and sign its values need, as clang gives it), const and
 constexpr variables, `sizeof` and `alignof`, casts, and every arithmetic, bitwise, logical and
 conditional operator. Names are read in an instance: a template parameter is its argument, and
 `A<T>::Value` is looked up in the specialization that `A<T>` is there.
 
-A call of a constexpr function is evaluated by running its body, if there is exactly one
-function of that name that takes that many arguments (overload resolution proper needs the
-arguments' types). The body may be made of returns, ifs, `for`, `while` and `do` loops with
+A call of a constexpr function is evaluated by running its body, that of the overload the
+arguments' types choose. The body may be made of returns, ifs, `for`, `while` and `do` loops with
 `break` and `continue`, and local variables of integer type that are assigned to (`=`, `+=`
 and its kind, `++`, `--`). A local array of integers is made from its braces, `{a, b}` or
 `{sizeof(Ts)...}` with one element for each of the pack's, and is read and written by index;
@@ -560,6 +560,9 @@ it decays to a pointer into it, which may be passed to another constexpr functio
 there. That is what `TVariant` needs: its storage is as large as the largest of its types,
 found by a loop over an array of their sizes. A loop stops after a million steps. Objects
 of class type, references that are written through and pointers to them are followed too.
+So are destructors (a temporary's at the end of its full expression, a variable's at the end of
+its block), and `new` and `delete` with the global allocation functions. An evaluation that leaves
+something allocated, frees it twice or uses it afterwards gives no constant.
 
 A partial specialization with a requires-clause (`template <...> requires(A != -1) struct
 X<..., A>`, as `TStaticArray` has) is chosen or not by evaluating the clause with what was
@@ -1122,7 +1125,7 @@ and writes our lines into `sema_type_cases.inc`; the test then requires the same
 
 Sema reports an error only where the program is surely wrong. `sema_report(s, tok, severity,
 code)` adds a `SemaDiag` (token, severity, `DiagCode`) to `Sema::diags`, once for each token and
-code, at most 256. The list is empty, and costs nothing, unless something is reported. The text
+code, at most 256 errors and as many warnings. The list is empty, and costs nothing, unless something is reported. The text
 of a code is our own wording (`sema_diag_text`); the conformance harness compares lines and
 severity, not wording. Where sema cannot tell, it says nothing: a type that depends on a template
 parameter and a template pattern that was never instantiated are not reported, and a name that
@@ -1144,8 +1147,8 @@ not have costs that file time and nothing else. `UCC_CHECK=all` checks headers t
 `UCC_CHECK=off` checks nothing ([speed-decisions.md](speed-decisions.md#checking-only-source-files)).
 
 `ucc.exe` starts with those of the warnings below that clang has on without a flag. `ucc-frontend` starts with none. clang-cl style flags
-turn them on and off: `-W<name>`, `-Wno-<name>`, and the groups `-Wall`, `-Wextra` (`-Wall`, unused parameters and
-signed/unsigned comparisons), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `ucc.exe` also takes
+turn them on and off: `-W<name>`, `-Wno-<name>`, and the groups `-Wall`, `-Wextra` (`-Wall`, unused parameters,
+signed/unsigned comparisons and members left out of a list), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `ucc.exe` also takes
 clang-cl's levels: `/W1` to `/W3` are `-Wall`, `/W4` adds `-Wextra`, `/Wall` is `-Weverything`, and `/W0` and `/w` turn all off. A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
 compiler's own include directory, and so the MSVC STL), or included by a relative name from such a
 header, gets no warnings, as in clang; errors there are still reported. The warnings so far:
@@ -1164,16 +1167,35 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   a class that is not trivially copyable), `-Woverloaded-virtual`, `-Wdivision-by-zero` and `-Wshift-count-overflow`
   (a literal), `-Wstring-plus-int`, `-Wempty-body` (a `;` on the line of the `)`, of a `switch`, of an `if` with no `else`, or
   of a loop that a `{` or a statement set further in follows), and `-Wreturn-type` of a
-  lambda that writes a built-in type or leaves its result to be deduced. A divisor may also be a `const` variable that is 0. Not in templates.
+  lambda that writes a built-in type or leaves its result to be deduced. A divisor may also be a `const` variable that is 0. Not in templates,
+  but for the division and the shift, which are looked at in each instance and only where they can be reached.
 - **Slips and dead code**, not in templates: `-Wunreachable-code` (the statement after a `return`, `break`,
   `continue`, `goto`, `throw`, or an `if` whose two sides do; not one a macro wrote, and as in clang only in the file
   compiled, not in what it includes, so not in a unity file's sources) with `-aggressive` also a dead
   `break` or `return`, the `-parentheses` of `!a == b`, `a & b | c`, `a << b + c` and `a < b < c`, `-Wself-assign-field`,
   `-Wself-move` (`std::move`), `-Wsizeof-pointer-div`, `-Wsizeof-array-div`, `-Wsizeof-array-argument`,
-  `-Wstring-compare` and `-Wswitch-bool`.
+  `-Wstring-compare`, `-Wswitch-bool`, `-Warray-bounds` (a constant index outside the array) and `-Wuninitialized` (a variable in its own
+  initializer, and a member used in a constructor's initializers before it is set; not yet what takes following a function's paths).
+- More of what Unreal's `/W4` turns on, not in templates: the `-parentheses` of `a || b && c`, `x & 1 == 0`, `if ((a == b))` and
+  `out << a == b`; `-Wreorder-init-list` (designators out of the class's order); `-Wpointer-bool-conversion` and
+  `-Wundefined-bool-conversion` (`&x`, a function, an array or `this` taken as true or false); `-Wfor-loop-analysis` (a condition
+  nothing in the loop changes, a variable stepped in the header and again at the end of the body).
+- Also not in templates: `-Wconstant-conversion` and `-Wliteral-conversion` (a constant that does not fit where it goes),
+  `-Wconstant-logical-operand`, `-Wself-assign-overloaded`,
+  `-Wshadow-field-in-constructor-modified` (with `-Wshadow`) and `-Wexceptions` (a handler after its base's, a `throw`
+  out of a `noexcept` function).
+- Also not in templates: `-Wunknown-attributes` (in `[[ ]]`) and `-Wcall-to-pure-virtual-from-ctor-dtor`.
+- In the instances of a source file's function templates too: `-Wint-to-pointer-cast` and `-Wpointer-to-int-cast`,
+  `-Wnull-dereference`, `-Wunsequenced` (the two sides of an operator), `-Wxor-used-as-pow`, `-Wshift-count-negative`,
+  `-Wmemset-transposed-args`, `-Wabsolute-value`, `-Wmissing-field-initializers` and `-Wmissing-braces`.
+- **Declarations**: `-Wvexing-parse` (`T x();` in a function, which declares a function), `-Wdefaulted-function-deleted`
+  (`= default` of a copy, move or constructor that a member or base makes deleted), both on with no flag, and
+  `-Wmismatched-tags` (`class X` of what is elsewhere `struct X`; in `-Wall`).
 - Pointers and references to temporaries: `-Wdangling` (on with no flag; an error in Unreal's newest build settings) for
   a pointer or reference left pointing into a temporary: its array member, or what a member function marked
-  `[[clang::lifetimebound]]` gives of it (as `*FString`). Not yet: aggregates, `new`, lifetimebound parameters, `gsl` types.
+  `[[clang::lifetimebound]]` gives of it (as `*FString`), a pointer made with `new` or captured by a lambda that is kept, what a `[[clang::lifetimebound]]` parameter of a function or constructor keeps (a string view made of a temporary string), what `return` gives of a local through them, and what
+  `return` gives (`-Wreturn-stack-address`). Not yet: aggregates, lifetimebound parameters of operators, assignments to a view, `gsl` types, `operator->` of a
+  temporary, templates. `-Wno-dangling` turns both off, as in clang.
 - Bit-fields: `-Wbitfield-constant-conversion` (on with no flag) for a constant that does not fit, and `-Wbitfield-enum-conversion`
   (on in an Unreal build, as an error) for an enumeration whose values may not. Looked at where `=` assigns one, and where its
   declaration or a constructor initializes it; not in a braced list for the class, nor in templates.
@@ -1242,8 +1264,9 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   variable, member or enumerator marked `[[deprecated]]`, `__attribute__((deprecated))` or `__declspec(deprecated)`,
   outside a deprecated function. `#pragma clang diagnostic` / `#pragma GCC diagnostic`
   `push`, `pop`, `ignored` and `warning`, and MSVC's `#pragma warning(push | pop | disable |
-  default : 4996)`, turn it off and on in a region. Members, enumerators and the function a
-  call chooses are covered; types, and a function whose address is taken, are not yet.
+  default : 4996)`, turn it off and on in a region. Members, enumerators, the function a
+  call chooses and a class named in a declaration are covered; an enumeration, and a function whose address is taken,
+  are not yet.
 
 One check is an error rather than a warning, as in clang: a list initializer of a number
 (`T x{e}`, `T x = {e}`, an array's elements) that narrows a variable, parameter or member of a
@@ -1427,22 +1450,10 @@ clang does and ours leaves out, so the two numbers say little yet.
 
 - **Where templates are instantiated.** Only where a layout or a constant needs one (above).
   Instantiating a class does not instantiate its members' declarations.
-- **Expression SFINAE** is not evaluated, and a **requires-expression** only where it asks
-  whether a type has a member or a member type: a constant or a specialization that depends on
-  more is not known. Neither is a requires-clause on a partial specialization, which leaves the
-  specializations of that template that it could match without a definition.
-- **Type traits** that need overload resolution (`__is_constructible` and `__is_convertible_to`
-  of classes with constructors or conversion functions, `__is_assignable` of classes) are not
-  answered.
-- **Constexpr functions** beyond returns, ifs and local integer constants, overloaded ones, and
-  floating-point constants are not evaluated.
-- **Lambdas'** closure classes are not laid out, and their conversions are not judged.
 - **Expressions** that depend on a template's parameters, lambdas themselves, and calls and
   operators that a function template with a parameter pack could take have no type (above).
-- **Overload resolution** does not order two templates by specialization, does not deduce
-  parameter packs or evaluate requires-expressions, does not tell two conversions
-  through different constructors or conversion functions apart, and takes a function declared
-  only as a friend for visible to a call whose name the parser resolved to it.
+- **Overload resolution** takes a function declared only as a friend for visible to a call whose
+  name the parser resolved to it.
 - **`__ptr32`, `__sptr`, `__uptr` and `__unaligned`** on a pointer are not part of its type.
 - **An unnamed class written by a macro** is named by the line in the macro's definition, not
   the line the macro is used on.
@@ -1539,13 +1550,16 @@ a class with its own.
 
 Lambdas (`lambda_expr`, `emit_lambda`, `closure_call`). A lambda is a closure object and a
 function. The object holds what the lambda captures: for a variable captured by reference
-its address, for one captured by copy the copy, then the enclosing function's `this` if it
-has one. What it captures is found in its body (`find_captures`): every local variable or
+its address, for one captured by copy the copy, and the enclosing function's `this` if the
+lambda captures it, in the place where the capture list names it or the body first uses it.
+What it captures is found in its body (`find_captures`): every local variable or
 parameter declared outside it that the body names, or that a lambda inside it names, by
 reference if the capture list says so (`[&]`, `[&x]`) and by copy otherwise; a capture with
-an initializer, `[n = expr]`, is the list's own variable. The layout is this module's own
-business, since nothing outside the module is given a closure, and so is the function's
-name: `lambda.<number>`, internal. That function takes the closure's address first. In its
+an initializer, `[n = expr]`, is the list's own variable. A constant integer whose value alone
+is read is not captured, unless the list names it or an expression that depends on the
+lambda's `auto` parameters does. The layout is meant to be clang's, since an object file clang
+made may define the same inline function. The function's name is this module's own
+business: `lambda.<number>`, internal. That function takes the closure's address first. In its
 body a captured variable is reached through a slot that holds its address (the variable's,
 or the closure's copy's), and `this` is the one the closure holds. It is written before the
 function it is in: that function's text so far is set aside and put back after it
@@ -1751,10 +1765,8 @@ with the function's whole type, where the object is to be made included
 (`FString::PrintfImpl`).
 
 `__builtin_FILE()` and `__builtin_LINE()` are the file's name and the line where the call
-is written. In what a macro expands to, that is where the macro is used: taken from the
-nearest token before the call that the file itself spells, so in a use over several lines it
-may be a later line of the use than the one clang gives, which is the first. Unreal's
-`ensureMsgf` records them. `__builtin_assume(x)` is nothing.
+is written. In what a macro expands to, that is where the use of the macro ends, as with
+`__LINE__`. Unreal's `ensureMsgf` records them. `__builtin_assume(x)` is nothing.
 
 A lambda's static local variable is the module's own (one for each object file, where the
 language has one for the program). A cast of an object to a number or a pointer calls its
@@ -2560,7 +2572,8 @@ that are not explicit. (That none is chosen is not told from there.)
 A lambda that captures a copy of an object that is not plain bytes copies it as its class
 does, and its closure is ended where the full expression it is written in ends, or, where a
 variable is made of it, with the variable: the objects it holds are ended, last captured
-first. Such a closure is not copied yet, so it is not given by value.
+first. A copy of such a closure copies each object it holds, and a move moves them, but a const
+closure is copied where another would be moved. Assigning one is not generated yet.
 
 A static local variable of a function other object files may define is named with the scope
 it is declared in, numbered as clang's parser numbers them for Microsoft's names: the body
@@ -2568,7 +2581,8 @@ is 1; each block counts; an "if", a "while", a "for", a "switch" and a handler c
 "if", a "while" or a "do" governs counts, and a block so governed counts again as a block;
 what a "for" or a "switch" governs counts only as a block.
 
-"x = {a, b}" where x is an object makes a temporary of its class from the list and copies it.
+"x = {a, b}" where x is an object makes a temporary of its class from the list and assigns it to x,
+by the move assignment the class has or is given ("h = {}" of a class that holds a `TUniquePtr`).
 
 An argument that is a list in braces, "f(x, {a, b})", has no type: it takes part in choosing
 the function as something any class can be made of (and a number or a pointer only from one
@@ -2612,14 +2626,19 @@ name it is (clang counts those in the order it first names them, which may diffe
 "__builtin_LINE()", "__builtin_COLUMN()", "__builtin_FILE()" and "__builtin_FUNCTION()"
 written in a default argument are of the call that leaves the argument out: where what is
 called begins, and the function the call is in ("std::source_location::current()").
-"__builtin_FUNCSIG()" gives the function's name alone, not its whole signature.
+In one of a constructor's it is where the object is made: the first token of what makes it
+("H(1)", "= 1", "{1}" in a list), its name for "H h(1)", "H h{1}" and "H h", the closing
+brace for what a list leaves out, and the constructor, or the class where none is written,
+for a member or a base nothing is said of.
+"__builtin_FUNCSIG()" gives what `__FUNCSIG__` is in that function, its whole signature.
 
 A reference that is a variable of a namespace and that another object file defines
 ("extern T& x;") is a pointer read from that variable. One defined here is not made yet.
 
 A class that declares its copy or its move assignment is given no other, so the operator=
-chosen among those it declares is the one called even where it does not take the value
-exactly ("ObjectPtr = DerivedPointer" by "operator=(UObject*)").
+chosen among those it declares, and those "using Base::operator=;" brings in, is the one called
+even where it does not take the value exactly ("ObjectPtr = DerivedPointer" by
+"operator=(UObject*)").
 
 The destructor that "delete" calls for a class with an operator delete of its own (or a
 base's) frees the object with that: the one that takes the address alone, else the one that
@@ -2803,7 +2822,8 @@ takes ("TLambdaTraits<decltype(&T::operator())>") match it.
 A lambda that captures the enclosing function's parameter pack ("[&Args...]", "[vs...]")
 captures each element as a variable of its own (Capture::element). In the lambda's function the
 pack's slots are as the enclosing function's are, each holding the address of the element or
-of the closure's copy, and "pattern..." in its body goes through them as there.
+of the closure's copy, and "pattern..." in its body goes through them as there. A lambda that is
+itself expanded, "[&a] { ... }...", captures its own element alone.
 
 A lambda's closure holds "this" only if the lambda captures it: written in its captures, or by
 a default capture where its body names "this" or a member that is not static (as the typer
@@ -2820,8 +2840,8 @@ the function's instance if it is a template's (`body_begin` on the declaration t
 it), and generated in the caller.
 
 A closure that holds objects is made where it is kept (a variable, an argument, a capture, a
-member, a function's result), and `delete` ends what it holds. Not generated yet: an array of
-closures.
+member, a function's result), and `delete` ends what it holds. An array of closures is made,
+copied and ended element by element.
 
 Vectors: `v[i]` of a vector that is a value is `extractelement`; `-v`, `+v` and `~v` work element by element, and a comparison of two vectors gives a
 vector of signed integers as wide as the elements, all ones where it holds (`long` elements

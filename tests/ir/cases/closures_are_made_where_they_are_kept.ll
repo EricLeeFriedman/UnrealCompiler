@@ -777,15 +777,8 @@ L2:
 L3:
   %t4 = phi i32 [ %t3, %L1 ], [ 0, %L2 ]
   store i32 %t4, ptr %v136, align 4
-  %t5 = load i8, ptr %m1, align 1
-  %t6 = icmp ne i8 %t5, 0
-  br i1 %t6, label %L4, label %L5
-L4:
-  store i8 0, ptr %m1, align 1
-  br label %L5
-L5:
-  %t7 = load i32, ptr %v136, align 4
-  ret i32 %t7
+  %t5 = load i32, ptr %v136, align 4
+  ret i32 %t5
 }
 
 define internal zeroext i1 @"lambda.31"(ptr %closure) {
@@ -845,8 +838,6 @@ L0:
   %t8 = getelementptr inbounds i8, ptr %v144, i64 16
   %t9 = call ptr @"??0Self@@QEAA@AEBU0@@Z"(ptr %t7, ptr %t8)
   %t10 = call i32 @"lambda.33"(ptr %v145)
-  %t11 = getelementptr inbounds i8, ptr %v145, i64 16
-  %t12 = getelementptr inbounds i8, ptr %v144, i64 16
   ret i32 %t10
 }
 

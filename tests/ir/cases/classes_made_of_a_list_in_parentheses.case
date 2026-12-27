@@ -1,0 +1,29 @@
+// "T({...})" of a class with constructors gives one of them the list, which may
+// name members of what that one takes.
+struct F {
+  int g;
+  int h;
+};
+struct H {};
+struct I {
+  int v;
+  I(const F &f) : v(f.g * 10 + f.h) {}
+  I(H) : v(1) {}
+};
+struct L {
+  I i = I({.g = 4, .h = 2});
+};
+struct N : L {};
+struct J {
+  int v;
+  explicit J(const F &f) : v(f.g + 100) {}
+  J(double) : v(2) {}
+};
+int run() {
+  N n;
+  I x({.g = 1});
+  I y = I({3, 4});
+  I z{{.h = 7}};
+  J j = J({.g = 5});
+  return n.i.v + x.v * 3 + y.v * 5 + z.v * 7 + j.v * 11;
+}

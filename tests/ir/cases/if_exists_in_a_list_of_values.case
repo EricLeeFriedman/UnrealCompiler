@@ -1,0 +1,8 @@
+struct P { int a, b, c; };
+int run() {
+  int a[] = {0, __if_exists(P) {2, } 3};
+  int b[] = {0, __if_exists(Missing) {not read at all} 3};
+  int c[] = {0, __if_not_exists(Missing) {2, 7, } 3};
+  int d[] = {0, __if_not_exists(P) {not read} 5};
+  return a[1] + b[1] * 10 + c[2] * 100 + c[3] * 1000 + d[1] * 10000 + (int)(sizeof(a) + sizeof(b) + sizeof(c) + sizeof(d)) * 1000000;
+}

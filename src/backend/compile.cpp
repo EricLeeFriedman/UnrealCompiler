@@ -95,7 +95,7 @@ bool backend_generate(Backend* b, BackendError* error) {
 Str backend_object(Backend* b, BackendError* error) {
     arena_reset(&b->object);
     CoffError coff_error = {};
-    Str object = coff_write(&b->module, &b->codegen, &b->object, &b->scratch, &coff_error);
+    Str object = coff_write(&b->module, &b->codegen, b->sections, &b->object, &b->scratch, &coff_error);
     if (!object.data) snprintf(error->message, sizeof(error->message), "not written: %s", coff_error.message);
     return object;
 }
@@ -175,10 +175,14 @@ int compile_main(bool stubs, int argc, char** argv) {
     if (!b) return 1;
     int status = 0;
     int first = 0;
-    while (first < argc && backend_opt_argument(&b->opt, argv[first])) first++;
+    for (; first < argc; first++) {
+        if (strcmp(argv[first], "--function-sections") == 0) b->sections.function_sections = 1;
+        else if (strcmp(argv[first], "--data-sections") == 0) b->sections.data_sections = 1;
+        else if (!backend_opt_argument(&b->opt, argv[first])) break;
+    }
     for (int i = first; i < argc || i == first; i += 3) {
         if (i + 2 >= argc || strcmp(argv[i + 1], "-o") != 0) {
-            fprintf(stderr, "usage: ucc-backend %s [--opt] [--no-pass=<letters>] [--opt-limit=<n>] [--opt-check] <module.ll> -o <out.obj> [<module.ll> -o <out.obj> ...]\n", stubs ? "object-stubs" : "compile");
+            fprintf(stderr, "usage: ucc-backend %s [--opt] [--no-pass=<letters>] [--opt-limit=<n>] [--opt-check] [--function-sections] [--data-sections] <module.ll> -o <out.obj> [<module.ll> -o <out.obj> ...]\n", stubs ? "object-stubs" : "compile");
             status = 1;
             break;
         }

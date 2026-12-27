@@ -1,0 +1,28 @@
+// A member operator that must not be chosen: a subscript whose "C&" cannot take what only a temporary is made of, and an
+// operator== swapped beside a free template that is the more specialized for one operand.
+static int g = 0;
+struct C {
+  C() {}
+  C(int) {}
+  operator const char*() & { return "x"; }
+  bool operator[](C&) const { g = 5; return true; }
+};
+template <class T> struct W {
+  template <class U> bool operator==(U&) const { g = 1; return true; }
+};
+template <class T, class U> bool operator==(const T&, const W<U>&) { g = 11; return true; }
+struct B {};
+
+int run() {
+  C c;
+  bool b = false;
+  g = 0;
+  (void)(c[b]);
+  int r = g;
+  const B cb;
+  W<int> w;
+  (void)(cb == w);
+  r = r * 31 + g;
+  (void)(c[c]);
+  return r * 31 + g;
+}

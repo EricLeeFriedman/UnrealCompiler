@@ -1,0 +1,8 @@
+// A guide declared after "C(1)" is not there for it.
+template <class T> struct C { T a; C(T); };
+template <class T> C<T>::C(T x) : a(x) {}
+int before() { return sizeof(C(1)); }
+int made_before() { return C(1000).a; }
+C(int) -> C<char>;
+int after() { return sizeof(C(1)); }
+int run() { return before() * 10 + after() + made_before(); }

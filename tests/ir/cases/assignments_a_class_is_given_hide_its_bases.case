@@ -1,0 +1,47 @@
+// Every class has an operator= of its own, which hides those its bases declare: "using
+// Middle::operator=;" brings in only what Middle is given. And an assignment that is brought
+// in is of the type its own class returns.
+struct Any {
+  int y = 1;
+  Any() = default;
+  Any(const Any &) = default;
+  Any &operator=(const Any &o) { y = o.y + 10; return *this; }
+  template <class T> Any &operator=(T &&) { y = 500; return *this; }
+};
+struct Middle : Any { int m = 2; };
+struct Top : Middle { using Middle::operator=; int t = 3; };
+struct Under : Middle { int u = 4; };
+// Only what is an lvalue is not deleted for a Spotted: the Plain's own.
+struct Plain {};
+struct Spotted : Plain {
+  int spots;
+  Spotted() = default;
+  Spotted(const Spotted &) = default;
+  Spotted(Spotted &&) = default;
+  Spotted &operator=(Spotted &) && = delete;
+  using Plain::operator=;
+};
+template <class T> T &&value() noexcept;
+template <class S, class D, class = void> constexpr bool kReturnsItself = false;
+template <class S, class D> constexpr bool kReturnsItself<S, D, decltype(void(value<D>() = value<S>()))> = __is_same(D, decltype(value<D>() = value<S>()));
+template <class S, class D> void copy_one(D &to, const S &from) {
+  if constexpr (kReturnsItself<const S &, D &>) __builtin_memcpy(&to, &from, sizeof(D));
+  else to = from;
+}
+// The copy a class is given beside others it declares, called by its name.
+struct Numbers {
+  int n = 5;
+  Numbers() = default;
+  Numbers(int i) : n(i) {}
+  Numbers &operator=(Plain) { n = 70; return *this; }
+  template <class T> Numbers &operator=(T *) { n = 80; return *this; }
+};
+struct More : Numbers { int k = 1; };
+int h = 7;
+void add(int x) { h = h * 31 + x; }
+int run() {
+  Top t; Under u; u.y = 20; t = u; add(t.y); add(t.t); Top v; v.t = 8; t = v; add(t.y); add(t.t);
+  Spotted s; s.spots = 3; Spotted z; z.spots = 9; copy_one(s, z); add(s.spots); s = z; add(s.spots);
+  Numbers a, b; b.n = 6; a.operator=(b); add(a.n); More m; m.n = 9; a.operator=(m); add(a.n); a.operator=(4); add(a.n); a.operator=(Plain()); add(a.n); a.operator=(&h); add(a.n);
+  return h & 0x7fffffff;
+}

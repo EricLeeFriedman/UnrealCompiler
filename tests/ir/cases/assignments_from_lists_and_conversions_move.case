@@ -1,0 +1,40 @@
+// "h = {}" and "h = x", where x converts to the class, are its own move assignment, which runs
+// that of each member: also beside operator= of other types and templates.
+int let_go = 0;
+int object = 5;
+struct Owner {
+  int *p = nullptr;
+  Owner() = default;
+  Owner(Owner &&o) : p(o.p) { o.p = nullptr; }
+  Owner &operator=(Owner &&o) { int *q = o.p; o.p = nullptr; if (p) ++let_go; p = q; return *this; }
+  ~Owner() { if (p) ++let_go; }
+};
+struct Plain { Owner p; };
+struct WithTemplate { Owner p; template <class T> WithTemplate &operator=(T *) { return *this; } };
+struct WithReference { Owner p; int k; template <class T> WithReference &operator=(const T &) { k = 100; return *this; } };
+struct Base { int a = 1; };
+struct FromBase : Base { Owner p; int called = 0; FromBase &operator=(const Base &) { called = 50; return *this; } };
+struct Inner : Plain { int d = 1; };
+struct Counted {
+  int v = 1;
+  Counted() = default;
+  Counted(const Counted &o) : v(o.v) {}
+  Counted &operator=(const Counted &o) { v = o.v + 10; return *this; }
+  Counted &operator=(Counted &&o) { v = o.v + 20; return *this; }
+};
+struct Both { Counted c; };
+template <class T> struct Gives { operator T() const { return T(); } };
+template <class T> struct Keeps { T t; operator const T &() const { return t; } };
+template <class T> struct Lends { mutable T t; operator T &&() const { return static_cast<T &&>(t); } };
+template <class H, class X> int from() { let_go = 0; H h; h.p.p = &object; X x; h = x; int n = let_go; h.p.p = &object; h = X(); return n * 10 + let_go; }
+template <class H> int from_list() { let_go = 0; H h; h.p.p = &object; h = {}; return let_go * 10 + (h.p.p != nullptr); }
+int h = 7;
+void add(int x) { h = h * 31 + x; }
+int run() {
+  add(from_list<Plain>()); add(from_list<WithTemplate>()); add(from_list<FromBase>()); add(from_list<Inner>());
+  add(from<Plain, Gives<Plain>>()); add(from<WithTemplate, Gives<WithTemplate>>()); add(from<Inner, Gives<Inner>>()); add(from<Plain, Gives<Inner>>()); add(from<Inner, Lends<Inner>>());
+  FromBase f; f = {}; add(f.called); f = Base(); add(f.called);
+  WithReference w; w.k = 3; w = 5; add(w.k);
+  Both b; b = Gives<Both>(); add(b.c.v); b = Keeps<Both>(); add(b.c.v); b = Lends<Both>(); add(b.c.v); b = {}; add(b.c.v);
+  return h & 0x7fffffff;
+}

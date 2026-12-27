@@ -1,0 +1,31 @@
+// "using X::operator=;" through a second class or one of two bases, and a subscript by what converts to a pointer.
+template<class T> T&& dv() noexcept;
+template<class L, class R> concept Assign = requires { dv<L>() = dv<R>(); };
+template<class L, class R> concept At = requires (L t, R u) { t[u]; };
+
+struct P1 { P1& operator=(int) { return *this; } };
+struct P2 {};
+struct Q1 : P1 { using P1::operator=; };
+struct Two : P1, P2 { using P1::operator=; };
+struct Through : Q1 { using Q1::operator=; };
+struct Over : Q1 { using P1::operator=; };
+struct FromQ { operator Q1(); };
+struct FromP { operator P1(); };
+
+struct Undefined;
+struct Pointer { operator Undefined*(); };
+
+int run() {
+    int r = 0;
+    r = r * 2 + Assign<Two&, P1>;
+    r = r * 2 + Assign<Two&, FromP>;
+    r = r * 2 + Assign<Through&, Q1>;
+    r = r * 2 + Assign<Through&, FromQ>;
+    r = r * 2 + Assign<Through&, int>;
+    r = r * 2 + Assign<Over&, P1&>;
+    r = r * 2 + Assign<Over&, const Q1>;
+    r = r * 2 + At<Pointer, int>;
+    r = r * 2 + At<int, Pointer>;
+    r = r * 2 + At<int*, int>;
+    return r;
+}

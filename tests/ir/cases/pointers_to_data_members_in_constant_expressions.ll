@@ -102,46 +102,38 @@ L0:
   store i32 0, ptr %v39, align 4
   %t0 = load i32, ptr %v39, align 4
   %t1 = mul nsw i32 %t0, 10
-  %t2 = zext i1 true to i32
-  %t3 = add nsw i32 %t1, %t2
-  store i32 %t3, ptr %v39, align 4
-  %t4 = load i32, ptr %v39, align 4
-  %t5 = mul nsw i32 %t4, 10
-  %t6 = zext i1 false to i32
-  %t7 = add nsw i32 %t5, %t6
-  store i32 %t7, ptr %v39, align 4
-  %t8 = load i32, ptr %v39, align 4
-  %t9 = mul nsw i32 %t8, 10
-  %t10 = zext i1 false to i32
-  %t11 = add nsw i32 %t9, %t10
+  %t2 = add nsw i32 %t1, 1
+  store i32 %t2, ptr %v39, align 4
+  %t3 = load i32, ptr %v39, align 4
+  %t4 = mul nsw i32 %t3, 10
+  %t5 = add nsw i32 %t4, 0
+  store i32 %t5, ptr %v39, align 4
+  %t6 = load i32, ptr %v39, align 4
+  %t7 = mul nsw i32 %t6, 10
+  %t8 = add nsw i32 %t7, 0
+  store i32 %t8, ptr %v39, align 4
+  %t9 = load i32, ptr %v39, align 4
+  %t10 = mul nsw i32 %t9, 10
+  %t11 = add nsw i32 %t10, 1
   store i32 %t11, ptr %v39, align 4
   %t12 = load i32, ptr %v39, align 4
   %t13 = mul nsw i32 %t12, 10
-  %t14 = zext i1 true to i32
-  %t15 = add nsw i32 %t13, %t14
-  store i32 %t15, ptr %v39, align 4
-  %t16 = load i32, ptr %v39, align 4
-  %t17 = mul nsw i32 %t16, 10
-  %t18 = zext i1 true to i32
-  %t19 = add nsw i32 %t17, %t18
-  store i32 %t19, ptr %v39, align 4
-  %t20 = load i32, ptr %v39, align 4
-  %t21 = mul nsw i32 %t20, 10
-  %t22 = zext i1 false to i32
-  %t23 = add nsw i32 %t21, %t22
+  %t14 = add nsw i32 %t13, 1
+  store i32 %t14, ptr %v39, align 4
+  %t15 = load i32, ptr %v39, align 4
+  %t16 = mul nsw i32 %t15, 10
+  %t17 = add nsw i32 %t16, 0
+  store i32 %t17, ptr %v39, align 4
+  %t18 = load i32, ptr %v39, align 4
+  %t19 = mul nsw i32 %t18, 10
+  %t20 = add nsw i32 %t19, 1
+  store i32 %t20, ptr %v39, align 4
+  %t21 = load i32, ptr %v39, align 4
+  %t22 = mul nsw i32 %t21, 10
+  %t23 = add nsw i32 %t22, 1
   store i32 %t23, ptr %v39, align 4
   %t24 = load i32, ptr %v39, align 4
-  %t25 = mul nsw i32 %t24, 10
-  %t26 = zext i1 true to i32
-  %t27 = add nsw i32 %t25, %t26
-  store i32 %t27, ptr %v39, align 4
-  %t28 = load i32, ptr %v39, align 4
-  %t29 = mul nsw i32 %t28, 10
-  %t30 = zext i1 true to i32
-  %t31 = add nsw i32 %t29, %t30
-  store i32 %t31, ptr %v39, align 4
-  %t32 = load i32, ptr %v39, align 4
-  ret i32 %t32
+  ret i32 %t24
 }
 
 $"??$digits@$00$0A@$0A@$00$00$0A@$00$00@@YAHXZ" = comdat any

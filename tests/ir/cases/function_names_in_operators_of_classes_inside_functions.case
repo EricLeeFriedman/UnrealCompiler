@@ -1,0 +1,25 @@
+// "__func__" and "__FUNCTION__" in an operator, a constructor and a destructor of a class in a function.
+static int hash(const char *s) {
+    unsigned h = 0;
+    while (*s) h = h * 31 + static_cast<unsigned char>(*s++);
+    return static_cast<int>(h % 100000);
+}
+static int sum;
+template <class T> int in_template(T t) {
+    struct M {
+        int operator()(T) { return hash(__func__) + static_cast<int>(sizeof(__func__)); }
+        M &operator+=(int) { sum += hash(__func__); return *this; }
+        int operator[](int) const { return hash(__func__); }
+    } m;
+    m += 1;
+    return m(t) + m[1] * 2;
+}
+int run() {
+    struct M {
+        M() { sum += hash(__func__) * 3; }
+        ~M() { sum += hash(__func__) * 5; }
+        int operator()(int) { return hash(__func__) + hash(__FUNCTION__) * 2; }
+    };
+    int called = M()(1);
+    return called + in_template(1) * 7 + in_template(2.0) * 11 + sum;
+}

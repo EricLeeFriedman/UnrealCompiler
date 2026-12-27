@@ -15,19 +15,19 @@ L0:
   %m0 = alloca [16 x i8], align 8
   %this.addr = alloca ptr, align 8
   %v40 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c0, ptr %v40, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 8
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %v40, align 8
-  %t1 = load i8, ptr %t0, align 1
-  %t2 = trunc i8 %t1 to i1
-  %t3 = zext i1 %t2 to i8
-  store i8 %t3, ptr %m0, align 1
-  %t4 = load ptr, ptr %this.addr, align 8
-  %t5 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr %t4, ptr %t5, align 8
+  %t0 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t1 = load ptr, ptr %v40, align 8
+  %t2 = load i8, ptr %t1, align 1
+  %t3 = trunc i8 %t2 to i1
+  %t4 = zext i1 %t3 to i8
+  store i8 %t4, ptr %t0, align 1
+  %t5 = load ptr, ptr %this.addr, align 8
+  store ptr %t5, ptr %m0, align 8
   call void @"??$make_continuable@PEAUBuffer@@V<lambda_1>@?1???R2?1??Write@1@QEAAH_N@Z@QEBA@XZ@@@YA?A_P$$QEAV<lambda_1>@?1???R0?1??Write@Buffer@@QEAAH_N@Z@QEBA@XZ@@Z"(ptr sret([24 x i8]) align 8 %ret, ptr %m0)
   ret void
 }
@@ -42,13 +42,13 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   %t0 = zext i1 %a0 to i8
   store i8 %t0, ptr %v40, align 1
-  %t1 = load i8, ptr %v40, align 1
-  %t2 = trunc i8 %t1 to i1
-  %t3 = zext i1 %t2 to i8
-  store i8 %t3, ptr %m0, align 1
-  %t4 = load ptr, ptr %this.addr, align 8
-  %t5 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr %t4, ptr %t5, align 8
+  %t1 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t2 = load i8, ptr %v40, align 1
+  %t3 = trunc i8 %t2 to i1
+  %t4 = zext i1 %t3 to i8
+  store i8 %t4, ptr %t1, align 1
+  %t5 = load ptr, ptr %this.addr, align 8
+  store ptr %t5, ptr %m0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v42, ptr align 8 %m0, i64 16, i1 false)
   call void @"??$then@V<lambda_1>@?1??Write@Buffer@@QEAAH_N@Z@@@YA?AUErased@@AEAV<lambda_1>@?1??Write@Buffer@@QEAAH_N@Z@@Z"(ptr sret([16 x i8]) align 8 %v44, ptr %v42)
   %t6 = getelementptr inbounds i8, ptr %v44, i64 8
@@ -102,9 +102,9 @@ L0:
   %this.addr = alloca ptr, align 8
   %v40 = alloca ptr, align 8
   %v43 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c0, ptr %v40, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 8
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v43, align 8

@@ -1,0 +1,401 @@
+// The assignment a class is given, or declares "= default", runs a member's
+// assignment template where that takes the member moved, or one that is not
+// const. An array of the class with the template is assigned as bytes. An
+// operator= may return an object, too.
+template <class T> T &&mv(T &t) { return static_cast<T &&>(t); }
+struct A {
+  int v;
+  A(int x = 0) : v(x) {}
+  A(const A &) = default;
+  A &operator=(const A &) = default;
+  template <class T> A &operator=(T &&t) {
+    v = t.v + 100;
+    return *this;
+  }
+};
+struct R {
+  int v;
+  R(int x = 0) : v(x) {}
+  R(const R &) = default;
+  R &operator=(const R &) = default;
+  template <class T> R &operator=(T &t) {
+    v = t.v + 1000;
+    return *this;
+  }
+};
+struct C {
+  int v;
+  C(int x = 0) : v(x) {}
+  C(const C &) = default;
+  C &operator=(const C &) = default;
+  template <class T> C &operator=(const T &t) {
+    v = t.v + 7;
+    return *this;
+  }
+};
+struct M {
+  int v;
+  M(int x = 0) : v(x) {}
+  M(const M &) = default;
+  M &operator=(const M &) = default;
+  M &operator=(M &&) = default;
+  template <class T> M &operator=(T &&t) {
+    v = t.v + 9;
+    return *this;
+  }
+};
+struct D0 {
+  int v;
+  D0(int x = 0) : v(x) {}
+  D0(const D0 &) = default;
+  D0 &operator=(const D0 &) = default;
+  template <class T> D0 &operator=(T &&) = delete;
+};
+struct N {
+  int v;
+  N(int x = 0) : v(x) {}
+  N(const N &) = default;
+  N &operator=(const N &) = default;
+  template <class T> N operator=(T &&t) & {
+    v = t.v + 50;
+    return *this;
+  }
+};
+template <class X> struct H {
+  X a;
+  int z = 1;
+  H(int v) : a(v) {}
+};
+template <class X> struct Mu {
+  mutable X a;
+  int z = 1;
+  Mu(int v) : a(v) {}
+};
+template <class X> struct Ba : X {
+  int z = 1;
+  Ba(int v) : X(v) {}
+};
+template <class X> struct Ar {
+  X a[2];
+  int z = 1;
+  Ar(int v) {
+    a[0] = X(v);
+    a[1].v = v + 1;
+  }
+};
+template <class X> struct Ne {
+  H<X> h;
+  int z = 2;
+  Ne(int v) : h(v) {}
+};
+template <class X> struct Un {
+  struct {
+    X a;
+    int q;
+  };
+  Un(int v) : a(v), q(v) {}
+};
+template <class X> struct Dc {
+  X a;
+  Dc(int v) : a(v) {}
+  Dc &operator=(const Dc &) = default;
+  Dc &operator=(Dc &&) = default;
+  Dc(const Dc &) = default;
+};
+template <class W> int cp() {
+  W x(1), y(2);
+  x = y;
+  return x.a.v;
+}
+template <class W> int mo() {
+  W x(1), y(2);
+  x = mv(y);
+  return x.a.v;
+}
+template <class W> int cc() {
+  W x(1);
+  const W y(2);
+  x = y;
+  return x.a.v;
+}
+template <class W> int cm() {
+  W x(1);
+  const W y(2);
+  x = mv(y);
+  return x.a.v;
+}
+template <class W> int pr() {
+  W x(1);
+  x = W(5);
+  return x.a.v;
+}
+template <class W> int bc() {
+  W x(1), y(2);
+  x = y;
+  return x.v;
+}
+template <class W> int bm() {
+  W x(1), y(2);
+  x = mv(y);
+  return x.v;
+}
+template <class W> int bk() {
+  W x(1);
+  const W y(2);
+  x = y;
+  return x.v;
+}
+template <class W> int ac() {
+  W x(1), y(2);
+  x = y;
+  return x.a[0].v * 10000 + x.a[1].v;
+}
+template <class W> int am() {
+  W x(1), y(2);
+  x = mv(y);
+  return x.a[0].v * 10000 + x.a[1].v;
+}
+template <class W> int nc() {
+  W x(1), y(2);
+  x = y;
+  return x.h.a.v;
+}
+template <class W> int nm() {
+  W x(1), y(2);
+  x = mv(y);
+  return x.h.a.v;
+}
+template <class W> int lm() {
+  W y(3);
+  W x(1);
+  auto l = [y]() mutable { return y.a.v; };
+  x = y;
+  auto m = l;
+  m = mv(l);
+  return m() + x.a.v;
+}
+template <class W> int sw() {
+  W x(1), y(2);
+  W t(mv(x));
+  x = mv(y);
+  y = mv(t);
+  return x.a.v * 1000 + y.a.v;
+}
+template <class W> int arr() {
+  W x[2] = {1, 2}, y[2] = {3, 4};
+  for (int i = 0; i < 2; ++i)
+    x[i] = mv(y[i]);
+  struct Q {
+    W q[2];
+  } a{{1, 2}}, b{{3, 4}};
+  a = mv(b);
+  return x[1].a.v * 100000 + a.q[1].a.v;
+}
+struct N1 {
+  int v;
+  int w[4];
+  N1(int x = 0) : v(x) {}
+  N1(const N1 &o) : v(o.v) {}
+  N1 operator=(const N1 &t) {
+    v = t.v + 50;
+    return *this;
+  }
+};
+struct N2 {
+  int v;
+  N2(int x = 0) : v(x) {}
+  N2(const N2 &o) = default;
+  N2 operator=(const N2 &t) {
+    v = t.v + 50;
+    return *this;
+  }
+};
+struct N3 {
+  int v;
+  N3(int x = 0) : v(x) {}
+  N3(const N3 &o) = default;
+  ~N3() { ++v; }
+  int operator=(const N3 &t) {
+    v = t.v + 50;
+    return 1;
+  }
+};
+struct N4 {
+  int v;
+  N4(int x = 0) : v(x) {}
+  N4(const N4 &o) = default;
+  void operator=(const N4 &t) { v = t.v + 50; }
+};
+int run() {
+  unsigned h = 0;
+  h = h * 31 + (unsigned)cp<H<A>>();
+  h = h * 31 + (unsigned)mo<H<A>>();
+  h = h * 31 + (unsigned)cc<H<A>>();
+  h = h * 31 + (unsigned)cm<H<A>>();
+  h = h * 31 + (unsigned)pr<H<A>>();
+  h = h * 31 + (unsigned)sw<H<A>>();
+  h = h * 31 + (unsigned)cp<Mu<A>>();
+  h = h * 31 + (unsigned)mo<Mu<A>>();
+  h = h * 31 + (unsigned)cc<Mu<A>>();
+  h = h * 31 + (unsigned)cm<Mu<A>>();
+  h = h * 31 + (unsigned)pr<Mu<A>>();
+  h = h * 31 + (unsigned)sw<Mu<A>>();
+  h = h * 31 + (unsigned)cp<Un<A>>();
+  h = h * 31 + (unsigned)mo<Un<A>>();
+  h = h * 31 + (unsigned)cc<Un<A>>();
+  h = h * 31 + (unsigned)cm<Un<A>>();
+  h = h * 31 + (unsigned)pr<Un<A>>();
+  h = h * 31 + (unsigned)sw<Un<A>>();
+  h = h * 31 + (unsigned)cp<Dc<A>>();
+  h = h * 31 + (unsigned)mo<Dc<A>>();
+  h = h * 31 + (unsigned)cc<Dc<A>>();
+  h = h * 31 + (unsigned)cm<Dc<A>>();
+  h = h * 31 + (unsigned)pr<Dc<A>>();
+  h = h * 31 + (unsigned)sw<Dc<A>>();
+  h = h * 31 + (unsigned)bc<Ba<A>>();
+  h = h * 31 + (unsigned)bm<Ba<A>>();
+  h = h * 31 + (unsigned)bk<Ba<A>>();
+  h = h * 31 + (unsigned)ac<Ar<A>>();
+  h = h * 31 + (unsigned)am<Ar<A>>();
+  h = h * 31 + (unsigned)nc<Ne<A>>();
+  h = h * 31 + (unsigned)nm<Ne<A>>();
+  h = h * 31 + (unsigned)arr<H<A>>();
+  h = h * 31 + (unsigned)cp<H<R>>();
+  h = h * 31 + (unsigned)mo<H<R>>();
+  h = h * 31 + (unsigned)cc<H<R>>();
+  h = h * 31 + (unsigned)cm<H<R>>();
+  h = h * 31 + (unsigned)pr<H<R>>();
+  h = h * 31 + (unsigned)sw<H<R>>();
+  h = h * 31 + (unsigned)cp<Mu<R>>();
+  h = h * 31 + (unsigned)mo<Mu<R>>();
+  h = h * 31 + (unsigned)cc<Mu<R>>();
+  h = h * 31 + (unsigned)cm<Mu<R>>();
+  h = h * 31 + (unsigned)pr<Mu<R>>();
+  h = h * 31 + (unsigned)sw<Mu<R>>();
+  h = h * 31 + (unsigned)cp<Un<R>>();
+  h = h * 31 + (unsigned)mo<Un<R>>();
+  h = h * 31 + (unsigned)cc<Un<R>>();
+  h = h * 31 + (unsigned)cm<Un<R>>();
+  h = h * 31 + (unsigned)pr<Un<R>>();
+  h = h * 31 + (unsigned)sw<Un<R>>();
+  h = h * 31 + (unsigned)cp<Dc<R>>();
+  h = h * 31 + (unsigned)mo<Dc<R>>();
+  h = h * 31 + (unsigned)cc<Dc<R>>();
+  h = h * 31 + (unsigned)cm<Dc<R>>();
+  h = h * 31 + (unsigned)pr<Dc<R>>();
+  h = h * 31 + (unsigned)sw<Dc<R>>();
+  h = h * 31 + (unsigned)bc<Ba<R>>();
+  h = h * 31 + (unsigned)bm<Ba<R>>();
+  h = h * 31 + (unsigned)bk<Ba<R>>();
+  h = h * 31 + (unsigned)ac<Ar<R>>();
+  h = h * 31 + (unsigned)am<Ar<R>>();
+  h = h * 31 + (unsigned)nc<Ne<R>>();
+  h = h * 31 + (unsigned)nm<Ne<R>>();
+  h = h * 31 + (unsigned)arr<H<R>>();
+  h = h * 31 + (unsigned)cp<H<C>>();
+  h = h * 31 + (unsigned)mo<H<C>>();
+  h = h * 31 + (unsigned)cc<H<C>>();
+  h = h * 31 + (unsigned)cm<H<C>>();
+  h = h * 31 + (unsigned)pr<H<C>>();
+  h = h * 31 + (unsigned)sw<H<C>>();
+  h = h * 31 + (unsigned)cp<Mu<C>>();
+  h = h * 31 + (unsigned)mo<Mu<C>>();
+  h = h * 31 + (unsigned)cc<Mu<C>>();
+  h = h * 31 + (unsigned)cm<Mu<C>>();
+  h = h * 31 + (unsigned)pr<Mu<C>>();
+  h = h * 31 + (unsigned)sw<Mu<C>>();
+  h = h * 31 + (unsigned)cp<Un<C>>();
+  h = h * 31 + (unsigned)mo<Un<C>>();
+  h = h * 31 + (unsigned)cc<Un<C>>();
+  h = h * 31 + (unsigned)cm<Un<C>>();
+  h = h * 31 + (unsigned)pr<Un<C>>();
+  h = h * 31 + (unsigned)sw<Un<C>>();
+  h = h * 31 + (unsigned)cp<Dc<C>>();
+  h = h * 31 + (unsigned)mo<Dc<C>>();
+  h = h * 31 + (unsigned)cc<Dc<C>>();
+  h = h * 31 + (unsigned)cm<Dc<C>>();
+  h = h * 31 + (unsigned)pr<Dc<C>>();
+  h = h * 31 + (unsigned)sw<Dc<C>>();
+  h = h * 31 + (unsigned)bc<Ba<C>>();
+  h = h * 31 + (unsigned)bm<Ba<C>>();
+  h = h * 31 + (unsigned)bk<Ba<C>>();
+  h = h * 31 + (unsigned)ac<Ar<C>>();
+  h = h * 31 + (unsigned)am<Ar<C>>();
+  h = h * 31 + (unsigned)nc<Ne<C>>();
+  h = h * 31 + (unsigned)nm<Ne<C>>();
+  h = h * 31 + (unsigned)arr<H<C>>();
+  h = h * 31 + (unsigned)cp<H<M>>();
+  h = h * 31 + (unsigned)mo<H<M>>();
+  h = h * 31 + (unsigned)cc<H<M>>();
+  h = h * 31 + (unsigned)cm<H<M>>();
+  h = h * 31 + (unsigned)pr<H<M>>();
+  h = h * 31 + (unsigned)sw<H<M>>();
+  h = h * 31 + (unsigned)cp<Mu<M>>();
+  h = h * 31 + (unsigned)mo<Mu<M>>();
+  h = h * 31 + (unsigned)cc<Mu<M>>();
+  h = h * 31 + (unsigned)cm<Mu<M>>();
+  h = h * 31 + (unsigned)pr<Mu<M>>();
+  h = h * 31 + (unsigned)sw<Mu<M>>();
+  h = h * 31 + (unsigned)cp<Un<M>>();
+  h = h * 31 + (unsigned)mo<Un<M>>();
+  h = h * 31 + (unsigned)cc<Un<M>>();
+  h = h * 31 + (unsigned)cm<Un<M>>();
+  h = h * 31 + (unsigned)pr<Un<M>>();
+  h = h * 31 + (unsigned)sw<Un<M>>();
+  h = h * 31 + (unsigned)cp<Dc<M>>();
+  h = h * 31 + (unsigned)mo<Dc<M>>();
+  h = h * 31 + (unsigned)cc<Dc<M>>();
+  h = h * 31 + (unsigned)cm<Dc<M>>();
+  h = h * 31 + (unsigned)pr<Dc<M>>();
+  h = h * 31 + (unsigned)sw<Dc<M>>();
+  h = h * 31 + (unsigned)bc<Ba<M>>();
+  h = h * 31 + (unsigned)bm<Ba<M>>();
+  h = h * 31 + (unsigned)bk<Ba<M>>();
+  h = h * 31 + (unsigned)ac<Ar<M>>();
+  h = h * 31 + (unsigned)am<Ar<M>>();
+  h = h * 31 + (unsigned)nc<Ne<M>>();
+  h = h * 31 + (unsigned)nm<Ne<M>>();
+  h = h * 31 + (unsigned)arr<H<M>>();
+  h = h * 31 + (unsigned)cp<H<N>>();
+  h = h * 31 + (unsigned)mo<H<N>>();
+  h = h * 31 + (unsigned)cc<H<N>>();
+  h = h * 31 + (unsigned)cm<H<N>>();
+  h = h * 31 + (unsigned)pr<H<N>>();
+  h = h * 31 + (unsigned)sw<H<N>>();
+  h = h * 31 + (unsigned)cp<Mu<N>>();
+  h = h * 31 + (unsigned)mo<Mu<N>>();
+  h = h * 31 + (unsigned)cc<Mu<N>>();
+  h = h * 31 + (unsigned)cm<Mu<N>>();
+  h = h * 31 + (unsigned)pr<Mu<N>>();
+  h = h * 31 + (unsigned)sw<Mu<N>>();
+  h = h * 31 + (unsigned)cp<Un<N>>();
+  h = h * 31 + (unsigned)mo<Un<N>>();
+  h = h * 31 + (unsigned)cc<Un<N>>();
+  h = h * 31 + (unsigned)cm<Un<N>>();
+  h = h * 31 + (unsigned)pr<Un<N>>();
+  h = h * 31 + (unsigned)sw<Un<N>>();
+  h = h * 31 + (unsigned)cp<Dc<N>>();
+  h = h * 31 + (unsigned)mo<Dc<N>>();
+  h = h * 31 + (unsigned)cc<Dc<N>>();
+  h = h * 31 + (unsigned)cm<Dc<N>>();
+  h = h * 31 + (unsigned)pr<Dc<N>>();
+  h = h * 31 + (unsigned)sw<Dc<N>>();
+  h = h * 31 + (unsigned)bc<Ba<N>>();
+  h = h * 31 + (unsigned)bm<Ba<N>>();
+  h = h * 31 + (unsigned)bk<Ba<N>>();
+  h = h * 31 + (unsigned)ac<Ar<N>>();
+  h = h * 31 + (unsigned)am<Ar<N>>();
+  h = h * 31 + (unsigned)nc<Ne<N>>();
+  h = h * 31 + (unsigned)nm<Ne<N>>();
+  h = h * 31 + (unsigned)arr<H<N>>();
+  h = h * 31 + (unsigned)cc<H<D0>>();
+  h = h * 31 + (unsigned)cp<H<D0>>();
+  h = h * 31 + (unsigned)cp<H<N1>>();
+  h = h * 31 + (unsigned)mo<H<N1>>();
+  h = h * 31 + (unsigned)cp<H<N2>>();
+  h = h * 31 + (unsigned)mo<H<N2>>();
+  h = h * 31 + (unsigned)cp<H<N3>>();
+  h = h * 31 + (unsigned)mo<H<N3>>();
+  h = h * 31 + (unsigned)cp<H<N4>>();
+  return (int)(h & 0x7fffffff);
+}

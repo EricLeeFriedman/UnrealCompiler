@@ -106,3 +106,5 @@ $"??0?$V@N@@QEAA@NN@Z" = comdat any
 
 @llvm.global_ctors = appending global [3 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?Zero@?$V@M@@2U1@B@@YAXXZ", ptr @"?Zero@?$V@M@@2U1@B" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?Zero@?$V@N@@2U1@B@@YAXXZ", ptr @"?Zero@?$V@N@@2U1@B" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?One@?$V@N@@2U1@B@@YAXXZ", ptr @"?One@?$V@N@@2U1@B" }]
 
+@llvm.used = appending global [3 x ptr] [ptr @"?Zero@?$V@M@@2U1@B", ptr @"?Zero@?$V@N@@2U1@B", ptr @"?One@?$V@N@@2U1@B"], section "llvm.metadata"
+

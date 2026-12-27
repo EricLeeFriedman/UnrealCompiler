@@ -1,0 +1,14 @@
+// lambda_value_arguments_take_the_parameters_type: a value given to a lambda's own template parameter inside a template has the
+// parameter's type, not the one it was written with; for "auto" it has its own.
+template <class T, class U> constexpr bool same = false;
+template <class T> constexpr bool same<T, T> = true;
+template <class T> constexpr int id() { return same<T, int> ? 1 : same<T, unsigned> ? 2 : same<T, char> ? 3 : same<T, unsigned long long> ? 4 : 5; }
+enum Plain { one = 1 };
+template <class T> int all(T x) {
+    auto number = []<unsigned N>() { return id<decltype(N)>() * 100 + static_cast<int>(N); };
+    auto wide = []<unsigned long long N>() { return id<decltype(N)>() * 100 + static_cast<int>(N); };
+    auto pack = []<int... N>() { return (0 + ... + (id<decltype(N)>() * 100 + N)); };
+    auto own = []<auto N>() { return id<decltype(N)>() * 100 + static_cast<int>(N); };
+    return x + number.template operator()<'a'>() + wide.template operator()<true>() + pack.template operator()<one, 'b'>() + own.template operator()<'c'>();
+}
+int run() { return all(1); }

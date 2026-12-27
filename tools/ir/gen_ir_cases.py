@@ -62,6 +62,8 @@ HOST_TRIPLE = "x86_64-pc-linux-gnu"
 # Cases that cannot match off Windows, and why. Their failures are printed but not counted, so
 # the modules can still be written there; Windows still checks them in full.
 HOST_DIFFERENCES = {
+    "closures_holding_what_constructor_templates_take": "catching needs the Windows runtime",
+    "thrown_local_variables_are_moved": "catching needs the Windows runtime",
     "addresses_in_a_function_that_handles_exceptions_are_formed_in_the_entry_block": "catching needs the Windows runtime",
     "static_member_of_a_dllimport_class_template_instance_is_not_defined": "the host has no dllimport",
     "variadic_function_definitions_with_va_start": "a Windows va_list is not the host's",
@@ -101,6 +103,8 @@ HOST_DIFFERENCES = {
     "elements_of_a_static_list_are_destroyed_when_a_later_one_throws": "catching needs the Windows runtime",
     "constructor_handlers_and_c_functions_that_may_throw": "catching needs the Windows runtime",
     "virtual_bases_are_ended_when_a_constructor_throws": "catching needs the Windows runtime",
+    "new_and_delete_told_the_alignment": "catching needs the Windows runtime",
+    "objects_by_value_given_to_a_placement_delete": "catching needs the Windows runtime",
     "arrays_and_calls_by_the_programs_own_operator_new": "catching needs the Windows runtime",
     "lambda_call_in_try_may_throw": "catching needs the Windows runtime",
     "a_throwing_arm_beside_a_class_object_or_in_parentheses": "catching needs the Windows runtime",
@@ -129,6 +133,9 @@ OTHER_CLANG_DIFFERENCES = {
     "pointers_to_member_functions": "clang 18 at -O2",
     "member_function_pointers_of_classes_with_several_bases": "clang 18 at -O2",
     "a_list_constructor_takes_one_object_of_its_own_class_first": "clang 18 copies the object: it does not have CWG 2137",
+    "this_in_a_closure_beside_calls_in_dependent_bases": "clang 18 captures \"this\" after the arguments",
+    "overloads_for_pointers_arrays_and_functions": "clang 18 orders templates with \"noexcept(Z)\" differently",
+    "the_traits_of_unions_and_classes_whose_members_are_not_made_ended_or_assigned": "clang 18 asks a union's members for constexpr destructors",
 }
 
 
@@ -345,7 +352,7 @@ def build_and_run(clang, folder, source, exe, optimize):
     level = "-O2" if optimize else "-O0"
     dll = os.path.exists(os.path.join(folder, "dll.cpp"))
     if os.name == "nt":
-        command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", level, *language(source), cpp_standard(source), "driver.cpp", "-o", exe] + (["dll.cpp"] if dll else [])
+        command = [clang, "--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", level, *language(source), *([] if source.endswith(".c") else [cpp_standard(source)]), "driver.cpp", "-o", exe] + (["dll.cpp"] if dll else [])
     else:
         error = retarget(clang, folder, source, exe + ".ll") or (retarget(clang, folder, "dll.cpp", "dll.ll") if dll else "")
         if error:

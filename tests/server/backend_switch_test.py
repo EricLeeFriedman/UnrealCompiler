@@ -89,7 +89,7 @@ class Test:
             e["UCC_TEST_PREDEFINES"] = str(work / "predefines.h")
             (work / "predefines.h").write_text(PREDEFINES.read_text(encoding="utf-8") + defined, encoding="utf-8")
         e.update(env)
-        flags = list(flags) or ["/O2"]
+        flags = list(flags) or ["/Ox"]
         r = subprocess.run([str(self.shim), *(f for f in flags if f.startswith("--")), "/nologo", "/c", "/std:c++20", "unit.cpp", "/Founit.obj",
                             *(f for f in flags if not f.startswith("--"))], cwd=str(work), env=e, capture_output=True, timeout=120)
         obj = work / "unit.obj"
@@ -108,7 +108,7 @@ class Test:
             self.check([l[0] for l in log] == ["ours"] and log[0][3] == "", "UCC_BACKEND %r: the log line is as ever: %s" % (value, log))
 
         print("- ours", flush=True)
-        code, err, first, log = self.compile("ours", GOOD, "/O2", "/clang:-MD", "/clang:-MFunit.d", backend="ours")
+        code, err, first, log = self.compile("ours", GOOD, "/Ox", "/clang:-MD", "/clang:-MFunit.d", backend="ours")
         self.check(code == 0 and ours(first), "our backend makes the object: %d %s" % (code, err))
         self.check(first is not None and first[4:8] == bytes(4), "the object has no time stamp")
         self.check(len(log) == 1 and log[0][0] == "ours" and log[0][2:] == ["unit.cpp", "backend: ours"], "the log says so: %s" % log)
@@ -129,6 +129,16 @@ class Test:
         if sys.platform.startswith("linux") and os.uname().machine == "x86_64":
             r = subprocess.run([self.args.objrun, str(self.root / "ours" / "unit.obj")], capture_output=True, text=True, timeout=60)
             self.check((r.returncode, r.stdout) == (0, "answer 42\n"), "the program runs: %d %r %r" % (r.returncode, r.stdout, r.stderr))
+
+        print("- /Gy and /Gw", flush=True)
+        sections = lambda o: int.from_bytes(o[2:4], "little") if ours(o) else 0
+        for flags, more, what in ((["/Ox", "/Gy", "/Gw"], True, "a section for each function and variable"), (["/O2"], True, "/O2 has /Gy in it"),
+                                  (["/O2", "/Gy-"], False, "/Gy- takes it away")):
+            code, err, obj, _ = self.compile("sections", GOOD, *flags, backend="ours")
+            self.check(code == 0 and (sections(obj) > sections(first)) == more, "%s: %d sections, %d without: %s" % (what, sections(obj), sections(first), err))
+            if sys.platform.startswith("linux") and os.uname().machine == "x86_64":
+                r = subprocess.run([self.args.objrun, str(self.root / "sections" / "unit.obj")], capture_output=True, text=True, timeout=60)
+                self.check((r.returncode, r.stdout) == (0, "answer 42\n"), "%s: which does the same: %d %r %r" % (what, r.returncode, r.stdout, r.stderr))
 
         print("- the optimizer", flush=True)
         code, err, smaller, log = self.compile("optimized", GOOD, backend="ours", UCC_BACKEND_OPT="1")

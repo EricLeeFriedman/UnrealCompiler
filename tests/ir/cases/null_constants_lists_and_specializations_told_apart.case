@@ -1,0 +1,320 @@
+namespace std {
+template <class E>
+class initializer_list {
+    const E* b;
+    const E* e_;
+
+   public:
+    constexpr initializer_list() : b(nullptr), e_(nullptr) {}
+    constexpr initializer_list(const E* x, const E* y) : b(x), e_(y) {}
+    constexpr decltype(sizeof(0)) size() const { return e_ - b; }
+    constexpr const E* begin() const { return b; }
+    constexpr const E* end() const { return e_; }
+};
+}  // namespace std
+template <class T>
+using IL = std::initializer_list<T>;
+struct P {
+    int a, b;
+};
+struct Q {
+    int x;
+    P p;
+};
+struct W {
+    int v;
+    constexpr W(int a) : v(a) {}
+    constexpr W(int a, int b) : v(a * 10 + b) {}
+};
+struct L {
+    int n;
+    constexpr L(IL<int> l) : n(100 + (int)l.size()) {}
+    constexpr L(int a, int b) : n(a + b) {}
+};
+struct LP {
+    int n;
+    constexpr LP(IL<P> l) : n(0) {
+        for (const P& p : l) n = n * 10 + p.a + p.b;
+    }
+};
+constexpr int sum(const int* p, int n) {
+    int r = 0;
+    for (int i = 0; i < n; ++i) r = r * 10 + p[i];
+    return r;
+}
+constexpr int tab[] = {4, 5, 6, 7};
+constexpr P ps[] = {{1, 2}, {3, 4}};
+constexpr Q qq{9, {7, 8}};
+const int zero = 0;
+constexpr int* np = nullptr;
+int f1(int*) { return 1; }
+int f1(...) { return 2; }
+int f2(P) { return 1; }
+int f2(int) { return 2; }
+int f3(IL<int>) { return 1; }
+int f3(const W&) { return 2; }
+int f3(double) { return 3; }
+int f4(const int (&)[2]) { return 1; }
+int f4(IL<int>) { return 2; }
+int f5(IL<IL<int>> l) {
+    int r = 0;
+    for (auto& x : l) r = r * 10 + (int)x.size();
+    return r;
+}
+int f5(int) { return 9; }
+template <class T, int N>
+int f6(const T (&)[N]) {
+    return N * 10 + (int)sizeof(T);
+}
+template <class T>
+int f7(std::initializer_list<T> l) {
+    return (int)l.size() * 10 + (int)sizeof(T);
+}
+template <class T, int N, int M>
+int f8(const T (&)[N][M]) {
+    return N * 100 + M * 10 + (int)sizeof(T);
+}
+template <class T>
+int f9(T&&) {
+    return 1;
+}
+int f9(int*) { return 2; }
+int g1(void*) { return 1; }
+int g1(long) { return 2; }
+int g2(bool) { return 1; }
+int g2(P) { return 2; }
+int g3(const P&) { return 1; }
+int g3(P&&) { return 2; }
+int g4(IL<P>) { return 1; }
+int g4(P) { return 2; }
+int g5(IL<const char*> l) { return (int)l.size(); }
+int g5(IL<int> l) { return 10 + (int)l.size(); }
+template <class A>
+struct T1 {
+    template <class C>
+    static int f(A*, C) {
+        return 1;
+    }
+    template <class C>
+    static int f(...) {
+        return 2;
+    }
+    template <class C>
+    static int m(void (A::*)(), C) {
+        return 3;
+    }
+};
+struct S {
+    int d;
+    int (*pf)(int);
+    void h() {}
+    static int sf(int a) { return a + 1; }
+};
+int dbl(int a) { return a * 2; }
+template <class T, T... V>
+struct AA {};
+template <auto...>
+struct AU {
+    static constexpr int v = 0;
+};
+template <int... I>
+struct AU<I...> {
+    static constexpr int v = 100 + (0 + ... + I);
+};
+template <class T, T... V>
+int mk() {
+    return AU<V...>::v;
+}
+template <class, class...>
+struct X {
+    static constexpr int v = 0;
+};
+template <class T, class... A>
+struct X<T*, A...> {
+    static constexpr int v = 1;
+};
+template <class T>
+struct X<T*> {
+    static constexpr int v = 2;
+};
+template <class T, int N, class... A>
+struct X<T[N], A...> {
+    static constexpr int v = 3;
+};
+template <class T>
+struct X<T> {
+    static constexpr int v = 4;
+};
+template <auto V>
+struct AV {};
+template <class>
+struct XA {
+    static constexpr int v = 0;
+};
+template <auto V>
+struct XA<AV<V>> {
+    static constexpr int v = 1;
+};
+template <int V>
+struct XA<AV<V>> {
+    static constexpr int v = 2;
+};
+typedef void VV;
+int fv(VV);
+int fv() { return 5; }
+int fv2(VV) { return 6; }
+using V3 = VV;
+int fv3(V3) { return 7; }
+namespace U {
+inline namespace V {
+namespace N {
+struct A {};
+inline int q(A) { return 1; }
+}  // namespace N
+}  // namespace V
+namespace N {
+inline int r(A) { return 2; }
+}  // namespace N
+}  // namespace U
+namespace U {
+namespace N {
+inline int s(A) { return 3; }
+}  // namespace N
+}  // namespace U
+constexpr int ce1 = sum(&tab[1], 3);
+constexpr int ce2 = sum(tab, 2);
+constexpr int pick(const P* p, int i) { return p[i].b * 10 + p->a; }
+constexpr int ce3 = pick(ps, 1);
+constexpr int ce4 = pick(&ps[1], 0);
+constexpr int cq(const P& p) { return p.a * 10 + p.b; }
+constexpr int ce5 = cq({5, 6});
+constexpr int ce6 = cq(qq.p);
+constexpr int cl(L l) { return l.n; }
+constexpr int ce7 = cl({1, 2});
+constexpr int ce8 = LP{{1, 2}, {3, 4}}.n;
+constexpr int cw(W w) { return w.v; }
+constexpr int ce9 = cw({3, 4});
+constexpr int ci(IL<int> l) {
+    int r = 0;
+    for (int x : l) r = r * 10 + x;
+    return r;
+}
+constexpr int cea = ci({1, 2, 3});
+constexpr const int* cp = &tab[2];
+constexpr int ceb = *cp + cp[1];
+constexpr const P* pp = &qq.p;
+constexpr int cec = pp->b;
+struct CB {
+    constexpr operator int() const { return 6; }
+    constexpr operator const int*() const { return tab; }
+};
+constexpr int cn(int a, double) { return a; }
+constexpr int cn(int a, int*) { return a + 100; }
+constexpr int ced = cn(CB{}, 0.5);
+constexpr int cee = cn(1, 2);
+template <int N>
+constexpr int nt(int*) {
+    return N;
+}
+template <int N>
+constexpr int nt(...) {
+    return -N;
+}
+
+static unsigned answers = 0;
+static void told(int answer) { answers = answers * 31 + answer; }
+static void part0() {
+    told(f1(zero));
+    told(f1(false));
+    told(f1(0));
+    told(f1('\0'));
+    told(f1(np));
+    told(f2({1, 2}));
+    told(f2({1}));
+    told(f3({1}));
+    told(f3({1, 2}));
+    told(f3({}));
+    told(f4({1, 2}));
+    told(f4({1, 2, 3}));
+    told(f5({{1}, {2, 3}, {}}));
+    told(f5({{1, 2}}));
+    told(f5({{}}));
+    told(f6({1, 2, 3}));
+    told(f6({'a', 'b'}));
+    told(f6({P{1, 2}}));
+    told(f7({1.5, 2.5}));
+    told(f7({"a", "b"}));
+    told(f8({{1, 2}, {3, 4}}));
+    told(f8({{1, 2, 3}}));
+    told(f9({0}));
+    told(f9(0));
+    told(g1(0L));
+    told(g1(nullptr));
+    told(g2({1, 2}));
+    told(g2({true}));
+    told(g3({1, 2}));
+    told(g4({{1, 2}, {3, 4}}));
+    told(g4({1, 2}));
+    told(g5({"a", "b"}));
+    told(g5({1, 2}));
+    told(g5({0, 0}));
+    told(T1<S>::f(nullptr, 'c'));
+    told(T1<S>::m(nullptr, 1));
+    told(T1<S>::m(&S::h, 1));
+    told(mk<int, 1, 2>());
+    told(mk<bool, true, true>());
+    told(mk<char, 'a'>());
+}
+static void part1() {
+    told((AU<1, 2>::v));
+    told(X<int*>::v);
+    told((X<int*, int>::v));
+    told(X<int[3]>::v);
+    told((X<int[3], int>::v));
+    told(X<int>::v);
+    told((X<int, int>::v));
+    told(XA<AV<1>>::v);
+    told(XA<AV<nullptr>>::v);
+    told(XA<AV<'a'>>::v);
+    told(XA<AV<&S::d>>::v);
+    told(fv());
+    told(fv2());
+    told(fv3());
+    told(U::N::q({}));
+    told(U::V::N::q({}));
+    told(U::N::r(U::N::A{}));
+    told(q(U::N::A{}) + r(U::V::N::A{}) + s(U::N::A{}));
+    told(ce1);
+    told(ce2);
+    told(ce3);
+    told(ce4);
+    told(ce5);
+    told(ce6);
+    told(ce7);
+    told(ce8);
+    told(ce9);
+    told(cea);
+    told(ceb);
+    told(cec);
+    told(ced);
+    told(cee);
+    told(nt<3>(0));
+    told(nt<3>(zero));
+    told(nt<3>(1));
+    told([] {
+        S s{1, dbl};
+        int (*S::*m)(int) = &S::pf;
+        return (s.*m)(4) + ((&s)->*m)(5);
+    }());
+    told([] {
+        int (*S::*m)(int) = &S::pf;
+        S s{};
+        s.*m = S::sf;
+        return (s.*m)(4);
+    }());
+}
+int run() {
+    part0();
+    part1();
+    return static_cast<int>(answers);
+}

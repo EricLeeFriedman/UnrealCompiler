@@ -1,0 +1,48 @@
+// Objects of constant expressions with a member that is a reference, or a pointer, to a variable: data from the start, with no code run when the
+// function first is. To static variables of the function too, "static Data D; static constexpr Record R(&D);".
+struct Base { int b = 1; }; struct Second { int s = 2; };
+struct Data : Base, Second { bool on = false; int v = 5; struct Inner { int q = 7; int r = 8; } in; };
+struct Record { const char* file; int line; Data& data; constexpr Record(const char* f, int l, Data* d) : file(f), line(l), data(*d) {} };
+struct ByRef { Data& data; constexpr ByRef(Data& d) : data(d) {} };
+struct OfBase { Second& s; Second* p; constexpr OfBase(Data& d) : s(d), p(&d) {} };
+struct OfMember { Data::Inner& in; int& r; constexpr OfMember(Data& d) : in(d.in), r(d.in.r) {} };
+struct Reads { Data& data; int v; constexpr Reads(Data& d) : data(d), v(d.v) {} };
+struct Writes { Data& data; constexpr Writes(Data& d) : data(d) { d.v = 77; } };
+struct Listed { Data& data; Second& s; int k; };
+template <class T> struct Of { T& t; constexpr Of(T& x) : t(x) {} };
+Data global;
+constexpr Record at_global("g", 1, &global);
+constexpr ByRef ref_global(global);
+constexpr OfBase base_global(global);
+int log() {
+    static Data data;
+    static constexpr Record record("file", 12, &data);
+    record.data.v += record.line;
+    return data.v + (&record.data == &data) + record.file[1];
+}
+template <class T> int of_instance() {
+    static T data;
+    static constexpr Of<T> of(data);
+    auto inside = [] { static T own; static constexpr Of<T> of(own); return &of.t == &own; };
+    return (&of.t == &data) + 2 * inside();
+}
+int shapes() {
+    static Data data;
+    static constexpr ByRef r(data);
+    static constexpr OfBase b(data);
+    static const Listed l = {data, data, 3};
+    static Reads reads(data);
+    static Writes writes(data);
+    return (&r.data == &data) + 2 * (&b.s == &data && b.p == &b.s) + 4 * (&l.data == &data && &l.s == b.p) + 8 * (reads.v == 5) + 16 * (writes.data.v == 77);
+}
+int members() {
+    static Data data;
+    static const OfMember m(data);
+    m.r = 40;
+    return data.in.r + (&m.in == &data.in);
+}
+int run() {
+    const int first = log();
+    const int second = log();
+    return first + 3 * second + 1000 * of_instance<Data>() + 5000 * of_instance<int>() + 30000 * shapes() + members() + (&at_global.data == &global && &ref_global.data == &global && base_global.p == &global);
+}

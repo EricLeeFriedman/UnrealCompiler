@@ -1,0 +1,97 @@
+// Which partial specialization is chosen: one that ends in a pack, a null pointer value, kinds of template parameters; and "(V)", V being void.
+typedef decltype(nullptr) nullptr_t;
+struct S {
+    int m;
+};
+template <class...>
+struct List {};
+template <int...>
+struct Numbers {};
+template <auto V>
+struct Value {};
+template <class T, T V>
+struct Constant {};
+
+template <class, class...>
+struct A {
+    enum { v = 0 };
+};
+template <class T, int N, class... R>
+struct A<T[N], R...> {
+    enum { v = 1 };
+};
+template <class T>
+struct A<T> {
+    enum { v = 2 };
+};
+template <class T, class... R>
+struct A<T*, R...> {
+    enum { v = 3 };
+};
+template <class T>
+struct A<T*> {
+    enum { v = 4 };
+};
+
+template <class>
+struct B {
+    enum { v = 0 };
+};
+template <auto V>
+struct B<Value<V>> {
+    enum { v = 1 };
+};
+template <class T, T V>
+struct B<Constant<T, V>> {
+    enum { v = 2 };
+};
+template <class>
+struct C {
+    enum { v = 0 };
+};
+template <int N>
+struct C<Value<N>> {
+    enum { v = 10 + N };
+};
+template <template <class...> class L, class... T>
+struct C<L<T...>> {
+    enum { v = 20 + sizeof...(T) };
+};
+
+typedef void V;
+namespace N {
+using V2 = V;
+}
+int none(V);
+int none(N::V2) { return 3; }
+struct M {
+    int k;
+    M(V) : k(4) {}
+    int get(V) const { return k; }
+};
+template <class T>
+struct F {
+    enum { v = 0 };
+};
+template <class R>
+struct F<R()> {
+    enum { v = 1 };
+};
+template <class R, class P>
+struct F<R(P)> {
+    enum { v = 2 };
+};
+template <class T>
+using Same = T;
+
+int run() {
+    if (A<int[2]>::v != 1 || A<int[2], int>::v != 1 || A<int>::v != 2 || A<int*, int>::v != 3 || A<int*>::v != 4) return 1;
+    if (B<Value<nullptr>>::v != 1 || B<Constant<nullptr_t, nullptr>>::v != 2) return 2;
+    if (C<Value<7>>::v != 17 || C<Value<&S::m>>::v != 0) return 3;
+    if (C<List<>>::v != 20 || C<List<int, S>>::v != 22 || C<Numbers<>>::v != 0) return 4;
+    M m;
+    if (none() != 3 || m.get() != 4) return 5;
+    int (*p)(V) = none;
+    if (p() != 3 || F<int(V)>::v != 1 || F<int(Same<void>)>::v != 1 || F<int(V*)>::v != 2) return 6;
+    return 0;
+}

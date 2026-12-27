@@ -140,13 +140,17 @@ bool specifiers_fit(Sema* s, u32 decl, const Specifiers& spec) {
         if (w & (kSpecMutable | kSpecThreadLocal | kSpecRegister | kSpecTypedef)) return false;
         if (p->lang_c) return true;
         if ((w & kSpecVirtual) && (!written_in_class || (w & (kSpecStatic | kSpecFriend)))) return false;
-        if ((w & kSpecExplicit) && d.name != kNameDeductionGuide && (!written_in_class || (d.name != kNameConstructor && d.name != kNameConversion))) return false;
+        if ((w & kSpecExplicit) && d.name != kNameDeductionGuide && (!written_in_class || (w & kSpecFriend) || (d.name != kNameConstructor && d.name != kNameConversion))) return false;
         return !((w & kSpecStatic) && (w & (kSpecExtern | kSpecFriend)));
     }
     if (w & (kSpecVirtual | kSpecExplicit | kSpecFriend | kSpecConsteval)) return false;
     if (d.kind == DeclKind::Param) return !(w & (kSpecStatic | kSpecExtern | kSpecThreadLocal | kSpecMutable | kSpecConstexpr | kSpecTypedef));
     if (w & kSpecTypedef) return !(w & (kSpecStatic | kSpecExtern | kSpecThreadLocal | kSpecMutable | kSpecConstexpr | kSpecRegister));
     if ((w & kSpecStatic) && (w & (kSpecExtern | kSpecMutable))) return false;
+    // ("extern int y = 0;" in a block declares what another file defines; "thread_local int m;" is no member of each object.)
+    const ScopeKind home = d.scope != 0 ? p->scopes.data[d.scope].kind : ScopeKind::Namespace;
+    if ((w & kSpecExtern) && d.init != 0 && (home == ScopeKind::Block || home == ScopeKind::Function) && !p->lang_c) return false;
+    if (written_in_class && (w & kSpecThreadLocal) && !(w & kSpecStatic) && !p->lang_c) return false;
     if (!in_class) return !(w & kSpecMutable);
     if (d.kind != DeclKind::Field || p->lang_c) return true;
     if (w & (kSpecExtern | kSpecRegister | kSpecThreadLocal | kSpecConstexpr | kSpecAuto)) return false;
@@ -160,8 +164,11 @@ bool specifiers_fit(Sema* s, u32 decl, const Specifiers& spec) {
 // ---- functions ----
 
 bool number_of_params(Sema* s, u32 fn, Type* type) {
-    const QualType ft = decl_type(s, fn, 0);
-    if (ft == 0) return false;
+    // (A member of a class template: its type as the template has it, in which what depends on a parameter is not told.)
+    const Decl& d = s->p->decls.data[fn];
+    const bool templated = (d.flags & kDeclTemplated) || (s->p->scopes.data[d.scope].flags & kScopeTemplated);
+    const QualType ft = templated ? expr_decl_type(s, fn, 0) : decl_type(s, fn, 0);
+    if (ft == 0 || is_unresolved(s, ft)) return false;
     *type = canonical_type(s, ft);
     return type->kind == TypeKind::Function;
 }
@@ -289,7 +296,9 @@ void check_function_form(Sema* s, u32 fn, const DeclSyntax& x, const Specifiers&
         return;
     }
     // (A friend may be another class's member, "friend void A::f() const;".)
-    if ((type.flags & object_flags) && !(d.flags & kDeclFriend) && (!member || (x.extra & kSyntaxStatic))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionQualifiers);
+    // (A friend named with no "A::" declares a function that is no member.)
+    const bool another_class = (d.flags & kDeclFriend) && d.tok > 0 && tok_is(s, d.tok - 1, Tok::ColonColon);
+    if ((type.flags & object_flags) && !another_class && (!member || (x.extra & kSyntaxStatic))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionQualifiers);
 }
 
 // Whether class `derived` has `base` as a base; so where that cannot be told.
@@ -297,6 +306,20 @@ static bool derives_from(Sema* s, const Type& derived, const Type& base) {
     bool is = false;
     Why why = Why::None;
     return !is_base_of(s, Entity{base.a, base.d}, Entity{derived.a, derived.d}, &is, &why, 0) || is;
+}
+
+// In a class template too: a class with no base clause has nothing to override, so "override" there is wrong, and so are
+// "final" on a function that does not say "virtual". (Outside templates check_virtual_function says it.)
+static void check_override_without_base(Sema* s, u32 fn, const DeclSyntax& x) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.parent == 0 || p->decls.data[d.parent].kind != DeclKind::Class || (d.flags & kDeclFriend)) return;
+    if (!(x.extra & kSyntaxOverride) && !((x.extra & kSyntaxFinal) && !(x.extra & kSyntaxVirtual))) return;
+    if (!((d.flags & kDeclTemplated) || (p->scopes.data[d.scope].flags & kScopeTemplated))) return;
+    // ("struct S {" and "struct S final {": no base clause.)
+    u32 tok = p->decls.data[d.parent].tok + 1;
+    if (tok_is(s, tok, Tok::Identifier) && tok_is(s, tok + 1, Tok::LBrace)) ++tok;  // ("final")
+    if (tok_is(s, tok, Tok::LBrace)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
 }
 
 // "= 0", "override" and "final" are for a virtual function, one that says so or that overrides one.
@@ -310,6 +333,7 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
         return;
     }
     if (d.name == kNameConstructor) return;
+    if (x.extra & kSyntaxRepeated) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecifierRepeated);
     Temp temp = temp_begin(&s->scratch);
     Array<Entity> overridden = {};
     overridden.init(&s->scratch);
@@ -328,6 +352,10 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
         const Entity base = overridden.data[i];
         const DeclSyntax* bx = syntax_or_null(s, base.decl);
         if (bx != nullptr && (bx->extra & kSyntaxFinal)) code = DiagCode::OverridesFinal;
+        // ("void f() = delete;" over a function that is not deleted, or the other way round.)
+        if (bx != nullptr && code == DiagCode::None && !((x.extra | bx->extra) & kSyntaxDefaulted) && ((x.extra ^ bx->extra) & kSyntaxDeleted)) code = DiagCode::DeletedOverride;
+        // (A deleted destructor over one that is "= default".)
+        if (bx != nullptr && code == DiagCode::None && d.name == kNameDestructor && (x.extra & kSyntaxDeleted) && !(bx->extra & kSyntaxDeleted)) code = DiagCode::DeletedOverride;
         const QualType mine = decl_type(s, fn, 0);
         const QualType theirs = decl_type(s, base.decl, base.inst);
         if (d.name == kNameDestructor || mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) continue;
@@ -436,6 +464,24 @@ void check_member_again(Sema* s, u32 decl) {
         if (owner == 0 || p->decls.data[owner].name != 0 || !(p->decls.data[owner].reserved & kClassAnonymousMember)) return;
         scope = p->decls.data[owner].scope;
         owner = p->scopes.data[scope].owner;
+    }
+}
+
+// The same of a member function template, "template <class T> A(T); template <class U> A(U);". Only those written alike are told.
+void check_member_template_again(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (d.name == 0 || d.name == kNameDeductionGuide || d.target == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || p->scopes.data[d.scope].owner != d.parent) return;
+    const auto passed_over = [&](const Decl& of) { return (of.flags | p->decls.data[of.target].flags) & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda); };
+    if (passed_over(d)) return;
+    const u32 count = params_written(s, d.target);
+    for (u32 x = d.prev_named, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& other = p->decls.data[x];
+        if (other.kind != DeclKind::FunctionTemplate || other.scope != d.scope || other.parent != d.parent || other.target == 0 || passed_over(other)) continue;
+        if (params_written(s, other.target) != count || is_static_member(s, other.target) != is_static_member(s, d.target)) continue;
+        if (!function_template_written_again(s, decl, x)) continue;
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberRedeclared);
+        return;
     }
 }
 
@@ -607,6 +653,47 @@ void check_type_of(Sema* s, u32 decl, const Specifiers& spec) {
 
 // ---- classes ----
 
+// Whether `ident` alone may name a class in `scope`, as a class's own name or one it takes from a base does
+// ("struct D : A<int> { A* p; };"). True also where a base is not known.
+static bool may_be_class_name(Sema* s, u32 cls, u32 ident, u32 depth) {
+    if (s->p->decls.data[cls].name == ident) return true;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (depth > 64 || !class_bases(s, cls, 0, &bases, &count, &why)) return true;
+    for (u32 i = 0; i < count; ++i) {
+        u32 def = 0;
+        u32 env = 0;
+        if (bases[i].decl == 0 || !class_pattern(s, bases[i].decl, bases[i].inst, &def, &env, &why) || def == 0) return true;
+        if (may_be_class_name(s, def, ident, depth + 1)) return true;
+    }
+    return false;
+}
+
+// Whether token `t` is a class template's name, written where it needs its arguments.
+static bool is_bare_template_name(Sema* s, u32 t, u32 scope) {
+    const Parser* p = s->p;
+    const PpToken& word = tok_at(s, t);
+    if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, t + 1, Tok::Less) || tok_is(s, t + 1, Tok::ColonColon)) return false;
+    u32 named = p->tok_ref.data[t];
+    // (A base's name is not looked up by the parser: the first scope around that declares it tells.)
+    for (u32 in = scope; named == 0; in = p->scopes.data[in].parent) {
+        const u32* at = p->names.find((u64{in} << 32) | word.ident);
+        named = at != nullptr ? *at : 0;
+        if (in == 0) break;
+    }
+    if (named == 0 || p->decls.data[named].kind != DeclKind::ClassTemplate || p->decls.data[named].name != word.ident) return false;
+    // (A friend's declaration is not seen by name.)
+    const u32 declared = p->decls.data[named].tok;
+    if (declared >= 2 && kw_at(s, declared - 2) == Kw::friend_) return false;
+    if (t > 0 && (tok_is(s, t - 1, Tok::Tilde) || tok_is(s, t - 1, Tok::Period) || tok_is(s, t - 1, Tok::Arrow) || kw_at(s, t - 1) == Kw::template_)) return false;
+    for (; scope != 0; scope = p->scopes.data[scope].parent) {
+        if (p->scopes.data[scope].flags & kScopeTemplated) return false;
+        if (p->scopes.data[scope].kind == ScopeKind::Class && may_be_class_name(s, p->scopes.data[scope].owner, word.ident, 0)) return false;
+    }
+    return true;
+}
+
 // "struct D : I {};" of a class I that is only declared: its bases are not read (class_bases fails),
 // so the names after the ":" and each "," of the list are read here. (A class defined anywhere
 // in the file, and a template or a class made from one, say nothing.)
@@ -627,7 +714,44 @@ static void check_bases_defined(Sema* s, u32 cls) {
         while (t < sx->spec_end && (kw_at(s, t) == Kw::public_ || kw_at(s, t) == Kw::private_ || kw_at(s, t) == Kw::protected_ || kw_at(s, t) == Kw::virtual_)) ++t;
         u32 end = t;
         const QualType base = end < sx->spec_end ? read_type_name_at(s, &end, sx->spec_end, Env{}) : 0;
-        if (end != t && base != 0 && !is_unresolved(s, base) && never_defined_class(s, base)) sema_report(s, t, DiagSeverity::Error, DiagCode::NoBaseClass);
+        if (end == t || base == 0 || is_unresolved(s, base)) continue;
+        if (never_defined_class(s, base)) sema_report(s, t, DiagSeverity::Error, DiagCode::NoBaseClass);
+        report_ambiguous_class(s, canonical_type(s, base), t);
+    }
+}
+
+// "friend class TA;" of a class template TA: a friend is one class of it, or all of them ("template <class T> friend class TA;").
+static void check_friends_have_arguments(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, cls);
+    const Decl d = p->decls.data[cls];
+    if (p->lang_c || sx == nullptr || d.own_scope == 0) return;
+    u32 depth = 0;
+    for (u32 t = sx->spec_end; t + 3 < sx->decl_end; ++t) {
+        if (tok_is(s, t, Tok::LBrace)) ++depth;
+        else if (tok_is(s, t, Tok::RBrace)) --depth;
+        if (depth != 1 || kw_at(s, t) != Kw::friend_ || (t > 0 && tok_is(s, t - 1, Tok::Greater))) continue;
+        const Kw key = kw_at(s, t + 1);
+        if ((key == Kw::class_ || key == Kw::struct_) && tok_is(s, t + 3, Tok::Semi) && is_bare_template_name(s, t + 2, d.scope)) {
+            return sema_report(s, t + 2, DiagSeverity::Error, DiagCode::TemplateArgumentsNeeded);
+        }
+    }
+}
+
+// "struct B : TA {};": a base is written with its template arguments.
+static void check_bases_have_arguments(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, cls);
+    const Decl d = p->decls.data[cls];
+    if (p->lang_c || sx == nullptr) return;
+    bool list = false;
+    u32 depth = 0;
+    for (u32 t = sx->spec_first; t < sx->spec_end; ++t) {
+        if (tok_is(s, t, Tok::Less) || tok_is(s, t, Tok::LParen)) ++depth;
+        else if ((tok_is(s, t, Tok::Greater) || tok_is(s, t, Tok::RParen)) && depth != 0) --depth;
+        else if (tok_is(s, t, Tok::GreaterGreater)) depth = depth > 2 ? depth - 2 : 0;
+        list = list || (depth == 0 && tok_is(s, t, Tok::Colon));
+        if (list && depth == 0 && is_bare_template_name(s, t, d.scope)) return sema_report(s, t, DiagSeverity::Error, DiagCode::TemplateArgumentsNeeded);
     }
 }
 
@@ -635,6 +759,8 @@ void check_bases(Sema* s, u32 cls) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[cls];
     if (!(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || decl_is_dependent(s, cls)) return;
+    check_bases_have_arguments(s, cls);
+    check_friends_have_arguments(s, cls);
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     Why why = Why::None;
@@ -776,6 +902,29 @@ static void check_variable_template_again(Sema* s, u32 decl) {
     }
 }
 
+// "float A::x;" of "static int x;": a static data member defined with another type than it is declared with. (Not in a template.)
+static void check_member_defined_as_declared(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (!outside_templates(s, decl)) return;
+    const u32 owner = p->scopes.data[d.scope].owner;
+    const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (o.scope != d.scope || o.kind != DeclKind::Var || o.parent != owner || x == decl) continue;
+        const QualType declared = decl_type(s, x, 0);
+        const QualType defined = decl_type(s, decl, 0);
+        if (declared == 0 || defined == 0 || is_unresolved(s, declared) || is_unresolved(s, defined)) return;
+        const Type a = canonical_type(s, declared);
+        const Type b = canonical_type(s, defined);
+        // (An array declared with no bound is defined with one; "auto" is what it is deduced to.)
+        if (a.kind == TypeKind::Array && b.kind == TypeKind::Array) return;
+        if (has_specifier(s, x, Kw::constexpr_) || has_specifier(s, x, Kw::auto_) || has_specifier(s, decl, Kw::auto_)) return;
+        if (canonical(s, declared) != canonical(s, defined)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableRedefined);
+        return;
+    }
+}
+
 static void check_defined_again(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -788,7 +937,10 @@ static void check_defined_again(Sema* s, u32 decl) {
         if (!(d.flags & kDeclFriend)) check_default_argument_again(s, decl);
         if (home.kind == ScopeKind::Namespace) check_friend_defined_again(s, decl);
     }
-    if (home.kind == ScopeKind::Class && d.parent != home.owner && !(d.flags & (kDeclFriend | kDeclHidden | kDeclLocal))) check_member_defined_again(s, decl);
+    if (home.kind == ScopeKind::Class && d.parent != home.owner && !(d.flags & (kDeclFriend | kDeclHidden | kDeclLocal))) {
+        check_member_defined_again(s, decl);
+        if (d.kind == DeclKind::Var) check_member_defined_as_declared(s, decl);
+    }
 }
 
 // ---- what needs no look at its type ----
@@ -924,6 +1076,75 @@ bool plainly_right(Sema* s, const Decl& d, const DeclSyntax& x, const Specifiers
     return true;
 }
 
+// "TA* p;", "void f(TA x);", "TA f();", "typedef TA T;": where nothing can deduce a class template's arguments
+// they are written. (A variable with an initializer, or one that stands alone, may have them deduced.)
+static void check_template_without_arguments(Sema* s, u32 decl, const DeclSyntax& x) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda))) return;
+    // (A member defined outside its class is in the class's scope, which is not looked into here.)
+    if (d.tok > 0 && tok_is(s, d.tok - 1, Tok::ColonColon)) return;
+    if (d.kind == DeclKind::Param && d.parent != 0 && p->decls.data[d.parent].tok > 0 && tok_is(s, p->decls.data[d.parent].tok - 1, Tok::ColonColon)) return;
+    u32 depth = 0;
+    for (u32 t = x.spec_first; t < x.spec_end; ++t) {
+        if (tok_is(s, t, Tok::Less) || tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LBrace)) ++depth;
+        else if ((tok_is(s, t, Tok::Greater) || tok_is(s, t, Tok::RParen) || tok_is(s, t, Tok::RBrace)) && depth != 0) --depth;
+        else if (tok_is(s, t, Tok::GreaterGreater)) depth = depth > 2 ? depth - 2 : 0;
+        if (depth != 0 || !is_bare_template_name(s, t, d.scope)) continue;
+        // (A variable's may be deduced, unless what is declared is a pointer or a reference.)
+        if (d.kind == DeclKind::Var && !tok_is(s, t + 1, Tok::Star) && !tok_is(s, t + 1, Tok::Amp) && !tok_is(s, t + 1, Tok::AmpAmp)) return;
+        // (A static member may have them deduced from its initializer.)
+        if ((d.kind == DeclKind::Field || d.kind == DeclKind::Var) && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && d.kind == DeclKind::Var && tok_is(s, d.tok + 1, Tok::Equal)) return;
+        // (A constructor, and a deduction guide, "TA(int) -> TA<int>;", are written with the name.)
+        if (d.kind == DeclKind::Function && t + 1 == d.tok + 1) return;
+        return sema_report(s, t, DiagSeverity::Error, DiagCode::TemplateArgumentsNeeded);
+    }
+}
+
+// "class C* p;" where C is a class template, which an elaborated name cannot stand for without its arguments. (Inside C itself the
+// name is the class's.)
+void check_template_as_tag(Sema* s, u32 decl, const DeclSyntax& x) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param)) return;
+    for (u32 t = x.spec_first; t + 1 < x.spec_end; ++t) {
+        if (tok_is(s, t, Tok::LBrace)) return;  // (a definition: what is in its braces is its members')
+        const Kw key = kw_at(s, t);
+        if (key != Kw::class_ && key != Kw::struct_ && key != Kw::union_) continue;
+        const u32 name = t + 1;
+        const PpToken& word = tok_at(s, name);
+        if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, name + 1, Tok::Less) || tok_is(s, name + 1, Tok::ColonColon)) continue;
+        // ("struct C { } c;" in a function is another C. Where the template is, check_template_declaration looks at it.)
+        if (tok_is(s, name + 1, Tok::LBrace) || tok_is(s, name + 1, Tok::Colon) || (tok_at(s, name + 1).kind == Tok::Identifier && tok_is(s, name + 2, Tok::LBrace))) continue;
+        const u32 named = p->tok_ref.data[name];
+        if (named == 0 || p->decls.data[named].kind != DeclKind::ClassTemplate) continue;
+        for (u32 scope = d.scope; scope != 0; scope = p->scopes.data[scope].parent) {
+            const u32 owner = p->scopes.data[scope].kind == ScopeKind::Class ? p->scopes.data[scope].owner : 0;
+            if (owner != 0 && p->decls.data[owner].name == word.ident) return;
+        }
+        return sema_report(s, name, DiagSeverity::Error, DiagCode::TemplateKindRedeclared);
+    }
+}
+
+// "void f(); void f() = delete;": a function is deleted where it is first declared. (A member's definition outside its class,
+// "void C::f() = delete;", is check_template_declaration's.)
+void check_deleted_first(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden)) || d.scope == 0 || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
+    // (Not a conversion function: what it converts to is not in its type.)
+    if (d.name == kNameConversion || (d.tok > 0 && tok_is(s, d.tok - 1, Tok::ColonColon))) return;
+    const QualType mine = decl_type(s, decl, 0);
+    if (mine == 0 || is_unresolved(s, mine)) return;
+    for (u32 x = d.prev_named, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (o.scope != d.scope || o.kind != DeclKind::Function || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden))) continue;
+        const QualType theirs = decl_type(s, x, 0);
+        if (theirs == 0 || canonical(s, theirs) != canonical(s, mine)) continue;
+        return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedNotFirst);
+    }
+}
+
 void check_one(Sema* s, u32 decl, const OddNames& names) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[decl];
@@ -934,6 +1155,15 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         if (specializes_nothing(s, decl)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializesNothing);
         return check_bases(s, decl);
     }
+    if (d.kind == DeclKind::UsingDirective && !p->lang_c && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+        return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNamespaceDeclaration);
+    }
+    // ("using name;": a using-declaration names a member of a namespace or a class by its qualified name.)
+    if (d.kind == DeclKind::UsingDecl && !p->lang_c && d.tok > 0 && (kw_at(s, d.tok - 1) == Kw::using_ || tok_is(s, d.tok - 1, Tok::Comma)) &&
+        (tok_is(s, d.tok + 1, Tok::Semi) || tok_is(s, d.tok + 1, Tok::Comma))) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UnqualifiedUsing);
+    }
+    if (d.kind == DeclKind::FunctionTemplate && !p->lang_c) return check_member_template_again(s, decl);
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef) return;
     const DeclSyntax* found = syntax_or_null(s, decl);
     if (found == nullptr) return;
@@ -943,8 +1173,21 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecifiersDoNotFit);
         return;
     }
+    if (spec.words & kSpecTag) check_template_as_tag(s, decl, x);
+    else check_template_without_arguments(s, decl, x);
     const bool in_class = d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class;
     if (in_class) check_member_again(s, decl);
+    if (d.kind == DeclKind::Function && (x.extra & kSyntaxDeleted) && !p->lang_c) check_deleted_first(s, decl);
+    // ("typedef D5 D6; D6::~D6() {}": a destructor is written with its class's own name.)
+    if (d.kind == DeclKind::Function && d.name == kNameDestructor && !p->lang_c && d.tok > 0 && in_class) {
+        const u32 named = tok_is(s, d.tok, Tok::Tilde) ? d.tok + 1 : d.tok;
+        const u32 before = tok_is(s, d.tok, Tok::Tilde) ? d.tok - 1 : d.tok - 2;
+        const u32 own = p->decls.data[p->scopes.data[d.scope].owner].name;
+        if (tok_is(s, before, Tok::ColonColon) && tok_at(s, named).kind == Tok::Identifier && own != 0 && own < kNameSpecial && tok_at(s, named).ident != own) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
+        }
+    }
+    if (in_class && d.kind == DeclKind::Function && !p->lang_c) check_override_without_base(s, decl, x);
     if (d.kind == DeclKind::Field && x.extra != 0) check_bit_field(s, decl, x);
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return;
     if (d.kind == DeclKind::Param && !param_checked_alone(s, decl)) return;

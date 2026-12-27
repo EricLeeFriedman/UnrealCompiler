@@ -1,0 +1,85 @@
+// Which function a call given a list in braces is of: by what the lists in it make, by string literals in it, by arrays and references.
+template <int N> struct Size { char c[N]; };
+namespace std {
+template <class T> class initializer_list {
+    const T* first;
+    const T* last;
+
+public:
+    const T* begin() const { return first; }
+    decltype(sizeof(0)) size() const { return static_cast<decltype(sizeof(0))>(last - first); }
+};
+}
+template <class T> struct Two { T a; T b; };
+struct Chars { char* p; int n; };
+struct View { template <int N> View(const char (&)[N]); };
+struct FromInt { FromInt(int); int v; };
+struct Pair { int x; int y; };
+
+Size<1> array_or_list(const int (&)[2]);
+Size<2> array_or_list(const long (&)[2]);
+Size<1> rvalue(int (&&)[2]);
+Size<2> rvalue(const int (&&)[2]);
+Size<1> number_or_array(int&);
+Size<2> number_or_array(const int (&)[2]);
+Size<1> pointers(const long (&)[2]);
+Size<2> pointers(int* (&&)[2]);
+Size<1> text(Two<Chars>);
+Size<2> text(std::initializer_list<View>);
+Size<1> bounds(const int (&)[2]);
+Size<2> bounds(const int (&)[3]);
+Size<1> rows(const int (&)[2][2]);
+Size<2> rows(Two<const char*>);
+Size<1> nested(std::initializer_list<Pair>);
+Size<2> nested(const char*);
+Size<1> objects(FromInt (&&)[2]);
+Size<2> objects(const char*);
+Size<1> writable(char*);
+Size<2> writable(int);
+
+// Lists for constructors with "...", from a std::initializer_list deduced, and for members made with fewer braces.
+struct Any_number { Any_number(int, ...); };
+struct From_list { template <class U> From_list(std::initializer_list<U>); From_list(int); };
+struct Nested { Pair pairs[2]; int last; };
+struct Name { char text[4]; int n; };
+Size<3> made(Any_number);
+Size<2> made(const char*);
+Size<3> filled(From_list);
+Size<3> fewer(Nested);
+Size<1> named(Name);
+
+// Copies of a class whose constructor template takes any class, by value.
+struct Any { template <class U> Any(U, int = 0); Any(Any&&); };
+struct Holder { Any held; template <class U> Holder(U); Holder(const Holder&) = default; };
+struct Rvalues { int&& r; template <class... U> Rvalues(U...); Rvalues(const Rvalues&) = default; Rvalues(Rvalues&&) = default; };
+struct Fixed { Fixed(int); Fixed(const Fixed&) = delete; };
+
+int run() {
+    int i = 1;
+    const volatile int cv = 1;
+    int* p = &i;
+    int bits = 0;
+    int at = 0;
+    const auto add = [&](int size) { bits += size << at; at += 2; };
+    add(sizeof(array_or_list({cv})));
+    add(sizeof(rvalue({1, 2})));
+    add(sizeof(number_or_array({i})));
+    add(sizeof(number_or_array({i, i})));
+    add(sizeof(pointers({nullptr})));
+    add(sizeof(pointers({p, nullptr})));
+    add(sizeof(text({"ab", "cd"})));
+    add(sizeof(bounds({1})));
+    add(sizeof(bounds({1, 2, 3})));
+    add(sizeof(rows({{1, 2}, {3, 4}})));
+    add(sizeof(nested({{1, 2}, {3}})));
+    add(sizeof(objects({1, 2})));
+    add(sizeof(writable({"ab"})));
+    at = 1;
+    add(sizeof(made({1, 2, 3})));
+    add(sizeof(filled({0, 0})));
+    add(sizeof(fewer({{1, 2}, 3})));
+    add(sizeof(named({{"abc"}, 1})));
+    bits ^= __is_constructible(Holder, Holder&) << 26 | __is_constructible(Rvalues, Rvalues&) << 27;
+    bits ^= __is_convertible(Fixed, Fixed) << 28 | __is_convertible(int, Fixed) << 29;
+    return bits;
+}

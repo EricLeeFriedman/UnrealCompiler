@@ -1,0 +1,17 @@
+// A lambda converts to a pointer to its function and that to "void*", as Microsoft's compiler has it: before to "const void*".
+int taken(const void*) { return 1; }
+int taken(void*) { return 2; }
+struct Taker {
+    int k;
+    Taker(const void*) : k(3) {}
+    Taker(void*) : k(4) {}
+};
+int plain(int a) { return a; }
+
+int run() {
+    int bad = taken([](int a) { return a; }) != 2;
+    bad += (taken(plain) != 2) * 2;
+    Taker t([](int a) { return a; });
+    bad += (t.k != 4) * 4;
+    return bad;
+}

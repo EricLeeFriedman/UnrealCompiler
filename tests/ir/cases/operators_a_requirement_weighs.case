@@ -1,0 +1,69 @@
+// Whether an operator can be written, asked by a requirement: as clang tells it.
+template<class T> T&& dv() noexcept;
+template<class L, class R> concept Eq = requires { dv<L>() == dv<R>(); };
+template<class L, class R> concept Less = requires { dv<L>() < dv<R>(); };
+template<class L, class R> concept Plus = requires { dv<L>() + dv<R>(); };
+template<class L, class R> concept Assign = requires { dv<L>() = dv<R>(); };
+template<class L> concept Negates = requires { !dv<L>(); };
+
+// A class never defined is taken by value by nothing and converts to nothing.
+struct Never;
+struct TakesNever {};
+int operator+(TakesNever, Never);
+constexpr int k0 = !Plus<TakesNever&, Never&> ? 1 : 2;
+enum E { e0 };
+template<class T> struct Undefined;
+bool operator==(E, E);
+constexpr int k1 = !Eq<Undefined<int>&, E> ? 1 : 2;
+
+// A member template and one that is no member, alike and neither the more specialized.
+struct Member { template<class T> bool operator<(T) const; };
+template<class T> bool operator<(Member, T);
+constexpr int k2 = !Less<Member&, int> ? 1 : 2;
+
+// The assignments a class is given are weighed beside those it declares.
+struct Beside { bool operator=(double) const; };
+constexpr int k3 = Assign<Beside&, Beside&> ? 1 : 2;
+constexpr int k4 = __is_assignable(Beside&&, Beside) ? 1 : 2;
+struct Number { Number(); Number(int); Number& operator=(long) const; };
+constexpr int k5 = !Assign<Number&, bool> ? 1 : 2;
+constexpr int k6 = !__is_assignable(Number&, bool) ? 1 : 2;
+struct Base { Base& operator=(long); };
+struct Derived : Base {};
+constexpr int k7 = !Assign<Derived&, long> ? 1 : 2;
+constexpr int k8 = !__is_assignable(Derived&, long) ? 1 : 2;
+constexpr int k9 = Assign<Derived&, Derived&> ? 1 : 2;
+
+// A built-in operator of a type two conversion functions both make ties with the best of the rest.
+struct Two { operator int(); operator long(); };
+constexpr int k10 = !Eq<Two&, int> ? 1 : 2;
+constexpr int k11 = !Plus<Two&, long> ? 1 : 2;
+struct IntOrEnum { operator int() &; operator E() &; };
+constexpr int k12 = !Eq<long, IntOrEnum&> ? 1 : 2;
+struct IntOrConst { operator int() const; operator long(); };
+constexpr int k13 = Eq<IntOrConst&, int> ? 1 : 2;
+
+// One constructor makes the parameter of each.
+struct Source {};
+struct Made { Made(const Source&); };
+struct Either { bool operator<(Made) const; bool operator<(Made&&) const; };
+constexpr int k14 = !Less<Either&, Source&> ? 1 : 2;
+int run() {
+    int r = 0;
+    r = r * 3 + k0;
+    r = r * 3 + k1;
+    r = r * 3 + k2;
+    r = r * 3 + k3;
+    r = r * 3 + k4;
+    r = r * 3 + k5;
+    r = r * 3 + k6;
+    r = r * 3 + k7;
+    r = r * 3 + k8;
+    r = r * 3 + k9;
+    r = r * 3 + k10;
+    r = r * 3 + k11;
+    r = r * 3 + k12;
+    r = r * 3 + k13;
+    r = r * 3 + k14;
+    return r;
+}

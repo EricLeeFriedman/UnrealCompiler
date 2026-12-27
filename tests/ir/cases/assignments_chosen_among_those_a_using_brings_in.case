@@ -1,0 +1,65 @@
+// "using Base::operator=;" beside what a class declares or is given: one of all
+// of them is called, whether a base's is a template, declared or given.
+struct P { int v = 1; };
+struct Any {
+  int y = 5;
+  template <class T> Any &operator=(const T &) { y = 50; return *this; }
+};
+struct Own {
+  int u = 3;
+  Own() = default;
+  Own(const Own &) = default;
+  Own &operator=(const Own &o) { u = o.u + 31; return *this; }
+  Own &operator=(Own &&o) { u = o.u + 30; return *this; }
+};
+// The base's template takes an object derived from the class as it is.
+struct A : Any { using Any::operator=; int t = 9; };
+struct DA : A {};
+// What the class declares, and the part of P.
+struct B : P {
+  int t = 9;
+  B() = default;
+  B(const B &) = default;
+  B &operator=(B &&o) { t = o.t + 2; return *this; }
+  using P::operator=;
+};
+struct MakesB { operator B() const { B b; b.t = 44; return b; } };
+struct MakesP { operator P() const { P p; p.v = 45; return p; } };
+// The class's own copy is the nearer one to an object derived from it.
+struct C : Own { using Own::operator=; int t = 9; C() = default; C(const C &) = default; };
+struct DC : C {};
+struct MakesDC { operator DC() const { return DC(); } };
+// The class's own hides the one of the base that takes the same.
+struct D : P {
+  using P::operator=;
+  int t = 9;
+  D &operator=(const P &p) { t = p.v + 80; return *this; }
+};
+// A private base, and a part that is not public, from inside.
+struct E : private P { E(int i) { v = i; } void to(B &b) const { b = *this; } };
+struct F : P {
+  int t = 6;
+  F &operator=(const F &o) { t = o.t + 1000; return *this; }
+protected:
+  using P::operator=;
+};
+struct DF : F { void go(const P &p) { F::operator=(p); } };
+// (The class's own does not fit: the base's is called, and gives a P&.)
+struct G : P { int t = 2; G &operator=(G &) && = delete; using P::operator=; };
+template <class T> T &&made();
+template <class A, class B> constexpr int same = 0;
+template <class A> constexpr int same<A, A> = 1;
+template <class T, class U> constexpr int gives_own = same<T, decltype(made<T>() = made<U>())>;
+int h = 7;
+void add(int x) { h = h * 31 + x; }
+int run() {
+  A a; DA da; da.t = 4; a = da; add(a.y); add(a.t); a = A(); add(a.y);
+  B b; P p; p.v = 11; b = p; add(b.v); add(b.t); b = MakesB(); add(b.t); b = MakesP(); add(b.v); b.operator=(p); add(b.v);
+  C c; DC dc; dc.t = 8; c = dc; add(c.u); add(c.t); c = MakesDC(); add(c.u); c.operator=(dc); add(c.u);
+  D d; d = p; add(d.t); d.operator=(p); add(d.v); d = P(); add(d.t); add(d.v);
+  E e(12); e.to(b); add(b.v);
+  DF f; f.go(p); add(f.v); add(f.t);
+  G g, k; k.v = 9; k.t = 8; const G &kept = k; g = kept; add(g.v); add(g.t);
+  add(gives_own<G &, const G &>); add(gives_own<D &, const D &>);
+  return h & 0x7fffffff;
+}

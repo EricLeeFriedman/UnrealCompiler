@@ -197,6 +197,17 @@ define internal void @g() {
 }
 
 
+# What has no bytes gets a section of its own too, with /Gw.
+NO_BYTES = '''
+@external = global [0 x i8] zeroinitializer, align 1
+@structure = global {} zeroinitializer
+@constant = constant [0 x i8] zeroinitializer
+@internal = internal global [0 x i32] zeroinitializer
+@address = global ptr @internal
+@thread = thread_local global [0 x i8] zeroinitializer
+'''
+
+
 def many_sections():
     """More sections than the older object format can number."""
     count = 65300
@@ -221,6 +232,57 @@ def find_clang():
     return None
 
 
+# String literals and the names clang 20 gives them.
+STRINGS = [
+    ("i8", "hello", "??_C@_05CJBACGMB@hello?$AA@"),
+    ("i8", "Two\n", "??_C@_04LLMCJNFL@Two?6?$AA@"),
+    ("i8", "", "??_C@_00CNPNBAHC@?$AA@"),
+    ("i8", "a much longer narrow string: more than 32 characters/\\'-$_\t",
+     "??_C@_0DM@FMBPCAEI@a?5much?5longer?5narrow?5string?3?5mor@"),
+    ("i8", "\xe1\xc1\xfa\x80\x01\xff", "??_C@_06GAMLCJLB@?a?A?z?$IA?$AB?$PP?$AA@"),
+    ("i8", "{}()[]%d\0in", "??_C@_0M@FLHJOACL@?$HL?$HN?$CI?$CJ?$FL?$FN?$CFd?$AAin?$AA@"),
+    ("i8", "123456789", "??_C@_09PPDLGBLG@123456789?$AA@"),
+    ("i16", "wide", "??_C@_19FINJPIIF@?$AAw?$AAi?$AAd?$AAe?$AA?$AA@"),
+    ("i16", "", "??_C@_11LOCGONAA@?$AA?$AA@"),
+    ("i16", "\u03b1\xe9 z", "??_C@_19NLHNDAMP@?$AD?$LB?$AA?i?$AA?5?$AAz?$AA?$AA@"),
+    ("i16", "a much longer wide string, more than thirty-two characters",
+     "??_C@_1HG@LJCLNACB@?$AAa?$AA?5?$AAm?$AAu?$AAc?$AAh?$AA?5?$AAl?$AAo?$AAn?$AAg?$AAe?$AAr?$AA?5?$AAw?$AAi?$AAd?$AAe?$AA?5?$AAs?$AAt?$AAr?$AAi?$AAn?$AAg?$AA?0?$AA?5?$AAm?$AAo?$AAr?$AAe?$AA?5@"),
+    ("i32", "thirtytwo",
+     "??_C@_0CI@IKLKJIJM@t?$AA?$AA?$AAh?$AA?$AA?$AAi?$AA?$AA?$AAr?$AA?$AA?$AAt?$AA?$AA?$AAy?$AA?$AA?$AAt?$AA?$AA?$AAw?$AA?$AA?$AA@"),
+]
+
+
+def string_names(backend, work):
+    """Whether each literal is a COMDAT of its own that the linker keeps one of, under clang's name; and what is not one is not."""
+    lines = []
+    for i, (unit, text, _) in enumerate(STRINGS):
+        values = ", ".join("%s %d" % (unit, ord(c)) for c in text + "\0")
+        lines.append("@.str.%d = private unnamed_addr constant [%d x %s] [%s], align %d" % (i, len(text) + 1, unit, values, int(unit[1:]) // 8))
+    # Not shared: one whose address counts, one more aligned than a literal is, one that is written to.
+    others = {"address": 'private constant [2 x i8] c"a\\00", align 1', "aligned": 'private unnamed_addr constant [2 x i8] c"b\\00", align 16',
+              "written": 'private unnamed_addr global [2 x i8] c"c\\00", align 1'}
+    lines += ["@%s = %s" % item for item in others.items()]
+    # A second literal of the same characters is the first one.
+    lines.append('@again = private unnamed_addr constant [6 x i8] c"hello\\00", align 1')
+    every = [".str.%d" % i for i in range(len(STRINGS))] + list(others) + ["again"]
+    lines.append("@all = global [%d x ptr] [%s], align 16" % (len(every), ", ".join("ptr @" + name for name in every)))
+    module, made = work / "strings.ll", work / "strings.obj"
+    module.write_text(HEADER + "\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    subprocess.run([backend, "object-stubs", "--data-sections", str(module), "-o", str(made)], check=True)
+    ANY, ONE = 2, 1  # IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_NODUPLICATES
+    sections = [s for s in compare_objects.Object(made.read_bytes()).sections[1:] if s.selection]
+    got = {s.leader: s.selection for s in sections}
+    want = {**{name: ANY for _, _, name in STRINGS}, **{name: ONE for name in others}, "all": ONE}
+    for name in sorted(set(got) | set(want)):
+        if got.get(name) != want.get(name):
+            print("strings: the COMDAT of %s has selection %s, not %s" % (name, got.get(name), want.get(name)))
+    named = [symbol for s in sections if s.leader == "all" for _, symbol, _ in sorted(s.relocs)]
+    if len(named) != len(every) or named[-1] != named[0] or len(set(named)) != len(every) - 1:
+        print("strings: the addresses of the literals are of the symbols %s" % named)
+        return False
+    return got == want
+
+
 def main():
     backend, work = sys.argv[1], pathlib.Path(sys.argv[2])
     clang = find_clang()
@@ -241,6 +303,17 @@ def main():
         path.write_text(HEADER + text, encoding="utf-8", newline="\n")
         modules.append(str(path))
     results = compare_objects.compare_modules(modules, backend, clang, str(work))
+    # The same with a section for every function and variable, /Gy and /Gw. (Not for a module with string literals, which get a
+    # name there that LLVM is told by clang's front end: string_names looks at those. Nor with coroutines, whose parts the stubs lack.)
+    plain = [str(path) for path in cases if path.stem not in KNOWN and
+             not re.search(r"private unnamed_addr constant|@llvm\.coro\.", path.read_text(encoding="utf-8"))]
+    no_bytes = work / "no_bytes.ll"
+    no_bytes.write_text(HEADER + NO_BYTES, encoding="utf-8", newline="\n")
+    plain.append(str(no_bytes))
+    results += compare_objects.compare_modules(plain, backend, clang, str(work / "sections"), command="object-stubs --function-sections --data-sections",
+                                               clang_flags=("-ffunction-sections", "-fdata-sections"))
+    if not string_names(backend, work):
+        return 1
     # (A module this LLVM does not compile says nothing about ours.)
     refused = [r for r in results if r[1] == "not compiled by LLVM"]
     if refused:

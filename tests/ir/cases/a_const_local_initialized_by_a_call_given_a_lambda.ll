@@ -105,11 +105,11 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v29, align 4
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %v29, align 4
-  store i32 %t1, ptr %m0, align 4
-  %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr %t2, ptr %t3, align 8
+  %t1 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t2 = load i32, ptr %v29, align 4
+  store i32 %t2, ptr %t1, align 4
+  %t3 = load ptr, ptr %this.addr, align 8
+  store ptr %t3, ptr %m0, align 8
   %t4 = call i32 @"??$WithArray@V<lambda_1>@?1??AddValues@Helper@@QEAAHH@Z@@Helper@@AEBA?A_P$$QEAV<lambda_1>@?1??AddValues@0@QEAAHH@Z@@Z"(ptr %t0, ptr %m0)
   store i32 %t4, ptr %v31, align 4
   %t5 = load i32, ptr %v31, align 4
@@ -123,9 +123,9 @@ L0:
   %this.addr = alloca ptr, align 8
   %v29 = alloca ptr, align 8
   %v32 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c0, ptr %v29, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 8
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v32, align 8

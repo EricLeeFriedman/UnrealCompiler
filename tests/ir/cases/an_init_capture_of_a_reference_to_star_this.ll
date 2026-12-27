@@ -11,7 +11,6 @@ L0:
 
 define internal void @"lambda.0"(ptr %closure, i32 %a0) {
 L0:
-  %this.addr = alloca ptr, align 8
   %v19 = alloca ptr, align 8
   %v20 = alloca ptr, align 8
   %v21 = alloca i32, align 4
@@ -21,9 +20,6 @@ L0:
   %c1 = getelementptr inbounds i8, ptr %closure, i64 8
   %r1 = load ptr, ptr %c1, align 8
   store ptr %r1, ptr %v20, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 16
-  %this = load ptr, ptr %this.at, align 8
-  store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v21, align 4
   %t0 = load ptr, ptr %v20, align 8
   %t1 = load i32, ptr %t0, align 4
@@ -42,8 +38,8 @@ L0:
 
 define linkonce_odr dso_local i32 @"?Go@S@@QEAAHXZ"(ptr %this) comdat {
 L0:
-  %m0 = alloca [24 x i8], align 8
-  %m1 = alloca [24 x i8], align 8
+  %m0 = alloca [16 x i8], align 8
+  %m1 = alloca [16 x i8], align 8
   %this.addr = alloca ptr, align 8
   %v19 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
@@ -53,17 +49,14 @@ L0:
   %t1 = getelementptr inbounds i8, ptr %m1, i64 8
   %t2 = load ptr, ptr %this.addr, align 8
   store ptr %t2, ptr %t1, align 8
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = getelementptr inbounds i8, ptr %m1, i64 16
-  store ptr %t3, ptr %t4, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 24, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %m1, i64 16, i1 false)
   call void @"??$Visit@V<lambda_1>@?1??Go@S@@QEAAHXZ@@S@@QEAAXV<lambda_1>@?1??Go@0@QEAAHXZ@@Z"(ptr %t0, ptr %m0)
-  %t5 = load i32, ptr %v19, align 4
-  %t6 = mul nsw i32 %t5, 100
-  %t7 = load ptr, ptr %this.addr, align 8
-  %t8 = load i32, ptr %t7, align 4
-  %t9 = add nsw i32 %t6, %t8
-  ret i32 %t9
+  %t3 = load i32, ptr %v19, align 4
+  %t4 = mul nsw i32 %t3, 100
+  %t5 = load ptr, ptr %this.addr, align 8
+  %t6 = load i32, ptr %t5, align 4
+  %t7 = add nsw i32 %t4, %t6
+  ret i32 %t7
 }
 
 $"?Go@S@@QEAAHXZ" = comdat any

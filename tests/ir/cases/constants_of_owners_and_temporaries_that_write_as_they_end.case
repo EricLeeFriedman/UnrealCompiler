@@ -1,0 +1,54 @@
+// Constants worked out through destructors that write: of aggregates, of what an owner's "operator->" reaches, and of a temporary that a
+// reference to one of its members keeps. Each `extern const` is a constant of the file, and run() works the same out as it runs.
+struct Log { int v = 1; constexpr void add(int x) { v = v * 10 + x; } };
+struct End { Log* l; int id; constexpr ~End() { l->add(id); } };
+struct Holder { End end; int k; };
+struct Base { End first; };
+struct Wide : Base { End second; };
+struct Made { End a; int k; constexpr Made(Log* l, int i) : a{l, i}, k(i + 1) {} constexpr int twice() const { return k * 2; } };
+template <class T> struct Owner {
+    T* p;
+    int k = 9;
+    constexpr explicit Owner(T* q) : p(q) {}
+    constexpr Owner(Owner&& o) : p(o.p) { o.p = nullptr; }
+    constexpr ~Owner() { delete p; }
+    constexpr T* operator->() const { return p; }
+};
+template <class T> struct Around { Owner<T> o; constexpr explicit Around(T* q) : o(q) {} constexpr const Owner<T>& operator->() const { return o; } };
+struct Two { int a, b; constexpr Two* operator->() { ++a; return this; } constexpr const Two* operator->() const { return this; } };
+
+constexpr int aggregate() { Log l; { End e{&l, 2}; l.add(3); } return l.v; }
+constexpr int members() { Log l; { Holder h{{&l, 2}, 3}; l.add(h.k); } return l.v; }
+constexpr int elements() { Log l; { End e[2]{{&l, 2}, {&l, 3}}; } return l.v; }
+constexpr int bases() { Log l; { Wide w{{{&l, 2}}, {&l, 3}}; } return l.v; }
+constexpr int temporary() { Log l; { End{&l, 2}; l.add(5); } return l.v; }
+constexpr int designated() { Log l; { End e{.l = &l, .id = 4}; l.add(1); } return l.v; }
+constexpr int repeated() { Log l; for (int i = 2; i < 5; ++i) { End e{&l, i}; } return l.v; }
+constexpr int owner() { Log l; { Owner<Made> o(new Made(&l, 3)); l.add(o->k); l.add(o->twice()); o->k = 5; l.add(o->k); l.add(o.k); } return l.v; }
+constexpr int around() { Log l; { Around<Made> o(new Made(&l, 3)); l.add(o->k); o->a.id = 7; } return l.v; }
+constexpr int moved() { Log l; { Owner<Made> o(new Made(&l, 3)); Owner<Made> n(static_cast<Owner<Made>&&>(o)); l.add(n->k); } return l.v; }
+constexpr int which() { Two t{1, 2}; const Two c{5, 6}; return t->a * 100 + c->a * 10 + t->b; }
+constexpr int kept() { Log l; { End&& e = Made(&l, 3).a; l.add(e.id + 1); } return l.v; }
+constexpr int kept_number() { Log l; { const int& k = Made(&l, 3).k; l.add(k + 1); } return l.v; }
+constexpr int not_kept() { Log l; { int k = Made(&l, 3).k; l.add(k + 1); } return l.v; }
+
+extern const int k1 = aggregate(), k2 = members(), k3 = elements(), k4 = bases(), k5 = temporary(), k6 = designated(), k7 = repeated();
+extern const int k8 = owner(), k9 = around(), k10 = moved(), k11 = which(), k12 = kept(), k13 = kept_number(), k14 = not_kept();
+
+int run() {
+    if (k1 != 132 || aggregate() != k1) return 1;
+    if (k2 != 132 || members() != k2) return 2;
+    if (k3 != 132 || elements() != k3) return 3;
+    if (k4 != 132 || bases() != k4) return 4;
+    if (k5 != 125 || temporary() != k5) return 5;
+    if (k6 != 114 || designated() != k6) return 6;
+    if (k7 != 1234 || repeated() != k7) return 7;
+    if (k8 != 148593 || owner() != k8) return 8;
+    if (k9 != 147 || around() != k9) return 9;
+    if (k10 != 143 || moved() != k10) return 10;
+    if (k11 != 252 || which() != k11) return 11;
+    if (k12 != 143 || kept() != k12) return 12;
+    if (k13 != 153 || kept_number() != k13) return 13;
+    if (k14 != 135 || not_kept() != k14) return 14;
+    return 0;
+}

@@ -276,6 +276,8 @@ L0:
 
 @llvm.global_ctors = appending global [3 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__EH@@3AEBUFName@@EB@@YAXXZ", ptr @"?H@@3AEBUFName@@EB" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?Type@Node@@2AEBUFName@@EB@@YAXXZ", ptr @"?Type@Node@@2AEBUFName@@EB" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
+@llvm.used = appending global [2 x ptr] [ptr @"?H@@3AEBUFName@@EB", ptr @"?Type@Node@@2AEBUFName@@EB"], section "llvm.metadata"
+
 declare dso_local i32 @atexit(ptr)
 
 @.str.0 = private unnamed_addr constant [5 x i16] [i16 78, i16 111, i16 100, i16 101, i16 0], align 2

@@ -1,0 +1,142 @@
+// The allocation functions of types aligned more than the allocator aligns: with placement arguments and without, of a class and
+// global ones, one that is told the alignment before one that is not, and the operator delete that matches each. An enumeration
+// other than std::align_val_t is no alignment.
+using size_t = decltype(sizeof 0);
+namespace std {
+enum class align_val_t : size_t {};
+}
+struct Arena {};
+struct Other {};
+enum Tag { tag };
+alignas(128) char pool[4096];
+int calls;  // a digit for each: 1 plain, 2 told the alignment, 3 the arena, 4 both, 5 something else; 6 and up for deletes
+size_t asked;
+void* note(int digit, size_t bytes = 0, std::align_val_t align = std::align_val_t(64)) {
+    calls = calls * 10 + (align == std::align_val_t(64) ? digit : 9);
+    if (bytes != 0) asked = bytes;
+    return pool + 1024;
+}
+struct alignas(64) All {
+    static void* operator new(size_t n) { return note(1, n); }
+    static void* operator new(size_t n, std::align_val_t a) { return note(2, n, a); }
+    static void* operator new(size_t n, Arena&) { return note(3, n); }
+    static void* operator new(size_t n, std::align_val_t a, Arena&) { return note(4, n, a); }
+    static void* operator new(size_t n, Other&) { return note(5, n); }
+    static void* operator new[](size_t n) { return note(1, n); }
+    static void* operator new[](size_t n, std::align_val_t a) { return note(2, n, a); }
+    static void* operator new[](size_t n, Arena&) { return note(3, n); }
+    static void* operator new[](size_t n, std::align_val_t a, Arena&) { return note(4, n, a); }
+    static void* operator new[](size_t n, Other&) { return note(5, n); }
+    static void operator delete(void*) { note(6); }
+    static void operator delete(void*, std::align_val_t a) { note(7, 0, a); }
+    static void operator delete(void*, std::align_val_t a, Arena&) { note(8, 0, a); }
+    static void operator delete(void*, Other&) { note(6); }
+    static void operator delete[](void*) { note(6); }
+    static void operator delete[](void*, std::align_val_t a) { note(7, 0, a); }
+    static void operator delete[](void*, std::align_val_t a, Arena&) { note(8, 0, a); }
+    static void operator delete[](void*, Other&) { note(6); }
+    int v;
+    All(int x = 0) : v(x) {
+        if (x == 9) throw 1;
+    }
+    ~All() {}
+};
+struct Derived : All {
+    int w;
+};
+// None that is told the alignment: a Tag is none.
+struct alignas(64) Few {
+    static void* operator new(size_t n) { return note(1, n); }
+    static void* operator new(size_t n, Tag) { return note(5, n); }
+    static void* operator new(size_t n, Arena&) { return note(3, n); }
+    static void operator delete(void*) { note(6); }
+    static void operator delete(void*, Tag) { note(8); }
+    static void operator delete[](void*, Tag) { note(8); }
+    static void* operator new[](size_t n) { return note(1, n); }
+    static void operator delete[](void*, size_t) { note(6); }
+    int v;
+    Few(int x = 0) : v(x) {
+        if (x == 9) throw 1;
+    }
+};
+// Parameters that no argument is written for, or as many as are written.
+struct alignas(64) Default {
+    static void* operator new(size_t n, std::align_val_t a, int k = 7) { return note(k, n, a); }
+    static void operator delete(void*) { note(6); }
+    int v;
+};
+struct alignas(64) Any {
+    template <class... Args>
+    static void* operator new(size_t n, Args... args) {
+        return ((note(sizeof...(Args), n, static_cast<std::align_val_t>(args))), ...);
+    }
+    int v;
+};
+// Aligned as the allocator aligns: only what is written is given.
+struct Small {
+    static void* operator new(size_t n, Arena&) { return note(3, n); }
+    static void* operator new(size_t n, std::align_val_t a) { return note(2, n, a); }
+    static void* operator new(size_t n, std::align_val_t a, Arena&) { return note(4, n, a); }
+    int v;
+};
+struct alignas(64) Free {
+    int v;
+    Free(int x = 0) : v(x) {
+        if (x == 9) throw 1;
+    }
+};
+void* operator new(size_t n, Arena&) { return note(3, n); }
+void* operator new(size_t n, std::align_val_t a, Arena&) { return note(4, n, a); }
+void* operator new[](size_t n, Arena&) { return note(3, n); }
+void* operator new[](size_t n, std::align_val_t a, Arena&) { return note(4, n, a); }
+void* operator new(size_t n, Other&) { return note(5, n); }
+void operator delete(void*, std::align_val_t a, Arena&) { note(8, 0, a); }
+void operator delete[](void*, std::align_val_t a, Arena&) { note(8, 0, a); }
+
+template <class Do>
+bool gives(int wanted, size_t bytes, Do what) {
+    calls = 0;
+    asked = 0;
+    try {
+        what();
+    } catch (int) {
+        calls = -calls;
+    }
+    return calls == wanted && asked == bytes;
+}
+template <class T>
+bool in_template(Arena& arena, int count, size_t header) {
+    return gives(4, sizeof(T), [&] { new (arena) T{1}; }) && gives(4, header + 3 * sizeof(T), [&] { new (arena) T[count]; }) &&
+           gives(-48, sizeof(T), [&] { new (arena) T{9}; }) && gives(-48, header + 2 * sizeof(T), [&] { new (arena) T[2]{1, 9}; });
+}
+int run() {
+    Arena arena;
+    Other other;
+    int count = 3;
+    if (!gives(27, 64, [&] { delete new All; }) || !gives(-27, 64, [&] { new All(9); })) return 1;
+    if (!gives(27, 192, [&] { delete[] new All[2]; }) || !gives(27, 256, [&] { delete[] new All[count]; }) ||
+        !gives(-27, 192, [&] { new All[2]{1, 9}; }))
+        return 2;
+    if (!gives(47, 64, [&] { delete new (arena) All; }) || !gives(-48, 64, [&] { new (arena) All(9); })) return 3;
+    if (!gives(4, 192, [&] { new (arena) All[2]; }) || !gives(4, 256, [&] { new (arena) All[count]; }) ||
+        !gives(-48, 192, [&] { new (arena) All[2]{1, 9}; }))
+        return 4;
+    if (!gives(5, 64, [&] { new (other) All; }) || !gives(-56, 64, [&] { new (other) All(9); }) ||
+        !gives(-56, 192, [&] { new (other) All[2]{1, 9}; }))
+        return 5;
+    if (!gives(2, 64, [&] { new (std::align_val_t(64)) All; }) || !gives(9, 64, [&] { new (std::align_val_t(32)) All; }) ||
+        !gives(9, 64, [&] { new (std::align_val_t(32), arena) All; }))
+        return 6;
+    if (!gives(27, 64, [&] { delete new Derived; }) || !gives(4, 192, [&] { new (arena) Derived[2]; })) return 7;
+    if (!gives(16, 64, [&] { delete new Few; }) || !gives(-16, 64, [&] { new Few(9); }) || !gives(-58, 64, [&] { new (tag) Few(9); }) ||
+        !gives(3, 64, [&] { new (arena) Few; }) || !gives(16, 128, [&] { delete[] new Few[2]; }))
+        return 8;
+    if (!gives(76, 64, [&] { delete new Default; }) || !gives(3, 64, [&] { new (3) Default; })) return 9;
+    if (!gives(1, 64, [&] { new Any; }) || !gives(22, 64, [&] { new (64) Any; })) return 10;
+    if (!gives(3, 4, [&] { new (arena) Small; }) || !gives(2, 4, [&] { new (std::align_val_t(64)) Small; })) return 11;
+    if (!gives(5, 64, [&] { new (other) Free; }) || !gives(4, 64, [&] { ::new (arena) All; }) || !gives(4, 192, [&] { ::new (arena) All[2]; }))
+        return 12;
+    if (!gives(3, 4, [&] { new (arena) int; }) || !gives(3, 12, [&] { new (arena) int[3]; })) return 13;
+    if (!in_template<All>(arena, count, 64) || !in_template<Free>(arena, count, 0)) return 14;
+    return 0;
+}

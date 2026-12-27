@@ -1,0 +1,18 @@
+// A fold inside a requirement: over the requires-expression's own parameter pack, and over a
+// member template's pack. And a lambda's return type made from a constant of its parameter's class.
+template <class... T> constexpr bool own = requires (T... ts) { (ts + ...); };
+template <class... T> bool in_function() { return requires (T... ts) { (ts + ...); }; }
+struct X {
+    template <class... T> struct K {
+        template <class... U> static int g() { return (0 + ... + (requires (T t, U... us) { (t + ... + us); } ? 1 : 0)); }
+    };
+};
+template <int N> struct I { static const int v = N; int x = N; };
+struct A { static const int v = 7; };
+struct S {};
+int run() {
+    int n = own<int, char> + own<S, int> * 2 + in_function<int, int>() * 4 + in_function<int, S>() * 8;
+    n = n * 100 + X::K<int, char>::g<int, long>() * 10 + X::K<int, S>::g<int>();
+    auto c = [](auto v) -> decltype(I<decltype(v)::v>{}) { return {}; };
+    return n * 10 + c(A{}).x;
+}

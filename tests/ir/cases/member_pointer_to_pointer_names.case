@@ -1,0 +1,28 @@
+// The names of functions that take a pointer to a data member which is itself a const, volatile or __restrict pointer, and of a
+// constant given for a reference whose type is an argument before it, "I<const int&, n>".
+struct S { int* const p; int (*const f)(int); int* volatile v; int* __restrict r; int n; };
+int k7 = 7;
+int three(int x) { return 3 * x; }
+int one(int* const S::* m, S& s) { return *(s.*m); }
+int two(int (*const S::* m)(int), S& s) { return (s.*m)(2); }
+int vol(int* volatile S::* m, S& s) { return *(s.*m); }
+int res(int* __restrict S::* m, S& s) { return *(s.*m); }
+int twice(int S::* const S::*) { return 5; }
+
+template <class T, T X> struct I { static const int* at() { return &X; } };
+template <class T, class U, U X, T R> struct J { static const int* at() { return &R; } };
+extern const int n = 3;
+int by_ref(I<const int&, n>) { return I<const int&, n>::at() == &n; }
+int by_value(J<const int&, int, n, n>) { return J<const int&, int, n, n>::at() == &n; }
+
+int run() {
+    S s = {&k7, three, &k7, &k7, 1};
+    if (one(&S::p, s) != 7) return 1;
+    if (two(&S::f, s) != 6) return 2;
+    if (vol(&S::v, s) != 7) return 3;
+    if (res(&S::r, s) != 7) return 4;
+    if (twice(nullptr) != 5) return 5;
+    if (!by_ref({})) return 6;
+    if (!by_value({})) return 7;
+    return 0;
+}

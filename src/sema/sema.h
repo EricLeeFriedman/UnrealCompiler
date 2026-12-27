@@ -86,8 +86,10 @@ enum : u16 {
 // Why a type, a value or a layout is not known.
 // In Sema::closure_sizes: the closure holds a copy of an object with a constructor or a destructor.
 inline constexpr u64 kClosureHasObjects = u64{1} << 63;
+// And one whose class has a destructor that does something, so that ending the closure does.
+inline constexpr u64 kClosureEndsObjects = u64{1} << 62;
 // (closure_sizes: the size in bits 0-31, the alignment in bits 32-47, the alignment its
-// captures require whatever "#pragma pack" says in bits 48-62.)
+// captures require whatever "#pragma pack" says in bits 48-61.)
 inline constexpr u64 kClosureAlignMask = 0xFFFF;
 inline constexpr u32 kClosureRequiredShift = 48;
 
@@ -240,6 +242,7 @@ struct Inst {
     u16 shown;       // how many arguments its printed name has, + 1, once that is worked out
     u32 call_params; // the instance of a generic lambda's body for one call's types (lambda_call_inst): where the parameters its
                      //   arguments are for are in Sema::call_params, + 1; 0 for a template's
+    u32 base_level;  // a class that is a base: how many classes of instances were gone through down to it from one that is none
 };
 UC_ASSERT_PLAIN_DATA(Inst);
 
@@ -282,6 +285,7 @@ enum : u16 {
     kLayoutUserCtorDtor = 1 << 7,        // a user-declared constructor or destructor
     kLayoutRecordField = 1 << 8,         // a field's type is a class (not an array of one)
     kLayoutUserCtor = 1 << 9,            // a user-declared constructor (so not an aggregate)
+    kLayoutDescribed = 1 << 10,          // asked for only by debug information so far: the program may not need the class whole
 };
 
 struct RecordLayout {
@@ -367,6 +371,8 @@ enum : u8 {
     kFactNoUniqueAddress = 1 << 2,  // Field: [[msvc::no_unique_address]]
     kFactOverrideUnknown = 1 << 3,  // Function: what it overrides could not be decided
     kFactAlignUnknown = 1 << 4,     // Field: it has an alignas that could not be evaluated: `why`
+    kFactUnsignedValue = 1 << 5,    // Enumerator: `value` is not negative, whatever its highest bit
+    kFactSignedNumbers = 1 << 6,    // Enum: of an unsigned type, but its numbers are of the signed one, which holds its values: enum_number_type
 };
 
 // What sema knows about a declaration, or about a declaration in an instance.
@@ -425,6 +431,7 @@ struct SemaOptions {
     // comparison that accepts both.
     u32 mark_defaulted_values;
     u64 warnings;  // the kWarn bits of the warnings that are on: none unless -W flags turn them on
+    u64 warnings_more;  // the kMore bits, the second word of them
     // 0: what clang-cl accepts is accepted, with its -fms-compatibility and -fms-extensions, as Unreal
     // is built. 1: the standard's rules, as clang has them without those two.
     u32 strict;
@@ -560,6 +567,7 @@ enum class DiagCode : u16 {
     NoMember,
     MemberInTwoBases,
     AmbiguousConstructor,
+    StaticFunctionInBlock,
     AmbiguousConversion,
     BaseInTwoPlaces,
     VirtualBaseToDerived,
@@ -572,7 +580,11 @@ enum class DiagCode : u16 {
     StaticAssertFailed,
     JumpOutsideLoop,
     CaseOutsideSwitch,
+    TypeTraitArguments,  // "__is_same(T)"
     UndeclaredLabel,
+    UsingNotABase,  // "using U::x;" in a class U is no base of
+    UnqualifiedUsing,  // "using name;"
+    TemplateTooDeep,   // "template <int I> struct A { using type = typename A<I - 1>::type; };" with no end to it
     LabelRedefined,
     InlineNotOnFunction,
     VoidParameterNamed,
@@ -589,6 +601,10 @@ enum class DiagCode : u16 {
     ObjectNotAllowed,
     NotCaptured,
     NoRange,
+    AutoArray,     // "auto a[5]"
+    AutoNewValues,  // "new auto{1, 2}"
+    ParameterHidesCapture,  // "[x](int x)"
+    BindingSplit,  // "auto [a] = d;", members of d's class and of its base
     BindingCount,
     TemplateArguments,
     BadCapture,
@@ -599,7 +615,11 @@ enum class DiagCode : u16 {
     DeducedFromBraces,
     AutoDeducedDiffers,
     IncompleteArgument,
+    UnexpandedPack,
+    VariableArrayInitialized,
+    VariableArrayStatic,
     MissingNoexcept,
+    MemberOfFunction,  // "f.x"
     MemberNotCalled,
     NoValueReturned,
     FieldWithoutObject,
@@ -644,6 +664,31 @@ enum class DiagCode : u16 {
     PessimizingMove,
     BitfieldTruncated,
     DanglingTemporary,
+    DanglingParameter,
+    LogicalAndInOr,
+    BitwiseBesideComparison,
+    EqualityParentheses,
+    ShiftBesideComparison,
+    DesignatorOutOfOrder,
+    AddressAlwaysTrue,
+    ReferenceAlwaysTrue,
+    ThisAlwaysTrue,
+    LoopConditionNotModified,
+    LoopSteppedTwice,
+    ConstantChanged,
+    LiteralChanged,
+    LogicalOfConstant,
+    MissingFieldInitializer,
+    MissingBraces,
+    HandlerOfBaseFirst,
+    ThrowFromNoexcept, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
+    ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
+    SelfAssignOverloaded,
+    ShadowedFieldChanged,
+    UninitializedSelf,
+    UninitializedMember,
+    ArrayIndexPast,
+    ArrayIndexBefore,
     BitfieldTruncatedSingle,
     BitfieldEnumUnsigned,
     BitfieldEnumSigned,
@@ -709,8 +754,32 @@ enum class DiagCode : u16 {
     NegativeArraySize,
     ClassRedefined,
     UnionMembersInitialized,
+    MemberInitializedTwice,
+    DelegatingNotAlone,  // "D() : D(1), x(2)"
+    TemplatePackNotLast,
+    TemplateDefaultMissing,
+    TemplateDefaultRepeated,
+    TemplateParamsDiffer,
+    TemplateKindRedeclared,
+    TemplateArgumentsNeeded,
+    PartialDefaultArgument,
+    PartialParameterUnused,
+    PartialArgumentDependentType,
+    UsingRepeated,
+    FunctionPartialSpecialization,
+    InstantiationUndefined,
+    MemberWithoutTemplateArguments,
+    MemberHeadDiffers,
+    ConceptRedefined,
+    DeletedNotFirst,
+    DestructorName,
+    DeletedOverride,
+    DefaultedForm,
+    EnumeratorAndMember, DelegationCycle, UnionInitializedTwice, MemberAddressForm, SpecifierRepeated,
     NarrowingConversion,
+    ExplicitInCopyList,  // "T x = {1};" where the constructor chosen is explicit
     TooManyInitializers,
+    ListElementsDiffer,  // "auto x = {1, 2.0};"
     DeclaresNothing,
     TypedefConflicting,
     InlineInBlock,
@@ -757,6 +826,9 @@ enum class DiagCode : u16 {
     AddressOfProperty,
     ListForEllipsis,
     OverloadedNameForEllipsis,
+    VexingParse,
+    MismatchedTags,
+    DefaultedDeleted,
     Count,
 };
 struct SemaDiag {
@@ -771,12 +843,93 @@ constexpr u32 kClassWordsPackedAsked = 1;
 constexpr u32 kClassWordsPacked = 2;     // says "__attribute__((packed))" (says_packed)
 constexpr u32 kClassWordsAccessAsked = 4;
 constexpr u32 kClassWordsOneAccess = 8;  // its fields are all of one access (fields_same_access)
+constexpr u32 kClassWordsWideAsked = 16;
+constexpr u32 kClassWordsWide = 32;      // an enumeration: a value of it may need more bits than an int's (enum_may_be_wide)
+
+// What is known about an expression. `type` is 0 if it is not known.
+struct Expr {
+    QualType type;
+    u8 category;
+    u8 bit_width;  // a bit-field's width + 1, which decides how it is promoted; 0 if it is none
+    bool is_null;  // the literal 0 or nullptr: converts to any pointer
+    bool is_string;  // a string literal: also converts to "char*" (wchar_t* and the others for a wide one; clang and MSVC accept it, with a warning)
+    bool is_list;  // an argument that is a list in braces, "f({a, b})": it has no type of its own, and
+                   // makes an object of whatever class the parameter is, if that class can be made of it
+    u8 list_count; // how many initializers such a list has, 255 for more
+    bool list_whole;    // it is a variable's whole initializer, "T x{a, b}", for a constructor from a std::initializer_list alone
+    bool list_uniform;  // they all have `type`, the first one's, as far as that was looked into
+    u8 list_category;   // the first initializer's category, as `category` is
+    u8 list_quals;      // and its qualifiers, which `type` leaves out
+    u16 list_strings;   // bit i set: the i-th initializer, of the first 16, is a string literal, or a list with one in it (see is_string)
+    u64 list_nulls;     // bit i set: the i-th initializer of `list_elems` is the literal 0 or nullptr, whose type there is int or nullptr_t
+    bool list_zero;     // its only initializer is the literal 0 of a number's type: it fits any number, so it never narrows
+    bool list_literal;  // its only initializer is an integer literal, "{1}": it fits any integer type, so it never narrows to one
+    u8 list_nested;     // its only initializer is itself a list in braces: how many that one has,
+                        // + 1 (255 for more); 0 if it is not that
+    u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,
+                        // + 1 (255 for more); 0 if they are not all lists
+    u8 list_widest;     // the most initializers one of its initializers that is a list has, of those
+                        // that hold no list, pack or designator: "{{1, 2}, {3}}" has 2
+    QualType list_mixed[2]; // the two types they are of where they are of two and list_rows is 0, "{{1, 2.5}, {3, 4}}"
+    QualType list_rows; // every initializer of those inner lists is of this one type; 0 if not so, or not
+                        // looked into (more than 16 of them, or an inner list that is not flat)
+    QualType list_deep; // lists three or more deep, "{{{1, 2}, {3}}, {{4}}}": the one type of every innermost
+    u8 list_depth;      // initializer, and how many braces are around each; 0 if not so
+    u8 list_deep_widest;  // and how many the longest of the innermost lists has
+    u32 list_elems;     // of a list of a few initializers none of which is a list but "{}", a pack
+                        // or a null pointer constant: where their types start in Sema::type_lists,
+                        // + 1, each a reference for one that is not a prvalue (an lvalue's "T&", an
+                        // xvalue's "T&&"), 0 for "{}"; 0 if not recorded
+    u32 list_deep_elems; // where some initializers are lists that hold something and some are none, "{*k, {0, 0}}", and list_elems
+                        // is 0: the types as there, 0 for a list, then as many numbers, how many each list has, and as many
+                        // types, that of the one initializer of a list of one or 0 (its bit in list_nulls says whether it is a null); 0 if not recorded
+    u32 list_row_elems; // where every initializer is a list, "{{1, s}, {2, s}}": the types of what the first
+                        // list_row_count of them hold, list_row_size each, as list_elems has them; 0 if
+                        // not recorded
+    u8 list_row_count;
+    u8 list_row_size;
+    u64 list_row_nulls; // bit i set: the i-th of those is a null pointer constant, as list_nulls
+    QualType list_inner;  // its only initializer is a list of one initializer that is not a list,
+                          // "{{i}}": that one's type, a reference for one that is not a prvalue; 0 if not
+    QualType list_inner_first;  // its only initializer is a list of two or more whose first is not a
+                                // list, "{{K, V}}": that first one's type, as list_inner; 0 if not
+    u32 list_items;     // where an initializer is itself a list, each of them as an argument of its own: where they start in
+                        // Sema::list_items, + 1, `list_count` of them; 0 if not recorded (more than kMaxNestedItems, a pack, a designator)
+    u32 address_set;    // an argument "&f" or "&C::f" naming function templates, no arguments
+    u32 address_inst;   // written: one of them and the instance it is in. It has no type of its
+                        // own; it converts to a pointer whose type deduces one ([temp.deduct.funcaddr])
+    u32 designated;     // a list whose first initializer is designated, "{.X = 1}": the name, X
+};
+UC_ASSERT_PLAIN_DATA(Expr);
+
+// Whether a class may have a friend among what a piece of code is written in, as last asked.
+struct FriendAnswer {
+    u32 cls;      // the class's definition
+    u32 from[3];  // the first declarations the code is in: the others follow from them
+    u32 count;
+    u32 answer;   // 0: not asked; else 1 (no) or 2 (it may), and 4 where that was a guess
+};
+UC_ASSERT_PLAIN_DATA(FriendAnswer);
+constexpr u32 kFriendAnswers = 256;
+
+// Where the object is made that takes the default initializer of `member` (0 for none): what "__builtin_LINE()" there is.
+struct DefaultSite {
+    u32 member;
+    u32 tok;
+};
+UC_ASSERT_PLAIN_DATA(DefaultSite);
 
 struct Sema {
     Parser* p;
     SemaOptions options;
     Arena arena;
     Arena scratch;                // for what lives during one call; nothing in `arena` grows into it
+    bool unsure;                  // an answer in this file is a guess that clang may not share: no static_assert that needs more than plain numbers is said to be false
+    FriendAnswer friend_answers[kFriendAnswers];  // by class and code
+    bool asked_early;             // that static_assert asks about a class that is defined after it
+    u32 assert_at;                // the first token of the static_assert that is looked at, 0 for none
+    bool describing;              // debug information is asking: see kLayoutDescribed
+    u32 assert_scope;             // while the condition of a static_assert between a class's members is evaluated: that class's scope
     bool print_limited;           // a type's name is being printed: print_budget more types in it, then nothing
     u32 print_budget;
     // These tables each have an arena of their own, so they grow in place and a reference to one
@@ -789,6 +942,7 @@ struct Sema {
     Array<Type> types;            // [0] unused
     HashIndex type_hash;         // of `types`, by type_key
     Array<QualType> type_lists;   // function parameter types
+    Array<Expr> list_items;       // the initializers of lists in braces that hold lists (Expr::list_items)
     Array<DeclInfo> info;         // by declaration, then one for each (declaration, instance) asked about
     HashMap<u64, u32> info_index; // instance << 32 | declaration to its DeclInfo
     Array<u32> tag_keys;          // by declaration: its tag_key + 1, once asked for
@@ -814,6 +968,7 @@ struct Sema {
     Array<u32> link;              // by declaration: the next declaration, or specialization, of the same template
     Array<u32> param_pos;         // by template parameter: its index in its list + 1, | (depth + 1) << 16 once known
     u8 comma_operators;           // whether the program declares an operator, at all: 0 not looked yet, 1 no, 2 yes
+    u8 address_operators;         // the same of operator&
     HashMap<u64, u64> range_vars; // the variable a range-based for declares, to the statement's node: filled
     bool range_vars_filled;       //   from every such statement, the first time one is asked for
     HashMap<u64, u64> callees;    // a Call node (| the instance its body is typed in << 32) to the function it
@@ -821,7 +976,7 @@ struct Sema {
     HashMap<u64, u64> inst_exprs; // an expression's Node | the instance its body is typed in << 32, to what
                                   //   expr_types, expr_info and expr_bits hold for a body outside every instance
     HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
-                                        //   as the generator lays the closure out (| kClosureHasObjects)
+                                        //   as the generator lays the closure out (| kClosureHasObjects, | kClosureEndsObjects)
     HashMap<u64, u32> plain_classes;    // a class definition | instance << 32 the generator has found plain
                                         //   (plain_class in ir_emit.cpp): asked again for every object made
     HashMap<u64, u32> vtables_kept;     // a class definition | instance << 32 to its first table in
@@ -834,6 +989,7 @@ struct Sema {
                                         //   | where it starts in mangled_text (only one that is found)
     Array<char> mangled_text;
     bool names_constants;           // inside sema_mangle_constant
+    u32 numbers_to_pointers;        // how many times a number that is no null pointer as it is written was not converted to a pointer
     HashMap<u64, u64> static_closures;  // an instance to whether the generator finds it names a lambda or class
                                         //   of one object file alone (names_static_closure in ir_emit.cpp): 1 if
                                         //   so | lambda_functions.count << 1 when that was found
@@ -848,6 +1004,7 @@ struct Sema {
     Entity returns_deducing[kMaxReturnsDeducing];
     u32 returns_deducing_count;
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
+    u32 warnings_only;  // the walk for the warnings of an instance, whose errors the reading of its body has said
     u32 returns_asked;                  // not 0 while a body is typed only to know what its function returns (deduced_return): what it calls is
                                         //   not used by that, as debug information asks of functions that nothing calls
     u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to
@@ -876,6 +1033,7 @@ struct Sema {
     Array<Entity> special_list;         //   in special_list, as outside_defs. Filled the first time one is
     bool special_built;                 //   asked for.
     Array<Entity> exported_bases;       // the instances of class templates (`decl` their class, `inst`) that a class declared
+    Array<Entity> trivial_asked;        // the classes a trait asked for trivial copies, moves or assignments of: see unusual_copies_asked
     bool exported_bases_built;          //   "__declspec(dllexport)" here derives from directly: exported
                                         //   with it. Filled the first time one is asked about.
     u32 gnu_words;                      // which of the words asked about on hot paths are written in an
@@ -959,11 +1117,19 @@ struct Sema {
                                         //   began (an address), 0 outside one: how deep its calls go
     TArg explicit_own[kMaxExplicitOwn]; // the template arguments written for a call of a lambda with template parameters
     u32 explicit_own_count;             //   of its own, "f.operator()<T>()", while that call is typed: how many (bind_auto_params)
+    u32 addressed_name;                 // the name of the functions "(&f)(x)" takes by address, while that call is typed
     u32 own_pattern;                    // a class template's definition whose constructors are read as guides: its typedefs
                                         //   that are just its parameters are read as those parameters (deduce_class_arguments)
     u32 copy_probe;                     // inside this many probes of whether a class can be copied (convert_value's), which do not nest
+    QualType copied_class;        // the class copied_from_non_const asks about, and how deep such questions are: one asked again
+    QualType value_copied;       // the class by_value_copy_impossible asks about
+    QualType end_let;            // the class class_constructible_from asks about without how an object of it is ended; 0 for none
+    u32 copied_depth;             // while it is being answered (a constructor that takes the class by value) has no answer
+    bool makers_judged;           // whether a constructor or a conversion function makes an object for a "T&&" is being told: not told again within
+    u32 copied_cut;               // how many had none: a conversion judged by one is not kept
     u32 access_inside;                  // inside constructing_throws: a private constructor may be reachable (the code's own
                                         //   class or friends), not the outside's
+    DefaultSite default_site;           // the default member initializer the generator puts in an object's image
     u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
     u32 judged_operands;                // inside this many nested requirements of a function body: a "decltype" or "sizeof" operand is judged by the rules for calls
     HashMap<u64, u32> unequal_told;     // instance << 32 | operator== at namespace scope: whether an operator!= is beside it (unequal_beside)
@@ -976,6 +1142,9 @@ struct Sema {
     u32 closure_waits;                  // how many times what a class is was not known for want of the captures of a
                                         //   lambda: an answer it changed during is not kept, it may be known later
     u32 cut_retries;                    // how many failures were not recorded for that (limited by kMaxCutRetries)
+    u32 instances_nested;               // how many instances of templates are being worked out, one asked for by another
+    bool instances_too_deep;            // more than may be: reported, and nothing after it is
+    u64 instances_stack;                // where the stack was at the outermost of them
     u32 depth_cuts;                     // how many times the limit on that nesting cut an operand short
     HashMap<u64, u64> argument_lambdas;  // the Lambda nodes whose closures are template arguments (closure_value_arg), and how: ArgumentLambda
     HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and
@@ -1022,7 +1191,7 @@ struct Sema {
     Array<u32> param_needs;       // by declaration: what a call of the function must be given, once asked for (required_params)
     HashMap<u32, u32> local_numbers;  // a class in a function no other object file defines, or in a lambda, to its number
                                       //   among those of its name there (put_local_home)
-    HashMap<u32, u32> class_words;  // a class definition to what its tokens say, kClassWords..., once asked for
+    HashMap<u32, u32> class_words;  // a class or enumeration to what its tokens say, kClassWords..., once asked for
     HashMap<u32, u32> destroyed;    // a canonical class type to whether ending an object of it runs a destructor
                                     //   (needs_destruction in ir_emit.cpp): 1 no, 2 yes
     HashMap<u64, u32> own_specials[5];  // a class definition | instance << 32 to own_special's answer in ir_emit.cpp,
@@ -1039,6 +1208,7 @@ struct Sema {
     u32 error_count;              // the errors among them
     HashMap<u32, u32> bad_template_ids; // names of class template-ids, by token, whose arguments the template cannot take
     HashMap<u32, u32> declared_free;   // the names declared somewhere that is no class (built with declared_names)
+    HashMap<u32, u32> declared_global; // the names declared somewhere no "N::" or "C::" is needed (built with declared_names)
     HashMap<u32, u32> declared_first;  // the first token any declaration of a name is at (built with declared_names)
     HashMap<u32, u32> declared_names;  // every name some declaration has, by identifier: built the first time a name is
     u32 open_records[64];            // the records init_fields is making now, to stop one that makes itself
@@ -1046,6 +1216,7 @@ struct Sema {
     u32 open_made[64];               // the classes construct is making now, likewise
     u32 open_made_count;
     bool declared_names_built;         //   asked about (sema_name_is_declared)
+    bool printing_function_class;  // the class a function is named a member of is being printed
 };
 UC_ASSERT_PLAIN_DATA(Sema);
 
@@ -1054,7 +1225,7 @@ void sema_destroy(Sema* s);
 // Starts on a parsed translation unit; what an earlier one left is dropped.
 void sema_begin(Sema* s, Parser* p, const SemaOptions& options);
 // Records that the program has diagnostic `code` at token `tok`. One for each (token, code); at
-// most kMaxDiags in all. The tokens are in the parser's table; parse_token_place gives the line.
+// most kMaxDiags errors and as many warnings. The tokens are in the parser's table; parse_token_place gives the line.
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
 // Whether any declaration in the program has the name `ident` (an identifier), in any scope.
 bool sema_name_is_declared(Sema* s, u32 ident);
@@ -1068,6 +1239,7 @@ bool sema_name_is_declared_outside_blocks(Sema* s, u32 ident);
 // Whether every declaration of the name is after token `tok` (and there is one): not found where `tok` is used.
 bool sema_name_only_in_classes(Sema* s, u32 ident);  // every declaration of it is a member of a class
 bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok);
+bool sema_name_out_of_reach(Sema* s, u32 ident, u32 from);  // every declaration is in a class or a namespace not seen from scope `from`
 // Our own wording for a diagnostic.
 const char* sema_diag_text(DiagCode code);
 
@@ -1101,6 +1273,8 @@ void sema_print_type(Sema* s, QualType t, Arena* out);
 // "bool", trailing default template arguments left out. Into out[0, cap), as
 // sema_print_type_to.
 u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap);
+// The same as it is in the name of a function that converts to it, "operator Y": a class by its name alone, no "N::" and no arguments.
+u32 sema_print_converted_to(Sema* s, QualType t, char* out, u32 cap);
 // The same into out[0, cap): how many characters, cap if it did not fit. (For a caller whose
 // text is on the scratch arena, which printing uses.)
 u32 sema_print_type_to(Sema* s, QualType t, char* out, u32 cap);

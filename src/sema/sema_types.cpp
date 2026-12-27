@@ -122,6 +122,7 @@ QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete) {
 QualType without_quals(Sema* s, QualType type, u32 remove) {
     const QualType whole = canonical(s, type);
     const Type t = type_of(s, whole);
+    if (t.kind == TypeKind::DependentArray) return type_dependent_array(s, without_quals(s, t.a, remove), t.b);
     if (t.kind != TypeKind::Array) return whole & ~remove;
     return type_array(s, without_quals(s, t.a, remove), t.b, (t.flags & kTypeIncomplete) != 0);
 }
@@ -695,6 +696,41 @@ void sema_destroy(Sema* s) {
 enum : u32 { kMaxDiags = 256 };
 
 // The -W flag a warning comes under, for "#pragma clang diagnostic ignored"; 0 for one that is under none.
+static u64 more_warning_bit(DiagCode code) {
+    switch (code) {
+        case DiagCode::LogicalAndInOr: return kMoreLogicalOpParentheses;
+        case DiagCode::EqualityParentheses: return kMoreParenthesesEquality;
+        case DiagCode::VexingParse: return kMoreVexingParse;
+        case DiagCode::MismatchedTags: return kMoreMismatchedTags;
+        case DiagCode::DefaultedDeleted: return kMoreDefaultedDeleted;
+        case DiagCode::ShiftBesideComparison: return kMoreOverloadedShiftParentheses;
+        case DiagCode::DesignatorOutOfOrder: return kMoreReorderInitList;
+        case DiagCode::AddressAlwaysTrue: return kMorePointerBool;
+        case DiagCode::ReferenceAlwaysTrue: case DiagCode::ThisAlwaysTrue: return kMoreUndefinedBool;
+        case DiagCode::LoopConditionNotModified: case DiagCode::LoopSteppedTwice: return kMoreForLoopAnalysis;
+        case DiagCode::ConstantChanged: return kMoreConstantConversion;
+        case DiagCode::LiteralChanged: return kMoreLiteralConversion;
+        case DiagCode::LogicalOfConstant: return kMoreConstantLogicalOperand;
+        case DiagCode::MissingFieldInitializer: return kMoreMissingFieldInitializers;
+        case DiagCode::MissingBraces: return kMoreMissingBraces;
+        case DiagCode::HandlerOfBaseFirst: case DiagCode::ThrowFromNoexcept: return kMoreExceptions;
+        case DiagCode::IntegerToPointer: return kMoreIntToPointerCast;
+        case DiagCode::PointerToSmallerInteger: return kMorePointerToIntCast;
+        case DiagCode::UnknownAttribute: return kMoreUnknownAttributes;
+        case DiagCode::ExtraQualification: return kMoreExtraQualification;
+        case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return kMoreDeprecatedVolatile;
+        case DiagCode::NothingDeclared: case DiagCode::TypedefNoName: return kMoreMissingDeclarations;
+        case DiagCode::PureVirtualCall: return kMorePureCall;
+        case DiagCode::NullDereference: return kMoreNullDereference;
+        case DiagCode::Unsequenced: return kMoreUnsequenced;
+        case DiagCode::XorAsPower: return kMoreXorAsPower;
+        case DiagCode::ShiftCountNegative: return kMoreShiftCountNegative;
+        case DiagCode::TransposedMemset: return kMoreTransposedMemset;
+        case DiagCode::AbsoluteValueWrong: return kMoreAbsoluteValue;
+        default: return 0;
+    }
+}
+
 static u64 warning_bit(DiagCode code) {
     switch (code) {
         case DiagCode::UnusedVariable: return kWarnUnusedVariable;
@@ -747,6 +783,12 @@ static u64 warning_bit(DiagCode code) {
         case DiagCode::PessimizingMove: return kWarnPessimizingMove;
         case DiagCode::BitfieldTruncated: return kWarnBitfieldConstant;
         case DiagCode::DanglingTemporary: return kWarnDangling;
+        case DiagCode::DanglingParameter: return kWarnDangling;
+        case DiagCode::BitwiseBesideComparison: return kWarnParentheses;
+        case DiagCode::SelfAssignOverloaded: return kWarnSelfAssign;
+        case DiagCode::ShadowedFieldChanged: return kWarnShadow;
+        case DiagCode::ArrayIndexPast: case DiagCode::ArrayIndexBefore: return kWarnArrayBounds;
+        case DiagCode::UninitializedSelf: case DiagCode::UninitializedMember: return kWarnUninitialized;
         case DiagCode::BitfieldTruncatedSingle: return kWarnSingleBitfieldConstant;
         case DiagCode::BitfieldEnumUnsigned: case DiagCode::BitfieldEnumSigned: case DiagCode::BitfieldEnumNarrow: return kWarnBitfieldEnum;
         case DiagCode::RedundantMove: return kWarnRedundantMove;
@@ -760,22 +802,46 @@ static u64 warning_bit(DiagCode code) {
 }
 
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
-    if (s->report_muted != 0) return;
+    if (s->report_muted != 0 || (s->instances_too_deep && code != DiagCode::TemplateTooDeep)) return;
+    if (s->warnings_only != 0 && severity == DiagSeverity::Error) return;
     // A name made by ## has no place of its own (its spelling is in scratch text): the diagnostic goes
     // where the tokens before it are.
     while (tok != 0 && tok < s->p->toks.count && s->p->toks.data[tok].loc >= kPpScratchBase) --tok;
     // A warning in a system header is not the project's to fix (clang does the same).
     // (Narrowing is a warning of clang's that is an error unless told otherwise.)
     if ((severity == DiagSeverity::Warning || code == DiagCode::NarrowingConversion) && tok < s->p->toks.count && pp_in_system_header(s->p->pp, s->p->toks.data[tok].loc)) return;
-    if (severity == DiagSeverity::Warning && (parse_warnings_off_at(s->p, tok) & warning_bit(code))) return;
+    if (severity == DiagSeverity::Warning && ((parse_warnings_off_at(s->p, tok) & warning_bit(code)) || (parse_more_warnings_off_at(s->p, tok) & more_warning_bit(code)))) return;
     if (s->diags.arena == nullptr) s->diags.init(&s->arena);
-    if (s->diags.count >= kMaxDiags) return;
+    // (Counted apart: an error is not lost for the warnings before it.)
+    if ((severity == DiagSeverity::Error ? s->error_count : s->diags.count - s->error_count) >= kMaxDiags) return;
     for (u32 i = 0; i < s->diags.count; ++i) {
         if (s->diags.data[i].tok == tok && s->diags.data[i].code == static_cast<u16>(code)) return;
     }
     SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code)};
     s->diags.push(diag);
     s->error_count += severity == DiagSeverity::Error;
+}
+
+void instance_too_deep(Sema* s, u32 decl) {
+    if (s->instances_too_deep) return;
+    // (An error in code that is only judged too, as in clang: what it would be is not known.)
+    s->instances_too_deep = true;
+    const u32 muted = s->report_muted;
+    s->report_muted = 0;
+    sema_report(s, s->p->decls.data[decl].tok, DiagSeverity::Error, DiagCode::TemplateTooDeep);
+    s->report_muted = muted;
+}
+
+bool instance_begin(Sema* s, u32 decl) {
+    if (s->instances_too_deep) return false;
+    const u64 here = UC_STACK_HERE();
+    if (s->instances_nested == 0) s->instances_stack = here;
+    if (s->instances_nested < kMaxNestedInstances && s->instances_stack - here <= kInstanceStackBytes) {
+        ++s->instances_nested;
+        return true;
+    }
+    instance_too_deep(s, decl);
+    return false;
 }
 
 DeclWalk walk_decls(const Parser* p, u32 looked_over, const Array<u32>& list, Arena* scratch) {
@@ -884,6 +950,12 @@ static bool declared_in_block(const Parser* p, const Decl& d) {
 // What the declarations of `ident` that a lookup finds in the first scopes it is declared in tell: 0 if there are
 // none, 2 if they are all variables and parameters of blocks and functions, else 1, as in Sema::declared_names, which
 // holds every declaration and need not be made where this is enough. `*before`: whether one is at `tok` or before.
+// ("enum class E { Idle }": "Idle" alone names nothing outside it, short of a "using enum".)
+static bool scoped_enumerator(const Parser* p, const Decl& decl) {
+    if (decl.kind != DeclKind::Enumerator || decl.scope == 0 || p->scopes.data[decl.scope].kind != ScopeKind::Enum) return false;
+    return (p->decls.data[p->scopes.data[decl.scope].owner].flags & kDeclScoped) != 0;
+}
+
 static u32 declared_at_sight(const Parser* p, u32 ident, u32 tok, bool* before) {
     *before = false;
     if (ident >= p->name_scopes.count) return 0;
@@ -895,6 +967,7 @@ static u32 declared_at_sight(const Parser* p, u32 ident, u32 tok, bool* before) 
         const Decl& d = p->decls.data[*at];
         if (d.name != ident) continue;
         *before = *before || d.tok <= tok;
+        if (scoped_enumerator(p, d)) continue;  // (whether it counts is for the tables, which know of a "using enum")
         if (declared_in_block(p, d)) seen = seen == 0 ? 2 : seen;
         else seen = 1;
     }
@@ -909,6 +982,7 @@ static void name_tables_begin(Sema* s) {
     s->declared_names.init(&s->arena, 1 << 12);
     s->declared_first.init(&s->arena, 1 << 12);
     s->declared_free.init(&s->arena, 1 << 12);
+    s->declared_global.init(&s->arena, 1 << 12);
     // (A "using enum" may bring a scoped enumeration's names to anywhere.)
     bool using_enum = false;
     for (u32 i = 1; i < p->scopes.count && !using_enum; ++i) using_enum = (p->scopes.data[i].flags & kScopeUsingEnum) != 0;
@@ -917,21 +991,20 @@ static void name_tables_begin(Sema* s) {
         if (decl.name == 0) continue;
         const u32* first = s->declared_first.find(decl.name);
         if (first == nullptr || decl.tok < *first) s->declared_first.put(decl.name, decl.tok);
-        // 2: only variables and parameters of blocks and functions so far; 1: anything else.
+        // 2: only variables and parameters of blocks and functions, and scoped enumerators, so far; 1: anything else.
         const bool local = declared_in_block(p, decl);
         // (A friend may be found by the types of a call's arguments, from anywhere.)
-        bool scoped_name = false;
-        if (!using_enum && decl.kind == DeclKind::Enumerator && decl.scope != 0 && p->scopes.data[decl.scope].kind == ScopeKind::Enum) {
-            // ("enum class E { Idle }": "Idle" alone names nothing outside it.)
-            const u32 name_tok = p->decls.data[p->scopes.data[decl.scope].owner].tok;
-            if (name_tok >= 2 && p->toks.data[name_tok - 2].reserved != 0 && p->toks.data[name_tok - 1].reserved != 0) {
-                const Kw key = kw_at(s, name_tok - 1);
-                scoped_name = (key == Kw::class_ || key == Kw::struct_) && kw_at(s, name_tok - 2) == Kw::enum_;
-            }
-        }
+        const bool scoped_name = !using_enum && scoped_enumerator(p, decl);
         if (decl.scope == 0 || (p->scopes.data[decl.scope].kind != ScopeKind::Class && !scoped_name) || (decl.flags & kDeclFriend)) s->declared_free.put(decl.name, 1);
+        // (Or is declared where no "N::" is needed: at file scope, in a block, as a parameter.)
+        u32 held = decl.scope;
+        while (held != 0 && p->scopes.data[held].kind == ScopeKind::Enum) held = p->scopes.data[held].parent;
+        if (held == 0 || p->scopes.data[held].parent == 0 || (p->scopes.data[held].kind != ScopeKind::Namespace && p->scopes.data[held].kind != ScopeKind::Class) || (decl.flags & kDeclFriend)) {
+            s->declared_global.put(decl.name, 1);
+        }
         const u32* have = s->declared_names.find(decl.name);
-        if (have == nullptr || (!local && *have == 2)) s->declared_names.put(decl.name, local ? 2 : 1);
+        const bool hidden = local || scoped_name;
+        if (have == nullptr || (!hidden && *have == 2)) s->declared_names.put(decl.name, hidden ? 2 : 1);
     }
     // (What an __if_exists that was stepped over may declare.)
     for (u32 i = 0; i < p->skipped_groups.count; ++i) {
@@ -943,6 +1016,7 @@ static void name_tables_begin(Sema* s) {
             if (tok.kind == Tok::Identifier && tok.reserved == 0) {
                 s->declared_names.put(tok.ident, 1);
                 s->declared_free.put(tok.ident, 1);
+                s->declared_global.put(tok.ident, 1);
             }
         }
     }
@@ -972,6 +1046,35 @@ bool sema_name_only_in_classes(Sema* s, u32 ident) {
     return s->declared_names.find(ident) != nullptr && s->declared_free.find(ident) == nullptr;
 }
 
+// Whether every declaration of the name is a member of a class, or of a namespace that code in `from` cannot see into:
+// not one around it, not one a using-directive names (or an inline or anonymous one), so that "N::" was left out.
+bool sema_name_out_of_reach(Sema* s, u32 ident, u32 from) {
+    const Parser* p = s->p;
+    if (p->module_unit != 0) return false;
+    name_tables_begin(s);
+    if (s->declared_names.find(ident) == nullptr || s->declared_global.find(ident) != nullptr) return false;
+    for (u32 d = 1; d < p->decls.count; ++d) {
+        const Decl& decl = p->decls.data[d];
+        if (decl.name != ident) continue;
+        u32 scope = decl.scope;
+        // (An enumerator, or a member of an unnamed union or struct, is a name of what is around it too.)
+        while (p->scopes.data[scope].kind == ScopeKind::Enum || (p->scopes.data[scope].kind == ScopeKind::Class && p->decls.data[p->scopes.data[scope].owner].name == 0)) {
+            scope = p->scopes.data[scope].parent;
+        }
+        if (scope == 0 || (p->scopes.data[scope].kind != ScopeKind::Namespace && p->scopes.data[scope].kind != ScopeKind::Class)) return false;
+        for (u32 around = from; around != 0; around = p->scopes.data[around].parent) {
+            if (around == scope) return false;
+        }
+        // (A class is seen into from itself only, as the caller has no base to look in; a namespace also through a
+        // using-directive that names it, and an inline or anonymous one from around it.)
+        if (p->scopes.data[scope].kind == ScopeKind::Class) continue;
+        for (u32 i = 0; i < p->links.count; ++i) {
+            if (p->links.data[i].scope == scope) return false;
+        }
+    }
+    return true;
+}
+
 bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok) {
     if (s->p->module_unit != 0) return false;
     bool before = false;
@@ -985,6 +1088,7 @@ const char* sema_diag_text(DiagCode code) {
     switch (code) {
         case DiagCode::AmbiguousOperator: return "more than one operator function fits these operands equally well";
         case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
+        case DiagCode::StaticFunctionInBlock: return "a function declared in a block cannot be static";
         case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
         case DiagCode::MemberOfNonClass: return "a member is named of something that is not a class, or through the wrong one of '.' and '->'";
         case DiagCode::NotDeletable: return "what is deleted is not a pointer";
@@ -1008,6 +1112,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberInTwoBases: return "a member of this name is in two base classes of the object's class";
         case DiagCode::JumpOutsideLoop: return "break or continue is not in a loop (or a switch, for break)";
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
+        case DiagCode::TypeTraitArguments: return "this type trait does not take that number of operands";
+        case DiagCode::TemplateTooDeep: return "instances of templates need one another without end, or too many levels deep";
+        case DiagCode::UsingNotABase: return "a using-declaration in a class names a member of a class that is not its base";
+        case DiagCode::UnqualifiedUsing: return "a using-declaration names its member with what it is a member of, \"using N::name;\"";
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
         case DiagCode::MultipleDefaults: return "a switch with more than one default label";
         case DiagCode::LabelRedefined: return "a label of this name is already in the function";
@@ -1038,6 +1146,47 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FormatSecurity: return "a format that is not a string literal";
         case DiagCode::PessimizingMove: return "std::move here keeps the object from being built in place";
         case DiagCode::DanglingTemporary: return "this is left pointing into a temporary, which is gone at the end of the statement";
+        case DiagCode::DanglingParameter: return "this member is left pointing at a parameter, which is gone when the constructor returns";
+        case DiagCode::LogicalAndInOr: return "\"&&\" within \"||\" without parentheses";
+        case DiagCode::BitwiseBesideComparison: return "the comparison is made before the bitwise operator; parentheses say which is meant";
+        case DiagCode::EqualityParentheses: return "a comparison in parentheses of its own: \"=\" may be what was meant";
+        case DiagCode::ShiftBesideComparison: return "the overloaded shift is made before the comparison; parentheses say which is meant";
+        case DiagCode::DesignatorOutOfOrder: return "this member is named out of the order the class declares it in";
+        case DiagCode::AddressAlwaysTrue: return "this is an address, which is always true";
+        case DiagCode::ReferenceAlwaysTrue: return "a reference is bound to something, so its address is always true";
+        case DiagCode::ThisAlwaysTrue: return "\"this\" is always true";
+        case DiagCode::LoopConditionNotModified: return "nothing in the loop changes what its condition reads";
+        case DiagCode::LoopSteppedTwice: return "the loop's variable is stepped here and in its header";
+        case DiagCode::ConstantChanged: return "this constant does not fit the type, which changes its value";
+        case DiagCode::LiteralChanged: return "this number loses its fraction, or does not fit";
+        case DiagCode::LogicalOfConstant: return "a logical operator with a constant operand: the bitwise one may be what was meant";
+        case DiagCode::MissingFieldInitializer: return "not every member is given an initializer";
+        case DiagCode::MissingBraces: return "braces are missing around the initializer of an element";
+        case DiagCode::HandlerOfBaseFirst: return "an earlier handler of a base class takes this exception";
+        case DiagCode::ThrowFromNoexcept: return "this throws out of a function that says it does not";
+        case DiagCode::IntegerToPointer: return "this integer is smaller than the pointer it is cast to";
+        case DiagCode::PointerToSmallerInteger: return "this pointer is cast to an integer that is smaller than it";
+        case DiagCode::UnknownAttribute: return "this attribute is not known, and is ignored";
+        case DiagCode::ExtraQualification: return "the class's own name is not needed before a member's inside it";
+        case DiagCode::NothingDeclared: return "this declaration declares nothing";
+        case DiagCode::TypedefNoName: return "this typedef names nothing";
+        case DiagCode::VolatileChanged: return "changing a volatile object in one step is deprecated";
+        case DiagCode::VolatileValue: return "using the value of an assignment to a volatile object is deprecated";
+        case DiagCode::VolatileParameter: return "a volatile parameter is deprecated";
+        case DiagCode::VolatileResult: return "a volatile return type is deprecated";
+        case DiagCode::PureVirtualCall: return "a pure virtual function is called from a constructor or destructor of its class";
+        case DiagCode::NullDereference: return "a null pointer is written or read through";
+        case DiagCode::Unsequenced: return "a variable is changed and also used, in no set order";
+        case DiagCode::XorAsPower: return "\"^\" is exclusive or, not a power";
+        case DiagCode::ShiftCountNegative: return "shift count is negative";
+        case DiagCode::TransposedMemset: return "memset of no bytes: are the last two arguments the wrong way round?";
+        case DiagCode::AbsoluteValueWrong: return "this absolute value function does not take this argument's type";
+        case DiagCode::SelfAssignOverloaded: return "the variable is assigned to itself";
+        case DiagCode::ShadowedFieldChanged: return "the parameter is changed here, not the member it hides";
+        case DiagCode::UninitializedSelf: return "this is used within its own initialization, before it has a value";
+        case DiagCode::UninitializedMember: return "this member is used before it has a value";
+        case DiagCode::ArrayIndexPast: return "the array index is past the end of the array";
+        case DiagCode::ArrayIndexBefore: return "the array index is before the beginning of the array";
         case DiagCode::BitfieldTruncated: return "the bit-field cannot hold this constant, which changes its value";
         case DiagCode::BitfieldTruncatedSingle: return "a signed bit-field of one bit cannot hold 1";
         case DiagCode::BitfieldEnumUnsigned: return "a signed enumeration's value in an unsigned bit-field: negative ones become positive";
@@ -1058,13 +1207,21 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
         case DiagCode::AutoWithoutInitializer: return "a variable declared 'auto' has no initializer to deduce its type from";
         case DiagCode::MissingNoexcept: return "the declaration says \"noexcept\" and this definition does not";
+        case DiagCode::VariableArrayStatic: return "a static array's length must be a constant";
+        case DiagCode::VariableArrayInitialized: return "an array whose length is not a constant cannot be given an initializer";
+        case DiagCode::UnexpandedPack: return "a parameter pack is used without \"...\"";
         case DiagCode::IncompleteArgument: return "an argument is passed by value as an object of a class that is never defined";
         case DiagCode::DeducedFromBraces: return "no return type is deduced from a braced list";
         case DiagCode::AutoDeducedDiffers: return "\"auto\" stands for another type here than in the declarator before";
         case DiagCode::ReturnTypesDiffer: return "this 'return' deduces another type than an earlier one does";
+        case DiagCode::MemberOfFunction: return "a function has no members; to use what it returns, call it";
         case DiagCode::MemberNotCalled: return "a member function is named and not called";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
         case DiagCode::NoRange: return "there is no \"begin\" for a range-based for over this";
+        case DiagCode::AutoArray: return "an array cannot be declared with 'auto'";
+        case DiagCode::AutoNewValues: return "\"new auto\" takes its type from exactly one value";
+        case DiagCode::ParameterHidesCapture: return "a parameter of the lambda has the name of what it captures";
+        case DiagCode::BindingSplit: return "more than one of this class and its bases has members, so it cannot be decomposed";
         case DiagCode::BindingCount: return "the number of names does not match the parts of what is decomposed";
         case DiagCode::TemplateArguments: return "the template cannot take these arguments";
         case DiagCode::BadCapture: return "this cannot be captured, or is captured twice";
@@ -1125,6 +1282,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ShadowedMember: return "this declaration hides a member of the class";
         case DiagCode::ShadowedGlobal: return "this declaration hides a variable of a namespace";
         case DiagCode::UnusedButSetParameter: return "a parameter is given values that are never read";
+        case DiagCode::DefaultedDeleted: return "written \"= default\", it is deleted for what a member or base cannot do";
+        case DiagCode::MismatchedTags: return "written \"class\" where the class is \"struct\", or the other way round";
+        case DiagCode::VexingParse: return "this declares a function, not a variable";
         case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";
         case DiagCode::UnusedVariable: return "a local variable is never used";
         case DiagCode::UnusedResult: return "the result is thrown away, and the function or its type says it must be used";
@@ -1142,7 +1302,35 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::OperatorNeedsClassParameter: return "an operator function needs a parameter of class or enumeration type";
         case DiagCode::DeclaresNothing: return "a declaration that declares nothing";
         case DiagCode::NarrowingConversion: return "non-constant-expression cannot be narrowed in initializer list";
+        case DiagCode::ExplicitInCopyList: return "the constructor chosen for this list is explicit, and no object is made by one here";
+        case DiagCode::ListElementsDiffer: return "\"auto\" cannot be deduced from this list: its elements have no type or different ones";
         case DiagCode::TooManyInitializers: return "more initializers than there is something to initialize";
+        case DiagCode::MemberInitializedTwice: return "a member is initialized twice";
+        case DiagCode::TemplatePackNotLast: return "a template parameter pack is the last parameter of a class, alias or variable template";
+        case DiagCode::TemplateDefaultMissing: return "this template parameter needs a default argument, as one before it has";
+        case DiagCode::TemplateDefaultRepeated: return "this template parameter's default argument is given twice";
+        case DiagCode::TemplateParamsDiffer: return "the template parameters differ from those of an earlier declaration";
+        case DiagCode::TemplateArgumentsNeeded: return "a class template is named without its template arguments, where nothing deduces them";
+        case DiagCode::TemplateKindRedeclared: return "a class and a class template cannot share one name";
+        case DiagCode::PartialDefaultArgument: return "a partial specialization's parameter cannot have a default argument";
+        case DiagCode::PartialArgumentDependentType: return "a specialized value argument whose type depends on the partial specialization's parameters";
+        case DiagCode::UsingRepeated: return "the same using-declaration is written twice in a class";
+        case DiagCode::PartialParameterUnused: return "a partial specialization's parameter that its arguments do not use can never be deduced";
+        case DiagCode::FunctionPartialSpecialization: return "a function template cannot be partially specialized";
+        case DiagCode::InstantiationUndefined: return "an explicit instantiation of a template that is not defined";
+        case DiagCode::MemberWithoutTemplateArguments: return "a member of a class template is defined with the template's parameters, \"A<T>::\"";
+        case DiagCode::MemberHeadDiffers: return "the template parameters do not match the class template's";
+        case DiagCode::ConceptRedefined: return "a concept is defined twice";
+        case DiagCode::DeletedNotFirst: return "a function is deleted by its first declaration, not a later one";
+        case DiagCode::DefaultedForm: return "this declaration has a form that cannot be written \"= default\"";
+        case DiagCode::DelegationCycle: return "a constructor leaves it to itself";
+        case DiagCode::SpecifierRepeated: return "\"override\" or \"final\" is written twice";
+        case DiagCode::MemberAddressForm: return "a pointer to a member function is written &Class::function";
+        case DiagCode::UnionInitializedTwice: return "two members of one union are initialized";
+        case DiagCode::EnumeratorAndMember: return "an enumerator and a member of its class cannot share one name";
+        case DiagCode::DeletedOverride: return "a deleted function and a function that is not cannot override one another";
+        case DiagCode::DestructorName: return "a destructor is named after its class";
+        case DiagCode::DelegatingNotAlone: return "a constructor that leaves it to another initializes nothing beside it";
         case DiagCode::UnionMembersInitialized: return "more than one member of a union has a default member initializer";
         case DiagCode::ClassRedefined: return "a class is defined twice in one scope";
         case DiagCode::AnonymousBitFieldInit: return "an unnamed bit-field cannot have a default member initializer";
@@ -1305,6 +1493,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->member_class_next_all.init(&s->arena, 1 << 4);
     s->member_class_insts.init(&s->arena, 1 << 4);
     s->exported_bases.init(&s->arena, 16);
+    s->trivial_asked.init(&s->arena, 64);
     s->instantiated_here.init(&s->arena, 16);
     s->imported_members.init(&s->arena, 4);
     s->extern_instances.init(&s->arena, 4);

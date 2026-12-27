@@ -1,0 +1,25 @@
+// "using X::operator=;" beside an assignment the class declares, from a part that is not public, and by a value whose base is private.
+template<class T> T&& dv() noexcept;
+template<class L, class R> concept Assign = requires { dv<L>() = dv<R>(); };
+
+struct P1 { P1& operator=(int) { return *this; } };
+struct P2 {};
+struct Q1 : P1 { using P1::operator=; };
+struct Copy : P1 { using P1::operator=; Copy& operator=(const Copy&) = delete; };
+struct Move : P1 { using P1::operator=; Move& operator=(Move&&); };
+struct Hidden : P2 { protected: using P2::operator=; };
+struct Private : private Q1 { using Q1::operator=; };
+
+int run() {
+    int r = 0;
+    r = r * 2 + Assign<Copy&, P1&>;
+    r = r * 2 + Assign<Copy&, Q1&>;
+    r = r * 2 + Assign<Move&, const P1&>;
+    r = r * 2 + Assign<Move&, const Move&>;
+    r = r * 2 + Assign<Move&, Move&>;
+    r = r * 2 + Assign<Hidden&, P2>;
+    r = r * 2 + Assign<Hidden&, P2&>;
+    r = r * 2 + Assign<Q1&, Private>;
+    r = r * 2 + Assign<Q1&, int>;
+    return r;
+}

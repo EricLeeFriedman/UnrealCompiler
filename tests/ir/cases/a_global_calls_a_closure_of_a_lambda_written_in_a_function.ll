@@ -273,6 +273,8 @@ L0:
 
 @llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?w@S@@2HA@@YAXXZ", ptr @"?w@S@@2HA" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
+@llvm.used = appending global [1 x ptr] [ptr @"?w@S@@2HA"], section "llvm.metadata"
+
 define linkonce_odr dso_local void @"??__E?w@S@@2HA@@YAXXZ"() comdat {
 L0:
   %m0 = alloca [4 x i8], align 4

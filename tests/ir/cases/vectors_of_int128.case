@@ -1,0 +1,14 @@
+// Vectors of "__int128": their arithmetic, comparisons, "~" and "!", as lanes of 128 bits.
+typedef __int128 X __attribute__((vector_size(32)));
+typedef __int128 E __attribute__((ext_vector_type(2)));
+X sum(X a, X b) { return a + b * 3 - (a << 1) + (b >> 1); }
+int run() {
+    X a = {5, -9};
+    X r = sum(a, X{7, 11});
+    r += a;
+    X c = r > a;
+    E e = {0, 3};
+    E n = !e;
+    X i = ~a;
+    return static_cast<int>(r[0] * 100 + r[1] * 10 + c[0] + c[1] + n[0] * 1000 + n[1] + i[0] + sizeof(X));
+}

@@ -1271,10 +1271,15 @@ bool parse_primary(Parser* p) {
         }
         case Kw::type_trait: {
             u32 made = node_new(p, NodeKind::TypeTrait, p->pos);
+            const u32 name = cur(p).ident;
             bump(p);
             if (!expect(p, Tok::LParen, "expected '(' after a type trait")) return false;
             u32 saved = nest_begin(p);
             bool ok = true;
+            // (These two ask about one expression, a comma in it an operator: "__is_lvalue_expr((void)x, x)".)
+            const bool of_expression = name == p->keywords->words[kWord_is_lvalue_expr] || name == p->keywords->words[kWord_is_rvalue_expr];
+            u16 operands = 0;
+            bool expands = false;
             while (ok && !at(p, Tok::RParen)) {
                 Mark mark = look_begin(p);
                 bool is_type = parse_type_id(p, DeclCtx::TypeOnly) && (at(p, Tok::Comma) || at(p, Tok::RParen) || at(p, Tok::Ellipsis));
@@ -1284,16 +1289,21 @@ bool parse_primary(Parser* p) {
                     ok = parse_type_id(p, DeclCtx::TypeOnly);
                     if (ok) node_add(p, made, node_type(p, type_first));
                 } else {
-                    ok = parse_assignment_expression(p);
+                    ok = of_expression ? parse_expression(p) : parse_assignment_expression(p);
                     if (ok) node_add(p, made, p->node);
                 }
-                eat(p, Tok::Ellipsis);
+                ++operands;
+                // ("A..." may be written inside the type's tokens, or just after them.)
+                if (eat(p, Tok::Ellipsis) || (p->pos > 0 && p->toks.data[p->pos - 1].kind == Tok::Ellipsis)) expands = true;
                 if (!eat(p, Tok::Comma)) break;
                 if (at(p, Tok::RParen)) ok = fail(p, "expected an expression after ','");  // ("__array_extent(int, )")
             }
             nest_end(p, saved);
             p->node = made;
-            return ok && expect(p, Tok::RParen, "expected ')'");
+            if (!ok || !expect(p, Tok::RParen, "expected ')'")) return false;
+            p->nodes.data[made].op = expands ? 0xFFFF : operands;
+            p->trait_nodes.push(made);
+            return true;
         }
         case Kw::builtin_offsetof: {
             u32 made = node_new(p, NodeKind::Builtin, p->pos);
@@ -1340,14 +1350,19 @@ bool parse_primary(Parser* p) {
             return ok;
         }
         case Kw::generic_: {
-            // "_Generic(x, T: a, default: b)": the controlling expression, then for each
+            // "_Generic(x, T: a, default: b)": the controlling expression (or clang's type), then for each
             // association its Type (a None node for "default") and its expression.
             u32 made = node_new(p, NodeKind::Builtin, p->pos);
             bump(p);
             if (!expect(p, Tok::LParen, "expected '('")) return false;
             u32 saved = nest_begin(p);
-            bool ok = parse_assignment_expression(p);
-            if (ok) node_add(p, made, p->node);
+            // (What may be a type is one: "_Generic(T(), ...)" asks about a function.)
+            Mark mark = look_begin(p);
+            const bool of_type = parse_type_id(p, DeclCtx::TypeOnly) && at(p, Tok::Comma);
+            look_end(p, mark);
+            const u32 control_first = p->pos;
+            bool ok = of_type ? parse_type_id(p, DeclCtx::TypeOnly) : parse_assignment_expression(p);
+            if (ok) node_add(p, made, of_type ? node_type(p, control_first) : p->node);
             while (ok && eat(p, Tok::Comma)) {
                 if (kw(p) == Kw::default_) {
                     node_add(p, made, node_new(p, NodeKind::None, p->pos));
@@ -1391,7 +1406,7 @@ struct CLibraryFunction {
     const char* name;
     const char* signature;
 };
-static const CLibraryFunction kCLibrary[] = {
+static constexpr CLibraryFunction kCLibrary[] = {
     {"abort", "v"},          {"exit", "vi"},          {"_Exit", "vi"},           {"malloc", "v*z"},
     {"calloc", "v*zz"},      {"realloc", "v*v*z"},    {"free", "vv*"},           {"memset", "v*v*iz"},
     {"memchr", "v*vC*iz"},   {"strcpy", "c*c*cC*"},   {"strncpy", "c*c*cC*z"},   {"strcat", "c*c*cC*"},
@@ -1407,7 +1422,7 @@ static const CLibraryFunction kCLibrary[] = {
 // The rest of <math.h> that "__builtin_<name>" calls by its own name, as clang does. A plain
 // call of one of these names that nothing declares, in C, is left an "int f()", as cl.exe and
 // clang with -fno-builtin have it.
-static const CLibraryFunction kCMath[] = {
+static constexpr CLibraryFunction kCMath[] = {
     {"expf", "ff"},            {"expl", "ee"},            {"logf", "ff"},            {"logl", "ee"},
     {"sinf", "ff"},            {"sinl", "ee"},            {"cosf", "ff"},            {"cosl", "ee"},
     {"sqrtl", "ee"},           {"powf", "fff"},           {"powl", "eee"},           {"fmodf", "fff"},
@@ -1432,6 +1447,9 @@ static const CLibraryFunction kCMath[] = {
     {"fdiml", "eee"},          {"remainder", "ddd"},      {"remainderf", "fff"},     {"remainderl", "eee"},
     {"nextafter", "ddd"},      {"nextafterf", "fff"},     {"nextafterl", "eee"},
 };
+
+static constexpr auto kCLibraryLengths = name_lengths(kCLibrary);
+static constexpr auto kCMathLengths = name_lengths(kCMath);
 
 const char* c_library_signature(u32 index) {
     u32 first = sizeof(kCLibrary) / sizeof(kCLibrary[0]);
@@ -1460,10 +1478,10 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
     if (text.len > 10 && std::memcmp(text.data, "__builtin_", 10) == 0) {
         Str rest = Str{text.data + 10, text.len - 10};
         for (u32 i = 0; i < sizeof(kCLibrary) / sizeof(kCLibrary[0]) && library == 0; ++i) {
-            if (rest.len == std::strlen(kCLibrary[i].name) && std::memcmp(rest.data, kCLibrary[i].name, rest.len) == 0) library = i + 1;
+            if (str_eq(rest, Str{kCLibrary[i].name, kCLibraryLengths.of[i]})) library = i + 1;
         }
         for (u32 i = 0; i < sizeof(kCMath) / sizeof(kCMath[0]) && library == 0; ++i) {
-            if (rest.len == std::strlen(kCMath[i].name) && std::memcmp(rest.data, kCMath[i].name, rest.len) == 0) {
+            if (str_eq(rest, Str{kCMath[i].name, kCMathLengths.of[i]})) {
                 library = static_cast<u32>(sizeof(kCLibrary) / sizeof(kCLibrary[0])) + i + 1;
             }
         }
@@ -1483,7 +1501,7 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
         for (u32 i = 0; i < sizeof(kCLibrary) / sizeof(kCLibrary[0]) && library == 0; ++i) {
             const char* sig = kCLibrary[i].signature;
             bool not_int = sig[0] != 'i' && !(sig[0] == 'v' && sig[1] != '*');
-            if (not_int && text.len == std::strlen(kCLibrary[i].name) && std::memcmp(text.data, kCLibrary[i].name, text.len) == 0) library = i + 1;
+            if (not_int && str_eq(text, Str{kCLibrary[i].name, kCLibraryLengths.of[i]})) library = i + 1;
         }
     }
     u32 parent = p->parent;
@@ -1902,7 +1920,15 @@ bool parse_lambda(Parser* p) {
                 // is not marked kScopeOfLambda, as it holds what the captures declare.)
                 p->lambda_scopes.put(p->scope, made);
             }
+            // (A declaration in the body claims no template head still open around the lambda: one in a default argument
+            // of a template's parameter, "template <class = int> void f(int = [] { static int i; return i; }());".)
+            const u32 saved_first = p->head_first;
+            const u32 saved_count = p->head_count;
+            p->head_first += p->head_count;
+            p->head_count = 0;
             ok = parse_compound_statement(p);
+            p->head_first = saved_first;
+            p->head_count = saved_count;
             node_add(p, made, p->node);
         }
     }
@@ -2189,7 +2215,10 @@ static bool designator_chain_ahead(Parser* p) {
             bump(p);
             ok = parse_constant_expression(p);
             // (GNU's range, "[1 ... 4]".)
-            if (ok && eat(p, Tok::Ellipsis)) ok = parse_constant_expression(p);
+            if (ok && eat(p, Tok::Ellipsis)) {
+                ok = parse_constant_expression(p);
+                ++count;
+            }
             ok = ok && eat(p, Tok::RSquare);
         }
         ++count;
@@ -2204,11 +2233,36 @@ bool parse_braced_init_list(Parser* p) {
     if (!expect(p, Tok::LBrace, "expected '{'")) return false;
     u32 saved = nest_begin(p);
     bool ok = true;
-    while (ok && !at(p, Tok::RBrace)) {
+    u32 groups = 0;  // of "__if_exists (x) {" whose condition holds: what they list is this list's
+    bool elements = false;  // whether a "[n] = value" was read
+    while (ok) {
+        if (at(p, Tok::RBrace)) {
+            if (groups == 0) break;
+            bump(p);
+            --groups;
+            eat(p, Tok::Comma);
+            continue;
+        }
+        if (at_kw(p, Kw::if_exists) || at_kw(p, Kw::if_not_exists)) {
+            const NameExists wanted = at_kw(p, Kw::if_exists) ? NameExists::Yes : NameExists::No;
+            bump(p);
+            const u32 condition = p->pos;
+            NameExists exists = NameExists::NotKnown;
+            ok = parse_exists_condition(p, &exists);
+            if (!ok) break;
+            if (exists == wanted) {
+                bump(p);
+                ++groups;
+            } else {
+                ok = skip_exists_group(p, condition, exists != NameExists::NotKnown);
+                eat(p, Tok::Comma);
+            }
+            continue;
+        }
         // Designators: .name = value, .name{value}, [index] = value.
         u32 designator = 0;
         // (C++ has no chain of designators, but clang takes one as an extension, ".a.b = 1" and
-        // "[2].x = 3", which is read as C reads it.)
+        // "[2].x = 3", and GNU's range, "[1 ... 3] = 4", which are read as C reads them.)
         bool chained = !p->lang_c && (at(p, Tok::LSquare) || (at(p, Tok::Period) && is_ident(peek(p)))) && designator_chain_ahead(p);
         if (chained) p->cxx_designator_chains = true;
         if ((p->lang_c || chained) && (at(p, Tok::LSquare) || (at(p, Tok::Period) && is_ident(peek(p))))) {
@@ -2244,7 +2298,7 @@ bool parse_braced_init_list(Parser* p) {
             ok = parse_initializer_clause(p);
             node_add(p, inner, p->node);
             if (ok) node_add(p, made, designator);
-            if (!eat(p, Tok::Comma)) break;
+            if (!eat(p, Tok::Comma) && (groups == 0 || !at(p, Tok::RBrace))) break;
             continue;
         }
         if (at(p, Tok::Period) && is_ident(peek(p))) {
@@ -2264,6 +2318,9 @@ bool parse_braced_init_list(Parser* p) {
             bool is_designator = parse_constant_expression(p) && at(p, Tok::RSquare) && peek(p).kind == Tok::Equal;
             look_end(p, mark);
             if (is_designator) {
+                // (An element written after a later one is found once the indices have values.)
+                if (elements) p->cxx_designator_chains = true;
+                elements = true;
                 designator = node_new(p, NodeKind::Designator, p->pos);
                 bump(p);
                 ok = parse_constant_expression(p);
@@ -2283,7 +2340,7 @@ bool parse_braced_init_list(Parser* p) {
             bump(p);
         }
         if (ok) node_add(p, made, element);
-        if (!eat(p, Tok::Comma)) break;
+        if (!eat(p, Tok::Comma) && (groups == 0 || !at(p, Tok::RBrace))) break;
     }
     nest_end(p, saved);
     p->node = made;

@@ -1,0 +1,18 @@
+// A bit-field of an enum's type is as any other value of that type when it is an operand, however few its bits: "+y.e" of an enum
+// of long long is a long long. One of an integer type is an int where an int holds its values.
+enum E : long long { kOne = 1 };
+enum F : unsigned { kTwo = 2 };
+struct Y { E e : 3; F f : 3; long long l : 3; unsigned u : 3; };
+int kind(int) { return 1; }
+int kind(unsigned) { return 2; }
+int kind(long long) { return 3; }
+int run() {
+  Y y = {};
+  y.e = kOne; y.f = kTwo; y.l = 1; y.u = 2;
+  int kinds = kind(+y.e);
+  kinds = kinds * 10 + kind(y.e + 1);
+  kinds = kinds * 10 + kind(y.f + 1);
+  kinds = kinds * 10 + kind(y.l + 1);
+  kinds = kinds * 10 + kind(y.u + 1);
+  return kinds * 10 + (y.f - 3 > 0 ? 1 : 0) + (y.u - 3 > 0 ? 2 : 0) + static_cast<int>(sizeof(true ? y.e : 0) / 4);
+}

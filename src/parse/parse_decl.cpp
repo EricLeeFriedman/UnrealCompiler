@@ -975,6 +975,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     u32 key_tok = p->pos;
     bool is_union = at_kw(p, Kw::union_);
     bool is_class = at_kw(p, Kw::class_);
+    const bool is_struct = at_kw(p, Kw::struct_);
     bump(p);
     skip_attributes(p);
     // "struct __single_inheritance S": the model of this class's member pointers (MSVC).
@@ -1042,6 +1043,8 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         // A friend names a class declared before without declaring it again.
         if (ds->is_friend && found != 0 && p->head_count == 0) declares = false;
         if (elaborated && !declares && !qualified) note_name_rivals(p, n.name, tok, found, 0, NameFilter::Tag);
+        const bool keyed = (is_class || is_struct) && !has_args && p->tentative == 0;
+        if (keyed && !declares && found != 0) p->tag_uses.push(TagUse{key_tok, found, 0});
         if (!declares || p->tentative != 0) return true;
         p->parent = outer.parent;
         // "void f(class U* u)" declares U next to f, not among f's parameters.
@@ -1086,6 +1089,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         claim_set_owner(p, c, cls);
         if (found == 0) ds->type_decl = c.is_template ? p->decls.data[cls].parent : cls;
         if (model_bits != 0) syntax_of(p, cls)->extra |= model_bits;
+        if (keyed && !(p->decls.data[cls].flags & kDeclSpecialization)) p->tag_uses.push(TagUse{key_tok, cls, 2});
         p->parent = my_parent;
         p->orphans = my_orphans;
         return true;
@@ -1164,6 +1168,11 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         p->decls.data[cls].target = found;
     }
     if (template_for_instance) p->decls.data[cls].reserved |= kClassTemplateForInstance;
+    // ("struct A<int> {};" without "template <>", and "template <> struct B {};" where B is no template.)
+    if (has_args && !qualified && c.count == 0 && p->explicit_instantiation == 0 && found != 0 && p->decls.data[found].kind == DeclKind::ClassTemplate) {
+        fail(p, "a specialization is written after 'template <>'");
+    }
+    if (!has_args && !qualified && c.is_specialization) fail(p, "extraneous 'template <>': this class is no specialization");
     claim_set_owner(p, c, cls);
     ds->tag_decl = cls;
     ds->type_decl = cls;
@@ -1245,6 +1254,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         DeclSyntax* syntax = syntax_of(p, cls);
         syntax->spec_first = key_tok;
         syntax->spec_end = brace_tok;
+        if ((is_class || is_struct) && !(p->decls.data[cls].flags & kDeclSpecialization)) p->tag_uses.push(TagUse{key_tok, qualified && found != 0 ? found : cls, 1});
         syntax->decl_end = p->pos;
         if (is_final) syntax->extra |= kSyntaxFinal;
         syntax->extra |= model_bits;
@@ -1425,6 +1435,29 @@ static bool at_identifier_list_name(Parser* p) {
     return kind != DeclKind::Typedef && kind != DeclKind::Class && kind != DeclKind::Enum;
 }
 
+// Whether specifiers `ds` are the name of a type that is void itself, through typedefs that depend on no template: "typedef void V;".
+static bool names_void(Parser* p, const DeclSpec& ds) {
+    u32 decl = ds.type_decl;
+    u32 first = ds.first_tok;
+    u32 end = ds.end_tok;
+    for (u32 steps = 0; steps < 8; ++steps) {
+        if (first >= end || end > p->toks.count) return false;
+        if (steps != 0 && end == first + 1 && kw_of(p->toks.data[first]) == Kw::void_) return true;
+        for (u32 t = first; t < end; ++t) {
+            if (p->toks.data[t].kind != Tok::Identifier && p->toks.data[t].kind != Tok::ColonColon) return false;
+        }
+        if (decl == 0 || p->decls.data[decl].kind != DeclKind::Typedef || (p->decls.data[decl].flags & kDeclDependent)) return false;
+        const DeclSyntax* sx = syntax_of(p, decl);
+        // (Nothing in its declarator but the name: no "typedef void *V;".)
+        if (sx->decl_end > sx->decl_first + 1 || (sx->decl_end == sx->decl_first + 1 && sx->decl_first != p->decls.data[decl].tok)) return false;
+        first = sx->spec_first;
+        end = sx->spec_end;
+        if (first < end && kw_of(p->toks.data[first]) == Kw::typedef_) ++first;
+        decl = p->decls.data[decl].target;
+    }
+    return false;
+}
+
 bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
     u32 open = p->pos;
     if (!expect(p, Tok::LParen, "expected '('")) return false;
@@ -1467,6 +1500,8 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
             ok = false;
             break;
         }
+        // (One alone with no name whose type is void by another name: no parameters, [dcl.fct]/4.)
+        if (at(p, Tok::RParen) && !explicit_object && !pd.has_name && pd.first_tok == pd.end_tok && ds.first_tok == open + 1 && names_void(p, ds)) break;
         // (Not those of the function a function returns a pointer to, "void (*f())(int a[*]) {...}".)
         if (pd.star_bound != 0 && d->proto_scope == proto) d->param_star = pd.star_bound;
         skip_attributes(p);
@@ -1663,6 +1698,17 @@ bool parse_pointer_operators(Parser* p, bool* any) {
     }
 }
 
+// "void C::f();" written in C itself, under the template head of the member if it has one.
+static void note_extra_qualification(Parser* p, u32 qualifier, u32 name_tok) {
+    u32 scope = p->scopes.data[p->scope].kind == ScopeKind::Redirect ? p->scopes.data[p->scope].lexical : p->scope;
+    while (scope != 0 && p->scopes.data[scope].kind == ScopeKind::TemplateParams) scope = p->scopes.data[scope].parent;
+    if (scope == 0 || scope != qualifier || p->scopes.data[scope].kind != ScopeKind::Class) return;
+    for (u32 i = 0; i < p->extra_qualified_count; ++i) {
+        if (p->extra_qualified[i] == name_tok) return;
+    }
+    if (p->extra_qualified_count < 64) p->extra_qualified[p->extra_qualified_count++] = name_tok;
+}
+
 // `first`: what the name's first type operator is: 0 none yet, 1 a parameter list, 2 another.
 bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) {
     bool pointers = false;
@@ -1698,6 +1744,14 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 r->lexical = d->outer_scope;
                 if (p->scopes.data[n.scope].flags & kScopeTemplated) r->flags |= kScopeTemplated;
                 d->redirect_scope = redirect;
+                if (p->tentative == 0 && !p->lang_c) note_extra_qualification(p, n.scope, n.name_tok);
+                // ("template <typename T> void O<T>::Q::f(T)" where Q is a typedef of a class that is no template's: the
+                // head is the member's own, as clang takes it.)
+                if (p->head_count == 1 && n.template_qualifiers == 1 && n.fixed_qualifiers == 0 && !d->has_template_args && !(p->scopes.data[n.scope].flags & kScopeTemplated) &&
+                    !p->heads.data[p->head_first].empty && n.name_tok >= 2 && p->toks.data[n.name_tok - 2].kind == Tok::Identifier) {
+                    d->template_qualifiers = 0;
+                    n.template_qualifiers = 0;
+                }
                 // ("TRotation<FReal, 3>::F(...)" of an explicit specialization: inside that
                 // specialization, whose bases' names the rest may use.)
                 if (p->head_count == 0 && n.fixed_qualifiers == n.template_qualifiers && !d->has_template_args) {
@@ -2049,7 +2103,12 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (guide_for != 0) made->target = guide_for;
     if (kind == DeclKind::Property) made->target = p->property_clause;
     // A specialization of a variable template: semantic analysis finds it from the template.
-    if (kind == DeclKind::Var && (c.is_specialization || d->has_template_args)) made->target = d->name_decl;
+    if (kind == DeclKind::Var && (c.is_specialization || d->has_template_args)) {
+        u32 of = d->name_decl;
+        // ("using impl::test;" and then "template <> bool lib::test<S> = true;": the template it names.)
+        for (u32 steps = 0; of != 0 && p->decls.data[of].kind == DeclKind::UsingDecl && p->decls.data[of].target != 0 && steps < 8; ++steps) of = p->decls.data[of].target;
+        made->target = of;
+    }
     if (kind == DeclKind::Typedef) {
         if (ds->is_dependent) {
             made->flags |= kDeclDependent;
@@ -2462,7 +2521,22 @@ bool parse_using(Parser* p) {
     return expect(p, Tok::Semi, "expected ';' after the using declaration");
 }
 
+// At "template": whether what it declares is a member of a class template defined outside it, "> ::" before the declaration's
+// body, parameters or end. (Those may stand in extern "C", as clang has them.)
+static bool member_of_template_follows(const Parser* p) {
+    for (u32 i = p->pos + 1; i + 1 < p->toks.count && i < p->pos + 64; ++i) {
+        const Tok k = p->toks.data[i].kind;
+        // (Not a member that is a template itself, "template<class T> template<class U>".)
+        if (k == Tok::LBrace || k == Tok::Semi || k == Tok::LParen || k == Tok::Equal || kw_of(p->toks.data[i]) == Kw::template_) return false;
+        if (k == Tok::Greater && p->toks.data[i + 1].kind == Tok::ColonColon) return true;
+    }
+    return false;
+}
+
 bool parse_template_declaration(Parser* p, DeclCtx ctx) {
+    // ("template <class T> struct A;" and "template struct A<int>;" in a function, and the first of them with C linkage.)
+    if (ctx == DeclCtx::Block && p->tentative == 0) fail(p, "a template can only be declared in namespace or class scope");
+    if (ctx == DeclCtx::Namespace && p->c_linkage != 0 && p->tentative == 0 && peek(p).kind == Tok::Less && !member_of_template_follows(p)) fail(p, "templates must have C++ linkage");
     bump(p);  // template
     if (!at(p, Tok::Less)) {
         // An explicit instantiation.
@@ -2503,6 +2577,7 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     if (ok && at_kw(p, Kw::concept_)) {
         bump(p);
         if (had_requires) fail(p, "a concept cannot have associated constraints");
+        if (ctx != DeclCtx::Namespace && p->tentative == 0) fail(p, "a concept can only be declared in namespace scope");
         if (!at_ident(p)) {
             ok = fail(p, "expected the concept's name");
         } else {
@@ -3289,6 +3364,21 @@ static bool knr_declarations(Parser* p, u32 fn, u32 open) {
     return true;
 }
 
+// "typedef struct A {};" and "int;". (Where "class", "enum" and their like are written, something may be declared all the same.)
+static void note_declaring_nothing(Parser* p, const DeclSpec& ds) {
+    if (!ds.is_typedef) {
+        if (ds.is_friend || ds.tag_decl != 0 || !ds.has_type || (ds.first_tok != 0 && kw_of(p->toks.data[ds.first_tok - 1]) == Kw::template_)) return;
+        for (u32 tok = ds.first_tok; tok < ds.end_tok; ++tok) {
+            const Kw word = kw_of(p->toks.data[tok]);
+            if (word == Kw::class_ || word == Kw::struct_ || word == Kw::union_ || word == Kw::enum_) return;
+        }
+    }
+    for (u32 i = 0; i < p->declares_nothing_count; ++i) {
+        if (p->declares_nothing[i] == ds.first_tok) return;
+    }
+    if (p->declares_nothing_count < 64) p->declares_nothing[p->declares_nothing_count++] = ds.first_tok;
+}
+
 bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
     DeclSpec ds = {};
     if (!parse_decl_specifiers(p, &ds, ctx)) return false;
@@ -3296,6 +3386,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
         // Only a type: "struct S { ... };", "friend class X;".
         give(p, &ds.orphans);
         if (!ds.has_type && p->pos == ds.first_tok) return fail(p, "expected a declaration");
+        if (p->tentative == 0 && !p->lang_c) note_declaring_nothing(p, ds);
         if ((ctx == DeclCtx::Class || ctx == DeclCtx::Block || (ctx == DeclCtx::Namespace && p->head_count == 0)) && ds.defines_tag && ds.tag_decl != 0 && p->tentative == 0) {
             // "union { int a; float b; };" in a class is a member object of that type. (In a
             // block, a local object of it, "union { const void* as_void; T as_T; };".)
@@ -3391,13 +3482,24 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 for (;;) {
                     if (skip_attributes(p)) continue;
                     if (at_word(p, kWord_override_) || at_word(p, kWord_final_) || at_word(p, kWord_sealed) || at_word(p, kWord_abstract)) {
-                        if (decl != 0 && !at_word(p, kWord_abstract)) syntax_of(p, decl)->extra |= at_word(p, kWord_override_) ? kSyntaxOverride : kSyntaxFinal;
+                        if (decl != 0 && !at_word(p, kWord_abstract)) {
+                            const u32 bit = at_word(p, kWord_override_) ? kSyntaxOverride : kSyntaxFinal;
+                            u32& extra = syntax_of(p, decl)->extra;
+                            extra |= (extra & bit) ? bit | kSyntaxRepeated : bit;
+                        }
                         bump(p);
                     } else if (at_kw(p, Kw::requires_)) {
                         u32 saved_scope = p->scope;
                         ParentSave saved_parent = parent_begin(p, decl);
                         if (d.proto_scope != 0) p->scope = d.proto_scope;
+                        // (A member function is not declared yet where its clause is: "void empty() requires requires { empty(r); }" names
+                        // what the namespace has.)
+                        const u64 own_name = decl != 0 && p->tentative == 0 && p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class ? u64{p->decls.data[decl].scope} << 32 | d.name : 0;
+                        u32* latest = own_name != 0 ? p->names.find(own_name) : nullptr;
+                        const u32 own = latest != nullptr && (*latest == decl || p->decls.data[*latest].target == decl) ? *latest : 0;
+                        if (own != 0) *latest = p->decls.data[own].prev_named;
                         ok = parse_requires_clause(p);
+                        if (own != 0) *p->names.find(own_name) = own;
                         p->scope = saved_scope;
                         parent_end(p, saved_parent);
                         if (!ok) break;
@@ -3418,9 +3520,16 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                         Kw what = kw_of(peek(p));
                         syntax_of(p, decl)->extra |= what == Kw::default_ ? kSyntaxDefaulted : what == Kw::delete_ ? kSyntaxDeleted : kSyntaxPure;
                     }
+                    const bool pure = peek(p).kind == Tok::Number;
                     bump(p);
                     bump(p);
                     if (at(p, Tok::LParen) && !skip_balanced(p)) ok = fail(p, "expected ')'");
+                    // (MSVC, and clang-cl with it, lets a pure function be defined where it is declared, "virtual void F() = 0 {}".)
+                    if (ok && pure && ctx == DeclCtx::Class && at(p, Tok::LBrace)) {
+                        ok = function_definition(p, &d, decl, ctx);
+                        declarator_leave(p, &d);
+                        return ok;
+                    }
                 } else if (ok && (at(p, Tok::LBrace) || at(p, Tok::Colon) || at_kw(p, Kw::try_))) {
                     ok = function_definition(p, &d, decl, ctx);
                     declarator_leave(p, &d);
@@ -3638,6 +3747,39 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
     return parse_simple_declaration(p, ctx, kEndSemi, nullptr);
 }
 
+// After the first declarator of "T(a)...", at what follows it: whether the rest of the statement reads as the
+// declaration's, [stmt.ambig]: each initializer is stepped over, and each "," has a declarator after it. A list of
+// more than one that no ";" ends, "if (T(a), x)", is no condition's declaration. (Where an initializer has a "<",
+// whose "," may be a template argument's, the rest is not looked at.)
+static bool later_declarators_declare(Parser* p) {
+    bool listed = false;
+    for (u32 steps = 0; steps < 4096; ++steps) {
+        // To the "," or ";" that ends this declarator's initializer.
+        for (u32 depth = 0;; bump(p)) {
+            const Tok k = tk(p);
+            if (k == Tok::Eof) return true;
+            if (depth == 0 && k == Tok::Semi) return true;
+            if (depth == 0 && (k == Tok::RParen || k == Tok::RBrace || k == Tok::RSquare)) return !listed;
+            if (depth == 0 && k == Tok::Comma) break;
+            if (depth == 0 && k == Tok::Less) return true;
+            if (k == Tok::LParen || k == Tok::LBrace || k == Tok::LSquare) ++depth;
+            if (k == Tok::RParen || k == Tok::RBrace || k == Tok::RSquare) --depth;
+        }
+        bump(p);  // ","
+        listed = true;
+        Declarator d = {};
+        // (No variable has template arguments of its own: "C(n), f<int>(m);" is an expression.)
+        const bool parsed = parse_declarator(p, &d, kDeclaratorNamed | kDeclaratorMaybeInit) && d.has_name && !d.has_template_args;
+        declarator_leave(p, &d);
+        if (!parsed) return false;
+        const Tok after = tk(p);
+        const bool follows = after == Tok::Semi || after == Tok::Equal || after == Tok::Comma || after == Tok::LBrace || after == Tok::Colon ||
+                             after == Tok::LParen || after == Tok::RParen || at_kw(p, Kw::attribute) || at_kw(p, Kw::asm_);
+        if (!follows) return false;
+    }
+    return true;
+}
+
 bool starts_declaration(Parser* p) {
     const PpToken& t = cur(p);
     if (t.kind == Tok::LSquare && peek(p).kind == Tok::LSquare) {
@@ -3648,6 +3790,7 @@ bool starts_declaration(Parser* p) {
         return result;
     }
     if (t.kind != Tok::ColonColon && t.kind != Tok::Identifier) return false;
+    bool cast_or_auto = false;  // "auto(": a declaration only with an initializer, or a function's
     if (t.kind == Tok::Identifier && t.reserved != 0) {
         Kw k = kw_of(t);
         if (at_decl_specifier_keyword(k)) return true;
@@ -3659,20 +3802,12 @@ bool starts_declaration(Parser* p) {
             case Kw::atomic_:
                 if (peek(p).kind == Tok::LParen) return true;
                 break;
-            case Kw::auto_: {
+            case Kw::auto_:
                 if (peek(p).kind == Tok::LBrace) return false;
                 if (peek(p).kind != Tok::LParen) return true;
-                // ("auto (*p)[3] = &a;" declares; "auto(x)" is a cast.)
-                Tok inside = p->pos + 2 < p->toks.count ? p->toks.data[p->pos + 2].kind : Tok::None;
-                if (inside == Tok::Star || inside == Tok::Amp || inside == Tok::AmpAmp) return true;
-                // ("auto (a::*p)(void) = &a::f;": a pointer to member.)
-                u32 q = p->pos + 2;
-                while (q + 1 < p->toks.count && (p->toks.data[q].kind == Tok::Identifier || p->toks.data[q].kind == Tok::ColonColon)) {
-                    if (p->toks.data[q].kind == Tok::ColonColon && p->toks.data[q + 1].kind == Tok::Star) return true;
-                    ++q;
-                }
-                return false;
-            }
+                // ("auto (r) = 5;" declares, "auto(x) + 1" is a cast: told by what follows the declarator.)
+                cast_or_auto = true;
+                break;
             case Kw::decltype_:
             case Kw::typename_:
             case Kw::typeof_:
@@ -3700,8 +3835,8 @@ bool starts_declaration(Parser* p) {
             if (parse_declarator(p, &d, kDeclaratorNamed | kDeclaratorMaybeInit) && d.has_name) {
                 // "T(a)(1);" declares a, with (1) its initializer.
                 Tok after = tk(p);
-                result = after == Tok::Semi || after == Tok::Equal || after == Tok::Comma || after == Tok::LBrace || after == Tok::Colon ||
-                         after == Tok::LParen;
+                result = (after == Tok::Semi && (!cast_or_auto || d.is_function)) || after == Tok::Equal || after == Tok::Comma ||
+                         after == Tok::LBrace || after == Tok::Colon || after == Tok::LParen || at_kw(p, Kw::attribute);
                 if (after == Tok::LParen) {
                     // "T(a)(1)(2);" is a call: the initializer "(1)" is not followed by another "(".
                     u32 q = p->pos, depth = 0;
@@ -3711,6 +3846,13 @@ bool starts_declaration(Parser* p) {
                         else if (kind == Tok::RParen && --depth == 0) { ++q; break; }
                     }
                     if (q < p->toks.count && p->toks.data[q].kind == Tok::LParen) result = false;
+                }
+                // "T(a), ++a;" is an expression: each declarator of the list must be one.
+                if (result && after != Tok::Semi) {
+                    declarator_leave(p, &d);
+                    result = later_declarators_declare(p);
+                    look_end(p, mark);
+                    return result;
                 }
             }
             declarator_leave(p, &d);

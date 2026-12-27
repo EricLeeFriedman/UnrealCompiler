@@ -1039,10 +1039,10 @@ define internal i32 @"lambda.8"(ptr %closure) {
 L0:
   %this.addr = alloca ptr, align 8
   %v54 = alloca ptr, align 8
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  %c0 = getelementptr inbounds i8, ptr %closure, i64 8
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v54, align 8
-  %this.at = getelementptr inbounds i8, ptr %closure, i64 8
+  %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
@@ -1067,10 +1067,10 @@ L0:
   %t4 = load i32, ptr %t3, align 4
   %t5 = add nsw i32 %t4, %t2
   store i32 %t5, ptr %t3, align 4
-  store ptr %seh.v0, ptr %m0, align 8
-  %t6 = load ptr, ptr %seh.v2, align 8
-  %t7 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr %t6, ptr %t7, align 8
+  %t6 = getelementptr inbounds i8, ptr %m0, i64 8
+  store ptr %seh.v0, ptr %t6, align 8
+  %t7 = load ptr, ptr %seh.v2, align 8
+  store ptr %t7, ptr %m0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v55, ptr align 8 %m0, i64 16, i1 false)
   %t8 = call i32 @"lambda.8"(ptr %v55)
   call void @"?note@@YAXH@Z"(i32 %t8)

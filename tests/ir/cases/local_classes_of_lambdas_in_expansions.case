@@ -1,0 +1,35 @@
+// A class or an enumeration declared in a lambda that a pack expansion repeats: each element has one of its own, of its types.
+int total = 0;
+struct Loud { int v; Loud(int a) : v(a) { total += 1; } Loud(const Loud& o) : v(o.v) { total += 10; } ~Loud() { total += 100; } };
+template <class... T> int one(T... t) {
+    return (0 + ... + [&] { struct L { T a; int n; }; L l{t, 2}; return int(sizeof(L)) * 100 + int(l.a) + l.n; }());
+}
+template <class... T> int two(T... t) {
+    return (0 + ... + [&](auto x) { struct L { T a; int get() { return int(a) * 2; } }; return L{t}.get() + int(sizeof(L)) + x; }(1));
+}
+template <class... T> int three(const T&... t) {
+    int r = 0;
+    ([&] { struct L { T a; int k; }; L l{t, 3}; r = r * 10 + l.a.v + l.k; }(), ...);
+    return r;
+}
+template <class... T> int four(const T&... t) {
+    int r = 0;
+    ([&] { struct L { T a; L(const T& x) : a(x) {} ~L() { total += 1000; } }; r = r * 10 + L(t).a.v; }(), ...);
+    return r;
+}
+template <class... T> int five(T... t) {
+    int r = 0;
+    ([&] { struct L { static int size() { return sizeof(T); } }; r = r * 10 + L::size(); }(), ...);
+    return r;
+}
+int run() {
+    if (one(1, 'a', 2.0) != 800 + 3 + 800 + 99 + 1600 + 4) return 1;
+    if (two(1, 'a', 2.0) != 2 + 4 + 1 + 194 + 1 + 1 + 4 + 8 + 1) return 2;
+    if (five(1, 'a', 2.0) != 418) return 5;
+    if (three(Loud(1), Loud(2)) != 45) return 3;
+    if (total != 422) return total;
+    total = 0;
+    if (four(Loud(1), Loud(2)) != 12) return 4;
+    if (total != 2422) return total;
+    return 0;
+}

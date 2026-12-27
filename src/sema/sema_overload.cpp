@@ -307,6 +307,8 @@ u32 explicit_token(Sema* s, u32 fn) {
     return 0;
 }
 
+// Whether `fn` is explicit in `inst`: 1, 0, or -1 if its condition has no value; -2 if the arguments do not fit the condition, or make
+// it no constant.
 int explicit_in(Sema* s, u32 fn, u32 inst) {
     {
         u32 tok = explicit_token(s, fn);
@@ -315,7 +317,8 @@ int explicit_in(Sema* s, u32 fn, u32 inst) {
         const u32* condition = s->p->requires_clauses.find(tok);
         Value v = {};
         Why why = Why::None;
-        if (condition == nullptr || *condition == 0 || !eval_truth_node(s, *condition, Env{inst, fn}, &v, &why)) return -1;
+        if (condition == nullptr || *condition == 0) return -1;
+        if (!eval_truth_node(s, *condition, Env{inst, fn}, &v, &why)) return why == Why::Substitution || never_constant_node(s, *condition, Env{inst, fn}) == kNeverConstant ? -2 : -1;
         return v.bits != 0 ? 1 : 0;
     }
 }
@@ -694,7 +697,7 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 if (conditional) {
                     // "explicit(condition)": asked with the arguments deduced.
                     int is_explicit = deduced == 1 ? explicit_in(s, fn, made) : -1;
-                    if (is_explicit == 1) continue;
+                    if (is_explicit == 1 || is_explicit == -2) continue;
                     if (is_explicit < 0) {
                         unknown = true;
                         continue;
@@ -4624,12 +4627,12 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     // A function that is not a template, with a requires-clause of its own (a member of a
     // class template, constrained by the class's arguments): not a candidate where it fails.
     if (!c.is_template && trailing_clause_holds(s, fn, inst) == 0) return;
-    if (set->copy_init && explicit_is_conditional(s, fn)) {
+    if ((set->copy_init || deduced) && explicit_is_conditional(s, fn)) {
         // "explicit(condition)", for "T x = a": not a candidate where the condition holds
-        // with the arguments deduced.
+        // with the arguments deduced. (Nor anywhere, where they do not fit it.)
         int is_explicit = !c.is_template || deduced ? explicit_in(s, fn, inst) : -1;
-        if (is_explicit == 1) return;
-        if (is_explicit < 0) {
+        if ((is_explicit == 1 && set->copy_init) || (is_explicit == -2 && deduced)) return;
+        if (is_explicit < 0 && set->copy_init) {
             set->list.push(c);
             return;
         }

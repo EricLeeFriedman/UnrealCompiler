@@ -22240,6 +22240,7 @@ namespace {
 void statement(Emit* e, u32 node);
 static u32 debug_block_enter(Emit* e, u32 node);
 static void debug_block_go(Emit* e, u32 block);
+static void label_or_goto(Emit* e, const Node& n);
 static Val statement_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -22265,7 +22266,16 @@ static Val statement_expr(Emit* e, u32 node) {
     from.loop_depth = e->loop_depth;
     from.continue_to = e->loop_depth != 0 ? e->continue_to[e->loop_depth - 1] : kNoLabel;
     e->jumped[e->jumped_count++] = from;
-    for (u32 child = p->nodes.data[block].first; child != 0 && child != last; child = p->nodes.data[child].next) statement(e, child);
+    for (u32 child = p->nodes.data[block].first; child != 0 && child != last; child = p->nodes.data[child].next) {
+        // ("({ ...; again: x; })": the labels before the value, then the value below.)
+        const bool labeled = last != 0 && p->nodes.data[child].next == 0;
+        if (!labeled) statement(e, child);
+        for (u32 at = child; labeled && at != last && e->why == nullptr; at = p->nodes.data[at].last) {
+            Node label = p->nodes.data[at];
+            label.last = 0;
+            label_or_goto(e, label);
+        }
+    }
     Val result = {};
     result.type = type_builtin(s, Builtin::Void);
     result.scalar = Scalar{kVoid, 0, false};
@@ -27548,8 +27558,6 @@ static u32 cons_add(char* buf, u32 len, const char* fmt, ...) {
     va_end(args);
     return added < 0 ? len : len + static_cast<u32>(added) > 255 ? 255 : len + static_cast<u32>(added);
 }
-
-static void label_or_goto(Emit* e, const Node& n);
 
 void gnu_asm(Emit* e, u32 node) {
     Sema* s = e->s;

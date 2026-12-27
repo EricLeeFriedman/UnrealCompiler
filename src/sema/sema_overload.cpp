@@ -1788,10 +1788,11 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
     return convert_value_cxx(s, arg, from, f, to, t, contextual);
 }
 
-// Whether the enumeration of type `f` is declared with the underlying type `to` (canonical, no qualifiers).
+// Whether the enumeration of type `f` is one of a fixed underlying type, and that is `to` (canonical, no qualifiers).
 static bool underlying_is(Sema* s, const Type& f, QualType to) {
     const u32 def = enum_definition_in(s, f.a, f.d);
     const QualType under = decl_type(s, def != 0 ? def : f.a, f.d);
+    if (!enum_type_is_fixed(s, def != 0 ? def : f.a, f.d)) return false;
     return under != 0 && !is_unresolved(s, under) && (canonical(s, under) & ~kQualMask) == to;
 }
 

@@ -145,8 +145,13 @@ u32 begin_subsection(Writer* w, u32 kind) {
     put32(w, 0);
     return w->out->bytes.count;
 }
+// (One with nothing in it is taken back: link.exe calls the debug information of an object that has one corrupt.)
 void end_subsection(Writer* w, u32 start) {
     u32 size = w->out->bytes.count - start;
+    if (!size) {
+        w->out->bytes.truncate(start - 8);
+        return;
+    }
     memcpy(w->out->bytes.data + start - 4, &size, 4);
     align4(w);
 }

@@ -4388,7 +4388,7 @@ static u32 declared_copies(Sema* s, u32 def, bool as_base, u32* hidden) {
         const Decl& member = p->decls.data[m];
         const bool assigns = member.name == kNameOperatorTok + static_cast<u32>(Tok::Equal);
         if (member.kind != DeclKind::Function || (member.flags & kDeclFriend) || (member.name != kNameConstructor && !assigns)) continue;
-        // (One parameter that writes the class's name, and no "&&". Told by the tokens: reading the type could make instances.)
+        // (One parameter of the class, by value or "&". Told by the tokens: reading the type could make instances.)
         u32 param = 0;
         u32 count = 0;
         for (u32 c = member.first_child; c != 0; c = p->decls.data[c].next) {
@@ -4399,13 +4399,14 @@ static u32 declared_copies(Sema* s, u32 def, bool as_base, u32* hidden) {
         const DeclSyntax* x = count == 1 ? syntax_or_null(s, param) : nullptr;
         if (x == nullptr) continue;
         bool named = false;
-        bool moves = false;
+        bool other = false;
         for (u32 t = x->spec_first; t < x->decl_end; ++t) {
             const PpToken& at = tok_at(s, t);
             named = named || (at.kind == Tok::Identifier && at.ident == p->decls.data[def].name);
-            moves = moves || at.kind == Tok::AmpAmp;
+            // (Nor "C* parent" or "Handle<C>", which are other types.)
+            other = other || at.kind == Tok::AmpAmp || at.kind == Tok::Star || at.kind == Tok::LParen || at.kind == Tok::LSquare || (at.kind == Tok::Less && !named);
         }
-        if (!named || moves) continue;
+        if (!named || other) continue;
         const u32 access = member.reserved & kDeclAccessMask;
         const u32 bit = assigns ? 2u : 1u;
         if (access == kDeclPrivate || (access == kDeclProtected && !as_base)) *hidden |= bit;

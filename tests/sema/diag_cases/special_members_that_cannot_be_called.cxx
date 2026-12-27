@@ -38,3 +38,20 @@ namespace n36 { struct A { friend bool operator==(const A&) = default; }; }  // 
 namespace n37 { class M { M(const M&); public: M(); }; struct A { M m; }; void f() { A a; A b = a; } }  // error
 extern "C" { template<class T> struct Ec; }  // error
 template<class T> struct Em { static int a; void c(); }; extern "C" { template<class T> int Em<T>::a; template<class T> void Em<T>::c() {} }
+
+// A private constructor or assignment that takes a pointer to the class, or a template of it, is no copy.
+template <class T> struct Handle { T* t; };
+class Tree {
+    Tree(Tree* parent);
+    Tree(Handle<Tree> parent);
+    void operator=(Tree* parent);
+    void operator=(Handle<Tree> parent);
+
+public:
+    Tree();
+};
+struct HoldsTree { Tree tree; };
+void copies_tree(HoldsTree a) {
+    HoldsTree b = a;
+    b = a;
+}

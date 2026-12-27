@@ -1,0 +1,8 @@
+using B3 __attribute__((ext_vector_type(3))) = bool;
+using B8 __attribute__((ext_vector_type(8))) = bool;
+using B9 __attribute__((ext_vector_type(9))) = bool;
+using B33 __attribute__((ext_vector_type(33))) = bool;
+struct S { char c; B3 v; char d; B33 w; };
+int run() {
+    return static_cast<int>(sizeof(B3) + sizeof(B8) * 10 + sizeof(B9) * 100 + sizeof(B33) * 1000 + alignof(B33) * 10000 + sizeof(S) * 100000 + __builtin_offsetof(S, w) * 10000000);
+}

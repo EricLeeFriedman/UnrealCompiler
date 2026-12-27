@@ -1,0 +1,34 @@
+static int made, boom;
+static unsigned long long order;
+static void note(int x) { order = order * 11 + x; }
+struct Tmp { int v; Tmp(int v) : v(v) {} ~Tmp() { note(1); } };
+struct W {
+    int id;
+    W() : id(2) { if (++made == boom) throw 1; }
+    W(const Tmp& t) : id(t.v) { if (++made == boom) throw 1; }
+    ~W() { note(id); }
+};
+struct D { int id; D(int v = 3) : id(v) { if (++made == boom) throw 1; } ~D() { note(id); } };
+void fixed() { W a[5]{Tmp(4), Tmp(5)}; }
+void rows() { W a[3][2]{{Tmp(6)}}; }
+void listed(int n) { W* p = new W[n]{Tmp(4), Tmp(5)}; delete[] p; }
+void defaulted(int n) { D* p = new D[n]{D(Tmp(7).v)}; delete[] p; }
+int run() {
+    unsigned long long all = 0;
+    for (boom = 1; boom < 8; ++boom) {
+        for (int i = 0; i < 4; ++i) {
+            made = 0;
+            order = 0;
+            try {
+                if (i == 0) fixed();
+                if (i == 1) rows();
+                if (i == 2) listed(5);
+                if (i == 3) defaulted(5);
+            } catch (int) {
+                order += 100000;
+            }
+            all = all * 1000003 + order;
+        }
+    }
+    return static_cast<int>(all ^ (all >> 32));
+}

@@ -47,6 +47,19 @@ void put(Mangler* m, Str text) {
     if (text.len != 0) std::memcpy(arena_push(m->out, text.len, 1), text.data, text.len);
 }
 
+// Puts "$$J0" after the "@@" that ends the name of the function written from `from` on.
+static bool mark_c_overload(Mangler* m, u64 from) {
+    const u64 end = arena_pos(m->out);
+    for (u64 i = from; i + 1 < end; ++i) {
+        if (m->out->base[i] != '@' || m->out->base[i + 1] != '@') continue;
+        arena_push(m->out, 4, 1);
+        std::memmove(m->out->base + i + 6, m->out->base + i + 2, end - i - 2);
+        std::memcpy(m->out->base + i + 2, "$$J0", 4);
+        return true;
+    }
+    return false;
+}
+
 // A name: the digit of its earlier mention, or the name and "@".
 void put_name(Mangler* m, Str name) {
     for (u32 i = 0; i < m->name_count; ++i) {
@@ -2690,6 +2703,13 @@ bool mangle_function(Mangler* m, u32 fn) {
         }
         if (placed_scope == 0 || p->scopes.data[placed_scope].kind != ScopeKind::Namespace) return false;
     }
+    if (tmpl != 0 && p->scopes.data[placed_scope].kind == ScopeKind::Namespace && p->scopes.data[placed_scope].owner != 0 &&
+        (p->decls.data[p->scopes.data[placed_scope].owner].flags & kDeclInline)) {
+        // (An instance of a template of an inline namespace that is specialized in the namespace around it, "template <> int f<int>(int)":
+        // clang names it as that one's.)
+        const u32 made = definition_of(s, fn, m->inst);
+        if (made != 0 && (p->decls.data[made].flags & kDeclSpecialization)) placed_scope = p->decls.data[made].scope;
+    }
     const Scope& scope = p->scopes.data[placed_scope];
     bool is_member = scope.kind == ScopeKind::Class;
     put(m, '?');
@@ -3792,7 +3812,9 @@ static bool mangle_uncached(Sema* s, u32 decl, u32 inst, Arena* out, Mangler* wi
     // (A member of a class written inside extern "C" { }: its name has C++ linkage, [dcl.link].)
     if (c_linkage && p->scopes.data[d.scope].kind == ScopeKind::Class) c_linkage = false;
     if (p->lang_c && d.kind == DeclKind::Function && expr_says_overloadable(s, decl)) {
-        // (__attribute__((overloadable)): C++'s overloading and names, which are not done in C.)
+        // (__attribute__((overloadable)): C++'s name, marked as C's after the function's own, "?f@@$$J0YAHH@Z".)
+        const u64 from = arena_pos(m.out);
+        ok = mangle_function(&m, decl) && (internal || mark_c_overload(&m, from));  // (a static one unmarked, as clang has it)
     } else if (c_linkage && (!internal || p->lang_c)) {
         // C linkage: the name itself. (In C, a static function's too, as clang names it: the
         // file has one function of each name.)

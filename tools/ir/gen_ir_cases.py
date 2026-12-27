@@ -81,6 +81,7 @@ HOST_DIFFERENCES = {
     "a_binding_copies_an_array_of_objects_with_destructors": "catching needs the Windows runtime",
     "a_thrown_enum_is_named_as_msvc_names_it": "catching needs the Windows runtime",
     "a_destructor_that_may_throw_destroys_the_rest": "catching needs the Windows runtime",
+    "an_array_filled_past_its_list_ends_as_one_array_when_a_constructor_throws": "catching needs the Windows runtime",
     "a_function_try_block_of_a_destructor": "catching needs the Windows runtime",
     "a_constructor_that_throws_frees_with_the_size": "catching needs the Windows runtime",
     "a_template_placement_delete_frees_when_a_constructor_throws": "catching needs the Windows runtime",

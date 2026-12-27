@@ -811,6 +811,11 @@ NOT_COUNTED = {
     "CodeGen/builtin-assume.c": "clang-cl rejects it",
     # Its only "expected-no-diagnostics" is in a comment inside "#ifdef _MSC_VER"; the error it expects is one we give.
     "SemaCXX/builtins.cpp": "it expects an error for Windows too",
+    "SemaCXX/align-x86.cpp": "alignments of 32-bit macOS: clang says its static_asserts are false for Windows too",
+    "SemaCXX/source_location.cpp": "without -fms-compatibility, which this compiler always has, __FUNCTION__ is the name alone: its other runs compile",
+    "SemaCXX/align-x86-abi7.cpp": "an enumeration's alignment for macOS: 4 for Windows, where clang says its static_assert is false too",
+    "CXX/special/class.copy/p12-0x.cpp": "a second run with -fclang-abi-compat=14, which this compiler does not have: its static_asserts are of Clang 14's answers",
+    "CXX/special/class.copy/p25-0x.cpp": "a second run with -fclang-abi-compat=14, which this compiler does not have: its static_asserts are of Clang 14's answers",
     "C/C99/n590.c": "\"#include __FILE__\" of a path with a backslash, which is written twice in the string: only Windows opens that",
     "CodeGen/target-builtin-noerror.c": "includes a header of clang's own that Windows's folders do not have, written for Linux",
     "CodeGenCXX/unknown-anytype.cpp": "__unknown_anytype, a type for debuggers behind -funknown-anytype",
@@ -1743,8 +1748,8 @@ LIBCXX_NOT_COUNTED = (
 # The same, for what clang refuses at the same line, since the machine's headers are written for a 64-bit
 # long and the data model and ABI here are Windows's: (what the whole path matches, why).
 LIBCXX_NOT_COUNTED_LIKE = (
-    (r"std/numerics/rand/rand\.eng/rand\.eng\.(mers|sub)/(assign|copy|ctor_result_type|ctor_sseq|default|discard|eval|io|seed_result_type|seed_sseq|values)\.pass\.cpp"
-     r"|std/numerics/rand/rand\.adapt/rand\.adapt\.disc/(assign|copy|ctor_result_type|ctor_sseq|default|discard|eval|io|seed_result_type|seed_sseq|values)\.pass\.cpp"
+    (r"std/numerics/rand/rand\.eng/rand\.eng\.(mers|sub)/(assign|copy|ctor_result_type|ctor_sseq|default|discard|eval|io|result_type|seed_result_type|seed_sseq|values)\.pass\.cpp"
+     r"|std/numerics/rand/rand\.adapt/rand\.adapt\.disc/(assign|copy|ctor_result_type|ctor_sseq|default|discard|eval|io|result_type|seed_result_type|seed_sseq|values)\.pass\.cpp"
      r"|std/numerics/rand/rand\.adapt/rand\.adapt\.ibits/(assign|copy|ctor_result_type|ctor_sseq|default|discard|io|seed_result_type|seed_sseq|values)\.pass\.cpp"
      r"|std/numerics/rand/rand\.adapt/rand\.adapt\.shuf/eval\.pass\.cpp"
      r"|std/numerics/rand/rand\.predef/(mt19937_64|ranlux48|ranlux48_base)\.pass\.cpp"

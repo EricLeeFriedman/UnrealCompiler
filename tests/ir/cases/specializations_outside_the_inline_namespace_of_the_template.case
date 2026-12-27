@@ -1,0 +1,31 @@
+// Templates of an inline namespace, specialized in the namespace around it and outside that: the specializations are the ones called, by
+// callers in and out of it. A function's keeps the name of the namespace it is written in, as clang has it; one written "N::f", the template's.
+namespace N {
+inline namespace v1 {
+template <class T> int f(T) { return 1; }
+template <class T> int k() { return 1; }
+template <class T> int v = 1;
+template <class T> struct S { int m() { return 1; } static int s; template <class U> int t(U) { return 1; } };
+template <class T> int S<T>::s = 5;
+inline namespace deep { template <class T> int q(T) { return 1; } template <class T> int q(T*) { return 3; } }
+}
+template <> int f(int) { return 2; }
+template <> int f<short>(short) { return 3; }
+template <> int k<int>() { return 2; }
+template <> int v<int> = 2;
+template <class T> int v<T*> = 3;
+template <> int S<int>::m() { return 2; }
+template <> int S<int>::s = 6;
+template <> template <class U> int S<int>::t(U) { return 2; }
+template <> template <> int S<char>::t(int) { return 4; }
+template <> int q(int*) { return 4; }
+template <> int q(long) { return 2; }
+int inside() { return f('a') * 1000 + f(1) * 100 + f<short>(1) * 10 + k<int>(); }
+}
+template <> int N::f(double) { return 7; }
+template <> int N::k<long>() { return 8; }
+int functions() { return N::f('a') * 1000 + N::f(1) * 100 + N::f(2.0) * 10 + N::k<long>(); }
+int variables() { return N::v<char> * 100 + N::v<int> * 10 + N::v<int*>; }
+int deeper() { return N::q(1) * 1000 + N::q(1L) * 100 + N::q((int*)0) * 10 + N::q((char*)0); }
+int members() { N::S<int> a; N::S<char> b; return a.m() * 100000 + b.m() * 10000 + a.s * 1000 + b.s * 100 + a.t(1) * 10 + b.t(1) + b.t('a'); }
+int run() { return N::inside() + functions() * 3 + variables() * 5 + deeper() * 7 + members(); }

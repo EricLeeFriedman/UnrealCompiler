@@ -35,3 +35,5 @@ void jump(int i) { try { goto l; l: ; } catch (...) { } if (i) goto out; out: ; 
 }
 
 namespace linkage { extern const int e1; const int __declspec(selectany) e1 = 1; extern const int e2; const __declspec(selectany) int e2 = 2; }
+
+namespace hidden { struct A { int x; }; namespace in { template <class T> void A(); inline int f() { struct A a; a.x = 0; return a.x; } } }

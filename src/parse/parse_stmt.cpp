@@ -136,7 +136,8 @@ bool parse_for(Parser* p) {
         node_add(p, made, range_decl);
         bump(p);  // :
         hide_range_variables(p, range_first, range_end, true);
-        ok = parse_initializer_clause(p);
+        // (An expression, commas and all, or a list in braces.)
+        ok = at(p, Tok::LBrace) ? parse_initializer_clause(p) : parse_expression(p);
         hide_range_variables(p, range_first, range_end, false);
         node_add(p, made, p->node);
     } else if (ok) {
@@ -567,7 +568,7 @@ bool parse_statement(Parser* p) {
         }
         case Kw::break_: return parse_keyword_statement(p, NodeKind::Break);
         case Kw::continue_: return parse_keyword_statement(p, NodeKind::Continue);
-        case Kw::seh_leave: return parse_keyword_statement(p, NodeKind::SehLeave);
+        case Kw::seh_leave: p->odd_forms.push(p->pos); return parse_keyword_statement(p, NodeKind::SehLeave);
         case Kw::goto_: {
             u32 made = node_new(p, NodeKind::Goto, first);
             bump(p);

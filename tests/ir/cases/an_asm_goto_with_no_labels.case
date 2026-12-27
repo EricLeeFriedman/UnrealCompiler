@@ -1,0 +1,6 @@
+int f(int x) {
+    __asm__ __volatile__ goto("nop");
+    __asm goto("movl %ecx, %edx");
+    return x + 1;
+}
+int run() { return f(41); }

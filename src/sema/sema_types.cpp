@@ -606,6 +606,12 @@ static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, W
             *size = ty.b;
             u32 a = 1;
             while (a < ty.b) a <<= 1;
+            // (An ext_vector_type of bool is one bit a lane: as many bytes as hold them, a power of two. `b` counts its lanes.)
+            const Type& element = type_of(s, canonical(s, ty.a));
+            if (element.kind == TypeKind::Builtin && element.builtin == Builtin::Bool) {
+                for (a = 1; a * 8 < ty.b; a <<= 1) {}
+                *size = a;
+            }
             *align = a;
             return true;
         }
@@ -721,6 +727,7 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::BitwiseOfTruths: return kMoreBitwiseForLogical;
         case DiagCode::UnqualifiedFriend: return kMoreUnqualifiedFriend;
         case DiagCode::ExportedDeclaration: return kMoreExportedDeclaration;
+        case DiagCode::ConstantNotExact: return kMoreConstantToFloat;
         case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return kMoreDeprecatedVolatile;
         case DiagCode::NothingDeclared: case DiagCode::TypedefNoName: return kMoreMissingDeclarations;
         case DiagCode::PureVirtualCall: return kMorePureCall;
@@ -756,7 +763,8 @@ static u64 warning_bit(DiagCode code) {
         case DiagCode::ShadowedGlobal: return kWarnShadow;
         case DiagCode::ImplicitFallthrough: return kWarnImplicitFallthrough;
         case DiagCode::BaseInaccessible: return kWarnInaccessibleBase;
-        case DiagCode::IgnoredFunctionAttribute: return kWarnIgnoredAttributes;
+        case DiagCode::IgnoredFunctionAttribute:
+        case DiagCode::IgnoredAttribute: return kWarnIgnoredAttributes;
         case DiagCode::InfiniteRecursion: return kWarnInfiniteRecursion;
         case DiagCode::ReturnStackAddress: return kWarnReturnStackAddress;
         case DiagCode::SizeofPointerMemaccess: return kWarnSizeofPointerMemaccess;
@@ -1174,6 +1182,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ExtraQualification: return "the name of the class or namespace is not needed before a declaration inside it";
         case DiagCode::NothingDeclared: return "this declaration declares nothing";
         case DiagCode::TypedefNoName: return "this typedef names nothing";
+        case DiagCode::ConstantNotExact: return "this constant changes value as a floating number";
         case DiagCode::BitwiseOfTruths: return "both sides are evaluated: \"||\" or \"&&\" was likely meant";
         case DiagCode::UnqualifiedFriend: return "this friend is of a namespace outside, which its name should say";
         case DiagCode::ExportedDeclaration: return "an explicit instantiation declaration should not be \"dllexport\"";
@@ -1349,6 +1358,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FunctionConflicting: return "a function is declared again with a different type";
         case DiagCode::FunctionOnlyAttribute: return "this attribute applies to functions only";
         case DiagCode::IgnoredFunctionAttribute: return "this attribute applies to functions only and is ignored here";
+        case DiagCode::IgnoredAttribute: return "this attribute does not apply to this declaration and is ignored";
         case DiagCode::AttributeNeedsExternalName: return "this attribute needs a variable or function that other files can see";
         case DiagCode::AttributeIndexOutOfBounds: return "this attribute names a parameter that the function does not have";
         case DiagCode::AttributeArgumentCount: return "this attribute does not take that number of arguments";
@@ -1366,6 +1376,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::LeaveOutsideTry: return "\"__leave\" outside a \"__try\" block";
         case DiagCode::TypeDefinedInAlias: return "a class cannot be defined in an alias template";
         case DiagCode::NamespaceAsValue: return "a namespace is named where a value is needed";
+        case DiagCode::PartialSpecializationFriend: return "a partial specialization cannot be a friend";
+        case DiagCode::FriendTypeElaborated: return "a friend that is a type of a template needs \"class\", \"struct\" or \"union\"";
+        case DiagCode::ConversionReturnType: return "a conversion function cannot write part of a return type after \"operator auto\"";
         case DiagCode::TypedefAsTag: return "a typedef is named after \"struct\", \"class\" or \"union\"";
         case DiagCode::MemberNamedAsItsClass: return "a member that is no constructor or data field has the name of its class";
         case DiagCode::DeclaredAsAnotherKind: return "one name is declared in one scope as two kinds of thing";
@@ -1376,6 +1389,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PropertyWithoutAccessor: return "this property declares no get or put function for what is done with it";
         case DiagCode::AddressOfProperty: return "a property has no address";
         case DiagCode::NotVirtual: return "\"= 0\", override and final are for a virtual function, and override for one that overrides another";
+        case DiagCode::MemberBoundToTemporary: return "a member that is a reference is bound to a temporary";
+        case DiagCode::NewReference: return "a reference cannot be made by 'new'";
         case DiagCode::NoFinalOverrider: return "two bases override a virtual function of a virtual base, and this class does not";
         case DiagCode::OverridesFinal: return "this function overrides one that is final";
         case DiagCode::OverridesOtherReturn: return "a virtual function returns another type than the function it overrides";
@@ -1504,6 +1519,10 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->mangled_text.init(&s->arena);
     s->static_closures.init(&s->arena, 1 << 8);
     s->static_templates.init(&s->arena, 1 << 8);
+    s->branch_values.init(&s->arena);
+    s->moves_fine.init(&s->arena);
+    s->virtual_asked.init(&s->arena, 16);
+    s->looked_into.init(&s->arena, 64);
     s->body_insts.init(&s->arena, 64);
     s->body_inst_index.init(&s->arena, 1 << 8);
     s->body_inst_next.init(&s->arena, 64);

@@ -1,0 +1,22 @@
+struct C { int a; };
+typedef union { struct C* object; long* other; } I __attribute__((transparent_union));
+__attribute__((overloadable)) int f(struct C* p, int x);
+__attribute__((overloadable)) int f(struct C* p, int x) { return p->a + x; }
+__attribute__((overloadable)) int f(struct C* p) { return p->a; }
+__attribute__((overloadable)) int f(double d) { return (int)d + 100; }
+__attribute__((overloadable)) int f(long v) { return 200 + (int)v; }
+__attribute__((overloadable)) int f(void) { return 1; }
+__attribute__((overloadable)) void set(I i, int x, int y) { i.object->a = x + y; }
+__attribute__((overloadable)) void set(I i, int x) { i.object->a = x; }
+__attribute__((overloadable)) static int g(int a) { return a; }
+__attribute__((overloadable)) static int g(float a) { return 9; }
+int run(void) {
+    struct C c = {3};
+    char ch = 1;
+    float fl = 2;
+    int r = f(&c, 4) + f(&c) * 10 + f(1.5) * 100 + f(1.5f) * 1000 + f(5L) * 10000 + f() * 7 + g(ch) * 11 + g(fl) * 13;
+    set(&c, 20, 3);
+    r += c.a * 1000000;
+    set(&c, 50);
+    return r + c.a * 100000000;
+}

@@ -51,3 +51,8 @@ namespace {
 struct __declspec(dllexport) Hidden {}; // error
 }
 struct Outer { struct __declspec(dllexport) Inner {}; };
+void a_name(int fallthrough) {
+    while (--fallthrough);
+    if (fallthrough) ;
+    __attribute__((fallthrough)); // error
+}

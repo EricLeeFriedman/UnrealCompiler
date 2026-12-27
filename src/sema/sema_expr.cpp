@@ -17368,29 +17368,43 @@ static bool declared_imported(Sema* s, u32 decl) {
     return written_before(s, d.tok, str_lit("dllimport"));
 }
 
-// Whether the attributes of `decl` among [first, end), outside parentheses and braces, hold the standard one `name`, unscoped.
-static bool standard_attribute_in(Sema* s, u32 first, u32 end, Str name) {
+static constexpr u32 kSaysNoreturn = 1;
+static constexpr u32 kSaysFallthrough = 2;
+
+// Which of the standard attributes "noreturn" and "fallthrough" (kSays*) are among the tokens [first, end), outside parentheses and
+// braces.
+static u32 standard_attributes_in(Sema* s, u32 first, u32 end) {
+    // (Most declarations have none: told by the brackets alone.)
+    const PpToken* toks = s->p->toks.data;
+    if (end > s->p->toks.count) end = s->p->toks.count;
+    while (first + 1 < end && !(toks[first].kind == Tok::LSquare && toks[first + 1].kind == Tok::LSquare)) {
+        if (toks[first].kind == Tok::LParen || toks[first].kind == Tok::LBrace) break;
+        ++first;
+    }
+    if (first + 1 >= end) return 0;
+    u32 found = 0;
     u32 nested = 0;
     u32 brackets = 0;
-    for (u32 t = first; t < end && t < s->p->toks.count; ++t) {
+    for (u32 t = first; t < end; ++t) {
         if (tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LBrace)) ++nested;
         else if ((tok_is(s, t, Tok::RParen) || tok_is(s, t, Tok::RBrace)) && nested != 0) --nested;
         else if (tok_is(s, t, Tok::LSquare)) ++brackets;
         else if (tok_is(s, t, Tok::RSquare) && brackets != 0) --brackets;
         else if (nested == 0 && brackets == 2 && tok_at(s, t).kind == Tok::Identifier && (tok_is(s, t - 1, Tok::Comma) || (tok_is(s, t - 1, Tok::LSquare) && tok_is(s, t - 2, Tok::LSquare))) &&
-                 !tok_is(s, t + 1, Tok::ColonColon) && str_eq(ident_text(s, tok_at(s, t).ident), name)) {
-            return true;
+                 !tok_is(s, t + 1, Tok::ColonColon)) {
+            const Str text = ident_text(s, tok_at(s, t).ident);
+            found |= str_eq(text, str_lit("noreturn")) ? kSaysNoreturn : str_eq(text, str_lit("fallthrough")) ? kSaysFallthrough : 0;
         }
     }
-    return false;
+    return found;
 }
 
-// Whether `name`, a standard attribute, is written for `decl`: before its specifiers, among them, or right after its name.
-static bool decl_has_standard_attribute(Sema* s, u32 decl, Str name) {
+// Which of those are written for `decl`: before its specifiers, among them, or right after its name.
+static u32 standard_attributes_of(Sema* s, u32 decl) {
     const Decl& d = s->p->decls.data[decl];
     const DeclSyntax* x = syntax_or_null(s, decl);
-    if (x == nullptr || x->spec_end == 0 || d.tok == 0) return false;
-    if (d.kind == DeclKind::Class) return standard_attribute_in(s, x->spec_first, d.tok, name);
+    if (x == nullptr || x->spec_end == 0 || d.tok == 0) return 0;
+    if (d.kind == DeclKind::Class) return standard_attributes_in(s, x->spec_first, d.tok);
     u32 first = x->spec_first;
     while (first > 4 && tok_is(s, first - 1, Tok::RSquare) && tok_is(s, first - 2, Tok::RSquare)) {
         u32 open = first - 3;
@@ -17398,8 +17412,9 @@ static bool decl_has_standard_attribute(Sema* s, u32 decl, Str name) {
         if (!tok_is(s, open, Tok::LSquare) || !tok_is(s, open - 1, Tok::LSquare)) break;
         first = open - 1;
     }
-    if (standard_attribute_in(s, first, x->spec_end < d.tok ? x->spec_end : d.tok, name)) return true;
-    return tok_is(s, d.tok + 1, Tok::LSquare) && tok_is(s, d.tok + 2, Tok::LSquare) && standard_attribute_in(s, d.tok + 1, d.tok + 8, name);
+    const u32 found = standard_attributes_in(s, first, x->spec_end < d.tok ? x->spec_end : d.tok);
+    const bool after = tok_is(s, d.tok + 1, Tok::LSquare) && tok_is(s, d.tok + 2, Tok::LSquare);
+    return after ? found | standard_attributes_in(s, d.tok + 1, d.tok + 8) : found;
 }
 
 // The declaration in its class of the member `decl` defines outside it, or 0.
@@ -17425,8 +17440,9 @@ static void check_decl_attributes(Sema* s, u32 decl) {
     if (p->lang_c || d.tok == 0 || (d.flags & kDeclHidden)) return;
     const bool object = d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param;
     if (!object && d.kind != DeclKind::Function && d.kind != DeclKind::Class && d.kind != DeclKind::Typedef) return;
-    if (decl_has_standard_attribute(s, decl, str_lit("fallthrough"))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FallthroughOnDeclaration);
-    if (decl_has_standard_attribute(s, decl, str_lit("noreturn"))) {
+    const u32 says = standard_attributes_of(s, decl);
+    if (says & kSaysFallthrough) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FallthroughOnDeclaration);
+    if (says & kSaysNoreturn) {
         if (d.kind != DeclKind::Function) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoreturnNotFunction);
         } else if (!(d.flags & (kDeclSpecialization | kDeclFriend))) {
@@ -17437,7 +17453,7 @@ static void check_decl_attributes(Sema* s, u32 decl) {
             }
             const u32 member = original == 0 ? member_declaration(s, decl) : 0;
             if (member != 0) original = member;
-            if (original != 0 && !decl_has_standard_attribute(s, original, str_lit("noreturn"))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoreturnNotFirst);
+            if (original != 0 && !(standard_attributes_of(s, original) & kSaysNoreturn)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoreturnNotFirst);
         }
     }
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Typedef && d.kind != DeclKind::Param && !(d.flags & (kDeclTemplated | kDeclSpecialization)) && sema_alignas_too_small(s, decl)) {
@@ -33046,7 +33062,9 @@ static bool is_fallthrough_statement(const Sema* s, u32 semi) {
         if (w.kind == Tok::Semi || w.kind == Tok::LBrace || w.kind == Tok::RBrace || w.kind == Tok::Colon) break;
         if (w.kind != Tok::Identifier) continue;
         const Str text = ident_text(s, w.ident);
-        if (str_eq(text, str_lit("fallthrough")) || str_eq(text, str_lit("__fallthrough__"))) return true;
+        if (!str_eq(text, str_lit("fallthrough")) && !str_eq(text, str_lit("__fallthrough__"))) continue;
+        // (As an attribute: not a variable of that name, "while (--fallthrough);".)
+        if (tok_is(s, semi - 1, Tok::RSquare) || (k > 3 && tok_is(s, k - 2, Tok::LParen) && tok_is(s, k - 3, Tok::LParen) && kw_at(s, k - 4) == Kw::attribute)) return true;
     }
     return false;
 }

@@ -20027,7 +20027,7 @@ bool default_does_nothing(Emit* e, QualType type, u32 depth) {
 static u32 part_site(Emit* e, const RecordLayout& layout, bool* implicit) {
     const Parser* p = e->s->p;
     if (e->list_site != 0) return e->list_site;
-    const u32 cls = layout.name_decl != 0 ? layout.name_decl : layout.decl;
+    const u32 cls = layout.name_decl != 0 && !(p->decls.data[layout.decl].flags & kDeclSpecialization) ? layout.name_decl : layout.decl;
     if (e->fn != 0 && p->decls.data[e->fn].name == kNameConstructor && p->scopes.data[p->decls.data[e->fn].scope].owner == cls) return p->decls.data[e->fn].tok;
     *implicit = cls != 0;
     return cls != 0 ? implicit_constructor_token(e->s, layout) : 0;

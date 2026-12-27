@@ -1,0 +1,31 @@
+namespace std { struct source_location { struct __impl { const char* _M_file_name; const char* _M_function_name; unsigned _M_line; unsigned _M_column; }; const __impl* p; static consteval source_location current(decltype(__builtin_source_location()) q = __builtin_source_location()) { source_location r; r.p = static_cast<const __impl*>(q); return r; } }; }
+using SL = std::source_location;
+int hash(const char* t) { unsigned h = 5; for (; *t; ++t) h = h * 31u + (unsigned char)*t; return (int)(h % 100003u); }
+int at(SL l) { return hash(l.p->_M_function_name) + (int)l.p->_M_line * 7 + (int)l.p->_M_column; }
+#define H hash(__PRETTY_FUNCTION__)
+enum E { e1 };
+template <auto V> struct A { int g() { return H; } };
+template <class T, T V> struct B { int g() { return H; } };
+template <class T> struct N { int g() { return H; } };
+template <auto... Vs> struct P { int g() { return H; } };
+template <unsigned U = 3> struct S { int g() { return H; } };
+template <double D> struct F { int g() { return H; } };
+template <unsigned U> int f() { return H; }
+template <class T, unsigned U> struct Sp { SL l = SL::current(); int g() { return H; } };
+template <class T> struct Sp<T*, 3> { SL l = SL::current(); int g() { return H; } int h(T*) { return H; } };
+template <> struct Sp<char, 1> { SL l = SL::current(); int g() { return H; } };
+template <class T> struct L { int k = __builtin_LINE(); };
+template <> struct L<int> { int k = __builtin_LINE(); int c = __builtin_COLUMN(); };
+int run() {
+    int sum = 0;
+    int i = 0;
+    auto add = [&](int v) { sum += v * ++i; sum %= 1000000; };
+    add(A<2u>().g()); add(A<(short)4>().g()); add(A<nullptr>().g()); add(A<5ull>().g()); add(A<2.5>().g()); add(A<'c'>().g()); add(A<true>().g()); add(A<e1>().g());
+    add(B<unsigned, 2>().g()); add(B<short, 4>().g()); add(N<A<3u>>().g()); add(N<B<unsigned, 3>>().g()); add(N<P<1, 2u, 3ll>>().g()); add(P<1, 2u>().g());
+    add(S<>().g()); add(N<S<>>().g()); add(F<0.5>().g()); add(f<7>());
+    Sp<int*, 3> a; Sp<char, 1> b; Sp<int, 9> c;
+    add(a.g()); add(a.h(nullptr)); add(b.g()); add(c.g()); add(at(a.l)); add(at(b.l)); add(at(c.l));
+    L<int> li; L<char> lc;
+    add(li.k); add(li.c); add(lc.k);
+    return sum;
+}

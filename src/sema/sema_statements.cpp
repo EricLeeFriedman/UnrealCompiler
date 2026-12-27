@@ -196,6 +196,10 @@ void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32
                     if (wrong) sema_report(s, a.tok, DiagSeverity::Error, DiagCode::ValueReturnedFromVoid);
                 }
                 break;
+            // ("g();" and "T();": the object made and left there is destroyed.)
+            case NodeKind::Call: case NodeKind::Construct: case NodeKind::Comma: case NodeKind::Paren:
+                if (!w->t->in_template && !p->lang_c) report_discarded_object(w->t, at);
+                break;
             case NodeKind::Switch: {
                 Temp temp = temp_begin(&s->scratch);
                 switch_statement(w, a, depth);

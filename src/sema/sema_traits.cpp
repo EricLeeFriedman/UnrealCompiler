@@ -4430,7 +4430,7 @@ static bool class_mentions_volatile(Sema* s, u32 def) {
 // Whether the copy constructor (or, `assign`, copy assignment) that class (`decl`, `inst`) is given cannot be made: the class
 // declares none, and a base or member declares only ones it may not call, or a member is volatile, which "const T&" does not take.
 // What the errors are told from; no trait asks this. Not of a template's instance or a union.
-bool class_copy_never_made(Sema* s, u32 decl, u32 inst, bool assign, u32 depth) {
+bool class_copy_never_made(Sema* s, u32 decl, u32 inst, bool assign, u32 depth, bool moving) {
     const Parser* p = s->p;
     u32 def = 0;
     u32 env = 0;
@@ -4474,9 +4474,67 @@ bool class_copy_never_made(Sema* s, u32 decl, u32 inst, bool assign, u32 depth) 
         if (parts[i].inst != 0 || !class_pattern(s, parts[i].decl, parts[i].inst, &part, &part_env, &why) || part == def || p->decls.data[part].name == 0) continue;
         u32 part_hidden = 0;
         const u32 open = declared_copies(s, part, i < base_parts, &part_hidden);
-        if ((part_hidden & ~open & bit) && !class_may_use(s, parts[i], def)) return true;
+        // (`moving`: a part whose copy is hidden may still be moved, by a move it declares; only a volatile one is told.)
+        if (!moving && (part_hidden & ~open & bit) && !class_may_use(s, parts[i], def)) return true;
         if (volatiles[i] && !class_mentions_volatile(s, part)) return true;
-        if (class_copy_never_made(s, parts[i].decl, parts[i].inst, assign, depth + 1)) return true;
+        if (class_copy_never_made(s, parts[i].decl, parts[i].inst, assign, depth + 1, moving)) return true;
+    }
+    return false;
+}
+
+// The destructor class `def` declares, the one of them if it declares several by constraints; 0 if it declares none.
+static u32 declared_destructor(Sema* s, u32 def) {
+    const Parser* p = s->p;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* named = scope != 0 ? p->names.find((u64{scope} << 32) | kNameDestructor) : nullptr;
+    return named != nullptr && p->decls.data[*named].scope == scope ? *named : 0;
+}
+
+// Whether the destructor class (`decl`, `inst`) is given is certainly deleted: it declares none, and a base's or a member's is
+// deleted or one it may not call. As class_copy_never_made: what errors are told from, not of an instance or a union.
+bool class_destructor_never_made(Sema* s, u32 decl, u32 inst, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (inst != 0 || depth > 8 || !class_pattern(s, decl, inst, &def, &env, &why)) return false;
+    const Decl& d = p->decls.data[def];
+    if ((d.flags & (kDeclUnion | kDeclTemplated | kDeclSpecialization | kDeclLambda)) || declared_destructor(s, def) != 0) return false;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    Entity parts[32] = {};
+    u32 n = 0;
+    for (u32 i = 0; i < count && n < 32; ++i) {
+        // (A virtual base is destroyed by the class of the whole object, which may have access where this one has none.)
+        if (bases[i].decl != 0 && !bases[i].is_virtual) parts[n++] = Entity{bases[i].decl, bases[i].inst};
+    }
+    const u32 base_parts = n;
+    for (u32 m = d.first_child; m != 0 && n < 32; m = p->decls.data[m].next) {
+        if (p->decls.data[m].kind != DeclKind::Field) continue;
+        QualType type = decl_type(s, m, env);
+        bool none = false;
+        for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array && steps < 16; ++steps) {
+            const Type a = canonical_type(s, type);
+            none = none || (a.b == 0 && !(a.flags & kTypeIncomplete));
+            type = a.a;
+        }
+        if (type == 0 || is_unresolved(s, type) || none) continue;
+        const Type t = canonical_type(s, type);
+        if (t.kind == TypeKind::Record) parts[n++] = Entity{t.a, t.d};
+    }
+    for (u32 i = 0; i < n; ++i) {
+        u32 part = 0;
+        u32 part_env = 0;
+        if (parts[i].inst != 0 || !class_pattern(s, parts[i].decl, parts[i].inst, &part, &part_env, &why) || part == def) continue;
+        const u32 destructor = declared_destructor(s, part);
+        if (destructor != 0) {
+            const DeclSyntax* x = syntax_or_null(s, destructor);
+            if (x != nullptr && (x->extra & kSyntaxDeleted)) return true;
+            const u32 access = p->decls.data[destructor].reserved & kDeclAccessMask;
+            if ((access == kDeclPrivate || (access == kDeclProtected && i >= base_parts)) && !class_may_use(s, parts[i], def)) return true;
+        }
+        if (class_destructor_never_made(s, parts[i].decl, parts[i].inst, depth + 1)) return true;
     }
     return false;
 }

@@ -4388,6 +4388,21 @@ static QualType made_by_constructor_of(Sema* s, const Expr& arg, QualType param)
     return held & ~kQualMask;
 }
 
+void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed);
+
+// An explicit object function, "f(this Self&& self, ...)", given `object` as its first argument. (Apart from add_candidate, which
+// recurses through the instances of templates.)
+UC_OUT_OF_LINE static void add_shifted_candidate(Set* set, u32 decl, u32 inst, const Expr& object, const Expr* args, u32 argc, bool reversed) {
+    Expr shifted[kMaxArgs];  // plain-data-ok: filled below, up to argc + 1
+    shifted[0] = object;
+    for (u32 i = 0; i < argc; ++i) shifted[i + 1] = args[i];
+    u32 before = set->list.count;
+    set->shifted = true;
+    add_candidate(set, decl, inst, nullptr, shifted, argc + 1, reversed);
+    set->shifted = false;
+    if (set->list.count > before) set->list.data[before].has_object = true;
+}
+
 // Adds function `fn` (or the function a template declares) as a candidate for the arguments.
 // `object` is what a member function is called on, or null.
 void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed) {
@@ -4439,14 +4454,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     if (explicit_object && !set->shifted && object != nullptr && object->type != 0 && argc < kMaxArgs) {
         // The object is the first argument, converted to the "this" parameter, which is the
         // function's first: the call is of a function that takes it as any other argument.
-        Expr shifted[kMaxArgs];  // plain-data-ok: filled below, up to argc + 1
-        shifted[0] = *object;
-        for (u32 i = 0; i < argc; ++i) shifted[i + 1] = args[i];
-        u32 before = set->list.count;
-        set->shifted = true;
-        add_candidate(set, decl, inst, nullptr, shifted, argc + 1, reversed);
-        set->shifted = false;
-        if (set->list.count > before) set->list.data[before].has_object = true;
+        add_shifted_candidate(set, decl, inst, *object, args, argc, reversed);
         return;
     }
     // (Named by its class, "S::f(s, 1)", it has no object to take as its first argument: no call, as

@@ -3612,7 +3612,11 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
                     // (By a protected one, as that says.)
                     const OverloadResult r = constructors_for(s, whole, nullptr, 0, false, false, true);
                     const DeclSyntax* fx = r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 ? syntax_or_null(s, r.decl) : nullptr;
-                    if (fx != nullptr && !(fx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) && nothrow_in(s, r.decl, r.inst) == 0) part = Answer::No;
+                    const int quiet = fx != nullptr && !(fx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) ? nothrow_in(s, r.decl, r.inst) : -1;
+                    if (quiet == 0) part = Answer::No;
+                    // (With no parameters, whose defaults might throw.)
+                    const QualType made_by = quiet == 1 ? decl_type(s, r.decl, r.inst) : 0;
+                    if (made_by != 0 && !is_unresolved(s, made_by) && canonical_type(s, made_by).c == 0) part = Answer::Yes;
                 }
                 if (part == Answer::No) return part;
                 if (part == Answer::Unknown) result = part;

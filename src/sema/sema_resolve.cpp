@@ -2696,6 +2696,11 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 base = type_unresolved(s, Why::Substitution, one.open);
                 continue;
             }
+            // (Nor is there one whose value overflows, "int[N * 1073741824 + 4]", which is no constant.)
+            if (r->env.inst != 0 && s->p->nodes.data[*node].kind == NodeKind::Binary && !s->p->lang_c && never_constant_node(s, *node, r->env) == kNeverArithmetic) {
+                base = type_unresolved(s, Why::Substitution, one.open);
+                continue;
+            }
             // (An unsigned bound past what an address space holds, "T[sizeof(T) - 5]": too large, as a negative one is.)
             if (v.is_unsigned && v.bits >= (u64{1} << 62) && !s->p->lang_c) {
                 base = type_unresolved(s, Why::Substitution, one.open);

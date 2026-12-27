@@ -7991,9 +7991,22 @@ static bool plain_class(Sema* s, QualType type);
 static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned, bool templated = false);
 }  // namespace
 
+// Whether what starts at `node` has a call or a "?:" in it. In a template either may depend on a parameter though no name in it
+// does: "v() ? &m : nullptr" of a member function "v", whose "this" is dependent.
+static bool calls_or_chooses(const Parser* p, u32 node, u32 depth) {
+    if (depth > 32) return true;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Call || n.kind == NodeKind::Conditional) return true;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (calls_or_chooses(p, child, depth + 1)) return true;
+    }
+    return false;
+}
+
 // "T x = e;" or "return e;" in a template, where neither depends on a parameter.
 void report_written_conversion(Typer* t, QualType type, u32 value_node, bool returned) {
     Sema* s = t->s;
+    if (value_node == 0 || (t->in_template && calls_or_chooses(s->p, value_node, 0))) return;
     report_invalid_conversion(s, t, type, value_node, false, returned);
     // (In a template: "U u = 1.5;" of a class and a value that depend on no parameter, which no instance can make right.)
     if (t->in_template && !t->judging && s->unevaluated == 0 && !s->p->lang_c && type != 0 && !is_unresolved(s, type) && value_node != 0 && s->p->nodes.data[value_node].next == 0 &&

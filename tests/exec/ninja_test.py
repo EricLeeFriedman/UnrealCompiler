@@ -31,7 +31,7 @@ WINDOWS = os.name == "nt"
 # --dep FILE writes a depfile and --show prints /showIncludes lines, both naming the files that the first input
 # includes ("include x" lines).
 TOOL = r'''
-import hashlib, os, sys
+import hashlib, os, sys, time
 args = sys.argv[1:]
 outs, ins, keep, dep, show, fail, say = [], [], False, None, False, False, None
 to = outs
@@ -44,8 +44,22 @@ while args:
     elif a == "--fail": fail = True
     elif a == "--say": say = args.pop(0)
     else: to.append(a)
+# (One at a time: on Windows, two processes that append to one file at once can write over each other.)
+for _ in range(20000):
+    try:
+        os.close(os.open("ran.lock", os.O_CREAT | os.O_EXCL))
+        break
+    except OSError:  # there, or on Windows still being deleted
+        time.sleep(0.001)
+else: sys.exit("ran.lock is never free")
 with open("ran.txt", "a") as f:
     f.write(outs[0] + "\n")
+while True:
+    try:
+        os.remove("ran.lock")
+        break
+    except PermissionError:  # on Windows, while another process looks at it
+        time.sleep(0.001)
 h = hashlib.sha1()
 included = []
 def read(name):

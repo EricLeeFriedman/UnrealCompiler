@@ -29,3 +29,4 @@ void s(int i, char c, bool b) { int m[2]; m[i] = 0; m[c] = 0; i[m] = b[m]; m[int
 consteval int bound(const int& r) { return 1; } template <int N> consteval int length(const int (&a)[N]) { return N; } int global;
 int refs(int p) { int here = 0; int a[3]; static int kept; return bound(global) + bound(p) + bound(here) + bound(kept) + length(a); }
 }
+consteval int null(decltype(nullptr)) { return 1; } int from_null() { decltype(nullptr) n = nullptr; return null(n) + null(nullptr); }

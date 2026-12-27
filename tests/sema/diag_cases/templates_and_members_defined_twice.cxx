@@ -11,3 +11,4 @@ namespace ok_f { template<class T> struct A {}; template<class T> struct A<T*>; 
 namespace ok_g { template<class T, class U> struct A {}; template<class T> struct A<T, int> {}; template<class T> struct A<int, T> {}; }
 namespace ok_h { template<class T, int N> struct A {}; template<class T> struct A<T, 1> {}; template<class T> struct A<T, 2> {}; template<class T> struct A<T[], 1>; }
 namespace ok_i { template<class T> concept C = true; template<class T> concept D = C<T> && true; template<class T> struct A {}; template<C T> struct A<T*> {}; template<D T> struct A<T*> {}; }
+namespace ok_j { template<class T, class U> struct A {}; template<class T, class U> struct A<T*, U> {}; template<class U, class T> struct A<T*, U> {}; }

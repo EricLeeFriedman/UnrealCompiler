@@ -521,7 +521,7 @@ def tests(bin_dir, info, out):
     t["exec.unit"] = ([b("uc_exec_test")], {})
     t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--ucc-build", b("ucc-build")], {})
     t["exec.workers"] = ([py, str(REPO / "tests/exec/worker_test.py"), "--ucc-build", b("ucc-build"), "--shim", b("ucc-shim"),
-                          "--compiler", b("ucc_fake_compiler")], {})
+                          "--compiler", b("ucc_fake_compiler")], {"timeout": 300})  # (with a sanitizer)
     t["objrun"] = ([py, str(REPO / "tests/objrun/objrun_test.py"), b("ucc-objrun"), "--backend", b("ucc-backend")], {"skip": "SKIPPED:", "timeout": 300})
     t["bench.data"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("data_bench"), "--objrun", b("ucc-objrun"), "--backend", b("ucc-backend")], {"timeout": 600})
     t["bench.vector"] = ([py, str(REPO / "tests/bench/data_bench_test.py"), b("vector_bench"), "--program", "vector", "--objrun", b("ucc-objrun"),

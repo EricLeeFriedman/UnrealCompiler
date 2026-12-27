@@ -1205,6 +1205,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberNotCalled: return "a member function is named and not called";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
         case DiagCode::NoRange: return "there is no \"begin\" for a range-based for over this";
+        case DiagCode::AutoArray: return "an array cannot be declared with 'auto'";
+        case DiagCode::AutoNewValues: return "\"new auto\" takes its type from exactly one value";
+        case DiagCode::ParameterHidesCapture: return "a parameter of the lambda has the name of what it captures";
+        case DiagCode::BindingSplit: return "both this class and a base of it have members, so it cannot be decomposed";
         case DiagCode::BindingCount: return "the number of names does not match the parts of what is decomposed";
         case DiagCode::TemplateArguments: return "the template cannot take these arguments";
         case DiagCode::BadCapture: return "this cannot be captured, or is captured twice";

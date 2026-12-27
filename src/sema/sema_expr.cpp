@@ -8129,6 +8129,7 @@ static void report_bindings(Typer* t, u32 whole) {
     if (c.kind == TypeKind::Array || c.kind == TypeKind::Record) {
         BindingOf first = {};
         binding_of(t, whole + 1, &first);
+        if (first.split) sema_report(s, p->decls.data[whole].tok, DiagSeverity::Error, DiagCode::BindingSplit);
         wrong = first.parts_told && first.parts != count;
         for (u32 i = 0; i < count && !wrong && first.parts_told; ++i) {
             BindingOf one = {};
@@ -16100,6 +16101,11 @@ static void check_incomplete_object(Sema* s, u32 decl) {
 static void check_reference_initialized(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    // ("auto a[5]", "auto *c[5] = b": nothing is deduced as an array.)
+    if (d.kind == DeclKind::Var && !p->lang_c && d.tok > 1 && tok_is(s, d.tok + 1, Tok::LSquare) && !tok_is(s, d.tok + 2, Tok::LSquare) &&
+        (kw_at(s, d.tok - 1) == Kw::auto_ || (tok_is(s, d.tok - 1, Tok::Star) && kw_at(s, d.tok - 2) == Kw::auto_))) {
+        return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoArray);
+    }
     if (d.kind != DeclKind::Var || d.init != 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name == 0 || d.name >= kNameSpecial) return;
     const Scope& home = p->scopes.data[d.scope];
     if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || home.kind == ScopeKind::Class) return;
@@ -16107,7 +16113,7 @@ static void check_reference_initialized(Sema* s, u32 decl) {
     if (!tok_is(s, d.tok + 1, Tok::Semi) && !tok_is(s, d.tok + 1, Tok::Comma)) return;
     QualType type = decl_type(s, decl, 0);
     // ("auto x;" has nothing to deduce its type from.)
-    if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Auto && has_specifier(s, decl, Kw::auto_) && !has_specifier(s, decl, Kw::static_)) {
+    if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Auto && has_specifier(s, decl, Kw::auto_)) {
         return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoWithoutInitializer);
     }
     if (type == 0 || is_unresolved(s, type)) return;
@@ -19035,7 +19041,17 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         // ("new A" with no initializer is "new A()": a class template whose arguments all have defaults.)
         if (!initialized) type = deduced_class(t, type_node, 0, depth);
     }
-    if ((type == 0 || is_unresolved(s, type)) && !array && end == tn.tok + 1 && kw_at(s, tn.tok) == Kw::auto_) {
+    const bool plain_auto = !array && end == tn.tok + 1 && kw_at(s, tn.tok) == Kw::auto_;
+    // ("new auto", "new auto{1, 2}": the type is that of exactly one value.)
+    if (plain_auto && !s->p->lang_c && !t->judging && t->body_inst == 0) {
+        const u32 init = s->p->nodes.data[type_node].next;
+        const NodeKind how = init != 0 ? s->p->nodes.data[init].kind : NodeKind::None;
+        const u32 value = how == NodeKind::ParenInit ? s->p->nodes.data[init].first : how == NodeKind::InitList ? s->p->nodes.data[init].first : 0;
+        if (value == 0 ? (how == NodeKind::None || how == NodeKind::ParenInit || how == NodeKind::InitList) : s->p->nodes.data[value].next != 0) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AutoNewValues);
+        }
+    }
+    if ((type == 0 || is_unresolved(s, type)) && plain_auto) {
         // "new auto(x)": what "auto v(x)" would be.
         for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {
             const Node& init = s->p->nodes.data[child];
@@ -27072,6 +27088,29 @@ static bool has_get_by_index(Sema* s, u32 member) {
     return false;
 }
 
+// Whether a base of the class, or one of theirs, has a member of its own.
+static bool base_has_members(Sema* s, const Type& cls, u32 depth) {
+    Why why = Why::None;
+    const RecordLayout* layout = depth < 16 ? layout_of(s, cls.a, cls.d, &why) : nullptr;
+    if (layout == nullptr) return false;
+    // (Copied: working out a base's layout moves what is kept of them.)
+    const u32 first = layout->first_base;
+    const u32 count = layout->base_count;
+    for (u32 i = 0; i < count; ++i) {
+        const BasePlace base = s->bases.data[first + i];
+        if (base.decl == 0) continue;  // (a lambda's class, which is no declaration)
+        const Type holder = type_of(s, type_record(s, base.decl, base.inst));
+        u32 def = 0;
+        u32 env = 0;
+        if (!class_pattern(s, holder.a, holder.d, &def, &env, &why)) continue;
+        for (u32 child = s->p->decls.data[def].first_child; child != 0; child = s->p->decls.data[child].next) {
+            if (s->p->decls.data[child].kind == DeclKind::Field && s->p->decls.data[child].name != 0) return true;
+        }
+        if (base_has_members(s, holder, depth + 1)) return true;
+    }
+    return false;
+}
+
 bool binding_of(Typer* t, u32 binding, BindingOf* out) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -27183,7 +27222,12 @@ bool binding_of(Typer* t, u32 binding, BindingOf* out) {
             if (p->decls.data[child].kind == DeclKind::Field && p->decls.data[child].name == 0) (void)field_bit_width(s, child, env, &padding);
             own = p->decls.data[child].kind == DeclKind::Field && !padding;
         }
-        if (own) break;
+        if (own) {
+            // (All the members are to be one class's.)
+            if (!base_has_members(s, holder_type, 0)) break;
+            out->split = true;
+            return false;
+        }
         const RecordLayout* layout = layout_of(s, holder_type.a, holder_type.d, &why);
         if (layout == nullptr) return false;
         if (layout->base_count != 1 || layout->vbase_count != 0) {
@@ -27191,6 +27235,7 @@ bool binding_of(Typer* t, u32 binding, BindingOf* out) {
             break;
         }
         const BasePlace base = s->bases.data[layout->first_base];
+        if (base.decl == 0) return false;  // (a lambda's class, which is no declaration: it has no members, but none are read from it)
         holder_type = type_of(s, type_record(s, base.decl, base.inst));
     }
     u32 at = 0;
@@ -31699,6 +31744,14 @@ static void report_captures(Typer* t, u32 lambda) {
         }
         if (next + 1 >= end) break;
         tok = next;
+    }
+    // ("[x](int x)": a parameter with the name of what is captured by name.)
+    u32 param = p->nodes.data[lambda].ref;
+    for (u32 i = 0; i < p->nodes.data[lambda].op && param != 0; ++i, param = p->decls.data[param].next) {
+        const Decl& d = p->decls.data[param];
+        for (u32 c = 0; c < count && d.name != 0; ++c) {
+            if (seen[c] == d.name) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ParameterHidesCapture);
+        }
     }
     if (by_default == Tok::Equal || by_default == Tok::Amp) report_default_copies(t, lambda, end);
 }

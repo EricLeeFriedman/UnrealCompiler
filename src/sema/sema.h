@@ -597,6 +597,10 @@ enum class DiagCode : u16 {
     ObjectNotAllowed,
     NotCaptured,
     NoRange,
+    AutoArray,     // "auto a[5]"
+    AutoNewValues,  // "new auto{1, 2}"
+    ParameterHidesCapture,  // "[x](int x)"
+    BindingSplit,  // "auto [a] = d;", members of d's class and of its base
     BindingCount,
     TemplateArguments,
     BadCapture,

@@ -1245,6 +1245,7 @@ struct BindingOf {
     u32 index;   // which name of it, from 0
     u8 kind;
     bool parts_told;  // `parts` is known, also where they are not as many as the names
+    bool split;       // members of the class and of a base of it: it cannot be decomposed
     bool no_get;      // no "get<index>" takes the object
     u8 reserved;
     u64 parts;            // how many the object has

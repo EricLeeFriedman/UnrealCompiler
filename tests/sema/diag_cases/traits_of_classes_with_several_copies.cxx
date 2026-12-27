@@ -322,5 +322,74 @@ static_assert(is<K9>(1111, 1111, 1111, 1111, 1111, 1111, true, true));
 static_assert(is<Derived<K9>>(1111, 1111, 1111, 1111, 1111, 1111, true, true));
 static_assert(is<Holds<K9>>(1111, 1111, 1111, 1111, 1111, 1111, true, true));
 
+// Copies and moves that are defaulted, and not public.
+struct P1 {
+    P1() {}
+
+private:
+    P1(const P1&) = default;
+};
+struct P3 {
+    P3() {}
+    P3(P3&&) = default;
+
+private:
+    P3(const P3&) = default;
+};
+struct P4 {
+    P4() {}
+
+private:
+    P4& operator=(const P4&) = default;
+};
+struct P6 {
+    P6() {}
+    P6(P6&) {}
+
+private:
+    P6(const P6&) = default;
+};
+struct P7 {
+    P7() {}
+
+protected:
+    P7(const P7&) = default;
+};
+struct P8 {
+    P8() {}
+    P8(P8&&) = default;
+    P8& operator=(P8&&) = default;
+
+private:
+    P8& operator=(const P8&) = default;
+};
+struct P9 {
+    P9() {}
+
+private:
+    P9(P9&&) = default;
+};
+static_assert(is<P1>(0, 0, 0, 1111, 1111, 1111, true, true));
+static_assert(is<Derived<P1>>(0, 0, 0, 1111, 1111, 1111, true, true));
+static_assert(is<Holds<P1>>(0, 0, 0, 1111, 1111, 1111, true, true));
+static_assert(is<P3>(10, 10, 10, 0, 0, 0, true, true));
+static_assert(is<Derived<P3>>(10, 10, 10, 0, 0, 0, true, true));
+static_assert(is<Holds<P3>>(10, 10, 10, 0, 0, 0, true, true));
+static_assert(is<P4>(1111, 1111, 1111, 0, 0, 0, true, true));
+static_assert(is<Derived<P4>>(1111, 1111, 1111, 0, 0, 0, true, true));
+static_assert(is<Holds<P4>>(1111, 1111, 1111, 0, 0, 0, true, true));
+static_assert(is<P6>(1000, 0, 0, 1111, 1111, 1111, true, false));
+static_assert(is<Derived<P6>>(0, 0, 0, 1111, 1111, 1111, true, true));
+static_assert(is<Holds<P6>>(0, 0, 0, 1111, 1111, 1111, true, true));
+static_assert(is<P7>(0, 0, 0, 1111, 1111, 1111, true, true));
+static_assert(is<Derived<P7>>(1111, 1111, 1111, 1111, 1111, 1111, true, true));
+static_assert(is<Holds<P7>>(0, 0, 0, 1111, 1111, 1111, true, true));
+static_assert(is<P8>(10, 10, 10, 10, 10, 10, true, true));
+static_assert(is<Derived<P8>>(10, 10, 10, 10, 10, 10, true, true));
+static_assert(is<Holds<P8>>(10, 10, 10, 10, 10, 10, true, true));
+static_assert(is<P9>(0, 0, 0, 0, 0, 0, true, true));
+static_assert(is<Derived<P9>>(0, 0, 0, 0, 0, 0, true, true));
+static_assert(is<Holds<P9>>(0, 0, 0, 0, 0, 0, true, true));
+
 // (The lines above are judged: this one is too.)
 static_assert(is<A2>(1111, 1100, 100, 1111, 1111, 1111, true, true));  // error

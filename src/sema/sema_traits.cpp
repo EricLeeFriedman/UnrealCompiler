@@ -3673,7 +3673,12 @@ static Answer given_assignment_nothrow(Sema* s, const Type& tt, QualType target,
         QualType types2[2] = {type_reference(s, plain_part, false), rvalue ? type_reference(s, plain_part, true) : type_reference(s, plain_part | kQualConst, false)};
         Value one = {};
         if (own_assignment_quiet(s, types2)) continue;
-        if (!trait_value(s, Trait::IsNothrowAssignable, types2, 2, &one, why)) return Answer::Unknown;
+        // (What a base has protected the class may use.)
+        const bool inside = i < layout->base_count && !has_hidden_special(s, plain_part, 2, true);
+        s->access_inside += inside ? 1 : 0;
+        const bool told = trait_value(s, Trait::IsNothrowAssignable, types2, 2, &one, why);
+        s->access_inside -= inside ? 1 : 0;
+        if (!told) return Answer::Unknown;
         // (One that may throw, or none at all, which leaves the class none either.)
         if (one.bits == 0) return Answer::No;
     }
@@ -3693,7 +3698,8 @@ static Answer parts_taken(Sema* s, Trait trait, u32 def, u32 env, bool rvalue, b
     u32 field = p->decls.data[def].first_child;
     for (u32 i = 0; i < base_count || field != 0;) {
         QualType part = 0;
-        if (i < base_count) {
+        const bool is_base = i < base_count;
+        if (is_base) {
             if (bases[i].decl == 0 || bases[i].is_virtual) return Answer::Unknown;
             part = type_record(s, bases[i].decl, bases[i].inst);
             ++i;
@@ -3723,7 +3729,11 @@ static Answer parts_taken(Sema* s, Trait trait, u32 def, u32 env, bool rvalue, b
         QualType types[2] = {assign ? type_reference(s, part, false) : part, rvalue ? type_reference(s, part, true) : type_reference(s, from_non_const ? part : part | kQualConst, false)};
         Value one = {};
         if (trait == Trait::IsNothrowAssignable && own_assignment_quiet(s, types)) continue;
-        if (!trait_value(s, trait, types, 2, &one, &why)) result = Answer::Unknown;
+        const bool inside = (is_base && assign && !has_hidden_special(s, part, 2, true)) || class_may_use(s, Entity{type_of(s, canonical(s, part)).a, type_of(s, canonical(s, part)).d}, def);
+        s->access_inside += inside ? 1 : 0;
+        const bool told = trait_value(s, trait, types, 2, &one, &why);
+        s->access_inside -= inside ? 1 : 0;
+        if (!told) result = Answer::Unknown;
         else if (one.bits == 0) return Answer::No;
     }
     return result;
@@ -4375,7 +4385,7 @@ static bool move_restricted_walk(Sema* s, Entity cls, u32 depth) {
     if (declared.no_move) {
         // (Those it declares "= default" are what its parts let them be.)
         OwnSpecials own = {};
-        if (declared.nobodys || !own_specials(s, cls, &own) || own.odd[0] || own.odd[1]) return declared.nobodys;
+        if (declared.nobodys || !own_specials(s, cls, &own) || own.odd[0] || own.odd[1]) return declared.nobodys || declared.hidden_ctor || declared.hidden_assign;
     }
     u32 def = 0;
     u32 env = 0;
@@ -4413,7 +4423,11 @@ static Answer moved_by_members(Sema* s, Trait trait, Entity cls, bool from_const
     const u64 key = moved_key(cls, which | (s->access_inside != 0 ? 8u : 0u) | (from_const ? 16u : 0u));
     if (const u32* known = s->moved_members.find(key)) return *known == 4 ? Answer::Unknown : static_cast<Answer>(*known - 1);
     s->moved_members.put(key, 4);
+    // (Asked from where the class's own may be used: that says nothing of what the class may use of its bases and members.)
+    const u32 inside = s->access_inside;
+    s->access_inside = 0;
     const Answer result = moved_by_members_walk(s, trait, cls, from_const);
+    s->access_inside = inside;
     s->moved_members.put(key, static_cast<u32>(result) + 1);
     return result;
 }
@@ -4534,7 +4548,9 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_
             Value one = {};
             if (!trait_value(s, variant ? plain : assign ? Trait::IsAssignable : Trait::IsConstructible, types, 2, &one, &why)) return Answer::Unknown;
             all = one.bits != 0;
-            if (!all && class_may_use(s, held, def)) {
+            // (What a base has protected its derived class may use.)
+            const bool inside = class_may_use(s, held, def) || (base && !has_hidden_special(s, whole, assign ? 2 : 0, true));
+            if (!all && inside) {
                 // (Asked from outside: the class itself may use what is not public.)
                 ++s->access_inside;
                 const bool told = trait_value(s, variant ? plain : assign ? Trait::IsAssignable : Trait::IsConstructible, types, 2, &one, &why);
@@ -4552,10 +4568,14 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_
             if (!all) {
                 // (A no that rests on access alone is not told: the holder may be a friend.)
                 MoveDeclared theirs = {};
-                if (!move_declared(s, held.decl, held.inst, &theirs) || (assign ? theirs.hidden_assign : theirs.hidden_ctor)) return Answer::Unknown;
+                const bool hidden = !move_declared(s, held.decl, held.inst, &theirs) || (assign ? theirs.hidden_assign : theirs.hidden_ctor);
+                if (hidden && inside) return Answer::Unknown;
             }
             if (all && trivially) {
-                if (!trait_value(s, trait, types, 2, &one, &why)) return Answer::Unknown;
+                s->access_inside += inside ? 1 : 0;
+                const bool told = trait_value(s, trait, types, 2, &one, &why);
+                s->access_inside -= inside ? 1 : 0;
+                if (!told) return Answer::Unknown;
                 all_trivial = all_trivial && one.bits != 0;
             }
         }
@@ -4974,7 +4994,7 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
 
 // Whether class `type` has a private or protected special member of the kind `what` (part_refuses_special's) that is not deleted,
 // which a friend of it may use.
-bool has_hidden_special(Sema* s, QualType type, u32 what) {
+bool has_hidden_special(Sema* s, QualType type, u32 what, bool private_only) {
     if (type == 0 || is_unresolved(s, type)) return false;
     const Type c = canonical_type(s, type);
     if (c.kind != TypeKind::Record) return false;
@@ -4987,7 +5007,7 @@ bool has_hidden_special(Sema* s, QualType type, u32 what) {
     for (u32 m = p->decls.data[def].first_child; m != 0; m = p->decls.data[m].next) {
         const Decl& member = p->decls.data[m];
         const u8 access = member.reserved & kDeclAccessMask;
-        if (member.name != name || (access != kDeclPrivate && access != kDeclProtected)) continue;
+        if (member.name != name || (access != kDeclPrivate && (private_only || access != kDeclProtected))) continue;
         const DeclSyntax* x = syntax_or_null(s, m);
         if (x == nullptr || !(x->extra & kSyntaxDeleted)) return true;
     }
@@ -5413,11 +5433,31 @@ static bool members_refuse_copy_assign(Sema* s, Entity cls) {
     return !copy_assigned_from_non_const(s, cls, 0) && moved_by_members(s, Trait::IsAssignable, cls, true) == Answer::No;
 }
 
+// Whether a class is made of an object of itself, or assigned one, by a constructor or an operator= of its own that is private or protected,
+// "protected: Base(const Base&) = default;" too: nobody outside does.
+static bool by_hidden_special(Sema* s, Trait trait, const QualType* types) {
+    const bool assigns = trait == Trait::IsAssignable || trait == Trait::IsNothrowAssignable || trait == Trait::IsTriviallyAssignable;
+    if (!assigns && trait != Trait::IsConstructible && trait != Trait::IsNothrowConstructible && trait != Trait::IsTriviallyConstructible) return false;
+    const Expr operands[2] = {expr_of_declared(s, types[0], false), expr_of_declared(s, types[1], false)};
+    if (operands[0].type == 0 || operands[1].type == 0 || is_unresolved(s, operands[0].type) || is_unresolved(s, operands[1].type)) return false;
+    const QualType self = canonical(s, operands[0].type) & ~kQualMask;
+    if ((canonical(s, operands[1].type) & ~kQualMask) != self || type_of(s, self).kind != TypeKind::Record) return false;
+    // (A reference is bound to the object.)
+    if ((!assigns && canonical_type(s, types[0]).kind != TypeKind::Record) || !has_hidden_special(s, self, assigns ? 2 : 0)) return false;
+    const OverloadResult r = assigns ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
+                                     : constructors_for(s, self, &operands[1], 1, false, false, true);
+    return r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && chosen_unusable(s, r.decl, self);
+}
+
 static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 count, Value* out, Why* why) {
     const Parser* p = s->p;
     QualType t0 = canonical(s, types[0]);
     const Type c0 = type_of(s, t0);
     u32 q0 = qt_quals(t0);
+    if (count == 2 && s->access_inside == 0 && by_hidden_special(s, trait, types)) {
+        out->bits = 0;
+        return true;
+    }
     // (A class that declares an operator= beside the assignments it is given.)
     const bool assigned = trait == Trait::IsAssignable || trait == Trait::IsNothrowAssignable || trait == Trait::IsTriviallyAssignable;
     if (assigned && count == 2 && (c0.kind == TypeKind::LValueRef || c0.kind == TypeKind::RValueRef || c0.kind == TypeKind::Record)) {

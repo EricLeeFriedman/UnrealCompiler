@@ -1972,7 +1972,7 @@ u32 template_args_end(const Sema* s, u32 tok);
 // Whether a declaration is written with the specifier `kw` ("static", "constexpr", "mutable").
 bool has_specifier(Sema* s, u32 decl, Kw kw);
 void check_vexing_parse(Sema* s, u32 decl);
-bool has_hidden_special(Sema* s, QualType type, u32 what);
+bool has_hidden_special(Sema* s, QualType type, u32 what, bool private_only = false);
 bool part_refuses_special(Sema* s, QualType type, u32 what, u32 source_quals);
 // What the constant or constexpr variable `decl` is worth, in the instance `inst` of its class (sema_const.cpp).
 bool named_constant_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);

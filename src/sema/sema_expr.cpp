@@ -3761,19 +3761,27 @@ static bool deduce_own_type_pack(Sema* s, const u32* own, u32 own_count, QualTyp
     return true;
 }
 
-// The type of a value written for template parameter `param` with none of its own, "operator()<4>()": the parameter's
-// declared type, or with "auto" the literal's. 0 if not known.
+// The type of a value written for template parameter `param`, "operator()<4>()": the parameter's declared type (also for a
+// value with a type of its own, "operator()<'a'>()" of "[]<unsigned N>()"), or with "auto" the value's. 0 if not known.
 static QualType written_value_type(Sema* s, const TArg& arg, u32 param, u32 inst) {
     const DeclSyntax* sx = syntax_or_null(s, param);
-    if (sx == nullptr || sx->spec_end <= sx->spec_first) return 0;
+    if (sx == nullptr || sx->spec_end <= sx->spec_first) return arg.type;
+    if (arg.type != 0) {
+        const Type from = canonical_type(s, arg.type);
+        if (arg.reserved != 0 || (from.kind != TypeKind::Builtin && from.kind != TypeKind::Enum)) return arg.type;
+    }
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
         if (kw_at(s, tok) != Kw::auto_) continue;
+        if (arg.type != 0) return arg.type;
         // (By its width and sign, as arg_of_value noted them.)
         const Builtin literal = arg.reserved2 == 2 ? Builtin::UInt : arg.reserved2 == 3 ? Builtin::LongLong : arg.reserved2 == 4 ? Builtin::ULongLong : Builtin::Int;
         return type_builtin(s, literal);
     }
     const QualType declared = read_type_id(s, sx->spec_first, sx->spec_end, Env{inst, param});
-    return declared != 0 && !is_unresolved(s, declared) ? canonical(s, declared) & ~kQualMask : 0;
+    if (declared == 0 || is_unresolved(s, declared)) return arg.type;
+    const Type to = canonical_type(s, declared);
+    if (arg.type != 0 && to.kind != TypeKind::Builtin && to.kind != TypeKind::Enum) return arg.type;
+    return canonical(s, declared) & ~kQualMask;
 }
 
 void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 variant, u32 bound_count) {
@@ -3876,7 +3884,7 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
                 pack.value = (u64{s->targs.count} << 32) | elements;
                 for (u32 e = k; e < s->explicit_own_count; ++e) {
                     TArg element = s->explicit_own[e];
-                    if (element.kind == ArgKind::Value && element.type == 0) element.type = written_value_type(s, element, written[k], inner->env.inst);
+                    if (element.kind == ArgKind::Value) element.type = written_value_type(s, element, written[k], inner->env.inst);
                     s->targs.append(&element, 1);
                 }
                 inner->own_values[inner->own_value_count] = written[k];
@@ -3887,7 +3895,7 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
                 // (A value, "f.operator()<EBlend::Push>()".)
                 if (p->decls.data[written[k]].kind != DeclKind::TemplateValueParam || inner->own_value_count == 4) continue;
                 TArg typed = arg;
-                if (typed.type == 0) typed.type = written_value_type(s, typed, written[k], inner->env.inst);
+                typed.type = written_value_type(s, typed, written[k], inner->env.inst);
                 if (typed.type == 0) continue;
                 inner->own_values[inner->own_value_count] = written[k];
                 inner->own_value_args[inner->own_value_count++] = typed;

@@ -11,3 +11,11 @@ template <class T, class U> struct I<T[sizeof(U{})], U> { U u; };
 template <class T, class U> struct I<J<T>, J<J<U>>> { U u; };
 template <class T, class U> struct I<J<T*>, J<J<T>>> { U u; };  // error
 template <class T, class U> struct I<decltype(T{} + 1), T> { U u; };  // error
+
+// An alias need not depend on what it is given, so its value parameter may be specialized; with a type that does depend it may not.
+template <class> using AlwaysInt = int;
+template <class T> using Same = T;
+template <class T, AlwaysInt<T> N> struct ByAlias {};
+template <class T> struct ByAlias<T*, 3> {};
+template <class T, Same<T> N> struct BySame {};
+template <class T> struct BySame<T*, nullptr> {}; // error

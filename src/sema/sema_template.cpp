@@ -10800,6 +10800,24 @@ void check_partial_parameters(Sema* s, u32 decl) {
     }
 }
 
+// Whether `alias` is an alias template whose type names none of its own parameters: the same type whatever it is given.
+static bool alias_names_no_parameter(Sema* s, u32 alias) {
+    const Decl& d = s->p->decls.data[alias];
+    const DeclSyntax* sx = d.kind == DeclKind::AliasTemplate && d.target != 0 ? syntax_or_null(s, d.target) : nullptr;
+    if (sx == nullptr || sx->spec_first == 0 || sx->spec_end <= sx->spec_first) return false;
+    u32 params[kMaxParams] = {};
+    const u32 count = template_params(s, alias, params, kMaxParams);
+    if (count >= kMaxParams) return false;
+    const u32 end = sx->decl_end > sx->spec_end ? sx->decl_end : sx->spec_end;
+    for (u32 t = sx->spec_first; t < end; ++t) {
+        for (u32 i = 0; i < count; ++i) {
+            const u32 name = s->p->decls.data[params[i]].name;
+            if (name != 0 && tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == name) return false;
+        }
+    }
+    return true;
+}
+
 // The arguments a partial specialization is written with: a value for a type parameter ("A<B{}>"), and a value whose parameter's
 // type still depends on the specialization's parameters ("template <class T> struct A<T, 0>;" of "template <class U, U V> struct A;").
 static void check_partial_arguments(Sema* s, u32 decl) {
@@ -10825,12 +10843,12 @@ static void check_partial_arguments(Sema* s, u32 decl) {
         if (nested != 0) continue;
         if (kind == Tok::Semi) return;
         if (kind == Tok::Less) ++angles;
-        const bool closes = (kind == Tok::Greater && angles == 0) || (kind == Tok::GreaterGreater && angles < 2);
-        if (kind == Tok::Greater && angles != 0) --angles;
-        else if (kind == Tok::GreaterGreater && angles >= 2) angles -= 2;
+        const u32 closed = angles_closed(tok_at(s, t));
+        const bool closes = closed > angles;
+        if (closed != 0 && !closes) angles -= closed;
         if (!closes && !(kind == Tok::Comma && angles == 0)) continue;
         first[count] = begin;
-        end[count++] = kind == Tok::GreaterGreater && angles == 1 ? t + 1 : t;
+        end[count++] = closed == 2 && angles == 1 ? t + 1 : t;
         begin = t + 1;
         if (closes) break;
     }
@@ -10858,6 +10876,12 @@ static void check_partial_arguments(Sema* s, u32 decl) {
         for (u32 t = x->spec_first; t < x->decl_end; ++t) {
             for (u32 j = 0; j < i && j < count; ++j) {
                 if (tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == p->decls.data[primary[j]].name && names_own(first[j], end[j])) {
+                    // (An alias may not depend on what it is given: "I<T> N" of "template <class> using I = int;" is an int.)
+                    bool fixed = false;
+                    for (u32 k = x->spec_first; k < t && k < p->tok_ref.count && !fixed; ++k) {
+                        fixed = tok_at(s, k).kind == Tok::Identifier && p->tok_ref.data[k] != 0 && alias_names_no_parameter(s, p->tok_ref.data[k]);
+                    }
+                    if (fixed) return;
                     return sema_report(s, first[i], DiagSeverity::Error, DiagCode::PartialArgumentDependentType);
                 }
             }

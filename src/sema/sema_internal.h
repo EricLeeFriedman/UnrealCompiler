@@ -365,6 +365,10 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why);
 // The alignment a field of type `t` requires whatever "#pragma pack" says (an alignment attribute on
 // its typedef or class, or what a closure's captures require), 0 if none; ~0u if not known yet.
 u32 sema_required_align(Sema* s, QualType t);
+// Whether `target` is certainly no base of class `cls`, nor one of theirs (sema_expr.cpp).
+bool certainly_not_a_base(Sema* s, u32 cls, u32 target, u32 depth);
+// Whether the field `decl`, named "S::field" for its value, has no object of S there (sema_expr.cpp).
+bool field_of_no_object(Typer* t, u32 decl);
 // The direct bases of a class in an instance: its definition's base clause, read once.
 bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, Why* why);
 // The type conversion function `fn` converts to, read in `inst`: what is written after
@@ -788,6 +792,7 @@ struct Typer {
     bool called_all_the_same;  // judging the initializer of a variable: a function whose list has too many braces, or a value that narrows, is called (an error at most)
     bool deleted_operator;  // set by operator_expr when the operator function it chose is declared "= delete" and certainly the one meant
     bool invalid;       // judging: something typed is certainly ill-formed with these template arguments
+    bool names_checked; // typing the member a sizeof or alignof names, whose name is to be there as anywhere
 };
 UC_ASSERT_PLAIN_DATA(Typer);
 // For a check of a function's statements (sema_statements.cpp): the typer of its body.
@@ -878,6 +883,7 @@ void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst);
 // The type and value category of the expression at `node` of that body; a type of 0 if it is
 // not known.
 Expr body_expr(Typer* t, u32 node);
+void report_discarded_object(Typer* t, u32 node);
 // Whether the list in braces at `list` holds an object of class `type` alone, "{a}", which a std::initializer_list is a copy of.
 bool body_list_of_itself(Typer* t, u32 list, QualType type);
 // Whether "return x;" at `node`, x typed as `value`, moves from x.
@@ -1908,7 +1914,8 @@ bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
 // Whether the function chosen takes a by-value parameter of a class that the lvalue given cannot be copied to.
 bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc, u32 user);
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
-bool class_copy_never_made(Sema* s, u32 decl, u32 inst, bool assign, u32 depth);
+bool class_copy_never_made(Sema* s, u32 decl, u32 inst, bool assign, u32 depth, bool moving = false);
+bool class_destructor_never_made(Sema* s, u32 decl, u32 inst, u32 depth);
 // Whether the lvalue `arg` of the class `cls`, not const, makes another by the "C(C&)" the class is given, where its "C(const C&)" is deleted
 // or not there: a member or base takes no const object, and another's constructor template takes this one.
 bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg);

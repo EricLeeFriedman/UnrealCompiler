@@ -616,6 +616,7 @@ enum class DiagCode : u16 {
     IncompleteArgument,
     UnexpandedPack,
     VariableArrayInitialized,
+    VariableArrayStatic,
     MissingNoexcept,
     MemberOfFunction,  // "f.x"
     MemberNotCalled,
@@ -772,7 +773,7 @@ enum class DiagCode : u16 {
     DestructorName,
     DeletedOverride,
     DefaultedForm,
-    EnumeratorAndMember,
+    EnumeratorAndMember, DelegationCycle, UnionInitializedTwice,
     NarrowingConversion,
     ExplicitInCopyList,  // "T x = {1};" where the constructor chosen is explicit
     TooManyInitializers,

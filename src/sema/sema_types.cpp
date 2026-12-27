@@ -1197,6 +1197,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::BaseNotAccessible: return "a conversion to or from a private or protected base where it is not accessible";
         case DiagCode::AutoWithoutInitializer: return "a variable declared 'auto' has no initializer to deduce its type from";
         case DiagCode::MissingNoexcept: return "the declaration says \"noexcept\" and this definition does not";
+        case DiagCode::VariableArrayStatic: return "a static array's length must be a constant";
         case DiagCode::VariableArrayInitialized: return "an array whose length is not a constant cannot be given an initializer";
         case DiagCode::UnexpandedPack: return "a parameter pack is used without \"...\"";
         case DiagCode::IncompleteArgument: return "an argument is passed by value as an object of a class that is never defined";
@@ -1312,6 +1313,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ConceptRedefined: return "a concept is defined twice";
         case DiagCode::DeletedNotFirst: return "a function is deleted by its first declaration, not a later one";
         case DiagCode::DefaultedForm: return "this declaration has a form that cannot be written \"= default\"";
+        case DiagCode::DelegationCycle: return "a constructor leaves it to itself";
+        case DiagCode::UnionInitializedTwice: return "two members of one union are initialized";
         case DiagCode::EnumeratorAndMember: return "an enumerator and a member of its class cannot share one name";
         case DiagCode::DeletedOverride: return "a deleted function and a function that is not cannot override one another";
         case DiagCode::DestructorName: return "a destructor is named after its class";

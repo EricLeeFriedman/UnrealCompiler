@@ -5540,6 +5540,7 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     // (On the scratch arena: too big for the stack the evaluator's calls nest on. Its arrays
     // are filled as they are counted.)
     Temp temp = temp_begin(&s->scratch);
+    const Candidate* const list = set->list.data;
     Associated& assoc = *push_struct<Associated>(&s->scratch);
     assoc.class_count = 0;
     assoc.scope_count = 0;
@@ -5620,7 +5621,8 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     }
     set->phase = 0;
     set->friend_classes = nullptr;
-    temp_end(temp);
+    // (Not where the list of candidates grew: it is above `temp` then, and lives until the caller is done with the set.)
+    if (set->list.data == list) temp_end(temp);
 }
 
 // The members named `name` of the class `object` is.
@@ -6810,6 +6812,32 @@ static bool declares_assignment_from(Sema* s, QualType self, QualType param) {
     return false;
 }
 
+// Whether class `self` declares a copy or move assignment whose requires-clause does not hold: it is given none all the same, though
+// that one takes nothing, "C& operator=(const C&) requires (N != 3);".
+static bool declares_refused_assignment(Sema* s, QualType self) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, self);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why) || p->decls.data[def].own_scope == 0) return false;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* found = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || !has_trailing_requires(s, x)) continue;
+        // (One that takes another type, "operator=(int)", leaves the class what it is given.)
+        const QualType type = decl_type(s, x, env);
+        const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        if (ft.kind != TypeKind::Function || ft.c != 1) continue;
+        const QualType param = s->type_lists.data[ft.b];
+        const Type taken = canonical_type(s, param);
+        const QualType of = taken.kind == TypeKind::LValueRef || taken.kind == TypeKind::RValueRef ? taken.a : param;
+        if ((canonical(s, of) & ~kQualMask) == (canonical(s, self) & ~kQualMask) && trailing_clause_holds(s, x, env) == 0) return true;
+    }
+    return false;
+}
+
 // "a = b" of a class that declares operator= but not its copy or move assignment, or none where a base does: what is weighed
 // is what the class declares and the assignments it is given, a base's being hidden by those, [class.copy.assign]. `*told`
 // is Nothing for any other class, and where that is not told. `operands[0]` is of the class.
@@ -6826,6 +6854,12 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     bool templates = false;
     BroughtBases brought = {};
     const bool list = operands[1].is_list && !outside;
+    if (c.kind == TypeKind::Record && !operands[1].is_list && operands[1].type != 0 && !is_unresolved(s, operands[1].type) && operands[1].address_set == 0 && declares_refused_assignment(s, self) &&
+        resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false).kind == Overload::None) {
+        out.kind = Overload::None;
+        *told = AssignmentTold::Refusal;
+        return out;
+    }
     if (c.kind != TypeKind::Record || (!list && (operands[1].type == 0 || is_unresolved(s, operands[1].type) || operands[1].is_list)) || operands[1].address_set != 0 ||
         (qt_quals(canonical(s, operands[0].type)) & kQualVolatile) || !weighs_given_assignments(s, self, &can_move, &templates, &brought)) {
         return out;

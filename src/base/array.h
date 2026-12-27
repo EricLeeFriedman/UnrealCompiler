@@ -53,6 +53,7 @@ struct Array {
     // Appends a copy of `value`; returns its index. `value` may refer to an element of this
     // array: growth never overwrites the old storage, so the reference stays readable.
     u32 push(const T& value) {
+        assert_storage_held();
         if (count == capacity) [[unlikely]] grow_to_fit(1);
         data[count] = value;
         return count++;
@@ -60,6 +61,7 @@ struct Array {
 
     // Appends `n` uninitialised elements; returns a pointer to the first.
     T* push_n(u32 n) {
+        assert_storage_held();
         if (n > capacity - count) [[unlikely]] grow_to_fit(n);
         T* first = data + count;
         count += n;
@@ -105,6 +107,12 @@ struct Array {
     }
 
    private:
+    // Debug builds stop where the array is added to after its storage went back to the arena: it grew
+    // between a temp_begin and temp_end that are inside its own life.
+    void assert_storage_held() const {
+        UC_ASSERT(capacity == 0 || arena == nullptr || reinterpret_cast<const u8*>(data + capacity) <= arena->base + arena->pos);
+    }
+
     void grow_to_fit(u32 extra) {
         UC_CHECK(arena != nullptr);
         u64 needed = u64{count} + extra;

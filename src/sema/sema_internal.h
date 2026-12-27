@@ -885,6 +885,7 @@ void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst);
 // not known.
 Expr body_expr(Typer* t, u32 node);
 void report_discarded_object(Typer* t, u32 node);
+void report_written_conversion(Typer* t, QualType type, u32 value_node, bool returned);
 // Whether the list in braces at `list` holds an object of class `type` alone, "{a}", which a std::initializer_list is a copy of.
 bool body_list_of_itself(Typer* t, u32 list, QualType type);
 // Whether "return x;" at `node`, x typed as `value`, moves from x.

@@ -1297,7 +1297,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::InlineInBlock: return "a function declared in a block cannot be inline";
         case DiagCode::JumpBypassesVariable: return "a goto jumps past the declaration of a variable that is initialized or has a non-trivial constructor or destructor";
         case DiagCode::DefaultArgumentUsesParameter: return "a default argument names a parameter of its function";
-        case DiagCode::DecrementOfBool: return "a bool is decremented";
+        case DiagCode::DecrementOfBool: return "a bool is incremented or decremented";
         case DiagCode::StringTooLong: return "a string does not fit the array it initializes";
         case DiagCode::OperatorNeedsClassParameter: return "an operator function needs a parameter of class or enumeration type";
         case DiagCode::DeclaresNothing: return "a declaration that declares nothing";

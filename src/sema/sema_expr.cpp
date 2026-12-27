@@ -7952,6 +7952,15 @@ static bool report_base_access(Typer* t, u32 tok, Entity derived, Entity base) {
 
 }  // namespace
 
+namespace {
+void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node, bool direct, bool returned);
+}  // namespace
+
+// "T x = e;" or "return e;" in a template, where neither depends on a parameter.
+void report_written_conversion(Typer* t, QualType type, u32 value_node, bool returned) {
+    report_invalid_conversion(t->s, t, type, value_node, false, returned);
+}
+
 // An object of a class that an expression statement makes and leaves there: it is destroyed.
 void report_discarded_object(Typer* t, u32 node) {
     const Parser* p = t->s->p;
@@ -8131,7 +8140,13 @@ static void report_member_of_non_class(Typer* t, const Node& n, u32 depth) {
     if (object.type == 0 || is_unresolved(s, object.type)) return;
     const bool arrow = n.op == static_cast<u16>(Tok::Arrow);
     const Type c = canonical_type(s, arrow ? decayed(s, object) : object.type);
-    const bool number = (c.kind == TypeKind::Builtin && is_arithmetic(c)) || c.kind == TypeKind::Enum;
+    bool number = (c.kind == TypeKind::Builtin && is_arithmetic(c)) || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr);
+    // ("p->y" of a pointer to what has no members, and "->" of a pointer to a member.)
+    if (arrow && c.kind == TypeKind::MemberPointer) number = true;
+    if (arrow && c.kind == TypeKind::Pointer && !is_unresolved(s, c.a)) {
+        const TypeKind to = canonical_type(s, c.a).kind;
+        number = to == TypeKind::Builtin || to == TypeKind::Pointer || to == TypeKind::Enum || to == TypeKind::MemberPointer || to == TypeKind::Function || to == TypeKind::Array;
+    }
     if (number || (!arrow && (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array || c.kind == TypeKind::MemberPointer))) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberOfNonClass);
     }
@@ -8389,7 +8404,7 @@ static void report_no_range(Typer* t, const RangeFor& r) {
     bool none = c.kind == TypeKind::Builtin && c.builtin != Builtin::Void;
     StrId id = {};
     const bool free_begin = strtab_find(&p->pp->session->idents, str_lit("begin"), &id) && sema_name_is_declared(s, id.value) && !sema_name_only_in_classes(s, id.value);
-    if (c.kind == TypeKind::Pointer) none = !free_begin;
+    if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer) none = !free_begin;
     // (Or an instance of a class template, one that is complete and depends on nothing.)
     const bool instance = c.kind == TypeKind::Record && c.d != 0 && !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw)) && class_defined(s, c.a, c.d);
     if (c.kind == TypeKind::Record && c.a != 0 && (instance || (c.d == 0 && !decl_is_dependent(s, c.a) && !never_defined_class(s, r.over.type)))) {
@@ -9825,6 +9840,13 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
 }
 
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth);
+// What can never be called: a number, a pointer to a member, a pointer to what is no function, an array.
+static bool certainly_no_function(Sema* s, const Type& c) {
+    if (c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Array || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) return true;
+    if (c.kind != TypeKind::Pointer || is_unresolved(s, c.a)) return false;
+    const TypeKind to = canonical_type(s, c.a).kind;
+    return to == TypeKind::Builtin || to == TypeKind::Pointer || to == TypeKind::Record || to == TypeKind::Enum;
+}
 
 // Whether no function template goes by the name of functions `fns` where they are declared.
 static bool functions_alone(Sema* s, const u32* fns, u32 count) {
@@ -10270,7 +10292,7 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         const Expr value = type_expr(t, through, depth + 1);
         if (value.type != 0 && !is_unresolved(t->s, value.type)) {
             const Type c = canonical_type(t->s, value.type);
-            if (c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::NotCallable);
+            if (certainly_no_function(t->s, c)) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::NotCallable);
         }
     }
     // ("v.x()" of a data member that is a number. Not "v.operator=(...)", which is there though no declaration is.)
@@ -10278,7 +10300,7 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         const Expr value = type_expr(t, through, depth + 1);
         if (value.type != 0 && !is_unresolved(t->s, value.type) && value.category != kPrvalue) {
             const Type c = canonical_type(t->s, value.type);
-            if (c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::NotCallable);
+            if (certainly_no_function(t->s, c)) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::NotCallable);
         }
     }
     // (The result by value must be of a complete class, [expr.call]; not asked inside decltype.)
@@ -13223,59 +13245,139 @@ static void report_invalid_operands(Typer* t, Tok op, const Expr* operands, u32 
     sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
 }
 
-// A binary operator on numbers and pointers that the language gives no meaning, by the kinds of
+// The kinds of operand the built-in binary operators tell apart. 0: one they are not judged by.
+enum class Scalar : u8 { None, Integer, Floating, Object, Void, Function, Nullptr, Member };
+
+static Scalar scalar_kind(Typer* t, const Expr& operand) {
+    Sema* s = t->s;
+    if (operand.type == 0 || is_unresolved(s, operand.type)) return Scalar::None;
+    const Type c = canonical_type(s, operand.type);
+    if (c.kind == TypeKind::Function) return Scalar::Function;
+    if (c.kind == TypeKind::MemberPointer) return Scalar::Member;
+    // (An array is the pointer to its first element: "a" + "b".)
+    if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array) {
+        if (is_unresolved(s, c.a)) return Scalar::None;
+        const Type to = canonical_type(s, c.a);
+        // (In a template, a pointer to what may depend on a parameter is not told.)
+        if (t->in_template && to.kind != TypeKind::Builtin) return Scalar::None;
+        if (to.kind == TypeKind::Function) return Scalar::Function;
+        return to.kind == TypeKind::Builtin && to.builtin == Builtin::Void ? Scalar::Void : Scalar::Object;
+    }
+    if (c.kind != TypeKind::Builtin) return Scalar::None;
+    if (builtin_is_integer(c.builtin)) return Scalar::Integer;
+    if (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble) return Scalar::Floating;
+    return c.builtin == Builtin::NullPtr ? Scalar::Nullptr : Scalar::None;
+}
+
+// A pointer type with no qualifiers at any level: what two compared or subtracted pointers must share.
+static QualType bare_type(Sema* s, QualType type, u32 depth) {
+    const QualType plain = canonical(s, type) & ~kQualMask;
+    const Type c = canonical_type(s, plain);
+    if (depth > 8) return plain;
+    if (c.kind == TypeKind::Array) return type_pointer(s, bare_type(s, c.a, depth + 1));
+    if (c.kind == TypeKind::Pointer) return type_pointer(s, bare_type(s, c.a, depth + 1));
+    if (c.kind == TypeKind::Function) return type_without_noexcept(s, plain);
+    return plain;
+}
+
+// Whether two pointers, or two pointers to members, may be compared: of one type but for qualifiers, or of a class and its base.
+static bool pointers_meet(Sema* s, QualType a, QualType b) {
+    const QualType one = bare_type(s, a, 0);
+    const QualType two = bare_type(s, b, 0);
+    if (one == two) return true;
+    const Type x = canonical_type(s, one);
+    const Type y = canonical_type(s, two);
+    if (x.kind != y.kind || (x.kind != TypeKind::Pointer && x.kind != TypeKind::MemberPointer)) return true;
+    const QualType left = x.kind == TypeKind::Pointer ? x.a : x.b;
+    const QualType right = x.kind == TypeKind::Pointer ? y.a : y.b;
+    if (x.kind == TypeKind::MemberPointer && canonical(s, x.a) != canonical(s, y.a)) return false;
+    const Type l = canonical_type(s, left);
+    const Type r = canonical_type(s, right);
+    if (l.kind != TypeKind::Record || r.kind != TypeKind::Record) return false;
+    if ((canonical(s, left) & ~kQualMask) == (canonical(s, right) & ~kQualMask)) return true;
+    bool found = false;
+    Why why = Why::None;
+    // (Not told of a class that is not defined, or where the walk gives up.)
+    if (!is_base_of(s, Entity{l.a, l.d}, Entity{r.a, r.d}, &found, &why, 0) || found) return true;
+    return !is_base_of(s, Entity{r.a, r.d}, Entity{l.a, l.d}, &found, &why, 0) || found;
+}
+
+// A binary operator on numbers and pointers that the language gives no meaning, by the types of
 // the operands alone: "%", a shift, "&", "|" or "^" with a floating or pointer operand; "*" or
-// "/" with a pointer; "+" of two pointers or a pointer and a float; "-" of a number and a pointer.
-// Not where it is only judged; and only with operands of plain number types and pointers to
-// them (not an enumeration, class, nullptr or vector, nor what depends on a template parameter).
+// "/" with a pointer; "+" of two pointers or a pointer and a float; "-" of a number and a pointer;
+// comparisons of pointers of unrelated types; arithmetic on nullptr or a pointer to a member.
+// Not where it is only judged; and not with an enumeration, class or vector, nor what depends on
+// a template parameter.
 static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 count) {
     Sema* s = t->s;
     if (count != 2 || t->op_tok == 0 || t->judging || s->unevaluated != 0) return;
-    // kinds: 1 integer, 2 floating, 3 pointer
-    u32 kind[2] = {0, 0};
-    for (u32 i = 0; i < 2; ++i) {
-        if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) return;
-        const Type c = canonical_type(s, operands[i].type);
-        // (An array is the pointer to its first element: "a" + "b".)
-        if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array) {
-            // (To a number alone: in a template, a pointer to what depends on a parameter is not told.)
-            const Type to = canonical_type(s, c.a);
-            if ((to.kind != TypeKind::Builtin && !pointer_without_steps(s, operands[i].type)) || is_unresolved(s, c.a)) return;
-            kind[i] = 3;
-        } else if (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)) {
-            kind[i] = 1;
-        } else if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble)) {
-            kind[i] = 2;
-        } else {
-            return;
-        }
-    }
+    const Scalar a = scalar_kind(t, operands[0]);
+    const Scalar b = scalar_kind(t, operands[1]);
+    if (a == Scalar::None || b == Scalar::None) return;
+    const auto number = [](Scalar k) { return k == Scalar::Integer || k == Scalar::Floating; };
+    const auto address = [](Scalar k) { return k == Scalar::Object || k == Scalar::Void || k == Scalar::Function; };
+    const auto apart = [](Scalar k) { return k == Scalar::Nullptr || k == Scalar::Member; };
     bool bad = false;
     switch (op) {
         case Tok::Percent: case Tok::LessLess: case Tok::GreaterGreater: case Tok::Amp: case Tok::Pipe: case Tok::Caret:
         case Tok::PercentEqual: case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: case Tok::AmpEqual: case Tok::PipeEqual: case Tok::CaretEqual:
-            bad = kind[0] != 1 || kind[1] != 1;
+            bad = a != Scalar::Integer || b != Scalar::Integer;
             break;
         case Tok::Star: case Tok::Slash: case Tok::StarEqual: case Tok::SlashEqual:
-            bad = kind[0] == 3 || kind[1] == 3;
+            bad = !number(a) || !number(b);
             break;
-        case Tok::Plus: case Tok::PlusEqual:
-            bad = (kind[0] == 3 && kind[1] != 1) || (kind[1] == 3 && kind[0] != 1);
+        case Tok::Plus:
+            bad = apart(a) || apart(b) || (address(a) && (a != Scalar::Object || b != Scalar::Integer)) || (address(b) && (b != Scalar::Object || a != Scalar::Integer));
             break;
-        case Tok::Minus: case Tok::MinusEqual:
-            bad = (kind[1] == 3 && kind[0] != 3) || (kind[0] == 3 && kind[1] == 2);
+        case Tok::PlusEqual:
+        case Tok::MinusEqual:
+            bad = apart(a) || apart(b) || (address(a) ? a != Scalar::Object || b != Scalar::Integer : !number(b));
             break;
-        case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual:
-            // A pointer with an integer that is not a null pointer constant (C++: an error; C only warns).
-            bad = !s->p->lang_c && ((kind[0] == 3 && kind[1] == 1 && !operands[1].is_null) || (kind[1] == 3 && kind[0] == 1 && !operands[0].is_null));
+        case Tok::Minus:
+            bad = apart(a) || apart(b) || (address(b) && (a != Scalar::Object || b != Scalar::Object || bare_type(s, operands[0].type, 0) != bare_type(s, operands[1].type, 0))) ||
+                  (address(a) && !address(b) && (a != Scalar::Object || b != Scalar::Integer));
             break;
+        case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual: {
+            // (C++: errors. C only warns.)
+            if (s->p->lang_c) return;
+            const bool equality = op == Tok::EqualEqual || op == Tok::ExclaimEqual;
+            if (number(a) && number(b)) return;
+            if (apart(a) || apart(b)) {
+                if (!equality) {
+                    bad = true;
+                } else if (a == Scalar::Member || b == Scalar::Member) {
+                    const Scalar other = a == Scalar::Member ? b : a;
+                    if (other == Scalar::Member) bad = !pointers_meet(s, operands[0].type, operands[1].type);
+                    else bad = other != Scalar::Nullptr && !operands[a == Scalar::Member ? 1 : 0].is_null;
+                } else {
+                    const Scalar other = a == Scalar::Nullptr ? b : a;
+                    bad = other != Scalar::Nullptr && !address(other) && !operands[a == Scalar::Nullptr ? 1 : 0].is_null;
+                }
+            } else if (address(a) && address(b)) {
+                // (MSVC compares "void*" with a pointer to a function too.)
+                const bool voids = a == Scalar::Void || b == Scalar::Void;
+                bad = !voids && (a != b || !pointers_meet(s, operands[0].type, operands[1].type));
+            } else {
+                // A pointer with a number that is not a null pointer constant.
+                const Expr& other = address(a) ? operands[1] : operands[0];
+                bad = !other.is_null;
+            }
+            break;
+        }
         default: break;
     }
     const bool steps = op == Tok::Plus || op == Tok::PlusEqual || op == Tok::Minus || op == Tok::MinusEqual;
     bad = bad || (steps && (pointer_without_steps(s, operands[0].type) || pointer_without_steps(s, operands[1].type)));
+    // ("b += p" of a bool and a pointer: the sum, a pointer, becomes a bool.)
+    if (bad && op == Tok::PlusEqual && b == Scalar::Object && canonical_type(s, operands[0].type).kind == TypeKind::Builtin && canonical_type(s, operands[0].type).builtin == Builtin::Bool) bad = false;
     if (bad) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
 }
 
+// "a[b]" that the built-in operator does not take.
+static void report_subscript(Typer* t, u32 tok) {
+    Sema* s = t->s;
+    if (!t->judging && s->unevaluated == 0 && !s->p->lang_c) sema_report(s, tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+}
 
 // Whether an expression here is checked for its own errors: not one judged to see whether it is
 // valid, nor in a template or an operand that is not evaluated.
@@ -13386,7 +13488,8 @@ static void report_class_not_made(Typer* t, QualType to, u32 value_node, const E
         bool is_base = false;
         Why why = Why::None;
         if (!is_base_of(s, Entity{c.a, c.d}, Entity{from.a, from.d}, &is_base, &why, 0) || is_base) return;
-    } else if (from.kind != TypeKind::Pointer && from.kind != TypeKind::Array && from.kind != TypeKind::Enum && from.kind != TypeKind::Function && from.kind != TypeKind::Closure && !(from.kind == TypeKind::Builtin && from.builtin != Builtin::Void)) {
+    } else if (from.kind != TypeKind::Pointer && from.kind != TypeKind::MemberPointer && from.kind != TypeKind::Array && from.kind != TypeKind::Enum && from.kind != TypeKind::Function && from.kind != TypeKind::Closure &&
+               from.kind != TypeKind::Builtin) {
         return;
     }
     if (expr_converts(s, value, canonical(s, to) & ~kQualMask) != 0) return report_converted_by_deleted(t, s->p->nodes.data[value_node].tok, value, to);
@@ -14149,26 +14252,34 @@ static void report_no_step(Typer* t, const Node& n, const Expr& operand) {
     Sema* s = t->s;
     if (s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0 || operand.type == 0 || is_unresolved(s, operand.type)) return;
     const Type c = canonical_type(s, operand.type);
-    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool && static_cast<Tok>(n.op) == Tok::MinusMinus) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DecrementOfBool);
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DecrementOfBool);
+    if (c.kind == TypeKind::MemberPointer || (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
     if (pointer_without_steps(s, operand.type)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
 }
 
 // "~" of a floating-point number or a pointer, "-" of a pointer, and "*" of a number: errors (clang's "invalid argument type to unary expression").
 static void report_invalid_unary_operand(Typer* t, const Node& n, Tok op, const Expr& operand) {
     Sema* s = t->s;
-    if ((op != Tok::Tilde && op != Tok::Minus && op != Tok::Star) || t->judging || s->unevaluated != 0 || operand.type == 0) return;
+    if ((op != Tok::Tilde && op != Tok::Minus && op != Tok::Star && op != Tok::Plus) || t->judging || s->unevaluated != 0 || operand.type == 0) return;
     const Type c = canonical_type(s, operand.type);
+    // ("-nullptr", "~&C::m", "*nullptr": nothing is built in for these.)
+    if (!s->p->lang_c && (c.kind == TypeKind::MemberPointer || (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr))) {
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+        return;
+    }
+    if (op == Tok::Plus) return;
     if (op == Tok::Star) {
         // (A number has nothing to point at.)
         const bool number = c.kind == TypeKind::Builtin && (builtin_is_integer(c.builtin) || c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble);
         // ("*p" of a "void*" too, in code as written.)
         const bool of_void = c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Builtin && canonical_type(s, c.a).builtin == Builtin::Void;
-        if (number || (of_void && !t->in_template && t->body_inst == 0 && !s->p->lang_c)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+        if (number || (c.kind == TypeKind::Enum && !s->p->lang_c) || (of_void && !t->in_template && t->body_inst == 0 && !s->p->lang_c)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
         return;
     }
     if (c.kind != TypeKind::Pointer && is_unresolved(s, operand.type)) return;
     bool floating = c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble);
-    if (c.kind == TypeKind::Pointer || (floating && op == Tok::Tilde)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+    // (An array is the pointer to its first element.)
+    if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array || (floating && op == Tok::Tilde)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
 }
 
 Expr unary_expr(Typer* t, const Node& n, u32 depth) {
@@ -15461,7 +15572,9 @@ static bool said_as_deleted_copy(Typer* t, QualType type, u32 node) {
 
 void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node, bool direct = false, bool returned = false) {
     const Parser* p = s->p;
-    if (value_node == 0 || t->in_template || t->judging || s->unevaluated != 0) return;
+    if (value_node == 0 || t->judging || s->unevaluated != 0) return;
+    // (In a template where neither the type nor the value depends on a parameter.)
+    if (t->in_template && (p->lang_c || type == 0 || is_unresolved(s, type) || !depends_on_nothing(s, type, 0) || !settled_value(t, value_node, 0))) return;
     const Type to = canonical_type(s, type);
     if (to.kind == TypeKind::Record && p->nodes.data[value_node].next == 0 && said_as_deleted_copy(t, type, value_node)) return;
     if (p->nodes.data[value_node].kind != NodeKind::InitList && (no_function_fits(t, type, value_node) || no_member_fits(t, type, value_node))) {
@@ -15532,9 +15645,11 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     if (to_enum || to_reference) {
         // (A class that may be converted to it, a function whose overload the type chooses and an array are left alone.)
         const bool number = from.kind == TypeKind::Builtin && from.builtin != Builtin::Void;
-        if (to_enum && !number && from.kind != TypeKind::Enum && from.kind != TypeKind::Pointer) return;
+        // (What no conversion makes an enumeration or a number of: a pointer of any kind, an array, "f()" of a void f.)
+        const bool other = from.kind == TypeKind::Pointer || from.kind == TypeKind::MemberPointer || from.kind == TypeKind::Array || from.kind == TypeKind::Builtin;
+        if (to_enum && !number && from.kind != TypeKind::Enum && !other) return;
         if (to_reference) {
-            if (!number && from.kind != TypeKind::Enum && from.kind != TypeKind::Record) return;
+            if (!number && from.kind != TypeKind::Enum && from.kind != TypeKind::Record && !other) return;
             const Type bound = canonical_type(s, to.a);
             if (bound.kind == TypeKind::Function || bound.kind == TypeKind::Array || (from.kind == TypeKind::Record && bound.kind != TypeKind::Record)) return;
         }
@@ -15562,6 +15677,8 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     if (!p->lang_c && to_number && to.builtin != Builtin::Bool && to.builtin != Builtin::NullPtr && from.kind == TypeKind::Builtin && from.builtin == Builtin::NullPtr) {
         return sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
     }
+    // ("bool b(p);" and "bool b{p};" of a std::nullptr_t: direct-initialization makes it false.)
+    if (direct && !p->lang_c && to_number && to.builtin == Builtin::Bool && from.kind == TypeKind::Builtin && from.builtin == Builtin::NullPtr) return;
     // "bool b = nullptr;" is no conversion a copy-initialization has ([conv.bool]: direct-initialization only).
     if (value.is_null && !(to_number && to.builtin == Builtin::Bool && from.kind == TypeKind::Builtin && from.builtin == Builtin::NullPtr && !direct && !p->lang_c)) return;
     // ("int j(a);" may use an explicit conversion function of a class, which "=" may not.)
@@ -20400,7 +20517,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 Expr converted = {};
                 const Expr pair[2] = {object, index};
                 const bool tied = canonical_type(s, object.type).kind != TypeKind::Vector && report_ambiguous_operand(t, n.tok, Tok::LSquare, pair, 2);
-                if (tied || class_operand_conversion(s, index, false, &converted, operand_wanted(s, Tok::LSquare, index, object, false)) != 1) return unknown();
+                const int gives = tied ? -1 : class_operand_conversion(s, index, false, &converted, operand_wanted(s, Tok::LSquare, index, object, false));
+                Expr any = {};
+                if (gives == 0 && scalar_kind(t, object) != Scalar::None && class_operand_conversion(s, index, false, &any, OperandWanted{0, true, false}) == 0) report_subscript(t, n.tok);
+                if (gives != 1) return unknown();
                 index = converted;
             }
             if (index.type == 0) return unknown();
@@ -20417,7 +20537,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 index = swap;
             }
             const Type pc = canonical_type(s, decayed(s, object));
-            if (pc.kind != TypeKind::Pointer || promoted(s, index) == Builtin::None || is_floating(promoted(s, index))) return unknown();
+            if (pc.kind != TypeKind::Pointer || promoted(s, index) == Builtin::None || is_floating(promoted(s, index))) {
+                // ("p[1.5]", "p[q]", "n[n]": the built-in one takes a pointer to an object and an integer.)
+                if (scalar_kind(t, object) != Scalar::None && scalar_kind(t, index) != Scalar::None) report_subscript(t, n.tok);
+                return unknown();
+            }
+            const Scalar indexed = scalar_kind(t, object);
+            if (indexed == Scalar::Void || indexed == Scalar::Function) report_subscript(t, n.tok);
             if (t->judging && canonical_type(s, pc.a).kind == TypeKind::Record) {
                 // (A pointer to a class that is not defined has no element to name: not valid,
                 // SFINAE's "decltype(p[n])".)
@@ -20737,6 +20863,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     if (class_conversion_several(s, object)) sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
                     const Type c = canonical_type(s, object.type);
                     if ((c.kind == TypeKind::Builtin && (is_arithmetic(c) || c.builtin == Builtin::NullPtr)) || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Function ||
+                        (c.kind == TypeKind::Pointer && !is_unresolved(s, c.a) && canonical_type(s, c.a).kind == TypeKind::Function) ||
                         (c.kind == TypeKind::Record && class_converts_to_nothing(s, c))) {
                         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotDeletable);
                     }

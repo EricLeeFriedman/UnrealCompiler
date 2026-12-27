@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 r"""Records the LLVM module generated for each case in tests/ir/cases: <name>.case gets <name>.ll.
 
-    python tools/ir/gen_ir_cases.py --ucc-frontend build/release/bin/ucc-frontend.exe [--only <name>]
+    python tools/ir/gen_ir_cases.py --jcc-frontend build/release/bin/jcc-frontend.exe [--only <name>]
 
 A case is a file of its own, so that changes adding cases at the same time do not conflict. Only
 modules that changed are written. --only checks just the cases whose file name has that in it.
 
 Every case defines `int run()`. It is checked by running it: clang compiles the case itself
 and a main that prints what run() returns, and that is what the answer should be. Then
-`ucc-frontend --ir` writes the case's module, clang compiles that module in place of the case,
+`jcc-frontend --ir` writes the case's module, clang compiles that module in place of the case,
 once without optimization and once with (-O2), and both programs must print the same number.
 So what is recorded is IR that LLVM accepts and that computes what clang's own does.
 
@@ -33,11 +33,11 @@ C++20 does not have: "m[i, j]", and one in "_in_cpp17" is C++17 (main17.cpp), fo
 no "a == b" is taken as "b == a" there.
 
 Off Windows (a Linux cloud container, say) both programs are built for the host instead: see
-retarget(). The modules ucc-frontend writes are the same on every host, so the files written are too.
+retarget(). The modules jcc-frontend writes are the same on every host, so the files written are too.
 A few cases cannot match there (HOST_DIFFERENCES, and more with a clang other than the pinned
 20: OTHER_CLANG_DIFFERENCES); Windows still checks those in full.
 
-    python3 tools/ir/gen_ir_cases.py --ucc-frontend build/release/bin/ucc-frontend --clang <llvm 20>/bin/clang++
+    python3 tools/ir/gen_ir_cases.py --jcc-frontend build/release/bin/jcc-frontend --clang <llvm 20>/bin/clang++
 """
 import argparse
 import os
@@ -375,7 +375,7 @@ def build_and_run(clang, folder, source, exe, optimize):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--ucc-frontend", "--sema-dump", required=True)
+    parser.add_argument("--jcc-frontend", "--sema-dump", required=True)
     parser.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang++.exe" if os.name == "nt" else "clang++")
     parser.add_argument("--cases", default=os.path.join(HERE, "..", "..", "tests", "ir", "cases"))
     parser.add_argument("--only", action="append", default=[], help="only the cases whose file name has this in it")
@@ -410,9 +410,9 @@ def main():
                 f.write(f"cwd {folder}\nmain {main_file}\npredefines {os.path.join(folder, 'predefines.h')}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n")
             with open(jobs, "w", encoding="utf-8", newline="\n") as f:
                 f.write(f"{job}\t{ours_path}\n")
-            ran = subprocess.run([os.path.abspath(args.ucc_frontend), "--jobs", jobs, "--ir", "--no-debug-info"], capture_output=True)
+            ran = subprocess.run([os.path.abspath(args.jcc_frontend), "--jobs", jobs, "--ir", "--no-debug-info"], capture_output=True)
             if ran.returncode != 0:
-                sys.exit(f"case {case['name']}: ucc-frontend failed:\n{ran.stdout.decode(errors='replace')}{ran.stderr.decode(errors='replace')}")
+                sys.exit(f"case {case['name']}: jcc-frontend failed:\n{ran.stdout.decode(errors='replace')}{ran.stderr.decode(errors='replace')}")
             case["expected"] = open(ours_path + ".ll", encoding="utf-8").read()
             functions += case["expected"].count("\ndefine ")
             left_out = [line for line in case["expected"].split("\n") if line.startswith("; not generated")]

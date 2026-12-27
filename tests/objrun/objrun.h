@@ -1,4 +1,4 @@
-// ucc-objrun: what the loader (objrun.cpp) and the stand-in C runtime (objrun_runtime.cpp) share.
+// jcc-objrun: what the loader (objrun.cpp) and the stand-in C runtime (objrun_runtime.cpp) share.
 #pragma once
 
 #include "base/core.h"

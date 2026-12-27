@@ -6,15 +6,15 @@ by our frontend and LLVM, every module is linked with the build's own lld-link c
 editor that comes out starts and runs tests.
 
   plan   From UBT's actions for the build (tools/sema/compile_suite.py export writes them: the non-unity
-         BlankCpp editor build, clang-cl), a plan for ucc-build: each clang-cl compile of a .cpp
-         or .c file becomes two actions, our frontend (ucc-frontend --ir, from a job file written as
+         BlankCpp editor build, clang-cl), a plan for jcc-build: each clang-cl compile of a .cpp
+         or .c file becomes two actions, our frontend (jcc-frontend --ir, from a job file written as
          compile_suite.py jobs writes them) and LLVM (clang -c on the module, at the build's own
          optimisation level), writing the object UBT expects where it expects it. Everything else
          runs as UBT wrote it: the precompiled headers (their objects hold what the prefix
          exports), resources and every link. plan.json, and plan-summary.json with how many
          compiles are ours.
-  build  ucc-build runs the plan. The engine's binaries are overwritten, as a build would. Writes
-         build.json: ucc-build's exit code, the time, and the first error lines.
+  build  jcc-build runs the plan. The engine's binaries are overwritten, as a build would. Writes
+         build.json: jcc-build's exit code, the time, and the first error lines.
   check  Runs the editor that was built: it starts with no window and quits
          (-nullrhi -unattended -ExecCmds=QUIT_EDITOR: the editor has no "Quit" command, only
          UGameEngine does), then runs the automation tests named by --tests
@@ -43,7 +43,7 @@ Under --incremental a link without a profile has no wave (its modules are compar
 --pch (plan; off by default, being measured): the frontends start from shared images of their
 PCH headers, as clang-cl's start from UBT's PCHs. Compiles whose first forced include (the PCH
 header), predefined macros, packing, date and time match share an image key (as MSVC's /Yu checks
-a PCH); for each key with at least PCH_MIN_JOBS of them, an image action (ucc-frontend --pch-out
+a PCH); for each key with at least PCH_MIN_JOBS of them, an image action (jcc-frontend --pch-out
 --prefix-includes 1, from the key's first job) runs after that job's prerequisites, and those
 frontends wait on it and read it (--pch). The rest of each compile's forced includes (its module's
 Definitions.h) is read after the image, with the compile's own include directories. Images are
@@ -237,7 +237,7 @@ def image_key(job_file: Path) -> Any:
     return (fields.get("cwd"), fields.get("predefines"), fields.get("pack"), fields.get("date"), fields.get("time"), first)
 
 
-def plan_images(out: List[Dict[str, Any]], ours: List[Dict[str, Any]], work: Path, ucc_frontend: str, next_id: int) -> List[Dict[str, Any]]:
+def plan_images(out: List[Dict[str, Any]], ours: List[Dict[str, Any]], work: Path, jcc_frontend: str, next_id: int) -> List[Dict[str, Any]]:
     """For --pch: an image action per key that at least PCH_MIN_JOBS of our compiles share, made
     from the key's first job after that job's prerequisites; those compiles' frontends wait on it
     and read it."""
@@ -257,7 +257,7 @@ def plan_images(out: List[Dict[str, Any]], ours: List[Dict[str, Any]], work: Pat
         listing = work / "pch" / f"{first['name']}.txt"
         listing.write_text(f"{work / 'jobs' / (first['name'] + '.job')}\t{work / 'pch' / first['name']}\n", encoding="utf-8", newline="\n")
         front = by_id[first["frontend"]]
-        out.append({"Id": next_id, "Type": "PchImage", "CommandPath": ucc_frontend,
+        out.append({"Id": next_id, "Type": "PchImage", "CommandPath": jcc_frontend,
                     "CommandArguments": subprocess.list2cmdline(["--jobs", str(listing), "--pch-out", str(image), "--prefix-includes", "1"]),
                     "WorkingDirectory": front.get("WorkingDirectory", str(work)), "PrerequisiteActions": list(front.get("PrerequisiteActions", [])),
                     "PrerequisiteItems": list(front.get("PrerequisiteItems", [])), "ProducedItems": [str(image)],
@@ -379,7 +379,7 @@ def stub_pchs(out: List[Dict[str, Any]], ours: List[Dict[str, Any]], work: Path)
     return stubs
 
 
-def plan_actions(actions: List[Dict[str, Any]], work: Path, ucc_frontend: str, clang: str, clang_cl: str = r"C:\Program Files\LLVM\bin\clang-cl.exe",
+def plan_actions(actions: List[Dict[str, Any]], work: Path, jcc_frontend: str, clang: str, clang_cl: str = r"C:\Program Files\LLVM\bin\clang-cl.exe",
                  debug_info: bool = False, write_job=compile_suite.write_job, share: bool = False,
                  share_declare_over: int = share_inline.DEFAULT_DECLARE_OVER, pch: bool = False, share_profile: bool = False,
                  share_min_modules: int = SHARE_MIN_MODULES, stub_pch: bool = False) -> Dict[str, Any]:
@@ -418,7 +418,7 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, ucc_frontend: str, c
         listing = jobs_dir / f"{name}.txt"
         listing.write_text(f"{job_file}\t{str(ll)[:-3]}\n", encoding="utf-8", newline="\n")
         front = dict(a)
-        front.update({"Id": next_id, "CommandPath": ucc_frontend, "CommandArguments": subprocess.list2cmdline(["--jobs", str(listing), "--ir", *([] if debug_info else ["--no-debug-info"]),
+        front.update({"Id": next_id, "CommandPath": jcc_frontend, "CommandArguments": subprocess.list2cmdline(["--jobs", str(listing), "--ir", *([] if debug_info else ["--no-debug-info"]),
                                                                                                     *(["--share-index"] if share else [])]),
                       "ProducedItems": [str(ll)], "StatusDescription": a.get("StatusDescription", name) + " (frontend)",
                       "bIsClangCompiler": False, "bProducesImportLibrary": False})
@@ -430,7 +430,7 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, ucc_frontend: str, c
         ours.append({"name": name, "object": obj, "frontend": next_id, "backend": a["Id"], "original": a})
         next_id += 1
     stubs = stub_pchs(out, ours, work) if stub_pch else []
-    images = plan_images(out, ours, work, ucc_frontend, next_id) if pch else []
+    images = plan_images(out, ours, work, jcc_frontend, next_id) if pch else []
     next_id += len(images)
     groups = share_groups(out, ours, share_min_modules) if share else []
     if groups:
@@ -489,10 +489,10 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, ucc_frontend: str, c
 
 def plan_with_package(actions: List[Dict[str, Any]], package: Path) -> List[Dict[str, Any]]:
     """The build as the package makes it (docs/packaging.md): every clang-cl compile, PCHs too, is
-    one ucc.exe with the same arguments. ucc.exe makes the object with the backend UCC_BACKEND names,
+    one jcc.exe with the same arguments. jcc.exe makes the object with the backend JCC_BACKEND names,
     and gives clang-cl what it cannot compile."""
-    ucc = str(package / "Win64" / "toolchain" / "bin" / "ucc.exe")
-    return [dict(a, CommandPath=ucc) if a.get("Type") == "Compile" and "clang-cl" in ntpath.basename(a.get("CommandPath", "")).lower() else a
+    jcc = str(package / "Win64" / "toolchain" / "bin" / "jcc.exe")
+    return [dict(a, CommandPath=jcc) if a.get("Type") == "Compile" and "clang-cl" in ntpath.basename(a.get("CommandPath", "")).lower() else a
             for a in actions]
 
 
@@ -504,10 +504,10 @@ def cmd_plan(args) -> int:
         work.mkdir(parents=True, exist_ok=True)
         (work / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
         compiles = sum(1 for a, b in zip(exported["Actions"], plan["Actions"]) if a is not b)
-        print(f"{compiles} compiles by the package's ucc.exe, {sum(1 for a in plan['Actions'] if a.get('Type') == 'Link')} links")
+        print(f"{compiles} compiles by the package's jcc.exe, {sum(1 for a in plan['Actions'] if a.get('Type') == 'Link')} links")
         return 0
     try:
-        planned = plan_actions(exported["Actions"], work, str(Path(args.ucc_frontend).resolve()), args.clang, args.clang_cl, args.debug_info,
+        planned = plan_actions(exported["Actions"], work, str(Path(args.jcc_frontend).resolve()), args.clang, args.clang_cl, args.debug_info,
                                share=args.share_inline or args.share_profile, share_declare_over=args.share_declare_over, pch=args.pch,
                                share_profile=args.share_profile, share_min_modules=args.share_min_modules, stub_pch=args.stub_pch)
     except PlanError as e:
@@ -557,11 +557,11 @@ def frontend_pass(actions: List[Dict[str, Any]], fronts: set) -> List[Dict[str, 
 
 
 def stop_slow_frontends(process: subprocess.Popen, limit: int) -> List[str]:
-    """Waits for the frontend pass, ending any ucc-frontend that has run longer than `limit` seconds
-    (ucc-build has no time limit of its own): its compile goes back to clang-cl. The job lists of
+    """Waits for the frontend pass, ending any jcc-frontend that has run longer than `limit` seconds
+    (jcc-build has no time limit of its own): its compile goes back to clang-cl. The job lists of
     those ended."""
     killed: List[str] = []
-    query = ("Get-CimInstance Win32_Process -Filter \"name='ucc-frontend.exe'\" | ForEach-Object { "
+    query = ("Get-CimInstance Win32_Process -Filter \"name='jcc-frontend.exe'\" | ForEach-Object { "
              "'{0} {1} {2}' -f $_.ProcessId, [int]((Get-Date) - $_.CreationDate).TotalSeconds, $_.CommandLine }")
     while process.poll() is None:
         time.sleep(30)
@@ -593,7 +593,7 @@ def backend_or_clang_cl(back: Dict[str, Any], original: Dict[str, Any]) -> Dict[
 
 
 def history_args(args) -> list:
-    """ucc-build's --history: schedule by the times of earlier runs and add this run's. Off by
+    """jcc-build's --history: schedule by the times of earlier runs and add this run's. Off by
     default, so a build is a first build. Both passes share one file; their actions differ."""
     return ["--history", str(Path(args.history))] if getattr(args, "history", None) else []
 
@@ -617,7 +617,7 @@ def cmd_build(args) -> int:
             front_plan = dict(plan)
             front_plan["Actions"] = frontend_pass(plan["Actions"], fronts)
             (work / "plan-frontend.json").write_text(json.dumps(front_plan), encoding="utf-8")
-            front = subprocess.Popen([args.ucc_build, "run", "--jobs", str(args.jobs), *history_args(args), "--report", str(front_report),
+            front = subprocess.Popen([args.jcc_build, "run", "--jobs", str(args.jobs), *history_args(args), "--report", str(front_report),
                                       str(work / "plan-frontend.json")])
             killed = stop_slow_frontends(front, args.frontend_timeout)
             if killed:
@@ -679,7 +679,7 @@ def cmd_build(args) -> int:
                   f"(our module is incomplete, or the frontend failed: {len(front_failed)})")
     report = work / "build-report.json"
     started = time.time()
-    r = subprocess.run([args.ucc_build, "run", "--jobs", str(args.jobs), *history_args(args), "--report", str(report), str(plan_path)],
+    r = subprocess.run([args.jcc_build, "run", "--jobs", str(args.jobs), *history_args(args), "--report", str(report), str(plan_path)],
                        capture_output=True, text=True, errors="replace")
     (work / "build.log").write_text(r.stdout + r.stderr, encoding="utf-8")
     # (Not the progress lines of files named "...Error...".)
@@ -696,7 +696,7 @@ def cmd_build(args) -> int:
         result["skipped"] = incremental.finish(prepared, built, work)
         print("incremental: " + ", ".join(f"{k} {v}" for k, v in result["skipped"].items()))
     (work / "build.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
-    print(f"ucc-build exit code {r.returncode} in {result['wall_s']} s; {len(failed)} error lines (build.log)")
+    print(f"jcc-build exit code {r.returncode} in {result['wall_s']} s; {len(failed)} error lines (build.log)")
     return 0 if r.returncode == 0 else 1
 
 
@@ -735,10 +735,10 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("plan")
     p.add_argument("--actions", default=str(REPO / "bench-results" / "compile-suite" / "actions.json"), help="UBT's actions (compile_suite.py export)")
-    p.add_argument("--ucc-frontend", "--sema-dump", default=str(REPO / "build" / "release" / "bin" / ("ucc-frontend.exe" if os.name == "nt" else "ucc-frontend")))
+    p.add_argument("--jcc-frontend", "--sema-dump", default=str(REPO / "build" / "release" / "bin" / ("jcc-frontend.exe" if os.name == "nt" else "jcc-frontend")))
     p.add_argument("--clang", default=r"C:\Program Files\LLVM\bin\clang.exe", help="the LLVM step (our module to an object)")
     p.add_argument("--clang-cl", default=r"C:\Program Files\LLVM\bin\clang-cl.exe", help="lists each compile's predefined macros")
-    p.add_argument("--package", metavar="DIR", help="every compile is one run of this package's ucc.exe (plan_with_package); the options below do not apply")
+    p.add_argument("--package", metavar="DIR", help="every compile is one run of this package's jcc.exe (plan_with_package); the options below do not apply")
     p.add_argument("--debug-info", action="store_true", help="modules with debug info (six times the disk)")
     p.add_argument("--share-inline", action="store_true", help="each DLL compiles its shared inline functions once (share_inline.py)")
     p.add_argument("--share-profile", action="store_true",
@@ -751,17 +751,17 @@ def main() -> int:
     p.add_argument("--share-declare-over", type=int, default=share_inline.DEFAULT_DECLARE_OVER, metavar="N",
                    help="with --share-inline: outside its owner, a shared function of N or more lines is only declared (0: never)")
     b = sub.add_parser("build")
-    b.add_argument("--ucc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "ucc-build.exe"))
+    b.add_argument("--jcc-build", default=str(REPO / "build" / "default" / "src" / "exec" / "Release" / "jcc-build.exe"))
     b.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
     b.add_argument("--fallback", action="store_true", help="clang-cl compiles a file where our module is incomplete")
     b.add_argument("--frontend-timeout", type=int, default=600, help="--fallback: seconds before a frontend run is stopped (0: never)")
     b.add_argument("--history", metavar="FILE",
-                   help="ucc-build schedules by the action times in FILE and adds this run's (default: none, a first build)")
+                   help="jcc-build schedules by the action times in FILE and adds this run's (default: none, a first build)")
     b.add_argument("--reuse-modules", action="store_true",
                    help="with --incremental or --fallback: keep the last frontend pass's modules (the frontend did not change)")
     b.add_argument("--incremental", action="store_true",
                    help="skip the LLVM steps and links whose inputs are byte-identical to the last round's (incremental.py)")
-    s_ = sub.add_parser("link-step", help="(run by ucc-build in a link's place under --incremental)")
+    s_ = sub.add_parser("link-step", help="(run by jcc-build in a link's place under --incremental)")
     s_.add_argument("name")
     c = sub.add_parser("check")
     c.add_argument("--engine", required=True, help="the engine checkout that was built")

@@ -1,13 +1,13 @@
 # Profiling a whole build
 
-Every C++ file of a build is compiled by its own `ucc.exe` process (or, with our own backend, by one of
-`ucc-build`'s [workers](build-scheduler.md#workers), which leave the same records), and LLVM by a `clang`
+Every C++ file of a build is compiled by its own `jcc.exe` process (or, with our own backend, by one of
+`jcc-build`'s [workers](build-scheduler.md#workers), which leave the same records), and LLVM by a `clang`
 process each of those starts. A build-wide profile is put together after the fact from two
 sources:
 
-- **Phase records.** With `UCC_PROFILE=1`, each compile our frontend takes writes where its
+- **Phase records.** With `JCC_PROFILE=1`, each compile our frontend takes writes where its
   time went (preprocess, parse, sema and IR, LLVM, ...) to a small file beside its object.
-  `ucc-build --profile` sets the variable for every compile it runs, collects the records after
+  `jcc-build --profile` sets the variable for every compile it runs, collects the records after
   the build and puts them into its `--report` file, beside each action's own wall and CPU time.
 - **Sampling.** The operating system's profiler records every process of the build at once:
   perf on Linux, Windows Performance Recorder (WPR) on Windows. The stacks of every process are
@@ -17,15 +17,15 @@ sources:
 `tools/profile/profile_build.py` does both in one command and turns them into a ranked report:
 
 ```
-python tools\profile\profile_build.py run --out build-profile -- build\release\bin\ucc-build.exe run --jobs 16 actions.json
-python tools\profile\profile_build.py run --sample --out build-profile -- ucc-build.exe ubt -- <UnrealBuildTool> <its arguments>
+python tools\profile\profile_build.py run --out build-profile -- build\release\bin\jcc-build.exe run --jobs 16 actions.json
+python tools\profile\profile_build.py run --sample --out build-profile -- jcc-build.exe ubt -- <UnrealBuildTool> <its arguments>
 ```
 
-It adds `--profile --report <out>\ucc-build-report.json` to the ucc-build command, runs it,
+It adds `--profile --report <out>\jcc-build-report.json` to the jcc-build command, runs it,
 and writes into `--out` the files listed below.
 
 Phase records come only from compiles through our shim's frontend route. With
-`ucc-build --frontend <ucc-shim>`, the shim reads the `ucc.cfg` beside it, which a plain
+`jcc-build --frontend <jcc-shim>`, the shim reads the `jcc.cfg` beside it, which a plain
 `build.py` does not write. Write it as `install-toolchain.ps1 -Frontend` does, at least:
 
 ```
@@ -34,8 +34,8 @@ clang = C:\Program Files\LLVM\bin\clang.exe
 frontend = 1
 ```
 
-Without it every compile fails with `ucc: cannot read ...\ucc.cfg`. Under `Compiler=Ucc`
-the package's `ucc.exe` already has one. When compiles ran but none recorded its phases,
+Without it every compile fails with `jcc: cannot read ...\jcc.cfg`. Under `Compiler=Jcc`
+the package's `jcc.exe` already has one. When compiles ran but none recorded its phases,
 `profile_build.py` still writes the profile, says why, and exits with 3.
 
 The files it writes:
@@ -44,19 +44,19 @@ The files it writes:
 |---|---|
 | `profile.md` | the report to read: time by phase, the costliest modules and files, and with `--sample` the processes and hottest functions |
 | `profile.json` | the same as data (format below), for the regression check and other tools |
-| `ucc-build-report.json` | ucc-build's own report, with the phase records in it |
+| `jcc-build-report.json` | jcc-build's own report, with the phase records in it |
 | `flame.svg` | with `--sample`: the whole build as one flame graph, each process under the root |
 | `stacks.folded` | with `--sample`: the merged stacks, one line per stack (`process;caller;...;leaf count`), for other flame graph tools |
 | `perf.data` or `trace.etl` | with `--sample`: the raw trace, for perf report or Windows Performance Analyzer |
 
-A build through Unreal Build Tool's own command line (Build.bat with the `ucc-build` executor
-installed) is profiled by passing the options through `UCC_BUILD_ARGS` and running the report
+A build through Unreal Build Tool's own command line (Build.bat with the `jcc-build` executor
+installed) is profiled by passing the options through `JCC_BUILD_ARGS` and running the report
 step afterwards:
 
 ```
-set UCC_BUILD_ARGS=--profile --report D:\profiles\editor\ucc-build-report.json
+set JCC_BUILD_ARGS=--profile --report D:\profiles\editor\jcc-build-report.json
 Engine\Build\BatchFiles\Build.bat UnrealEditor Win64 Development -Project=...
-python tools\profile\profile_build.py report D:\profiles\editor\ucc-build-report.json --out D:\profiles\editor
+python tools\profile\profile_build.py report D:\profiles\editor\jcc-build-report.json --out D:\profiles\editor
 ```
 
 `report` takes `--samples <file>` too: a `perf.data`, the text `perf script` printed, a `.etl`
@@ -73,7 +73,7 @@ folded.
   after it. WPR ships with Windows 10 and later and needs an elevated prompt.
   - **Which processes count.** The trace holds the whole machine. `--processes` picks what
     counts: a regular expression matched against the whole process name. The default is the
-    build's own programs: `ucc*`, `clang*`, `lld*`, `link`, `cl` and `ld`.
+    build's own programs: `jcc*`, `clang*`, `lld*`, `link`, `cl` and `ld`.
   - **Turning it into stacks.** This needs `xperf` from the Windows Performance Toolkit (Windows
     ADK). The tool looks on PATH and in `Program Files (x86)\Windows Kits\10\Windows Performance Toolkit`.
     Without xperf the trace is still written, for Windows Performance Analyzer.
@@ -82,17 +82,17 @@ folded.
     23.6 GB, xperf took 21 minutes and the folding 8. The text is deleted afterwards unless you
     pass `--keep-dump`.
   - **Symbols.** These come from `--symbols` and then `_NT_SYMBOL_PATH`. `run` passes the folders
-    of the ucc-build and shim it ran, where our PDBs are. LLVM's release binaries have no PDBs.
+    of the jcc-build and shim it ran, where our PDBs are. LLVM's release binaries have no PDBs.
   - **Frames without a symbol.** These count as their module's (`clang.exe!?`), so the time per
     program still adds up.
 
-The phase records cost one small file per compile (written once, read and deleted by ucc-build),
+The phase records cost one small file per compile (written once, read and deleted by jcc-build),
 so they can stay on for any build. Sampling at 999 Hz costs a few percent of CPU.
 
 ## The phase record
 
-With `UCC_PROFILE=1` (or `ucc-build --profile`), the frontend route appends lines of JSON to
-`<object>.ucc.prof`. ucc-build deletes stale records before the build and gathers and deletes
+With `JCC_PROFILE=1` (or `jcc-build --profile`), the frontend route appends lines of JSON to
+`<object>.jcc.prof`. jcc-build deletes stale records before the build and gathers and deletes
 them after it. A compile run under Unreal Build Accelerator on a remote agent writes its record
 there, so remote compiles have none.
 
@@ -130,12 +130,12 @@ Each line is one JSON object with `"v":1` and a `stage`:
 A compile our frontend gave up on still has its record: the time it spent before it gave up is
 in its phases, with `exit` saying why.
 
-In ucc-build's report, an action with records has `"object"` (its first output) and
+In jcc-build's report, an action with records has `"object"` (its first output) and
 `"profile"`: the list of its lines as written.
 
 ## profile.json
 
-`"format": "ucc-build-profile"`, `"version": 1`. Times are milliseconds.
+`"format": "jcc-build-profile"`, `"version": 1`. Times are milliseconds.
 
 - `build`: `wall_ms`, `cpu_ms` and `jobs` of the run; `succeeded`, `failed` and `skipped`
   actions; `slot_ms`, the sum of every action's wall time (time in job slots); and
@@ -167,7 +167,7 @@ In ucc-build's report, an action with records has `"object"` (its first output) 
 
 ```
 python tools\profile\profile_build.py compare before\profile.json after\profile.json --threshold 10 --min-ms 2000
-python tools\profile\profile_build.py run --baseline before\profile.json --out after -- ucc-build.exe run actions.json
+python tools\profile\profile_build.py run --baseline before\profile.json --out after -- jcc-build.exe run actions.json
 ```
 
 The check compares each phase's time, and the total, over the actions both builds ran (matched

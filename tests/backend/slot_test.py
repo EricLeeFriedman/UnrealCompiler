@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stack slots written in pieces and read whole, or the other way round, which our optimizer makes into values.
 
-    slot_test.py <ucc-backend> <ucc-objrun> <work folder> [--seed N] [--functions N]
+    slot_test.py <jcc-backend> <jcc-objrun> <work folder> [--seed N] [--functions N]
 
 Makes a module of functions that store, load, copy and set random bytes of a few slots as numbers, addresses and
 vectors, some of it on one side of a branch or in a loop, and add up what they read. What each must give is worked
@@ -204,7 +204,7 @@ def main():
     parser.add_argument("--functions", type=int, default=600)
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "AMD64"):
-        print("SKIPPED: ucc-objrun runs objects on Linux x86-64 only")
+        print("SKIPPED: jcc-objrun runs objects on Linux x86-64 only")
         return 0
     os.makedirs(args.work, exist_ok=True)
     rng = random.Random(args.seed)

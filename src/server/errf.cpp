@@ -4,7 +4,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace uc::ucc {
+namespace uc::jcc {
 
 void errf(const char* format, ...) {
     char buffer[2048];
@@ -17,4 +17,4 @@ void errf(const char* format, ...) {
     os_write_stderr({reinterpret_cast<const u8*>(buffer), size});
 }
 
-}  // namespace uc::ucc
+}  // namespace uc::jcc

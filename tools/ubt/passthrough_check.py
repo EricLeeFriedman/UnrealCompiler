@@ -107,15 +107,15 @@ class Run:
 class Checker:
     def __init__(self, toolchain: Path):
         self.shim = toolchain / "bin" / ("clang-cl.exe" if WINDOWS else "clang-cl")
-        cfg_path = toolchain / "bin" / "ucc.cfg"
+        cfg_path = toolchain / "bin" / "jcc.cfg"
         if not self.shim.is_file() or not cfg_path.is_file():
-            raise SystemExit(f"{toolchain} is not a ucc toolchain folder "
+            raise SystemExit(f"{toolchain} is not a jcc toolchain folder "
                              f"(run tools\\ubt\\install-toolchain.ps1 first)")
         cfg = read_config(cfg_path)
         self.real_compiler = Path(cfg["real_compiler"])
 
     def env(self) -> Dict[str, str]:
-        return {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
+        return {k: v for k, v in os.environ.items() if not k.startswith("JCC_")}
 
     def run(self, mode: str, entry: Dict[str, Any], *, capture_outputs: bool) -> Run:
         _program, rest = split_command(entry["command"])
@@ -230,8 +230,8 @@ def print_summary(summary: Dict[str, Any]) -> None:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--commands", required=True, type=Path, help="compile_commands.json from UBT")
-    parser.add_argument("--toolchain", type=Path, default=REPO_ROOT / "ucc-toolchain",
-                        help="folder built by install-toolchain.ps1 (default: <repo>/ucc-toolchain)")
+    parser.add_argument("--toolchain", type=Path, default=REPO_ROOT / "jcc-toolchain",
+                        help="folder built by install-toolchain.ps1 (default: <repo>/jcc-toolchain)")
     parser.add_argument("--sample", type=int, default=25, help="how many commands to check (0 = all)")
     parser.add_argument("--seed", type=int, default=1, help="sample seed, so a run can be repeated")
     parser.add_argument("--filter", default="", help="only commands whose source path contains this text")

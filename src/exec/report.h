@@ -1,4 +1,4 @@
-// What ucc-build says about a build: a few lines for the console, and a JSON file with the
+// What jcc-build says about a build: a few lines for the console, and a JSON file with the
 // groups, PCHs and per-action timings for tools that plan from them.
 #pragma once
 
@@ -23,7 +23,7 @@ void put_parallelism(Text* text, const RunOptions& options, u32 actions);
 void put_run_summary(Text* text, const RunSummary& summary);
 
 // Phase records (--profile, docs/profiling.md). Each compile our frontend takes appends lines of
-// JSON to <object>.ucc.prof beside its object when UCC_PROFILE is set; these collect them.
+// JSON to <object>.jcc.prof beside its object when JCC_PROFILE is set; these collect them.
 //
 // Deletes the records an earlier run left beside the outputs of the graph's compiles, so that
 // none is taken for this run's.

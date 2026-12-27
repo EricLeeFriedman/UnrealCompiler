@@ -245,13 +245,13 @@ class Runner:
             return 0, 0.0
         self.say(f"  $ {shown}")
         start = time.perf_counter()
-        # UBT keeps its own executor even where UccBuildExecutor (ucc-build) is installed
-        # (tools/engine/install-ucc.ps1), so toolchains are compared on equal terms.
+        # UBT keeps its own executor even where JccBuildExecutor (jcc-build) is installed
+        # (tools/engine/install-jcc.ps1), so toolchains are compared on equal terms.
         with open(log_path, "w", encoding="utf-8", errors="replace") as log:
             proc = subprocess.Popen(cmd, cwd=str(cwd) if cwd else None, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                     errors="replace", bufsize=1,
-                                    env={**os.environ, "UCC_BUILD_DISABLE": "1", **(env or {})})
+                                    env={**os.environ, "JCC_BUILD_DISABLE": "1", **(env or {})})
             assert proc.stdout is not None
             for line in proc.stdout:
                 log.write(line)
@@ -393,7 +393,7 @@ def toolchain_family(cfg: Dict[str, Any], toolchain: str) -> str:
 def forget_makefiles(cfg: Dict[str, Any], proj: Dict[str, Any], v: Vars, runner: Runner) -> None:
     """Delete the target's UBT makefiles (Makefile.bin) so the next UBT run builds its action graph
     from scratch. UBT reuses a makefile while the command line is unchanged and never looks at
-    environment variables. clang-custom and ucc have the same command line and differ only in
+    environment variables. clang-custom and jcc have the same command line and differ only in
     LLVM_CUSTOM_PATH, so without this the second one silently builds with the first one's compiler."""
     if runner.dry_run or v.project_dir is None:
         return
@@ -1082,7 +1082,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("quick", help="replay a fixed sample of compile actions (minutes, repeatable)")
     sp.add_argument("--config", type=Path, help="extra JSON config merged over bench.json")
     sp.add_argument("--engine", help="engine root (overrides UC_ENGINE_ROOT and config)")
-    sp.add_argument("--toolchains", help="comma list, e.g. msvc,clang,clang-custom,ucc")
+    sp.add_argument("--toolchains", help="comma list, e.g. msvc,clang,clang-custom,jcc")
     output(sp)
     sp.add_argument("--repeat", type=int, default=0, help="measured repetitions per toolchain (default 3)")
     sp.add_argument("--warmup", type=int, help="unmeasured repetitions first (default 1)")

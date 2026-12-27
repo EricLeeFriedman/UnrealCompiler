@@ -3233,7 +3233,12 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
             TemplateHead inner = {};
             ok = parse_template_parameter_list(p, &inner);
             if (!ok) break;
-            if (at_kw(p, Kw::requires_)) ok = parse_requires_clause(p);
+            if (at_kw(p, Kw::requires_)) {
+                const u32 around = p->scope;
+                if (inner.scope != 0) p->scope = inner.scope;
+                ok = parse_requires_clause(p);
+                p->scope = around;
+            }
             if (!ok) break;
             if (!eat_kw(p, Kw::class_) && !eat_kw(p, Kw::typename_)) {
                 ok = fail(p, "expected class or typename after a template template parameter's list");

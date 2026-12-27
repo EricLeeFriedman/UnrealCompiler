@@ -43,14 +43,14 @@ python tools/bench/full_build.py build [--fallback] [--history <file>]
 python tools/bench/full_build.py check --engine <engine> --project <BlankCpp.uproject> [--filters Smoke]
 ```
 
-- **plan.** Each clang-cl compile of a C++ or C file (`.cpp`, `.cc`, `.cxx`, `.cp`, `.c++` or `.c`) becomes our frontend (`ucc-frontend --ir`), then
+- **plan.** Each clang-cl compile of a C++ or C file (`.cpp`, `.cc`, `.cxx`, `.cp`, `.c++` or `.c`) becomes our frontend (`jcc-frontend --ir`), then
   LLVM at the build's `/Ox` (`-O2`) with the instruction sets the compile asks for (its `-m` flags
   and `/arch`), writing the object where UBT expects it. Precompiled
   headers, resources and links run as UBT wrote them. A PCH's object still holds what
   the prefix exports, and our objects define everything else they use. The modules have no
   debug info unless `--debug-info` is given: with it they average about 32 MB of text a file, so
   the 23,080 files would need some 750 GB of disk (all of them exist at once under `--fallback`).
-- **build.** `ucc-build` runs the plan. With `--fallback`, our frontend runs first, and any file
+- **build.** `jcc-build` runs the plan. With `--fallback`, our frontend runs first, and any file
   whose module is incomplete, or whose frontend failed, is compiled by clang-cl instead, so the
   rest can still be linked and run. The frontend pass also runs the actions that make headers
   the files include (ISPC headers, `.tlh` files). `plan-summary.json` and the log say how many files are ours.
@@ -112,7 +112,7 @@ The same compiles also run inside a stock UBT build, with only clang-cl swapped 
 
 ### Order without history
 
-ucc-build starts, among the ready actions, the one with the costliest chain behind it. Costs come
+jcc-build starts, among the ready actions, the one with the costliest chain behind it. Costs come
 from the history file of an earlier run. A first build has none, and by default each action costs
 the same, so the LLVM steps would run in file order and the largest modules could start last.
 
@@ -167,7 +167,7 @@ that is how the published package is built:
 python tools/bench/pgo.py --build-dir build/shipping-pgo [--compiler clang-cl] [--jobs train-jobs.txt]
 ```
 
-It builds an instrumented `ucc-frontend` and `ucc-backend` (`build.py --pgo generate`), compiles the training files with them,
+It builds an instrumented `jcc-frontend` and `jcc-backend` (`build.py --pgo generate`), compiles the training files with them,
 then builds everything again from what they wrote (`--pgo use`):
 
 - The training files are public ones that the repository has: half of our own sources, the cases of `tests/ir/cases`, and
@@ -192,7 +192,7 @@ for the frontend and 36 modules for the optimizer and code generator, with ident
 | none | 14.4 s | 20.4 s |
 | of our public files, as the package has it | 13.3 s (−7%) | 19.3 s (−6%) |
 
-With the checks that `ucc.exe` makes of source files (`--check-sources`), which the training makes too, the same 14 files
+With the checks that `jcc.exe` makes of source files (`--check-sources`), which the training makes too, the same 14 files
 took 18.1 s without the profile and 16.1 s with it (−11%).
 
 Training on nine engine unity files instead gave the frontend 9%, against 8% for our public files in the same run.

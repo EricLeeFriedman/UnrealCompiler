@@ -81,9 +81,9 @@ To move to a new engine commit, change `commit` in the lock file and rerun the s
 from different commits are not comparable.
 
 To build with our compiler, build this repository, make the package
-(`tools\package\make_package.py`), run its `Engine\install-ucc.ps1` and set `Compiler=Ucc` (see
+(`tools\package\make_package.py`), run its `Engine\install-jcc.ps1` and set `Compiler=Jcc` (see
 [packaging.md](packaging.md)). The script changes the engine checkout and rebuilds UBT; run it
-again after fetching a new engine commit ([ubt-compiler-ucc.md](ubt-compiler-ucc.md)).
+again after fetching a new engine commit ([ubt-compiler-jcc.md](ubt-compiler-jcc.md)).
 
 ## 4. Projects
 

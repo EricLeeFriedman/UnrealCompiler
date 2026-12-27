@@ -32,7 +32,7 @@
       "compiler_args": "/clang:-ftime-trace-granularity=500"
     },
     "clang-custom": {
-      "_comment": "Baseline for 'ucc': the same real clang-cl 20.1.8, selected the same way (ClangCustom reads LLVM_CUSTOM_PATH) and run by the same executor, so UBT writes the same command lines. Not in the default matrix.",
+      "_comment": "Baseline for 'jcc': the same real clang-cl 20.1.8, selected the same way (ClangCustom reads LLVM_CUSTOM_PATH) and run by the same executor, so UBT writes the same command lines. Not in the default matrix.",
       "family": "clang",
       "compiler": ["-Compiler=ClangCustom", "-CompilerVersion=20.1.8"],
       "env": { "LLVM_CUSTOM_PATH": "C:/Program Files/LLVM" },
@@ -41,13 +41,13 @@
       "timing": ["-Timing"],
       "compiler_args": "/clang:-ftime-trace-granularity=500"
     },
-    "ucc": {
+    "jcc": {
       "_comment": "Every compile goes through our driver shim, which passes it to the real clang-cl 20.1.8. LLVM_CUSTOM_PATH points UBT at the folder tools/ubt/install-toolchain.ps1 builds. -NoUBA: as clang-custom, so that only the shim differs. Not in the default matrix.",
       "family": "clang",
       "compiler": ["-Compiler=ClangCustom", "-CompilerVersion=20.1.8"],
-      "env": { "LLVM_CUSTOM_PATH": "{repo}/ucc-toolchain" },
-      "requires_folder": "{repo}/ucc-toolchain",
-      "compiler_exe": "{repo}/ucc-toolchain/bin/clang-cl.exe",
+      "env": { "LLVM_CUSTOM_PATH": "{repo}/jcc-toolchain" },
+      "requires_folder": "{repo}/jcc-toolchain",
+      "compiler_exe": "{repo}/jcc-toolchain/bin/clang-cl.exe",
       "executor_args": ["-NoUBA"],
       "timing": ["-Timing"],
       "compiler_args": "/clang:-ftime-trace-granularity=500"

@@ -4,7 +4,7 @@ plus the debug information: what is left once that is taken out must be the same
 global variables of one program (GLOBALS) are described as they are declared, and the types of another (TYPES)
 as clang describes them.
 
-    debug_info_test.py <ucc-frontend> <work dir> [case ...]
+    debug_info_test.py <jcc-frontend> <work dir> [case ...]
 """
 import difflib
 import pathlib

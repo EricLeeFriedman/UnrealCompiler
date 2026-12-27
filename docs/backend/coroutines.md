@@ -75,4 +75,4 @@ The allocation of a frame is never elided: LLVM at `-O2` puts some coroutines' f
   the pads are valid.
 - `tests/backend/codegen/coroutines.ll` has what the frontend does not write; `coroutine_chain.ll` makes a million
   transfers.
-- `ucc-backend print --split-coroutines module.ll -o out.ll` shows what the pass makes.
+- `jcc-backend print --split-coroutines module.ll -o out.ll` shows what the pass makes.

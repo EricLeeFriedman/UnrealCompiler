@@ -1379,6 +1379,11 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PartialSpecializationFriend: return "a partial specialization cannot be a friend";
         case DiagCode::FriendTypeElaborated: return "a friend that is a type of a template needs \"class\", \"struct\" or \"union\"";
         case DiagCode::ConversionReturnType: return "a conversion function cannot write part of a return type after \"operator auto\"";
+        case DiagCode::EnumDefinedInType: return "an enumeration cannot be defined in a parameter or a result type";
+        case DiagCode::BindingNoValue: return "a structured binding needs an initializer";
+        case DiagCode::BindingConstexpr: return "a structured binding cannot be declared \"constexpr\"";
+        case DiagCode::ConstexprMismatch: return "one declaration of the function says \"constexpr\" and another does not";
+        case DiagCode::ConstinitNotConstant: return "a constinit variable is not given a constant value";
         case DiagCode::TypedefAsTag: return "a typedef is named after \"struct\", \"class\" or \"union\"";
         case DiagCode::MemberNamedAsItsClass: return "a member that is no constructor or data field has the name of its class";
         case DiagCode::DeclaredAsAnotherKind: return "one name is declared in one scope as two kinds of thing";
@@ -1390,6 +1395,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AddressOfProperty: return "a property has no address";
         case DiagCode::NotVirtual: return "\"= 0\", override and final are for a virtual function, and override for one that overrides another";
         case DiagCode::MemberBoundToTemporary: return "a member that is a reference is bound to a temporary";
+        case DiagCode::MemberTemplateHeaders: return "the template parameter lists do not match those of the member being defined";
+        case DiagCode::SpecializedElsewhere: return "a template is specialized or instantiated in a namespace that is not its own";
         case DiagCode::NewReference: return "a reference cannot be made by 'new'";
         case DiagCode::NoFinalOverrider: return "two bases override a virtual function of a virtual base, and this class does not";
         case DiagCode::OverridesFinal: return "this function overrides one that is final";

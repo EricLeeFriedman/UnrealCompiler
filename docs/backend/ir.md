@@ -12,9 +12,9 @@ backends can always be given the same input and compared ([backend-testing.md](.
 | Reader | `ir_read.cpp` | LLVM IR text to the tables, in one pass |
 | Verifier | `ir_verify.cpp` | refuses tables that are not a valid module |
 | Printer | `ir_print.cpp` | the tables back to LLVM IR text |
-| `ucc-backend` | `backend_main.cpp` | `check`, `roundtrip`, `print` and `bench` on module files |
+| `jcc-backend` | `backend_main.cpp` | `check`, `roundtrip`, `print` and `bench` on module files |
 | Coroutines | `coro.cpp` | makes ordinary functions of coroutines, before a module is compiled or interpreted ([coroutines.md](coroutines.md)) |
-| Interpreter | `interp.cpp` | runs a module from the tables, under `ucc-objrun` ([interp.md](interp.md)) |
+| Interpreter | `interp.cpp` | runs a module from the tables, under `jcc-objrun` ([interp.md](interp.md)) |
 
 ## Layout
 
@@ -146,10 +146,10 @@ aliases are written by name, so that reading a print and printing again gives th
 | CI, "Backend suites", the steps named "Through our IR" | every suite program, read and printed by us and compiled by LLVM at `-O2`, does what LLVM at `-O2` makes of the module itself |
 
 ```sh
-build/release/bin/ucc-backend check module.ll            # read and verify
-build/release/bin/ucc-backend roundtrip module.ll        # and print, read the print, print again
-build/release/bin/ucc-backend print module.ll -o out.ll
-build/release/bin/ucc-backend bench --repeat 20 *.ll     # reader speed and table sizes
+build/release/bin/jcc-backend check module.ll            # read and verify
+build/release/bin/jcc-backend roundtrip module.ll        # and print, read the print, print again
+build/release/bin/jcc-backend print module.ll -o out.ll
+build/release/bin/jcc-backend bench --repeat 20 *.ll     # reader speed and table sizes
 python3 tests/conformance/conformance.py run backend-torture --candidate printed-O2 --reference llvm-O2 \
     --cache ~/conformance-cache --out printed.json
 ```

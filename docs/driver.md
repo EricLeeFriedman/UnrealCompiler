@@ -1,8 +1,8 @@
 # The driver shim and the UBT hook
 
-UBT runs our driver shim in place of the compiler: `ucc.exe` under `Compiler=Ucc`, or `clang-cl.exe`
-in the drop-in toolchain. With `frontend = 1` in `ucc.cfg` (set in the release
-package for `Compiler=Ucc`, and by `install-toolchain.ps1 -Frontend` for the drop-in toolchain)
+UBT runs our driver shim in place of the compiler: `jcc.exe` under `Compiler=Jcc`, or `clang-cl.exe`
+in the drop-in toolchain. With `frontend = 1` in `jcc.cfg` (set in the release
+package for `Compiler=Jcc`, and by `install-toolchain.ps1 -Frontend` for the drop-in toolchain)
 the shim compiles C++ files with our frontend itself, and only the rest reaches the real
 clang-cl: see [build-scheduler.md](build-scheduler.md#our-frontend-in-a-stock-ubt-build) and
 [packaging.md](packaging.md). This page is about how a compile is passed on.
@@ -21,7 +21,7 @@ to "the command line UBT wrote":
 - A forced include with a `.pch` our frontend wrote beside it, which clang cannot read, is passed so
   that clang reads the header itself.
 
-Settings come from `ucc.cfg` beside the executable (`src/server/config.h` lists them).
+Settings come from `jcc.cfg` beside the executable (`src/server/config.h` lists them).
 
 ## Build, install, run
 
@@ -32,18 +32,18 @@ python build.py all
 powershell -ExecutionPolicy Bypass -File tools\ubt\install-toolchain.ps1
 ```
 
-`install-toolchain.ps1` creates `ucc-toolchain\`, a folder laid out like an LLVM install with our
+`install-toolchain.ps1` creates `jcc-toolchain\`, a folder laid out like an LLVM install with our
 shim as `bin\clang-cl.exe`. See [tools/ubt/README.md](../tools/ubt/README.md) for why that is all
 UBT needs. Then build anything through it:
 
 ```bat
-tools\bench\bench.bat run --projects blank --toolchains ucc --unity on --label ucc-smoke
+tools\bench\bench.bat run --projects blank --toolchains jcc --unity on --label jcc-smoke
 ```
 
 or by hand:
 
 ```bat
-set LLVM_CUSTOM_PATH=D:\Dev\UnrealCompiler\ucc-toolchain
+set LLVM_CUSTOM_PATH=D:\Dev\UnrealCompiler\jcc-toolchain
 UnrealBuildTool.exe BlankCppEditor Win64 Development -Project=... -Compiler=ClangCustom -CompilerVersion=20.1.8 -NoUBA
 ```
 
@@ -51,10 +51,10 @@ Shim switches, as environment variables (the comment at the top of `shim_main.cp
 
 | Variable | Effect |
 |---|---|
-| `UCC_FRONTEND=0` | Our frontend compiles nothing; every compile goes to the real compiler. |
-| `UCC_BACKEND_OPT=1` | With `UCC_BACKEND=ours` (`auto` needs no telling; 0 turns it off there): our optimizer runs on compiles without `/Od` ([self-host.md](self-host.md#the-switch)). |
-| `UCC_BACKEND=ours` | In place of `backend` in `ucc.cfg`: `auto`, `llvm`, `ours` or `ours-only`. Our own backend makes the objects of the compiles our frontend takes ([self-host.md](self-host.md#the-switch)). |
-| `UCC_VERBOSE=1` | One line per compile on stderr, with timings. |
+| `JCC_FRONTEND=0` | Our frontend compiles nothing; every compile goes to the real compiler. |
+| `JCC_BACKEND_OPT=1` | With `JCC_BACKEND=ours` (`auto` needs no telling; 0 turns it off there): our optimizer runs on compiles without `/Od` ([self-host.md](self-host.md#the-switch)). |
+| `JCC_BACKEND=ours` | In place of `backend` in `jcc.cfg`: `auto`, `llvm`, `ours` or `ours-only`. Our own backend makes the objects of the compiles our frontend takes ([self-host.md](self-host.md#the-switch)). |
+| `JCC_VERBOSE=1` | One line per compile on stderr, with timings. |
 
 ## PCH debug info
 
@@ -63,7 +63,7 @@ UBT's clang-cl command lines ask for complete debug info for every type (`/Z7 -f
 PCH again, used or not. Time traces of the 72 quick-mode compiles put that at about half of all
 compile time: PCH.Core.h alone brings in thousands of types, and Engine and UnrealEd many more.
 
-When `ucc.cfg` has `pch_debug_info = 1` (`install-toolchain.ps1` writes it unless given
+When `jcc.cfg` has `pch_debug_info = 1` (`install-toolchain.ps1` writes it unless given
 `-NoPchDebugInfo`), the shim adds `/clang:-fpch-debuginfo` to every compile that creates a PCH: one
 whose command line, or a response file named on it, has an argument starting with `/Yc`. Nothing
 else is changed. clang-cl then writes the debug info of all types in the PCH once, into the PCH's
@@ -74,7 +74,7 @@ descriptions when it builds the PDB.
 What changes and what does not, measured on the quick sample (clang-cl 20.1.8):
 
 - **CPU time, quick mode** (72 files, 3 repetitions each, same session): MSVC 457 CPU s, clang-cl
-  574 CPU s, ucc 253 CPU s (cv 2.3 %). Wall time 55 s, 101 s and 44 s. Before the change ucc
+  574 CPU s, jcc 253 CPU s (cv 2.3 %). Wall time 55 s, 101 s and 44 s. Before the change jcc
   measured 653 CPU s.
 - **The PCH compiles cost more**, because they now write that debug info: 246 CPU s for the seven
   PCHs and the other setup actions, against 200 for clang-cl. Quick mode does not count setup. A
@@ -121,21 +121,21 @@ direct runs already differ, so nothing can be concluded), and `MISMATCH` for a r
 
 | Toolchain | Compiler UBT runs | Purpose |
 |---|---|---|
-| `clang-custom` | the real clang-cl 20.1.8 | Baseline. Selected through `LLVM_CUSTOM_PATH` like `ucc`, without UBA, so UBT writes the same command lines. |
-| `ucc` | our shim, then the real clang-cl | The shim's cost. |
+| `clang-custom` | the real clang-cl 20.1.8 | Baseline. Selected through `LLVM_CUSTOM_PATH` like `jcc`, without UBA, so UBT writes the same command lines. |
+| `jcc` | our shim, then the real clang-cl | The shim's cost. |
 
 ```bat
-tools\bench\bench.bat run --projects blank,lyra --toolchains clang-custom,ucc --unity on --label shim-overhead
+tools\bench\bench.bat run --projects blank,lyra --toolchains clang-custom,jcc --unity on --label shim-overhead
 ```
 
 ## The compile server that was here
 
-Until December 2026 the shim, and `ucc-build --server`, could hand compiles to `ucc-server`, a process
+Until December 2026 the shim, and `jcc-build --server`, could hand compiles to `jcc-server`, a process
 that stayed up between builds. It was meant to keep parsed headers in memory from one compile to the
 next, which was never built: it only started clang-cl, and our frontend never ran in it. A full
 unity editor build took 3,436 s with it and 3,394 s without, within the spread between runs, so it
-was removed. A `ucc.cfg` that still has `server`, `endpoint` or `start_timeout_ms` works; they are
-ignored. `ucc-build`'s [workers](build-scheduler.md#workers) are something else: processes of our own
+was removed. A `jcc.cfg` that still has `server`, `endpoint` or `start_timeout_ms` works; they are
+ignored. `jcc-build`'s [workers](build-scheduler.md#workers) are something else: processes of our own
 compiler that live for one build.
 
 ## Limits
@@ -147,9 +147,9 @@ compiler that live for one build.
 
 | Test | Covers |
 |---|---|
-| `ucc_args` | Config parsing, and the reading of clang-cl arguments and response files. |
-| `ucc_end_to_end` | The shim against a fake compiler: quoting, Unicode, environment, working directory, exit codes, large and merged output, 64 parallel compiles, `pch_debug_info`, UBA. |
-| `ucc_backend_switch` | `UCC_BACKEND`: our frontend and backend for real, with the fake compiler as LLVM. |
-| `ucc_passthrough_check` | The checker itself, including timestamp-only and non-reproducible outputs. |
+| `jcc_args` | Config parsing, and the reading of clang-cl arguments and response files. |
+| `jcc_end_to_end` | The shim against a fake compiler: quoting, Unicode, environment, working directory, exit codes, large and merged output, 64 parallel compiles, `pch_debug_info`, UBA. |
+| `jcc_backend_switch` | `JCC_BACKEND`: our frontend and backend for real, with the fake compiler as LLVM. |
+| `jcc_passthrough_check` | The checker itself, including timestamp-only and non-reproducible outputs. |
 
 The test sources are in `tests/server/`. All of them run on Windows and Linux.

@@ -22,6 +22,7 @@ struct StatementWalk {
     bool builds;         // it is a constructor or destructor
     bool gives_value;    // it returns something else, so "return;" gives too little
     bool never_void;     // in a template, what it returns is no "void" whatever the arguments are
+    QualType gives;      // in a template, what a "return" is converted to, if it is written as a type; 0 if not
 };
 
 // The case and default labels of one switch, not those of a switch in it.
@@ -142,7 +143,7 @@ void switch_statement(StatementWalk* w, const Node& n, u32 depth) {
         const Type c = value.type != 0 && !is_unresolved(s, value.type) ? canonical_type(s, value.type) : Type{};
         const bool number = c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin);
         if ((c.kind == TypeKind::Builtin && !number && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble || c.builtin == Builtin::NullPtr)) ||
-            c.kind == TypeKind::Pointer) {
+            c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Array) {
             sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Error, DiagCode::SwitchNotOnInteger);
         }
     }
@@ -173,9 +174,20 @@ void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32
         }
         const Node& a = p->nodes.data[at];
         switch (a.kind) {
-            case NodeKind::DeclStmt: past = past || (labels != nullptr && !p->lang_c && declares_what_is_made(s, a)); break;
+            case NodeKind::DeclStmt:
+                past = past || (labels != nullptr && !p->lang_c && declares_what_is_made(s, a));
+                // (In a template, "int* p = 1.5;" is wrong whatever the arguments are.)
+                for (u32 x = a.ref; w->t->in_template && !p->lang_c && x < a.extra && x < p->decls.count; ++x) {
+                    const Decl& v = p->decls.data[x];
+                    if (v.kind != DeclKind::Var || v.parent != a.last || v.init == 0) continue;
+                    const NodeKind how = p->nodes.data[v.init].kind;
+                    if (how == NodeKind::InitList || how == NodeKind::ParenInit) continue;
+                    report_written_conversion(w->t, decl_type_written(s, x), v.init, false);
+                }
+                break;
             case NodeKind::Return:
                 if (p->lang_c) break;
+                if (w->t->in_template && a.first != 0 && w->gives != 0 && p->nodes.data[a.first].kind != NodeKind::InitList) report_written_conversion(w->t, w->gives, a.first, true);
                 if (w->t->in_template) {
                     if (a.first == 0 && w->never_void && !pp_in_system_header(p->pp, p->toks.data[a.tok].loc)) sema_report(s, a.tok, DiagSeverity::Error, DiagCode::NoValueReturned);
                     break;
@@ -3746,6 +3758,16 @@ void check_statement_mistakes(Sema* s, u32 decl) {
             while (name < d.tok + 16 && !tok_is(s, name, Tok::LParen)) ++name;
         }
         w.never_void = written_never_void(s, name);
+        const QualType type = t.in_template && d.name != kNameConversion && d.name != kNameConstructor && d.name != kNameDestructor && !has_specifier(s, decl, Kw::auto_) && !has_specifier(s, decl, Kw::decltype_)
+                                  ? decl_type_written(s, decl)
+                                  : 0;
+        const Type function = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        // ("C auto& f()" and "C decltype(auto) f()" of a concept C: the specifier list begins with the concept, so look back.)
+        bool placeholder = false;
+        for (u32 tok = d.tok, steps = 0; tok > 0 && steps < 8 && !tok_is(s, tok - 1, Tok::Semi) && !tok_is(s, tok - 1, Tok::LBrace) && !tok_is(s, tok - 1, Tok::RBrace); --tok, ++steps) {
+            placeholder = placeholder || kw_at(s, tok - 1) == Kw::auto_ || kw_at(s, tok - 1) == Kw::decltype_;
+        }
+        if (function.kind == TypeKind::Function && function.a != 0 && !is_unresolved(s, function.a) && !placeholder) w.gives = function.a;
     } else {
         // (A conversion to what is not "void" gives it. "operator auto()" takes its type from what it returns.)
         const QualType target = conversion_target(s, decl, 0);

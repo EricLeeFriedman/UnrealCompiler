@@ -768,6 +768,7 @@ void check_bases(Sema* s, u32 cls) {
         check_bases_defined(s, cls);
         return;
     }
+    if (lacks_final_overrider(s, cls)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoFinalOverrider);
     bool wrong = count != 0 && (d.flags & kDeclUnion);
     for (u32 i = 0; i < count && !wrong; ++i) {
         if (bases[i].decl == 0) continue;

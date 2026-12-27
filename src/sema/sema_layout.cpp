@@ -2142,6 +2142,95 @@ static Entity slot_class(const Sema* s, const VSlot& slot) {
     return Entity{s->p->scopes.data[s->p->decls.data[slot.decl].scope].owner, slot.inst};
 }
 
+// Whether a function of a virtual base of class definition `cls` has no one final overrider in it: two bases override it, neither
+// derived from the other, and the class itself does not. False where that is not told.
+bool lacks_final_overrider(Sema* s, u32 cls) {
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, cls, 0, &why);
+    if (layout == nullptr || layout->vbase_count == 0) return false;
+    enum : u32 { kClasses = 32, kRoots = 64 };
+    // (The class itself, then every class it derives from.)
+    Entity classes[kClasses] = {{cls, 0}};
+    u32 class_count = 1;
+    for (u32 i = 0; i < class_count; ++i) {
+        u32 def = classes[i].decl;
+        u32 env = classes[i].inst;
+        const BaseSpec* bases = nullptr;
+        u32 count = 0;
+        if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+        for (u32 b = 0; b < count; ++b) {
+            u32 base = 0;
+            u32 base_env = 0;
+            if (bases[b].decl == 0 || !class_pattern(s, bases[b].decl, bases[b].inst, &base, &base_env, &why)) return false;
+            u32 at = 0;
+            while (at < class_count && !(classes[at].decl == base && classes[at].inst == base_env)) ++at;
+            if (at < class_count) continue;
+            if (class_count == kClasses) return false;
+            classes[class_count++] = Entity{base, base_env};
+        }
+    }
+    // Which class overrides which function of a virtual base, the first declaration of it.
+    Entity roots[kRoots] = {};
+    u32 by[kRoots] = {};
+    u32 found = 0;
+    Temp temp = temp_begin(&s->scratch);
+    bool unknown = false;
+    for (u32 i = 0; i < class_count && !unknown; ++i) {
+        const RecordLayout* own = layout_of(s, classes[i].decl, classes[i].inst, &why);
+        unknown = own == nullptr;
+        if (unknown || own->vbase_count == 0) continue;
+        Array<u32> virtuals = {};
+        virtuals.init(&s->scratch);
+        ordered_virtuals(s, classes[i].decl, classes[i].inst, &virtuals, &unknown);
+        for (u32 v = 0; v < virtuals.count && !unknown; ++v) {
+            if (s->p->decls.data[virtuals.data[v]].name == kNameDestructor) continue;
+            Array<Entity> up = {};
+            up.init(&s->scratch);
+            find_overridden(s, classes[i].decl, classes[i].inst, Entity{virtuals.data[v], classes[i].inst}, &up, &unknown, 0);
+            // (On up to what overrides nothing.)
+            for (u32 k = 0; k < up.count && k < kRoots && !unknown; ++k) {
+                const Entity method = up.data[k];
+                const u32 owner = s->p->scopes.data[s->p->decls.data[method.decl].scope].owner;
+                const u32 before = up.count;
+                find_overridden(s, owner, method.inst, method, &up, &unknown, 0);
+                if (up.count != before) continue;
+                const RecordLayout* shared = layout_of(s, owner, method.inst, &why);
+                if (shared == nullptr || !has_virtual_base(s, own, shared)) continue;
+                if (found == kRoots) {
+                    unknown = true;
+                    break;
+                }
+                roots[found] = method;
+                by[found++] = i;
+            }
+        }
+    }
+    temp_end(temp);
+    if (unknown) return false;
+    for (u32 a = 0; a < found; ++a) {
+        u32 finals = 0;
+        u32 last = 0;
+        bool mine = false;
+        for (u32 b = 0; b < found; ++b) {
+            if (roots[b].decl != roots[a].decl || roots[b].inst != roots[a].inst) continue;
+            mine = mine || by[b] == 0;
+            bool dominated = false;
+            for (u32 c = 0; c < found && !dominated; ++c) {
+                if (roots[c].decl != roots[a].decl || roots[c].inst != roots[a].inst || by[c] == by[b]) continue;
+                bool is_base = false;
+                if (!is_base_of(s, classes[by[b]], classes[by[c]], &is_base, &why, 0)) return false;
+                dominated = is_base;
+            }
+            if (!dominated && (finals == 0 || by[b] != last)) {
+                ++finals;
+                last = by[b];
+            }
+        }
+        if (!mine && finals > 1) return true;
+    }
+    return false;
+}
+
 // The table `offset` bytes into virtual base `vbase` (outside its own virtual bases) of an object
 // of `layout`'s class: the base's own, with what the class and the bases between override in it.
 // Where bases on two ways to it override different slots, each overrider is kept.

@@ -7819,6 +7819,9 @@ static bool as_written(const Typer* t) { return typed_for_code(t); }
 static bool typed_for_code(const Typer* t) {
     if (t->s->p->lang_c || t->in_template || t->judging || t->s->unevaluated != 0) return false;
     if (t->body_inst == 0) return true;
+    // (Nor while what the body returns is asked: a check there may ask for that again, "return It{*this, 0};" whether *this converts,
+    // by "operator bool() requires requires { begin(*this); }" of a base, and have no answer.)
+    if (t->deducing) return false;
     // (Nor a function template with none of its own arguments, whose return type is looked at to deduce them.)
     const Inst& in = t->s->insts.data[t->body_inst];
     return !(in.flags & (kInstDependent | kInstRaw)) && (in.bind_count != 0 || in.tmpl == 0 || t->s->p->decls.data[in.tmpl].kind != DeclKind::FunctionTemplate);
@@ -29104,6 +29107,7 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
     Typer t = {};
     if (inst != 0) {
         typer_begin_inst(s, &t, definition, inst);
+        t.deducing = true;
     } else {
         typer_begin_body(s, &t, definition);
     }

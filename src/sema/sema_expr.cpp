@@ -34413,6 +34413,15 @@ static void check_attribute_subjects(Sema* s, u32 decl) {
     }
 }
 
+// Whether an error was already said at the token or just after it: what is wrong there is that, and no warning is added.
+static bool error_near(const Sema* s, u32 tok) {
+    for (u32 i = 0; i < s->diags.count; ++i) {
+        const u32 at = s->diags.data[i].tok;
+        if (at >= tok && at < tok + 6 && s->diags.data[i].severity == static_cast<u8>(DiagSeverity::Error)) return true;
+    }
+    return false;
+}
+
 // Attributes clang drops with a warning for what they are written on (-Wignored-attributes). Only those of which it is plain.
 static void check_ignored_attributes(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -34498,6 +34507,78 @@ static void check_ignored_attributes(Sema* s, u32 decl) {
     }
     for (u32 i = 0; i < kLooked; ++i) {
         if (written[i] != 0 && ignored[i]) sema_report(s, written[i], DiagSeverity::Warning, DiagCode::IgnoredAttribute);
+    }
+}
+
+// "extern int x = 1;", and a variable named "main" (-Wextern-initializer, -Wmain).
+static void check_global_variable_form(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLambda | kDeclLocal))) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if (home.kind != ScopeKind::Namespace || (home.flags & kScopeTemplated)) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr || x->spec_end > p->toks.count) return;
+    bool written_extern = false, is_static = false, selectany = false;
+    for (u32 t = x->spec_first; t < x->spec_end; ++t) {
+        written_extern |= kw_at(s, t) == Kw::extern_ && tok_at(s, t + 1).kind != Tok::StringLiteral;
+        is_static |= kw_at(s, t) == Kw::static_;
+        selectany |= tok_at(s, t).kind == Tok::Identifier && str_eq(attribute_name(s, t), str_lit("selectany"));
+    }
+    const bool named_main = (s->options.warnings_more & kMoreMain) && (home.owner == 0 || home.owner == p->global_decl) && d.name != 0 && d.name < kNameSpecial &&
+                            str_eq(ident_text(s, d.name), str_lit("main")) && !is_static;
+    const bool initialized = (s->options.warnings_more & kMoreExternInitializer) && written_extern && d.init != 0;
+    if (!named_main && !initialized) return;
+    QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    QualType element = canonical(s, type);
+    for (u32 depth = 0; depth < 16; ++depth) {
+        const Type t = canonical_type(s, element);
+        if (t.kind != TypeKind::Array) break;
+        element = canonical(s, t.a);
+    }
+    // (In C++ a "const" one is left alone: it says "extern" to be seen, and has its value here.)
+    // (A "selectany" one too.)
+    if ((!p->lang_c || selectany) && (element & kQualConst)) return;
+    if (named_main) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::VariableNamedMain);
+    if (initialized) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::ExternInitialized);
+}
+
+// "sizeof(x++)": the operand is not evaluated (-Wunevaluated-expression). Only of what changes a variable of a built-in type,
+// or anything in C: an operator of a class may change nothing.
+static void check_unevaluated_effects(Sema* s) {
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreUnevaluated)) return;
+    for (u32 n = checks_begin_nodes(s); n < p->nodes.count; ++n) {
+        const Node& size = p->nodes.data[n];
+        if (size.kind != NodeKind::Sizeof || size.first == 0 || p->nodes.data[size.first].kind == NodeKind::Type) continue;
+        u32 pending[16];
+        u32 count = 0;
+        pending[count++] = size.first;
+        while (count != 0) {
+            const Node& node = p->nodes.data[pending[--count]];
+            if (node.kind == NodeKind::Lambda || node.kind == NodeKind::Type || node.kind == NodeKind::Sizeof) continue;
+            const bool step = (node.kind == NodeKind::Unary && (node.op == static_cast<u8>(Tok::PlusPlus) || node.op == static_cast<u8>(Tok::MinusMinus))) || node.kind == NodeKind::Postfix;
+            if ((step || node.kind == NodeKind::Assign) && node.first != 0 && (p->toks.data[node.tok].flags & kPpFileLoc)) {
+                bool plain = p->lang_c;
+                u32 changed = node.first;
+                while (p->nodes.data[changed].kind == NodeKind::Paren && p->nodes.data[changed].first != 0) changed = p->nodes.data[changed].first;
+                const Node& target = p->nodes.data[changed];
+                if (!plain && target.kind == NodeKind::Name && target.ref != 0 && target.ref < p->decls.count && !(p->decls.data[target.ref].flags & (kDeclTemplated | kDeclDependent))) {
+                    const QualType type = decl_type(s, target.ref, 0);
+                    if (type != 0 && !is_unresolved(s, type)) {
+                        Type t = canonical_type(s, type);
+                        if (t.kind == TypeKind::LValueRef) t = canonical_type(s, t.a);
+                        plain = t.kind == TypeKind::Pointer || is_arithmetic(t);
+                    }
+                }
+                if (plain) {
+                    sema_report(s, node.tok, DiagSeverity::Warning, DiagCode::UnevaluatedEffect);
+                    break;
+                }
+            }
+            for (u32 child = node.first; child != 0 && count < 16; child = p->nodes.data[child].next) pending[count++] = child;
+        }
     }
 }
 
@@ -36325,7 +36406,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
             // ("friend void C::g();" in C is let be.)
             bool friends = false;
             for (u32 tok = name; tok != 0 && !friends && !tok_is(s, tok - 1, Tok::Semi) && !tok_is(s, tok - 1, Tok::LBrace) && !tok_is(s, tok - 1, Tok::RBrace); --tok) friends = kw_at(s, tok - 1) == Kw::friend_;
-            if (!friends) sema_report(s, name, DiagSeverity::Warning, DiagCode::ExtraQualification);
+            if (!friends && !error_near(s, name)) sema_report(s, name, DiagSeverity::Warning, DiagCode::ExtraQualification);
         }
     }
     if (s->options.warnings_more & kMoreMissingDeclarations) {
@@ -36333,12 +36414,19 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
             const u32 tok = p->declares_nothing[k];
             bool type_alias = false;
             for (u32 at = tok; at < tok + 4 && !type_alias; ++at) type_alias = kw_at(s, at) == Kw::typedef_;
-            sema_report(s, tok, DiagSeverity::Warning, type_alias ? DiagCode::TypedefNoName : DiagCode::NothingDeclared);
+            if (!error_near(s, tok)) sema_report(s, tok, DiagSeverity::Warning, type_alias ? DiagCode::TypedefNoName : DiagCode::NothingDeclared);
         }
     }
     if (s->options.warnings_more & kMoreUnqualifiedFriend) {
         for (u32 k = 0; k < p->unqualified_friend_count; ++k) sema_report(s, p->unqualified_friends[k], DiagSeverity::Warning, DiagCode::UnqualifiedFriend);
     }
+    if (s->options.warnings_more & kMoreInlineReopened) {
+        for (u32 k = 0; k < p->reopened_inline_namespace_count; ++k) sema_report(s, p->reopened_inline_namespaces[k], DiagSeverity::Warning, DiagCode::InlineReopened);
+    }
+    if (s->options.warnings_more & (kMoreMain | kMoreExternInitializer)) {
+        for (u32 decl : checked.decls) check_global_variable_form(s, decl);
+    }
+    check_unevaluated_effects(s);
     if (s->options.warnings_more & kMoreExportedDeclaration) {
         for (u32 k = 0; k < p->exported_declaration_count; ++k) sema_report(s, p->exported_declarations[k], DiagSeverity::Warning, DiagCode::ExportedDeclaration);
     }

@@ -727,6 +727,10 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::BitwiseOfTruths: return kMoreBitwiseForLogical;
         case DiagCode::UnqualifiedFriend: return kMoreUnqualifiedFriend;
         case DiagCode::ExportedDeclaration: return kMoreExportedDeclaration;
+        case DiagCode::InlineReopened: return kMoreInlineReopened;
+        case DiagCode::ExternInitialized: return kMoreExternInitializer;
+        case DiagCode::VariableNamedMain: case DiagCode::BoolFromMain: return kMoreMain;
+        case DiagCode::UnevaluatedEffect: return kMoreUnevaluated;
         case DiagCode::ConstantNotExact: return kMoreConstantToFloat;
         case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return kMoreDeprecatedVolatile;
         case DiagCode::NothingDeclared: case DiagCode::TypedefNoName: return kMoreMissingDeclarations;
@@ -1185,6 +1189,11 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ConstantNotExact: return "this constant changes value as a floating number";
         case DiagCode::BitwiseOfTruths: return "both sides are evaluated: \"||\" or \"&&\" was likely meant";
         case DiagCode::UnqualifiedFriend: return "this friend is of a namespace outside, which its name should say";
+        case DiagCode::InlineReopened: return "this namespace was declared inline and is opened again without \"inline\"";
+        case DiagCode::ExternInitialized: return "an \"extern\" variable has an initializer";
+        case DiagCode::VariableNamedMain: return "a variable named \"main\" that other files can see has undefined behavior";
+        case DiagCode::BoolFromMain: return "a truth value is returned from \"main\"";
+        case DiagCode::UnevaluatedEffect: return "what this changes is never evaluated here";
         case DiagCode::ExportedDeclaration: return "an explicit instantiation declaration should not be \"dllexport\"";
         case DiagCode::VolatileChanged: return "changing a volatile object in one step is deprecated";
         case DiagCode::VolatileValue: return "using the value of an assignment to a volatile object is deprecated";

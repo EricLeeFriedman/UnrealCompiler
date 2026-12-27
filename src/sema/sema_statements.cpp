@@ -1307,6 +1307,7 @@ void check_bitfield_value(BugWalk* w, u64 width, QualType field, u32 value, u32 
 
 // The same for the initializer a bit-field's declaration or a constructor gives it.
 void check_bitfield_member(BugWalk* w, u32 field, u32 init) {
+    if (w->s->p->decls.data[field].name == 0) return;  // (an unnamed one has no value: that it is given one is an error)
     Sema* s = w->s;
     const DeclSyntax* syntax = syntax_or_null(s, field);
     if (!(s->options.warnings & (kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnBitfieldEnum)) || init == 0 || syntax == nullptr || syntax->extra == 0) return;
@@ -3364,6 +3365,18 @@ void check_bitwise_of_truths(BugWalk* w, const Node& n) {
     sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::BitwiseOfTruths);
 }
 
+// "return true;" from "main".
+static void check_bool_from_main(BugWalk* w, u32 value) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[unparenthesized(p, value)];
+    if (!(s->options.warnings_more & kMoreMain) || n.kind != NodeKind::Bool || !written_here(p, n.tok)) return;
+    const Decl& function = p->decls.data[w->function];
+    const u32 owner = p->scopes.data[function.scope].owner;
+    if (function.name == 0 || function.name >= kNameSpecial || p->scopes.data[function.scope].kind != ScopeKind::Namespace || (owner != 0 && owner != p->global_decl)) return;
+    if (str_eq(ident_text(s, function.name), str_lit("main"))) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::BoolFromMain);
+}
+
 // Every node of a function's body. `guarded`: under something that may keep it from being reached.
 void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     Sema* s = w->s;
@@ -3482,6 +3495,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             check_move(w, n.first, w->result, true);
             if (is_bool(s, w->result)) check_truth(w, n.first);
             if (n.first != 0 && w->result != 0 && p->nodes.data[n.first].kind != NodeKind::InitList) check_constant_conversion(w, n.first, w->result);
+            if (n.first != 0 && w->lambda == 0) check_bool_from_main(w, n.first);
             if (n.first != 0 && w->result != 0 && p->nodes.data[n.first].kind == NodeKind::InitList) check_listed(w, n.first, w->result);
             break;
         case NodeKind::Call: check_memory_call(w, n); check_moved_arguments(w, node); check_converted_arguments(w, node);

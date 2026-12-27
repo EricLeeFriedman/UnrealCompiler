@@ -2412,7 +2412,10 @@ bool parse_namespace(Parser* p) {
             existing = namespace_in_inline_one(p, scope, name, 0);
             if (existing != 0) p->scopes.data[p->decls.data[existing].own_scope].reserved |= kScopeOpenedAround;
         }
-        if (existing != 0 && (p->decls.data[existing].flags & kDeclInline)) is_inline = true;
+        if (existing != 0 && (p->decls.data[existing].flags & kDeclInline)) {
+            if (!is_inline && name != kNameAnonNamespace && p->reopened_inline_namespace_count < 64) p->reopened_inline_namespaces[p->reopened_inline_namespace_count++] = name_tok;
+            is_inline = true;
+        }
         u32 ns = declare(p, DeclKind::Namespace, name, name_tok, scope, is_inline ? kDeclInline : 0);
         if (existing != 0) {
             p->scope = p->decls.data[existing].own_scope;

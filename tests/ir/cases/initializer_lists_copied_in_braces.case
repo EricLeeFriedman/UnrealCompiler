@@ -1,0 +1,109 @@
+// A std::initializer_list alone in braces is copied, "std::initializer_list<int> b{a};", not made an element of.
+namespace std {
+using size_t = decltype(sizeof(0));
+template <class E>
+class initializer_list {
+    const E* first;
+    const E* last;
+
+public:
+    constexpr initializer_list() noexcept : first(nullptr), last(nullptr) {}
+    constexpr size_t size() const noexcept { return static_cast<size_t>(last - first); }
+    constexpr const E* begin() const noexcept { return first; }
+    constexpr const E* end() const noexcept { return last; }
+};
+}  // namespace std
+template <class T>
+static int sum(std::initializer_list<T> l) {
+    int t = 0;
+    for (auto& x : l) t = t * 10 + x;
+    return t;
+}
+struct H {
+    std::initializer_list<int> l;
+    H(std::initializer_list<int> a) : l{a} {}
+};
+struct Ag {
+    std::initializer_list<int> l;
+    int k;
+};
+static std::initializer_list<int> pass(std::initializer_list<int> a) { return {a}; }
+static std::initializer_list<int> ga{1, 2};
+static std::initializer_list<int> gb{ga};
+int t1() {
+    std::initializer_list<int> a{1, 2};
+    std::initializer_list<int> b{a};
+    return sum(b);
+}
+int t2() {
+    std::initializer_list<int> a{1, 2};
+    auto c{a};
+    return sum(c);
+}
+int t3() {
+    std::initializer_list<int> a{1, 2};
+    const std::initializer_list<int>& d{a};
+    return sum(d) + (&d == &a) * 100;
+}
+int t4() {
+    std::initializer_list<int> a{1, 2};
+    std::initializer_list<int> b = {a};
+    return sum(b);
+}
+int t5() {
+    std::initializer_list<int> a{1, 2};
+    H h{a};
+    return sum(h.l);
+}
+int t6() {
+    std::initializer_list<int> a{1, 2};
+    Ag h{a, 3};
+    return sum(h.l) + h.k;
+}
+int t7() {
+    std::initializer_list<int> a{1, 2};
+    return sum(pass({a})) + sum<int>({a});
+}
+int t8() { return sum(gb); }
+int t9() {
+    std::initializer_list<int> a{1, 2};
+    auto b = std::initializer_list<int>{a};
+    auto* p = new std::initializer_list<int>{a};
+    int r = sum(b) * 100 + sum(*p);
+    delete p;
+    return r;
+}
+int t10() {
+    std::initializer_list<int> a{1, 2};
+    std::initializer_list<int> b{static_cast<std::initializer_list<int>&&>(a)};
+    std::initializer_list<int> c[2] = {{a}, {3, 4}};
+    return sum(b) + sum(c[0]) + sum(c[1]);
+}
+int t11() {
+    std::initializer_list<std::initializer_list<int>> a{{1, 2}, {3}};
+    std::initializer_list<std::initializer_list<int>> b{a};
+    int t = 0;
+    for (auto x : b) t = t * 100 + sum(x);
+    return t;
+}
+constexpr int t12c() {
+    std::initializer_list<int> a{1, 2};
+    std::initializer_list<int> b{a};
+    return b.begin()[1];
+}
+int t12() {
+    constexpr int k = t12c();
+    return k;
+}
+int t13() {
+    std::initializer_list<int> a{1, 2};
+    auto f = [b{a}] { return sum(b); };
+    auto [x, y] = Ag{{a}, 5};
+    return f() + sum(x) * 100 + y;
+}
+int run() {
+    int r[] = {t1(), t2(), t3(), t4(), t5(), t6(), t7(), t8(), t9(), t10(), t11(), t12(), t13()};
+    int h = 0;
+    for (int x : r) h = h * 31 + x;
+    return h & 0xffffff;
+}

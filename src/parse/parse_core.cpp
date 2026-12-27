@@ -515,6 +515,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->skipped_groups.init(&p->arena);
     p->rivals.init(&p->arena);
     p->virtual_names.init(&p->arena);
+    p->trait_nodes.init(&p->arena);
     p->typedefs.init(&p->arena);
     p->outside_names.init(&p->arena);
     p->guesses.init(&p->arena);
@@ -593,6 +594,12 @@ static const PpCall* token_macro_call(const Parser* p, u32 tok) {
 static u32 token_use_loc(const Parser* p, u32 tok) {
     const PpCall* call = token_macro_call(p, tok);
     return call != nullptr ? call->loc : p->toks.data[tok].loc;
+}
+
+bool parse_token_is_argument(const Parser* p, u32 tok) {
+    const PpCall* call = token_macro_call(p, tok);
+    const u32 loc = p->toks.data[tok].loc;
+    return call != nullptr && loc > call->loc && loc < call->end;
 }
 
 u32 parse_token_use_end(const Parser* p, u32 tok) {

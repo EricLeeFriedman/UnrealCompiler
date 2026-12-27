@@ -2954,7 +2954,7 @@ static bool count_base_subobjects(Sema* s, Entity base, Entity derived, BaseCoun
         ++c->count;
         return true;
     }
-    if (depth > 1000) return false;
+    if (depth > kMostLevels) return false;
     Why why = Why::None;
     u32 def = 0;
     u32 env = 0;
@@ -4241,6 +4241,38 @@ bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg) {
 bool trait_is_a_number(Sema* s, u32 tok) {
     Trait trait = trait_of(s, tok_at(s, tok).ident);
     return trait == Trait::ArrayRank || trait == Trait::ArrayExtent;
+}
+
+// A trait given more or fewer operands than it takes ("__is_same(T)"), in a template too. One with a "..." is not
+// judged: how many it has is the instance's to say.
+void check_trait_operands(Sema* s) {
+    const Parser* p = s->p;
+    const u32 begin = checks_begin_nodes(s);
+    for (u32 i = 0; i < p->trait_nodes.count; ++i) {
+        const u32 node = p->trait_nodes.data[i];
+        const Node& n = p->nodes.data[node];
+        if (node < begin || n.op == 0xFFFF) continue;
+        u32 least = 1;
+        u32 most = 1;
+        switch (trait_of(s, tok_at(s, n.tok).ident)) {
+            case Trait::None: case Trait::IsLvalueExpr: case Trait::IsRvalueExpr: continue;  // (clang takes "__is_rvalue_expr(3, 0)")
+            case Trait::IsSame: case Trait::IsBaseOf: case Trait::IsLayoutCompatible: case Trait::IsPointerInterconvertibleBaseOf:
+            case Trait::IsConvertibleTo: case Trait::IsTriviallyAssignable: case Trait::IsAssignable: case Trait::IsNothrowAssignable:
+            case Trait::ArrayExtent: case Trait::IsVirtualBaseOf: case Trait::ReferenceConstructsFromTemporary: case Trait::ReferenceConvertsFromTemporary:
+                least = 2;
+                most = 2;
+                break;
+            case Trait::IsTriviallyConstructible: case Trait::IsConstructible: case Trait::IsNothrowConstructible:
+                most = 0xFFFF;
+                break;
+            default: break;
+        }
+        if (n.op >= least && n.op <= most) continue;
+        // (Looking ahead may have read the same tokens before.)
+        bool said = false;
+        for (u32 j = 0; j < i && !said; ++j) said = p->nodes.data[p->trait_nodes.data[j]].tok == n.tok;
+        if (!said) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::TypeTraitArguments);
+    }
 }
 
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
@@ -6566,7 +6598,8 @@ bool implicit_default_deleted(Sema* s, QualType type) {
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || (s->p->decls.data[def].flags & kDeclUnion)) return false;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    if (s->p->decls.data[def].flags & kDeclUnion) return implicit_default_by_members(s, c.a, c.d, &why) == Answer::No;
     for (u32 m = s->p->decls.data[def].first_child; m != 0; m = s->p->decls.data[m].next) {
         const Decl& member = s->p->decls.data[m];
         if (member.kind != DeclKind::Field || member.init != 0 || member.name == 0) continue;

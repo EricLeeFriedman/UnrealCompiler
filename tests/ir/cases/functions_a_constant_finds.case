@@ -1,0 +1,85 @@
+// Constants made by calls of functions that lookup finds beside the first one of the name: in an inline namespace, by a using-directive or a
+// using-declaration, in the namespace of an argument, or as a friend; and from functions that hold a using-directive or declare a function.
+constexpr int f(...) { return 1; }
+constexpr int g(long) { return 2; }
+inline namespace inside {
+constexpr int f(int) { return 3; }
+constexpr int g(int) { return 4; }
+}  // namespace inside
+namespace other {
+struct K {};
+constexpr int f(int) { return 5; }
+template <class T>
+constexpr int f(T&&) {
+    return 6;
+}
+constexpr int h(int) { return 7; }
+constexpr int only = 8;
+}  // namespace other
+template <class T>
+constexpr int h(const T&) {
+    return 9;
+}
+using other::h;
+struct Friends {
+    friend constexpr int f(Friends) { return 10; }
+    friend constexpr int f(const Friends&, int) { return 11; }
+};
+namespace around {
+constexpr int k(long) { return 12; }
+inline namespace within {
+constexpr int k(int) { return 13; }
+}  // namespace within
+constexpr int own() { return k(1) * 100 + f(1); }
+}  // namespace around
+constexpr int directive() {
+    using namespace other;
+    return only;
+}
+constexpr int block() {
+    {
+        using namespace other;
+        namespace o = other;
+        int unused(int);
+        return o::only * 10 + g(1);
+    }
+}
+struct Member {
+    constexpr int m() const { return f(1) * 10 + g(1); }
+};
+template <class X>
+constexpr int dependent(X x) {
+    return f(x) * 100 + g(1);
+}
+extern const int all[];
+const int all[] = {f(1),
+                   f(2.5),
+                   g(1),
+                   g(1L),
+                   f(other::K{}),
+                   h(1),
+                   h(1L),
+                   f(Friends{}),
+                   f(Friends{}, 1),
+                   around::k(1),
+                   around::k(1L),
+                   around::own(),
+                   directive(),
+                   block(),
+                   Member{}.m(),
+                   dependent(1),
+                   dependent(other::K{}),
+                   dependent(Friends{}),
+                   ::g(1),
+                   inside::g(1L),
+                   [] { return f(2.5); }()};
+constexpr int expected[] = {3, 3, 4, 2, 6, 7, 9, 10, 11, 13, 12, 1303, 8, 84, 34, 304, 604, 1004, 4, 4, 3};
+template <int N>
+struct Is {
+    static constexpr int value = N;
+};
+int run() {
+    int wrong = Is<f(1)>::value != 3 || Is<f(other::K{})>::value != 6;
+    for (int i = 0; i < int(sizeof(expected) / sizeof(int)); ++i) wrong += all[i] != expected[i];
+    return wrong;
+}

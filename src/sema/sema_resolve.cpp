@@ -1165,7 +1165,7 @@ static QualType specialization_among_bases(Sema* s, u32 cls, u32 inst, u32 tmpl,
     // (Read where the class is defined: "cls" may be a declaration of it ahead of that.)
     u32 def = 0;
     u32 env = 0;
-    if (depth > 1000 || !class_pattern(s, cls, inst, &def, &env, &why)) return 0;
+    if (depth > kMostLevels || !class_pattern(s, cls, inst, &def, &env, &why)) return 0;
     if ((info_of(s, def, env)->state & kInfoBasesBusy) || !class_bases(s, def, env, &bases, &count, &why)) return 0;
     QualType found = 0;
     for (u32 i = 0; i < count; ++i) {
@@ -2952,7 +2952,17 @@ static QualType implicit_function_type(Sema* s, u32 library) {
     return type_function(s, types[0], types + 1, count - 1, flags);
 }
 
+static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written);
+
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
+    if (inst == 0 || decl == 0 || decl >= s->p->decls.count) return read_decl_type_in(s, decl, inst, as_written);
+    if (!instance_begin(s, decl)) return type_unresolved(s, Why::Cycle, s->p->decls.data[decl].tok);
+    const QualType type = read_decl_type_in(s, decl, inst, as_written);
+    instance_end(s);
+    return type;
+}
+
+static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) {
     if (decl == 0 || decl >= s->p->decls.count) return 0;
     DeclInfo* info = info_of(s, decl, inst);
     const Parser* p = s->p;

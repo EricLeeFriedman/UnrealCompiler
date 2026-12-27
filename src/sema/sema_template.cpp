@@ -2964,6 +2964,23 @@ static int deduce_list_elements(Deduction* d, QualType of, const Expr& list) {
     const bool takes_lists = initializer_list_element(s, canonical(s, of)) != 0 || want.kind == TypeKind::Array || want.kind == TypeKind::DependentArray;
     if (list.list_count == 0) return 1;
     if (list.list_lists != 0 && !takes_lists) return 1;
+    if (list.list_items != 0) {
+        // (Each initializer is told, whatever the lists in them: a list in one deduces the element of the element.)
+        if (!names_deducible(s, of, 0)) return -1;
+        const QualType listed = initializer_list_element(s, canonical(s, of));
+        const QualType inner = listed != 0 ? listed : takes_lists ? canonical(s, want.a) : 0;
+        bool all = true;
+        for (u32 i = 0; i < list.list_count; ++i) {
+            const Expr one = s->list_items.data[list.list_items - 1 + i];
+            if (one.is_list && (inner == 0 || one.list_count == 0)) continue;
+            const QualType held = one.is_list ? 0 : one.category != kPrvalue ? type_reference(s, canonical(s, one.type), one.category == kXvalue) : canonical(s, one.type);
+            const int made = one.is_list ? deduce_list_elements(d, inner, one) : deduce_list_element(d, of, held);
+            if (made == 0) return 0;
+            if (one.is_list && want.kind == TypeKind::DependentArray && !deduce_bound(d, want.b, one.list_count)) return 0;
+            all = all && made > 0;
+        }
+        return all ? 1 : -1;
+    }
     if (list.list_lists != 0) {
         // (Lists in a list, "{{a, b}, {c, d}}" for "const T (&)[N][2]": of each what the inner element type deduces. "{}" says nothing.)
         if (list.list_elems != 0 || (list.list_count == 1 && list.list_nested == 1)) return 1;
@@ -7764,7 +7781,7 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
     }
     // (A parameter only a non-deduced context names, "TArray<typename T::Type>&": its default.)
     if (int filled = deduce_defaults(s, &d, tmpl, parent); filled != 1) return filled;
-    u32 inst = temp_inst(s, tmpl, parent, d.slots, d.count);
+    u32 inst = shared_temp_inst(s, tmpl, parent, d.slots, d.count);
     for (u32 i = 0; i < d.count; ++i) {
         if (!is_constrained_param(s, d.params[i])) continue;
         int fits = param_constraint_holds(s, d.params[i], d.slots[i], Env{inst, fn});
@@ -9601,7 +9618,10 @@ bool inst_complete(Sema* s, u32 inst, Why* why) {
         }
         in->flags |= kInstBusy;
     }
-    if (s->depth > 1000) return fail_inst(s, inst, Why::Cycle, why);
+    if (s->depth > kMostLevels) {
+        instance_too_deep(s, s->insts.data[inst].tmpl);
+        return fail_inst(s, inst, Why::Cycle, why);
+    }
     const Inst copy = s->insts.data[inst];
     const TemplateInfo* ti = info_or_null(s, copy.tmpl);
     if (ti == nullptr) return fail_inst(s, inst, Why::Template, why);
@@ -10001,7 +10021,7 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
         Why reason = Why::None;
         ++s->depth;
         bool ambiguous = false;  // (not reported of a variable template yet)
-        Found found = s->depth > 1000 ? Found::Unknown : choose_spec(s, ti, parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Var, &chosen, &ambiguous, &reason);
+        Found found = s->depth > kMostLevels ? Found::Unknown : choose_spec(s, ti, parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Var, &chosen, &ambiguous, &reason);
         --s->depth;
         if (found != Found::Yes) return fail_inst(s, inst, reason == Why::None ? Why::Template : reason, why);
         // (The member template's definition written for the class instance `parent` alone, if there is one, is that
@@ -10123,7 +10143,8 @@ u32 enumerator_for_instance(Sema* s, u32 found, u32 inst) {
 
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth) {
     const Parser* p = s->p;
-    if (depth > 1000) {
+    if (depth > kMostLevels) {
+        if (inst != 0) instance_too_deep(s, class_decl);
         *why = Why::Cycle;
         return Found::Unknown;
     }

@@ -242,6 +242,7 @@ struct Inst {
     u16 shown;       // how many arguments its printed name has, + 1, once that is worked out
     u32 call_params; // the instance of a generic lambda's body for one call's types (lambda_call_inst): where the parameters its
                      //   arguments are for are in Sema::call_params, + 1; 0 for a template's
+    u32 base_level;  // a class that is a base: how many classes of instances were gone through down to it from one that is none
 };
 UC_ASSERT_PLAIN_DATA(Inst);
 
@@ -576,7 +577,10 @@ enum class DiagCode : u16 {
     StaticAssertFailed,
     JumpOutsideLoop,
     CaseOutsideSwitch,
+    TypeTraitArguments,  // "__is_same(T)"
     UndeclaredLabel,
+    UnqualifiedUsing,  // "using name;"
+    TemplateTooDeep,   // "template <int I> struct A { using type = typename A<I - 1>::type; };" with no end to it
     LabelRedefined,
     InlineNotOnFunction,
     VoidParameterNamed,
@@ -606,6 +610,7 @@ enum class DiagCode : u16 {
     UnexpandedPack,
     VariableArrayInitialized,
     MissingNoexcept,
+    MemberOfFunction,  // "f.x"
     MemberNotCalled,
     NoValueReturned,
     FieldWithoutObject,
@@ -1086,6 +1091,9 @@ struct Sema {
     u32 closure_waits;                  // how many times what a class is was not known for want of the captures of a
                                         //   lambda: an answer it changed during is not kept, it may be known later
     u32 cut_retries;                    // how many failures were not recorded for that (limited by kMaxCutRetries)
+    u32 instances_nested;               // how many instances of templates are being worked out, one asked for by another
+    bool instances_too_deep;            // more than may be: reported, and nothing after it is
+    u64 instances_stack;                // where the stack was at the outermost of them
     u32 depth_cuts;                     // how many times the limit on that nesting cut an operand short
     HashMap<u64, u64> argument_lambdas;  // the Lambda nodes whose closures are template arguments (closure_value_arg), and how: ArgumentLambda
     HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and
@@ -1156,6 +1164,7 @@ struct Sema {
     u32 open_made[64];               // the classes construct is making now, likewise
     u32 open_made_count;
     bool declared_names_built;         //   asked about (sema_name_is_declared)
+    bool printing_function_class;  // the class a function is named a member of is being printed
 };
 UC_ASSERT_PLAIN_DATA(Sema);
 

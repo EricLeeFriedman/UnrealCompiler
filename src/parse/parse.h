@@ -551,6 +551,7 @@ struct Parser {
     Array<StaticAssertNote> static_asserts;
     Array<u32> skipped_groups;      // the first tokens, "(", of the __if_exists and __if_not_exists whose groups were stepped over
     Array<NameRival> rivals;
+    Array<u32> trait_nodes;         // the TypeTrait nodes read to their ")"; `op` is how many operands each has, 0xFFFF with a "..."
     Array<u32> virtual_names;       // the names of functions written "virtual", each as often as it is
     Array<u32> typedefs;            // every declaration that is a Typedef or an AliasTemplate, in order
     Array<OutsideName> outside_names;
@@ -716,6 +717,8 @@ void parse_token_use(Parser* p, u32 tok, Str* file, u32* line);
 // Where token `tok` is written; for one of a macro's expansion where the use of the macro ends, which is where __LINE__ and
 // __builtin_LINE() have it.
 u32 parse_token_use_end(const Parser* p, u32 tok);
+// Whether the token of a macro's expansion is written among the arguments of the macro's use.
+bool parse_token_is_argument(const Parser* p, u32 tok);
 Str parse_token_use_file(const Parser* p, u32 tok, u32* near);
 // The warnings #pragma diagnostic / #pragma warning have turned off at token `tok`, as kWarn bits.
 u64 parse_warnings_off_at(const Parser* p, u32 tok);

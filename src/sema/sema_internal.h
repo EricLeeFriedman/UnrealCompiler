@@ -91,6 +91,7 @@ QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
 // The function type a captureless lambda's closure type converts to a pointer to; 0 if not known.
 QualType closure_function_type(Sema* s, QualType closure);
 QualType std_list_element(Sema* s, QualType type);
+bool is_character(const Type& c);
 int lambda_generic(Sema* s, u32 lambda, u32 env);
 bool lambda_is_mutable(Sema* s, u32 lambda);
 int closure_converts(Sema* s, QualType closure, QualType to);
@@ -378,6 +379,7 @@ u32 member_functions(Sema* s, u32 cls, u32 name);
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
 // Reports what is wrong with each declaration whatever it is used for (sema_members.cpp).
 void check_declared(Sema* s);
+void check_trait_operands(Sema* s);  // (sema_traits.cpp)
 // The first declaration, node and token that the checks look at. With SemaOptions::source_files_only what comes from a precompiled header's image is
 // not looked at: the compile that makes the header checks it.
 inline u32 checks_begin(const Sema* s) { return s->options.source_files_only && s->p->looked_over > 1 ? s->p->looked_over : 1; }
@@ -385,6 +387,7 @@ inline u32 checks_begin_nodes(const Sema* s) { return checks_begin(s) > 1 ? s->p
 inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->p->looked_tokens : 0; }
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
+void check_instance_mistakes(Sema* s, u32 decl, u32 inst);
 void check_hidden_virtual(Sema* s, u32 decl);
 void check_initializer_moves(Sema* s, u32 decl);
 void check_const_variable_given_value(Sema* s, u32 decl);
@@ -759,6 +762,7 @@ struct Typer {
     u32 lambda_generated;     // the lambda whose function is being generated, and what that returns
     QualType lambda_returns;  //   (a coroutine's promise is found from it, its parameters bound or not)
     bool judging;       // whether what is typed is only being asked if it is valid (expr_valid)
+    bool called_all_the_same;  // judging the initializer of a variable: a function whose list has too many braces, or a value that narrows, is called (an error at most)
     bool deleted_operator;  // set by operator_expr when the operator function it chose is declared "= delete" and certainly the one meant
     bool invalid;       // judging: something typed is certainly ill-formed with these template arguments
 };
@@ -851,6 +855,8 @@ void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst);
 // The type and value category of the expression at `node` of that body; a type of 0 if it is
 // not known.
 Expr body_expr(Typer* t, u32 node);
+// Whether the list in braces at `list` holds an object of class `type` alone, "{a}", which a std::initializer_list is a copy of.
+bool body_list_of_itself(Typer* t, u32 list, QualType type);
 // Whether "return x;" at `node`, x typed as `value`, moves from x.
 bool moved_when_returned(Typer* t, u32 node, Expr value, u32 depth);
 // The expression whose value GNU statement expression `node`, "({ int t = 2; t; })", has: its
@@ -960,6 +966,10 @@ u32 operator_name_at(Sema* s, u32 tok);
 Str body_function_name(Typer* t, u32 node, u32 tok, Arena* arena);
 // "__PRETTY_FUNCTION__" in function `fn` of instance `inst`, as clang spells it; empty where not followed.
 Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena);
+// And in the body of the lambda `t` is in; empty where it is not composed.
+Str lambda_pretty_function_text(Typer* t, Arena* arena);
+// And at token `tok`, in what is run at compile time in `env`: of the lambda it is written in, or of the function.
+Str evaluated_function_text(Sema* s, u32 tok, Env env, Arena* arena);
 // __FUNCSIG__ as cl.exe writes it (sema_print.cpp); empty where it is not followed.
 Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena);
 // __FUNCTION__ as cl.exe writes it: the signature's name alone, without a function template's
@@ -1394,6 +1404,17 @@ enum class Overload : u8 {
     Chosen,     // `value` is what the chosen function returns
     AllReturn,  // which is chosen is not decided, but every one that could be returns `value`
 };
+// Instances of templates that need one another, "A<I>" its "A<I - 1>": a type, a class's bases or layout, or a constant of one worked
+// out for another's. False, and reported, where they go too deep, which is most often without end; else instance_end follows.
+// (clang's limit is 1024 instances. One may count here for its type, its layout and a constant. And of the stack, where the
+// compiler has 32 megabytes, build.py's BIG_STACK.)
+enum : u32 { kMaxNestedInstances = 4096 };
+enum : u32 { kMostLevels = 1100 };         // of bases or of members in members, one class in the next, and of the walks through them
+enum : u32 { kMostChainedBodies = 1024 };  // and of function bodies, checked one after another, each asking for the next
+enum : u64 { kInstanceStackBytes = u64{24} << 20 };
+bool instance_begin(Sema* s, u32 decl);
+void instance_too_deep(Sema* s, u32 decl);  // reports it
+inline void instance_end(Sema* s) { --s->instances_nested; }
 // How deep operands that are only judged (Sema::unevaluated) may nest before one is not judged:
 // deep enough for a range adaptor's constraint that asks whether its view's call is noexcept,
 // which asks of the view's constructor ("lst | views::take(n)" of MSVC's STL), and a CPO's
@@ -1534,7 +1555,11 @@ Assigns what_assigns(Sema* s, const Expr* operands);
 bool class_uses_base_assignment(Sema* s, QualType self);
 OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed);
 // A template argument as __PRETTY_FUNCTION__ writes it, a pack as "<a, b>": its length.
-u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, char* out, u32 cap);
+u32 sema_print_template_argument_cxx(Sema* s, const TArg& arg, bool typed, char* out, u32 cap);
+// Whether a template's parameter is a value one of a deduced type, "auto V".
+bool deduced_value_param(Sema* s, u32 param);
+// The explicit specialization instance `inst` of a template is made from, or 0.
+u32 explicit_specialization_of(Sema* s, u32 inst);
 // The heads of `name`'s declarations that unqualified lookup finds from namespace scope `scope`, at most `cap`.
 u32 namespace_overload_heads(Sema* s, u32 scope, u32 name, u32* heads, u32 cap);
 // The function a call of `name` means. `unqualified`: among the functions of that name that

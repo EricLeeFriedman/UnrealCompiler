@@ -657,6 +657,7 @@ struct Emit {
     u32 site_class;        // while such an initializer is made by no list and no constructor written: its class,
                            //   which __builtin_FUNCTION() names and whose name is the place
     u32 site_inst;         // (and that class's instance, 0 if it is of no template)
+    const Typer* lambda_body;  // while default arguments are generated in a lambda's function: its body's typer
     u32 epilogue;          // a destructor: the label where that begins
     bool coroutine;        // a coroutine: what of its promise `co` names, the slot the promise is in,
     Coroutine co;          //   the label co_return and the body's end go to (to final_suspend), the one
@@ -1231,7 +1232,7 @@ bool is_reference(Sema* s, QualType type) {
 }
 
 // How deep a chain of base classes or of members that are classes may be walked (a recursion on the stack: about 100 bytes a level).
-constexpr u32 kClassDepth = 1000;
+constexpr u32 kClassDepth = 1100;  // (clang goes 1024 instances deep)
 bool plain_class(Sema* s, const RecordLayout* layout, u32 depth);
 bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* target, u64* offset, u32 depth);
 bool virtual_base_at(Sema* s, const RecordLayout* layout, u64 offset, BasePlace* found);
@@ -13597,9 +13598,11 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             e->typer = around;
             e->call_site = site_before;
             in_defaults = false;
+            if (e->lambda_body == &around) e->lambda_body = nullptr;
         }
         if (declared_default && !in_defaults) {
             in_defaults = true;
+            if (e->lambda_number != 0 && e->lambda_body == nullptr) e->lambda_body = &around;
             body_begin(s, &e->typer, default_owner, callee_inst);
             if (site_before == 0 && callee != 0 && p->decls.data[callee].name == kNameConstructor) {
                 e->call_site = node != 0 ? kSiteStart | node : e->object_site;
@@ -13861,6 +13864,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     e->variable_members = members_were;
     e->static_members = static_were;
     const u32 last_argument = e->temp_count;
+    if (e->lambda_body == &around) e->lambda_body = nullptr;
     e->typer = around;
     e->call_site = site_before;
     if (extra_zero && argc < ft.c && argc < kMaxCallArgs) {
@@ -15940,6 +15944,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         // (std::source_location's is the whole signature, as in __PRETTY_FUNCTION__; none at namespace scope.)
         if (wants_record && (p->decls.data[e->fn].kind == DeclKind::Function || e->site_class != 0)) {
             if (e->site_class == 0 && e->lambda_number == 0) signature = pretty_function_text(s, e->fn, e->inst, e->scratch);
+            if (e->site_class == 0 && e->lambda_number != 0) {
+                Typer body = e->lambda_body != nullptr ? *e->lambda_body : e->typer;
+                signature = lambda_pretty_function_text(&body, e->scratch);
+            }
             if (e->site_class != 0) signature = implicit_constructor_text(s, e->site_class, e->site_inst, e->scratch);
             if (signature.len == 0) return fail(e, "the name of a function for a std::source_location");
         }
@@ -18954,6 +18962,17 @@ void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_
     parts_done(e, parts);
 }
 
+// Whether "{}" makes an object of class `type` by a constructor from a std::initializer_list, given an empty one: no default
+// constructor takes that. (An element or a member that a list leaves out is made from "{}".)
+static bool made_from_no_elements(Emit* e, QualType type, OverloadResult* made) {
+    const RecordLayout* layout = plain_layout(e->s, type);
+    if (layout == nullptr || !(layout->flags & kLayoutUserCtor)) return false;
+    const OverloadResult r = resolve_constructor(e->s, type & ~kQualMask, nullptr, 0, true, true);
+    if (r.kind != Overload::Chosen || r.list_element == 0) return false;
+    if (made != nullptr) *made = r;
+    return true;
+}
+
 u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -19055,7 +19074,12 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             array_into(e, item, address, c.a);
         } else if (p->nodes.data[item].kind == NodeKind::InitList) {
             // "{}" is a number's zero, "{x}" is x.
-            const Node& list = p->nodes.data[item];
+            // (Also in more braces than one, "{{x}}".)
+            u32 inner = item;
+            while (p->nodes.data[inner].first != 0 && p->nodes.data[inner].first == p->nodes.data[inner].last && p->nodes.data[p->nodes.data[inner].first].kind == NodeKind::InitList) {
+                inner = p->nodes.data[inner].first;
+            }
+            const Node& list = p->nodes.data[inner];
             QualType element = c.a & ~kQualMask;
             if (canonical_type(s, element).kind == TypeKind::Vector && lists_elements(e, item)) {
                 vector_list_into(e, item, address, element);
@@ -19473,6 +19497,8 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             if (sc.kind != kNone && sc.kind != kVoid && p->nodes.data[from].kind == NodeKind::InitList) {
                 // A number or a pointer in braces, ".FirstArraySlice = {}" (zero) or "{v}".
                 u32 inner = p->nodes.data[from].first;
+                // (Also in more braces than one, "{{v}}".)
+                while (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0) inner = p->nodes.data[inner].first;
                 if (inner == 0 && is_bit_field) {
                     store_member(e, constant(e, field_type & ~kQualMask, 0), address, layout, field, bits);
                     return true;
@@ -20028,7 +20054,7 @@ bool default_does_nothing(Emit* e, QualType type, u32 depth) {
 static u32 part_site(Emit* e, const RecordLayout& layout, bool* implicit) {
     const Parser* p = e->s->p;
     if (e->list_site != 0) return e->list_site;
-    const u32 cls = layout.name_decl != 0 ? layout.name_decl : layout.decl;
+    const u32 cls = layout.name_decl != 0 && !(p->decls.data[layout.decl].flags & kDeclSpecialization) ? layout.name_decl : layout.decl;
     if (e->fn != 0 && p->decls.data[e->fn].name == kNameConstructor && p->scopes.data[p->decls.data[e->fn].scope].owner == cls) return p->decls.data[e->fn].tok;
     *implicit = cls != 0;
     return cls != 0 ? implicit_constructor_token(e->s, layout) : 0;
@@ -20589,7 +20615,7 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
             init = inner;
         }
     }
-    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && is_initializer_list(s, type, &list_element)) {
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && is_initializer_list(s, type, &list_element) && !body_list_of_itself(&e->typer, init, type)) {
         // "f({a, b})" for a std::initializer_list<E>: made from the elements, by no constructor.
         u32 nodes[256] = {};
         u32 count = 0;
@@ -20666,6 +20692,7 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
                      p->nodes.data[n.first].kind == NodeKind::Pack && body_pack_use(&e->typer, n.first, &use) && use.count == 0;
     }
     OverloadResult r = copies_temporary ? copied : body_constructor(&e->typer, type, init, direct);
+    if (init == 0 && r.kind != Overload::Chosen && r.why == kWhyNoCandidate) made_from_no_elements(e, type, &r);
     if (by_constructor && init != 0 && (r.kind != Overload::Chosen || r.converter != 0)) {
         const OverloadResult only = constructors_by_standard(s, canonical(s, type) & ~kQualMask, body_expr(&e->typer, init));
         if (only.kind == Overload::Chosen) r = only;
@@ -25432,6 +25459,21 @@ void declare_local(Emit* e, u32 decl, bool made_now = false) {
     push_cleanup_call(e, Str{slot_text, static_cast<u64>(slot_len)}, name);
 }
 
+// Whether braces with `first` first in them, given to a reference to `referred`, make an object that it is bound to, where that is an array or
+// the members are designated: not of one array of that type, "const int (&r)[2] = {a};", which is what the reference is bound to.
+static bool list_makes_referred(Emit* e, u32 first, QualType referred) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Type to = canonical_type(s, referred);
+    if (to.kind != TypeKind::Array) return to.kind == TypeKind::Record && first != 0 && p->nodes.data[first].kind == NodeKind::Designator;
+    if (first == 0 || p->nodes.data[first].next != 0) return true;
+    const NodeKind kind = p->nodes.data[first].kind;
+    if (kind == NodeKind::InitList || kind == NodeKind::Designator || kind == NodeKind::Pack) return kind != NodeKind::Pack;
+    const Expr one = body_expr(&e->typer, first);
+    const Type from = one.type != 0 && !is_unresolved(s, one.type) ? canonical_type(s, one.type) : Type{};
+    return from.kind != TypeKind::None && (from.kind != TypeKind::Array || ((canonical(s, from.a) ^ canonical(s, to.a)) & ~kQualMask) != 0);
+}
+
 void declare_local_inner(Emit* e, u32 decl, bool made_now) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -25757,9 +25799,10 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         }
         // ("T x(args...)" where the pack has nothing here: "T x{}".)
         PackUse use = {};
-        if (in->first == 0 || (in->first == in->last && p->nodes.data[in->first].kind == NodeKind::Pack && body_pack_use(&e->typer, in->first, &use) && use.count == 0)) {
+        const bool listed = in->kind == NodeKind::InitList && is_reference(s, type) && list_makes_referred(e, in->first, canonical(s, canonical_type(s, type).a));
+        if (!listed && (in->first == 0 || (in->first == in->last && p->nodes.data[in->first].kind == NodeKind::Pack && body_pack_use(&e->typer, in->first, &use) && use.count == 0))) {
             zero = true;
-        } else if (in->first != in->last || (p->nodes.data[in->first].kind == NodeKind::InitList && is_reference(s, type) &&
+        } else if (listed || in->first != in->last || (p->nodes.data[in->first].kind == NodeKind::InitList && is_reference(s, type) &&
                                              canonical_type(s, canonical_type(s, type).a).kind == TypeKind::Record)) {
             QualType referred = is_reference(s, type) ? canonical(s, canonical_type(s, type).a) : 0;
             u32 referred_quals = qt_quals(referred);
@@ -32496,6 +32539,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         }
         putf(e->out, " @\"lambda.%u\"(ptr %%closure", info.number);
         e->lambda_number = info.number + 1;
+        e->lambda_body = nullptr;
         if (result.how == kPassAddress) putf(e->out, ", ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
         u32 params[kMaxCallArgs] = {};
         Passing passed[kMaxCallArgs] = {};
@@ -37390,7 +37434,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         // (A std::initializer_list: its elements are a variable of the module that lasts as long
         // as it does, not a slot of this function.)
         QualType list_element = 0;
-        if (!per_thread && kind == NodeKind::InitList && is_initializer_list(s, held, &list_element)) {
+        if (!per_thread && kind == NodeKind::InitList && is_initializer_list(s, held, &list_element) && !body_list_of_itself(&e->typer, init, held)) {
             e->list_backing = place;
             e->static_member_count = 1;  // (its elements are "?$RT1@")
         }
@@ -38473,6 +38517,8 @@ static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 d
     if (d.decl[kind] != 0 && !d.defaulted[kind]) return false;
     // (A constructor whose parameters all have defaults is the default constructor.)
     if (kind == kSpecialDefault && d.decl[kind] == 0 && d.defaults_given) return false;
+    // (Nor is there one where others are declared: "{}" makes an object by one that takes a std::initializer_list.)
+    if (kind == kSpecialDefault && d.decl[kind] == 0 && (copy.flags & kLayoutUserCtor)) return false;
     // (A move that is the copy: the copy's.)
     if (d.decl[kind] == 0 && !implicitly_declared(d, kind) && (kind == kSpecialMove || kind == kSpecialMoveAssign)) {
         return special_trivial(s, &copy, kind == kSpecialMove ? kSpecialCopy : kSpecialCopyAssign, depth + 1);
@@ -38507,7 +38553,7 @@ static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth) {
     const RecordLayout copy = *layout;
     if ((copy.flags & kLayoutPolymorphic) || copy.vbase_count != 0) return false;
     DeclaredSpecials d = declared_specials(s, &copy);
-    if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && d.defaults_given)) return false;
+    if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && (d.defaults_given || (copy.flags & kLayoutUserCtor)))) return false;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         Why why = Why::None;
@@ -41449,6 +41495,24 @@ static void declare_once(Arena* out, Module* m, Str text) {
     putf(out, "declare %.*s\n\n", S(text));
 }
 
+// What is made because something else asks for it: how long the chain is that each came by, by its place in the module's lists.
+// (A function, a class's table, a deleting destructor and a copy made for a class can each ask for the next.)
+struct AskedDepths {
+    Array<u32> wanted;
+    Array<u32> tables;
+    Array<u32> deleters;
+    Array<u32> specials;
+};
+UC_ASSERT_PLAIN_DATA(AskedDepths);
+
+// Those asked for since the last call, `depth` deep.
+static void note_asked(const Module* m, AskedDepths* depths, u32 depth) {
+    while (depths->wanted.count < m->wanted.count) depths->wanted.push(depth);
+    while (depths->tables.count < m->tables.count) depths->tables.push(depth);
+    while (depths->deleters.count < m->deleters.count) depths->deleters.push(depth);
+    while (depths->specials.count < m->specials.count) depths->specials.push(depth);
+}
+
 Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOptions options) {
     const Parser* p = s->p;
     u64 start = arena_pos(out);
@@ -41762,34 +41826,46 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     // The functions asked for, and the tables of the classes objects were made of; a table
     // asks for its functions, and a function may make objects of more classes.
     u32 wanted_done = 0;
-    Array<u32> wanted_depth = {};  // by place in m->wanted
-    wanted_depth.init(scratch, 64);
+    AskedDepths depths = {};
+    depths.wanted.init(scratch, 64);
+    depths.tables.init(scratch, 64);
+    depths.deleters.init(scratch, 64);
+    depths.specials.init(scratch, 64);
     u32 tables_done = 0;
     u32 deleters_done = 0;
     u32 ends_done = 0;
     u32 specials_done = 0;
     u32 deferred_done = 0;
+    u32 round_generated = ~0u;  // what there was when the last round of those tried again began
+    u32 round_lambdas = ~0u;
     u32 used_scanned = 0;
     u32 insts_scanned = 0;
     for (;;) {
         while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count ||
                specials_done < m->specials.count) {
+            note_asked(m, &depths, 0);
             for (; specials_done < m->specials.count; ++specials_done) {
                 emit_special(m, m->specials.data[specials_done], m->special_kinds.data[specials_done], m->special_decls.data[specials_done], false, stats, false);
+                note_asked(m, &depths, depths.specials.data[specials_done] + 1);
             }
-            for (; deleters_done < m->deleters.count; ++deleters_done) emit_deleter(m, m->deleters.data[deleters_done]);
+            for (; deleters_done < m->deleters.count; ++deleters_done) {
+                emit_deleter(m, m->deleters.data[deleters_done]);
+                note_asked(m, &depths, depths.deleters.data[deleters_done] + 1);
+            }
             for (; ends_done < m->static_end_names.count; ++ends_done) emit_static_end(m, ends_done);
+            note_asked(m, &depths, 0);
             for (; wanted_done < m->wanted.count; ++wanted_done) {
                 Entity wanted = m->wanted.data[wanted_done];
-                // (How many asked for it in a chain: those it asks for are one deeper.)
-                while (wanted_depth.count < wanted_done + 1) wanted_depth.push(0);
-                u32 depth = wanted_depth.data[wanted_done];
+                const u32 depth = depths.wanted.data[wanted_done];
                 m->too_deep = depth > 1024;
                 emit_one(m, wanted.decl, wanted.inst, stats);
                 m->too_deep = false;
-                while (wanted_depth.count < m->wanted.count) wanted_depth.push(depth + 1);
+                note_asked(m, &depths, depth + 1);
             }
-            for (; tables_done < m->tables.count; ++tables_done) emit_table(m, m->tables.data[tables_done]);
+            for (; tables_done < m->tables.count; ++tables_done) {
+                emit_table(m, m->tables.data[tables_done]);
+                note_asked(m, &depths, depths.tables.data[tables_done] + 1);
+            }
         }
         // Inline copies and moves defaulted outside their class that were called, "inline
         // X::X(const X&) = default;": generated as the class's own are, linkonce_odr.
@@ -41817,10 +41893,14 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         u32 generated_before = stats->generated;
         const u32 lambdas_before = m->lambda_order.count + m->lambdas.count;
         u32 end = m->deferred.count;
+        // (A round that asks for functions but had none of them, nor of the round before, generated: the next would do the same without end.)
+        const bool stuck = generated_before == round_generated && lambdas_before == round_lambdas;
+        round_generated = generated_before;
+        round_lambdas = lambdas_before;
         for (; deferred_done < end; ++deferred_done) emit_one(m, m->deferred.data[deferred_done].decl, m->deferred.data[deferred_done].inst, stats);
         // (One that asked for the function its closure is written in, not generated yet, waits
         // for that one.)
-        if (stats->generated == generated_before && m->lambda_order.count + m->lambdas.count == lambdas_before && wanted_done == m->wanted.count) {
+        if (stats->generated == generated_before && m->lambda_order.count + m->lambdas.count == lambdas_before && (wanted_done == m->wanted.count || stuck)) {
             m->no_deferring = true;
             for (u32 i = deferred_done; i < m->deferred.count; ++i) emit_one(m, m->deferred.data[i].decl, m->deferred.data[i].inst, stats);
             deferred_done = m->deferred.count;

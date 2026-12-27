@@ -1278,6 +1278,8 @@ bool parse_primary(Parser* p) {
             bool ok = true;
             // (These two ask about one expression, a comma in it an operator: "__is_lvalue_expr((void)x, x)".)
             const bool of_expression = name == p->keywords->words[kWord_is_lvalue_expr] || name == p->keywords->words[kWord_is_rvalue_expr];
+            u16 operands = 0;
+            bool expands = false;
             while (ok && !at(p, Tok::RParen)) {
                 Mark mark = look_begin(p);
                 bool is_type = parse_type_id(p, DeclCtx::TypeOnly) && (at(p, Tok::Comma) || at(p, Tok::RParen) || at(p, Tok::Ellipsis));
@@ -1290,13 +1292,18 @@ bool parse_primary(Parser* p) {
                     ok = of_expression ? parse_expression(p) : parse_assignment_expression(p);
                     if (ok) node_add(p, made, p->node);
                 }
-                eat(p, Tok::Ellipsis);
+                ++operands;
+                // ("A..." may be written inside the type's tokens, or just after them.)
+                if (eat(p, Tok::Ellipsis) || (p->pos > 0 && p->toks.data[p->pos - 1].kind == Tok::Ellipsis)) expands = true;
                 if (!eat(p, Tok::Comma)) break;
                 if (at(p, Tok::RParen)) ok = fail(p, "expected an expression after ','");  // ("__array_extent(int, )")
             }
             nest_end(p, saved);
             p->node = made;
-            return ok && expect(p, Tok::RParen, "expected ')'");
+            if (!ok || !expect(p, Tok::RParen, "expected ')'")) return false;
+            p->nodes.data[made].op = expands ? 0xFFFF : operands;
+            p->trait_nodes.push(made);
+            return true;
         }
         case Kw::builtin_offsetof: {
             u32 made = node_new(p, NodeKind::Builtin, p->pos);

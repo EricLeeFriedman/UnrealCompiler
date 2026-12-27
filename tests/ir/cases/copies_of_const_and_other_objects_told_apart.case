@@ -47,6 +47,53 @@ int answers() {
     if constexpr (__is_constructible(T, T)) bits |= 128;
     return bits;
 }
+// (An object about to end is taken by the template, and so is one in a class that holds it.)
+struct Greedy {
+    Greedy() {}
+    Greedy(const Greedy&) = default;
+    Greedy(Greedy&) {}
+    template <class U> Greedy(U&&) {}
+};
+struct HoldsGreedy {
+    Greedy m;
+};
+// (The copy of a const one is deleted, as that of its member is.)
+struct Alone {
+    Alone() {}
+    Alone(const Alone&) = delete;
+    Alone(Alone&&) = default;
+};
+struct Half {
+    Half() {}
+    Half(const Half&) = default;
+    Half(Half&) {}
+    Alone m;
+};
+struct HoldsHalf {
+    Half m;
+};
+// (A base may be made as a part though no object of its own may.)
+struct Protected {
+protected:
+    Protected() {}
+    Protected(const Protected&) {}
+    ~Protected() {}
+};
+struct Moved {
+    Moved() {}
+    Moved(Moved&&) noexcept {}
+};
+struct Cached : Protected {
+    Moved m;
+};
+// (A const object about to end goes to the template, not to the move, which is deleted.)
+struct NoMove {
+    NoMove& operator=(const NoMove&) { return *this; }
+    NoMove& operator=(NoMove&&) = delete;
+    template <class U> NoMove& operator=(U&&) { return *this; }
+};
+template <class T> int given() { return __is_assignable(T&, T) | __is_assignable(T&, const T) << 1 | __is_assignable(T&, const T&) << 2; }
+
 int taken(HoldsPlain a, FromPlain b, Plain c) { return a.m.value + b.value + c.value; }
 
 int run() {
@@ -64,5 +111,11 @@ int run() {
     Plain c;
     if (taken(a, b, c) != 103) wrong |= 256;
     if (taken(a, b, static_cast<const Plain&>(c)) != 3) wrong |= 512;
+    if (answers<Greedy>() != 146) wrong |= 1024;
+    if (answers<HoldsGreedy>() != 155) wrong |= 2048;
+    if (answers<Half>() != 0) wrong |= 4096;
+    if (answers<HoldsHalf>() != 64) wrong |= 8192;
+    if (answers<Cached>() != 128) wrong |= 16384;
+    if (given<NoMove>() != 6) wrong |= 32768;
     return wrong;
 }

@@ -1608,6 +1608,8 @@ OverloadResult braced_constructor(Sema* s, QualType cls, u32 list, Env env);
 // resolve_constructor, but with `sure`, Overload::None only where the class's constructors were
 // all seen and none can take the arguments: an answer, not a gap.
 OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure);
+// How many arguments a call of function `fn` must give; `*count` is how many parameters it declares before a pack, `*pack` whether it has one.
+u32 params_needed(Sema* s, u32 fn, u32* count, bool* pack);
 // "T x = a", where a is an object of a class that neither is T nor derives from it
 // ([over.match.copy]): whether a makes the object itself, by its class's conversion function
 // to T, because no constructor of T takes a by standard conversions alone. The constructors

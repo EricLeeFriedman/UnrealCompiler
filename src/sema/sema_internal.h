@@ -845,6 +845,8 @@ void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst);
 // The type and value category of the expression at `node` of that body; a type of 0 if it is
 // not known.
 Expr body_expr(Typer* t, u32 node);
+// Whether the list in braces at `list` holds an object of class `type` alone, "{a}", which a std::initializer_list is a copy of.
+bool body_list_of_itself(Typer* t, u32 list, QualType type);
 // Whether "return x;" at `node`, x typed as `value`, moves from x.
 bool moved_when_returned(Typer* t, u32 node, Expr value, u32 depth);
 // The expression whose value GNU statement expression `node`, "({ int t = 2; t; })", has: its

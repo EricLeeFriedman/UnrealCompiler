@@ -3131,6 +3131,9 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             related = et.kind == TypeKind::Record ? rt.kind == TypeKind::Record && is_base_of(s, Entity{rt.a, rt.d}, Entity{et.a, et.d}, &derived, &why, 0) && derived
                                                   : et.kind == TypeKind::Array && rt.kind == TypeKind::Array && sized && without_quals(s, canonical(s, et.a), kQualMask) == without_quals(s, canonical(s, rt.a), kQualMask);
         }
+        // (And a std::initializer_list from another alone in the braces, "f({list})": a copy of it.)
+        related = related || (!is_ref && arg.list_count == 1 && arg.list_lists == 0 && arg.type != 0 && !is_unresolved(s, arg.type) && (canonical(s, arg.type) & ~kQualMask) == (target & ~kQualMask) &&
+                              std_list_element(s, target) != 0);
         if (related) {
             Expr element = list_element(s, arg);
             return convert(s, element, to, false, false, 0);

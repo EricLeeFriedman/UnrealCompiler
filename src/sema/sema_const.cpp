@@ -3906,6 +3906,29 @@ bool pointer_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
 
 bool eval(Eval* e, u32 node, Value* out, u32 depth);
 
+// Whether element `index` of the array the expression at `node` names is outside that array, by its type.
+static bool outside_array(Eval* e, u32 node, u64 index, u32 depth) {
+    Sema* s = e->s;
+    QualType named = expression_type(e, node, depth + 1);
+    if (named == 0) {
+        bool invalid = false;
+        named = unevaluated_expr(s, node, e->env, &invalid).type;
+    }
+    if (named == 0 || is_unresolved(s, named)) return false;
+    Type row = canonical_type(s, named);
+    if (row.kind == TypeKind::LValueRef || row.kind == TypeKind::RValueRef) row = is_unresolved(s, row.a) ? Type{} : canonical_type(s, row.a);
+    return row.kind == TypeKind::Array && !(row.flags & (kTypeIncomplete | kTypeVariable)) && row.b != 0 && index >= row.b;
+}
+
+// Whether the block of `slots` holds an array of arrays or an object: past the end of one of its arrays is what follows it there.
+static bool holds_rows(Sema* s, const Value* slots) {
+    const QualType whole = slots[-1].type;
+    if (whole == 0 || is_unresolved(s, whole)) return false;
+    const Type c = canonical_type(s, whole);
+    return c.kind == TypeKind::Record || (c.kind == TypeKind::Array && canonical_type(s, c.a).kind == TypeKind::Array);
+}
+
+
 // Where a local variable or an element of a local array is kept, for an expression that names
 // one: "x", "a[i]", "p[i]". Null, having failed, for anything else.
 // An element of a member array of numbers, "x.w[1]": its slot in the object. `handled` is
@@ -4081,8 +4104,15 @@ Value* place_of(Eval* e, u32 node, u32 depth) {
         u64 length = 0;
         Value* slots = index.object == 0 && !is_record_value(s, base) ? block_slots(e, base.object, &length) : nullptr;
         if (slots != nullptr) {
-            u64 at = base.bits + (index.is_unsigned || index.width == 64 ? index.bits : static_cast<u64>(value_signed(index)));
-            if (at < length) return &slots[at];
+            const u64 by = index.is_unsigned || index.width == 64 ? index.bits : static_cast<u64>(value_signed(index));
+            const u64 at = base.bits + by;
+            // (Not past the end of a row, where the next one's begin.)
+            const bool within = at < length;
+            if ((!within || holds_rows(s, slots)) && outside_array(e, n.first, by, depth)) {
+                not_constant(e);
+                return nullptr;
+            }
+            if (within) return &slots[at];
         }
     }
     if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star && n.first != 0 && !class_operand(e, n.first)) {
@@ -5332,7 +5362,7 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                 }
                 if (d.kind == DeclKind::Binding) continue;  // (one of its names)
                 if (d.kind == DeclKind::Typedef || d.kind == DeclKind::UsingDecl || d.kind == DeclKind::Class || d.kind == DeclKind::Enum ||
-                    d.kind == DeclKind::Enumerator) {
+                    d.kind == DeclKind::Enumerator || d.kind == DeclKind::UsingDirective || d.kind == DeclKind::NamespaceAlias || d.kind == DeclKind::Function) {
                     continue;
                 }
                 if (d.kind != DeclKind::Var || e->frame == nullptr || e->frame->count >= e->frame->cap) {
@@ -7976,7 +8006,16 @@ static bool local_object_in(Eval* e, QualType type, u32 init, u32 site, Value* o
     }
     bool vector = canonical_type(s, type).kind == TypeKind::Vector;
     if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && list_element(s, type) != 0) {
-        // (A std::initializer_list from braces: of an array they make.)
+        // (A std::initializer_list from braces: of an array they make, or a copy of the one that is alone in them.)
+        const u32 only = in.first != 0 && p->nodes.data[in.first].next == 0 ? in.first : 0;
+        if (only != 0 && p->nodes.data[only].kind != NodeKind::InitList && p->nodes.data[only].kind != NodeKind::Pack && p->nodes.data[only].kind != NodeKind::Designator) {
+            bool invalid = false;
+            const Expr one = unevaluated_expr(s, only, e->env, &invalid);
+            if (one.type != 0 && !invalid && !is_unresolved(s, one.type) && ((canonical(s, one.type) ^ canonical(s, type)) & ~kQualMask) == 0) {
+                Value from = {};
+                return eval(e, only, &from, depth + 1) && copy_object(e, from, out);
+            }
+        }
         Value array = {};
         const Why why = e->why;
         const u8 never = e->never;
@@ -10337,12 +10376,13 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 return false;
             }
         }
-        // (In an instance, "f(a)" of a type the template's argument gives: the function its arguments' namespaces add is the one
-        // the instance's typing chose.)
+        // (A function that the arguments' namespaces, an inline namespace or a using-directive adds is the one the call's typing chose.)
         u32 chosen = 0;
         u32 chosen_inst = 0;
-        if (e->env.inst != 0 && found != 0 && (callee.extra == 0 || callee.extra == callee.tok) && call_node != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace &&
-            operator_function(s, call_node, e->env, &chosen, &chosen_inst, nullptr) && chosen != 0 && p->decls.data[chosen].scope != p->decls.data[found].scope) {
+        if (found != 0 && call_node != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace &&
+            operator_function(s, call_node, e->env, &chosen, &chosen_inst, nullptr) && chosen != 0 &&
+            (p->decls.data[found].kind == DeclKind::UsingDecl || p->decls.data[chosen].scope != p->decls.data[found].scope ||
+             ((p->decls.data[chosen].flags & kDeclFriend) && chosen > found))) {
             found = chosen;
             inst = chosen_inst;
         }
@@ -11479,6 +11519,7 @@ static bool subscript_row(Eval* e, const Node& n, Value* out, u32 depth) {
     u64 i = index.is_unsigned || index.width == 64 ? index.bits : static_cast<u64>(value_signed(index));
     if (slots == nullptr || base.bits + i >= length) return false;
     u64 stride = slot_count(s, bc.a, 0);
+    if (i >= bc.b && !(bc.flags & (kTypeIncomplete | kTypeVariable)) && bc.b != 0) return not_constant(e);
     if (stride == 0 || i >= bc.b || base.bits + (i + 1) * stride > length) return fail(e, Why::Constant);
     *out = make_value(base.bits + i * stride, 64, true);
     out->object = base.object;

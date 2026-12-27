@@ -20580,7 +20580,7 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
             init = inner;
         }
     }
-    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && is_initializer_list(s, type, &list_element)) {
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && is_initializer_list(s, type, &list_element) && !body_list_of_itself(&e->typer, init, type)) {
         // "f({a, b})" for a std::initializer_list<E>: made from the elements, by no constructor.
         u32 nodes[256] = {};
         u32 count = 0;
@@ -37231,7 +37231,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         // (A std::initializer_list: its elements are a variable of the module that lasts as long
         // as it does, not a slot of this function.)
         QualType list_element = 0;
-        if (!per_thread && kind == NodeKind::InitList && is_initializer_list(s, held, &list_element)) {
+        if (!per_thread && kind == NodeKind::InitList && is_initializer_list(s, held, &list_element) && !body_list_of_itself(&e->typer, init, held)) {
             e->list_backing = place;
             e->static_member_count = 1;  // (its elements are "?$RT1@")
         }

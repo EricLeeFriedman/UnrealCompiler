@@ -10225,9 +10225,8 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
             pc = type_of(s, param);
         }
         // (Judged as "requires { T{a, b}; }" is. What is not told so is looked at below.)
-        const QualType listed_element = std_list_element(s, param);
         const u32 first_item = p->nodes.data[list_nodes[i]].first;
-        const int judged_made = listed_element != 0 ? list_of_made(t, listed_element, first_item, depth + 1) : object_made(t, param, Form::CopyBraces, first_item, depth + 1);
+        const int judged_made = object_made(t, param, Form::CopyBraces, first_item, depth + 1);
         if (judged_made == 1) continue;
         if (judged_made == 0) {
             // (Written so, the function is called all the same, and what is wrong with the list is reported.)
@@ -20287,8 +20286,7 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         const Type pc = canonical_type(s, param);
         if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) param = canonical(s, pc.a);
         if (list) {
-            const QualType element = std_list_element(s, param);
-            const int one = element != 0 ? list_of_made(t, element, node.first, depth + 1) : object_made(t, param, Form::CopyBraces, node.first, depth + 1);
+            const int one = object_made(t, param, Form::CopyBraces, node.first, depth + 1);
             if (one == 0) return 0;
             if (one < 0) all = -1;
             continue;
@@ -20631,9 +20629,8 @@ static bool list_argument_refused(Typer* t, u32 node, u32 callee, u32 depth) {
         if (is_unresolved(s, param) || list_binds(t, param, arg)) continue;
         const Type pc = canonical_type(s, param);
         if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) param = canonical(s, pc.a);
-        const QualType element = std_list_element(s, param);
         const u32 first = p->nodes.data[arg].first;
-        if ((element != 0 ? list_of_made(t, element, first, depth + 1) : object_made(t, param, Form::CopyBraces, first, depth + 1)) == 0) return true;
+        if (object_made(t, param, Form::CopyBraces, first, depth + 1) == 0) return true;
     }
     return false;
 }
@@ -25793,6 +25790,17 @@ u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
 }
 
 Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
+
+bool body_list_of_itself(Typer* t, u32 list, QualType type) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const u32 only = p->nodes.data[list].kind == NodeKind::InitList ? p->nodes.data[list].first : 0;
+    if (only == 0 || p->nodes.data[only].next != 0) return false;
+    const NodeKind kind = p->nodes.data[only].kind;
+    if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return false;
+    const Expr one = type_expr(t, only, 0);
+    return one.type != 0 && !is_unresolved(s, one.type) && ((canonical(s, one.type) ^ canonical(s, type)) & ~kQualMask) == 0;
+}
 
 u32 stmt_expr_value(const Parser* p, u32 node) {
     u32 block = node != 0 ? p->nodes.data[node].first : 0;

@@ -3092,11 +3092,45 @@ bool has_branches(Sema* s, const Node& n) {
            (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe)));
 }
 
+// Where `n` is an "if", "?:", "&&", "||" or "while" whose condition is a constant, that condition and what it is (0 or 1): which of
+// what follows it is taken is then known. -1 for any other.
+int chosen_branch(BugWalk* w, const Node& n, u32* condition) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const bool logical = n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe));
+    if (n.kind != NodeKind::Conditional && n.kind != NodeKind::If && n.kind != NodeKind::While && !logical) return -1;
+    u32 at = n.first;
+    if (n.kind == NodeKind::If && (n.reserved & 1) && at != 0) at = p->nodes.data[at].next;
+    if (at == 0 || p->nodes.data[at].kind == NodeKind::DeclStmt) return -1;
+    *condition = at;
+    const Type type = value_type(w, at);
+    if (type.kind != TypeKind::Builtin || !(type.builtin == Builtin::Bool || builtin_is_integer(type.builtin))) return -1;
+    Value value = {};
+    Why why = Why::None;
+    if (!eval_node(s, at, w->t->env, &value, &why)) return -1;
+    return value.bits != 0;
+}
+
+// Whether `child` of `n` is what its constant condition never comes to.
+bool never_taken(BugWalk* w, const Node& n, u32 child) {
+    const Parser* p = w->s->p;
+    u32 condition = 0;
+    const int chosen = chosen_branch(w, n, &condition);
+    if (chosen < 0 || condition == child || child == 0) return false;
+    const u32 second = p->nodes.data[condition].next;
+    if (n.kind == NodeKind::Binary) return child == second && (chosen == 1) == tok_is(w->s, n.tok, Tok::PipePipe);
+    if (n.kind == NodeKind::While) return chosen == 0 && child == second;
+    if (second == 0) return false;
+    return chosen ? child == p->nodes.data[second].next : child == second;
+}
+
 // Whether what follows `child` in `n` may be left out: a constant condition guards it, or a statement before it does not go on. clang says
 // nothing of such a place.
 bool may_end_at(BugWalk* w, const Node& n, u32 child, bool branches) {
     Sema* s = w->s;
-    if (branches && child != n.last) {
+    u32 condition = 0;
+    // (A constant condition that says which way is taken leaves out the other alone: never_taken.)
+    if (branches && child != n.last && chosen_branch(w, n, &condition) < 0) {
         Value value = {};
         Why why = Why::None;
         const Type type = value_type(w, child);
@@ -3296,7 +3330,10 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
         const bool tried = n.kind == NodeKind::Try;
         w->tries += tried;
+        const bool before = w->unreached;
+        if (branches && !before && minds_reach(s) && never_taken(w, n, child)) w->unreached = true;
         bug_walk(w, child, guarded || left || (branches && child != n.first), depth + 1);
+        w->unreached = before;
         w->tries -= tried;
         if (!w->unreached && minds_reach(s)) w->unreached = may_end_at(w, n, child, branches);
         const NodeKind kind = p->nodes.data[child].kind;
@@ -3629,7 +3666,10 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
     const bool branches = has_branches(w->s, n);
     const bool unreached = w->unreached;
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        const bool before = w->unreached;
+        if (branches && !before && minds_reach(w->s) && never_taken(w, n, child)) w->unreached = true;
         instance_walk(w, child, depth + 1);
+        w->unreached = before;
         if (!w->unreached && minds_reach(w->s)) w->unreached = may_end_at(w, n, child, branches);
     }
     w->unreached = unreached;

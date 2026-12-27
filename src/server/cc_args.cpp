@@ -243,6 +243,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     cc.warnings_more = kMoreClangDefault;
     bool compile_only = false;
     bool creates_pch = false;
+    bool uses_pch = false;
     Str pch = {};
     bool as_c = false;    // /TC: every source is C
     bool as_cpp = false;  // /TP: every source is C++
@@ -263,8 +264,13 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
         else if (is(a, "/Gw") || is(a, "-Gw")) cc.data_sections = true;
         else if (is(a, "/Gw-") || is(a, "-Gw-")) cc.data_sections = false;
         else if (starts_with(a, "/Fo") || starts_with(a, "-Fo")) cc.object = after(a, 3);
-        else if (starts_with(a, "/Yc") || starts_with(a, "-Yc")) creates_pch = true;
-        else if (starts_with(a, "/Fp") || starts_with(a, "-Fp")) pch = after(a, 3);
+        else if (starts_with(a, "/Yc") || starts_with(a, "-Yc")) {
+            creates_pch = true;
+            cc.pch_header = after(a, 3);
+        } else if (starts_with(a, "/Yu") || starts_with(a, "-Yu")) {
+            uses_pch = true;
+            if (!creates_pch) cc.pch_header = after(a, 3);
+        } else if (starts_with(a, "/Fp") || starts_with(a, "-Fp")) pch = after(a, 3);
         else if (starts_with(a, "/clang:-MF") || starts_with(a, "-clang:-MF")) cc.depfile = after(a, strlen("/clang:-MF"));
         else if (is(a, "/showIncludes") || is(a, "-showIncludes")) cc.show_includes = true;
         else if (is(a, "/E") || is(a, "-E") || is(a, "/EP") || is(a, "-EP") || is(a, "/P") || is(a, "-P") || is(a, "/Zs") ||
@@ -315,6 +321,11 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
             break;
         }
         if (taken) continue;
+        // (The name of a macro may be an argument of its own, as MSBuild writes it.)
+        if ((is(a, "/D") || is(a, "-D") || is(a, "/U") || is(a, "-U")) && i + 1 < flat.count) {
+            rest.push(join(arena, a, push_str(arena, flat[++i]).data));
+            continue;
+        }
         if ((is(a, "-Xclang") || is(a, "-vctoolsdir") || is(a, "-resource-dir")) && i + 1 < flat.count) {
             rest.push(a);
             rest.push(flat[++i]);
@@ -409,6 +420,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     else if (!ends_with_nocase(cc.object, ".obj")) cc.not_ours = "names no .obj file with /Fo";
     else if (other) cc.not_ours = other;
     if (creates_pch) cc.pch = pch;
+    else if (uses_pch) cc.pch_used = pch;
     cc.function_sections = function_sections >= 0 ? function_sections != 0 : small_or_fast;
     return cc;
 }
@@ -527,11 +539,14 @@ static bool forced_include(Slice<Str> args, u64* i, Str* value) {
 bool cc_without_our_pchs(Arena* arena, Slice<Str> args, Slice<Str>* out) {
     bool any = false;
     bool creates_pch = false;
+    Str pch = {};
     for (u64 i = 0; i < args.count; ++i) {
         Str value = {};
         if (starts_with(args[i], "/Yc") || starts_with(args[i], "-Yc")) creates_pch = true;
+        else if (starts_with(args[i], "/Fp") || starts_with(args[i], "-Fp")) pch = after(args[i], 3);
         else if (forced_include(args, &i, &value) && !any) any = cc_pch_is_ours(arena, with_pch_suffix(arena, value));
     }
+    any |= !creates_pch && pch.len != 0 && cc_pch_is_ours(arena, pch);
     if (!any) return false;
     Array<Str> list = {};
     list.init(arena, static_cast<u32>(args.count) + 16);

@@ -192,6 +192,12 @@ static void test_cc_args(Arena* arena) {
     CHECK(str_eq(read({"/c", "/Foout\\", "src\\a.b.cpp"}).object, str_lit("out\\a.b.obj")));
     CHECK(str_eq(read({"/c", "/Foout/", "a.cpp"}).object, str_lit("out/a.obj")) && read({"/c", "/Foout/", "a.cpp"}).not_ours == nullptr);
     CHECK(str_eq(read({"/c", "/Foout.d/a", "a.cpp"}).object, str_lit("out.d/a.obj")));
+    // Macros whose names are arguments of their own, and a precompiled header's names.
+    cc = read({"/c", "/D", "A", "/D", "B=1", "/U", "C", "a.cpp", "/Foa.obj", "/Yupch.h", "/Fpobj/a.pch"});
+    CHECK(cc.not_ours == nullptr && cc.rest.count == 3 && str_eq(cc.rest[0], str_lit("/DA")) && str_eq(cc.rest[1], str_lit("/DB=1")) && str_eq(cc.rest[2], str_lit("/UC")));
+    CHECK(str_eq(cc.source, str_lit("a.cpp")) && str_eq(cc.pch_header, str_lit("pch.h")) && str_eq(cc.pch_used, str_lit("obj/a.pch")) && cc.pch.len == 0);
+    cc = read({"/c", "pch.cpp", "/Fopch.obj", "/Ycpch.h", "/Fpobj/a.pch"});
+    CHECK(str_eq(cc.pch, str_lit("obj/a.pch")) && str_eq(cc.pch_header, str_lit("pch.h")) && cc.pch_used.len == 0);
     CHECK(read({"/c", "/Foout/", "a.cpp", "b.cpp"}).not_ours != nullptr);
     CHECK(read({"/c", "a.cpp"}).not_ours != nullptr);
     CHECK(read({"/c", "/Foa.o", "a.cpp"}).not_ours != nullptr);

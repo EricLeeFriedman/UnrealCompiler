@@ -19,6 +19,8 @@ struct CcCompile {
     // /Fp of a compile that creates a precompiled header (/Yc): the .pch it writes. Empty when it
     // creates none. Our frontend makes such a compile's object and writes kCcPchMagic here.
     Str pch;
+    Str pch_used;    // /Fp of a compile that uses one (/Yu)
+    Str pch_header;  // the header's name, as /Yc or /Yu gives it; empty if neither names one
     Slice<Str> include_dirs;  // /I, in order
     Slice<Str> system_dirs;   // -resource-dir=<d> as <d>\include first, then /imsvc, /external:I, -isystem
     Slice<Str> forced_includes;
@@ -107,7 +109,7 @@ Slice<Str> cc_pch_creator_args(Arena* arena, Str path);
 // .pch of ours beside it, `out` is `args` (expanded) with every forced include passed to clang
 // itself (-Xclang -include -Xclang X.h, in the same order, which the driver does not look beside)
 // and, unless the compile creates a PCH, without /Yu and /Fp. Returns false, leaving `out`
-// alone, when no forced include has one.
+// alone, when no forced include has one and /Fp names none.
 bool cc_without_our_pchs(Arena* arena, Slice<Str> args, Slice<Str>* out);
 
 }  // namespace uc::ucc

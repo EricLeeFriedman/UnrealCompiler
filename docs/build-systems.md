@@ -67,6 +67,13 @@ What else a build system needs to know:
 
 ### Precompiled headers
 
+There are two ways, and both save the time of reading the header again.
+
+**As Visual Studio's projects do it**, with the `.pch` anywhere: create it with `/Yc<header> /Fp<file>.pch /Fo<object>`, and use it with
+`/Yu<header> /Fp<file>.pch`, where `<header>` is spelled the same way in both. The source includes the header before anything else, or `/FI<header>` names
+it, first and spelled the same. The source of the `/Yc` compile may have code of its own after the header.
+
+**With the debug information shared too**, which makes smaller objects and faster compiles:
 Create one with `/Yc<header> /Fp<header's path>.pch /Fo<object>`, from a source file that includes the header and nothing else. Use it
 with `/Yu<header> /Fp<header's path>.pch /FI<header's path>`. Three rules:
 

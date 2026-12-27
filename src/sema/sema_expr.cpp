@@ -26375,6 +26375,9 @@ static bool static_member_functions(Typer* t, const Node& nn, u32* fns, QualType
     return *count != 0 && (templates || others || *count > 1);
 }
 
+static bool list_makes_object(Typer* t, u32 list, QualType type, u32 depth);
+static bool list_makes_scalar(Typer* t, u32 list, QualType type, u32 depth);
+
 // Whether the list in braces at `list` makes an array of type `array` (a known bound): no more
 // initializers than it holds, each converting to the element type.
 static bool list_makes_array(Typer* t, u32 list, const Type& array, u32 depth) {
@@ -26387,8 +26390,13 @@ static bool list_makes_array(Typer* t, u32 list, const Type& array, u32 depth) {
         NodeKind kind = p->nodes.data[item].kind;
         if (kind == NodeKind::InitList) {
             // (A row of an array of arrays, "M(const int (&)[2][2])" given {{1, 2}, {3}}.)
+            // (Or an object, "{{{1, 2}, {3, 4}}}" for a "std::array<Pair, 2>", or a number in braces of its own.)
             const Type row = canonical_type(s, element);
-            if (row.kind != TypeKind::Array || ++count > array.b || depth > 16 || !list_makes_array(t, item, row, depth + 1)) return false;
+            if (++count > array.b || depth > 16) return false;
+            const bool made = row.kind == TypeKind::Array    ? list_makes_array(t, item, row, depth + 1)
+                              : row.kind == TypeKind::Record ? list_makes_object(t, item, element & ~kQualMask, depth + 1)
+                                                             : list_makes_scalar(t, item, element, depth + 1);
+            if (!made) return false;
             continue;
         }
         if (kind == NodeKind::Pack) {
@@ -26434,7 +26442,11 @@ static bool list_makes_object(Typer* t, u32 list, QualType type, u32 depth) {
         if (all) return true;
     }
     const OverloadResult how = constructor_for(t, type, list, false, depth + 1);
-    return how.kind == Overload::Chosen || how.kind == Overload::None;
+    if (how.kind == Overload::Chosen || how.kind == Overload::None) return true;
+    // (Members made with their own braces left out, "{{5, 6}}" for "struct { Pair e[1]; }".)
+    if (!class_is_aggregate(s, type)) return false;
+    const Expr whole = list_argument(t, list, depth + 1);
+    return whole.type != 0 && expr_converts(s, whole, type) == 1;
 }
 
 // Whether the Construct at `node`, "T(...)", makes an object of class `self` (or its type is

@@ -9388,6 +9388,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& other = p->decls.data[x];
             if (other.scope != d.scope || x == decl) continue;
+            // (A class or an enum of the same name, "struct stat" beside "stat()", is hidden by the function.)
+            if (other.kind == DeclKind::Class || other.kind == DeclKind::Enum) continue;
             // (A function declared in a block is seen from where it is declared on.)
             if ((d.flags & kDeclLocal) && other.tok > p->nodes.data[node].tok) continue;
             // (A declaration through a typedef of the function's type, "static AesFunc F;", is
@@ -36104,6 +36106,34 @@ static bool image_elided_struct(Emit* e, ConstImage* image, QualType type, u32* 
     return true;
 }
 
+// The value of a bit-field of type `field_type`, `width` bits wide, from `value_node`: its low bits, at bit `at` of the image.
+static bool image_bits(Emit* e, ConstImage* image, QualType field_type, u32 value_node, u64 at, u32 width) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Scalar sc = scalar_of(s, field_type);
+    if ((sc.kind != kInt && sc.kind != kBool) || width == 0 || width > 64 || at + width > image->size * 8) return false;
+    // (C's "((T){...}).m": the value T's list gives m.)
+    for (u32 steps = 0; p->lang_c && value_node != 0 && steps < 8; ++steps) {
+        QualType member_type = 0;
+        u32 given = literal_member(e, value_node, &member_type, 0);
+        if (given == ~0u) break;
+        if (given != 0 && p->nodes.data[given].kind == NodeKind::InitList) given = p->nodes.data[given].first == p->nodes.data[given].last ? p->nodes.data[given].first : ~0u;
+        if (given == ~0u) return false;
+        value_node = given;
+    }
+    if (value_node == 0) return true;
+    Value value = {};
+    Why why = Why::None;
+    if (!scalar_node(s, value_node, e->typer.env, &value, &why) || value.object != 0) return false;
+    // (As the member's type first: -1 given a "long long x : 40" is all forty bits.)
+    value = value_convert(s, value, field_type);
+    u64 v = width == 64 ? value.bits : value.bits & ((u64{1} << width) - 1);
+    for (u32 k = 0; k < width; ++k) {
+        if ((v >> k) & 1) image->bytes[(at + k) / 8] |= static_cast<u8>(1u << ((at + k) % 8));
+    }
+    return true;
+}
+
 // The value of union `layout` (at `offset`) from list item `item`: the member it designates,
 // ".Opaque = UINT32_MAX", or else the first named one; the rest of its bytes are zero.
 static bool image_union_item(Emit* e, ConstImage* image, const RecordLayout* union_layout, u32 item, u64 offset, u32 depth) {
@@ -36132,11 +36162,12 @@ static bool image_union_item(Emit* e, ConstImage* image, const RecordLayout* uni
         if (fd.kind != DeclKind::Field) return false;
         if (fd.name == 0 || (wanted != 0 && fd.name != wanted)) continue;
         bool bit_field = false;
-        (void)field_bit_width(s, field, layout.inst, &bit_field);
+        const u32 width = field_bit_width(s, field, layout.inst, &bit_field);
         QualType field_type = decl_type(s, field, layout.inst);
-        if (bit_field || field_type == 0 || is_unresolved(s, field_type)) return false;
+        if (field_type == 0 || is_unresolved(s, field_type)) return false;
         NodeKind kind = p->nodes.data[value_node].kind;
         if (kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
+        if (bit_field) return image_bits(e, image, field_type, value_node, offset * 8 + s->field_offsets.data[layout.first_field + i], width);
         Type fc = canonical_type(s, field_type);
         if (fc.kind == TypeKind::Record && kind == NodeKind::Construct) kind = is_value_init_construct(e, value_node, field_type) ? NodeKind::InitList : p->nodes.data[braced_list_of_construct(e, value_node, field_type)].kind;
         // (An array of characters from a string too, ".c = \"abc\"".)
@@ -36384,31 +36415,7 @@ static bool image_record_items(Emit* e, ConstImage* image, QualType type, u32 no
                 value_node = dn.last;
                 if (p->nodes.data[value_node].kind == NodeKind::Designator) return false;
             }
-            Scalar sc = scalar_of(s, field_type);
-            Value value = {};
-            Why why = Why::None;
-            if ((sc.kind != kInt && sc.kind != kBool) || width == 0 || width > 64 || offset * 8 + bits + width > image->size * 8) return false;
-            // (C's "((T){...}).m": the value T's list gives m.)
-            for (u32 steps = 0; p->lang_c && value_node != 0 && steps < 8; ++steps) {
-                QualType member_type = 0;
-                u32 given = literal_member(e, value_node, &member_type, 0);
-                if (given == ~0u) break;
-                if (given != 0 && p->nodes.data[given].kind == NodeKind::InitList) given = p->nodes.data[given].first == p->nodes.data[given].last ? p->nodes.data[given].first : ~0u;
-                if (given == ~0u) return false;
-                value_node = given;
-            }
-            if (value_node == 0) {
-                item = p->nodes.data[item].next;
-                continue;
-            }
-            if (!scalar_node(s, value_node, e->typer.env, &value, &why) || value.object != 0) return false;
-            // (As the member's type first: -1 given a "long long x : 40" is all forty bits.)
-            value = value_convert(s, value, field_type);
-            u64 v = width == 64 ? value.bits : value.bits & ((u64{1} << width) - 1);
-            u64 at = offset * 8 + bits;
-            for (u32 k = 0; k < width; ++k) {
-                if ((v >> k) & 1) image->bytes[(at + k) / 8] |= static_cast<u8>(1u << ((at + k) % 8));
-            }
+            if (!image_bits(e, image, field_type, value_node, offset * 8 + bits, width)) return false;
             item = p->nodes.data[item].next;
             continue;
         }

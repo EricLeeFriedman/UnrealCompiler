@@ -28483,6 +28483,18 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
         for (u32 i = 0; i < told.count; ++i) {
             if (p->decls.data[told.params[i]].flags & kDeclPack) {
                 told.pack = i + 1;
+                // (The pack as far as it is written, for "(int (&a)[sizeof...(I)])".)
+                if (i < explicit_count) {
+                    TArg written_pack = {};
+                    written_pack.kind = ArgKind::Pack;
+                    written_pack.value = (u64{s->targs.count} << 32) | (explicit_count - i);
+                    for (u32 k = i; k < explicit_count; ++k) {
+                        TArg element = explicit_types[k];
+                        if (element.kind == ArgKind::Value && element.type == 0) element.type = written_value_type(s, element, told.params[i], t->env.inst);
+                        s->targs.append(&element, 1);
+                    }
+                    told.slots[i] = written_pack;
+                }
                 break;
             }
             if (i < explicit_count) told.slots[i] = explicit_types[i];
@@ -29827,6 +29839,17 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena) {
         } else {
             const QualType written = decl_type_written(s, c);
             const bool pack = (p->decls.data[c].flags & kDeclPack) != 0;
+            // (One naming the lambda's own parameters alone, "(U u)", as it is written: its type here has them replaced.)
+            bool names_own = false;
+            for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok != 0 && tok < sx->decl_end && !names_own; ++tok) {
+                const u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+                for (u32 k = 0; k < own_count; ++k) names_own = names_own || (named != 0 && named == own[k]);
+            }
+            if (names_own && class_count != 0) {
+                const u64 before = arena->pos;
+                if (put_written_parameter(s, c, arena)) continue;
+                arena->pos = before;
+            }
             // (One naming the class template's parameters or the lambda's own is written with their names, "T (&)[N]".)
             if (written != 0 && (class_count != 0 || (own_count != 0 && inst == 0) || !is_unresolved(s, written))) {
                 char printed[512];  // plain-data-ok: filled up to `len`

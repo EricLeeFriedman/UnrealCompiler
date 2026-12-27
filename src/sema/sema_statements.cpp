@@ -3291,6 +3291,10 @@ bool has_effects(BugWalk* w, u32 node, u32 depth) {
         case NodeKind::Unary: if (tok_is(w->s, n.tok, Tok::PlusPlus) || tok_is(w->s, n.tok, Tok::MinusMinus)) return true; break;
         default: break;
     }
+    // (An operator of the program's own is a call.)
+    u32 decl = 0;
+    u32 inst = 0;
+    if ((n.kind == NodeKind::Binary || n.kind == NodeKind::Unary || n.kind == NodeKind::Subscript) && body_callee(w->t, node, &decl, &inst) && decl != 0) return true;
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
         if (has_effects(w, child, depth + 1)) return true;
         if (child == n.last) break;

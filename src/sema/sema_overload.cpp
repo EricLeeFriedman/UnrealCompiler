@@ -7648,6 +7648,16 @@ u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out) {
     return 0;
 }
 
+u32 brought_function(const Parser* p, u32 decl) {
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::UsingDecl || p->scopes.data[d.scope].kind == ScopeKind::Class) return 0;
+    u32 named = d.target;
+    for (u32 steps = 0; steps < 8 && named != 0 && p->decls.data[named].kind == DeclKind::UsingDecl; ++steps) named = p->decls.data[named].target;
+    return named != 0 && (p->decls.data[named].kind == DeclKind::Function || p->decls.data[named].kind == DeclKind::FunctionTemplate) ? named : 0;
+}
+
+bool brings_functions(const Parser* p, u32 decl) { return brought_function(p, decl) != 0; }
+
 u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];

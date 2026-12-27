@@ -323,6 +323,10 @@ u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out);
 // token where it is qualified (else 0): a head for each scope, the ones using-declarations name among them. Walk a head by
 // prev_named, taking the declarations of its scope. How many, 0 where `decl` is no member of a namespace or a class.
 u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads);
+// The function or function template that `decl` names where it is a using-declaration of a namespace or a block, "using N::f;", perhaps
+// through another. 0 where it is anything else; brings_functions says whether there is one.
+u32 brought_function(const Parser* p, u32 decl);
+bool brings_functions(const Parser* p, u32 decl);
 // The name token of `n` where it is qualified, "A::f", else 0.
 inline u32 qualified_tok(const Node& n) { return n.extra != 0 && n.extra != n.tok ? n.tok : 0; }
 // Whether `decl` is a member of an explicit specialization of a class template, and the declaration `of` is not in that one.

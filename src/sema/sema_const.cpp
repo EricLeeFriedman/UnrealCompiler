@@ -14811,10 +14811,7 @@ static bool operator_member_named(Sema* s, const Node& n, Env env, u32* decl, u3
 // instances are named as "N::f" names them. *decl and *inst are left alone otherwise.
 static void through_template_using(Sema* s, u32 name_tok, u32* decl, u32* inst) {
     const Parser* p = s->p;
-    const Decl& using_decl = p->decls.data[*decl];
-    if (using_decl.kind != DeclKind::UsingDecl || p->scopes.data[using_decl.scope].kind == ScopeKind::Class) return;
-    u32 target = using_decl.target;
-    for (u32 steps = 0; steps < 4 && target != 0 && p->decls.data[target].kind == DeclKind::UsingDecl; ++steps) target = p->decls.data[target].target;
+    const u32 target = brought_function(p, *decl);
     if (target == 0 || p->decls.data[target].kind != DeclKind::FunctionTemplate) return;
     u32 heads[kMostNamespaces] = {};
     const u32 count = function_chains(s, *decl, name_tok, heads);
@@ -14913,15 +14910,14 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
     }
     const Decl& d = p->decls.data[decl];
     // (A using-declaration of a namespace stands for what it names, and what goes by the name beside it.)
-    const bool brought = d.kind == DeclKind::UsingDecl && d.target != 0 && p->scopes.data[d.scope].kind != ScopeKind::Class &&
-                         (p->decls.data[d.target].kind == DeclKind::Function || p->decls.data[d.target].kind == DeclKind::FunctionTemplate);
-    if (!brought && (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization)))) return false;
+    const u32 brought = brought_function(p, decl);
+    if (brought == 0 && (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization)))) return false;
     // (A non-static member beside a static one of its name, "F<f>" in the class's own member: the one
     // of the parameter's type is the static one, found by overload_of_type.)
     // (Of one name: those beside it are told apart by their types.)
     u32 heads[kMostNamespaces] = {};
     const u32 head_count = function_chains(s, decl, qualified_tok(n), heads);
-    u32 others = brought ? d.target : 0;
+    u32 others = brought;
     for (u32 h = 0; h < head_count; ++h) {
         const u32 scope = p->decls.data[heads[h]].scope;
         for (u32 x = heads[h]; x != 0 && others == 0; x = p->decls.data[x].prev_named) {
@@ -15239,7 +15235,8 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         return true;
     }
     // (A namespace's using-declaration stands for what it names, and what goes by the name beside it.)
-    const bool brought = d.kind == DeclKind::UsingDecl && d.target != 0 && p->scopes.data[d.scope].kind != ScopeKind::Class && p->decls.data[d.target].kind == DeclKind::Function;
+    const u32 one_brought = brought_function(p, decl);
+    const bool brought = one_brought != 0 && p->decls.data[one_brought].kind == DeclKind::Function;
     if (brought || (d.kind == DeclKind::Function && !(d.flags & kDeclSpecialization) && (p->scopes.data[d.scope].kind != ScopeKind::Class || is_static_member(s, decl)))) {
         // "&T::Create" of a static member function, found through a parameter's class
         // ("Helper<F*, &T::Create>"): its address, where it is the only one of that name.

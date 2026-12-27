@@ -2776,7 +2776,6 @@ Expr auto_source(Typer* t, u32 decl, u32 depth) {
 // it: a reference for an lvalue ("(a.m)", a call that returns a reference), the type itself for
 // a value. 0 if the variable is not declared so, or for an initializer that is a name or a
 // member not in parentheses, whose declared type is not worked out here.
-static bool brings_functions(const Parser* p, u32 decl);
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst);
 bool is_init_capture(Sema* s, u32 decl);
 Expr init_capture(Typer* t, u32 decl, u32 depth);
@@ -5959,15 +5958,6 @@ bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
     // no variable, as substitution fails.)
     if (!ok && why == Why::Substitution) t->invalid = true;
     return ok;
-}
-
-// Whether `decl` is a using-declaration of a namespace or a block that names functions, "using N::f;".
-static bool brings_functions(const Parser* p, u32 decl) {
-    const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::UsingDecl || p->scopes.data[d.scope].kind == ScopeKind::Class) return false;
-    u32 named = d.target;
-    for (u32 steps = 0; steps < 8 && named != 0 && p->decls.data[named].kind == DeclKind::UsingDecl; ++steps) named = p->decls.data[named].target;
-    return named != 0 && (p->decls.data[named].kind == DeclKind::Function || p->decls.data[named].kind == DeclKind::FunctionTemplate);
 }
 
 // "f<A>" naming function templates (`decl` and `inst` what lookup found): the function of
@@ -14598,7 +14588,8 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
             through_using(s, &decl, &inst);
             // (And a function a namespace's using-declaration names, "&Only::f": that one, where no other goes by the name.)
             if (p->decls.data[decl].kind == DeclKind::UsingDecl && p->decls.data[decl].target != 0 && p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Namespace) {
-                const u32 target = p->decls.data[decl].target;
+                u32 target = p->decls.data[decl].target;
+                for (u32 steps = 0; steps < 8 && p->decls.data[target].kind == DeclKind::UsingDecl && p->decls.data[target].target != 0; ++steps) target = p->decls.data[target].target;
                 if (p->decls.data[target].kind == DeclKind::Function) {
                     if (brought_functions_differ(s, decl, operand.tok)) return unknown();
                     decl = target;

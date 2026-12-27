@@ -10969,6 +10969,121 @@ void check_instantiation_defined(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InstantiationUndefined);
 }
 
+// An explicit specialization or instantiation of a template by its name alone, "template<> struct A<int>" or
+// "template void f(int);", in a namespace that is not the template's: an error. (Other specializations of classes elsewhere are a warning of MSVC's mode.)
+void check_specialized_where_declared(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!(d.flags & kDeclSpecialization) || d.scope == 0 || d.tok == 0 || d.name == 0 || p->scopes.data[d.scope].kind != ScopeKind::Namespace) return;
+    const bool qualified = tok_is(s, d.tok - 1, Tok::ColonColon);
+    const bool instantiation = (d.reserved & kClassInstantiation) != 0;
+    // (The namespaces an inline one's names are declared in too.)
+    const auto seen_from = [p](u32 scope, u32 outer) {
+        for (u32 steps = 0; scope != 0 && steps < 64; ++steps) {
+            if (scope == outer) return true;
+            const Scope& at = p->scopes.data[scope];
+            if (!(at.owner != 0 && (p->decls.data[at.owner].flags & kDeclInline))) return false;
+            scope = at.parent;
+        }
+        return false;
+    };
+    if (d.kind == DeclKind::Function) {
+        // (Its template is one of the functions of the name declared here, or in an inline namespace here.)
+        if (qualified || d.name >= kNameSpecial) return;
+        const u32 count = p->decls.count;
+        bool templates = false;
+        for (u32 x = 1; x < count && x < decl; ++x) {
+            const Decl& e = p->decls.data[x];
+            if (e.name != d.name || e.kind != DeclKind::FunctionTemplate) continue;
+            if (seen_from(e.scope, d.scope)) return;
+            templates = true;
+        }
+        if (templates) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializedElsewhere);
+        return;
+    }
+    if (d.kind != DeclKind::Class && d.kind != DeclKind::ClassTemplate) return;
+    if (d.target == 0 || p->decls.data[d.target].kind != DeclKind::ClassTemplate) return;
+    const u32 home = p->decls.data[d.target].scope;
+    if (p->scopes.data[home].kind != ScopeKind::Namespace) return;
+    // (A specialization of a template of a named namespace is taken anywhere, a Microsoft extension: only a global one's is not.)
+    // (A qualified instantiation from elsewhere is not told: its scope here is the template's.)
+    if (qualified || (!instantiation && p->scopes.data[home].parent != 0)) return;
+    if (!seen_from(home, d.scope)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializedElsewhere);
+    }
+}
+
+// The template headers written before the declaration whose name is at `name`: how many, the parameters of the first, and
+// whether an empty "template<>" comes after one with parameters.
+struct Headers {
+    u32 count;
+    u32 first_params;
+    bool empty_after;
+};
+
+static Headers headers_before(Sema* s, u32 name) {
+    u32 start = name;
+    for (u32 walked = 0; start > 1 && walked < 512; --start, ++walked) {
+        if (tok_is(s, start - 1, Tok::Semi) || tok_is(s, start - 1, Tok::LBrace) || tok_is(s, start - 1, Tok::RBrace)) break;
+    }
+    Headers out = {};
+    bool parameters = false;
+    for (u32 tok = start; tok + 2 < name && kw_at(s, tok) == Kw::template_ && tok_is(s, tok + 1, Tok::Less);) {
+        u32 after = 0;
+        for (u32 at = tok + 1, depth = 0; at < name && after == 0; ++at) {
+            if (tok_is(s, at, Tok::LParen)) at = skip_group(s, at, name) - 1;
+            else if (tok_is(s, at, Tok::Less)) ++depth;
+            else if (tok_is(s, at, Tok::Greater) && --depth == 0) after = at + 1;
+            else if (tok_is(s, at, Tok::GreaterGreater) && (depth -= 2) == 0) after = at + 1;
+        }
+        if (after == 0) break;
+        const bool empty = after == tok + 3;
+        if (out.count == 0 && !empty) {
+            out.first_params = 1;
+            u32 depth = 0;
+            for (u32 at = tok + 2; at + 1 < after; ++at) {
+                if (tok_is(s, at, Tok::Less)) ++depth;
+                else if (tok_is(s, at, Tok::Greater) && depth != 0) --depth;
+                else if (tok_is(s, at, Tok::GreaterGreater) && depth > 1) depth -= 2;
+                else if (tok_is(s, at, Tok::LParen)) at = skip_group(s, at, after) - 1;
+                else if (depth == 0 && tok_is(s, at, Tok::Comma)) ++out.first_params;
+            }
+        }
+        out.empty_after = out.empty_after || (empty && parameters);
+        parameters = parameters || !empty;
+        ++out.count;
+        tok = after;
+    }
+    return out;
+}
+
+// "template<> void A<int>::f() {}" where "A<int>" is a class the program wrote out, whose members are no specializations;
+// "template<class T> template<> void A<T>::f()", nothing specialized inside what is not; and a member of a partial
+// specialization defined under another number of parameters than it has.
+static void check_member_headers(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Function && d.kind != DeclKind::Var) || d.tok < 4 || !tok_is(s, d.tok - 1, Tok::ColonColon)) return;
+    const Headers h = headers_before(s, d.tok);
+    if (h.empty_after) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberTemplateHeaders);
+    const Scope& home = p->scopes.data[d.scope];
+    if (home.kind != ScopeKind::Class || home.owner == 0 || h.count != 1) return;
+    const Decl& owner = p->decls.data[home.owner];
+    if (owner.kind != DeclKind::Class) return;
+    if (h.first_params == 0) {
+        // ("template<> struct A<int> { void f(); };" is written out: "void A<int>::f() {}" defines its member.)
+        if ((owner.flags & kDeclSpecialization) && !(owner.reserved & kClassInstantiation) && headers_before(s, owner.tok).first_params == 0 &&
+            headers_before(s, owner.tok).count == 1) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberTemplateHeaders);
+        }
+        return;
+    }
+    if (owner.flags & kDeclSpecialization) {
+        const Headers theirs = headers_before(s, owner.tok);
+        if (theirs.count == 1 && theirs.first_params != 0 && theirs.first_params != h.first_params) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberTemplateHeaders);
+    }
+}
+
 }  // namespace
 
 void check_template_declaration(Sema* s, u32 decl) {
@@ -10977,6 +11092,8 @@ void check_template_declaration(Sema* s, u32 decl) {
     if (p->lang_c || d.scope == 0 || (d.flags & (kDeclHidden | kDeclLambda)) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
     if (d.kind == DeclKind::Function) check_defaulted_operator(s, decl);
     if (d.flags & kDeclFriend) return;
+    check_specialized_where_declared(s, decl);
+    check_member_headers(s, decl);
     const Scope& home = p->scopes.data[d.scope];
     const u32 owner = home.kind == ScopeKind::Class ? home.owner : 0;
     // ("enum { e }; int e;": a member and an enumerator of one name.)

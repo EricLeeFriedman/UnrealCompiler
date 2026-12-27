@@ -1,16 +1,6 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal zeroext i1 @"lambda.2"(ptr %closure, ptr %a0) {
-L0:
-  %v43 = alloca ptr, align 8
-  store ptr %a0, ptr %v43, align 8
-  %t0 = load ptr, ptr %v43, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = icmp eq i32 %t1, 2
-  ret i1 %t2
-}
-
 define internal zeroext i1 @"lambda.1"(ptr %closure, ptr %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
@@ -21,16 +11,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
   %t2 = call zeroext i1 @"??$Contains@V<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@@?$Arr@PEBUPx@@@@QEBA_NV<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@@Z"(ptr %t0, i8 %t1)
-  ret i1 %t2
-}
-
-define internal zeroext i1 @"lambda.4"(ptr %closure, ptr %a0) {
-L0:
-  %v43 = alloca ptr, align 8
-  store ptr %a0, ptr %v43, align 8
-  %t0 = load ptr, ptr %v43, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = icmp eq i32 %t1, 2
   ret i1 %t2
 }
 
@@ -231,6 +211,16 @@ L4:
 
 $"??$Find@V<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@@?$Arr@PEBUPy@@@@QEAAPEAPEBUPy@@V<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@@Z" = comdat any
 
+define internal zeroext i1 @"lambda.5"(ptr %closure, ptr %a0) {
+L0:
+  %v43 = alloca ptr, align 8
+  store ptr %a0, ptr %v43, align 8
+  %t0 = load ptr, ptr %v43, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = icmp eq i32 %t1, 2
+  ret i1 %t2
+}
+
 define linkonce_odr dso_local zeroext i1 @"??$Invoke@AEAV<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@AEAPEBUPx@@@@YA_NAEAV<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@AEAPEBUPx@@@Z"(ptr %a0, ptr %a1) comdat {
 L0:
   %v13 = alloca ptr, align 8
@@ -240,11 +230,21 @@ L0:
   %t0 = load ptr, ptr %v13, align 8
   %t1 = load ptr, ptr %v14, align 8
   %t2 = load ptr, ptr %t1, align 8
-  %t3 = call zeroext i1 @"lambda.2"(ptr %t0, ptr %t2)
+  %t3 = call zeroext i1 @"lambda.5"(ptr %t0, ptr %t2)
   ret i1 %t3
 }
 
 $"??$Invoke@AEAV<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@AEAPEBUPx@@@@YA_NAEAV<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@AEAPEBUPx@@@Z" = comdat any
+
+define internal zeroext i1 @"lambda.6"(ptr %closure, ptr %a0) {
+L0:
+  %v43 = alloca ptr, align 8
+  store ptr %a0, ptr %v43, align 8
+  %t0 = load ptr, ptr %v43, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = icmp eq i32 %t1, 2
+  ret i1 %t2
+}
 
 define linkonce_odr dso_local zeroext i1 @"??$Invoke@AEAV<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@AEAPEBUPy@@@@YA_NAEAV<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@AEAPEBUPy@@@Z"(ptr %a0, ptr %a1) comdat {
 L0:
@@ -255,7 +255,7 @@ L0:
   %t0 = load ptr, ptr %v13, align 8
   %t1 = load ptr, ptr %v14, align 8
   %t2 = load ptr, ptr %t1, align 8
-  %t3 = call zeroext i1 @"lambda.4"(ptr %t0, ptr %t2)
+  %t3 = call zeroext i1 @"lambda.6"(ptr %t0, ptr %t2)
   ret i1 %t3
 }
 

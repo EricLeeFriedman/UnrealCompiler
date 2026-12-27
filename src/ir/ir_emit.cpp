@@ -42272,7 +42272,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         }
         putf(out, ", align %u\n\n", align);
     }
-    if (m->debug) debug_finish(m, start);
+    if (m->debug) {
+        s->describing = true;
+        debug_finish(m, start);
+        s->describing = false;
+    }
     emit_linker_options(s, out, scratch, options.default_libs, m->thread_init_names.count != 0);
     hash_long_names(out, start);
     if (options.share_index != nullptr) share_index(out, start, scratch, options.share_index);

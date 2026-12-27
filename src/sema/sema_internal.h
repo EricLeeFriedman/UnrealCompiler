@@ -1413,7 +1413,8 @@ enum class Overload : u8 {
 enum : u32 { kMaxNestedInstances = 4096 };
 enum : u32 { kMostLevels = 1100 };         // of bases or of members in members, one class in the next, and of the walks through them
 enum : u32 { kMostChainedBodies = 1024 };  // and of function bodies, checked one after another, each asking for the next
-enum : u64 { kInstanceStackBytes = u64{24} << 20 };
+// (Under AddressSanitizer each frame is several times its size, and the tests' compiler has 112.)
+enum : u64 { kInstanceStackBytes = u64{UC_ASAN ? 96 : 24} << 20 };
 bool instance_begin(Sema* s, u32 decl);
 void instance_too_deep(Sema* s, u32 decl);  // reports it
 inline void instance_end(Sema* s) { --s->instances_nested; }

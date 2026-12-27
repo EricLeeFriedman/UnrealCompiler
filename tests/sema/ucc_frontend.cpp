@@ -64,9 +64,11 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
     // (As much stack as build.py's BIG_STACK has the Windows linker give it: an expression nested thousands deep recurses. The main
     // thread's grows up to the limit of the moment.)
+    // (And more under AddressSanitizer, whose frames are larger: see kInstanceStackBytes.)
+    constexpr rlim_t kStack = rlim_t{UC_ASAN ? 112 : 32} << 20;
     struct rlimit stack = {};
-    if (getrlimit(RLIMIT_STACK, &stack) == 0 && stack.rlim_cur < (32u << 20)) {
-        stack.rlim_cur = stack.rlim_max < (32u << 20) ? stack.rlim_max : (32u << 20);
+    if (getrlimit(RLIMIT_STACK, &stack) == 0 && stack.rlim_cur < kStack) {
+        stack.rlim_cur = stack.rlim_max < kStack ? stack.rlim_max : kStack;
         setrlimit(RLIMIT_STACK, &stack);
     }
 #endif

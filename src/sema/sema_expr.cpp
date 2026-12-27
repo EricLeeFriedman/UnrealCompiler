@@ -33481,6 +33481,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_attribute_subjects(s, decl);
     for (u32 decl : checked.decls) check_using_declaration(s, decl);
     for (u32 decl : checked.decls) check_using_of_private(s, decl);
+    for (u32 decl : checked.decls) check_template_declaration(s, decl);
     for (u32 decl : checked.decls) check_incomplete_object(s, decl);
     for (u32 decl : checked.decls) check_template_id(s, decl);
     for (u32 decl : checked.decls) check_unexpanded_packs(s, decl);

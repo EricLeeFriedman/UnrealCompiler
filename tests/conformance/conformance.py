@@ -710,8 +710,12 @@ def labelled_diagnostics(text, prefixes):
     """{(severity, line of the main file)} of what is expected at a label, "expected-error@#CALL {{...}}", which stands in a comment on
     the line it is given on. One of these is not missed where we do not give it, but it is not unexpected where we do."""
     labels = {m.group(1): number for number, line in enumerate(text.splitlines(), 1) for m in re.finditer(r"//.*?(?<!@)#([\w.-]+)", line)}
-    return {(m.group(2), labels[m.group(3)]) for m in re.finditer(r"([\w-]+?)-(error|warning)(?:-re)?@#([\w.-]+)", text)
-            if m.group(1) in prefixes and m.group(3) in labels}
+    found = {(m.group(2), labels[m.group(3)]) for m in re.finditer(r"([\w-]+?)-(error|warning)(?:-re)?@#([\w.-]+)", text)
+             if m.group(1) in prefixes and m.group(3) in labels}
+    # "expected-error 0-1 {{...}}": may be given here, and need not be.
+    for number, line in enumerate(text.splitlines(), 1):
+        found.update((m.group(2), number) for m in re.finditer(r"\b([\w-]+?)-(error|warning)(?:-re)?\s+0-\d+\s*\{\{", line) if m.group(1) in prefixes)
+    return found
 
 
 CONDITIONAL = re.compile(r"\s*(?:#|%:)\s*(if|ifdef|ifndef|elif|elifdef|elifndef|else|endif)\b")

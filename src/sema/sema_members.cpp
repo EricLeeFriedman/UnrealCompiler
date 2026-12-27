@@ -342,6 +342,8 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
         const Entity base = overridden.data[i];
         const DeclSyntax* bx = syntax_or_null(s, base.decl);
         if (bx != nullptr && (bx->extra & kSyntaxFinal)) code = DiagCode::OverridesFinal;
+        // ("void f() = delete;" over a function that is not deleted, or the other way round.)
+        if (bx != nullptr && code == DiagCode::None && !((x.extra | bx->extra) & kSyntaxDefaulted) && ((x.extra ^ bx->extra) & kSyntaxDeleted)) code = DiagCode::DeletedOverride;
         const QualType mine = decl_type(s, fn, 0);
         const QualType theirs = decl_type(s, base.decl, base.inst);
         if (d.name == kNameDestructor || mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) continue;

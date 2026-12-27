@@ -108,6 +108,7 @@ HOST_DIFFERENCES = {
     "arrays_and_calls_by_the_programs_own_operator_new": "catching needs the Windows runtime",
     "lambda_call_in_try_may_throw": "catching needs the Windows runtime",
     "a_throwing_arm_beside_a_class_object_or_in_parentheses": "catching needs the Windows runtime",
+    "temporaries_of_an_arrays_elements_end_before_the_elements_made_when_a_later_one_throws": "catching needs the Windows runtime",
     "initializer_list_elements_end_as_one_array_and_rows_without_braces_when_thrown": "catching needs the Windows runtime",
     "a_conditional_with_a_bool_arm_that_throws_has_its_other_arm_s_value": "catching needs the Windows runtime",
     "structured_exceptions_caught_by_filters": "structured exceptions need the Windows runtime",

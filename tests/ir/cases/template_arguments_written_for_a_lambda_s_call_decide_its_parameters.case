@@ -1,0 +1,21 @@
+// Template arguments written for a lambda's call decide its parameters' types: the arguments are converted to them.
+struct Big { long long v; Big(int x) : v(x) {} };
+template <class T> struct Box { T v; };
+int run() {
+    auto half = []<class T>(T t) -> T { return t / 2; };
+    int sum = static_cast<int>(half.operator()<double>(3) * 10) + (half.template operator()<long long>(3) == 1);
+    auto by_reference = []<class T>(const T& t) { return static_cast<int>(sizeof(t)) * 10 + static_cast<int>(sizeof(T)); };
+    sum += by_reference.operator()<long long>(2) * 3 + by_reference.operator()<char>(65) * 5;
+    auto forwarded = []<class T>(T&& t) { return static_cast<int>(sizeof(t)); };
+    auto boxed = []<class T>(Box<T> b) { return static_cast<int>(sizeof(b.v)); };
+    sum += forwarded.operator()<long long>(2) * 7 + boxed.operator()<long long>({1}) * 11;
+    auto two = []<class T, class U>(T t, U u) { return t + u + static_cast<int>(sizeof(T) * 100 + sizeof(U) * 1000); };
+    sum += static_cast<int>(two.operator()<double>(1, 2)) + static_cast<int>(two.operator()<float, double>(1, 2)) * 13;
+    auto all = []<class... U>(U... u) { return (0.5 + ... + u) + (static_cast<int>(sizeof(U)) + ... + 0) * 100; };
+    sum += static_cast<int>(all.operator()<long long, double>(1, 2) * 10) + static_cast<int>(all.operator()<double>(1, 2, 3) * 10) * 17;
+    auto converted = []<class T>(T t) { return static_cast<int>(sizeof(t)); };
+    sum += converted.operator()<Big>(2) * 19 + converted(2) * 23;
+    constexpr auto at_compile_time = []<class T>(T t) { return t / 2; };
+    static_assert(at_compile_time.operator()<double>(3) == 1.5);
+    return sum + static_cast<int>(at_compile_time.operator()<double>(5) * 4);
+}

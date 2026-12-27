@@ -172,21 +172,22 @@ L0:
   ret i32 %t5
 }
 
-define internal i32 @"lambda.11"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.11"(ptr %closure, i8 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
-  %v42 = alloca i32, align 4
+  %v42 = alloca i8, align 1
   %this.at = getelementptr inbounds i8, ptr %closure, i64 0
   %this = load ptr, ptr %this.at, align 8
   store ptr %this, ptr %this.addr, align 8
-  store i32 %a0, ptr %v42, align 4
+  store i8 %a0, ptr %v42, align 1
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = load i32, ptr %v42, align 4
-  %t3 = add nsw i32 %t1, %t2
-  %t4 = trunc i64 1 to i32
-  %t5 = add nsw i32 %t3, %t4
-  ret i32 %t5
+  %t2 = load i8, ptr %v42, align 1
+  %t3 = sext i8 %t2 to i32
+  %t4 = add nsw i32 %t1, %t3
+  %t5 = trunc i64 1 to i32
+  %t6 = add nsw i32 %t4, %t5
+  ret i32 %t6
 }
 
 define linkonce_odr dso_local i32 @"?call@?$C@H@@QEAAHXZ"(ptr %this) comdat {
@@ -199,9 +200,10 @@ L0:
   store ptr %t0, ptr %m0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v40, ptr align 8 %m0, i64 8, i1 false)
   %t1 = call i32 @"lambda.10"(ptr %v40, i32 7)
-  %t2 = call i32 @"lambda.11"(ptr %v40, i32 2)
-  %t3 = add nsw i32 %t1, %t2
-  ret i32 %t3
+  %t2 = trunc i32 2 to i8
+  %t3 = call i32 @"lambda.11"(ptr %v40, i8 %t2)
+  %t4 = add nsw i32 %t1, %t3
+  ret i32 %t4
 }
 
 $"?call@?$C@H@@QEAAHXZ" = comdat any

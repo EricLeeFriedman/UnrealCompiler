@@ -1,0 +1,29 @@
+// A value written as a name, "enum { value = N }", can need more than an int as well as one written out.
+constexpr long long big() { return 1099511627776; }
+constexpr unsigned high = 4000000000;
+template <unsigned long long N> struct Holds {
+    enum Value { kValue = N };
+    enum { kNext = N + 1 };
+    unsigned long long read() { return kValue; }
+    auto next() { return kNext; }
+};
+template <typename T> struct Made {
+    enum Called { kCalled = big() };
+    enum Named { kNamed = high };
+    enum Mixed { kBelow = -1, kAbove = high };
+    enum Converted { kConverted = T(-1) };
+    enum Small { kSmall = T(5) * 1000 };
+    Called called;
+    Mixed mixed;
+};
+int kind(int) { return 1; }
+int kind(unsigned) { return 2; }
+int kind(long long) { return 3; }
+int kind(unsigned long long) { return 4; }
+int run() {
+    int r = sizeof(Holds<5>::Value) + sizeof(Holds<0xffffffff>::Value) * 3 + sizeof(Holds<(1ull << 40)>::Value) * 5 + sizeof(Made<int>) * 7;
+    r = r * 5 + (Holds<(1ull << 40)>().read() >> 38) + (Holds<0xffffffff>().read() == 0xffffffffull) * 2;
+    r = r * 5 + kind(+Holds<0xffffffff>::kValue) + kind(+Holds<~0ull>::kValue) + sizeof(Holds<0xffffffff>().next());
+    r = r * 5 + kind(Made<int>::kNamed) + kind(Made<int>::kAbove) + kind(Made<unsigned>::kConverted) + kind(Made<int>::kConverted);
+    return r * 5 + sizeof(Made<unsigned long long>::Converted) + sizeof(Made<long long>::Small);
+}

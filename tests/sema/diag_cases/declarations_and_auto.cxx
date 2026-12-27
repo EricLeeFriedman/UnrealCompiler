@@ -19,3 +19,6 @@ template <class... T> void n5(T... t) { auto p = new auto(t...); }
 void l1() { int x = 0; auto l = [x](int x) { return x; }; }  // error
 void l2() { int x = 0; auto l = [y = x](int y) { return y; }; }  // error
 void l3() { int x = 0; auto l = [](int x) { return x; }; auto m = [=](int x) { return x; }; auto n = [&x](int y) { return x + y; }; }
+void n6() { new const auto; }  // error
+void n7() { new auto[2]; }  // error
+void n8() { delete new const auto(1); }

@@ -13941,7 +13941,8 @@ static bool enumerator_bits(Sema* s, u32 decl, u32 parent, u32 inst, Why* why) {
 }
 
 // Whether one of the values written in the enumeration `decl` may be one an int does not hold, by what is written there: a long number, one
-// said to be unsigned or long, "~" or "<<". (Most enumerations have none, and their values are then not worked out only for their type.)
+// said to be unsigned or long, "~", "<<", or a name, which can stand for any value ("enum { value = N }"). (Most enumerations
+// have none, and their values are then not worked out only for their type.)
 static bool enum_may_be_wide(Sema* s, u32 decl) {
     const Parser* p = s->p;
     u32* known = s->class_words.find_or_add(decl, 0);
@@ -13954,6 +13955,8 @@ static bool enum_may_be_wide(Sema* s, u32 decl) {
         if (at.kind == Tok::LBrace) ++depth;
         if (at.kind == Tok::RBrace && (depth == 0 || --depth == 0)) break;
         if (at.kind == Tok::Tilde || at.kind == Tok::LessLess) wide = true;
+        // (An enumerator's own name comes after "{" or ",": of the names there in a value, "A<T, U>::value", one comes before.)
+        if (at.kind == Tok::Identifier && depth != 0 && !tok_is(s, t - 1, Tok::LBrace) && !tok_is(s, t - 1, Tok::Comma)) wide = true;
         if (at.kind != Tok::Number) continue;
         Temp temp = temp_begin(&s->scratch);
         const Str text = pp_spelling(p->pp, &s->scratch, at);

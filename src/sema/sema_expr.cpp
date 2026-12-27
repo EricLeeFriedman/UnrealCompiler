@@ -19167,7 +19167,10 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         // ("new A" with no initializer is "new A()": a class template whose arguments all have defaults.)
         if (!initialized) type = deduced_class(t, type_node, 0, depth);
     }
-    const bool plain_auto = !array && end == tn.tok + 1 && kw_at(s, tn.tok) == Kw::auto_;
+    // ("new auto", "new const auto"; an array of "auto" cannot be allocated at all.)
+    const bool says_auto = end > tn.tok && kw_at(s, end - 1) == Kw::auto_ && (end == tn.tok + 1 || (end == tn.tok + 2 && kw_at(s, tn.tok) == Kw::const_));
+    const bool plain_auto = !array && says_auto;
+    if (array && says_auto && !s->p->lang_c && !t->judging && t->body_inst == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AutoArray);
     // ("new auto", "new auto{1, 2}": the type is that of exactly one value.)
     if (plain_auto && !s->p->lang_c && !t->judging && t->body_inst == 0) {
         const u32 init = s->p->nodes.data[type_node].next;
@@ -27225,6 +27228,25 @@ static bool has_get_by_index(Sema* s, u32 member) {
     return false;
 }
 
+static bool base_has_members(Sema* s, const Type& cls, u32 depth);
+
+// Whether the class or a base of it has a member: a named one, or an unnamed union's (not an unnamed bit-field).
+static bool class_has_members(Sema* s, const Type& cls, u32 depth) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, cls.a, cls.d, &def, &env, &why)) return false;
+    for (u32 child = s->p->decls.data[def].first_child; child != 0; child = s->p->decls.data[child].next) {
+        // (An unnamed union or struct is a class with no name, with no field for it.)
+        if (s->p->decls.data[child].kind == DeclKind::Class && s->p->decls.data[child].name == 0) return true;
+        if (s->p->decls.data[child].kind != DeclKind::Field) continue;
+        bool padding = false;
+        if (s->p->decls.data[child].name == 0) (void)field_bit_width(s, child, env, &padding);
+        if (!padding) return true;
+    }
+    return base_has_members(s, cls, depth);
+}
+
 // Whether a base of the class, or one of theirs, has a member of its own.
 static bool base_has_members(Sema* s, const Type& cls, u32 depth) {
     Why why = Why::None;
@@ -27237,13 +27259,7 @@ static bool base_has_members(Sema* s, const Type& cls, u32 depth) {
         const BasePlace base = s->bases.data[first + i];
         if (base.decl == 0) continue;  // (a lambda's class, which is no declaration)
         const Type holder = type_of(s, type_record(s, base.decl, base.inst));
-        u32 def = 0;
-        u32 env = 0;
-        if (!class_pattern(s, holder.a, holder.d, &def, &env, &why)) continue;
-        for (u32 child = s->p->decls.data[def].first_child; child != 0; child = s->p->decls.data[child].next) {
-            if (s->p->decls.data[child].kind == DeclKind::Field && s->p->decls.data[child].name != 0) return true;
-        }
-        if (base_has_members(s, holder, depth + 1)) return true;
+        if (class_has_members(s, holder, depth + 1)) return true;
     }
     return false;
 }
@@ -27368,7 +27384,19 @@ bool binding_of(Typer* t, u32 binding, BindingOf* out) {
         const RecordLayout* layout = layout_of(s, holder_type.a, holder_type.d, &why);
         if (layout == nullptr) return false;
         if (layout->base_count != 1 || layout->vbase_count != 0) {
-            if (layout->base_count != 0) return false;  // (the members may be of any of them, or of several)
+            // (The members may be of any of them, or of several, which cannot be decomposed.)
+            if (layout->base_count != 0) {
+                const u32 first_base = layout->first_base;
+                const u32 bases = layout->base_count;
+                u32 holding = 0;
+                for (u32 i = 0; i < bases; ++i) {
+                    const BasePlace base = s->bases.data[first_base + i];
+                    if (base.decl != 0 && class_has_members(s, type_of(s, type_record(s, base.decl, base.inst)), 0)) ++holding;
+                }
+                // (Through a virtual base, two may hold one subobject's: left alone.)
+                out->split = holding > 1 && layout->vbase_count == 0;
+                return false;
+            }
             break;
         }
         const BasePlace base = s->bases.data[layout->first_base];

@@ -946,6 +946,12 @@ static bool declared_in_block(const Parser* p, const Decl& d) {
 // What the declarations of `ident` that a lookup finds in the first scopes it is declared in tell: 0 if there are
 // none, 2 if they are all variables and parameters of blocks and functions, else 1, as in Sema::declared_names, which
 // holds every declaration and need not be made where this is enough. `*before`: whether one is at `tok` or before.
+// ("enum class E { Idle }": "Idle" alone names nothing outside it, short of a "using enum".)
+static bool scoped_enumerator(const Parser* p, const Decl& decl) {
+    if (decl.kind != DeclKind::Enumerator || decl.scope == 0 || p->scopes.data[decl.scope].kind != ScopeKind::Enum) return false;
+    return (p->decls.data[p->scopes.data[decl.scope].owner].flags & kDeclScoped) != 0;
+}
+
 static u32 declared_at_sight(const Parser* p, u32 ident, u32 tok, bool* before) {
     *before = false;
     if (ident >= p->name_scopes.count) return 0;
@@ -957,6 +963,7 @@ static u32 declared_at_sight(const Parser* p, u32 ident, u32 tok, bool* before) 
         const Decl& d = p->decls.data[*at];
         if (d.name != ident) continue;
         *before = *before || d.tok <= tok;
+        if (scoped_enumerator(p, d)) continue;  // (whether it counts is for the tables, which know of a "using enum")
         if (declared_in_block(p, d)) seen = seen == 0 ? 2 : seen;
         else seen = 1;
     }
@@ -980,18 +987,10 @@ static void name_tables_begin(Sema* s) {
         if (decl.name == 0) continue;
         const u32* first = s->declared_first.find(decl.name);
         if (first == nullptr || decl.tok < *first) s->declared_first.put(decl.name, decl.tok);
-        // 2: only variables and parameters of blocks and functions so far; 1: anything else.
+        // 2: only variables and parameters of blocks and functions, and scoped enumerators, so far; 1: anything else.
         const bool local = declared_in_block(p, decl);
         // (A friend may be found by the types of a call's arguments, from anywhere.)
-        bool scoped_name = false;
-        if (!using_enum && decl.kind == DeclKind::Enumerator && decl.scope != 0 && p->scopes.data[decl.scope].kind == ScopeKind::Enum) {
-            // ("enum class E { Idle }": "Idle" alone names nothing outside it.)
-            const u32 name_tok = p->decls.data[p->scopes.data[decl.scope].owner].tok;
-            if (name_tok >= 2 && p->toks.data[name_tok - 2].reserved != 0 && p->toks.data[name_tok - 1].reserved != 0) {
-                const Kw key = kw_at(s, name_tok - 1);
-                scoped_name = (key == Kw::class_ || key == Kw::struct_) && kw_at(s, name_tok - 2) == Kw::enum_;
-            }
-        }
+        const bool scoped_name = !using_enum && scoped_enumerator(p, decl);
         if (decl.scope == 0 || (p->scopes.data[decl.scope].kind != ScopeKind::Class && !scoped_name) || (decl.flags & kDeclFriend)) s->declared_free.put(decl.name, 1);
         // (Or is declared where no "N::" is needed: at file scope, in a block, as a parameter.)
         u32 held = decl.scope;
@@ -1000,7 +999,8 @@ static void name_tables_begin(Sema* s) {
             s->declared_global.put(decl.name, 1);
         }
         const u32* have = s->declared_names.find(decl.name);
-        if (have == nullptr || (!local && *have == 2)) s->declared_names.put(decl.name, local ? 2 : 1);
+        const bool hidden = local || scoped_name;
+        if (have == nullptr || (!hidden && *have == 2)) s->declared_names.put(decl.name, hidden ? 2 : 1);
     }
     // (What an __if_exists that was stepped over may declare.)
     for (u32 i = 0; i < p->skipped_groups.count; ++i) {
@@ -1209,7 +1209,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AutoArray: return "an array cannot be declared with 'auto'";
         case DiagCode::AutoNewValues: return "\"new auto\" takes its type from exactly one value";
         case DiagCode::ParameterHidesCapture: return "a parameter of the lambda has the name of what it captures";
-        case DiagCode::BindingSplit: return "both this class and a base of it have members, so it cannot be decomposed";
+        case DiagCode::BindingSplit: return "more than one of this class and its bases has members, so it cannot be decomposed";
         case DiagCode::BindingCount: return "the number of names does not match the parts of what is decomposed";
         case DiagCode::TemplateArguments: return "the template cannot take these arguments";
         case DiagCode::BadCapture: return "this cannot be captured, or is captured twice";
@@ -1298,6 +1298,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::TemplateDefaultMissing: return "this template parameter needs a default argument, as one before it has";
         case DiagCode::TemplateDefaultRepeated: return "this template parameter's default argument is given twice";
         case DiagCode::TemplateParamsDiffer: return "the template parameters differ from those of an earlier declaration";
+        case DiagCode::TemplateArgumentsNeeded: return "a class template is named without its template arguments, where nothing deduces them";
         case DiagCode::TemplateKindRedeclared: return "a class and a class template cannot share one name";
         case DiagCode::PartialDefaultArgument: return "a partial specialization's parameter cannot have a default argument";
         case DiagCode::PartialParameterUnused: return "a partial specialization's parameter that its arguments do not use can never be deduced";

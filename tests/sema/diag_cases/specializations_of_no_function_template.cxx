@@ -22,3 +22,5 @@ namespace ok_ref { template<class T> void f(const T&); template<> void f<int>(co
 namespace ok_enum { enum class C { a }; template<class T> const char* n(); template<> const char* n<C>() { return ""; } }
 namespace ok_ns { namespace a { template<class T> void f(T); inline namespace b { template<class T> void g(T); } template<> void g<int>(int) {} } template<> void ok_ns::a::f<int>(int) {} }
 namespace ok_operator { struct S {}; template<class T> bool operator==(S, T); template<> bool operator==<int>(S, int) { return true; } }
+namespace ok_from_result { template<class O, class I> O cast_to(I v) { return (O)v; } template<> inline int cast_to(float v) { return (int)v; } template<> inline long long cast_to(double v) { return (long long)v; } }
+namespace ok_result_pointer { struct U {}; struct F {}; struct S {}; template<class T> T* kids(const S* s) { return nullptr; } template<> inline U* kids(const S* s) { return nullptr; } template<> inline F* kids(const S* s) { return nullptr; } }

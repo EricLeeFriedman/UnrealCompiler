@@ -31854,7 +31854,8 @@ bool specializes_no_template(Sema* s, u32 spec) {
     const QualType type = decl_type(s, spec, 0);
     if (type == 0 || is_unresolved(s, type)) return false;
     const Type ft = canonical_type(s, type);
-    if (ft.kind != TypeKind::Function || ft.c > 32) return false;
+    u32 inst = 0;
+    if (ft.kind != TypeKind::Function || ft.c > 32 || specialized_template(s, spec, &inst) != 0) return false;
     Temp temp = temp_begin(&s->scratch);
     Array<TArg> written = {};
     written.init(&s->scratch, 8);
@@ -31877,19 +31878,24 @@ bool specializes_no_template(Sema* s, u32 spec) {
             if (xd.kind == DeclKind::UsingDecl) none = false;
             if (xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
             ++templates;
-            u32 made = 0;
-            const int deduced = deduce_call(s, x, 0, written.data, written.count, args, ft.c, &made);
-            if (deduced == 0) continue;
-            const QualType made_type = deduced == 1 && made != 0 ? decl_type(s, xd.target, made) : 0;
-            if (made_type == 0 || is_unresolved(s, made_type)) {
-                none = false;
-                continue;
+            // (By its parameters, and by its whole type where a parameter of the template is in the result alone, [temp.deduct.decl].)
+            Expr whole = {};
+            whole.type = canonical(s, type) & ~kQualMask;
+            for (u32 form = 0; form < 2 && none; ++form) {
+                u32 made = 0;
+                const int deduced = form == 0 ? deduce_call(s, x, 0, written.data, written.count, args, ft.c, &made) : deduce_call(s, x, 0, written.data, written.count, &whole, kDeduceAddress, &made);
+                if (deduced == 0) continue;
+                const QualType made_type = deduced == 1 && made != 0 ? decl_type(s, xd.target, made) : 0;
+                if (made_type == 0 || is_unresolved(s, made_type)) {
+                    none = false;
+                    continue;
+                }
+                // (Qualifiers, "noexcept" and calling conventions are not what is compared.)
+                const Type mt = canonical_type(s, made_type);
+                bool differs = mt.kind == TypeKind::Function && (mt.c != ft.c || !same(mt.a, ft.a));
+                for (u32 k = 0; k < ft.c && mt.kind == TypeKind::Function && !differs; ++k) differs = !same(s->type_lists.data[mt.b + k], s->type_lists.data[ft.b + k]);
+                none = differs;
             }
-            // (Qualifiers, "noexcept" and calling conventions are not what is compared.)
-            const Type mt = canonical_type(s, made_type);
-            bool differs = mt.kind == TypeKind::Function && (mt.c != ft.c || !same(mt.a, ft.a));
-            for (u32 k = 0; k < ft.c && mt.kind == TypeKind::Function && !differs; ++k) differs = !same(s->type_lists.data[mt.b + k], s->type_lists.data[ft.b + k]);
-            none = differs;
         }
     }
     temp_end(temp);

@@ -962,6 +962,17 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
     return true;
 }
 
+// Whether a class named `name` is a base of the class of scope `scope`, whose name the class then has of its own.
+static bool has_base_named(const Parser* p, u32 scope, u32 name, u32 depth) {
+    for (u32 link = p->scopes.data[scope].first_link; link != 0 && depth < 16; link = p->links.data[link].next) {
+        const u32 base = p->links.data[link].scope;
+        if (p->scopes.data[base].kind != ScopeKind::Class) continue;
+        const u32 owner = p->scopes.data[base].owner;
+        if (p->decls.data[owner].name == name || has_base_named(p, base, name, depth + 1)) return true;
+    }
+    return false;
+}
+
 // "friend class B;" in a class of namespace N, where the B found is one of a namespace around N.
 static void note_unqualified_friend(Parser* p, u32 found, u32 name_tok) {
     const Decl& d = p->decls.data[found];
@@ -969,6 +980,9 @@ static void note_unqualified_friend(Parser* p, u32 found, u32 name_tok) {
     const u32 theirs = namespace_scope_around(p, d.scope);
     const u32 own = namespace_scope_around(p, p->scope);
     if (theirs == own || p->unqualified_friend_count >= 64) return;
+    u32 cls = p->scope;
+    while (cls != 0 && p->scopes.data[cls].kind == ScopeKind::TemplateParams) cls = p->scopes.data[cls].parent;
+    if (cls != 0 && p->scopes.data[cls].kind == ScopeKind::Class && has_base_named(p, cls, d.name, 0)) return;
     u32 around = own;
     while (around != 0 && around != theirs) around = p->scopes.data[around].parent;
     if (around == theirs) p->unqualified_friends[p->unqualified_friend_count++] = name_tok;

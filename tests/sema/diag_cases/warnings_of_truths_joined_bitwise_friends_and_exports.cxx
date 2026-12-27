@@ -47,3 +47,8 @@ extern template class __attribute__((dllexport)) A<float>;  // error
 extern template struct __declspec(dllimport) A<char>;
 template struct __declspec(dllexport) A<short>;
 extern template __declspec(dllexport) void A<long>::m();
+class Base {};
+namespace P {
+struct Heir : Base { friend class Base; };   // (the base's own name, found in the class)
+struct Other { friend class Base; };         // error
+}

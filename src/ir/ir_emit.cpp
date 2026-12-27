@@ -16019,9 +16019,14 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             while (from != 0 && file.data[from - 1] != '/' && file.data[from - 1] != '\\') --from;
             file = Str{file.data + from, file.len - from};
         }
-        // (__builtin_FUNCSIG is what __FUNCSIG__ is in that function, as cl.exe writes it.)
+        // (__builtin_FUNCSIG is what __FUNCSIG__ is in that function.)
         const bool wants_signature = str_eq(name, str_lit("__builtin_FUNCSIG")) && !p->lang_c && e->site_class == 0;
-        Str signature = wants_signature ? cl_function_signature(s, e->fn, e->inst, e->scratch) : Str{};
+        Str signature = wants_signature && e->lambda_number == 0 ? pretty_function_text(s, e->fn, e->inst, e->scratch, true) : Str{};
+        if (wants_signature && e->lambda_number != 0) {
+            Typer body = e->lambda_body != nullptr ? *e->lambda_body : e->typer;
+            signature = lambda_pretty_function_text(&body, e->scratch, true);
+        }
+        if (wants_signature && signature.len == 0 && (e->lambda_number != 0 || p->decls.data[e->fn].kind == DeclKind::Function)) return fail(e, "the signature of a function");
         // (std::source_location's is the whole signature, as in __PRETTY_FUNCTION__; none at namespace scope.)
         if (wants_record && (p->decls.data[e->fn].kind == DeclKind::Function || e->site_class != 0)) {
             if (e->site_class == 0 && e->lambda_number == 0) signature = pretty_function_text(s, e->fn, e->inst, e->scratch);

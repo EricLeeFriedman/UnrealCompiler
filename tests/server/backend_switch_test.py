@@ -192,16 +192,18 @@ class Test:
         (work / "obj").mkdir(parents=True)
         (work / "pch.h").write_text("#pragma once\ninline int from_header() { return 40; }\n", encoding="utf-8")
         maker = '#include "pch.h"\nint code_after_the_header() { return 2; }\n'
-        code, err, obj, log = self.compile("vs", maker, "/Ycpch.h", "/Fpobj/vs.pch", "/Fo./", backend="ours")
+        code, err, obj, log = self.compile("vs", maker, "/Ycpch.h", "/Fpobj/vs.pch", "/Fo./", backend="ours", JCC_VERBOSE="1")
         self.check(code == 0 and ours(obj) and b"code_after_the_header" in obj, "the source's own code is in its object: %d %s %s" % (code, err, log))
-        self.check((work / "obj" / "vs.pch.img").exists(), "an image is beside the .pch: %s" % err)
+        # (No compile of a build with a sanitizer that keeps its own memory at the image's addresses writes one.)
+        images = "the image's addresses are taken" not in err
+        self.check((work / "obj" / "vs.pch.img").exists() == images, "an image is beside the .pch: %s" % err)
         user = "int main() { return from_header() - 40; }\n"
         for what, source, flags, image in (
                 ("a forced include", user, ["/FIpch.h"], True), ("an include that comes first", '// a comment\n/* and\nanother */ #include "pch.h"\n' + user, [], True),
                 ("an include that does not come first", '#include "twice.h"\n#include "pch.h"\n' + user, [], False)):
             code, err, obj, log = self.compile("vs", source, "/Yupch.h", "/Fpobj/vs.pch", *flags, backend="ours", JCC_VERBOSE="1")
             self.check(code == 0 and ours(obj), "%s: ours: %d %s %s" % (what, code, err, log))
-            self.check(("parse from the image" in err) == image, "%s: %s the image: %s" % (what, "from" if image else "without", err))
+            self.check(("parse from the image" in err) == (image and images), "%s: %s the image: %s" % (what, "from" if image else "without", err))
         code, err, obj, log = self.compile("vs", user, "/Yupch.h", "/Fpobj/vs.pch", backend="ours")
         self.check(log and log[0][0] == "clang-cl", "a source without the header is an error, and clang-cl's to report: %s" % log)
 

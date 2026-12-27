@@ -4,7 +4,7 @@
     python make_gs_dump.py <out.gs> [--seed N] [--frames N] [--draws N]
 
 Two builds of PCSX2 must draw the same frames from it:
-    pcsx2-gsrunner -renderer sw -surfaceless -dumpdir <folder> <out.gs>
+    pcsx2-gsrunner -renderer sw -surfaceless -loop 1 -dumpdir <folder> <out.gs>
 """
 import argparse
 import random

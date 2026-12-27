@@ -144,42 +144,32 @@ L3:
   ret i32 %t7
 }
 
-define internal i32 @"lambda.6"(ptr %closure, i64 %a0) {
-L0:
-  %v45 = alloca i64, align 8
-  store i64 %a0, ptr %v45, align 8
-  %t0 = call i32 @"?len@@YAHPEBD@Z"(ptr @.str.3)
-  ret i32 %t0
-}
-
-define internal i32 @"lambda.8"(ptr %closure, float %a0) {
+define internal i32 @"lambda.6"(ptr %closure, float %a0) {
 L0:
   %v47 = alloca float, align 4
   store float %a0, ptr %v47, align 4
-  %t0 = call i32 @"?len@@YAHPEBD@Z"(ptr @.str.4)
+  %t0 = call i32 @"?len@@YAHPEBD@Z"(ptr @.str.3)
   ret i32 %t0
 }
 
 define dso_local i32 @"?f5@@YAHH@Z"(i32 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [1 x i8], align 1
   %v42 = alloca i32, align 4
   %v44 = alloca i32, align 4
   %v46 = alloca i32, align 4
   store i32 %a0, ptr %v42, align 4
-  %t0 = call i32 @"lambda.6"(ptr %m0, i64 3)
-  store i32 %t0, ptr %v44, align 4
-  %t1 = call i32 @"lambda.8"(ptr %m1, float 0x400C000000000000)
-  store i32 %t1, ptr %v46, align 4
-  %t2 = load i32, ptr %v44, align 4
-  %t3 = mul nsw i32 %t2, 1000
-  %t4 = load i32, ptr %v46, align 4
-  %t5 = add nsw i32 %t3, %t4
-  ret i32 %t5
+  store i32 85, ptr %v44, align 4
+  %t0 = call i32 @"lambda.6"(ptr %m0, float 0x400C000000000000)
+  store i32 %t0, ptr %v46, align 4
+  %t1 = load i32, ptr %v44, align 4
+  %t2 = mul nsw i32 %t1, 1000
+  %t3 = load i32, ptr %v46, align 4
+  %t4 = add nsw i32 %t2, %t3
+  ret i32 %t4
 }
 
-define internal i32 @"lambda.9"(ptr %closure) {
+define internal i32 @"lambda.7"(ptr %closure) {
 L0:
   %t0 = trunc i64 46 to i32
   ret i32 %t0
@@ -193,7 +183,7 @@ L0:
   %v55 = alloca [4 x i8], align 4
   %v56 = alloca [13 x i32], align 4
   %v57 = alloca i32, align 4
-  %t0 = call i32 @"lambda.9"(ptr %m0)
+  %t0 = call i32 @"lambda.7"(ptr %m0)
   store i32 %t0, ptr %v55, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v56, i8 0, i64 52, i1 false)
   %t1 = load i32, ptr @"?g@@3HA", align 4
@@ -288,16 +278,16 @@ L3:
 
 $"?len@@YAHPEBD@Z" = comdat any
 
-define internal i32 @"lambda.11"(ptr %closure) {
+define internal i32 @"lambda.9"(ptr %closure) {
 L0:
-  %t0 = call i32 @"?len@@YAHPEBD@Z"(ptr @.str.5)
+  %t0 = call i32 @"?len@@YAHPEBD@Z"(ptr @.str.4)
   ret i32 %t0
 }
 
-define internal i32 @"lambda.10"(ptr %closure) {
+define internal i32 @"lambda.8"(ptr %closure) {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %t0 = call i32 @"lambda.11"(ptr %m0)
+  %t0 = call i32 @"lambda.9"(ptr %m0)
   ret i32 %t0
 }
 
@@ -309,7 +299,7 @@ L0:
   %v53 = alloca i32, align 4
   store i32 %a0, ptr %v49, align 4
   store i32 51, ptr %v52, align 4
-  %t0 = call i32 @"lambda.10"(ptr %m0)
+  %t0 = call i32 @"lambda.8"(ptr %m0)
   store i32 %t0, ptr %v53, align 4
   %t1 = load i32, ptr %v52, align 4
   %t2 = mul nsw i32 %t1, 1000
@@ -343,11 +333,9 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @.str.2 = private unnamed_addr constant [52 x i8] c"auto f4(int)::(anonymous class)::operator()() const\00", align 1
 
-@.str.3 = private unnamed_addr constant [86 x i8] c"auto f5(int)::(anonymous class)::operator()(auto) const [x:auto = unsigned long long]\00", align 1
+@.str.3 = private unnamed_addr constant [73 x i8] c"auto f5(int)::(anonymous class)::operator()(auto) const [x:auto = float]\00", align 1
 
-@.str.4 = private unnamed_addr constant [73 x i8] c"auto f5(int)::(anonymous class)::operator()(auto) const [x:auto = float]\00", align 1
-
-@.str.5 = private unnamed_addr constant [85 x i8] c"auto f6(int)::(anonymous class)::operator()()::(anonymous class)::operator()() const\00", align 1
+@.str.4 = private unnamed_addr constant [85 x i8] c"auto f6(int)::(anonymous class)::operator()()::(anonymous class)::operator()() const\00", align 1
 
 @"static.41.0" = internal global i32 0, align 4
 

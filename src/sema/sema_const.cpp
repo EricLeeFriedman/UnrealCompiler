@@ -9203,6 +9203,70 @@ static int string_length_call(Eval* e, const Node& callee, u32 first_arg, Value*
     return -1;  // (no zero: past its end)
 }
 
+// "__builtin_memcmp(a, b, n)", "__builtin_wmemcmp(a, b, n)", "__builtin_char_memchr(p, c, n)" and
+// "__builtin_wmemchr(p, c, n)" (std::char_traits' compare() and find() in MSVC's library, as they are
+// constant evaluated), of characters the evaluator holds. memcmp also takes other integers of one
+// byte. Only what is reached is read, so a string may end before n. 1 if it is worked out, -1 if
+// not, 0 for a call that is none of them.
+static int characters_call(Eval* e, const Node& callee, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
+    const PpToken& word = tok_at(s, callee.tok);
+    Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
+    bool wide = str_eq(text, str_lit("__builtin_wmemcmp")) || str_eq(text, str_lit("__builtin_wmemchr"));
+    bool finds = str_eq(text, str_lit("__builtin_char_memchr")) || str_eq(text, str_lit("__builtin_wmemchr"));
+    if (!wide && !finds && !str_eq(text, str_lit("__builtin_memcmp"))) return 0;
+    u32 args[3] = {first_arg, 0, 0};
+    for (u32 i = 1; i < 3; ++i) args[i] = args[i - 1] != 0 ? p->nodes.data[args[i - 1]].next : 0;
+    if (args[2] == 0 || p->nodes.data[args[2]].next != 0) return -1;
+    Value held[3] = {};
+    const Value* slots[2] = {};
+    u64 lengths[2] = {};
+    u64 mask = wide ? 0xFFFF : 0xFF;
+    for (u32 i = 0; i < 3; ++i) {
+        if (!eval(e, args[i], &held[i], depth + 1)) return -1;
+        bool pointer = i == 0 || (i == 1 && !finds);
+        if (!pointer) {
+            if (held[i].object != 0 || is_record_value(s, held[i])) return -1;
+            continue;
+        }
+        QualType type = expression_type(e, args[i], depth + 1);
+        if (type == 0 || is_unresolved(s, type)) return -1;
+        Type pointed = canonical_type(s, type);
+        if (pointed.kind == TypeKind::LValueRef || pointed.kind == TypeKind::RValueRef) pointed = canonical_type(s, pointed.a);
+        if (pointed.kind != TypeKind::Pointer && pointed.kind != TypeKind::Array) return -1;
+        QualType element = canonical(s, pointed.a) & ~kQualMask;
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (!sema_size_align(s, element, &size, &align, &why) || size != (wide ? 2u : 1u) || slot_count(s, element, 0) != 1) return -1;
+        if (held[i].object != 0) slots[i] = block_slots(e, held[i].object, &lengths[i]);
+    }
+    *out = make_value(0, finds ? 64 : 32, finds);
+    out->type = finds ? type_pointer(s, type_builtin(s, wide ? Builtin::WChar : Builtin::Char)) : type_builtin(s, Builtin::Int);
+    for (u64 i = 0; i < held[2].bits; ++i) {
+        u64 read[2] = {0, held[1].bits & mask};
+        for (u32 side = 0; side < (finds ? 1u : 2u); ++side) {
+            u64 at = held[side].bits + i;
+            if (slots[side] == nullptr || at >= lengths[side] || slots[side][at].object != 0) return -1;
+            read[side] = slots[side][at].bits & mask;
+        }
+        if (finds && read[0] == read[1]) {
+            QualType type = out->type;
+            *out = held[0];
+            out->bits += i;
+            out->type = type;
+            return 1;
+        }
+        if (!finds && read[0] != read[1]) {
+            out->bits = read[0] < read[1] ? 0xFFFFFFFFu : 1;
+            return 1;
+        }
+    }
+    return 1;
+}
+
 // "__builtin_memcpy(d, s, n)" and "__builtin_memmove(d, s, n)" (std::char_traits' copy() and
 // move() in MSVC's library, as they are constant evaluated): n bytes of elements of scalar type
 // from one array the evaluator holds to another, d as the result. 1 if done, -1 if not, 0 for a
@@ -10407,6 +10471,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (folded != 0) return folded > 0 || fail(e, Why::Constant);
         int counted = string_length_call(e, callee, first_arg, out, depth);
         if (counted != 0) return counted > 0 || fail(e, Why::Constant);
+        int compared = characters_call(e, callee, first_arg, out, depth);
+        if (compared != 0) return compared > 0 || fail(e, Why::Constant);
         int copied = copy_bytes_call(e, callee, first_arg, out, depth);
         if (copied != 0) return copied > 0 || fail(e, Why::Constant);
         int expected = expect_call(e, callee, first_arg, out, depth);
@@ -11436,10 +11502,12 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
     if (cells->count >= cells->cap) return fail(e, Why::Constant);
     QualType char_type = type_builtin(s, Builtin::Char);
     if (n.extra == n.tok + 1 && kw_at(s, n.tok) == Kw::func_name) {
-        // "__PRETTY_FUNCTION__" in the function being run: its name, as clang has it.
-        if (!str_eq(ident_text(s, tok_at(s, n.tok).ident), str_lit("__PRETTY_FUNCTION__"))) return fail(e, Why::Constant);
+        // "__PRETTY_FUNCTION__" or "__FUNCSIG__" in the function being run: its name, as clang has it.
+        const Str spelled = ident_text(s, tok_at(s, n.tok).ident);
+        const bool signature = str_eq(spelled, str_lit("__FUNCSIG__"));
+        if (!signature && !str_eq(spelled, str_lit("__PRETTY_FUNCTION__"))) return fail(e, Why::Constant);
         Temp temp = temp_begin(&s->scratch);
-        Str text = evaluated_function_text(s, n.tok, e->env, &s->scratch);
+        Str text = evaluated_function_text(s, n.tok, e->env, signature, &s->scratch);
         bool fits = text.len != 0 && cells->count + text.len + 2 <= cells->cap;
         u32 base = cells->count;
         if (fits) {

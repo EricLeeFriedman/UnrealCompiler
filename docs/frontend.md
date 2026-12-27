@@ -674,10 +674,10 @@ expressions without one says how much is left. What it does:
   initializes an array of characters is instead a prvalue of the array's type, as clang has it.
   `__FUNCTION__`, `__func__` and `L__FUNCTION__` are arrays as long as the function's name:
   with its namespaces and classes for `__FUNCTION__`, as cl.exe spells it, alone for the
-  other two. In C++, `__FUNCSIG__` and `__FUNCDNAME__` are the function's signature and its mangled
-  name, also as cl.exe spells them (`tools/funcsig/funcsig.cpp` is the program its spellings
-  were read from). They have no type, and a function that uses them is not generated, in lambdas
-  and local classes and for a few kinds of signature. A string literal with a
+  other two (`tools/funcsig/funcsig.cpp` is the program its spellings were read from). In C++,
+  `__FUNCDNAME__` is the function's mangled name, and `__FUNCSIG__` its signature as clang-cl
+  spells it, "auto __cdecl N::f(void) [T = N::W]": a program that finds `__clang__` defined, as
+  Qt, reads type names out of those words. Its text and its size can be used in a constant. A string literal with a
   suffix of the program's own (`"..."_SV`) is a call of a literal operator: the one declared
   with that suffix that unqualified lookup finds, chosen for the string's first character and
   its length, and the literal's type is what it returns. A number or a character with such a

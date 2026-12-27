@@ -976,6 +976,8 @@ int nested_requirement_holds(Sema* s, u32 node, Env env);
 // A declaration's type read now, not remembered: for one whose type depends on what is bound
 // for this reading (a lambda's "auto" parameters, through Sema::pack_subs).
 QualType decl_type_fresh(Sema* s, u32 decl, u32 inst);
+// The type of function `fn`, whose result is "auto" where it is written so and not what the body returns.
+QualType function_type_declared(Sema* s, u32 fn);
 // The type of local variable `decl` of a lambda with "auto" parameters, for the call the typer
 // is bound to, where its declaration names them ("decltype(Values)..."); 0 where it does not.
 QualType body_lambda_local_type(Typer* t, u32 decl);
@@ -1000,16 +1002,16 @@ u32 operator_name_at(Sema* s, u32 tok);
 // "__FUNCTION__", "__func__" or "L__FUNCTION__", token `tok` of the literal at `node`: the name it is, on `arena`; empty if
 // it has no type here.
 Str body_function_name(Typer* t, u32 node, u32 tok, Arena* arena);
-// "__PRETTY_FUNCTION__" in function `fn` of instance `inst`, as clang spells it; empty where not followed.
-Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena);
+// "__PRETTY_FUNCTION__" in function `fn` of instance `inst`, as clang spells it, or "__FUNCSIG__" (`signature`); empty where
+// not followed.
+Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature = false);
 // And in the body of the lambda `t` is in; empty where it is not composed.
-Str lambda_pretty_function_text(Typer* t, Arena* arena);
+Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature = false);
 // And at token `tok`, in what is run at compile time in `env`: of the lambda it is written in, or of the function.
-Str evaluated_function_text(Sema* s, u32 tok, Env env, Arena* arena);
-// __FUNCSIG__ as cl.exe writes it (sema_print.cpp); empty where it is not followed.
-Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena);
-// __FUNCTION__ as cl.exe writes it: the signature's name alone, without a function template's
-// arguments. Empty where cl_function_signature is, too.
+// (`signature`: "__FUNCSIG__", which a lambda's is not composed for.)
+Str evaluated_function_text(Sema* s, u32 tok, Env env, bool signature, Arena* arena);
+// __FUNCTION__ as cl.exe writes it (sema_print.cpp): the name with its scopes, without a function
+// template's arguments. Empty where it is not followed.
 Str cl_function_full_name(Sema* s, u32 fn, u32 inst, Arena* arena);
 // A requires-expression in the body of function env.of (in instance env.inst), as that body's
 // typer judges it: 1 it holds, 0 it does not, -1 not decided.

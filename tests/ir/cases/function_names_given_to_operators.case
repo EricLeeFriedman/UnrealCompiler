@@ -1,0 +1,49 @@
+// Functions named by a template or by several, assigned to objects and given to their operators.
+struct A { int g; void operator=(int (*f)(int)) { g = f(3); } A& operator+=(int (*f)(int)) { g += f(3); return *this; } int operator[](int (*f)(int)) { return f(1); } int operator+(int (*f)(int)) { return f(2); } bool operator==(int (*f)(int)) const { return f(1) == g; } A& operator<<(int (&f)(int)) { g = f(9); return *this; } };
+struct B { int g; int operator=(int (&a)[3]) { return g = a[2]; } B& operator=(int (*f)(int)) { g = f(3); return *this; } B& operator=(double (*f)(double)) { g = 100; return *this; } };
+struct C { int g; C& operator=(int (&f)(int)) { g = f(4); return *this; } };
+struct D { int g; template <class R> D& operator=(R (*f)(char)) { g = sizeof(R); return *this; } };
+struct M { int v; int m(int a) { return v + a; } int m(double) { return 0; } template <class T> int tm(T a) { return v * a; } };
+struct E { int g; E& operator=(int (M::*f)(int)) { M m = {7}; g = (m.*f)(2); return *this; } };
+template <class T> int tf(T a) { return static_cast<int>(a) + 5; }
+template <class T, class U> T tg(U a) { return static_cast<T>(a); }
+int fo(int a) { return a * 2; }
+int fo(long long a) { return -1; }
+int fm(int a) { return a * 3; }
+template <class T> int fm(T* a) { return -1; }
+short one(char) { return 0; }
+int check(int have, int want) { return have == want ? 0 : 1; }
+int assigned() {
+    A a = {}; B b = {}; C c = {}; D d = {}; E e = {};
+    int bad = 0;
+    a = tf; bad += check(a.g, 8);
+    a = &tf; bad += check(a.g, 8);
+    a = (tf); bad += check(a.g, 8);
+    a = tf<int>; bad += check(a.g, 8);
+    a = fo; bad += check(a.g, 6);
+    a = &fo; bad += check(a.g, 6);
+    a = fm; bad += check(a.g, 9);
+    b = tf; bad += check(b.g, 8);
+    b = fo; bad += check(b.g, 6);
+    c = tf; bad += check(c.g, 9);
+    c = fo; bad += check(c.g, 8);
+    c = fm; bad += check(c.g, 12);
+    d = one; bad += check(d.g, 2);
+    e = &M::m; bad += check(e.g, 9);
+    e = &M::tm; bad += check(e.g, 14);
+    return bad;
+}
+int operated() {
+    A a = {};
+    int bad = 0;
+    a += tf; bad += check(a.g, 8);
+    a += fo; bad += check(a.g, 14);
+    a += &fo; bad += check(a.g, 20);
+    bad += check(a[tf], 6) + check(a[fo], 2) + check(a[&fo], 2);
+    bad += check(a + tf, 7) + check(a + fo, 4) + check(a + &fo, 4) + check(a + &tf, 7);
+    a << tf; bad += check(a.g, 14);
+    a << fo; bad += check(a.g, 18);
+    a.g = 2; bad += check(a == fo, 1) + check(a == tf, 0) + check(a != fo, 0);
+    return bad;
+}
+int run() { return assigned() * 100 + operated(); }

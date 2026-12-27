@@ -487,7 +487,6 @@ Sema/ext-int.c
 Sema/fallthrough-attr.c
 Sema/format-string-percentm.c
 Sema/format-strings-bitfield-promotion.c
-Sema/format-strings-bitfield-promotion.cxx
 Sema/format-strings-int-typedefs.c
 Sema/gnu-attributes.c
 Sema/i386-linux-android.c
@@ -672,7 +671,6 @@ SemaCXX/err-missing-noreturn-2.cpp
 SemaCXX/fntype-decl.cpp
 SemaCXX/format-strings-0x-nopedantic.cpp
 SemaCXX/friend-out-of-line.cpp
-SemaCXX/funcdname.cpp
 SemaCXX/function-overload-typo-crash.cpp
 SemaCXX/function-overloaded-redecl.cpp
 SemaCXX/function-pointer-arguments.cpp
@@ -682,8 +680,6 @@ SemaCXX/gh84473.cpp
 SemaCXX/gnu-case-ranges.cpp
 SemaCXX/goto2.cpp
 SemaCXX/has_unique_object_reps_bitint.cpp
-SemaCXX/has_unique_object_reps_member_ptr.cpp
-SemaCXX/has_unique_object_reps_no_unique_addr.cpp
 SemaCXX/imaginary-constants.cpp
 SemaCXX/implicit-int.cpp
 SemaCXX/incomplete-array-extent.cpp
@@ -780,7 +776,6 @@ SemaCXX/using-hiding.cpp
 SemaCXX/value-dependent-exprs.cpp
 SemaCXX/vararg-default-arg.cpp
 SemaCXX/virtual-function-in-union.cpp
-SemaCXX/vtordisp-mode.cpp
 SemaCXX/warn-bitfield-enum-conversion.cpp
 SemaCXX/warn-self-assign-overloaded-disable.cpp
 SemaCXX/warn-throw-out-noexcept-coro.cpp

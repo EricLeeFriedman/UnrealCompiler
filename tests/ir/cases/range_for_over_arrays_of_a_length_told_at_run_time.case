@@ -1,0 +1,19 @@
+// "for (int e : a)" of "int a[n];": as many elements as the array was made with, whatever n is by then.
+int sum(int n) {
+  int a[n];
+  n = 1;
+  for (int i = 0; i < 5; ++i) a[i] = i + 1;
+  int t = 0;
+  for (int e : a) t = t * 10 + e;
+  for (int& e : a) e = 7;
+  return t + a[4];
+}
+int named(int n) {
+  typedef char Row[n];
+  Row r;
+  int count = 0;
+  for (char& c : r) c = 1;
+  for (char c : r) count += c;
+  return count;
+}
+int run() { return sum(5) * 10 + named(3); }

@@ -1060,6 +1060,21 @@ static bool defaulted_default(Sema* s, u32 def) {
     return false;
 }
 
+// Whether the program gives class `cls` a destructor with a body, not "= default" or "= delete": 1 if so, 0 if not, -1 if it is
+// not told (one of several by a requires-clause).
+static int provides_destructor(Sema* s, Entity cls) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || p->decls.data[def].kind != DeclKind::Class || p->decls.data[def].own_scope == 0) return -1;
+    const u32* found = p->names.find((u64{p->decls.data[def].own_scope} << 32) | kNameDestructor);
+    if (found == nullptr) return 0;
+    const DeclSyntax* sx = syntax_or_null(s, *found);
+    if (sx == nullptr || has_trailing_requires(s, *found)) return -1;
+    return (sx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) ? 0 : 1;
+}
+
 // Whether the destructor of class `cls` is constexpr, or would be if it were not trivial, [dcl.constexpr]/5: it is written so, or it is
 // given or "= default" and those of each base and member are.
 static Answer constexpr_end(Sema* s, Entity cls, u32 depth) {
@@ -1233,6 +1248,13 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth, bool any_cop
                 case Builtin::Int128: case Builtin::UInt128: return 128;
                 case Builtin::Float16: case Builtin::Float: case Builtin::Double: case Builtin::LongDouble: case Builtin::Float128: case Builtin::BFloat16:
                     return -1;  // (+0 and -0 are equal, and NaNs of other bits)
+                case Builtin::BitInt: case Builtin::UBitInt: {
+                    // (Its bits, unless it is padded.)
+                    u64 size = 0;
+                    u32 align = 0;
+                    if (!sema_size_align(s, type, &size, &align, why)) return -2;
+                    return size * 8 == c.a ? static_cast<i64>(c.a) : -1;
+                }
                 default: return -1;
             }
         case TypeKind::Enum: {
@@ -1323,7 +1345,11 @@ static i64 record_unique_bits(Sema* s, QualType type, const Type& c, Why* why, u
         }
         bool is_bit_field = false;
         u32 width = field_bit_width(s, field, layout->inst, &is_bit_field);
+        if (is_bit_field && fd.name == 0) continue;  // (padding)
         if (is_bit_field) {
+            // (One wider than its type: the rest is padding.)
+            const Type bc = canonical_type(s, decl_type(s, field, layout->inst));
+            if (bc.kind == TypeKind::Builtin && (bc.builtin == Builtin::BitInt || bc.builtin == Builtin::UBitInt) && width > bc.a) return -1;
             total += width;
             continue;
         }
@@ -1744,6 +1770,12 @@ static Answer layout_compatible(Sema* s, QualType a, QualType b, Why* why, u32 d
 // reference to such an object, one the class cannot be copied or moved from: then none is made. (`direct`: "T x(v)", for which an
 // explicit constructor or conversion function may be chosen too.)
 static bool converted_object_not_copied(Sema* s, QualType cls, QualType from, bool direct, Why* why) {
+    // (An object of a derived class has one: no function converts it to that, [class.conv.fct]/4.)
+    const Type fc = canonical_type(s, from);
+    const Type object = fc.kind == TypeKind::LValueRef || fc.kind == TypeKind::RValueRef ? canonical_type(s, fc.a) : fc;
+    const Type wanted = canonical_type(s, cls);
+    bool derived = false;
+    if (object.kind == TypeKind::Record && is_base_of(s, Entity{wanted.a, wanted.d}, Entity{object.a, object.d}, &derived, why, 0) && derived) return false;
     u32 converter_inst = 0;
     const u32 converter = class_conversion_to(s, from, cls, &converter_inst, direct);
     const QualType gives = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
@@ -2984,6 +3016,7 @@ static Answer chosen_constructor(Sema* s, const OverloadResult& r, bool outside)
 // Whether a class (t0, its element `element` if an array) is value-initialized, "T()", for the
 // constructible traits (`trait` which of them).
 static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth);
+static bool defaulted_may_throw(Sema* s, QualType type, QualType from, u32 name);
 
 static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait trait, Why* why, bool outside);
 
@@ -3363,9 +3396,10 @@ static Answer parts_taken(Sema* s, Trait trait, u32 def, u32 env, bool rvalue, b
         } else {
             const u32 at = field;
             field = p->decls.data[field].next;
-            if (p->decls.data[at].kind == DeclKind::Class && (p->decls.data[at].reserved & kClassAnonymousMember)) return Answer::Unknown;
-            if (p->decls.data[at].kind != DeclKind::Field) continue;
-            part = decl_type(s, at, env);
+            const bool anonymous = p->decls.data[at].kind == DeclKind::Class && (p->decls.data[at].reserved & kClassAnonymousMember);
+            if (anonymous && trait != Trait::IsTriviallyConstructible) return Answer::Unknown;
+            if (!anonymous && p->decls.data[at].kind != DeclKind::Field) continue;
+            part = anonymous ? type_record(s, tag_key(s, at), env) : decl_type(s, at, env);
             if (part == 0 || is_unresolved(s, part)) return Answer::Unknown;
             u32 quals = 0;
             const Type element = element_type(s, part, &quals);
@@ -3570,14 +3604,30 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
             while (t.kind == TypeKind::Array) t = canonical_type(s, t.a);
             if (t.kind != TypeKind::Record) continue;
             QualType whole = type_record(s, t.a, t.d);
-            Value v = {};
             Why inner = Why::None;
+            if (i < base_count) {
+                // (A base is made as a part of the class, abstract or with constructors only a derived class may call.)
+                Answer part = defaulted_may_throw(s, whole, 0, kNameConstructor) ? Answer::No : class_value_init(s, whole, t, Trait::IsNothrowConstructible, &inner, false);
+                if (part == Answer::Unknown) {
+                    // (By a protected one, as that says.)
+                    const OverloadResult r = constructors_for(s, whole, nullptr, 0, false, false, true);
+                    const DeclSyntax* fx = r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 ? syntax_or_null(s, r.decl) : nullptr;
+                    const int quiet = fx != nullptr && !(fx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) ? nothrow_in(s, r.decl, r.inst) : -1;
+                    if (quiet == 0) part = Answer::No;
+                    // (With no parameters, whose defaults might throw.)
+                    const QualType made_by = quiet == 1 ? decl_type(s, r.decl, r.inst) : 0;
+                    if (made_by != 0 && !is_unresolved(s, made_by) && canonical_type(s, made_by).c == 0) part = Answer::Yes;
+                }
+                if (part == Answer::No) return part;
+                if (part == Answer::Unknown) result = part;
+                break;
+            }
+            Value v = {};
             if (!trait_value(s, Trait::IsNothrowConstructible, &whole, 1, &v, &inner)) {
                 result = Answer::Unknown;
             } else if (v.bits == 0) {
                 return Answer::No;
             }
-            if (i < base_count) break;
         }
     }
     return result;
@@ -3782,7 +3832,14 @@ static bool holds_what_never_moves(Sema* s, Entity cls) {
         u32 facts = 0;
         if (!class_facts(s, part.decl, part.inst, &facts, &why, 0)) continue;
         // (A union moves no member that its own class says how to move or copy.)
-        if ((layout->flags & kLayoutUnion) && !(facts & kClassUnknown) && (facts & (kClassNonTrivialMove | kClassNonTrivialCopy))) return true;
+        if ((layout->flags & kLayoutUnion) && !(facts & kClassUnknown) && (facts & (kClassNonTrivialMove | kClassNonTrivialCopy))) {
+            // (But one that is moved trivially beside a copy of its own: "A(const A&); A(A&&) = default;".)
+            const QualType held = type_record(s, part.decl, part.inst) | (quals & kQualConst);
+            QualType moved[2] = {held, type_reference(s, held, true)};
+            Value trivially = {};
+            if (!trait_value(s, Trait::IsTriviallyConstructible, moved, 2, &trivially, &why) || trivially.bits == 0) return true;
+            continue;
+        }
         // (One it is not given a move for its destructor or its operator= has none, whatever its members do. A template may take the rvalue.)
         MoveDeclared theirs = {};
         const bool told = !(facts & kClassUnknown) && move_declared(s, part.decl, part.inst, &theirs);
@@ -3829,7 +3886,8 @@ static bool move_declared(Sema* s, u32 decl, u32 inst, MoveDeclared* out) {
     }
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& member = p->decls.data[c];
-        if (member.flags & kDeclFriend) continue;
+        // ("using Base::operator=;": a base's, which declares none of its own.)
+        if ((member.flags & kDeclFriend) || member.kind == DeclKind::UsingDecl) continue;
         const u8 access = member.reserved & kDeclAccessMask;
         // (One deleted is no more there for a friend than for the rest: "private: Entry(const Entry&) = delete;".)
         if (member.name == kNameOperatorTok + static_cast<u32>(Tok::Equal) && member.kind == DeclKind::Function && !takes_own_class(s, c, type_record(s, decl, inst), env)) continue;
@@ -4099,10 +4157,14 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
         // (An xvalue is moved, not copied: the class's constructors say.)
         bool impossible = (args[i].category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d) && !copied_from_non_const(s, param & ~kQualMask, args[i])) || class_constructible_from(s, object, args[i]) == 0;
         // (That is direct-initialization: an explicit constructor may be the one that cannot make it, and is none here.)
-        if (impossible && !of_itself && args[i].category == kLvalue) {
+        if (impossible && !of_itself) {
             const OverloadResult copied = resolve_constructor(s, object, &args[i], 1, true, false);
             const OverloadResult direct = resolve_constructor(s, object, &args[i], 1, false, false);
-            impossible = copied.kind != Overload::Chosen || direct.kind != Overload::Chosen || (copied.decl == direct.decl && copied.inst == direct.inst) || by_value_copy_impossible(s, copied, &args[i], 1, user);
+            // (Nor is a class's deleted copy what makes it where another constructor takes the object by reference.)
+            const QualType maker = copied.kind == Overload::Chosen && copied.implicit == kImplicitNone && copied.decl != 0 ? decl_type(s, copied.decl, copied.inst) : 0;
+            const Type mt = maker != 0 && !is_unresolved(s, maker) ? canonical_type(s, maker) : Type{};
+            const TypeKind taken = mt.kind == TypeKind::Function && mt.c != 0 ? type_of(s, canonical(s, s->type_lists.data[mt.b])).kind : TypeKind::None;
+            impossible = copied.kind != Overload::Chosen || direct.kind != Overload::Chosen || (taken == TypeKind::LValueRef || taken == TypeKind::RValueRef ? chosen_unusable(s, copied.decl, object) : copied.decl == direct.decl && copied.inst == direct.inst) || by_value_copy_impossible(s, copied, &args[i], 1, user);
         }
         // (A parameter is copy-initialized: not by an explicit copy constructor.)
         if (!impossible && args[i].category == kLvalue) {
@@ -4297,6 +4359,18 @@ int assigning_throws(Sema* s, const Expr& to, const Expr& from) {
     // (Or it cannot be assigned at all, as far as is told from outside its class.)
     Value possible = {};
     return trait_value(s, Trait::IsAssignable, types, 2, &possible, &why) && possible.bits != 0 ? 1 : -1;
+}
+
+int making_throws(Sema* s, const Expr& from, QualType to) {
+    if (from.type == 0 || is_unresolved(s, from.type) || is_unresolved(s, to) || from.is_list) return -1;
+    const QualType types[2] = {to, type_reference(s, canonical(s, from.type), from.category != kLvalue)};
+    Value quiet = {};
+    Why why = Why::None;
+    if (!trait_value(s, Trait::IsNothrowConstructible, types, 2, &quiet, &why)) return -1;
+    if (quiet.bits != 0) return 0;
+    // (Or it cannot be made at all, as far as is told here.)
+    Value possible = {};
+    return trait_value(s, Trait::IsConstructible, types, 2, &possible, &why) && possible.bits != 0 ? 1 : -1;
 }
 
 // Whether a member or a base of `type` is value-initialized, as those are that an aggregate in parentheses is given no value for,
@@ -4494,12 +4568,23 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
     // (From an object of itself, two that are taken as a const lvalue is: a const one about to end, by a class whose functions do not
     // tell the two apart; and an lvalue that is not const, by the assignment a class is given, "C& operator=(const C&)".)
     const bool making = trait == Trait::IsConstructible || trait == Trait::IsTriviallyConstructible || trait == Trait::IsNothrowConstructible;
+    // (Nothing is made of a void.)
+    for (u32 i = 1; i < count && making; ++i) {
+        const Type given = canonical_type(s, types[i]);
+        if (given.kind == TypeKind::Builtin && given.builtin == Builtin::Void) result = Answer::No;
+    }
     if (result == Answer::Unknown && count == 2 && (making || trait == Trait::IsAssignable || trait == Trait::IsTriviallyAssignable || trait == Trait::IsNothrowAssignable) &&
         c0.kind == (making ? TypeKind::Record : TypeKind::LValueRef)) {
         const Type target = making ? c0 : canonical_type(s, c0.a);
         const Type source = canonical_type(s, types[1]);
         const QualType referred = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]);
         const Type plain = type_of(s, referred);
+        // (From a volatile one, only by a constructor that says it takes one: "C(const volatile C&)".)
+        if (making && target.kind == TypeKind::Record && plain.kind == TypeKind::Record && target.a == plain.a && target.d == plain.d && (qt_quals(referred) & kQualVolatile)) {
+            const Expr given = expr_of_declared(s, types[1], false);
+            const OverloadResult chosen = given.type != 0 ? constructors_for(s, types[0] & ~kQualMask, &given, 1, false, false, true) : OverloadResult{};
+            if (chosen.kind == Overload::None || (chosen.kind == Overload::Chosen && (chosen.implicit != kImplicitNone || trait == Trait::IsTriviallyConstructible))) result = Answer::No;
+        }
         if (target.kind == TypeKind::Record && plain.kind == TypeKind::Record && target.a == plain.a && target.d == plain.d && !(qt_quals(referred) & kQualVolatile)) {
             const Entity cls = {target.a, target.d};
             const u32 name = making ? u32{kNameConstructor} : kNameOperatorTok + static_cast<u32>(Tok::Equal);
@@ -4671,8 +4756,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             break;
         }
         case Trait::IsImplicitLifetime: {
-            // A number, pointer or enumeration, an array, or a class that is an aggregate or has a trivial
-            // constructor (default, copy or move) and a trivial destructor.
+            // A number, pointer or enumeration, an array, or a class that is an aggregate with no destructor of the program's,
+            // or has a trivial constructor (default, copy or move) and a trivial destructor.
             if (c0.kind == TypeKind::Unresolved) break;
             if (c0.kind != TypeKind::Record) {
                 result = answer(is_scalar_type(c0) || c0.kind == TypeKind::Array);
@@ -4680,18 +4765,37 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             }
             u32 facts = 0;
             if (!class_facts(s, c0.a, c0.d, &facts, why, 0) || (facts & kClassUnknown)) break;
+            // (An aggregate whose destructor is not written out, whatever that destructor is.)
+            Value aggregate = {};
+            QualType self = types[0];
+            const int written_out = provides_destructor(s, Entity{c0.a, c0.d});
+            const bool told = trait_value(s, Trait::IsAggregate, &self, 1, &aggregate, why);
+            if (told && aggregate.bits != 0 && written_out >= 0) {
+                result = answer(written_out == 0);
+                break;
+            }
             if (facts & (kClassNonTrivialDtor | kClassDeletedDtor)) {
                 result = Answer::No;
                 break;
             }
             bool has_default = !(facts & kClassUserCtor) || (facts & kClassDefaultCtor);
-            if ((has_default && !(facts & kClassNonTrivialDefault)) || !(facts & kClassNonTrivialCopy) || !(facts & kClassNonTrivialMove)) {
+            // (A deleted one is none, nor is there a move where only the copy is written.)
+            const bool copies = !(facts & (kClassNonTrivialCopy | kClassDeletedCopy));
+            MoveDeclared own = {};
+            if (!move_declared(s, c0.a, c0.d, &own)) break;
+            bool moves = !(facts & kClassNonTrivialMove) && (!own.no_move || (facts & kClassDefaultedMove));
+            if (moves && !copies) {
+                // (What a member with no move of its own is copied by counts.)
+                const QualType moved[2] = {t0 & ~kQualMask, type_reference(s, t0 & ~kQualMask, true)};
+                Value trivially = {};
+                if (!trait_value(s, Trait::IsTriviallyConstructible, moved, 2, &trivially, why)) break;
+                moves = trivially.bits != 0;
+            }
+            if ((has_default && !(facts & (kClassNonTrivialDefault | kClassDeletedDefault))) || copies || moves) {
                 result = Answer::Yes;
                 break;
             }
-            Value aggregate = {};
-            QualType self = types[0];
-            if (trait_value(s, Trait::IsAggregate, &self, 1, &aggregate, why)) result = answer(aggregate.bits != 0);
+            if (told) result = answer(aggregate.bits != 0);
             break;
         }
         case Trait::IsLayoutCompatible: {
@@ -4800,6 +4904,20 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                         const int no_throw = converter != 0 ? nothrow_in(s, converter, converter_inst) : -1;
                         if (no_throw != 1) result = no_throw == 0 ? Answer::No : Answer::Unknown;
                     }
+                    if (type_of(s, target).kind == TypeKind::Record && !is_unresolved(s, class_type)) {
+                        // (Or bound to an object of a class made of what it is given, "const T&" from an int: as that is made.)
+                        const Type made = type_of(s, target);
+                        const Type given = canonical_type(s, class_type);
+                        bool derived = false;
+                        Why base_why = Why::None;
+                        const bool binds = given.kind == TypeKind::Record && ((given.a == made.a && given.d == made.d) ||
+                                                                              !is_base_of(s, Entity{made.a, made.d}, Entity{given.a, given.d}, &derived, &base_why, 0) || derived);
+                        if (!binds) {
+                            const QualType object[2] = {target, types[1]};
+                            Value quiet = {};
+                            result = !trait_value(s, Trait::IsNothrowConstructible, object, 2, &quiet, why) ? Answer::Unknown : answer(quiet.bits != 0);
+                        }
+                    }
                 }
                 break;
             }
@@ -4850,7 +4968,9 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                     // not: for these the implicit ones and then the type itself tell.)
                     const Type made = is_ref ? canonical_type(s, c0.a) : c0;
                     const bool no_condition = made.kind == TypeKind::Enum || (made.kind == TypeKind::Builtin && made.builtin == Builtin::NullPtr);
-                    if (object.type != 0 && class_scalar_conversion(s, object, true, &scalar) == 0 &&
+                    if (converted_by_unusable(s, types[1], types[0], true) || (object.type != 0 && !is_ref && conversion_templates_tied(s, object, types[0]))) {
+                        result = Answer::No;
+                    } else if (object.type != 0 && class_scalar_conversion(s, object, true, &scalar) == 0 &&
                         (!no_condition || (class_scalar_conversion(s, object, false, &scalar) == 0 &&
                                            class_conversion_to(s, canonical(s, object.type), types[0], &explicit_inst, true) == 0))) {
                         result = Answer::No;
@@ -5122,6 +5242,11 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                                                            t0 & ~kQualMask, &converter_inst, true);
                         if (converter_fn != 0) usable = Answer::Yes;
                     }
+                    // (Of another class that two templates convert alike, "operator T() &&" beside an explicit one: to neither parameter of the copy and
+                    // the move, and another constructor is not looked at.)
+                    if (usable == Answer::Yes && plain.kind == TypeKind::Record && (plain.a != c0.a || plain.d != c0.d) && conversion_templates_tied(s, given, t0)) {
+                        usable = chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone ? Answer::No : Answer::Unknown;
+                    }
                     // (Of another class whose conversion function gives a reference to an object that cannot be copied or moved.)
                     if (usable == Answer::Yes && plain.kind == TypeKind::Record && (plain.a != c0.a || plain.d != c0.d) &&
                         converted_object_not_copied(s, t0 & ~kQualMask, types[1], true, why)) {
@@ -5201,11 +5326,22 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                             // function's result itself, nothing is copied or moved, so it throws
                             // as that function is declared, "strong_ordering::operator
                             // weak_ordering() const noexcept".)
-                            if (converter_fn == 0 && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && plain.kind == TypeKind::Record &&
-                                (plain.a != c0.a || plain.d != c0.d)) {
-                                // (Or the copy or move it is given, of what the other class's conversion function makes.)
+                            if (converter_fn == 0 && chosen.kind == Overload::Chosen && plain.kind == TypeKind::Record && (plain.a != c0.a || plain.d != c0.d) &&
+                                !derived_from(s, plain, c0) &&
+                                (chosen.implicit != kImplicitNone || (chosen.decl != 0 && takes_own_class(s, chosen.decl, canonical(s, t0) & ~kQualMask, chosen.inst)))) {
+                                // (Or the copy or move it has or is given, of what the other class's conversion function makes.)
                                 converter_fn = class_conversion_to(s, canonical(s, source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? source.a : types[1]),
                                                                    t0 & ~kQualMask, &converter_inst, true);
+                            }
+                            if (converter_fn != 0) {
+                                // (The one for the object's category, "operator T() &&" beside "operator T() const&".)
+                                const bool reference = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef;
+                                u32 other_inst = 0;
+                                const u32 other = class_conversion_to(s, reference ? types[1] : type_reference(s, types[1], true), t0 & ~kQualMask, &other_inst, true);
+                                if (other != 0) {
+                                    converter_fn = other;
+                                    converter_inst = other_inst;
+                                }
                             }
                             if (converter_fn != 0 && !(facts & kClassThrowingDtor)) no_throw = nothrow_in(s, converter_fn, converter_inst);
                             // ("T(const T&) = default;" or "T(T&&) = default;" with no noexcept
@@ -5262,10 +5398,17 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                     if (facts & (move ? (kClassNonTrivialMove | kClassNonTrivialCopy) : (kClassNonTrivialCopy | kClassMoveNoCopy))) result = Answer::No;
                     u32 def = 0;
                     u32 env = 0;
-                    if (result == Answer::No && move && (facts & (kClassDefaultedMove | kClassNonTrivialMove | kClassPolymorphic | kClassVirtualBases | kClassUnknown)) == kClassDefaultedMove &&
+                    MoveDeclared own = {};
+                    if (result == Answer::No && move && !(facts & (kClassNonTrivialMove | kClassPolymorphic | kClassVirtualBases | kClassUnknown)) &&
+                        ((facts & kClassDefaultedMove) || (move_declared(s, c0.a, c0.d, &own) && !own.no_move)) &&
                         !(qt_quals(canonical(s, source.kind == TypeKind::RValueRef ? source.a : types[1])) & kQualConst) && class_pattern(s, c0.a, c0.d, &def, &env, why) &&
-                        !(p->decls.data[def].flags & kDeclUnion) && parts_taken(s, trait, def, env, true) == Answer::Yes) {
-                        // (By a move it defaults, whatever copy it has.)
+                        parts_taken(s, trait, def, env, true) == Answer::Yes) {
+                        // (By a move it defaults or is given, whatever copy it has.)
+                        result = Answer::Yes;
+                    }
+                    if (result == Answer::No && move && is_union && (facts & kClassDefaultedMove) && holds_what_never_moves(s, Entity{c0.a, c0.d}) &&
+                        !(facts & (kClassNonTrivialCopy | kClassDeletedCopy | kClassMoveNoCopy | kClassCopyNonConst | kClassNonTrivialDtor | kClassDeletedDtor | kClassUnknown))) {
+                        // (Its move defaulted, and deleted for a member's own: ignored, for the plain copy.)
                         result = Answer::Yes;
                     }
                     if (move && !(qt_quals(canonical(s, source.kind == TypeKind::RValueRef ? source.a : types[1])) & kQualConst) &&
@@ -5757,7 +5900,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             }
             u32 facts = 0;
             if (!class_facts(s, whole.a, whole.d, &facts, why, 0) || (facts & kClassUnknown)) break;
-            if (facts & (kClassUserCtor | kClassPolymorphic | kClassVirtualBases)) {
+            if ((facts & (kClassPolymorphic | kClassVirtualBases)) || ((facts & kClassUserCtor) && !(s->p->before_cxx20 && constructors_keep_aggregate(s, whole.a, whole.d, why)))) {
                 result = Answer::No;
                 break;
             }
@@ -6032,8 +6175,35 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
     return true;
 }
 
+// Whether `type`, what it refers to, or an argument of the template that it is an instance of, is a class defined after the
+// static_assert that is looked at, where it has no size or members yet.
+bool defined_later(Sema* s, QualType type, u32 depth) {
+    if (type == 0 || is_unresolved(s, type) || depth > 4) return false;
+    Type of = canonical_type(s, type);
+    if (of.kind == TypeKind::LValueRef || of.kind == TypeKind::RValueRef) of = canonical_type(s, of.a);
+    if (of.kind != TypeKind::Record) return false;
+    if (of.d == 0) {
+        const u32 def = tag_definition(s, of.a);
+        return def != 0 && s->p->decls.data[def].tok > s->assert_at;
+    }
+    const Inst in = s->insts.data[of.d];
+    for (u32 i = 0; i < in.arg_count; ++i) {
+        const TArg arg = s->targs.data[in.first_arg + i];
+        if (arg.kind == ArgKind::Type && defined_later(s, arg.type, depth + 1)) return true;
+    }
+    return false;
+}
+
 bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* out, Why* why) {
     bool kept = false;
+    for (u32 i = 0; i < count && s->assert_at != 0; ++i) s->asked_early = s->asked_early || defined_later(s, types[i], 0);
+    if (count != 0 && (trait == Trait::HasTrivialCopy || trait == Trait::HasTrivialAssign || trait == Trait::IsTriviallyConstructible || trait == Trait::IsTriviallyAssignable)) {
+        Type of = canonical_type(s, types[0]);
+        if (of.kind == TypeKind::LValueRef || of.kind == TypeKind::RValueRef) of = canonical_type(s, of.a);
+        const Entity cls = {of.a, of.d};
+        const Entity last = s->trivial_asked.count != 0 ? s->trivial_asked.data[s->trivial_asked.count - 1] : Entity{};
+        if (of.kind == TypeKind::Record && (last.decl != cls.decl || last.inst != cls.inst)) s->trivial_asked.push(cls);
+    }
     if (count == 1 || count == 2) {
         switch (trait) {
             case Trait::IsConstructible: case Trait::IsTriviallyConstructible: case Trait::IsNothrowConstructible:
@@ -6130,6 +6300,62 @@ static bool class_has(Sema* s, QualType type, u32 wanted) {
     return c.kind == TypeKind::Record && class_facts(s, c.a, c.d, &facts, &why, 0) && (facts & wanted) != 0;
 }
 
+// Whether class `cls` or a part of it is copied, moved or assigned in ways of its own: by several copy constructors or several move
+// constructors (or such assignments), by ones of different access, for an object of one reference kind only, or by a template that is
+// better for an rvalue, or for a mutable member, than what is not declared.
+static bool unusual_copies(Sema* s, Entity cls, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 4 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    const u32 key = tag_key(s, def);
+    u32 copies[2] = {};  // of the constructors, then of the assignments
+    u32 moves[2] = {};
+    bool templates[2] = {};
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& d = p->decls.data[c];
+        if ((d.flags & kDeclFriend) || (d.name != kNameConstructor && d.name != kNameOperatorTok + static_cast<u32>(Tok::Equal))) continue;
+        const u32 kind = d.name == kNameConstructor ? 0 : 1;
+        if (d.kind == DeclKind::FunctionTemplate) templates[kind] = true;
+        if (d.kind != DeclKind::Function) continue;
+        if (has_explicit_object_param(p, c)) return true;
+        const Type ft = canonical_type(s, decl_type(s, c, env));
+        if (ft.kind != TypeKind::Function || ft.c == 0) continue;
+        const Type first = canonical_type(s, s->type_lists.data[ft.b]);
+        if (first.kind != TypeKind::LValueRef && first.kind != TypeKind::RValueRef) continue;
+        const Type of = canonical_type(s, first.a);
+        if (of.kind != TypeKind::Record || tag_key(s, of.a) != key) continue;
+        if ((d.reserved & kDeclAccessMask) == kDeclPrivate || (ft.flags & (kTypeRefLValue | kTypeRefRValue))) return true;
+        ++(first.kind == TypeKind::LValueRef ? copies : moves)[kind];
+    }
+    for (u32 i = 0; i < 2; ++i) {
+        if (copies[i] > 1 || moves[i] > 1 || (templates[i] && copies[i] != 0 && moves[i] == 0)) return true;
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    for (u32 i = 0;; ++i) {
+        // (Asked again each time: looking into a base may move them.)
+        if (!class_bases(s, def, env, &bases, &count, &why) || i >= count) break;
+        if (bases[i].decl != 0 && unusual_copies(s, Entity{bases[i].decl, bases[i].inst}, depth + 1)) return true;
+    }
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Field) continue;
+        const QualType type = decl_type(s, c, env);
+        Entity member = {};
+        if (type == 0 || is_unresolved(s, type) || !member_class(s, type, &member)) continue;
+        if (has_specifier(s, c, Kw::mutable_) || unusual_copies(s, member, depth + 1)) return true;
+    }
+    return false;
+}
+
+bool unusual_copies_asked(Sema* s) {
+    for (u32 i = 0; i < s->trivial_asked.count; ++i) {
+        if (unusual_copies(s, s->trivial_asked.data[i], 0)) return true;
+    }
+    return false;
+}
+
 bool copies_by_constructor(Sema* s, QualType type) { return class_has(s, type, kClassNonTrivialCopy | kClassNonTrivialMove); }
 
 bool assigns_by_operator(Sema* s, QualType type) { return class_has(s, type, kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign); }
@@ -6159,6 +6385,25 @@ bool returned_as_lvalue(Sema* s, QualType type) {
     const DeclSyntax* fx = r.implicit == kImplicitNone && r.decl != 0 ? syntax_or_null(s, r.decl) : nullptr;
     const bool by_parts = r.implicit == kImplicitMove || (fx != nullptr && (fx->extra & kSyntaxDefaulted) != 0);
     return r.implicit == kImplicitCopy || (by_parts && holds_what_never_moves(s, Entity{c.a, c.d}));
+}
+
+bool constructor_keeps_aggregate(Sema* s, u32 function) {
+    if (!s->p->before_cxx20 || function == 0) return false;
+    const DeclSyntax* sx = syntax_or_null(s, function);
+    return sx != nullptr && (sx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) != 0 && !has_specifier(s, function, Kw::explicit_);
+}
+
+// Whether the constructors the class declares leave it an aggregate as C++11 to 17 have it: each does, and none is inherited.
+bool constructors_keep_aggregate(Sema* s, u32 decl, u32 inst, Why* why) {
+    u32 def = 0;
+    u32 env = 0;
+    if (!class_pattern(s, decl, inst, &def, &env, why) || class_inherits_constructors(s, def)) return false;
+    for (u32 child = s->p->decls.data[def].first_child; child != 0; child = s->p->decls.data[child].next) {
+        const Decl& d = s->p->decls.data[child];
+        if (d.name != kNameConstructor || (d.flags & kDeclFriend)) continue;
+        if (!constructor_keeps_aggregate(s, d.kind == DeclKind::FunctionTemplate ? d.target : child)) return false;
+    }
+    return true;
 }
 
 bool class_not_aggregate(Sema* s, QualType type) {

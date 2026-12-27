@@ -1,0 +1,23 @@
+// No aggregate, for its private member: "T{s}" and "{s}" copy what s converts to, and "{1}" does not make one.
+class PV { int a = 7; public: int b = 1; int A() const { return a; } };
+struct Src { PV p; operator PV() const { PV q; q.b = 5; return q; } };
+struct D : PV { int z = 3; };
+int f(PV) { return 1; }
+int f(long) { return 2; }
+struct K { int v; K(int i) : v(i) {} };
+int g(PV) { return 3; }
+int g(K) { return 4; }
+struct Counted { explicit Counted(int n = 6) : n(n) {} int n; };
+class Holder { Counted c; public: int get() const { return c.n; } };
+int run() {
+    Src s;
+    PV a{s};
+    PV b = {s};
+    PV c{a};
+    PV d = PV{b};
+    D dd;
+    PV e{dd};
+    PV h[2] = {{s}, {}};
+    int sum = a.b + b.b + c.b + d.b + e.b * 100 + h[0].b * 200 + h[1].b * 3000;
+    return sum * 1000 + f({1}) * 100 + g({1}) * 10 + Holder{}.get() + a.A();
+}

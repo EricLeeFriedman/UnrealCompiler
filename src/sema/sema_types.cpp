@@ -122,6 +122,7 @@ QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete) {
 QualType without_quals(Sema* s, QualType type, u32 remove) {
     const QualType whole = canonical(s, type);
     const Type t = type_of(s, whole);
+    if (t.kind == TypeKind::DependentArray) return type_dependent_array(s, without_quals(s, t.a, remove), t.b);
     if (t.kind != TypeKind::Array) return whole & ~remove;
     return type_array(s, without_quals(s, t.a, remove), t.b, (t.flags & kTypeIncomplete) != 0);
 }
@@ -804,7 +805,8 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
     if ((severity == DiagSeverity::Warning || code == DiagCode::NarrowingConversion) && tok < s->p->toks.count && pp_in_system_header(s->p->pp, s->p->toks.data[tok].loc)) return;
     if (severity == DiagSeverity::Warning && ((parse_warnings_off_at(s->p, tok) & warning_bit(code)) || (parse_more_warnings_off_at(s->p, tok) & more_warning_bit(code)))) return;
     if (s->diags.arena == nullptr) s->diags.init(&s->arena);
-    if (s->diags.count >= kMaxDiags) return;
+    // (Counted apart: an error is not lost for the warnings before it.)
+    if ((severity == DiagSeverity::Error ? s->error_count : s->diags.count - s->error_count) >= kMaxDiags) return;
     for (u32 i = 0; i < s->diags.count; ++i) {
         if (s->diags.data[i].tok == tok && s->diags.data[i].code == static_cast<u16>(code)) return;
     }
@@ -1380,6 +1382,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->member_class_next_all.init(&s->arena, 1 << 4);
     s->member_class_insts.init(&s->arena, 1 << 4);
     s->exported_bases.init(&s->arena, 16);
+    s->trivial_asked.init(&s->arena, 64);
     s->instantiated_here.init(&s->arena, 16);
     s->imported_members.init(&s->arena, 4);
     s->extern_instances.init(&s->arena, 4);

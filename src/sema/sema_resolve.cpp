@@ -764,6 +764,24 @@ struct Reader {
                         //   an array bound that is not a constant makes a variable-length array
 };
 
+// Whether the expression at `node` reads a parameter or an automatic variable of a function.
+bool names_a_local(Sema* s, u32 node, u32 depth) {
+    if (node == 0 || depth > 64) return false;
+    const Node& n = s->p->nodes.data[node];
+    if (n.kind == NodeKind::Name && n.ref != 0) {
+        const Decl& d = s->p->decls.data[n.ref];
+        if (d.kind == DeclKind::Param) return true;
+        if (d.kind == DeclKind::Var && d.scope != 0) {
+            const ScopeKind where = s->p->scopes.data[d.scope].kind;
+            return (where == ScopeKind::Block || where == ScopeKind::Function) && !has_specifier(s, n.ref, Kw::static_) && !has_specifier(s, n.ref, Kw::extern_);
+        }
+    }
+    for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
+        if (names_a_local(s, child, depth + 1)) return true;
+    }
+    return false;
+}
+
 QualType read_declarator(Reader* r, QualType base, bool* has_name);
 QualType read_specifiers(Reader* r);
 
@@ -775,17 +793,18 @@ QualType hidden_typedef(Sema* s, u32 decl) {
     return type_typedef(s, decl, type_pointer(s, type_builtin(s, Builtin::Char)), 0);
 }
 
-// Whether `member`, a type alias declared private in its class, is named from where the class's members may not be: the
+// Whether `member`, a type or a template of types declared private in its class, is named from where the class's members may not be: the
 // code (`env.of` and what it is in) is not in the class or in one that is inside it, and the class names no friend.
-static bool private_alias_hidden(Sema* s, Env env, u32 member) {
+static bool private_alias_hidden(Sema* s, Env env, u32 member, Entity named) {
     const Parser* p = s->p;
     const Decl& m = p->decls.data[member];
-    if (m.kind != DeclKind::Typedef || (m.reserved & kDeclAccessMask) != kDeclPrivate || m.scope == 0 || p->scopes.data[m.scope].kind != ScopeKind::Class) return false;
+    if ((m.kind != DeclKind::Typedef && m.kind != DeclKind::Class && m.kind != DeclKind::Enum && m.kind != DeclKind::ClassTemplate && m.kind != DeclKind::AliasTemplate) ||
+        (m.reserved & kDeclAccessMask) != kDeclPrivate || m.scope == 0 || p->scopes.data[m.scope].kind != ScopeKind::Class) return false;
     u32 owner = p->scopes.data[m.scope].owner;
     if (owner == 0 || p->lang_c || env.of == 0) return false;
-    // (A class with a friend declaration, anywhere in its body: not looked into.)
+    // (A class with a friend declaration, anywhere in its body: whether that may be this code.)
     for (u32 c = p->decls.data[owner].first_child; c != 0; c = p->decls.data[c].next) {
-        if (p->decls.data[c].flags & kDeclFriend) return false;
+        if (p->decls.data[c].flags & kDeclFriend) return member_hidden_at(s, member, named, env.of);
     }
     u32 at = p->decls.data[owner].tok;
     while (at < p->toks.count && !tok_is(s, at, Tok::LBrace) && !tok_is(s, at, Tok::Semi)) ++at;
@@ -793,7 +812,7 @@ static bool private_alias_hidden(Sema* s, Env env, u32 member) {
     for (u32 level = 0; at < p->toks.count; ++at) {
         if (tok_is(s, at, Tok::LBrace)) ++level;
         else if (tok_is(s, at, Tok::RBrace) && --level == 0) break;
-        else if (kw_at(s, at) == Kw::friend_) return false;
+        else if (kw_at(s, at) == Kw::friend_) return member_hidden_at(s, member, named, env.of);
     }
     u32 key = tag_key(s, owner);
     for (u32 start = env.of, steps = 0; start != 0 && steps < 64; start = p->decls.data[start].parent, ++steps) {
@@ -805,6 +824,12 @@ static bool private_alias_hidden(Sema* s, Env env, u32 member) {
         }
     }
     return true;
+}
+
+// Whether `member`, a type found in class `named`, is one of a base that the code has no access to.
+static bool type_hidden_at(Sema* s, Env env, u32 member, Entity named) {
+    const DeclKind kind = s->p->decls.data[member].kind;
+    return (kind == DeclKind::Typedef || kind == DeclKind::Class || kind == DeclKind::Enum) && bases_doubtful(s, named) && member_hidden_at(s, member, named, env.of);
 }
 
 // ---- names ----------------------------------------------------------------------------------
@@ -1394,9 +1419,11 @@ Named read_name(Reader* r, bool* single_param) {
                             case Found::Yes:
                                 member = resolve_decl(s, found, found_inst, name_tok, less != 0);
                                 if (member.late) member = named_none(s, Why::Template, first);
-                                // (A private type alias named from outside its class: no such member for the name written, as in
+                                // (A private type named from outside its class: no such member for the name written, as in
                                 // "typename Traits::comparison_category" tried by a template that is not the class's own.)
-                                else if (private_alias_hidden(s, r->env, found)) member = named_none(s, Why::Substitution, first);
+                                else if (private_alias_hidden(s, r->env, found, Entity{cls, cls_inst}) || type_hidden_at(s, r->env, found, Entity{cls, cls_inst})) member = named_none(s, Why::Substitution, first);
+                                // (Nor one that two bases declare, each another type.)
+                                else if (member.kind == NamedKind::Type && s->incomplete_count == 0 && member_in_unrelated_bases(s, cls, cls_inst, ident)) member = named_none(s, Why::Substitution, first);
                                 break;
                             case Found::Unknown: member = named_none(s, why, first); break;
                             default: member = named_none(s, Why::Substitution, first); break;
@@ -2653,8 +2680,9 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                     TArg bound = {};
                     if (param != 0 && r->env.inst != 0 && find_binding(s, r->env.inst, param, &bound) && bound.kind == ArgKind::ValueParam) param = static_cast<u32>(bound.value);
                     base = type_dependent_array(s, base, param);
-                } else if ((s->p->lang_c || r->local_object) && why != Why::Substitution) {
-                    // C: a bound that is not a constant makes a variable-length array.
+                } else if ((s->p->lang_c || r->local_object || names_a_local(s, *node, 0)) && why != Why::Substitution) {
+                    // C: a bound that is not a constant makes a variable-length array. C++, as clang has it, too: a
+                    // variable's, a typedef's, or a type's that reads one of the function's own, "sizeof(int[n])".
                     base = type_variable_array(s, base, *node);
                 } else {
                     base = type_unresolved(s, why == Why::None ? Why::Constant : why, one.open);
@@ -2665,6 +2693,11 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 // A negative bound: no type, "int(&)[!!B * 2 - 1]" failing to substitute. Written
                 // with numbers alone, "int a[-1];", it is an error whatever the context.
                 if (!s->p->lang_c && number_expression(s, *node)) sema_report(s, one.open, DiagSeverity::Error, DiagCode::NegativeArraySize);
+                base = type_unresolved(s, Why::Substitution, one.open);
+                continue;
+            }
+            // (Nor is there one whose value overflows, "int[N * 1073741824 + 4]", which is no constant.)
+            if (r->env.inst != 0 && s->p->nodes.data[*node].kind == NodeKind::Binary && !s->p->lang_c && never_constant_node(s, *node, r->env) == kNeverArithmetic) {
                 base = type_unresolved(s, Why::Substitution, one.open);
                 continue;
             }
@@ -3087,7 +3120,8 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                 unknown->why = align_why;
             }
             Reader dr = {s, syntax->decl_first, syntax->decl_end, d.name != 0 ? d.tok : 0, env, false};
-            if (d.kind == DeclKind::Var && d.scope != 0) {
+            // (A block's typedef names a variable-length array too, "typedef int T[n];".)
+            if ((d.kind == DeclKind::Var || d.kind == DeclKind::Typedef) && d.scope != 0) {
                 ScopeKind where = s->p->scopes.data[d.scope].kind;
                 dr.local_object = (where == ScopeKind::Block || where == ScopeKind::Function) && !has_specifier(s, decl, Kw::static_) && !has_specifier(s, decl, Kw::extern_);
             }
@@ -3305,6 +3339,13 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
             result = adjust_parameter(s, result);
             if (is_array) result &= ~kQualMask;
         }
+    }
+    if (s->p->decls.data[decl].kind == DeclKind::Typedef && inst == 0) {
+        // (Declared again, it is aligned as its declarations before say too: "typedef int T __attribute__((aligned(64))); typedef int T;".)
+        const Decl& mine = s->p->decls.data[decl];
+        u32 before = mine.prev_named;
+        while (before != 0 && (s->p->decls.data[before].kind != DeclKind::Typedef || s->p->decls.data[before].scope != mine.scope)) before = s->p->decls.data[before].prev_named;
+        if (before != 0 && decl_type(s, before, 0) != 0) align = max_of(align, info_of(s, before, 0)->align);
     }
     info = info_of(s, decl, inst);
     info->type = result;

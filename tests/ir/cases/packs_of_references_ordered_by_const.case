@@ -1,0 +1,9 @@
+template <class... U> int f(U&...) { return 1; }
+template <class... U> int f(const U&...) { return 2; }
+template <class T, class... U> int g(U&...) { return 1; }
+template <class T, class... U> int g(const U&...) { return 2; }
+template <class T, class U> int h(U&) { return 1; }
+template <class T, class U> int h(const U&) { return 2; }
+template <class... U> int k(int, U&...) { return 1; }
+template <class... U> int k(int, const U&...) { return 2; }
+int run() { const int a = 0; int b = 0; return f(a) * 100000 + g<int>(a) * 10000 + h<int>(a) * 1000 + f(b) * 100 + g<int>(b) * 10 + k(1, a, a); }

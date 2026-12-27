@@ -1,0 +1,27 @@
+struct P { int v; };
+struct Q { int w; Q& operator=(const Q&) = default; };
+struct A6 : P { int t; A6() : t(1) { v = 1; } A6(const A6&); A6(int); using P::operator=; A6& operator=(int n) { t = n + 5; return *this; } };
+struct A8 : P { int t; A8() : t(1) { v = 1; } A8(const A8&); using P::operator=; A8& operator=(A8&); };
+struct A9 : P { int t; A9() : t(1) { v = 1; } A9(const A9&); using P::operator=; A9& operator=(int n) { t = n + 6; return *this; } A9& operator=(A9&&); };
+struct A3 : P { int t; A3() : t(1) { v = 1; } A3(const A3&); using P::operator=; A3& operator=(A3&) { t = 4; return *this; } };
+struct T { int w; template <class U> T& operator=(const U&) { w = 3; return *this; } };
+struct A10 : T { int t; A10() : t(1) { w = 1; } A10(const A10&); A10(int); using T::operator=; A10& operator=(A10&) { t = 9; return *this; } };
+int run() {
+    A6 a; a = {};
+    if (a.t != 5 || a.v != 1) return 1;
+    A8 b; b = {};
+    if (b.t != 1 || b.v != 0) return 2;
+    b = {7};
+    if (b.t != 1 || b.v != 7) return 3;
+    A9 c; c = {};
+    if (c.t != 6 || c.v != 1) return 4;
+    A3 d; d = {8};
+    if (d.t != 1 || d.v != 8) return 5;
+    d = d;
+    if (d.t != 4 || d.v != 8) return 6;
+    A10 e; e = {};
+    if (e.t != 1 || e.w != 0) return 7;
+    e = e;
+    if (e.t != 9 || e.w != 0) return 8;
+    return 0;
+}

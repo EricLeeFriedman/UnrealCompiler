@@ -1,0 +1,18 @@
+// "__atomic_always_lock_free(size, pointer)" is a constant: by the size, and by the alignment the
+// pointer's type gives. The pointer is not evaluated.
+struct alignas(8) Aligned {
+    char c[8];
+};
+struct Bytes {
+    char c[8];
+};
+int of(int* p) { return !__atomic_always_lock_free(4, ({ __asm(""); p; })); }
+int run() {
+    int x = 0;
+    Aligned a;
+    Bytes b;
+    void* v = 0;
+    a.c[0] = b.c[0] = 0;
+    return __atomic_always_lock_free(4, &x) + of(&x) * 2 + __atomic_always_lock_free(8, &a) * 4 + __atomic_always_lock_free(8, &b) * 8 +
+           __atomic_always_lock_free(1, v) * 16 + __atomic_always_lock_free(4, v) * 32 + __atomic_always_lock_free(16, 0) * 64;
+}

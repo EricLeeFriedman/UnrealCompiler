@@ -6,6 +6,7 @@ struct C {
     int m;
 };
 struct R { int n; };
+template <class T> int counted(T) { got = got * 10 + 4; return 1; }
 int run() {
     got = 0;
     int n = 5;
@@ -18,6 +19,7 @@ int run() {
     { C(n), m; got = got * 10 + static_cast<int>(sizeof(n)) + 3 * static_cast<int>(sizeof(m)); }
     { C(n), *p; got = got * 10 + (p == nullptr); }
     { C(n), (m); }
+    { C(n), counted<int>(n); }
     for (C(n), ++n; n < 20;) { n += 100; }
     if (C(n), n > 0) got++;
     if (C(n), m; true) got++;

@@ -873,6 +873,9 @@ struct Sema {
     SemaOptions options;
     Arena arena;
     Arena scratch;                // for what lives during one call; nothing in `arena` grows into it
+    bool unsure;                  // an answer in this file is a guess that clang may not share: no static_assert that needs more than plain numbers is said to be false
+    bool asked_early;             // that static_assert asks about a class that is defined after it
+    u32 assert_at;                // the first token of the static_assert that is looked at, 0 for none
     bool print_limited;           // a type's name is being printed: print_budget more types in it, then nothing
     u32 print_budget;
     // These tables each have an arena of their own, so they grow in place and a reference to one
@@ -974,6 +977,7 @@ struct Sema {
     Array<Entity> special_list;         //   in special_list, as outside_defs. Filled the first time one is
     bool special_built;                 //   asked for.
     Array<Entity> exported_bases;       // the instances of class templates (`decl` their class, `inst`) that a class declared
+    Array<Entity> trivial_asked;        // the classes a trait asked for trivial copies, moves or assignments of: see unusual_copies_asked
     bool exported_bases_built;          //   "__declspec(dllexport)" here derives from directly: exported
                                         //   with it. Filled the first time one is asked about.
     u32 gnu_words;                      // which of the words asked about on hot paths are written in an
@@ -1159,7 +1163,7 @@ void sema_destroy(Sema* s);
 // Starts on a parsed translation unit; what an earlier one left is dropped.
 void sema_begin(Sema* s, Parser* p, const SemaOptions& options);
 // Records that the program has diagnostic `code` at token `tok`. One for each (token, code); at
-// most kMaxDiags in all. The tokens are in the parser's table; parse_token_place gives the line.
+// most kMaxDiags errors and as many warnings. The tokens are in the parser's table; parse_token_place gives the line.
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
 // Whether any declaration in the program has the name `ident` (an identifier), in any scope.
 bool sema_name_is_declared(Sema* s, u32 ident);

@@ -1,0 +1,24 @@
+// Before C++20 a class that declares constructors, all of them deleted or defaulted, is an aggregate: a list makes it member by
+// member, and no constructor is looked at, in a declaration, an argument, a result, "new", an element and a constant.
+struct Deleted { Deleted(int) = delete; Deleted() = default; int a, b; };
+struct Two { Two(double, int) = delete; int a, b; };
+struct Any { template <class T> Any(T) = delete; int a; Two two; };
+struct Plain { Plain() = default; int a = 4, b; };
+int one(Deleted d) { return d.a * 10 + d.b; }
+int two(const Two& t) { return t.a * 10 + t.b; }
+int which(Two t) { return t.a; }
+int which(const char*, int = 0) { return 1000; }
+Deleted made(int n) { return {n, 2}; }
+constexpr Two constant = {6, 7};
+static_assert(constant.a * constant.b == 42);
+int run() {
+    int r = one({6}) + one({3, 4}) + two({1, 2}) + two({5}) + which({8, 9}) + one(made(7));
+    Any any{1, {2, 3}};
+    Two list[] = {{1, 2}, {3}};
+    Plain plain{5};
+    Deleted* p = new Deleted{4, 4};
+    r += any.a * 100 + any.two.b + list[0].b + list[1].a + plain.a + p->a + constant.b;
+    delete p;
+    Deleted copy{Deleted{1, 1}};
+    return r * 10 + copy.b;
+}

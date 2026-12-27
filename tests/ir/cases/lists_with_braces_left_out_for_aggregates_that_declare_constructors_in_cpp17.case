@@ -1,0 +1,46 @@
+// C++17: an aggregate may declare constructors, defaulted or deleted. Its members take the initializers of a list its braces are left
+// out of, "C{1, 2, 3}", and "B{}" makes one whose default constructor is deleted.
+struct A {
+  int a, b;
+  A() = default;
+  A(int) = delete;
+  A(const A&) = default;
+};
+struct B {
+  int x;
+  B() = delete;
+};
+struct C {
+  A a;
+  int c = 5;
+  C() = default;
+  C(const C&) = default;
+  C(int, int) = delete;
+};
+struct G {
+  A a[2];
+  G() = default;
+  G(const A&) = delete;
+};
+struct X {
+  operator A() const { return A{7, 8}; }
+};
+struct M {
+  B b{};
+  A a{3};
+};
+constexpr C kept{1, 2, 3};
+static_assert(kept.a.a == 1 && kept.a.b == 2 && kept.c == 3);
+int run() {
+  C c{1, 2, 3};
+  C half{4};
+  C converted{X(), 9};
+  G g{1, 2, 3, 4};
+  B none{};
+  A row[2] = {5, 6, 7};
+  M* m = new M{};
+  const int total = c.a.a + c.a.b * 2 + c.c * 3 + half.a.a * 5 + half.a.b + half.c * 7 + converted.a.b * 11 + converted.c * 13 + g.a[1].a * 17 + g.a[0].b * 19 +
+                    none.x + row[0].b * 23 + row[1].a * 29 + row[1].b + m->b.x + m->a.a * 31 + m->a.b;
+  delete m;
+  return total;
+}

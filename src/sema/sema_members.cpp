@@ -299,6 +299,20 @@ static bool derives_from(Sema* s, const Type& derived, const Type& base) {
     return !is_base_of(s, Entity{base.a, base.d}, Entity{derived.a, derived.d}, &is, &why, 0) || is;
 }
 
+// In a class template too: a class with no base clause has nothing to override, so "override" there is wrong, and so are
+// "final" on a function that does not say "virtual". (Outside templates check_virtual_function says it.)
+static void check_override_without_base(Sema* s, u32 fn, const DeclSyntax& x) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.parent == 0 || p->decls.data[d.parent].kind != DeclKind::Class || (d.flags & kDeclFriend)) return;
+    if (!(x.extra & kSyntaxOverride) && !((x.extra & kSyntaxFinal) && !(x.extra & kSyntaxVirtual))) return;
+    if (!((d.flags & kDeclTemplated) || (p->scopes.data[d.scope].flags & kScopeTemplated))) return;
+    // ("struct S {" and "struct S final {": no base clause.)
+    u32 tok = p->decls.data[d.parent].tok + 1;
+    if (tok_is(s, tok, Tok::Identifier) && tok_is(s, tok + 1, Tok::LBrace)) ++tok;  // ("final")
+    if (tok_is(s, tok, Tok::LBrace)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
+}
+
 // "= 0", "override" and "final" are for a virtual function, one that says so or that overrides one.
 void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
     const Parser* p = s->p;
@@ -436,6 +450,24 @@ void check_member_again(Sema* s, u32 decl) {
         if (owner == 0 || p->decls.data[owner].name != 0 || !(p->decls.data[owner].reserved & kClassAnonymousMember)) return;
         scope = p->decls.data[owner].scope;
         owner = p->scopes.data[scope].owner;
+    }
+}
+
+// The same of a member function template, "template <class T> A(T); template <class U> A(U);". Only those written alike are told.
+void check_member_template_again(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (d.name == 0 || d.name == kNameDeductionGuide || d.target == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || p->scopes.data[d.scope].owner != d.parent) return;
+    const auto passed_over = [&](const Decl& of) { return (of.flags | p->decls.data[of.target].flags) & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda); };
+    if (passed_over(d)) return;
+    const u32 count = params_written(s, d.target);
+    for (u32 x = d.prev_named, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& other = p->decls.data[x];
+        if (other.kind != DeclKind::FunctionTemplate || other.scope != d.scope || other.parent != d.parent || other.target == 0 || passed_over(other)) continue;
+        if (params_written(s, other.target) != count || is_static_member(s, other.target) != is_static_member(s, d.target)) continue;
+        if (!function_template_written_again(s, decl, x)) continue;
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberRedeclared);
+        return;
     }
 }
 
@@ -936,6 +968,12 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         if (specializes_nothing(s, decl)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializesNothing);
         return check_bases(s, decl);
     }
+    // ("using name;": a using-declaration names a member of a namespace or a class by its qualified name.)
+    if (d.kind == DeclKind::UsingDecl && !p->lang_c && d.tok > 0 && (kw_at(s, d.tok - 1) == Kw::using_ || tok_is(s, d.tok - 1, Tok::Comma)) &&
+        (tok_is(s, d.tok + 1, Tok::Semi) || tok_is(s, d.tok + 1, Tok::Comma))) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
+    }
+    if (d.kind == DeclKind::FunctionTemplate && !p->lang_c) return check_member_template_again(s, decl);
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef) return;
     const DeclSyntax* found = syntax_or_null(s, decl);
     if (found == nullptr) return;
@@ -947,6 +985,7 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     }
     const bool in_class = d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class;
     if (in_class) check_member_again(s, decl);
+    if (in_class && d.kind == DeclKind::Function && !p->lang_c) check_override_without_base(s, decl, x);
     if (d.kind == DeclKind::Field && x.extra != 0) check_bit_field(s, decl, x);
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return;
     if (d.kind == DeclKind::Param && !param_checked_alone(s, decl)) return;

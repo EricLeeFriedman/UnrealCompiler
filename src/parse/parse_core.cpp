@@ -866,10 +866,10 @@ static bool number_is_alignment(Str digits) {
 static bool is_underscored(Str s) { return s.len > 4 && s.data[0] == '_' && s.data[1] == '_' && s.data[s.len - 1] == '_' && s.data[s.len - 2] == '_'; }
 
 // Whether clang may know the attribute at `name_tok` of a "[[ ]]": one of a vendor's scope it has, or one of the
-// standard's. (Of a scope it has, every name is taken as known.)
+// standard's. (Of a scope it has, every name is taken as known. clang-cl ignores "no_unique_address", and says so.)
 static bool attribute_is_known(Parser* p, bool scoped, u32 name_tok, Str name) {
     static const char* const kScopes[] = {"gnu", "__gnu__", "clang", "_Clang", "__clang__", "msvc", "gsl", "omp", "riscv", "sycl", "intel", "vk", "hlsl"};
-    static const char* const kStandard[] = {"noreturn", "_Noreturn", "carries_dependency", "deprecated", "fallthrough", "likely", "unlikely", "maybe_unused", "nodiscard", "no_unique_address",
+    static const char* const kStandard[] = {"noreturn", "_Noreturn", "carries_dependency", "deprecated", "fallthrough", "likely", "unlikely", "maybe_unused", "nodiscard",
                                             "assume", "indeterminate"};
     if (scoped) {
         const Str scope = pp_spelling(p->pp, &p->arena, p->toks.data[name_tok - 2]);

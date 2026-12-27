@@ -1,0 +1,102 @@
+// Which of two functions or function templates a pointer, an array, a function or an object of a class with two bases is given to, 0 where neither is better.
+template<class T> T&& dv() noexcept;
+struct B { int m; }; struct V {}; struct D : B, V { int n; }; struct Farther { int k; }; struct Both : Farther, D {};
+char(&sb1(const V&))[1]; char(&sb1(B&))[2];
+char(&sb2(const V&))[1]; char(&sb2(B&&))[2];
+char(&sb3(const int(&)[]))[1]; template<class T,int Z> char(&sb3(T(&)[Z]))[2];
+char(&sb4(const int(&)[]))[1]; char(&sb4(int(&)[3]))[2];
+char(&sb5(int(&)[]))[1]; char(&sb5(int(&)[3]))[2];
+char(&sb6(int(&)[]))[1]; char(&sb6(const int(&)[3]))[2];
+char(&sb9(const V*))[1]; char(&sb9(B*))[2];
+template<class T,int Z> char(&ar1(const T(&)[Z]))[1]; template<class T> char(&ar1(T(&)[3]))[2];
+template<class T> char(&ar2(const T(&)[3]))[1]; template<class T,int Z> char(&ar2(T(&)[Z]))[2];
+template<class T> char(&ar3(const T(&)[]))[1]; template<class T,int Z> char(&ar3(T(&)[Z]))[2];
+template<class T,int Z> char(&ar4(const T(&)[Z]))[1]; template<class T,int Z> char(&ar4(T(&)[Z]))[2];
+template<class T,int Z> char(&ar5(const T(&)[Z][2]))[1]; template<class T> char(&ar5(T(&)[3][2]))[2];
+template<class T> char(&ar6(const T&))[1]; template<class T,int Z> char(&ar6(T(&)[Z]))[2];
+template<class T> char(&ar7(const T(&)[3]))[1]; template<class T> char(&ar7(T&))[2];
+template<class T,int Z> char(&ar8(const T(&&)[Z]))[1]; template<class T> char(&ar8(T(&)[3]))[2];
+template<int Z> char(&ar9(const int(&)[Z]))[1]; template<class T> char(&ar9(T(&)[3]))[2];
+template<bool Z> char(&ne1(void(&)()noexcept(Z)))[1]; template<class T,class...W> char(&ne1(T(&)(W...)))[2];
+template<bool Z> char(&ne2(void(&)()noexcept(Z)))[1]; template<class T> char(&ne2(T(&)()))[2];
+template<bool Z> char(&ne3(void(*)()noexcept(Z)))[1]; template<class T> char(&ne3(T(*)()))[2];
+template<bool Z> char(&ne4(void(*)()noexcept(Z)))[1]; template<class T> char(&ne4(T*))[2];
+template<bool Z,class T> char(&ne5(T(*)()noexcept(Z)))[1]; template<class T> char(&ne5(T(*)()))[2];
+template<class T> char(&ne6(T(*)()noexcept))[1]; template<class T> char(&ne6(T(*)()))[2];
+template<class T> char(&ne7(T(*)()noexcept))[1]; template<bool Z,class T> char(&ne7(T(*)()noexcept(Z)))[2];
+template<bool Z> char(&ne8(void(*)()noexcept(Z)))[1]; template<class T> char(&ne8(T))[2];
+template<bool Z> char(&ne9(void(&)()noexcept(Z)))[1]; template<class T> char(&ne9(T&))[2];
+char(&qq1(int*const*const&))[1]; char(&qq1(const int*const*))[2];
+char(&qq2(int*const*))[1]; char(&qq2(const int*const*))[2];
+char(&qq3(int*const*const&))[1]; char(&qq3(const int*const*const&))[2];
+template<class T> char(&qq4(const T*const&))[1]; char(&qq4(const int*const*))[2];
+template<class T> char(&qq5(const T*))[1]; char(&qq5(const int*const*))[2];
+char(&qq6(const int*const&))[1]; char(&qq6(const volatile int*))[2];
+char(&qq7(const int*))[1]; char(&qq7(const volatile int*const&))[2];
+char(&qq8(const int*&&))[1]; char(&qq8(const volatile int*))[2];
+char(&qq9(const int*const&))[1]; char(&qq9(const volatile int*const&))[2];
+char(&qq10(void*const&))[1]; char(&qq10(const void*))[2];
+char(&qq11(void(&&)()))[1]; char(&qq11(void(*const&)()))[2];
+char(&qq12(void(&&)()))[1]; char(&qq12(void(*&&)()))[2];
+char(&qq13(void(&)()))[1]; char(&qq13(void(*&&)()))[2];
+char(&qq14(int(&&)[3]))[1]; char(&qq14(int*const&))[2];
+char(&qq15(int(&)[3]))[1]; char(&qq15(int*&&))[2];
+char(&qq16(const int(&)[3]))[1]; char(&qq16(int*))[2];
+char(&qq17(const int(&)[3]))[1]; char(&qq17(int*&&))[2];
+// In a template, where a call of none or of several is no error.
+#define PICKS(f) template<class A> constexpr int f##_picks() { if constexpr (requires { f(dv<A>()); }) return sizeof(f(dv<A>())); else return 0; }
+PICKS(sb1) PICKS(sb2) PICKS(sb3) PICKS(sb4) PICKS(sb5) PICKS(sb6) PICKS(sb9) PICKS(ar1)
+PICKS(ar2) PICKS(ar3) PICKS(ar4) PICKS(ar5) PICKS(ar6) PICKS(ar7) PICKS(ar8) PICKS(ar9)
+PICKS(ne1) PICKS(ne2) PICKS(ne3) PICKS(ne4) PICKS(ne5) PICKS(ne6) PICKS(ne7) PICKS(ne8)
+PICKS(ne9) PICKS(qq1) PICKS(qq2) PICKS(qq3) PICKS(qq4) PICKS(qq5) PICKS(qq6) PICKS(qq7)
+PICKS(qq8) PICKS(qq9) PICKS(qq10) PICKS(qq11) PICKS(qq12) PICKS(qq13) PICKS(qq14) PICKS(qq15)
+PICKS(qq16) PICKS(qq17)
+// What can be done with a long double.
+template<class T> concept Referring = requires(T t) { *t; };
+int run() {
+    int bad = 0;
+    if (!(sb1_picks<D&>() == 0 && sb1_picks<Both&>() == 0)) ++bad;
+    if (!(sb2_picks<D>() == 2)) ++bad;
+    if (!(sb3_picks<int (&)[3]>() == 1)) ++bad;
+    if (!(sb4_picks<int (&)[3]>() == 0)) ++bad;
+    if (!(sb5_picks<int (&)[3]>() == 0)) ++bad;
+    if (!(sb6_picks<int (&)[3]>() == 0)) ++bad;
+    if (!(sb9_picks<D*>() == 0)) ++bad;
+    if (!(ar1_picks<int(&)[3]>() == 2 && ar1_picks<const int(&)[3]>() == 2 && ar1_picks<int(&&)[3]>() == 1 && ar1_picks<int(&)[3][2]>() == 2 && ar1_picks<const int(&)[3][2]>() == 2)) ++bad;
+    if (!(ar2_picks<int(&)[3]>() == 2 && ar2_picks<const int(&)[3]>() == 1 && ar2_picks<int(&&)[3]>() == 1 && ar2_picks<int(&)[3][2]>() == 2 && ar2_picks<const int(&)[3][2]>() == 1)) ++bad;
+    if (!(ar3_picks<int(&)[3]>() == 2 && ar3_picks<const int(&)[3]>() == 2 && ar3_picks<int(&&)[3]>() == 0 && ar3_picks<int(&)[3][2]>() == 2 && ar3_picks<const int(&)[3][2]>() == 2)) ++bad;
+    if (!(ar4_picks<int(&)[3]>() == 2 && ar4_picks<const int(&)[3]>() == 1 && ar4_picks<int(&&)[3]>() == 1 && ar4_picks<int(&)[3][2]>() == 2 && ar4_picks<const int(&)[3][2]>() == 1)) ++bad;
+    if (!(ar5_picks<int(&)[3]>() == 0 && ar5_picks<const int(&)[3]>() == 0 && ar5_picks<int(&&)[3]>() == 0 && ar5_picks<int(&)[3][2]>() == 2 && ar5_picks<const int(&)[3][2]>() == 2)) ++bad;
+    if (!(ar6_picks<int(&)[3]>() == 2 && ar6_picks<const int(&)[3]>() == 2 && ar6_picks<int(&&)[3]>() == 1 && ar6_picks<int(&)[3][2]>() == 2 && ar6_picks<const int(&)[3][2]>() == 2)) ++bad;
+    if (!(ar7_picks<int(&)[3]>() == 2 && ar7_picks<const int(&)[3]>() == 1 && ar7_picks<int(&&)[3]>() == 1 && ar7_picks<int(&)[3][2]>() == 2 && ar7_picks<const int(&)[3][2]>() == 1)) ++bad;
+    if (!(ar8_picks<int(&)[3]>() == 2 && ar8_picks<const int(&)[3]>() == 2 && ar8_picks<int(&&)[3]>() == 1 && ar8_picks<int(&)[3][2]>() == 2 && ar8_picks<const int(&)[3][2]>() == 2)) ++bad;
+    if (!(ar9_picks<int(&)[3]>() == 2 && ar9_picks<const int(&)[3]>() == 0 && ar9_picks<int(&&)[3]>() == 1 && ar9_picks<int(&)[3][2]>() == 2 && ar9_picks<const int(&)[3][2]>() == 2)) ++bad;
+    if (!(ne1_picks<void(&)()>() == 0 && ne1_picks<void(&)()noexcept>() == 0)) ++bad;
+    if (!(ne2_picks<void(&)()>() == 0 && ne2_picks<void(&)()noexcept>() == 0)) ++bad;
+    if (!(ne3_picks<void(&)()>() == 0 && ne3_picks<void(&)()noexcept>() == 1)) ++bad;
+    if (!(ne4_picks<void(&)()>() == 1 && ne4_picks<void(&)()noexcept>() == 1)) ++bad;
+    if (!(ne5_picks<void(&)()>() == 2 && ne5_picks<void(&)()noexcept>() == 1)) ++bad;
+    if (!(ne6_picks<void(&)()>() == 2 && ne6_picks<void(&)()noexcept>() == 1)) ++bad;
+    if (!(ne7_picks<void(&)()>() == 2 && ne7_picks<void(&)()noexcept>() == 1)) ++bad;
+    if (!(ne8_picks<void(&)()>() == 1 && ne8_picks<void(&)()noexcept>() == 1)) ++bad;
+    if (!(ne9_picks<void(&)()>() == 1 && ne9_picks<void(&)()noexcept>() == 1)) ++bad;
+    if (!(qq1_picks<int**>() == 0 && qq1_picks<int*>() == 0 && qq1_picks<void(&)()>() == 0 && qq1_picks<int(&)[3]>() == 0 && qq1_picks<int(&&)[3]>() == 0 && qq1_picks<int*&>() == 0)) ++bad;
+    if (!(qq2_picks<int**>() == 1 && qq2_picks<int*>() == 0 && qq2_picks<void(&)()>() == 0 && qq2_picks<int(&)[3]>() == 0 && qq2_picks<int(&&)[3]>() == 0 && qq2_picks<int*&>() == 0)) ++bad;
+    if (!(qq3_picks<int**>() == 1 && qq3_picks<int*>() == 0 && qq3_picks<void(&)()>() == 0 && qq3_picks<int(&)[3]>() == 0 && qq3_picks<int(&&)[3]>() == 0 && qq3_picks<int*&>() == 0)) ++bad;
+    if (!(qq4_picks<int**>() == 2 && qq4_picks<int*>() == 1 && qq4_picks<void(&)()>() == 0 && qq4_picks<int(&)[3]>() == 0 && qq4_picks<int(&&)[3]>() == 0 && qq4_picks<int*&>() == 1)) ++bad;
+    if (!(qq5_picks<int**>() == 1 && qq5_picks<int*>() == 1 && qq5_picks<void(&)()>() == 0 && qq5_picks<int(&)[3]>() == 1 && qq5_picks<int(&&)[3]>() == 1 && qq5_picks<int*&>() == 1)) ++bad;
+    if (!(qq6_picks<int**>() == 0 && qq6_picks<int*>() == 0 && qq6_picks<void(&)()>() == 0 && qq6_picks<int(&)[3]>() == 1 && qq6_picks<int(&&)[3]>() == 1 && qq6_picks<int*&>() == 0)) ++bad;
+    if (!(qq7_picks<int**>() == 0 && qq7_picks<int*>() == 0 && qq7_picks<void(&)()>() == 0 && qq7_picks<int(&)[3]>() == 1 && qq7_picks<int(&&)[3]>() == 1 && qq7_picks<int*&>() == 0)) ++bad;
+    if (!(qq8_picks<int**>() == 0 && qq8_picks<int*>() == 1 && qq8_picks<void(&)()>() == 0 && qq8_picks<int(&)[3]>() == 1 && qq8_picks<int(&&)[3]>() == 1 && qq8_picks<int*&>() == 2)) ++bad;
+    if (!(qq9_picks<int**>() == 0 && qq9_picks<int*>() == 1 && qq9_picks<void(&)()>() == 0 && qq9_picks<int(&)[3]>() == 1 && qq9_picks<int(&&)[3]>() == 1 && qq9_picks<int*&>() == 1)) ++bad;
+    if (!(qq10_picks<int**>() == 1 && qq10_picks<int*>() == 1 && qq10_picks<void(&)()>() == 1 && qq10_picks<int(&)[3]>() == 1 && qq10_picks<int(&&)[3]>() == 1 && qq10_picks<int*&>() == 1)) ++bad;
+    if (!(qq11_picks<int**>() == 0 && qq11_picks<int*>() == 0 && qq11_picks<void(&)()>() == 0 && qq11_picks<int(&)[3]>() == 0 && qq11_picks<int(&&)[3]>() == 0 && qq11_picks<int*&>() == 0)) ++bad;
+    if (!(qq12_picks<int**>() == 0 && qq12_picks<int*>() == 0 && qq12_picks<void(&)()>() == 0 && qq12_picks<int(&)[3]>() == 0 && qq12_picks<int(&&)[3]>() == 0 && qq12_picks<int*&>() == 0)) ++bad;
+    if (!(qq13_picks<int**>() == 0 && qq13_picks<int*>() == 0 && qq13_picks<void(&)()>() == 2 && qq13_picks<int(&)[3]>() == 0 && qq13_picks<int(&&)[3]>() == 0 && qq13_picks<int*&>() == 0)) ++bad;
+    if (!(qq14_picks<int**>() == 0 && qq14_picks<int*>() == 2 && qq14_picks<void(&)()>() == 0 && qq14_picks<int(&)[3]>() == 2 && qq14_picks<int(&&)[3]>() == 1 && qq14_picks<int*&>() == 2)) ++bad;
+    if (!(qq15_picks<int**>() == 0 && qq15_picks<int*>() == 2 && qq15_picks<void(&)()>() == 0 && qq15_picks<int(&)[3]>() == 2 && qq15_picks<int(&&)[3]>() == 2 && qq15_picks<int*&>() == 0)) ++bad;
+    if (!(qq16_picks<int**>() == 0 && qq16_picks<int*>() == 2 && qq16_picks<void(&)()>() == 0 && qq16_picks<int(&)[3]>() == 0 && qq16_picks<int(&&)[3]>() == 0 && qq16_picks<int*&>() == 2)) ++bad;
+    if (!(qq17_picks<int**>() == 0 && qq17_picks<int*>() == 2 && qq17_picks<void(&)()>() == 0 && qq17_picks<int(&)[3]>() == 2 && qq17_picks<int(&&)[3]>() == 2 && qq17_picks<int*&>() == 0)) ++bad;
+    if (!(!Referring<long double> && !Referring<double> && Referring<int*>)) ++bad;
+    return bad;
+}

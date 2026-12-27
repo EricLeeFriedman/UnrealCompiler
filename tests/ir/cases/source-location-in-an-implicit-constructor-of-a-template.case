@@ -1,0 +1,12 @@
+// std::source_location in a default member initializer of a class template's instance that no constructor is written for.
+namespace std { struct source_location { struct __impl { const char* _M_file_name; const char* _M_function_name; unsigned _M_line; unsigned _M_column; }; const __impl* p = nullptr;
+  static consteval source_location current(const __impl* v = __builtin_source_location()) { source_location s; s.p = v; return s; }
+  constexpr unsigned line() const { return p->_M_line; } constexpr unsigned column() const { return p->_M_column; } }; }
+template <class T, int K = 2> struct S { std::source_location at = std::source_location::current(); };
+struct O { template <class T> struct I { std::source_location at = std::source_location::current(); }; };
+constexpr int hash(const char* s) { int n = 0; while (*s) n = (n * 31 + *s++) % 10007; return n; }
+int run() {
+    S<int*> s;
+    O::I<char> i;
+    return hash(s.at.p->_M_function_name) * 100 + hash(i.at.p->_M_function_name) + static_cast<int>(s.at.p->_M_line);
+}

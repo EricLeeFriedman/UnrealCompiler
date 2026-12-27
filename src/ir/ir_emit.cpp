@@ -699,8 +699,8 @@ struct Emit {
     u32 clean_made_as[128];    //   and which of them all each is, counted from 1
     u32 clean_count;
     u32 clean_made;            // how many have been made in the function
-    u32 variable_bounds[32];   // the variable-length arrays declared so far: the node of each bound,
-    Str variable_counts[32];   //   and how many elements it was evaluated to where it was declared
+    u32 variable_bounds[128];   // the variable-length arrays declared so far: the node of each bound,
+    Str variable_counts[128];   //   and how many elements it was evaluated to where it was declared
     u32 variable_count;
     u32 temp_count;
     u32 temp_floor;  // the temporaries below this one wait for an expression the statements being generated are inside (a statement expression's)
@@ -25272,7 +25272,7 @@ static void evaluate_bounds(Emit* e, QualType type) {
         }
         Str count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
         if (e->why != nullptr) return;
-        if (e->variable_count >= 32) {
+        if (e->variable_count >= 128) {
             fail(e, "too many variable-length array bounds");
             return;
         }
@@ -32942,7 +32942,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 char* held = static_cast<char*>(arena_push(e->scratch, 16, 1));
                 const int length = std::snprintf(held, 16, "%%b%u", i);
                 putf(e->out, "  %%b%u = load i64, ptr %%c%u, align 8\n", i, i);
-                if (e->variable_count == 32) {
+                if (e->variable_count == 128) {
                     fail(e, "too many variable-length array bounds");
                     break;
                 }

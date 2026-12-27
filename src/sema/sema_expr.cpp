@@ -11812,33 +11812,147 @@ static bool only_functions_named(Sema* s, u32 found) {
     return true;
 }
 
-// A call of a consteval function, written where it is not itself part of a constant, with an argument that no constant
-// expression reads: a variable or parameter, or what a function that is not constexpr gives.
+void typer_begin(Sema* s, Typer* t, u32 function);
+
+// Whether a consteval function called at `node` is run by itself, not as part of what calls it: then what it is given
+// must be constant.
+static bool consteval_runs_alone(Typer* t, u32 node) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (node == 0 || t->in_template || t->lambda_count != 0) return false;
+    // (In a consteval function, and after "if consteval", the call is evaluated with what calls it.)
+    if (t->function != 0) {
+        if (has_specifier(s, t->function, Kw::consteval_)) return false;
+        for (u32 tok = p->decls.data[t->function].tok; tok + 1 < p->nodes.data[node].tok; ++tok) {
+            if (kw_at(s, tok) == Kw::consteval_ && !tok_is(s, tok + 1, Tok::Identifier)) return false;
+        }
+    }
+    return !in_unevaluated_words(s, p->nodes.data[node].tok);
+}
+
+// Whether no constant expression gives `arg` to a parameter: a variable or parameter that is read, or what a function
+// that is not constexpr gives. (`bound`: the parameter takes it unread.)
+static bool never_given_constant(Sema* s, u32 arg, bool bound, Env env) {
+    return (!bound && never_constant_node(s, arg, env) == kNeverConstant) || calls_runtime_function(s, arg, env, 0);
+}
+
+// Whether the class `to` is, or refers to, declares a consteval constructor: asked first, being cheap.
+static bool has_consteval_constructor(Sema* s, QualType to) {
+    const Parser* p = s->p;
+    Type made = canonical_type(s, to);
+    if (made.kind == TypeKind::LValueRef || made.kind == TypeKind::RValueRef) made = canonical_type(s, made.a);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (made.kind != TypeKind::Record || !class_pattern(s, made.a, made.d, &def, &env, &why)) return false;
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.name != kNameConstructor) continue;
+        if (has_specifier(s, child, Kw::consteval_) || (d.kind == DeclKind::FunctionTemplate && d.target != 0 && has_specifier(s, d.target, Kw::consteval_))) return true;
+    }
+    return false;
+}
+
+// Whether a parameter of type `param` takes its argument without reading it: a reference is bound to a variable, and a
+// nullptr_t is null whatever it is copied from.
+static bool taken_unread(Sema* s, QualType param) {
+    const Type c = canonical_type(s, param);
+    return c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr);
+}
+
+// Whether function `fn` names its first parameter anywhere after it: in its initializers or its body.
+static bool names_first_parameter(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    u32 param = p->decls.data[fn].first_child;
+    while (param != 0 && p->decls.data[param].kind != DeclKind::Param) param = p->decls.data[param].next;
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    if (param == 0 || p->decls.data[param].name == 0 || sx == nullptr) return false;
+    u32 block = p->decls.data[fn].init;
+    if (block != 0 && p->nodes.data[block].kind == NodeKind::Body) block = p->nodes.data[block].first;
+    while (block != 0 && p->nodes.data[block].kind != NodeKind::Compound) block = p->nodes.data[block].next;
+    const u32 end = block != 0 ? p->nodes.data[block].extra : sx->decl_end;
+    for (u32 tok = p->decls.data[param].tok + 1; tok < end; ++tok) {
+        if (tok_is(s, tok, Tok::Identifier) && tok_at(s, tok).ident == p->decls.data[param].name) return true;
+    }
+    return false;
+}
+
+// Whether an object of the class `to` is, or refers to, is made of `arg` by a consteval constructor; *bound: which takes
+// `arg` and may never read it, "consteval Text(const char (&s)[N]) : size(N) {}".
+static bool made_by_consteval(Typer* t, u32 arg, QualType to, bool* bound) {
+    Sema* s = t->s;
+    const Type wanted = canonical_type(s, to);
+    if (wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef) to = wanted.a;
+    const Type made = canonical_type(s, to);
+    if (made.kind != TypeKind::Record || is_unresolved(s, to) || s->p->nodes.data[arg].kind == NodeKind::InitList || !has_consteval_constructor(s, to)) return false;
+    const Expr value = type_expr(t, arg, 1);
+    if (value.type == 0 || is_unresolved(s, value.type)) return false;
+    const Type from = canonical_type(s, value.type);
+    if (from.kind == TypeKind::Record && from.a == made.a && from.d == made.d) return false;
+    const OverloadResult r = resolve_constructor(s, canonical(s, to) & ~kQualMask, &value, 1, true, false);
+    if (r.kind != Overload::Chosen || r.decl == 0 || !has_specifier(s, r.decl, Kw::consteval_)) return false;
+    const QualType type = decl_type(s, r.decl, r.inst);
+    const Type f = type != 0 ? canonical_type(s, type) : Type{};
+    if (f.kind != TypeKind::Function || f.c == 0) return false;
+    const QualType param = s->type_lists.data[f.b];
+    *bound = taken_unread(s, param);
+    // (A number or pointer behind a reference is there to be read, "template <class T> consteval basic_format_string(const T& text)";
+    // of an array its size may be all that is asked.)
+    const Type c = canonical_type(s, param);
+    if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && is_scalar_value(s, c.a) && names_first_parameter(s, r.decl)) *bound = false;
+    return true;
+}
+
+// A call with an argument that no constant expression gives, of a consteval function, or whose parameter a consteval
+// constructor makes of it, "std::format(text, 1)".
 static void report_consteval_call(Typer* t, u32 node, u32 fn, u32 inst) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (node == 0 || t->in_template || t->lambda_count != 0 || !has_specifier(s, fn, Kw::consteval_)) return;
-    // (In a consteval function, and after "if consteval", the call is evaluated with what calls it.)
-    if (t->function != 0) {
-        if (has_specifier(s, t->function, Kw::consteval_)) return;
-        for (u32 tok = p->decls.data[t->function].tok; tok + 1 < p->nodes.data[node].tok; ++tok) {
-            if (kw_at(s, tok) == Kw::consteval_ && !tok_is(s, tok + 1, Tok::Identifier)) return;
-        }
-    }
-    if (in_unevaluated_words(s, p->nodes.data[node].tok)) return;
-    const Env env = {0, t->function};
-    const Type f = canonical_type(s, expr_decl_type(s, fn, inst));
+    if (node == 0 || t->in_template || p->nodes.data[p->nodes.data[node].first].next == 0) return;
+    const QualType type = decl_type(s, fn, inst);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type f = canonical_type(s, type);
     if (f.kind != TypeKind::Function) return;
+    const bool whole = has_specifier(s, fn, Kw::consteval_);
+    const Env env = {0, t->function};
     u32 at = 0;
     for (u32 arg = p->nodes.data[p->nodes.data[node].first].next; arg != 0; arg = p->nodes.data[arg].next, ++at) {
-        // (A reference is bound to a variable without reading it, and a nullptr_t is null whatever it is copied from.)
-        const Type param = at < f.c ? canonical_type(s, s->type_lists.data[f.b + at]) : Type{};
-        const bool bound = param.kind == TypeKind::LValueRef || param.kind == TypeKind::RValueRef || (param.kind == TypeKind::Builtin && param.builtin == Builtin::NullPtr);
-        if ((!bound && never_constant_node(s, arg, env) == kNeverConstant) || calls_runtime_function(s, arg, env, 0)) {
+        const QualType param = at < f.c ? s->type_lists.data[f.b + at] : 0;
+        bool bound = param != 0 && taken_unread(s, param);
+        if (!whole && (param == 0 || !made_by_consteval(t, arg, param, &bound))) continue;
+        if (consteval_runs_alone(t, node) && never_given_constant(s, arg, bound, env)) {
             sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
             return;
         }
     }
+}
+
+// "F v(x);", "F v = x;": the same of a variable made by a consteval constructor.
+static void check_consteval_initializer(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Var || d.init == 0 || (d.flags & kDeclTemplated) || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
+    u32 arg = d.init;
+    if (p->nodes.data[arg].kind == NodeKind::InitList || p->nodes.data[arg].kind == NodeKind::ParenInit) arg = p->nodes.data[arg].first;
+    if (arg == 0 || (arg != d.init && p->nodes.data[arg].next != 0)) return;
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0 || canonical_type(s, type).kind != TypeKind::Record || !has_consteval_constructor(s, type)) return;
+    // (Typed where it is written: in the function, or the namespace or class.)
+    u32 owner = p->global_decl;
+    for (u32 scope = d.scope, steps = 0; scope != 0 && steps < 64; scope = p->scopes.data[scope].parent, ++steps) {
+        const Scope& sc = p->scopes.data[scope];
+        // (Not in a lambda, whose call may be part of the constant that calls it.)
+        if (sc.kind == ScopeKind::Function && (sc.owner == 0 || (p->decls.data[sc.owner].flags & kDeclLambda))) return;
+        if (sc.owner != 0 && (sc.kind == ScopeKind::Function || sc.kind == ScopeKind::Class || sc.kind == ScopeKind::Namespace)) {
+            owner = sc.owner;
+            break;
+        }
+    }
+    Typer t = {};
+    typer_begin(s, &t, owner);
+    bool bound = false;
+    if (t.in_template || !made_by_consteval(&t, arg, type, &bound) || !consteval_runs_alone(&t, arg)) return;
+    if (never_given_constant(s, arg, bound, Env{0, t.function})) sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
 }
 
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
@@ -13027,6 +13141,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     }
     if (r.kind == Overload::Chosen && r.inst != 0 && !any_list && p->decls.data[r.decl].kind == DeclKind::Function && typed_for_code(t)) {
         for (u32 i = 0; i < argc; ++i) report_deleted_copy_argument(t, target->tok, r.decl, r.inst, i, args[i]);
+        report_consteval_call(t, node, r.decl, r.inst);
     }
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && t->judging) {
         // (Where it is judged whether the call is well-formed, a call no candidate is certainly
@@ -35278,6 +35393,27 @@ static void check_template_numbers(Sema* s, u32 decl) {
     }
 }
 
+// Whether the expression at `node` calls functions written here as constexpr, by name, and no other (not a builtin, whose value
+// may not be told as clang tells it).
+static bool calls_constexpr(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 24) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Call) {
+        const Node& callee = p->nodes.data[n.first];
+        return callee.kind == NodeKind::Name && callee.ref != 0 && p->decls.data[callee.ref].kind == DeclKind::Function && has_specifier(s, callee.ref, Kw::constexpr_);
+    }
+    if (n.kind != NodeKind::Paren && n.kind != NodeKind::Unary && n.kind != NodeKind::Binary) return false;
+    bool calls = false;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        const NodeKind kind = p->nodes.data[child].kind;
+        if (kind == NodeKind::Number || kind == NodeKind::Char) continue;
+        if (!calls_constexpr(s, child, depth + 1)) return false;
+        calls = true;
+    }
+    return calls;
+}
+
 // The bound of an array that may not have a variable length (at namespace or class scope, or of static storage) and an enumerator's
 // value and a bit-field's width, outside templates: an error where one is certainly no constant.
 static void check_constant_operands(Sema* s, u32 decl) {
@@ -35300,6 +35436,25 @@ static void check_constant_operands(Sema* s, u32 decl) {
         }
     }
     if ((d.kind == DeclKind::Function || d.kind == DeclKind::Param) && !decl_is_dependent(s, decl)) check_template_numbers(s, decl);
+    // ("noexcept(x)" and "explicit(x)" take a constant.)
+    if (d.kind == DeclKind::Function && !p->lang_c && !(d.flags & (kDeclTemplated | kDeclFriend)) && !decl_is_dependent(s, decl)) {
+        const u32* explicit_given = nullptr;
+        const DeclSyntax* sx = syntax_or_null(s, decl);
+        for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end && explicit_given == nullptr; ++tok) {
+            if (kw_at(s, tok) == Kw::explicit_) explicit_given = p->requires_clauses.find(tok);
+        }
+        const u32 conditions[2] = {noexcept_condition(s, decl), explicit_given != nullptr ? *explicit_given : 0};
+        for (const u32 condition : conditions) {
+            // (A literal or a noexcept operator is a constant as written.)
+            if (condition == 0 || p->nodes.data[condition].kind == NodeKind::Bool || p->nodes.data[condition].kind == NodeKind::Number || p->nodes.data[condition].kind == NodeKind::Noexcept) continue;
+            // (Evaluated where the class or namespace is, not in the function being declared.)
+            const u32 owner = p->scopes.data[d.scope].owner != 0 ? p->scopes.data[d.scope].owner : p->global_decl;
+            const Env env = {0, owner};
+            if (never_constant_node(s, condition, env) || calls_runtime_function(s, condition, env, 0)) {
+                sema_report(s, first_token(p, condition, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+            }
+        }
+    }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Typedef) return;
     if (!decl_is_dependent(s, decl)) check_template_numbers(s, decl);
     // (A block's own array may have a variable length, as an extension, unless it is static or extern.)
@@ -35322,7 +35477,9 @@ static void check_constant_operands(Sema* s, u32 decl) {
         }
         Value v = {};
         Why why = Why::None;
-        if (!number_expression(s, *node) && plainly_valued(s, *node, Env{0, decl}, 0) && eval_number_node(s, *node, Env{0, decl}, &v, &why) && !v.is_unsigned && value_signed(v) < 0) {
+        // (Or one of a call, where nothing that was evaluated is in doubt, as a false static_assert is judged.)
+        if (!number_expression(s, *node) && (plainly_valued(s, *node, Env{0, decl}, 0) || (!p->lang_c && calls_constexpr(s, *node, 0) && !s->unsure && s->trivial_asked.count == 0)) &&
+            eval_number_node(s, *node, Env{0, decl}, &v, &why) && v.object == 0 && !v.is_unsigned && value_signed(v) < 0 && !s->unsure) {
             sema_report(s, c.b, DiagSeverity::Error, DiagCode::NegativeArraySize);
         }
         return;
@@ -36569,6 +36726,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         check_static_assert(s, note, !s->options.source_files_only || in_source_file(s, first_token(p, note.node, 0), &in));
     }
     for (u32 decl : checked.decls) check_constant_operands(s, decl);
+    for (u32 decl : checked.decls) check_consteval_initializer(s, decl);
     for (u32 decl : checked.decls) check_unknown_type(s, decl);
     for (u32 decl : checked.decls) check_union_initializers(s, decl);
     if (s->options.warnings & kWarnInaccessibleBase) {

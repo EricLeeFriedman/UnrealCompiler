@@ -138,6 +138,8 @@ const char* operator_spelling(Tok tok);
 u32 template_of_class(Sema* s, u32 class_decl);
 // The template parameters a template declaration, or a specialization, declares, in order.
 u32 template_params(const Sema* s, u32 decl, u32* out, u32 cap);
+// The rules of a template's declaration, a specialization's and a member's definition outside it that need only what is written.
+void check_template_declaration(Sema* s, u32 decl);
 inline bool is_template_param(DeclKind kind) {
     return kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam;
 }

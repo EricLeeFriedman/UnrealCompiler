@@ -1164,6 +1164,11 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         p->decls.data[cls].target = found;
     }
     if (template_for_instance) p->decls.data[cls].reserved |= kClassTemplateForInstance;
+    // ("struct A<int> {};" without "template <>", and "template <> struct B {};" where B is no template.)
+    if (has_args && !qualified && c.count == 0 && p->explicit_instantiation == 0 && found != 0 && p->decls.data[found].kind == DeclKind::ClassTemplate) {
+        fail(p, "a specialization is written after 'template <>'");
+    }
+    if (!has_args && !qualified && c.is_specialization) fail(p, "extraneous 'template <>': this class is no specialization");
     claim_set_owner(p, c, cls);
     ds->tag_decl = cls;
     ds->type_decl = cls;
@@ -2500,6 +2505,9 @@ bool parse_using(Parser* p) {
 }
 
 bool parse_template_declaration(Parser* p, DeclCtx ctx) {
+    // ("template <class T> struct A;" and "template struct A<int>;" in a function, or with C linkage.)
+    if (ctx == DeclCtx::Block && p->tentative == 0) fail(p, "a template can only be declared in namespace or class scope");
+    if (ctx == DeclCtx::Namespace && p->c_linkage != 0 && p->tentative == 0) fail(p, "templates must have C++ linkage");
     bump(p);  // template
     if (!at(p, Tok::Less)) {
         // An explicit instantiation.
@@ -2540,6 +2548,7 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     if (ok && at_kw(p, Kw::concept_)) {
         bump(p);
         if (had_requires) fail(p, "a concept cannot have associated constraints");
+        if (ctx != DeclCtx::Namespace && p->tentative == 0) fail(p, "a concept can only be declared in namespace scope");
         if (!at_ident(p)) {
             ok = fail(p, "expected the concept's name");
         } else {

@@ -473,6 +473,8 @@ L0:
 
 @llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?a@M@ns@@2HA@@YAXXZ", ptr @"?a@M@ns@@2HA" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
+@llvm.used = appending global [1 x ptr] [ptr @"?a@M@ns@@2HA"], section "llvm.metadata"
+
 @.str.0 = private unnamed_addr constant [47 x i8] c"auto ns::(anonymous class)::operator()() const\00", align 1
 
 @.str.1 = private unnamed_addr constant [50 x i8] c"auto ns::M::(anonymous class)::operator()() const\00", align 1

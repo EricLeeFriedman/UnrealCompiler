@@ -66,6 +66,17 @@ static_assert(!__is_trivially_assignable(TakenQuietly&, TakenQuietly) && __is_no
 static_assert(__is_trivially_assignable(NotTaken&, NotTaken) && __is_nothrow_assignable(NotTaken&, NotTaken));
 static_assert(!__is_trivially_assignable(ByConst&, ByConst) && !__is_nothrow_assignable(ByConst&, ByConst) && __is_assignable(ByConst&, ByConst));
 
+// (Nor where the class declares neither, and is given both; and one that has a copy alone is copied as its base is.)
+union GivenBoth {
+    template <class U>
+    GivenBoth& operator=(const U&);
+    int f;
+};
+struct CopiedAlone : Taken {
+    ~CopiedAlone();
+};
+static_assert(__is_trivially_assignable(GivenBoth&, GivenBoth) && __is_trivially_assignable(CopiedAlone&, CopiedAlone));
+
 // A constructor template takes the rvalue that a deleted "= default" move leaves.
 struct NoMove {
     NoMove(const NoMove&);

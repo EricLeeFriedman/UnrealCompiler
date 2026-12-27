@@ -6250,6 +6250,9 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                         bool special = false;
                         bool all = true;
                         bool refused = false;  // a base or member is certainly not assigned trivially
+                        // (By its copy, from an rvalue too, where it is given no move assignment.)
+                        MoveDeclared given = {};
+                        const bool copies = from.kind == TypeKind::LValueRef || (move_declared(s, tt.a, tt.d, &given) && given.no_move);
                         for (u32 i = 0; i < layout->base_count + layout->field_count && all; ++i) {
                             QualType part = 0;
                             if (i < layout->base_count) {
@@ -6273,7 +6276,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                             QualType plain_part = canonical(s, part) & ~kQualMask;
                             QualType alone = 0;
                             if (assigned_by_base_alone(s, plain_part, &alone)) special = true;
-                            QualType types2[2] = {type_reference(s, plain_part, false), from.kind == TypeKind::LValueRef ? type_reference(s, plain_part | kQualConst, false) : type_reference(s, plain_part, true)};
+                            QualType types2[2] = {type_reference(s, plain_part, false), copies ? type_reference(s, plain_part | kQualConst, false) : type_reference(s, plain_part, true)};
                             Value one = {};
                             bool told = trait_value(s, trait, types2, 2, &one, why);
                             if (!told || one.bits == 0) all = false;
@@ -6360,15 +6363,16 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                                            ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false)
                                            : OverloadResult{};
                     if (r.kind == Overload::Chosen && r.decl != 0 && chosen_unusable(s, r.decl, target)) result = Answer::No;
+                    u32 def = 0;
+                    u32 env = 0;
                     // (By a template, "template <class U> X& operator=(U&&)" for an rvalue where it declares no "X&&".)
-                    if (r.kind == Overload::Chosen && r.decl != 0 && result != Answer::No && trait != Trait::IsAssignable && assign_templates &&
-                        p->decls.data[p->decls.data[r.decl].parent].kind == DeclKind::FunctionTemplate) {
+                    // (Its own: a base's is no matter to the ones it is given.)
+                    if (r.kind == Overload::Chosen && r.decl != 0 && result != Answer::No && trait != Trait::IsAssignable && assign_templates && class_pattern(s, tt.a, tt.d, &def, &env, why) &&
+                        p->decls.data[p->decls.data[r.decl].parent].parent == def && declares_assign && p->decls.data[p->decls.data[r.decl].parent].kind == DeclKind::FunctionTemplate) {
                         const int no_throw = trait == Trait::IsNothrowAssignable ? assigned_without_throwing(s, r, types[1]) : 0;
                         if (no_throw >= 0) result = answer(no_throw == 1);
                     }
                     // (By one that takes an object that is not const, "X& operator=(X&)": the class's own, open to all.)
-                    u32 def = 0;
-                    u32 env = 0;
                     if (from.kind == TypeKind::LValueRef && r.kind == Overload::Chosen && r.decl != 0 && result == Answer::Unknown && class_pattern(s, tt.a, tt.d, &def, &env, why) &&
                         p->scopes.data[p->decls.data[r.decl].scope].owner == def && p->decls.data[r.decl].kind == DeclKind::Function) {
                         const Decl& own = p->decls.data[r.decl];

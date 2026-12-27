@@ -240,6 +240,9 @@ struct PpLineMark {
     Str name;    // empty: the file's own
     u32 system;  // a marker with flag 3: what follows it is from a system header
     const PpLineMark* before;  // the one written before it, or null
+    const PpLineMark* jump;    // one further back, by which one of n is found in about 2 log n steps (null: none)
+    u32 count;   // of the marks of the file up to this one
+    u32 pad;
 };
 UC_ASSERT_PLAIN_DATA(PpLineMark);
 

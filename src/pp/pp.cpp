@@ -1732,7 +1732,14 @@ void do_line(Pp* pp, PpContext* c, const Directive& d) {
     PpFile* file_tables = c->tu_file != 0 ? &pp->session->files.data[f->file] : &pp->predefines;
     u32 real_next = pp_file_line(pp->session, file_tables, hash_offset) + 1;
     PpLineMark* mark = push_array<PpLineMark>(&pp->misc, 1);
-    *mark = {c->loc_base + hash_offset, static_cast<i32>(static_cast<i64>(line) - real_next), f->line != nullptr ? f->line->name : Str{}, system, f->line};
+    const PpLineMark* before = f->line;
+    // (Where the last two jumps are of one length this one spans both, so a text of many markers, preprocessed or generated, is no list to walk.)
+    const PpLineMark* over = before != nullptr ? before->jump : nullptr;
+    const u32 at_over = over != nullptr ? over->count : 0;
+    const u32 at_far = over != nullptr && over->jump != nullptr ? over->jump->count : 0;
+    const bool both = over != nullptr && before->count - at_over == at_over - at_far;
+    *mark = {c->loc_base + hash_offset, static_cast<i32>(static_cast<i64>(line) - real_next), before != nullptr ? before->name : Str{}, system,
+             before, both ? over->jump : before, before != nullptr ? before->count + 1 : 1, 0};
     if (name.len != 0) mark->name = line_file_name(pp, name);
     f->line = mark;
 }
@@ -2259,7 +2266,7 @@ bool pp_macro_is_on(const Pp* pp, const char* name) {
 // The "#line" in force at `loc` of the file, or null.
 static const PpLineMark* line_mark_at(const PpTuFile& f, u32 loc) {
     const PpLineMark* mark = f.line;
-    while (mark != nullptr && loc < mark->from) mark = mark->before;
+    while (mark != nullptr && loc < mark->from) mark = mark->jump != nullptr && loc < mark->jump->from ? mark->jump : mark->before;
     return mark;
 }
 

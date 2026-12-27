@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""UCC_BACKEND: who makes the object from our frontend's module (src/server/cc_compile.h).
+"""JCC_BACKEND: who makes the object from our frontend's module (src/server/cc_compile.h).
 
 The shim compiles real C++ with our frontend and our backend. LLVM is the fake compiler, whose
 "objects" say that they are LLVM's, so the test needs no LLVM and sees at once who made what.
-On Linux x86-64 the object our backend makes is also loaded and run (ucc-objrun).
+On Linux x86-64 the object our backend makes is also loaded and run (jcc-objrun).
 
-    python backend_switch_test.py --shim ucc-shim --compiler ucc_fake_compiler --objrun ucc-objrun
+    python backend_switch_test.py --shim jcc-shim --compiler jcc_fake_compiler --objrun jcc-objrun
 """
 
 import argparse
@@ -61,7 +61,7 @@ class Test:
         self.configure()
 
     def configure(self, *settings):
-        (self.bin / "ucc.cfg").write_text("\n".join([
+        (self.bin / "jcc.cfg").write_text("\n".join([
             "real_compiler = %s" % self.args.compiler, "clang = %s" % self.args.compiler, "frontend = 1",
             "frontend_log = %s" % self.log, *settings]) + "\n", encoding="utf-8")
 
@@ -79,14 +79,14 @@ class Test:
         (work / "unit.cpp").write_text(source, encoding="utf-8")
         if self.log.exists():
             self.log.unlink()
-        e = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
-        e.update(UCC_TEST_PREDEFINES=str(PREDEFINES))
+        e = {k: v for k, v in os.environ.items() if not k.startswith(("JCC_", "UCC_"))}
+        e.update(JCC_TEST_PREDEFINES=str(PREDEFINES))
         if backend is not None:
-            e["UCC_BACKEND"] = backend
+            e["JCC_BACKEND"] = backend
         # (The fake compiler lists the predefined macros of a file, which /D has to be added to.)
         defined = "".join("#define %s\n" % f[2:].replace("=", " ") for f in flags if f.startswith("/D"))
         if defined:
-            e["UCC_TEST_PREDEFINES"] = str(work / "predefines.h")
+            e["JCC_TEST_PREDEFINES"] = str(work / "predefines.h")
             (work / "predefines.h").write_text(PREDEFINES.read_text(encoding="utf-8") + defined, encoding="utf-8")
         e.update(env)
         flags = list(flags) or ["/Ox"]
@@ -104,8 +104,8 @@ class Test:
         print("- off by default", flush=True)
         for value in (None, "", "0", "llvm"):
             code, err, obj, log = self.compile("off", GOOD, backend=value)
-            self.check(code == 0 and llvm(obj), "UCC_BACKEND %r: LLVM makes the object: %d %s" % (value, code, err))
-            self.check([l[0] for l in log] == ["ours"] and log[0][3] == "", "UCC_BACKEND %r: the log line is as ever: %s" % (value, log))
+            self.check(code == 0 and llvm(obj), "JCC_BACKEND %r: LLVM makes the object: %d %s" % (value, code, err))
+            self.check([l[0] for l in log] == ["ours"] and log[0][3] == "", "JCC_BACKEND %r: the log line is as ever: %s" % (value, log))
 
         print("- ours", flush=True)
         code, err, first, log = self.compile("ours", GOOD, "/Ox", "/clang:-MD", "/clang:-MFunit.d", backend="ours")
@@ -141,17 +141,17 @@ class Test:
                 self.check((r.returncode, r.stdout) == (0, "answer 42\n"), "%s: which does the same: %d %r %r" % (what, r.returncode, r.stdout, r.stderr))
 
         print("- the optimizer", flush=True)
-        code, err, smaller, log = self.compile("optimized", GOOD, backend="ours", UCC_BACKEND_OPT="1")
-        self.check(code == 0 and ours(smaller) and smaller != first and log[0][3] == "backend: ours", "UCC_BACKEND_OPT=1: other code: %d %s %s" % (code, err, log))
+        code, err, smaller, log = self.compile("optimized", GOOD, backend="ours", JCC_BACKEND_OPT="1")
+        self.check(code == 0 and ours(smaller) and smaller != first and log[0][3] == "backend: ours", "JCC_BACKEND_OPT=1: other code: %d %s %s" % (code, err, log))
         if sys.platform.startswith("linux") and os.uname().machine == "x86_64":
             r = subprocess.run([self.args.objrun, str(self.root / "optimized" / "unit.obj")], capture_output=True, text=True, timeout=60)
             self.check((r.returncode, r.stdout) == (0, "answer 42\n"), "which does the same: %d %r %r" % (r.returncode, r.stdout, r.stderr))
         for flags, setting, same, what in ((["/O2", "/Od"], "1", True, "not with /Od"), (["/Od", "/O2"], "1", False, "but when /O2 comes after it"),
                                            ([], "0", True, "not when it is 0"), ([], "--opt-limit=1 --opt-check", False, "with flags of its own")):
-            code, err, obj, _ = self.compile("optimized", GOOD, *flags, backend="ours", UCC_BACKEND_OPT=setting)
+            code, err, obj, _ = self.compile("optimized", GOOD, *flags, backend="ours", JCC_BACKEND_OPT=setting)
             self.check(code == 0 and ours(obj) and (obj == first) == same, "%s: %d %s" % (what, code, err))
-        code, err, obj, _ = self.compile("typo", GOOD, backend="ours", UCC_BACKEND_OPT="yes")
-        self.check(code == FAILURE and obj is None and "UCC_BACKEND_OPT" in err, "a value that means nothing is an error: %d %r" % (code, err))
+        code, err, obj, _ = self.compile("typo", GOOD, backend="ours", JCC_BACKEND_OPT="yes")
+        self.check(code == FAILURE and obj is None and "JCC_BACKEND_OPT" in err, "a value that means nothing is an error: %d %r" % (code, err))
 
         print("- /arch", flush=True)
         for name, source, flags, want in (("wide", WIDE, ["/O2"], llvm), ("wide", WIDE, ["/arch:AVX2"], llvm), ("taken", WIDE_TAKEN, ["/O2"], ours),
@@ -161,7 +161,7 @@ class Test:
 
         print("- auto", flush=True)
         shipping = GOOD.replace("int main", "#ifndef UE_BUILD_SHIPPING\n#define UE_BUILD_SHIPPING 0\n#endif\nint main")
-        _, _, optimized, _ = self.compile("auto", shipping, backend="ours", UCC_BACKEND_OPT="1")
+        _, _, optimized, _ = self.compile("auto", shipping, backend="ours", JCC_BACKEND_OPT="1")
         _, _, plain, _ = self.compile("auto", shipping, "/Od", backend="ours")
         for config, env in ((None, "auto"), ("backend = auto", None)):
             self.configure(*([config] if config else []))
@@ -172,11 +172,11 @@ class Test:
             for flags in (["/DUE_BUILD_SHIPPING=1"], ["/DUE_BUILD_TEST=1"]):
                 code, err, obj, log = self.compile("auto", shipping, *flags, backend=env)
                 self.check(code == 0 and llvm(obj) and log[0][3] == "backend: LLVM: a Shipping or Test build", "%s: LLVM: %d %s %s" % (flags, code, err, log))
-                self.compile("auto", shipping, "--ucc-stage=ir", *flags, backend=env)
-                code, err, obj, log = self.compile("auto", shipping, "--ucc-stage=llvm", *flags, backend=env)
+                self.compile("auto", shipping, "--jcc-stage=ir", *flags, backend=env)
+                code, err, obj, log = self.compile("auto", shipping, "--jcc-stage=llvm", *flags, backend=env)
                 self.check(code == 0 and llvm(obj) and log[0][3] == "backend: LLVM: a Shipping or Test build", "%s, split: LLVM: %d %s %s" % (flags, code, err, log))
-            self.compile("auto", shipping, "--ucc-stage=ir", backend=env)
-            code, err, obj, log = self.compile("auto", shipping, "--ucc-stage=llvm", backend=env)
+            self.compile("auto", shipping, "--jcc-stage=ir", backend=env)
+            code, err, obj, log = self.compile("auto", shipping, "--jcc-stage=llvm", backend=env)
             self.check(code == 0 and obj == optimized and log[0][3] == "backend: ours", "split: ours: %d %s %s" % (code, err, log))
         # The macro comes from the precompiled header, as Unreal's does.
         header = '#define UE_BUILD_SHIPPING 1\n#include "twice.h"\n'
@@ -188,12 +188,24 @@ class Test:
         self.check(code == 0 and llvm(obj) and log[0][3] == "backend: LLVM: a Shipping or Test build", "and what uses it: %d %s %s" % (code, err, log))
         for env in ("llvm", "0"):
             code, err, obj, log = self.compile("auto", shipping, backend=env)
-            self.check(code == 0 and llvm(obj), "UCC_BACKEND=%s wins over ucc.cfg: %d %s" % (env, code, err))
-        code, err, obj, log = self.compile("auto", shipping, UCC_BACKEND_OPT="0")
-        self.check(code == 0 and obj == plain, "UCC_BACKEND_OPT=0: not optimized: %d %s" % (code, err))
+            self.check(code == 0 and llvm(obj), "JCC_BACKEND=%s wins over jcc.cfg: %d %s" % (env, code, err))
+        code, err, obj, log = self.compile("auto", shipping, JCC_BACKEND_OPT="0")
+        self.check(code == 0 and obj == plain, "JCC_BACKEND_OPT=0: not optimized: %d %s" % (code, err))
+        # The names from before the rename: UCC_ variables, and ucc.cfg where there is no jcc.cfg.
+        code, err, obj, log = self.compile("auto", shipping, UCC_BACKEND="llvm")
+        self.check(code == 0 and llvm(obj), "UCC_BACKEND=llvm: %d %s" % (code, err))
+        code, err, obj, log = self.compile("auto", shipping, UCC_BACKEND="llvm", JCC_BACKEND="auto")
+        self.check(code == 0 and obj == optimized, "JCC_BACKEND wins over UCC_BACKEND: %d %s" % (code, err))
+        os.replace(self.bin / "jcc.cfg", self.bin / "ucc.cfg")
+        code, err, obj, log = self.compile("auto", shipping)
+        self.check(code == 0 and obj == optimized, "ucc.cfg: %d %s" % (code, err))
+        self.configure("backend = llvm")
+        code, err, obj, log = self.compile("auto", shipping)
+        self.check(code == 0 and llvm(obj), "jcc.cfg wins over ucc.cfg: %d %s" % (code, err))
+        (self.bin / "ucc.cfg").unlink()
         self.configure("backend = our")
         code, err, obj, _ = self.compile("typo", GOOD)
-        self.check(code == FAILURE and obj is None and "ucc.cfg" in err, "a value in ucc.cfg that means nothing is an error: %d %r" % (code, err))
+        self.check(code == FAILURE and obj is None and "jcc.cfg" in err, "a value in jcc.cfg that means nothing is an error: %d %r" % (code, err))
         self.configure()
 
         print("- a module our backend does not compile", flush=True)
@@ -203,7 +215,7 @@ class Test:
         self.check(err == "", "quietly: %r" % err)
         self.check(len(log) == 1 and log[0][0] == "ours" and log[0][3].startswith("backend: LLVM: not generated: ") and "needs_llvm" in log[0][4],
                    "the log says why, and in which function: %s" % log)
-        self.check(not (self.root / "refused" / "unit.obj.ucc.ll").exists(), "the module given to LLVM is deleted")
+        self.check(not (self.root / "refused" / "unit.obj.jcc.ll").exists(), "the module given to LLVM is deleted")
         (self.root / "refused" / "unit.obj").unlink()
         code, err, obj, log = self.compile("refused", REFUSED, backend="ours-only")
         self.check(code == 1 and obj is None, "ours-only: it is an error: %d" % code)
@@ -214,20 +226,20 @@ class Test:
 
         print("- a value that means nothing", flush=True)
         code, err, obj, _ = self.compile("typo", GOOD, backend="our")
-        self.check(code == FAILURE and obj is None and "UCC_BACKEND" in err, "is an error: %d %r" % (code, err))
+        self.check(code == FAILURE and obj is None and "JCC_BACKEND" in err, "is an error: %d %r" % (code, err))
 
         print("- a split compile", flush=True)
         for source, what in ((GOOD, ours), (REFUSED, llvm)):
             work = self.root / "split"
             shutil.rmtree(work, ignore_errors=True)
-            code, err, obj, log = self.compile("split", source, "--ucc-stage=ir", backend="ours")
-            self.check(code == 0 and obj is None and (work / "unit.obj.ucc.ll").exists(), "the first half writes the module: %d %s" % (code, err))
+            code, err, obj, log = self.compile("split", source, "--jcc-stage=ir", backend="ours")
+            self.check(code == 0 and obj is None and (work / "unit.obj.jcc.ll").exists(), "the first half writes the module: %d %s" % (code, err))
             self.check(len(log) == 1 and log[0][3] == "", "and its log line names no backend: %s" % log)
-            code, err, obj, log = self.compile("split", source, "--ucc-stage=llvm", backend="ours")
+            code, err, obj, log = self.compile("split", source, "--jcc-stage=llvm", backend="ours")
             self.check(code == 0 and what(obj), "the second half makes the object: %d %s" % (code, err))
             self.check(source != GOOD or obj == first, "the same as a compile that is not split")
             self.check(len(log) == 1 and log[0][3].startswith("backend: "), "and the log says who: %s" % log)
-            self.check(not (work / "unit.obj.ucc.ll").exists() and not (work / "unit.obj.ucc.share").exists(), "the first half's files are deleted")
+            self.check(not (work / "unit.obj.jcc.ll").exists() and not (work / "unit.obj.jcc.share").exists(), "the first half's files are deleted")
 
         print("- a precompiled header", flush=True)
         code, err, obj, log = self.compile("pch", '#include "twice.h"\n', "/Yctwice.h", "/Fptwice.h.pch", backend="ours")
@@ -243,18 +255,18 @@ class Test:
         # (Debug information asks what each member function returns, which is no use of what the function calls.)
         code, err, obj, log = self.compile("debug", UNUSED_AUTO, "/Z7", backend="ours")
         self.check(code == 0 and ours(obj) and log[0][3] == "backend: ours", "a function that nothing calls is not checked for it: %d %s %s" % (code, err, log))
-        _, _, plain, _ = self.compile("debug", REFUSED, "/Z7", UCC_KEEP_IR="1")
-        module = (self.root / "debug" / "unit.obj.ucc.ll").read_bytes()
-        (self.root / "debug" / "unit.obj.ucc.ll").unlink()
-        self.compile("debug", REFUSED, "/Z7", backend="ours", UCC_KEEP_IR="1")
-        self.check((self.root / "debug" / "unit.obj.ucc.ll").read_bytes() == module and b"!DICompileUnit" in module, "LLVM gets the module with it")
+        _, _, plain, _ = self.compile("debug", REFUSED, "/Z7", JCC_KEEP_IR="1")
+        module = (self.root / "debug" / "unit.obj.jcc.ll").read_bytes()
+        (self.root / "debug" / "unit.obj.jcc.ll").unlink()
+        self.compile("debug", REFUSED, "/Z7", backend="ours", JCC_KEEP_IR="1")
+        self.check((self.root / "debug" / "unit.obj.jcc.ll").read_bytes() == module and b"!DICompileUnit" in module, "LLVM gets the module with it")
         self.configure()
 
         print("- the phase record", flush=True)
-        self.compile("profile", GOOD, backend="ours", UCC_PROFILE="1")
-        self.compile("profile", REFUSED, backend="ours", UCC_PROFILE="1")
-        self.compile("profile", GOOD, UCC_PROFILE="1")
-        records = [json.loads(l) for l in (self.root / "profile" / "unit.obj.ucc.prof").read_text(encoding="utf-8").splitlines()]
+        self.compile("profile", GOOD, backend="ours", JCC_PROFILE="1")
+        self.compile("profile", REFUSED, backend="ours", JCC_PROFILE="1")
+        self.compile("profile", GOOD, JCC_PROFILE="1")
+        records = [json.loads(l) for l in (self.root / "profile" / "unit.obj.jcc.prof").read_text(encoding="utf-8").splitlines()]
         records = [r for r in records if r["stage"] == "whole"]
         self.check([r.get("backend") for r in records] == ["ours", "llvm", None], "says who made the object: %s" % records)
         self.check(records[0]["backend_us"] > 0 and records[0]["llvm_us"] == 0 and records[0]["object_bytes"] == len(first), "with our backend's time: %s" % records[0])
@@ -265,7 +277,7 @@ def main():
     for name in ("shim", "compiler", "objrun"):
         parser.add_argument("--" + name, required=True, type=lambda p: str(Path(p).resolve()))
     args = parser.parse_args()
-    root = Path(tempfile.mkdtemp(prefix="ucc-backend-switch-")).resolve()
+    root = Path(tempfile.mkdtemp(prefix="jcc-backend-switch-")).resolve()
     test = Test(args, root)
     try:
         test.run()

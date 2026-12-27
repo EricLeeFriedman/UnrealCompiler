@@ -1,5 +1,5 @@
-// `ucc-backend compile`: a module to an object with our own backend.
-// `ucc-backend object-stubs`: the same with one byte of code (`ret`) for every function. It is how
+// `jcc-backend compile`: a module to an object with our own backend.
+// `jcc-backend object-stubs`: the same with one byte of code (`ret`) for every function. It is how
 // the object writer (coff.h) is tested without the code generator: compared with LLVM's object,
 // everything that is not code must be the same.
 #include "backend/compile.h"
@@ -129,7 +129,7 @@ bool write_output(const char* path, Str object) {
     FILE* f = fopen(path, "wb");
     bool written = f && fwrite(object.data, 1, object.len, f) == object.len;
     if (f && fclose(f) != 0) written = false;
-    if (!written) fprintf(stderr, "ucc-backend: cannot write %s\n", path);
+    if (!written) fprintf(stderr, "jcc-backend: cannot write %s\n", path);
     return written;
 }
 
@@ -137,7 +137,7 @@ bool compile_module(Backend* b, Arena* files, bool stubs, const char* input, con
     arena_reset(files);
     Str text = read_file(files, input);
     if (!text.data) {
-        fprintf(stderr, "ucc-backend: cannot read %s\n", input);
+        fprintf(stderr, "jcc-backend: cannot read %s\n", input);
         return false;
     }
     BackendError error = {};
@@ -159,7 +159,7 @@ Backend* program_backend(Arena* roots, Arena* files) {
         Backend* b = push_struct_zero<Backend>(roots);
         if (backend_init(b)) return b;
     }
-    fprintf(stderr, "ucc-backend: cannot reserve memory\n");
+    fprintf(stderr, "jcc-backend: cannot reserve memory\n");
     return nullptr;
 }
 
@@ -182,7 +182,7 @@ int compile_main(bool stubs, int argc, char** argv) {
     }
     for (int i = first; i < argc || i == first; i += 3) {
         if (i + 2 >= argc || strcmp(argv[i + 1], "-o") != 0) {
-            fprintf(stderr, "usage: ucc-backend %s [--opt] [--no-pass=<letters>] [--opt-limit=<n>] [--opt-check] [--function-sections] [--data-sections] <module.ll> -o <out.obj> [<module.ll> -o <out.obj> ...]\n", stubs ? "object-stubs" : "compile");
+            fprintf(stderr, "usage: jcc-backend %s [--opt] [--no-pass=<letters>] [--opt-limit=<n>] [--opt-check] [--function-sections] [--data-sections] <module.ll> -o <out.obj> [<module.ll> -o <out.obj> ...]\n", stubs ? "object-stubs" : "compile");
             status = 1;
             break;
         }
@@ -203,10 +203,10 @@ int opt_main(int argc, char** argv) {
     while (first < argc && backend_opt_argument(&b->opt, argv[first])) first++;
     int status = 0;
     if (argc - first != 3 || strcmp(argv[first + 1], "-o") != 0) {
-        fprintf(stderr, "usage: ucc-backend opt [--no-pass=<letters>] [--opt-limit=<n>] <module.ll> -o <out.ll>\n");
+        fprintf(stderr, "usage: jcc-backend opt [--no-pass=<letters>] [--opt-limit=<n>] <module.ll> -o <out.ll>\n");
         status = 1;
     } else if (Str text = read_file(&files, argv[first]); !text.data) {
-        fprintf(stderr, "ucc-backend: cannot read %s\n", argv[first]);
+        fprintf(stderr, "jcc-backend: cannot read %s\n", argv[first]);
         status = 1;
     } else {
         BackendError error = {};
@@ -237,7 +237,7 @@ int times_main(int argc, char** argv) {
         else if (!backend_opt_argument(&b->opt, argv[at])) at = argc;
     }
     if (at >= argc || !output || repeat < 1) {
-        fprintf(stderr, "usage: ucc-backend times [--repeat N] -o <file for the objects, overwritten> <module.ll> ...\n");
+        fprintf(stderr, "usage: jcc-backend times [--repeat N] -o <file for the objects, overwritten> <module.ll> ...\n");
         return 1;
     }
     int status = 0;

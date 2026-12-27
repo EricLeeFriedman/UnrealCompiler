@@ -31,9 +31,9 @@ Everything below the summary is written by `tools/backend/ir_census.py report`. 
 
 ```sh
 python3 tools/backend/ir_census.py suite --work /tmp/compile-suite --windows-root /tmp/compile-suite/root \
-    --ucc-frontend build/release/bin/ucc-frontend --clang /opt/llvm20/bin/clang --out /tmp/census
+    --jcc-frontend build/release/bin/jcc-frontend --clang /opt/llvm20/bin/clang --out /tmp/census
 python3 tools/backend/ir_census.py origin --work /tmp/compile-suite --windows-root /tmp/compile-suite/root \
-    --ucc-frontend build/release/bin/ucc-frontend --out /tmp/census
+    --jcc-frontend build/release/bin/jcc-frontend --out /tmp/census
 python3 tools/backend/ir_census.py report /tmp/census --md tables.md --data docs/backend/data
 ```
 

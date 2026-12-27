@@ -215,20 +215,20 @@ class DryRunTests(unittest.TestCase):
         self.assertTrue(all("-Timing" not in c and "CompilerArguments" not in c for c in commands.values()))
 
     def test_shim_toolchains(self):
-        code, log, commands, _ = self.run_bench("--projects", "blank", "--toolchains", "clang-custom,ucc",
+        code, log, commands, _ = self.run_bench("--projects", "blank", "--toolchains", "clang-custom,jcc",
                                                 "--unity", "on", "--scenarios", "full")
         self.assertEqual(code, 0)
-        ucc = commands[os.path.join("blank", "ucc-unity-on", "full", "command.txt")]
+        jcc = commands[os.path.join("blank", "jcc-unity-on", "full", "command.txt")]
         base = commands[os.path.join("blank", "clang-custom-unity-on", "full", "command.txt")]
         # Both select the compiler through LLVM_CUSTOM_PATH and skip UBA; only the folder differs.
-        for text in (ucc, base):
+        for text in (jcc, base):
             self.assertIn("-Compiler=ClangCustom -CompilerVersion=20.1.8", text)
             self.assertIn("-NoUBA", text)
             for flag in ("-NoXGE", "-NoSNDBS", "-NoFASTBuild", "-UBADisableRemote", "-UBADisableHorde", "-nocache"):
                 self.assertIn(flag, text)  # a toolchain's own flags never replace the local-only ones
             self.assertIn("set LLVM_CUSTOM_PATH=", text)
-        self.assertIn(str(bench.REPO_ROOT / "ucc-toolchain"), os.path.normpath(ucc.splitlines()[0].split("=", 1)[1]))
-        self.assertEqual(ucc.splitlines()[-1].replace("ucc-unity-on", "X"),
+        self.assertIn(str(bench.REPO_ROOT / "jcc-toolchain"), os.path.normpath(jcc.splitlines()[0].split("=", 1)[1]))
+        self.assertEqual(jcc.splitlines()[-1].replace("jcc-unity-on", "X"),
                          base.splitlines()[-1].replace("clang-custom-unity-on", "X"))
         self.assertIn("collect time-trace-engine", log)  # clang-family collectors apply
 
@@ -432,7 +432,7 @@ class QuickConfigTests(unittest.TestCase):
             buf = io.StringIO()
             with redirect_stdout(buf):
                 code = bench.main(["quick", "--dry-run", "--engine", os.path.join(d, "UE"), "--results", d,
-                                   "--toolchains", "msvc,ucc"])
+                                   "--toolchains", "msvc,jcc"])
             log = buf.getvalue()
             self.assertEqual(code, 0)
             self.assertEqual(log.count("-WriteOutdatedActions="), 2)
@@ -448,13 +448,13 @@ class QuickConfigTests(unittest.TestCase):
     def test_wrong_compiler_is_reported(self):
         sample = [{"exe": r"C:\Program Files\LLVM\bin\clang-cl.exe"}, {"exe": "c:/program files/llvm/bin/CLANG-CL.exe"}]
         self.assertEqual(bench.quick.unexpected_compilers(sample, "C:/Program Files/LLVM/bin/clang-cl.exe"), [])
-        self.assertEqual(bench.quick.unexpected_compilers(sample[:1], r"D:\ucc-toolchain\bin\clang-cl.exe"),
+        self.assertEqual(bench.quick.unexpected_compilers(sample[:1], r"D:\jcc-toolchain\bin\clang-cl.exe"),
                          [r"C:\Program Files\LLVM\bin\clang-cl.exe"])
 
     def test_shim_toolchains(self):
         cfg = bench.load_config(None)
         # Both go through the same clang-cl name, so each must say which one it expects.
-        for tc in ("clang-custom", "ucc"):
+        for tc in ("clang-custom", "jcc"):
             self.assertTrue(cfg["toolchains"][tc]["compiler_exe"].endswith("/bin/clang-cl.exe"))
 
 

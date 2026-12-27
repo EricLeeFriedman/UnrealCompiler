@@ -1,6 +1,6 @@
 // A module's text to an object with our own backend: ir_read, ir_verify, coro_lower, codegen and
-// coff_write in a row, with the memory they need. ucc.exe calls it in its own process (server/cc_compile.cpp);
-// `ucc-backend compile` and `object-stubs <module.ll> -o <out.obj> ...` are it as a program.
+// coff_write in a row, with the memory they need. jcc.exe calls it in its own process (server/cc_compile.cpp);
+// `jcc-backend compile` and `object-stubs <module.ll> -o <out.obj> ...` are it as a program.
 #pragma once
 
 #include "backend/coff.h"
@@ -64,10 +64,10 @@ bool backend_prepare(Backend* b, BackendError* error);
 // `argv` holds the arguments after the command, those of backend_opt_argument, --function-sections and --data-sections (CoffOptions) first: a module, -o, its object, any number of times.
 // Returns the exit status.
 int compile_main(bool stubs, int argc, char** argv);
-// `ucc-backend opt`: a module's text to the text of the module the code would be generated from.
+// `jcc-backend opt`: a module's text to the text of the module the code would be generated from.
 int opt_main(int argc, char** argv);
 
-// `ucc-backend times`: how long each step takes for each module (compile.cpp).
+// `jcc-backend times`: how long each step takes for each module (compile.cpp).
 int times_main(int argc, char** argv);
 
 }  // namespace uc::be

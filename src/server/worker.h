@@ -1,5 +1,5 @@
-// A worker: ucc.exe started once (`ucc.exe --ucc-worker`) that compiles many files, one after another,
-// for ucc-build, which keeps one per job slot (docs/build-scheduler.md, "Workers"). It saves the two
+// A worker: jcc.exe started once (`jcc.exe --jcc-worker`) that compiles many files, one after another,
+// for jcc-build, which keeps one per job slot (docs/build-scheduler.md, "Workers"). It saves the two
 // processes every compile starts otherwise, and what the system and its virus scanner do for each.
 //
 // Requests come on the worker's stdin: a WorkerRequest, then `cwd_size` bytes of working directory and
@@ -10,15 +10,15 @@
 // take. At the end of its input the worker ends.
 //
 // A worker only answers for a compile it finished. After any other it says why not (CcExit) and,
-// unless the compile was never ours, ends, as its memory is as the compile left it; ucc-build then
+// unless the compile was never ours, ends, as its memory is as the compile left it; jcc-build then
 // runs the command as UBT wrote it, which falls back and logs as it always does.
 #pragma once
 
 #include "base/core.h"
 
-namespace uc::ucc {
+namespace uc::jcc {
 
-constexpr char kWorkerFlag[] = "--ucc-worker";
+constexpr char kWorkerFlag[] = "--jcc-worker";
 constexpr u64 kWorkerRequestMagic = 0x3171655264637563ull;
 constexpr u64 kWorkerReplyMagic = 0x3179707264637563ull;
 
@@ -39,4 +39,4 @@ struct WorkerReply {
 };
 UC_ASSERT_PLAIN_DATA(WorkerReply);
 
-}  // namespace uc::ucc
+}  // namespace uc::jcc

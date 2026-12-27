@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Division by constants, which our code generator does by multiplying (cg_scalar.cpp).
 
-    divide_test.py <ucc-backend> <ucc-objrun> <work folder>
+    divide_test.py <jcc-backend> <jcc-objrun> <work folder>
 
 Makes a module that divides numbers near every edge by constants, and by the same numbers loaded from
 memory, which the processor's own instruction divides. The program says how many differ.
@@ -25,7 +25,7 @@ def divisors(bits, sign):
 
 def main():
     if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "AMD64"):
-        print("SKIPPED: ucc-objrun runs objects on Linux x86-64 only")
+        print("SKIPPED: jcc-objrun runs objects on Linux x86-64 only")
         return 0
     backend, objrun, work = sys.argv[1:4]
     os.makedirs(work, exist_ok=True)

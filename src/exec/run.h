@@ -62,7 +62,7 @@ struct RunOptions {
     u32 memory_limit_percent;
     u32 (*memory_load)();  // reads the percentage; null = memory_load_percent. For tests.
     RemoteRunner remote;   // all-zero: no remote execution
-    const char* program;   // the name messages start with; null = "ucc-build"
+    const char* program;   // the name messages start with; null = "jcc-build"
 };
 UC_ASSERT_PLAIN_DATA(RunOptions);
 
@@ -141,6 +141,10 @@ struct ActionRunner {
     CompileWorkers* workers;  // for Route::Worker; null: start every action
 };
 UC_ASSERT_PLAIN_DATA(ActionRunner);
+
+// Writes the action's response file (Action::response_file), if it is ours to write. False, with what is wrong in
+// `*result`, if it cannot.
+bool write_response_file(Arena* arena, const Graph& graph, const Action& action, SpawnResult* result);
 
 // The default RunActionFn. `context` is an ActionRunner*. An action with Route::Worker goes to a
 // worker, and is started if the worker did not compile it.

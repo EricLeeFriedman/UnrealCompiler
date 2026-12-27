@@ -8,10 +8,10 @@
 
 namespace uc::exec {
 
-using ucc::errf;
-using ucc::OsStr;
+using jcc::errf;
+using jcc::OsStr;
 
-static_assert(sizeof(UbaChar) == sizeof(ucc::os_char), "UBA's tchar is the platform's wide or narrow char");
+static_assert(sizeof(UbaChar) == sizeof(jcc::os_char), "UBA's tchar is the platform's wide or narrow char");
 
 // UbaDefaultConstants.h and UBT's UnrealBuildAcceleratorConfig defaults.
 static const u32 kDemandReportMs = 1000;
@@ -60,13 +60,13 @@ struct Uba {
 
     UbaCoordinatorApi coordinator_api;
     void* coordinator;
-    ucc::OsThread coordinator_thread;
+    jcc::OsThread coordinator_thread;
     bool coordinator_thread_started;
 
     // UbaOptions::control: agents arrive on standard input, demand goes to standard output.
-    ucc::OsThread reporter_thread;
+    jcc::OsThread reporter_thread;
     bool reporter_started;
-    ucc::OsThread input_thread;  // never joined: it waits on input that may never end
+    jcc::OsThread input_thread;  // never joined: it waits on input that may never end
     Arena input_arena;
     u32 adding;  // under `lock`: agents the input thread is connecting to now
 
@@ -89,7 +89,7 @@ UC_ASSERT_PLAIN_DATA(Uba);
 // ---------------------------------------------------------------- small helpers
 
 static OsStr os_str(Arena* arena, Str text) {
-    return ucc::os_from_utf8(arena, {reinterpret_cast<const u8*>(text.data), text.len});
+    return jcc::os_from_utf8(arena, {reinterpret_cast<const u8*>(text.data), text.len});
 }
 
 static u32 uba_strlen(const UbaChar* s) {
@@ -150,7 +150,7 @@ static void print_line(const char* prefix, const UbaChar* text) {
     for (; prefix[n]; ++n) buffer[n] = prefix[n];
     n += to_utf8(text, buffer + n, sizeof(buffer) - n - 1);
     buffer[n++] = '\n';
-    ucc::os_write_stdout({reinterpret_cast<const u8*>(buffer), n});
+    jcc::os_write_stdout({reinterpret_cast<const u8*>(buffer), n});
 }
 
 // ---------------------------------------------------------------- callbacks from UBA's threads
@@ -206,8 +206,8 @@ static void on_remote_available(void* user, bool cross_architecture) {
         if (uba->wanted < demand) ++uba->wanted;
         u32 queued = uba->queued;
         cond_wake_all(&uba->changed);
-        u64 deadline = ucc::os_now_ns() + u64{kAgentRequestWaitMs} * 1000000;
-        for (u64 now = ucc::os_now_ns(); uba->queued == queued && now < deadline; now = ucc::os_now_ns())
+        u64 deadline = jcc::os_now_ns() + u64{kAgentRequestWaitMs} * 1000000;
+        for (u64 now = jcc::os_now_ns(); uba->queued == queued && now < deadline; now = jcc::os_now_ns())
             cond_wait_ms(&uba->changed, &uba->lock, static_cast<u32>((deadline - now) / 1000000) + 1);
     }
     lock_release(&uba->lock);
@@ -234,7 +234,7 @@ static bool on_add_client(void* user, const UbaChar* ip, u16 port, const UbaChar
 
 static void on_coordinator_log(void*, u8 type, const UbaChar* text) {
     if (type > 2) return;  // LogEntryType_Detail and below
-    print_line(type == 0 ? "ucc-build: Horde: error: " : type == 1 ? "ucc-build: Horde: warning: " : "ucc-build: Horde: ",
+    print_line(type == 0 ? "jcc-build: Horde: error: " : type == 1 ? "jcc-build: Horde: warning: " : "jcc-build: Horde: ",
                text);
 }
 
@@ -275,7 +275,7 @@ static void reporter_main(void* param) {
             u32 n = 16;
             n += format_u64(line + n, demand);
             line[n++] = '\n';
-            ucc::os_write_stdout({reinterpret_cast<const u8*>(line), n});
+            jcc::os_write_stdout({reinterpret_cast<const u8*>(line), n});
         }
         cond_wait_ms(&uba->changed, &uba->lock, kDemandReportMs);
     }
@@ -313,12 +313,12 @@ void uba_control_line(Uba* uba, Arena* arena, Str line) {
     if (!ok) {
         Text text = {};
         text_init(&text, arena);
-        put(&text, "ucc-build: could not connect to the UBA agent at ");
+        put(&text, "jcc-build: could not connect to the UBA agent at ");
         put(&text, words[1]);
         put_char(&text, ':');
         put_u64(&text, port);
         put_char(&text, '\n');
-        ucc::os_write_stdout({reinterpret_cast<const u8*>(text.chars.data), text.chars.count});
+        jcc::os_write_stdout({reinterpret_cast<const u8*>(text.chars.data), text.chars.count});
     }
     lock_acquire(&uba->lock);
     --uba->adding;
@@ -410,7 +410,7 @@ static SpawnResult run_remote(void* context, Arena* arena, const Graph& graph, u
     atomic_add(&uba->in_flight, 1u);
     lock_acquire(&uba->lock);
     u32 kills = atomic_load(&s_memory_kills) - uba->kills_at_start;
-    float weight = uba_remote_weight(action.peak_mb, uba_weight_control_update(&uba->weight, kills, ucc::os_now_ns()));
+    float weight = uba_remote_weight(action.peak_mb, uba_weight_control_update(&uba->weight, kills, jcc::os_now_ns()));
     lock_release(&uba->lock);
     heap_allow_begin("UbaHost.dll allocates");
     void* start_info = api.ProcessStartInfo_Create(application.ptr, arguments.ptr, working_dir.ptr, desc.ptr,
@@ -423,7 +423,7 @@ static SpawnResult run_remote(void* context, Arena* arena, const Graph& graph, u
     cond_wake_all(&uba->changed);
     lock_release(&uba->lock);
 
-    u64 started = ucc::os_now_ns();
+    u64 started = jcc::os_now_ns();
     for (;;) {
         if (api.ProcessHandle_WaitForExit(process, 100)) break;
         if (atomic_load(&uba->given_back[index]) != 0) {
@@ -432,7 +432,7 @@ static SpawnResult run_remote(void* context, Arena* arena, const Graph& graph, u
             break;
         }
     }
-    u64 wall = ucc::os_now_ns() - started;
+    u64 wall = jcc::os_now_ns() - started;
 
     SpawnResult result = {};
     u32 exit_code = api.ProcessHandle_GetExitCode(process);
@@ -449,7 +449,7 @@ static SpawnResult run_remote(void* context, Arena* arena, const Graph& graph, u
             while (api.ProcessHandle_GetLogLine(process, lines)) ++lines;
             Text said = {};
             text_init(&said, arena);
-            put(&said, "ucc-build: ");
+            put(&said, "jcc-build: ");
             put(&said, graph_str(&graph, action.status));
             put(&said, " failed on an agent (exit code ");
             put_u64(&said, exit_code);
@@ -458,7 +458,7 @@ static SpawnResult run_remote(void* context, Arena* arena, const Graph& graph, u
             for (u32 i = lines > kFailureLines ? lines - kFailureLines : 0; i < lines; ++i) {
                 const UbaChar* line = api.ProcessHandle_GetLogLine(process, i);
                 put(&said, "  ");
-                put(&said, ucc::os_to_utf8(arena, OsStr{line, uba_strlen(line)}));
+                put(&said, jcc::os_to_utf8(arena, OsStr{line, uba_strlen(line)}));
                 put_char(&said, '\n');
             }
             Str text = text_str(&said);
@@ -476,7 +476,7 @@ static SpawnResult run_remote(void* context, Arena* arena, const Graph& graph, u
         for (u32 i = 0;; ++i) {
             const UbaChar* line = api.ProcessHandle_GetLogLine(process, i);
             if (!line) break;
-            put(&output, ucc::os_to_utf8(arena, OsStr{line, uba_strlen(line)}));
+            put(&output, jcc::os_to_utf8(arena, OsStr{line, uba_strlen(line)}));
             put_char(&output, '\n');
         }
         result.output = text_str(&output);
@@ -511,7 +511,7 @@ SpawnResult uba_run_local(void* context, Arena* arena, const Graph& graph, u32 i
     for (u32 f = action.outputs.first; f < action.outputs.first + action.outputs.count; ++f) {
         Temp temp = temp_begin(arena);
         OsStr path = os_str(arena, graph_str(&graph, graph.files[f]));
-        if (ucc::os_file_exists(path)) {
+        if (jcc::os_file_exists(path)) {
             heap_allow_begin("UbaHost.dll allocates");
             api.SessionServer_RegisterNewFile(local->uba->session, path.ptr);
             heap_allow_end();
@@ -528,7 +528,7 @@ static bool start_coordinator(Uba* uba, Arena* arena, void* module) {
     uba->coordinator_api.destroy = reinterpret_cast<void (*)(void*)>(library_symbol(module, "UbaDestroyCoordinator"));
     if (!uba->coordinator_api.create || !uba->coordinator_api.destroy) return false;
     UbaCoordinatorCreateInfo info = {};
-    info.work_dir = ucc::os_path_join(arena, uba->root_dir, "Horde").ptr;
+    info.work_dir = jcc::os_path_join(arena, uba->root_dir, "Horde").ptr;
     info.binaries_dir = uba->binaries_dir.ptr;
     heap_allow_begin("the Horde coordinator allocates");
     uba->coordinator = uba->coordinator_api.create(&info);
@@ -540,7 +540,7 @@ static bool start_coordinator(Uba* uba, Arena* arena, void* module) {
     }
     heap_allow_end();
     if (!uba->coordinator) return false;
-    uba->coordinator_thread_started = ucc::os_thread_start(&uba->coordinator_thread, coordinator_main, uba);
+    uba->coordinator_thread_started = jcc::os_thread_start(&uba->coordinator_thread, coordinator_main, uba);
     return true;
 }
 
@@ -575,7 +575,7 @@ static void add_agents(Uba* uba, Arena* arena, Str agents) {
         heap_allow_begin("UbaHost.dll allocates");
         bool ok = uba->api.NetworkServer_AddClient(uba->network, ip.ptr, static_cast<int>(port), kEmpty);
         heap_allow_end();
-        if (!ok) errf("ucc-build: could not connect to the UBA agent at %s\n", push_str(arena, item).data);
+        if (!ok) errf("jcc-build: could not connect to the UBA agent at %s\n", push_str(arena, item).data);
     }
 }
 
@@ -589,14 +589,14 @@ Uba* uba_start_with(Arena* arena, const UbaOptions& options, u32 action_count, c
     lock_init(&uba->lock);
     cond_init(&uba->changed);
     uba->kills_at_start = atomic_load(&s_memory_kills);
-    uba->weight.changed_ns = ucc::os_now_ns();
+    uba->weight.changed_ns = jcc::os_now_ns();
 
     Str root = options.root_dir;
     if (root.len == 0) {
         Text text = {};
         text_init(&text, arena);
         put(&text, program_data_dir(arena));
-        put(&text, text.chars.count != 0 ? "/Epic/UnrealBuildAccelerator" : ".ucc-build-uba");
+        put(&text, text.chars.count != 0 ? "/Epic/UnrealBuildAccelerator" : ".jcc-build-uba");
         root = text_str(&text);
     }
     dir_create(arena, root);
@@ -607,14 +607,14 @@ Uba* uba_start_with(Arena* arena, const UbaOptions& options, u32 action_count, c
         Text text = {};
         text_init(&text, arena);
         put(&text, root);
-        put(&text, "-ucc-build");
+        put(&text, "-jcc-build");
         root = text_str(&text);
         dir_create(arena, root);
         uba->root_dir = os_str(arena, root);
-        errf("ucc-build: another program uses Unreal Build Accelerator's storage; this build uses %s\n",
+        errf("jcc-build: another program uses Unreal Build Accelerator's storage; this build uses %s\n",
              push_str(arena, root).data);
         if (!api.Uba_GetExclusiveAccess(uba->root_dir.ptr)) {
-            errf("ucc-build: %s is in use too\n", push_str(arena, root).data);
+            errf("jcc-build: %s is in use too\n", push_str(arena, root).data);
             return nullptr;
         }
     }
@@ -643,15 +643,15 @@ Uba* uba_start_with(Arena* arena, const UbaOptions& options, u32 action_count, c
     }
     heap_allow_end();
     if (!listening) {
-        errf("ucc-build: could not open an Unreal Build Accelerator session (see UBA's messages above)\n");
+        errf("jcc-build: could not open an Unreal Build Accelerator session (see UBA's messages above)\n");
         uba_stop(uba, false);
         return nullptr;
     }
     if (options.agents.len != 0) add_agents(uba, arena, options.agents);
     if (options.control) {
-        uba->reporter_started = ucc::os_thread_start(&uba->reporter_thread, reporter_main, uba);
+        uba->reporter_started = jcc::os_thread_start(&uba->reporter_thread, reporter_main, uba);
         if (arena_init(&uba->input_arena, {.reserve_size = megabytes(1), .name = "uba control"}))
-            ucc::os_thread_start(&uba->input_thread, input_main, uba);
+            jcc::os_thread_start(&uba->input_thread, input_main, uba);
     }
     return uba;
 }
@@ -667,7 +667,7 @@ Uba* uba_start(Arena* arena, const UbaOptions& options, u32 action_count) {
 #endif
     void* module = library_load(arena, text_str(&path));
     if (!module) {
-        errf("ucc-build: cannot load %s\n", push_str(arena, text_str(&path)).data);
+        errf("jcc-build: cannot load %s\n", push_str(arena, text_str(&path)).data);
         return nullptr;
     }
     UbaApi api = {};
@@ -675,7 +675,7 @@ Uba* uba_start(Arena* arena, const UbaOptions& options, u32 action_count) {
 #define UC_UBA_FUNCTION(name)                                                          \
     api.name = reinterpret_cast<decltype(api.name)>(library_symbol(module, #name));   \
     if (!api.name) {                                                                   \
-        errf("ucc-build: %s has no %s\n", push_str(arena, text_str(&path)).data, #name); \
+        errf("jcc-build: %s has no %s\n", push_str(arena, text_str(&path)).data, #name); \
         complete = false;                                                              \
     }
     UC_UBA_FUNCTION(CreateCallbackLogWriter)
@@ -725,7 +725,7 @@ Uba* uba_start(Arena* arena, const UbaOptions& options, u32 action_count) {
 #endif
     void* coordinator_module = library_load(arena, text_str(&coordinator));
     if (!coordinator_module || !start_coordinator(uba, arena, coordinator_module)) {
-        errf("ucc-build: cannot use %s, so no Horde agents will help (build it with "
+        errf("jcc-build: cannot use %s, so no Horde agents will help (build it with "
              "Engine\\Build\\BatchFiles\\Build.bat UbaCoordinatorHorde Win64 Development)\n",
              push_str(arena, text_str(&coordinator)).data);
     }
@@ -740,16 +740,16 @@ UbaStats uba_stop(Uba* uba, bool print_summary) {
     while (uba->adding != 0) cond_wait(&uba->changed, &uba->lock);  // a connection under way
     lock_release(&uba->lock);
     if (uba->reporter_started) {
-        ucc::os_thread_join(&uba->reporter_thread);
+        jcc::os_thread_join(&uba->reporter_thread);
         static const char kDone[] = "@ucc-uba done\n";
-        ucc::os_write_stdout({reinterpret_cast<const u8*>(kDone), sizeof(kDone) - 1});
+        jcc::os_write_stdout({reinterpret_cast<const u8*>(kDone), sizeof(kDone) - 1});
     }
     heap_allow_begin("UbaHost.dll frees");
     if (uba->coordinator) {
         using Stop = void (*)(void* self);
         reinterpret_cast<Stop>(coordinator_function(uba->coordinator, kStop))(uba->coordinator);
     }
-    if (uba->coordinator_thread_started) ucc::os_thread_join(&uba->coordinator_thread);
+    if (uba->coordinator_thread_started) jcc::os_thread_join(&uba->coordinator_thread);
     if (uba->coordinator) uba->coordinator_api.destroy(uba->coordinator);
     // UBA's summary counts only what went to agents; with none sent it is all zeros (a "Wall Time
     // 0ms" that reads like the build's), so it is left out.

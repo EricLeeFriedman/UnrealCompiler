@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The values that a debugger shows for the variables of optimized code: each is what the variable really is.
 
-    variable_test.py <ucc-frontend> <ucc-backend> <ucc-objrun> <work folder> [--seed N] [--programs N] [--placed PERCENT]
+    variable_test.py <jcc-frontend> <jcc-backend> <jcc-objrun> <work folder> [--seed N] [--programs N] [--placed PERCENT]
 
 Makes C++ programs that change variables in blocks, loops and inlined functions, with a call of `stop(n)` in many places.
 In one build, not optimized, a stop also prints what the variables are. In three others, one of them optimized and one told not to be,
@@ -300,7 +300,7 @@ def main():
     parser.add_argument("--placed", type=int, default=0, help="fail when fewer than this many percent of the values had a place")
     args = parser.parse_args()
     if platform.system() != "Linux" or platform.machine().lower() not in ("x86_64", "amd64"):
-        print("SKIPPED: ucc-objrun runs on Linux x86-64 only")
+        print("SKIPPED: jcc-objrun runs on Linux x86-64 only")
         return 0
     work = pathlib.Path(args.work).resolve()
     work.mkdir(parents=True, exist_ok=True)

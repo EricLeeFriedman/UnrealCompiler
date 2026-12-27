@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Random loops over arrays, which the optimizer does several elements at a time (src/backend/opt_loops.cpp): right or not?
 
-    loop_fuzz.py UCC_BACKEND UCC_OBJRUN [--seeds A B] [--seconds N] [-j N] [--clang clang] [--work DIR] [--keep]
+    loop_fuzz.py JCC_BACKEND JCC_OBJRUN [--seeds A B] [--seconds N] [-j N] [--clang clang] [--work DIR] [--keep]
 
 Each program has some functions of one loop: elements of 8 to 64 bits, loaded, worked out and stored, or added up, or a flag set for some, with a
 counter or an address that goes up or down to a limit. Each is called with arrays that are apart, the same, or overlap by a few

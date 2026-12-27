@@ -2,7 +2,7 @@
 
 #include <cstring>
 
-namespace uc::ucc {
+namespace uc::jcc {
 
 // Quotes are followed only far enough to keep a quoted space inside its argument. A backslash
 // before a quote is not treated as an escape, which can at worst split one argument in two.
@@ -87,4 +87,4 @@ Bytes args_append(Arena* arena, Bytes args, const char* arg) {
     return {reinterpret_cast<const u8*>(out), static_cast<u64>(at - out) * kOsCharSize};
 }
 
-}  // namespace uc::ucc
+}  // namespace uc::jcc

@@ -50,13 +50,13 @@ class PlanTests(unittest.TestCase):
             return True
 
         with tempfile.TemporaryDirectory() as tmp:
-            planned = full_build.plan_actions(actions, Path(tmp), "ucc-frontend.exe", "clang.exe", write_job=fake_job)
+            planned = full_build.plan_actions(actions, Path(tmp), "jcc-frontend.exe", "clang.exe", write_job=fake_job)
             out = planned["actions"]
             self.assertEqual(len(written), 1)
             self.assertEqual(planned["kept_compiles"], 2)  # (the PCH and the .m file)
             self.assertEqual([a["Id"] for a in out], [1, 5, 2, 3, 4])
             front, back = out[1], out[2]
-            self.assertEqual(front["CommandPath"], "ucc-frontend.exe")
+            self.assertEqual(front["CommandPath"], "jcc-frontend.exe")
             self.assertEqual(front["PrerequisiteActions"], [1])
             self.assertTrue(front["ProducedItems"][0].endswith(".ll"))
             self.assertEqual(back["CommandPath"], "clang.exe")
@@ -68,7 +68,7 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(listing.read_text().split("\t")[1].strip() + ".ll", front["ProducedItems"][0])
             json.dumps(out)
 
-    def test_with_a_package_every_clang_cl_compile_is_ucc_exe(self):
+    def test_with_a_package_every_clang_cl_compile_is_jcc_exe(self):
         actions = [
             action(1, "Compile", CLANG_CL, "/c /YcSharedPCH.h Core.cpp /FoX/SharedPCH.h.obj", ["X/SharedPCH.h.obj", "X/SharedPCH.h.pch"]),
             action(2, "Compile", CLANG_CL, "/c /YuSharedPCH.h A.cpp /FoX/A.cpp.obj", ["X/A.cpp.obj"], [1]),
@@ -76,8 +76,8 @@ class PlanTests(unittest.TestCase):
             action(4, "Link", "lld-link.exe", "@X/Mod.dll.rsp", ["X/Mod.dll"], [1, 2, 3]),
         ]
         out = full_build.plan_with_package(actions, Path("P"))
-        ucc = str(Path("P") / "Win64" / "toolchain" / "bin" / "ucc.exe")
-        self.assertEqual([a["CommandPath"] for a in out], [ucc, ucc, "rc.exe", "lld-link.exe"])
+        jcc = str(Path("P") / "Win64" / "toolchain" / "bin" / "jcc.exe")
+        self.assertEqual([a["CommandPath"] for a in out], [jcc, jcc, "rc.exe", "lld-link.exe"])
         self.assertEqual([dict(a, CommandPath="") for a in out], [dict(a, CommandPath="") for a in actions])
 
     def test_llvm_step_takes_the_compile_s_instruction_sets(self):
@@ -91,7 +91,7 @@ class PlanTests(unittest.TestCase):
             action(1, "Compile", CLANG_CL, "/c /YcSharedPCH.h Core.cpp", ["X/SharedPCH.h.obj"]),
             action(2, "Compile", "cmd.exe", "/C ispc A.ispc", ["X/A.ispc.generated.dummy.h"]),
             action(3, "BuildProject", "cmd.exe", "/C copy dummy.h", ["X/A.ispc.generated.h"], [2]),
-            action(5, "Compile", "ucc-frontend.exe", "--jobs a.txt --ir", ["ll/A.ll"], [1, 3]),
+            action(5, "Compile", "jcc-frontend.exe", "--jobs a.txt --ir", ["ll/A.ll"], [1, 3]),
             action(6, "Link", "lld-link.exe", "@X/Mod.dll.rsp", ["X/Mod.dll"], [1, 5]),
         ]
         out = full_build.frontend_pass(actions, {5})
@@ -127,10 +127,10 @@ class PlanTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             # (By default a link of two modules of ours does not share: too few to pay.)
-            planned = full_build.plan_actions(actions, Path(tmp), "ucc-frontend.exe", "clang.exe", write_job=fake_job, share=True)
+            planned = full_build.plan_actions(actions, Path(tmp), "jcc-frontend.exe", "clang.exe", write_job=fake_job, share=True)
             self.assertEqual(planned["share"], [])
             self.assertNotIn("ShareInline", [a.get("Type") for a in planned["actions"]])
-            planned = full_build.plan_actions(actions, Path(tmp), "ucc-frontend.exe", "clang.exe", write_job=fake_job, share=True, share_min_modules=2)
+            planned = full_build.plan_actions(actions, Path(tmp), "jcc-frontend.exe", "clang.exe", write_job=fake_job, share=True, share_min_modules=2)
             out = {a["Id"]: a for a in planned["actions"]}
             # (C is in the static library too, so only A and B share.)
             self.assertEqual(len(planned["share"]), 1)
@@ -152,7 +152,7 @@ class PlanTests(unittest.TestCase):
             saved = share_inline.in_wave
             share_inline.in_wave = lambda module: module.endswith("_A.cpp")
             try:
-                planned = full_build.plan_actions(actions, Path(tmp), "ucc-frontend.exe", "clang.exe", write_job=fake_job, share=True, share_profile=True,
+                planned = full_build.plan_actions(actions, Path(tmp), "jcc-frontend.exe", "clang.exe", write_job=fake_job, share=True, share_profile=True,
                                                   share_min_modules=2)
             finally:
                 share_inline.in_wave = saved
@@ -189,7 +189,7 @@ class PlanTests(unittest.TestCase):
             return True
 
         with tempfile.TemporaryDirectory() as tmp:
-            planned = full_build.plan_actions(actions, Path(tmp), "ucc-frontend.exe", "clang.exe", write_job=fake_job, pch=True)
+            planned = full_build.plan_actions(actions, Path(tmp), "jcc-frontend.exe", "clang.exe", write_job=fake_job, pch=True)
             out = {a["Id"]: a for a in planned["actions"]}
             self.assertEqual(len(planned["pch"]), 1)
             image = planned["pch"][0]
@@ -260,7 +260,7 @@ class StubPchTests(unittest.TestCase):
             Path(job_file).write_text("main A.cpp\n")
             return True
 
-        return full_build.plan_actions(actions, Path(tmp) / "work", "ucc-frontend.exe", "clang.exe", write_job=fake_job, stub_pch=True), obj, pch
+        return full_build.plan_actions(actions, Path(tmp) / "work", "jcc-frontend.exe", "clang.exe", write_job=fake_job, stub_pch=True), obj, pch
 
     def test_stub_replaces_create_and_checks_exports(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -349,7 +349,7 @@ with open(out, 'wb') as f:
 
 
 class IncrementalTests(unittest.TestCase):
-    """prepare, a stand-in for ucc-build, then finish, round after round."""
+    """prepare, a stand-in for jcc-build, then finish, round after round."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

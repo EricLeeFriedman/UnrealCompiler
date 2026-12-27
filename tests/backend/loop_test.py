@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Loops whose number of rounds is known (opt_unroll.cpp), and jumps of about 128 bytes (shorten_jumps in codegen.cpp).
 
-    loop_test.py <ucc-backend> <ucc-objrun> <work folder>
+    loop_test.py <jcc-backend> <jcc-objrun> <work folder>
 
 Makes loops of many kinds, each twice: once with its limit in the code, and once with the limit loaded from memory,
 which leaves it a loop. Both must do the same rounds in the same order, and the program says which do not. In their
@@ -78,7 +78,7 @@ def rounds_of(bits, start, predicate, limit, by, step):
 
 def main():
     if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "AMD64"):
-        print("SKIPPED: ucc-objrun runs objects on Linux x86-64 only")
+        print("SKIPPED: jcc-objrun runs objects on Linux x86-64 only")
         return 0
     backend, objrun, work = sys.argv[1:4]
     os.makedirs(work, exist_ok=True)

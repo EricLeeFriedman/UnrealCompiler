@@ -12,7 +12,7 @@ change makes the same DLL. This skips that work without ever trusting a file it 
 - A link is skipped only when every input (its response file and every file it names, the items UBT
   lists, libraries found on /LIBPATH) has the content it had at its last successful run, with the
   same command, and its outputs are the ones that run made. Before the round, every link's
-  outputs are moved aside; the link's own step (`link-step`, run by ucc-build in the link's place)
+  outputs are moved aside; the link's own step (`link-step`, run by jcc-build in the link's place)
   puts them back only after that check. So a link that never runs (an object it needs failed)
   leaves no DLL from an earlier round behind.
 - Every other action that runs has its outputs deleted first, so a compile that fails cannot

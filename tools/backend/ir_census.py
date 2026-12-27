@@ -3,7 +3,7 @@ r"""A census of the LLVM IR our frontend writes, and what LLVM costs on it: the 
 backend is planned from (docs/backend/ir-census.md).
 
   modules  counts every construct in the modules given (any LLVM IR text: ours or clang's).
-  suite    runs ucc-frontend on every job of the UE compile suite (docs/developing-on-linux.md),
+  suite    runs jcc-frontend on every job of the UE compile suite (docs/developing-on-linux.md),
            counts each module as it is written and deletes it. For the jobs of one module group
            in every --time-every, it also times clang (the LLVM step of the build) on the module
            at -O0, -O1 and -O2 and reads the COMDAT sections of the objects.
@@ -14,9 +14,9 @@ backend is planned from (docs/backend/ir-census.md).
 
     python3 tools/backend/ir_census.py modules tests/ir/cases/*.ll --out census.json
     python3 tools/backend/ir_census.py suite --work /tmp/compile-suite --windows-root /tmp/compile-suite/root \
-        --ucc-frontend build/release/bin/ucc-frontend --clang /opt/llvm20/bin/clang --out /tmp/census
+        --jcc-frontend build/release/bin/jcc-frontend --clang /opt/llvm20/bin/clang --out /tmp/census
     python3 tools/backend/ir_census.py origin --work /tmp/compile-suite --windows-root /tmp/compile-suite/root \
-        --ucc-frontend build/release/bin/ucc-frontend --out /tmp/census
+        --jcc-frontend build/release/bin/jcc-frontend --out /tmp/census
     python3 tools/backend/ir_census.py report /tmp/census --md docs/backend/ir-census.md --data docs/backend/data
 
 How a module is counted. Names and literal values are taken out of every line (a global is `@`,
@@ -541,7 +541,7 @@ def suite_job(args) -> dict:
     listing = base + ".list"
     with open(listing, "w", encoding="utf-8") as f:
         f.write(os.path.join(work, "jobs", name + ".job") + "\t" + base + "\n")
-    command = [cfg["ucc_frontend"], "--jobs", listing, "--ir", "--no-debug-info"]
+    command = [cfg["jcc_frontend"], "--jobs", listing, "--ir", "--no-debug-info"]
     if cfg["windows_root"]:
         command += ["--windows-root", cfg["windows_root"]]
     ll = base + ".ll"
@@ -695,7 +695,7 @@ def cmd_suite(args) -> int:
             return False
         return int(hashlib.sha1(job_group(name).encode()).hexdigest(), 16) % args.time_every == 0
 
-    cfg = {"work": os.path.abspath(args.work), "scratch": os.path.abspath(scratch), "ucc_frontend": os.path.abspath(args.ucc_frontend),
+    cfg = {"work": os.path.abspath(args.work), "scratch": os.path.abspath(scratch), "jcc_frontend": os.path.abspath(args.jcc_frontend),
            "windows_root": os.path.abspath(args.windows_root) if args.windows_root else "", "clang": args.clang,
            "timeout": args.timeout, "llvm_timeout": args.llvm_timeout}
     state_path = os.path.join(args.out, "suite-state.pickle")
@@ -799,7 +799,7 @@ def run_frontend(cfg: dict, job_file: str, base: str, extra: list):
     listing = base + ".list"
     with open(listing, "w", encoding="utf-8") as f:
         f.write(job_file + "\t" + base + "\n")
-    command = [cfg["ucc_frontend"], "--jobs", listing, *extra]
+    command = [cfg["jcc_frontend"], "--jobs", listing, *extra]
     if cfg["windows_root"]:
         command += ["--windows-root", cfg["windows_root"]]
     code, cpu, _ = timed(command, cfg["timeout"])
@@ -900,7 +900,7 @@ def cmd_origin(args) -> int:
         names = names[:args.limit]
     scratch = os.path.join(args.out, "scratch-origin")
     os.makedirs(scratch, exist_ok=True)
-    cfg = {"work": os.path.abspath(args.work), "scratch": os.path.abspath(scratch), "ucc_frontend": os.path.abspath(args.ucc_frontend),
+    cfg = {"work": os.path.abspath(args.work), "scratch": os.path.abspath(scratch), "jcc_frontend": os.path.abspath(args.jcc_frontend),
            "windows_root": os.path.abspath(args.windows_root) if args.windows_root else "", "timeout": args.timeout}
     agg, origin, jobs = {}, collections.Counter(), []
     with concurrent.futures.ProcessPoolExecutor(args.jobs) as pool:
@@ -1654,7 +1654,7 @@ def main(argv=None) -> int:
     sp = sub.add_parser("suite")
     sp.add_argument("--work", required=True, help="the unpacked compile suite")
     sp.add_argument("--windows-root")
-    sp.add_argument("--ucc-frontend", required=True)
+    sp.add_argument("--jcc-frontend", required=True)
     sp.add_argument("--clang", help="clang of the LLVM the package ships, to time (none: no timing)")
     sp.add_argument("--out", required=True)
     sp.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
@@ -1669,7 +1669,7 @@ def main(argv=None) -> int:
     sp = sub.add_parser("origin")
     sp.add_argument("--work", required=True)
     sp.add_argument("--windows-root")
-    sp.add_argument("--ucc-frontend", required=True)
+    sp.add_argument("--jcc-frontend", required=True)
     sp.add_argument("--out", required=True)
     sp.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     sp.add_argument("--every", type=int, default=128, help="one job in this many")

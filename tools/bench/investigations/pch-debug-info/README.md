@@ -2,7 +2,7 @@
 
 Scripts behind the "PCH debug info" section of [docs/driver.md](../../../../docs/driver.md).
 Run them with the engine's Python on the benchmark machine, after `bench.bat quick` has captured
-the `ucc` toolchain. They are investigation tools, not part of the benchmark.
+the `jcc` toolchain. They are investigation tools, not part of the benchmark.
 
 | Script | What it does |
 |---|---|

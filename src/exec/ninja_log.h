@@ -1,5 +1,5 @@
 // What earlier builds of a build.ninja did: for each file a command made, which command, when, and the
-// files the compiler said it read (docs/ninja.md). It is `.ucc_ninja_log` in the build's directory, and
+// files the compiler said it read (docs/ninja.md). It is `.jcc_ninja_log` in the build's directory, and
 // does the work of Ninja's own .ninja_log and .ninja_deps, which are left alone.
 //
 // The file only grows during a build: each command that ends appends its records with one write, so a

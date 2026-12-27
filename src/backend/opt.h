@@ -10,7 +10,7 @@
 
 namespace uc::be {
 
-// What can be switched off, each by itself. The letters are those of `ucc-backend --no-pass=`.
+// What can be switched off, each by itself. The letters are those of `jcc-backend --no-pass=`.
 enum : u32 {
     OPT_INLINE = 1,     // i: calls replaced by the function's body
     OPT_PROMOTE = 2,    // p: stack slots made into values

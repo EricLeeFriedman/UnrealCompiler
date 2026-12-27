@@ -10,7 +10,7 @@ compiler's output file records its arguments, working directory and environment,
 working directory and environment are all covered.
 
 Works on Windows and Linux. Run through build.py test, or directly:
-  python end_to_end_test.py --shim ucc-shim --compiler ucc_fake_compiler
+  python end_to_end_test.py --shim jcc-shim --compiler jcc_fake_compiler
 """
 
 import argparse
@@ -34,7 +34,7 @@ class Harness:
         self.failures = 0
         self.checks = 0
         # The shim is installed the way the real toolchain folder has it: named clang-cl, with
-        # ucc.cfg beside it.
+        # jcc.cfg beside it.
         self.shim = self.install_shim(Path(args.shim).resolve(), "toolchain")
 
     def install_shim(self, built_shim: Path, name: str, *, compiler: Path = None, settings: list = ()) -> Path:
@@ -44,11 +44,11 @@ class Harness:
         shutil.copy2(built_shim, shim)
         lines = ["# written by end_to_end_test.py", f"real_compiler = {compiler or self.compiler}"]
         lines.extend(settings)
-        (folder / "ucc.cfg").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (folder / "jcc.cfg").write_text("\n".join(lines) + "\n", encoding="utf-8")
         return shim
 
     def env(self, **extra: str) -> dict:
-        env = {k: v for k, v in os.environ.items() if not k.startswith("UCC_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("JCC_")}
         env.update(extra)
         return env
 
@@ -63,7 +63,7 @@ class Harness:
         """Returns (exit code, stdout, stderr)."""
         extra = {}
         if test_env is not None:
-            extra["UCC_TEST_ENV"] = test_env
+            extra["JCC_TEST_ENV"] = test_env
         if mode == "direct":
             exe = self.compiler
         else:
@@ -168,57 +168,57 @@ def run_tests(h: Harness, built_shim: Path) -> None:
     missing = h.install_shim(built_shim, "missing-compiler", compiler=h.root / f"no-such-compiler{EXE}")
     code, _, err = h.run("shim", ["x.cpp"], cwd=h.root, shim=missing)
     h.check(code == SHIM_FAILURE, f"missing compiler: exit {code}, expected {SHIM_FAILURE}")
-    h.check(b"ucc:" in err, "missing compiler: the shim says why")
+    h.check(b"jcc:" in err, "missing compiler: the shim says why")
 
-    print("- no ucc.cfg", flush=True)
+    print("- no jcc.cfg", flush=True)
     bare = h.root / "bare" / f"clang-cl{EXE}"
     bare.parent.mkdir()
     shutil.copy2(built_shim, bare)
     code, _, err = h.run("shim", ["x.cpp"], cwd=h.root, shim=bare)
-    h.check(code == SHIM_FAILURE and b"ucc.cfg" in err, "a shim without ucc.cfg fails with a clear message")
+    h.check(code == SHIM_FAILURE and b"jcc.cfg" in err, "a shim without jcc.cfg fails with a clear message")
 
-    print("- UCC_REAL_COMPILER", flush=True)
-    # The package's shim has no real_compiler: ucc-build names the build's own clang-cl instead.
+    print("- JCC_REAL_COMPILER", flush=True)
+    # The package's shim has no real_compiler: jcc-build names the build's own clang-cl instead.
     cwd = h.root / "work" / "real-compiler"
     cwd.mkdir(parents=True)
     result = subprocess.run([str(missing), "--out", "out.obj"], cwd=str(cwd),
-                            env=h.env(UCC_REAL_COMPILER=str(h.compiler)), capture_output=True, timeout=60)
-    h.check(result.returncode == 0 and (cwd / "out.obj").exists(), "UCC_REAL_COMPILER replaces ucc.cfg's real_compiler")
+                            env=h.env(JCC_REAL_COMPILER=str(h.compiler)), capture_output=True, timeout=60)
+    h.check(result.returncode == 0 and (cwd / "out.obj").exists(), "JCC_REAL_COMPILER replaces jcc.cfg's real_compiler")
     unset = h.root / "unset" / "bin"
     unset.mkdir(parents=True)
-    shutil.copy2(built_shim, unset / f"ucc-shim{EXE}")
-    (unset / "ucc.cfg").write_text("frontend = 0\n", encoding="utf-8")
-    result = subprocess.run([str(unset / f"ucc-shim{EXE}"), "--out", "out2.obj"], cwd=str(cwd),
-                            env=h.env(UCC_REAL_COMPILER=str(h.compiler)), capture_output=True, timeout=60)
-    h.check(result.returncode == 0 and (cwd / "out2.obj").exists(), "a ucc.cfg without real_compiler works with UCC_REAL_COMPILER")
-    result = subprocess.run([str(unset / f"ucc-shim{EXE}"), "--out", "out3.obj"], cwd=str(cwd), env=h.env(),
+    shutil.copy2(built_shim, unset / f"jcc-shim{EXE}")
+    (unset / "jcc.cfg").write_text("frontend = 0\n", encoding="utf-8")
+    result = subprocess.run([str(unset / f"jcc-shim{EXE}"), "--out", "out2.obj"], cwd=str(cwd),
+                            env=h.env(JCC_REAL_COMPILER=str(h.compiler)), capture_output=True, timeout=60)
+    h.check(result.returncode == 0 and (cwd / "out2.obj").exists(), "a jcc.cfg without real_compiler works with JCC_REAL_COMPILER")
+    result = subprocess.run([str(unset / f"jcc-shim{EXE}"), "--out", "out3.obj"], cwd=str(cwd), env=h.env(),
                             capture_output=True, timeout=60)
-    h.check(result.returncode == SHIM_FAILURE and b"UCC_REAL_COMPILER" in result.stderr,
+    h.check(result.returncode == SHIM_FAILURE and b"JCC_REAL_COMPILER" in result.stderr,
             "without either the shim says what is missing")
 
     print("- under UBA", flush=True)
-    # (UCC_UBA=1 stands in for the detours of Unreal Build Accelerator's processes.)
+    # (JCC_UBA=1 stands in for the detours of Unreal Build Accelerator's processes.)
     cwd = h.root / "work" / "uba"
     cwd.mkdir(parents=True)
     result = subprocess.run([str(h.shim), "--out", "out.obj", "--exit", "2"], cwd=str(cwd),
-                            env=h.env(UCC_UBA="1"), capture_output=True, timeout=60)
+                            env=h.env(JCC_UBA="1"), capture_output=True, timeout=60)
     h.check(result.returncode == 2 and (cwd / "out.obj").exists(), f"under UBA the shim runs the compiler: {result.stderr!r}")
     # Its frontend log line goes to a file of the compile's own, replaced when it compiles again.
     logs = h.root / "logs"
     uba_shim = h.install_shim(built_shim, "uba", settings=["frontend = 1", f"frontend_log = {logs / 'frontend.log'}"])
     compile_c = ["/c", "plain.c", "/Foplain.obj", "--out", "out.obj"]
     for _ in range(2):
-        result = subprocess.run([str(uba_shim), *compile_c], cwd=str(cwd), env=h.env(UCC_UBA="1"), capture_output=True,
+        result = subprocess.run([str(uba_shim), *compile_c], cwd=str(cwd), env=h.env(JCC_UBA="1"), capture_output=True,
                                 timeout=60)
         h.check(result.returncode == 0, f"a compile under UBA through the frontend route: {result.stderr!r}")
     lines = sorted(logs.glob("frontend-uba/*.log"))
     h.check(len(lines) == 1 and lines[0].read_text().startswith("clang-cl\t"),
             f"under UBA each compile has one log file in frontend-uba: {lines}")
     h.check(not (logs / "frontend.log").exists(), "under UBA the shared frontend log is not appended to")
-    result = subprocess.run([str(uba_shim), *compile_c], cwd=str(cwd), env=h.env(UCC_UBA="0"), capture_output=True,
+    result = subprocess.run([str(uba_shim), *compile_c], cwd=str(cwd), env=h.env(JCC_UBA="0"), capture_output=True,
                             timeout=60)
     h.check(result.returncode == 0 and (logs / "frontend.log").read_text().startswith("clang-cl\t"),
-            "UCC_UBA=0: the shared frontend log, as without UBA")
+            "JCC_UBA=0: the shared frontend log, as without UBA")
 
 
 def main() -> int:
@@ -228,7 +228,7 @@ def main() -> int:
     parser.add_argument("--keep", action="store_true", help="keep the temporary folder")
     args = parser.parse_args()
 
-    root = Path(tempfile.mkdtemp(prefix="ucc-e2e-")).resolve()
+    root = Path(tempfile.mkdtemp(prefix="jcc-e2e-")).resolve()
     harness = Harness(args, root)
     try:
         run_tests(harness, Path(args.shim).resolve())

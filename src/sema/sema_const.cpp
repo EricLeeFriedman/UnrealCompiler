@@ -3877,6 +3877,29 @@ bool has_mutable_member(Sema* s, QualType type, u32 depth) {
 
 namespace {
 
+// Whether the addresses `a` and `b` are of one function that is declared in functions, "void h();" in the bodies of two, or in
+// one and in the namespace: each declaration's own number is its address's value.
+static bool declared_in_functions(Sema* s, const Value& a, const Value& b) {
+    const Parser* p = s->p;
+    if (a.type == 0 || b.type == 0 || a.object != 0 || b.object != 0 || ((canonical(s, a.type) ^ canonical(s, b.type)) & ~kQualMask) != 0) return false;
+    const Type pointer = canonical_type(s, a.type);
+    if (pointer.kind != TypeKind::Pointer || is_unresolved(s, pointer.a) || canonical_type(s, pointer.a).kind != TypeKind::Function) return false;
+    const u32 one = static_cast<u32>(a.bits);
+    const u32 other = static_cast<u32>(b.bits);
+    if (one == 0 || other == 0 || one >= p->decls.count || other >= p->decls.count) return false;
+    const Decl& x = p->decls.data[one];
+    const Decl& y = p->decls.data[other];
+    if (x.kind != DeclKind::Function || y.kind != DeclKind::Function || x.name != y.name) return false;
+    // (What is declared in a function is a member of the namespace around it.)
+    auto space = [&](const Decl& d) {
+        u32 scope = d.scope;
+        if (p->scopes.data[scope].kind == ScopeKind::Class) return 0u;
+        while (scope > 1 && p->scopes.data[scope].kind != ScopeKind::Namespace) scope = p->scopes.data[scope].parent;
+        return scope;
+    };
+    return ((x.flags | y.flags) & kDeclLocal) != 0 && space(x) != 0 && space(x) == space(y);
+}
+
 // Pointer arithmetic and comparison: a pointer into an array and an integer, or two pointers.
 bool pointer_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
     Sema* s = e->s;
@@ -12563,6 +12586,7 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         return true;
     }
     if (a.object != 0 || b.object != 0) return class_pointer_binary(e, op, n.first, s->p->nodes.data[n.first].next, a, b, out, depth);
+    if ((op == Tok::EqualEqual || op == Tok::ExclaimEqual) && a.bits != b.bits && declared_in_functions(s, a, b)) b.bits = a.bits;
     if (!apply_binary(s, op, a, b, out)) {
         const bool divides = op == Tok::Slash || op == Tok::Percent;
         const bool shifts = op == Tok::LessLess || op == Tok::GreaterGreater;

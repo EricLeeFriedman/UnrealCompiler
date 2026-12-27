@@ -1,0 +1,29 @@
+int calls = 0;
+namespace A {
+typedef void F();
+constexpr F* f() { void h(); return &h; }
+constexpr F* g() { void h(); return h; }
+template <class T> constexpr F* t() { void h(); return &h; }
+constexpr bool e1 = f() == g();
+void h() { calls = calls * 10 + 1; }
+constexpr bool e2 = f() == &h, e3 = t<int>() == t<char>(), e4 = t<int>() != h;
+constexpr F* k = f();
+template <F* P> struct V { static void r() { P(); } };
+constexpr F* o() { void h(); void h2(); return &h2; }
+}
+void h() { calls = 0; }
+constexpr bool e0 = A::f() == h;
+namespace A { void h2() { calls = calls * 10 + 2; } constexpr bool e5 = o() == h2, e6 = o() == h; }
+int over(int); int over(long);
+constexpr auto ov() { int over(long); return &over; }
+constexpr auto ov2() { int over(int); return &over; }
+constexpr bool e7 = ov() == static_cast<int (*)(long)>(over), e8 = ov2() == static_cast<int (*)(int)>(over);
+int over(int) { return 1; }
+int over(long) { return 2; }
+int run() {
+    A::k(); A::V<A::f()>::r(); A::V<A::t<int>()>::r(); A::V<A::o()>::r(); A::f()(); A::t<char>()();
+    int all = 0;
+    const bool each[] = {A::e1, A::e2, A::e3, A::e4, A::e5, A::e6, e7, e8, e0};
+    for (bool e : each) all = all * 2 + e;
+    return calls % 10007 * 1000 + all * 100 + ov()(1) * 10 + ov2()(1);
+}

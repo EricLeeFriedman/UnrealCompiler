@@ -34137,6 +34137,7 @@ static bool is_label(Sema* s, u32 t) {
     if (!tok_is(s, t + 1, Tok::Colon) || t == 0) return false;
     switch (tok_at(s, t - 1).kind) {
         case Tok::Semi: case Tok::LBrace: case Tok::RBrace: case Tok::Colon: case Tok::RParen: return true;
+        case Tok::RSquare: return t > 1 && tok_is(s, t - 2, Tok::RSquare);  // ("[[likely]] here:")
         default: break;
     }
     const Kw before = kw_at(s, t - 1);

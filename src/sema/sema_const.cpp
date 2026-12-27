@@ -13584,6 +13584,16 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             } else if (!sema_size_align(s, type, &size, &align, &why)) {
                 return fail(e, why == Why::None ? Why::Constant : why);
             }
+            // ("__alignof(T)" is the alignment preferred, which for a pointer to a data member, 4 by "alignof", is a pointer's.)
+            if (n.kind == NodeKind::Alignof && align < 8) {
+                const Str spelled = ident_text(s, s->p->toks.data[n.tok].ident);
+                if (str_eq(spelled, str_lit("__alignof")) || str_eq(spelled, str_lit("__alignof__"))) {
+                    Type of = canonical_type(s, type);
+                    if (of.kind == TypeKind::LValueRef || of.kind == TypeKind::RValueRef) of = canonical_type(s, of.a);
+                    while (of.kind == TypeKind::Array) of = canonical_type(s, of.a);
+                    if (of.kind == TypeKind::MemberPointer && canonical_type(s, of.a).kind != TypeKind::Function) align = 8;
+                }
+            }
             // (GNU's "__alignof__(x)" of a variable or a function: as it is declared.)
             if (n.kind == NodeKind::Alignof && c.kind != NodeKind::Type) align = declared_align_of(e, child, align);
             // (An alignment attribute on a typedef: "typedef int T __attribute__((aligned(16)));".)

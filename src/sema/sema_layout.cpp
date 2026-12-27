@@ -1467,7 +1467,10 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why) {
     DeclInfo* info = info_of(s, def, env);
     if (info->state & kInfoLayoutDone) {
         *why = info->why;
-        return info->layout != 0 ? &s->layouts.data[info->layout - 1] : nullptr;
+        if (info->layout == 0) return nullptr;
+        RecordLayout* known = &s->layouts.data[info->layout - 1];
+        if ((known->flags & kLayoutDescribed) && !s->describing) known->flags = static_cast<u16>(known->flags & ~kLayoutDescribed);
+        return known;
     }
     if (info->state & kInfoLayoutBusy) {
         *why = Why::Cycle;
@@ -1501,6 +1504,7 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why) {
         if (reason == Why::Closure || cut_short(s, cuts)) info->state = static_cast<u16>(info->state & ~kInfoLayoutDone);
         return nullptr;
     }
+    if (s->describing) layout.flags |= kLayoutDescribed;
     info->layout = s->layouts.push(layout) + 1;
     info->why = Why::None;
     return &s->layouts.data[info->layout - 1];

@@ -579,7 +579,6 @@ compiler-rt/test/msan/Linux/sendmsg.cpp
 compiler-rt/test/msan/Linux/strerror_r.cpp
 compiler-rt/test/msan/Linux/swapcontext_annotation.cpp
 compiler-rt/test/msan/Linux/swapcontext_annotation_reset.cpp
-compiler-rt/test/msan/Linux/syscalls.cpp
 compiler-rt/test/msan/Linux/syscalls_sigaction.cpp
 compiler-rt/test/msan/Linux/tcgetattr.cpp
 compiler-rt/test/msan/Linux/xattr.cpp

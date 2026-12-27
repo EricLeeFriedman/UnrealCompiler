@@ -279,6 +279,14 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
 enum class Found : u8 { No, Yes, Unknown };
 // A member `name` of a class, looked for in its definition and then in its bases. With Yes,
 // *decl is the latest declaration of the name and *member_inst the instance it is in.
+// Notes that the class template instance `inst`, of the class `decl`, is instantiated by what the code does with it: its static_asserts
+// are to hold.
+inline void needs_whole(Sema* s, u32 decl, u32 inst) {
+    u32* last = &s->looked_into_last[inst & (kLookedInto - 1)];
+    if (*last == inst || s->deducing != 0) return;  // (or 0, for a class that is no template's)
+    *last = inst;
+    s->looked_into.push(Entity{decl, inst});
+}
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth);
 // Whether the lookup of a member `name` in a class is certainly ambiguous, [class.member.lookup]: it is declared in two of
 // the class's base subobjects, neither hiding the other, and the declarations differ or are of a member that is not static.
@@ -791,6 +799,7 @@ struct Typer {
     u32 lambda_generated;     // the lambda whose function is being generated, and what that returns
     QualType lambda_returns;  //   (a coroutine's promise is found from it, its parameters bound or not)
     bool judging;       // whether what is typed is only being asked if it is valid (expr_valid)
+    bool deducing;      // an instance's body is looked at for what it returns: checked once the body itself is typed (typed_for_code)
     bool in_decltype;   //   and is what a decltype is written with, not what a sizeof or noexcept in it is
     bool called_all_the_same;  // judging the initializer of a variable: a function whose list has too many braces, or a value that narrows, is called (an error at most)
     bool deleted_operator;  // set by operator_expr when the operator function it chose is declared "= delete" and certainly the one meant
@@ -1978,7 +1987,7 @@ u32 template_args_end(const Sema* s, u32 tok);
 // Whether a declaration is written with the specifier `kw` ("static", "constexpr", "mutable").
 bool has_specifier(Sema* s, u32 decl, Kw kw);
 void check_vexing_parse(Sema* s, u32 decl);
-bool has_hidden_special(Sema* s, QualType type, u32 what);
+bool has_hidden_special(Sema* s, QualType type, u32 what, bool private_only = false);
 bool part_refuses_special(Sema* s, QualType type, u32 what, u32 source_quals);
 // What the constant or constexpr variable `decl` is worth, in the instance `inst` of its class (sema_const.cpp).
 bool named_constant_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);

@@ -285,6 +285,7 @@ enum : u16 {
     kLayoutUserCtorDtor = 1 << 7,        // a user-declared constructor or destructor
     kLayoutRecordField = 1 << 8,         // a field's type is a class (not an array of one)
     kLayoutUserCtor = 1 << 9,            // a user-declared constructor (so not an aggregate)
+    kLayoutDescribed = 1 << 10,          // asked for only by debug information so far: the program may not need the class whole
 };
 
 struct RecordLayout {
@@ -558,6 +559,8 @@ enum class DiagCode : u16 {
     AmbiguousCall,
     ResultNotDeducedYet,
     NoFinalOverrider,
+    MemberBoundToTemporary,
+    NewReference,
     AmbiguousOperator,
     NoMatchingConstructor,
     NoDeductionGuide,
@@ -684,6 +687,7 @@ enum class DiagCode : u16 {
     HandlerOfBaseFirst,
     ThrowFromNoexcept, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
     ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
+    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,
@@ -803,6 +807,19 @@ enum class DiagCode : u16 {
     FunctionWithoutType,
     MemberRedeclared,
     MemberNamedAsItsClass,
+    NamespaceAsValue,
+    TypedefAsTag,
+    BoolSigned,
+    LeaveOutsideTry,
+    TypeDefinedInAlias,
+    NewAutoList,
+    EnumNotDefinedHere,
+    TemplateTemplateWithoutParams,
+    SpecializationInFriend,
+    QualifiedUnnamedBitField,
+    ReferenceToReference,
+    AutoInOwnInitializer,
+    JumpIntoHandler,
     DeclaredAsAnotherKind,
     SpecifiersDoNotFit,
     SpecialFunctionForm,
@@ -914,6 +931,7 @@ struct FriendAnswer {
 };
 UC_ASSERT_PLAIN_DATA(FriendAnswer);
 constexpr u32 kFriendAnswers = 256;
+constexpr u32 kLookedInto = 256;  // a power of two
 
 // Where the object is made that takes the default initializer of `member` (0 for none): what "__builtin_LINE()" there is.
 struct DefaultSite {
@@ -931,6 +949,8 @@ struct Sema {
     FriendAnswer friend_answers[kFriendAnswers];  // by class and code
     bool asked_early;             // that static_assert asks about a class that is defined after it
     u32 assert_at;                // the first token of the static_assert that is looked at, 0 for none
+    bool describing;              // debug information is asking: see kLayoutDescribed
+    u32 assert_scope;             // while the condition of a static_assert between a class's members is evaluated: that class's scope
     bool print_limited;           // a type's name is being printed: print_budget more types in it, then nothing
     u32 print_budget;
     // These tables each have an arena of their own, so they grow in place and a reference to one
@@ -1010,6 +1030,10 @@ struct Sema {
                                         //   not used by that, as debug information asks of functions that nothing calls
     u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to
                                         //   read it (a constexpr function, one whose return type is deduced)
+    Array<Entity> looked_into;    // the class template instances that code needs whole, for their static_asserts (needs_whole): some more than once
+    u32 looked_into_last[kLookedInto];  // the instance added last, by its number
+    u32 deducing;                 // not 0 while a function template is weighed for a call: what its declaration names may not be instantiated
+                                  //   at all, as substitution stops at the first thing the arguments do not fit
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
                                   //   here: the bodies to instantiate, in the order they were asked for
     HashMap<u32, u64> decltype_lambdas; // a Lambda node written in "decltype(...)" to that decltype's place in

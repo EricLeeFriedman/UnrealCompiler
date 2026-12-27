@@ -3280,6 +3280,40 @@ void check_volatile_value(BugWalk* w, u32 node) {
     if (tok_is(s, n.tok, Tok::Equal) && written_here(p, n.tok) && volatile_object(w, n.first)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::VolatileValue);
 }
 
+// Whether `node` calls or changes something, as far as it is written.
+bool has_effects(BugWalk* w, u32 node, u32 depth) {
+    const Parser* p = w->s->p;
+    if (node == 0 || depth > 60) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Call: case NodeKind::Assign: case NodeKind::Postfix: case NodeKind::New: case NodeKind::Delete: case NodeKind::Throw: return true;
+        case NodeKind::Sizeof: case NodeKind::Alignof: case NodeKind::Noexcept: case NodeKind::Lambda: case NodeKind::Type: case NodeKind::Requires: return false;
+        case NodeKind::Unary: if (tok_is(w->s, n.tok, Tok::PlusPlus) || tok_is(w->s, n.tok, Tok::MinusMinus)) return true; break;
+        default: break;
+    }
+    // (An operator of the program's own is a call.)
+    u32 decl = 0;
+    u32 inst = 0;
+    if ((n.kind == NodeKind::Binary || n.kind == NodeKind::Unary || n.kind == NodeKind::Subscript) && body_callee(w->t, node, &decl, &inst) && decl != 0) return true;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (has_effects(w, child, depth + 1)) return true;
+        if (child == n.last) break;
+    }
+    return false;
+}
+
+// "f() | g()" of two truth values: both are asked, where "||" was likely meant.
+void check_bitwise_of_truths(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreBitwiseForLogical) || !(tok_is(s, n.tok, Tok::Pipe) || tok_is(s, n.tok, Tok::Amp)) || !written_here(p, n.tok) || n.first == n.last) return;
+    if (!has_effects(w, n.last, 0) || !has_effects(w, n.first, 0)) return;
+    const Type left = value_type(w, n.first);
+    const Type right = value_type(w, n.last);
+    if (left.kind != TypeKind::Builtin || left.builtin != Builtin::Bool || right.kind != TypeKind::Builtin || right.builtin != Builtin::Bool) return;
+    sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::BitwiseOfTruths);
+}
+
 // Every node of a function's body. `guarded`: under something that may keep it from being reached.
 void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     Sema* s = w->s;
@@ -3453,7 +3487,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Compound: check_unreachable(w, n); check_empty_loops(w, n); break;
         case NodeKind::Body: check_empty_loops(w, n); break;
         case NodeKind::Binary:
-            check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
+            check_bitwise_of_truths(w, n); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n);
             check_null_dereference(w, n.first); check_null_dereference(w, n.last);
             break;

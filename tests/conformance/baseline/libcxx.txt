@@ -4319,7 +4319,6 @@ std/numerics/numeric.requirements/nothing_to_do.pass.cpp
 std/numerics/numerics.general/nothing_to_do.pass.cpp
 std/numerics/rand/rand.adapt/rand.adapt.disc/ctor_engine_copy.pass.cpp
 std/numerics/rand/rand.adapt/rand.adapt.disc/ctor_engine_move.pass.cpp
-std/numerics/rand/rand.adapt/rand.adapt.disc/result_type.pass.cpp
 std/numerics/rand/rand.adapt/rand.adapt.ibits/ctor_engine_copy.pass.cpp
 std/numerics/rand/rand.adapt/rand.adapt.ibits/ctor_engine_move.pass.cpp
 std/numerics/rand/rand.adapt/rand.adapt.ibits/eval.pass.cpp
@@ -4698,8 +4697,6 @@ std/numerics/rand/rand.eng/rand.eng.lcong/seed_result_type.pass.cpp
 std/numerics/rand/rand.eng/rand.eng.lcong/seed_sseq.pass.cpp
 std/numerics/rand/rand.eng/rand.eng.lcong/values.pass.cpp
 std/numerics/rand/rand.eng/rand.eng.mers/ctor_sseq_all_zero.pass.cpp
-std/numerics/rand/rand.eng/rand.eng.mers/result_type.pass.cpp
-std/numerics/rand/rand.eng/rand.eng.sub/result_type.pass.cpp
 std/numerics/rand/rand.predef/default_random_engine.pass.cpp
 std/numerics/rand/rand.predef/knuth_b.pass.cpp
 std/numerics/rand/rand.predef/minstd_rand.pass.cpp

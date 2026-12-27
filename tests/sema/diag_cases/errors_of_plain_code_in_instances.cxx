@@ -92,3 +92,22 @@ void use7() { Unused<Plain> u; }
 struct Needs { explicit Needs(int&); };
 template <class T> struct Either { Either() = default; int kind = 0; union { int none = 0; T some; }; };
 void use8() { Either<Needs> e; }
+// Of several destructors, the one whose requires-clause holds is the one that is used.
+void ends(int);
+template <class T> struct Two_ends {
+    T t;
+    ~Two_ends() requires(sizeof(T) == 1) { ends(t); }
+    ~Two_ends() requires(sizeof(T) != 1) { ends(t, t); } // error
+};
+template <class T> struct One_end {
+    T t;
+    ~One_end() requires(sizeof(T) == 1) { ends(t, t); }
+    ~One_end() requires(sizeof(T) != 1) { ends(t); }
+};
+void use9() { Two_ends<int> a{1}; One_end<int> b{1}; }
+// The variable of a range-based for is made from the elements.
+struct Pure { virtual void f() = 0; };
+template <class T> struct Shared { T* p; Shared() : p(new T()) {} Shared(const Shared& s) : p(s.p) {} };
+template <class T> struct Many { Shared<T>* begin(); Shared<T>* end(); };
+template <class T> void each(Many<T>& m) { for (Shared<T> one : m) one.p->f(); }
+template void each(Many<Pure>&);

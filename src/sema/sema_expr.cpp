@@ -7884,7 +7884,9 @@ static void want_object(Sema* s, QualType type, u32 depth) {
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::Function && !(d.flags & (kDeclFriend | kDeclTemplated))) {
-            if (env != 0 && (d.name == kNameDestructor || (polymorphic && member_is_virtual(s, child, env)))) want_body(s, child, env);
+            if (env == 0 || (d.name != kNameDestructor && !(polymorphic && member_is_virtual(s, child, env)))) continue;
+            // (Of several destructors, the one whose requires-clause holds.)
+            if (!has_trailing_requires(s, child) || trailing_clause_holds(s, child, env) == 1) want_body(s, child, env);
         } else if (d.kind == DeclKind::Field && !(p->decls.data[def].flags & kDeclUnion)) {
             want_object(s, decl_type(s, child, env), depth + 1);
         }
@@ -26931,7 +26933,8 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         if (r.kind == Overload::None || (r.kind == Overload::Chosen && r.implicit == kImplicitAggregate)) {
             put_text(scratch, str_lit("-"));
         } else if (r.kind == Overload::Chosen) {
-            if (r.implicit == kImplicitNone) want_body(s, r.decl, r.inst);
+            // (Nothing makes the variable of a range-based for from no arguments.)
+            if (r.implicit == kImplicitNone && (d.init != 0 || defined_with_nothing(s, decl))) want_body(s, r.decl, r.inst);
             if (quiet) continue;
             u64 at = scratch->pos;
             put_constructor(s, type, r, scratch);

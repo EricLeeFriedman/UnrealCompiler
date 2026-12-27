@@ -1725,6 +1725,8 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                    (at_ident(p) || at(p, Tok::ColonColon) || at_kw(p, Kw::operator_) || at(p, Tok::Tilde) || at_kw(p, Kw::decltype_))) {
             NameInfo n = {};
             if (!parse_name(p, &n, kNameDeclarator | kNameNoGuess)) return false;
+            // ("R r(T(std::begin(a)), 1);" is a variable: no parameter is named so, whatever "a" is inside std.)
+            if ((flags & kDeclaratorParam) && (n.flags & kNameQualified)) return fail(p, "a parameter's name cannot be qualified");
             d->has_name = true;
             d->name = n.name;
             d->name_tok = n.name_tok;

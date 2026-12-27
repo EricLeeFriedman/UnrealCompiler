@@ -2326,11 +2326,12 @@ void check_listed_initializer(BugWalk* w, u32 node) {
     if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || n.first == 0 || n.extra <= n.tok || n.extra >= p->toks.count) return;
     const bool braces = tok_is(s, n.extra, Tok::LBrace);
     // (In parentheses, only a list among the arguments is one to look at.)
-    if (!braces && !any_list(p, n.first)) return;
+    if (braces ? p->nodes.data[n.first].kind != NodeKind::InitList : !any_list(p, n.first)) return;
     const bool field = n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field;
     const QualType type = field ? decl_type(s, n.ref, 0) : read_type_id(s, n.tok, n.extra, w->t->env);
     if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return;
-    if (braces) check_listed(w, node, type);
+    // (In braces, the list is the one child.)
+    if (braces) check_listed(w, n.first, type);
     else check_listed_constructed(w, type, node, n.first, true);
 }
 
@@ -2399,8 +2400,7 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
     const Parser* p = s->p;
     if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || list == 0 || type == 0 || is_unresolved(s, type)) return;
     const Node& n = p->nodes.data[list];
-    // (A constructor's initializer in braces is a list too.)
-    if ((n.kind != NodeKind::InitList && n.kind != NodeKind::MemInit) || n.first == 0 || !written_here(p, n.tok)) return;
+    if (n.kind != NodeKind::InitList || n.first == 0 || !written_here(p, n.tok)) return;
     const Type object = canonical_type(s, type);
     if (object.kind == TypeKind::Array) {
         for (u32 item = n.first; object.a != 0 && !is_unresolved(s, object.a) && item != 0; item = p->nodes.data[item].next) {

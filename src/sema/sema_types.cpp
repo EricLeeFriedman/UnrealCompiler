@@ -968,6 +968,7 @@ static void name_tables_begin(Sema* s) {
     s->declared_names.init(&s->arena, 1 << 12);
     s->declared_first.init(&s->arena, 1 << 12);
     s->declared_free.init(&s->arena, 1 << 12);
+    s->declared_global.init(&s->arena, 1 << 12);
     // (A "using enum" may bring a scoped enumeration's names to anywhere.)
     bool using_enum = false;
     for (u32 i = 1; i < p->scopes.count && !using_enum; ++i) using_enum = (p->scopes.data[i].flags & kScopeUsingEnum) != 0;
@@ -989,6 +990,12 @@ static void name_tables_begin(Sema* s) {
             }
         }
         if (decl.scope == 0 || (p->scopes.data[decl.scope].kind != ScopeKind::Class && !scoped_name) || (decl.flags & kDeclFriend)) s->declared_free.put(decl.name, 1);
+        // (Or is declared where no "N::" is needed: at file scope, in a block, as a parameter.)
+        u32 held = decl.scope;
+        while (held != 0 && p->scopes.data[held].kind == ScopeKind::Enum) held = p->scopes.data[held].parent;
+        if (held == 0 || p->scopes.data[held].parent == 0 || (p->scopes.data[held].kind != ScopeKind::Namespace && p->scopes.data[held].kind != ScopeKind::Class) || (decl.flags & kDeclFriend)) {
+            s->declared_global.put(decl.name, 1);
+        }
         const u32* have = s->declared_names.find(decl.name);
         if (have == nullptr || (!local && *have == 2)) s->declared_names.put(decl.name, local ? 2 : 1);
     }
@@ -1002,6 +1009,7 @@ static void name_tables_begin(Sema* s) {
             if (tok.kind == Tok::Identifier && tok.reserved == 0) {
                 s->declared_names.put(tok.ident, 1);
                 s->declared_free.put(tok.ident, 1);
+                s->declared_global.put(tok.ident, 1);
             }
         }
     }
@@ -1029,6 +1037,35 @@ bool sema_name_only_in_classes(Sema* s, u32 ident) {
     if (s->p->module_unit != 0) return false;
     name_tables_begin(s);
     return s->declared_names.find(ident) != nullptr && s->declared_free.find(ident) == nullptr;
+}
+
+// Whether every declaration of the name is a member of a class, or of a namespace that code in `from` cannot see into:
+// not one around it, not one a using-directive names (or an inline or anonymous one), so that "N::" was left out.
+bool sema_name_out_of_reach(Sema* s, u32 ident, u32 from) {
+    const Parser* p = s->p;
+    if (p->module_unit != 0) return false;
+    name_tables_begin(s);
+    if (s->declared_names.find(ident) == nullptr || s->declared_global.find(ident) != nullptr) return false;
+    for (u32 d = 1; d < p->decls.count; ++d) {
+        const Decl& decl = p->decls.data[d];
+        if (decl.name != ident) continue;
+        u32 scope = decl.scope;
+        // (An enumerator, or a member of an unnamed union or struct, is a name of what is around it too.)
+        while (p->scopes.data[scope].kind == ScopeKind::Enum || (p->scopes.data[scope].kind == ScopeKind::Class && p->decls.data[p->scopes.data[scope].owner].name == 0)) {
+            scope = p->scopes.data[scope].parent;
+        }
+        if (scope == 0 || (p->scopes.data[scope].kind != ScopeKind::Namespace && p->scopes.data[scope].kind != ScopeKind::Class)) return false;
+        for (u32 around = from; around != 0; around = p->scopes.data[around].parent) {
+            if (around == scope) return false;
+        }
+        // (A class is seen into from itself only, as the caller has no base to look in; a namespace also through a
+        // using-directive that names it, and an inline or anonymous one from around it.)
+        if (p->scopes.data[scope].kind == ScopeKind::Class) continue;
+        for (u32 i = 0; i < p->links.count; ++i) {
+            if (p->links.data[i].scope == scope) return false;
+        }
+    }
+    return true;
 }
 
 bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok) {

@@ -373,6 +373,10 @@ bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32
 u8 function_facts(Sema* s, u32 fn, u32 inst, bool* unknown);
 // Whether member function `fn` is static: it says so, or it is an allocation or deallocation function.
 bool is_static_member(Sema* s, u32 fn);
+struct Typer;
+// Whether a type, or in a template the type of the value at `node`, is known and depends on no parameter (sema_statements.cpp).
+bool depends_on_nothing(Sema* s, QualType type, u32 depth);
+bool settled_value(Typer* t, u32 node, u32 depth);
 // The functions named `name` that class definition `cls` declares itself: the first in Sema::member_fn_list, + 1, or 0.
 u32 member_functions(Sema* s, u32 cls, u32 name);
 // Adds to `out` the functions of the bases of class definition `cls` (in `inst`) that `fn` overrides.

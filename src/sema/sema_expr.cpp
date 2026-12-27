@@ -5893,6 +5893,29 @@ static NamePlace name_place(Sema* s, u32 tok) {
     return place;
 }
 
+// Whether the name is only a member of classes and namespaces that the function it is written in cannot see into, so
+// that "N::" or "C::" was left out. Not of a call with arguments, which finds names by their types; nor in a template, a
+// lambda or a friend; nor in a member of a class with a base, or of one in such a class.
+static bool left_out_scope(Typer* t, const Node& n, u32 ident) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (t->function == 0 || (tok_is(s, n.tok + 1, Tok::LParen) && !tok_is(s, n.tok + 2, Tok::RParen))) return false;
+    const Decl& fn = p->decls.data[t->function];
+    if (fn.kind != DeclKind::Function || (fn.flags & (kDeclTemplated | kDeclLambda | kDeclFriend))) return false;
+    for (u32 scope = fn.scope; scope != 0; scope = p->scopes.data[scope].parent) {
+        const Scope& around = p->scopes.data[scope];
+        if ((around.flags & kScopeTemplated) || (around.kind != ScopeKind::Namespace && around.kind != ScopeKind::Class)) return false;
+        if (around.kind != ScopeKind::Class) continue;
+        u32 def = 0;
+        u32 env = 0;
+        u32 count = 0;
+        const BaseSpec* bases = nullptr;
+        Why why = Why::None;
+        if (!class_pattern(s, around.owner, 0, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why) || count != 0) return false;
+    }
+    return sema_name_out_of_reach(s, ident, fn.scope);
+}
+
 // Whether the unqualified name at `n` is certainly declared nowhere: the parser found no declaration
 // for it, no declaration in the program has the name at all (so no base class, namespace or
 // argument-dependent lookup can find one), and it is not a name the compiler provides ("__builtin_FILE",
@@ -5930,6 +5953,7 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
     // used from what is declared before it, outside a class, whose members are all seen in a member
     // function. Declared in a block, only that.)
     const Parser* p = s->p;
+    if (left_out_scope(t, n, word.ident)) return true;
     if (t->cls != 0 || t->function == 0 || t->this_known) return false;
     const Decl& fn = p->decls.data[t->function];
     if (fn.kind != DeclKind::Function || p->scopes.data[fn.scope].kind != ScopeKind::Namespace || (fn.flags & (kDeclTemplated | kDeclLambda | kDeclFriend)) || (p->scopes.data[fn.scope].flags & kScopeTemplated)) return false;
@@ -7791,6 +7815,8 @@ bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* 
 }
 
 static bool checked_here(Typer* t);
+static bool says_wrong_count(Typer* t, u32 callee, bool pointer, QualType function);
+static u32 without_parens(const Parser* p, u32 node, bool derefs);
 static void report_ambiguous_argument(Typer* t, u32 tok, u32 fn, u32 at, const Expr& arg);
 static bool plain_class(Sema* s, QualType type);
 // How the initializers of an object are written: none, "T(a)", "T{a}" and "= {a}".
@@ -7840,13 +7866,62 @@ static void report_arrow_on_object(Typer* t, const Node& n, u32 depth) {
     }
 }
 
-// "f.x" of a function, which has no members: the "()" that calls it was left out.
+// "f.x" of a function or of a pointer to one through "->", which have no members: the "()" that calls it was left out.
 static void report_member_of_function(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
-    if (!checked_here(t) || s->p->lang_c || n.first == 0 || s->p->nodes.data[n.first].kind != NodeKind::Name) return;
+    const Parser* p = s->p;
+    if (t->judging || t->body_inst != 0 || s->unevaluated != 0 || p->lang_c || n.first == 0) return;
     if (tok_at(s, n.tok).kind != Tok::Identifier || tok_at(s, n.tok).reserved != 0) return;
-    const Expr object = type_expr(t, n.first, depth + 1);
-    if (object.type != 0 && canonical_type(s, object.type).kind == TypeKind::Function) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberOfFunction);
+    const u32 object = without_parens(p, n.first, true);
+    if (object == 0 || p->nodes.data[object].kind != NodeKind::Name) return;
+    // (A function's name, overloaded or a template, says so itself, in a template too.)
+    const u32 ref = p->nodes.data[object].ref;
+    const DeclKind kind = ref != 0 ? p->decls.data[ref].kind : DeclKind::None;
+    if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) {
+        if (ref == 0 || (t->in_template && !settled_value(t, object, 0))) return;
+        const Expr typed = type_expr(t, n.first, depth + 1);
+        if (typed.type == 0) return;
+        Type made = canonical_type(s, typed.type);
+        if (n.op == static_cast<u16>(Tok::Arrow) && made.kind == TypeKind::Pointer) made = canonical_type(s, made.a);
+        if (made.kind != TypeKind::Function) return;
+    }
+    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberOfFunction);
+}
+
+// What is in the parentheses at `node`, and with `derefs` behind the "*"s too.
+static u32 without_parens(const Parser* p, u32 node, bool derefs) {
+    for (u32 steps = 0; steps < 32 && node != 0; ++steps) {
+        const Node& n = p->nodes.data[node];
+        if (n.kind != NodeKind::Paren && !(derefs && n.kind == NodeKind::Unary && n.op == static_cast<u16>(Tok::Star))) break;
+        node = n.first;
+    }
+    return node;
+}
+
+// Whether a call of what has the function type `function` with another number of arguments than it takes is said. Not of a
+// name of the compiler's own, which has no declaration; nor of a pack, whose length is not counted here; nor of a function
+// named in parentheses, which keeps its default arguments, unlike what a pointer (`pointer`) gives. In a template, where
+// neither the function's type nor an argument's depends on a parameter.
+static bool says_wrong_count(Typer* t, u32 callee, bool pointer, QualType function) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (t->judging || t->body_inst != 0 || s->unevaluated != 0 || p->lang_c) return false;
+    const Node& called = p->nodes.data[callee];
+    if (called.kind == NodeKind::Name && called.ref == 0) return false;
+    const u32 inner = without_parens(p, callee, false);
+    if (inner != callee && !pointer && inner != 0) {
+        const Node& named = p->nodes.data[inner];
+        if (named.kind == NodeKind::Member) return false;
+        if (named.kind == NodeKind::Name) {
+            const DeclKind kind = named.ref != 0 ? p->decls.data[named.ref].kind : DeclKind::None;
+            if (kind != DeclKind::Var && kind != DeclKind::Param && kind != DeclKind::Field) return false;
+        }
+    }
+    for (u32 arg = called.next; arg != 0; arg = p->nodes.data[arg].next) {
+        if (p->nodes.data[arg].kind == NodeKind::Pack) return false;
+        if (t->in_template && !settled_value(t, arg, 0)) return false;
+    }
+    return !t->in_template || depends_on_nothing(s, function, 0);
 }
 
 // "a.f" of a member function that is not static, where no "(" calls it: "if (Items.IsEmpty)".
@@ -8810,14 +8885,9 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         return unknown();
     }
     if (argc < c.c || (argc > c.c && !(c.flags & (kTypeVariadic | kTypeNoProto)))) {
-        // ("p(1, 2)" of an "int (*p)(int)": said where the code is written. Not of a name of the compiler's own, which has no declaration, nor of a
-        // pack, whose length is not counted here.)
-        const Node& called = s->p->nodes.data[callee];
-        bool counted = called.kind == NodeKind::Name || called.kind == NodeKind::Member;
-        for (u32 arg = called.next; arg != 0; arg = s->p->nodes.data[arg].next) counted = counted && s->p->nodes.data[arg].kind != NodeKind::Pack;
-        const bool own = called.kind == NodeKind::Name && called.ref == 0;  // (no declaration: the compiler's)
-        if (counted && !own && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c) {
-            sema_report(s, called.tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+        // ("p(1, 2)" of an "int (*p)(int)": said where the code is written.)
+        if (says_wrong_count(t, callee, canonical_type(s, object.type).kind == TypeKind::Pointer, function)) {
+            sema_report(s, s->p->nodes.data[callee].tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
         }
         t->invalid = true;
         return unknown();
@@ -18304,9 +18374,9 @@ static CastsAway casts_away_qualifiers(Sema* s, QualType from, QualType to) {
     return CastsAway::No;
 }
 
-// Whether `word`_cast<`to`>(value) is certainly not a cast the language has, the value's type and the target known.
 static int dynamic_cast_judged(Sema* s, QualType to, const Expr& from);
 
+// Whether `word`_cast<`to`>(value) is certainly not a cast the language has, the value's type and the target known.
 static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& from) {
     const Type tc = canonical_type(s, to);
     const bool to_ref = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
@@ -32770,11 +32840,9 @@ static void check_union_member_initializers(Sema* s, u32 decl) {
     }
 }
 
-// "using N::name;" where N is a namespace and the parser found no declaration of that name in it:
-// an error. Only a plain qualifier of identifiers, outside templates.
 // Whether every member `name` of the class `type` itself is private, in a class that names no friend: no class derived from it may
-// bring one in. (Not one of a base of it.)
-static bool using_of_private_member(Sema* s, QualType type, u32 name) {
+// bring one in, but one written in the class, which `from` is a scope of. (Not one of a base of it.)
+static bool using_of_private_member(Sema* s, QualType type, u32 name, u32 from) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, type);
     u32 def = 0;
@@ -32786,6 +32854,9 @@ static bool using_of_private_member(Sema* s, QualType type, u32 name) {
     if (sx == nullptr || sx->spec_end == 0) return false;
     for (u32 t = sx->spec_end; t < sx->decl_end; ++t) {
         if (kw_at(s, t) == Kw::friend_) return false;
+    }
+    for (u32 around = from; around != 0; around = p->scopes.data[around].parent) {
+        if (around == p->decls.data[def].own_scope) return false;
     }
     const u64 scope = u64{p->decls.data[def].own_scope} << 32;
     const u32* named = p->names.find(scope | name);
@@ -32816,9 +32887,11 @@ static void check_using_of_private(Sema* s, u32 decl) {
     bool is_namespace = false;
     Why why = Why::None;
     if (!read_qualifier(s, d.tok - 2, d.tok - 1, Env{0, decl}, &type, &is_namespace, &why) || is_namespace) return;
-    if (using_of_private_member(s, type, word.ident)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+    if (using_of_private_member(s, type, word.ident, d.scope)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
 }
 
+// "using N::name;" where N is a namespace and the parser found no declaration of that name in it:
+// an error. Only a plain qualifier of identifiers, outside templates.
 static void check_using_declaration(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];

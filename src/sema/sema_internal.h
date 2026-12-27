@@ -1914,6 +1914,8 @@ bool trait_is_a_number(Sema* s, u32 tok);
 bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
 // Whether the function chosen takes a by-value parameter of a class that the lvalue given cannot be copied to.
 bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc, u32 user);
+// The same of the parameter alone, of the type `param`: also of an element of an array and a member of an aggregate given `arg`.
+bool copy_impossible(Sema* s, QualType param, const Expr& arg, u32 user);
 // The same of a function of type `ft`, a pointer's.
 bool by_value_copy_impossible_to(Sema* s, Type ft, const Expr* args, u32 argc, u32 user);
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);

@@ -5753,6 +5753,20 @@ bool is_constexpr_function(const Sema* s, u32 fn) {
 }
 
 // A parameter's argument as the parameter's type holds it, where that is an integer type.
+// (A lambda's parameter given a number: converted to the type it has in this call, "operator()<double>(3)" of "(T t)",
+// where its declaration alone does not tell it.)
+static Value as_number_of(Sema* s, QualType type, const Value& v) {
+    if (type == 0 || is_unresolved(s, type) || is_record_value(s, v) || v.width == 0 || v.object != 0) return v;
+    const Type ct = canonical_type(s, type);
+    QualType target = ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef ? ct.a : type;
+    if (is_unresolved(s, target)) return v;
+    const Type tt = canonical_type(s, target);
+    if (tt.kind != TypeKind::Builtin && tt.kind != TypeKind::Enum) return v;
+    bool ok = false;
+    Value converted = convert_to(s, v, target, &ok);
+    return ok ? converted : v;
+}
+
 Value as_param(Sema* s, u32 param, u32 inst, const Value& v) {
     if (is_record_value(s, v)) return as_named(s, decl_type(s, param, inst), v);
     if (v.width == 0) return v;
@@ -8599,7 +8613,7 @@ bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, con
         for (u32 k = 0; k < each && frame.count < frame.cap; ++k) {
             types[frame.count] = lambda_param_type(s, param, ct.d, k);
             frame.decls[frame.count] = param;
-            frame.values[frame.count] = as_param(s, param, ct.d, args[taken]);
+            frame.values[frame.count] = as_number_of(s, types[frame.count], as_param(s, param, ct.d, args[taken]));
             if (holds_own_value(s, types[frame.count])) frame.own[frame.count] = param;
             if (places[taken].width >= kWidthPlace && places[taken].width != kWidthNamedObject && binds_directly(s, types[frame.count], place_types[taken])) {
                 frame.values[frame.count] = places[taken];

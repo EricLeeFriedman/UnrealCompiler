@@ -1,0 +1,21 @@
+// Class objects as default template arguments of a lambda, a pack before other parameters, packs nothing tells, and a
+// parameter whose type counts a written pack.
+struct Pt { int a; short b; };
+template <class T> struct W {
+    int f() {
+        return []<Pt V = Pt{6, 1}, class U = T>() { return V.a * 10 + V.b + static_cast<int>(sizeof(U)); }();
+    }
+};
+int run() {
+    auto object = []<Pt V = Pt{6, 1}>() { return V.a; };
+    int sum = object() + object.operator()<Pt{3, 1}>() * 7;
+    auto none = []<auto... N>() { return static_cast<int>(sizeof...(N)); };
+    sum += none() * 11 + none.operator()<1, 2>() * 13;
+    auto both = []<class... Us, int... Is>(Us... us) { return (0 + ... + us) * 10 + static_cast<int>(sizeof...(Is)) + (0 + ... + Is); };
+    sum += both(1, 2) * 17 + both() * 19 + both.operator()<int>(1, 2, 3) * 23;
+    auto values_first = []<int... I, class... U>(U... u) { return (0 + ... + I) * 100 + (0 + ... + u) + static_cast<int>(sizeof...(U)); };
+    sum += values_first(1, 2) * 29 + values_first.operator()<4, 5>(1, 2, 3) * 31 + values_first.operator()<4, 5>() * 37;
+    int a[2] = {1, 2};
+    sum += []<int... I>(int (&r)[sizeof...(I)]) { return (r[I] + ... + 0) * 100 + static_cast<int>(sizeof(r)); }.operator()<0, 1>(a) * 41;
+    return sum + W<long long>{}.f() * 43;
+}

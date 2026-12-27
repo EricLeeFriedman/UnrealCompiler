@@ -1,0 +1,56 @@
+// A class template deduced from an object of one of its own specializations: a copy, but for a guide written for that, and for a
+// class derived from one, which a constructor takes as it is.
+template <typename T> struct Box {
+    T held;
+    static constexpr int depth = 1;
+    Box(T t) : held(t) {}
+    Box(const Box&) = default;
+};
+template <typename T> struct Box<Box<T>> {
+    int held;
+    static constexpr int depth = Box<T>::depth + 1;
+    Box(const Box<T>& b) : held(b.held + 100) {}
+    Box(const Box&) = default;
+};
+template <typename T> Box(Box<T>) -> Box<Box<T>>;
+template <typename T> struct Kept {
+    T held;
+    Kept(T t) : held(t) {}
+};
+template <typename T> Kept(T) -> Kept<T>;
+template <typename T> struct View {
+    int kind;
+    View(const T& t) : kind(sizeof(t)) {}
+    View(const View&) = default;
+};
+struct Derived : View<char> {
+    int more[4] = {1, 2, 3, 4};
+    Derived() : View<char>('a') {}
+};
+template <typename T> struct Shy {
+    int kind = 1;
+    Shy() = default;
+    explicit Shy(T) : kind(2) {}
+};
+struct FromShy : Shy<int> {};
+template <typename T> int generic(const T& t) {
+    View v(t);
+    return v.kind;
+}
+int run() {
+    Box a(5);
+    Box b(a);
+    Box c = a;
+    Box d{b};
+    Kept k(3);
+    Kept same(k);
+    int r = a.depth + b.depth * 10 + c.depth * 100 + d.depth * 1000 + b.held + d.held + same.held;
+    Derived derived;
+    View v(derived);
+    View copied(v);
+    r = r * 3 + v.kind + copied.kind + generic(derived);
+    FromShy shy;
+    Shy s(shy);
+    Shy t = shy;
+    return r * 3 + s.kind + t.kind * 10;
+}

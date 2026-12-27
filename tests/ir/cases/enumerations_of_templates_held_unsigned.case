@@ -1,0 +1,64 @@
+// An enumeration of a template that has no negative value is held unsigned, and is a signed number where one holds its values: a bit-field of it,
+// and what is made longer, has no sign; what is compared, divided, shifted or made floating by arithmetic is an int.
+template <typename T> struct Held {
+    enum Few { kNone, kOne, kTwo, kThree };
+    enum Long { kLong = 1ll << 40 };
+    enum Signed { kBelow = -1, kAbove = 2 };
+    Few few : 2;
+    Signed with : 3;
+    Few next : 2;
+    Long wide : 41;
+    Few plain;
+    Long eight;
+};
+using H = Held<int>;
+int bits(H* h) { return h->few + h->next * 10 + h->with * 100; }
+bool is_three(H* h) { return h->few == H::kThree; }
+int chosen(H* h) {
+    switch (h->few) {
+        case H::kThree: return 7;
+        default: return 1;
+    }
+}
+long long longer(H::Few f) { return f; }
+long long longer_sum(H::Few f, long long x) { return x + f; }
+unsigned long long longer_still(H::Few f, unsigned long long x) { return f * x; }
+double floating(H::Few f) { return f; }
+double floating_sum(H::Few f, double x) { return x + f; }
+double floating_choice(H::Few f, bool c) { return c ? f : 2.5; }
+bool below(H::Few a, H::Few b) { return a < b; }
+bool below_zero(H::Few a) { return a < 0; }
+int halved(H::Few a) { return a / 2 + a % 3; }
+int shifted(H::Few a, int by) { return a >> by; }
+long long halved_long(H::Long a) { return a / 2; }
+double floating_long(H::Long a) { return a; }
+long long wide(H* h) { return h->wide; }
+int which(int) { return 1; }
+int which(unsigned) { return 2; }
+int which(long long) { return 3; }
+int which(unsigned long long) { return 4; }
+int which_of(H* h) { return which(h->plain) + 10 * which(h->eight) + 100 * which(H::kBelow) + 1000 * which(h->few); }
+int only(unsigned) { return 5; }
+int only(double) { return 6; }
+template <typename T> int sum_of() {
+    constexpr int less = Held<T>::kOne - 2;
+    static_assert(less < 0);
+    return less;
+}
+int run() {
+    H h{};
+    h.few = H::kThree;
+    h.next = H::kTwo;
+    h.with = H::kBelow;
+    h.wide = H::kLong;
+    h.plain = static_cast<H::Few>(-1);
+    int bad = 0;
+    if (bits(&h) != 3 + 20 - 100) bad |= 1;
+    if (!is_three(&h) || chosen(&h) != 7) bad |= 2;
+    if (longer(h.plain) != 0xffffffffll || longer_sum(h.plain, 1) != 0x100000000ll || longer_still(h.plain, 2) != 0x1fffffffeull) bad |= 4;
+    if (floating(h.plain) != 4294967295.0 || floating_sum(h.plain, 1) != 0 || floating_choice(h.plain, true) != -1) bad |= 8;
+    if (!below(h.plain, H::kOne) || !below_zero(h.plain) || halved(h.plain) != -1 || shifted(h.plain, 1) != -1) bad |= 16;
+    if (halved_long(H::kLong) != 1ll << 39 || floating_long(H::kLong) != 1099511627776.0 || wide(&h) != 1ll << 40) bad |= 32;
+    if (which_of(&h) != 1131 || sum_of<char>() != -1) bad |= 64;
+    return bad;
+}

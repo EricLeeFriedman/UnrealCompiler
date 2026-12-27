@@ -370,6 +370,8 @@ enum : u8 {
     kFactNoUniqueAddress = 1 << 2,  // Field: [[msvc::no_unique_address]]
     kFactOverrideUnknown = 1 << 3,  // Function: what it overrides could not be decided
     kFactAlignUnknown = 1 << 4,     // Field: it has an alignas that could not be evaluated: `why`
+    kFactUnsignedValue = 1 << 5,    // Enumerator: `value` is not negative, whatever its highest bit
+    kFactSignedNumbers = 1 << 6,    // Enum: of an unsigned type, but its numbers are of the signed one, which holds its values: enum_number_type
 };
 
 // What sema knows about a declaration, or about a declaration in an instance.
@@ -579,6 +581,7 @@ enum class DiagCode : u16 {
     CaseOutsideSwitch,
     TypeTraitArguments,  // "__is_same(T)"
     UndeclaredLabel,
+    UsingNotABase,  // "using U::x;" in a class U is no base of
     UnqualifiedUsing,  // "using name;"
     TemplateTooDeep,   // "template <int I> struct A { using type = typename A<I - 1>::type; };" with no end to it
     LabelRedefined,
@@ -755,8 +758,11 @@ enum class DiagCode : u16 {
     TemplateDefaultRepeated,
     TemplateParamsDiffer,
     TemplateKindRedeclared,
+    TemplateArgumentsNeeded,
     PartialDefaultArgument,
     PartialParameterUnused,
+    PartialArgumentDependentType,
+    UsingRepeated,
     FunctionPartialSpecialization,
     InstantiationUndefined,
     MemberWithoutTemplateArguments,
@@ -765,6 +771,8 @@ enum class DiagCode : u16 {
     DeletedNotFirst,
     DestructorName,
     DeletedOverride,
+    DefaultedForm,
+    EnumeratorAndMember,
     NarrowingConversion,
     ExplicitInCopyList,  // "T x = {1};" where the constructor chosen is explicit
     TooManyInitializers,
@@ -832,6 +840,8 @@ constexpr u32 kClassWordsPackedAsked = 1;
 constexpr u32 kClassWordsPacked = 2;     // says "__attribute__((packed))" (says_packed)
 constexpr u32 kClassWordsAccessAsked = 4;
 constexpr u32 kClassWordsOneAccess = 8;  // its fields are all of one access (fields_same_access)
+constexpr u32 kClassWordsWideAsked = 16;
+constexpr u32 kClassWordsWide = 32;      // an enumeration: a value of it may need more bits than an int's (enum_may_be_wide)
 
 // What is known about an expression. `type` is 0 if it is not known.
 struct Expr {
@@ -889,6 +899,16 @@ struct Expr {
 };
 UC_ASSERT_PLAIN_DATA(Expr);
 
+// Whether a class may have a friend among what a piece of code is written in, as last asked.
+struct FriendAnswer {
+    u32 cls;      // the class's definition
+    u32 from[3];  // the first declarations the code is in: the others follow from them
+    u32 count;
+    u32 answer;   // 0: not asked; else 1 (no) or 2 (it may), and 4 where that was a guess
+};
+UC_ASSERT_PLAIN_DATA(FriendAnswer);
+constexpr u32 kFriendAnswers = 256;
+
 // Where the object is made that takes the default initializer of `member` (0 for none): what "__builtin_LINE()" there is.
 struct DefaultSite {
     u32 member;
@@ -902,6 +922,7 @@ struct Sema {
     Arena arena;
     Arena scratch;                // for what lives during one call; nothing in `arena` grows into it
     bool unsure;                  // an answer in this file is a guess that clang may not share: no static_assert that needs more than plain numbers is said to be false
+    FriendAnswer friend_answers[kFriendAnswers];  // by class and code
     bool asked_early;             // that static_assert asks about a class that is defined after it
     u32 assert_at;                // the first token of the static_assert that is looked at, 0 for none
     bool print_limited;           // a type's name is being printed: print_budget more types in it, then nothing
@@ -978,6 +999,7 @@ struct Sema {
     Entity returns_deducing[kMaxReturnsDeducing];
     u32 returns_deducing_count;
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
+    u32 warnings_only;  // the walk for the warnings of an instance, whose errors the reading of its body has said
     u32 returns_asked;                  // not 0 while a body is typed only to know what its function returns (deduced_return): what it calls is
                                         //   not used by that, as debug information asks of functions that nothing calls
     u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to
@@ -1163,7 +1185,7 @@ struct Sema {
     Array<u32> param_needs;       // by declaration: what a call of the function must be given, once asked for (required_params)
     HashMap<u32, u32> local_numbers;  // a class in a function no other object file defines, or in a lambda, to its number
                                       //   among those of its name there (put_local_home)
-    HashMap<u32, u32> class_words;  // a class definition to what its tokens say, kClassWords..., once asked for
+    HashMap<u32, u32> class_words;  // a class or enumeration to what its tokens say, kClassWords..., once asked for
     HashMap<u32, u32> destroyed;    // a canonical class type to whether ending an object of it runs a destructor
                                     //   (needs_destruction in ir_emit.cpp): 1 no, 2 yes
     HashMap<u64, u32> own_specials[5];  // a class definition | instance << 32 to own_special's answer in ir_emit.cpp,

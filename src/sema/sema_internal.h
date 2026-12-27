@@ -77,6 +77,10 @@ u32 tag_definition(Sema* s, u32 decl);
 // program writes for that instance alone ("template <> enum class A<char>::E : int { a };"), else the general one.
 u32 enum_definition_in(Sema* s, u32 decl, u32 inst);
 u32 enumerator_for_instance(Sema* s, u32 found, u32 inst);
+QualType instance_enum_type(Sema* s, u32 decl, u32 inst);
+QualType enum_number_type(Sema* s, u32 decl, u32 inst);
+bool enum_type_is_fixed(Sema* s, u32 decl, u32 inst);
+bool says_packed(Sema* s, u32 def);
 QualType member_class_type(Sema* s, u32 cls, u32 inst);
 u32 specialized_member_class(Sema* s, u32 cls, u32 inst);
 QualType enumerator_type(Sema* s, u32 enumeration, u32 inst);
@@ -394,6 +398,8 @@ inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
 void check_instance_mistakes(Sema* s, u32 decl, u32 inst);
+// Whether a value of type `type` is a number, an enumeration's, a pointer or an object: one that a function returning void cannot return.
+bool is_scalar_value(Sema* s, QualType type);
 void check_hidden_virtual(Sema* s, u32 decl);
 void check_initializer_moves(Sema* s, u32 decl);
 void check_const_variable_given_value(Sema* s, u32 decl);
@@ -1849,6 +1855,8 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
 u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
 // The same of "delete object", which takes whichever pointer the class converts to: it converts to more than one, [conv]/5.
 bool class_conversion_several(Sema* s, const Expr& object);
+// Whether the class certainly has no conversion function that "delete" can use, so that no object of it converts to a pointer.
+bool class_converts_to_nothing(Sema* s, const Type& c);
 // The same of "switch (object)", which takes whichever integer or enumeration the class converts to.
 bool class_conversion_several_integers(Sema* s, const Expr& object);
 // Whether the class of `object` has certainly no conversion function to the enumeration `to`.
@@ -1898,6 +1906,7 @@ bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
 // Whether the function chosen takes a by-value parameter of a class that the lvalue given cannot be copied to.
 bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc, u32 user);
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
+bool class_copy_never_made(Sema* s, u32 decl, u32 inst, bool assign, u32 depth);
 // Whether the lvalue `arg` of the class `cls`, not const, makes another by the "C(C&)" the class is given, where its "C(const C&)" is deleted
 // or not there: a member or base takes no const object, and another's constructor template takes this one.
 bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg);

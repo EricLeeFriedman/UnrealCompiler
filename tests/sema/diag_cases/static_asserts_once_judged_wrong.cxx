@@ -187,3 +187,82 @@ static_assert(__is_nothrow_constructible(D) && __is_nothrow_constructible(D, con
 static_assert(__is_nothrow_constructible(Holds) && !__is_nothrow_constructible(Ends) && !noexcept(Ends()));
 static_assert(!noexcept(static_cast<D*>(nullptr)->~D()));
 }  // namespace trivial_destructors_that_may_throw
+namespace inherited_constructors {
+struct Throws {
+    Throws() noexcept(false);
+};
+struct Base {
+    Base(int) noexcept;
+    template <typename T> Base(T*) noexcept;
+};
+struct Member : Base {
+    using Base::Base;
+    Throws t;
+};
+struct Beside : Throws, Base {
+    using Base::Base;
+};
+int number();
+struct Given : Base {
+    using Base::Base;
+    int n = number();
+};
+struct Further : Given {
+    using Given::Given;
+};
+struct Quiet : Base {
+    using Base::Base;
+    int n = 1;
+    Throws* p;
+};
+static_assert(!noexcept(Member(1)) && !noexcept(Member(static_cast<int*>(nullptr))) && !__is_nothrow_constructible(Member, int));
+static_assert(!noexcept(Beside(1)) && !noexcept(Given(1)) && !noexcept(Further(1)));
+static_assert(noexcept(Quiet(1)) && noexcept(Quiet{1}) && __is_nothrow_constructible(Quiet, int*));
+}  // namespace inherited_constructors
+namespace enumerations_of_templates {
+template <typename A, typename B> constexpr bool same = false;
+template <typename A> constexpr bool same<A, A> = true;
+template <typename T> struct X {
+    enum Plain { kPlain };
+    enum Negative { kNegative = -1 };
+    enum Large { kLarge = 0x80000000 };
+    enum __attribute__((packed)) Packed { kPacked = 256 };
+};
+enum Outside { kOutside = 0x80000000 };
+static_assert(same<__underlying_type(X<int>::Plain), unsigned> && same<decltype(+X<int>::kPlain), int>);
+static_assert(same<__underlying_type(X<int>::Negative), int> && same<__underlying_type(Outside), int>);
+static_assert(same<decltype(+X<int>::kLarge), unsigned> && X<int>::kLarge > 0 && kOutside < 0);
+static_assert(same<__underlying_type(X<int>::Packed), unsigned short> && same<decltype(+X<int>::kPacked), int>);
+}  // namespace enumerations_of_templates
+namespace members_without_an_object {
+struct Has { constexpr void f() const {} static constexpr void g() {} };
+struct Further : Has {};
+struct Beside : Has {};
+struct Unrelated {
+    template <typename U> constexpr int m() const { return requires { U::f(); } + 2 * requires { U::g(); }; }
+};
+struct Derived : Beside {
+    template <typename U> constexpr int m() const { return requires { U::f(); } + 2 * requires { U::g(); }; }
+};
+template <typename T> struct Of {
+    constexpr bool m() const { return requires { T::f(); }; }
+};
+template <typename T> struct From : T {
+    constexpr bool m() const { return requires { T::f(); }; }
+    struct Inside { constexpr bool m() const { return requires { T::f(); }; } };
+};
+static_assert(Unrelated{}.m<Has>() == 2 && Derived{}.m<Has>() == 3 && Derived{}.m<Beside>() == 3);
+static_assert(Derived{}.m<Further>() == 2);
+static_assert(!Of<Has>{}.m() && From<Has>{}.m() && !From<Has>::Inside{}.m());
+}  // namespace members_without_an_object
+namespace hidden_bases_to_be_moved_from {
+struct B {};
+struct D : private B {};
+struct One : B {};
+struct Two : B {};
+struct Both : One, Two {};
+template <typename From, typename To> concept Casts = requires(From& d) { static_cast<To>(d); };
+static_assert(Casts<D, B&&> && Casts<D, const B&&> && !Casts<D, B&> && !Casts<B, D&&>);
+static_assert(Casts<Both, B&&> && !Casts<Both, B&> && !Casts<B, Both&&>);
+void moved(D& d) { static_cast<B&&>(d); }
+}  // namespace hidden_bases_to_be_moved_from

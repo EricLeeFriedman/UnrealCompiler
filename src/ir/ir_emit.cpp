@@ -121,6 +121,7 @@ struct Scalar {
     bool is_signed;  // kInt, and a kVector's or kComplex's elements if they are integers
     u16 lanes;       // kVector: how many elements
     bool lane_float; // kVector and kComplex: the elements are floating
+    bool signed_number; // kInt, not signed: of an enumeration whose values a signed one holds, and promoted to that
 };
 UC_ASSERT_PLAIN_DATA(Scalar);
 
@@ -1084,7 +1085,9 @@ Scalar scalar_of(Sema* s, QualType type) {
             u32 def = enum_definition_in(s, c.a, c.d);
             QualType under = decl_type(s, def != 0 ? def : c.a, c.d);
             if (under == 0 || is_unresolved(s, under) || canonical_type(s, under).kind != TypeKind::Builtin) return none;
-            return scalar_of(s, under);
+            Scalar held = scalar_of(s, under);
+            held.signed_number = c.d != 0 && enum_number_type(s, def != 0 ? def : c.a, c.d) != under;
+            return held;
         }
         case TypeKind::Builtin:
             switch (c.builtin) {
@@ -6328,7 +6331,15 @@ Val arrow_object(Emit* e, u32 node) {
 Scalar promoted(Scalar sc) {
     if (sc.kind == kInt && sc.lanes == 1) return sc;  // (a _BitInt keeps its width)
     if (sc.kind == kBool || (sc.kind == kInt && sc.bits < 32)) return Scalar{kInt, 32, true};
+    if (sc.signed_number) return Scalar{kInt, sc.bits, true};
     return sc;
+}
+
+// An operand `v` that arithmetic takes as `to`: one of an enumeration held unsigned, but promoted to a signed type, is made a floating number
+// or an offset from that, and a longer integer from its own type, as clang makes one cast of the two.
+Val as_operand(Val v, const Scalar& to) {
+    if (v.scalar.signed_number && !v.is_lvalue && to.kind != kInt) v.scalar = promoted(v.scalar);
+    return v;
 }
 
 // The usual arithmetic conversions: the type two operands of a binary operator share.
@@ -6662,7 +6673,7 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
             named = true;
             u64 name_at = arena_pos(&s->scratch);
             Str name = body_function_name(&e->typer, node, t, &s->scratch);
-            if (name.len == 0) return fail(e, "a function's name where it is not known");
+            if (name.data == nullptr) return fail(e, "a function's name where it is not known");  // (empty at top level)
             for (u64 i = 0; i < name.len; ++i) push_units(e->scratch, static_cast<u8>(name.data[i]), unit, true);
             arena_reset_to(&s->scratch, name_at);
             continue;
@@ -10751,6 +10762,8 @@ Str complex_equal(Emit* e, Tok op, Val a, Val b) {
 Str binary_arithmetic(Emit* e, Tok op, Val a, Val b, Scalar* result) {
     if (e->why != nullptr) return Str{};
     if (a.scalar.kind == kPointer || b.scalar.kind == kPointer) {
+        a = as_operand(a, Scalar{kPointer, 64, false});
+        b = as_operand(b, Scalar{kPointer, 64, false});
         *result = Scalar{kPointer, 64, false};
         if (op == Tok::Plus && a.scalar.kind == kPointer && b.scalar.kind != kPointer) return pointer_add(e, a, b, false);
         if (op == Tok::Plus && b.scalar.kind == kPointer && a.scalar.kind != kPointer) return pointer_add(e, b, a, false);
@@ -10810,8 +10823,8 @@ Str binary_arithmetic(Emit* e, Tok op, Val a, Val b, Scalar* result) {
     }
     Scalar sc = common_scalar(a.scalar, b.scalar);
     *result = sc;
-    Str x = to_scalar(e, a, sc, false);
-    Str y = to_scalar(e, b, sc, false);
+    Str x = to_scalar(e, as_operand(a, sc), sc, false);
+    Str y = to_scalar(e, as_operand(b, sc), sc, false);
     return arithmetic(e, op, sc, x, y);
 }
 
@@ -10862,8 +10875,8 @@ Val comparison(Emit* e, Tok op, Val a, Val b, QualType type) {
     } else {
         sc = common_scalar(a.scalar, b.scalar);
     }
-    Str x = to_scalar(e, a, sc, false);
-    Str y = to_scalar(e, b, sc, false);
+    Str x = to_scalar(e, as_operand(a, sc), sc, false);
+    Str y = to_scalar(e, as_operand(b, sc), sc, false);
     if (e->why != nullptr) return Val{};
     const char* how = nullptr;
     bool fl = sc.kind == kFloat;
@@ -12685,7 +12698,7 @@ Val conditional_made(Emit* e, u32 node, Str into) {
                 // : Base": moved to its base's part.)
                 values[i] = convert(e, v, typed.type & ~kQualMask, false).text;
             } else if (e->why == nullptr && sc.kind != kVoid) {
-                values[i] = to_scalar(e, v, sc, false);
+                values[i] = to_scalar(e, as_operand(v, sc), sc, false);
             }
         }
         if (e->why != nullptr) return Val{};
@@ -17169,10 +17182,8 @@ static void give_back_if_thrown(Emit* e, QualType made, bool is_array, bool glob
     Str args = {};
     const Type ft = canonical_type(s, decl_type(s, by.decl, by.inst));
     if (allocator != 0) {
-        // (The arguments the allocation function was called with after the size, as they are in that call.)
-        for (u32 k = 1; k < ft.c; ++k) {
-            if (canonical_type(s, s->type_lists.data[ft.b + k]).kind == TypeKind::Record) return;  // (an object by value was its to end)
-        }
+        // (The arguments the allocation function was called with after the size, as they are in that call: an object passed by value is
+        // the same one, though the allocation function has ended it, as clang has it.)
         const char* text = reinterpret_cast<const char*>(e->out->base);
         u64 end = arena_pos(e->out);
         u64 line = 0;

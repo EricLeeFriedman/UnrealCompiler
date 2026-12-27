@@ -3070,7 +3070,8 @@ static Answer chosen_constructor(Sema* s, const OverloadResult& r, bool outside)
 
 // Whether a class (t0, its element `element` if an array) is value-initialized, "T()", for the
 // constructible traits (`trait` which of them).
-static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth);
+static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, QualType left_out = 0);
+static int made_without_throwing(Sema* s, QualType made, u32 fn, u32 inst);
 static bool defaulted_may_throw(Sema* s, QualType type, QualType from, u32 name);
 
 static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait trait, Why* why, bool outside);
@@ -3260,7 +3261,7 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
                 if (trait == Trait::IsTriviallyConstructible) {
                     result = Answer::No;
                 } else if (trait == Trait::IsNothrowConstructible) {
-                    int no_throw = nothrow_in(s, r.decl, r.inst);
+                    int no_throw = made_without_throwing(s, t0, r.decl, r.inst);
                     if (no_throw >= 0) result = answer(no_throw == 1);
                 }
             }
@@ -3338,6 +3339,33 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
     if (result == Answer::Unknown && trait != Trait::IsConstructible && !(facts & kClassUnknown) && (facts & (kClassDeletedDefault | kClassReferenceOrConst))) {
         // (Neither trivially nor without throwing where not at all.)
         if (class_value_init(s, t0, element, Trait::IsConstructible, why, outside) == Answer::No) result = Answer::No;
+    }
+    return result;
+}
+
+// Whether constructor `fn` (in `inst`) makes an object of class `made` without throwing, 1 or 0, or -1 where that is not known. One that is
+// inherited makes the base it is of, and the other bases and the members of each class on the way as a default constructor
+// would, [class.inhctor.init]: it throws where one of those does.
+static int made_without_throwing(Sema* s, QualType made, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    const int declared = nothrow_in(s, fn, inst);
+    const Decl& d = p->decls.data[fn];
+    if (declared != 1 || d.name != kNameConstructor || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return declared;
+    const u32 home = tag_key(s, p->scopes.data[d.scope].owner);
+    made = canonical(s, made) & ~kQualMask;
+    if (canonical_type(s, made).kind != TypeKind::Record || canonical_type(s, made).a == home) return declared;
+    QualType path[8] = {};
+    const u32 length = inherited_constructor_path(s, made, home, inst, path, 8);
+    u32 facts = 0;
+    Why why = Why::None;
+    // (A virtual base further up is made by the class too: not looked for.)
+    int result = class_facts(s, canonical_type(s, made).a, canonical_type(s, made).d, &facts, &why, 0) && !(facts & kClassVirtualBases) ? 1 : -1;
+    for (u32 i = 0; i < length; ++i) {
+        const Type c = canonical_type(s, made);
+        const Answer rest = implicit_default_nothrow(s, c.a, c.d, 0, canonical(s, path[i]) & ~kQualMask);
+        if (rest == Answer::No) return 0;
+        if (rest == Answer::Unknown) result = -1;
+        made = path[i];
     }
     return result;
 }
@@ -3613,7 +3641,8 @@ static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, bool
 // Whether the default constructor a class is given (it declares no constructor) throws nothing:
 // where each base and member is made without throwing, and each default member initializer is
 // a constant.
-static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
+// (`left_out`: a base of the class that is made another way.)
+static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, QualType left_out) {
     const Parser* p = s->p;
     u32 def = 0;
     u32 env = 0;
@@ -3632,6 +3661,7 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
             u32 field = 0;
             if (i < base_count) {
                 type = type_record(s, bases[i].decl, bases[i].inst);
+                if (type != 0 && canonical(s, type) == left_out) break;
             } else {
                 while (c != 0 && p->decls.data[c].kind != DeclKind::Field) c = p->decls.data[c].next;
                 if (c == 0) break;
@@ -4348,6 +4378,107 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
 
 // Whether the copy constructor a class does not declare is certainly deleted (it declares a move and no copy, or
 // something it holds cannot be copied).
+// Which copy constructors and copy assignments class `def` declares, as bits 1 (constructor) and 2 (assignment): those any class
+// may call, and in `hidden` those that are private (or, but `as_base`, protected).
+static u32 declared_copies(Sema* s, u32 def, bool as_base, u32* hidden) {
+    const Parser* p = s->p;
+    u32 open = 0;
+    *hidden = 0;
+    for (u32 m = p->decls.data[def].first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl& member = p->decls.data[m];
+        const bool assigns = member.name == kNameOperatorTok + static_cast<u32>(Tok::Equal);
+        if (member.kind != DeclKind::Function || (member.flags & kDeclFriend) || (member.name != kNameConstructor && !assigns)) continue;
+        // (One parameter of the class, by value or "&". Told by the tokens: reading the type could make instances.)
+        u32 param = 0;
+        u32 count = 0;
+        for (u32 c = member.first_child; c != 0; c = p->decls.data[c].next) {
+            if (p->decls.data[c].kind != DeclKind::Param) continue;
+            param = c;
+            ++count;
+        }
+        const DeclSyntax* x = count == 1 ? syntax_or_null(s, param) : nullptr;
+        if (x == nullptr) continue;
+        bool named = false;
+        bool other = false;
+        for (u32 t = x->spec_first; t < x->decl_end; ++t) {
+            const PpToken& at = tok_at(s, t);
+            named = named || (at.kind == Tok::Identifier && at.ident == p->decls.data[def].name);
+            // (Nor "C* parent" or "Handle<C>", which are other types.)
+            other = other || at.kind == Tok::AmpAmp || at.kind == Tok::Star || at.kind == Tok::LParen || at.kind == Tok::LSquare || (at.kind == Tok::Less && !named);
+        }
+        if (!named || other) continue;
+        const u32 access = member.reserved & kDeclAccessMask;
+        const u32 bit = assigns ? 2u : 1u;
+        if (access == kDeclPrivate || (access == kDeclProtected && !as_base)) *hidden |= bit;
+        else open |= bit;
+    }
+    return open;
+}
+
+// Whether class `cls` writes "volatile": it may have a copy constructor or assignment that takes a volatile object.
+static bool class_mentions_volatile(Sema* s, u32 def) {
+    const DeclSyntax* x = syntax_or_null(s, def);
+    if (x == nullptr) return true;
+    for (u32 t = x->spec_end; t < x->decl_end; ++t) {
+        if (kw_at(s, t) == Kw::volatile_) return true;
+    }
+    return false;
+}
+
+// Whether the copy constructor (or, `assign`, copy assignment) that class (`decl`, `inst`) is given cannot be made: the class
+// declares none, and a base or member declares only ones it may not call, or a member is volatile, which "const T&" does not take.
+// What the errors are told from; no trait asks this. Not of a template's instance or a union.
+bool class_copy_never_made(Sema* s, u32 decl, u32 inst, bool assign, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (inst != 0 || depth > 8 || !class_pattern(s, decl, inst, &def, &env, &why)) return false;
+    const Decl& d = p->decls.data[def];
+    if ((d.flags & (kDeclUnion | kDeclTemplated | kDeclSpecialization | kDeclLambda)) || d.name == 0) return false;
+    const u32 bit = assign ? 2u : 1u;
+    u32 hidden = 0;
+    if ((declared_copies(s, def, false, &hidden) | hidden) & bit) return false;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    Entity parts[32] = {};
+    bool volatiles[32] = {};
+    u32 n = 0;
+    for (u32 i = 0; i < count && n < 32; ++i) {
+        if (bases[i].decl == 0) continue;
+        parts[n] = Entity{bases[i].decl, bases[i].inst};
+        volatiles[n++] = false;
+    }
+    const u32 base_parts = n;
+    for (u32 m = d.first_child; m != 0 && n < 32; m = p->decls.data[m].next) {
+        if (p->decls.data[m].kind != DeclKind::Field) continue;
+        QualType type = decl_type(s, m, env);
+        bool none = false;
+        for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array && steps < 16; ++steps) {
+            const Type a = canonical_type(s, type);
+            none = none || (a.b == 0 && !(a.flags & kTypeIncomplete));
+            type = a.a;
+        }
+        if (type == 0 || is_unresolved(s, type) || none) continue;
+        const Type t = canonical_type(s, type);
+        if (t.kind != TypeKind::Record) continue;
+        parts[n] = Entity{t.a, t.d};
+        volatiles[n++] = (qt_quals(canonical(s, type)) & kQualVolatile) != 0;
+    }
+    for (u32 i = 0; i < n; ++i) {
+        u32 part = 0;
+        u32 part_env = 0;
+        if (parts[i].inst != 0 || !class_pattern(s, parts[i].decl, parts[i].inst, &part, &part_env, &why) || part == def || p->decls.data[part].name == 0) continue;
+        u32 part_hidden = 0;
+        const u32 open = declared_copies(s, part, i < base_parts, &part_hidden);
+        if ((part_hidden & ~open & bit) && !class_may_use(s, parts[i], def)) return true;
+        if (volatiles[i] && !class_mentions_volatile(s, part)) return true;
+        if (class_copy_never_made(s, parts[i].decl, parts[i].inst, assign, depth + 1)) return true;
+    }
+    return false;
+}
+
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst) { return implicit_copy_deleted(s, decl, inst); }
 
 int class_constructible_from(Sema* s, QualType cls, const Expr& arg) {
@@ -5637,7 +5768,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 if (usable == Answer::Yes && trait == Trait::IsConstructible) result = Answer::Yes;
                 if (usable != Answer::Yes) break;
                 if (chosen.kind == Overload::Chosen && trait == Trait::IsNothrowConstructible && chosen.decl != 0) {
-                    int no_throw = nothrow_in(s, chosen.decl, chosen.inst);
+                    int no_throw = made_without_throwing(s, t0, chosen.decl, chosen.inst);
                     if (no_throw == 0) result = Answer::No;
                     // (Destructors do not throw unless declared to.)
                     if (no_throw == 1) result = Answer::Yes;
@@ -5765,7 +5896,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                             // (one the class does not declare is not followed here, but for the
                             // copy it is given from a const object of itself, which throws where
                             // a member's or base's copy may).
-                            int no_throw = chosen.kind == Overload::Chosen && chosen.decl != 0 ? nothrow_in(s, chosen.decl, chosen.inst) : -1;
+                            int no_throw = chosen.kind == Overload::Chosen && chosen.decl != 0 ? made_without_throwing(s, t0, chosen.decl, chosen.inst) : -1;
                             // (Made by the other class's conversion function: the object is the
                             // function's result itself, nothing is copied or moved, so it throws
                             // as that function is declared, "strong_ordering::operator

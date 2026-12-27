@@ -1,0 +1,107 @@
+// The operator delete that matches a placement operator new taking objects by value: called with the same objects when the constructor throws.
+typedef decltype(sizeof 0) size_t;
+namespace std {
+enum class align_val_t : size_t {};
+}
+alignas(64) char memory[1024];
+unsigned log = 0;
+void note(int what) { log = log * 31 + unsigned(what); }
+struct Small {
+    int k;
+};
+struct Large {
+    int k[8];
+};
+struct Counted {
+    int k;
+    Counted(int k) : k(k) {}
+    Counted(const Counted& other) : k(other.k + 1) { note(1); }
+    ~Counted() { note(2); }
+};
+#define PAIRS(A, value)                                                              \
+    void* operator new(size_t, A a) {                                                \
+        note(3);                                                                     \
+        return memory;                                                               \
+    }                                                                                \
+    void operator delete(void*, A a) { note(value); }                                \
+    void* operator new(size_t, std::align_val_t, A a) {                              \
+        note(5);                                                                     \
+        return memory;                                                               \
+    }                                                                                \
+    void operator delete(void*, std::align_val_t at, A a) { note(value + int(at)); } \
+    void* operator new[](size_t, A a) {                                              \
+        note(6);                                                                     \
+        return memory;                                                               \
+    }                                                                                \
+    void operator delete[](void*, A a) { note(value * 2); }
+PAIRS(Small, a.k)
+PAIRS(Large, a.k[7])
+PAIRS(Counted, a.k)
+void* operator new(size_t, Small, Large) { return memory; }
+void operator delete(void*, Small a, Large b) { note(a.k * b.k[7]); }
+struct Throws {
+    int v;
+    Throws() { throw 1; }
+    Throws(int v) : v(v) {
+        if (v == 3) throw 1;
+    }
+};
+struct alignas(64) Aligned {
+    int v;
+    Aligned() { throw 1; }
+    Aligned(int v) : v(v) {
+        if (v == 3) throw 1;
+    }
+};
+struct Own {
+    Own(int) { throw 1; }
+    static void* operator new(size_t, Small, Counted) { return memory; }
+    static void operator delete(void*, Small a, Counted b) { note(a.k * b.k); }
+};
+template <class T, class... A>
+void attempt(A... a) {
+    try {
+        new (a...) T(3);
+    } catch (int) {
+        note(7);
+    }
+    try {
+        new (a...) T[2];
+    } catch (int) {
+        note(8);
+    }
+}
+template <class T>
+unsigned all() {
+    log = 0;
+    const Small small{5};
+    const Large large{{1, 2, 3, 4, 5, 6, 7, 8}};
+    attempt<T>(small);
+    attempt<T>(large);
+    attempt<T>(Counted(10));
+    try {
+        new (Counted(4)) T(3);
+    } catch (int) {
+        note(9);
+    }
+    try {
+        new (small, large) T(3);
+    } catch (int) {
+        note(10);
+    }
+    new (small) T(2);
+    return log;
+}
+int run() {
+    int wrong = 0;
+    if (all<Throws>() != 1504507117u) wrong |= 1;
+    if (all<Aligned>() != 2065171439u) wrong |= 2;
+    log = 0;
+    try {
+        new (Small{3}, Counted(6)) Own(1);
+    } catch (int) {
+        note(11);
+    }
+    if (log != 76953u) wrong |= 4;
+    return wrong;
+}

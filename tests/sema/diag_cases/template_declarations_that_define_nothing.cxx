@@ -16,3 +16,4 @@ namespace ok_d3 { template<class T> void f(T); template<> void f(int) {} templat
 namespace ok_d4 { template<class T> void f(T) {} template<class T> void f(T*); template void f(int); }
 namespace ok_d5 { namespace N { template<class T> void f(T); } template<class T> void N::f(T) {} namespace N { template void f(int); } }
 namespace ok_d6 { struct S { long a; } s; template<int, class> S foo(S); template<> S foo<0, long>(S) { return s; } template S foo<0, long>(S); }
+namespace ok_d7 { template<class> void f() = delete; template void f<int>(); }

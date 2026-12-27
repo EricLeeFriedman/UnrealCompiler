@@ -11209,7 +11209,9 @@ static void check_instantiated_undefined(Sema* s, u32 decl) {
             if (steps == 64 || (o.scope == homes[i] && o.kind == DeclKind::UsingDecl)) return;
             if (o.scope != homes[i] || o.kind != DeclKind::FunctionTemplate || o.target == 0) continue;
             const Decl& fn = p->decls.data[o.target];
-            if (fn.init != 0 || (fn.flags & kDeclDefinition)) return;
+            const DeclSyntax* written = syntax_or_null(s, o.target);
+            // ("= delete" defines it too.)
+            if (fn.init != 0 || (fn.flags & kDeclDefinition) || (written != nullptr && (written->extra & kSyntaxDeleted))) return;
             ++templates;
         }
     }

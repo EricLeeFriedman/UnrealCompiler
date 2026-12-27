@@ -975,6 +975,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     u32 key_tok = p->pos;
     bool is_union = at_kw(p, Kw::union_);
     bool is_class = at_kw(p, Kw::class_);
+    const bool is_struct = at_kw(p, Kw::struct_);
     bump(p);
     skip_attributes(p);
     // "struct __single_inheritance S": the model of this class's member pointers (MSVC).
@@ -1042,6 +1043,8 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         // A friend names a class declared before without declaring it again.
         if (ds->is_friend && found != 0 && p->head_count == 0) declares = false;
         if (elaborated && !declares && !qualified) note_name_rivals(p, n.name, tok, found, 0, NameFilter::Tag);
+        const bool keyed = (is_class || is_struct) && !has_args && p->tentative == 0;
+        if (keyed && !declares && found != 0) p->tag_uses.push(TagUse{key_tok, found, 0});
         if (!declares || p->tentative != 0) return true;
         p->parent = outer.parent;
         // "void f(class U* u)" declares U next to f, not among f's parameters.
@@ -1086,6 +1089,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         claim_set_owner(p, c, cls);
         if (found == 0) ds->type_decl = c.is_template ? p->decls.data[cls].parent : cls;
         if (model_bits != 0) syntax_of(p, cls)->extra |= model_bits;
+        if (keyed && !(p->decls.data[cls].flags & kDeclSpecialization)) p->tag_uses.push(TagUse{key_tok, cls, 2});
         p->parent = my_parent;
         p->orphans = my_orphans;
         return true;
@@ -1245,6 +1249,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         DeclSyntax* syntax = syntax_of(p, cls);
         syntax->spec_first = key_tok;
         syntax->spec_end = brace_tok;
+        if ((is_class || is_struct) && !(p->decls.data[cls].flags & kDeclSpecialization)) p->tag_uses.push(TagUse{key_tok, qualified && found != 0 ? found : cls, 1});
         syntax->decl_end = p->pos;
         if (is_final) syntax->extra |= kSyntaxFinal;
         syntax->extra |= model_bits;

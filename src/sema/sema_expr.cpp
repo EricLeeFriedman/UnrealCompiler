@@ -33216,6 +33216,63 @@ static Checked decls_to_check(Sema* s, Arena* arena) {
     return Checked{decls.slice(), here};
 }
 
+// The class a "class X" or "struct X" is of: its template's declaration if it is one's, and the first of its declarations.
+static u32 tagged_class(const Parser* p, u32 decl) {
+    const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::Class && (d.flags & kDeclTemplated) && d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::ClassTemplate) decl = d.parent;
+    u32 first = decl;
+    for (u32 x = p->decls.data[decl].prev_named; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].kind == p->decls.data[decl].kind && !(p->decls.data[x].flags & kDeclSpecialization)) first = x;
+    }
+    return first;
+}
+
+static bool written_struct(const Parser* p, u32 tok) { return tok < p->toks.count && kw_of(p->toks.data[tok]) == Kw::struct_; }
+
+// -Wmismatched-tags: a class written "class" in one place and "struct" in another. Each is held against the one with the body, or
+// where there is none against the first. (Of the ones before the body, the body is told once.)
+static void check_mismatched_tags(Sema* s) {
+    const Parser* p = s->p;
+    Temp temp = temp_begin(&s->scratch);
+    struct Seen {
+        u32 body;    // one past the "class" or "struct" of the one with the body
+        u32 last;    // ... and of that of the one before, of those ahead of the body
+        u32 before;  // how those ahead of the body are written: 1 "struct", 2 "class"
+    };
+    HashMap<u32, Seen> classes = {};
+    classes.init(&s->scratch, 64);
+    for (const TagUse& use : p->tag_uses) {
+        bool added = false;
+        if (use.defines == 1 && use.decl != 0 && use.decl < p->decls.count) classes.find_or_add(tagged_class(p, use.decl), Seen{}, &added)->body = use.tok + 1;
+    }
+    for (const TagUse& use : p->tag_uses) {
+        if (use.decl == 0 || use.decl >= p->decls.count) continue;
+        bool added = false;
+        Seen* seen = classes.find_or_add(tagged_class(p, use.decl), Seen{}, &added);
+        const bool is_struct = written_struct(p, use.tok);
+        u32 body = seen->body;
+        // (A body in a precompiled header.)
+        if (body == 0 && (p->decls.data[use.decl].flags & kDeclDefinition)) {
+            const DeclSyntax* syntax = syntax_or_null(s, use.decl);
+            if (syntax == nullptr) continue;
+            body = syntax->spec_first + 1;
+        }
+        bool differs = false;
+        if (use.defines == 1) {
+            differs = (seen->before & (is_struct ? 2u : 1u)) != 0;
+        } else if (body != 0 && use.tok >= body) {
+            differs = is_struct != written_struct(p, body - 1);
+        } else {
+            differs = seen->last != 0 && is_struct != written_struct(p, seen->last - 1);
+            // (Only a declaration is what the next is held against: "class X* x;" of a class known declares nothing.)
+            if (use.defines == 2 || seen->last == 0) seen->last = use.tok + 1;
+            seen->before |= is_struct ? 1u : 2u;
+        }
+        if (differs) sema_report(s, use.tok, DiagSeverity::Warning, DiagCode::MismatchedTags);
+    }
+    temp_end(temp);
+}
+
 static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     const Parser* p = s->p;
     expression_tables_begin(s);
@@ -33237,6 +33294,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     if (s->options.warnings_more & kMoreVexingParse) {
         for (u32 decl : checked.decls) check_vexing_parse(s, decl);
     }
+    if (s->options.warnings_more & kMoreMismatchedTags) check_mismatched_tags(s);
     if (s->options.warnings_more & kMoreUnknownAttributes) {
         for (u32 k = 0; k < p->unknown_attribute_count; ++k) {
             const u32 tok = p->unknown_attributes[k];

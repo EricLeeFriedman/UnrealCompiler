@@ -321,6 +321,15 @@ struct NameRival {
 };
 UC_ASSERT_PLAIN_DATA(NameRival);
 
+// A class written with "class" or "struct" (`tok`), for -Wmismatched-tags: the declaration it is (`decl`), and whether it is
+// the one with the body (1), one that declares it (2) or one that only names it (0).
+struct TagUse {
+    u32 tok;
+    u32 decl;
+    u32 defines;
+};
+UC_ASSERT_PLAIN_DATA(TagUse);
+
 // An unqualified name written in a class with a base the parser cannot look in (kScopeUnseenMember) and found further out, or in no
 // scope: "g" in "struct Mix<Base> : Base {}; struct D : Mix<Base> { int f() { return g(); } };" with a g() of the namespace's. Semantic
 // analysis looks in the class of scope `cls`, and in those around it, first.
@@ -551,6 +560,7 @@ struct Parser {
     Array<StaticAssertNote> static_asserts;
     Array<u32> skipped_groups;      // the first tokens, "(", of the __if_exists and __if_not_exists whose groups were stepped over
     Array<NameRival> rivals;
+    Array<TagUse> tag_uses;
     Array<u32> trait_nodes;         // the TypeTrait nodes read to their ")"; `op` is how many operands each has, 0xFFFF with a "..."
     Array<u32> virtual_names;       // the names of functions written "virtual", each as often as it is
     Array<u32> typedefs;            // every declaration that is a Typedef or an AliasTemplate, in order

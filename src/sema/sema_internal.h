@@ -1304,6 +1304,10 @@ bool expr_owner_class(Sema* s, u32 decl);
 bool expr_says_weak(Sema* s, u32 decl);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no
 // declaration in sight, or none that takes these arguments: one every translation unit has.
+// Whether `type` is std::align_val_t.
+bool is_alignment_type(Sema* s, QualType type);
+// Whether the allocation function that body_callee gives for the "new" at `node` is told the alignment, as a std::align_val_t after the size.
+bool body_allocation_told_alignment(Typer* t, u32 node);
 bool body_implicit_allocation(Typer* t, u32 node);
 // The array type that the New at `node` names with no bound of its own, "new A" of "using A = int[3]". 0 if it is not one.
 QualType body_new_array(Typer* t, u32 node);

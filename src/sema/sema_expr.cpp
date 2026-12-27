@@ -18832,6 +18832,33 @@ Expr cast_expr(Typer* t, const Node& n) {
     return prvalue(result);
 }
 
+u32 std_member(Sema* s, Str name, DeclKind kind);
+
+// What the allocator aligns, __STDCPP_DEFAULT_NEW_ALIGNMENT__: objects aligned more are of "new-extended alignment".
+constexpr u32 kNewAlignment = 16;
+
+// The allocation function that a "new" of objects of `type` calls with `args`, the size and what is placed, of the class member `own` or the
+// global ones: for a type of new-extended alignment one that takes that as a std::align_val_t after the size, where any does (`told`),
+// [expr.new]/19.
+static OverloadResult resolve_allocation(Typer* t, QualType type, u32 own, u32 name, u32 own_inst, const Expr* args, u32 argc, bool* told) {
+    Sema* s = t->s;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    const u32 align_type = argc < kMaxCallArgs && sema_size_align(s, type, &size, &align, &why) && align > kNewAlignment ? std_member(s, str_lit("align_val_t"), DeclKind::Enum) : 0;
+    if (align_type != 0) {
+        Expr aligned[kMaxCallArgs] = {};
+        aligned[0] = args[0];
+        aligned[1] = prvalue(type_enum(s, tag_key(s, align_type), 0));
+        for (u32 i = 1; i < argc; ++i) aligned[i + 1] = args[i];
+        const OverloadResult r = resolve_call(s, t->function, own, name, own_inst, nullptr, aligned, argc + 1, own == 0, nullptr, 0);
+        *told = r.kind == Overload::Chosen;
+        if (r.kind != Overload::None) return r;
+    }
+    *told = false;
+    return resolve_call(s, t->function, own, name, own_inst, nullptr, args, argc, own == 0, nullptr, 0);
+}
+
 Expr new_expr(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Node n = s->p->nodes.data[node];
@@ -19029,6 +19056,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
     // takes x after the size ("new (Array) T", by Unreal's operator new(size_t, TArray&)).
     // It is found as a call "operator new(size, x)" would find it, and noted for the node.
     u32 placement = 0;
+    bool told = false;  // the alignment
     for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
         if (s->p->nodes.data[child].kind == NodeKind::NewPlacement) placement = child;
     }
@@ -19054,7 +19082,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         Found in_class = !global && typed && made.kind == TypeKind::Record ? lookup_in_class(s, made.a, made.d, allocation, &own, &own_inst, &why, 0) : Found::No;
         bool anywhere = false;
         if (in_class == Found::Yes) {
-            OverloadResult r = resolve_call(s, t->function, own, allocation, own_inst, nullptr, args, argc, false, nullptr, 0);
+            const OverloadResult r = resolve_allocation(t, own_type, own, allocation, own_inst, args, argc, &told);
             if (r.kind == Overload::Chosen) {
                 note_callee(s, node_key(t, node), r.decl, r.inst);
                 report_deleted_allocation(t, n.tok, r.decl);
@@ -19063,13 +19091,13 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         }
         if (typed && (in_class == Found::No || anywhere)) {
             OverloadResult r = {};
-            if (!anywhere) r = resolve_call(s, t->function, 0, allocation, 0, nullptr, args, argc, true, nullptr, 0);
+            if (!anywhere) r = resolve_allocation(t, own_type, 0, allocation, 0, args, argc, &told);
             // (MSVC's: where no operator new[] takes the arguments, the class's own or not, a global operator new that does.)
             if (anywhere || (array && r.kind == Overload::None)) r = resolve_call(s, t->function, 0, kNameOperatorNew, 0, nullptr, args, argc, true, nullptr, 0);
             // (Of one pointer alone, "operator new(size_t, void*)" is <new>'s, which gives the memory it is given: not noted.
             // Another that takes the pointer better is the one called, "operator new(size_t, FArena*)".)
             bool noted = r.kind == Overload::Chosen;
-            if (noted && (only == TypeKind::Pointer || only == TypeKind::Array)) {
+            if (noted && !told && (only == TypeKind::Pointer || only == TypeKind::Array)) {
                 const QualType ft_type = decl_type(s, r.decl, r.inst);
                 const Type ft = ft_type != 0 && !is_unresolved(s, ft_type) ? canonical_type(s, ft_type) : Type{};
                 const Type second = ft.kind == TypeKind::Function && ft.c >= 2 ? canonical_type(s, s->type_lists.data[ft.b + 1]) : Type{};
@@ -19088,13 +19116,14 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         Why why = Why::None;
         if (!global && made.kind == TypeKind::Record && lookup_in_class(s, made.a, made.d, allocation, &own, &own_inst, &why, 0) == Found::Yes) {
             Expr size = prvalue(type_builtin(s, Builtin::ULongLong));
-            OverloadResult r = resolve_call(s, t->function, own, allocation, own_inst, nullptr, &size, 1, false, nullptr, 0);
+            const OverloadResult r = resolve_allocation(t, own_type, own, allocation, own_inst, &size, 1, &told);
             if (r.kind == Overload::Chosen) {
                 note_callee(s, node_key(t, node), r.decl, r.inst);
                 report_deleted_allocation(t, n.tok, r.decl);
             }
         }
     }
+    if (told) s->callees.put(node_key(t, type_node), 1);  // (for body_allocation_told_alignment: the node of a type calls nothing)
     {
         // "new T" of an abstract class: no object of one is made.
         const Type made = canonical_type(s, type);
@@ -29921,6 +29950,21 @@ bool body_callee(Typer* t, u32 node, u32* decl, u32* inst) {
     *decl = static_cast<u32>(*chosen);
     *inst = static_cast<u32>(*chosen >> 32);
     return true;
+}
+
+bool is_alignment_type(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Enum) return false;
+    const u32 align_type = std_member(s, str_lit("align_val_t"), DeclKind::Enum);
+    return align_type != 0 && tag_key(s, align_type) == tag_key(s, c.a);
+}
+
+bool body_allocation_told_alignment(Typer* t, u32 node) {
+    const Parser* p = t->s->p;
+    for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) {
+        if (p->nodes.data[child].kind == NodeKind::Type) return t->s->callees.find(node_key(t, child)) != nullptr;
+    }
+    return false;
 }
 
 bool body_implicit_allocation(Typer* t, u32 node) {

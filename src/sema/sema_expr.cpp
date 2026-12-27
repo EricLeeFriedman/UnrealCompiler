@@ -2550,6 +2550,17 @@ static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualTy
             return bounded == referred ? type : type_reference(s, bounded, c.kind == TypeKind::RValueRef);
         }
     }
+    // (C's "extern int z[3]; int z[] = {1};": the bound written before stays, whatever the list has.)
+    if (s->p->lang_c && d.kind == DeclKind::Var && type != 0 && !is_unresolved(s, type)) {
+        const Type c = canonical_type(s, type);
+        for (u32 before = d.prev_named, steps = 0; c.kind == TypeKind::Array && (c.flags & kTypeIncomplete) && before != 0 && steps < 8; before = s->p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = s->p->decls.data[before];
+            if (o.scope != d.scope || o.kind != DeclKind::Var || o.init != 0) continue;
+            const QualType theirs = decl_type(s, before, inst);
+            const Type other = theirs != 0 && !is_unresolved(s, theirs) ? canonical_type(s, theirs) : Type{};
+            if (other.kind == TypeKind::Array && !(other.flags & kTypeIncomplete) && other.b != 0) return type_array(s, canonical(s, c.a) | qt_quals(canonical(s, type)), other.b, false);
+        }
+    }
     return array_from_list(s, d.init, Env{inst, decl}, type);
 }
 

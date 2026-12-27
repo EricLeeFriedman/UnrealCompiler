@@ -10,3 +10,4 @@ int not_constant() { T a(NotConstant{}); return a.k; }
 int by_size() { C a(1); C b = 1; C c('a'); return a.k * 100 + b.k * 10 + c.k; }
 int labeled(int n) { return ({ n += 5; again: n + 1; }); }
 int looped() { return ({ int i = 0; more: ++i; if (i < 4) goto more; done: last: i * 10; }); }
+int run() { return numbers() * 1000000 + fits() * 10000 + not_constant() * 1000 + by_size() + labeled(3) + looped(); }

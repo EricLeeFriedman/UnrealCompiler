@@ -519,6 +519,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->trait_nodes.init(&p->arena);
     p->typedefs.init(&p->arena);
     p->outside_names.init(&p->arena);
+    p->unfound_names.init(&p->arena);
     p->guesses.init(&p->arena);
     p->tok_ref.data = push_array_zero<u32>(&p->ref_arena, p->toks.count);
     p->tok_ref.count = p->toks.count;
@@ -595,6 +596,15 @@ static const PpCall* token_macro_call(const Parser* p, u32 tok) {
 static u32 token_use_loc(const Parser* p, u32 tok) {
     const PpCall* call = token_macro_call(p, tok);
     return call != nullptr ? call->loc : p->toks.data[tok].loc;
+}
+
+bool parse_name_still_unfound(Parser* p, const UnfoundName& at) {
+    if (p->tok_ref.data[at.tok] != 0) return false;
+    const u32 scope = p->scope;
+    p->scope = at.scope;
+    const u32 found = lookup_unqualified(p, p->toks.data[at.tok].ident);
+    p->scope = scope;
+    return found == 0 && !p->lookup_dependent && p->lookup_unseen == 0;
 }
 
 bool parse_token_is_argument(const Parser* p, u32 tok) {

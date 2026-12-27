@@ -661,7 +661,8 @@ struct BroughtBases {
 bool base_is_not_public(Sema* s, QualType derived, QualType base);
 bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* templates, BroughtBases* brought);
 // Whether std::is_constructible<cls, the type of `arg`> holds, as arg is an expression: 1 or 0, -1 if not decided.
-int class_constructible_from(Sema* s, QualType cls, const Expr& arg);
+// `let_end`: whether its destructor can be called is not asked, as of what "new" makes.
+int class_constructible_from(Sema* s, QualType cls, const Expr& arg, bool let_end = false);
 // std::strong_ordering and its kin, by name: the class <compare> declares, or 0.
 QualType std_ordering(Sema* s, Str name);
 // The value of the expression at `node` as a double, where it is a number the evaluator works out:
@@ -1917,9 +1918,9 @@ bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
 // Whether the function chosen takes a by-value parameter of a class that the lvalue given cannot be copied to.
 bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc, u32 user);
 // The same of the parameter alone, of the type `param`: also of an element of an array and a member of an aggregate given `arg`.
-bool copy_impossible(Sema* s, QualType param, const Expr& arg, u32 user);
-// The same of a function of type `ft`, a pointer's.
-bool by_value_copy_impossible_to(Sema* s, Type ft, const Expr* args, u32 argc, u32 user);
+bool copy_impossible(Sema* s, QualType param, const Expr& arg, u32 user, bool let_end = false);
+// The same of a function of type `ft`, a pointer's. `let_end`: as class_constructible_from has it.
+bool by_value_copy_impossible_to(Sema* s, Type ft, const Expr* args, u32 argc, u32 user, bool let_end = false);
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
 bool class_copy_never_made(Sema* s, u32 decl, u32 inst, bool assign, u32 depth, bool moving = false);
 bool class_destructor_never_made(Sema* s, u32 decl, u32 inst, u32 depth);

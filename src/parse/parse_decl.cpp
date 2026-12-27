@@ -962,6 +962,18 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
     return true;
 }
 
+// "void C::f();" written in C itself, or "void N::g();" in namespace N, under the template head of the member if it has one.
+static void note_extra_qualification(Parser* p, u32 qualifier, u32 name_tok) {
+    u32 scope = p->scopes.data[p->scope].kind == ScopeKind::Redirect ? p->scopes.data[p->scope].lexical : p->scope;
+    while (scope != 0 && p->scopes.data[scope].kind == ScopeKind::TemplateParams) scope = p->scopes.data[scope].parent;
+    const ScopeKind kind = p->scopes.data[scope].kind;
+    if (scope != qualifier || (kind != ScopeKind::Class && kind != ScopeKind::Namespace)) return;
+    for (u32 i = 0; i < p->extra_qualified_count; ++i) {
+        if (p->extra_qualified[i] == name_tok) return;
+    }
+    if (p->extra_qualified_count < 64) p->extra_qualified[p->extra_qualified_count++] = name_tok;
+}
+
 // In C a struct, union or enum declared inside a struct, and an enumerator, belong to the scope
 // around the outermost struct ("struct Hash { struct _ht { ... } *ht; };" then "struct _ht* e"):
 // they are declared there, beside any variable of the same name.
@@ -1126,6 +1138,8 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         r->parent = inside;
         r->lexical = outer_scope;
         if (p->scopes.data[inside].flags & kScopeTemplated) r->flags |= kScopeTemplated;
+        // (Of a namespace's: "struct N::S" in N itself.)
+        if (p->tentative == 0 && !p->lang_c && p->scopes.data[n.scope].kind == ScopeKind::Namespace) note_extra_qualification(p, n.scope, n.name_tok);
     }
     p->parent = outer.parent;
     p->orphans = outer.orphans;
@@ -1696,17 +1710,6 @@ bool parse_pointer_operators(Parser* p, bool* any) {
         }
         return true;
     }
-}
-
-// "void C::f();" written in C itself, under the template head of the member if it has one.
-static void note_extra_qualification(Parser* p, u32 qualifier, u32 name_tok) {
-    u32 scope = p->scopes.data[p->scope].kind == ScopeKind::Redirect ? p->scopes.data[p->scope].lexical : p->scope;
-    while (scope != 0 && p->scopes.data[scope].kind == ScopeKind::TemplateParams) scope = p->scopes.data[scope].parent;
-    if (scope == 0 || scope != qualifier || p->scopes.data[scope].kind != ScopeKind::Class) return;
-    for (u32 i = 0; i < p->extra_qualified_count; ++i) {
-        if (p->extra_qualified[i] == name_tok) return;
-    }
-    if (p->extra_qualified_count < 64) p->extra_qualified[p->extra_qualified_count++] = name_tok;
 }
 
 // `first`: what the name's first type operator is: 0 none yet, 1 a parameter list, 2 another.

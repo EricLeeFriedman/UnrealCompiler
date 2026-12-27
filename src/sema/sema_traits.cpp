@@ -1024,7 +1024,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         if (base_count != 0 && !(facts & (kClassNotStandardLayout | kClassUnknown)) && begins_with_base(s, self, self, 0)) facts |= kClassNotStandardLayout;
     }
     if (copy_const && non_const_copy != 0) {
-        info_of(s, def, inst)->reserved |= static_cast<u8>(((facts & kClassNonTrivialCopy) ? 0 : kConstCopyTrivial) | ((facts & kClassThrowingCopy) ? 0 : kConstCopyQuiet) | (const_copy_deleted ? kConstCopyDeleted : 0));
+        u8& kept = info_of(s, def, inst)->reserved;
+        kept = static_cast<u8>((kept & kObjectMade) | ((facts & kClassNonTrivialCopy) ? 0 : kConstCopyTrivial) | ((facts & kClassThrowingCopy) ? 0 : kConstCopyQuiet) | (const_copy_deleted ? kConstCopyDeleted : 0));
     }
     return facts | non_const_copy;
 }
@@ -1356,7 +1357,7 @@ static Answer constexpr_default(Sema* s, Entity cls, u32 depth) {
 enum : u32 { kAskUniqueBits = 1u << 16, kAskDefaultByMembers = kAskUniqueBits + 2, kAskAbstract = kAskUniqueBits + 3, kAskNoPure = kAskUniqueBits + 4 };
 
 static u64 class_answer_key(Sema* s, u32 question, QualType a, QualType b) {
-    const u32 parts[4] = {question, a, b, s->access_inside != 0 ? 1u : 0u};
+    const u32 parts[4] = {question, a, b, (s->access_inside != 0 ? 1u : 0u) | (s->end_let != 0 && a == s->end_let ? 2u : 0u)};
     return hash_bytes(parts, sizeof(parts));
 }
 
@@ -4547,7 +4548,7 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
     return chosen_type != 0 && !is_unresolved(s, chosen_type) && by_value_copy_impossible_to(s, canonical_type(s, chosen_type), args, argc, user);
 }
 
-bool copy_impossible(Sema* s, QualType param_type, const Expr& arg, u32 user) {
+bool copy_impossible(Sema* s, QualType param_type, const Expr& arg, u32 user, bool let_end) {
     if (arg.type == 0 || is_unresolved(s, arg.type) || arg.is_list || arg.category == kPrvalue) return false;
     const QualType param = canonical(s, param_type);
     const Type pc = type_of(s, param);
@@ -4583,7 +4584,7 @@ bool copy_impossible(Sema* s, QualType param_type, const Expr& arg, u32 user) {
     const bool inside = user != 0 && class_may_use(s, Entity{pc.a, pc.d}, user);
     if (inside) ++s->access_inside;
     // (An xvalue is moved, not copied: the class's constructors say.)
-    bool impossible = (arg.category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d) && !copied_from_non_const(s, param & ~kQualMask, arg)) || class_constructible_from(s, object, arg) == 0;
+    bool impossible = (arg.category != kXvalue && class_copy_deleted_by_members(s, pc.a, pc.d) && !copied_from_non_const(s, param & ~kQualMask, arg)) || class_constructible_from(s, object, arg, let_end) == 0;
     // (That is direct-initialization: an explicit constructor may be the one that cannot make it, and is none here.)
     if (impossible && !of_itself) {
         const OverloadResult copied = resolve_constructor(s, object, &arg, 1, true, false);
@@ -4595,7 +4596,7 @@ bool copy_impossible(Sema* s, QualType param_type, const Expr& arg, u32 user) {
         impossible = copied.kind != Overload::Chosen || direct.kind != Overload::Chosen || (taken == TypeKind::LValueRef || taken == TypeKind::RValueRef ? chosen_unusable(s, copied.decl, object) : copied.decl == direct.decl && copied.inst == direct.inst) || by_value_copy_impossible(s, copied, &arg, 1, user);
     }
     // (Nor of the class itself: where the copy that is deleted is explicit, another constructor may take the object.)
-    if (impossible && of_itself) {
+    if ((impossible || let_end) && of_itself) {
         const int copied = copied_past_explicit(s, object, arg);
         if (copied >= 0) impossible = copied == 0;
     }
@@ -4609,10 +4610,10 @@ bool copy_impossible(Sema* s, QualType param_type, const Expr& arg, u32 user) {
     return impossible;
 }
 
-bool by_value_copy_impossible_to(Sema* s, const Type ft, const Expr* args, u32 argc, u32 user) {
+bool by_value_copy_impossible_to(Sema* s, const Type ft, const Expr* args, u32 argc, u32 user, bool let_end) {
     if (ft.kind != TypeKind::Function) return false;
     for (u32 i = 0; i < argc && i < ft.c; ++i) {
-        if (copy_impossible(s, s->type_lists.data[ft.b + i], args[i], user)) return true;
+        if (copy_impossible(s, s->type_lists.data[ft.b + i], args[i], user, let_end)) return true;
     }
     return false;
 }
@@ -4780,7 +4781,7 @@ bool class_destructor_never_made(Sema* s, u32 decl, u32 inst, u32 depth) {
 
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst) { return implicit_copy_deleted(s, decl, inst); }
 
-int class_constructible_from(Sema* s, QualType cls, const Expr& arg) {
+int class_constructible_from(Sema* s, QualType cls, const Expr& arg, bool let_end) {
     if (arg.type == 0 || is_unresolved(s, arg.type)) return -1;
     QualType given = arg.type;
     if (arg.category == kLvalue) given = type_reference(s, given, false);
@@ -4788,7 +4789,11 @@ int class_constructible_from(Sema* s, QualType cls, const Expr& arg) {
     QualType types[2] = {cls, given};
     Value value = {};
     Why why = Why::None;
-    if (!trait_value(s, Trait::IsConstructible, types, 2, &value, &why)) return -1;
+    const QualType outer = s->end_let;
+    s->end_let = let_end ? canonical(s, cls) : 0;
+    const bool told = trait_value(s, Trait::IsConstructible, types, 2, &value, &why);
+    s->end_let = outer;
+    if (!told) return -1;
     return value.bits != 0 ? 1 : 0;
 }
 
@@ -5780,7 +5785,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 break;
             }
             // (Nor of one that cannot be ended from here: the object is a variable's, [meta.unary.prop]/9.)
-            if (class_end_refused(s, t0, s->access_inside == 0)) {
+            if ((s->end_let == 0 || canonical(s, t0) != s->end_let) && class_end_refused(s, t0, s->access_inside == 0)) {
                 result = Answer::No;
                 break;
             }

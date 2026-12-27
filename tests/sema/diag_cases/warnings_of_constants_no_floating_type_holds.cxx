@@ -21,3 +21,4 @@ float g(float v, double d, int i) {
     if (v == 2147483647u) {}                     // error
     return kMax;                                 // error
 }
+float minus_one(float x) { return x < -3 ? -1 : x + -2; }

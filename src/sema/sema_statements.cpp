@@ -2262,9 +2262,10 @@ static void check_constant_to_float(BugWalk* w, u32 node, QualType to) {
     Why why = Why::None;
     if (!eval_node(s, node, w->t->env, &value, &why)) return;
     const bool wide = canonical_type(s, to).builtin == Builtin::Double;
-    const i64 given = static_cast<i64>(value.bits);
-    const bool negative = builtin_is_signed(from.builtin) && given < 0;
-    const u64 size = negative ? 0 - value.bits : value.bits;
+    // (The bits above the type's width say nothing.)
+    const u32 above = 64 - 8 * static_cast<u32>(builtin_size(from.builtin) > 8 ? 8 : builtin_size(from.builtin));
+    u64 size = value.bits << above >> above;
+    if (builtin_is_signed(from.builtin) && static_cast<i64>(value.bits << above) < 0) size = (0 - value.bits) << above >> above;
     // (Exact where the bits from the highest to the lowest set one fit the mantissa.)
     u64 digits = size;
     while (digits != 0 && (digits & 1) == 0) digits >>= 1;

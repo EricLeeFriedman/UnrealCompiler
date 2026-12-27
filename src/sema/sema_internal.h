@@ -872,6 +872,8 @@ u32 sema_specialization_member(Sema* s, u32 decl, u32 inst);
 // The definition outside its class template of static data member `var`, written for every
 // instance ("template <class T> X C<T>::v;"), or 0.
 u32 sema_template_member_definition(Sema* s, u32 var);
+// The definition of static data member `var` that is one instance's alone, "template <> int S<int>::i[] = {1, 2};", or 0.
+u32 sema_template_member_specialization(Sema* s, u32 var, u32 inst);
 // Gathers the members defined outside their classes into Sema::outside_defs, by class and name.
 void outside_definitions(Sema* s);
 // Whether the member `field` is a bit-field, and how many bits wide (0 if that is not known).

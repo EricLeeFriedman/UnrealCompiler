@@ -256,6 +256,10 @@ def std_defines(run, cxx):
 
 def write_job(folder, main, language, predefines_extra="", includes=(), embeds=(), library=False):
     predefines = open(os.path.join(SYSROOT, "predefines_cxx.h" if language == "c++" else "predefines_c.h")).read()
+    # (Clang lets a -D give these two another value without a word.)
+    for name in ("__GCC_CONSTRUCTIVE_SIZE", "__GCC_DESTRUCTIVE_SIZE"):
+        if f"#define {name} " in predefines_extra:
+            predefines = re.sub(rf"^#define {name} .*\n", "", predefines, flags=re.M)
     with open(os.path.join(folder, "predefines.h"), "w") as f:
         f.write(predefines + predefines_extra)
     lines = [f"cwd {os.path.dirname(main)}", f"main {main}"] + [f"I {i}" for i in includes] + [f"E {e}" for e in embeds]

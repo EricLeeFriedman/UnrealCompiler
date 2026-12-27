@@ -2058,6 +2058,18 @@ u32 sema_template_member_definition(Sema* s, u32 var) {
     return 0;
 }
 
+u32 sema_template_member_specialization(Sema* s, u32 var, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[var];
+    outside_definitions(s);
+    const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
+    for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+        const u32 x = s->outside_list.data[at - 1].decl;
+        if (p->decls.data[x].kind == DeclKind::Var && !(p->decls.data[x].flags & kDeclTemplated) && member_specialization_inst(s, x) == inst) return x;
+    }
+    return 0;
+}
+
 // Where the suffix of a number begins, past its digits, point and exponent, if it is one of
 // the program's own ("_fdeg", "ms"): 0 for none, or a suffix the language gives ("u", "f", "i64").
 u64 number_user_suffix(Str text, bool* floating) {
@@ -35124,7 +35136,8 @@ static void check_defaulted_deleted(Sema* s, HashMap<u64, u32>* asked, u32 decl)
 
 // The functions that the instance `inst` of the class `cls` has are used where an explicit instantiation, "template class X<int>;", makes
 // them all: what each one's body does is checked. (Not a member template's, nor one whose requires-clause the instance does not meet.)
-static void want_members(Sema* s, u32 cls, u32 inst, u32 depth) {
+// Nor what is defined only after `at`, the instantiation.
+static void want_members(Sema* s, u32 cls, u32 inst, u32 at, u32 depth) {
     const Parser* p = s->p;
     for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
@@ -35133,11 +35146,11 @@ static void want_members(Sema* s, u32 cls, u32 inst, u32 depth) {
             u32 def = 0;
             u32 env = 0;
             Why why = Why::None;
-            if (class_pattern(s, tag_key(s, child), inst, &def, &env, &why) && def != cls) want_members(s, def, env, depth + 1);
+            if (class_pattern(s, tag_key(s, child), inst, &def, &env, &why) && def != cls && def < at) want_members(s, def, env, at, depth + 1);
             continue;
         }
         if (d.kind != DeclKind::Function || (has_trailing_requires(s, child) && trailing_clause_holds(s, child, inst) != 1)) continue;
-        want_body(s, child, inst);
+        if (definition_of(s, child, inst) < at) want_body(s, child, inst);
     }
 }
 
@@ -35176,7 +35189,7 @@ static void want_instantiated(Sema* s, Slice<u32> decls) {
         u32 env = 0;
         Why why = Why::None;
         if (class_has_declspec(s, here.decl, str_lit("dllimport")) || !inst_complete(s, here.inst, &why)) continue;
-        if (class_pattern(s, p->decls.data[s->insts.data[here.inst].tmpl].target, here.inst, &def, &env, &why)) want_members(s, def, env, 0);
+        if (class_pattern(s, p->decls.data[s->insts.data[here.inst].tmpl].target, here.inst, &def, &env, &why)) want_members(s, def, env, here.decl, 0);
     }
 }
 

@@ -1913,6 +1913,7 @@ def program_tests(cache):
 
 PROGRAMS_NOT_COUNTED = (
     ("tools/lldb-server/register-reading/main.cpp", "64-bit values in a list of uint64_t, which the machine's C library says is unsigned long, 4 bytes in Windows's data model: they narrow, which clang for our target rejects too"),
+    ("test/asan/TestCases/copy_container_annotations.cpp", "reinterpret_cast<uintptr_t> of a size_t, with uintptr_t as above: two integer types, which clang for our target rejects too"),
 )
 
 

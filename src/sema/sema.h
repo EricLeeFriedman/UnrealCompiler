@@ -616,6 +616,7 @@ enum class DiagCode : u16 {
     IncompleteArgument,
     UnexpandedPack,
     VariableArrayInitialized,
+    VariableArrayStatic,
     MissingNoexcept,
     MemberOfFunction,  // "f.x"
     MemberNotCalled,

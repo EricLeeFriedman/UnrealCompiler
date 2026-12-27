@@ -269,7 +269,9 @@ bool calls_noreturn(Typer* t, u32 node, u32 depth) {
     if (n.kind == NodeKind::Throw) return true;
     u32 decl = 0;
     u32 inst = 0;
-    if (n.kind == NodeKind::Call && body_callee(t, node, &decl, &inst) && decl != 0 && decl < p->decls.count && expr_says_noreturn(s, decl)) return true;
+    // (The walk for an instance's warnings types no call: that can make what the program does not. The instance's body is typed by
+    // then, and what was chosen there is looked up.)
+    if (n.kind == NodeKind::Call && (s->warnings_only != 0 ? body_chosen(t, node, &decl, &inst) : body_callee(t, node, &decl, &inst)) && decl != 0 && decl < p->decls.count && expr_says_noreturn(s, decl)) return true;
     // (Only what is certainly evaluated: not one side of "?:", nor the right of "&&".)
     if (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe))) return calls_noreturn(t, n.first, depth + 1);
     if (n.kind == NodeKind::Conditional) {

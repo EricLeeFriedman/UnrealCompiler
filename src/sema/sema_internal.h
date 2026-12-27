@@ -365,6 +365,10 @@ const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why);
 // The alignment a field of type `t` requires whatever "#pragma pack" says (an alignment attribute on
 // its typedef or class, or what a closure's captures require), 0 if none; ~0u if not known yet.
 u32 sema_required_align(Sema* s, QualType t);
+// Whether `target` is certainly no base of class `cls`, nor one of theirs (sema_expr.cpp).
+bool certainly_not_a_base(Sema* s, u32 cls, u32 target, u32 depth);
+// Whether the field `decl`, named "S::field" for its value, has no object of S there (sema_expr.cpp).
+bool field_of_no_object(Typer* t, u32 decl);
 // The direct bases of a class in an instance: its definition's base clause, read once.
 bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, Why* why);
 // The type conversion function `fn` converts to, read in `inst`: what is written after
@@ -639,6 +643,10 @@ bool assignment_members(Sema* s, QualType self, bool* declares, bool* can_move, 
 // Of sema_traits: whether the assignments the class is given are deleted: 0 neither, 1 the copy (the move may not be), 2 both
 // (a member that is const or a reference), 3 the copy because the class declares a move and no copy, -1 not told.
 int implicit_assignment_deleted(Sema* s, QualType self);
+// Of sema_traits: whether the move constructor (with `assign`, the move assignment) that class `self` is given or declares "= default" is
+// deleted for what its bases and members are; and whether `fn` is such a one. It is no candidate, [over.match.funcs]/8.
+bool move_deleted_by_parts(Sema* s, QualType self, bool assign);
+bool defaulted_move_deleted(Sema* s, u32 fn, u32 inst);
 // Whether the class `self` declares no copy or move assignment and brings none in from a base, so is given its own beside
 // whatever else it declares.
 // The bases whose given assignments "using" brings in.
@@ -784,6 +792,7 @@ struct Typer {
     bool called_all_the_same;  // judging the initializer of a variable: a function whose list has too many braces, or a value that narrows, is called (an error at most)
     bool deleted_operator;  // set by operator_expr when the operator function it chose is declared "= delete" and certainly the one meant
     bool invalid;       // judging: something typed is certainly ill-formed with these template arguments
+    bool names_checked; // typing the member a sizeof or alignof names, whose name is to be there as anywhere
 };
 UC_ASSERT_PLAIN_DATA(Typer);
 // For a check of a function's statements (sema_statements.cpp): the typer of its body.
@@ -1305,6 +1314,8 @@ QualType string_literal_type(Sema* s, u32 node);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);
+// The same of a call that has been typed already; nothing is typed to answer.
+bool body_chosen(Typer* t, u32 node, u32* decl, u32* inst);
 // Whether a declaration of the member function `decl` says [[clang::lifetimebound]] of its object.
 bool expr_says_lifetimebound(Sema* s, u32 decl);
 // Whether a declaration of the function says "__attribute__((overloadable))".

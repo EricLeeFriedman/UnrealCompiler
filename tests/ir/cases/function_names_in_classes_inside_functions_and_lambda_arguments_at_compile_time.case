@@ -1,0 +1,29 @@
+// "__FUNCTION__" of a class in a function, and a lambda's arguments converted to their parameters' types in constant expressions.
+static int hash(const char *s) {
+    unsigned h = 0;
+    while (*s) h = h * 31 + static_cast<unsigned char>(*s++);
+    return static_cast<int>(h % 100000);
+}
+struct Big { long long v; constexpr Big(int x) : v(x * 3) {} };
+constexpr auto half = []<class T>(const T &t) { return t / 2; };
+constexpr auto wide = []<class T>(T t) { return static_cast<int>(sizeof(t)) * 1000 + static_cast<int>(t); };
+constexpr auto big = []<class T>(T t) { return t.v; };
+consteval int nested() {
+    auto c = []<class T>(T t) { return t / 2; };
+    auto o = [&]<class U>(U u) { return c.operator()<U>(3) + u; };
+    return static_cast<int>(o.operator()<double>(1) * 10);
+}
+int run() {
+    static_assert(half.operator()<double>(3) == 1.5);
+    static_assert(wide.operator()<char>(300) == 1044);
+    constexpr int a = half.operator()<int>(7.9);
+    constexpr long long b = big.operator()<Big>(2);
+    int array[static_cast<int>(half.operator()<double>(3) * 2)];
+    int sum = a + static_cast<int>(b) * 10 + static_cast<int>(sizeof(array)) * 100 + nested() * 1000;
+    struct M {
+        const char *n = __FUNCTION__;
+        char bytes[sizeof(__FUNCTION__)];
+        int f(const char *d = __FUNCTION__) { return hash(d) * 3 + hash(__FUNCTION__) + static_cast<int>(sizeof(__FUNCTION__)); }
+    } m;
+    return sum + hash(m.n) + static_cast<int>(sizeof(m.bytes)) * 7 + m.f() * 11;
+}

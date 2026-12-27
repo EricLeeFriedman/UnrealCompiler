@@ -18,6 +18,7 @@ Both come in the [package](packaging.md#layout), as `Win64\toolchain\bin\jcc.exe
 | Your build system | What to do |
 |---|---|
 | can write `build.ninja` (CMake, Meson, GN, Premake, SCons and others) | Nothing to write. Set its compiler to `jcc.exe`, and run `jcc-ninja.exe` in place of Ninja: [ninja.md](ninja.md) |
+| MSBuild (Visual Studio's `.vcxproj`) | Nothing to write. Give the build the package's `jcc.targets`: [msbuild.md](msbuild.md). MSBuild keeps its own scheduler |
 | lets you replace what runs its commands, or tell it to list them | Write a build plan and run `jcc-build`: the rest of this page |
 | only lets you name another compiler | Set the compiler to `jcc.exe` and the linker to `lld-link.exe`: [The compiler](#the-compiler). The build system runs the commands as before |
 | is Unreal Build Tool | It is connected already: [use-compiler-jcc.md](use-compiler-jcc.md) |

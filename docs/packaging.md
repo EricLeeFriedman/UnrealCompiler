@@ -62,6 +62,7 @@ JCC/
   LICENSE.md                      JCC's license (MIT)
   Win64/jcc-build.exe             the build scheduler
   Win64/jcc-ninja.exe             runs CMake's Ninja builds with that scheduler (ninja.md)
+  MSBuild/jcc.targets             builds Visual Studio's projects with our compiler (msbuild.md)
   Win64/toolchain/
     bin/jcc.exe                   our frontend (jcc-shim; its version resource says 20.1.8, as UBT checks)
     bin/jcc.cfg                   its settings

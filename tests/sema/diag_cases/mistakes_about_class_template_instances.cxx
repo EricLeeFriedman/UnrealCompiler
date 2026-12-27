@@ -56,3 +56,7 @@ Known<char*> c3;
 
 template <class T> struct Nowhere<T*> {};                                // error
 template <> struct Nowhere2<int> {};                                     // error
+template <class T> struct NeverMade : Base {
+    void nowhere(T) override;
+    void nowhere2() override;                                            // error
+};

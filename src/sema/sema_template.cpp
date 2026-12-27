@@ -7781,7 +7781,7 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
     }
     // (A parameter only a non-deduced context names, "TArray<typename T::Type>&": its default.)
     if (int filled = deduce_defaults(s, &d, tmpl, parent); filled != 1) return filled;
-    u32 inst = temp_inst(s, tmpl, parent, d.slots, d.count);
+    u32 inst = shared_temp_inst(s, tmpl, parent, d.slots, d.count);
     for (u32 i = 0; i < d.count; ++i) {
         if (!is_constrained_param(s, d.params[i])) continue;
         int fits = param_constraint_holds(s, d.params[i], d.slots[i], Env{inst, fn});

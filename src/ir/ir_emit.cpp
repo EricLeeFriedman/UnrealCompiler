@@ -41806,6 +41806,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     u32 ends_done = 0;
     u32 specials_done = 0;
     u32 deferred_done = 0;
+    u32 round_generated = ~0u;  // what there was when the last round of those tried again began
+    u32 round_lambdas = ~0u;
     u32 used_scanned = 0;
     u32 insts_scanned = 0;
     for (;;) {
@@ -41861,10 +41863,14 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         u32 generated_before = stats->generated;
         const u32 lambdas_before = m->lambda_order.count + m->lambdas.count;
         u32 end = m->deferred.count;
+        // (A round that asks for functions but had none of them, nor of the round before, generated: the next would do the same without end.)
+        const bool stuck = generated_before == round_generated && lambdas_before == round_lambdas;
+        round_generated = generated_before;
+        round_lambdas = lambdas_before;
         for (; deferred_done < end; ++deferred_done) emit_one(m, m->deferred.data[deferred_done].decl, m->deferred.data[deferred_done].inst, stats);
         // (One that asked for the function its closure is written in, not generated yet, waits
         // for that one.)
-        if (stats->generated == generated_before && m->lambda_order.count + m->lambdas.count == lambdas_before && wanted_done == m->wanted.count) {
+        if (stats->generated == generated_before && m->lambda_order.count + m->lambdas.count == lambdas_before && (wanted_done == m->wanted.count || stuck)) {
             m->no_deferring = true;
             for (u32 i = deferred_done; i < m->deferred.count; ++i) emit_one(m, m->deferred.data[i].decl, m->deferred.data[i].inst, stats);
             deferred_done = m->deferred.count;

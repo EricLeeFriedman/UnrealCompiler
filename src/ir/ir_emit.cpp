@@ -40898,8 +40898,9 @@ static void emit_constructor_closure(Module* m, u32 decl, IrStats* stats) {
 
 // The members of class `cls` (a class template's pattern, or a class inside one) in instance
 // `inst`, which this translation unit instantiates explicitly: each member function defined,
-// each static data member, and those of the classes inside it, as clang-cl makes them.
-static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth) {
+// each static data member, and those of the classes inside it, as clang-cl makes them. Not what is defined
+// only after `at`, the explicit instantiation: that is made where it is used, [temp.explicit]/11.
+static void instantiate_members(Module* m, const RecordLayout* layout, u32 at, u32 depth) {
     Sema* s = m->s;
     const Parser* p = s->p;
     u32 inst = layout->inst;
@@ -40921,7 +40922,7 @@ static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth
             if (cd.own_scope == 0 || depth > 8 || (cd.flags & kDeclSpecialization)) continue;
             Why why = Why::None;
             const RecordLayout* inner = layout_of(s, tag_key(s, child), inst, &why);
-            if (inner != nullptr && inner->decl != layout->decl) instantiate_members(m, inner, depth + 1);
+            if (inner != nullptr && inner->decl != layout->decl && inner->decl < at) instantiate_members(m, inner, at, depth + 1);
             continue;
         }
         if (cd.kind == DeclKind::Var) {
@@ -40930,6 +40931,7 @@ static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth
             // defined elsewhere, or by an explicit specialization, which is its own.)
             u32 outside = cd.init == 0 ? sema_template_member_definition(s, child) : 0;
             if (cd.init == 0 && outside == 0 && !has_specifier(s, child, Kw::inline_)) continue;
+            if (outside > at) continue;
             u32 made = outside != 0 && p->decls.data[outside].init != 0 ? outside : child;
             QualType type = decl_type(s, made, inst);
             if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) continue;
@@ -40942,7 +40944,7 @@ static void instantiate_members(Module* m, const RecordLayout* layout, u32 depth
         // [temp.explicit]/10.)
         if (has_trailing_requires(s, child) && trailing_clause_holds(s, child, inst) != 1) continue;
         u32 definition = definition_of(s, child, inst);
-        if (!has_body(s, definition)) continue;
+        if (!has_body(s, definition) || definition > at) continue;
         bool added = false;
         m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
         if (added) m->wanted.push(Entity{definition, inst});
@@ -41055,7 +41057,7 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
         Why why = Why::None;
         const RecordLayout* layout = layout_of(s, p->decls.data[s->insts.data[here.inst].tmpl].target, here.inst, &why);
         if (layout == nullptr) continue;
-        instantiate_members(m, layout, 0);
+        instantiate_members(m, layout, here.decl, 0);
         if (class_is_exported(s, here.decl) || class_is_exported(s, layout->decl)) export_class_specials(m, layout_type(s, layout), stats, 0);
     }
     // A member function of a class template's instance, "template X<int>::X(const int&);".

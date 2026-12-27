@@ -391,6 +391,7 @@ bool settled_value(Typer* t, u32 node, u32 depth);
 u32 member_functions(Sema* s, u32 cls, u32 name);
 // Adds to `out` the functions of the bases of class definition `cls` (in `inst`) that `fn` overrides.
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
+bool lacks_final_overrider(Sema* s, u32 cls);
 // Reports what is wrong with each declaration whatever it is used for (sema_members.cpp).
 void check_declared(Sema* s);
 void check_trait_operands(Sema* s);  // (sema_traits.cpp)
@@ -872,6 +873,8 @@ u32 sema_specialization_member(Sema* s, u32 decl, u32 inst);
 // The definition outside its class template of static data member `var`, written for every
 // instance ("template <class T> X C<T>::v;"), or 0.
 u32 sema_template_member_definition(Sema* s, u32 var);
+// The definition of static data member `var` that is one instance's alone, "template <> int S<int>::i[] = {1, 2};", or 0.
+u32 sema_template_member_specialization(Sema* s, u32 var, u32 inst);
 // Gathers the members defined outside their classes into Sema::outside_defs, by class and name.
 void outside_definitions(Sema* s);
 // Whether the member `field` is a bit-field, and how many bits wide (0 if that is not known).
@@ -886,6 +889,7 @@ void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst);
 // not known.
 Expr body_expr(Typer* t, u32 node);
 void report_discarded_object(Typer* t, u32 node);
+void report_written_conversion(Typer* t, QualType type, u32 value_node, bool returned);
 // Whether the list in braces at `list` holds an object of class `type` alone, "{a}", which a std::initializer_list is a copy of.
 bool body_list_of_itself(Typer* t, u32 list, QualType type);
 // Whether "return x;" at `node`, x typed as `value`, moves from x.

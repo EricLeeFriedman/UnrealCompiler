@@ -50,5 +50,5 @@ void wrong(int i, float f, void* vp, char* cp, S s, Base* bp, double* dp) {
 
 template <class T>
 void in_template(T t) {
-    int* p = 1.5f;
+    int* p = 1.5f; // error
 }

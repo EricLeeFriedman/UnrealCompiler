@@ -1594,6 +1594,15 @@ static u32 class_instance_text(Sema* s, u32 cls, u32 inst, char* out, u32 cap) {
     return to;
 }
 
+// "operator new" and its kin, by the name a declaration of one has. Empty for any other name.
+static Str allocation_function_name(u32 name) {
+    if (name == kNameOperatorNew) return str_lit("operator new");
+    if (name == kNameOperatorDelete) return str_lit("operator delete");
+    if (name == kNameOperatorNewArray) return str_lit("operator new[]");
+    if (name == kNameOperatorDeleteArray) return str_lit("operator delete[]");
+    return Str{};
+}
+
 // The name of function `fn` alone, as "__func__" is: its identifier, or its class's for a constructor
 // (with "~" for a destructor); empty for the other names.
 static Str own_function_name(Sema* s, u32 function, Arena* arena) {
@@ -1616,6 +1625,23 @@ static Str own_function_name(Sema* s, u32 function, Arena* arena) {
         std::memcpy(text, word.data, word.len);
         std::memcpy(text + word.len, op, std::strlen(op));
         return Str{reinterpret_cast<const char*>(text), word.len + std::strlen(op)};
+    } else if (const Str allocation = allocation_function_name(fn.name); allocation.len != 0) {
+        return push_str(arena, allocation);
+    } else if (fn.name == kNameConversion) {
+        // ("operator const char *": by the type it converts to.)
+        const QualType converted = conversion_target(s, function, 0);
+        if (converted == 0 || is_unresolved(s, converted)) return Str{};
+        char printed[512];  // plain-data-ok: filled up to `len`
+        const u32 len = sema_print_converted_to(s, canonical(s, converted), printed, sizeof(printed));
+        if (len == 0 || len >= sizeof(printed)) return Str{};
+        for (u32 i = 0; i < len; ++i) {
+            if (printed[i] == '?' || printed[i] == '`') return Str{};
+        }
+        const Str word = str_lit("operator ");
+        char* text = static_cast<char*>(arena_push(arena, word.len + len, 1));
+        std::memcpy(text, word.data, word.len);
+        std::memcpy(text + word.len, printed, len);
+        return Str{text, word.len + len};
     } else {
         return Str{};
     }
@@ -29220,8 +29246,9 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
     const Decl& d = p->decls.data[fn];
     // (An operator is named "operator[]", "operator()", "operator+".)
     const char* operator_text = d.name >= kNameSpecial ? operator_name_text(d.name) : nullptr;
+    const Str allocation = allocation_function_name(d.name);
     if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLambda | kDeclLocal)) || d.name == 0 ||
-        (d.name >= kNameSpecial && operator_text == nullptr && d.name != kNameConstructor && d.name != kNameDestructor && d.name != kNameConversion)) {
+        (d.name >= kNameSpecial && operator_text == nullptr && allocation.len == 0 && d.name != kNameConstructor && d.name != kNameDestructor && d.name != kNameConversion)) {
         return Str{};
     }
     bool structor = d.name == kNameConstructor || d.name == kNameDestructor;
@@ -29233,7 +29260,12 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
     for (u32 sc = d.scope; sc > 1; sc = p->scopes.data[sc].parent) {
         u32 owner = p->scopes.data[sc].owner;
         ScopeKind kind = p->scopes.data[sc].kind;
-        if ((kind != ScopeKind::Namespace && kind != ScopeKind::Class) || owner == 0 || depth == 32 || (p->decls.data[owner].flags & (kDeclInline | kDeclTemplated))) return Str{};
+        // (A class in a function: the function, "main()::M::f", past the blocks in it.)
+        if (kind == ScopeKind::Block) continue;
+        if ((kind != ScopeKind::Namespace && kind != ScopeKind::Class && kind != ScopeKind::Function) || owner == 0 || depth == 32 ||
+            (p->decls.data[owner].flags & (kDeclInline | kDeclTemplated | kDeclSpecialization))) {
+            return Str{};
+        }
         if (kind == ScopeKind::Class && (p->decls.data[owner].kind != DeclKind::Class || p->decls.data[owner].name == 0 || p->decls.data[owner].name >= kNameSpecial)) return Str{};
         chain[depth++] = owner;
     }
@@ -29252,7 +29284,7 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
     bool member = d.scope > 1 && p->scopes.data[d.scope].kind == ScopeKind::Class;
     u32 declared = member ? member_declaration(s, fn, 0) : fn;
     if (declared == 0) return Str{};
-    if (member && has_specifier(s, declared, Kw::static_)) put(str_lit("static "));
+    if (member && (has_specifier(s, declared, Kw::static_) || allocation.len != 0)) put(str_lit("static "));
     if (member && has_specifier(s, declared, Kw::virtual_)) put(str_lit("virtual "));
     // (A conversion function's result is what it converts to, which its type does not have.)
     const bool conversion = d.name == kNameConversion;
@@ -29268,8 +29300,52 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
         const char last = arena->pos != start ? static_cast<char>(arena->base[arena->pos - 1]) : 0;
         if (last != '*' && last != '&') put(str_lit(" "));
     }
+    auto put_parameters = [&](u32 function) {
+        const QualType whole = decl_type(s, function, 0);
+        const Type of = whole != 0 && !is_unresolved(s, whole) ? canonical_type(s, whole) : Type{};
+        ok = ok && of.kind == TypeKind::Function && !(of.flags & kTypeVariadic);
+        put(str_lit("("));
+        for (u32 k = 0; ok && k < of.c; ++k) {
+            if (k != 0) put(str_lit(", "));
+            put_type(canonical(s, s->type_lists.data[of.b + k]));
+        }
+        put(str_lit(")"));
+    };
     for (u32 i = depth; i-- > 0;) {
         const Decl& scope = p->decls.data[chain[i]];
+        if (scope.kind == DeclKind::Function) {
+            if (scope.name == 0 || scope.name >= kNameSpecial || (scope.flags & kDeclLambda) || i == 0) return Str{};
+            put(ident_text(s, scope.name));
+            put_parameters(chain[i]);
+            put(str_lit("::"));
+            // (And the lambdas the class is written in, inside it: each "(anonymous class)::operator()(int)".)
+            u32 written_in[8] = {};
+            u32 lambdas = 0;
+            const u32 tok = p->decls.data[chain[i - 1]].tok;
+            for (u32 node = 1; node < p->nodes.count; ++node) {
+                const Node& ln = p->nodes.data[node];
+                if (ln.kind != NodeKind::Lambda || ln.tok >= tok || ln.last == 0) continue;
+                const u32 open = p->nodes.data[ln.last].tok;
+                if (!tok_is(s, open, Tok::LBrace) || open >= tok || tok >= skip_group(s, open, p->toks.count)) continue;
+                if (lambdas == 8) return Str{};
+                u32 at = lambdas++;
+                for (; at > 0 && p->nodes.data[written_in[at - 1]].tok > ln.tok; --at) written_in[at] = written_in[at - 1];
+                written_in[at] = node;
+            }
+            for (u32 k = 0; k < lambdas; ++k) {
+                const Node& ln = p->nodes.data[written_in[k]];
+                // (One with template parameters has other types in each call: not told here.)
+                if (tok_is(s, skip_group(s, ln.tok, p->toks.count), Tok::Less)) return Str{};
+                put(str_lit("(anonymous class)::operator()("));
+                u32 count = 0;
+                for (u32 param = ln.ref; param != 0 && count < ln.op; param = p->decls.data[param].next, ++count) {
+                    if (count != 0) put(str_lit(", "));
+                    put_type(decl_type(s, param, 0));
+                }
+                put(str_lit(")::"));
+            }
+            continue;
+        }
         put(scope.name == 0 || scope.name == kNameAnonNamespace ? str_lit("(anonymous namespace)") : ident_text(s, scope.name));
         put(str_lit("::"));
     }
@@ -29277,6 +29353,8 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
         if (depth == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return Str{};
         if (d.name == kNameDestructor) put(str_lit("~"));
         put(ident_text(s, p->decls.data[chain[0]].name));
+    } else if (allocation.len != 0) {
+        put(allocation);
     } else if (operator_text != nullptr) {
         put(str_lit("operator"));
         put(str_from_cstr(operator_text));

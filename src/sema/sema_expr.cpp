@@ -3558,6 +3558,27 @@ u32 lambda_own_params(Sema* s, u32 lambda, u32* out, u32 cap) {
     return count;
 }
 
+// The token after the '>' that closes a lambda's template parameter list at `less`, past what is in parentheses and
+// braces, "Pt V = Pt{6, 1}". 0 if it is not found.
+static u32 lambda_list_end(Sema* s, u32 less) {
+    const u32 limit = s->p->toks.count;
+    u32 after = 0;
+    for (u32 tok = less, depth = 0; tok < limit && after == 0; ++tok) {
+        Tok kind = tok_at(s, tok).kind;
+        if (kind == Tok::LParen || kind == Tok::LBrace) {
+            tok = skip_group(s, tok, limit) - 1;
+            continue;
+        }
+        if (kind == Tok::Less) ++depth;
+        if (u32 closed = angles_closed(tok_at(s, tok)); closed != 0) {
+            if (depth <= closed) after = tok + 1;
+            depth -= closed < depth ? closed : depth;
+        }
+        if (kind == Tok::Semi) break;
+    }
+    return after;
+}
+
 // The template parameters of the lambda's own, "[]<typename S, typename P>()", in the order
 // written, up to `cap`: how many. 0 if it has none that it names, a template, or a pack before
 // another.
@@ -3568,18 +3589,7 @@ u32 lambda_template_params(Sema* s, u32 lambda, u32* out, u32 cap) {
     u32 limit = p->toks.count;
     u32 less = skip_group(s, n.tok, limit);
     if (less >= limit || !tok_is(s, less, Tok::Less) || n.last == 0 || p->nodes.data[n.last].kind != NodeKind::Compound) return 0;
-    // (The list's end: its '>', past what is in parentheses.)
-    u32 after = 0;
-    for (u32 tok = less, depth = 0; tok < limit && after == 0; ++tok) {
-        Tok kind = tok_at(s, tok).kind;
-        if (kind == Tok::LParen) tok = skip_group(s, tok, limit) - 1;
-        if (kind == Tok::Less) ++depth;
-        if (u32 closed = angles_closed(tok_at(s, tok)); closed != 0) {
-            if (depth <= closed) after = tok + 1;
-            depth -= closed < depth ? closed : depth;
-        }
-        if (kind == Tok::LBrace || kind == Tok::Semi) break;
-    }
+    const u32 after = lambda_list_end(s, less);
     if (after == 0) return 0;
     u32 end = skip_group(s, p->nodes.data[n.last].tok, limit);
     auto own = [&](u32 decl) {
@@ -3600,9 +3610,7 @@ u32 lambda_template_params(Sema* s, u32 lambda, u32* out, u32 cap) {
     while (first > 1 && own(first - 1)) --first;
     u32 count = 0;
     for (u32 x = first; x < p->decls.count && own(x); ++x) {
-        // (A pack only as the last, "[]<typename... T>()": the arguments from there on.)
-        bool pack = (p->decls.data[x].flags & kDeclPack) != 0;
-        if (p->decls.data[x].kind == DeclKind::TemplateTemplateParam || (pack && own(x + 1)) || count == cap) return 0;
+        if (p->decls.data[x].kind == DeclKind::TemplateTemplateParam || count == cap) return 0;
         out[count++] = x;
     }
     return count;
@@ -3859,7 +3867,7 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
         u32 written_count = lambda_template_params(s, lambda, written, 8);
         for (u32 k = 0; k < written_count && k < s->explicit_own_count; ++k) {
             const TArg& arg = s->explicit_own[k];
-            if ((p->decls.data[written[k]].flags & kDeclPack) && k + 1 == written_count) {
+            if (p->decls.data[written[k]].flags & kDeclPack) {
                 // (A pack, "[]<typename... T>()" called "operator()<A, B, C>()": the arguments
                 // from here on are its elements.)
                 if (inner->own_value_count == 4) break;
@@ -3948,6 +3956,16 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             Value v = {};
             Why why = Why::None;
             const bool known = declared != 0 && !is_unresolved(s, declared);
+            // (An object of a class, "Pt V = Pt{6, 1}".)
+            if (known && !type && canonical_type(s, declared).kind == TypeKind::Record) {
+                TArg object = {};
+                const bool made = object_value_arg(s, d.init, Env{inner->env.inst, written[k]}, &object);
+                s->pack_subs.truncate(s->pack_subs.count - pushed);
+                if (!made) continue;
+                inner->own_values[inner->own_value_count] = written[k];
+                inner->own_value_args[inner->own_value_count++] = object;
+                continue;
+            }
             const bool ok = known && (type || (eval_number_node(s, d.init, Env{inner->env.inst, written[k]}, &v, &why) && v.object == 0));
             s->pack_subs.truncate(s->pack_subs.count - pushed);
             if (!ok) continue;
@@ -3963,6 +3981,23 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             arg.type = canonical(s, declared) & ~kQualMask;
             inner->own_values[inner->own_value_count] = written[k];
             inner->own_value_args[inner->own_value_count++] = arg;
+        }
+    }
+    // A pack of values that nothing was written or deduced for is empty, "[]<class... Us, int... Is>(Us...)".
+    {
+        u32 written[8] = {};
+        u32 written_count = lambda_template_params(s, lambda, written, 8);
+        for (u32 k = 0; k < written_count; ++k) {
+            const Decl& d = p->decls.data[written[k]];
+            if (!(d.flags & kDeclPack) || d.kind != DeclKind::TemplateValueParam || inner->own_value_count == 4) continue;
+            bool have = false;
+            for (u32 j = 0; j < inner->own_value_count && !have; ++j) have = inner->own_values[j] == written[k];
+            if (have) continue;
+            TArg empty = {};
+            empty.kind = ArgKind::Pack;
+            empty.value = u64{s->targs.count} << 32;
+            inner->own_values[inner->own_value_count] = written[k];
+            inner->own_value_args[inner->own_value_count++] = empty;
         }
     }
     inner->variant = inner->variant != 0 ? hash_u64(inner->variant ^ variant) : variant;
@@ -4207,7 +4242,7 @@ static QualType closure_result_typed(Typer* t, u32 lambda, const QualType* bound
     if (tok < limit && tok_is(s, tok, Tok::Less)) {
         // "[]<class T>(T x)": a template, unless this call's types are given for its parameters.
         if (bound == nullptr) generic = true;
-        u32 after = skip_template_args(s, tok);
+        u32 after = lambda_list_end(s, tok);
         if (after != 0) tok = after;
     }
     if (tok < limit && kw_at(s, tok) == Kw::requires_) {

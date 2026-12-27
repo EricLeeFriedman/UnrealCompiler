@@ -26,3 +26,12 @@ void f(W w, V v, D d, V* pv, P<V> pp, const V& cv) {
     auto o = []<class T>(T x) requires requires { x.Y; } { return x.Y; };
     o(w);
 }
+
+// A parameter with a type of its own is not of the argument's class, which converts to it.
+struct ConvertsTo { int size() const; };
+struct Converted { operator ConvertsTo() const; };
+int sized(Converted c) {
+    auto f = [](auto a, ConvertsTo s) { return s.size() + a; };
+    auto g = [](auto a, ConvertsTo) { return a.size(); };  // error
+    return f(1, c) + g(c, c);
+}

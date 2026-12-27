@@ -7462,8 +7462,13 @@ static QualType objects_in(Sema* s, QualType type) {
     return type;
 }
 
-// "new C" where the operator new chosen is deleted.
-static void report_deleted_allocation(Typer* t, u32 tok, u32 function) {
+// "new C" where the operator new chosen is deleted. (Not of a C aligned more than the allocator aligns, for which one that is
+// told the alignment comes first.)
+static void report_deleted_allocation(Typer* t, u32 tok, u32 function, QualType made) {
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(t->s, made, &size, &align, &why) || align > 16) return;
     const DeclSyntax* x = as_written(t) && function != 0 ? syntax_or_null(t->s, function) : nullptr;
     if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report(t->s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
 }
@@ -17609,13 +17614,16 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
 
 Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid);
 
+// Whether `e` is of a class that converts to a vector: which vectors are converted to one another is not only the language's to say.
+static bool gives_vector(Sema* s, const Expr& e) { return canonical_type(s, e.type).kind == TypeKind::Record && class_gives_scalars(s, e.type, TypeKind::Vector) > 0; }
+
 // "c ? a : b" of an object of a class and what neither converts to the other ([expr.cond]/6): what the built-in operator makes of the
 // types that each class converts to; of type 0 where there is none, which *invalid tells, or which is not told.
 static Expr conditional_through(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
     const Expr operands[2] = {a, b};
     const BuiltInChoice chosen = built_in_choice(s, Tok::Question, operands, 2);
     if (chosen.tied) {
-        *invalid = true;
+        *invalid = !gives_vector(s, a) && !gives_vector(s, b);
         return unknown();
     }
     Expr values[2] = {a, b};
@@ -18038,7 +18046,7 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 // (Neither made from the other, and no common scalar they convert to: ill-formed,
                 // "std::common_type_t<A, B>" of two unrelated classes is no type. Not told of
                 // one with "template <class T> operator T*()": to what the other converts to.)
-                if (!may_convert_by_template(s, ta) && !may_convert_by_template(s, tb)) *invalid = true;
+                if (!may_convert_by_template(s, ta) && !may_convert_by_template(s, tb) && !gives_vector(s, a) && !gives_vector(s, b)) *invalid = true;
             }
         }
         return unknown();
@@ -19014,7 +19022,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             OverloadResult r = resolve_call(s, t->function, own, allocation, own_inst, nullptr, args, argc, false, nullptr, 0);
             if (r.kind == Overload::Chosen) {
                 note_callee(s, node_key(t, node), r.decl, r.inst);
-                report_deleted_allocation(t, n.tok, r.decl);
+                report_deleted_allocation(t, n.tok, r.decl, own_type);
             }
             anywhere = array && r.kind == Overload::None;
         }
@@ -19048,7 +19056,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             OverloadResult r = resolve_call(s, t->function, own, allocation, own_inst, nullptr, &size, 1, false, nullptr, 0);
             if (r.kind == Overload::Chosen) {
                 note_callee(s, node_key(t, node), r.decl, r.inst);
-                report_deleted_allocation(t, n.tok, r.decl);
+                report_deleted_allocation(t, n.tok, r.decl, own_type);
             }
         }
     }
@@ -26802,6 +26810,21 @@ QualType std_source_location_impl(Sema* s) {
     return type_record(s, tag_key(s, decl), inst);
 }
 
+// Whether one of the members named as `member` is, "get", is a template whose first parameter is a value, "template <size_t I> auto& get()":
+// only then does a structured binding ask the object and not a free function ([dcl.struct.bind]/3).
+static bool has_get_by_index(Sema* s, u32 member) {
+    const Parser* p = s->p;
+    const u32 scope = p->decls.data[member].scope;
+    const u32* latest = p->names.find((u64{scope} << 32) | p->decls.data[member].name);
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        if (d.kind == DeclKind::UsingDecl) return true;  // (not looked through)
+        if (d.kind == DeclKind::FunctionTemplate && d.first_child != 0 && p->decls.data[d.first_child].kind == DeclKind::TemplateValueParam) return true;
+    }
+    return false;
+}
+
 bool binding_of(Typer* t, u32 binding, BindingOf* out) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -26868,7 +26891,7 @@ bool binding_of(Typer* t, u32 binding, BindingOf* out) {
             // (A member get that is a template: "e.get<i>()", not followed.)
             u32 member_get = 0;
             u32 member_get_inst = 0;
-            bool has_member_get = class_member(s, object, str_lit("get"), &member_get, &member_get_inst);
+            bool has_member_get = class_member(s, object, str_lit("get"), &member_get, &member_get_inst) && has_get_by_index(s, member_get);
             StrId get_name = {};
             if (!strtab_find(&p->pp->session->idents, str_lit("get"), &get_name)) return false;
             // "get<i>(e)", e an lvalue if the object is declared an lvalue reference and an

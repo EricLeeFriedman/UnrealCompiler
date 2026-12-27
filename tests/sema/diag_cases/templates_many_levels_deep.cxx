@@ -9,7 +9,7 @@ template <int I> auto g() {
     if constexpr (I == 0) return 1;
     else return g<I - 1>() + 1;
 }
-int from_g = g<500>();  // (1,020 in an optimised build)
+int from_g = g<200>();  // (1,020 in an optimised build; the frames of a debug one are several times as large)
 template <int I> void f() {
     if constexpr (I < 1000) f<I + 1>();
 }

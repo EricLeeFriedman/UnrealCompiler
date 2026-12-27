@@ -5394,6 +5394,29 @@ void associate_template_args(Sema* s, Associated* a, u32 inst, u32 depth) {
     }
 }
 
+// The class that `cls`, defined at `def`, is a member of, alone ([basic.lookup.argdep]/3.2).
+static void associate_outer_class(Sema* s, Associated* a, Entity cls, u32 def) {
+    const Parser* p = s->p;
+    const u32 outer = p->decls.data[def].scope;
+    // (Of a member class template's instance too, where the class around it is no template:
+    // "TRewritable<uint32>" in FOodleNetworkArchiveBase, whose friend operator<< it finds.)
+    if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 &&
+        (cls.inst == 0 || !(p->decls.data[p->scopes.data[outer].owner].flags & (kDeclTemplated | kDeclSpecialization))) &&
+        !decl_is_dependent(s, p->scopes.data[outer].owner)) {
+        associate_alone(s, a, Entity{tag_key(s, p->scopes.data[outer].owner), 0});
+    }
+    // (A class written inside a class template, in an instance of it: that instance, not its template arguments: those are associated with the class
+    // that is a specialization itself, "ranges::filter_view<test::R>::_Iterator" finds nothing in
+    // namespace test.)
+    if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 && cls.inst != 0) {
+        const Inst& in = s->insts.data[cls.inst];
+        u32 owner = p->scopes.data[outer].owner;
+        if (in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate && (in.pattern == owner || tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, owner))) {
+            associate_alone(s, a, Entity{p->decls.data[in.tmpl].target, cls.inst});
+        }
+    }
+}
+
 // `base`: the class is associated as a base of another, which brings in neither its template
 // arguments nor the class it is a member of (a friend of Weak<Ext> is not found for a class
 // deriving from SetBase<Sel, Weak<Ext>>, Sequencer's FOutlinerSelection).
@@ -5407,10 +5430,11 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
             slot = i;
             break;
         }
-        // (Found first as a base, and now as the type of an argument: its arguments too.)
-        if (!base && !a->with_args[i] && has_own_template_args(s, cls) && depth <= 64) {
+        // (Found first as a base, and now as the type of an argument: its arguments too, and the class it is a member of.)
+        if (!base && !a->with_args[i] && depth <= 64) {
             a->with_args[i] = true;
-            associate_template_args(s, a, cls.inst, depth);
+            if (has_own_template_args(s, cls)) associate_template_args(s, a, cls.inst, depth);
+            if (a->defs[i] != 0) associate_outer_class(s, a, cls, a->defs[i]);
         }
         return;
     }
@@ -5446,26 +5470,7 @@ void associate_class(Sema* s, Associated* a, Entity cls, u32 depth, bool base) {
         BaseSpec b = bases[i];
         associate_class(s, a, Entity{b.decl, b.inst}, depth + 1, true);
     }
-    // The class it is a member of, alone ([basic.lookup.argdep]/3.2).
-    u32 outer = p->decls.data[def].scope;
-    if (base) return;
-    // (Of a member class template's instance too, where the class around it is no template:
-    // "TRewritable<uint32>" in FOodleNetworkArchiveBase, whose friend operator<< it finds.)
-    if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 &&
-        (cls.inst == 0 || !(p->decls.data[p->scopes.data[outer].owner].flags & (kDeclTemplated | kDeclSpecialization))) &&
-        !decl_is_dependent(s, p->scopes.data[outer].owner)) {
-        associate_alone(s, a, Entity{tag_key(s, p->scopes.data[outer].owner), 0});
-    }
-    // (A class written inside a class template, in an instance of it: that instance, not its template arguments: those are associated with the class
-    // that is a specialization itself, "ranges::filter_view<test::R>::_Iterator" finds nothing in
-    // namespace test.)
-    if (p->scopes.data[outer].kind == ScopeKind::Class && p->scopes.data[outer].owner != 0 && cls.inst != 0) {
-        const Inst& in = s->insts.data[cls.inst];
-        u32 owner = p->scopes.data[outer].owner;
-        if (in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate && (in.pattern == owner || tag_key(s, p->decls.data[in.tmpl].target) == tag_key(s, owner))) {
-            associate_alone(s, a, Entity{p->decls.data[in.tmpl].target, cls.inst});
-        }
-    }
+    if (!base) associate_outer_class(s, a, cls, def);
 }
 
 // Whether the block `u` is written in is still open at token `before`, after it. Each token is read once,
@@ -5680,19 +5685,6 @@ void add_member_candidates(Set* set, u32 name, const Expr* object, const Expr* a
     add_scope_candidates(set, found, inst, object, args, argc, reversed, true, nullptr, 0);
 }
 
-// -1 if candidate `a` is better than `b`, 1 if `b` is, 0 if neither. Both are viable, with as
-// many conversions.
-// Whether function template `tmpl`'s function has a parameter pack among its parameters.
-bool function_ends_in_pack(Sema* s, u32 tmpl) {
-    const Parser* p = s->p;
-    u32 fn = tmpl != 0 ? p->decls.data[tmpl].target : 0;
-    if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return false;
-    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
-        if (p->decls.data[c].kind == DeclKind::Param && (p->decls.data[c].flags & kDeclPack)) return true;
-    }
-    return false;
-}
-
 // Of two function templates that take the arguments alike: -1 where `b` ends in a pack that `a` has no parameter for, 1 the other way,
 // "f(T)" and "f(T, X...)", [temp.deduct.partial]/11. 0 where neither does, or one is not deduced from the other.
 static int pack_order(Sema* s, const Candidate& a, const Candidate& b) {
@@ -5877,9 +5869,7 @@ static QualType converted_to(Sema* s, const Candidate& c, u32 i);
 // compare_conv of two standard conversions of one rank, `i` of `a` and `j` of `b`: the qualifiers of what references are bound to tell only
 // two references to one type apart, [over.ics.rank]/3.2.6 (not "const V&" and "B&" for an object derived from both, nor "int (&)[]" and
 // "const int (&)[3]"), and those a pointer adds only two similar pointers, 3.2.1 and 3.2.5 (not "const V*" and "B*").
-static int compare_standard(Sema* s, const Candidate& a, u32 i, const Candidate& b, u32 j) {
-    const Conv& x = a.conv[i];
-    const Conv& y = b.conv[j];
+static int compare_standard(Sema* s, const Candidate& a, u32 i, const Conv& x, const Candidate& b, u32 j, const Conv& y) {
     // (What a list in braces makes: compare_conv.)
     const bool references = x.is_ref && y.is_ref && x.ref_quals != y.ref_quals && x.list_array_count == 0 && y.list_array_count == 0;
     const bool pointers = x.rank == Rank::Conversion && (x.qualifies != y.qualifies || (x.qualifies && x.pointee_quals != y.pointee_quals));
@@ -5896,12 +5886,65 @@ static int compare_standard(Sema* s, const Candidate& a, u32 i, const Candidate&
     return compare_conv(x, alike);
 }
 
+// How far the bases are that conversions `i` of `a` and `j` of `b` go to, made to tell which is better: the one derived from the other is
+// the nearer, [over.ics.rank]/4.4, and two that are not derived from each other are as near, however many classes are between. (A class with
+// a base twice, directly and through another, "struct D : B1, B2" with B2 : B1, has both one class up.)
+static void compare_bases(Sema* s, const Candidate& a, u32 i, const Candidate& b, u32 j, u8* x_depth, u8* y_depth) {
+    // (Of a list in braces that makes a std::initializer_list or an array: its elements are what is converted.)
+    const auto converted = [s](const Candidate& c, u32 at) {
+        const QualType whole = converted_to(s, c, at);
+        if (whole == 0 || (!c.conv[at].to_initializer_list && c.conv[at].list_array_count == 0)) return whole;
+        const Type array = canonical_type(s, whole);
+        return array.kind == TypeKind::Array ? canonical(s, array.a) : std_list_element(s, whole);
+    };
+    const QualType one = converted(a, i);
+    const QualType other = converted(b, j);
+    if (one == 0 || other == 0 || one == other) return;
+    Type of = canonical_type(s, one);
+    Type to = canonical_type(s, other);
+    if (of.kind != to.kind) return;
+    // (To a pointer to a member, "int D::*", the class goes the other way: the base is the nearer.)
+    const bool member = of.kind == TypeKind::MemberPointer;
+    if (of.kind == TypeKind::Pointer || member) {
+        of = canonical_type(s, member ? of.b : of.a);
+        to = canonical_type(s, member ? to.b : to.a);
+    }
+    if (of.kind != TypeKind::Record || to.kind != TypeKind::Record || (of.a == to.a && of.d == to.d)) return;
+    const int down = base_distance(s, Entity{of.a, of.d}, Entity{to.a, to.d}, 0);
+    const int up = down == -1 ? base_distance(s, Entity{to.a, to.d}, Entity{of.a, of.d}, 0) : -1;
+    if (down == -2 || up == -2) return;
+    *x_depth = (member ? down : up) > 0 ? 2 : 1;
+    *y_depth = (member ? up : down) > 0 ? 2 : 1;
+}
+
+// The same of `i` of `a` and `j` of `b` as they are, but for how near the bases are.
+static int compare_standard(Sema* s, const Candidate& a, u32 i, const Candidate& b, u32 j) {
+    if (a.conv[i].depth != 0 && b.conv[j].depth != 0 && !a.conv[i].implicit_object && !b.conv[j].implicit_object) {
+        Conv x = a.conv[i];
+        Conv y = b.conv[j];
+        compare_bases(s, a, i, b, j, &x.depth, &y.depth);
+        return compare_standard(s, a, i, x, b, j, y);
+    }
+    return compare_standard(s, a, i, a.conv[i], b, j, b.conv[j]);
+}
+
+// compare_conv of two conversions through functions, or of different ranks.
+static int compare_through_function(Sema* s, const Candidate& a, u32 i, const Candidate& b, u32 j) {
+    if (a.conv[i].rank != Rank::User || b.conv[j].rank != Rank::User || a.conv[i].second_depth == 0 || b.conv[j].second_depth == 0 || a.conv[i].user_fn != b.conv[j].user_fn) {
+        return compare_conv(a.conv[i], b.conv[j]);
+    }
+    Conv x = a.conv[i];
+    Conv y = b.conv[j];
+    compare_bases(s, a, i, b, j, &x.second_depth, &y.second_depth);
+    return compare_conv(x, y);
+}
+
 // compare_conv of conversion `i` of `a` and `j` of `b`: two that make objects by different functions are not told by how the references
 // bind them, "f(A&&)" by a constructor of A beside "f(const B&)" by one of B.
 static int compare_conversions(Sema* s, const Candidate& a, u32 i, const Candidate& b, u32 j) {
     const Conv& x = a.conv[i];
     const Conv& y = b.conv[j];
-    const int order = x.rank == y.rank && x.rank <= Rank::Conversion ? compare_standard(s, a, i, b, j) : compare_conv(x, y);
+    const int order = x.rank == y.rank && x.rank <= Rank::Conversion ? compare_standard(s, a, i, b, j) : compare_through_function(s, a, i, b, j);
     if (x.rank == Rank::User && y.rank == Rank::User && x.user_fn != 0 && x.user_fn == y.user_fn && x.user_fn != ~0u && s->p->decls.data[s->p->decls.data[x.user_fn].parent].kind == DeclKind::FunctionTemplate) {
         // (A template made for two types is two functions.)
         const QualType one = converted_to(s, a, i);
@@ -6075,8 +6118,11 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
             int order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, argc);
             return order;
         }
-        if ((a.tmpl_of_instance || b.tmpl_of_instance) && !friend_beside_free && s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) return 0;
-        int order = function_template_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
+        const bool apart = (a.tmpl_of_instance || b.tmpl_of_instance) && !friend_beside_free && s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope;
+        if (apart && a.has_object) return 0;
+        // (Friends defined in two class templates, "friend int g(T)" of each: read in their instances.)
+        int order = apart ? function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, a.conv_count)
+                          : function_template_order(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u));
         if (order != 0) return order;
         // (Two of one class template's instance, alike as written: read in the instance, where a
         // parameter's type the class gives is one type, "const AssignOpType&" of Eigen's
@@ -6170,14 +6216,17 @@ static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
     const bool own_alone = a.has_object == b.has_object && (!a.tmpl_of_instance && !b.tmpl_of_instance);
     const bool of_instance = !own_alone && a.has_object && b.has_object && a.tmpl != 0 && b.tmpl != 0 && a.tmpl_owner == b.tmpl_owner &&
                              s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope;
+    // (Friends defined in a class template, of its instance: the same of their parameters.)
+    const bool of_friend = !own_alone && !a.has_object && !b.has_object && a.tmpl != 0 && b.tmpl != 0;
     bool tied = a.is_template && b.is_template && a.tmpl != 0 && b.tmpl != 0 && a.reversed == b.reversed &&
                 (!a.has_object || !b.has_object || a.inherited || b.inherited || s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope) &&
-                (a.has_object != b.has_object || own_alone || of_instance) && !a.maybe_hidden && !b.maybe_hidden && a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count &&
+                (a.has_object != b.has_object || own_alone || of_instance || of_friend) && !a.maybe_hidden && !b.maybe_hidden && a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count &&
                 pack_order(s, a, b) == 0;
     for (u32 i = object_compared(a, b) ? 0 : 1; i < a.conv_count && tied; ++i) {
         const Rank rank = a.conv[i].rank;
         tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || rank == Rank::Ellipsis) && !a.conv[i].list_not_judged && compare_conversions(s, a, i, b, i) == 0;
     }
+    if (tied && of_friend && ((a.tmpl_of_instance && !names_own_parameters_alone(s, a.tmpl, given)) || (b.tmpl_of_instance && !names_own_parameters_alone(s, b.tmpl, given)))) return false;
     if (!tied || (of_instance && (!names_own_parameters_alone(s, a.tmpl, given) || !names_own_parameters_alone(s, b.tmpl, given)))) return false;
     if (a.has_object != b.has_object) return member_and_free_apart(s, a, b);
     return function_templates_surely_tied(s, a.tmpl, b.tmpl, given);

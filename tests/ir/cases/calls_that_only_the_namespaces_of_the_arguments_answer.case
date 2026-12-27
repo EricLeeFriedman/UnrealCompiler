@@ -1,0 +1,36 @@
+// Calls of a function that only the namespaces of the arguments have, with no declaration of the name in sight: with lists, lambdas, overload
+// sets, templates and packs among the arguments, as any call.
+namespace a { struct A { int x; }; struct P { int x, y; };
+int f1(A, P p) { return p.x * 10 + p.y; } int f1(A, int) { return 1; }
+template <class T, int N> int f2(A, const T (&v)[N]) { return N * 100 + v[0]; }
+template <class F> int f3(A, F f) { return f(2); }
+int f4(A, int (*g)(int)) { return g(4); } int f4(A, int (*g)(long)) { return g(5) + 1; }
+template <class T> int f5(A, T (*g)(T)) { return g(6); }
+int f6(A, int (*g)(char)) { return g(7) + 2; }
+struct Q { template <class T> Q(T t) : v(sizeof(t)) {} int v; }; int f7(A, Q q) { return q.v; }
+int f8(A, const char* s = "xy") { return s[1]; }
+template <class... T> int f9(A, T... t) { return (0 + ... + t); }
+}
+int one(int x) { return x + 1000; } 
+int two(int x) { return x + 2000; } double two(double x) { return x; }
+template <class T> int tm(T x) { return x + 3000; }
+a::A x;
+template <class T> int in(T v) { return f1(v, {5, 6}) + f2(v, {7, 8, 9}) + f3(v, [](int k) { return k * 3; }) + f4(v, one) + f5(v, one); }
+template <class... T> int pk(T... v) { return f9(v..., 1) + f9(a::A{}, 1, sizeof...(v)); }
+// (And with template arguments written after a name that finds plain functions, through using-declarations or not.)
+struct Num { int a; };
+namespace u1 { struct A { int x; template <class... T> friend int h(T...) { return 5; } }; template <class T> int k(A) { return sizeof(T); } template <int N> int m(A) { return N; } }
+namespace u2 { static int h(u1::A, Num&) { return 10; } int k(int) { return 1; } int m(int) { return 2; } }
+namespace u3 { using u2::k; int in() { return k<char[9]>(u1::A{}); } using namespace u2; int in2() { return m<4>(u1::A{}) + m(1); } }
+struct U4 { static int z() { using u2::m; return m<8>(u1::A()) + m(3); } };
+template <class T> int u5(T v) { using u2::k; using u2::h; return k<T[3]>(v) + h<T>(v) + h<T, T>(v, v); }
+int with_arguments() { using u2::h; using u2::m; u1::A y{}; int i = 3; return h<u1::A>(y) + m<7>(y) * 3 + m(3) * 5 + u3::in() * 7 + u3::in2() * 11 + U4::z() * 13 + u5(y) * 17 + (i < 4 > (0)); }
+int run() {
+    unsigned total = 0;
+#define P(...) total = total * 3 + unsigned(__VA_ARGS__)
+    P(f1(x, {1, 2})); P(f1(x, {3})); P(f2(x, {4, 5})); P(f3(x, [&](auto k) { return k * 2; }));
+    P(f4(x, one)); P(f5(x, one)); P(f6(x, tm)); P(f6(x, tm<char>)); P(f6(x, &tm)); P(f7(x, 1.0)); P(f8(x)); P(f9(x, 1, 2)); P(f9(x));
+    P(in(x)); P(pk(x, 4, 5)); P(f3(x, tm<int>)); 
+    P(with_arguments());
+    return int(total);
+}

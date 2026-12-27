@@ -1,0 +1,36 @@
+// Constraints and SFINAE on calls and operators found by argument-dependent lookup: a template's arguments after a name that finds plain
+// functions or nothing, a base that is there twice, "(f)(x)", an "==" the other way round whose result is no bool, templates that are
+// friends of each instance of a class; and a call in a template that depends on nothing, which takes no function declared after it.
+template <class T> T& ref() { static T t[2] = {}; return t[0]; }
+template <class T> concept Big = sizeof(T) > 2;
+#define KK(n, ...) template <class T> concept K##n = requires { __VA_ARGS__; };
+struct Glob { int a; };
+namespace a {
+struct C1 : Glob { int v; }; struct C2 : Glob { int v; }; struct Twice : C1, C2 { int w; };
+int f(const Glob&) { return 7; } int f3(const Glob*) { return 7; } int f4(Glob&) { return 7; }
+struct A { int x; }; template <class T> int operator==(const A&, T) { return 7; }
+struct B { int x; }; template <class T> bool operator==(const B&, T) { return true; }
+template <class Q> struct Fr { int v[4]; template <class T> friend int t(const T&) { return 5; } }; template <class T> int t(T&&) { return 8; }
+template <class Q> struct Tied { int v[4]; template <Big T> friend int u(T) { return 5; } }; template <class T> int u(T&&) { return 8; }
+template <int N, class T> int n(T) { return N; }
+int later(const A&) { return 1; }
+}
+int g(); template <class T> int g2(T*, T*) { return 1; } template <class... T> int g4(T...) { return 3; }
+namespace a { int g2(A, A) { return 2; } }
+KK(1, f(ref<T>())) KK(2, f3(&ref<T>())) KK(3, f4(ref<T>())) KK(4, a::f(ref<T>()))
+KK(5, g<7>(ref<T>())) KK(6, g4<7>(ref<T>())) KK(7, g4<T>(ref<T>())) KK(8, n<7>(ref<T>()))
+KK(9, (g2)(ref<T>(), ref<T>())) KK(10, g2(ref<T>(), ref<T>()))
+KK(11, &ref<T>() == ref<T>()) KK(12, ref<T>() == &ref<T>()) KK(13, u(ref<T>())) KK(14, t(ref<T>()))
+template <class T> auto w(int) -> decltype(g<7>(ref<T>()), 0) { return 1; }
+template <class T> int w(...) { return 2; }
+template <class T> int plain(T) { return later(ref<a::A>()) * 10 + later(T()); }
+namespace a { int later(A&) { return 2; } int later(A&&) { return 3; } }
+int run() {
+    unsigned total = 0;
+#define P(...) total = total * 2 + unsigned(__VA_ARGS__)
+    P(K1<a::Twice>); P(K2<a::Twice>); P(K3<a::Twice>); P(K4<a::Twice>); P(K1<a::C1>); P(K2<a::C1>); P(K3<a::C1>); P(K4<a::C1>);
+    P(K5<a::A>); P(K6<a::A>); P(K7<a::A>); P(K8<a::A>); P(K9<a::A>); P(K10<a::A>);
+    P(K11<a::A>); P(K12<a::A>); P(K11<a::B>); P(K12<a::B>); P(K13<a::Tied<int>>); P(K14<a::Fr<int>>);
+    P(w<a::A>(0)); P(t(ref<a::Fr<int>>())); P(n<7>(ref<a::A>())); P(plain(a::A()));
+    return int(total);
+}

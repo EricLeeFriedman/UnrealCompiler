@@ -131,6 +131,12 @@ bool guess_member_variable_template_args(Parser* p) {
     return ok;
 }
 
+// Whether `decl` is a function, or a using-declaration that names one.
+bool names_function(const Parser* p, u32 decl) {
+    for (u32 steps = 0; steps < 4 && p->decls.data[decl].kind == DeclKind::UsingDecl && p->decls.data[decl].target != 0; ++steps) decl = p->decls.data[decl].target;
+    return p->decls.data[decl].kind == DeclKind::Function;
+}
+
 bool guess_template_args(Parser* p) {
     Mark mark = look_begin(p);
     bool ok = parse_template_args(p) && (at(p, Tok::LParen) || at(p, Tok::ColonColon));
@@ -655,13 +661,12 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                     break;
                 case NameKind::Value:
                     // An unqualified name that finds a function that is no template, followed by
-                    // "<": a template's name with its arguments, as C++20 has it, where a
-                    // template of the name is declared somewhere ("NewObject<UPackage>(...)" in
-                    // namespace PyUtil, whose own NewObject hides the global template, found
-                    // again by the arguments' namespaces).
+                    // "<": a template's name with its arguments, as C++20 has it
+                    // ("NewObject<UPackage>(...)" in namespace PyUtil, whose own NewObject hides the
+                    // global template, found again by the arguments' namespaces). Where there is no
+                    // template of the name the call is no valid one.
                     take = template_keyword ||
-                           (!qualified && !(mode & (kNameMember | kNameNoGuess)) && decl != 0 && p->decls.data[decl].kind == DeclKind::Function &&
-                            p->template_names.contains(name) && guess_template_args(p));
+                           (!qualified && !(mode & (kNameMember | kNameNoGuess)) && decl != 0 && names_function(p, decl) && guess_template_args(p));
                     break;
                 default:
                     take = template_keyword;

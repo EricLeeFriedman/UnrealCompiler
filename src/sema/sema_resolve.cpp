@@ -536,6 +536,14 @@ static bool names_fixed_types(Sema* s, u32 first, u32 end, u32 skip, bool* place
         }
         if (tok == skip || p->toks.data[tok].kind != Tok::Identifier || kw_at(s, tok) != Kw::none) continue;
         const u32 decl = p->tok_ref.data[tok];
+        // (A member of a specialization, "X<A>::type", is as fixed as the arguments, which are read here too.)
+        u32 whole = tok;
+        while (whole >= first + 2 && tok_is(s, whole - 1, Tok::ColonColon) && p->toks.data[whole - 2].kind == Tok::Identifier) whole -= 2;
+        const bool of_specialization = whole >= first + 2 && tok_is(s, whole - 1, Tok::ColonColon) && tok_is(s, whole - 2, Tok::Greater);
+        if (of_specialization && open == 0) {
+            const DeclKind kind = p->decls.data[decl].kind;
+            if (decl == 0 || kind == DeclKind::Typedef || kind == DeclKind::Class || (kind == DeclKind::ClassTemplate && tok_is(s, tok + 1, Tok::Less))) continue;
+        }
         if (decl == 0) return false;
         const Decl& d = p->decls.data[decl];
         switch (d.kind) {
@@ -648,6 +656,17 @@ bool surely_independent(Sema* s, u32 node, u32 depth) {
             const Decl& d = p->decls.data[n.ref];
             if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::Function || d.kind == DeclKind::Var) {
                 if (!decl_is_dependent(s, n.ref) || member_of_a_fixed_specialization(s, n.tok, depth)) return true;
+            }
+            if (d.kind == DeclKind::FunctionTemplate) {
+                // ("f<A>" of arguments that depend on nothing, or "f" given such: no member of a template.)
+                for (u32 sc = d.scope; sc > 1; sc = p->scopes.data[sc].parent) {
+                    if (sc != d.scope && (p->scopes.data[sc].flags & kScopeTemplated)) return false;
+                    if (p->scopes.data[sc].kind == ScopeKind::Class) return false;
+                }
+                if (!tok_is(s, n.tok + 1, Tok::Less)) return true;
+                const u32 after = skip_template_args(s, n.tok + 1);
+                bool placeholder = false;
+                return after != 0 && names_fixed_types(s, n.tok + 2, after - 1, 0, &placeholder, depth) && !placeholder;
             }
             // (A data member named by itself is of the type it is declared with.)
             if (d.kind == DeclKind::Field) return !decl_is_dependent(s, n.ref) || member_of_a_fixed_type(s, n.ref, depth);

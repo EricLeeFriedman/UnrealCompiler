@@ -1379,6 +1379,11 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PartialSpecializationFriend: return "a partial specialization cannot be a friend";
         case DiagCode::FriendTypeElaborated: return "a friend that is a type of a template needs \"class\", \"struct\" or \"union\"";
         case DiagCode::ConversionReturnType: return "a conversion function cannot write part of a return type after \"operator auto\"";
+        case DiagCode::EnumDefinedInType: return "an enumeration cannot be defined in a parameter or a result type";
+        case DiagCode::BindingNoValue: return "a structured binding needs an initializer";
+        case DiagCode::BindingConstexpr: return "a structured binding cannot be declared \"constexpr\"";
+        case DiagCode::ConstexprMismatch: return "one declaration of the function says \"constexpr\" and another does not";
+        case DiagCode::ConstinitNotConstant: return "a constinit variable is not given a constant value";
         case DiagCode::TypedefAsTag: return "a typedef is named after \"struct\", \"class\" or \"union\"";
         case DiagCode::MemberNamedAsItsClass: return "a member that is no constructor or data field has the name of its class";
         case DiagCode::DeclaredAsAnotherKind: return "one name is declared in one scope as two kinds of thing";

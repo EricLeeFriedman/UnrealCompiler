@@ -811,6 +811,8 @@ NOT_COUNTED = {
     "CodeGen/builtin-assume.c": "clang-cl rejects it",
     # Its only "expected-no-diagnostics" is in a comment inside "#ifdef _MSC_VER"; the error it expects is one we give.
     "SemaCXX/builtins.cpp": "it expects an error for Windows too",
+    "SemaCXX/align-x86.cpp": "alignments of 32-bit macOS: clang says its static_asserts are false for Windows too",
+    "SemaCXX/source_location.cpp": "without -fms-compatibility, which this compiler always has, __FUNCTION__ is the name alone: its other runs compile",
     "SemaCXX/align-x86-abi7.cpp": "an enumeration's alignment for macOS: 4 for Windows, where clang says its static_assert is false too",
     "CXX/special/class.copy/p12-0x.cpp": "a second run with -fclang-abi-compat=14, which this compiler does not have: its static_asserts are of Clang 14's answers",
     "CXX/special/class.copy/p25-0x.cpp": "a second run with -fclang-abi-compat=14, which this compiler does not have: its static_asserts are of Clang 14's answers",

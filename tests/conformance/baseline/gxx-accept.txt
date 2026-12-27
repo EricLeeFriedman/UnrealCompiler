@@ -2587,6 +2587,7 @@ cpp2a/nontype-class41.C
 cpp2a/nontype-class42.C
 cpp2a/nontype-class43.C
 cpp2a/nontype-class44.C
+cpp2a/nontype-class45.C
 cpp2a/nontype-class47.C
 cpp2a/nontype-class48.C
 cpp2a/nontype-class5.C
@@ -2890,6 +2891,7 @@ ext/flexary38.C
 ext/flexary7.C
 ext/fnname4.C
 ext/gnu-inline-global-redecl.C
+ext/has-feature.C
 ext/has_nothrow_constructor-2.C
 ext/has_nothrow_copy-8.C
 ext/has_trivial_destructor-2.C
@@ -3991,6 +3993,7 @@ template/friend70.C
 template/friend71.C
 template/friend72.C
 template/friend73.C
+template/friend76.C
 template/friend8.C
 template/friend9.C
 template/func1.C

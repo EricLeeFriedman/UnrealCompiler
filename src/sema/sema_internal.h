@@ -1919,6 +1919,7 @@ u32 template_args_end(const Sema* s, u32 tok);
 // Whether a declaration is written with the specifier `kw` ("static", "constexpr", "mutable").
 bool has_specifier(Sema* s, u32 decl, Kw kw);
 void check_vexing_parse(Sema* s, u32 decl);
+bool part_refuses_special(Sema* s, QualType type, u32 what);
 // Whether an object of `type` has a member declared mutable (sema_const.cpp).
 bool has_mutable_member(Sema* s, QualType type, u32 depth);
 // A hash of function `fn` in instance `inst` that two instances with the same arguments share

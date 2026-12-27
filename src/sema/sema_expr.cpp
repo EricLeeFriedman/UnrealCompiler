@@ -33273,6 +33273,63 @@ static void check_mismatched_tags(Sema* s) {
     temp_end(temp);
 }
 
+// -Wdefaulted-function-deleted: a special member written "= default" in its class that is deleted all the same. (Of a class that
+// is no template and no union.)
+static void check_defaulted_deleted(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || (d.flags & (kDeclFriend | kDeclTemplated | kDeclSpecialization)) || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr || !(x->extra & kSyntaxDefaulted)) return;
+    const u32 cls = p->scopes.data[d.scope].owner;
+    if (cls == 0 || d.parent != cls || p->decls.data[cls].kind != DeclKind::Class || (p->decls.data[cls].flags & (kDeclUnion | kDeclTemplated | kDeclLambda)) || decl_is_dependent(s, cls)) return;
+    const bool assigns = d.name == kNameOperatorTok + static_cast<u32>(Tok::Equal);
+    if (d.name != kNameConstructor && d.name != kNameDestructor && !assigns) return;
+    const QualType own = decl_type(s, decl, 0);
+    if (own == 0 || is_unresolved(s, own)) return;
+    const Type f = canonical_type(s, own);
+    if (f.kind != TypeKind::Function || f.c > 1) return;
+    u32 what = 4;
+    bool makes = false;
+    if (d.name != kNameDestructor && f.c == 1) {
+        const QualType given = s->type_lists.data[f.b];
+        if (is_unresolved(s, given)) return;
+        const Type ref = canonical_type(s, given);
+        if (ref.kind != TypeKind::LValueRef && ref.kind != TypeKind::RValueRef) return;
+        what = (assigns ? 2u : 0u) + (ref.kind == TypeKind::RValueRef ? 1u : 0u);
+    } else if (assigns) {
+        return;
+    } else if (d.name == kNameConstructor) {
+        makes = true;
+    }
+    bool deleted = makes && implicit_default_deleted(s, type_record(s, cls, 0));
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (!class_bases(s, cls, 0, &bases, &count, &why)) return;
+    // (A copy of the list: what is asked below may move it.)
+    Temp temp = temp_begin(&s->scratch);
+    Array<QualType> parts = {};
+    parts.init(&s->scratch, 16);
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].decl != 0) parts.push(type_record(s, bases[i].decl, bases[i].inst));
+    }
+    for (u32 m = p->decls.data[cls].first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl& member = p->decls.data[m];
+        if (member.kind != DeclKind::Field) continue;
+        // (Which members an unnamed union has is not looked into.)
+        if (member.name == 0 && p->decls.data[m].tok != 0 && !deleted) continue;
+        parts.push(decl_type(s, m, 0));
+    }
+    for (u32 i = 0; i < parts.count && !deleted; ++i) {
+        // (A constructor is deleted too where what it has made cannot be ended.)
+        deleted = makes ? parts.data[i] != 0 && !is_unresolved(s, parts.data[i]) && canonical_type(s, parts.data[i]).kind == TypeKind::Record && part_refuses_special(s, parts.data[i], 4)
+                        : part_refuses_special(s, parts.data[i], what);
+    }
+    temp_end(temp);
+    if (deleted) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::DefaultedDeleted);
+}
+
 static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     const Parser* p = s->p;
     expression_tables_begin(s);
@@ -33295,6 +33352,9 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         for (u32 decl : checked.decls) check_vexing_parse(s, decl);
     }
     if (s->options.warnings_more & kMoreMismatchedTags) check_mismatched_tags(s);
+    if (s->options.warnings_more & kMoreDefaultedDeleted) {
+        for (u32 decl : checked.decls) check_defaulted_deleted(s, decl);
+    }
     if (s->options.warnings_more & kMoreUnknownAttributes) {
         for (u32 k = 0; k < p->unknown_attribute_count; ++k) {
             const u32 tok = p->unknown_attributes[k];

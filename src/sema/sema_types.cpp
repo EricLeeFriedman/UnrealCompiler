@@ -702,6 +702,7 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::EqualityParentheses: return kMoreParenthesesEquality;
         case DiagCode::VexingParse: return kMoreVexingParse;
         case DiagCode::MismatchedTags: return kMoreMismatchedTags;
+        case DiagCode::DefaultedDeleted: return kMoreDefaultedDeleted;
         case DiagCode::ShiftBesideComparison: return kMoreOverloadedShiftParentheses;
         case DiagCode::DesignatorOutOfOrder: return kMoreReorderInitList;
         case DiagCode::AddressAlwaysTrue: return kMorePointerBool;
@@ -1264,6 +1265,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ShadowedMember: return "this declaration hides a member of the class";
         case DiagCode::ShadowedGlobal: return "this declaration hides a variable of a namespace";
         case DiagCode::UnusedButSetParameter: return "a parameter is given values that are never read";
+        case DiagCode::DefaultedDeleted: return "written \"= default\", it is deleted for what a member or base cannot do";
         case DiagCode::MismatchedTags: return "written \"class\" where the class is \"struct\", or the other way round";
         case DiagCode::VexingParse: return "this declares a function, not a variable";
         case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";

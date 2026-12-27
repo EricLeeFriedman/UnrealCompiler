@@ -4335,6 +4335,59 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
     return trait_value(s, trait, types, count, out, why);
 }
 
+// Whether a part (a base, or a member that is not static) of type `type` keeps a class from having the special member `what`
+// of its own: 0 the copy constructor, 1 the move constructor, 2 and 3 the copy and move assignments, 4 the destructor.
+bool part_refuses_special(Sema* s, QualType type, u32 what) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    Type c = canonical_type(s, type);
+    const bool assigns = what == 2 || what == 3;
+    if (c.kind == TypeKind::LValueRef) return assigns;
+    if (c.kind == TypeKind::RValueRef) return assigns || what == 0;
+    bool constant = (canonical(s, type) & kQualConst) != 0;
+    while (c.kind == TypeKind::Array) {
+        constant = constant || (canonical(s, c.a) & kQualConst);
+        type = c.a;
+        c = canonical_type(s, c.a);
+    }
+    if (c.kind != TypeKind::Record) return assigns && constant;
+    const QualType element = canonical(s, type);
+    QualType types[2] = {element, 0};
+    Trait trait = Trait::IsDestructible;
+    if (assigns) {
+        trait = Trait::IsAssignable;
+        types[0] = type_reference(s, element, false);
+        types[1] = what == 3 ? type_reference(s, element & ~kQualMask, true) : type_reference(s, (element & ~kQualMask) | kQualConst, false);
+    } else if (what != 4) {
+        trait = Trait::IsConstructible;
+        types[0] = element & ~kQualMask;
+        types[1] = what == 1 ? type_reference(s, element & ~kQualMask, true) : type_reference(s, (element & ~kQualMask) | kQualConst, false);
+    }
+    Value v = {};
+    Why why = Why::None;
+    // (What is private is not told apart from what a friend may use: only what is deleted or missing.)
+    ++s->access_inside;
+    const bool known = trait_value(s, trait, types, trait == Trait::IsDestructible ? 1u : 2u, &v, &why);
+    --s->access_inside;
+    if (!known || v.bits != 0) return false;
+    // Where the part's class has a private or protected one that is not deleted, its friend or derived class may use that; and
+    // an abstract class is a base all the same: nothing is said of either.
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    const u32 name = what == 4 ? kNameDestructor : assigns ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : kNameConstructor;
+    for (u32 m = p->decls.data[def].first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl& member = p->decls.data[m];
+        const u8 access = member.reserved & kDeclAccessMask;
+        if (member.name != name || (access != kDeclPrivate && access != kDeclProtected)) continue;
+        const DeclSyntax* x = syntax_or_null(s, m);
+        if (x == nullptr || !(x->extra & kSyntaxDeleted)) return false;
+    }
+    QualType one[1] = {element & ~kQualMask};
+    Value abstract = {};
+    return what == 4 || (trait_value(s, Trait::IsAbstract, one, 1, &abstract, &why) && abstract.bits == 0);
+}
+
 int implicit_assignment_deleted(Sema* s, QualType self) {
     const Type c = canonical_type(s, self);
     u32 facts = 0;

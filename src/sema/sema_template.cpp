@@ -11100,7 +11100,11 @@ static void check_partial_defined_again(Sema* s, u32 decl) {
         if (template_home_scope(p, x) == home && tok_is(s, o.tok + 1, Tok::Less) && leading_requires(s, x) == 0) {
             deduction_begin(s, &theirs, x);
             bool same = theirs.count == mine.count;
-            for (u32 i = 0; i < theirs.count && same; ++i) same = plain(theirs.params[i]);
+            for (u32 i = 0; i < theirs.count && same; ++i) {
+                same = plain(theirs.params[i]);
+                // (One name at two places: "template <class T, class U> struct A<T*, U>" and "template <class U, class T> struct A<T*, U>" are two.)
+                for (u32 k = 0; k < mine.count && same; ++k) same = k == i || p->decls.data[mine.params[k]].name != p->decls.data[theirs.params[i]].name || p->decls.data[mine.params[k]].name == 0;
+            }
             if (same && clauses_alike(s, d.tok + 2, end - 1, mine, o.tok + 2, skip_template_args(s, o.tok + 1) - 1, theirs)) {
                 sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
                 return;

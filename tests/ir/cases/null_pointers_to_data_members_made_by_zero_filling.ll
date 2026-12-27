@@ -11,17 +11,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?T4@@3UR@@B" = internal constant [8 x i8] c"\FF\FF\FF\FF\03\00\00\00", align 4
 
-define internal void @"global.init.0"() {
-L0:
-  ret void
-}
-
 @"?G@@3UR@@A" = dso_local global [8 x i8] c"\FF\FF\FF\FF\00\00\00\00", align 4
-
-define internal void @"global.init.1"() {
-L0:
-  ret void
-}
 
 @"?GB@@3UBig@@A" = dso_local global [28 x i8] c"\FF\FF\FF\FF\00\00\00\00\FF\FF\FF\FF\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00", align 4
 
@@ -263,15 +253,6 @@ L4:
   %t15 = xor i32 %t13, %t14
   ret i32 %t15
 }
-
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  call void @"global.init.1"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare dso_local noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64)
 

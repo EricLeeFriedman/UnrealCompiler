@@ -765,6 +765,14 @@ bool data_member_value(const Sema* s, const Value& v) {
     return c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind != TypeKind::Function;
 }
 
+// The null pointer to a member that `type` is of, what a slot given no value holds.
+static Value null_member_pointer(const Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    Value null = make_value(canonical_type(s, c.a).kind == TypeKind::Function ? 0 : kNullDataMember, 64, false);
+    null.type = canonical(s, type) & ~kQualMask;
+    return null;
+}
+
 // A null pointer constant, "nullptr" or 0.
 static bool null_constant(const Sema* s, const Value& v) {
     if (v.object != 0 || v.bits != 0 || v.width == 0 || is_floating(s, v)) return false;
@@ -1091,9 +1099,7 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
     }
     if (c.kind == TypeKind::MemberPointer && null_constant(s, v)) {
         *ok = true;
-        Value null = make_value(canonical_type(s, c.a).kind == TypeKind::Function ? 0 : kNullDataMember, 64, false);
-        null.type = type_of(s, t).canonical;
-        return null;
+        return null_member_pointer(s, t);
     }
     if (data_member_value(s, v)) {
         // (To bool, or to nothing else but its own type.)
@@ -3223,14 +3229,6 @@ bool keep_result(Eval* e, Value* v, u32 keep) {
 
 // The value of a slot of type `type` at `at` in a block, as an expression reads it: an array is
 // a pointer to its first element, a class an object.
-// The null pointer to a member that `type` is of, what a slot given no value holds.
-static Value null_member_pointer(Sema* s, QualType type) {
-    const Type c = canonical_type(s, type);
-    Value null = make_value(canonical_type(s, c.a).kind == TypeKind::Function ? 0 : kNullDataMember, 64, false);
-    null.type = canonical(s, type) & ~kQualMask;
-    return null;
-}
-
 Value slot_value(Sema* s, Value* slots, u32 object, u32 at, QualType type) {
     const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     if (c.kind == TypeKind::Array || c.kind == TypeKind::Record) {

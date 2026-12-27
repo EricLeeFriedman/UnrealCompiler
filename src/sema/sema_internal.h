@@ -874,6 +874,7 @@ void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst);
 // The type and value category of the expression at `node` of that body; a type of 0 if it is
 // not known.
 Expr body_expr(Typer* t, u32 node);
+void report_discarded_object(Typer* t, u32 node);
 // Whether the list in braces at `list` holds an object of class `type` alone, "{a}", which a std::initializer_list is a copy of.
 bool body_list_of_itself(Typer* t, u32 list, QualType type);
 // Whether "return x;" at `node`, x typed as `value`, moves from x.
@@ -1902,7 +1903,8 @@ bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
 // Whether the function chosen takes a by-value parameter of a class that the lvalue given cannot be copied to.
 bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc, u32 user);
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
-bool class_copy_never_made(Sema* s, u32 decl, u32 inst, bool assign, u32 depth);
+bool class_copy_never_made(Sema* s, u32 decl, u32 inst, bool assign, u32 depth, bool moving = false);
+bool class_destructor_never_made(Sema* s, u32 decl, u32 inst, u32 depth);
 // Whether the lvalue `arg` of the class `cls`, not const, makes another by the "C(C&)" the class is given, where its "C(const C&)" is deleted
 // or not there: a member or base takes no const object, and another's constructor template takes this one.
 bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg);

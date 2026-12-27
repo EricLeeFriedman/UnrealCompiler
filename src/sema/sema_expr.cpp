@@ -7771,6 +7771,12 @@ static bool report_destructor_access(Typer* t, u32 tok, QualType type) {
         sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
         return true;
     }
+    if (destructor == 0) {
+        const Type c = canonical_type(s, type);
+        if (c.kind != TypeKind::Record || t->in_template || t->body_inst != 0 || s->unevaluated != 0 || !class_destructor_never_made(s, c.a, c.d, 0)) return false;
+        sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+        return true;
+    }
     return report_function_access(t, tok, destructor, type);
 }
 
@@ -7840,6 +7846,24 @@ static bool report_base_access(Typer* t, u32 tok, Entity derived, Entity base) {
 }
 
 }  // namespace
+
+// An object of a class that an expression statement makes and leaves there: it is destroyed.
+void report_discarded_object(Typer* t, u32 node) {
+    const Parser* p = t->s->p;
+    for (u32 steps = 0; node != 0 && steps < 64; ++steps) {
+        const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::Paren) {
+            node = n.first;
+        } else if (n.kind == NodeKind::Comma) {
+            for (node = n.first; node != 0 && p->nodes.data[node].next != 0; node = p->nodes.data[node].next) report_discarded_object(t, node);
+        } else {
+            if (n.kind != NodeKind::Call && n.kind != NodeKind::Construct) return;
+            const Expr e = type_expr(t, node, 0);
+            if (e.type != 0 && e.category == kPrvalue && !is_unresolved(t->s, e.type) && canonical_type(t->s, e.type).kind == TypeKind::Record) report_destructor_access(t, n.tok, e.type);
+            return;
+        }
+    }
+}
 
 // Whether the functions class `user` is given may use what is private in class `cls`: one in it, or a friend, or one that may be.
 bool class_may_use(Sema* s, Entity cls, u32 user) {
@@ -11245,7 +11269,18 @@ static void report_deleted_copy(Typer* t, u32 tok, QualType to, const Expr& valu
     Sema* s = t->s;
     const Parser* p = s->p;
     if (p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
-    if (to == 0 || is_unresolved(s, to) || value.type == 0 || is_unresolved(s, value.type) || value.is_list || value.category != kLvalue) return;
+    if (to == 0 || is_unresolved(s, to) || value.type == 0 || is_unresolved(s, value.type) || value.is_list) return;
+    if (value.category == kXvalue) {
+        // (A move the class is given where a member is volatile: neither it nor the copy can be made.)
+        const Type made = canonical_type(s, to);
+        const Type from = canonical_type(s, value.type);
+        if (made.kind != TypeKind::Record || from.kind != TypeKind::Record || made.a != from.a || made.d != from.d || (qt_quals(canonical(s, value.type)) & kQualVolatile)) return;
+        if (!class_copy_never_made(s, made.a, made.d, false, 0, true)) return;
+        const OverloadResult moved = resolve_constructor(s, canonical(s, to) & ~kQualMask, &value, 1, true, false);
+        if (moved.kind != Overload::Chosen || moved.implicit != kImplicitNone) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+        return;
+    }
+    if (value.category != kLvalue) return;
     const Type made = canonical_type(s, to);
     const Type from = canonical_type(s, value.type);
     if (made.kind != TypeKind::Record || from.kind != TypeKind::Record) return;
@@ -11317,6 +11352,8 @@ static void report_ambiguous_argument(Typer* t, u32 tok, u32 fn, u32 at, const E
     const Type ft = canonical_type(s, function);
     if (ft.kind != TypeKind::Function || at >= ft.c) return;
     report_converted_by_deleted(t, tok, arg, s->type_lists.data[ft.b + at]);
+    // (A parameter passed by value is destroyed for the call.)
+    if (s->unevaluated == 0 && canonical_type(s, s->type_lists.data[ft.b + at]).kind == TypeKind::Record) report_destructor_access(t, tok, s->type_lists.data[ft.b + at]);
     if (canonical_type(s, arg.type).kind == TypeKind::Builtin) return (void)report_ambiguous_conversion(t, tok, arg, s->type_lists.data[ft.b + at], false);
     if (!report_ambiguous_base(t, tok, arg, s->type_lists.data[ft.b + at], false, false) && !report_given_base(t, tok, arg, s->type_lists.data[ft.b + at], false) &&
         !report_ambiguous_conversion(t, tok, arg, s->type_lists.data[ft.b + at], false) && canonical_type(s, arg.type).kind == TypeKind::Record) {
@@ -19219,7 +19256,7 @@ Expr cast_expr(Typer* t, const Node& n) {
     }
     if (n.kind == NodeKind::Construct && typed_for_code(t)) report_ambiguous_class(s, c, n.tok);
     // "T()" or "T{}" of an abstract class: no object of one is made.
-    if (n.kind == NodeKind::Construct && c.kind == TypeKind::Record && typed_for_code(t) &&
+    if (c.kind == TypeKind::Record && typed_for_code(t) &&
         c.a != 0 && (c.d != 0 || !decl_is_dependent(s, c.a)) && class_is_abstract(s, canonical(s, type) & ~kQualMask)) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
     }
@@ -20398,6 +20435,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::Delete: {
             if (n.first != 0 && typed_for_code(t) && t->lambda_count == 0) {
                 const Expr object = type_expr(t, n.first, depth + 1);
+                if (n.kind == NodeKind::Throw && object.type != 0 && !is_unresolved(s, object.type) && canonical_type(s, object.type).kind == TypeKind::Record && !t->in_template &&
+                    class_is_abstract(s, canonical(s, object.type) & ~kQualMask)) {
+                    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
+                }
                 // ("throw a;" copies what is no local to move from.)
                 if (n.kind == NodeKind::Throw && object.type != 0 && !is_unresolved(s, object.type) && canonical_type(s, object.type).kind == TypeKind::Record && !may_be_moved_out(s, n.first)) {
                     report_deleted_copy(t, n.tok, canonical(s, object.type) & ~kQualMask, object);
@@ -26212,6 +26253,10 @@ static void report_made_by_list(Typer* t, QualType type, u32 list, bool direct) 
         report_no_constructor(s, t, s->p->nodes.data[list].tok, made);
         report_explicit_constructor(s, t, list, made);
         report_constructor_called(s, t, s->p->nodes.data[list].tok, list, made);
+        // ("return {1};" and "g({1})" by a constructor that is private.)
+        if (made.kind == Overload::Chosen && made.implicit == kImplicitNone && made.decl != 0 && s->p->decls.data[made.decl].name == kNameConstructor) {
+            report_function_access(t, s->p->nodes.data[list].tok, made.decl, canonical(s, type) & ~kQualMask);
+        }
     }
     report_narrowing_constructor(t, type, list, made);
 }
@@ -26416,7 +26461,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
             copied = value.type != 0 && !is_unresolved(s, value.type) && value.category != kPrvalue && ((canonical(s, value.type) ^ canonical(s, type)) & ~kQualMask) == 0;
         }
         if (!copied && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::ParenInit) report_constructor_base(s, t, d.tok, r);
-        if (copied || (d.init == 0 ? defined_with_nothing(s, decl) : p->nodes.data[d.init].kind == NodeKind::ParenInit)) report_private_constructor(s, t, d.tok, type, r);
+        if (copied || (d.init == 0 ? defined_with_nothing(s, decl) : p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList)) report_private_constructor(s, t, d.tok, type, r);
         // ("T t = s;", "T t(s);" and "T t{s};" of a class that cannot be copied.)
         if (d.init != 0) {
             const Node& init = p->nodes.data[d.init];
@@ -33747,6 +33792,14 @@ static void check_member_initializers(Sema* s, u32 decl) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInitializedTwice);
                     break;
                 }
+                // ("x(1), y(2)" of two members of one union.)
+                if (other.kind == NodeKind::MemInit && other.ref != 0 && p->decls.data[other.ref].kind == DeclKind::Field) {
+                    const u32 holder = p->decls.data[n.ref].parent;
+                    if (holder != 0 && p->decls.data[other.ref].parent == holder && (p->decls.data[holder].flags & kDeclUnion)) {
+                        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::UnionInitializedTwice);
+                        break;
+                    }
+                }
             }
             check_member_value(s, decl, n);
             continue;
@@ -33768,6 +33821,18 @@ static void check_member_initializers(Sema* s, u32 decl) {
                     if (child != p->nodes.data[d.init].first || (n.next != 0 && p->nodes.data[n.next].kind == NodeKind::MemInit)) {
                         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DelegatingNotAlone);
                         continue;
+                    }
+                    // ("A(int x) : A(x) {}" calls itself.)
+                    Typer t = {};
+                    typer_begin_body(s, &t, decl);
+                    if (!t.in_template && canonical_type(s, named).d == 0 && n.first != 0) {
+                        const bool braces = p->nodes.data[n.first].kind == NodeKind::InitList && p->nodes.data[n.first].next == 0 && !tok_is(s, p->nodes.data[n.first].tok - 1, Tok::LParen);
+                        const OverloadResult r = constructor_for(&t, canonical(s, named) & ~kQualMask, braces ? n.first : child, true, 0);
+                        if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0) {
+                            const QualType here = decl_type(s, decl, 0);
+                            const QualType chosen = decl_type(s, r.decl, r.inst);
+                            if (here != 0 && chosen != 0 && canonical(s, here) == canonical(s, chosen)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DelegationCycle);
+                        }
                     }
                 } else if (!direct_or_virtual_base(s, owner, 0, named, true, 0)) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInitializerName);
@@ -34075,6 +34140,7 @@ static void check_parts_made(Sema* s, u32 decl) {
         if (!braces) report_narrowing_constructor(&t, made, child, r);
         if (r.implicit == kImplicitDefault) report_made_by_deleted(s, &t, init.tok, made, r);
         report_constructor_base(s, &t, init.tok, r);
+        if (init.ref != 0 && p->decls.data[init.ref].kind == DeclKind::Field) report_private_constructor(s, &t, init.tok, canonical(s, made) & ~kQualMask, r);
     }
     const Entity self = {cls, 0};
     const AccessContext c = access_context(s, &t);

@@ -772,7 +772,7 @@ enum class DiagCode : u16 {
     DestructorName,
     DeletedOverride,
     DefaultedForm,
-    EnumeratorAndMember,
+    EnumeratorAndMember, DelegationCycle, UnionInitializedTwice,
     NarrowingConversion,
     ExplicitInCopyList,  // "T x = {1};" where the constructor chosen is explicit
     TooManyInitializers,

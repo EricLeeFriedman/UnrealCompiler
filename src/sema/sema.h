@@ -926,6 +926,7 @@ struct Sema {
     FriendAnswer friend_answers[kFriendAnswers];  // by class and code
     bool asked_early;             // that static_assert asks about a class that is defined after it
     u32 assert_at;                // the first token of the static_assert that is looked at, 0 for none
+    u32 assert_scope;  // while the condition of a static_assert between a class's members is evaluated: that class's scope
     bool print_limited;           // a type's name is being printed: print_budget more types in it, then nothing
     u32 print_budget;
     // These tables each have an arena of their own, so they grow in place and a reference to one

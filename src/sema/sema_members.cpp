@@ -1110,6 +1110,8 @@ void check_template_as_tag(Sema* s, u32 decl, const DeclSyntax& x) {
         const u32 name = t + 1;
         const PpToken& word = tok_at(s, name);
         if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, name + 1, Tok::Less) || tok_is(s, name + 1, Tok::ColonColon)) continue;
+        // ("struct C { } c;" in a function is another C. Where the template is, check_template_declaration looks at it.)
+        if (tok_is(s, name + 1, Tok::LBrace) || tok_is(s, name + 1, Tok::Colon) || (tok_at(s, name + 1).kind == Tok::Identifier && tok_is(s, name + 2, Tok::LBrace))) continue;
         const u32 named = p->tok_ref.data[name];
         if (named == 0 || p->decls.data[named].kind != DeclKind::ClassTemplate) continue;
         for (u32 scope = d.scope; scope != 0; scope = p->scopes.data[scope].parent) {

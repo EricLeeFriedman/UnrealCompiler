@@ -24754,7 +24754,10 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         u32 named = n.kind == NodeKind::Name ? n.ref : 0;
         // (In a class, "using EventType = decltype(events);": a data member, the class's own or
         // a base's, is its declared type.)
-        const Scope& around = p->scopes.data[p->decls.data[env.of].scope];
+        // (In a static_assert between a class's members, that class is what is around it.)
+        const bool between_members = s->assert_scope != 0 && p->scopes.data[s->assert_scope].owner == env.of && p->decls.data[env.of].kind == DeclKind::Class;
+        const u32 around_scope = between_members ? s->assert_scope : p->decls.data[env.of].scope;
+        const Scope& around = p->scopes.data[around_scope];
         if (n.kind == NodeKind::Name && (n.extra == 0 || n.extra == n.tok) && around.kind == ScopeKind::Class && around.owner != 0 &&
             (named == 0 || p->decls.data[named].kind == DeclKind::Field) && tok_at(s, n.tok).kind == Tok::Identifier) {
             u32 member = 0;
@@ -24762,7 +24765,7 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
             Why why = Why::None;
             // (Or of a class around it, "struct S { V Items; struct Saved { decltype(Items) Kept; }; };".)
             Found has = Found::No;
-            for (u32 scope = p->decls.data[env.of].scope; has == Found::No && p->scopes.data[scope].kind == ScopeKind::Class && p->scopes.data[scope].owner != 0;
+            for (u32 scope = around_scope; has == Found::No && p->scopes.data[scope].kind == ScopeKind::Class && p->scopes.data[scope].owner != 0;
                  scope = p->scopes.data[scope].parent) {
                 has = lookup_in_class(s, p->scopes.data[scope].owner, 0, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0);
             }
@@ -33332,7 +33335,50 @@ static bool holds_initialized_class(const Parser* p, u32 cls) {
     return false;
 }
 
-// `written_here`: in a file that is checked for all mistakes.
+// The condition of `note`, typed by `t` in `owner`. `written_here`: in a file that is checked for all mistakes.
+static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note, u32 owner, bool written_here) {
+    const Parser* p = s->p;
+    // (What a header states, where only source files are checked, is only to be true.)
+    if (!written_here && !p->lang_c) {
+        Value stated = {};
+        Why unread = Why::None;
+        if (eval_number_node(s, note.node, t->env, &stated, &unread) && stated.object == 0 && stated.bits != 0) return;
+    }
+    type_expr(t, note.node, 0);
+    type_operands(t, note.node, 0);
+    if (t->invalid) return;
+    bool had = false;
+    if (!p->lang_c && never_constant_node(s, note.node, t->env, 0, &had)) {
+        sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+        return;
+    }
+    // (One that misuses the heap has no value: see check_constexpr_variable.)
+    if (!p->lang_c && !had && allocates_or_calls(p, note.node, 0) && misuses_heap(s, note.node, 0, t->env)) {
+        sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+        return;
+    }
+    Value v = {};
+    Why why = Why::None;
+    s->asked_early = false;
+    s->assert_at = first_token(p, note.node, 0);
+    const bool evaluated = !p->lang_c && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && eval_truth_node(s, note.node, t->env, &v, &why);
+    if (evaluated && v.object == 0 && v.bits == 0) {
+        // (What is asked may have been worked out before: by the types that are named.)
+        for (u32 tok = s->assert_at; tok < p->tok_ref.count && !tok_is(s, tok, Tok::Semi); ++tok) {
+            const u32 named = p->tok_ref.data[tok];
+            const DeclKind kind = named != 0 ? p->decls.data[named].kind : DeclKind::None;
+            if (kind == DeclKind::Class || kind == DeclKind::Typedef) s->asked_early = s->asked_early || defined_later(s, decl_type(s, named, 0), 0);
+        }
+    }
+    s->assert_at = 0;
+    if (evaluated && !s->asked_early && v.object == 0 && v.bits == 0 &&
+        (!s->unsure || plainly_valued(s, note.node, t->env, 0)) &&
+        (p->decls.data[owner].kind != DeclKind::Class || !holds_initialized_class(p, owner) || plainly_valued(s, note.node, t->env, 0)) &&
+        (s->trivial_asked.count == 0 || plainly_valued(s, note.node, t->env, 0) || !unusual_copies_asked(s))) {
+        sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
+    }
+}
+
 static void check_static_assert(Sema* s, const StaticAssertNote& note, bool written_here) {
     const Parser* p = s->p;
     u32 scope = note.scope;
@@ -33352,45 +33398,9 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note, bool writ
     Typer t = {};
     typer_begin(s, &t, owner);
     if (t.in_template) return;
-    // (What a header states, where only source files are checked, is only to be true.)
-    if (!written_here && !p->lang_c) {
-        Value stated = {};
-        Why unread = Why::None;
-        if (eval_number_node(s, note.node, t.env, &stated, &unread) && stated.object == 0 && stated.bits != 0) return;
-    }
-    type_expr(&t, note.node, 0);
-    type_operands(&t, note.node, 0);
-    if (t.invalid) return;
-    bool had = false;
-    if (!p->lang_c && never_constant_node(s, note.node, t.env, 0, &had)) {
-        sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
-        return;
-    }
-    // (One that misuses the heap has no value: see check_constexpr_variable.)
-    if (!p->lang_c && !had && allocates_or_calls(p, note.node, 0) && misuses_heap(s, note.node, 0, t.env)) {
-        sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
-        return;
-    }
-    Value v = {};
-    Why why = Why::None;
-    s->asked_early = false;
-    s->assert_at = first_token(p, note.node, 0);
-    const bool evaluated = !p->lang_c && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && eval_truth_node(s, note.node, t.env, &v, &why);
-    if (evaluated && v.object == 0 && v.bits == 0) {
-        // (What is asked may have been worked out before: by the types that are named.)
-        for (u32 tok = s->assert_at; tok < p->tok_ref.count && !tok_is(s, tok, Tok::Semi); ++tok) {
-            const u32 named = p->tok_ref.data[tok];
-            const DeclKind kind = named != 0 ? p->decls.data[named].kind : DeclKind::None;
-            if (kind == DeclKind::Class || kind == DeclKind::Typedef) s->asked_early = s->asked_early || defined_later(s, decl_type(s, named, 0), 0);
-        }
-    }
-    s->assert_at = 0;
-    if (evaluated && !s->asked_early && v.object == 0 && v.bits == 0 &&
-        (!s->unsure || plainly_valued(s, note.node, t.env, 0)) &&
-        (p->decls.data[owner].kind != DeclKind::Class || !holds_initialized_class(p, owner) || plainly_valued(s, note.node, t.env, 0)) &&
-        (s->trivial_asked.count == 0 || plainly_valued(s, note.node, t.env, 0) || !unusual_copies_asked(s))) {
-        sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
-    }
+    s->assert_scope = p->scopes.data[scope].kind == ScopeKind::Class ? scope : 0;
+    judge_static_assert(s, &t, note, owner, written_here);
+    s->assert_scope = 0;
 }
 
 // A static_assert in a template, with the arguments of the instance `env` is in.

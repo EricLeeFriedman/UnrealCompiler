@@ -419,93 +419,95 @@ L74:
           to label %L75 unwind label %L43
 L75:
   store i64 2, ptr %m4, align 8
-  store i64 2, ptr %m5, align 8
+  %t71 = sub i64 %t59, 2
+  %t72 = getelementptr inbounds i8, ptr %t67, i64 8
+  store i64 0, ptr %m5, align 8
   br label %L45
 L45:
-  %t71 = load i64, ptr %m5, align 8
-  %t72 = icmp ult i64 %t71, %t59
-  br i1 %t72, label %L46, label %L47
+  %t73 = load i64, ptr %m5, align 8
+  %t74 = icmp ult i64 %t73, %t71
+  br i1 %t74, label %L46, label %L47
 L46:
-  %t73 = getelementptr inbounds [4 x i8], ptr %t67, i64 %t71
-  call void @llvm.memset.p0.i64(ptr align 1 %t73, i8 0, i64 4, i1 false)
-  %t74 = invoke ptr @"??0Part@@QEAA@XZ"(ptr %t73)
+  %t75 = getelementptr inbounds [4 x i8], ptr %t72, i64 %t73
+  call void @llvm.memset.p0.i64(ptr align 1 %t75, i8 0, i64 4, i1 false)
+  %t76 = invoke ptr @"??0Part@@QEAA@XZ"(ptr %t75)
           to label %L76 unwind label %L44
 L76:
-  %t75 = add i64 %t71, 1
-  store i64 %t75, ptr %m5, align 8
+  %t77 = add i64 %t73, 1
+  store i64 %t77, ptr %m5, align 8
   br label %L45
 L47:
-  %t76 = icmp ne ptr %t67, null
-  br i1 %t76, label %L48, label %L49
+  %t78 = icmp ne ptr %t67, null
+  br i1 %t78, label %L48, label %L49
 L48:
-  %t77 = getelementptr inbounds i8, ptr %t67, i64 -8
-  %t78 = load i64, ptr %t77, align 8
-  store i64 %t78, ptr %m6, align 8
+  %t79 = getelementptr inbounds i8, ptr %t67, i64 -8
+  %t80 = load i64, ptr %t79, align 8
+  store i64 %t80, ptr %m6, align 8
   br label %L50
 L50:
-  %t79 = load i64, ptr %m6, align 8
-  %t80 = icmp ne i64 %t79, 0
-  br i1 %t80, label %L51, label %L52
+  %t81 = load i64, ptr %m6, align 8
+  %t82 = icmp ne i64 %t81, 0
+  br i1 %t82, label %L51, label %L52
 L51:
-  %t81 = sub i64 %t79, 1
-  store i64 %t81, ptr %m6, align 8
-  %t82 = getelementptr inbounds [4 x i8], ptr %t67, i64 %t81
-  call void @"??1Part@@QEAA@XZ"(ptr %t82)
+  %t83 = sub i64 %t81, 1
+  store i64 %t83, ptr %m6, align 8
+  %t84 = getelementptr inbounds [4 x i8], ptr %t67, i64 %t83
+  call void @"??1Part@@QEAA@XZ"(ptr %t84)
   br label %L50
 L52:
-  %t83 = mul i64 %t78, 4
-  %t84 = add i64 %t83, 8
-  call void @"??_V@YAXPEAX_K@Z"(ptr %t77, i64 %t84)
+  %t85 = mul i64 %t80, 4
+  %t86 = add i64 %t85, 8
+  call void @"??_V@YAXPEAX_K@Z"(ptr %t79, i64 %t86)
   br label %L49
 L49:
   br label %L1
 L12:
-  %t85 = load i32, ptr @"?made@@3HA", align 4
-  %t86 = icmp sgt i32 %t85, 100
-  br i1 %t86, label %L53, label %L54
+  %t87 = load i32, ptr @"?made@@3HA", align 4
+  %t88 = icmp sgt i32 %t87, 100
+  br i1 %t88, label %L53, label %L54
 L53:
-  %t87 = call noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64 4)
-  %t88 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %t87, i32 1)
+  %t89 = call noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64 4)
+  %t90 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %t89, i32 1)
           to label %L77 unwind label %L56
 L77:
-  %t89 = icmp ne ptr %t87, null
-  br i1 %t89, label %L57, label %L58
+  %t91 = icmp ne ptr %t89, null
+  br i1 %t91, label %L57, label %L58
 L57:
-  call void @"??1Part@@QEAA@XZ"(ptr %t87)
-  call void @"??3@YAXPEAX_K@Z"(ptr %t87, i64 4)
+  call void @"??1Part@@QEAA@XZ"(ptr %t89)
+  call void @"??3@YAXPEAX_K@Z"(ptr %t89, i64 4)
   br label %L58
 L58:
   br label %L55
 L54:
-  %t90 = call noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64 8)
-  call void @llvm.memset.p0.i64(ptr align 4 %t90, i8 0, i64 8, i1 false)
-  %t91 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %t90, i32 1)
+  %t92 = call noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64 8)
+  call void @llvm.memset.p0.i64(ptr align 4 %t92, i8 0, i64 8, i1 false)
+  %t93 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %t92, i32 1)
           to label %L78 unwind label %L59
 L78:
-  %t92 = getelementptr inbounds i8, ptr %t90, i64 4
-  %t93 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %t92, i32 2)
+  %t94 = getelementptr inbounds i8, ptr %t92, i64 4
+  %t95 = invoke ptr @"??0Part@@QEAA@H@Z"(ptr %t94, i32 2)
           to label %L79 unwind label %L60
 L79:
-  %t94 = getelementptr inbounds i8, ptr %t90, i64 4
-  %t95 = icmp ne ptr %t90, null
-  br i1 %t95, label %L62, label %L63
+  %t96 = getelementptr inbounds i8, ptr %t92, i64 4
+  %t97 = icmp ne ptr %t92, null
+  br i1 %t97, label %L62, label %L63
 L62:
-  %t96 = getelementptr inbounds i8, ptr %t90, i64 4
-  call void @"??1Part@@QEAA@XZ"(ptr %t96)
-  call void @"??1Part@@QEAA@XZ"(ptr %t90)
-  call void @"??3@YAXPEAX_K@Z"(ptr %t90, i64 8)
+  %t98 = getelementptr inbounds i8, ptr %t92, i64 4
+  call void @"??1Part@@QEAA@XZ"(ptr %t98)
+  call void @"??1Part@@QEAA@XZ"(ptr %t92)
+  call void @"??3@YAXPEAX_K@Z"(ptr %t92, i64 8)
   br label %L63
 L63:
   br label %L55
 L55:
   br label %L1
 L13:
-  %t97 = call i32 @"?kept@@YAHH@Z"(i32 1)
-  call void @"?note@@YAXI@Z"(i32 %t97)
+  %t99 = call i32 @"?kept@@YAHH@Z"(i32 1)
+  call void @"?note@@YAXI@Z"(i32 %t99)
   br label %L1
 L14:
-  %t98 = call i32 @"?per_thread@@YAHH@Z"(i32 1)
-  call void @"?note@@YAXI@Z"(i32 %t98)
+  %t100 = call i32 @"?per_thread@@YAHH@Z"(i32 1)
+  call void @"?note@@YAXI@Z"(i32 %t100)
   br label %L1
 L1:
   ret void
@@ -521,15 +523,15 @@ L19:
   %cl19 = cleanuppad within none []
   br label %L80
 L80:
-  %t99 = load i64, ptr %m0, align 8
-  %t100 = icmp ne i64 %t99, 0
-  br i1 %t100, label %L81, label %L82
+  %t101 = load i64, ptr %m0, align 8
+  %t102 = icmp ne i64 %t101, 0
+  br i1 %t102, label %L81, label %L82
 L81:
-  %t101 = sub i64 %t99, 1
-  store i64 %t101, ptr %m0, align 8
-  %t102 = mul i64 %t101, 4
-  %t103 = getelementptr inbounds i8, ptr %t11, i64 %t102
-  call void @"??1Part@@QEAA@XZ"(ptr %t103) [ "funclet"(token %cl19) ]
+  %t103 = sub i64 %t101, 1
+  store i64 %t103, ptr %m0, align 8
+  %t104 = mul i64 %t103, 4
+  %t105 = getelementptr inbounds i8, ptr %t11, i64 %t104
+  call void @"??1Part@@QEAA@XZ"(ptr %t105) [ "funclet"(token %cl19) ]
   br label %L80
 L82:
   cleanupret from %cl19 unwind label %L18
@@ -561,15 +563,15 @@ L40:
   %cl40 = cleanuppad within none []
   br label %L83
 L83:
-  %t104 = load i64, ptr %m3, align 8
-  %t105 = icmp ne i64 %t104, 0
-  br i1 %t105, label %L84, label %L85
+  %t106 = load i64, ptr %m3, align 8
+  %t107 = icmp ne i64 %t106, 0
+  br i1 %t107, label %L84, label %L85
 L84:
-  %t106 = sub i64 %t104, 1
-  store i64 %t106, ptr %m3, align 8
-  %t107 = mul i64 %t106, 4
-  %t108 = getelementptr inbounds i8, ptr %t51, i64 %t107
-  call void @"??1Part@@QEAA@XZ"(ptr %t108) [ "funclet"(token %cl40) ]
+  %t108 = sub i64 %t106, 1
+  store i64 %t108, ptr %m3, align 8
+  %t109 = mul i64 %t108, 4
+  %t110 = getelementptr inbounds i8, ptr %t51, i64 %t109
+  call void @"??1Part@@QEAA@XZ"(ptr %t110) [ "funclet"(token %cl40) ]
   br label %L83
 L85:
   cleanupret from %cl40 unwind label %L39
@@ -585,15 +587,15 @@ L43:
   %cl43 = cleanuppad within none []
   br label %L86
 L86:
-  %t109 = load i64, ptr %m4, align 8
-  %t110 = icmp ne i64 %t109, 0
-  br i1 %t110, label %L87, label %L88
+  %t111 = load i64, ptr %m4, align 8
+  %t112 = icmp ne i64 %t111, 0
+  br i1 %t112, label %L87, label %L88
 L87:
-  %t111 = sub i64 %t109, 1
-  store i64 %t111, ptr %m4, align 8
-  %t112 = mul i64 %t111, 4
-  %t113 = getelementptr inbounds i8, ptr %t67, i64 %t112
-  call void @"??1Part@@QEAA@XZ"(ptr %t113) [ "funclet"(token %cl43) ]
+  %t113 = sub i64 %t111, 1
+  store i64 %t113, ptr %m4, align 8
+  %t114 = mul i64 %t113, 4
+  %t115 = getelementptr inbounds i8, ptr %t67, i64 %t114
+  call void @"??1Part@@QEAA@XZ"(ptr %t115) [ "funclet"(token %cl43) ]
   br label %L86
 L88:
   cleanupret from %cl43 unwind label %L42
@@ -601,29 +603,29 @@ L44:
   %cl44 = cleanuppad within none []
   br label %L89
 L89:
-  %t114 = load i64, ptr %m5, align 8
-  %t115 = icmp ne i64 %t114, 0
-  br i1 %t115, label %L90, label %L91
+  %t116 = load i64, ptr %m5, align 8
+  %t117 = icmp ne i64 %t116, 0
+  br i1 %t117, label %L90, label %L91
 L90:
-  %t116 = sub i64 %t114, 1
-  store i64 %t116, ptr %m5, align 8
-  %t117 = mul i64 %t116, 4
-  %t118 = getelementptr inbounds i8, ptr %t67, i64 %t117
-  call void @"??1Part@@QEAA@XZ"(ptr %t118) [ "funclet"(token %cl44) ]
+  %t118 = sub i64 %t116, 1
+  store i64 %t118, ptr %m5, align 8
+  %t119 = mul i64 %t118, 4
+  %t120 = getelementptr inbounds i8, ptr %t72, i64 %t119
+  call void @"??1Part@@QEAA@XZ"(ptr %t120) [ "funclet"(token %cl44) ]
   br label %L89
 L91:
-  cleanupret from %cl44 unwind label %L42
+  cleanupret from %cl44 unwind label %L43
 L56:
   %cl56 = cleanuppad within none []
-  call void @"??3@YAXPEAX_K@Z"(ptr %t87, i64 4) [ "funclet"(token %cl56) ]
+  call void @"??3@YAXPEAX_K@Z"(ptr %t89, i64 4) [ "funclet"(token %cl56) ]
   cleanupret from %cl56 unwind to caller
 L59:
   %cl59 = cleanuppad within none []
-  call void @"??3@YAXPEAX_K@Z"(ptr %t90, i64 8) [ "funclet"(token %cl59) ]
+  call void @"??3@YAXPEAX_K@Z"(ptr %t92, i64 8) [ "funclet"(token %cl59) ]
   cleanupret from %cl59 unwind to caller
 L60:
   %cl60 = cleanuppad within none []
-  call void @"??1Part@@QEAA@XZ"(ptr %t90) [ "funclet"(token %cl60) ]
+  call void @"??1Part@@QEAA@XZ"(ptr %t92) [ "funclet"(token %cl60) ]
   cleanupret from %cl60 unwind label %L59
 }
 

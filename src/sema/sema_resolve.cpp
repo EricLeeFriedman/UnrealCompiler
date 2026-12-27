@@ -3199,6 +3199,13 @@ static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) 
                         result = deduced;
                     }
                 }
+                if (d.init != 0 && !as_written && inst == 0 && result != 0 && is_unresolved(s, result) && unresolved_why(s, result) == Why::Template && is_constexpr &&
+                    (d.flags & kDeclLocal) && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
+                    // A constexpr local declared with a class template's name, "constexpr A a = \"ab\";": a constant
+                    // expression reads it, "B<a>", with the class its arguments are deduced to.
+                    QualType deduced = deduced_class_local(s, decl);
+                    if (deduced != 0 && !is_unresolved(s, deduced)) result = deduced;
+                }
                 if (d.init != 0 && !as_written && inst != 0 && result != 0 && is_unresolved(s, result) &&
                     (unresolved_why(s, result) == Why::Auto || unresolved_why(s, result) == Why::Template) &&
                     p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclLocal)) {

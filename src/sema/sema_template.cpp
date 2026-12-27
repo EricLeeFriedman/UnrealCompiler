@@ -6838,7 +6838,16 @@ static bool copies_by_value(Sema* s, u32 fn, u32 parent, QualType made) {
     return pc.d == parent && tag_key(s, pc.a) == tag_key(s, s->p->scopes.data[scope].owner);
 }
 
-int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
+static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out);
+
+int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst) {
+    ++s->deducing;
+    const int deduced = deduce_call_in(s, tmpl, parent, written, written_count, args, argc, inst);
+    --s->deducing;
+    return deduced;
+}
+
+static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
     const Parser* p = s->p;
     // (kDeduceAddress: the function's address is taken, "&f<A>": nothing is deduced from a call,
     // and its parameters take nothing.)
@@ -9128,7 +9137,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
         }
         if (closure_value_arg(s, *node, env, out)) return true;
         // A string literal, for a parameter of a class type made from one.
-        if (string_arg(s, p->nodes.data[*node], false, out)) return true;
+        if (string_arg(s, p->nodes.data[*node], env, false, out)) return true;
         // A variable, for a parameter that is a reference or a pointer (convert_arg makes it its
         // value for one that is not).
         // (One of a number is its value but for a reference, which few programs have as a parameter.)
@@ -10212,6 +10221,7 @@ Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u3
     u32 def = 0;
     u32 env = 0;
     if (!class_pattern(s, class_decl, inst, &def, &env, why)) return *why == Why::Incomplete ? Found::No : Found::Unknown;
+    if (inst != 0) needs_whole(s, class_decl, inst);
     u32 scope = p->decls.data[def].own_scope;
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | name) : nullptr;
     u32 member = found != nullptr ? *found : 0;

@@ -559,6 +559,8 @@ enum class DiagCode : u16 {
     AmbiguousCall,
     ResultNotDeducedYet,
     NoFinalOverrider,
+    MemberBoundToTemporary,
+    NewReference,
     AmbiguousOperator,
     NoMatchingConstructor,
     NoDeductionGuide,
@@ -685,7 +687,7 @@ enum class DiagCode : u16 {
     HandlerOfBaseFirst,
     ThrowFromNoexcept, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
     ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
-    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration,
+    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,
@@ -807,6 +809,9 @@ enum class DiagCode : u16 {
     MemberNamedAsItsClass,
     NamespaceAsValue,
     TypedefAsTag,
+    PartialSpecializationFriend,
+    FriendTypeElaborated,
+    ConversionReturnType,
     BoolSigned,
     LeaveOutsideTry,
     TypeDefinedInAlias,
@@ -837,6 +842,7 @@ enum class DiagCode : u16 {
     MemberOfItsOwnClass,
     FunctionOnlyAttribute,
     IgnoredFunctionAttribute,
+    IgnoredAttribute,
     AttributeNeedsExternalName,
     AttributeIndexOutOfBounds,
     AttributeArgumentCount,
@@ -929,6 +935,7 @@ struct FriendAnswer {
 };
 UC_ASSERT_PLAIN_DATA(FriendAnswer);
 constexpr u32 kFriendAnswers = 256;
+constexpr u32 kLookedInto = 256;  // a power of two
 
 // Where the object is made that takes the default initializer of `member` (0 for none): what "__builtin_LINE()" there is.
 struct DefaultSite {
@@ -1027,6 +1034,13 @@ struct Sema {
                                         //   not used by that, as debug information asks of functions that nothing calls
     u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to
                                         //   read it (a constexpr function, one whose return type is deduced)
+    HashMap<u64, u8> branch_values;  // the condition of an "if constexpr" << 32 | the instance whose body it is in, to 1 if it holds, 2 if not, 0 if that is not told
+    HashMap<u32, u8> moves_fine;     // the class types whose move constructor, or the copy that stands for it, was found usable where it was first asked
+    Array<u32> virtual_asked;    // the members of class templates with a base clause that say "override", or "final" without "virtual"
+    Array<Entity> looked_into;    // the class template instances that code needs whole, for their static_asserts (needs_whole): some more than once
+    u32 looked_into_last[kLookedInto];  // the instance added last, by its number
+    u32 deducing;                 // not 0 while a function template is weighed for a call: what its declaration names may not be instantiated
+                                  //   at all, as substitution stops at the first thing the arguments do not fit
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
                                   //   here: the bodies to instantiate, in the order they were asked for
     HashMap<u32, u64> decltype_lambdas; // a Lambda node written in "decltype(...)" to that decltype's place in

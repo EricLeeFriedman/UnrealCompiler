@@ -12,6 +12,10 @@ constexpr int* find(int k) { return compiling() == (k == 1) ? &number : nullptr;
 constexpr Function choose() { return compiling() ? one : two; }
 constexpr int* at(int k) { return compiling() ? row + k : row; }
 constexpr Pair* pair(int k) { return compiling() ? k + pairs : pairs; }
+struct Nested : Pair { short parts[3]; Pair inner[2]; } nested[2] = {{{1, 2}, {3, 4, 5}, {{6, 7}, {8, 9}}}, {{11, 12}, {13, 14, 15}, {{16, 17}, {18, 19}}}};
+constexpr int* within(int k) { return compiling() ? &nested[1].inner[k].b : nullptr; }
+constexpr short* part(int k) { return compiling() ? nested[1].parts + k : nullptr; }
+constexpr Pair* base() { return compiling() ? &nested[1] : nullptr; }
 constexpr int* first() { return row; }
 constexpr int* last() { return row + 4; }
 int run() {
@@ -35,5 +39,11 @@ int run() {
     sum = sum * 3 + static_cast<int>(apart);
     static constexpr Function g{choose()};
     sum = sum * 3 + g();
+    constexpr int* h = within(1);
+    sum = sum * 3 + *h;
+    constexpr short* i = part(2);
+    sum = sum * 3 + *i + i[-1];
+    constexpr Pair* j = base();
+    sum = sum * 3 + j->b;
     return sum;
 }

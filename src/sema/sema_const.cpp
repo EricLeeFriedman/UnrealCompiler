@@ -13227,6 +13227,97 @@ static bool function_value(Eval* e, u32 node, Value* out) {
     return true;
 }
 
+// The lvalue at `node` in a variable whose contents are not known, "Pairs[1].Inner.Row[2]" or "P->Row": the variable's block and how
+// many bytes into it, in *out, and in *type its type. False if it is none, or outside of an array it goes through.
+static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 64) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Paren) return opaque_place(e, n.first, out, type, depth + 1);
+    if (n.kind == NodeKind::Name) {
+        u32 decl = 0;
+        u32 inst = 0;
+        if (n.ref == 0 || !resolve_name(e, n, &decl, &inst)) return false;
+        decl = value_decl(s, decl);
+        if (p->decls.data[decl].kind != DeclKind::Var || !addressable_array_var(s, decl, inst)) return false;
+        *type = decl_type(s, decl, 0);
+        if (*type == 0 || is_unresolved(s, *type)) return false;
+        const TypeKind kind = canonical_type(s, *type).kind;
+        const u32 at = kind == TypeKind::LValueRef || kind == TypeKind::RValueRef ? 0 : persist_variable_block(s, decl, canonical(s, *type) & ~kQualMask, nullptr, 0);
+        *out = make_value(0, 64, true);
+        out->object = at;
+        return at != 0 && opaque_variable_block(s, at);
+    }
+    // What a pointer in it points to.
+    const auto pointed = [&](u32 pointer) {
+        if (!eval(e, pointer, out, depth + 1) || out->object == 0 || is_record_value(s, *out) || is_closure_value(s, *out) || !opaque_variable_block(s, out->object) || out->type == 0 ||
+            is_unresolved(s, out->type) || canonical_type(s, out->type).kind != TypeKind::Pointer) {
+            return false;
+        }
+        *type = canonical_type(s, out->type).a;
+        return !is_unresolved(s, *type);
+    };
+    if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star) return pointed(n.first);
+    if (n.kind == NodeKind::Subscript && n.first != 0) {
+        const u32 index = p->nodes.data[n.first].next;
+        Value by = {};
+        if (index == 0 || p->nodes.data[index].next != 0) return false;
+        Eval probe = *e;
+        if (opaque_place(&probe, n.first, out, type, depth + 1) && canonical_type(s, *type).kind == TypeKind::Array) {
+            out->type = canonical(s, *type) & ~kQualMask;
+        } else if (!pointed(n.first)) {
+            return false;
+        }
+        if (!eval(e, index, &by, depth + 1) || by.object != 0 || is_floating(s, by)) return false;
+        const bool array = canonical_type(s, out->type).kind == TypeKind::Array;
+        const Type row = array ? canonical_type(s, out->type) : Type{};
+        const u64 count = by.is_unsigned || by.width == 64 ? by.bits : static_cast<u64>(value_signed(by));
+        if (array && !(row.flags & kTypeIncomplete) && count > row.b) return false;
+        const Value from = *out;
+        if (!opaque_binary(e, Tok::Plus, from, by, out)) return false;
+        *type = canonical_type(s, out->type).a;
+        return true;
+    }
+    if (n.kind != NodeKind::Member || n.first == 0) return false;
+    if (n.op == static_cast<u16>(Tok::Arrow) ? !pointed(n.first) : !opaque_place(e, n.first, out, type, depth + 1)) return false;
+    const PpToken& name = tok_at(s, n.tok);
+    u32 part = 0;
+    if (const QualType base = named_class(e, n, *type); base != 0 && base_slot_of(s, *type, base, &part, 0, true)) {
+        out->bits += part;
+        *type = base;
+    }
+    const Type c = canonical_type(s, *type);
+    if (c.kind != TypeKind::Record || name.kind != Tok::Identifier || name.reserved != 0) return false;
+    u32 field = 0;
+    u32 inst = 0;
+    u64 bytes = 0;
+    QualType held = 0;
+    Why why = Why::None;
+    if (lookup_in_class(s, c.a, c.d, name.ident, &field, &inst, &why, 0) != Found::Yes || p->decls.data[field].kind != DeclKind::Field) return false;
+    if (!field_byte_offset(s, canonical(s, *type) & ~kQualMask, field, &bytes, &held, 0) || is_unresolved(s, held)) return false;
+    const TypeKind kind = canonical_type(s, held).kind;
+    if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return false;
+    out->bits += bytes;
+    *type = held;
+    return true;
+}
+
+// The address of that lvalue; or (`decays`) of the first element of one that is an array, where `node` could not be evaluated.
+static bool opaque_place_address(Eval* e, u32 node, bool decays, Value* out, u32 depth) {
+    if (e->cells == nullptr) return false;
+    Eval probe = *e;
+    probe.why = Why::None;
+    Value at = {};
+    QualType type = 0;
+    if (!opaque_place(&probe, node, &at, &type, depth + 1)) return false;
+    const Type c = canonical_type(e->s, type);
+    if (decays && (c.kind != TypeKind::Array || is_unresolved(e->s, c.a))) return false;
+    at.type = type_pointer(e->s, decays ? canonical(e->s, c.a) : canonical(e->s, type));
+    *out = at;
+    return true;
+}
+
 // What the literal operator chosen for a literal returns for `args`.
 static bool run_literal(Eval* e, const LiteralCall& call, Value* args, u32 argc, Value* out, u32 depth) {
     Sema* s = e->s;
@@ -13275,6 +13366,20 @@ static bool eval_character_udl(Eval* e, const Node& n, Value* out, u32 depth) {
     if (!eval_char(e->s, n.tok, &arg)) return fail(e, Why::Constant);
     const LiteralCall call = character_literal_call(e->s, e->env.of, n.tok, arg.type);
     return run_literal(e, call, &arg, 1, out, depth);
+}
+
+// eval_member_of `field`, in instance `inst` of its class; or, of an array in a variable whose contents are not known, a pointer to its
+// first element.
+static bool eval_field(Eval* e, u32 node, u32 field, u32 inst, Value* out, u32 depth) {
+    const Why why = e->why;
+    const u8 never = e->never;
+    if (eval_member_of(e, node, out, depth)) return true;
+    const QualType type = e->cells != nullptr && e->s->p->decls.data[field].kind == DeclKind::Field ? decl_type(e->s, field, inst) : 0;
+    if (type == 0 || is_unresolved(e->s, type) || canonical_type(e->s, type).kind != TypeKind::Array) return false;
+    if (!opaque_place_address(e, node, true, out, depth)) return false;
+    e->why = why;
+    e->never = never;
+    return true;
 }
 
 static bool eval_new(Eval* e, u32 node, Value* out, u32 depth);
@@ -13353,7 +13458,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             Why why = Why::None;
             if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, name.ident, &found, &found_inst, &why, 0) != Found::Yes) return eval_member_of(e, node, out, depth);
             const Decl& fd = s->p->decls.data[found];
-            if (fd.kind != DeclKind::Enumerator && fd.kind != DeclKind::Var) return eval_member_of(e, node, out, depth);
+            if (fd.kind != DeclKind::Enumerator && fd.kind != DeclKind::Var) return eval_field(e, node, found, found_inst, out, depth);
             if (!decl_value_any(s, found, found_inst, out, &why)) return fail(e, why == Why::None ? Why::Constant : why);
             return true;
         }
@@ -13393,8 +13498,15 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             }
             if (subscript_row(e, n, out, depth)) return true;
             if (e->why != Why::None) return false;
+            const u8 never = e->never;
             Value* place = place_of(e, node, depth + 1);
-            if (place == nullptr) return false;
+            if (place == nullptr) {
+                const QualType row = e->cells != nullptr ? expression_type(e, node, depth + 1) : 0;
+                if (row == 0 || is_unresolved(s, row) || canonical_type(s, row).kind != TypeKind::Array || !opaque_place_address(e, node, true, out, depth)) return false;
+                e->why = Why::None;
+                e->never = never;
+                return true;
+            }
             if (place->width == kWidthUnknown) return fail(e, Why::Constant);
             *out = *place;
             if (out->width == 0 && out->object == 0 && out->type == 0) unset_as_zero(e, node, out, depth);
@@ -13421,6 +13533,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             if (address && function_value(e, node, out)) return true;
             if (address && opaque_array_offset(e, node, out)) return true;
             if (address && variable_address(e, n.first, out)) return true;
+            if (address && opaque_place_address(e, n.first, false, out, depth)) return true;
             if (address && s->p->nodes.data[n.first].kind == NodeKind::Name) {
                 // "&C::m" of a data member: its offset, a pointer to a member of that class.
                 TArg member = {};

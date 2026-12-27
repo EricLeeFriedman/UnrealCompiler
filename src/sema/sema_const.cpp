@@ -11381,7 +11381,7 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
         // "__PRETTY_FUNCTION__" in the function being run: its name, as clang has it.
         if (!str_eq(ident_text(s, tok_at(s, n.tok).ident), str_lit("__PRETTY_FUNCTION__"))) return fail(e, Why::Constant);
         Temp temp = temp_begin(&s->scratch);
-        Str text = pretty_function_text(s, e->env.of, e->env.inst, &s->scratch);
+        Str text = evaluated_function_text(s, n.tok, e->env, &s->scratch);
         bool fits = text.len != 0 && cells->count + text.len + 2 <= cells->cap;
         u32 base = cells->count;
         if (fits) {

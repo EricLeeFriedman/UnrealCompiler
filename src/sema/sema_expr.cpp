@@ -1831,6 +1831,8 @@ Expr function_name_type(Typer* t, const Node& n) {
         Temp temp = temp_begin(&s->scratch);
         u64 length = t->lambda_count != 0 ? lambda_pretty_function_text(t, &s->scratch).len : pretty_function_text(s, t->function, t->body_inst, &s->scratch).len;
         temp_end(temp);
+        // (Of a lambda with "auto" parameters asked for with no call's types: not kept as having none.)
+        if (length == 0 && t->judging && t->lambda_count != 0) ++s->depth_cuts;
         return length != 0 ? lvalue(type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length + 1, false)) : unknown();
     }
     if (t->function == 0 || t->lambda_count != 0) return unknown();
@@ -23352,10 +23354,11 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
 
 // A typer for the expression at `node` in `env`, as unevaluated_type types it. False if there
 // is none: in the function's own declaration, which the typer cannot begin in.
-static bool names_init_capture(Sema* s, u32 node, u32 depth);
+static bool typed_in_its_lambda(Sema* s, u32 node, u32 depth);
 static bool emitted_lambda_typer(Sema* s, u32 node, Env env, Typer* t);
 static bool names_local_variable(Sema* s, u32 node, u32 depth);
 static u32 lambdas_around(Sema* s, u32 tok, u32* out);
+static u32 lambdas_within(Sema* s, u32 decl, u32 tok, u32* out);
 
 // While a lambda is generated, an expression written in it is typed in it, with its "auto"
 // parameters and locals as its body has them: *t the emitter's typer then.
@@ -23405,7 +23408,7 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         t->called_all_the_same = s->judged_operands == 0;
         // (An expression in the body of a lambda in such an initializer, of a variable its capture list declares,
         // "auto y = [q = 5]() { return q + 1; }();": typed in that lambda, as its body is.)
-        if (names_init_capture(s, node, 0)) t->lambda_count = lambdas_around(s, p->nodes.data[node].tok, t->lambdas);
+        if (typed_in_its_lambda(s, node, 0)) t->lambda_count = lambdas_within(s, env.of, p->nodes.data[node].tok, t->lambdas);
         return true;
     }
     // (In the function's own declaration the typer cannot begin: it reads the function's type.)
@@ -23429,10 +23432,10 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     } else {
         typer_begin(s, t, fn);
     }
-    if (t->lambda_count == 0 && names_init_capture(s, node, 0)) {
+    if (t->lambda_count == 0 && typed_in_its_lambda(s, node, 0)) {
         // An expression inside a lambda, of a variable its capture list declares, "const int a =
-        // M.GetFirst();" with "[M = V]": typed in that lambda, as its body is.
-        t->lambda_count = lambdas_around(s, tok, t->lambdas);
+        // M.GetFirst();" with "[M = V]": typed in that lambda, as its body is. (Or of the function it is in, by its name.)
+        t->lambda_count = lambdas_within(s, fn, tok, t->lambdas);
     }
     // (In a lambda with "auto" parameters being run at compile time: they are of the types the call bound.)
     bind_call_types(t, fn);
@@ -23665,15 +23668,17 @@ static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) 
     return e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
 }
 
-// Whether the expression at `node` names a variable a lambda's capture list declares.
-static bool names_init_capture(Sema* s, u32 node, u32 depth) {
+// Whether what the expression at `node` is depends on the lambda it is written in: it names a variable the capture list
+// declares, or the function it is in, "__PRETTY_FUNCTION__".
+static bool typed_in_its_lambda(Sema* s, u32 node, u32 depth) {
     const Parser* p = s->p;
     if (node == 0 || depth > 32) return false;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Name && n.ref != 0 && is_init_capture(s, n.ref)) return true;
+    if (n.kind == NodeKind::String && kw_at(s, n.tok) == Kw::func_name) return true;
     if (n.kind == NodeKind::Lambda) return false;
     for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
-        if (names_init_capture(s, c, depth + 1)) return true;
+        if (typed_in_its_lambda(s, c, depth + 1)) return true;
     }
     return false;
 }
@@ -23736,6 +23741,28 @@ static u32 lambdas_around(Sema* s, u32 tok, u32* out) {
         out[at] = span.node;
     }
     return count;
+}
+
+// Those of lambdas_around written in declaration `decl`: not one around it, as a class's in a lambda has around its members.
+static u32 lambdas_within(Sema* s, u32 decl, u32 tok, u32* out) {
+    const u32 count = lambdas_around(s, tok, out);
+    const u32 from = s->p->decls.data[decl].tok;
+    u32 outside = 0;
+    while (outside < count && s->p->nodes.data[out[outside]].tok < from) ++outside;
+    for (u32 i = outside; i < count; ++i) out[i - outside] = out[i];
+    return count - outside;
+}
+
+Str evaluated_function_text(Sema* s, u32 tok, Env env, Arena* arena) {
+    Typer t = {};
+    t.lambda_count = env.of != 0 ? lambdas_within(s, env.of, tok, t.lambdas) : 0;
+    if (t.lambda_count == 0) return pretty_function_text(s, env.of, env.inst, arena);
+    t.s = s;
+    t.env = env;
+    t.function = env.of;
+    t.body_inst = env.inst;
+    bind_call_types(&t, env.of);
+    return lambda_pretty_function_text(&t, arena);
 }
 
 // "decltype(C::X)" of a data member X named with its class: X's declared type, looked for in
@@ -24061,7 +24088,7 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         typer_begin(s, &t, fn);
     }
     bind_call_types(&t, fn);
-    if (t.lambda_count == 0 && (names_init_capture(s, *kept, 0) || names_local_variable(s, *kept, 0))) {
+    if (t.lambda_count == 0 && (typed_in_its_lambda(s, *kept, 0) || names_local_variable(s, *kept, 0))) {
         // Inside a lambda, of a variable its capture list declares, "decltype(Callback(T{}, 0))"
         // of "[Callback = Forward<Func>(InCallback)]": typed in that lambda, as its body is.
         t.lambda_count = lambdas_around(s, tok, t.lambdas);
@@ -28096,12 +28123,6 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena) {
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
-// "__PRETTY_FUNCTION__" as clang has it, for a function template's function declared in a
-// namespace, with no parameters, whose template's parameters are each a type: the result type
-// as written, the qualified name, "()", then each parameter's type, "R N::f() [T = X, U = Y]".
-// Empty for any other function, whose name is spelled in ways not followed.
-// A function that is no template's, in a namespace or a class that is none's, as clang names it: "void N::C::f(int *) const".
-// Nothing for a constructor, a destructor, an operator, one with "...", or a type that does not print plainly.
 // The placeholder a conversion function is declared to convert to, "operator auto" or "operator decltype(auto)", which
 // clang names it by; empty for any other. `*other` is set where a placeholder is part of another type, "operator auto*".
 static Str conversion_placeholder(Sema* s, u32 fn, bool* other) {
@@ -28114,6 +28135,8 @@ static Str conversion_placeholder(Sema* s, u32 fn, bool* other) {
     return Str{};
 }
 
+// A function that is no template's, in a namespace or a class that is none's, as clang names it: "void N::C::f(int *) const".
+// Nothing for a constructor, a destructor, an operator, one with "...", or a type that does not print plainly.
 static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
@@ -28204,6 +28227,10 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, Arena* arena) {
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
+// "__PRETTY_FUNCTION__" as clang has it, for a function template's function declared in a
+// namespace, with no parameters, whose template's parameters are each a type: the result type
+// as written, the qualified name, "()", then each parameter's type, "R N::f() [T = X, U = Y]".
+// Empty for any other function, whose name is spelled in ways not followed.
 static Str written_pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena) {
     const Parser* p = s->p;
     if (fn != 0 && inst == 0) return plain_pretty_function_text(s, fn, arena);

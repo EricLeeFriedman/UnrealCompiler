@@ -1,0 +1,26 @@
+namespace std {
+struct source_location {
+    struct __impl {
+        const char* _M_file_name;
+        const char* _M_function_name;
+        unsigned _M_line;
+        unsigned _M_column;
+    };
+    const __impl* p;
+    static consteval source_location current(const __impl* x = __builtin_source_location()) {
+        source_location s{x};
+        return s;
+    }
+    constexpr unsigned line() const { return p->_M_line; }
+};
+}
+template <int v = std::source_location::current().line()>
+constexpr int where_line() { return v; }
+template <unsigned c = __builtin_source_location()->_M_column>
+constexpr int where_column() { return c; }
+template <int v = std::source_location::current().p->_M_function_name[0],
+          int w = std::source_location::current().p->_M_file_name[0] != 0>
+constexpr int where_names() { return v * 10 + w; }
+template <bool b = __builtin_source_location() != nullptr>
+constexpr int where_any() { return b; }
+int run() { return where_line() * 10000 + where_column() * 100 + where_names() * 10 + where_any(); }

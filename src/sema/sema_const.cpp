@@ -9931,6 +9931,52 @@ static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Val
     return 1;
 }
 
+static int source_location_call(Eval* e, const Node& callee, Value* out) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const u32 site = site_of(e);
+    const QualType impl = std_source_location_impl(s);
+    if (site == kNoSite || impl == 0) return -1;
+    const u32 tok = site != 0 ? site_token(s, site) : callee.tok;
+    // (Only in a template header, outside every function's body: looked for back to the declaration or body before it.)
+    u32 back = tok;
+    for (; back > 1 && kw_at(s, back) != Kw::template_ && !tok_is(s, back, Tok::Semi) && !tok_is(s, back, Tok::LBrace) && !tok_is(s, back, Tok::RBrace); --back) {}
+    if (kw_at(s, back) != Kw::template_) return -1;
+    const u32 at = parse_token_use_end(p, tok);
+    Str name = {};
+    u32 number = 0;
+    u32 column = 0;
+    Why why = Why::None;
+    const RecordLayout* found = sema_type_layout(s, canonical(s, impl) & ~kQualMask, &why);
+    if (!pp_presumed(p->pp, at, &name, &number) || !pp_column(p->pp, at, &column) || found == nullptr || found->base_count != 0 || found->field_count != 4) return -1;
+    const RecordLayout layout = *found;
+    const Str names[4] = {str_lit("_M_file_name"), str_lit("_M_function_name"), str_lit("_M_line"), str_lit("_M_column")};
+    Value slots[4] = {};
+    for (u32 i = 0; i < 4; ++i) {
+        const u32 field = p->decls.data[s->field_decls.data[layout.first_field + i]].name;
+        const Str spelled = field != 0 && field < kNameSpecial ? ident_text(s, field) : str_lit("");
+        u32 which = 0;
+        while (which < 4 && !str_eq(spelled, names[which])) ++which;
+        if (which == 4) return -1;
+        if (which >= 2) {
+            slots[i] = make_value(which == 2 ? number : column, 32, false);
+        } else {
+            // (Kept among the constants' objects: the block they are in outlives this evaluation's.)
+            Cells* own = e->cells;
+            e->cells = nullptr;
+            const bool made = string_of_text(e, which == 0 ? name : str_lit(""), &slots[i]);
+            e->cells = own;
+            if (!made) return -1;
+        }
+    }
+    const u32 block = persist_block(s, canonical(s, impl) & ~kQualMask, slots, 4);
+    if (block == 0) return -1;
+    *out = make_value(0, 64, true);
+    out->object = block;
+    out->type = type_pointer(s, canonical(s, impl) | kQualConst);
+    return 1;
+}
+
 // "__builtin_FILE()", "__builtin_LINE()", "__builtin_COLUMN()" written where they are called
 // (UE's ensure records, "static constexpr FStaticEnsureRecord ENSURE_Static(..., __builtin_FILE(),
 // __builtin_LINE(), ...)"): where the call is written, as the code generator has it. 1 if it is
@@ -9947,6 +9993,10 @@ static int place_call(Eval* e, const Node& callee, Value* out) {
     bool column = str_eq(text, str_lit("__builtin_COLUMN"));
     const bool file_name = str_eq(text, str_lit("__builtin_FILE_NAME"));
     file = file || file_name;
+    // "__builtin_source_location()" in a default template argument, where the function's name is empty: a constant
+    // std::source_location::__impl of the place. (Elsewhere it is left to be made as the code runs.)
+    const bool all = str_eq(text, str_lit("__builtin_source_location"));
+    if (all) return source_location_call(e, callee, out);
     if (!file && !line && !column) return 0;
     const u32 site = site_of(e);
     if (site == kNoSite) return fail(e, Why::Constant) ? 1 : -1;

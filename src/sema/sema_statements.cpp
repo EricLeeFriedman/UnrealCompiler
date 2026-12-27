@@ -3108,9 +3108,48 @@ bool has_branches(Sema* s, const Node& n) {
            (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe)));
 }
 
+// Whether `node` is certainly no constant, told without evaluating it, which costs far more: a parameter, a local or member
+// that is not "const", a call of a function that is not "constexpr", and what is computed from one of these.
+bool never_constant(BugWalk* w, u32 node, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 8) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Paren: return never_constant(w, n.first, depth + 1);
+        case NodeKind::Unary: return tok_is(s, n.tok, Tok::Exclaim) && never_constant(w, n.first, depth + 1);
+        case NodeKind::Binary:
+            // (Of "&&" and "||" the left side is asked first.)
+            return never_constant(w, n.first, depth + 1) || (!tok_is(s, n.tok, Tok::AmpAmp) && !tok_is(s, n.tok, Tok::PipePipe) && !tok_is(s, n.tok, Tok::Comma) && never_constant(w, n.last, depth + 1));
+        case NodeKind::Name: {
+            if (n.ref == 0 || n.ref >= p->decls.count) return false;
+            const Decl& d = p->decls.data[n.ref];
+            if (d.kind == DeclKind::Param) return true;
+            if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field) || (d.flags & kDeclTemplated) || has_specifier(s, n.ref, Kw::constexpr_) || has_specifier(s, n.ref, Kw::static_)) return false;
+            const QualType type = decl_type(s, n.ref, 0);
+            return type != 0 && !is_unresolved(s, type) && !(canonical(s, type) & kQualConst) && canonical_type(s, type).kind != TypeKind::LValueRef;
+        }
+        case NodeKind::Call: {
+            u32 decl = 0;
+            u32 inst = 0;
+            if (!body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return false;
+            const Decl& d = p->decls.data[decl];
+            if (d.kind != DeclKind::Function || (d.flags & (kDeclLambda | kDeclTemplated | kDeclHidden)) || inst != 0) return false;
+            const DeclSyntax* x = syntax_or_null(s, decl);
+            return x != nullptr && !(x->extra & (kSyntaxDefaulted | kSyntaxImplicitC)) && !has_specifier(s, decl, Kw::constexpr_) && !has_specifier(s, decl, Kw::consteval_) && !has_specifier(s, decl, Kw::forceinline);
+        }
+        default: return false;
+    }
+}
+
+constexpr int kNotConstant = -2;
+constexpr int kConstantOfAnotherType = -3;
+
 // Where `n` is an "if", "?:", "&&", "||" or "while" whose condition is a constant, that condition and what it is (0 or 1): which of
-// what follows it is taken is then known. -1 for any other.
+// what follows it is taken is then known. kNotConstant where the condition was asked and is no constant, -1 where it is for
+// may_end_at to ask. (A condition is asked once: evaluating one is most of what these warnings cost.)
 int chosen_branch(BugWalk* w, const Node& n, u32* condition) {
+    *condition = 0;
     Sema* s = w->s;
     const Parser* p = s->p;
     const bool logical = n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe));
@@ -3124,11 +3163,14 @@ int chosen_branch(BugWalk* w, const Node& n, u32* condition) {
     if (p->nodes.data[at].kind == NodeKind::DeclStmt && (var == 0 || p->decls.data[var].kind != DeclKind::Var)) return -1;
     const QualType declared = var != 0 ? decl_type(s, var, 0) : 0;
     if (var != 0 && (declared == 0 || is_unresolved(s, declared) || !(qt_quals(canonical(s, declared)) & kQualConst))) return -1;
+    if (var == 0 && never_constant(w, at, 0)) return kNotConstant;
     const Type type = var != 0 ? canonical_type(s, declared) : value_type(w, at);
-    if (type.kind != TypeKind::Builtin || !(type.builtin == Builtin::Bool || builtin_is_integer(type.builtin))) return -1;
+    if (type.kind != TypeKind::Builtin && type.kind != TypeKind::Pointer) return var != 0 ? -1 : kNotConstant;
     Value value = {};
     Why why = Why::None;
-    if (var != 0 ? !named_constant_value(s, var, 0, &value, &why) : !eval_node(s, at, w->t->env, &value, &why)) return -1;
+    if (var != 0 ? !named_constant_value(s, var, 0, &value, &why) : !eval_node(s, at, w->t->env, &value, &why)) return var != 0 ? -1 : kNotConstant;
+    // (A constant of another type does not say which way is taken: all that it guards is left out.)
+    if (type.kind != TypeKind::Builtin || !(type.builtin == Builtin::Bool || builtin_is_integer(type.builtin))) return var != 0 ? -1 : kConstantOfAnotherType;
     return value.bits != 0;
 }
 
@@ -3145,13 +3187,14 @@ bool never_taken(BugWalk* w, const Node& n, u32 child, int chosen, u32 condition
 
 // Whether what follows `child` in `n` may be left out: a constant condition guards it, or a statement before it does not go on. clang says
 // nothing of such a place.
-bool may_end_at(BugWalk* w, const Node& n, u32 child, bool branches, int chosen) {
+bool may_end_at(BugWalk* w, const Node& n, u32 child, bool branches, int chosen, u32 condition) {
     Sema* s = w->s;
+    if (child == condition && chosen == kConstantOfAnotherType) return true;
     // (A constant condition that says which way is taken leaves out the other alone: never_taken.)
-    if (branches && child != n.last && chosen < 0) {
+    if (branches && child != n.last && chosen < 0 && !(child == condition && chosen == kNotConstant)) {
         Value value = {};
         Why why = Why::None;
-        const Type type = value_type(w, child);
+        const Type type = never_constant(w, child, 0) ? Type{} : value_type(w, child);
         if ((type.kind == TypeKind::Builtin || type.kind == TypeKind::Pointer) && eval_node(s, child, w->t->env, &value, &why)) return true;
     }
     return n.kind == NodeKind::Compound && !surely_completes(w->t, child, 0, true);
@@ -3355,7 +3398,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         bug_walk(w, child, guarded || left || (branches && child != n.first), depth + 1);
         w->unreached = before;
         w->tries -= tried;
-        if (!w->unreached && minds_reach(s)) w->unreached = may_end_at(w, n, child, branches, chosen);
+        if (!w->unreached && minds_reach(s)) w->unreached = may_end_at(w, n, child, branches, chosen, condition);
         const NodeKind kind = p->nodes.data[child].kind;
         left = left || (n.kind == NodeKind::Compound && kind != NodeKind::DeclStmt && kind != NodeKind::Assign && kind != NodeKind::Postfix && kind != NodeKind::Unary && kind != NodeKind::Null);
         if (child == n.last) break;
@@ -3695,7 +3738,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
         if (chosen >= 0 && never_taken(w, n, child, chosen, condition)) w->unreached = true;
         instance_walk(w, child, depth + 1);
         w->unreached = before;
-        if (!w->unreached && minds_reach(w->s)) w->unreached = may_end_at(w, n, child, branches, chosen);
+        if (!w->unreached && minds_reach(w->s)) w->unreached = may_end_at(w, n, child, branches, chosen, condition);
     }
     w->unreached = unreached;
 }

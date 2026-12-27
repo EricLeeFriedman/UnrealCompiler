@@ -718,6 +718,9 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::PointerToSmallerInteger: return kMorePointerToIntCast;
         case DiagCode::UnknownAttribute: return kMoreUnknownAttributes;
         case DiagCode::ExtraQualification: return kMoreExtraQualification;
+        case DiagCode::BitwiseOfTruths: return kMoreBitwiseForLogical;
+        case DiagCode::UnqualifiedFriend: return kMoreUnqualifiedFriend;
+        case DiagCode::ExportedDeclaration: return kMoreExportedDeclaration;
         case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return kMoreDeprecatedVolatile;
         case DiagCode::NothingDeclared: case DiagCode::TypedefNoName: return kMoreMissingDeclarations;
         case DiagCode::PureVirtualCall: return kMorePureCall;
@@ -1087,6 +1090,7 @@ bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok) {
 const char* sema_diag_text(DiagCode code) {
     switch (code) {
         case DiagCode::AmbiguousOperator: return "more than one operator function fits these operands equally well";
+        case DiagCode::ResultNotDeducedYet: return "this function's 'auto' result is used before a definition that says what it is";
         case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
         case DiagCode::StaticFunctionInBlock: return "a function declared in a block cannot be static";
         case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
@@ -1167,9 +1171,12 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::IntegerToPointer: return "this integer is smaller than the pointer it is cast to";
         case DiagCode::PointerToSmallerInteger: return "this pointer is cast to an integer that is smaller than it";
         case DiagCode::UnknownAttribute: return "this attribute is not known, and is ignored";
-        case DiagCode::ExtraQualification: return "the class's own name is not needed before a member's inside it";
+        case DiagCode::ExtraQualification: return "the name of the class or namespace is not needed before a declaration inside it";
         case DiagCode::NothingDeclared: return "this declaration declares nothing";
         case DiagCode::TypedefNoName: return "this typedef names nothing";
+        case DiagCode::BitwiseOfTruths: return "both sides are evaluated: \"||\" or \"&&\" was likely meant";
+        case DiagCode::UnqualifiedFriend: return "this friend is of a namespace outside, which its name should say";
+        case DiagCode::ExportedDeclaration: return "an explicit instantiation declaration should not be \"dllexport\"";
         case DiagCode::VolatileChanged: return "changing a volatile object in one step is deprecated";
         case DiagCode::VolatileValue: return "using the value of an assignment to a volatile object is deprecated";
         case DiagCode::VolatileParameter: return "a volatile parameter is deprecated";
@@ -1297,7 +1304,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::InlineInBlock: return "a function declared in a block cannot be inline";
         case DiagCode::JumpBypassesVariable: return "a goto jumps past the declaration of a variable that is initialized or has a non-trivial constructor or destructor";
         case DiagCode::DefaultArgumentUsesParameter: return "a default argument names a parameter of its function";
-        case DiagCode::DecrementOfBool: return "a bool is decremented";
+        case DiagCode::DecrementOfBool: return "a bool is incremented or decremented";
         case DiagCode::StringTooLong: return "a string does not fit the array it initializes";
         case DiagCode::OperatorNeedsClassParameter: return "an operator function needs a parameter of class or enumeration type";
         case DiagCode::DeclaresNothing: return "a declaration that declares nothing";
@@ -1347,6 +1354,21 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AttributeArgumentCount: return "this attribute does not take that number of arguments";
         case DiagCode::ListForEllipsis: return "a list in braces cannot be passed to \"...\"";
         case DiagCode::OverloadedNameForEllipsis: return "the name of an overloaded function passed to \"...\" does not say which one";
+        case DiagCode::NewAutoList: return "\"new auto\" takes no list in braces";
+        case DiagCode::EnumNotDefinedHere: return "an enumeration with no name is declared here and not defined before";
+        case DiagCode::TemplateTemplateWithoutParams: return "a template template parameter needs parameters of its own";
+        case DiagCode::SpecializationInFriend: return "a friend declaration cannot be or define a specialization";
+        case DiagCode::QualifiedUnnamedBitField: return "an unnamed bit-field cannot be const or volatile";
+        case DiagCode::ReferenceToReference: return "a reference to a reference is declared";
+        case DiagCode::AutoInOwnInitializer: return "a variable declared \"auto\" is used in its own initializer";
+        case DiagCode::JumpIntoHandler: return "a jump into a try block or a handler";
+        case DiagCode::BoolSigned: return "\"bool\" cannot be signed or unsigned";
+        case DiagCode::LeaveOutsideTry: return "\"__leave\" outside a \"__try\" block";
+        case DiagCode::TypeDefinedInAlias: return "a class cannot be defined in an alias template";
+        case DiagCode::NamespaceAsValue: return "a namespace is named where a value is needed";
+        case DiagCode::TypedefAsTag: return "a typedef is named after \"struct\", \"class\" or \"union\"";
+        case DiagCode::MemberNamedAsItsClass: return "a member that is no constructor or data field has the name of its class";
+        case DiagCode::DeclaredAsAnotherKind: return "one name is declared in one scope as two kinds of thing";
         case DiagCode::MemberRedeclared: return "a member of this name, or a function with these parameters, is already declared in the class";
         case DiagCode::SpecifiersDoNotFit: return "these specifiers do not go together, or not with this declaration";
         case DiagCode::SpecialFunctionForm: return "a constructor, destructor, conversion or operator function cannot be declared so";
@@ -1354,6 +1376,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PropertyWithoutAccessor: return "this property declares no get or put function for what is done with it";
         case DiagCode::AddressOfProperty: return "a property has no address";
         case DiagCode::NotVirtual: return "\"= 0\", override and final are for a virtual function, and override for one that overrides another";
+        case DiagCode::NoFinalOverrider: return "two bases override a virtual function of a virtual base, and this class does not";
         case DiagCode::OverridesFinal: return "this function overrides one that is final";
         case DiagCode::OverridesOtherReturn: return "a virtual function returns another type than the function it overrides";
         case DiagCode::BitFieldForm: return "a bit-field needs an integer type and a width from 1 to that type's";

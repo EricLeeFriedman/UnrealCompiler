@@ -290,6 +290,7 @@ define dso_local i32 @"?t4@@YAHXZ"() personality ptr @__CxxFrameHandler3 {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [8 x i8], align 8
+  %m2 = alloca [8 x i8], align 8
   %v49 = alloca ptr, align 8
   %v50 = alloca i32, align 4
   store i32 0, ptr @"?lg@@3HA", align 4
@@ -301,152 +302,174 @@ L3:
   %t3 = getelementptr inbounds i8, ptr %t1, i64 8
   store i64 3, ptr %t1, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %t3, i8 0, i64 12, i1 false)
+  store i64 0, ptr %m1, align 8
   %t4 = invoke ptr @"??0P@@QEAA@H@Z"(ptr %t3, i32 1)
-          to label %L14 unwind label %L5
-L14:
+          to label %L13 unwind label %L6
+L13:
+  store i64 1, ptr %m1, align 8
   %t5 = getelementptr inbounds i8, ptr %t3, i64 4
   %t6 = invoke ptr @"??0P@@QEAA@H@Z"(ptr %t5, i32 9)
+          to label %L14 unwind label %L6
+L14:
+  store i64 2, ptr %m1, align 8
+  %t7 = getelementptr inbounds i8, ptr %t3, i64 8
+  %t8 = invoke ptr @"??0P@@QEAA@H@Z"(ptr %t7, i32 0)
           to label %L15 unwind label %L6
 L15:
-  %t7 = getelementptr inbounds i8, ptr %t3, i64 4
-  %t8 = getelementptr inbounds i8, ptr %t3, i64 8
-  %t9 = invoke ptr @"??0P@@QEAA@H@Z"(ptr %t8, i32 0)
-          to label %L16 unwind label %L7
-L16:
   br label %L4
 L4:
-  %t10 = phi ptr [ %t3, %L16 ], [ null, %L0 ]
-  store ptr %t10, ptr %v49, align 8
-  %t11 = load ptr, ptr %v49, align 8
-  %t12 = icmp ne ptr %t11, null
-  br i1 %t12, label %L8, label %L9
-L8:
-  %t13 = getelementptr inbounds i8, ptr %t11, i64 -8
-  %t14 = load i64, ptr %t13, align 8
-  store i64 %t14, ptr %m1, align 8
-  br label %L10
-L10:
-  %t15 = load i64, ptr %m1, align 8
-  %t16 = icmp ne i64 %t15, 0
-  br i1 %t16, label %L11, label %L12
-L11:
-  %t17 = sub i64 %t15, 1
-  store i64 %t17, ptr %m1, align 8
-  %t18 = getelementptr inbounds [4 x i8], ptr %t11, i64 %t17
-  call void @"??1P@@QEAA@XZ"(ptr %t18)
-  br label %L10
-L12:
-  %t19 = mul i64 %t14, 4
-  %t20 = add i64 %t19, 8
-  invoke void @"??_V@YAXPEAX_K@Z"(ptr %t13, i64 %t20)
-          to label %L17 unwind label %L1
-L17:
+  %t9 = phi ptr [ %t3, %L15 ], [ null, %L0 ]
+  store ptr %t9, ptr %v49, align 8
+  %t10 = load ptr, ptr %v49, align 8
+  %t11 = icmp ne ptr %t10, null
+  br i1 %t11, label %L7, label %L8
+L7:
+  %t12 = getelementptr inbounds i8, ptr %t10, i64 -8
+  %t13 = load i64, ptr %t12, align 8
+  store i64 %t13, ptr %m2, align 8
   br label %L9
 L9:
+  %t14 = load i64, ptr %m2, align 8
+  %t15 = icmp ne i64 %t14, 0
+  br i1 %t15, label %L10, label %L11
+L10:
+  %t16 = sub i64 %t14, 1
+  store i64 %t16, ptr %m2, align 8
+  %t17 = getelementptr inbounds [4 x i8], ptr %t10, i64 %t16
+  call void @"??1P@@QEAA@XZ"(ptr %t17)
+  br label %L9
+L11:
+  %t18 = mul i64 %t13, 4
+  %t19 = add i64 %t18, 8
+  invoke void @"??_V@YAXPEAX_K@Z"(ptr %t12, i64 %t19)
+          to label %L16 unwind label %L1
+L16:
+  br label %L8
+L8:
   br label %L2
 L1:
-  %cs1 = catchswitch within none [label %L13] unwind to caller
-L13:
-  %cp13 = catchpad within %cs1 [ptr @"??_R0H@8", i32 0, ptr null]
-  call void @"?add@@YAXH@Z"(i32 0) [ "funclet"(token %cp13) ]
-  catchret from %cp13 to label %L2
+  %cs1 = catchswitch within none [label %L12] unwind to caller
+L12:
+  %cp12 = catchpad within %cs1 [ptr @"??_R0H@8", i32 0, ptr null]
+  call void @"?add@@YAXH@Z"(i32 0) [ "funclet"(token %cp12) ]
+  catchret from %cp12 to label %L2
 L2:
-  %t21 = load i32, ptr @"?lg@@3HA", align 4
-  ret i32 %t21
+  %t20 = load i32, ptr @"?lg@@3HA", align 4
+  ret i32 %t20
 L5:
   %cl5 = cleanuppad within none []
   call void @"??_V@YAXPEAXAEBUnt@@@Z"(ptr %t1, ptr %m0) [ "funclet"(token %cl5) ]
   cleanupret from %cl5 unwind label %L1
 L6:
   %cl6 = cleanuppad within none []
-  call void @"??1P@@QEAA@XZ"(ptr %t3) [ "funclet"(token %cl6) ]
+  br label %L17
+L17:
+  %t21 = load i64, ptr %m1, align 8
+  %t22 = icmp ne i64 %t21, 0
+  br i1 %t22, label %L18, label %L19
+L18:
+  %t23 = sub i64 %t21, 1
+  store i64 %t23, ptr %m1, align 8
+  %t24 = mul i64 %t23, 4
+  %t25 = getelementptr inbounds i8, ptr %t3, i64 %t24
+  call void @"??1P@@QEAA@XZ"(ptr %t25) [ "funclet"(token %cl6) ]
+  br label %L17
+L19:
   cleanupret from %cl6 unwind label %L5
-L7:
-  %cl7 = cleanuppad within none []
-  call void @"??1P@@QEAA@XZ"(ptr %t7) [ "funclet"(token %cl7) ]
-  cleanupret from %cl7 unwind label %L6
 }
 
 define dso_local i32 @"?t5@@YAHXZ"() personality ptr @__CxxFrameHandler3 {
 L0:
   %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
   %v52 = alloca ptr, align 8
   %v53 = alloca i32, align 4
   store i32 0, ptr @"?lg@@3HA", align 4
   %t0 = sext i32 3 to i64
   %t1 = invoke ptr @"??_U@YAPEAX_KHD@Z"(i64 20, i32 5, i8 97)
-          to label %L12 unwind label %L1
-L12:
+          to label %L11 unwind label %L1
+L11:
   %t2 = getelementptr inbounds i8, ptr %t1, i64 8
   store i64 3, ptr %t1, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %t2, i8 0, i64 12, i1 false)
+  store i64 0, ptr %m0, align 8
   %t3 = invoke ptr @"??0P@@QEAA@H@Z"(ptr %t2, i32 1)
-          to label %L13 unwind label %L3
-L13:
+          to label %L12 unwind label %L4
+L12:
+  store i64 1, ptr %m0, align 8
   %t4 = getelementptr inbounds i8, ptr %t2, i64 4
   %t5 = invoke ptr @"??0P@@QEAA@H@Z"(ptr %t4, i32 9)
+          to label %L13 unwind label %L4
+L13:
+  store i64 2, ptr %m0, align 8
+  %t6 = getelementptr inbounds i8, ptr %t2, i64 8
+  %t7 = invoke ptr @"??0P@@QEAA@H@Z"(ptr %t6, i32 0)
           to label %L14 unwind label %L4
 L14:
-  %t6 = getelementptr inbounds i8, ptr %t2, i64 4
-  %t7 = getelementptr inbounds i8, ptr %t2, i64 8
-  %t8 = invoke ptr @"??0P@@QEAA@H@Z"(ptr %t7, i32 0)
-          to label %L15 unwind label %L5
-L15:
   store ptr %t2, ptr %v52, align 8
-  %t9 = load ptr, ptr %v52, align 8
-  %t10 = icmp ne ptr %t9, null
-  br i1 %t10, label %L6, label %L7
-L6:
-  %t11 = getelementptr inbounds i8, ptr %t9, i64 -8
-  %t12 = load i64, ptr %t11, align 8
-  store i64 %t12, ptr %m0, align 8
-  br label %L8
-L8:
-  %t13 = load i64, ptr %m0, align 8
-  %t14 = icmp ne i64 %t13, 0
-  br i1 %t14, label %L9, label %L10
-L9:
-  %t15 = sub i64 %t13, 1
-  store i64 %t15, ptr %m0, align 8
-  %t16 = getelementptr inbounds [4 x i8], ptr %t9, i64 %t15
-  call void @"??1P@@QEAA@XZ"(ptr %t16)
-  br label %L8
-L10:
-  %t17 = mul i64 %t12, 4
-  %t18 = add i64 %t17, 8
-  invoke void @"??_V@YAXPEAX_K@Z"(ptr %t11, i64 %t18)
-          to label %L16 unwind label %L1
-L16:
+  %t8 = load ptr, ptr %v52, align 8
+  %t9 = icmp ne ptr %t8, null
+  br i1 %t9, label %L5, label %L6
+L5:
+  %t10 = getelementptr inbounds i8, ptr %t8, i64 -8
+  %t11 = load i64, ptr %t10, align 8
+  store i64 %t11, ptr %m1, align 8
   br label %L7
 L7:
+  %t12 = load i64, ptr %m1, align 8
+  %t13 = icmp ne i64 %t12, 0
+  br i1 %t13, label %L8, label %L9
+L8:
+  %t14 = sub i64 %t12, 1
+  store i64 %t14, ptr %m1, align 8
+  %t15 = getelementptr inbounds [4 x i8], ptr %t8, i64 %t14
+  call void @"??1P@@QEAA@XZ"(ptr %t15)
+  br label %L7
+L9:
+  %t16 = mul i64 %t11, 4
+  %t17 = add i64 %t16, 8
+  invoke void @"??_V@YAXPEAX_K@Z"(ptr %t10, i64 %t17)
+          to label %L15 unwind label %L1
+L15:
+  br label %L6
+L6:
   br label %L2
 L1:
-  %cs1 = catchswitch within none [label %L11] unwind to caller
-L11:
-  %cp11 = catchpad within %cs1 [ptr @"??_R0H@8", i32 0, ptr null]
-  call void @"?add@@YAXH@Z"(i32 0) [ "funclet"(token %cp11) ]
-  catchret from %cp11 to label %L2
+  %cs1 = catchswitch within none [label %L10] unwind to caller
+L10:
+  %cp10 = catchpad within %cs1 [ptr @"??_R0H@8", i32 0, ptr null]
+  call void @"?add@@YAXH@Z"(i32 0) [ "funclet"(token %cp10) ]
+  catchret from %cp10 to label %L2
 L2:
-  %t19 = load i32, ptr @"?lg@@3HA", align 4
-  ret i32 %t19
+  %t18 = load i32, ptr @"?lg@@3HA", align 4
+  ret i32 %t18
 L3:
   %cl3 = cleanuppad within none []
   call void @"??_V@YAXPEAXHD@Z"(ptr %t1, i32 5, i8 97) [ "funclet"(token %cl3) ]
   cleanupret from %cl3 unwind label %L1
 L4:
   %cl4 = cleanuppad within none []
-  call void @"??1P@@QEAA@XZ"(ptr %t2) [ "funclet"(token %cl4) ]
+  br label %L16
+L16:
+  %t19 = load i64, ptr %m0, align 8
+  %t20 = icmp ne i64 %t19, 0
+  br i1 %t20, label %L17, label %L18
+L17:
+  %t21 = sub i64 %t19, 1
+  store i64 %t21, ptr %m0, align 8
+  %t22 = mul i64 %t21, 4
+  %t23 = getelementptr inbounds i8, ptr %t2, i64 %t22
+  call void @"??1P@@QEAA@XZ"(ptr %t23) [ "funclet"(token %cl4) ]
+  br label %L16
+L18:
   cleanupret from %cl4 unwind label %L3
-L5:
-  %cl5 = cleanuppad within none []
-  call void @"??1P@@QEAA@XZ"(ptr %t6) [ "funclet"(token %cl5) ]
-  cleanupret from %cl5 unwind label %L4
 }
 
 define dso_local i32 @"?t6@@YAHXZ"() personality ptr @__CxxFrameHandler3 {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [8 x i8], align 8
+  %m2 = alloca [8 x i8], align 8
   %v55 = alloca i32, align 4
   %v56 = alloca ptr, align 8
   %v57 = alloca i32, align 4
@@ -464,98 +487,112 @@ L0:
   %t9 = getelementptr inbounds i8, ptr %t8, i64 8
   store i64 %t1, ptr %t8, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %t9, i8 0, i64 8, i1 false)
+  store i64 0, ptr %m0, align 8
   %t10 = invoke ptr @"??0P@@QEAA@H@Z"(ptr %t9, i32 1)
-          to label %L13 unwind label %L1
-L13:
+          to label %L12 unwind label %L2
+L12:
+  store i64 1, ptr %m0, align 8
   %t11 = getelementptr inbounds i8, ptr %t9, i64 4
   %t12 = invoke ptr @"??0P@@QEAA@H@Z"(ptr %t11, i32 2)
-          to label %L14 unwind label %L2
-L14:
-  %t13 = getelementptr inbounds i8, ptr %t9, i64 4
+          to label %L13 unwind label %L2
+L13:
   store i64 2, ptr %m0, align 8
-  br label %L5
+  store i64 2, ptr %m1, align 8
+  br label %L4
+L4:
+  %t13 = load i64, ptr %m1, align 8
+  %t14 = icmp ult i64 %t13, %t1
+  br i1 %t14, label %L5, label %L6
 L5:
-  %t14 = load i64, ptr %m0, align 8
-  %t15 = icmp ult i64 %t14, %t1
-  br i1 %t15, label %L6, label %L7
+  %t15 = getelementptr inbounds [4 x i8], ptr %t9, i64 %t13
+  call void @llvm.memset.p0.i64(ptr align 1 %t15, i8 0, i64 4, i1 false)
+  %t16 = invoke ptr @"??0P@@QEAA@H@Z"(ptr %t15, i32 0)
+          to label %L14 unwind label %L3
+L14:
+  %t17 = add i64 %t13, 1
+  store i64 %t17, ptr %m1, align 8
+  br label %L4
 L6:
-  %t16 = getelementptr inbounds [4 x i8], ptr %t9, i64 %t14
-  call void @llvm.memset.p0.i64(ptr align 1 %t16, i8 0, i64 4, i1 false)
-  %t17 = invoke ptr @"??0P@@QEAA@H@Z"(ptr %t16, i32 0)
-          to label %L15 unwind label %L4
-L15:
-  %t18 = add i64 %t14, 1
-  store i64 %t18, ptr %m0, align 8
-  br label %L5
-L7:
   store ptr %t9, ptr %v56, align 8
-  %t19 = load ptr, ptr %v56, align 8
-  %t20 = sext i32 1 to i64
-  %t21 = mul i64 %t20, 4
-  %t22 = getelementptr inbounds i8, ptr %t19, i64 %t21
-  %t23 = load i32, ptr %t22, align 4
-  %t24 = mul nsw i32 %t23, 10
-  %t25 = load ptr, ptr %v56, align 8
-  %t26 = sext i32 2 to i64
-  %t27 = mul i64 %t26, 4
-  %t28 = getelementptr inbounds i8, ptr %t25, i64 %t27
-  %t29 = load i32, ptr %t28, align 4
-  %t30 = add nsw i32 %t24, %t29
-  store i32 %t30, ptr %v57, align 4
-  %t31 = load ptr, ptr %v56, align 8
-  %t32 = icmp ne ptr %t31, null
-  br i1 %t32, label %L8, label %L9
-L8:
-  %t33 = getelementptr inbounds i8, ptr %t31, i64 -8
-  %t34 = load i64, ptr %t33, align 8
-  store i64 %t34, ptr %m1, align 8
-  br label %L10
-L10:
-  %t35 = load i64, ptr %m1, align 8
-  %t36 = icmp ne i64 %t35, 0
-  br i1 %t36, label %L11, label %L12
-L11:
-  %t37 = sub i64 %t35, 1
-  store i64 %t37, ptr %m1, align 8
-  %t38 = getelementptr inbounds [4 x i8], ptr %t31, i64 %t37
-  call void @"??1P@@QEAA@XZ"(ptr %t38)
-  br label %L10
-L12:
-  %t39 = mul i64 %t34, 4
-  %t40 = add i64 %t39, 8
-  call void @"??_V@YAXPEAX_K@Z"(ptr %t33, i64 %t40)
+  %t18 = load ptr, ptr %v56, align 8
+  %t19 = sext i32 1 to i64
+  %t20 = mul i64 %t19, 4
+  %t21 = getelementptr inbounds i8, ptr %t18, i64 %t20
+  %t22 = load i32, ptr %t21, align 4
+  %t23 = mul nsw i32 %t22, 10
+  %t24 = load ptr, ptr %v56, align 8
+  %t25 = sext i32 2 to i64
+  %t26 = mul i64 %t25, 4
+  %t27 = getelementptr inbounds i8, ptr %t24, i64 %t26
+  %t28 = load i32, ptr %t27, align 4
+  %t29 = add nsw i32 %t23, %t28
+  store i32 %t29, ptr %v57, align 4
+  %t30 = load ptr, ptr %v56, align 8
+  %t31 = icmp ne ptr %t30, null
+  br i1 %t31, label %L7, label %L8
+L7:
+  %t32 = getelementptr inbounds i8, ptr %t30, i64 -8
+  %t33 = load i64, ptr %t32, align 8
+  store i64 %t33, ptr %m2, align 8
   br label %L9
 L9:
-  %t41 = load i32, ptr @"?lg@@3HA", align 4
-  %t42 = srem i32 %t41, 100000
-  %t43 = mul nsw i32 %t42, 100
-  %t44 = load i32, ptr %v57, align 4
-  %t45 = add nsw i32 %t43, %t44
-  ret i32 %t45
+  %t34 = load i64, ptr %m2, align 8
+  %t35 = icmp ne i64 %t34, 0
+  br i1 %t35, label %L10, label %L11
+L10:
+  %t36 = sub i64 %t34, 1
+  store i64 %t36, ptr %m2, align 8
+  %t37 = getelementptr inbounds [4 x i8], ptr %t30, i64 %t36
+  call void @"??1P@@QEAA@XZ"(ptr %t37)
+  br label %L9
+L11:
+  %t38 = mul i64 %t33, 4
+  %t39 = add i64 %t38, 8
+  call void @"??_V@YAXPEAX_K@Z"(ptr %t32, i64 %t39)
+  br label %L8
+L8:
+  %t40 = load i32, ptr @"?lg@@3HA", align 4
+  %t41 = srem i32 %t40, 100000
+  %t42 = mul nsw i32 %t41, 100
+  %t43 = load i32, ptr %v57, align 4
+  %t44 = add nsw i32 %t42, %t43
+  ret i32 %t44
 L1:
   %cl1 = cleanuppad within none []
   call void @"??_V@YAXPEAXHD@Z"(ptr %t8, i32 5, i8 97) [ "funclet"(token %cl1) ]
   cleanupret from %cl1 unwind to caller
 L2:
   %cl2 = cleanuppad within none []
-  call void @"??1P@@QEAA@XZ"(ptr %t9) [ "funclet"(token %cl2) ]
-  cleanupret from %cl2 unwind label %L1
-L4:
-  %cl4 = cleanuppad within none []
-  br label %L16
+  br label %L15
+L15:
+  %t45 = load i64, ptr %m0, align 8
+  %t46 = icmp ne i64 %t45, 0
+  br i1 %t46, label %L16, label %L17
 L16:
-  %t46 = load i64, ptr %m0, align 8
-  %t47 = icmp ne i64 %t46, 0
-  br i1 %t47, label %L17, label %L18
+  %t47 = sub i64 %t45, 1
+  store i64 %t47, ptr %m0, align 8
+  %t48 = mul i64 %t47, 4
+  %t49 = getelementptr inbounds i8, ptr %t9, i64 %t48
+  call void @"??1P@@QEAA@XZ"(ptr %t49) [ "funclet"(token %cl2) ]
+  br label %L15
 L17:
-  %t48 = sub i64 %t46, 1
-  store i64 %t48, ptr %m0, align 8
-  %t49 = mul i64 %t48, 4
-  %t50 = getelementptr inbounds i8, ptr %t9, i64 %t49
-  call void @"??1P@@QEAA@XZ"(ptr %t50) [ "funclet"(token %cl4) ]
-  br label %L16
+  cleanupret from %cl2 unwind label %L1
+L3:
+  %cl3 = cleanuppad within none []
+  br label %L18
 L18:
-  cleanupret from %cl4 unwind label %L1
+  %t50 = load i64, ptr %m1, align 8
+  %t51 = icmp ne i64 %t50, 0
+  br i1 %t51, label %L19, label %L20
+L19:
+  %t52 = sub i64 %t50, 1
+  store i64 %t52, ptr %m1, align 8
+  %t53 = mul i64 %t52, 4
+  %t54 = getelementptr inbounds i8, ptr %t9, i64 %t53
+  call void @"??1P@@QEAA@XZ"(ptr %t54) [ "funclet"(token %cl3) ]
+  br label %L18
+L20:
+  cleanupret from %cl3 unwind label %L1
 }
 
 define dso_local i32 @"?t7@@YAHXZ"() personality ptr @__CxxFrameHandler3 {

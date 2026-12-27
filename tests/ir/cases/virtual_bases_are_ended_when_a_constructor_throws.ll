@@ -330,41 +330,55 @@ L3:
 
 define internal i32 @"?t9@n0@@YAHXZ"() personality ptr @__CxxFrameHandler3 {
 L0:
+  %m0 = alloca [8 x i8], align 8
   %v80 = alloca [2 x [24 x i8]], align 8
   %v81 = alloca i32, align 4
-  %e0 = getelementptr inbounds i8, ptr %v80, i64 24
-  %e1 = getelementptr inbounds i8, ptr %v80, i64 16
   store i32 0, ptr @"?lg@n0@@3HA", align 4
   call void @llvm.memset.p0.i64(ptr align 8 %v80, i8 0, i64 48, i1 false)
+  store i64 0, ptr %m0, align 8
   %t0 = invoke ptr @"??0A@n0@@QEAA@H@Z"(ptr %v80, i32 0, i32 1)
-          to label %L7 unwind label %L1
-L7:
+          to label %L6 unwind label %L3
+L6:
+  store i64 1, ptr %m0, align 8
   %t1 = getelementptr inbounds i8, ptr %v80, i64 24
   %t2 = invoke ptr @"??0A@n0@@QEAA@H@Z"(ptr %t1, i32 1, i32 1)
-          to label %L8 unwind label %L3
-L8:
+          to label %L7 unwind label %L3
+L7:
+  store i64 2, ptr %m0, align 8
   %t3 = getelementptr inbounds i8, ptr %v80, i64 24
-  %t4 = getelementptr inbounds i8, ptr %v80, i64 24
-  call void @"??1A@n0@@QEAA@XZ"(ptr %t4)
-  %t5 = getelementptr inbounds i8, ptr %t4, i64 16
-  call void @"??1V@n0@@QEAA@XZ"(ptr %t5)
+  call void @"??1A@n0@@QEAA@XZ"(ptr %t3)
+  %t4 = getelementptr inbounds i8, ptr %t3, i64 16
+  call void @"??1V@n0@@QEAA@XZ"(ptr %t4)
   call void @"??1A@n0@@QEAA@XZ"(ptr %v80)
-  %t6 = getelementptr inbounds i8, ptr %v80, i64 16
-  call void @"??1V@n0@@QEAA@XZ"(ptr %t6)
+  %t5 = getelementptr inbounds i8, ptr %v80, i64 16
+  call void @"??1V@n0@@QEAA@XZ"(ptr %t5)
   br label %L2
 L1:
-  %cs1 = catchswitch within none [label %L6] unwind to caller
-L6:
-  %cp6 = catchpad within %cs1 [ptr @"??_R0H@8", i32 0, ptr null]
-  call void @"?add@n0@@YAXH@Z"(i32 0) [ "funclet"(token %cp6) ]
-  catchret from %cp6 to label %L2
+  %cs1 = catchswitch within none [label %L5] unwind to caller
+L5:
+  %cp5 = catchpad within %cs1 [ptr @"??_R0H@8", i32 0, ptr null]
+  call void @"?add@n0@@YAXH@Z"(i32 0) [ "funclet"(token %cp5) ]
+  catchret from %cp5 to label %L2
 L2:
-  %t7 = load i32, ptr @"?lg@n0@@3HA", align 4
-  ret i32 %t7
+  %t6 = load i32, ptr @"?lg@n0@@3HA", align 4
+  ret i32 %t6
 L3:
   %cl3 = cleanuppad within none []
-  call void @"??1A@n0@@QEAA@XZ"(ptr %v80) [ "funclet"(token %cl3) ]
-  call void @"??1V@n0@@QEAA@XZ"(ptr %e1) [ "funclet"(token %cl3) ]
+  br label %L8
+L8:
+  %t7 = load i64, ptr %m0, align 8
+  %t8 = icmp ne i64 %t7, 0
+  br i1 %t8, label %L9, label %L10
+L9:
+  %t9 = sub i64 %t7, 1
+  store i64 %t9, ptr %m0, align 8
+  %t10 = mul i64 %t9, 24
+  %t11 = getelementptr inbounds i8, ptr %v80, i64 %t10
+  call void @"??1A@n0@@QEAA@XZ"(ptr %t11) [ "funclet"(token %cl3) ]
+  %t12 = getelementptr inbounds i8, ptr %t11, i64 16
+  call void @"??1V@n0@@QEAA@XZ"(ptr %t12) [ "funclet"(token %cl3) ]
+  br label %L8
+L10:
   cleanupret from %cl3 unwind label %L1
 }
 

@@ -1,0 +1,43 @@
+// The array behind a std::initializer_list ends as one object, before what was made to make its elements. An exception in a
+// later row of an array whose rows have no braces of their own ends the rows made before it.
+namespace std { template <class E> class initializer_list { const E* b; const E* e; public: initializer_list() : b(0), e(0) {} const E* begin() const { return b; } const E* end() const { return e; } }; }
+static int live;
+static int boom;
+static unsigned h;
+static void mix(int x) { h = h * 31u + x; }
+struct L {
+    int v;
+    L() : v(1) { made(); }
+    L(int x) : v(x) { made(); }
+    L(const L &o) : v(o.v + 100) { made(); }
+    ~L() { --live; mix(v + 1000); }
+    void made() { if (--boom == 0) throw 1; ++live; mix(v); }
+};
+static L part(int n, const L &a = L(7)) { return L(n + a.v); }
+struct Sum {
+    int n;
+    Sum(std::initializer_list<L> l) : n(0) { for (const L &x : l) n += x.v; mix(n); }
+};
+struct Rows { L x[2][2]; L y; };
+
+int run() {
+    h = 0;
+    boom = 0;
+    live = 0;
+    { Sum s{part(10), part(20), L(3)}; mix(s.n); }
+    { Sum t = {L(part(1).v), part(2, L(3))}; mix(t.n); }
+    int out = live;
+    unsigned ordered = h;
+    int leaked = 0;
+    for (int k = 1; k < 16; ++k) {
+        boom = k;
+        live = 0;
+        try { L a[2][2] = {L(2), L(3), L(4)}; } catch (int) {}
+        leaked += live;
+        boom = k;
+        live = 0;
+        try { Rows r = {L(2), L(3), L(4)}; } catch (int) {}
+        leaked += live;
+    }
+    return (int)(ordered % 1000003u) * 100 + leaked * 10 + out;
+}

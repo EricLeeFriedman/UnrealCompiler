@@ -33,9 +33,6 @@ L0:
   %m5 = alloca [8 x i8], align 8
   %m6 = alloca [1 x i8], align 1
   store i8 0, ptr %m6, align 1
-  %m7 = alloca [1 x i8], align 1
-  store i8 0, ptr %m7, align 1
-  %m8 = alloca [8 x i8], align 8
   %v45 = alloca i8, align 1
   %v46 = alloca ptr, align 8
   %v47 = alloca i32, align 4
@@ -59,12 +56,10 @@ L2:
   %t7 = load ptr, ptr %v46, align 8
   %t8 = call ptr @"??0Str@@QEAA@AEBU0@@Z"(ptr %m5, ptr %t7)
   %t9 = call ptr @"??0Arg@@QEAA@UStr@@@Z"(ptr %m4, ptr %m5)
-  store i8 1, ptr %m6, align 1
   %t10 = getelementptr inbounds i8, ptr %m4, i64 24
   %t11 = load i32, ptr %v47, align 4
   %t12 = call ptr @"??0Arg@@QEAA@H@Z"(ptr %t10, i32 %t11)
-  store i8 1, ptr %m7, align 1
-  store ptr %t10, ptr %m8, align 8
+  store i8 1, ptr %m6, align 1
   store ptr %m4, ptr %m3, align 8
   %t13 = getelementptr inbounds i8, ptr %m3, i64 8
   store i64 2, ptr %t13, align 8
@@ -72,34 +67,27 @@ L2:
   br label %L3
 L3:
   %t15 = phi i32 [ %t6, %L1 ], [ %t14, %L2 ]
-  %t16 = load i8, ptr %m7, align 1
+  %t16 = load i8, ptr %m6, align 1
   %t17 = icmp ne i8 %t16, 0
   br i1 %t17, label %L4, label %L5
 L4:
-  %t18 = load ptr, ptr %m8, align 8
+  %t18 = getelementptr inbounds i8, ptr %m4, i64 24
   %t19 = getelementptr inbounds i8, ptr %t18, i64 16
   call void @"??1Str@@QEAA@XZ"(ptr %t19)
-  store i8 0, ptr %m7, align 1
+  %t20 = getelementptr inbounds i8, ptr %m4, i64 16
+  call void @"??1Str@@QEAA@XZ"(ptr %t20)
+  store i8 0, ptr %m6, align 1
   br label %L5
 L5:
-  %t20 = load i8, ptr %m6, align 1
-  %t21 = icmp ne i8 %t20, 0
-  br i1 %t21, label %L6, label %L7
+  %t21 = load i8, ptr %m2, align 1
+  %t22 = icmp ne i8 %t21, 0
+  br i1 %t22, label %L6, label %L7
 L6:
-  %t22 = getelementptr inbounds i8, ptr %m4, i64 16
-  call void @"??1Str@@QEAA@XZ"(ptr %t22)
-  store i8 0, ptr %m6, align 1
+  %t23 = getelementptr inbounds i8, ptr %m1, i64 16
+  call void @"??1Str@@QEAA@XZ"(ptr %t23)
+  store i8 0, ptr %m2, align 1
   br label %L7
 L7:
-  %t23 = load i8, ptr %m2, align 1
-  %t24 = icmp ne i8 %t23, 0
-  br i1 %t24, label %L8, label %L9
-L8:
-  %t25 = getelementptr inbounds i8, ptr %m1, i64 16
-  call void @"??1Str@@QEAA@XZ"(ptr %t25)
-  store i8 0, ptr %m2, align 1
-  br label %L9
-L9:
   ret i32 %t15
 }
 

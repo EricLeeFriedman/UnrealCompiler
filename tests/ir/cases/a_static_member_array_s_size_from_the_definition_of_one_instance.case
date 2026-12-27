@@ -1,0 +1,20 @@
+// The size of an array of unknown bound is its own definition's: "template <> int S<int>::i[] = {1, 2};" for that instance.
+template<class T> struct S {
+  static int i[];
+  static int j[];
+  static const char* names[];
+  int sum() { int s = 0; for (int x : i) s = s * 10 + x; return s + sizeof(names) / sizeof(*names) * 1000; }
+  template<class U> int count() { return sizeof(j) / sizeof(int); }
+};
+template<class T> int S<T>::i[] = {1};
+template<class T> int S<T>::j[] = {1, 2, 3};
+template<class T> const char* S<T>::names[] = {"a"};
+template<> int S<int>::i[] = {1, 2};
+template<> int S<long>::j[] = {5};
+template<> const char* S<int>::names[] = {"x", "y", "z"};
+template<class T> struct R { static int a[]; int count() { return sizeof(a) / sizeof(int); } };
+template<class T> int R<T>::a[1];
+template<> int R<int>::a[2] = {};
+int run() {
+  return S<int>().sum() * 100 + S<char>().sum() + S<long>().count<int>() * 7 + S<char>().count<int>() + R<int>().count() * 13 + R<char>().count() * 31 + sizeof(S<int>::i);
+}

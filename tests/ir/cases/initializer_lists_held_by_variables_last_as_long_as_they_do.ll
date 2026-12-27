@@ -301,7 +301,8 @@ L0:
   %t11 = getelementptr inbounds i8, ptr @"?hv2@@3UHW@@A", i64 24
   %t12 = load i32, ptr @"?live@E@@2HA", align 4
   store i32 %t12, ptr %t11, align 4
-  call void @"??1E@@QEAA@XZ"(ptr %t1)
+  %t13 = getelementptr inbounds i8, ptr %m1, i64 4
+  call void @"??1E@@QEAA@XZ"(ptr %t13)
   call void @"??1E@@QEAA@XZ"(ptr %m1)
   ret void
 }
@@ -1119,13 +1120,14 @@ L0:
   %t12 = getelementptr inbounds i8, ptr %v171, i64 24
   %t13 = load i32, ptr @"?live@E@@2HA", align 4
   store i32 %t13, ptr %t12, align 4
-  call void @"??1E@@QEAA@XZ"(ptr %t2)
+  %t14 = getelementptr inbounds i8, ptr %m1, i64 4
+  call void @"??1E@@QEAA@XZ"(ptr %t14)
   call void @"??1E@@QEAA@XZ"(ptr %m1)
-  %t14 = getelementptr inbounds i8, ptr %v171, i64 24
-  %t15 = load i32, ptr %t14, align 4
-  %t16 = load i32, ptr %v170, align 4
-  %t17 = sub nsw i32 %t15, %t16
-  ret i32 %t17
+  %t15 = getelementptr inbounds i8, ptr %v171, i64 24
+  %t16 = load i32, ptr %t15, align 4
+  %t17 = load i32, ptr %v170, align 4
+  %t18 = sub nsw i32 %t16, %t17
+  ret i32 %t18
 }
 
 define dso_local i32 @"t33"() {

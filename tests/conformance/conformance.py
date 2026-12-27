@@ -256,6 +256,10 @@ def std_defines(run, cxx):
 
 def write_job(folder, main, language, predefines_extra="", includes=(), embeds=(), library=False):
     predefines = open(os.path.join(SYSROOT, "predefines_cxx.h" if language == "c++" else "predefines_c.h")).read()
+    # (Clang lets a -D give these two another value without a word.)
+    for name in ("__GCC_CONSTRUCTIVE_SIZE", "__GCC_DESTRUCTIVE_SIZE"):
+        if f"#define {name} " in predefines_extra:
+            predefines = re.sub(rf"^#define {name} .*\n", "", predefines, flags=re.M)
     with open(os.path.join(folder, "predefines.h"), "w") as f:
         f.write(predefines + predefines_extra)
     lines = [f"cwd {os.path.dirname(main)}", f"main {main}"] + [f"I {i}" for i in includes] + [f"E {e}" for e in embeds]
@@ -807,6 +811,10 @@ NOT_COUNTED = {
     "CodeGen/builtin-assume.c": "clang-cl rejects it",
     # Its only "expected-no-diagnostics" is in a comment inside "#ifdef _MSC_VER"; the error it expects is one we give.
     "SemaCXX/builtins.cpp": "it expects an error for Windows too",
+    "C/C99/n590.c": "\"#include __FILE__\" of a path with a backslash, which is written twice in the string: only Windows opens that",
+    "CodeGen/target-builtin-noerror.c": "includes a header of clang's own that Windows's folders do not have, written for Linux",
+    "CodeGenCXX/unknown-anytype.cpp": "__unknown_anytype, a type for debuggers behind -funknown-anytype",
+    "Misc/remap-file.c": "no C: -remap-file puts another file in its place",
 }
 
 # (What a RUN line asks for that we do not have: another language or target, Apple's blocks and clang's other
@@ -1912,6 +1920,10 @@ def program_tests(cache):
 
 
 PROGRAMS_NOT_COUNTED = (
+    ("test/msan/Linux/syscalls.cpp", "(long)nullptr, with a long of 4 bytes in Windows's data model: clang for our target rejects it too"),
+    ("test/fuzzer/CompressedTest.cpp", "a size_t* given as zlib's uLongf*, unsigned long, 4 bytes in Windows's data model: clang for our target rejects it too"),
+    ("lang/cpp/dynamic-value/anonymous-b.cpp", "std::auto_ptr, which C++17 took away: clang rejects it too"),
+    ("lang/cpp/dynamic-value/pass-to-base.cpp", "std::auto_ptr, which C++17 took away: clang rejects it too"),
     ("tools/lldb-server/register-reading/main.cpp", "64-bit values in a list of uint64_t, which the machine's C library says is unsigned long, 4 bytes in Windows's data model: they narrow, which clang for our target rejects too"),
     ("test/asan/TestCases/copy_container_annotations.cpp", "reinterpret_cast<uintptr_t> of a size_t, with uintptr_t as above: two integer types, which clang for our target rejects too"),
 )

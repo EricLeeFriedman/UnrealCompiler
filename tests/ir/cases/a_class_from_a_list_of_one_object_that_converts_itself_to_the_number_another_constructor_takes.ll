@@ -26,19 +26,20 @@ L0:
   store i64 2, ptr %t6, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m5, ptr align 8 %m3, i64 16, i1 false)
   %t7 = call ptr @"??0?$RB@UCounter@@@@QEAA@V?$initializer_list@UCounter@@@std@@@Z"(ptr %v54, ptr %m5)
-  call void @"??1Counter@@QEAA@XZ"(ptr %t4)
+  %t8 = getelementptr inbounds i8, ptr %m4, i64 4
+  call void @"??1Counter@@QEAA@XZ"(ptr %t8)
   call void @"??1Counter@@QEAA@XZ"(ptr %m4)
-  %t8 = load i32, ptr %v53, align 4
-  %t9 = getelementptr inbounds i8, ptr %v53, i64 4
-  %t10 = load i32, ptr %t9, align 4
-  %t11 = mul i32 %t10, 10
-  %t12 = add i32 %t8, %t11
-  %t13 = load i32, ptr %v54, align 4
-  %t14 = mul i32 %t13, 100000
-  %t15 = add i32 %t12, %t14
+  %t9 = load i32, ptr %v53, align 4
+  %t10 = getelementptr inbounds i8, ptr %v53, i64 4
+  %t11 = load i32, ptr %t10, align 4
+  %t12 = mul i32 %t11, 10
+  %t13 = add i32 %t9, %t12
+  %t14 = load i32, ptr %v54, align 4
+  %t15 = mul i32 %t14, 100000
+  %t16 = add i32 %t13, %t15
   call void @"??1?$RB@UCounter@@@@QEAA@XZ"(ptr %v54)
   call void @"??1?$RB@UCounter@@@@QEAA@XZ"(ptr %v53)
-  ret i32 %t15
+  ret i32 %t16
 }
 
 define linkonce_odr dso_local ptr @"??0Counter@@QEAA@I@Z"(ptr %this, i32 %a0) comdat {

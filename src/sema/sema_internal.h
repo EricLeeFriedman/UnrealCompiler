@@ -391,6 +391,7 @@ bool settled_value(Typer* t, u32 node, u32 depth);
 u32 member_functions(Sema* s, u32 cls, u32 name);
 // Adds to `out` the functions of the bases of class definition `cls` (in `inst`) that `fn` overrides.
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
+bool lacks_final_overrider(Sema* s, u32 cls);
 // Reports what is wrong with each declaration whatever it is used for (sema_members.cpp).
 void check_declared(Sema* s);
 void check_trait_operands(Sema* s);  // (sema_traits.cpp)
@@ -790,6 +791,7 @@ struct Typer {
     u32 lambda_generated;     // the lambda whose function is being generated, and what that returns
     QualType lambda_returns;  //   (a coroutine's promise is found from it, its parameters bound or not)
     bool judging;       // whether what is typed is only being asked if it is valid (expr_valid)
+    bool deducing;      // an instance's body is looked at for what it returns: checked once the body itself is typed (typed_for_code)
     bool in_decltype;   //   and is what a decltype is written with, not what a sizeof or noexcept in it is
     bool called_all_the_same;  // judging the initializer of a variable: a function whose list has too many braces, or a value that narrows, is called (an error at most)
     bool deleted_operator;  // set by operator_expr when the operator function it chose is declared "= delete" and certainly the one meant
@@ -872,6 +874,8 @@ u32 sema_specialization_member(Sema* s, u32 decl, u32 inst);
 // The definition outside its class template of static data member `var`, written for every
 // instance ("template <class T> X C<T>::v;"), or 0.
 u32 sema_template_member_definition(Sema* s, u32 var);
+// The definition of static data member `var` that is one instance's alone, "template <> int S<int>::i[] = {1, 2};", or 0.
+u32 sema_template_member_specialization(Sema* s, u32 var, u32 inst);
 // Gathers the members defined outside their classes into Sema::outside_defs, by class and name.
 void outside_definitions(Sema* s);
 // Whether the member `field` is a bit-field, and how many bits wide (0 if that is not known).
@@ -886,6 +890,7 @@ void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst);
 // not known.
 Expr body_expr(Typer* t, u32 node);
 void report_discarded_object(Typer* t, u32 node);
+void report_written_conversion(Typer* t, QualType type, u32 value_node, bool returned);
 // Whether the list in braces at `list` holds an object of class `type` alone, "{a}", which a std::initializer_list is a copy of.
 bool body_list_of_itself(Typer* t, u32 list, QualType type);
 // Whether "return x;" at `node`, x typed as `value`, moves from x.
@@ -1095,6 +1100,8 @@ int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn);
 // Whether class `type` has a pure virtual function that is not overridden.
 bool class_is_abstract(Sema* s, QualType type);
 bool has_virtual_destructor(Sema* s, u32 decl, u32 inst);  // (false where that is not known)
+bool member_is_virtual(Sema* s, u32 fn, u32 inst);
+bool first_object(Sema* s, Entity cls, u32* def, u32* env, bool* polymorphic);
 bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst);
 // Whether the class has a vtable; false where that cannot be told.
 bool class_is_dynamic(Sema* s, u32 decl, u32 inst);
@@ -1915,6 +1922,8 @@ bool trait_is_a_number(Sema* s, u32 tok);
 bool class_copy_deleted_by_members(Sema* s, u32 decl, u32 inst);
 // Whether the function chosen takes a by-value parameter of a class that the lvalue given cannot be copied to.
 bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args, u32 argc, u32 user);
+// The same of the parameter alone, of the type `param`: also of an element of an array and a member of an aggregate given `arg`.
+bool copy_impossible(Sema* s, QualType param, const Expr& arg, u32 user, bool let_end = false);
 // The same of a function of type `ft`, a pointer's. `let_end`: as class_constructible_from has it.
 bool by_value_copy_impossible_to(Sema* s, Type ft, const Expr* args, u32 argc, u32 user, bool let_end = false);
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
@@ -1968,7 +1977,7 @@ u32 template_args_end(const Sema* s, u32 tok);
 // Whether a declaration is written with the specifier `kw` ("static", "constexpr", "mutable").
 bool has_specifier(Sema* s, u32 decl, Kw kw);
 void check_vexing_parse(Sema* s, u32 decl);
-bool has_hidden_special(Sema* s, QualType type, u32 what);
+bool has_hidden_special(Sema* s, QualType type, u32 what, bool private_only = false);
 bool part_refuses_special(Sema* s, QualType type, u32 what, u32 source_quals);
 // What the constant or constexpr variable `decl` is worth, in the instance `inst` of its class (sema_const.cpp).
 bool named_constant_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);

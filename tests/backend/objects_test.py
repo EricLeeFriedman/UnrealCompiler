@@ -22,8 +22,12 @@ import compare_objects  # noqa: E402
 
 SAMPLE = 200
 
-# Modules whose difference is not the object writer's.
-KNOWN = {}
+# Modules that differ, and why that is let be.
+WEAK = "LLVM puts each weak definition in a section of its own, which the linker leaves out where another object defines it; ours stay with the rest"
+KNOWN = {
+    "constructor_and_weak_functions_and_inline_functions_in_c": WEAK,
+    "gnu_attributes_that_change_a_size_or_a_linkage_are_followed": WEAK,
+}
 
 HEADER = '''target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"

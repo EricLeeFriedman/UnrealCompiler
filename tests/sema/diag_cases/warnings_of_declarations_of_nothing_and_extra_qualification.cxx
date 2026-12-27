@@ -52,3 +52,15 @@ void in_body() {
     int;                                          // error
     struct Local { int l; };
 }
+namespace P { template <class T> struct I; struct S; void f(); extern int v; namespace K { struct T; void g(); } }
+namespace P {
+template <> struct ::P::I<int> {};             // error
+template <> struct P::I<char> {};              // error
+struct P::S {};                                // error
+void P::f() {}                                 // error
+int P::v = 0;                                  // error
+template <> struct I<long> {};
+}
+namespace P { void K::g() {} struct K::T {}; }
+void after();
+void ::after() {}                              // error

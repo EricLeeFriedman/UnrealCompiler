@@ -962,6 +962,59 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
     return true;
 }
 
+// Whether a class named `name` is a base of the class of scope `scope`, whose name the class then has of its own.
+static bool has_base_named(const Parser* p, u32 scope, u32 name, u32 depth) {
+    for (u32 link = p->scopes.data[scope].first_link; link != 0 && depth < 16; link = p->links.data[link].next) {
+        const u32 base = p->links.data[link].scope;
+        if (p->scopes.data[base].kind != ScopeKind::Class) continue;
+        const u32 owner = p->scopes.data[base].owner;
+        if (p->decls.data[owner].name == name || has_base_named(p, base, name, depth + 1)) return true;
+    }
+    return false;
+}
+
+// "friend class B;" in a class of namespace N, where the B found is one of a namespace around N.
+static void note_unqualified_friend(Parser* p, u32 found, u32 name_tok) {
+    const Decl& d = p->decls.data[found];
+    if (d.kind != DeclKind::Class && d.kind != DeclKind::ClassTemplate) return;
+    const u32 theirs = namespace_scope_around(p, d.scope);
+    const u32 own = namespace_scope_around(p, p->scope);
+    if (theirs == own || p->unqualified_friend_count >= 64) return;
+    u32 cls = p->scope;
+    while (cls != 0 && p->scopes.data[cls].kind == ScopeKind::TemplateParams) cls = p->scopes.data[cls].parent;
+    if (cls != 0 && p->scopes.data[cls].kind == ScopeKind::Class && has_base_named(p, cls, d.name, 0)) return;
+    u32 around = own;
+    while (around != 0 && around != theirs) around = p->scopes.data[around].parent;
+    if (around == theirs) p->unqualified_friends[p->unqualified_friend_count++] = name_tok;
+}
+
+// "extern template struct __declspec(dllexport) A<int>;", of which `at` is the "extern".
+static void note_exported_declaration(Parser* p, u32 at) {
+    bool of_class = false;
+    for (u32 tok = at + 2; tok < p->toks.count && tok < at + 16; ++tok) {
+        const PpToken& word = p->toks.data[tok];
+        if (word.kind == Tok::Less || word.kind == Tok::Semi) return;
+        const Kw key = kw_of(word);
+        of_class = of_class || key == Kw::class_ || key == Kw::struct_ || key == Kw::union_;
+        if (of_class && word.kind == Tok::Identifier && str_eq(strtab_get(&p->pp->session->idents, StrId{word.ident}), str_lit("dllexport"))) {
+            if (p->exported_declaration_count < 64) p->exported_declarations[p->exported_declaration_count++] = at;
+            return;
+        }
+    }
+}
+
+// "void C::f();" written in C itself, or "void N::g();" in namespace N, under the template head of the member if it has one.
+static void note_extra_qualification(Parser* p, u32 qualifier, u32 name_tok) {
+    u32 scope = p->scopes.data[p->scope].kind == ScopeKind::Redirect ? p->scopes.data[p->scope].lexical : p->scope;
+    while (scope != 0 && p->scopes.data[scope].kind == ScopeKind::TemplateParams) scope = p->scopes.data[scope].parent;
+    const ScopeKind kind = p->scopes.data[scope].kind;
+    if (scope != qualifier || (kind != ScopeKind::Class && kind != ScopeKind::Namespace)) return;
+    for (u32 i = 0; i < p->extra_qualified_count; ++i) {
+        if (p->extra_qualified[i] == name_tok) return;
+    }
+    if (p->extra_qualified_count < 64) p->extra_qualified[p->extra_qualified_count++] = name_tok;
+}
+
 // In C a struct, union or enum declared inside a struct, and an enumerator, belong to the scope
 // around the outermost struct ("struct Hash { struct _ht { ... } *ht; };" then "struct _ht* e"):
 // they are declared there, beside any variable of the same name.
@@ -1042,6 +1095,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         }
         // A friend names a class declared before without declaring it again.
         if (ds->is_friend && found != 0 && p->head_count == 0) declares = false;
+        if (ds->is_friend && !qualified && !has_args && p->head_count == 0 && found != 0 && p->tentative == 0 && !p->lang_c) note_unqualified_friend(p, found, tok);
         if (elaborated && !declares && !qualified) note_name_rivals(p, n.name, tok, found, 0, NameFilter::Tag);
         const bool keyed = (is_class || is_struct) && !has_args && p->tentative == 0;
         if (keyed && !declares && found != 0) p->tag_uses.push(TagUse{key_tok, found, 0});
@@ -1126,6 +1180,8 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         r->parent = inside;
         r->lexical = outer_scope;
         if (p->scopes.data[inside].flags & kScopeTemplated) r->flags |= kScopeTemplated;
+        // (Of a namespace's: "struct N::S" in N itself.)
+        if (p->tentative == 0 && !p->lang_c && p->scopes.data[n.scope].kind == ScopeKind::Namespace) note_extra_qualification(p, n.scope, n.name_tok);
     }
     p->parent = outer.parent;
     p->orphans = outer.orphans;
@@ -1698,17 +1754,6 @@ bool parse_pointer_operators(Parser* p, bool* any) {
     }
 }
 
-// "void C::f();" written in C itself, under the template head of the member if it has one.
-static void note_extra_qualification(Parser* p, u32 qualifier, u32 name_tok) {
-    u32 scope = p->scopes.data[p->scope].kind == ScopeKind::Redirect ? p->scopes.data[p->scope].lexical : p->scope;
-    while (scope != 0 && p->scopes.data[scope].kind == ScopeKind::TemplateParams) scope = p->scopes.data[scope].parent;
-    if (scope == 0 || scope != qualifier || p->scopes.data[scope].kind != ScopeKind::Class) return;
-    for (u32 i = 0; i < p->extra_qualified_count; ++i) {
-        if (p->extra_qualified[i] == name_tok) return;
-    }
-    if (p->extra_qualified_count < 64) p->extra_qualified[p->extra_qualified_count++] = name_tok;
-}
-
 // `first`: what the name's first type operator is: 0 none yet, 1 a parameter list, 2 another.
 bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) {
     bool pointers = false;
@@ -1725,6 +1770,8 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                    (at_ident(p) || at(p, Tok::ColonColon) || at_kw(p, Kw::operator_) || at(p, Tok::Tilde) || at_kw(p, Kw::decltype_))) {
             NameInfo n = {};
             if (!parse_name(p, &n, kNameDeclarator | kNameNoGuess)) return false;
+            // ("R r(T(std::begin(a)), 1);" is a variable: no parameter is named so, whatever "a" is inside std.)
+            if ((flags & kDeclaratorParam) && (n.flags & kNameQualified)) return fail(p, "a parameter's name cannot be qualified");
             d->has_name = true;
             d->name = n.name;
             d->name_tok = n.name_tok;
@@ -3698,6 +3745,7 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                     return true;
                 }
                 if (kw_of(peek(p)) == Kw::template_) {
+                    if (p->tentative == 0) note_exported_declaration(p, p->pos);
                     bump(p);
                     return parse_template_declaration(p, ctx);
                 }

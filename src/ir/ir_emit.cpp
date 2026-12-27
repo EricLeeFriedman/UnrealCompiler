@@ -27912,11 +27912,12 @@ void gnu_asm(Emit* e, u32 node) {
         }
         first = false;
     }
+    jumps = jumps && label_count != 0;  // ("asm goto" with no labels is as any other)
     if (jumps) {
         // (Its ways out come before what it clobbers. One with outputs, or whose text names a label, "%l", is left.)
         bool named = false;
         for (u64 i = 0; i + 1 < text.len; ++i) named = named || (text.data[i] == '%' && text.data[i + 1] == 'l');
-        if (output_operands != 0 || named || label_count == 0) {
+        if (output_operands != 0 || named) {
             fail(e, "an asm goto of this kind");
             return;
         }
@@ -27952,9 +27953,13 @@ void gnu_asm(Emit* e, u32 node) {
     } else {
         put(e->out, jumps ? str_lit("  callbr void asm sideeffect \"") : str_lit("  call void asm sideeffect \""));
     }
+    // (Basic assembly, with no ":" after its text, has no operands: a "%" in it is a register's.)
+    const bool basic = section == 0;
     for (u64 i = 0; i < text.len; ++i) {
         char c = text.data[i];
-        if (c == '%' && i + 1 < text.len && text.data[i + 1] == '%') {
+        if (c == '%' && basic) {
+            put(e->out, str_lit("%"));
+        } else if (c == '%' && i + 1 < text.len && text.data[i + 1] == '%') {
             put(e->out, str_lit("%"));
             ++i;
         } else if (c == '%' && i + 2 < text.len && (text.data[i + 1] == '[' || (text.data[i + 2] == '[' && ((text.data[i + 1] >= 'a' && text.data[i + 1] <= 'z') || (text.data[i + 1] >= 'A' && text.data[i + 1] <= 'Z'))))) {

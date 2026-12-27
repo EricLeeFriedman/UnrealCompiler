@@ -4851,7 +4851,9 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
     const Parser* p = s->p;
     if (first == 0) return;
     u32 scope = p->decls.data[first].scope;
-    if (p->lang_c && set->phase != 2) {
+    // (__attribute__((overloadable)) gives C functions of one name apart from each other, as C++ has them.)
+    const bool c_overloads = p->lang_c && expr_says_overloadable(s, first);
+    if (p->lang_c && !c_overloads && set->phase != 2) {
         // C has one function of a name: its declarations, "void abort();" after "void
         // abort(void);", are of it. Called as the latest with a prototype declares it (C17
         // 6.2.7p3, the composite type), else as the latest. (Those lookup found from `first`
@@ -4871,7 +4873,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
         if (chosen != 0) add_candidate(set, chosen, inst, object, args, argc, reversed);
         return;
     }
-    if (p->lang_c) return;
+    if (p->lang_c && !c_overloads) return;
     u32 from = set->list.count;
     u32 steps = 0;
     bool any_inherited = false;

@@ -3494,6 +3494,48 @@ static void check_scalar_member_initializers(Typer* t, u32 ctor_body) {
     }
 }
 
+// -Wvexing-parse: "T x();" or "T x(U());" in a function, which declares a function. (Of a declaration with arguments, only one whose
+// every parameter reads as a value too: "U()" or "U(n)".)
+void check_vexing_parse(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Function || (d.flags & (kDeclFriend | kDeclLambda | kDeclHidden)) || p->scopes.data[d.scope].kind != ScopeKind::Block) return;
+    const u32 count = p->toks.count;
+    u32 tok = d.tok + 1;
+    if (d.tok >= count || tok + 1 >= count || !tok_is(s, d.tok, Tok::Identifier) || !tok_is(s, tok, Tok::LParen)) return;
+    if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::static_)) return;
+    const u32 end = skip_group(s, tok, count);
+    // (A trailing type, "noexcept" or "const" can only be a function's.)
+    if (end >= count || (!tok_is(s, end, Tok::Semi) && !tok_is(s, end, Tok::Comma))) return;
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0) return;
+    if (!is_unresolved(s, type)) {
+        const Type f = canonical_type(s, type);
+        if (f.kind == TypeKind::Function && f.a != 0 && !is_unresolved(s, f.a)) {
+            const Type r = canonical_type(s, f.a);
+            // (Neither of these could be a variable written so.)
+            if ((r.kind == TypeKind::Builtin && r.builtin == Builtin::Void) || r.kind == TypeKind::LValueRef || r.kind == TypeKind::RValueRef) return;
+        }
+    }
+    u32 at = tok + 1;
+    if (!tok_is(s, at, Tok::RParen)) {
+        for (;;) {
+            // The name of a type, then "()" or "(n)".
+            const u32 first = at;
+            while (at < end && (tok_is(s, at, Tok::Identifier) || tok_is(s, at, Tok::ColonColon))) ++at;
+            if (at == first || !tok_is(s, at, Tok::LParen)) return;
+            ++at;
+            if (tok_is(s, at, Tok::Identifier)) ++at;
+            if (!tok_is(s, at, Tok::RParen)) return;
+            ++at;
+            if (tok_is(s, at, Tok::RParen)) break;
+            if (!tok_is(s, at, Tok::Comma)) return;
+            ++at;
+        }
+    }
+    sema_report(s, tok, DiagSeverity::Warning, DiagCode::VexingParse);
+}
+
 void check_statement_mistakes(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[decl];

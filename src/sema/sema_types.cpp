@@ -700,6 +700,7 @@ static u64 more_warning_bit(DiagCode code) {
     switch (code) {
         case DiagCode::LogicalAndInOr: return kMoreLogicalOpParentheses;
         case DiagCode::EqualityParentheses: return kMoreParenthesesEquality;
+        case DiagCode::VexingParse: return kMoreVexingParse;
         case DiagCode::ShiftBesideComparison: return kMoreOverloadedShiftParentheses;
         case DiagCode::DesignatorOutOfOrder: return kMoreReorderInitList;
         case DiagCode::AddressAlwaysTrue: return kMorePointerBool;
@@ -1262,6 +1263,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ShadowedMember: return "this declaration hides a member of the class";
         case DiagCode::ShadowedGlobal: return "this declaration hides a variable of a namespace";
         case DiagCode::UnusedButSetParameter: return "a parameter is given values that are never read";
+        case DiagCode::VexingParse: return "this declares a function, not a variable";
         case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";
         case DiagCode::UnusedVariable: return "a local variable is never used";
         case DiagCode::UnusedResult: return "the result is thrown away, and the function or its type says it must be used";

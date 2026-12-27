@@ -796,6 +796,7 @@ enum class DiagCode : u16 {
     AddressOfProperty,
     ListForEllipsis,
     OverloadedNameForEllipsis,
+    VexingParse,
     Count,
 };
 struct SemaDiag {

@@ -3198,8 +3198,11 @@ static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
                     body_begin_variable(s, &t, decl);
                     QualType deduced = unresolved_why(s, result) == Why::Auto || decltype_auto ? body_auto_type(&t, decl) : deduced_class_variable(&t, decl, 0);
                     if (deduced != 0 && !is_unresolved(s, deduced)) {
+                        // ("const auto* p = &x;": what p points to is const, not p.)
                         bool is_const = is_constexpr;
-                        for (u32 tok = syntax->spec_first; tok < syntax->spec_end && !is_const; ++tok) is_const = kw_at(s, tok) == Kw::const_;
+                        bool pointer = false;
+                        for (u32 tok = syntax->decl_first; tok < d.tok; ++tok) pointer = pointer || tok_is(s, tok, Tok::Star);
+                        for (u32 tok = syntax->spec_first; tok < syntax->spec_end && !is_const && !pointer; ++tok) is_const = kw_at(s, tok) == Kw::const_;
                         TypeKind kind = canonical_type(s, deduced).kind;
                         if (is_const && kind != TypeKind::LValueRef && kind != TypeKind::RValueRef) deduced = add_quals(s, deduced, kQualConst);
                         result = deduced;

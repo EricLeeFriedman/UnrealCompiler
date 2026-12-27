@@ -1271,10 +1271,13 @@ bool parse_primary(Parser* p) {
         }
         case Kw::type_trait: {
             u32 made = node_new(p, NodeKind::TypeTrait, p->pos);
+            const u32 name = cur(p).ident;
             bump(p);
             if (!expect(p, Tok::LParen, "expected '(' after a type trait")) return false;
             u32 saved = nest_begin(p);
             bool ok = true;
+            // (These two ask about one expression, a comma in it an operator: "__is_lvalue_expr((void)x, x)".)
+            const bool of_expression = name == p->keywords->words[kWord_is_lvalue_expr] || name == p->keywords->words[kWord_is_rvalue_expr];
             while (ok && !at(p, Tok::RParen)) {
                 Mark mark = look_begin(p);
                 bool is_type = parse_type_id(p, DeclCtx::TypeOnly) && (at(p, Tok::Comma) || at(p, Tok::RParen) || at(p, Tok::Ellipsis));
@@ -1284,7 +1287,7 @@ bool parse_primary(Parser* p) {
                     ok = parse_type_id(p, DeclCtx::TypeOnly);
                     if (ok) node_add(p, made, node_type(p, type_first));
                 } else {
-                    ok = parse_assignment_expression(p);
+                    ok = of_expression ? parse_expression(p) : parse_assignment_expression(p);
                     if (ok) node_add(p, made, p->node);
                 }
                 eat(p, Tok::Ellipsis);
@@ -1340,14 +1343,19 @@ bool parse_primary(Parser* p) {
             return ok;
         }
         case Kw::generic_: {
-            // "_Generic(x, T: a, default: b)": the controlling expression, then for each
+            // "_Generic(x, T: a, default: b)": the controlling expression (or clang's type), then for each
             // association its Type (a None node for "default") and its expression.
             u32 made = node_new(p, NodeKind::Builtin, p->pos);
             bump(p);
             if (!expect(p, Tok::LParen, "expected '('")) return false;
             u32 saved = nest_begin(p);
-            bool ok = parse_assignment_expression(p);
-            if (ok) node_add(p, made, p->node);
+            // (What may be a type is one: "_Generic(T(), ...)" asks about a function.)
+            Mark mark = look_begin(p);
+            const bool of_type = parse_type_id(p, DeclCtx::TypeOnly) && at(p, Tok::Comma);
+            look_end(p, mark);
+            const u32 control_first = p->pos;
+            bool ok = of_type ? parse_type_id(p, DeclCtx::TypeOnly) : parse_assignment_expression(p);
+            if (ok) node_add(p, made, of_type ? node_type(p, control_first) : p->node);
             while (ok && eat(p, Tok::Comma)) {
                 if (kw(p) == Kw::default_) {
                     node_add(p, made, node_new(p, NodeKind::None, p->pos));

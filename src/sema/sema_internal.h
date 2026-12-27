@@ -657,12 +657,16 @@ bool names_changing(Sema* s, u32 node, u32 depth, bool in_call = false);
 // GNU's "__builtin_choose_expr(c, a, b)" at `node`: a if the constant c is not zero, else b; 0
 // where c is no constant.
 u32 chosen_operand(Sema* s, u32 node, Env env);
-// "_Generic(x, T: a, default: b)" at `node`, x of type `control`: the expression of the
-// association whose type is compatible with it, else default's; 0 if none. (sema_const.cpp)
+// "_Generic(x, T: a, default: b)" at `node`, x of type `control` (see generic_operand_type): the expression of the
+// association whose type is compatible with it, else default's; 0 if none. (Where a type is
+// written for x, that one: `control` is not looked at.) (sema_const.cpp)
 u32 generic_association(Sema* s, u32 node, QualType control, Env env);
-// The type of _Generic's controlling expression `node` after lvalue conversion: qualifiers gone,
-// arrays and functions pointers. 0 if it has none. (sema_expr.cpp)
+// The type _Generic takes its controlling expression `node` for (see generic_operand_type). 0 if
+// it has none. (sema_expr.cpp)
 QualType generic_control_type(Sema* s, u32 node, Env env);
+// The type _Generic looks for where its operand is `e`: as a value, arrays and functions pointers,
+// qualifiers gone but, in C++, those of a class. (sema_expr.cpp)
+QualType generic_operand_type(Sema* s, const Expr& e);
 // The type of `e` as a value: qualifiers gone, arrays and functions pointers. (sema_expr.cpp)
 QualType lvalue_converted(Sema* s, const Expr& e);
 inline i64 value_signed(Value v) {
@@ -1643,6 +1647,10 @@ QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid);
 Expr unevaluated_expr(Sema* s, u32 node, Env env, bool* invalid);  // the same, with its category; type 0 if not known
 // Its value category (kLvalue, ...), or -1 where it is not known.
 int unevaluated_category(Sema* s, u32 node, Env env);
+// Whether the "&x" at `node` calls an operator& the program declares, and so is not x's address (or is no "&x").
+bool own_address_operator(Sema* s, u32 node, Env env);
+// The data member it names, "x.m", "p->m" or "A::m", and the instance its class is in; 0 if it names none.
+u32 unevaluated_member(Sema* s, u32 node, Env env, u32* inst);
 
 // Whether a using-directive is written in function `from`'s body before token `before`, in a block that is still open there.
 bool block_directives_open(Sema* s, u32 from, u32 before);

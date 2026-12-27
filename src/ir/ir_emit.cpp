@@ -23394,8 +23394,11 @@ static Val expr_here(Emit* e, u32 node) {
             if (kw_at(s, n.tok) == Kw::builtin_available) return constant(e, type_builtin(s, Builtin::Bool), 1);
             if (kw_at(s, n.tok) == Kw::generic_) {
                 u32 control = n.first;
-                Expr typed = control != 0 ? body_expr(&e->typer, control) : Expr{};
-                u32 chosen = typed.type != 0 && !is_unresolved(s, typed.type) ? generic_association(s, node, lvalue_converted(s, typed), e->typer.env) : 0;
+                const bool of_type = control != 0 && s->p->nodes.data[control].kind == NodeKind::Type;
+                Expr typed = control != 0 && !of_type ? body_expr(&e->typer, control) : Expr{};
+                u32 chosen = of_type                                                 ? generic_association(s, node, 0, e->typer.env)
+                             : typed.type != 0 && !is_unresolved(s, typed.type) ? generic_association(s, node, generic_operand_type(s, typed), e->typer.env)
+                                                                                : 0;
                 if (chosen == 0) return fail(e, "a _Generic with no association for its operand's type");
                 return expr(e, chosen);
             }
@@ -33781,7 +33784,7 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
             break;
         }
     }
-    if (node == 0) return Str{};
+    if (node == 0 || own_address_operator(s, node, Env{})) return Str{};
     const Node& n = p->nodes.data[node];
     {
         // (A function, "&F" or "F", for an array of pointers to functions: its address.)
@@ -34913,6 +34916,7 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
     const Parser* p = e->s->p;
     u32 inner = node;
     for (u32 steps = 0; steps < 8 && inner != 0 && p->nodes.data[inner].kind == NodeKind::Paren; ++steps) inner = p->nodes.data[inner].first;
+    if (inner != 0 && own_address_operator(e->s, inner, e->typer.env)) return Str{};  // (what an operator& gives is no address written here)
     const bool data = inner != 0 && canonical_type(e->s, pointer).kind == TypeKind::Pointer;
     // (What written_address makes is the address as if no cast were written: not where one moves it.)
     const bool cast_moves = data && casts_move(e, inner, 0);

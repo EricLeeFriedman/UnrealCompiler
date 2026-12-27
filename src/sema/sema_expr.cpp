@@ -2977,7 +2977,10 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
         return value;
     }
     // Only "auto", "const auto" and "volatile auto", constrained or not ("const std::same_as<int> auto").
+    // (`quals` are of what "auto" stands for; `own_quals` of the variable itself, which "constexpr" makes const: of a pointer
+    // that, not what it points to, and nothing of a reference.)
     u32 quals = 0;
+    u32 own_quals = 0;
     bool is_auto = false;
     for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
         Kw k = kw_at(s, tok);
@@ -3005,7 +3008,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
         } else if (k == Kw::volatile_) {
             quals |= kQualVolatile;
         } else if (k == Kw::static_ || k == Kw::constexpr_ || k == Kw::inline_ || k == Kw::thread_local_ || k == Kw::extern_ || k == Kw::constinit_ || k == Kw::register_) {
-            if (k == Kw::constexpr_) quals |= kQualConst;
+            if (k == Kw::constexpr_) own_quals |= kQualConst;
         } else {
             return unknown();
         }
@@ -3055,7 +3058,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
             }
             function_pointer = shaped && after == sx->decl_end && tok_is(s, sx->decl_first + 1, Tok::Star);
             function_reference = shaped && after == sx->decl_end && own == 0 && (tok_is(s, sx->decl_first + 1, Tok::Amp) || tok_is(s, sx->decl_first + 1, Tok::AmpAmp));
-            if (function_pointer) quals |= own;
+            if (function_pointer) own_quals |= own;
             if (!member_pointer && !function_pointer && !function_reference) return unknown();
         }
         op = Tok::Star;
@@ -3066,7 +3069,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
     const Type c = canonical_type(s, e.type);
     if (member_pointer) {
         if (c.kind != TypeKind::MemberPointer) return unknown();
-        return lvalue((canonical(s, e.type) & ~kQualMask) | quals);
+        return lvalue(type_member_pointer(s, canonical_type(s, c.a).kind == TypeKind::Function ? c.a : add_quals(s, c.a, quals), c.b) | own_quals);
     }
     if (function_reference) {
         if (c.kind != TypeKind::Function || (said_noexcept && !(c.flags & kTypeNoexcept))) return unknown();
@@ -3080,8 +3083,8 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
         if (f.kind != TypeKind::Function) return unknown();
         // (Of a function that is noexcept, which is not written: a pointer to one that may throw.)
         if (said_noexcept && !(f.flags & kTypeNoexcept)) return unknown();
-        if (!said_noexcept && (f.flags & kTypeNoexcept)) return lvalue(type_pointer(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~kTypeNoexcept))) | quals);
-        return lvalue(pointer | quals);
+        if (!said_noexcept && (f.flags & kTypeNoexcept)) return lvalue(type_pointer(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~kTypeNoexcept))) | own_quals);
+        return lvalue(pointer | own_quals);
     }
     if (stars != 0) {
         // Pointers as many as written: what the innermost points to, qualified as "const auto"
@@ -3100,7 +3103,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
         for (u32 k = 0; k < stars; ++k) {
             // ('*' k is pointer stars - 1 - k from the variable, which points to `made`.)
             u32 at = stars - 1 - k;
-            made = type_pointer(s, made) | star_quals[k] | (at != 0 ? level_quals[at - 1] : 0u);
+            made = type_pointer(s, made) | star_quals[k] | (at != 0 ? level_quals[at - 1] : own_quals);
         }
         return lvalue(made);
     }
@@ -3111,7 +3114,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
             QualType type = e.type & ~kQualMask;
             if (c.kind == TypeKind::Array && s->p->decls.data[decl].kind != DeclKind::Decomposition) type = type_pointer(s, c.a);
             if (c.kind == TypeKind::Function) type = type_pointer(s, e.type & ~kQualMask);
-            return lvalue(type | quals);
+            return lvalue(type | quals | own_quals);
         }
         case Tok::Amp:
             // (What is const itself, "auto& n = f()" of "const S f()", makes "auto" const.)
@@ -3126,7 +3129,7 @@ Expr auto_variable(Typer* t, u32 decl, u32 depth) {
             if (c.kind == TypeKind::Function) pointer = type_pointer(s, e.type & ~kQualMask);  // "auto* p = f;"
             const Type pc = canonical_type(s, pointer);
             if (pc.kind != TypeKind::Pointer) return unknown();
-            return lvalue(type_pointer(s, add_quals(s, pc.a, quals)));
+            return lvalue(type_pointer(s, add_quals(s, pc.a, quals)) | own_quals);
         }
         default: return unknown();
     }
@@ -12106,11 +12109,15 @@ Expr generic_expr(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     u32 control = s->p->nodes.data[node].first;
     if (control == 0) return unknown();
-    ++s->unevaluated;
-    Expr e = type_expr(t, control, depth + 1);
-    --s->unevaluated;
-    if (e.type == 0 || is_unresolved(s, e.type)) return unknown();
-    u32 chosen = generic_association(s, node, decayed(s, e), t->env);
+    QualType type = 0;
+    if (s->p->nodes.data[control].kind != NodeKind::Type) {
+        ++s->unevaluated;
+        Expr e = type_expr(t, control, depth + 1);
+        --s->unevaluated;
+        if (e.type == 0 || is_unresolved(s, e.type)) return unknown();
+        type = generic_operand_type(s, e);
+    }
+    u32 chosen = generic_association(s, node, type, t->env);
     return chosen != 0 ? type_expr(t, chosen, depth + 1) : unknown();
 }
 
@@ -22358,6 +22365,7 @@ static int lambda_noexcept(Sema* s, u32 lambda) {
     if (tok == 0) return -1;
     for (; tok < body; ++tok) {
         if (tok_is(s, tok, Tok::Arrow)) return 0;  // (no noexcept after the return type)
+        if (kw_at(s, tok) == Kw::throw_) return tok_is(s, tok + 1, Tok::LParen) && tok_is(s, tok + 2, Tok::RParen) ? 1 : 0;
         if (kw_at(s, tok) != Kw::noexcept_) continue;
         if (!tok_is(s, tok + 1, Tok::LParen)) return 1;
         if (tok_is(s, tok + 3, Tok::RParen) && kw_at(s, tok + 2) == Kw::true_) return 1;
@@ -22535,7 +22543,8 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
     // (A result of a class that is ended at the end of the expression: by its destructor.)
     Expr typed = type_expr(t, node, 0);
     if (typed.type == 0 || is_unresolved(s, typed.type)) return -1;
-    int result = typed.category == kPrvalue ? ending_throws(s, typed.type) : 0;
+    // (A trivial one is not called, "~E() noexcept(false) = default;".)
+    int result = typed.category == kPrvalue && !ends_trivially(s, typed.type) ? ending_throws(s, typed.type) : 0;
     if (result == 1) return 1;
     auto child = [&](u32 c) {
         if (result == 1) return;
@@ -23411,6 +23420,42 @@ int unevaluated_category(Sema* s, u32 node, Env env) {
     return e.type == 0 ? -1 : e.category;
 }
 
+bool own_address_operator(Sema* s, u32 node, Env env) {
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (p->lang_c || n.kind != NodeKind::Unary || static_cast<Tok>(n.op) != Tok::Amp || n.first == 0) return false;
+    if (s->address_operators == 0) {
+        s->address_operators = 1;
+        const u32 name = kNameOperatorTok + static_cast<u32>(Tok::Amp);
+        for (u32 decl = 1; decl < p->decls.count && s->address_operators == 1; ++decl) {
+            if (p->decls.data[decl].name == name) s->address_operators = 2;
+        }
+    }
+    u32 fn = 0;
+    u32 inst = 0;
+    return s->address_operators == 2 && operator_function(s, node, env, &fn, &inst, nullptr);
+}
+
+u32 unevaluated_member(Sema* s, u32 node, Env env, u32* inst) {
+    const Node& n = s->p->nodes.data[node];
+    u32 decl = 0;
+    if (n.kind == NodeKind::Name) {
+        decl = n.ref;  // ("A::m", or "m" in a member of the class)
+        bool outside = false;
+        *inst = decl != 0 && s->p->decls.data[decl].kind == DeclKind::Field ? owner_inst(s, decl, env.inst, &outside) : 0;
+        if (outside) return 0;
+    } else if (n.kind == NodeKind::Member) {
+        Typer t = {};
+        u32 quals = 0;
+        u8 category = 0;
+        if (!unevaluated_typer(s, node, env, &t)) return 0;
+        ++s->unevaluated;
+        if (!member_decl(&t, n, &decl, inst, &quals, &category, 0)) decl = 0;
+        --s->unevaluated;
+    }
+    return decl != 0 && s->p->decls.data[decl].kind == DeclKind::Field ? decl : 0;
+}
+
 // Whether the expression at `node` certainly is not valid where env says, as an operand that is
 // typed but not evaluated: "static_cast<void>(T::query(P{}))" where that call is no call.
 bool unevaluated_invalid(Sema* s, u32 node, Env env) {
@@ -23491,6 +23536,16 @@ static bool discards_invalid(Typer* t, u32 node, QualType type, u32 depth) {
     return e.type == 0 ? expr_valid(t, operand, 0) == 0 : discards_invalid(t, operand, e.type, depth + 1);
 }
 
+// `variant`, told apart by the elements of packs that are bound now.
+static u64 pack_variant(Sema* s, u64 variant) {
+    for (u32 i = 0; i < s->pack_subs.count; ++i) {
+        const PackSub& sub = s->pack_subs.data[i];
+        if (sub.arg.kind == ArgKind::Pack) continue;
+        variant = hash_u64(variant ^ (u64{sub.param} << 32) ^ sub.arg.value ^ (sub.arg.kind == ArgKind::Type ? canonical(s, sub.arg.type) : 0)) | 1;
+    }
+    return variant;
+}
+
 // The type "decltype(operand)" stands for in instance env.inst of template env.of, where the
 // operand names the template's parameters and what is declared around it but no function's
 // parameters. 0 if that is not known; *invalid if the operand certainly has no type.
@@ -23507,11 +23562,7 @@ static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) 
     t.judging = true;
     // (Inside "pattern...", each element's operand is its own: "decltype(get<I>(x))..." of a
     // partial specialization, kept apart by the elements bound now.)
-    for (u32 i = 0; i < s->pack_subs.count; ++i) {
-        const PackSub& sub = s->pack_subs.data[i];
-        if (sub.arg.kind == ArgKind::Pack) continue;
-        t.variant = hash_u64(t.variant ^ (u64{sub.param} << 32) ^ sub.arg.value ^ (sub.arg.kind == ArgKind::Type ? canonical(s, sub.arg.type) : 0)) | 1;
-    }
+    t.variant = pack_variant(s, 0);
     ++s->unevaluated;
     Expr e = type_expr(&t, operand, 0);
     // (One with no type may be one that certainly has none, and one with a type may be an expression that is not valid,
@@ -32420,16 +32471,26 @@ QualType string_literal_type(Sema* s, u32 node) {
     return string_type(s, n).type;
 }
 
+// The type _Generic looks for: the operand's as a value, though in C++ a class keeps its
+// qualifiers (only what is no class is read there).
+QualType generic_operand_type(Sema* s, const Expr& e) {
+    if (!s->p->lang_c && canonical_type(s, e.type).kind == TypeKind::Record) return canonical(s, e.type);
+    return decayed(s, e);
+}
+
 QualType generic_control_type(Sema* s, u32 node, Env env) {
     Typer t = {};
     t.s = s;
     t.env = env;
     t.function = env.of;
+    // (In an instance the types are its own, kept apart from those of a body: this typer knows no "this".)
+    t.body_inst = env.inst;
+    if (env.inst != 0) t.variant = pack_variant(s, 0x47656E6572696321ull);
     t.judging = true;
     ++s->unevaluated;
     Expr e = type_expr(&t, node, 0);
     --s->unevaluated;
-    return e.type != 0 && !is_unresolved(s, e.type) ? decayed(s, e) : 0;
+    return e.type != 0 && !is_unresolved(s, e.type) ? generic_operand_type(s, e) : 0;
 }
 
 QualType lvalue_converted(Sema* s, const Expr& e) { return decayed(s, e); }

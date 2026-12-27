@@ -6322,6 +6322,49 @@ static bool class_is_deprecated(Sema* s, DeprecatedClasses* known, u32 cls) {
     return known->deprecated[at] != 0;
 }
 
+// Whether what declares `decl` is marked deprecated, or something around it is: clang says nothing of what it writes.
+static bool written_in_deprecated(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind == DeclKind::Function ? in_deprecated(s, decl) : decl_is_deprecated(s, decl)) return true;
+    for (u32 scope = d.scope, steps = 0; scope != 0 && steps < 64; scope = p->scopes.data[scope].parent, ++steps) {
+        const u32 owner = p->scopes.data[scope].owner;
+        if (owner == 0 || owner >= p->decls.count) continue;
+        if (p->decls.data[owner].kind == DeclKind::Function ? in_deprecated(s, owner) : decl_is_deprecated(s, owner) || deprecated_after_body(s, owner)) return true;
+    }
+    return false;
+}
+
+// What is left of `type` under its pointers, arrays and references; 0 where that is not known.
+static QualType under_declarators(Sema* s, QualType type) {
+    for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && steps < 8; ++steps) {
+        const Type t = canonical_type(s, type);
+        if (t.kind != TypeKind::Pointer && t.kind != TypeKind::Array && t.kind != TypeKind::LValueRef && t.kind != TypeKind::RValueRef) return type;
+        type = t.a;
+    }
+    return 0;
+}
+
+// The deprecated class `type` is, or is a pointer, reference or array to; 0 if it is none.
+static u32 deprecated_class_named(Sema* s, DeprecatedClasses* known, QualType type) {
+    type = under_declarators(s, type);
+    if (type == 0) return 0;
+    const Type object = canonical_type(s, type);
+    if (object.kind != TypeKind::Record || object.a == 0 || object.a >= s->p->decls.count || object.d != 0 || !class_is_deprecated(s, known, object.a)) return 0;
+    return object.a;
+}
+
+// Says of each place in the tokens [first, end) that writes the name of the class `cls`, or of the first one.
+static void report_class_written(Sema* s, u32 decl, u32 cls, u32 first, u32 end, bool every, bool alias) {
+    const Parser* p = s->p;
+    for (u32 t = first; t < end && t < p->toks.count && !(alias && tok_is(s, t, Tok::Semi)); ++t) {
+        if (tok_at(s, t).kind != Tok::Identifier || tok_at(s, t).ident != p->decls.data[cls].name || tok_is(s, t + 1, Tok::ColonColon)) continue;
+        if ((parse_warnings_off_at(p, t) & kWarnDeprecatedDeclarations) || written_in_deprecated(s, decl)) return;
+        sema_report(s, t, DiagSeverity::Warning, DiagCode::DeprecatedDeclaration);
+        if (!every) return;
+    }
+}
+
 // "Old o;", "void f(Old*);", "Old* f();" and "typedef Old T;" where the class is marked deprecated, written where
 // nothing marked so holds it.
 static void check_deprecated_class_written(Sema* s, DeprecatedClasses* known, u32 decl) {
@@ -6329,33 +6372,25 @@ static void check_deprecated_class_written(Sema* s, DeprecatedClasses* known, u3
     const Decl& d = p->decls.data[decl];
     if (!(s->options.warnings & kWarnDeprecatedDeclarations) || (d.kind != DeclKind::Var && d.kind != DeclKind::Param && d.kind != DeclKind::Field && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef)) return;
     if ((d.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization)) || d.tok >= p->toks.count || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
-    QualType type = decl_type(s, decl, 0);
-    for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && steps < 8; ++steps) {
-        const Type t = canonical_type(s, type);
-        const bool returns = t.kind == TypeKind::Function && d.kind == DeclKind::Function && steps == 0;
-        if (!returns && t.kind != TypeKind::Pointer && t.kind != TypeKind::Array && t.kind != TypeKind::LValueRef && t.kind != TypeKind::RValueRef) break;
-        type = t.a;
-    }
-    if (type == 0 || is_unresolved(s, type)) return;
-    const Type object = canonical_type(s, type);
-    if (object.kind != TypeKind::Record || object.a == 0 || object.a >= p->decls.count || object.d != 0 || !class_is_deprecated(s, known, object.a)) return;
     // (clang says it where the class's name is written, and of a typedef of it where that is written.)
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr) return;
-    u32 written = 0;
     // ("using T = Old;" writes it after the name.)
     const bool alias = d.kind == DeclKind::Typedef && tok_is(s, d.tok + 1, Tok::Equal);
-    for (u32 t = alias ? d.tok + 2 : x->spec_first, end = alias ? d.tok + 24 : d.tok; t < end && t < p->toks.count && written == 0 && !(alias && tok_is(s, t, Tok::Semi)); ++t) {
-        if (tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == p->decls.data[object.a].name && !tok_is(s, t + 1, Tok::ColonColon)) written = t;
+    QualType type = under_declarators(s, decl_type(s, decl, 0));
+    if (type == 0) return;
+    const Type outer = canonical_type(s, type);
+    if (outer.kind == TypeKind::Function) {
+        // (Of a function and of a pointer to one, the parameters' too, which need have no names.)
+        const u32 end = d.kind == DeclKind::Function && d.init != 0 ? p->nodes.data[d.init].tok : alias ? d.tok + 64 : x->decl_end;
+        for (u32 i = 0; i < outer.c; ++i) {
+            const u32 cls = deprecated_class_named(s, known, s->type_lists.data[outer.b + i]);
+            if (cls != 0) report_class_written(s, decl, cls, x->spec_first, end, true, alias);
+        }
+        type = outer.a;
     }
-    if (written == 0 || (parse_warnings_off_at(p, written) & kWarnDeprecatedDeclarations)) return;
-    if (d.kind == DeclKind::Function ? in_deprecated(s, decl) : decl_is_deprecated(s, decl)) return;
-    for (u32 scope = d.scope, steps = 0; scope != 0 && steps < 64; scope = p->scopes.data[scope].parent, ++steps) {
-        const u32 owner = p->scopes.data[scope].owner;
-        if (owner == 0 || owner >= p->decls.count) continue;
-        if (p->decls.data[owner].kind == DeclKind::Function ? in_deprecated(s, owner) : decl_is_deprecated(s, owner) || deprecated_after_body(s, owner)) return;
-    }
-    sema_report(s, written, DiagSeverity::Warning, DiagCode::DeprecatedDeclaration);
+    const u32 cls = deprecated_class_named(s, known, type);
+    if (cls != 0) report_class_written(s, decl, cls, alias ? d.tok + 2 : x->spec_first, alias ? d.tok + 24 : d.tok, false, alias);
 }
 
 // Whether a using-declaration, or the namespaces qualified lookup goes on to, give the name of `decl` functions of types other

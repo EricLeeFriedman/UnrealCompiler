@@ -17061,7 +17061,8 @@ static void check_specialized_after(Sema* s, u32 decl) {
     Why why = Why::None;
     if (!class_bases(s, decl, 0, &bases, &count, &why)) return;
     for (u32 i = 0; i < count; ++i) {
-        if (specialized_after(s, bases[i].inst, d.tok)) return;
+        // (No declaration: a lambda's class, "struct D : decltype(l) {};", and `inst` is its type.)
+        if (bases[i].decl != 0 && specialized_after(s, bases[i].inst, d.tok)) return;
         if (!class_bases(s, decl, 0, &bases, &count, &why)) return;
     }
 }

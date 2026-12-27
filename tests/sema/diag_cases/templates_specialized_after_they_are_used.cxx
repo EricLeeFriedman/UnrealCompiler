@@ -13,3 +13,4 @@ namespace ok_inst_after { template<class T> struct A {}; template<> struct A<int
 namespace ok_base_other { template<class T> struct A {}; struct B : A<char> {}; template<> struct A<int> {}; struct C : A<int> {}; }
 namespace ok_crtp { template<class T> struct A {}; template<class T> struct W {}; struct B : W<A<int>> {}; template<> struct A<int> {}; }
 namespace ok_extern_inst { template<class T> struct A {}; extern template struct A<int>; template struct A<int>; }
+namespace ok_lambda_base { void g(int i) { auto l = [i] { return i; }; struct D : decltype(l) {}; auto m = [&](int) { return i; }; struct E : decltype(l), decltype(m) {}; } template<class T> struct A {}; template<> struct A<int> {}; }

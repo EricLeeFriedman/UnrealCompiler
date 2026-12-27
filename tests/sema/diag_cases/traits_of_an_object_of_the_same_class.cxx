@@ -1,4 +1,10 @@
 // Whether a class is made from or assigned one of its own kind, where it declares templates or odd copies beside those it is given.
+// (Asked in a function template: a plain static_assert about such classes is let pass where it is false.)
+template <bool yes>
+int is() {
+    static_assert(yes);
+    return 0;
+}
 struct Quiet {
     Quiet(const Quiet&) noexcept;
     Quiet(Quiet&&) = delete;
@@ -18,7 +24,8 @@ struct DeletedMove {
     DeletedMove& operator=(DeletedMove&&) = delete;
     DeletedMove& operator=(const DeletedMove&) = default;
 };
-static_assert(!__is_assignable(DeletedMove&, DeletedMove) && __is_assignable(DeletedMove&, const DeletedMove));
+int a1_0 = is<!__is_assignable(DeletedMove&, DeletedMove)>();
+int a1_1 = is<__is_assignable(DeletedMove&, const DeletedMove)>();
 
 // The copy of a class that declares a move is deleted, also where it would take "T&".
 struct MovedAlone {
@@ -28,13 +35,15 @@ struct MovedAlone {
 struct HoldsMovedAlone {
     MovedAlone m;
 };
-static_assert(!__is_constructible(MovedAlone, MovedAlone&) && !__is_constructible(HoldsMovedAlone, HoldsMovedAlone&));
+int a2_0 = is<!__is_constructible(MovedAlone, MovedAlone&)>();
+int a2_1 = is<!__is_constructible(HoldsMovedAlone, HoldsMovedAlone&)>();
 
 // An operator= that is odd says nothing about what the constructors throw.
 struct OddAssign : Loud {
     OddAssign& operator=(OddAssign&);
 };
-static_assert(!__is_nothrow_constructible(OddAssign, OddAssign) && __is_constructible(OddAssign, OddAssign));
+int a3_0 = is<!__is_nothrow_constructible(OddAssign, OddAssign)>();
+int a3_1 = is<__is_constructible(OddAssign, OddAssign)>();
 
 // "template <class U> T& operator=(U&&)" takes an rvalue where no "T&&" is declared, but not where one is.
 struct Taken {
@@ -60,11 +69,16 @@ struct ByConst : Loud {
     template <class U>
     ByConst& operator=(const U&);
 };
-static_assert(!__is_trivially_assignable(Taken&, Taken) && !__is_nothrow_assignable(Taken&, Taken) &&
-              __is_trivially_assignable(Taken&, const Taken&));
-static_assert(!__is_trivially_assignable(TakenQuietly&, TakenQuietly) && __is_nothrow_assignable(TakenQuietly&, TakenQuietly));
-static_assert(__is_trivially_assignable(NotTaken&, NotTaken) && __is_nothrow_assignable(NotTaken&, NotTaken));
-static_assert(!__is_trivially_assignable(ByConst&, ByConst) && !__is_nothrow_assignable(ByConst&, ByConst) && __is_assignable(ByConst&, ByConst));
+int a4_0 = is<!__is_trivially_assignable(Taken&, Taken)>();
+int a4_1 = is<!__is_nothrow_assignable(Taken&, Taken)>();
+int a4_2 = is<__is_trivially_assignable(Taken&, const Taken&)>();
+int a5_0 = is<!__is_trivially_assignable(TakenQuietly&, TakenQuietly)>();
+int a5_1 = is<__is_nothrow_assignable(TakenQuietly&, TakenQuietly)>();
+int a6_0 = is<__is_trivially_assignable(NotTaken&, NotTaken)>();
+int a6_1 = is<__is_nothrow_assignable(NotTaken&, NotTaken)>();
+int a7_0 = is<!__is_trivially_assignable(ByConst&, ByConst)>();
+int a7_1 = is<!__is_nothrow_assignable(ByConst&, ByConst)>();
+int a7_2 = is<__is_assignable(ByConst&, ByConst)>();
 
 // (Nor where the class declares neither, and is given both; and one that has a copy alone is copied as its base is.)
 union GivenBoth {
@@ -75,7 +89,8 @@ union GivenBoth {
 struct CopiedAlone : Taken {
     ~CopiedAlone();
 };
-static_assert(__is_trivially_assignable(GivenBoth&, GivenBoth) && __is_trivially_assignable(CopiedAlone&, CopiedAlone));
+int a8_0 = is<__is_trivially_assignable(GivenBoth&, GivenBoth)>();
+int a8_1 = is<__is_trivially_assignable(CopiedAlone&, CopiedAlone)>();
 
 // A constructor template takes the rvalue that a deleted "= default" move leaves.
 struct NoMove {
@@ -88,4 +103,5 @@ struct MadeByTemplate {
     MadeByTemplate(MadeByTemplate&&) = default;
     NoMove n;
 };
-static_assert(__is_constructible(MadeByTemplate, MadeByTemplate) && !__is_trivially_constructible(MadeByTemplate, MadeByTemplate));
+int a9_0 = is<__is_constructible(MadeByTemplate, MadeByTemplate)>();
+int a9_1 = is<!__is_trivially_constructible(MadeByTemplate, MadeByTemplate)>();

@@ -22786,6 +22786,20 @@ static bool value_not_ended(Typer* t, u32 node, u32 depth) {
     return given.type != 0 && given.category == kPrvalue && !is_unresolved(t->s, given.type) && canonical_type(t->s, given.type).kind == TypeKind::Record && value_barred(t, given.type);
 }
 
+// Whether "x.m", or "x->m" with `arrow`, certainly names nothing whatever m is, of an `object` x that is no class or pointer
+// to one. Puts in `of` the type whose member m would be, where it is known.
+static bool has_no_members(Sema* s, const Expr& object, bool arrow, Type* of) {
+    if (object.type == 0 || is_unresolved(s, object.type)) return false;
+    Type c = canonical_type(s, object.type);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
+    if (arrow && c.kind == TypeKind::Record) return arrow_refused(s, object);
+    const bool pointer = c.kind == TypeKind::Pointer || c.kind == TypeKind::Array;
+    if (arrow && !pointer) return c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Function || c.kind == TypeKind::Closure;
+    if (arrow) c = canonical_type(s, c.a);
+    *of = c;
+    return c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Array || c.kind == TypeKind::Function;
+}
+
 int expr_valid(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -22892,12 +22906,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (t->invalid) return 0;
             if (e.type == 0 && callee.kind == NodeKind::Member) {
                 // "x.f()" where x is no class, or "x->f()" where x points to none: no member.
-                Expr object = type_expr(t, callee.first, 0);
-                Type oc = object.type != 0 ? canonical_type(s, object.type) : Type{};
-                bool arrow = callee.op == static_cast<u16>(Tok::Arrow);
-                if (arrow && oc.kind == TypeKind::Pointer) oc = canonical_type(s, oc.a);
-                bool scalar = oc.kind == TypeKind::Builtin || oc.kind == TypeKind::Enum || oc.kind == TypeKind::Array || (oc.kind == TypeKind::Pointer && !arrow);
-                if (scalar) return 0;
+                const Expr object = type_expr(t, callee.first, 0);
+                Type oc = {};
+                if (has_no_members(s, object, callee.op == static_cast<u16>(Tok::Arrow), &oc)) return 0;
                 if (no_such_member(s, oc, callee.tok)) return 0;
             }
             if (e.type == 0 && callee.kind != NodeKind::Name && callee.kind != NodeKind::Member) {
@@ -22932,18 +22943,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 return object.type != 0 && !is_unresolved(s, object.type) && canonical_type(s, object.type).kind == TypeKind::Record && arrow_refused(s, object) ? 0 : 1;
             }
             Expr object = type_expr(t, n.first, 0);
-            Type oc = object.type != 0 ? canonical_type(s, object.type) : Type{};
-            if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
             const bool arrow = n.op == static_cast<u16>(Tok::Arrow);
-            if (arrow && (oc.kind == TypeKind::Pointer || oc.kind == TypeKind::Array)) {
-                oc = canonical_type(s, oc.a);
-            } else if (!arrow && (oc.kind == TypeKind::Builtin || oc.kind == TypeKind::Enum || oc.kind == TypeKind::Pointer || oc.kind == TypeKind::MemberPointer ||
-                                  oc.kind == TypeKind::Array || oc.kind == TypeKind::Function)) {
-                return 0;  // (No class, so nothing to have a member.)
-            } else if (arrow && oc.kind == TypeKind::Record) {
-                return arrow_refused(s, object) ? 0 : -1;
-            }
-            if (arrow && (oc.kind == TypeKind::Function || oc.kind == TypeKind::Builtin || oc.kind == TypeKind::Enum || oc.kind == TypeKind::Pointer || oc.kind == TypeKind::MemberPointer)) return 0;
+            Type oc = {};
+            if (has_no_members(s, object, arrow, &oc)) return 0;
             return no_such_member(s, oc, n.tok) ? 0 : -1;
         }
         case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary: case NodeKind::Assign:

@@ -4101,6 +4101,7 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align);
 void closure_packs(Emit* e, u32 fn, u32 inst);
 void closure_laid_out_at_site(Emit* e, QualType type, bool generated);
 bool closures_in_args(Emit* e, QualType type, u32 depth);
+bool size_with_closures(Emit* e, QualType type, u64* size, u32* align);
 const LambdaInfo* closure_with_objects(const Module* m, Sema* s, QualType type);
 
 bool member_null_offsets(Sema* s, QualType type, u64 offset, u64* out, u32* count, u32 cap, u32 depth);
@@ -7392,6 +7393,11 @@ u32 reference_target(Sema* s, u32 ref) {
 // names is in another module's DLL.
 bool is_imported(Sema* s, u32 decl) { return sema_declspec(s, decl, str_lit("dllimport")); }
 
+// Whether the address of the function `fn` is read when the program starts, from the import table: another
+// DLL's in C++. (In C an initializer is constants, so it is the address of the import library's own function,
+// which jumps to the DLL's, as clang has it: "struct ops t = {strdup};".)
+bool address_read_at_start(Sema* s, u32 fn) { return !s->p->lang_c && is_imported(s, fn); }
+
 // Whether function `decl` (or its instance) is one another module's DLL defines and exports, which
 // this module calls through the address the loader fills in, as clang-cl does: generated nowhere
 // here, even where it is inline (a copy would need what that DLL does not export). A member of
@@ -7742,6 +7748,9 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     u64 size = 0;
     Why why = Why::None;
     bool ok = sema_size_align(s, type, &size, &align, &why);
+    // ("static const auto undo = Guard([=] { ... });": a class that holds a lambda.)
+    if (!ok && c.kind == TypeKind::Record) ok = size_with_closures(e, type, &size, &align);
+    if (e->why != nullptr) return Str{};
     bool closure_later = false;
     if (reference) {
         ok = false;
@@ -8071,7 +8080,7 @@ Val constant_of(Emit* e, QualType type, const Value& value) {
     u32 decl = static_cast<u32>(value.bits & 0xFFFFFFFFu);
     u32 fn_inst = static_cast<u32>(value.bits >> 32);
     QualType fn_type = decl_type(s, decl, fn_inst);
-    if (fn_type == 0 || is_unresolved(s, fn_type) || is_imported(s, decl)) return fail(e, "the address of this function as a constant");
+    if (fn_type == 0 || is_unresolved(s, fn_type) || address_read_at_start(s, decl)) return fail(e, "the address of this function as a constant");
     Val made = function_address(e, decl, fn_inst, fn_type);
     if (e->why != nullptr) return made;
     made.type = type;
@@ -29141,6 +29150,25 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
     s->emit_typer = outer;
 }
 
+// The size of class `type`, which was not known: one with members that are lambdas' closures, laid out first. False (failed or
+// not) if it is not known still.
+bool size_with_closures(Emit* e, QualType type, u64* size, u32* align) {
+    Sema* s = e->s;
+    Why why = Why::None;
+    if (sema_size_align(s, type, size, align, &why)) return true;
+    if (why != Why::Closure) return false;
+    if (!e->lambdas_prepared) {
+        e->lambdas_prepared = true;
+        prepare_lambdas(e, e->body, 0);
+        if (e->why != nullptr) return false;
+        if (sema_size_align(s, type, size, align, &why)) return true;
+        if (why != Why::Closure) return false;
+    }
+    // (One whose closures are written in another function, "auto c = Make();": that one generated first, and this one tried
+    // again after it.)
+    return closures_in_args(e, type, 0) && sema_size_align(s, type, size, align, &why);
+}
+
 void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
     if (e->why != nullptr || node == 0) return;
     if (depth > kTreeDepth) {
@@ -29218,20 +29246,7 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
                     debug_var(e, decl, type, 0, false);
                     continue;
                 }
-                if (!e->lambdas_prepared && canonical_type(s, type).kind == TypeKind::Record && !sema_size_align(s, type, &size, &align, &why) && why == Why::Closure) {
-                    e->lambdas_prepared = true;
-                    prepare_lambdas(e, e->body, 0);
-                    if (e->why != nullptr) return;
-                    if (sema_size_align(s, type, &size, &align, &why)) {
-                        putf(e->out, "[%llu x i8], align %u\n", static_cast<unsigned long long>(size), max_of(align, declared_align));
-                        debug_var(e, decl, type, 0, false);
-                        continue;
-                    }
-                }
-                // (One whose closures are written in another function, "auto c = Make();":
-                // that one generated first, and this one tried again after it.)
-                if (canonical_type(s, type).kind == TypeKind::Record && !sema_size_align(s, type, &size, &align, &why) && why == Why::Closure && closures_in_args(e, type, 0) &&
-                    sema_size_align(s, type, &size, &align, &why)) {
+                if (canonical_type(s, type).kind == TypeKind::Record && size_with_closures(e, type, &size, &align)) {
                     putf(e->out, "[%llu x i8], align %u\n", static_cast<unsigned long long>(size), max_of(align, declared_align));
                     debug_var(e, decl, type, 0, false);
                     continue;
@@ -30399,6 +30414,15 @@ static u32 typed_inside_begin(Emit* e, u32 lambda) {
     return before;
 }
 
+// The type of the variable `decl`, which is declared in the lambda at `lambda` (or in the ones being scanned inside it): read
+// where its initializer may name what the lambda's captures declare, "[f = g] { decltype(auto) r = f(1); }".
+static QualType declared_inside(Emit* e, u32 lambda, u32 decl) {
+    const u32 outside = typed_inside_begin(e, lambda);
+    const QualType type = declared_type(e, decl);
+    e->typer.lambda_count = outside;
+    return type;
+}
+
 // The constant numbers whose objects the expression at `node` may be, as the operand of "&" or what a reference is bound to
 // ("&v", "const int& r = b ? v : w"): captured, where one that is only read is not.
 static void capture_places(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
@@ -30896,7 +30920,7 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
             if (may_refer) {
                 // (A reference by its declarator or its type, "decltype((k)) a = k;".)
                 const u32 bound = p->nodes.data[d.init].kind == NodeKind::InitList || p->nodes.data[d.init].kind == NodeKind::ParenInit ? p->nodes.data[d.init].first : d.init;
-                const QualType to = declared_type(e, decl);
+                const QualType to = declared_inside(e, lambda, decl);
                 const bool known = to != 0 && !is_unresolved(s, to) && is_reference(s, to);
                 if ((known || tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp)) && !(known && binds_temporary(e, lambda, to, bound))) {
                     capture_places(e, lambda, d.init, first, depth);
@@ -30909,7 +30933,7 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
                 const NodeKind written = p->nodes.data[d.init].kind;
                 const bool list = written == NodeKind::ParenInit || written == NodeKind::InitList;
                 if (list ? any_names_constant(e, lambda, p->nodes.data[d.init].first) : may_name_constant(e, lambda, d.init, 0)) {
-                    capture_constructed(e, lambda, declared_type(e, decl), d.init, list && !tok_is(s, first_token(p, d.init, 0) - 1, Tok::Equal), first, depth);
+                    capture_constructed(e, lambda, declared_inside(e, lambda, decl), d.init, list && !tok_is(s, first_token(p, d.init, 0) - 1, Tok::Equal), first, depth);
                 }
             }
             if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.init != 0) {
@@ -33939,7 +33963,7 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
             // (Not another DLL's: its address is read from the import table when the program
             // starts, as clang-cl reads it. The name alone would be the import thunk's address,
             // and for a variable no address the linker can give.)
-            if (is_imported(s, fn)) return Str{};
+            if (address_read_at_start(s, fn)) return Str{};
             u64 at = arena_pos(m->scratch);
             if (!sema_mangle(s, fn, 0, m->scratch)) return Str{};
             Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
@@ -35696,7 +35720,7 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
             if (named != 0 && p->nodes.data[named].kind == NodeKind::Name && pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function &&
                 body_function_for(&e->typer, named, type, &fn, &fn_inst) && fn != 0 && p->decls.data[fn].kind == DeclKind::Function &&
                 !is_unresolved(s, decl_type(s, fn, fn_inst)) && (p->scopes.data[p->decls.data[fn].scope].kind != ScopeKind::Class || is_static_member(s, fn)) &&
-                !is_imported(s, fn)) {
+                !address_read_at_start(s, fn)) {
                 Val v = function_address(e, fn, fn_inst, decl_type(s, fn, fn_inst));
                 if (e->why != nullptr || v.text.len == 0) return false;
                 image->address_at.push(offset);
@@ -35939,7 +35963,7 @@ static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u
             // table: the function, made where it is wanted. Not another DLL's, read from its
             // import table when the program starts.)
             QualType fn_type = decl_type(s, str.function, str.function_inst);
-            if (fn_type == 0 || is_unresolved(s, fn_type) || is_imported(s, str.function)) return false;
+            if (fn_type == 0 || is_unresolved(s, fn_type) || address_read_at_start(s, str.function)) return false;
             Val v = function_address(e, str.function, str.function_inst, fn_type);
             if (e->why != nullptr || v.text.len == 0) {
                 e->why = nullptr;

@@ -34,3 +34,9 @@ out:
 }
 struct C { int f() { return fun(); } };                                   // error
 auto h = [] { return fun(); };                                            // error
+namespace M {
+struct S { enum { One = 1 }; struct T { enum { Two = 2 }; enum class E; }; };
+enum class S::T::E { A = One, B = Two };
+}
+template <class T> concept Any = true;
+template <template <class Q> requires Any<Q> class X> struct Takes {};

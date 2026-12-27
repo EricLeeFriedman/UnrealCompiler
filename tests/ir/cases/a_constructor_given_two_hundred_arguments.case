@@ -1,0 +1,30 @@
+// A class template whose arguments are deduced from 200 strings, as Qt's generated files give all the names of a class.
+#define TEN(a) #a "0", #a "1x", #a "2", #a "3xy", #a "4", #a "5", #a "6", #a "7", #a "8", #a "9"
+#define HUNDRED(a) TEN(a##0), TEN(a##1), TEN(a##2), TEN(a##3), TEN(a##4), TEN(a##5), TEN(a##6), TEN(a##7), TEN(a##8), TEN(a##9)
+template <class T> constexpr int extent = 0;
+template <class T, unsigned long long N> constexpr int extent<T[N]> = N;
+template <class... Strings> struct Storage {
+    static constexpr int count = sizeof...(Strings);
+    static constexpr int size() {
+        int total = 0;
+        int sizes[] = {extent<Strings>...};
+        for (int n : sizes) total += n;
+        return total;
+    }
+    const char* inputs[count];
+    constexpr Storage(const Strings&... strings) noexcept : inputs{strings...} {}
+};
+struct Table { int lengths[200]; int count; int size; };
+constexpr Table made() {
+    Storage strings{HUNDRED(a), HUNDRED(b)};
+    Table t = {};
+    for (int i = 0; i < strings.count; ++i) {
+        const char* at = strings.inputs[i];
+        while (at[t.lengths[i]] != 0) ++t.lengths[i];
+    }
+    t.count = strings.count;
+    t.size = strings.size();
+    return t;
+}
+constexpr Table table = made();
+int run() { return table.count + table.size * 1000 + table.lengths[199] * 10000000 + table.lengths[103] * 100000000; }

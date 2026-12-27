@@ -210,7 +210,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
 enum : u32 { kDeduceAddress = 0xFFFFFFFFu };
 // The most arguments a call or an initializer may have and still be resolved.
 enum : u32 { kMaxListElems = 64 };  // of a list in braces given as an argument, the most initializers whose types are recorded (Expr::list_elems)
-enum : u32 { kMaxCallArgs = 96 };
+enum : u32 { kMaxCallArgs = 256 };
 enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as deep as a body is typed
 // Which of two function templates is the more specialized for a call with `argc` arguments, by
 // whether each one's parameter types can be deduced from the other's: -1 if `a` is, 1 if `b`

@@ -718,6 +718,7 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::PointerToSmallerInteger: return kMorePointerToIntCast;
         case DiagCode::UnknownAttribute: return kMoreUnknownAttributes;
         case DiagCode::ExtraQualification: return kMoreExtraQualification;
+        case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return kMoreDeprecatedVolatile;
         case DiagCode::NothingDeclared: case DiagCode::TypedefNoName: return kMoreMissingDeclarations;
         case DiagCode::PureVirtualCall: return kMorePureCall;
         case DiagCode::NullDereference: return kMoreNullDereference;
@@ -1169,6 +1170,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ExtraQualification: return "the class's own name is not needed before a member's inside it";
         case DiagCode::NothingDeclared: return "this declaration declares nothing";
         case DiagCode::TypedefNoName: return "this typedef names nothing";
+        case DiagCode::VolatileChanged: return "changing a volatile object in one step is deprecated";
+        case DiagCode::VolatileValue: return "using the value of an assignment to a volatile object is deprecated";
+        case DiagCode::VolatileParameter: return "a volatile parameter is deprecated";
+        case DiagCode::VolatileResult: return "a volatile return type is deprecated";
         case DiagCode::PureVirtualCall: return "a pure virtual function is called from a constructor or destructor of its class";
         case DiagCode::NullDereference: return "a null pointer is written or read through";
         case DiagCode::Unsequenced: return "a variable is changed and also used, in no set order";

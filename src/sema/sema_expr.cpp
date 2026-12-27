@@ -34844,6 +34844,25 @@ static bool written_struct(const Parser* p, u32 tok) { return tok < p->toks.coun
 
 // -Wmismatched-tags: a class written "class" in one place and "struct" in another. Each is held against the one with the body, or
 // where there is none against the first. (Of the ones before the body, the body is told once.)
+// "void f(volatile int v);" and "volatile int g();", which C++20 deprecates. (A template's are left alone.)
+static void check_volatile_signature(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclHidden | kDeclLambda)) || scope_is_templated(p, d.scope) || decl_is_dependent(s, decl)) return;
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type f = canonical_type(s, type);
+    if (f.kind != TypeKind::Function || f.a == 0 || is_unresolved(s, f.a)) return;
+    if (qt_quals(canonical(s, f.a)) & kQualVolatile) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::VolatileResult);
+    for (u32 param = d.first_child; param != 0; param = p->decls.data[param].next) {
+        if (p->decls.data[param].kind != DeclKind::Param) continue;
+        const QualType given = decl_type(s, param, 0);
+        if (given != 0 && !is_unresolved(s, given) && (qt_quals(canonical(s, given)) & kQualVolatile)) {
+            sema_report(s, p->decls.data[param].tok, DiagSeverity::Warning, DiagCode::VolatileParameter);
+        }
+    }
+}
+
 static void check_mismatched_tags(Sema* s) {
     const Parser* p = s->p;
     Temp temp = temp_begin(&s->scratch);
@@ -34996,6 +35015,9 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_constexpr_variable(s, decl);
     for (u32 decl : checked.decls) check_constexpr_import(s, decl);
     for (u32 decl : checked.decls) check_function_statements(s, decl);
+    if ((s->options.warnings_more & kMoreDeprecatedVolatile) && !p->lang_c) {
+        for (u32 decl : checked.decls) check_volatile_signature(s, decl);
+    }
     if (s->options.warnings_more & kMoreVexingParse) {
         for (u32 decl : checked.decls) check_vexing_parse(s, decl);
     }

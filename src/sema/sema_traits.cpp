@@ -4378,6 +4378,106 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
 
 // Whether the copy constructor a class does not declare is certainly deleted (it declares a move and no copy, or
 // something it holds cannot be copied).
+// Which copy constructors and copy assignments class `def` declares, as bits 1 (constructor) and 2 (assignment): those any class
+// may call, and in `hidden` those that are private (or, but `as_base`, protected).
+static u32 declared_copies(Sema* s, u32 def, bool as_base, u32* hidden) {
+    const Parser* p = s->p;
+    u32 open = 0;
+    *hidden = 0;
+    for (u32 m = p->decls.data[def].first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl& member = p->decls.data[m];
+        const bool assigns = member.name == kNameOperatorTok + static_cast<u32>(Tok::Equal);
+        if (member.kind != DeclKind::Function || (member.flags & kDeclFriend) || (member.name != kNameConstructor && !assigns)) continue;
+        // (One parameter that writes the class's name, and no "&&". Told by the tokens: reading the type could make instances.)
+        u32 param = 0;
+        u32 count = 0;
+        for (u32 c = member.first_child; c != 0; c = p->decls.data[c].next) {
+            if (p->decls.data[c].kind != DeclKind::Param) continue;
+            param = c;
+            ++count;
+        }
+        const DeclSyntax* x = count == 1 ? syntax_or_null(s, param) : nullptr;
+        if (x == nullptr) continue;
+        bool named = false;
+        bool moves = false;
+        for (u32 t = x->spec_first; t < x->decl_end; ++t) {
+            const PpToken& at = tok_at(s, t);
+            named = named || (at.kind == Tok::Identifier && at.ident == p->decls.data[def].name);
+            moves = moves || at.kind == Tok::AmpAmp;
+        }
+        if (!named || moves) continue;
+        const u32 access = member.reserved & kDeclAccessMask;
+        const u32 bit = assigns ? 2u : 1u;
+        if (access == kDeclPrivate || (access == kDeclProtected && !as_base)) *hidden |= bit;
+        else open |= bit;
+    }
+    return open;
+}
+
+// Whether class `cls` writes "volatile": it may have a copy constructor or assignment that takes a volatile object.
+static bool class_mentions_volatile(Sema* s, u32 def) {
+    const DeclSyntax* x = syntax_or_null(s, def);
+    if (x == nullptr) return true;
+    for (u32 t = x->spec_end; t < x->decl_end; ++t) {
+        if (kw_at(s, t) == Kw::volatile_) return true;
+    }
+    return false;
+}
+
+// Whether the copy constructor (or, `assign`, copy assignment) that class (`decl`, `inst`) is given cannot be made: the class
+// declares none, and a base or member declares only ones it may not call, or a member is volatile, which "const T&" does not take.
+// What the errors are told from; no trait asks this. Not of a template's instance or a union.
+bool class_copy_never_made(Sema* s, u32 decl, u32 inst, bool assign, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (inst != 0 || depth > 8 || !class_pattern(s, decl, inst, &def, &env, &why)) return false;
+    const Decl& d = p->decls.data[def];
+    if ((d.flags & (kDeclUnion | kDeclTemplated | kDeclSpecialization | kDeclLambda)) || d.name == 0) return false;
+    const u32 bit = assign ? 2u : 1u;
+    u32 hidden = 0;
+    if ((declared_copies(s, def, false, &hidden) | hidden) & bit) return false;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    Entity parts[32] = {};
+    bool volatiles[32] = {};
+    u32 n = 0;
+    for (u32 i = 0; i < count && n < 32; ++i) {
+        if (bases[i].decl == 0) continue;
+        parts[n] = Entity{bases[i].decl, bases[i].inst};
+        volatiles[n++] = false;
+    }
+    const u32 base_parts = n;
+    for (u32 m = d.first_child; m != 0 && n < 32; m = p->decls.data[m].next) {
+        if (p->decls.data[m].kind != DeclKind::Field) continue;
+        QualType type = decl_type(s, m, env);
+        bool none = false;
+        for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array && steps < 16; ++steps) {
+            const Type a = canonical_type(s, type);
+            none = none || (a.b == 0 && !(a.flags & kTypeIncomplete));
+            type = a.a;
+        }
+        if (type == 0 || is_unresolved(s, type) || none) continue;
+        const Type t = canonical_type(s, type);
+        if (t.kind != TypeKind::Record) continue;
+        parts[n] = Entity{t.a, t.d};
+        volatiles[n++] = (qt_quals(canonical(s, type)) & kQualVolatile) != 0;
+    }
+    for (u32 i = 0; i < n; ++i) {
+        u32 part = 0;
+        u32 part_env = 0;
+        if (parts[i].inst != 0 || !class_pattern(s, parts[i].decl, parts[i].inst, &part, &part_env, &why) || part == def || p->decls.data[part].name == 0) continue;
+        u32 part_hidden = 0;
+        const u32 open = declared_copies(s, part, i < base_parts, &part_hidden);
+        if ((part_hidden & ~open & bit) && !class_may_use(s, parts[i], def)) return true;
+        if (volatiles[i] && !class_mentions_volatile(s, part)) return true;
+        if (class_copy_never_made(s, parts[i].decl, parts[i].inst, assign, depth + 1)) return true;
+    }
+    return false;
+}
+
 bool class_implicit_copy_deleted(Sema* s, u32 decl, u32 inst) { return implicit_copy_deleted(s, decl, inst); }
 
 int class_constructible_from(Sema* s, QualType cls, const Expr& arg) {

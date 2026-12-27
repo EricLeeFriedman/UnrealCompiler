@@ -2509,10 +2509,22 @@ bool parse_using(Parser* p) {
     return expect(p, Tok::Semi, "expected ';' after the using declaration");
 }
 
+// At "template": whether what it declares is a member of a class template defined outside it, "> ::" before the declaration's
+// body, parameters or end. (Those may stand in extern "C", as clang has them.)
+static bool member_of_template_follows(const Parser* p) {
+    for (u32 i = p->pos + 1; i + 1 < p->toks.count && i < p->pos + 64; ++i) {
+        const Tok k = p->toks.data[i].kind;
+        // (Not a member that is a template itself, "template<class T> template<class U>".)
+        if (k == Tok::LBrace || k == Tok::Semi || k == Tok::LParen || k == Tok::Equal || kw_of(p->toks.data[i]) == Kw::template_) return false;
+        if (k == Tok::Greater && p->toks.data[i + 1].kind == Tok::ColonColon) return true;
+    }
+    return false;
+}
+
 bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     // ("template <class T> struct A;" and "template struct A<int>;" in a function, and the first of them with C linkage.)
     if (ctx == DeclCtx::Block && p->tentative == 0) fail(p, "a template can only be declared in namespace or class scope");
-    if (ctx == DeclCtx::Namespace && p->c_linkage != 0 && p->tentative == 0 && peek(p).kind == Tok::Less) fail(p, "templates must have C++ linkage");
+    if (ctx == DeclCtx::Namespace && p->c_linkage != 0 && p->tentative == 0 && peek(p).kind == Tok::Less && !member_of_template_follows(p)) fail(p, "templates must have C++ linkage");
     bump(p);  // template
     if (!at(p, Tok::Less)) {
         // An explicit instantiation.

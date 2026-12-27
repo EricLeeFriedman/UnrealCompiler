@@ -10889,6 +10889,59 @@ static void check_partial_arguments(Sema* s, u32 decl) {
     }
 }
 
+// A defaulted comparison or assignment declared in a form that cannot be defaulted: what a comparison takes and gives, and what an
+// assignment gives.
+void check_defaulted_operator(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const u32 first = kNameOperatorTok;
+    const bool equality = d.name == first + static_cast<u32>(Tok::EqualEqual);
+    const bool three_way = d.name == first + static_cast<u32>(Tok::Spaceship);
+    const bool other = d.name == first + static_cast<u32>(Tok::ExclaimEqual) || d.name == first + static_cast<u32>(Tok::Less) || d.name == first + static_cast<u32>(Tok::Greater) ||
+                       d.name == first + static_cast<u32>(Tok::LessEqual) || d.name == first + static_cast<u32>(Tok::GreaterEqual);
+    const bool assigns = d.name == first + static_cast<u32>(Tok::Equal);
+    if (!equality && !three_way && !other && !assigns) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr || !(x->extra & kSyntaxDefaulted) || decl_is_dependent(s, decl) || has_explicit_object_param(p, decl)) return;
+    const Scope& home = p->scopes.data[d.scope];
+    const bool member = home.kind == ScopeKind::Class && !(d.flags & kDeclFriend);
+    const u32 owner = home.kind == ScopeKind::Class ? home.owner : 0;
+    if (owner != 0 && (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization))) return;
+    const QualType own = decl_type(s, decl, 0);
+    if (own == 0 || is_unresolved(s, own)) return;
+    const Type f = canonical_type(s, own);
+    if (f.kind != TypeKind::Function) return;
+    const QualType result = f.a;
+    if (result == 0 || is_unresolved(s, result)) return;
+    if (assigns) {
+        const Type r = canonical_type(s, result);
+        if (member && f.c == 1 && !(r.kind == TypeKind::LValueRef && qt_quals(canonical(s, r.a)) == 0 && canonical_type(s, r.a).kind == TypeKind::Record)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefaultedForm);
+        }
+        return;
+    }
+    bool wrong = f.c != (member ? 1u : 2u);
+    if (member) wrong = wrong || !(f.flags & kTypeConst) || (f.flags & kTypeVolatile);
+    const Type r = canonical_type(s, result);
+    if (!three_way) wrong = wrong || !(r.kind == TypeKind::Builtin && r.builtin == Builtin::Bool);
+    bool by_value = false;
+    bool by_reference = false;
+    for (u32 i = 0; !wrong && i < f.c; ++i) {
+        QualType given = s->type_lists.data[f.b + i];
+        if (is_unresolved(s, given)) return;
+        const Type ref = canonical_type(s, given);
+        if (ref.kind == TypeKind::LValueRef) {
+            wrong = qt_quals(canonical(s, ref.a)) != kQualConst;
+            given = ref.a;
+            by_reference = true;
+        } else {
+            by_value = true;
+        }
+        wrong = wrong || canonical_type(s, given).kind != TypeKind::Record;
+    }
+    if (wrong || (by_value && by_reference)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefaultedForm);
+}
+
 // "template struct A<int>;" where A is only declared.
 void check_instantiation_defined(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -10911,9 +10964,23 @@ void check_instantiation_defined(Sema* s, u32 decl) {
 void check_template_declaration(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (p->lang_c || d.scope == 0 || (d.flags & (kDeclHidden | kDeclFriend | kDeclLambda)) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    if (p->lang_c || d.scope == 0 || (d.flags & (kDeclHidden | kDeclLambda)) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    if (d.kind == DeclKind::Function) check_defaulted_operator(s, decl);
+    if (d.flags & kDeclFriend) return;
     const Scope& home = p->scopes.data[d.scope];
     const u32 owner = home.kind == ScopeKind::Class ? home.owner : 0;
+    // ("enum { e }; int e;": a member and an enumerator of one name.)
+    if (owner != 0 && d.name != 0 && d.name < kNameSpecial && (d.kind == DeclKind::Enumerator || d.kind == DeclKind::Field || d.kind == DeclKind::Var || d.kind == DeclKind::Function)) {
+        for (u32 x = d.prev_named, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& e = p->decls.data[x];
+            if (e.scope != d.scope || (e.flags & (kDeclFriend | kDeclHidden))) continue;
+            const bool value = e.kind == DeclKind::Field || e.kind == DeclKind::Var || e.kind == DeclKind::Function;
+            if (d.kind == DeclKind::Enumerator ? value : e.kind == DeclKind::Enumerator) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::EnumeratorAndMember);
+                return;
+            }
+        }
+    }
     if ((d.kind == DeclKind::VarTemplate || d.kind == DeclKind::Var) && (d.flags & kDeclSpecialization) && d.target != 0 && p->decls.data[d.target].kind == DeclKind::VarTemplate) {
         check_partial_parameters(s, decl);
         check_partial_arguments(s, decl);

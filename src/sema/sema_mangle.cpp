@@ -2693,6 +2693,13 @@ bool mangle_function(Mangler* m, u32 fn) {
         }
         if (placed_scope == 0 || p->scopes.data[placed_scope].kind != ScopeKind::Namespace) return false;
     }
+    if (tmpl != 0 && p->scopes.data[placed_scope].kind == ScopeKind::Namespace && p->scopes.data[placed_scope].owner != 0 &&
+        (p->decls.data[p->scopes.data[placed_scope].owner].flags & kDeclInline)) {
+        // (An instance of a template of an inline namespace that is specialized in the namespace around it, "template <> int f<int>(int)":
+        // clang names it as that one's.)
+        const u32 made = definition_of(s, fn, m->inst);
+        if (made != 0 && (p->decls.data[made].flags & kDeclSpecialization)) placed_scope = p->decls.data[made].scope;
+    }
     const Scope& scope = p->scopes.data[placed_scope];
     bool is_member = scope.kind == ScopeKind::Class;
     put(m, '?');

@@ -31565,6 +31565,21 @@ bool body_is_init_capture(Sema* s, u32 decl) { return is_init_capture(s, decl); 
 
 u32 definition_of(Sema* s, u32 fn, u32 inst) { return function_definition(s, fn, inst); }
 
+// Puts namespace scope `scope` and its inline namespaces, and theirs, in `out`: a template of any of them can be specialized in it.
+static u32 with_inline_namespaces(const Parser* p, u32 scope, u32* out, u32 cap) {
+    out[0] = scope;
+    u32 count = 1;
+    if (p->scopes.data[scope].kind != ScopeKind::Namespace) return count;
+    for (u32 i = 0; i < count; ++i) {
+        for (u32 l = p->scopes.data[out[i]].first_link; l != 0 && count < cap; l = p->links.data[l].next) {
+            const u32 linked = p->links.data[l].scope;
+            const Scope& to = p->scopes.data[linked];
+            if (to.kind == ScopeKind::Namespace && to.parent == out[i] && to.owner != 0 && (p->decls.data[to.owner].flags & kDeclInline)) out[count++] = linked;
+        }
+    }
+    return count;
+}
+
 void special_definitions(Sema* s) {
     if (s->special_built) return;
     s->special_built = true;
@@ -31573,9 +31588,14 @@ void special_definitions(Sema* s) {
         const Decl& xd = p->decls.data[x];
         if (xd.kind != DeclKind::Function || !(xd.flags & kDeclSpecialization) || xd.name == 0 || xd.scope == 0) continue;
         if (xd.reserved & kFunctionInstantiation) continue;  // (an explicit instantiation specializes nothing)
-        u32* head = s->special_defs.find_or_add((u64{xd.scope} << 32) | xd.name, 0);
-        s->special_list.push(Entity{x, *head});
-        *head = static_cast<u32>(s->special_list.count);
+        u32 homes[16] = {};
+        const u32 count = with_inline_namespaces(p, xd.scope, homes, 16);
+        for (u32 i = 0; i < count; ++i) {
+            if (i != 0 && p->names.find((u64{homes[i]} << 32) | xd.name) == nullptr) continue;
+            u32* head = s->special_defs.find_or_add((u64{homes[i]} << 32) | xd.name, 0);
+            s->special_list.push(Entity{x, *head});
+            *head = static_cast<u32>(s->special_list.count);
+        }
     }
     // The explicit specializations of each class template, by its class: the first, + 1, each with the next.
     Temp temp = temp_begin(&s->scratch);
@@ -31664,35 +31684,39 @@ u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
             home = p->decls.data[pattern].own_scope;
         }
     }
-    const u32* latest = p->names.find((u64{home} << 32) | d.name);
-    u32 steps = 0;
-    for (u32 x = latest != nullptr ? *latest : 0; read && x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
-        const Decl& xd = p->decls.data[x];
-        if (xd.scope != home || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
-        u32 key = x;
-        u32 made = 0;
-        if (deduce_call(s, key, owner, written.data, written.count, args, ft.c, &made) != 1 || made == 0) {
-            // (Or from the whole function's type, where a parameter is in its result alone:
-            // "template <> int S::G(int&) const" of "template <class T> T G(int&) const"
-            // [temp.deduct.decl].)
-            Expr whole = {};
-            whole.type = canonical(s, type) & ~kQualMask;
-            made = 0;
-            if (deduce_call(s, key, owner, written.data, written.count, &whole, kDeduceAddress, &made) != 1 || made == 0) continue;
+    u32 homes[16] = {};
+    const u32 home_count = with_inline_namespaces(p, home, homes, 16);
+    for (u32 i = 0; i < home_count; ++i) {
+        const u32* latest = p->names.find((u64{homes[i]} << 32) | d.name);
+        u32 steps = 0;
+        for (u32 x = latest != nullptr ? *latest : 0; read && x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& xd = p->decls.data[x];
+            if (xd.scope != homes[i] || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
+            u32 key = x;
+            u32 made = 0;
+            if (deduce_call(s, key, owner, written.data, written.count, args, ft.c, &made) != 1 || made == 0) {
+                // (Or from the whole function's type, where a parameter is in its result alone:
+                // "template <> int S::G(int&) const" of "template <class T> T G(int&) const"
+                // [temp.deduct.decl].)
+                Expr whole = {};
+                whole.type = canonical(s, type) & ~kQualMask;
+                made = 0;
+                if (deduce_call(s, key, owner, written.data, written.count, &whole, kDeduceAddress, &made) != 1 || made == 0) continue;
+            }
+            // (The instance's function has the specialization's type: "template <> void f(int)" and
+            // "template <> void f(long)" are two.)
+            u32 fn = p->decls.data[key].target;
+            QualType made_type = fn != 0 ? decl_type(s, fn, made) : 0;
+            if (made_type == 0 || is_unresolved(s, made_type) || canonical(s, made_type) != canonical(s, type)) continue;
+            // (Of two templates it could specialize, the more specialized: "template <> V2
+            // Lerp(const V2&, const V2&, const V2&)" is of "template <class U> V2 Lerp(const V2&,
+            // const V2&, const U&)", not of "template <class T, class U> T Lerp(const T&, const T&,
+            // const U&)" [temp.expl.spec], [temp.deduct.decl].)
+            if (found != 0 && (function_template_again(s, found_template, key) || function_template_order(s, found_template, key, ft.c) <= 0)) continue;
+            found = fn;
+            found_template = key;
+            *inst = made;
         }
-        // (The instance's function has the specialization's type: "template <> void f(int)" and
-        // "template <> void f(long)" are two.)
-        u32 fn = p->decls.data[key].target;
-        QualType made_type = fn != 0 ? decl_type(s, fn, made) : 0;
-        if (made_type == 0 || is_unresolved(s, made_type) || canonical(s, made_type) != canonical(s, type)) continue;
-        // (Of two templates it could specialize, the more specialized: "template <> V2
-        // Lerp(const V2&, const V2&, const V2&)" is of "template <class U> V2 Lerp(const V2&,
-        // const V2&, const U&)", not of "template <class T, class U> T Lerp(const T&, const T&,
-        // const U&)" [temp.expl.spec], [temp.deduct.decl].)
-        if (found != 0 && (function_template_again(s, found_template, key) || function_template_order(s, found_template, key, ft.c) <= 0)) continue;
-        found = fn;
-        found_template = key;
-        *inst = made;
     }
     temp_end(temp);
     return found;

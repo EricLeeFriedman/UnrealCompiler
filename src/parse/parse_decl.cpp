@@ -1967,6 +1967,16 @@ bool qualifier_names_parameter(Parser* p, u32 name_tok) {
     return false;
 }
 
+// The namespace that template `decl`, named in the namespace of `scope`, is declared in: an inline namespace of that one, or `scope`.
+static u32 template_home(const Parser* p, u32 decl, u32 scope) {
+    const u32 home = decl != 0 ? p->decls.data[decl].scope : scope;
+    for (u32 at = home; at != scope; at = p->scopes.data[at].parent) {
+        const u32 owner = p->scopes.data[at].owner;
+        if (at <= 1 || p->scopes.data[at].kind != ScopeKind::Namespace || owner == 0 || !(p->decls.data[owner].flags & kDeclInline)) return scope;
+    }
+    return home;
+}
+
 // Declares what a declarator with its specifiers declares.
 u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (p->tentative != 0) return 0;
@@ -2087,6 +2097,15 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (d->is_pack) flags |= kDeclPack;
 
     Claim c = claim_heads(p, d->template_qualifiers, d->fixed_qualifiers, d->has_template_args);
+    // (A specialization of a template of an inline namespace, written in the namespace around it, does not hide that template either.
+    // It is the template's namespace's, but clang has a function there only where it is named with a qualifier.)
+    if ((c.is_specialization || d->has_template_args) && !ds->is_friend) {
+        const u32 home = template_home(p, d->name_decl, scope);
+        if (home != scope) {
+            enter = false;
+            if (qualified || kind == DeclKind::Var) scope = home;
+        }
+    }
     u32 decl = 0;
     bool abbreviated = kind == DeclKind::Function && d->auto_params;  // "void f(auto x)"
     if ((c.is_template || abbreviated) && kind != DeclKind::Typedef) {

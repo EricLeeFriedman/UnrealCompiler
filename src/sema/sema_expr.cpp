@@ -33227,6 +33227,11 @@ static u32 tagged_class(const Parser* p, u32 decl) {
     return first;
 }
 
+// (One written where the warning is off, or in a system header, is not held against anything.)
+static bool tag_counts(const Parser* p, const TagUse& use) {
+    return use.decl != 0 && use.decl < p->decls.count && use.tok < p->toks.count && !(parse_more_warnings_off_at(p, use.tok) & kMoreMismatchedTags) && !pp_in_system_header(p->pp, p->toks.data[use.tok].loc);
+}
+
 static bool written_struct(const Parser* p, u32 tok) { return tok < p->toks.count && kw_of(p->toks.data[tok]) == Kw::struct_; }
 
 // -Wmismatched-tags: a class written "class" in one place and "struct" in another. Each is held against the one with the body, or
@@ -33243,10 +33248,12 @@ static void check_mismatched_tags(Sema* s) {
     classes.init(&s->scratch, 64);
     for (const TagUse& use : p->tag_uses) {
         bool added = false;
-        if (use.defines == 1 && use.decl != 0 && use.decl < p->decls.count) classes.find_or_add(tagged_class(p, use.decl), Seen{}, &added)->body = use.tok + 1;
+        if (use.defines != 1 || !tag_counts(p, use)) continue;
+        Seen* seen = classes.find_or_add(tagged_class(p, use.decl), Seen{}, &added);
+        if (seen->body == 0) seen->body = use.tok + 1;
     }
     for (const TagUse& use : p->tag_uses) {
-        if (use.decl == 0 || use.decl >= p->decls.count) continue;
+        if (!tag_counts(p, use)) continue;
         bool added = false;
         Seen* seen = classes.find_or_add(tagged_class(p, use.decl), Seen{}, &added);
         const bool is_struct = written_struct(p, use.tok);

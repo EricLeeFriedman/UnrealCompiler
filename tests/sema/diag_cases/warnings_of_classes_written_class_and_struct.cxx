@@ -19,3 +19,9 @@ struct R; struct S { friend class R; };  // error
 template<class T> struct V {}; template<> class V<int> {};
 namespace O { class P; } namespace Q { struct P; }
 struct W; struct W {}; void of_w(struct W*);
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wmismatched-tags"
+struct Quiet; class Loud {};
+#pragma clang diagnostic pop
+class Quiet; struct Quiet;  // error
+struct Loud; class Loud;  // error

@@ -604,7 +604,11 @@ bool parse_name_still_unfound(Parser* p, const UnfoundName& at) {
     p->scope = at.scope;
     const u32 found = lookup_unqualified(p, p->toks.data[at.tok].ident);
     p->scope = scope;
-    return found == 0 && !p->lookup_dependent && p->lookup_unseen == 0;
+    if (p->lookup_dependent || p->lookup_unseen != 0) return false;
+    if (found == 0) return true;
+    // (A variable or an enumerator of a namespace that is declared after it is used; of a class, a member function sees what comes later.)
+    const Decl& d = p->decls.data[found];
+    return (d.kind == DeclKind::Var || d.kind == DeclKind::Enumerator) && p->scopes.data[d.scope].kind == ScopeKind::Namespace && d.tok > at.tok && !(d.flags & kDeclHidden);
 }
 
 bool parse_token_is_argument(const Parser* p, u32 tok) {

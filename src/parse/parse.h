@@ -744,8 +744,8 @@ void parse_token_use(Parser* p, u32 tok, Str* file, u32* line);
 // Where token `tok` is written; for one of a macro's expansion where the use of the macro ends, which is where __LINE__ and
 // __builtin_LINE() have it.
 u32 parse_token_use_end(const Parser* p, u32 tok);
-// Whether the name `at`, looked up again when the whole file is read, is declared nowhere it is looked for: not further on either, nor
-// maybe in a base that is not known.
+// Whether the name `at`, looked up again when the whole file is read, is declared nowhere it is looked for, or only further on in a
+// namespace; and is not maybe in a base that is not known.
 bool parse_name_still_unfound(Parser* p, const UnfoundName& at);
 // Whether the token of a macro's expansion is written among the arguments of the macro's use.
 bool parse_token_is_argument(const Parser* p, u32 tok);

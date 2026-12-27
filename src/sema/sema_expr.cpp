@@ -33864,7 +33864,7 @@ static bool error_reported_at(const Sema* s, u32 tok) {
     return false;
 }
 
-// A name in an expression that the file declares, but nowhere it is looked for: in a template that nothing uses, a lambda... Not of a
+// A name in an expression that the file declares, but nowhere it is looked for, or only further on: in a template that nothing uses, a lambda... Not of a
 // call with arguments or template arguments, whose types may tell where a function is found.
 static void check_names_in_reach(Sema* s, u32 end) {
     Parser* p = s->p;
@@ -33872,6 +33872,8 @@ static void check_names_in_reach(Sema* s, u32 end) {
         const UnfoundName at = p->unfound_names.data[i];
         if (at.tok < checks_begin_tokens(s) || at.tok >= end || tok_is(s, at.tok + 1, Tok::Less) || (tok_is(s, at.tok + 1, Tok::LParen) && !tok_is(s, at.tok + 2, Tok::RParen))) continue;
         if (!parse_name_still_unfound(p, at)) continue;
+        // ("f()" in a template waits for an instance, where a base may have it: clang-cl takes it so of any class.)
+        if (tok_is(s, at.tok + 1, Tok::LParen) && name_place(s, at.tok).templated) continue;
         const u32 ident = tok_at(s, at.tok).ident;
         // ("&&name" may be the address of a label.)
         bool label = false;

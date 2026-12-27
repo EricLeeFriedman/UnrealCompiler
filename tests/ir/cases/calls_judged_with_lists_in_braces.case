@@ -1,0 +1,360 @@
+// Lists in braces given to overloads, in "requires" and in calls: which function is chosen, and whether the call is valid at all.
+namespace std {
+typedef decltype(sizeof(0)) size_t;
+template <class E>
+class initializer_list {
+    const E* first;
+    size_t count;
+
+public:
+    constexpr initializer_list() noexcept : first(0), count(0) {}
+    constexpr size_t size() const noexcept { return count; }
+    constexpr const E* begin() const noexcept { return first; }
+};
+}  // namespace std
+using std::initializer_list;
+template <class T>
+T&& given() noexcept;
+enum Color { kRed };
+struct One { int a; };
+struct Two { int a; int b; };
+struct Nested { One x; int y; };
+struct Three { int v[3]; };
+struct Derived : One { int z; };
+struct Whole { Whole(int); };
+struct Numbers { Numbers(initializer_list<int>); };
+struct Floats { Floats(initializer_list<double>); Floats(int, int); };
+struct Text { Text(const char*); Text(int, int = 0); };
+struct Listed { Listed(); explicit Listed(initializer_list<int>); };
+template <class T>
+struct Vec { Vec(); Vec(initializer_list<T>); Vec(int, T); explicit Vec(int); };
+struct Unused;
+template <class A, class S>
+struct Of { typedef S t; };
+struct S0 {
+    template <class T> static char f(initializer_list<initializer_list<T>>);
+    static short f(Unused, Unused);
+};
+template <class A>
+constexpr int kS0_0() {
+    if constexpr (requires { Of<A, S0>::t::f({{given<A>()}, {given<A>()}}); }) return sizeof(Of<A, S0>::t::f({{given<A>()}, {given<A>()}}));
+    else return 0;
+}
+template <class A>
+constexpr int kS0_1() {
+    if constexpr (requires { Of<A, S0>::t::f({{{given<A>()}}}); }) return sizeof(Of<A, S0>::t::f({{{given<A>()}}}));
+    else return 0;
+}
+template <class A>
+constexpr int kS0_2() {
+    if constexpr (requires { Of<A, S0>::t::f({{given<A>(), given<A>()}}); }) return sizeof(Of<A, S0>::t::f({{given<A>(), given<A>()}}));
+    else return 0;
+}
+struct S1 {
+    static char f(Color);
+    static short f(Numbers);
+};
+template <class A>
+constexpr int kS1_0() {
+    if constexpr (requires { Of<A, S1>::t::f({given<A>()}); }) return sizeof(Of<A, S1>::t::f({given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS1_1() {
+    if constexpr (requires { Of<A, S1>::t::f({given<A>(), 1}); }) return sizeof(Of<A, S1>::t::f({given<A>(), 1}));
+    else return 0;
+}
+struct S2 {
+    static char f(const int (&)[2][2]);
+    static short f(int (&&)[]);
+    static int f(Unused);
+};
+template <class A>
+constexpr int kS2_0() {
+    if constexpr (requires { Of<A, S2>::t::f({{given<A>()}, {given<A>()}}); }) return sizeof(Of<A, S2>::t::f({{given<A>()}, {given<A>()}}));
+    else return 0;
+}
+template <class A>
+constexpr int kS2_1() {
+    if constexpr (requires { Of<A, S2>::t::f({{given<A>(), given<A>()}}); }) return sizeof(Of<A, S2>::t::f({{given<A>(), given<A>()}}));
+    else return 0;
+}
+template <class A>
+constexpr int kS2_2() {
+    if constexpr (requires { Of<A, S2>::t::f({given<A>(), given<A>()}); }) return sizeof(Of<A, S2>::t::f({given<A>(), given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS2_3() {
+    if constexpr (requires { Of<A, S2>::t::f({given<A>()}); }) return sizeof(Of<A, S2>::t::f({given<A>()}));
+    else return 0;
+}
+struct S3 {
+    static char f(Numbers);
+    template <class T> static short f(const initializer_list<T>&);
+    static int f(bool);
+};
+template <class A>
+constexpr int kS3_0() {
+    if constexpr (requires { Of<A, S3>::t::f({given<A>()}); }) return sizeof(Of<A, S3>::t::f({given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS3_1() {
+    if constexpr (requires { Of<A, S3>::t::f({given<A>(), given<A>()}); }) return sizeof(Of<A, S3>::t::f({given<A>(), given<A>()}));
+    else return 0;
+}
+struct S4 {
+    static char f(Three);
+    static short f(char);
+    static int f(Vec<double>);
+};
+template <class A>
+constexpr int kS4_0() {
+    if constexpr (requires { Of<A, S4>::t::f({given<A>()}); }) return sizeof(Of<A, S4>::t::f({given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS4_1() {
+    if constexpr (requires { Of<A, S4>::t::f({given<A>(), given<A>()}); }) return sizeof(Of<A, S4>::t::f({given<A>(), given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS4_2() {
+    if constexpr (requires { Of<A, S4>::t::f({1.5, given<A>()}); }) return sizeof(Of<A, S4>::t::f({1.5, given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS4_3() {
+    if constexpr (requires { Of<A, S4>::t::f({{given<A>()}}); }) return sizeof(Of<A, S4>::t::f({{given<A>()}}));
+    else return 0;
+}
+struct S5 {
+    static char f(Nested);
+    static short f(Numbers&&);
+    static int f(const double (&)[2]);
+};
+template <class A>
+constexpr int kS5_0() {
+    if constexpr (requires { Of<A, S5>::t::f({given<A>(), given<A>(), given<A>()}); }) return sizeof(Of<A, S5>::t::f({given<A>(), given<A>(), given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS5_1() {
+    if constexpr (requires { Of<A, S5>::t::f({given<A>()}); }) return sizeof(Of<A, S5>::t::f({given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS5_2() {
+    if constexpr (requires { Of<A, S5>::t::f({given<A>(), given<A>()}); }) return sizeof(Of<A, S5>::t::f({given<A>(), given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS5_3() {
+    if constexpr (requires { Of<A, S5>::t::f({{given<A>()}, given<A>()}); }) return sizeof(Of<A, S5>::t::f({{given<A>()}, given<A>()}));
+    else return 0;
+}
+struct S6 {
+    static char f(Text);
+    static short f(const Whole&);
+    static int f(Listed);
+};
+template <class A>
+constexpr int kS6_0() {
+    if constexpr (requires { Of<A, S6>::t::f({{given<A>()}, {given<A>()}}); }) return sizeof(Of<A, S6>::t::f({{given<A>()}, {given<A>()}}));
+    else return 0;
+}
+template <class A>
+constexpr int kS6_1() {
+    if constexpr (requires { Of<A, S6>::t::f({given<A>()}); }) return sizeof(Of<A, S6>::t::f({given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS6_2() {
+    if constexpr (requires { Of<A, S6>::t::f({given<A>(), given<A>()}); }) return sizeof(Of<A, S6>::t::f({given<A>(), given<A>()}));
+    else return 0;
+}
+struct S7 {
+    static char f(Derived);
+    static short f(const char (&)[3]);
+    static int f(bool);
+};
+template <class A>
+constexpr int kS7_0() {
+    if constexpr (requires { Of<A, S7>::t::f({"ab"}); }) return sizeof(Of<A, S7>::t::f({"ab"}));
+    else return 0;
+}
+template <class A>
+constexpr int kS7_1() {
+    if constexpr (requires { Of<A, S7>::t::f({given<A>(), given<A>()}); }) return sizeof(Of<A, S7>::t::f({given<A>(), given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS7_2() {
+    if constexpr (requires { Of<A, S7>::t::f({given<A>()}); }) return sizeof(Of<A, S7>::t::f({given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS7_3() {
+    if constexpr (requires { Of<A, S7>::t::f({{given<A>()}, given<A>()}); }) return sizeof(Of<A, S7>::t::f({{given<A>()}, given<A>()}));
+    else return 0;
+}
+struct S8 {
+    static char f(const int (&)[3]);
+    static short f(const int&);
+};
+template <class A>
+constexpr int kS8_0() {
+    if constexpr (requires { Of<A, S8>::t::f({given<A>()}); }) return sizeof(Of<A, S8>::t::f({given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS8_1() {
+    if constexpr (requires { Of<A, S8>::t::f({given<A>(), given<A>(), given<A>()}); }) return sizeof(Of<A, S8>::t::f({given<A>(), given<A>(), given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS8_2() {
+    if constexpr (requires { Of<A, S8>::t::f({given<A>(), given<A>(), given<A>(), given<A>()}); }) return sizeof(Of<A, S8>::t::f({given<A>(), given<A>(), given<A>(), given<A>()}));
+    else return 0;
+}
+struct S9 {
+    static char f(Vec<Vec<int>>);
+    static short f(Vec<const char*>);
+    static int f(Two);
+};
+template <class A>
+constexpr int kS9_0() {
+    if constexpr (requires { Of<A, S9>::t::f({given<A>(), given<A>()}); }) return sizeof(Of<A, S9>::t::f({given<A>(), given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS9_1() {
+    if constexpr (requires { Of<A, S9>::t::f({0, given<A>()}); }) return sizeof(Of<A, S9>::t::f({0, given<A>()}));
+    else return 0;
+}
+template <class A>
+constexpr int kS9_2() {
+    if constexpr (requires { Of<A, S9>::t::f({{given<A>()}, {given<A>()}}); }) return sizeof(Of<A, S9>::t::f({{given<A>()}, {given<A>()}}));
+    else return 0;
+}
+
+// A call that is made: what the list makes arrives.
+static int sum(const int (&rows)[2][2]) { return rows[0][0] + rows[0][1] * 10 + rows[1][0] * 100 + rows[1][1] * 1000; }
+static int sum(Unused*) { return -1; }
+static int pick(Two t) { return t.a * 10 + t.b; }
+static int pick(const char*) { return -1; }
+static int nested(Nested n) { return n.x.a * 10 + n.y; }
+static int nested(const char*) { return -1; }
+
+int run() {
+    int failed = 0;
+    if (kS0_0<int>() != 1) ++failed;
+    if (kS0_0<One>() != 1) ++failed;
+    if (kS0_0<const char*>() != 1) ++failed;
+    if (kS0_1<int>() != 0) ++failed;
+    if (kS0_1<One>() != 0) ++failed;
+    if (kS0_1<const char*>() != 0) ++failed;
+    if (kS0_2<int>() != 1) ++failed;
+    if (kS0_2<One>() != 1) ++failed;
+    if (kS0_2<const char*>() != 1) ++failed;
+    if (kS1_0<Color>() != 1) ++failed;
+    if (kS1_0<const int&>() != 2) ++failed;
+    if (kS1_0<char>() != 2) ++failed;
+    if (kS1_0<unsigned>() != 0) ++failed;
+    if (kS1_0<One>() != 0) ++failed;
+    if (kS1_1<Color>() != 2) ++failed;
+    if (kS1_1<const int&>() != 2) ++failed;
+    if (kS1_1<char>() != 2) ++failed;
+    if (kS1_1<unsigned>() != 0) ++failed;
+    if (kS1_1<One>() != 0) ++failed;
+    if (kS2_0<Color>() != 2) ++failed;
+    if (kS2_0<int>() != 2) ++failed;
+    if (kS2_0<char>() != 2) ++failed;
+    if (kS2_0<double>() != 0) ++failed;
+    if (kS2_1<Color>() != 1) ++failed;
+    if (kS2_1<int>() != 1) ++failed;
+    if (kS2_1<char>() != 1) ++failed;
+    if (kS2_1<double>() != 0) ++failed;
+    if (kS2_2<Color>() != 2) ++failed;
+    if (kS2_2<int>() != 2) ++failed;
+    if (kS2_2<char>() != 2) ++failed;
+    if (kS2_2<double>() != 0) ++failed;
+    if (kS2_3<Color>() != 2) ++failed;
+    if (kS2_3<int>() != 2) ++failed;
+    if (kS2_3<char>() != 2) ++failed;
+    if (kS2_3<double>() != 0) ++failed;
+    if (kS3_0<const char*>() != 2) ++failed;
+    if (kS3_0<int>() != 2) ++failed;
+    if (kS3_0<double>() != 2) ++failed;
+    if (kS3_1<const char*>() != 2) ++failed;
+    if (kS3_1<int>() != 2) ++failed;
+    if (kS3_1<double>() != 2) ++failed;
+    if (kS4_0<int>() != 0) ++failed;
+    if (kS4_0<double>() != 0) ++failed;
+    if (kS4_0<bool>() != 2) ++failed;
+    if (kS4_0<const char*>() != 0) ++failed;
+    if (kS4_1<int>() != 0) ++failed;
+    if (kS4_1<double>() != 0) ++failed;
+    if (kS4_1<bool>() != 0) ++failed;
+    if (kS4_1<const char*>() != 0) ++failed;
+    if (kS4_2<int>() != 0) ++failed;
+    if (kS4_2<double>() != 0) ++failed;
+    if (kS4_2<bool>() != 0) ++failed;
+    if (kS4_2<const char*>() != 0) ++failed;
+    if (kS4_3<int>() != 0) ++failed;
+    if (kS4_3<double>() != 0) ++failed;
+    if (kS4_3<bool>() != 0) ++failed;
+    if (kS4_3<const char*>() != 0) ++failed;
+    if (kS5_0<int>() != 2) ++failed;
+    if (kS5_0<One>() != 0) ++failed;
+    if (kS5_0<double>() != 0) ++failed;
+    if (kS5_1<int>() != 0) ++failed;
+    if (kS5_1<One>() != 1) ++failed;
+    if (kS5_1<double>() != 4) ++failed;
+    if (kS5_2<int>() != 0) ++failed;
+    if (kS5_2<One>() != 0) ++failed;
+    if (kS5_2<double>() != 4) ++failed;
+    if (kS5_3<int>() != 0) ++failed;
+    if (kS5_3<One>() != 0) ++failed;
+    if (kS5_3<double>() != 4) ++failed;
+    if (kS6_0<int>() != 1) ++failed;
+    if (kS6_0<const char*>() != 0) ++failed;
+    if (kS6_1<int>() != 0) ++failed;
+    if (kS6_1<const char*>() != 1) ++failed;
+    if (kS6_2<int>() != 1) ++failed;
+    if (kS6_2<const char*>() != 0) ++failed;
+    if (kS7_0<int>() != 2) ++failed;
+    if (kS7_1<int>() != 0) ++failed;
+    if (kS7_1<One>() != 0) ++failed;
+    if (kS7_1<int*>() != 0) ++failed;
+    if (kS7_2<int>() != 0) ++failed;
+    if (kS7_2<One>() != 1) ++failed;
+    if (kS7_2<int*>() != 0) ++failed;
+    if (kS7_3<int>() != 0) ++failed;
+    if (kS7_3<One>() != 0) ++failed;
+    if (kS7_3<int*>() != 0) ++failed;
+    if (kS8_0<int>() != 0) ++failed;
+    if (kS8_0<unsigned>() != 0) ++failed;
+    if (kS8_0<One>() != 0) ++failed;
+    if (kS8_1<int>() != 1) ++failed;
+    if (kS8_1<unsigned>() != 0) ++failed;
+    if (kS8_1<One>() != 0) ++failed;
+    if (kS8_2<int>() != 0) ++failed;
+    if (kS8_2<unsigned>() != 0) ++failed;
+    if (kS8_2<One>() != 0) ++failed;
+    if (kS9_0<int>() != 4) ++failed;
+    if (kS9_0<Vec<int>&>() != 1) ++failed;
+    if (kS9_0<const char*>() != 2) ++failed;
+    if (kS9_1<int>() != 4) ++failed;
+    if (kS9_1<Vec<int>&>() != 1) ++failed;
+    if (kS9_1<const char*>() != 2) ++failed;
+    if (kS9_2<int>() != 0) ++failed;
+    if (kS9_2<Vec<int>&>() != 1) ++failed;
+    if (kS9_2<const char*>() != 2) ++failed;
+    int one = 1;
+    if (sum({{one, 2}, {3, 4}}) != 4321) ++failed;
+    if (pick({one, 2}) != 12) ++failed;
+    if (nested({{one}, 2}) != 12) ++failed;
+    return failed;
+}

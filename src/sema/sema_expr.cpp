@@ -32,6 +32,7 @@ static QualType declared_type_of_name(Typer* t, const Node& n);
 // steps the packs named there itself.
 static bool sizeof_pack_operand(Sema* s, u32 tok);
 static void report_made_by_list(Typer* t, QualType type, u32 list, bool direct);
+static void report_member_made(Typer* t, QualType type, u32 list);
 
 static bool stepped_within(Sema* s, u32 node, u32 tok, u32 depth) {
     const Parser* p = s->p;
@@ -7788,6 +7789,8 @@ static bool plain_class(Sema* s, QualType type);
 enum class Form : u8 { None, Parens, Braces, CopyBraces };
 
 static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth);
+static int list_of_made(Typer* t, QualType element, u32 first, u32 depth);
+static bool list_binds(Typer* t, QualType param, u32 list);
 
 static void report_class_not_made(Typer* t, QualType to, u32 value_node, const Expr& value, bool returned);
 static void report_braces_for_hidden(Sema* s, QualType type, u32 first);
@@ -10345,7 +10348,7 @@ static bool list_narrows(Typer* t, u32 list, QualType to, u32 depth) {
         Expr one = type_expr(t, item, depth + 1);
         if (one.type == 0 || is_unresolved(s, one.type) || one.is_list || one.bit_width != 0 || one.is_null) continue;
         const Type f = canonical_type(s, one.type);
-        if (f.kind == TypeKind::Pointer && e.builtin == Builtin::Bool) return true;
+        if ((f.kind == TypeKind::Pointer || f.kind == TypeKind::MemberPointer || f.kind == TypeKind::Array || f.kind == TypeKind::Function) && e.builtin == Builtin::Bool) return true;
         if (f.kind != TypeKind::Builtin || f.builtin == e.builtin || f.builtin <= Builtin::Void || f.builtin >= Builtin::NullPtr) continue;
         if (e.builtin <= Builtin::Void || e.builtin >= Builtin::NullPtr || number_fits(f, builtin_size(f.builtin) * 8, e)) continue;
         if (never_constant(t, item, 0)) return true;
@@ -10408,6 +10411,7 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
         }
         QualType param = i < ft.c ? canonical(s, s->type_lists.data[ft.b + i]) : 0;
         Type pc = param != 0 ? type_of(s, param) : Type{};
+        if (param != 0 && !is_unresolved(s, param) && list_binds(t, param, list_nodes[i])) continue;
         if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) {
             param = canonical(s, pc.a);
             pc = type_of(s, param);
@@ -10416,6 +10420,17 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
         if (pc.kind == TypeKind::Array && pc.b == 0 && (pc.flags & kTypeIncomplete) && args[i].list_count != 0) {
             param = type_array(s, pc.a, args[i].list_count, false) | qt_quals(param);
             pc = type_of(s, param);
+        }
+        // (Judged as "requires { T{a, b}; }" is. What is not told so is looked at below.)
+        const QualType listed_element = std_list_element(s, param);
+        const u32 first_item = p->nodes.data[list_nodes[i]].first;
+        const int judged_made = listed_element != 0 ? list_of_made(t, listed_element, first_item, depth + 1) : object_made(t, param, Form::CopyBraces, first_item, depth + 1);
+        if (judged_made == 1) continue;
+        if (judged_made == 0) {
+            // (Written so, the function is called all the same, and what is wrong with the list is reported.)
+            if (!t->judging || t->called_all_the_same) continue;
+            t->invalid = true;
+            return false;
         }
         // (A std::initializer_list is made from the elements by no constructor: chosen
         // for them, they convert.)
@@ -15217,6 +15232,35 @@ static bool string_overflows(Sema* s, QualType type, u32 node) {
     return lit_element.kind == TypeKind::Builtin && builtin_size(lit_element.builtin) == builtin_size(element.builtin) && lit.b - 1 >= c.b;
 }
 
+// What members named by designators, `first` and those after it, are made from: ".b{1, 2}", ".b = {1, 2}" and ".b = 2.5".
+static void report_invalid_designated(Sema* s, Typer* t, const RecordLayout& layout, u32 first, u32 depth) {
+    const Parser* p = s->p;
+    for (u32 node = first; node != 0 && p->nodes.data[node].kind == NodeKind::Designator; node = p->nodes.data[node].next) {
+        const u32 value = p->nodes.data[node].last;
+        const PpToken name = tok_at(s, p->nodes.data[node].tok);
+        if (value == 0 || name.kind != Tok::Identifier) continue;
+        const bool braces = p->nodes.data[value].kind == NodeKind::InitList;
+        for (u32 field = 0; field < layout.field_count; ++field) {
+            if (p->decls.data[s->field_decls.data[layout.first_field + field]].name != name.ident) continue;
+            const QualType part = aggregate_part_type(s, layout, layout.base_count + field);
+            if (part == 0 || is_unresolved(s, part)) break;
+            const Type c = canonical_type(s, part);
+            const bool scalar = c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer;
+            if (!braces && !scalar) break;
+            if (c.kind == TypeKind::LValueRef && braces) report_list_for_reference(t, c.a, value);
+            if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) {
+                // (A number made for the reference: ".r{2.5}" of a "const int& r".)
+                if (braces && !is_unresolved(s, c.a) && canonical_type(s, c.a).kind == TypeKind::Builtin) report_invalid_list(s, t, c.a, value, depth + 1);
+                break;
+            }
+            if (!braces) report_invalid_scalar(s, t, part, value, false);
+            else if (c.kind != TypeKind::Record || aggregate_of_parts(s, part)) report_invalid_list(s, t, part, value, depth + 1);
+            else report_member_made(t, part, value);
+            break;
+        }
+    }
+}
+
 static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32* item, u32 depth) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, type);
@@ -15255,6 +15299,7 @@ static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32
             // ("U u{.i = 1, .f = 2};": a union holds one of them.)
             const u32 more = p->nodes.data[node].next;
             if (named && (layout.flags & kLayoutUnion) && at == 0 && more != 0 && depth == 0) sema_report(s, p->nodes.data[more].tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
+            if (named) report_invalid_designated(s, t, layout, node, depth);
             return false;
         }
         if (kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
@@ -18589,6 +18634,10 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         if (list != 0 && s->p->nodes.data[list].kind == NodeKind::InitList && t->body_inst == 0) {
             const bool known = counted && eval_number_node(s, size_node, t->env, &count, &why) && count.object == 0 && count.bits != 0 && count.bits <= 0xFFFFFFFFu;
             report_invalid_list(s, t, type_array(s, type, known ? count.bits : 0, !known), list, 0);
+            // (Of a count that is not known here: elements past the list's are made of nothing.)
+            if (counted && !known && !t->judging && !t->in_template && s->unevaluated == 0 && !made_of_nothing(s, type, 0)) {
+                sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
+            }
         }
     }
     // ("new T(v)" and "new T{v}" of a number or a pointer: the value must convert.)
@@ -20279,7 +20328,17 @@ static int aggregate_part(Typer* t, QualType type, bool has_default, GivenAt* in
 
 // Whether the elements of the array type `c` are made from the initializers at `in`, of which each takes its own: 1, 0 or -1.
 static int array_from(Typer* t, const Type& c, GivenAt* in, u32 depth) {
-    if ((c.flags & kTypeIncomplete) || (in->at < in->given->count && in->given->values[in->at].is_string)) return -1;
+    if (c.flags & kTypeIncomplete) return -1;
+    if (in->at < in->given->count && in->given->values[in->at].is_string) {
+        // (A string literal of the element's own type of character, which fits.)
+        const Type text = canonical_type(t->s, in->given->values[in->at].type);
+        const Type element = canonical_type(t->s, c.a);
+        if (text.kind == TypeKind::Array && (canonical(t->s, text.a) & ~kQualMask) == (canonical(t->s, c.a) & ~kQualMask)) {
+            ++in->at;
+            return text.b <= c.b ? 1 : 0;
+        }
+        if (element.kind == TypeKind::Array || element.kind == TypeKind::Record || is_character(element)) return -1;
+    }
     for (u32 i = 0; i < c.b; ++i) {
         const int one = aggregate_part(t, c.a, false, in, depth + 1);
         if (one <= 0) return one;
@@ -20469,6 +20528,18 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     const bool braces = form == Form::Braces || form == Form::CopyBraces;
     if (c.kind == TypeKind::Function || (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void)) return 0;
     if (c.kind == TypeKind::Record && class_is_abstract(s, self)) return 0;
+    const QualType listed_element = braces && !is_designated_list(s, first) ? std_list_element(s, self) : 0;
+    if (listed_element != 0) {
+        // (A std::initializer_list alone in the braces is copied.)
+        const bool alone = first != 0 && s->p->nodes.data[first].next == 0 && s->p->nodes.data[first].kind != NodeKind::InitList && s->p->nodes.data[first].kind != NodeKind::Pack;
+        const Expr one = alone ? type_expr(t, first, 0) : Expr{};
+        if (one.type != 0 && is_unresolved(s, one.type)) return -1;
+        if (one.type != 0 && canonical_type(s, one.type).kind == TypeKind::Record) {
+            const int copied = expr_converts(s, one, self);
+            if (copied != 0) return copied;
+        }
+        return list_of_made(t, listed_element, first, depth + 1);
+    }
     if (braces && is_designated_list(s, first)) {
         return c.kind == TypeKind::Record ? designated_made(t, self, first, depth) : c.kind == TypeKind::Array ? -1 : 0;
     }
@@ -20522,7 +20593,11 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     const OverloadResult r = constructors_for(s, self, given.values, given.count, form == Form::CopyBraces, braces, true);
     if (r.kind == Overload::None || constructor_barred(t, r)) return 0;
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) return 0;
-    if (r.kind != Overload::Chosen || r.list_element != 0) return -1;
+    if (r.kind == Overload::Chosen && r.list_element != 0) {
+        if (constructor_usable(s, r) == 0 || (form == Form::CopyBraces && constructor_is_explicit(s, r.decl, r.inst) == 1)) return 0;
+        return list_of_made(t, r.list_element, r.list_inner ? s->p->nodes.data[first].first : first, depth + 1);
+    }
+    if (r.kind != Overload::Chosen) return -1;
     if (r.implicit != kImplicitNone) return itself ? class_constructible_from(s, self, given.values[0]) : -1;
     const QualType type = decl_type(s, r.decl, r.inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
@@ -20846,6 +20921,28 @@ static bool parameter_not_ended(Typer* t, u32 node, u32 callee) {
     return false;
 }
 
+// Whether the list in braces at `list` has the one initializer that a reference parameter of type `param` binds to itself, one of the type
+// referred to or of a class derived from it ([dcl.init.list]/3.9): nothing is made then.
+static bool list_binds(Typer* t, QualType param, u32 list) {
+    Sema* s = t->s;
+    const Type ref = canonical_type(s, param);
+    const u32 only = s->p->nodes.data[list].first;
+    if ((ref.kind != TypeKind::LValueRef && ref.kind != TypeKind::RValueRef) || only == 0 || s->p->nodes.data[only].next != 0) return false;
+    const NodeKind kind = s->p->nodes.data[only].kind;
+    if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return false;
+    const Expr one = type_expr(t, only, 0);
+    if (one.type == 0 || is_unresolved(s, one.type) || is_unresolved(s, ref.a)) return false;
+    const Type from = canonical_type(s, one.type);
+    const Type to = canonical_type(s, ref.a);
+    bool derived = false;
+    Why why = Why::None;
+    const bool unbounded = from.kind == TypeKind::Array && to.kind == TypeKind::Array && (to.flags & kTypeIncomplete);
+    const bool related = (unbounded ? without_quals(s, canonical(s, from.a), kQualMask) == without_quals(s, canonical(s, to.a), kQualMask)
+                                    : without_quals(s, canonical(s, one.type), kQualMask) == without_quals(s, canonical(s, ref.a), kQualMask)) ||
+                         (from.kind == TypeKind::Record && to.kind == TypeKind::Record && is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, &why, 0) && derived);
+    return related && expr_converts(s, one, param) == 1;
+}
+
 // Whether a list in braces given to the well-formed call `node` of `callee` makes no parameter: one that narrows, has too many values, or
 // is taken by an explicit constructor.
 static bool list_argument_refused(Typer* t, u32 node, u32 callee, u32 depth) {
@@ -20862,7 +20959,7 @@ static bool list_argument_refused(Typer* t, u32 node, u32 callee, u32 depth) {
     for (u32 arg = p->nodes.data[callee].next; arg != 0 && i < ft.c; arg = p->nodes.data[arg].next, ++i) {
         if (p->nodes.data[arg].kind != NodeKind::InitList) continue;
         QualType param = canonical(s, s->type_lists.data[ft.b + i]);
-        if (is_unresolved(s, param)) continue;
+        if (is_unresolved(s, param) || list_binds(t, param, arg)) continue;
         const Type pc = canonical_type(s, param);
         if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) param = canonical(s, pc.a);
         const QualType element = std_list_element(s, param);
@@ -23303,6 +23400,7 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         t->function = env.of;
         t->body_inst = env.inst;
         t->judging = true;
+        t->called_all_the_same = s->judged_operands == 0;
         // (An expression in the body of a lambda in such an initializer, of a variable its capture list declares,
         // "auto y = [q = 5]() { return q + 1; }();": typed in that lambda, as its body is.)
         if (names_init_capture(s, node, 0)) t->lambda_count = lambdas_around(s, p->nodes.data[node].tok, t->lambdas);
@@ -25102,7 +25200,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                         NodeKind kind = p->nodes.data[item].kind;
                         if (kind == NodeKind::Pack || kind == NodeKind::Designator) return unknown_result;
                         if (kind == NodeKind::InitList) {
-                            if (canonical_type(s, element).kind != TypeKind::Record || !list_makes_object(t, item, element, depth)) return unknown_result;
+                            if (canonical_type(s, element).kind != TypeKind::Record ? !list_makes_scalar(t, item, element, depth) : !list_makes_object(t, item, element, depth)) return unknown_result;
                             continue;
                         }
                         Expr one = type_expr(t, item, depth + 1);
@@ -25158,7 +25256,12 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                                 if (!list_makes_object(t, item, canonical(s, element.type) & ~kQualMask, depth)) return unknown_result;
                                 continue;
                             }
-                            Expr one = p->nodes.data[item].kind == NodeKind::InitList ? Expr{} : type_expr(t, item, depth + 1);
+                            if (p->nodes.data[item].kind == NodeKind::InitList) {
+                                // ("{{1}, {2}}" of numbers.)
+                                if (!list_makes_scalar(t, item, element.type, depth)) return unknown_result;
+                                continue;
+                            }
+                            const Expr one = type_expr(t, item, depth + 1);
                             if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
                         }
                         if (argc != 1) continue;
@@ -25251,8 +25354,12 @@ static void report_narrowing_argument(Typer* t, u32 first, u32 arg, QualType par
     for (u32 before = first; before != arg; before = p->nodes.data[before].next) {
         if (p->nodes.data[before].kind == NodeKind::Pack) return;
     }
+    if (p->nodes.data[arg].kind == NodeKind::InitList && list_binds(t, param, arg)) return;
     const Type type = canonical_type(s, param);
-    if (type.kind == TypeKind::LValueRef && !(canonical(s, type.a) & kQualConst)) return;
+    // (An array is const where its elements are.)
+    QualType referred = type.kind == TypeKind::LValueRef ? canonical(s, type.a) : 0;
+    while (referred != 0 && !(referred & kQualConst) && canonical_type(s, referred).kind == TypeKind::Array) referred = canonical(s, canonical_type(s, referred).a);
+    if (referred != 0 && !(referred & kQualConst)) return;
     if (type.kind == TypeKind::LValueRef || type.kind == TypeKind::RValueRef) param = type.a;
     report_made_by_list(t, param, arg, false);
 }
@@ -25275,20 +25382,34 @@ static void report_made_by_list(Typer* t, QualType type, u32 list, bool direct) 
     report_narrowing_constructor(t, type, list, made);
 }
 
+// The member of the class `type` that the braces at `list` make after its designator: ".b{1}" may use an explicit constructor, ".b = {1}" none.
+static void report_member_made(Typer* t, QualType type, u32 list) {
+    Sema* s = t->s;
+    const u32 tok = s->p->nodes.data[list].tok;
+    const bool direct = !tok_is(s, tok - 1, Tok::Equal);
+    report_made_by_list(t, type, list, direct);
+    if (!direct || s->p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    if (canonical_type(s, type).kind != TypeKind::Record || std_list_element(s, type) != 0) return;
+    const OverloadResult made = constructor_for(t, canonical(s, type) & ~kQualMask, list, true, 0);
+    report_no_constructor(s, t, tok, made);
+    report_constructor_called(s, t, tok, list, made);
+}
+
 // The arguments the constructor chosen is given: a list among them, "T x({1.5});", and, where
 // braces hold the arguments themselves, "T x{i};", a value that narrows to its parameter.
 static void report_narrowing_constructor(Typer* t, QualType made, u32 init, const OverloadResult& r) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (r.kind == Overload::Chosen && (r.implicit == kImplicitCopy || r.implicit == kImplicitMove) && init != 0 && (p->nodes.data[init].kind == NodeKind::ParenInit || p->nodes.data[init].kind == NodeKind::MemInit)) {
-        // ("T x({a, b});" by the copy or the move of the T that the list makes.)
+    if (r.kind == Overload::Chosen && (r.implicit == kImplicitCopy || r.implicit == kImplicitMove) && init != 0 &&
+        (p->nodes.data[init].kind == NodeKind::ParenInit || p->nodes.data[init].kind == NodeKind::MemInit || p->nodes.data[init].kind == NodeKind::InitList)) {
+        // ("T x({a, b});" and "T x{{a, b}};" by the copy or the move of the T that the list makes.)
         const u32 only = p->nodes.data[init].first;
         if (only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind == NodeKind::InitList) report_made_by_list(t, canonical(s, made) & ~kQualMask, only, false);
         return;
     }
     if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0 || t->body_inst != 0 || t->in_template) return;
     // (By a std::initializer_list the initializers fill.)
-    if (r.list_element != 0) return report_invalid_list(s, t, type_array(s, r.list_element, 0, true), r.list_inner ? p->nodes.data[init].first : init, 0);
+    if (r.list_element != 0) return report_invalid_list(s, t, type_array(s, r.list_element, 0, true), r.list_inner || p->nodes.data[init].kind != NodeKind::InitList ? p->nodes.data[init].first : init, 0);
     const QualType type = decl_type(s, r.decl, r.inst);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type f = canonical_type(s, type);
@@ -25499,6 +25620,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
     OverloadResult r = {};
     r.kind = Overload::Unknown;
     bool elements = false;
+    bool array = false;
     u32 init = n.kind == NodeKind::New ? 0 : node;
     if (n.kind == NodeKind::New) {
         // The pointee, with what follows the type: "(a, b)", "{a, b}" or nothing.
@@ -25509,8 +25631,10 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
             NodeKind kind = p->nodes.data[child].kind;
             if (kind == NodeKind::ParenInit || kind == NodeKind::InitList) init = child;
+            else if (kind != NodeKind::Type && kind != NodeKind::NewPlacement) array = true;
         }
-        elements = init != 0 && (tok_is(s, p->nodes.data[init].tok - 1, Tok::RSquare) || body_new_array(t, node) != 0);
+        array = array || body_new_array(t, node) != 0;
+        elements = init != 0 && array;
         r = constructor_for(t, type, init, true, 0);
     } else {
         if (canonical_type(s, type).kind != TypeKind::Record) return Str{};
@@ -25527,6 +25651,8 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
     if (r.kind == Overload::None) return Str{};
     report_ambiguous_constructor(s, t, n.tok, r);
     if (!elements) report_constructor_called(s, t, n.tok, init, r);
+    // ("T()" and "new T[3]", where nothing makes a part. "new T": judged where its type is.)
+    if (r.implicit == kImplicitDefault && (n.kind != NodeKind::New || array)) report_made_by_deleted(s, t, n.tok, type, r);
     report_private_constructor(s, t, n.tok, type, r);
     if (r.kind != Overload::Chosen) {
         const char* why = overload_why_name(r.why);
@@ -30166,6 +30292,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
         report_ambiguous_constructor(s, &t, d.tok, r);
         report_constructor_called(s, &t, d.tok, d.init, r);
         report_private_constructor(s, &t, d.tok, type, r);
+        report_narrowing_constructor(&t, type, d.init, r);
         return;
     }
     type_expr(&t, d.init, 0);
@@ -32115,6 +32242,7 @@ static void check_parts_made(Sema* s, u32 decl) {
         if (!(init.first != 0 && said_as_deleted_copy(&t, made, init.first))) report_no_constructor(s, &t, init.tok, r);
         report_constructor_called(s, &t, init.tok, braces ? init.first : child, r);
         if (!braces) report_narrowing_constructor(&t, made, child, r);
+        if (r.implicit == kImplicitDefault) report_made_by_deleted(s, &t, init.tok, made, r);
         report_constructor_base(s, &t, init.tok, r);
     }
     const Entity self = {cls, 0};

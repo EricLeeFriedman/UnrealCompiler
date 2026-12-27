@@ -6512,7 +6512,8 @@ bool implicit_default_deleted(Sema* s, QualType type) {
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || (s->p->decls.data[def].flags & kDeclUnion)) return false;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    if (s->p->decls.data[def].flags & kDeclUnion) return implicit_default_by_members(s, c.a, c.d, &why) == Answer::No;
     for (u32 m = s->p->decls.data[def].first_child; m != 0; m = s->p->decls.data[m].next) {
         const Decl& member = s->p->decls.data[m];
         if (member.kind != DeclKind::Field || member.init != 0 || member.name == 0) continue;

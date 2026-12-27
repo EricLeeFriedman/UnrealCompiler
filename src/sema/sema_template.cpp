@@ -2962,6 +2962,23 @@ static int deduce_list_elements(Deduction* d, QualType of, const Expr& list) {
     const bool takes_lists = initializer_list_element(s, canonical(s, of)) != 0 || want.kind == TypeKind::Array || want.kind == TypeKind::DependentArray;
     if (list.list_count == 0) return 1;
     if (list.list_lists != 0 && !takes_lists) return 1;
+    if (list.list_items != 0) {
+        // (Each initializer is told, whatever the lists in them: a list in one deduces the element of the element.)
+        if (!names_deducible(s, of, 0)) return -1;
+        const QualType listed = initializer_list_element(s, canonical(s, of));
+        const QualType inner = listed != 0 ? listed : takes_lists ? canonical(s, want.a) : 0;
+        bool all = true;
+        for (u32 i = 0; i < list.list_count; ++i) {
+            const Expr one = s->list_items.data[list.list_items - 1 + i];
+            if (one.is_list && (inner == 0 || one.list_count == 0)) continue;
+            const QualType held = one.is_list ? 0 : one.category != kPrvalue ? type_reference(s, canonical(s, one.type), one.category == kXvalue) : canonical(s, one.type);
+            const int made = one.is_list ? deduce_list_elements(d, inner, one) : deduce_list_element(d, of, held);
+            if (made == 0) return 0;
+            if (one.is_list && want.kind == TypeKind::DependentArray && !deduce_bound(d, want.b, one.list_count)) return 0;
+            all = all && made > 0;
+        }
+        return all ? 1 : -1;
+    }
     if (list.list_lists != 0) {
         // (Lists in a list, "{{a, b}, {c, d}}" for "const T (&)[N][2]": of each what the inner element type deduces. "{}" says nothing.)
         if (list.list_elems != 0 || (list.list_count == 1 && list.list_nested == 1)) return 1;

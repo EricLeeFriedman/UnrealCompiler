@@ -234,3 +234,35 @@ static_assert(same<__underlying_type(X<int>::Negative), int> && same<__underlyin
 static_assert(same<decltype(+X<int>::kLarge), unsigned> && X<int>::kLarge > 0 && kOutside < 0);
 static_assert(same<__underlying_type(X<int>::Packed), unsigned short> && same<decltype(+X<int>::kPacked), int>);
 }  // namespace enumerations_of_templates
+namespace members_without_an_object {
+struct Has { constexpr void f() const {} static constexpr void g() {} };
+struct Further : Has {};
+struct Beside : Has {};
+struct Unrelated {
+    template <typename U> constexpr int m() const { return requires { U::f(); } + 2 * requires { U::g(); }; }
+};
+struct Derived : Beside {
+    template <typename U> constexpr int m() const { return requires { U::f(); } + 2 * requires { U::g(); }; }
+};
+template <typename T> struct Of {
+    constexpr bool m() const { return requires { T::f(); }; }
+};
+template <typename T> struct From : T {
+    constexpr bool m() const { return requires { T::f(); }; }
+    struct Inside { constexpr bool m() const { return requires { T::f(); }; } };
+};
+static_assert(Unrelated{}.m<Has>() == 2 && Derived{}.m<Has>() == 3 && Derived{}.m<Beside>() == 3);
+static_assert(Derived{}.m<Further>() == 2);
+static_assert(!Of<Has>{}.m() && From<Has>{}.m() && !From<Has>::Inside{}.m());
+}  // namespace members_without_an_object
+namespace hidden_bases_to_be_moved_from {
+struct B {};
+struct D : private B {};
+struct One : B {};
+struct Two : B {};
+struct Both : One, Two {};
+template <typename From, typename To> concept Casts = requires(From& d) { static_cast<To>(d); };
+static_assert(Casts<D, B&&> && Casts<D, const B&&> && !Casts<D, B&> && !Casts<B, D&&>);
+static_assert(Casts<Both, B&&> && !Casts<Both, B&> && !Casts<B, Both&&>);
+void moved(D& d) { static_cast<B&&>(d); }
+}  // namespace hidden_bases_to_be_moved_from

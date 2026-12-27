@@ -29,7 +29,7 @@ L0:
 
 $"??$?BD@?$Ct@H@@QEAAPEADXZ" = comdat any
 
-; not generated: ?m@?$Ct@H@@QEAA@XZ: a call with no type
+; not generated: ?m@?$Ct@H@@QEAA@ZZ: a call with no type
 ;   at main.cpp(2)
 
 ; not generated: ?waits@@YAHXZ: a call of a closure of a lambda written elsewhere
@@ -37,5 +37,5 @@ $"??$?BD@?$Ct@H@@QEAAPEADXZ" = comdat any
 
 declare dso_local i32 @"?waits@@YAHXZ"()
 
-declare dso_local void @"?m@?$Ct@H@@QEAA@XZ"(ptr, ptr sret([8 x i8]) align 8)
+declare dso_local void @"?m@?$Ct@H@@QEAA@ZZ"(ptr, ptr sret([8 x i8]) align 8, ...)
 

@@ -29,7 +29,6 @@ template <typename T> struct TemplateObject   {
     STUFF
 };
 
-int main() {
 
 int run() {
     TemplateObject<int> t;

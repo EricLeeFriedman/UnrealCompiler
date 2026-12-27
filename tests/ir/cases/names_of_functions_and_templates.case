@@ -1,0 +1,38 @@
+// The name of plain functions and function templates given as an argument, wherever among them the plain ones are declared and through
+// using-declarations, and "decltype" of a function's name: the function's type, in templates too.
+template <class T> int h(T) { return 3; }
+template <class T> int h(T*) { return 4; }
+int h(int, int) { return 9; }
+namespace N {
+template <class T> int k(T) { return 3; }
+template <class T> int k(T*) { return 4; }
+template <class T> int only(T) { return 5; }
+int plain(int) { return 6; }
+}
+namespace M {
+using N::k;
+using N::only;
+using N::plain;
+int k(int, int) { return 8; }
+}
+struct Take { int v; Take(int (*f)(short*)) : v(f(nullptr)) {} };
+struct Either { int v; Either(int (*)(short*)) : v(1) {} Either(int) : v(2) {} };
+int take(Take t) { return t.v; }
+template <class T> int via(int (*f)(T), T t) { return f(t) * 10; }
+int two(int (*f)(int, int)) { return f(1, 2); }
+int two(int, int);
+int call(int (*f)(short), short t) { return f(t) * 100; }
+int arguments() { return via<short>(h, 1) + via<short>(M::k, 1) + call(h, 1) + call(M::k, 1) + two(M::k) + take(h) + take(M::k); }
+int constructed() { Take a(M::k); Take b{h}; Take c = M::k; return a.v + b.v + c.v + Either(h).v + Either(M::k).v; }
+
+decltype(M::only<int>)* global = M::only;
+decltype(N::plain)& reference = N::plain;
+template <class T> decltype(N::only<T>)* returned(T) { return N::only; }
+template <class T> auto trailing(T) -> decltype(N::plain)* { return N::plain; }
+template <class T> struct Holder { decltype(N::only<T>)* member = N::only; };
+template <class T> int local() { decltype(M::only<T>)* f = M::only; return f(T()); }
+int types() {
+    decltype(M::plain)* p = M::plain;
+    return p(1) + global(1) + reference(1) + returned('c')('c') + trailing(1)(1) + Holder<long>().member(1) + local<int>();
+}
+int run() { return arguments() * 1000 + constructed() * 100 + types(); }

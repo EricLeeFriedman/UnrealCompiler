@@ -137,6 +137,7 @@ u32 element_packs_begin(Sema* s, u32 node, Env env, u32 index) {
 }
 
 static bool templates_only(Sema* s, u32 decl);
+static bool template_among(Sema* s, u32 decl, u32 name_tok);
 static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, u32* insts, QualType* pointers, u32* count);
 
 namespace {
@@ -12600,7 +12601,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         set_count = 0;
         set_inst = 0;
         if (u32 tmpl = 0, tmpl_inst = 0; !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) && resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst) &&
-                                         (p->decls.data[tmpl].kind == DeclKind::FunctionTemplate || (brings_functions(p, tmpl) && templates_only(s, tmpl))) && templates_n < 4) {
+                                         (p->decls.data[tmpl].kind == DeclKind::FunctionTemplate || template_among(s, tmpl, qualified_tok(p->nodes.data[named]))) && templates_n < 4) {
             // (Or "&C::f" of function templates, no arguments written: what it converts to is
             // what the parameter it is given to deduces, "Value(this, &FCust::OnGetValue, Ptr)".)
             args[at] = prvalue(type_builtin(s, Builtin::NullPtr));
@@ -14954,12 +14955,12 @@ static void nulls_beside_class(Typer* t, Tok op, Expr* operands, u32 left) {
     }
 }
 
-// The name in `node`, "tf", "&tf" or "(tf)", where it is one of function templates alone, with what it was found as; or 0.
-static u32 names_templates_alone(Typer* t, u32 node, u32* tmpl, u32* tmpl_inst) {
+// The name in `node`, "tf", "&tf" or "(tf)", where function templates go by it (perhaps beside plain functions), with what it was found as; or 0.
+static u32 names_templates(Typer* t, u32 node, u32* tmpl, u32* tmpl_inst) {
     const Parser* p = t->s->p;
     while (node != 0 && (p->nodes.data[node].kind == NodeKind::Paren || (p->nodes.data[node].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Amp))) node = p->nodes.data[node].first;
     if (node == 0 || p->nodes.data[node].kind != NodeKind::Name || tok_is(t->s, p->nodes.data[node].tok + 1, Tok::Less)) return 0;
-    return resolve_name(t, p->nodes.data[node], tmpl, tmpl_inst) && templates_only(t->s, *tmpl) ? node : 0;
+    return resolve_name(t, p->nodes.data[node], tmpl, tmpl_inst) && (templates_only(t->s, *tmpl) || template_among(t->s, *tmpl, qualified_tok(p->nodes.data[node]))) ? node : 0;
 }
 
 // The operand "tf", "&f" or "&C::m" of an operator, which names function templates or several functions and has no type of its own.
@@ -14983,7 +14984,7 @@ static bool functions_as_operand(Typer* t, u32 node, NamedFunctions* found, Expr
     found->node = node;
     u32 tmpl = 0;
     u32 tmpl_inst = 0;
-    if (const u32 named = names_templates_alone(t, node, &tmpl, &tmpl_inst); named != 0) {
+    if (const u32 named = names_templates(t, node, &tmpl, &tmpl_inst); named != 0) {
         found->name = named;
         found->tmpl = tmpl;
         found->tmpl_inst = tmpl_inst;
@@ -24435,6 +24436,8 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
                 if (declared != 0 && !is_unresolved(s, declared)) out = declared;
                 // ("-> decltype(T::NumPrealloc)" of an enumerator: its enumeration, the value's type.)
                 if (kind == DeclKind::Enumerator) out = e.type;
+                // ("-> decltype(N::f)*": a function's type.)
+                if (canonical_type(s, e.type).kind == TypeKind::Function) out = e.type;
                 // (A property: the call of its get.)
                 if (kind == DeclKind::Property) out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
             } else if (n.kind == NodeKind::Member) {
@@ -25614,6 +25617,12 @@ static QualType declared_type_of_name(Typer* t, const Node& n) {
     return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
 }
 
+// The type of the function that the name at `node` is, "f<int>" of a template or one a using-declaration names: 0 if that is not one function.
+static QualType named_function_type(Typer* t, u32 node) {
+    const Expr e = type_expr(t, node, 0);
+    return e.type != 0 && !t->invalid && !is_unresolved(t->s, e.type) && canonical_type(t->s, e.type).kind == TypeKind::Function ? e.type : 0;
+}
+
 // Whether the expression at `node`, of type `type`, discards a value that certainly has no
 // type: an operand of a comma, or of a cast to void, that has none and is judged ill-formed.
 // (Operands that have a type are left alone: "decltype(A{1, 2}, T())", brace elision that
@@ -25689,6 +25698,8 @@ static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) 
     if (t.invalid) *invalid = true;
     if (named != 0) return named;
     if (e.type == 0 || is_unresolved(s, e.type)) return 0;
+    // (A function's name alone, "decltype(N::f)*": its type, not a reference to it.)
+    if (s->p->nodes.data[operand].kind == NodeKind::Name && canonical_type(s, e.type).kind == TypeKind::Function) return e.type;
     return e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
 }
 
@@ -26004,6 +26015,19 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
             if (t.invalid) *invalid = true;
             return declared;
         }
+        if (named != 0 && env.of != 0 && (p->decls.data[named].kind == DeclKind::FunctionTemplate || p->decls.data[named].kind == DeclKind::Function || brings_functions(p, named))) {
+            // (Or "f<int>" of a function template, or a function named with its namespace or through a using-declaration.)
+            Typer t = {};
+            t.s = s;
+            t.env = env;
+            t.function = env.of;
+            t.judging = true;
+            ++s->unevaluated;
+            const QualType type = named_function_type(&t, *kept);
+            --s->unevaluated;
+            if (t.invalid) *invalid = true;
+            return type;
+        }
         if (named == 0 || p->decls.data[named].kind != DeclKind::Var || named == env.of || (p->decls.data[named].flags & kDeclTemplated)) return 0;
         // (Its first declaration: the one being declared may be the name's latest.)
         const Decl& d = p->decls.data[named];
@@ -26175,6 +26199,9 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
                 // An enumerator: its enumeration, "decltype(T::F)" of a scoped enum a template declares.
                 Expr e = type_expr(&t, *kept, 0);
                 if (e.type != 0 && !is_unresolved(s, e.type) && !t.invalid) out = e.type;
+            } else if (kind == DeclKind::FunctionTemplate || kind == DeclKind::Function || brings_functions(p, decl)) {
+                // "f<int>" of a function template, or a function a using-declaration names: its function type.
+                out = named_function_type(&t, *kept);
             }
         }
     } else if (n.kind == NodeKind::Member) {
@@ -26789,6 +26816,23 @@ bool moved_when_returned(Typer* t, u32 node, Expr value, u32 depth) {
     return plain;
 }
 
+// Whether a function template goes by the name of `decl`, a namespace's function or a using-declaration, wherever among them it is declared:
+// what such a name is given to deduces nothing from it, [temp.deduct.call]/6.
+static bool template_among(Sema* s, u32 decl, u32 name_tok) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!brings_functions(p, decl) && (d.kind != DeclKind::Function || p->scopes.data[d.scope].kind != ScopeKind::Namespace)) return false;
+    u32 heads[kMostNamespaces] = {};
+    const u32 count = function_chains(s, decl, name_tok, heads);
+    for (u32 h = 0; h < count; ++h) {
+        const u32 scope = p->decls.data[heads[h]].scope;
+        for (u32 x = heads[h], steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+            if (p->decls.data[x].scope == scope && p->decls.data[x].kind == DeclKind::FunctionTemplate) return true;
+        }
+    }
+    return false;
+}
+
 // Whether every declaration of the name of `decl` is a function template.
 static bool templates_only(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -26946,7 +26990,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             u32 set_count = 0;
             u32 tmpl = 0;
             u32 tmpl_inst = 0;
-            if (value.type == 0 && ((direct && names_functions(p, init)) || names_templates_alone(t, init, &tmpl, &tmpl_inst) != 0 || argument_function_set(t, init, &set_name, set_fns, set_insts, set_pointers, &set_count))) {
+            if (value.type == 0 && ((direct && names_functions(p, init)) || names_templates(t, init, &tmpl, &tmpl_inst) != 0 || argument_function_set(t, init, &set_name, set_fns, set_insts, set_pointers, &set_count))) {
                 // "K b = f;" and "(K)f" of several functions: the constructor chosen for a pointer to one picks it, as below.
                 first_arg = init;
                 one_written = true;
@@ -27054,7 +27098,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 // "U s(identity);": what it converts to is what the parameter it is given to says.
                 u32 tmpl = 0;
                 u32 tmpl_inst = 0;
-                if (const u32 named = names_templates_alone(t, arg, &tmpl, &tmpl_inst); named != 0) {
+                if (const u32 named = names_templates(t, arg, &tmpl, &tmpl_inst); named != 0) {
                     // (A plain function of the name beside them is one of a set of functions, below.)
                     template_at = argc;
                     template_name = named;

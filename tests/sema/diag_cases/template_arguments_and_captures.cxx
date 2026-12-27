@@ -17,6 +17,7 @@ void l() {
     int x = 0;
     static int s;
     auto a1 = [x, x] {};                          // error
+    auto placeholders = [_ = 1, _ = 2] {};
     auto a2 = [=, x] {};                          // error
     auto a3 = [&, &x] {};                         // error
     auto a4 = [global] {};                        // error

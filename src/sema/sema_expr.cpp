@@ -11936,9 +11936,9 @@ static void report_consteval_call(Typer* t, u32 node, u32 fn, u32 inst) {
     if (f.kind != TypeKind::Function) return;
     u32 at = 0;
     for (u32 arg = p->nodes.data[p->nodes.data[node].first].next; arg != 0; arg = p->nodes.data[arg].next, ++at) {
-        // (A reference is bound to a variable without reading it.)
-        const TypeKind param = at < f.c ? canonical_type(s, s->type_lists.data[f.b + at]).kind : TypeKind::None;
-        const bool bound = param == TypeKind::LValueRef || param == TypeKind::RValueRef;
+        // (A reference is bound to a variable without reading it, and a nullptr_t is null whatever it is copied from.)
+        const Type param = at < f.c ? canonical_type(s, s->type_lists.data[f.b + at]) : Type{};
+        const bool bound = param.kind == TypeKind::LValueRef || param.kind == TypeKind::RValueRef || (param.kind == TypeKind::Builtin && param.builtin == Builtin::NullPtr);
         if ((!bound && never_constant_node(s, arg, env) == kNeverConstant) || calls_runtime_function(s, arg, env, 0)) {
             sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
             return;
@@ -34043,7 +34043,7 @@ static void report_captures(Typer* t, u32 lambda) {
             if (word.kind == Tok::Identifier && word.reserved == 0) {
                 const bool simple = next == name + 1 || (next == name + 2 && tok_is(s, name + 1, Tok::Ellipsis));
                 bool wrong = false;
-                for (u32 i = 0; i < count; ++i) wrong = wrong || seen[i] == word.ident;
+                for (u32 i = 0; i < count; ++i) wrong = wrong || (seen[i] == word.ident && (simple || !is_placeholder_name(s, word.ident)));
                 if (count < 32) seen[count++] = word.ident;
                 // (An init-capture's own "[x = y]" copies y.)
                 if (!amp && next == name + 3 && tok_is(s, name + 1, Tok::Equal) && tok_at(s, name + 2).kind == Tok::Identifier) report_copy_captured(t, name + 2, p->tok_ref.data[name + 2]);

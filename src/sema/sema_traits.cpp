@@ -340,8 +340,6 @@ const u32 kClassInherited = kClassUnknown | kClassNonTrivialDefault | kClassNonT
 
 bool class_facts(Sema* s, u32 decl, u32 inst, u32* out, Why* why, u32 depth);
 
-static bool assignment_templates(Sema* s, QualType cls);
-
 // The facts `facts` of class `cls` as they are where a const object of it is assigned.
 static u32 facts_assigned_const(Sema* s, Entity cls, u32 facts) {
     u32 def = 0;
@@ -353,11 +351,33 @@ static u32 facts_assigned_const(Sema* s, Entity cls, u32 facts) {
     return (first & kConstAssignTrivial) ? facts & ~kClassNonTrivialCopyAssign : facts;
 }
 
+// Whether class `cls` declares a template named `name`, a constructor or its operator=, whose first parameter is "U&&" or "X<U>&&": the only
+// ones that take an object about to end better than a copy, "const C&", does.
+static bool template_by_rvalue(Sema* s, Entity cls, u32 name) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.name != name || d.kind != DeclKind::FunctionTemplate || (d.flags & kDeclFriend) || d.target == 0) continue;
+        u32 param = p->decls.data[d.target].first_child;
+        while (param != 0 && p->decls.data[param].kind != DeclKind::Param) param = p->decls.data[param].next;
+        const DeclSyntax* sx = param != 0 ? syntax_or_null(s, param) : nullptr;
+        if (sx == nullptr) continue;
+        for (u32 t = sx->spec_first; t < sx->decl_end; ++t) {
+            if (tok_is(s, t, Tok::AmpAmp)) return true;
+        }
+    }
+    return false;
+}
+
 // Whether an object of class `cls` about to end is taken by a constructor template of it, "template <class U> B(U&&)", or with `assign` by
 // such an operator=: where it declares a copy, and so is given no move that would take it as well, or `of_const`, the object is const.
 static bool template_takes_ending(Sema* s, Entity cls, bool assign, bool of_const) {
     const QualType self = type_record(s, cls.decl, cls.inst);
-    if (assign ? !assignment_templates(s, self) : !declares_constructor_template(s, cls)) return false;
+    if (!template_by_rvalue(s, cls, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor})) return false;
     MoveDeclared declared = {};
     if (!of_const && (!move_declared(s, cls.decl, cls.inst, &declared) || !declared.no_move)) return false;
     Expr operands[2] = {};
@@ -960,10 +980,6 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         if (qt_quals(canonical(s, takes.a)) & kQualConst) const_assign_given = !(a.adds & (kClassNonTrivialCopyAssign | kClassDeletedCopyAssign));
         else if (a.adds & kClassNonTrivialCopyAssign) other_assign = true;
     }
-    if (const_assign_given && other_assign) {
-        if (assign_parts & kClassDeletedCopyAssign) info_of(s, def, inst)->reserved |= kConstAssignDeleted;
-        else if (!(assign_parts & (kClassNonTrivialCopyAssign | kClassPolymorphic | kClassVirtualBases))) info_of(s, def, inst)->reserved |= kConstAssignTrivial;
-    }
     // A default constructor of its own that it provides is not deleted by a base's or member's
     // (std::vector's, whose _Compressed_pair has none).
     if (own_default) facts &= ~kClassDeletedDefault;
@@ -1023,9 +1039,16 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         if (!fields_same_access(s, def)) facts |= kClassNotStandardLayout;
         if (base_count != 0 && !(facts & (kClassNotStandardLayout | kClassUnknown)) && begins_with_base(s, self, self, 0)) facts |= kClassNotStandardLayout;
     }
-    if (copy_const && non_const_copy != 0) {
+    const bool two_copies = copy_const && non_const_copy != 0;
+    const bool two_assigns = const_assign_given && other_assign;
+    if (two_copies || two_assigns) {
         u8& kept = info_of(s, def, inst)->reserved;
-        kept = static_cast<u8>((kept & kObjectMade) | ((facts & kClassNonTrivialCopy) ? 0 : kConstCopyTrivial) | ((facts & kClassThrowingCopy) ? 0 : kConstCopyQuiet) | (const_copy_deleted ? kConstCopyDeleted : 0));
+        kept &= kObjectMade;
+        if (two_copies) {
+            kept = static_cast<u8>(kept | ((facts & kClassNonTrivialCopy) ? 0 : kConstCopyTrivial) | ((facts & kClassThrowingCopy) ? 0 : kConstCopyQuiet) | (const_copy_deleted ? kConstCopyDeleted : 0));
+        }
+        if (two_assigns && (assign_parts & kClassDeletedCopyAssign)) kept |= kConstAssignDeleted;
+        if (two_assigns && !(assign_parts & (kClassNonTrivialCopyAssign | kClassDeletedCopyAssign)) && !(facts & (kClassPolymorphic | kClassVirtualBases))) kept |= kConstAssignTrivial;
     }
     return facts | non_const_copy;
 }
@@ -3981,6 +4004,8 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
             if (!mutable_field && class_facts(s, t.a, t.d, &part_facts, &part_why, 0) && (part_facts & kClassMoveNoCopy) && !(part_facts & kClassUnknown)) return Answer::No;
             // (One copied only from an object that is not const: "C(const C&) = default;" is deleted, whatever template would copy it.)
             if (given != 0 && class_facts(s, t.a, t.d, &part_facts, &part_why, 0) && (part_facts & (kClassCopyNonConst | kClassUnknown)) == kClassCopyNonConst) return Answer::No;
+            // (A base that cannot be ended leaves it none either, [class.copy.ctor]/10.)
+            if (i < base_count && class_facts(s, t.a, t.d, &part_facts, &part_why, 0) && (part_facts & (kClassDeletedDtor | kClassUnknown)) == kClassDeletedDtor) return Answer::No;
             QualType whole = type_record(s, t.a, t.d);
             // (A member of a union not copied trivially, and an anonymous union that holds one.)
             const bool anonymous = i >= base_count && (p->decls.data[t.a].flags & kDeclUnion) && p->decls.data[t.a].name == 0;
@@ -5111,8 +5136,8 @@ int implicit_assignment_deleted(Sema* s, QualType self) {
     u32 facts = 0;
     Why why = Why::None;
     if (c.kind != TypeKind::Record || !class_facts(s, c.a, c.d, &facts, &why, 0) || (facts & kClassUnknown)) return -1;
-    if (facts & kClassReferenceOrConst) return 2;
     if (facts & kClassMoveNoCopyAssign) return 3;
+    if (facts & kClassReferenceOrConst) return 2;
     return (facts & kClassDeletedCopyAssign) != 0 ? 1 : 0;
 }
 

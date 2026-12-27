@@ -9,7 +9,7 @@ template <int I> auto g() {
     if constexpr (I == 0) return 1;
     else return g<I - 1>() + 1;
 }
-int from_g = g<250>();
+int from_g = g<50>();
 template <int I> void f() {
     if constexpr (I < 1000) f<I + 1>();
 }

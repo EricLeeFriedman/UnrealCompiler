@@ -35031,7 +35031,13 @@ static void check_written_specializers(Sema* s, u32 decl) {
     if ((d.kind != DeclKind::Function && d.kind != DeclKind::Var) || d.tok == 0 || d.tok >= p->toks.count || (d.flags & kDeclHidden) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr || x->decl_end > p->toks.count) return;
-    if ((s->options.warnings_more & kMoreUserLiteral) && d.name == kNameLiteralOperator) {
+    // (Not in "std": the library declares its own there, also in what only says so by "#pragma clang system_header".)
+    bool of_std = false;
+    for (u32 scope = d.scope, steps = 0; scope != 0 && steps < 32 && !of_std; scope = p->scopes.data[scope].parent, ++steps) {
+        const u32 owner = p->scopes.data[scope].kind == ScopeKind::Namespace ? p->scopes.data[scope].owner : 0;
+        of_std = owner != 0 && p->decls.data[owner].name != 0 && p->decls.data[owner].name < kNameSpecial && str_eq(ident_text(s, p->decls.data[owner].name), str_lit("std"));
+    }
+    if ((s->options.warnings_more & kMoreUserLiteral) && d.name == kNameLiteralOperator && !of_std) {
         for (u32 t = x->spec_first; t + 1 < x->decl_end; ++t) {
             if (kw_at(s, t) != Kw::operator_ || tok_at(s, t + 1).kind != Tok::StringLiteral) continue;
             // ("operator""_x" is one token with the suffix, "operator"" _x" two.)

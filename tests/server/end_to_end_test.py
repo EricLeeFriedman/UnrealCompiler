@@ -164,6 +164,13 @@ def run_tests(h: Harness, built_shim: Path) -> None:
     code, _, _ = h.run("shim", out + ["/c", "/Ycpch.h", "pch.cpp"], cwd=cwd)
     h.check(flag not in (cwd / "out.obj").read_text(encoding="utf-8"), "without the setting a PCH compile is untouched")
 
+    print("- resource_dir goes first, so that the command line's own wins", flush=True)
+    resource_shim = h.install_shim(built_shim, "resource dir", settings=["resource_dir = ../lib dir/20"])
+    code, _, _ = h.run("shim", out + ["/c", "a.cpp", "-resource-dir=x"], cwd=cwd, shim=resource_shim)
+    arg_lines = [line.split("=", 1)[1] for line in (cwd / "out.obj").read_text(encoding="utf-8").splitlines() if line.startswith("arg[")]
+    h.check(code == 0 and arg_lines[0].startswith("-resource-dir=") and arg_lines[0].replace("\\", "/").endswith("../lib dir/20")
+            and arg_lines[1:] == out + ["/c", "a.cpp", "-resource-dir=x"], f"resource_dir: {arg_lines}")
+
     print("- a compiler that does not exist", flush=True)
     missing = h.install_shim(built_shim, "missing-compiler", compiler=h.root / f"no-such-compiler{EXE}")
     code, _, err = h.run("shim", ["x.cpp"], cwd=h.root, shim=missing)

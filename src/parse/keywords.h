@@ -33,7 +33,7 @@ namespace uc {
     X(vectorcall_, "__vectorcall") X(regcall_, "__regcall") X(pascal_, "__pascal") X(forceinline, "__forceinline") X(ptr32, "__ptr32") X(ptr64, "__ptr64") \
     X(sptr, "__sptr") X(uptr, "__uptr") X(w64, "__w64") X(unaligned, "__unaligned") X(restrict_, "__restrict") \
     X(seh_try, "__try") X(seh_except, "__except") X(seh_finally, "__finally") X(seh_leave, "__leave") \
-    X(extension, "__extension__") X(typeof_, "__typeof__") X(uuidof, "__uuidof") X(interface_, "__interface") \
+    X(extension, "__extension__") X(typeof_, "__typeof__") X(nullability, "_Nullable") X(uuidof, "__uuidof") X(interface_, "__interface") \
     X(super, "__super") X(if_exists, "__if_exists") X(if_not_exists, "__if_not_exists") X(noop, "__noop") \
     X(single_inheritance, "__single_inheritance") X(multiple_inheritance, "__multiple_inheritance") \
     X(virtual_inheritance, "__virtual_inheritance") X(underlying_type, "__underlying_type") X(type_transform, "__add_lvalue_reference") \
@@ -46,6 +46,7 @@ namespace uc {
 
 // X("other spelling", name)
 #define UC_KEYWORD_ALIASES(X) \
+    X("_Nonnull", nullability) X("_Null_unspecified", nullability) X("_Nullable_result", nullability) \
     X("_ExtInt", bitint) X("__alignof", alignof_) X("__alignof__", alignof_) X("_Alignof", alignof_) X("__builtin_alignof", alignof_) X("__builtin_omp_required_simd_align", alignof_) \
     X("_Alignas", alignas_) X("__asm", asm_) X("_asm", asm_) X("__asm__", asm_) X("__attribute", attribute) \
     X("_cdecl", cdecl_) X("_stdcall", stdcall_) X("_fastcall", fastcall_) X("_thiscall", thiscall_) \

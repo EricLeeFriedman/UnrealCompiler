@@ -29713,7 +29713,9 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
         u32 own = sema_specialization_member(s, decl, inst);
         exported = own != 0 && sema_declspec(s, own, str_lit("dllexport"));
     }
-    if (!is_function && s->p->scopes.data[s->p->decls.data[decl].scope].kind != ScopeKind::Class && sema_declspec(s, decl, str_lit("selectany"))) {
+    // (A static data member's too, where its definition outside the class says so. One defined in the class has a linkage of its own.)
+    if (!is_function && (s->p->scopes.data[s->p->decls.data[decl].scope].kind != ScopeKind::Class || plain[0] == 'd') &&
+        sema_declspec(s, decl, str_lit("selectany"))) {
         *comdat = true;
         return exported ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
     }

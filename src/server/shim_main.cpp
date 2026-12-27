@@ -220,6 +220,7 @@ static CcSettings frontend_settings(Shim* shim) {
         s.clang = sep ? os_path_join(arena, {path, dir}, "clang") : os_from_cstr(arena, "clang");
 #endif
     }
+    if (shim->config.resource_dir.size) s.resource_dir = resolve_config_path(arena, shim->config.resource_dir);
     s.cache_dir = cache_dir(shim);
     s.debug_info = shim->config.frontend_debug_info != 0;
     s.pch_types = shim->config.pch_debug_info != 0;
@@ -663,6 +664,14 @@ static int shim_main(int argc, char** argv) {
     else if (shim.stage == kCcStageIr) forget_module(&arena, object_of(&shim));
 
     Bytes args = without_our_pchs(&shim, shim.args);
+    if (shim.config.resource_dir.size) {
+        // (First, so that one the command line names wins.)
+        Str resource = concat_cstr(&arena, str_lit("-resource-dir="), os_to_utf8(&arena, resolve_config_path(&arena, shim.config.resource_dir)));
+#ifdef _WIN32
+        resource = cc_join(&arena, {&resource, 1});
+#endif
+        args = os_args_prepend(&arena, args, resource.data);
+    }
     if (shim.config.pch_debug_info && args_create_pch(&arena, args)) args = args_append(&arena, args, kPchDebugInfoArg);
     run_real_compiler(&shim, args);
 }

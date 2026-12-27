@@ -99,6 +99,7 @@ enum : u32 {
 struct CcSettings {
     OsStr real_compiler;  // clang-cl, for the predefined macros
     OsStr clang;          // clang, for the LLVM step
+    OsStr resource_dir;   // clang's own headers are in its include folder; empty: beside real_compiler
     OsStr cache_dir;
     bool debug_info;      // modules with CodeView debug info (full_build.py --debug-info)
     bool pch_types;       // with debug_info: precompiled headers describe their types in their

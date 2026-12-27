@@ -6,6 +6,9 @@
 //   frontend = 1                            (optional: our frontend compiles, see cc_compile.h)
 //   clang = C:\Program Files\LLVM\bin\clang.exe  (optional: the LLVM step; default, clang.exe
 //                                            beside real_compiler)
+//   resource_dir = ..\lib\clang\20        (optional: clang's own headers and libraries, where they are not in
+//                                            lib\clang\<version> beside real_compiler's bin; a compile's own
+//                                            -resource-dir wins over it)
 //   cache_dir = D:\...\ucc-cache             (optional: predefined macros per flag set; default,
 //                                            ucc-cache beside the shim)
 //   frontend_log = D:\...\frontend.log       (optional: a line per compile, ours or not and why)
@@ -31,6 +34,7 @@ struct Config {
     u32 pch_debug_info;   // non-zero: PCH compiles get kPchDebugInfoArg
     u32 frontend;         // non-zero: C++ compiles to objects go to our frontend (cc_compile.h)
     Bytes clang;          // the LLVM step; empty: clang.exe (clang) beside real_compiler
+    Bytes resource_dir;   // empty: where real_compiler finds it itself
     Bytes cache_dir;      // empty: ucc-cache beside the shim
     Bytes frontend_log;   // empty: no log
     u32 frontend_timeout_s;   // 0: kDefaultFrontendTimeoutS

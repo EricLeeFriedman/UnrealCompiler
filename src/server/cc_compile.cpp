@@ -158,7 +158,8 @@ static Str path_join(Arena* arena, Str dir, Str leaf) {
 
 // clang's own headers (stddef.h, the intrinsics) beside the real clang-cl: <llvm>\lib\clang\<major>\include,
 // the major version from the predefined macros. Empty when that folder has no stddef.h.
-static Str clang_include_dir(Arena* arena, OsStr real_compiler, Str predefined) {
+static Str clang_include_dir(Arena* arena, const CcSettings& settings, Str predefined) {
+    if (!settings.resource_dir.empty()) return path_join(arena, utf8_of(arena, settings.resource_dir), str_lit("include"));
     const char* key = "#define __clang_major__ ";
     u64 key_len = strlen(key);
     Str major = {};
@@ -170,7 +171,7 @@ static Str clang_include_dir(Arena* arena, OsStr real_compiler, Str predefined) 
         break;
     }
     if (major.len == 0) return {};
-    Str path = utf8_of(arena, real_compiler);
+    Str path = utf8_of(arena, settings.real_compiler);
     for (u32 up = 0; up < 2; ++up) {  // <llvm>\bin\clang-cl.exe to <llvm>
         while (path.len && path.data[path.len - 1] != '\\' && path.data[path.len - 1] != '/') --path.len;
         if (path.len) --path.len;
@@ -504,7 +505,7 @@ static bool compile_options(Arena* arena, const CcSettings& settings, const CcCo
     options->include_dirs = copies(arena, cc.include_dirs);
     options->forced_includes = copies(arena, cc.forced_includes);
     if (!predefines(arena, settings, cwd, cc.rest, cc.lang_c, &options->predefines)) return false;
-    Str resource_include = clang_include_dir(arena, settings.real_compiler, options->predefines);
+    Str resource_include = clang_include_dir(arena, settings, options->predefines);
     options->system_dirs = copies(arena, cc_system_dirs(arena, cc, resource_include, utf8_of(arena, os_getenv(arena, "INCLUDE")),
                                                         utf8_of(arena, os_getenv(arena, "EXTERNAL_INCLUDE"))));
     options->lang_c = cc.lang_c;

@@ -81,6 +81,7 @@ class MakePackage(unittest.TestCase):
                         if line and not line.startswith("#"))
         self.assertEqual(settings["real_compiler"], "..\\llvm\\bin\\clang-cl.exe")
         self.assertEqual(settings["frontend"], "1")
+        self.assertTrue((toolchain / "bin" / settings["resource_dir"].replace("\\", "/") / "include" / "intrin.h").is_file())
         self.assertTrue(settings["cache_dir"].startswith("%LOCALAPPDATA%"))
         for name in ("install-ucc.ps1", "install_ucc.py", "UccPackage.cs", "UccBuildExecutor.cs"):
             self.assertTrue((dest / "Engine" / name).is_file(), name)

@@ -48,6 +48,7 @@ SHIM_CONFIG = """\
 # repository). Paths are relative to this folder; %NAME% is an environment variable.
 real_compiler = ..\\llvm\\bin\\clang-cl.exe
 clang = ..\\llvm\\bin\\clang-cl.exe
+resource_dir = ..\\lib\\clang\\20
 frontend = 1
 pch_debug_info = 1
 frontend_debug_info = 1

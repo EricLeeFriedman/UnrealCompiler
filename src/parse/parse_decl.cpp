@@ -2510,9 +2510,9 @@ bool parse_using(Parser* p) {
 }
 
 bool parse_template_declaration(Parser* p, DeclCtx ctx) {
-    // ("template <class T> struct A;" and "template struct A<int>;" in a function, or with C linkage.)
+    // ("template <class T> struct A;" and "template struct A<int>;" in a function, and the first of them with C linkage.)
     if (ctx == DeclCtx::Block && p->tentative == 0) fail(p, "a template can only be declared in namespace or class scope");
-    if (ctx == DeclCtx::Namespace && p->c_linkage != 0 && p->tentative == 0) fail(p, "templates must have C++ linkage");
+    if (ctx == DeclCtx::Namespace && p->c_linkage != 0 && p->tentative == 0 && peek(p).kind == Tok::Less) fail(p, "templates must have C++ linkage");
     bump(p);  // template
     if (!at(p, Tok::Less)) {
         // An explicit instantiation.

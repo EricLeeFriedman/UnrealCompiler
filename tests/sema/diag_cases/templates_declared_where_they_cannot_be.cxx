@@ -38,6 +38,8 @@ namespace n35 { template<class T> struct A {}; void f() { template struct A<int>
 namespace n36 { template<class T> struct A {}; void f() { template<> struct A<int> {}; } }  // error
 namespace n37 { void f() { template<class T> struct A {}; } }  // error
 extern "C" { template<class T> struct A {}; }  // error
+template<class T> struct OfC {};
+extern "C" { template struct OfC<int>; extern template struct OfC<char>; }
 namespace n39 { struct A { template<class T> concept C = true; }; }  // error
 namespace n40 { template<class T> concept C = true; template<class T> concept C = true; }  // error
 namespace n41 { template<class T> struct A {}; struct A<int> {}; }  // error

@@ -606,6 +606,12 @@ static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, W
             *size = ty.b;
             u32 a = 1;
             while (a < ty.b) a <<= 1;
+            // (An ext_vector_type of bool is one bit a lane: as many bytes as hold them, a power of two. `b` counts its lanes.)
+            const Type& element = type_of(s, canonical(s, ty.a));
+            if (element.kind == TypeKind::Builtin && element.builtin == Builtin::Bool) {
+                for (a = 1; a * 8 < ty.b; a <<= 1) {}
+                *size = a;
+            }
             *align = a;
             return true;
         }

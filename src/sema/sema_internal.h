@@ -386,6 +386,7 @@ inline u32 checks_begin_nodes(const Sema* s) { return checks_begin(s) > 1 ? s->p
 inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->p->looked_tokens : 0; }
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
+bool member_type_hidden(Sema* s, u32 from, u32 member, Entity named);
 void check_hidden_virtual(Sema* s, u32 decl);
 void check_initializer_moves(Sema* s, u32 decl);
 void check_const_variable_given_value(Sema* s, u32 decl);
@@ -1688,6 +1689,8 @@ BuiltInChoice built_in_choice(Sema* s, Tok op, const Expr* operands, u32 count);
 OperandWanted operand_wanted(Sema* s, Tok op, const Expr& object, const Expr& other, bool first);
 // class_scalar_conversion for an operand of a built-in operator: of several implicit ones, the one the operator takes.
 int class_operand_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out, OperandWanted wanted);
+// The function that conversion is by; 0 if there is none, or it is not told.
+u32 class_operand_function(Sema* s, const Expr& object, bool explicit_too, OperandWanted wanted);
 u32 class_operand_function(Sema* s, QualType cls, bool explicit_too, u32* inst, OperandWanted wanted);
 // Whether an object of a class converts to `to`, a number or a pointer, by a conversion function
 // (explicit ones too) or a lambda's closure it derives from: 1, 0, or -1 if that is not known.

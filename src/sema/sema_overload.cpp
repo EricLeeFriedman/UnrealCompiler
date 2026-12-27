@@ -9901,6 +9901,13 @@ int class_operand_conversion(Sema* s, const Expr& object, bool explicit_too, Exp
 
 // The conversion function class_scalar_conversion's answer is by, with the instance it is a
 // member in; 0 if there is none, or which is not decided.
+u32 class_operand_function(Sema* s, const Expr& object, bool explicit_too, OperandWanted wanted) {
+    u32 fn = 0;
+    u32 inst = 0;
+    const bool known = canonical_type(s, object.type).kind == TypeKind::Record;
+    return operand_function(s, known ? type_reference(s, object.type, object.category != kLvalue) : object.type, explicit_too, wanted, &fn, &inst) == 1 ? fn : 0;
+}
+
 u32 class_scalar_function(Sema* s, QualType cls, bool explicit_too, u32* inst) {
     u32 fn = 0;
     return scalar_conversion(s, cls, explicit_too, kConvertAny, &fn, inst) == 1 ? fn : 0;

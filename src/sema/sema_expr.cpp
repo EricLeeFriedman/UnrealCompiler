@@ -250,6 +250,7 @@ void note_callee(Sema* s, u64 call, u32 fn, u32 inst) {
 static bool member_access_denied(Typer* t, u32 member, u32 named_class);
 static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth, bool to_pointer = false);
 static bool report_function_access(Typer* t, u32 tok, u32 fn, QualType object);
+static bool qualified_member_class(Typer* t, const Node& n, u32 after, Entity* cls, u32* quals, u8* category, u32 depth);
 static bool report_base_access(Typer* t, u32 tok, Entity derived, Entity base);
 static bool as_written(const Typer* t);
 static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType to, bool cast, bool dynamic, bool any_access = false);
@@ -274,12 +275,14 @@ void judge_chosen(Typer* t, u32 fn) {
     if (member_access_denied(t, fn, 0)) t->invalid = true;
 }
 
+static bool function_hidden(Typer* t, u32 fn, QualType object);
+
 // Whether `value` is converted to `to` by a constructor or conversion function that is deleted or that the code has no access to.
 static bool made_by_unusable(Typer* t, const Expr& value, QualType to) {
     bool deleted = false;
     bool ambiguous = false;
     const u32 maker = conversion_maker(t->s, value, to, false, &deleted, &ambiguous);
-    return deleted || (ambiguous && t->judging) || (maker != 0 && member_access_denied(t, maker, 0));
+    return deleted || (ambiguous && t->judging) || (maker != 0 && (member_access_denied(t, maker, 0) || function_hidden(t, maker, value.type)));
 }
 
 static bool base_hidden(Typer* t, const Type& derived, const Type& base);
@@ -306,7 +309,7 @@ static bool cast_by_unusable(Typer* t, const Expr& value, QualType to) {
     bool deleted = false;
     bool ambiguous = false;
     const u32 maker = conversion_maker(t->s, value, to, true, &deleted, &ambiguous);
-    return deleted || (maker != 0 && member_access_denied(t, maker, 0));
+    return deleted || (maker != 0 && (member_access_denied(t, maker, 0) || function_hidden(t, maker, value.type)));
 }
 
 // Whether the constructor chosen in `r` certainly makes no object here: it is deleted or the code has no access to it, or to what
@@ -337,8 +340,14 @@ static bool takes_the_undefined_by_value(Sema* s, const OverloadResult& r) {
     return false;
 }
 
-void judge_result(Typer* t, const OverloadResult& r) {
+// (`operands`: of an operator or a call of an object, what it is applied to. Its function, a member of one of their classes, may be
+// reached only through a base that the code may not use.)
+void judge_result(Typer* t, const OverloadResult& r, const Expr* operands = nullptr, u32 count = 0) {
     judge_chosen(t, r.decl);
+    if (t->judging && r.implicit == kImplicitNone && !t->invalid && count != 0) {
+        const u32 at = r.reversed && count == 2 ? 1 : 0;
+        if (function_hidden(t, r.decl, operands[at].type)) t->invalid = true;
+    }
     if (t->judging && takes_the_undefined_by_value(t->s, r)) t->invalid = true;
     if (t->judging && (r.deleted_arg || (r.hidden_maker != 0 && member_access_denied(t, r.hidden_maker, 0)))) t->invalid = true;
 }
@@ -7195,6 +7204,24 @@ static bool member_hidden(Sema* s, u32 member, Entity named, const Entity* objec
     return true;
 }
 
+}  // namespace
+
+// Whether the type or template `member`, found where code in `from` names it as a member of class `named`, is certainly private or
+// protected there, or reached through a base that is.
+bool member_type_hidden(Sema* s, u32 from, u32 member, Entity named) {
+    if (from == 0 || s->p->lang_c) return false;
+    const Decl& m = s->p->decls.data[member];
+    if (m.scope == 0 || s->p->scopes.data[m.scope].kind != ScopeKind::Class) return false;
+    if (declared_access(m) == MemberAccess::Public && definition_of(s, named) == s->p->scopes.data[m.scope].owner) return false;
+    AccessContext c = {};
+    c.whole = true;
+    add_to_context(&c, from);
+    add_around(s->p, &c);
+    return member_hidden(s, member, named, nullptr, c);
+}
+
+namespace {
+
 // Whether member `member` of a class, named as one of class `named` (or alone, `named` empty), is certainly one the code `t` types
 // may use, told without what is around that code: its class's own, or one declared public in the very class named.
 static bool plainly_accessible(Sema* s, const Typer* t, u32 member, Entity named) {
@@ -7206,12 +7233,13 @@ static bool plainly_accessible(Sema* s, const Typer* t, u32 member, Entity named
 }
 
 // A member, a field, a variable, an enumerator or a function chosen, named at `n` in code as it is written: an error where it is
-// private or protected and the code has no access to it. (`to_pointer`: in "&A::member", where a protected one is for a derived
+// private or protected and the code has no access to it, or no valid expression where that is asked. (`to_pointer`: in "&A::member", where a protected one is for a derived
 // class's code only by that class's name.)
 static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth, bool to_pointer) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (p->lang_c || member == 0 || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0 || (n.kind != NodeKind::Member && n.kind != NodeKind::Name)) return;
+    const bool judged = t->judging && !t->in_template && !p->lang_c;
+    if (member == 0 || (!judged && (p->lang_c || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0)) || (n.kind != NodeKind::Member && n.kind != NodeKind::Name)) return;
     const Decl* m = &p->decls.data[member];
     if (m->kind == DeclKind::Enumerator) {
         // (Named as a member of the class its enumeration is one of.)
@@ -7231,7 +7259,21 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
         if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &named, &quals, &category, depth)) return;
         object = named;
         has_object = m->kind == DeclKind::Field || (m->kind == DeclKind::Function && !is_static_member(s, member));
-        if (n.tok > 0 && tok_is(s, n.tok - 1, Tok::ColonColon)) return;  // ("a.B::x": not looked into)
+        if (n.tok > 0 && tok_is(s, n.tok - 1, Tok::ColonColon)) {
+            // ("a.B::x": a member of B, and of the object taken as a B.)
+            Entity base = {};
+            if (!qualified_member_class(t, n, n.tok, &base, &quals, &category, depth + 1) || base.decl == 0) return;
+            if (has_object && (base.decl != named.decl || base.inst != named.inst) &&
+                base_hidden(t, canonical_type(s, type_record(s, named.decl, named.inst)), canonical_type(s, type_record(s, base.decl, base.inst)))) {
+                if (judged) t->invalid = true;
+                else sema_report(s, n.tok, DiagSeverity::Error, DiagCode::BaseNotAccessible);
+                return;
+            }
+            bool is_base = false;
+            Why base_why = Why::None;
+            if (judged && has_object && (base.decl != named.decl || base.inst != named.inst) && is_base_of(s, base, named, &is_base, &base_why, 0) && !is_base) t->invalid = true;
+            named = base;
+        }
     } else if (n.extra != 0 && n.extra != n.tok) {
         // (Not after template arguments: reading them again can make a lambda among them another type, named otherwise in the module.)
         if (n.tok > 1 && (tok_is(s, n.tok - 2, Tok::Greater) || tok_is(s, n.tok - 2, Tok::GreaterGreater))) return;
@@ -7246,7 +7288,8 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
             const u32 cls = p->scopes.data[m->scope].owner;
             if (cls != 0 && !(p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) && !decl_is_dependent(s, cls) &&
                 member_hidden(s, member, Entity{cls, 0}, nullptr, access_context(s, t))) {
-                sema_report(s, n.tok - 2, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+                if (judged) t->invalid = true;
+                else sema_report(s, n.tok - 2, DiagSeverity::Error, DiagCode::MemberNotAccessible);
             }
             return;
         }
@@ -7257,7 +7300,9 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
     }
     // ("using Other::one;" of an enumerator, whose class need be no base.)
     if (m->kind == DeclKind::Enum && named.decl != 0 && !is_or_derives(s, named, p->scopes.data[m->scope].owner, 0)) return;
-    if (!plainly_accessible(s, t, member, named) && member_hidden(s, member, named, has_object ? &object : nullptr, access_context(s, t))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+    if (plainly_accessible(s, t, member, named) || !member_hidden(s, member, named, has_object ? &object : nullptr, access_context(s, t))) return;
+    if (judged) t->invalid = true;
+    else sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
 }
 
 // Whether `t` types C++ as it is written: no template, no instance of one, nothing that is only judged or not evaluated.
@@ -7266,6 +7311,21 @@ static bool as_written(const Typer* t) { return !t->s->p->lang_c && !t->in_templ
 // Whether what is typed is code to be generated: written outside templates, or in an instance whose arguments are all told; not only judged.
 static bool typed_for_code(const Typer* t) {
     return !t->s->p->lang_c && !t->in_template && !t->judging && t->s->unevaluated == 0 && (t->body_inst == 0 || !(t->s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)));
+}
+
+// Whether the member function `fn`, an operator or a conversion function used on an object of the type `object`, is certainly private or
+// protected there, or reached through a base that is.
+static bool function_hidden(Typer* t, u32 fn, QualType object) {
+    Sema* s = t->s;
+    if (s->p->lang_c || fn == 0 || fn >= s->p->decls.count || object == 0 || is_unresolved(s, object)) return false;
+    Type c = canonical_type(s, object);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
+    const Decl& d = s->p->decls.data[fn];
+    if (c.kind != TypeKind::Record || d.kind != DeclKind::Function || d.name == kNameConstructor || d.scope == 0 || s->p->scopes.data[d.scope].kind != ScopeKind::Class) return false;
+    const Entity cls = {c.a, c.d};
+    // (Not a member of the other operand's class.)
+    if (plainly_accessible(s, t, fn, cls) || !is_or_derives(s, cls, s->p->scopes.data[d.scope].owner, 0)) return false;
+    return member_hidden(s, fn, cls, &cls, access_context(s, t));
 }
 
 // A member function used without being named, a constructor, a destructor, an operator or a conversion function, for an object of
@@ -8600,7 +8660,7 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         }
         if (call != 0) {
             if (r.kind == Overload::Chosen) {
-                judge_result(t, r);
+                judge_result(t, r, &object, 1);
                 note_callee(s, call, r.decl, r.inst);
                 for (u32 i = 0; i < at && !any_list && r.inst == 0 && checked_here(t) && !has_explicit_object_param(p, r.decl); ++i) report_ambiguous_argument(t, p->nodes.data[callee].tok, r.decl, i, args[i]);
             } else {
@@ -10486,22 +10546,12 @@ static bool class_reaches_base(Sema* s, u32 decl, u32 inst, u32 target, u32 targ
 }
 
 // Whether class `derived` certainly reaches its base `base` only through a private or protected one, however far up ("class D :
-// private R<D>" where R<D> derives publicly from it), from code that is not inside the class; not told of a class with a friend.
+// private R<D>" where R<D> derives publicly from it), from code that may not use that one.
 static bool base_hidden(Typer* t, const Type& derived, const Type& base) {
     Sema* s = t->s;
-    const Parser* p = s->p;
     if (!class_reaches_base(s, derived.a, derived.d, base.a, base.d, false, 0) || class_reaches_base(s, derived.a, derived.d, base.a, base.d, true, 0)) return false;
-    for (u32 c = p->decls.data[derived.a].first_child; c != 0; c = p->decls.data[c].next) {
-        if (p->decls.data[c].flags & kDeclFriend) return false;
-    }
-    const u32 key = tag_key(s, derived.a);
-    const u32 starts[2] = {t->function, t->cls};
-    for (u32 at : starts) {
-        for (u32 steps = 0; at != 0 && steps < 64; at = p->decls.data[at].parent, ++steps) {
-            if (p->decls.data[at].kind == DeclKind::Class && (at == derived.a || tag_key(s, at) == key)) return false;
-        }
-    }
-    return true;
+    const AccessContext c = access_context(s, t);
+    return c.whole && !base_accessible(s, Entity{derived.a, derived.d}, Entity{base.a, base.d}, c, 0);
 }
 
 // Where validity is judged: an argument of a class bound to a parameter of one of its bases (by value or by reference) that is
@@ -11317,6 +11367,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             QualType converts_to = argc == 0 ? conversion_target(s, found, inst) : 0;
             if (converts_to == 0 || is_unresolved(s, converts_to)) return unknown();
             judge_chosen(t, found);
+            report_member_access(t, *target, found, depth);
             note_callee(s, node_key(t, node), found, inst);
             return of_declared(s, converts_to, false);
         }
@@ -12720,6 +12771,10 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         }
         if (op == Tok::Comma || (op == Tok::Amp && count == 1)) continue;  // take a class as it is
         int k = class_operand_conversion(s, operands[i], to_bool, &plain[i], operand_wanted(s, op, operands[i], count == 2 && !postfix ? operands[1 - i] : Expr{}, i == 0));
+        if (k == 1 && t->judging) {
+            const u32 fn = class_operand_function(s, operands[i], to_bool, operand_wanted(s, op, operands[i], count == 2 && !postfix ? operands[1 - i] : Expr{}, i == 0));
+            if (fn != 0 && (member_access_denied(t, fn, 0) || function_hidden(t, fn, operands[i].type))) t->invalid = true;
+        }
         if (k == 0) possible = 0;
         if (k == 0) converts = false;
         if (k < 0 && possible != 0) possible = -1;
@@ -12882,7 +12937,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     if (op == Tok::ExclaimEqual && rewritten != 0) {
         OverloadResult other = equal_beats_unequal(t, r, operands, count);
         if (other.kind == Overload::Chosen) {
-            judge_result(t, other);
+            judge_result(t, other, operands, count);
             note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
             return prvalue(type_builtin(s, Builtin::Bool));
         }
@@ -12903,7 +12958,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             note_operator(t, 0, 0, other.why);
             return unknown();
         }
-        if (other.kind == Overload::Chosen) judge_result(t, other);
+        if (other.kind == Overload::Chosen) judge_result(t, other, operands, count);
         if (other.kind == Overload::Chosen && (op == Tok::ExclaimEqual || (op == Tok::EqualEqual && other.reversed))) report_rewritten_not_bool(t, other);
         // "a != b" by operator==, or "a == b" by the operator== of b: that function is called.
         if (other.kind == Overload::Chosen) note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
@@ -12933,7 +12988,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         }
         // (Its operands either way round, "b == a" of a b that converts to a's class.)
         if (tx != nullptr && (tx->extra & kSyntaxDefaulted) && !(tx->extra & kSyntaxDeleted)) {
-            judge_result(t, three);
+            judge_result(t, three, operands, count);
             note_operator(t, three.decl, three.inst, kWhyNone, three.reversed);
             return prvalue(type_builtin(s, Builtin::Bool));
         }
@@ -13005,13 +13060,13 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                                     operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.built_in;
                 if (beaten) return builtin;
                 if (other.kind == Overload::Chosen && better && !worse) {
-                    judge_result(t, other);
+                    judge_result(t, other, operands, count);
                     want_body(s, other.decl, other.inst);
                     note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
                     return prvalue(type_builtin(s, Builtin::Bool));
                 }
             }
-            judge_result(t, r);
+            judge_result(t, r, operands, count);
             judge_operands(t, t->op_tok, r, operands, count);
             if (r.reversed && op == Tok::EqualEqual) report_rewritten_not_bool(t, r);  // ("1 == x" by the operator== of x)
             if (!t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && !s->p->lang_c && r.inst == 0 && !r.reversed && r.worst == 1 &&
@@ -16642,7 +16697,7 @@ static bool weighed_assignment(Typer* t, const Expr* operands, u64 key, Expr* ou
         const QualType of = canonical(s, r.value.type) & ~kQualMask;
         if (key != 0) s->callees.put(key, (u64{r.implicit == kImplicitMove ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(of));
     } else {
-        judge_result(t, r);
+        judge_result(t, r, operands, 2);
         judge_operands(t, t->op_tok, r, operands, 2);
         const DeclSyntax* syntax = syntax_or_null(s, r.decl);
         if (syntax != nullptr && (syntax->extra & kSyntaxDeleted) && checked_here(t)) t->deleted_operator = true;
@@ -16692,7 +16747,7 @@ static bool weighed_list_assignment(Typer* t, const Expr* operands, u64 key, Exp
     if (r.implicit == kImplicitNone) {
         // (One the class declares, or a base it brings in: where that is only told with those that are given beside it.)
         if (!class_uses_base_assignment(s, self) || r.decl == 0) return false;
-        judge_result(t, r);
+        judge_result(t, r, operands, 2);
         const DeclSyntax* syntax = syntax_or_null(s, r.decl);
         if (syntax != nullptr && (syntax->extra & kSyntaxDeleted) && checked_here(t)) t->deleted_operator = true;
         want_body(s, r.decl, r.inst);
@@ -16790,7 +16845,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         // {X, Y, Z, W}" by the base's operator=(const FGLTFVector4&).)
         if (!own && home != 0 && class_uses_base_assignment(s, canonical(s, operands[0].type) & ~kQualMask)) own = true;
         if (r.kind == Overload::Chosen && own && (!(s->p->decls.data[r.decl].flags & kDeclTemplated) || r.inst != 0)) {
-            judge_result(t, r);
+            judge_result(t, r, operands, 2);
             want_body(s, r.decl, r.inst);
             note_operator(t, r.decl, r.inst, kWhyNone);
             return r.value;
@@ -16825,7 +16880,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
             Expr made[2] = {operands[0], prvalue(self)};
             OverloadResult by_object = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), made, 2, false);
             if (by_object.kind == Overload::Chosen && !(s->p->decls.data[by_object.decl].flags & kDeclTemplated)) {
-                judge_result(t, by_object);
+                judge_result(t, by_object, made, 2);
                 want_body(s, by_object.decl, by_object.inst);
                 note_operator(t, by_object.decl, by_object.inst, kWhyNone);
                 return by_object.value;
@@ -17054,7 +17109,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         Expr pair[2] = {operands[0], list};
         OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(op), pair, 2, false);
         if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
-            judge_result(t, r);
+            judge_result(t, r, pair, 2);
             want_body(s, r.decl, r.inst);
             note_operator(t, r.decl, r.inst, kWhyNone);
             return r.value;
@@ -18963,7 +19018,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                             if (operands[1].type == 0) return unknown();
                             OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, false);
                             if (r.kind == Overload::Chosen) {
-                                judge_result(t, r);
+                                judge_result(t, r, operands, 2);
                                 note_callee(s, node_key(t, node), r.decl, r.inst);
                                 comma_index = r.value;
                             } else if (r.kind != Overload::None) {
@@ -18997,7 +19052,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (lookup_in_class(s, oc.a, oc.d, kNameOperatorSubscript, &found, &inst, &why, 0) != Found::Yes) return unknown();
                 OverloadResult r = resolve_call(s, t->function, found, kNameOperatorSubscript, inst, &object, args, at, false, nullptr, 0);
                 if (r.kind != Overload::Chosen) return unknown();
-                judge_result(t, r);
+                judge_result(t, r, &object, 1);
                 note_callee(s, node_key(t, node), r.decl, r.inst);
                 return r.value;
             }
@@ -19078,6 +19133,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 }
                 if (quick.type != 0 && chosen) {
                     judge_chosen(t, chosen_decl);
+                    if (t->judging && function_hidden(t, chosen_decl, object.type)) t->invalid = true;
                     OverloadResult only_one = {};
                     only_one.kind = Overload::Chosen;
                     only_one.decl = chosen_decl;
@@ -19123,7 +19179,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                         if (as_member.kind == Overload::Chosen) r = as_member;
                     }
                     if (r.kind == Overload::Chosen) {
-                        judge_result(t, r);
+                        judge_result(t, r, operands, 2);
                         judge_operands(t, n.tok, r, operands, 2);
                         note_callee(s, node_key(t, node), r.decl, r.inst);
                     } else {
@@ -21938,7 +21994,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 Expr converted = {};
                 if (condition.type != 0 && !is_unresolved(s, condition.type) && canonical_type(s, condition.type).kind == TypeKind::Record &&
                     (class_scalar_conversion(s, condition, true, &converted) == 0 || class_converts_to_no(s, condition, type_builtin(s, Builtin::Bool), true) ||
-                     class_conversion_tied(s, condition, type_builtin(s, Builtin::Bool), true))) {
+                     class_conversion_tied(s, condition, type_builtin(s, Builtin::Bool), true) || cast_by_unusable(t, condition, type_builtin(s, Builtin::Bool)))) {
                     return 0;
                 }
                 // (Nor is one of a scoped enumeration, or void.)

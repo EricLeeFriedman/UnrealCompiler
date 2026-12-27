@@ -1,0 +1,161 @@
+// What "requires" and substitution answer of members, types, operators and conversions that are reached through a private or a
+// protected base, or a public one, or that a using-declaration makes accessible.
+struct Base {
+    using Type = int;
+    struct Inner {};
+    template <class U>
+    struct Nested {};
+    enum Kind { kind };
+    int data;
+    static int shared;
+    int get() { return 1; }
+    void two(int) {}
+    void two(long) {}
+    operator int() const { return 3; }
+    int operator+(int) { return 1; }
+    int operator()(int) { return 2; }
+    int operator[](int) { return 2; }
+    Base& operator=(int) { return *this; }
+    Base& operator++() { return *this; }
+    bool operator==(const Base&) const { return true; }
+};
+int Base::shared;
+class Private : Base {};
+class Protected : protected Base {};
+class Public : public Base {};
+class Further : public Private {};
+class Using : Base {
+public:
+    using Base::get;
+    using Base::operator int;
+    using Base::operator+;
+    using Base::Type;
+};
+template <class T>
+struct Held {
+    using Type = T;
+    void reserve(int) {}
+};
+template <class T>
+class OfTemplate : private Held<T> {};
+
+#define ASK(name, ...) \
+    template <class T> \
+    concept name = requires(T& t, const T& fixed) { __VA_ARGS__; };
+ASK(Get, t.get())
+ASK(Data, t.data)
+ASK(Shared, T::shared)
+ASK(Two, t.two(1))
+ASK(Address, &T::get)
+ASK(Alias, typename T::Type)
+ASK(InnerClass, typename T::Inner)
+ASK(NestedTemplate, typename T::template Nested<int>)
+ASK(Enumerator, T::kind)
+ASK(Add, t + 1)
+ASK(Call, t(1))
+ASK(Index, t[1])
+ASK(Assign, t = 1)
+ASK(Step, ++t)
+ASK(Equal, fixed == fixed)
+ASK(Negate, -t)
+ASK(Condition, t ? 1 : 2)
+ASK(ToInt, static_cast<int>(t))
+ASK(Named, t.operator int())
+ASK(OfBase, t.Base::get())
+ASK(ToBase, static_cast<Base&>(t))
+ASK(Reserve, t.reserve(1))
+
+template <class T>
+int answers() {
+    int bits = 0;
+    int bit = 1;
+    const bool every[] = {bool(Get<T>),        bool(Data<T>),           bool(Shared<T>),     bool(Two<T>),    bool(Address<T>),   bool(Alias<T>),
+                          bool(InnerClass<T>), bool(NestedTemplate<T>), bool(Enumerator<T>), bool(Add<T>),    bool(Call<T>),      bool(Index<T>),
+                          bool(Assign<T>),     bool(Step<T>),           bool(Equal<T>),      bool(Negate<T>), bool(Condition<T>), bool(ToInt<T>),
+                          bool(Named<T>),      bool(OfBase<T>),         bool(ToBase<T>)};
+    for (bool yes : every) {
+        if (yes) bits |= bit;
+        bit <<= 1;
+    }
+    return bits;
+}
+template <class T, class = typename T::Type, class = decltype(static_cast<T*>(nullptr)->get())>
+int substituted(int) {
+    return 1;
+}
+template <class T>
+int substituted(long) {
+    return 2;
+}
+template <class T>
+int reserves(T& t) {
+    if constexpr (Reserve<T>) {
+        t.reserve(1);
+        return 1;
+    }
+    return 0;
+}
+// Code that may use them: the class's own, a friend's, a class's in it, and for a protected base a derived class's.
+template <class T>
+int from_here(T& t);
+struct Inside : private Base {
+    template <class T>
+    static int ask(T& t) {
+        int bits = 0;
+        if constexpr (requires { t.get(); }) bits |= 1;
+        if constexpr (requires { typename T::Type; }) bits |= 2;
+        if constexpr (requires { t + 1; }) bits |= 4;
+        if constexpr (requires { static_cast<Base&>(t); }) bits |= 8;
+        [&](auto& u) {
+            if constexpr (requires { u.get(); }) bits |= 16;
+        }(t);
+        return bits;
+    }
+    struct Within {
+        template <class T>
+        static int ask(T& t) {
+            int bits = 0;
+            if constexpr (requires { t.get(); }) bits |= 1;
+            if constexpr (requires { typename T::Type; }) bits |= 2;
+            return bits;
+        }
+    };
+    template <class T>
+    friend int from_here(T& t);
+};
+template <class T>
+int from_here(T& t) {
+    int bits = 0;
+    if constexpr (requires { t.get(); }) bits |= 1;
+    if constexpr (requires { typename T::Type; }) bits |= 2;
+    return bits;
+}
+struct Derives : Protected {
+    template <class T>
+    static int ask(T& t) {
+        int bits = 0;
+        if constexpr (requires { t.get(); }) bits |= 1;
+        if constexpr (requires { typename T::Type; }) bits |= 2;
+        if constexpr (requires { static_cast<Base&>(t); }) bits |= 4;
+        return bits;
+    }
+};
+int run() {
+    const int all = (1 << 21) - 1;
+    if (answers<Base>() != all || answers<Public>() != (all & ~(1 << 12))) return 1;
+    if (answers<Private>() != 0 || answers<Protected>() != 0 || answers<Further>() != 0) return 2;
+    if (answers<Using>() != (1 | 1 << 4 | 1 << 5 | 1 << 9 | 1 << 15 | 1 << 16 | 1 << 17 | 1 << 18)) return 3;
+    if (substituted<Public>(0) != 1 || substituted<Using>(0) != 1 || substituted<Private>(0) != 2 || substituted<Protected>(0) != 2) return 4;
+    Held<int> held;
+    OfTemplate<int> hidden;
+    if (reserves(held) != 1 || reserves(hidden) != 0) return 5;
+    Inside inside;
+    Private outside;
+    if (Inside::ask(inside) != 31 || Inside::ask(outside) != 0) return 6;
+    if (Inside::Within::ask(inside) != 3 || Inside::Within::ask(outside) != 0) return 7;
+    if (from_here(inside) != 3 || from_here(outside) != 0) return 8;
+    Derives derives;
+    Protected protected_object;
+    if (Derives::ask(derives) != 7 || Derives::ask(protected_object) != 7) return 9;
+    return 0;
+}

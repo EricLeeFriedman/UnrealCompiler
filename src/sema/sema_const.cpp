@@ -1995,7 +1995,8 @@ int requirement_holds(Eval* e, const Node& r) {
     if (p->decls.data[decl].kind == DeclKind::FunctionTemplate) return 0;
     // (A type is no expression.)
     if (p->decls.data[decl].kind == DeclKind::Class || p->decls.data[decl].kind == DeclKind::Enum || p->decls.data[decl].kind == DeclKind::Typedef) return 0;
-    if (const u8 access = p->decls.data[decl].reserved & kDeclAccessMask; access == kDeclPrivate || access == kDeclProtected) {
+    // (Private, or found in a base that may be: judged as an expression.)
+    if (const u8 access = p->decls.data[decl].reserved & kDeclAccessMask; access == kDeclPrivate || access == kDeclProtected || tag_key(s, p->scopes.data[p->decls.data[decl].scope].owner) != c.a) {
         QualType unused = 0;
         if (requirement_expr(s, r.first, e->env, &unused) == 0) return 0;
     }

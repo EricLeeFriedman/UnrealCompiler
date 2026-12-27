@@ -13737,6 +13737,8 @@ static void require_complete(Typer* t, QualType type, u32 tok, DiagCode code) {
     Sema* s = t->s;
     if (tok == 0 || !checked_here(t) || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return;
     if (never_defined_class(s, type)) sema_report(s, tok, DiagSeverity::Error, code);
+    const Type c = canonical_type(s, type);
+    if (c.d != 0) needs_whole(s, c.a, c.d);
 }
 
 
@@ -21166,7 +21168,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     never_defined_class(s, of) && canonical_type(s, of).kind == TypeKind::Record) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
                 }
-                if (of != 0 && !is_unresolved(s, of) && typed_for_code(t)) report_ambiguous_class(s, canonical_type(s, of), n.tok);
+                if (of != 0 && !is_unresolved(s, of) && typed_for_code(t)) {
+                    const Type measured = canonical_type(s, of);
+                    report_ambiguous_class(s, measured, n.tok);
+                    if (measured.kind == TypeKind::Record && measured.d != 0) needs_whole(s, measured.a, measured.d);
+                }
                 const bool no_size = !p->lang_c && type_has_no_size(s, of, n.kind == NodeKind::Alignof);
                 if (no_size && as_written(t) && !never_defined_class(s, of)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
                 if (((no_size || ambiguous_class(s, of)) && t->judging) || (of != 0 && is_unresolved(s, of) && unresolved_why(s, of) == Why::Substitution)) {
@@ -25100,9 +25106,12 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         // In no function: a variable template's or a static member's initializer, in an instance.
         // (Or a variable's of a namespace or a class, "static constexpr FAsciiSet Path = Name |
         // FAsciiSet(...)": with no instance.)
-        // (Or what a namespace states, "static_assert(f(0) == 1);".)
+        // (Or what a namespace or a class states, "static_assert(f(0) == 1);".)
         // (Or a data member's initializer. Not its width, which is typed, and its errors told, with the class.)
-        if (env.inst == 0 && p->decls.data[env.of].kind != DeclKind::Var && p->decls.data[env.of].kind != DeclKind::Namespace && !(p->decls.data[env.of].kind == DeclKind::Field && p->decls.data[env.of].init == node)) return false;
+        // (Or an enumerator's value.)
+        const Decl& of = p->decls.data[env.of];
+        const bool typed = of.kind == DeclKind::Var || of.kind == DeclKind::Namespace || of.kind == DeclKind::Class || of.kind == DeclKind::Enumerator || of.kind == DeclKind::Field;
+        if (env.inst == 0 && !typed) return false;
         t->s = s;
         t->env = env;
         t->function = env.of;
@@ -34365,6 +34374,23 @@ static void lay_out_class_of(Sema* s, QualType type) {
     if (c.kind == TypeKind::Record && c.d != 0 && class_defined(s, c.a, c.d)) layout_of(s, c.a, c.d, &why);
 }
 
+// Whether class `cls`, or a base of it, has a static_assert that `first` has.
+static bool holds_assert(Sema* s, const HashMap<u32, u32>& first, Entity cls, u32 depth) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 16 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    if (first.find(def) != nullptr) return true;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        const BaseSpec base = bases[i];
+        if (holds_assert(s, first, Entity{base.decl, base.inst}, depth + 1)) return true;
+    }
+    return false;
+}
+
 // The static_asserts among the members of the class template instances the program needs whole: those laid out. (Not every one
 // whose definition was chosen: a class named as an argument is asked about too.)
 static void check_class_asserts(Sema* s, Slice<u32> checked) {
@@ -34395,6 +34421,11 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         const u32 tmpl = s->insts.data[body.inst].tmpl;
         const u32 own = tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::FunctionTemplate ? s->insts.data[body.inst].parent : body.inst;
         if (own != 0) lay_out_class_of(s, type_record(s, tag_key(s, home.owner), own));
+    }
+    for (u32 i = 0; first.count != 0 && i < s->looked_into.count; ++i) {
+        const Entity cls = s->looked_into.data[i];
+        Why why = Why::None;
+        if (!(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)) && holds_assert(s, first, cls, 0)) layout_of(s, cls.decl, cls.inst, &why);
     }
     // (Asking about one may lay out more.)
     for (u32 i = 0; i < s->layouts.count; ++i) {
@@ -35609,6 +35640,9 @@ static void check_defaulted_deleted(Sema* s, HashMap<u64, u32>* asked, u32 decl)
 // Nor what is defined only after `at`, the instantiation.
 static void want_members(Sema* s, u32 cls, u32 inst, u32 at, u32 depth) {
     const Parser* p = s->p;
+    // (And the class is whole: its static_asserts are to hold.)
+    Why unread = Why::None;
+    layout_of(s, cls, inst, &unread);
     for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         if (d.flags & (kDeclTemplated | kDeclFriend | kDeclLocal | kDeclLambda | kDeclSpecialization)) continue;

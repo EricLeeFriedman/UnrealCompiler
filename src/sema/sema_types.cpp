@@ -1506,6 +1506,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->mangled_text.init(&s->arena);
     s->static_closures.init(&s->arena, 1 << 8);
     s->static_templates.init(&s->arena, 1 << 8);
+    s->looked_into.init(&s->arena, 64);
     s->body_insts.init(&s->arena, 64);
     s->body_inst_index.init(&s->arena, 1 << 8);
     s->body_inst_next.init(&s->arena, 64);

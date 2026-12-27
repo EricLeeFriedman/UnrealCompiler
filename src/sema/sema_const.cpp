@@ -9350,6 +9350,12 @@ static int lock_free_call(Eval* e, const Node& callee, u32 first_arg, Value* out
             u32 align = 0;
             Why why = Why::None;
             free = sema_size_align(s, c.a, &bytes, &align, &why) && align >= size.bits;
+            if (!free && c.kind == TypeKind::Pointer) {  // ("(void*)4": the address says how far it is aligned)
+                const Node& cast = p->nodes.data[pointer];
+                const u32 address = (cast.kind == NodeKind::CStyleCast || cast.kind == NodeKind::NamedCast) ? cast.last : pointer;
+                Value at = {};
+                free = eval(e, address, &at, depth + 1) && at.object == 0 && (at.bits & (size.bits - 1)) == 0;
+            }
         } else {
             Value at = {};  // (an integer or nullptr, which is null or says how far it is aligned)
             free = eval(e, pointer, &at, depth + 1) && at.object == 0 && (at.bits & (size.bits - 1)) == 0;
@@ -9562,6 +9568,14 @@ static bool unit_sized(Sema* s, QualType type) {
     return (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) || c.kind == TypeKind::Function;
 }
 
+// `type` without the qualifiers of an array's elements, which GNU C's comparison of types passes over with the type's own.
+static QualType without_element_qualifiers(Sema* s, QualType type, u32 depth) {
+    const QualType own = canonical(s, type) & ~kQualMask;
+    const Type c = canonical_type(s, own);
+    if (c.kind != TypeKind::Array || depth > 16) return own;
+    return canonical(s, type_array(s, without_element_qualifiers(s, c.a, depth + 1), c.b, (c.flags & kTypeIncomplete) != 0));
+}
+
 // "__builtin_types_compatible_p(T, U)" whose types start at `first`: 1 if C takes the two
 // types for compatible, their own qualifiers aside. (Apart from eval, whose frame every level
 // of an evaluation keeps.)
@@ -9573,7 +9587,7 @@ static bool types_compatible_value(Eval* e, u32 first, Value* out) {
     QualType a = read_type_id(s, p->nodes.data[first].tok, p->nodes.data[first].extra, e->env);
     QualType b = read_type_id(s, p->nodes.data[second].tok, p->nodes.data[second].extra, e->env);
     if (a == 0 || b == 0 || is_unresolved(s, a) || is_unresolved(s, b)) return fail(e, Why::Constant);
-    *out = int_value(types_compatible(s, canonical(s, a) & ~kQualMask, canonical(s, b) & ~kQualMask, 0) ? 1 : 0);
+    *out = int_value(types_compatible(s, without_element_qualifiers(s, a, 0), without_element_qualifiers(s, b, 0), 0) ? 1 : 0);
     return true;
 }
 

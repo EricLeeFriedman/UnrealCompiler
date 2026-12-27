@@ -246,7 +246,6 @@ Sema/PR85343.cpp
 Sema/address-constant.c
 Sema/address-packed-member-memops.c
 Sema/address-unaligned.c
-Sema/align-x86-abi7.c
 Sema/arg-scope-c99.c
 Sema/arg-scope.c
 Sema/assign-null.c

@@ -2550,6 +2550,17 @@ static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualTy
             return bounded == referred ? type : type_reference(s, bounded, c.kind == TypeKind::RValueRef);
         }
     }
+    // (C's "extern int z[3]; int z[] = {1};": the bound written before stays, whatever the list has.)
+    if (s->p->lang_c && d.kind == DeclKind::Var && type != 0 && !is_unresolved(s, type)) {
+        const Type c = canonical_type(s, type);
+        for (u32 before = d.prev_named, steps = 0; c.kind == TypeKind::Array && (c.flags & kTypeIncomplete) && before != 0 && steps < 8; before = s->p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = s->p->decls.data[before];
+            if (o.scope != d.scope || o.kind != DeclKind::Var || o.init != 0) continue;
+            const QualType theirs = decl_type(s, before, inst);
+            const Type other = theirs != 0 && !is_unresolved(s, theirs) ? canonical_type(s, theirs) : Type{};
+            if (other.kind == TypeKind::Array && !(other.flags & kTypeIncomplete) && other.b != 0) return type_array(s, canonical(s, c.a) | qt_quals(canonical(s, type)), other.b, false);
+        }
+    }
     return array_from_list(s, d.init, Env{inst, decl}, type);
 }
 
@@ -2914,15 +2925,60 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
 }  // namespace
 static OverloadResult constructor_of_args(Typer* t, QualType type, u32 list, const Expr* args, u32 argc, bool copy_init, bool braces, u32 depth);
 
+// Whether `type` is a specialization of a class template named "initializer_list".
+static bool is_a_list(Sema* s, QualType type) {
+    const Type t = canonical_type(s, type);
+    if (t.kind != TypeKind::Record) return false;
+    const u32 name = s->p->decls.data[t.a].name;
+    return name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("initializer_list"));
+}
+
+// Whether the class template of `key` is std's "initializer_list".
+static bool is_std_initializer_list_template(Sema* s, u32 key) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[key];
+    if (d.name == 0 || d.name >= kNameSpecial || !str_eq(ident_text(s, d.name), str_lit("initializer_list"))) return false;
+    const u32 space = p->scopes.data[d.scope].owner;
+    const u32 name = space != 0 ? p->decls.data[space].name : 0;
+    return name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("std"));
+}
+
 // "T{a, b}" with a class template T: the arguments a constructor that takes a
 // std::initializer_list deduces from the list, its elements all of one type (or each known,
 // "{TEXT(\"bytes\"), TEXT(\"KiB\")}"). 0 if none does.
 static QualType list_deduced_class(Typer* t, u32 key, u32 owner, u32 list_node, u32 tok, u32 depth) {
+    // (std::initializer_list itself has no such constructor in the library: its copy from the list is what takes it, so
+    // "std::initializer_list x = {1, 2, 3};" is one of int, of elements all of one type once decayed.)
+    if (is_std_initializer_list_template(t->s, key)) {
+        Sema* s = t->s;
+        QualType element = 0;
+        for (u32 node = s->p->nodes.data[list_node].first; node != 0; node = s->p->nodes.data[node].next) {
+            const Expr one = type_expr(t, node, depth + 1);
+            if (one.type == 0 || is_unresolved(s, one.type)) return 0;
+            QualType own = canonical(s, one.type) & ~kQualMask;
+            const Type given = type_of(s, own);
+            if (given.kind == TypeKind::Array) own = type_pointer(s, given.a);
+            if (given.kind == TypeKind::Function) own = type_pointer(s, own);
+            if (element != 0 && own != element) return 0;
+            element = own;
+        }
+        // (One element that is a list already is what is copied, below.)
+        const u32 first = s->p->nodes.data[list_node].first;
+        if (element != 0 && (s->p->nodes.data[first].next != 0 || !is_a_list(s, element))) {
+            TArg arg = {};
+            arg.kind = ArgKind::Type;
+            arg.type = element;
+            const QualType made = apply_template(s, key, owner, &arg, 1, tok);
+            return made != 0 && !is_unresolved(s, made) ? made : 0;
+        }
+    }
     Expr list = list_argument(t, list_node, depth);
     if ((!list.list_uniform && list.list_elems == 0) || list.type == 0) return 0;
     // (One element of the class's own specialization, or of a class derived from one, is a
     // copy of it, which the elements as arguments say.)
     if (list.list_count == 1 && copied_specialization(t->s, key, list.type) != 0) return 0;
+    // (std::initializer_list itself has no such constructor in the library: its copy from the list is what takes it, so
+    // "std::initializer_list x = {1, 2, 3};" is one of int.)
     list.list_whole = true;
     return deduce_class_arguments(t->s, key, owner, &list, 1, tok);
 }
@@ -35203,7 +35259,13 @@ static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note,
     Why why = Why::None;
     s->asked_early = false;
     s->assert_at = first_token(p, note.node, 0);
-    const bool evaluated = !p->lang_c && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && eval_truth_node(s, note.node, t->env, &v, &why);
+    // (C89, with no "__STDC_VERSION__", has other block scopes than the C99 ones everything is looked up in here: not judged.)
+    bool c89 = false;
+    if (p->lang_c) {
+        StrId version = {};
+        c89 = !strtab_find(&p->pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= p->pp->macro_of.count || p->pp->macro_of.data[version.value] == 0;
+    }
+    const bool evaluated = !c89 && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && eval_truth_node(s, note.node, t->env, &v, &why);
     if (evaluated && v.object == 0 && v.bits == 0) {
         // (What is asked may have been worked out before: by the types that are named.)
         for (u32 tok = s->assert_at; tok < p->tok_ref.count && !tok_is(s, tok, Tok::Semi); ++tok) {

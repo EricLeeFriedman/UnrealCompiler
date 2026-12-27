@@ -6055,6 +6055,12 @@ static NamePlace name_place(Sema* s, u32 tok) {
         if (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate && d.kind != DeclKind::Class && d.kind != DeclKind::ClassTemplate) continue;
         if (home == 0 || d.tok >= p->decls.data[home].tok) home = decl;
     }
+    // In a namespace's variable's own initializer, "int x = f();", no function or class before it is around the name.
+    if (last != 0 && p->decls.data[last].kind == DeclKind::Var && p->scopes.data[p->decls.data[last].scope].kind == ScopeKind::Namespace) {
+        bool own = true;
+        for (u32 t = p->decls.data[last].tok; t < tok && own; ++t) own = !tok_is(s, t, Tok::Semi) && !tok_is(s, t, Tok::LBrace) && !tok_is(s, t, Tok::RBrace);
+        if (own) home = 0;
+    }
     NamePlace place = {};
     for (u32 pass = 0; pass < 2; ++pass) {
         const u32 decl = pass == 0 ? last : home;
@@ -6083,7 +6089,13 @@ static NamePlace name_place(Sema* s, u32 tok) {
 static bool left_out_scope(Typer* t, const Node& n, u32 ident) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (t->function == 0 || (tok_is(s, n.tok + 1, Tok::LParen) && !tok_is(s, n.tok + 2, Tok::RParen))) return false;
+    if (t->function == 0) return false;
+    // (Numbers have no namespace to find a function by, "f(7L, 3)".)
+    if (tok_is(s, n.tok + 1, Tok::LParen)) {
+        u32 at = n.tok + 2;
+        while (at < p->toks.count && (tok_is(s, at, Tok::Number) || tok_is(s, at, Tok::Comma))) ++at;
+        if (!tok_is(s, at, Tok::RParen)) return false;
+    }
     const Decl& fn = p->decls.data[t->function];
     if (fn.kind != DeclKind::Function || (fn.flags & (kDeclTemplated | kDeclLambda | kDeclFriend))) return false;
     for (u32 scope = fn.scope; scope != 0; scope = p->scopes.data[scope].parent) {
@@ -7709,7 +7721,9 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
     Sema* s = t->s;
     const Parser* p = s->p;
     const bool judged = t->judging && !t->in_template && !p->lang_c;
-    if (member == 0 || (!judged && !typed_for_code(t)) || (n.kind != NodeKind::Member && n.kind != NodeKind::Name)) return;
+    // (In "sizeof", a template argument and the like a member is named by the same rules.)
+    const bool unevaluated = s->unevaluated != 0 && !t->in_template && !t->judging && t->body_inst == 0 && !p->lang_c;
+    if (member == 0 || (!judged && !unevaluated && !typed_for_code(t)) || (n.kind != NodeKind::Member && n.kind != NodeKind::Name)) return;
     const Decl* m = &p->decls.data[member];
     if (m->kind == DeclKind::Enumerator) {
         // (Named as a member of the class its enumeration is one of.)
@@ -17203,9 +17217,9 @@ static void check_redefinition(Sema* s, u32 decl) {
         // same block, "void f(int a) { int a; }". Only the plain cases: no template, extern, typedef.
         if (d.kind == DeclKind::Param || d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) return;
         const Scope& lhome = p->scopes.data[d.scope];
-        if (lhome.flags & kScopeTemplated) return;
+        // (In a template too: what the two are does not matter.)
         if (lhome.kind != ScopeKind::Block && lhome.kind != ScopeKind::Function) return;
-        if (variable_is_extern(s, decl) || has_specifier(s, decl, Kw::typedef_) || declared_with_attributes(s, decl) || decl_is_dependent(s, decl)) return;
+        if (variable_is_extern(s, decl) || has_specifier(s, decl, Kw::typedef_) || declared_with_attribute_list(s, decl)) return;
         // (And those of the region around the outermost block of a function, "void f(int a) { int a; }", or of
         // a statement's substatement, "if (int x = f()) { int x; }": C has the second only for none of them.)
         u32 outer = 0;

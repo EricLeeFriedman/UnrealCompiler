@@ -10621,11 +10621,11 @@ bool named_in_angles(const Sema* s, u32 open, u32 name) {
 void check_template_parameters(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    u32 params[64];
+    u32 params[64];  // plain-data-ok: template_params fills what it counts
     const u32 n = template_params(s, decl, params, 64);
     if (n == 0 || n == 64) return;
     u64 defaulted = 0;
-    u32 other[64];
+    u32 other[64];  // plain-data-ok: template_params fills what it counts
     bool differs = false;
     u32 earlier = d.prev_named;
     for (u32 steps = 0; earlier != 0 && steps < 64; earlier = p->decls.data[earlier].prev_named, ++steps) {
@@ -10690,7 +10690,7 @@ void check_member_of_template(Sema* s, u32 decl) {
         ++count;
         defaulted = defaulted || parameter_has_default(s, child);
     }
-    u32 wanted[64];
+    u32 wanted[64];  // plain-data-ok: template_params fills what it counts
     if (count != 0 && (defaulted || count != template_params(s, c.parent, wanted, 64))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberHeadDiffers);
 }
 
@@ -10741,7 +10741,7 @@ void check_template_declaration(Sema* s, u32 decl) {
             check_instantiation_defined(s, decl);
             return;
         }
-        u32 params[64];
+        u32 params[64];  // plain-data-ok: template_params fills what it counts
         const u32 n = template_params(s, decl, params, 64);
         if (n == 0 || n == 64 || !tok_is(s, d.tok + 1, Tok::Less)) return;
         for (u32 i = 0; i < n; ++i) {
@@ -10775,7 +10775,7 @@ void check_template_declaration(Sema* s, u32 decl) {
         return;
     }
     if (d.kind == DeclKind::Function && d.tok + 1 < p->toks.count && tok_is(s, d.tok + 1, Tok::Less) && d.name != 0 && d.name < kNameSpecial) {
-        u32 params[64];
+        u32 params[64];  // plain-data-ok: template_params fills what it counts
         if (template_params(s, decl, params, 64) != 0) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionPartialSpecialization);
             return;

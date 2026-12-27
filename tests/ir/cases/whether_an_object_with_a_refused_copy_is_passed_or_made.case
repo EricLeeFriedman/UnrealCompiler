@@ -24,6 +24,19 @@ struct NeverEnds {
 struct HoldsNeverEnds {
     NeverEnds m;
 };
+// (Passed by the template: the explicit copy is no candidate then.)
+struct Explicit {
+    Explicit(Explicit&&) = default;
+    explicit Explicit(const Explicit&) = delete;
+    template <int = 0>
+    Explicit(const Explicit&);
+};
+// (Its own assignments are those it is given: the ones that are refused take a number.)
+template <int I>
+struct FromNumbers {
+    void operator=(int) requires(I == 1) = delete;
+    FromNumbers& operator=(long) requires(I == 2);
+};
 template <class T>
 struct Takes {
     Takes(T, int);
@@ -85,5 +98,8 @@ int run() {
     if (answers<Defaults<3>>() != 956) wrong |= 64;
     if (answers<NeverEnds>() != 803) wrong |= 128;
     if (answers<HoldsNeverEnds>() != 3) wrong |= 256;
+    if (answers<Explicit>() != 412) wrong |= 512;
+    if (!__is_convertible_to(Explicit&, Explicit)) wrong |= 1024;
+    if (answers<FromNumbers<0>>() != 1023) wrong |= 2048;
     return wrong;
 }

@@ -1624,6 +1624,11 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             ++s->copy_probe;
             OverloadResult made = resolve_constructor(s, to, &arg, 1, false, false);
             const DeclSyntax* chosen = made.kind == Overload::Chosen ? syntax_or_null(s, made.decl) : nullptr;
+            if (chosen != nullptr && (chosen->extra & kSyntaxDeleted) && made.decl != 0 && constructor_is_explicit(s, made.decl, made.inst) == 1) {
+                // (An explicit one is no candidate where an argument is passed: another constructor may take the object.)
+                made = resolve_constructor(s, to, &arg, 1, true, false);
+                chosen = made.kind == Overload::Chosen ? syntax_or_null(s, made.decl) : nullptr;
+            }
             if ((chosen != nullptr && (chosen->extra & kSyntaxDeleted)) || (made.kind == Overload::None && made.surely_none)) c.deleted_copy = true;
             // (A copy the class does not declare, deleted by the move it does: taken for an lvalue or a const object.)
             if (!c.deleted_copy && copy_never_made(s, arg, f.a, f.d, to)) c.deleted_copy = true;
@@ -6810,7 +6815,7 @@ static bool declares_assignment_from(Sema* s, QualType self, QualType param) {
     return false;
 }
 
-// Whether class `self` declares an "operator=" (no template) whose requires-clause does not hold: it is given none all the same, though
+// Whether class `self` declares a copy or move assignment whose requires-clause does not hold: it is given none all the same, though
 // that one takes nothing, "C& operator=(const C&) requires (N != 3);".
 static bool declares_refused_assignment(Sema* s, QualType self) {
     const Parser* p = s->p;
@@ -6823,7 +6828,14 @@ static bool declares_refused_assignment(Sema* s, QualType self) {
     const u32* found = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
-        if (d.scope == scope && d.kind == DeclKind::Function && !(d.flags & kDeclTemplated) && has_trailing_requires(s, x) && trailing_clause_holds(s, x, env) == 0) return true;
+        if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated) || !has_trailing_requires(s, x)) continue;
+        const QualType type = decl_type(s, x, env);
+        const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        if (ft.kind != TypeKind::Function || ft.c == 0) continue;
+        QualType taken = canonical(s, s->type_lists.data[ft.b]);
+        const Type tc = canonical_type(s, taken);
+        if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) taken = canonical(s, tc.a);
+        if ((taken & ~kQualMask) == (canonical(s, self) & ~kQualMask) && trailing_clause_holds(s, x, env) == 0) return true;
     }
     return false;
 }

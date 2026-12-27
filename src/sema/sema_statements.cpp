@@ -2288,7 +2288,7 @@ void check_constant_beside_float(BugWalk* w, u32 node) {
     for (u32 side = 0; side < 2; ++side) {
         const u32 other = unparenthesized(p, side == 0 ? first : last);
         const QualType to = side == 0 ? right.type : left.type;
-        if (other != 0 && floating_type(s, to) && written_here(p, p->nodes.data[other].tok)) check_constant_to_float(w, other, to);
+        if (other != 0 && floating_type(s, to) && own_code(p, p->nodes.data[other].tok)) check_constant_to_float(w, other, to);
     }
 }
 

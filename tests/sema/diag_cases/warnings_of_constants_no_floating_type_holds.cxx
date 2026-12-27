@@ -22,3 +22,5 @@ float g(float v, double d, int i) {
     return kMax;                                 // error
 }
 float minus_one(float x) { return x < -3 ? -1 : x + -2; }
+#define NO_FLOAT_HOLDS 0x7fffffff
+float above(float x) { return x > NO_FLOAT_HOLDS ? NO_FLOAT_HOLDS : x; } // error

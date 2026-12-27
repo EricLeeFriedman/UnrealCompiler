@@ -962,8 +962,6 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
     return true;
 }
 
-// In C a struct, union or enum declared inside a struct, and an enumerator, belong to the scope
-// around the outermost struct ("struct Hash { struct _ht { ... } *ht; };" then "struct _ht* e"):
 // "void C::f();" written in C itself, or "void N::g();" in namespace N, under the template head of the member if it has one.
 static void note_extra_qualification(Parser* p, u32 qualifier, u32 name_tok) {
     u32 scope = p->scopes.data[p->scope].kind == ScopeKind::Redirect ? p->scopes.data[p->scope].lexical : p->scope;
@@ -976,6 +974,8 @@ static void note_extra_qualification(Parser* p, u32 qualifier, u32 name_tok) {
     if (p->extra_qualified_count < 64) p->extra_qualified[p->extra_qualified_count++] = name_tok;
 }
 
+// In C a struct, union or enum declared inside a struct, and an enumerator, belong to the scope
+// around the outermost struct ("struct Hash { struct _ht { ... } *ht; };" then "struct _ht* e"):
 // they are declared there, beside any variable of the same name.
 static u32 c_tag_scope(const Parser* p, u32 scope) {
     if (!p->lang_c) return scope;
@@ -1711,7 +1711,6 @@ bool parse_pointer_operators(Parser* p, bool* any) {
         return true;
     }
 }
-
 
 // `first`: what the name's first type operator is: 0 none yet, 1 a parameter list, 2 another.
 bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) {

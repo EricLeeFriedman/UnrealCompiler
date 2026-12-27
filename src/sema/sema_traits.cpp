@@ -7391,7 +7391,7 @@ static bool class_has(Sema* s, QualType type, u32 wanted) {
     return c.kind == TypeKind::Record && class_facts(s, c.a, c.d, &facts, &why, 0) && (facts & wanted) != 0;
 }
 // Whether class `cls` or a part of it is copied, moved or assigned in ways of its own: by several move constructors (or move
-// assignments), by a private one that a friend may use, by several assignments for an object of one reference kind only, or by what a mutable
+// assignments), by several assignments for an object of one reference kind only, or by what a mutable
 // member declares.
 static bool unusual_copies(Sema* s, Entity cls, u32 depth) {
     const Parser* p = s->p;
@@ -7403,8 +7403,6 @@ static bool unusual_copies(Sema* s, Entity cls, u32 depth) {
     u32 copies[2] = {};       // of the constructors, then of the assignments
     u32 moves[2] = {};
     bool referenced = false;  // one of the assignments is for an lvalue only
-    MoveDeclared declared = {};
-    if (!move_declared(s, cls.decl, cls.inst, &declared) || declared.hidden_ctor || declared.hidden_assign) return true;
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& d = p->decls.data[c];
         if ((d.flags & kDeclFriend) || (d.name != kNameConstructor && d.name != kNameOperatorTok + static_cast<u32>(Tok::Equal))) continue;

@@ -3152,13 +3152,15 @@ static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) 
                     canonical_type(s, result).kind == TypeKind::Array && (canonical_type(s, result).flags & kTypeIncomplete)) {
                     // A static member array of unknown bound, "static const Ch emptyString[];",
                     // has the bound its definition outside the class gives it.
-                    u32 outside = sema_template_member_definition(s, decl);
+                    // (An instance's own, "template <> int S<int>::i[] = {1, 2};", before the template's.)
+                    u32 outside = inst != 0 ? sema_template_member_specialization(s, decl, inst) : 0;
+                    if (outside == 0) outside = sema_template_member_definition(s, decl);
                     const u32* latest = outside == 0 ? p->names.find((u64{d.scope} << 32) | d.name) : nullptr;
                     for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && outside == 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
                         const Decl& o = p->decls.data[x];
                         if (x != decl && o.kind == DeclKind::Var && o.scope == d.scope && o.parent != d.parent && o.init != 0 && !(o.flags & kDeclSpecialization)) outside = x;
                     }
-                    QualType defined = outside != 0 && p->decls.data[outside].init != 0 ? decl_type(s, outside, inst) : 0;
+                    QualType defined = outside != 0 ? decl_type(s, outside, inst) : 0;
                     if (defined != 0 && !is_unresolved(s, defined) && canonical_type(s, defined).kind == TypeKind::Array && !(canonical_type(s, defined).flags & kTypeIncomplete)) result = defined;
                 }
                 if (d.kind == DeclKind::Var && d.init == 0 && d.prev_named != 0 && result != 0 && !is_unresolved(s, result) &&

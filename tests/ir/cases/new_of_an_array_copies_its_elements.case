@@ -1,0 +1,50 @@
+// "new T[n]{t}" and an argument passed by value copy the object as "T x = t;" does: not where the copy is explicit, deleted or refused.
+struct Explicit {
+    Explicit();
+    explicit Explicit(const Explicit&);
+};
+struct ExplicitButMoves {
+    ExplicitButMoves();
+    explicit ExplicitButMoves(const ExplicitButMoves&);
+    ExplicitButMoves(ExplicitButMoves&&);
+};
+struct Moves {
+    Moves();
+    Moves(Moves&&);
+};
+template <int I>
+struct Refused {
+    Refused();
+    Refused(const Refused&)
+        requires(I == 1);
+};
+template <class T>
+struct Takes {
+    static void by_value(T);
+};
+template <class T>
+int answers() {
+    int bits = 0;
+    if constexpr (requires(T& t) { Takes<T>::by_value(static_cast<T&&>(t)); }) bits |= 1;
+    if constexpr (requires(T& t) { Takes<T>::by_value(static_cast<const T&&>(t)); }) bits |= 2;
+    if constexpr (requires { Takes<T>::by_value(T()); }) bits |= 4;
+    if constexpr (requires(T& t) { new T[1]{t}; }) bits |= 8;
+    if constexpr (requires(T& t) { new T[1]{static_cast<T&&>(t)}; }) bits |= 16;
+    if constexpr (requires(T& t) { new T[2]{t, T()}; }) bits |= 32;
+    if constexpr (requires { new T[2]{T()}; }) bits |= 64;
+    if constexpr (requires(T& t) { new T[]{t}; }) bits |= 128;
+    if constexpr (requires(T& t) { new T[2]{{}, {t}}; }) bits |= 256;
+    if constexpr (requires(T& t) { new T[1][1]{{t}}; }) bits |= 512;
+    return bits;
+}
+
+int run() {
+    int wrong = 0;
+    if (answers<Explicit>() != 68) wrong |= 1;
+    if (answers<ExplicitButMoves>() != 85) wrong |= 2;
+    if (answers<Moves>() != 85) wrong |= 4;
+    if (answers<Refused<0>>() != 68) wrong |= 8;
+    if (answers<Refused<1>>() != 1023) wrong |= 16;
+    if (answers<int>() != 1023) wrong |= 32;
+    return wrong;
+}

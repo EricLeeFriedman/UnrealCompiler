@@ -56,3 +56,16 @@ namespace ok_func { using P = int*; enum E { e }; void g(int* p, int i, double d
 namespace tmpl1 { struct U { int u; int v; }; template<class Z> U g(int* x) { return x; } } // error
 namespace ok_tmpl { struct A {}; struct B {}; template<class T> struct W { B m; bool v() const; const A* g() const { return v() ? &m : nullptr; } }; template<class T> int* h(T t) { return t; } template<class T> void k(T* p) { double d = *p; bool b = p; } }
 namespace ok_cmp2 { struct B { void f(); int m; }; struct D : B {}; void g(void (B::*a)(), void (D::*b)() noexcept, int B::*c, const int D::*d) { a == b; c == d; } }
+namespace par1 { struct T { operator int() const; }; void g(T x) { int* p(x); } } // error
+namespace par2 { struct T { operator int*() const; }; void g(T x) { new int(x); } } // error
+namespace par3 { struct W { int t; W() : t({}) {} }; } // error
+namespace ok_par { struct T { operator int*() const; explicit operator bool() const; }; struct W { int t; int* p; W(T x) : t(), p(x) {} }; void g(T x) { int* p(x); bool b(x); bool c{x}; new int*(x); new bool(x); } }
+namespace new1 { void g(int i) { new int&(i); } } // error
+namespace new2 { using R = int&&; void g() { new R(1); } } // error
+namespace ok_new { void g(int i) { new int*(&i); new const int(i); } }
+namespace mem1 { struct W { const int& t; W() : t(0) {} }; } // error
+namespace mem2 { struct W { const long& t; W(int& x) : t{x} {} }; } // error
+namespace ok_mem { struct W { const int& a; int& b; int&& c; const int& d; W(int& x, const int& y) : a(x), b(x), c(static_cast<int&&>(x)), d{y} {} }; }
+namespace sub4 { enum class S { a }; void g(S s, int* p) { s[p]; } } // error
+namespace sub5 { enum class S { a }; void g(S s, int* p) { p[s]; } } // error
+namespace ok_sub2 { enum E { e }; void g(E s, int* p) { p[s]; s[p]; } }

@@ -13390,6 +13390,12 @@ static Scalar scalar_kind(Typer* t, const Expr& operand) {
     return c.builtin == Builtin::NullPtr ? Scalar::Nullptr : Scalar::None;
 }
 
+// Whether `operand` is certainly of a number, an enumeration, a pointer or a pointer to a member.
+static bool number_or_pointer(Typer* t, const Expr& operand) {
+    if (scalar_kind(t, operand) != Scalar::None) return true;
+    return operand.type != 0 && !is_unresolved(t->s, operand.type) && canonical_type(t->s, operand.type).kind == TypeKind::Enum;
+}
+
 // A pointer type with no qualifiers at any level: what two compared or subtracted pointers must share.
 static QualType bare_type(Sema* s, QualType type, u32 depth) {
     const QualType plain = canonical(s, type) & ~kQualMask;
@@ -15827,8 +15833,12 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
     if (value.is_null && !(to_number && to.builtin == Builtin::Bool && from.kind == TypeKind::Builtin && from.builtin == Builtin::NullPtr && !direct && !p->lang_c)) return;
     // ("int j(a);" may use an explicit conversion function of a class, which "=" may not.)
     if (direct && from.kind == TypeKind::Record) {
+        // (Where the class converts to some number or pointer: an error only if certainly to none that makes this one.)
         Expr scalar = {};
-        if (class_scalar_conversion(s, value, true, &scalar) != 0) return;
+        if (class_scalar_conversion(s, value, true, &scalar) != 0) {
+            if (!p->lang_c && class_converts_to_no(s, value, type, true)) sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+            return;
+        }
     }
     // (A u8 string is char8_t from C++20 and char before it; the standard is not known here, so
     // "const char* p = u8\"x\";" is not called an error. Not a concatenation with another prefix's.)
@@ -20067,6 +20077,10 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         }
     }
     // ("new T(v)" and "new T{v}" of a number or a pointer: the value must convert.)
+    // ("new int&(x)": no reference is made by "new".)
+    if (typed_for_code(t) && type != 0 && !is_unresolved(s, type) && (canonical_type(s, type).kind == TypeKind::LValueRef || canonical_type(s, type).kind == TypeKind::RValueRef)) {
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NewReference);
+    }
     if (!array && (t->body_inst == 0 ? !t->judging && s->unevaluated == 0 : typed_for_code(t))) {
         for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {
             const Node init = s->p->nodes.data[child];
@@ -20793,7 +20807,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 const bool tied = canonical_type(s, object.type).kind != TypeKind::Vector && report_ambiguous_operand(t, n.tok, Tok::LSquare, pair, 2);
                 const int gives = tied ? -1 : class_operand_conversion(s, index, false, &converted, operand_wanted(s, Tok::LSquare, index, object, false));
                 Expr any = {};
-                if (gives == 0 && scalar_kind(t, object) != Scalar::None && class_operand_conversion(s, index, false, &any, OperandWanted{0, true, false}) == 0) report_subscript(t, n.tok);
+                if (gives == 0 && number_or_pointer(t, object) && class_operand_conversion(s, index, false, &any, OperandWanted{0, true, false}) == 0) report_subscript(t, n.tok);
                 if (gives != 1) return unknown();
                 index = converted;
             }
@@ -20813,7 +20827,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             const Type pc = canonical_type(s, decayed(s, object));
             if (pc.kind != TypeKind::Pointer || promoted(s, index) == Builtin::None || is_floating(promoted(s, index))) {
                 // ("p[1.5]", "p[q]", "n[n]": the built-in one takes a pointer to an object and an integer.)
-                if (scalar_kind(t, object) != Scalar::None && scalar_kind(t, index) != Scalar::None) report_subscript(t, n.tok);
+                if (number_or_pointer(t, object) && number_or_pointer(t, index)) report_subscript(t, n.tok);
                 return unknown();
             }
             const Scalar indexed = scalar_kind(t, object);
@@ -34526,6 +34540,25 @@ static void check_missing_noexcept(Sema* s, u32 decl) {
     }
 }
 
+// "S() : r(1) {}" and "r{x}" of a member that is a reference to a number: an error where it would be bound to a number made for
+// it, which is gone when the constructor returns.
+static void report_member_of_temporary(Typer* t, QualType type, u32 first) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    if ((c.kind != TypeKind::LValueRef && c.kind != TypeKind::RValueRef) || !typed_for_code(t)) return;
+    if (p->nodes.data[first].kind == NodeKind::InitList) first = p->nodes.data[first].first;
+    if (first == 0 || p->nodes.data[first].next != 0 || p->nodes.data[first].kind == NodeKind::InitList || p->nodes.data[first].kind == NodeKind::Designator) return;
+    const Type referred = canonical_type(s, c.a);
+    if (referred.kind != TypeKind::Enum && !(referred.kind == TypeKind::Builtin && is_arithmetic(referred))) return;
+    const Expr value = type_expr(t, first, 0);
+    if (value.type == 0 || is_unresolved(s, value.type) || value.is_list) return;
+    const Type from = canonical_type(s, value.type);
+    if (from.kind != TypeKind::Enum && !(from.kind == TypeKind::Builtin && is_arithmetic(from))) return;
+    const bool itself = value.category != kPrvalue && (canonical(s, value.type) & ~kQualMask) == (canonical(s, c.a) & ~kQualMask);
+    if (!itself) sema_report(s, p->nodes.data[first].tok, DiagSeverity::Error, DiagCode::MemberBoundToTemporary);
+}
+
 // "S() : p(1) {}": the one value in parentheses must convert to the member's number, enumeration or
 // pointer type.
 static void check_member_value(Sema* s, Typer* t, const Node& n, u32 inst) {
@@ -34535,6 +34568,7 @@ static void check_member_value(Sema* s, Typer* t, const Node& n, u32 inst) {
     const QualType type = decl_type(s, n.ref, inst);
     if (type == 0 || is_unresolved(s, type)) return;
     if (t->in_template) return;
+    report_member_of_temporary(t, type, n.first);
     if (!tok_is(s, n.extra, Tok::LParen)) {
         // ("c{x}" of a class without list constructors: a copy of x.)
         const u32 item = p->nodes.data[n.first].kind == NodeKind::InitList ? p->nodes.data[n.first].first : n.first;
@@ -34545,6 +34579,7 @@ static void check_member_value(Sema* s, Typer* t, const Node& n, u32 inst) {
         return;
     }
     if (p->nodes.data[n.first].next != 0) return report_several_values(s, t, type, n.first);
+    if (report_list_for_scalar(s, t, type, n.first)) return;
     report_invalid_conversion(s, t, type, n.first, true);
     // ("c(x)" from a "const C&" of a class that cannot be copied.)
     if (canonical_type(s, type).kind == TypeKind::Record) report_deleted_copy(t, n.tok, type, type_expr(t, n.first, 0));

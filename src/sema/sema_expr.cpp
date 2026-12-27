@@ -29610,7 +29610,8 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena) {
         const Decl& d = p->decls.data[fn];
         const char* operator_text = d.name >= kNameSpecial ? operator_name_text(d.name) : nullptr;
         const bool structor = d.name == kNameConstructor || d.name == kNameDestructor;
-        if (d.name == 0 || (d.name >= kNameSpecial && operator_text == nullptr && !structor) || (d.flags & (kDeclSpecialization | kDeclLambda | kDeclLocal))) {
+        const bool conversion = d.name == kNameConversion;
+        if (d.name == 0 || (d.name >= kNameSpecial && operator_text == nullptr && !structor && !conversion) || (d.flags & (kDeclSpecialization | kDeclLambda | kDeclLocal))) {
             arena_reset_to(arena, start);
             return Str{};
         }
@@ -29635,6 +29636,11 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena) {
         } else if (operator_text != nullptr) {
             put(str_lit("operator"));
             put(str_from_cstr(operator_text));
+        } else if (conversion) {
+            const QualType converted = conversion_target(s, fn, inst);
+            put(str_lit("operator "));
+            ok = ok && converted != 0 && !is_unresolved(s, converted);
+            if (ok) put_type(canonical(s, converted));
         } else {
             put(ident_text(s, d.name));
         }
@@ -29742,8 +29748,15 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena) {
     for (u32 i = 0; ok && i < auto_count; ++i) {
         put(str_lit(any ? ", " : " ["));
         any = true;
-        put(ident_text(s, p->decls.data[autos[i]].name));
-        put(str_lit(":auto = "));
+        if (p->decls.data[autos[i]].name != 0) {
+            put(ident_text(s, p->decls.data[autos[i]].name));
+            put(str_lit(":auto = "));
+        } else {
+            // (One with no name is called after its place among the template's parameters.)
+            char invented[24] = {};
+            const int length = __builtin_snprintf(invented, sizeof(invented), "auto:%u = ", own_count + i + 1);
+            put(Str{invented, static_cast<u32>(length)});
+        }
         if (p->decls.data[autos[i]].flags & kDeclPack) {
             ok = t->auto_pack == autos[i] && stars[i] == 0;
             put(str_lit("<"));

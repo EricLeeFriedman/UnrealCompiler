@@ -12707,7 +12707,7 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
     if (tc.kind == TypeKind::Enum && v.object == 0 && !function_address_value(s, v)) {
         // To an enumeration: to its underlying type first, "(C)300" of an "enum class C : unsigned char" is 44.
         const u32 def = enum_definition_in(s, tc.a, tc.d);
-        const QualType held = decl_type(s, def != 0 ? def : tc.a, tc.d);
+        const QualType held = enum_number_type(s, def != 0 ? def : tc.a, tc.d);
         if (held != 0 && !is_unresolved(s, held)) {
             const Value number = convert_to(s, v, held, &ok);
             if (!ok) return fail(e, Why::Constant);
@@ -13940,8 +13940,8 @@ static bool enumerator_bits(Sema* s, u32 decl, u32 parent, u32 inst, Why* why) {
     return true;
 }
 
-// Whether one of the values written in the enumeration `decl` may be one an int does not hold, by what is written there: a long number, one
-// said to be unsigned or long, "~", "<<", or a name, which can stand for any value ("enum { value = N }"). (Most enumerations
+// Whether one of the values written in the enumeration `decl` may be negative or one an int does not hold, by what is written there: a long number, one
+// said to be unsigned or long, a character, "-", "~", "<<", or a name, which can stand for any value ("enum { value = N }"). (Most enumerations
 // have none, and their values are then not worked out only for their type.)
 static bool enum_may_be_wide(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -13954,7 +13954,7 @@ static bool enum_may_be_wide(Sema* s, u32 decl) {
         if (at.kind == Tok::Semi) break;
         if (at.kind == Tok::LBrace) ++depth;
         if (at.kind == Tok::RBrace && (depth == 0 || --depth == 0)) break;
-        if (at.kind == Tok::Tilde || at.kind == Tok::LessLess) wide = true;
+        if (at.kind == Tok::Tilde || at.kind == Tok::LessLess || at.kind == Tok::Minus || at.kind == Tok::CharConstant) wide = true;
         // (An enumerator's own name comes after "{" or ",": of the names there in a value, "A<T, U>::value", one comes before.)
         if (at.kind == Tok::Identifier && depth != 0 && !tok_is(s, t - 1, Tok::LBrace) && !tok_is(s, t - 1, Tok::Comma)) wide = true;
         if (at.kind != Tok::Number) continue;
@@ -13971,38 +13971,44 @@ static bool enum_may_be_wide(Sema* s, u32 decl) {
 }  // namespace
 
 // The type of the enumeration `decl` in the instance `inst` of a template, which has none written. For Microsoft's every such
-// enumeration is int; clang gives that to the ones outside templates, and to these the type their values need: more
-// than 32 bits where a value has them, and fewer under "__attribute__((packed))", which it reads here alone. (An enumeration whose values
-// an int holds is unsigned to `__underlying_type` where none is negative, and still an int as a number: `as_told` asks for the former.)
-QualType instance_enum_type(Sema* s, u32 decl, u32 inst, bool as_told) {
+// enumeration is int; clang gives that to the ones outside templates, and to these the type their values need: unsigned where none is
+// negative, more than 32 bits where a value has them, and fewer under "__attribute__((packed))", which it reads here alone. (What it is as
+// a number is int all the same where an int holds the values: enum_number_type.)
+QualType instance_enum_type(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
-    const QualType usual = type_builtin(s, Builtin::Int);
     const bool packed = says_packed(s, decl);
-    if (!packed && !as_told && !enum_may_be_wide(s, decl)) return usual;
+    if (!packed && !enum_may_be_wide(s, decl)) {
+        info_of(s, decl, inst)->facts |= kFactSignedNumbers;
+        return type_builtin(s, Builtin::UInt);
+    }
     u32 negative = 0;  // the bits the values need, those below zero with their sign
     u32 positive = 1;
     for (u32 one = p->decls.data[decl].first_child; one != 0; one = p->decls.data[one].next) {
         if (p->decls.data[one].kind != DeclKind::Enumerator) continue;
         Why why = Why::None;
-        if (!enumerator_bits(s, one, decl, inst, &why)) return packed ? type_unresolved(s, why, p->decls.data[one].tok) : usual;
+        if (!enumerator_bits(s, one, decl, inst, &why)) return packed ? type_unresolved(s, why, p->decls.data[one].tok) : type_builtin(s, Builtin::Int);
         const DeclInfo* info = info_of(s, one, inst);
         const bool below = !(info->facts & kFactUnsignedValue) && static_cast<i64>(info->value) < 0;
         const u32 bits = 64 - static_cast<u32>(std::countl_zero(below ? ~info->value : info->value)) + (below ? 1 : 0);
         if (below) negative = max_of(negative, bits);
         else positive = max_of(positive, bits);
     }
-    Builtin made = Builtin::LongLong;
     if (negative != 0) {
         const u32 needed = max_of(negative, positive + 1);
-        if (needed <= 32) made = !packed || needed > 16 ? Builtin::Int : needed <= 8 ? Builtin::SChar : Builtin::Short;
-    } else if (packed && positive <= 16) {
-        made = positive <= 8 ? Builtin::UChar : Builtin::UShort;
-    } else if (positive <= 32) {
-        made = as_told || positive == 32 ? Builtin::UInt : Builtin::Int;
-    } else if (as_told || positive == 64) {
-        made = Builtin::ULongLong;
+        if (needed > 32) return type_builtin(s, Builtin::LongLong);
+        return type_builtin(s, !packed || needed > 16 ? Builtin::Int : needed <= 8 ? Builtin::SChar : Builtin::Short);
     }
-    return type_builtin(s, made);
+    if (packed && positive <= 16) return type_builtin(s, positive <= 8 ? Builtin::UChar : Builtin::UShort);
+    if (positive != 32 && positive != 64) info_of(s, decl, inst)->facts |= kFactSignedNumbers;
+    return type_builtin(s, positive <= 32 ? Builtin::UInt : Builtin::ULongLong);
+}
+
+// The type that a number of the enumeration `decl` is of before it is promoted: its own, but for one of an unsigned type that got it by its
+// values and whose values the signed one holds.
+QualType enum_number_type(Sema* s, u32 decl, u32 inst) {
+    const QualType own = decl_type(s, decl, inst);
+    if (inst == 0 || own == 0 || is_unresolved(s, own) || !(info_of(s, decl, inst)->facts & kFactSignedNumbers)) return own;
+    return type_builtin(s, builtin_size(canonical_type(s, own).builtin) == 8 ? Builtin::LongLong : Builtin::Int);
 }
 
 namespace {
@@ -14023,7 +14029,7 @@ bool enumerator_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
         *out = make_value(bits, fits || bits <= 0xffffffffu ? 32 : 64, !fits && (is_unsigned || bits <= 0xffffffffu));
         return true;
     }
-    QualType under = in_enum ? decl_type(s, parent, inst) : type_builtin(s, Builtin::Int);
+    QualType under = in_enum ? enum_number_type(s, parent, inst) : type_builtin(s, Builtin::Int);
     if (under == 0 || is_unresolved(s, under)) {
         *why = under != 0 ? unresolved_why(s, under) : Why::Syntax;
         return false;

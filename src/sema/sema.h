@@ -371,6 +371,7 @@ enum : u8 {
     kFactOverrideUnknown = 1 << 3,  // Function: what it overrides could not be decided
     kFactAlignUnknown = 1 << 4,     // Field: it has an alignas that could not be evaluated: `why`
     kFactUnsignedValue = 1 << 5,    // Enumerator: `value` is not negative, whatever its highest bit
+    kFactSignedNumbers = 1 << 6,    // Enum: of an unsigned type, but its numbers are of the signed one, which holds its values: enum_number_type
 };
 
 // What sema knows about a declaration, or about a declaration in an instance.

@@ -1167,7 +1167,7 @@ Builtin promoted(Sema* s, const Expr& e) {
     if (c.kind == TypeKind::Enum) {
         if (is_scoped_enum(s, c)) return Builtin::None;
         u32 def = enum_definition_in(s, c.a, c.d);
-        QualType under = expr_decl_type(s, def != 0 ? def : c.a, c.d);
+        QualType under = c.d == 0 ? decl_type_written(s, def != 0 ? def : c.a) : enum_number_type(s, def != 0 ? def : c.a, c.d);
         if (under == 0 || is_unresolved(s, under)) return Builtin::None;
         c = canonical_type(s, under);
     }
@@ -10927,7 +10927,7 @@ static int operand_conversion(Sema* s, const Expr& from, QualType param) {
     if (fc.kind == TypeKind::Enum) {
         u32 def = enum_definition_in(s, fc.a, fc.d);
         QualType under = decl_type(s, def != 0 ? def : fc.a, fc.d);
-        if (under != 0 && !is_unresolved(s, under) && (canonical(s, under) & ~kQualMask) == to) return 1;
+        if (under != 0 && !is_unresolved(s, under) && (canonical(s, under) & ~kQualMask) == to && enum_type_is_fixed(s, def != 0 ? def : fc.a, fc.d)) return 1;
     }
     const Type tc = canonical_type(s, to);
     Expr plain = from;
@@ -20896,7 +20896,10 @@ static int scalar_from(Typer* t, const Expr& from, u32 node, QualType to, bool b
     const int converts = expr_converts(s, from, to);
     if (converts <= 0 || !braces || tc.kind != TypeKind::Builtin || tc.builtin == Builtin::NullPtr) return converts;
     if (fc.kind == TypeKind::Enum) {
-        const QualType underlying = decl_type(s, fc.a, fc.d);
+        // (Its promotion is no narrowing.)
+        const u32 def = enum_definition_in(s, fc.a, fc.d);
+        const QualType number = enum_number_type(s, def != 0 ? def : fc.a, fc.d);
+        const QualType underlying = number == (canonical(s, to) & ~kQualMask) ? number : decl_type(s, def != 0 ? def : fc.a, fc.d);
         return underlying != 0 && !is_unresolved(s, underlying) ? item_converts_to_number(t, node, underlying, to) : -1;
     }
     // (A pointer made a bool narrows.)

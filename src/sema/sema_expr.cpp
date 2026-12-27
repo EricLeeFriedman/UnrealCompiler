@@ -6653,6 +6653,11 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         report_missing_namespace_member(t, n);
         return unknown();
     }
+    const DeclKind kind_named = t->s->p->decls.data[decl].kind;
+    if (kind_named == DeclKind::Namespace || kind_named == DeclKind::NamespaceAlias) {
+        if (!t->in_template && !t->judging && t->body_inst == 0) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::NamespaceAsValue);
+        return unknown();
+    }
     // (A function by name may be one of several: the one a call chooses is reported there.)
     u32 alone[8] = {};
     u32 overloads = 0;
@@ -13403,14 +13408,15 @@ static QualType bare_type(Sema* s, QualType type, u32 depth) {
     if (depth > 8) return plain;
     if (c.kind == TypeKind::Array) return type_pointer(s, bare_type(s, c.a, depth + 1));
     if (c.kind == TypeKind::Pointer) return type_pointer(s, bare_type(s, c.a, depth + 1));
+    if (c.kind == TypeKind::MemberPointer) return type_member_pointer(s, bare_type(s, c.a, depth + 1), c.b);
     if (c.kind == TypeKind::Function) return type_without_noexcept(s, plain);
     return plain;
 }
 
 // Whether two pointers, or two pointers to members, may be compared: of one type but for qualifiers, or of a class and its base.
 static bool pointers_meet(Sema* s, QualType a, QualType b) {
-    const QualType one = bare_type(s, type_without_noexcept(s, a), 0);
-    const QualType two = bare_type(s, type_without_noexcept(s, b), 0);
+    const QualType one = bare_type(s, a, 0);
+    const QualType two = bare_type(s, b, 0);
     if (one == two) return true;
     const Type x = canonical_type(s, one);
     const Type y = canonical_type(s, two);
@@ -13419,6 +13425,8 @@ static bool pointers_meet(Sema* s, QualType a, QualType b) {
     if (x.kind == TypeKind::MemberPointer && bare_type(s, x.a, 0) != bare_type(s, y.a, 0)) return false;
     const QualType left = x.kind == TypeKind::Pointer ? x.a : x.b;
     const QualType right = x.kind == TypeKind::Pointer ? y.a : y.b;
+    // (Two pointers to functions that are not one type but for "noexcept".)
+    if (canonical_type(s, left).kind == TypeKind::Function) return false;
     const Type l = canonical_type(s, left);
     const Type r = canonical_type(s, right);
     if (l.kind != TypeKind::Record || r.kind != TypeKind::Record) return false;
@@ -17326,7 +17334,7 @@ static void check_other_kind(Sema* s, u32 decl) {
     if ((home.flags & kScopeTemplated) || declarator_is_qualified(s, d)) return;
     if (home.kind == ScopeKind::Class) {
         const u32 owner = home.owner;
-        if ((d.kind == DeclKind::Var || d.kind == DeclKind::Typedef) && owner != 0 && p->decls.data[owner].name == d.name) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNamedAsItsClass);
+        if ((d.kind == DeclKind::Var || d.kind == DeclKind::Typedef || d.kind == DeclKind::Class || d.kind == DeclKind::Enum) && owner != 0 && p->decls.data[owner].name == d.name) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNamedAsItsClass);
         return;
     }
     if (home.kind != ScopeKind::Namespace) return;
@@ -17350,6 +17358,137 @@ static bool is_plain_alias(Sema* s, const Decl& d) {
         if ((t.kind == Tok::Identifier && t.reserved == 0) || t.kind == Tok::LParen || t.kind == Tok::Less) return false;
     }
     return false;
+}
+
+// Whether the token `tok` is in the block of a "__try".
+static bool inside_seh_try(Sema* s, u32 tok) {
+    for (u32 t = tok, depth = 0; t > 0; --t) {
+        if (tok_is(s, t, Tok::RBrace)) ++depth;
+        if (!tok_is(s, t, Tok::LBrace)) continue;
+        if (depth != 0) --depth;
+        else if (kw_at(s, t - 1) == Kw::seh_try) return true;
+    }
+    return false;
+}
+
+// Forms that are wrong however their names are declared: "new auto ({1, 2})", "auto f() -> enum { a };", a template template
+// parameter with no parameters of its own, "template <> friend", and a friend declaration that has attributes and no body.
+static void check_written_forms(Sema* s) {
+    const Parser* p = s->p;
+    if (p->lang_c) return;
+    u32 end = p->toks.count;
+    for (u32 i = 0; i < p->diags.count; ++i) end = p->diags.data[i].tok < end ? p->diags.data[i].tok : end;
+    u32 near = 0;
+    for (u32 t = checks_begin_tokens(s); t + 1 < end; ++t) {
+        const Kw kw = kw_at(s, t);
+        if (kw == Kw::seh_leave && !inside_seh_try(s, t)) {
+            sema_report(s, t, DiagSeverity::Error, DiagCode::LeaveOutsideTry);
+            continue;
+        }
+        if (t + 4 >= end) continue;
+        // ("typedef int A; struct A a;": "struct" names a class, never a typedef. In C the two are apart.)
+        if ((kw == Kw::struct_ || kw == Kw::class_ || kw == Kw::union_) && tok_at(s, t + 1).kind == Tok::Identifier && (tok_at(s, t + 2).kind == Tok::Identifier || tok_is(s, t + 2, Tok::Star) || tok_is(s, t + 2, Tok::Amp))) {
+            const u32 found = p->tok_ref.data[t + 1];
+            if (found != 0 && found < p->decls.count && p->decls.data[found].kind == DeclKind::Typedef && !(p->decls.data[found].flags & (kDeclHidden | kDeclTemplated | kDeclDependent | kDeclTypedefName))) {
+                const QualType named = decl_type(s, found, 0);
+                const bool itself = named != 0 && !is_unresolved(s, named) && canonical_type(s, named).kind == TypeKind::Record && p->decls.data[canonical_type(s, named).a].name == p->decls.data[found].name;
+                if (!itself) {
+                    sema_report(s, t + 1, DiagSeverity::Error, DiagCode::TypedefAsTag);
+                    continue;
+                }
+            }
+        }
+        u32 at = 0;
+        DiagCode code = DiagCode::NewAutoList;
+        if (kw == Kw::new_ && kw_at(s, t + 1) == Kw::auto_ && tok_is(s, t + 2, Tok::LParen) && tok_is(s, t + 3, Tok::LBrace)) {
+            at = t + 3;
+        } else if (tok_is(s, t, Tok::Arrow) && kw_at(s, t + 1) == Kw::enum_ && tok_is(s, t + 2, Tok::LBrace)) {
+            at = t + 1;
+            code = DiagCode::EnumNotDefinedHere;
+        } else if ((kw == Kw::bool_ && (kw_at(s, t + 1) == Kw::signed_ || kw_at(s, t + 1) == Kw::unsigned_)) || ((kw == Kw::signed_ || kw == Kw::unsigned_) && kw_at(s, t + 1) == Kw::bool_)) {
+            at = t + 1;
+            code = DiagCode::BoolSigned;
+        } else if (tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare) && tok_at(s, t + 2).kind == Tok::Identifier && str_eq(ident_text(s, tok_at(s, t + 2).ident), str_lit("noreturn")) && tok_is(s, t + 3, Tok::LParen)) {
+            at = t + 3;
+            code = DiagCode::AttributeArgumentCount;
+        } else if (kw == Kw::template_ && tok_is(s, t + 1, Tok::Less) && kw_at(s, t + 2) == Kw::template_ && tok_is(s, t + 3, Tok::Less) && tok_is(s, t + 4, Tok::Greater)) {
+            at = t + 4;
+            code = DiagCode::TemplateTemplateWithoutParams;
+        } else if (kw == Kw::friend_ && t >= 3 && tok_is(s, t - 1, Tok::Greater) && tok_is(s, t - 2, Tok::Less) && kw_at(s, t - 3) == Kw::template_) {
+            at = t;
+            code = DiagCode::SpecializationInFriend;
+        }
+        if (at == 0 || (s->options.source_files_only && pp_in_system_header(p->pp, p->toks.data[at].loc, &near))) continue;
+        sema_report(s, at, DiagSeverity::Error, code);
+    }
+}
+
+// "const int : 0;", "inline struct S {};", "int & &&r = x;", "template <class T> friend void f<T>(T) {}" and "auto a = a;".
+static void check_declaration_form(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || (d.flags & kDeclHidden) || d.tok < 2) return;
+    if (d.kind == DeclKind::AliasTemplate && tok_is(s, d.tok + 1, Tok::Equal)) {
+        const Kw tag = kw_at(s, d.tok + 2);
+        const u32 open = d.tok + 3 + (tok_at(s, d.tok + 3).kind == Tok::Identifier);
+        if ((tag == Kw::struct_ || tag == Kw::class_ || tag == Kw::union_) && tok_is(s, open, Tok::LBrace)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TypeDefinedInAlias);
+        return;
+    }
+    if (d.kind == DeclKind::Field && d.name == 0) {
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x != nullptr && x->extra != 0 && (has_specifier(s, decl, Kw::const_) || has_specifier(s, decl, Kw::volatile_))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::QualifiedUnnamedBitField);
+        return;
+    }
+    if ((d.kind == DeclKind::Class || d.kind == DeclKind::Enum) && (d.flags & kDeclDefinition) && kw_at(s, d.tok - 2) == Kw::inline_) {
+        // (With no declarator after the body.)
+        u32 open = d.tok;
+        while (open < p->toks.count && !tok_is(s, open, Tok::LBrace) && !tok_is(s, open, Tok::Semi)) ++open;
+        if (open < p->toks.count && tok_is(s, open, Tok::LBrace) && tok_is(s, skip_group(s, open, p->toks.count), Tok::Semi)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InlineNotOnFunction);
+        return;
+    }
+    const auto ampersand = [&](u32 t) { return tok_is(s, t, Tok::Amp) || tok_is(s, t, Tok::AmpAmp); };
+    if ((d.kind == DeclKind::Var || d.kind == DeclKind::Param || d.kind == DeclKind::Field) && d.name != 0 && ampersand(d.tok - 1) && ampersand(d.tok - 2)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ReferenceToReference);
+        return;
+    }
+    if (d.kind == DeclKind::Function && d.name != 0 && d.name < kNameSpecial && (d.flags & kDeclFriend) && (d.flags & kDeclDefinition) && tok_at(s, d.tok).kind == Tok::Identifier && tok_is(s, d.tok + 1, Tok::Less)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializationInFriend);
+        return;
+    }
+    if (d.kind == DeclKind::Var && d.init != 0 && (kw_at(s, d.tok - 1) == Kw::auto_ || ((tok_is(s, d.tok - 1, Tok::Star) || ampersand(d.tok - 1)) && kw_at(s, d.tok - 2) == Kw::auto_)) &&
+        tok_is(s, d.tok + 1, Tok::Equal) && tok_is(s, d.tok + 3, Tok::Semi) && tok_at(s, d.tok + 2).kind == Tok::Identifier && tok_at(s, d.tok + 2).ident == tok_at(s, d.tok).ident) {
+        sema_report(s, d.tok + 2, DiagSeverity::Error, DiagCode::AutoInOwnInitializer);
+    }
+}
+
+// A "goto" to a label in a "try" block or a handler it is not in: no jump enters one.
+static void check_jumps_into_try(Sema* s, u32 body, const u32* gotos, u32 goto_count, const u32* labels, u32 label_count) {
+    const u32 first = s->p->nodes.data[body].tok;
+    for (u32 g = 0; g < goto_count; ++g) {
+        u32 label = 0;
+        for (u32 l = 0; l < label_count && label == 0; ++l) label = tok_at(s, labels[l]).ident == tok_at(s, gotos[g]).ident ? labels[l] : 0;
+        for (u32 t = label, depth = 0; label != 0 && t > first; --t) {
+            if (tok_is(s, t, Tok::RBrace)) ++depth;
+            if (!tok_is(s, t, Tok::LBrace)) continue;
+            if (depth != 0) {
+                --depth;
+                continue;
+            }
+            bool guarded = kw_at(s, t - 1) == Kw::try_;
+            if (!guarded && tok_is(s, t - 1, Tok::RParen)) {
+                u32 open = t - 1;
+                for (u32 parens = 0; open > first; --open) {
+                    if (tok_is(s, open, Tok::RParen)) ++parens;
+                    if (tok_is(s, open, Tok::LParen) && --parens == 0) break;
+                }
+                guarded = kw_at(s, open - 1) == Kw::catch_;
+            }
+            if (guarded && (gotos[g] < t || gotos[g] >= skip_group(s, t, s->p->toks.count))) {
+                sema_report(s, gotos[g], DiagSeverity::Error, DiagCode::JumpIntoHandler);
+                break;
+            }
+        }
+    }
 }
 
 static void check_redefinition(Sema* s, u32 decl) {
@@ -27273,6 +27412,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
     r.kind = Overload::Unknown;
     bool elements = false;
     bool array = false;
+    bool read_as = false;  // "R(x)" of a reference type R and an object x: where no constructor makes an object of x, it is read as one
     u32 init = n.kind == NodeKind::New ? 0 : node;
     if (n.kind == NodeKind::New) {
         // The pointee, with what follows the type: "(a, b)", "{a, b}" or nothing.
@@ -27295,9 +27435,11 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         if (only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList) {
             Expr inner = type_expr(t, only, 0);
             if (inner.type != 0 && inner.category == kPrvalue && (canonical(s, inner.type) & ~kQualMask) == (type & ~kQualMask)) return Str{};
+            read_as = made.category != kPrvalue && inner.category != kPrvalue;
         }
         r = constructor_for(t, type, node, false, 0);
     }
+    if (read_as && r.surely_none) return Str{};
     // (Not "new T[2]{a, b}", whose braces are the elements'.)
     if (!elements) report_no_constructor(s, t, n.tok, r);
     if (r.kind == Overload::None) return Str{};
@@ -32442,6 +32584,7 @@ static void check_function_statements(Sema* s, u32 decl) {
         for (u32 l = 0; l < c.label_count && !found; ++l) found = tok_at(s, c.labels[l]).ident == tok_at(s, c.gotos[g]).ident;
         if (!found) sema_report(s, c.gotos[g], DiagSeverity::Error, DiagCode::UndeclaredLabel);
     }
+    if (!p->lang_c && !c.local_labels) check_jumps_into_try(s, d.init, c.gotos, c.goto_count, c.labels, c.label_count);
     // -Wunused-label: a label no goto names (and no attribute, no computed goto, no "&&label").
     if ((s->options.warnings & kWarnUnusedLabel) && !c.computed_goto && !c.local_labels && !decl_is_dependent(s, decl)) {
         for (u32 l = 0; l < c.label_count; ++l) {
@@ -35552,6 +35695,12 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
             sema_report(s, tok, DiagSeverity::Warning, type_alias ? DiagCode::TypedefNoName : DiagCode::NothingDeclared);
         }
     }
+    if (s->options.warnings_more & kMoreUnqualifiedFriend) {
+        for (u32 k = 0; k < p->unqualified_friend_count; ++k) sema_report(s, p->unqualified_friends[k], DiagSeverity::Warning, DiagCode::UnqualifiedFriend);
+    }
+    if (s->options.warnings_more & kMoreExportedDeclaration) {
+        for (u32 k = 0; k < p->exported_declaration_count; ++k) sema_report(s, p->exported_declarations[k], DiagSeverity::Warning, DiagCode::ExportedDeclaration);
+    }
     if (s->options.warnings_more & kMoreUnknownAttributes) {
         for (u32 k = 0; k < p->unknown_attribute_count; ++k) {
             const u32 tok = p->unknown_attributes[k];
@@ -35605,6 +35754,8 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_declaration_forms(s, decl);
     for (u32 decl : checked.decls) check_redefinition(s, decl);
     for (u32 decl : checked.decls) check_other_kind(s, decl);
+    for (u32 decl : checked.decls) check_declaration_form(s, decl);
+    check_written_forms(s);
     for (u32 decl : checked.decls) check_missing_noexcept(s, decl);
     check_declared(s);
     check_trait_operands(s);

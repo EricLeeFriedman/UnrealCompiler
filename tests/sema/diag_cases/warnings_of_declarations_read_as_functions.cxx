@@ -2,6 +2,7 @@
 struct S { S(); S(int); };
 struct T {};
 template<class U> void in_template() { U u(); }  // error
+template<class U> void also_in_template() { void helper(); }
 S outside();
 struct M { S member(); void body() { S inside(); } };  // error
 void free_function(int n) {

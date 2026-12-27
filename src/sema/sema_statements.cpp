@@ -3540,7 +3540,8 @@ void check_vexing_parse(Sema* s, u32 decl) {
     const u32 count = p->toks.count;
     u32 tok = d.tok + 1;
     if (d.tok >= count || tok + 1 >= count || !tok_is(s, d.tok, Tok::Identifier) || !tok_is(s, tok, Tok::LParen)) return;
-    if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::static_)) return;
+    // ("void f();" is no variable, also where the type of a template's is not looked at.)
+    if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::static_) || kw_at(s, d.tok - 1) == Kw::void_) return;
     const u32 end = skip_group(s, tok, count);
     // (A trailing type, "noexcept" or "const" can only be a function's.)
     if (end >= count || (!tok_is(s, end, Tok::Semi) && !tok_is(s, end, Tok::Comma))) return;

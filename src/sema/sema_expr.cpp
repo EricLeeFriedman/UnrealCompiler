@@ -33636,6 +33636,8 @@ static void check_instance_names(Sema* s, Typer* t, u32 body) {
             const u32 name = kw_at(s, at + 1) == Kw::template_ ? at + 2 : at + 1;
             const PpToken& member = tok_at(s, name);
             if (member.kind != Tok::Identifier || member.reserved != 0) break;
+            // ("base::base": the constructors, whatever "base" is another name of.)
+            if (tok_at(s, at - 1).kind == Tok::Identifier && tok_at(s, at - 1).ident == member.ident) break;
             QualType type = 0;
             bool is_namespace = false;
             Why why = Why::None;

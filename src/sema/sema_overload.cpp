@@ -6810,6 +6810,24 @@ static bool declares_assignment_from(Sema* s, QualType self, QualType param) {
     return false;
 }
 
+// Whether class `self` declares an "operator=" (no template) whose requires-clause does not hold: it is given none all the same, though
+// that one takes nothing, "C& operator=(const C&) requires (N != 3);".
+static bool declares_refused_assignment(Sema* s, QualType self) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, self);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why) || p->decls.data[def].own_scope == 0) return false;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* found = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Equal)));
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope == scope && d.kind == DeclKind::Function && !(d.flags & kDeclTemplated) && has_trailing_requires(s, x) && trailing_clause_holds(s, x, env) == 0) return true;
+    }
+    return false;
+}
+
 // "a = b" of a class that declares operator= but not its copy or move assignment, or none where a base does: what is weighed
 // is what the class declares and the assignments it is given, a base's being hidden by those, [class.copy.assign]. `*told`
 // is Nothing for any other class, and where that is not told. `operands[0]` is of the class.
@@ -6826,6 +6844,12 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     bool templates = false;
     BroughtBases brought = {};
     const bool list = operands[1].is_list && !outside;
+    if (c.kind == TypeKind::Record && !operands[1].is_list && operands[1].type != 0 && !is_unresolved(s, operands[1].type) && operands[1].address_set == 0 && declares_refused_assignment(s, self) &&
+        resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false).kind == Overload::None) {
+        out.kind = Overload::None;
+        *told = AssignmentTold::Refusal;
+        return out;
+    }
     if (c.kind != TypeKind::Record || (!list && (operands[1].type == 0 || is_unresolved(s, operands[1].type) || operands[1].is_list)) || operands[1].address_set != 0 ||
         (qt_quals(canonical(s, operands[0].type)) & kQualVolatile) || !weighs_given_assignments(s, self, &can_move, &templates, &brought)) {
         return out;

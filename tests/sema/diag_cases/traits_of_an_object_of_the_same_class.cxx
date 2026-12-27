@@ -105,3 +105,41 @@ struct MadeByTemplate {
 };
 int a9_0 = is<__is_constructible(MadeByTemplate, MadeByTemplate)>();
 int a9_1 = is<!__is_trivially_constructible(MadeByTemplate, MadeByTemplate)>();
+
+// A copy assignment whose requires-clause does not hold takes nothing, and leaves the class none it is given.
+template <int N> struct Refuses {
+    Refuses& operator=(const Refuses&) requires(N != 3);
+    Refuses& operator=(Refuses&&) requires(N == 4) = delete;
+};
+template <class T> concept assigns = requires(T& a, const T& b) { a = b; };
+template <class T> void refused_assignments() {
+    static_assert(__is_assignable(Refuses<sizeof(T)>&, Refuses<sizeof(T)>));
+    static_assert(assigns<Refuses<sizeof(T)>>);
+    static_assert(!__is_assignable(Refuses<sizeof(T) + 2>&, Refuses<sizeof(T) + 2>));
+    static_assert(!__is_assignable(Refuses<sizeof(T) + 2>&, const Refuses<sizeof(T) + 2>&));
+    static_assert(!__is_trivially_assignable(Refuses<sizeof(T) + 2>&, Refuses<sizeof(T) + 2>));
+    static_assert(!assigns<Refuses<sizeof(T) + 2>>);
+    static_assert(!__is_assignable(Refuses<sizeof(T) + 3>&, Refuses<sizeof(T) + 3>));
+    static_assert(assigns<Refuses<sizeof(T) + 3>>);
+}
+template void refused_assignments<char>();
+
+// "base::base" names the constructors, whatever "base" is another name of.
+template <class T> void inherits_by_a_typedef() {
+    struct Base { Base(int); };
+    class Local : public Refuses<sizeof(T)> {
+        using base = Refuses<sizeof(T)>;
+
+    public:
+        using base::base;
+        using base::operator=;
+    };
+    class Other : public Base {
+        using base = Base;
+
+    public:
+        using base::base;
+    };
+    Other other(1);
+}
+template void inherits_by_a_typedef<char>();

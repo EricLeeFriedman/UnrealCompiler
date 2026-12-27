@@ -8755,6 +8755,12 @@ u32 sema_friend_template_definition(Sema* s, u32 fn, u32 inst, u32* out) {
     return 0;
 }
 
+// Whether the template of instance `inst` has any specialization.
+bool template_has_specializations(Sema* s, u32 inst) {
+    const TemplateInfo* ti = info_or_null(s, s->insts.data[inst].tmpl);
+    return ti != nullptr && ti->first_spec != 0;
+}
+
 // The explicit specialization ("template <> struct A<int>") that declares an instance, or 0:
 // clang prints such an instance's arguments the way that declaration writes them.
 u32 explicit_specialization_of(Sema* s, u32 inst) {
@@ -11185,6 +11191,66 @@ static void check_partial_defined_again(Sema* s, u32 decl) {
 // "template<> void A<int>::f() {}" where "A<int>" is a class the program wrote out, whose members are no specializations;
 // "template<class T> template<> void A<T>::f()", nothing specialized inside what is not; and a member of a partial
 // specialization defined under another number of parameters than it has.
+// "template <class T> void f(T); template void f(int);": no function template of the name here is defined anywhere.
+static void check_instantiated_undefined(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation) || d.name == 0 || d.name >= kNameSpecial || d.tok == 0 || p->scopes.data[d.scope].kind != ScopeKind::Namespace ||
+        tok_is(s, d.tok - 1, Tok::ColonColon) || p->module_unit != 0 || p->module_imported || declared_extern(s, decl)) {
+        return;
+    }
+    u32 homes[16] = {};
+    const u32 home_count = with_inline_namespaces(p, d.scope, homes, 16);
+    u32 templates = 0;
+    for (u32 i = 0; i < home_count; ++i) {
+        const u32* latest = p->names.find((u64{homes[i]} << 32) | d.name);
+        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& o = p->decls.data[x];
+            if (steps == 64 || (o.scope == homes[i] && o.kind == DeclKind::UsingDecl)) return;
+            if (o.scope != homes[i] || o.kind != DeclKind::FunctionTemplate || o.target == 0) continue;
+            const Decl& fn = p->decls.data[o.target];
+            const DeclSyntax* written = syntax_or_null(s, o.target);
+            // ("= delete" defines it too.)
+            if (fn.init != 0 || (fn.flags & kDeclDefinition) || (written != nullptr && (written->extra & kSyntaxDeleted))) return;
+            ++templates;
+        }
+    }
+    if (templates == 0) return;
+    special_definitions(s);
+    for (u32 i = 0; i < home_count; ++i) {
+        // (An explicit specialization of the name is defined for itself: it may be what is instantiated.)
+        if (s->special_defs.find((u64{homes[i]} << 32) | d.name) != nullptr) return;
+    }
+    // (Or it is defined by a qualified name, "template <class T> void N::f(T) {}".)
+    outside_definitions(s);
+    for (u32 i = 0; i < home_count; ++i) {
+        const u32* head = s->outside_defs.find((u64{homes[i]} << 32) | d.name);
+        for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+            if (p->decls.data[s->outside_list.data[at - 1].decl].kind == DeclKind::FunctionTemplate) return;
+        }
+    }
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InstantiatedUndefined);
+}
+
+// "template <class T> class A<T>::C {};" where A declares no C.
+static void check_defined_member_class(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const Scope& home = p->scopes.data[d.scope];
+    if ((d.kind != DeclKind::Class && d.kind != DeclKind::ClassTemplate) || home.kind != ScopeKind::Class || home.owner == 0 || !(d.flags & kDeclDefinition) || (d.flags & kDeclSpecialization) ||
+        !(p->decls.data[home.owner].flags & kDeclTemplated) || d.parent == home.owner || d.name == 0 || d.name >= kNameSpecial || d.tok == 0 || !tok_is(s, d.tok - 1, Tok::ColonColon)) {
+        return;
+    }
+    const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (steps == 64 || (o.scope == d.scope && (o.parent == home.owner || o.kind == DeclKind::UsingDecl))) return;
+        // (A member template's class is under its parameters.)
+        if (o.scope == d.scope && o.parent != 0 && p->decls.data[o.parent].parent == home.owner) return;
+    }
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);
+}
+
 static void check_member_headers(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -11225,6 +11291,8 @@ void check_template_declaration(Sema* s, u32 decl) {
     if (d.flags & kDeclFriend) return;
     check_specialized_where_declared(s, decl);
     check_member_headers(s, decl);
+    check_defined_member_class(s, decl);
+    check_instantiated_undefined(s, decl);
     const Scope& home = p->scopes.data[d.scope];
     if (d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && !(d.reserved & kFunctionInstantiation) && home.kind == ScopeKind::Namespace &&
         !(home.flags & kScopeTemplated) && d.name != 0 && d.name < kNameSpecial && d.tok != 0 && specializes_no_template(s, decl)) {

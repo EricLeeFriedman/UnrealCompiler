@@ -778,8 +778,8 @@ bool constant_zero(BugWalk* w, u32 node) {
     return c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin) && eval_node(s, node, w->t->env, &value, &why) && value.bits == 0;
 }
 
-// "/", "%", "<<", ">>" and "+", with the assignments they make. `guarded`: it may be that this is never reached.
-void check_arithmetic(BugWalk* w, const Node& n, bool guarded) {
+// "/", "%", "<<", ">>" and "+", with the assignments they make.
+void check_arithmetic(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const Tok op = static_cast<Tok>(n.op);
@@ -787,13 +787,13 @@ void check_arithmetic(BugWalk* w, const Node& n, bool guarded) {
     const u32 right = n.last;
     if (op == Tok::Slash || op == Tok::Percent || op == Tok::SlashEqual || op == Tok::PercentEqual) {
         u64 divisor = 1;
-        if (guarded || !(s->options.warnings & kWarnDivisionByZero)) return;
+        if (w->unreached || !(s->options.warnings & kWarnDivisionByZero)) return;
         if (!(integer_literal(w, right, &divisor) && divisor == 0) && !constant_zero(w, right)) return;
         const Type left = value_type(w, n.first);
         if ((left.kind == TypeKind::Builtin && builtin_is_integer(left.builtin)) || left.kind == TypeKind::Enum) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ZeroDivisor);
     } else if (op == Tok::LessLess || op == Tok::GreaterGreater || op == Tok::LessLessEqual || op == Tok::GreaterGreaterEqual) {
         u64 by = 0;
-        if (guarded || !(s->options.warnings & kWarnShiftCountOverflow) || !integer_literal(w, right, &by) || by < 32) return;
+        if (w->unreached || !(s->options.warnings & kWarnShiftCountOverflow) || !integer_literal(w, right, &by) || by < 32) return;
         const Type left = value_type(w, n.first);
         if (left.kind != TypeKind::Builtin || !builtin_is_integer(left.builtin)) return;
         // (Types smaller than int are promoted to it.)
@@ -2196,7 +2196,7 @@ bool is_bool(Sema* s, QualType type) {
 }
 
 // Whether "unreached" is worth working out: something says nothing of what is not reached.
-bool minds_reach(const Sema* s) { return (s->options.warnings & kWarnArrayBounds) || (s->options.warnings_more & (kMoreConstantConversion | kMoreExceptions | kMoreNullDereference | kMoreUnsequenced | kMoreShiftCountNegative | kMoreTransposedMemset)); }
+bool minds_reach(const Sema* s) { return (s->options.warnings & (kWarnArrayBounds | kWarnDivisionByZero | kWarnShiftCountOverflow)) || (s->options.warnings_more & (kMoreConstantConversion | kMoreExceptions | kMoreNullDereference | kMoreUnsequenced | kMoreShiftCountNegative | kMoreTransposedMemset)); }
 
 // The bytes of a number of type `type`, with whether it is signed; 0 of what is not one, or is a truth value.
 u32 number_size(Sema* s, QualType type, bool* is_signed) {
@@ -3102,6 +3102,18 @@ void check_library_call(BugWalk* w, u32 node) {
     if (wrong) sema_report(s, callee.tok, DiagSeverity::Warning, DiagCode::AbsoluteValueWrong);
 }
 
+// Whether a "break" under `node` leaves the loop around it: one that no loop or "switch" under `node` takes.
+bool breaks_from(const Parser* p, u32 node, u32 depth) {
+    if (node == 0 || depth > 100) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Break) return true;
+    if (n.kind != NodeKind::Body && n.kind != NodeKind::Compound && n.kind != NodeKind::If && n.kind != NodeKind::Label && n.kind != NodeKind::Case && n.kind != NodeKind::Default) return false;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (breaks_from(p, child, depth + 1)) return true;
+    }
+    return false;
+}
+
 // Whether what follows the first child of `n`, a "?:", "&&", "||", "if" or loop, may not be reached.
 bool has_branches(Sema* s, const Node& n) {
     return n.kind == NodeKind::Conditional || n.kind == NodeKind::If || n.kind == NodeKind::While || n.kind == NodeKind::For || n.kind == NodeKind::Switch ||
@@ -3197,7 +3209,10 @@ bool may_end_at(BugWalk* w, const Node& n, u32 child, bool branches, int chosen,
         const Type type = never_constant(w, child, 0) ? Type{} : value_type(w, child);
         if ((type.kind == TypeKind::Builtin || type.kind == TypeKind::Pointer) && eval_node(s, child, w->t->env, &value, &why)) return true;
     }
-    return n.kind == NodeKind::Compound && !surely_completes(w->t, child, 0, true);
+    if (n.kind != NodeKind::Compound || surely_completes(w->t, child, 0, true)) return false;
+    // (surely_completes says no of a loop with no end of its own, which a "break" leaves all the same.)
+    const Node& loop = s->p->nodes.data[child];
+    return (loop.kind != NodeKind::While && loop.kind != NodeKind::For) || !breaks_from(s->p, loop.last, 0);
 }
 
 // Every node of a function's body. `guarded`: under something that may keep it from being reached.
@@ -3363,12 +3378,12 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Compound: check_unreachable(w, n); check_empty_loops(w, n); break;
         case NodeKind::Body: check_empty_loops(w, n); break;
         case NodeKind::Binary:
-            check_arithmetic(w, n, guarded); check_operators(w, n); check_moved_operand(w, node);
+            check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n);
             check_null_dereference(w, n.first); check_null_dereference(w, n.last);
             break;
         case NodeKind::Assign: if (tok_is(s, n.tok, Tok::Equal) && value_type(w, n.first).kind == TypeKind::Builtin && value_type(w, n.first).builtin == Builtin::Bool) check_truth(w, n.last);
-            check_arithmetic(w, n, guarded); check_self_assignment(w, n); check_self_move(w, n); check_self_assignment_of_class(w, n); check_changed_parameter(w, n.first, n.tok);
+            check_arithmetic(w, n); check_self_assignment(w, n); check_self_move(w, n); check_self_assignment_of_class(w, n); check_changed_parameter(w, n.first, n.tok);
             check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last);
             if (tok_is(s, n.tok, Tok::Equal) && p->nodes.data[n.last].kind != NodeKind::InitList && value_type(w, n.first).kind == TypeKind::Builtin) check_constant_conversion(w, n.last, body_expr(w->t, n.first).type);
             if (tok_is(s, n.tok, Tok::Equal) && (s->options.warnings & kWarnPessimizingMove) && n.first != 0 && std_move_argument(w, n.last) != 0) check_move(w, n.last, body_expr(w->t, n.first).type, false);
@@ -3700,8 +3715,8 @@ void check_statement_mistakes(Sema* s, u32 decl) {
     }
 }
 
-// The checks clang makes anew in an instance, and of an initializer no function holds, over the nodes under `node`. What a constant condition or an
-// "if constexpr" may leave out is not looked into.
+// The checks clang makes anew in an instance, and of an initializer no function holds, over the nodes under `node`. Of an "if constexpr"
+// only what it takes is looked into, and nothing where that is not told.
 static void instance_walk(BugWalk* w, u32 node, u32 depth) {
     const Parser* p = w->s->p;
     if (node == 0 || depth > 200) return;
@@ -3709,7 +3724,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
     switch (n.kind) {
         case NodeKind::Type: case NodeKind::Sizeof: case NodeKind::Noexcept: case NodeKind::Lambda: case NodeKind::Requires: return;
         case NodeKind::If: {
-            if (n.op != 0) return;
+            if (n.op != 0) break;
             u32 condition = n.first;
             if (n.reserved & 1) condition = p->nodes.data[condition].next;
             check_null_dereference(w, condition);
@@ -3723,8 +3738,10 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
                 instance_walk(w, v.init, depth + 1);
             }
             return;
-        case NodeKind::Binary: check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;
-        case NodeKind::Assign: check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;
+        case NodeKind::Binary:
+            if (static_cast<Tok>(n.op) != Tok::Plus) check_arithmetic(w, n);
+            check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;
+        case NodeKind::Assign: check_arithmetic(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;
         case NodeKind::CStyleCast: case NodeKind::NamedCast: check_pointer_cast(w, node); break;
         case NodeKind::Call: check_library_call(w, node); if (w->t->body_inst != 0) check_listed_arguments(w, node); break;
         default: break;
@@ -3732,10 +3749,15 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
     const bool branches = has_branches(w->s, n);
     const bool unreached = w->unreached;
     u32 condition = 0;
-    const int chosen = branches && !unreached && minds_reach(w->s) ? chosen_branch(w, n, &condition) : -1;
+    const bool constexpr_if = n.kind == NodeKind::If && n.op != 0;
+    const int chosen = constexpr_if || (branches && !unreached && minds_reach(w->s)) ? chosen_branch(w, n, &condition) : -1;
+    if (constexpr_if && chosen < 0) return;
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
         const bool before = w->unreached;
-        if (chosen >= 0 && never_taken(w, n, child, chosen, condition)) w->unreached = true;
+        if (chosen >= 0 && never_taken(w, n, child, chosen, condition)) {
+            if (constexpr_if) continue;  // (not made in the instance at all)
+            w->unreached = true;
+        }
         instance_walk(w, child, depth + 1);
         w->unreached = before;
         if (!w->unreached && minds_reach(w->s)) w->unreached = may_end_at(w, n, child, branches, chosen, condition);
@@ -3746,7 +3768,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
 void check_instance_mistakes(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
     constexpr u32 wanted = kMoreUnsequenced | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreNullDereference | kMoreAbsoluteValue | kMoreTransposedMemset | kMoreMissingFieldInitializers | kMoreMissingBraces;
-    if (!(s->options.warnings_more & wanted) || p->lang_c || inst == 0 || decl >= p->decls.count) return;
+    if (!((s->options.warnings_more & wanted) || (s->options.warnings & (kWarnDivisionByZero | kWarnShiftCountOverflow))) || p->lang_c || inst == 0 || decl >= p->decls.count) return;
     const Decl d = p->decls.data[decl];
     if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || (d.flags & kDeclHidden)) return;
     // (Most instances are the standard library's, whose warnings are never given.)

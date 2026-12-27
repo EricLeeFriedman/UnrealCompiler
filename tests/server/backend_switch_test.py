@@ -94,6 +94,7 @@ class Test:
                             *(f for f in flags if not f.startswith("--"))], cwd=str(work), env=e, capture_output=True, timeout=120)
         obj = work / "unit.obj"
         lines = self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
+        self.stdout = r.stdout.decode(errors="replace")
         return r.returncode, r.stderr.decode(errors="replace"), obj.read_bytes() if obj.exists() else None, [l.split("\t") for l in lines]
 
     def run(self):
@@ -115,6 +116,14 @@ class Test:
         self.check(left == ["twice.h", "unit.cpp", "unit.d", "unit.obj"], "nothing else is left beside it: %s" % left)
         depfile = (self.root / "ours" / "unit.d").read_text(encoding="utf-8")
         self.check("unit.cpp" in depfile and "twice.h" in depfile, "the dependency file lists what was read: %s" % depfile)
+        (self.root / "ours" / "unit.d").unlink()
+        code, err, obj, log = self.compile("ours", GOOD, "/O2", "-clang:-MD", "-clang:-MTunit.obj", "-clang:-MFunit.d", backend="ours")
+        written = (self.root / "ours" / "unit.d").read_text(encoding="utf-8") if (self.root / "ours" / "unit.d").exists() else ""
+        self.check(code == 0 and written == depfile, "the same dependency file with clang's flags written with a dash: %d %s %s" % (code, err, written))
+        code, err, obj, log = self.compile("ours", GOOD, "/O2", "/showIncludes", backend="ours")
+        notes = self.stdout.splitlines()
+        self.check(code == 0 and ours(obj) and len(notes) == 1 and notes[0].startswith("Note: including file: ") and notes[0].endswith("twice.h"),
+                   "/showIncludes lists what was included: %d %s %s" % (code, err, notes))
         code, _, again, _ = self.compile("ours", GOOD, "/Od", backend="ours")
         self.check(code == 0 and again == first, "the same bytes again, whatever /O says")
         if sys.platform.startswith("linux") and os.uname().machine == "x86_64":

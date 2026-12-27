@@ -7627,7 +7627,11 @@ static bool as_written(const Typer* t) { return typed_for_code(t); }
 
 // Whether what is typed is code to be generated: written outside templates, or in an instance whose arguments are all told; not only judged.
 static bool typed_for_code(const Typer* t) {
-    return !t->s->p->lang_c && !t->in_template && !t->judging && t->s->unevaluated == 0 && (t->body_inst == 0 || !(t->s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)));
+    if (t->s->p->lang_c || t->in_template || t->judging || t->s->unevaluated != 0) return false;
+    if (t->body_inst == 0) return true;
+    // (Nor a function template with none of its own arguments, whose return type is looked at to deduce them.)
+    const Inst& in = t->s->insts.data[t->body_inst];
+    return !(in.flags & (kInstDependent | kInstRaw)) && (in.bind_count != 0 || in.tmpl == 0 || t->s->p->decls.data[in.tmpl].kind != DeclKind::FunctionTemplate);
 }
 
 // Whether the member function `fn`, an operator or a conversion function used on an object of the type `object`, is certainly private or

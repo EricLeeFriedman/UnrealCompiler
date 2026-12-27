@@ -1624,6 +1624,11 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             ++s->copy_probe;
             OverloadResult made = resolve_constructor(s, to, &arg, 1, false, false);
             const DeclSyntax* chosen = made.kind == Overload::Chosen ? syntax_or_null(s, made.decl) : nullptr;
+            if (chosen != nullptr && (chosen->extra & kSyntaxDeleted) && made.decl != 0 && constructor_is_explicit(s, made.decl, made.inst) == 1) {
+                // (An explicit one is no candidate where an argument is passed: another constructor may take the object.)
+                made = resolve_constructor(s, to, &arg, 1, true, false);
+                chosen = made.kind == Overload::Chosen ? syntax_or_null(s, made.decl) : nullptr;
+            }
             if ((chosen != nullptr && (chosen->extra & kSyntaxDeleted)) || (made.kind == Overload::None && made.surely_none)) c.deleted_copy = true;
             // (A copy the class does not declare, deleted by the move it does: taken for an lvalue or a const object.)
             if (!c.deleted_copy && copy_never_made(s, arg, f.a, f.d, to)) c.deleted_copy = true;

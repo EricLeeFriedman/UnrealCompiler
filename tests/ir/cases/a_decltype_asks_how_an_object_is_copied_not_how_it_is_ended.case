@@ -1,0 +1,89 @@
+// Classes whose destructor is deleted or private. A decltype does not ask how the object it makes is ended, but does ask whether it can be
+// copied: not where the copy is deleted too, by itself or for what the class holds, or is explicit and an argument is passed. (Of an
+// aggregate made of a list clang asks both.)
+struct NeverEnds {
+    ~NeverEnds() = delete;
+};
+struct NoCopy {
+    NoCopy();
+    NoCopy(const NoCopy&) = delete;
+};
+
+struct Copied {
+    Copied();
+    Copied(int);
+    ~Copied() = delete;
+};
+struct Refused {
+    Refused();
+    Refused(int);
+    Refused(const Refused&) = delete;
+    ~Refused() = delete;
+};
+struct HoldsRefused {
+    HoldsRefused();
+    HoldsRefused(int);
+    NoCopy held;
+    ~HoldsRefused() = delete;
+};
+struct HoldsNeverEnds {
+    HoldsNeverEnds();
+    HoldsNeverEnds(int);
+    ~HoldsNeverEnds() = default;
+    NeverEnds held;
+};
+struct OnlyExplicit {
+    OnlyExplicit();
+    OnlyExplicit(int);
+    explicit OnlyExplicit(const OnlyExplicit&);
+
+private:
+    ~OnlyExplicit();
+};
+struct Plain {
+    int value;
+    ~Plain() = delete;
+};
+
+template <class T>
+T& there();
+template <class T>
+T&& going();
+template <class T>
+char take(T);
+
+template <class...>
+using Void = void;
+
+#define ASKS(name, ...)            \
+    template <class T, class = void> \
+    constexpr bool name = false;     \
+    template <class T>               \
+    constexpr bool name<T, Void<decltype(__VA_ARGS__)>> = true;
+
+ASKS(passed, take<T>(there<T>()))
+ASKS(passed_going, take<T>(going<T>()))
+ASKS(cast, (T)there<T>())
+ASKS(cast_named, static_cast<T>(there<T>()))
+ASKS(made, T(there<T>()))
+ASKS(made_of_list, T{there<T>()})
+ASKS(allocated, new T(there<T>()))
+ASKS(from_number, T(1))
+ASKS(from_number_in_list, T{1})
+
+template <class T>
+int answers() {
+    return passed<T> | passed_going<T> << 1 | cast<T> << 2 | cast_named<T> << 3 | made<T> << 4 | made_of_list<T> << 5 | allocated<T> << 6 | from_number<T> << 7 |
+           from_number_in_list<T> << 8;
+}
+
+int run() {
+    int wrong = 0;
+    if (answers<Copied>() != 511) wrong |= 1;
+    if (answers<Refused>() != 384) wrong |= 2;
+    if (answers<HoldsRefused>() != 384) wrong |= 4;
+    if (answers<HoldsNeverEnds>() != 384) wrong |= 8;
+    if (answers<OnlyExplicit>() != 508) wrong |= 16;
+    if (answers<Plain>() != 255) wrong |= 32;
+    return wrong;
+}

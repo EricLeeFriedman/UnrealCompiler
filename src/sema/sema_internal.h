@@ -398,6 +398,8 @@ inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
 void check_instance_mistakes(Sema* s, u32 decl, u32 inst);
+// Whether a value of type `type` is a number, an enumeration's, a pointer or an object: one that a function returning void cannot return.
+bool is_scalar_value(Sema* s, QualType type);
 void check_hidden_virtual(Sema* s, u32 decl);
 void check_initializer_moves(Sema* s, u32 decl);
 void check_const_variable_given_value(Sema* s, u32 decl);
@@ -1849,8 +1851,6 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
 u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
 // The same of "delete object", which takes whichever pointer the class converts to: it converts to more than one, [conv]/5.
 bool class_conversion_several(Sema* s, const Expr& object);
-// Whether the class certainly has no conversion function at all, so that no object of it converts to a pointer.
-bool class_converts_to_nothing(Sema* s, const Type& c);
 // The same of "switch (object)", which takes whichever integer or enumeration the class converts to.
 bool class_conversion_several_integers(Sema* s, const Expr& object);
 // Whether the class of `object` has certainly no conversion function to the enumeration `to`.

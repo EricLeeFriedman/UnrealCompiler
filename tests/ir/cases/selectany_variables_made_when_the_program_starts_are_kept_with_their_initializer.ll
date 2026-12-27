@@ -141,5 +141,7 @@ L4:
 
 @llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.0", ptr @"?K1@@3UV@@B" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.1", ptr @"?Counter@@3HA" }]
 
+@llvm.used = appending global [2 x ptr] [ptr @"?K1@@3UV@@B", ptr @"?Counter@@3HA"], section "llvm.metadata"
+
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

@@ -55,6 +55,8 @@ $"??0D@@QEAA@XZ" = comdat any
 
 @llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?dX@?$Deltas@$02@@2UD@@B@@YAXXZ", ptr @"?dX@?$Deltas@$02@@2UD@@B" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?dY@?$Deltas@$01@@2UD@@B@@YAXXZ", ptr @"?dY@?$Deltas@$01@@2UD@@B" }]
 
+@llvm.used = appending global [2 x ptr] [ptr @"?dX@?$Deltas@$02@@2UD@@B", ptr @"?dY@?$Deltas@$01@@2UD@@B"], section "llvm.metadata"
+
 define linkonce_odr dso_local void @"??__E?dX@?$Deltas@$02@@2UD@@B@@YAXXZ"() comdat {
 L0:
   %t0 = call ptr @"??0D@@QEAA@XZ"(ptr @"?dX@?$Deltas@$02@@2UD@@B")

@@ -21,6 +21,8 @@ L0:
 
 @llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?p@?$A@$1?c@?$D@H@@2QBDB@@2PEBDEB@@YAXXZ", ptr @"?p@?$A@$1?c@?$D@H@@2QBDB@@2PEBDEB" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?p@?$A@$1?c@?$D@M@@2QBDB@@2PEBDEB@@YAXXZ", ptr @"?p@?$A@$1?c@?$D@M@@2QBDB@@2PEBDEB" }]
 
+@llvm.used = appending global [2 x ptr] [ptr @"?p@?$A@$1?c@?$D@H@@2QBDB@@2PEBDEB", ptr @"?p@?$A@$1?c@?$D@M@@2QBDB@@2PEBDEB"], section "llvm.metadata"
+
 @.str.0 = private unnamed_addr constant [1 x i8] c"\00", align 1
 
 $"?c@?$D@H@@2QBDB" = comdat any

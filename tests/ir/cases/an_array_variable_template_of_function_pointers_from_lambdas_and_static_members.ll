@@ -163,7 +163,5 @@ L0:
   ret i1 %t4
 }
 
-$"??$Compare@N@?A0x74C3D617@@3QBQ6A_NAEBN0@ZB" = comdat any
-
-@"??$Compare@N@?A0x74C3D617@@3QBQ6A_NAEBN0@ZB" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @"lambda.1.invoke", ptr @"?Less@?$Traits@N@@SA_NAEBN0@Z", ptr @"lambda.2.invoke", ptr @"?Greater@?$Traits@N@@SA_NAEBN0@Z" }>, comdat, align 8
+@"??$Compare@N@?A0x74C3D617@@3QBQ6A_NAEBN0@ZB" = internal constant <{ ptr, ptr, ptr, ptr }> <{ ptr @"lambda.1.invoke", ptr @"?Less@?$Traits@N@@SA_NAEBN0@Z", ptr @"lambda.2.invoke", ptr @"?Greater@?$Traits@N@@SA_NAEBN0@Z" }>, align 8
 

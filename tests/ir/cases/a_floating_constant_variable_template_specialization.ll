@@ -24,11 +24,7 @@ L0:
   ret i32 %t7
 }
 
-$"??$DefaultMax@M@?A0x74C3D617@@3MB" = comdat any
+@"??$DefaultMax@M@?A0x74C3D617@@3MB" = internal constant [4 x i8] c"\00\00`@", align 4
 
-@"??$DefaultMax@M@?A0x74C3D617@@3MB" = linkonce_odr dso_local constant [4 x i8] c"\00\00`@", comdat, align 4
-
-$"??$DefaultMax@N@?A0x74C3D617@@3NB" = comdat any
-
-@"??$DefaultMax@N@?A0x74C3D617@@3NB" = linkonce_odr dso_local constant [8 x i8] c"\00\00\00\00\00\00\0C@", comdat, align 8
+@"??$DefaultMax@N@?A0x74C3D617@@3NB" = internal constant [8 x i8] c"\00\00\00\00\00\00\0C@", align 8
 

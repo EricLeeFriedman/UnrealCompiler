@@ -495,9 +495,7 @@ $"?count@?$Hold@U<unnamed-type-Unnamed>@?A0x74C3D617@@@@2HA" = comdat any
 
 @"?count@?$Hold@U<unnamed-type-Unnamed>@?A0x74C3D617@@@@2HA" = linkonce_odr dso_local global [4 x i8] c"\02\00\00\00", comdat, align 4
 
-$"??$variable@H@?A0x74C3D617@@3HA" = comdat any
-
-@"??$variable@H@?A0x74C3D617@@3HA" = linkonce_odr dso_local global [4 x i8] c"\04\00\00\00", comdat, align 4
+@"??$variable@H@?A0x74C3D617@@3HA" = internal global [4 x i8] c"\04\00\00\00", align 4
 
 @"?Member@Class@@2V<lambda_1>@01@A" = linkonce_odr dso_local global [1 x i8] zeroinitializer, comdat, align 1
 
@@ -515,17 +513,13 @@ $"?count@?$Hold@W4NamedEnum@@@@2HA" = comdat any
 
 @"?count@?$Hold@W4NamedEnum@@@@2HA" = linkonce_odr dso_local global [4 x i8] c"\02\00\00\00", comdat, align 4
 
-$"??$variable@D@?A0x74C3D617@@3HA" = comdat any
-
-@"??$variable@D@?A0x74C3D617@@3HA" = linkonce_odr dso_local global [4 x i8] c"\01\00\00\00", comdat, align 4
+@"??$variable@D@?A0x74C3D617@@3HA" = internal global [4 x i8] c"\01\00\00\00", align 4
 
 $"??$constant@H@@3HB" = comdat any
 
 @"??$constant@H@@3HB" = linkonce_odr dso_local constant [4 x i8] c"\05\00\00\00", comdat, align 4
 
-$"??$own_constant@H@?A0x74C3D617@@3HB" = comdat any
-
-@"??$own_constant@H@?A0x74C3D617@@3HB" = linkonce_odr dso_local constant [4 x i8] c"\06\00\00\00", comdat, align 4
+@"??$own_constant@H@?A0x74C3D617@@3HB" = internal constant [4 x i8] c"\06\00\00\00", align 4
 
 $"?calls@?1???$call@V<lambda_1>@Sorted@?A0x74C3D617@@@@YAHV<lambda_1>@Sorted@?A0x74C3D617@@@Z@4HA" = comdat any
 

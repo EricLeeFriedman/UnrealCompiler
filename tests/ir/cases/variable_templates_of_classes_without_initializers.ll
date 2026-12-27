@@ -92,6 +92,8 @@ L0:
 
 @llvm.global_ctors = appending global [3 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?$n@PEAD@@3UN@@A@@YAXXZ", ptr @"??$n@PEAD@@3UN@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?$n@J@@3UN@@A@@YAXXZ", ptr @"??$n@J@@3UN@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
+@llvm.used = appending global [2 x ptr] [ptr @"??$n@PEAD@@3UN@@A", ptr @"??$n@J@@3UN@@A"], section "llvm.metadata"
+
 declare dso_local i32 @atexit(ptr)
 
 define linkonce_odr dso_local void @"??__E?$n@PEAD@@3UN@@A@@YAXXZ"() comdat {

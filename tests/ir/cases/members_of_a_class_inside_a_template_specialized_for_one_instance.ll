@@ -227,6 +227,8 @@ $"??$one@HJ@?$PM@H@@QEAAHAEAHAEAJ@Z" = comdat any
 
 @llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?Empty@?$Info@PEAU?$Q@H@@X@@2U?$Q@H@@A@@YAXXZ", ptr @"?Empty@?$Info@PEAU?$Q@H@@X@@2U?$Q@H@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?Empty@?$Info@PEAU?$Q@D@@X@@2U?$Q@D@@A@@YAXXZ", ptr @"?Empty@?$Info@PEAU?$Q@D@@X@@2U?$Q@D@@A" }]
 
+@llvm.used = appending global [2 x ptr] [ptr @"?Empty@?$Info@PEAU?$Q@H@@X@@2U?$Q@H@@A", ptr @"?Empty@?$Info@PEAU?$Q@D@@X@@2U?$Q@D@@A"], section "llvm.metadata"
+
 $"?count@Result@?$Proxy@HH@@2HA" = comdat any
 
 @"?count@Result@?$Proxy@HH@@2HA" = linkonce_odr dso_local global [4 x i8] c"\09\00\00\00", comdat, align 4

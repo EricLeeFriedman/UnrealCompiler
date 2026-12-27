@@ -561,6 +561,8 @@ enum class DiagCode : u16 {
     NoFinalOverrider,
     MemberBoundToTemporary,
     NewReference,
+    SpecializedElsewhere,
+    MemberTemplateHeaders,
     AmbiguousOperator,
     NoMatchingConstructor,
     NoDeductionGuide,

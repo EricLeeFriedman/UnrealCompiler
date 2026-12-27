@@ -20038,13 +20038,20 @@ static int deduced_type_made(Typer* t, QualType type, u32 first, bool braces) {
     return constructors_for(s, cls, given, count, false, braces, true).kind == Overload::None ? 0 : -1;
 }
 
-// Whether an explicit cast of a value that is no class to `to` is certainly none the language has: "(T)x" and "T(x)" (c_style), or
-// "static_cast<T>(x)". Classes and templates of values are judged elsewhere.
+// Whether an explicit cast to `to` of a value that is no class, or of one that converts to nothing, is certainly none the language has: "(T)x" and "T(x)" (c_style), or
+// "static_cast<T>(x)". Other classes and templates of values are judged elsewhere.
 static bool cast_never_possible(Sema* s, QualType to, const Expr& from, bool c_style) {
     const Type tc = canonical_type(s, to);
     const bool ref = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
     const Type fc = canonical_type(s, from.type);
-    if (fc.kind == TypeKind::Record) return false;
+    if (fc.kind == TypeKind::Record) {
+        // ("(int&&)s()" and "static_cast<int&&>(s)": a number would be made of the object, by a conversion function its class has
+        // not. "(int&&)s" of an lvalue reads the object as one.)
+        if (tc.kind != TypeKind::RValueRef || (c_style && from.category != kPrvalue)) return false;
+        const Type rc = canonical_type(s, tc.a);
+        const bool number = rc.kind == TypeKind::Enum || (rc.kind == TypeKind::Builtin && (builtin_is_integer(rc.builtin) || is_floating(rc.builtin)));
+        return number && class_has_no_conversions(s, fc);
+    }
     const Type sc = canonical_type(s, decayed(s, from));
     const bool from_void = sc.kind == TypeKind::Builtin && sc.builtin == Builtin::Void;
     const bool from_nullptr = sc.kind == TypeKind::Builtin && sc.builtin == Builtin::NullPtr;

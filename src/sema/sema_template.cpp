@@ -9189,9 +9189,11 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
         if (w == Why::Dependent && n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::TemplateValueParam &&
             n.extra == n.tok) {
             // (Bound to another template's parameter, as an alias's is in a partial
-            // specialization's arguments, "A<N, index_sequence<Seq...>>": that parameter.)
+            // specialization's arguments, "A<N, index_sequence<Seq...>>": that parameter. Or to an
+            // expression that names one, "A<T, bool_constant<is_x<T>::value>>": that expression,
+            // which the alias's own parameter would be taken for a parameter of the specialization's in place of.)
             TArg bound = {};
-            if (find_binding(s, env.inst, n.ref, &bound) && bound.kind == ArgKind::ValueParam) {
+            if (find_binding(s, env.inst, n.ref, &bound) && (bound.kind == ArgKind::ValueParam || bound.kind == ArgKind::Dependent)) {
                 *out = bound;
                 return true;
             }

@@ -390,10 +390,19 @@ static u32 find_required_params(Sema* s, u32 fn, u32* count, bool* pack, bool* s
         if (pd.init == 0) needed = params;
     }
     *count = params;
-    // (Only a member declared in its class: one declared again in a namespace is a candidate
-    // of its own there.)
+    // (Only a member declared in its class, or a function of a namespace that is defined by a qualified name, "int N::f(int a, int b
+    // = 5) {...}": one declared again within the namespace is a candidate of its own there.)
     const Decl& fd = p->decls.data[fn];
-    if (needed == 0 || needed > 64 || fd.kind != DeclKind::Function || p->scopes.data[fd.scope].kind != ScopeKind::Class || fd.parent != p->scopes.data[fd.scope].owner) return needed;
+    // (A namespace may be opened again, each time by a declaration of its own.)
+    const Scope& home = p->scopes.data[fd.scope];
+    const bool within = fd.parent == home.owner || (home.kind == ScopeKind::Namespace && fd.parent != 0 && p->decls.data[fd.parent].own_scope == fd.scope);
+    if (needed == 0 || needed > 64 || fd.kind != DeclKind::Function || !within) return needed;
+    if (home.kind == ScopeKind::Namespace) {
+        outside_definitions(s);
+        if (s->outside_defs.find((u64{fd.scope} << 32) | fd.name) == nullptr) return needed;
+    } else if (home.kind != ScopeKind::Class) {
+        return needed;
+    }
     // (A default argument its definition outside the class adds, "inline T* C::Create(P&&
     // Particle, UObject* InOwner = nullptr)": the parameters before it are all that is needed. One
     // with its body in the class has no other definition.)

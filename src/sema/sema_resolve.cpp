@@ -2004,7 +2004,8 @@ void skip_declarator_id(Reader* r) {
                     const PpToken& x = tok_at(s, sub.pos);
                     Kw xk = kw_of(x);
                     u32 cls_end = 0;
-                    if (x.kind == Tok::Star || x.kind == Tok::Amp || x.kind == Tok::AmpAmp || xk == Kw::const_ || xk == Kw::volatile_) {
+                    if (x.kind == Tok::Star || x.kind == Tok::Amp || x.kind == Tok::AmpAmp || xk == Kw::const_ || xk == Kw::volatile_ || xk == Kw::restrict_ || xk == Kw::unaligned ||
+                        xk == Kw::ptr32 || xk == Kw::ptr64) {
                         ++sub.pos;
                     } else if ((x.kind == Tok::Identifier || x.kind == Tok::ColonColon) && member_pointer_at(&sub, &cls_end, &sub.pos)) {
                         continue;  // ("operator int A::*()")

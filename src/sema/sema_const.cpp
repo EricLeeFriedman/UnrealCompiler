@@ -11579,8 +11579,8 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
                         ok = digit != 99;
                         value = value * 16 + digit;
                     }
-                    if (ok && bytes_as_they_are && value <= 0x10FFFF) {
-                        // (In u8"...": its UTF-8 bytes, the last pushed below.)
+                    if (ok && !wide && value <= 0x10FFFF) {
+                        // (In "..." and u8"...": its UTF-8 bytes, the last pushed below.)
                         u32 extra = value >= 0x10000 ? 3 : value >= 0x800 ? 2 : value >= 0x80 ? 1 : 0;
                         if (extra != 0) {
                             const u32 lead[4] = {0, 0xC0, 0xE0, 0xF0};

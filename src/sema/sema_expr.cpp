@@ -16049,15 +16049,17 @@ static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32
         // ("S s{.b = 1};" where S has no b. Not looked for past an anonymous member.)
         if (kind == NodeKind::Designator && c.kind == TypeKind::Record && tok_at(s, p->nodes.data[node].tok).kind == Tok::Identifier) {
             bool named = false;
+            bool within = false;  // in an anonymous member, perhaps
             for (u32 field = 0; field < layout.field_count && !named; ++field) {
                 const u32 name = p->decls.data[s->field_decls.data[layout.first_field + field]].name;
+                within = name == 0 || name >= kNameSpecial;
                 named = name == 0 || name >= kNameSpecial || name == tok_at(s, p->nodes.data[node].tok).ident;
             }
             if (!named) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::NoMember);
             if (named && (s->options.warnings_more & kMoreReorderInitList) && !(layout.flags & kLayoutUnion)) report_designator_order(s, layout, node);
-            // ("U u{.i = 1, .f = 2};": a union holds one of them.)
+            // ("U u{.i = 1, .f = 2};": a union holds one of them. Of an anonymous struct in it, several may be given.)
             const u32 more = p->nodes.data[node].next;
-            if (named && (layout.flags & kLayoutUnion) && at == 0 && more != 0 && depth == 0) sema_report(s, p->nodes.data[more].tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
+            if (named && !within && (layout.flags & kLayoutUnion) && at == 0 && more != 0 && depth == 0) sema_report(s, p->nodes.data[more].tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
             if (named) report_invalid_designated(s, t, layout, node, depth);
             return false;
         }

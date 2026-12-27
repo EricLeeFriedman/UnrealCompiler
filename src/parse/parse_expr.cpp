@@ -1301,8 +1301,10 @@ bool parse_primary(Parser* p) {
             nest_end(p, saved);
             p->node = made;
             if (!ok || !expect(p, Tok::RParen, "expected ')'")) return false;
-            p->nodes.data[made].op = expands ? 0xFFFF : operands;
-            p->trait_nodes.push(made);
+            if (made != 0) {
+                p->nodes.data[made].op = expands ? 0xFFFF : operands;
+                p->trait_nodes.push(made);
+            }
             return true;
         }
         case Kw::builtin_offsetof: {

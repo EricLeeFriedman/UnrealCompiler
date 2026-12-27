@@ -6395,7 +6395,9 @@ QualType declared_type(Emit* e, u32 decl) {
     if (type == 0 || is_unresolved(e->s, type)) {
         // "auto f = [...] { ... };": the lambda's closure type, which is known where it is written.
         const Decl& d = e->s->p->decls.data[decl];
-        if (d.kind == DeclKind::Var && d.init != 0 && e->s->p->nodes.data[d.init].kind == NodeKind::Lambda) {
+        // (Not where a class template's arguments are deduced from it, "ScopeGuard guard = [&] { ... };".)
+        const bool is_auto = type == 0 || unresolved_why(e->s, type) == Why::Auto;
+        if (is_auto && d.kind == DeclKind::Var && d.init != 0 && e->s->p->nodes.data[d.init].kind == NodeKind::Lambda) {
             // (Named inside "pattern...", one declared before it, "auto lane = [&](size_t i) {
             // ... }; return { lane(I)... };": one class for every element, as auto_variable
             // reads it.)
@@ -19201,9 +19203,10 @@ static void list_into_at(Emit* e, u32 list, Str to, QualType type) {
     const Node& items = e->s->p->nodes.data[list];
     // (A union takes one initializer, for its first member.)
     const RecordLayout* layout = plain_layout(e->s, type);
-    if (layout != nullptr && (layout->flags & kLayoutUnion) && items.first != items.last) {
+    if (layout != nullptr && (layout->flags & kLayoutUnion) && items.first != items.last && e->s->p->nodes.data[items.first].kind != NodeKind::Designator) {
         // (Unless its first member takes them all, its braces left out: "{ 1, 2 }" for
-        // "union { struct { float x, y; }; float v[2]; }".)
+        // "union { struct { float x, y; }; float v[2]; }". Several with designators are of one
+        // unnamed struct in it, "{ .x = 1, .y = 2 }".)
         if (list_items_into(e, items.first, to, type, true) != 0 && e->why == nullptr) fail(e, "a list of several initializers for a union");
         return;
     }
@@ -19255,10 +19258,32 @@ bool takes_elided(Emit* e, u32 item, QualType type) {
     return class_conversion_to(s, from, to, &converter_inst, false) == 0;
 }
 
+// Whether member `i` of `layout` is an unnamed struct or union with a member named `name`.
+static bool unnamed_member_has(Sema* s, const RecordLayout* layout, u32 i, u32 name) {
+    const u32 here = s->field_decls.data[layout->first_field + i];
+    const Decl& hd = s->p->decls.data[here];
+    if (hd.kind != DeclKind::Class || hd.name != 0) return false;
+    Why why = Why::None;
+    u64 bits = 0;
+    u32 member = 0;
+    u32 member_inst = 0;
+    return find_member_through_unnamed(s, layout_of(s, here, layout->inst, &why), name, 0, &bits, &member, &member_inst);
+}
+
+// Member `i` of an object at `to`, an unnamed struct or union, from the designators from `item`
+// on that name its members. The item after those is returned, 0 if none is left.
+static u32 unnamed_member_from(Emit* e, u32 item, const RecordLayout* layout, u32 i, Str to) {
+    Sema* s = e->s;
+    const QualType type = type_record(s, tag_key(s, s->field_decls.data[layout->first_field + i]), layout->inst);
+    return list_items_into(e, item, offset_address(e, to, s->field_offsets.data[layout->first_field + i] / 8), type, true);
+}
+
 // The members of an object of a plain class from the items of a list from `first_item` on.
 // `elided`: the object is a member or base of an aggregate written without its own braces,
 // and takes as many items as it has members; the item after those is returned, 0 if none is
-// left.
+// left. One that starts with a designator is an unnamed struct or union whose members the list
+// of the class around it names, "{ .x = 1, .y = 2 }" for "struct { struct { int x, y; }; }":
+// it takes the designators that name its members.
 u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -19271,7 +19296,8 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
         fail(e, "a list of initializers for a class with bases");
         return 0;
     }
-    copy_bytes(e, to, Str{}, layout);
+    const bool named = elided && first_item != 0 && p->nodes.data[first_item].kind == NodeKind::Designator;
+    if (!named) copy_bytes(e, to, Str{}, layout);  // (what is around a named one has made it zero)
     // An aggregate's bases first, each from one initializer: a list in braces, or an object
     // ("{ { base's members }, members }", as UHT's FFunctionParams are written), or the base's
     // members with the braces left out. Each base the list leaves out is made as with nothing.
@@ -19345,7 +19371,16 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 continue;
             }
         }
-        if (p->nodes.data[written].kind == NodeKind::Designator && elided) {
+        if (named) {
+            // (The first that is not of this unnamed struct or union ends its part of the list.)
+            u64 found_bits = 0;
+            u32 member = 0;
+            u32 member_inst = 0;
+            if (p->nodes.data[written].kind != NodeKind::Designator ||
+                !find_member_through_unnamed(s, layout, tok_at(s, p->nodes.data[written].tok).ident, 0, &found_bits, &member, &member_inst)) {
+                break;
+            }
+        } else if (p->nodes.data[written].kind == NodeKind::Designator && elided) {
             fail(e, "a list of initializers of this form");
             return 0;
         }
@@ -19365,66 +19400,30 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 item = dn.last;
                 if (index >= layout->field_count) {
                     // (A member of an unnamed struct or union in it, "union { union { char a; }; char b[1]; }" given ".a".)
-                    u64 found_bits = 0;
-                    u32 member = 0;
-                    u32 member_inst = 0;
-                    if (!find_member_through_unnamed(s, layout, word.ident, 0, &found_bits, &member, &member_inst) || found_bits % 8 != 0) {
+                    index = 0;
+                    while (index < layout->field_count && !unnamed_member_has(s, layout, index, word.ident)) ++index;
+                    if (index >= layout->field_count) {
                         fail(e, "a list of initializers of this form");
                         return 0;
                     }
-                    QualType member_type = decl_type(s, member, member_inst);
-                    Scalar sc = member_type != 0 && !is_unresolved(s, member_type) ? scalar_of(s, member_type) : Scalar{};
-                    bool bits_field = false;
-                    field_bit_width(s, member, member_inst, &bits_field);
-                    if (sc.kind == kNone || sc.kind == kVoid || bits_field || p->nodes.data[dn.last].kind == NodeKind::InitList) {
-                        fail(e, "a list of initializers for a member of this kind");
-                        return 0;
-                    }
-                    Val value = convert(e, rvalue_for(e, dn.last, member_type & ~kQualMask), member_type & ~kQualMask, false);
-                    store(e, value, offset_address(e, to, found_bits / 8));
+                    next = unnamed_member_from(e, written, layout, index, to);
                     continue;
                 }
             } else {
-            bool inner_done = false;
-            while (index < layout->field_count && e->why == nullptr && p->decls.data[s->field_decls.data[layout->first_field + index]].name != word.ident) {
-                // (".m" of a member of an unnamed union in the class, "union { struct {...}; uint32 Opaque; }":
-                // a number written where that member is.)
-                u32 here = s->field_decls.data[layout->first_field + index];
-                if (p->decls.data[here].kind == DeclKind::Class && p->decls.data[here].name == 0) {
-                    Why inner_why = Why::None;
-                    const RecordLayout* inner = layout_of(s, here, layout->inst, &inner_why);
-                    u64 inner_bits = 0;
-                    u32 member = 0;
-                    u32 member_inst = 0;
-                    if (find_member_through_unnamed(s, inner, word.ident, 0, &inner_bits, &member, &member_inst)) {
-                        QualType member_type = decl_type(s, member, member_inst);
-                        Scalar sc = member_type != 0 && !is_unresolved(s, member_type) ? scalar_of(s, member_type) : Scalar{};
-                        bool bits_field = false;
-                        field_bit_width(s, member, member_inst, &bits_field);
-                        u64 outer_bits = s->field_offsets.data[layout->first_field + index];
-                        // (Or an object, ".Statement = { .Cursor = c }": made from what is written.)
-                        bool object = sc.kind == kNone && member_type != 0 && !is_unresolved(s, member_type) && canonical_type(s, member_type).kind == TypeKind::Record;
-                        if ((!object && (sc.kind == kNone || sc.kind == kVoid || p->nodes.data[dn.last].kind == NodeKind::InitList)) || bits_field || outer_bits % 8 != 0 ||
-                            inner_bits % 8 != 0) {
-                            fail(e, "a list of initializers for a member of this kind");
-                            return 0;
-                        }
-                        if (object) {
-                            object_into(e, dn.last, offset_address(e, to, (outer_bits + inner_bits) / 8), member_type & ~kQualMask);
-                        } else {
-                            Val value = convert(e, rvalue_for(e, dn.last, member_type & ~kQualMask), member_type & ~kQualMask, false);
-                            store(e, value, offset_address(e, to, (outer_bits + inner_bits) / 8));
-                        }
-                        inner_done = true;
-                    }
-                    if (inner_done) break;
+                bool through = false;
+                while (index < layout->field_count && e->why == nullptr && p->decls.data[s->field_decls.data[layout->first_field + index]].name != word.ident) {
+                    through = unnamed_member_has(s, layout, index, word.ident);
+                    if (through) break;
+                    default_member(e, layout, index, to);
+                    made_member(e, layout, index, to);
+                    ++index;
                 }
-                default_member(e, layout, index, to);
-                made_member(e, layout, index, to);
-                ++index;
-            }
-            if (inner_done) continue;
-            item = dn.last;
+                if (through) {
+                    next = unnamed_member_from(e, written, layout, index, to);
+                    made_member(e, layout, index, to);
+                    continue;
+                }
+                item = dn.last;
             }
         }
         // One member from `from` (`own`: the item as written, not an element of a pack).

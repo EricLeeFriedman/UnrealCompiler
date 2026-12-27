@@ -953,6 +953,8 @@ u32 operator_name_at(Sema* s, u32 tok);
 Str body_function_name(Typer* t, u32 node, u32 tok, Arena* arena);
 // "__PRETTY_FUNCTION__" in function `fn` of instance `inst`, as clang spells it; empty where not followed.
 Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena);
+// And in the body of the lambda `t` is in; empty where it is not composed.
+Str lambda_pretty_function_text(Typer* t, Arena* arena);
 // __FUNCSIG__ as cl.exe writes it (sema_print.cpp); empty where it is not followed.
 Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena);
 // __FUNCTION__ as cl.exe writes it: the signature's name alone, without a function template's

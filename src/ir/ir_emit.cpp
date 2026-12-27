@@ -655,6 +655,7 @@ struct Emit {
     u32 site_class;        // while such an initializer is made by no list and no constructor written: its class,
                            //   which __builtin_FUNCTION() names and whose name is the place
     u32 site_inst;         // (and that class's instance, 0 if it is of no template)
+    const Typer* lambda_body;  // while default arguments are generated in a lambda's function: its body's typer
     u32 epilogue;          // a destructor: the label where that begins
     bool coroutine;        // a coroutine: what of its promise `co` names, the slot the promise is in,
     Coroutine co;          //   the label co_return and the body's end go to (to final_suspend), the one
@@ -13552,9 +13553,11 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             e->typer = around;
             e->call_site = site_before;
             in_defaults = false;
+            if (e->lambda_body == &around) e->lambda_body = nullptr;
         }
         if (declared_default && !in_defaults) {
             in_defaults = true;
+            if (e->lambda_number != 0 && e->lambda_body == nullptr) e->lambda_body = &around;
             body_begin(s, &e->typer, default_owner, callee_inst);
             if (site_before == 0 && callee != 0 && p->decls.data[callee].name == kNameConstructor) {
                 e->call_site = node != 0 ? kSiteStart | node : e->object_site;
@@ -13816,6 +13819,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     e->variable_members = members_were;
     e->static_members = static_were;
     const u32 last_argument = e->temp_count;
+    if (e->lambda_body == &around) e->lambda_body = nullptr;
     e->typer = around;
     e->call_site = site_before;
     if (extra_zero && argc < ft.c && argc < kMaxCallArgs) {
@@ -15895,6 +15899,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         // (std::source_location's is the whole signature, as in __PRETTY_FUNCTION__; none at namespace scope.)
         if (wants_record && (p->decls.data[e->fn].kind == DeclKind::Function || e->site_class != 0)) {
             if (e->site_class == 0 && e->lambda_number == 0) signature = pretty_function_text(s, e->fn, e->inst, e->scratch);
+            if (e->site_class == 0 && e->lambda_number != 0) {
+                Typer body = e->lambda_body != nullptr ? *e->lambda_body : e->typer;
+                signature = lambda_pretty_function_text(&body, e->scratch);
+            }
             if (e->site_class != 0) signature = implicit_constructor_text(s, e->site_class, e->site_inst, e->scratch);
             if (signature.len == 0) return fail(e, "the name of a function for a std::source_location");
         }
@@ -32316,6 +32324,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         }
         putf(e->out, " @\"lambda.%u\"(ptr %%closure", info.number);
         e->lambda_number = info.number + 1;
+        e->lambda_body = nullptr;
         if (result.how == kPassAddress) putf(e->out, ", ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
         u32 params[kMaxCallArgs] = {};
         Passing passed[kMaxCallArgs] = {};

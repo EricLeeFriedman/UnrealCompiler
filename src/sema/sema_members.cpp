@@ -334,7 +334,10 @@ static void check_override_without_base(Sema* s, u32 fn, const DeclSyntax& x) {
     if (tok_is(s, tok, Tok::Identifier) && tok_is(s, tok + 1, Tok::LBrace)) ++tok;  // ("final")
     if (tok_is(s, tok, Tok::LBrace)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
     if ((d.flags & kDeclTemplated) || (x.extra & kSyntaxStatic)) return;
-    if (overrides_nothing(s, d.parent, 0, Entity{fn, 0})) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
+    // (Of a type that depends on the parameters nothing is said here, as clang does, even where no base has the name: Chaos's
+    // TImplicitTriangle, which nothing instantiates.)
+    const QualType written = decl_type_written(s, fn);
+    if (written != 0 && !is_unresolved(s, written) && depends_on_nothing(s, written, 0) && overrides_nothing(s, d.parent, 0, Entity{fn, 0})) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
     else s->virtual_asked.push(fn);
 }
 

@@ -370,6 +370,7 @@ enum : u8 {
     kFactNoUniqueAddress = 1 << 2,  // Field: [[msvc::no_unique_address]]
     kFactOverrideUnknown = 1 << 3,  // Function: what it overrides could not be decided
     kFactAlignUnknown = 1 << 4,     // Field: it has an alignas that could not be evaluated: `why`
+    kFactUnsignedValue = 1 << 5,    // Enumerator: `value` is not negative, whatever its highest bit
 };
 
 // What sema knows about a declaration, or about a declaration in an instance.
@@ -833,6 +834,8 @@ constexpr u32 kClassWordsPackedAsked = 1;
 constexpr u32 kClassWordsPacked = 2;     // says "__attribute__((packed))" (says_packed)
 constexpr u32 kClassWordsAccessAsked = 4;
 constexpr u32 kClassWordsOneAccess = 8;  // its fields are all of one access (fields_same_access)
+constexpr u32 kClassWordsWideAsked = 16;
+constexpr u32 kClassWordsWide = 32;      // an enumeration: a value of it may need more bits than an int's (enum_may_be_wide)
 
 // What is known about an expression. `type` is 0 if it is not known.
 struct Expr {
@@ -1164,7 +1167,7 @@ struct Sema {
     Array<u32> param_needs;       // by declaration: what a call of the function must be given, once asked for (required_params)
     HashMap<u32, u32> local_numbers;  // a class in a function no other object file defines, or in a lambda, to its number
                                       //   among those of its name there (put_local_home)
-    HashMap<u32, u32> class_words;  // a class definition to what its tokens say, kClassWords..., once asked for
+    HashMap<u32, u32> class_words;  // a class or enumeration to what its tokens say, kClassWords..., once asked for
     HashMap<u32, u32> destroyed;    // a canonical class type to whether ending an object of it runs a destructor
                                     //   (needs_destruction in ir_emit.cpp): 1 no, 2 yes
     HashMap<u64, u32> own_specials[5];  // a class definition | instance << 32 to own_special's answer in ir_emit.cpp,

@@ -187,3 +187,50 @@ static_assert(__is_nothrow_constructible(D) && __is_nothrow_constructible(D, con
 static_assert(__is_nothrow_constructible(Holds) && !__is_nothrow_constructible(Ends) && !noexcept(Ends()));
 static_assert(!noexcept(static_cast<D*>(nullptr)->~D()));
 }  // namespace trivial_destructors_that_may_throw
+namespace inherited_constructors {
+struct Throws {
+    Throws() noexcept(false);
+};
+struct Base {
+    Base(int) noexcept;
+    template <typename T> Base(T*) noexcept;
+};
+struct Member : Base {
+    using Base::Base;
+    Throws t;
+};
+struct Beside : Throws, Base {
+    using Base::Base;
+};
+int number();
+struct Given : Base {
+    using Base::Base;
+    int n = number();
+};
+struct Further : Given {
+    using Given::Given;
+};
+struct Quiet : Base {
+    using Base::Base;
+    int n = 1;
+    Throws* p;
+};
+static_assert(!noexcept(Member(1)) && !noexcept(Member(static_cast<int*>(nullptr))) && !__is_nothrow_constructible(Member, int));
+static_assert(!noexcept(Beside(1)) && !noexcept(Given(1)) && !noexcept(Further(1)));
+static_assert(noexcept(Quiet(1)) && noexcept(Quiet{1}) && __is_nothrow_constructible(Quiet, int*));
+}  // namespace inherited_constructors
+namespace enumerations_of_templates {
+template <typename A, typename B> constexpr bool same = false;
+template <typename A> constexpr bool same<A, A> = true;
+template <typename T> struct X {
+    enum Plain { kPlain };
+    enum Negative { kNegative = -1 };
+    enum Large { kLarge = 0x80000000 };
+    enum __attribute__((packed)) Packed { kPacked = 256 };
+};
+enum Outside { kOutside = 0x80000000 };
+static_assert(same<__underlying_type(X<int>::Plain), unsigned> && same<decltype(+X<int>::kPlain), int>);
+static_assert(same<__underlying_type(X<int>::Negative), int> && same<__underlying_type(Outside), int>);
+static_assert(same<decltype(+X<int>::kLarge), unsigned> && X<int>::kLarge > 0 && kOutside < 0);
+static_assert(same<__underlying_type(X<int>::Packed), unsigned short> && same<decltype(+X<int>::kPacked), int>);
+}  // namespace enumerations_of_templates

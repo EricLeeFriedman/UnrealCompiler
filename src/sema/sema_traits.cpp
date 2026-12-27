@@ -3070,7 +3070,8 @@ static Answer chosen_constructor(Sema* s, const OverloadResult& r, bool outside)
 
 // Whether a class (t0, its element `element` if an array) is value-initialized, "T()", for the
 // constructible traits (`trait` which of them).
-static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth);
+static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, QualType left_out = 0);
+static int made_without_throwing(Sema* s, QualType made, u32 fn, u32 inst);
 static bool defaulted_may_throw(Sema* s, QualType type, QualType from, u32 name);
 
 static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait trait, Why* why, bool outside);
@@ -3260,7 +3261,7 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
                 if (trait == Trait::IsTriviallyConstructible) {
                     result = Answer::No;
                 } else if (trait == Trait::IsNothrowConstructible) {
-                    int no_throw = nothrow_in(s, r.decl, r.inst);
+                    int no_throw = made_without_throwing(s, t0, r.decl, r.inst);
                     if (no_throw >= 0) result = answer(no_throw == 1);
                 }
             }
@@ -3338,6 +3339,33 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
     if (result == Answer::Unknown && trait != Trait::IsConstructible && !(facts & kClassUnknown) && (facts & (kClassDeletedDefault | kClassReferenceOrConst))) {
         // (Neither trivially nor without throwing where not at all.)
         if (class_value_init(s, t0, element, Trait::IsConstructible, why, outside) == Answer::No) result = Answer::No;
+    }
+    return result;
+}
+
+// Whether constructor `fn` (in `inst`) makes an object of class `made` without throwing, 1 or 0, or -1 where that is not known. One that is
+// inherited makes the base it is of, and the other bases and the members of each class on the way as a default constructor
+// would, [class.inhctor.init]: it throws where one of those does.
+static int made_without_throwing(Sema* s, QualType made, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    const int declared = nothrow_in(s, fn, inst);
+    const Decl& d = p->decls.data[fn];
+    if (declared != 1 || d.name != kNameConstructor || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return declared;
+    const u32 home = tag_key(s, p->scopes.data[d.scope].owner);
+    made = canonical(s, made) & ~kQualMask;
+    if (canonical_type(s, made).kind != TypeKind::Record || canonical_type(s, made).a == home) return declared;
+    QualType path[8] = {};
+    const u32 length = inherited_constructor_path(s, made, home, inst, path, 8);
+    u32 facts = 0;
+    Why why = Why::None;
+    // (A virtual base further up is made by the class too: not looked for.)
+    int result = class_facts(s, canonical_type(s, made).a, canonical_type(s, made).d, &facts, &why, 0) && !(facts & kClassVirtualBases) ? 1 : -1;
+    for (u32 i = 0; i < length; ++i) {
+        const Type c = canonical_type(s, made);
+        const Answer rest = implicit_default_nothrow(s, c.a, c.d, 0, canonical(s, path[i]) & ~kQualMask);
+        if (rest == Answer::No) return 0;
+        if (rest == Answer::Unknown) result = -1;
+        made = path[i];
     }
     return result;
 }
@@ -3613,7 +3641,8 @@ static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, bool
 // Whether the default constructor a class is given (it declares no constructor) throws nothing:
 // where each base and member is made without throwing, and each default member initializer is
 // a constant.
-static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
+// (`left_out`: a base of the class that is made another way.)
+static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, QualType left_out) {
     const Parser* p = s->p;
     u32 def = 0;
     u32 env = 0;
@@ -3632,6 +3661,7 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth) {
             u32 field = 0;
             if (i < base_count) {
                 type = type_record(s, bases[i].decl, bases[i].inst);
+                if (type != 0 && canonical(s, type) == left_out) break;
             } else {
                 while (c != 0 && p->decls.data[c].kind != DeclKind::Field) c = p->decls.data[c].next;
                 if (c == 0) break;
@@ -5407,7 +5437,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 if (usable == Answer::Yes && trait == Trait::IsConstructible) result = Answer::Yes;
                 if (usable != Answer::Yes) break;
                 if (chosen.kind == Overload::Chosen && trait == Trait::IsNothrowConstructible && chosen.decl != 0) {
-                    int no_throw = nothrow_in(s, chosen.decl, chosen.inst);
+                    int no_throw = made_without_throwing(s, t0, chosen.decl, chosen.inst);
                     if (no_throw == 0) result = Answer::No;
                     // (Destructors do not throw unless declared to.)
                     if (no_throw == 1) result = Answer::Yes;
@@ -5535,7 +5565,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                             // (one the class does not declare is not followed here, but for the
                             // copy it is given from a const object of itself, which throws where
                             // a member's or base's copy may).
-                            int no_throw = chosen.kind == Overload::Chosen && chosen.decl != 0 ? nothrow_in(s, chosen.decl, chosen.inst) : -1;
+                            int no_throw = chosen.kind == Overload::Chosen && chosen.decl != 0 ? made_without_throwing(s, t0, chosen.decl, chosen.inst) : -1;
                             // (Made by the other class's conversion function: the object is the
                             // function's result itself, nothing is copied or moved, so it throws
                             // as that function is declared, "strong_ordering::operator

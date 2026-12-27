@@ -567,7 +567,7 @@ bool parse_statement(Parser* p) {
         }
         case Kw::break_: return parse_keyword_statement(p, NodeKind::Break);
         case Kw::continue_: return parse_keyword_statement(p, NodeKind::Continue);
-        case Kw::seh_leave: return parse_keyword_statement(p, NodeKind::SehLeave);
+        case Kw::seh_leave: p->odd_forms.push(p->pos); return parse_keyword_statement(p, NodeKind::SehLeave);
         case Kw::goto_: {
             u32 made = node_new(p, NodeKind::Goto, first);
             bump(p);

@@ -918,6 +918,7 @@ bool parse_paren_type_or_expression(Parser* p) {
 }
 
 bool parse_new(Parser* p) {
+    if (kw_of(peek(p)) == Kw::auto_) p->odd_forms.push(p->pos);
     u32 made = node_new(p, NodeKind::New, p->pos);
     bump(p);  // new
     u32 saved = nest_begin(p);

@@ -515,6 +515,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->skipped_groups.init(&p->arena);
     p->rivals.init(&p->arena);
     p->tag_uses.init(&p->arena);
+    p->odd_forms.init(&p->arena);
     p->virtual_names.init(&p->arena);
     p->trait_nodes.init(&p->arena);
     p->typedefs.init(&p->arena);
@@ -1066,6 +1067,7 @@ bool skip_attributes(Parser* p) {
         if (at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare) {
             u32 start = p->pos;
             if (!skip_balanced(p)) return any;
+            if (p->pos >= start + 4 && is_ident(p->toks.data[start + 2]) && p->toks.data[start + 3].kind == Tok::LParen) p->odd_forms.push(start);
             if (p->pos >= start + 4) check_attribute_list(p, start + 2, p->pos - 2, true);
             if (gnu_brackets_to_attribute(p, start, p->pos)) parse_aligned_operands(p, start + 3, p->pos - 2);
         } else if (at_kw(p, Kw::alignas_) && parse_alignas(p)) {

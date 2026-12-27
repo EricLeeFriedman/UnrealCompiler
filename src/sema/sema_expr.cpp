@@ -17400,15 +17400,26 @@ static bool inside_seh_try(Sema* s, u32 tok) {
 
 // Forms that are wrong however their names are declared: "new auto ({1, 2})", "auto f() -> enum { a };", a template template
 // parameter with no parameters of its own, "template <> friend", and a friend declaration that has attributes and no body.
+// Whether the form noted as the `i`th was noted before too.
+static bool noted_before(const Parser* p, u32 i) {
+    u32 earlier = 0;
+    while (earlier < i && p->odd_forms.data[earlier] != p->odd_forms.data[i]) ++earlier;
+    return earlier != i;
+}
+
 static void check_written_forms(Sema* s) {
     const Parser* p = s->p;
     if (p->lang_c) return;
     u32 end = p->toks.count;
     for (u32 i = 0; i < p->diags.count; ++i) end = p->diags.data[i].tok < end ? p->diags.data[i].tok : end;
     u32 near = 0;
-    for (u32 t = checks_begin_tokens(s); t + 1 < end; ++t) {
+    // Only where the parser saw what may be one of these: it can have read a place more than once.
+    const u32 begin = checks_begin_tokens(s);
+    for (u32 i = 0; i < p->odd_forms.count; ++i) {
+        const u32 t = p->odd_forms.data[i];
+        if (t < begin || t + 1 >= end) continue;
         const Kw kw = kw_at(s, t);
-        if (kw == Kw::seh_leave && !inside_seh_try(s, t)) {
+        if (kw == Kw::seh_leave && !inside_seh_try(s, t) && !noted_before(p, i)) {
             sema_report(s, t, DiagSeverity::Error, DiagCode::LeaveOutsideTry);
             continue;
         }
@@ -17419,7 +17430,7 @@ static void check_written_forms(Sema* s) {
             if (found != 0 && found < p->decls.count && p->decls.data[found].kind == DeclKind::Typedef && !(p->decls.data[found].flags & (kDeclHidden | kDeclTemplated | kDeclDependent | kDeclTypedefName))) {
                 const QualType named = decl_type(s, found, 0);
                 const bool itself = named != 0 && !is_unresolved(s, named) && canonical_type(s, named).kind == TypeKind::Record && p->decls.data[canonical_type(s, named).a].name == p->decls.data[found].name;
-                if (!itself) {
+                if (!itself && !noted_before(p, i)) {
                     sema_report(s, t + 1, DiagSeverity::Error, DiagCode::TypedefAsTag);
                     continue;
                 }
@@ -17445,7 +17456,7 @@ static void check_written_forms(Sema* s) {
             at = t;
             code = DiagCode::SpecializationInFriend;
         }
-        if (at == 0 || (s->options.source_files_only && pp_in_system_header(p->pp, p->toks.data[at].loc, &near))) continue;
+        if (at == 0 || noted_before(p, i) || (s->options.source_files_only && pp_in_system_header(p->pp, p->toks.data[at].loc, &near))) continue;
         sema_report(s, at, DiagSeverity::Error, code);
     }
 }

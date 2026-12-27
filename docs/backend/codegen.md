@@ -304,7 +304,8 @@ every variable does (`sections_of_their_own`). `ucc-backend compile` has `--func
 - A COMDAT made for this holds one symbol, whose name it has, and no other object may have one of that name: only what may be
   dropped changes, not which copy is kept. Those the module already has stay as they are.
 - With `/Gw` a **string literal** gets the name clang and MSVC give it (`string_name`: `??_C@_`, its size, a checksum and its first
-  characters), and the linker keeps one of all the equal ones, whichever compiler made them.
+  characters), and the linker keeps one of all the equal ones, whichever compiler made them. Within one object an equal
+  literal is not written a second time: what refers to it refers to the first.
 - Two variables whose distance is in a constant stay in one section, since the assembler has to know it.
 
 ## Debug information

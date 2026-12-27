@@ -3359,7 +3359,10 @@ QualType decl_type_written(Sema* s, u32 decl) {
     if (!has_declarator || !decl_is_dependent(s, decl)) return decl_type(s, decl, 0);
     if (const QualType* known = s->written_types.find(decl)) return *known;
     s->written_types.put(decl, type_unresolved(s, Why::Cycle, s->p->decls.data[decl].tok));
+    // (As written, whatever call of a generic lambda is being generated when it is first asked for: it is kept for all of them.)
+    const PacksAside aside = packs_aside_begin(s);
     QualType result = read_decl_type(s, decl, 0, true);
+    packs_aside_end(s, aside);
     s->written_types.put(decl, result);
     return result;
 }

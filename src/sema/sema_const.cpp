@@ -173,6 +173,7 @@ struct Eval {
     // The member place_of or eval_member was last asked for: how wide, if it is a bit-field (else 0), and of what type.
     u32 member_bits;
     QualType member_type;
+    u32 addressed;  // the node whose address is taken: "&a[3]" of an int[3] is a place, and "a[3]" is not
 };
 
 // The bits of a pointer into a variable whose contents are not known, at a place that is not known either: a virtual base of it.
@@ -3917,8 +3918,8 @@ bool pointer_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
 
 bool eval(Eval* e, u32 node, Value* out, u32 depth);
 
-// Whether element `index` of the array the expression at `node` names is outside that array, by its type.
-static bool outside_array(Eval* e, u32 node, u64 index, u32 depth) {
+// Whether element `index` of the array the expression at `node` names is outside that array, by its type; `end`: or the place after its last.
+static bool outside_array(Eval* e, u32 node, u64 index, bool end, u32 depth) {
     Sema* s = e->s;
     QualType named = expression_type(e, node, depth + 1);
     if (named == 0) {
@@ -3928,7 +3929,7 @@ static bool outside_array(Eval* e, u32 node, u64 index, u32 depth) {
     if (named == 0 || is_unresolved(s, named)) return false;
     Type row = canonical_type(s, named);
     if (row.kind == TypeKind::LValueRef || row.kind == TypeKind::RValueRef) row = is_unresolved(s, row.a) ? Type{} : canonical_type(s, row.a);
-    return row.kind == TypeKind::Array && !(row.flags & (kTypeIncomplete | kTypeVariable)) && row.b != 0 && index >= row.b;
+    return row.kind == TypeKind::Array && !(row.flags & (kTypeIncomplete | kTypeVariable)) && row.b != 0 && (index > row.b || (index == row.b && !end));
 }
 
 // Whether the block of `slots` holds an array of arrays or an object: past the end of one of its arrays is what follows it there.
@@ -4119,7 +4120,7 @@ Value* place_of(Eval* e, u32 node, u32 depth) {
             const u64 at = base.bits + by;
             // (Not past the end of a row, where the next one's begin.)
             const bool within = at < length;
-            if ((!within || holds_rows(s, slots)) && outside_array(e, n.first, by, depth)) {
+            if ((!within || holds_rows(s, slots)) && outside_array(e, n.first, by, node == e->addressed, depth)) {
                 not_constant(e);
                 return nullptr;
             }
@@ -13172,6 +13173,10 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 bool ok = class_increment(e, node, n, out, depth, &handled);
                 if (handled) return ok;
                 return eval_write(e, n, out, depth);
+            }
+            if (static_cast<Tok>(n.op) == Tok::Amp) {
+                e->addressed = n.first;
+                while (s->p->nodes.data[e->addressed].kind == NodeKind::Paren && s->p->nodes.data[e->addressed].first != 0) e->addressed = s->p->nodes.data[e->addressed].first;
             }
             if (static_cast<Tok>(n.op) == Tok::Amp && element_address(e, n.first, out, depth)) return true;
             if (e->why != Why::None) return false;

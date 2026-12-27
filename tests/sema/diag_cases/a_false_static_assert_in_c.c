@@ -16,3 +16,7 @@ int f(int n) {
 struct R { int x; _Static_assert(sizeof(int) == 3, ""); }; // error
 _Static_assert(1 == 2, ""); // error
 _Static_assert(A == 4); // error
+_Static_assert(__builtin_types_compatible_p(const int[4], int[4]) && __builtin_types_compatible_p(const int[5][4], int[][4]), "");
+_Static_assert(!__builtin_types_compatible_p(const int (*)[], int (*)[]), "");
+_Static_assert(__atomic_always_lock_free(4, (void*)4) && __atomic_always_lock_free(4, (void*)-4), "");
+_Static_assert(__atomic_always_lock_free(4, (void*)2), ""); // error

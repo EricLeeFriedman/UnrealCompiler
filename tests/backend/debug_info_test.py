@@ -291,6 +291,40 @@ def early(frontend, backend, work):
     return None if {3, 6, 8, 9} <= set(asked) else f"has only the lines {asked}"
 
 
+IN_A_ROW = """\
+int ask(int);
+static inline bool step(int i, int n) {
+    bool found = false;
+    int seen = n;
+    if (ask(i)) {
+        found = true;
+        seen = i;
+    } else if (ask(i + 1)) {
+        seen = 3;
+        found = true;
+    } else if (ask(i + 2)) {
+        found = false;
+    }
+    bool also = found;
+    int before = seen;
+    return also;
+}
+bool all(int n) {
+    bool fine = true;
+""" + "".join(f"    fine = fine && step({i}, n);\n" for i in range(60)) + """\
+    return fine;
+}
+"""
+
+
+def in_a_row(frontend, backend, work):
+    """What is wrong with a row of tests that each go on to the next, or None: what is said of the variables of those the optimizer takes away
+    is once said to be unknown after them, not once for each way through all of them, which are more than any memory holds."""
+    modules.module_of(frontend, work, "in_a_row", IN_A_ROW)
+    ran = subprocess.run([backend, "compile", "--opt", str(work / "in_a_row.ll"), "-o", str(work / "in_a_row.obj")], timeout=60, capture_output=True, text=True)
+    return f"exit status {ran.returncode}: {ran.stderr.strip()[:300]}" if ran.returncode else None
+
+
 INLINED = """\
 int g(int);
 struct Pair {
@@ -392,6 +426,7 @@ def main():
                         ("constants", constants(frontend, backend, work)), ("loops", loops(frontend, backend, work)), ("a turned loop", turned(frontend, backend, work)),
                         ("a compare made again", compared(frontend, backend, work)),
                         ("early returns", early(frontend, backend, work)),
+                        ("tests in a row", in_a_row(frontend, backend, work)),
                         ("a call at the end", last_call(frontend, backend, work)),
                         ("inlined calls", inlined(frontend, backend, work))):
         if wrong:

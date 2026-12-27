@@ -34201,11 +34201,7 @@ static void check_ignored_attributes(Sema* s, u32 decl) {
             if (kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_ || kw == Kw::enum_) return;
             is_static |= kw == Kw::static_;
             is_extern |= kw == Kw::extern_;
-            is_inline |= kw == Kw::inline_ || kw == Kw::constexpr_ || kw == Kw::consteval_;
-            if (tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).reserved == 0) {
-                const Str word = ident_text(s, tok_at(s, t).ident);
-                is_inline |= str_eq(word, str_lit("__inline")) || str_eq(word, str_lit("__inline__")) || str_eq(word, str_lit("__forceinline"));
-            }
+            is_inline |= kw == Kw::inline_ || kw == Kw::forceinline || kw == Kw::constexpr_ || kw == Kw::consteval_;
         }
         const bool variable = d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param;
         const ScopeKind scope = p->scopes.data[d.scope].kind;
@@ -34233,8 +34229,8 @@ static void check_ignored_attributes(Sema* s, u32 decl) {
                 } else if (t.kind == TypeKind::Function && !(t.flags & (kTypeNoProto | kTypeUnresolvedPart))) {
                     const TypeKind returns = canonical_type(s, t.a).kind;
                     ignored[kMalloc] = returns != TypeKind::Pointer && returns != TypeKind::LValueRef && returns != TypeKind::RValueRef;
-                    // ("nonnull" with no index, of a function that takes no pointer.)
-                    if (written[kNonnullName] && !tok_is(s, written[kNonnullName] + 1, Tok::Comma) &&
+                    // ("nonnull" with no index, of a function that takes no pointer. A macro's is for all kinds of functions, and clang says nothing.)
+                    if (written[kNonnullName] && !pp_in_macro_definition(p->pp, tok_at(s, written[kNonnullName] - 1).loc) && !tok_is(s, written[kNonnullName] + 1, Tok::Comma) &&
                         attribute_arguments(s, written[kNonnullName]) == 0 && !(t.flags & kTypeVariadic)) {
                         bool pointer = false;
                         for (u32 u = d.tok + 1; u < x->decl_end && !pointer; ++u) pointer = tok_is(s, u, Tok::Star) || tok_is(s, u, Tok::LSquare);

@@ -35,3 +35,8 @@ template <class T> struct Holder {
     [[nodiscard]] T value;
 };
 struct __attribute__((warn_unused)) Unused {};
+#define MARKED(x) __attribute__((x))
+#define NO_NULLS __attribute__((nonnull))
+MARKED(nonnull) void of_a_macro(int x);
+NO_NULLS void of_another_macro(int x);
+MARKED(artificial) __forceinline void forced_inline(void) {}

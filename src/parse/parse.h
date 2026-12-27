@@ -743,6 +743,9 @@ void parse_visit_initializer(Parser* p, u32 decl, BodyAnnotation annotate, void*
 void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);
 // The same, but for a token that a macro's body has, where the macro was used: what a debugger steps to.
 void parse_token_use(Parser* p, u32 tok, Str* file, u32* line);
+// The place an error at token `tok` is shown at: where it is written, also as an argument of a macro; of what a macro's body
+// writes, where the macro is used.
+void parse_token_error_place(Parser* p, u32 tok, Str* file, u32* line);
 // The file alone (`near`: pp_presumed_file's).
 // Where token `tok` is written; for one of a macro's expansion where the use of the macro ends, which is where __LINE__ and
 // __builtin_LINE() have it.

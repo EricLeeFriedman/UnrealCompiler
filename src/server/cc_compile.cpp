@@ -911,8 +911,8 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             const SemaDiag& diag = sema->diags.data[i];
             Str file = {};
             u32 line = 0;
-            // (A warning of what a macro writes is at the macro's use, as clang says it.)
-            if (diag.severity == static_cast<u8>(DiagSeverity::Error)) parse_token_place(parser, diag.tok, &file, &line);
+            // (What a macro writes is reported at the macro's use, as clang does.)
+            if (diag.severity == static_cast<u8>(DiagSeverity::Error)) parse_token_error_place(parser, diag.tok, &file, &line);
             else parse_token_use(parser, diag.tok, &file, &line);
             errf("jcc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(diag.code)));
         }

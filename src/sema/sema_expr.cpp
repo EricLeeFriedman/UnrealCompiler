@@ -16981,6 +16981,40 @@ static void check_constexpr_import(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
 }
 
+// "A<int> a; template <> struct A<int> {};": instance `inst`, made for what stands at token `used`, was made before the
+// specialization of it was declared.
+static bool specialized_after(Sema* s, u32 inst, u32 used) {
+    const u32 written = inst != 0 ? explicit_specialization_of(s, inst) : 0;
+    if (written == 0 || s->p->decls.data[written].tok <= used || (s->p->decls.data[written].reserved & kClassInstantiation)) return false;
+    sema_report(s, s->p->decls.data[written].tok, DiagSeverity::Error, DiagCode::SpecializedAfterUse);
+    return true;
+}
+
+// The same of a base class, "struct B : A<int> {};", and of an explicit instantiation, "template struct A<int>;".
+static void check_specialized_after(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Class || d.scope == 0 || p->lang_c || (p->scopes.data[d.scope].flags & kScopeTemplated) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    if (d.reserved & kClassInstantiation) {
+        specialized_after(s, specialization_inst(s, decl), d.tok);
+        return;
+    }
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (!(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclHidden)) || sx == nullptr) return;
+    // (A base clause has a ":" among the specifiers: most classes are done here.)
+    bool colon = false;
+    for (u32 t = sx->spec_first; t < sx->spec_end && !colon; ++t) colon = tok_is(s, t, Tok::Colon);
+    if (!colon || decl_is_dependent(s, decl)) return;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (!class_bases(s, decl, 0, &bases, &count, &why)) return;
+    for (u32 i = 0; i < count; ++i) {
+        if (specialized_after(s, bases[i].inst, d.tok)) return;
+        if (!class_bases(s, decl, 0, &bases, &count, &why)) return;
+    }
+}
+
 // A variable or field whose type is a class the translation unit never defines: an error, wherever
 // the object is. (A class defined later is incomplete up to its definition, which is not judged; nor are
 // templates, extern declarations, static data members that are not inline, or what is not plainly a class.)
@@ -17001,6 +17035,9 @@ static void check_incomplete_object(Sema* s, u32 decl) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
         return;
     }
+    Type element = canonical_type(s, type);
+    while (element.kind == TypeKind::Array && element.a != 0) element = canonical_type(s, element.a);
+    if (element.kind == TypeKind::Record && specialized_after(s, element.d, d.tok)) return;
     if (!never_defined_class(s, type)) {
         // An object (or array of them) of an abstract class.
         Type c = canonical_type(s, type);
@@ -36323,6 +36360,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_using_repeated(s, decl);
     for (u32 decl : checked.decls) check_template_declaration(s, decl);
     for (u32 decl : checked.decls) check_incomplete_object(s, decl);
+    for (u32 decl : checked.decls) check_specialized_after(s, decl);
     for (u32 decl : checked.decls) check_template_id(s, decl);
     for (u32 decl : checked.decls) check_unexpanded_packs(s, decl);
     for (u32 decl : checked.decls) check_reference_initialized(s, decl);

@@ -11071,7 +11071,13 @@ static void check_member_headers(Sema* s, u32 decl) {
     const Decl& owner = p->decls.data[home.owner];
     if (owner.kind != DeclKind::Class) return;
     if (h.first_params == 0) {
-        // ("template<> struct A<int> { void f(); };" is written out: "void A<int>::f() {}" defines its member.)
+        // ("template<> struct A<int> { void f(); };" is written out: "void A<int>::f() {}" defines its member. But a member
+        // template of it has specializations: "template<> void A<int>::g<char>() {}".)
+        if (tok_is(s, d.tok + 1, Tok::Less)) return;
+        for (u32 x = owner.first_child; x != 0; x = p->decls.data[x].next) {
+            const Decl& e = p->decls.data[x];
+            if (e.name == d.name && (e.kind == DeclKind::FunctionTemplate || e.kind == DeclKind::VarTemplate)) return;
+        }
         if ((owner.flags & kDeclSpecialization) && !(owner.reserved & kClassInstantiation) && headers_before(s, owner.tok).first_params == 0 &&
             headers_before(s, owner.tok).count == 1) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberTemplateHeaders);

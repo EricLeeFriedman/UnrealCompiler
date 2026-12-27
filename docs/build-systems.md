@@ -43,7 +43,8 @@ A compile is ours when its arguments:
 
 - have `/c` and name **one** source file: `.cpp`, `.cc`, `.cxx`, `.cp`, `.c++` or `.c`, or any name with `/TP` or `/TC`. Split a
   command that compiles several files into one for each;
-- name the object as a **file** that ends in `.obj`: `/Foout\main.obj`. A folder (`/Foout\`) goes to clang-cl;
+- name the object with `/Fo`: a file that ends in `.obj` (`/Foout\main.obj`), or a folder that ends in a slash or backslash (`/Foout\`),
+  where the object gets the source's name;
 - do nothing else: no preprocessing (`/E`, `/EP`, `/P`), listing (`/FA`, `/Fa`, `/Fi`) or `/analyze`, and no `/Tc<file>` or
   `/Tp<file>`.
 

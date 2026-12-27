@@ -14,7 +14,7 @@ namespace uc::ucc {
 
 struct CcCompile {
     Str source;               // the one C++ or C file
-    Str object;               // /Fo
+    Str object;               // /Fo, with the source's name when it is a folder
     Str depfile;              // /clang:-MF, empty if none: the Makefile-style list of what was read
     // /Fp of a compile that creates a precompiled header (/Yc): the .pch it writes. Empty when it
     // creates none. Our frontend makes such a compile's object and writes kCcPchMagic here.
@@ -59,7 +59,7 @@ bool cc_expand(Arena* arena, Slice<Str> args, Slice<Str>* out, Str* unreadable);
 
 // Reads the expanded arguments of one compile. A compile goes to our frontend only when it
 // compiles one .cpp file (C++) or .c file (C, or C++ with /TP; /TC makes either C) to an object
-// (/c, /Fo<file>.obj), creating a precompiled header (/Yc) only with /Fp naming it and only of
+// (/c, /Fo<file>.obj, or /Fo<folder>\ as clang-cl completes it), creating a precompiled header (/Yc) only with /Fp naming it and only of
 // C++, and does nothing else: no preprocessing only (/E, /EP, /P), no listing
 // (/FA), no source named by /Tc or /Tp, no analysis.
 CcCompile cc_read(Arena* arena, Slice<Str> args);

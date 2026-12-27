@@ -188,6 +188,13 @@ static void test_cc_args(Arena* arena) {
     cc = read({"/c", "a.cpp", "/Foa.obj"});
     CHECK(cc.pack == 0 && cc.vtordisp == 0 && same_list(cc.default_libs, {"libcmt", "oldnames"}));
     CHECK(read({"/c", "a.cpp", "/Foa.obj", "/vd2"}).vtordisp == 3);
+    // An output folder, as MSBuild gives it, and a name without an extension.
+    CHECK(str_eq(read({"/c", "/Foout\\", "src\\a.b.cpp"}).object, str_lit("out\\a.b.obj")));
+    CHECK(str_eq(read({"/c", "/Foout/", "a.cpp"}).object, str_lit("out/a.obj")) && read({"/c", "/Foout/", "a.cpp"}).not_ours == nullptr);
+    CHECK(str_eq(read({"/c", "/Foout.d/a", "a.cpp"}).object, str_lit("out.d/a.obj")));
+    CHECK(read({"/c", "/Foout/", "a.cpp", "b.cpp"}).not_ours != nullptr);
+    CHECK(read({"/c", "a.cpp"}).not_ours != nullptr);
+    CHECK(read({"/c", "/Foa.o", "a.cpp"}).not_ours != nullptr);
     CHECK(read({"/c", "a.cpp", "/Foa.obj", "-vd0"}).vtordisp == 1);
     CHECK(read({"/c", "pch.cpp", "/Ycpch.h", "/Fopch.obj"}).not_ours != nullptr);
     CHECK(read({"/c", "a.c", "/Foa.obj", "/W0", "-Wshadow"}).warnings == 0 && read({"/c", "a.cpp", "/Foa.obj", "-w", "/W4"}).warnings == 0);

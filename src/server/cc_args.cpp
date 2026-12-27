@@ -211,6 +211,32 @@ static void cc_warning_flag(CcCompile* cc, Str flag) {
     cc->warnings_more = sema_apply_more_warning_flag(cc->warnings_more, flag);
 }
 
+// The object that /Fo<value> names for `source`, as clang-cl reads it: a value that ends in a separator is a
+// folder, where the object has the source's name; a name without an extension gets .obj.
+static Str object_path(Arena* arena, Str value, Str source) {
+    if (value.len == 0) return value;
+    u8 last = static_cast<u8>(value.data[value.len - 1]);
+    if (last == '/' || last == '\\') {
+        u64 name = source.len;
+        while (name && source.data[name - 1] != '/' && source.data[name - 1] != '\\' && source.data[name - 1] != ':') --name;
+        u64 end = source.len;
+        for (u64 i = source.len; i > name + 1; --i) {
+            if (source.data[i - 1] != '.') continue;
+            end = i - 1;
+            break;
+        }
+        Str stem = {source.data + name, end - name};
+        char* out = push_array<char>(arena, value.len + stem.len + 5);
+        memcpy(out, value.data, value.len);
+        memcpy(out + value.len, stem.data, stem.len);
+        memcpy(out + value.len + stem.len, ".obj", 5);
+        return {out, value.len + stem.len + 4};
+    }
+    for (u64 i = value.len; i && value.data[i - 1] != '/' && value.data[i - 1] != '\\'; --i)
+        if (value.data[i - 1] == '.') return value;
+    return join(arena, value, ".obj");
+}
+
 CcCompile cc_read(Arena* arena, Slice<Str> args) {
     CcCompile cc = {};
     cc.warnings = kWarnClangDefault;
@@ -360,6 +386,8 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     cc.forced_includes = to_slice(forced);
     cc.rest = to_slice(rest);
 
+    if (sources == 1) cc.object = object_path(arena, cc.object, cc.source);
+
     // (The last of /TC and /TP counts, as for clang-cl; with neither, the file's extension.)
     bool c_file = ends_with_nocase(cc.source, ".c");
     cc.lang_c = as_c || (c_file && !as_cpp);
@@ -378,7 +406,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     else if (creates_pch && cc.lang_c) cc.not_ours = "creates a precompiled header of C";
     else if (creates_pch && pch.len == 0) cc.not_ours = "creates a precompiled header that /Fp does not name";
     else if (!compile_only) cc.not_ours = "does not stop at an object (/c)";
-    else if (!ends_with_nocase(cc.object, ".obj")) cc.not_ours = "writes no /Fo<file>.obj";
+    else if (!ends_with_nocase(cc.object, ".obj")) cc.not_ours = "names no .obj file with /Fo";
     else if (other) cc.not_ours = other;
     if (creates_pch) cc.pch = pch;
     cc.function_sections = function_sections >= 0 ? function_sections != 0 : small_or_fast;

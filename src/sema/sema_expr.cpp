@@ -8621,7 +8621,7 @@ static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* q
         // (In an instance of a template: where the class is known whole, not a placeholder of arguments not known.)
         bool in_instance = t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
                            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)));
-        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && class_defined(s, cls.decl, cls.inst) && !in_pack_expansion(s, n.tok))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
+        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && class_defined(s, cls.decl, cls.inst) && (s->pack_subs.count != 0 || !in_pack_expansion(s, n.tok)))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
         }
     }
@@ -29923,7 +29923,9 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
     // Kept, beside what lambdas return: worked out once, and 0 while it is being worked out
     // (a function that calls itself before its first return).
     u64 key = hash_u64((u64{inst} << 32) | fn) ^ 0xD1B54A32D192ED03ull;
-    if (const QualType* known = s->closure_results.find(key)) return *known;
+    if (const QualType* known = s->closure_results.find(key)) {
+        return *known;
+    }
     // (The same function in an instance with the same arguments, being worked out further out:
     // "const auto& Get() const& { return const_cast<T&>(*this).Get<N>(); }", whose call
     // deduction looks at again. Not known here, and not kept.)
@@ -29953,8 +29955,17 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
     if ((result == 0 || is_unresolved(s, result)) && cut_short(s, cuts)) s->closure_results.remove(key);
     else s->closure_results.put(key, result);
     // (A template's one function of its name whose "return" could not be typed is still the one a call means: its body is looked
-    // into, to say what is wrong there.)
-    if ((result == 0 || is_unresolved(s, result)) && inst != 0 && alone_of_its_name(s, fn)) want_body(s, fn, inst);
+    // into, to say what is wrong there. Wherever it is asked, "decltype", "requires" or another body's deduction: a return
+    // type is deduced from the body, and what is wrong in it is an error there too.)
+    if ((result == 0 || is_unresolved(s, result)) && inst != 0 && alone_of_its_name(s, fn)) {
+        const u32 asked = s->returns_asked;
+        const u32 unevaluated = s->unevaluated;
+        s->returns_asked = 0;
+        s->unevaluated = 0;
+        want_body(s, fn, inst);
+        s->returns_asked = asked;
+        s->unevaluated = unevaluated;
+    }
     return result;
 }
 
@@ -36201,6 +36212,21 @@ static void check_instance_names(Sema* s, Typer* t, u32 body) {
 
 static void check_member_value(Sema* s, Typer* t, const Node& n, u32 inst);
 
+// Types each fold and each call or braced list with an expansion under `node`: what is wrong for one element of a pack is said
+// where the element is typed.
+static void type_expansions(Typer* t, u32 node, u32 depth) {
+    const Parser* p = t->s->p;
+    for (; node != 0 && depth < 100; node = p->nodes.data[node].next) {
+        const Node& n = p->nodes.data[node];
+        bool expands = n.kind == NodeKind::Fold;
+        if (n.kind == NodeKind::Call || n.kind == NodeKind::InitList) {
+            for (u32 c = n.first; c != 0 && !expands; c = p->nodes.data[c].next) expands = p->nodes.data[c].kind == NodeKind::Pack;
+        }
+        if (expands) type_expr(t, node, 0);
+        else if (n.kind != NodeKind::Lambda && n.kind != NodeKind::Type) type_expansions(t, n.first, depth + 1);
+    }
+}
+
 // The conditions and the returned values of the body of instance `inst` of function `fn`: as check_function_conditions and check_returns
 // judge those of a function that is no template.
 static void check_instance_statements(Annotation* a, u32 fn, u32 inst) {
@@ -36214,6 +36240,10 @@ static void check_instance_statements(Annotation* a, u32 fn, u32 inst) {
     t->lambda_count = 0;
     check_conditions(s, t, f.init, 0);
     check_instance_names(s, t, f.init);
+    // (Only a function with a pack has expansions of one.)
+    bool packs = false;
+    for (u32 c = f.first_child; c != 0 && !packs; c = p->decls.data[c].next) packs = p->decls.data[c].kind == DeclKind::Param && (p->decls.data[c].flags & kDeclPack);
+    if (packs) type_expansions(t, p->nodes.data[f.init].first, 0);
     const Type type = canonical_type(s, decl_type(s, fn, inst));
     for (u32 child = f.name == kNameConstructor ? p->nodes.data[f.init].first : 0; child != 0; child = p->nodes.data[child].next) {
         const Node& n = p->nodes.data[child];

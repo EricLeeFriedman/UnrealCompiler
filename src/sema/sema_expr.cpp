@@ -17350,17 +17350,115 @@ static void check_constexpr_call(Sema* s, u32 decl) {
 
 // Whether a declaration says "dllimport" (as "__declspec(dllimport)" or "__attribute__((dllimport))")
 // between the start of its declaration and its name, and has no definition here.
+// Whether `word` is written between the name at `tok` and the statement or brace before it.
+static bool written_before(Sema* s, u32 tok, Str word) {
+    for (u32 t = tok, steps = 0; t > 1 && steps < 48; ++steps) {
+        --t;
+        const PpToken& at = tok_at(s, t);
+        if (at.kind == Tok::Semi || at.kind == Tok::LBrace || at.kind == Tok::RBrace) return false;
+        if (at.kind == Tok::Identifier && str_eq(ident_text(s, at.ident), word)) return true;
+    }
+    return false;
+}
+
 static bool declared_imported(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if ((d.kind != DeclKind::Var && d.kind != DeclKind::Function) || d.init != 0 || (d.flags & (kDeclTemplated | kDeclSpecialization))) return false;
-    for (u32 t = d.tok, steps = 0; t > 1 && steps < 48; ++steps) {
-        --t;
-        const PpToken& word = tok_at(s, t);
-        if (word.kind == Tok::Semi || word.kind == Tok::LBrace || word.kind == Tok::RBrace) return false;
-        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("dllimport"))) return true;
+    return written_before(s, d.tok, str_lit("dllimport"));
+}
+
+// Whether the attributes of `decl` among [first, end), outside parentheses and braces, hold the standard one `name`, unscoped.
+static bool standard_attribute_in(Sema* s, u32 first, u32 end, Str name) {
+    u32 nested = 0;
+    u32 brackets = 0;
+    for (u32 t = first; t < end && t < s->p->toks.count; ++t) {
+        if (tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LBrace)) ++nested;
+        else if ((tok_is(s, t, Tok::RParen) || tok_is(s, t, Tok::RBrace)) && nested != 0) --nested;
+        else if (tok_is(s, t, Tok::LSquare)) ++brackets;
+        else if (tok_is(s, t, Tok::RSquare) && brackets != 0) --brackets;
+        else if (nested == 0 && brackets == 2 && tok_at(s, t).kind == Tok::Identifier && (tok_is(s, t - 1, Tok::Comma) || (tok_is(s, t - 1, Tok::LSquare) && tok_is(s, t - 2, Tok::LSquare))) &&
+                 !tok_is(s, t + 1, Tok::ColonColon) && str_eq(ident_text(s, tok_at(s, t).ident), name)) {
+            return true;
+        }
     }
     return false;
+}
+
+// Whether `name`, a standard attribute, is written for `decl`: before its specifiers, among them, or right after its name.
+static bool decl_has_standard_attribute(Sema* s, u32 decl, Str name) {
+    const Decl& d = s->p->decls.data[decl];
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr || x->spec_end == 0 || d.tok == 0) return false;
+    if (d.kind == DeclKind::Class) return standard_attribute_in(s, x->spec_first, d.tok, name);
+    u32 first = x->spec_first;
+    while (first > 4 && tok_is(s, first - 1, Tok::RSquare) && tok_is(s, first - 2, Tok::RSquare)) {
+        u32 open = first - 3;
+        while (open > 1 && first - open < 16 && !tok_is(s, open, Tok::LSquare)) --open;
+        if (!tok_is(s, open, Tok::LSquare) || !tok_is(s, open - 1, Tok::LSquare)) break;
+        first = open - 1;
+    }
+    if (standard_attribute_in(s, first, x->spec_end < d.tok ? x->spec_end : d.tok, name)) return true;
+    return tok_is(s, d.tok + 1, Tok::LSquare) && tok_is(s, d.tok + 2, Tok::LSquare) && standard_attribute_in(s, d.tok + 1, d.tok + 8, name);
+}
+
+// The declaration in its class of the member `decl` defines outside it, or 0.
+static u32 member_declaration(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const Scope& scope = p->scopes.data[d.scope];
+    if (scope.kind != ScopeKind::Class || scope.owner == 0 || d.parent == scope.owner || (d.flags & (kDeclSpecialization | kDeclFriend))) return 0;
+    QualType type = 0;
+    for (u32 m = p->decls.data[scope.owner].first_child, steps = 0; m != 0 && steps < 65536; m = p->decls.data[m].next, ++steps) {
+        const Decl& member = p->decls.data[m];
+        if (m == decl || member.name != d.name || member.kind != d.kind) continue;
+        if (d.kind != DeclKind::Function || same_function(s, decl, m, 0, &type)) return m;
+    }
+    return 0;
+}
+
+// Errors an attribute of one declaration can be: "noreturn" or "fallthrough" where it cannot be written, an "alignas" below the
+// type's alignment, a definition of an imported static member, "dllexport" on a class no other file can name.
+static void check_decl_attributes(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.tok == 0 || (d.flags & kDeclHidden)) return;
+    const bool object = d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param;
+    if (!object && d.kind != DeclKind::Function && d.kind != DeclKind::Class && d.kind != DeclKind::Typedef) return;
+    if (decl_has_standard_attribute(s, decl, str_lit("fallthrough"))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FallthroughOnDeclaration);
+    if (decl_has_standard_attribute(s, decl, str_lit("noreturn"))) {
+        if (d.kind != DeclKind::Function) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoreturnNotFunction);
+        } else if (!(d.flags & (kDeclSpecialization | kDeclFriend))) {
+            u32 original = 0;
+            QualType type = 0;
+            for (u32 e = d.prev_named, steps = 0; e != 0 && steps < 64; e = p->decls.data[e].prev_named, ++steps) {
+                if (!(p->decls.data[e].flags & (kDeclSpecialization | kDeclFriend)) && same_function(s, decl, e, 0, &type)) original = e;
+            }
+            const u32 member = original == 0 ? member_declaration(s, decl) : 0;
+            if (member != 0) original = member;
+            if (original != 0 && !decl_has_standard_attribute(s, original, str_lit("noreturn"))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoreturnNotFirst);
+        }
+    }
+    if (d.kind != DeclKind::Function && d.kind != DeclKind::Typedef && d.kind != DeclKind::Param && !(d.flags & (kDeclTemplated | kDeclSpecialization)) && sema_alignas_too_small(s, decl)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AlignasTooSmall);
+    }
+    const u32 member = d.kind == DeclKind::Var && !(d.flags & kDeclTemplated) ? member_declaration(s, decl) : 0;
+    if (member != 0) {
+        const Decl& owner = p->decls.data[p->scopes.data[d.scope].owner];
+        if (!(owner.flags & (kDeclTemplated | kDeclSpecialization)) && (written_before(s, owner.tok, str_lit("dllimport")) || written_before(s, p->decls.data[member].tok, str_lit("dllimport")))) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DllImportDefinition);
+        }
+    }
+    if (d.kind == DeclKind::Class && (tok_is(s, d.tok + 1, Tok::LBrace) || tok_is(s, d.tok + 1, Tok::Colon)) && (written_before(s, d.tok, str_lit("dllexport")) || written_before(s, d.tok, str_lit("dllimport")))) {
+        for (u32 at = d.scope, steps = 0; at != 0 && steps < 64; at = p->scopes.data[at].parent, ++steps) {
+            const Scope& outer = p->scopes.data[at];
+            if (outer.kind == ScopeKind::Function || outer.kind == ScopeKind::Block || (outer.kind == ScopeKind::Namespace && outer.parent != 0 && outer.owner != 0 && (p->decls.data[outer.owner].name == 0 || p->decls.data[outer.owner].name == kNameAnonNamespace))) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DllLocalClass);
+                break;
+            }
+        }
+    }
 }
 
 // "dllexport", "dllimport" and "__declspec(thread)" on what cannot have them: a thing other files cannot name, a local that
@@ -32941,6 +33039,18 @@ static bool statement_leaves(const Parser* p, u32 node, u32 depth) {
     }
 }
 
+// Whether the null statement at `semi` is "[[fallthrough]];" or "__attribute__((fallthrough));".
+static bool is_fallthrough_statement(const Sema* s, u32 semi) {
+    for (u32 k = semi; k > 0 && semi - k < 8; --k) {
+        const PpToken& w = tok_at(s, k - 1);
+        if (w.kind == Tok::Semi || w.kind == Tok::LBrace || w.kind == Tok::RBrace || w.kind == Tok::Colon) break;
+        if (w.kind != Tok::Identifier) continue;
+        const Str text = ident_text(s, w.ident);
+        if (str_eq(text, str_lit("fallthrough")) || str_eq(text, str_lit("__fallthrough__"))) return true;
+    }
+    return false;
+}
+
 static bool statement_runs_on(const Sema* s, u32 node, u32 depth) {
     const Parser* p = s->p;
     if (node == 0 || depth > 32) return false;
@@ -32949,15 +33059,7 @@ static bool statement_runs_on(const Sema* s, u32 node, u32 depth) {
         case NodeKind::Assign:
         case NodeKind::Postfix: return true;
         case NodeKind::Unary: return static_cast<Tok>(t.op) == Tok::PlusPlus || static_cast<Tok>(t.op) == Tok::MinusMinus;
-        case NodeKind::Null: {
-            // ("[[fallthrough]];" and "__attribute__((fallthrough));" are null statements with the word before them.)
-            for (u32 k = t.tok; k > 0 && t.tok - k < 8; --k) {
-                const PpToken& w = tok_at(s, k - 1);
-                if (w.kind == Tok::Semi || w.kind == Tok::LBrace || w.kind == Tok::RBrace || w.kind == Tok::Colon) break;
-                if (w.kind == Tok::Identifier && str_eq(ident_text(s, w.ident), str_lit("fallthrough"))) return false;
-            }
-            return true;
-        }
+        case NodeKind::Null: return !is_fallthrough_statement(s, t.tok);
         case NodeKind::Compound: {
             BlockFlow flow = {};
             for (u32 c = t.first; c != 0; c = p->nodes.data[c].next) block_flow_pass(&flow, s, c, depth + 1);
@@ -33018,6 +33120,7 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             }
             case NodeKind::Null:
                 if (kw_at(c->s, n.tok) == Kw::label) c->local_labels = true;
+                else if (switches == 0 && is_fallthrough_statement(c->s, n.tok)) sema_report(c->s, n.tok, DiagSeverity::Error, DiagCode::FallthroughOutsideSwitch);
                 break;
             case NodeKind::Goto:
                 if (n.op != 0) c->computed_goto = true;
@@ -37278,6 +37381,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     const Checked checked = decls_to_check(s, arena);
     for (u32 decl : checked.decls) check_constexpr_variable(s, decl);
     for (u32 decl : checked.decls) check_constexpr_import(s, decl);
+    for (u32 decl : checked.decls) check_decl_attributes(s, decl);
     for (u32 decl : checked.decls) check_declspec_storage(s, decl);
     for (u32 decl : checked.decls) check_function_statements(s, decl);
     if ((s->options.warnings_more & kMoreDeprecatedVolatile) && !p->lang_c) {

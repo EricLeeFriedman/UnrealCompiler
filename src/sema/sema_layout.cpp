@@ -834,6 +834,38 @@ bool requires_vtordisp(Sema* s, Entity base, const Array<Entity>& marked, u32 de
 
 u32 sema_required_align(Sema* s, QualType t) { return required_by_type(s, t); }
 
+bool sema_alignas_too_small(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr || sx->spec_end == 0) return false;
+    const bool is_class = d.kind == DeclKind::Class;
+    const u32 first = is_class ? sx->spec_first : leading_attributes(s, sx->spec_first);
+    const u32 end = is_class ? d.tok : sx->spec_end;
+    bool alignas_written = false;
+    u32 braces = 0;  // a class defined among the specifiers: its members' are theirs
+    for (u32 t = first; t < end && t < p->toks.count; ++t) {
+        if (tok_is(s, t, Tok::LBrace)) ++braces;
+        else if (tok_is(s, t, Tok::RBrace) && braces != 0) --braces;
+        else if (braces == 0 && kw_at(s, t) == Kw::alignas_) alignas_written = true;
+    }
+    if (!alignas_written || decl_is_dependent(s, decl)) return false;
+    Why why = Why::None;
+    QualType type = is_class ? 0 : decl_type(s, decl, 0);
+    if (!is_class && type == 0) return false;
+    // A typedef declared with less ("__attribute__((aligned(1)))") lowers what its type needs.
+    u32 asked = is_class ? 0 : sema_decl_align(s, decl, 0);
+    if (is_class) {
+        asked = read_align_attributes(s, first, end, Env{0, decl}, nullptr, &why);
+        type = decl_type(s, decl, 0);
+    }
+    u64 size = 0;
+    u32 natural = 0;
+    if (asked == 0 || type == 0 || !sema_size_align(s, type, &size, &natural, &why) || asked >= natural) return false;
+    const u32 required = is_class ? 0 : sema_required_align(s, type);
+    return required == 0 || required == ~0u || required >= natural;
+}
+
 // The first of the attributes and specifier keywords written just before the class-key at
 // `key`: "MS_ALIGN(16) struct X" puts __declspec(align(16)) there, and it applies to X.
 u32 leading_attributes(const Sema* s, u32 key) {

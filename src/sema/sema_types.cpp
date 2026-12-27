@@ -1399,6 +1399,13 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ConstinitNotConstant: return "a constinit variable is not given a constant value";
         case DiagCode::ConstevalNotConstant: return "a call of a consteval function is given what is no constant";
         case DiagCode::DeclspecStorage: return "this __declspec cannot be given to a declaration of this kind";
+        case DiagCode::NoreturnNotFunction: return "'noreturn' can only be written on a function";
+        case DiagCode::NoreturnNotFirst: return "a function declared 'noreturn' must say so on its first declaration";
+        case DiagCode::FallthroughOutsideSwitch: return "'fallthrough' is only allowed inside a switch";
+        case DiagCode::FallthroughOnDeclaration: return "'fallthrough' is written on an empty statement, not on a declaration";
+        case DiagCode::AlignasTooSmall: return "'alignas' asks for less alignment than the type has";
+        case DiagCode::DllImportDefinition: return "a 'dllimport' static data member cannot be defined here";
+        case DiagCode::DllLocalClass: return "a class declared 'dllexport' or 'dllimport' must have external linkage";
         case DiagCode::TypedefAsTag: return "a typedef is named after \"struct\", \"class\" or \"union\"";
         case DiagCode::MemberNamedAsItsClass: return "a member that is no constructor or data field has the name of its class";
         case DiagCode::DeclaredAsAnotherKind: return "one name is declared in one scope as two kinds of thing";

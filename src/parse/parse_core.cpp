@@ -1097,14 +1097,37 @@ static void note_property_clause(Parser* p, u32 first, u32 end) {
     }
 }
 
+// Notes whether "likely" or "unlikely" is an item of the "[[ ]]" list in the tokens [start, end).
+static void note_likelihood(Parser* p, u32 start, u32 end, u32* seen) {
+    for (u32 i = start + 2; i + 2 < end; ++i) {
+        const PpToken& t = p->toks.data[i];
+        const Tok before = p->toks.data[i - 1].kind;
+        const Tok after = p->toks.data[i + 1].kind;
+        if (t.kind != Tok::Identifier || (before != Tok::LSquare && before != Tok::Comma) || (after != Tok::RSquare && after != Tok::Comma)) continue;
+        Str name = pp_spelling(p->pp, &p->arena, t);
+        if (str_eq(name, str_lit("likely"))) *seen |= 1;
+        if (str_eq(name, str_lit("unlikely"))) *seen |= 2;
+    }
+}
+
 bool skip_attributes(Parser* p) {
     bool any = false;
+    u32 likelihood = 0;
     for (;;) {
         if (at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare) {
             u32 start = p->pos;
             if (!skip_balanced(p)) return any;
             if (p->pos >= start + 4 && is_ident(p->toks.data[start + 2]) && p->toks.data[start + 3].kind == Tok::LParen) p->odd_forms.push(start);
             if (p->pos >= start + 4) check_attribute_list(p, start + 2, p->pos - 2, true);
+            if (p->tentative == 0 && likelihood != 3) {
+                note_likelihood(p, start, p->pos, &likelihood);
+                if (likelihood == 3) {
+                    const u32 saved = p->pos;
+                    p->pos = start;
+                    fail(p, "'likely' and 'unlikely' cannot both be written on one statement");
+                    p->pos = saved;
+                }
+            }
             if (gnu_brackets_to_attribute(p, start, p->pos)) parse_aligned_operands(p, start + 3, p->pos - 2);
         } else if (at_kw(p, Kw::alignas_) && parse_alignas(p)) {
             // parsed

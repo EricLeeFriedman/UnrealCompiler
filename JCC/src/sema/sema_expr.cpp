@@ -27008,6 +27008,8 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     }
     // (In a lambda with "auto" parameters being run at compile time: they are of the types the call bound.)
     bind_call_types(t, fn);
+    // (In an expansion, "f(t...)": a function parameter pack named is that element's parameter.)
+    if (s->const_pack_at != 0) t->pack_at = s->const_pack_at;
     return true;
 }
 

@@ -35394,7 +35394,15 @@ static bool c_points_to_no_size(Typer* t, u32 node) {
     const Type pointer = canonical_type(s, type);
     if ((pointer.kind != TypeKind::Pointer && pointer.kind != TypeKind::Array) || pointer.a == 0 || is_unresolved(s, pointer.a)) return false;
     const Type to = canonical_type(s, pointer.a);
-    return (to.kind == TypeKind::Array && (to.flags & kTypeIncomplete)) || (to.kind == TypeKind::Record && never_defined_class(s, pointer.a));
+    if (to.kind == TypeKind::Record) return never_defined_class(s, pointer.a);
+    // (An array declared twice has the bound either gives it, which "&a" of a later declaration does not show: only a variable
+    // declared once, and not as a block's "extern", is known to have none.)
+    if (to.kind != TypeKind::Array || !(to.flags & kTypeIncomplete)) return false;
+    const Parser* p = s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    return n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Var && p->decls.data[n.ref].prev_named == 0 &&
+           !(has_specifier(s, n.ref, Kw::extern_) && p->decls.data[n.ref].parent != p->global_decl);
 }
 
 // The rules of C that no other walk asks of an expression: how many arguments a call gives and whether a structure is one of

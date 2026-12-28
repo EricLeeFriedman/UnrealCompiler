@@ -21,6 +21,8 @@ void sized(int (*p)[4], struct opaque** pp, int n, int (*v)[n]) {
     pp[0] = *pp;
     v++;
 }
+extern int bounded[5];
+int* past_bounded(void) { extern int bounded[]; return (int*)(&bounded + 1); }
 extern int unbounded[];
 int element(int i) { return unbounded[i] + *(unbounded + 1); }
 

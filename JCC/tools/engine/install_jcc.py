@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Adds JCC to an engine's Unreal Build Tool: the Jcc compiler, and a UBT executor
-(JccBuildExecutor) that hands each build to jcc-build, the build scheduler.
+(JccBuildExecutor) that hands each build to jcc-build, the build scheduler. And to the editor's list of
+compilers, which has to know the project's setting.
 
     python install_jcc.py --engine D:/Dev/MyGame             apply (idempotent)
     python install_jcc.py --engine D:/Dev/MyGame --check     report, change nothing; exit 1 if not applied
@@ -33,6 +34,7 @@ HERE = Path(__file__).resolve().parent
 MARKER = "// JCC: jcc"
 OLD_MARKERS = ["// UnrealCompiler: ucc"]  # installs from before the rename to JCC, taken out on every run
 UBT = Path("Engine/Source/Programs/UnrealBuildTool")
+EDITOR_SETTINGS = Path("Engine/Source/Developer/Windows/WindowsTargetPlatformSettings/Classes/WindowsTargetSettings.h")
 RESTRICTED = Path("Engine/Restricted/JCC/Source/Programs/UnrealBuildTool")
 SOURCES = ["JccPackage.cs", "JccBuildExecutor.cs"]
 # What installs from before the rename put there. UBT compiles every folder under Restricted, so these
@@ -47,11 +49,16 @@ class Edit:
     `after` inserts after the anchor line, else before it. `brace` moves past the anchor to the
     next line that is only "{" (a method's body) and inserts after that. `within` narrows the
     search to the part of the file after the first line containing it (a method or an enum),
-    so an anchor only has to be unique from there on."""
+    so an anchor only has to be unique from there on. `there` is the start of a line that does the
+    edit's job where someone added it by hand, with no MARKER: the file is then left as it is."""
 
-    def __init__(self, file, anchor, lines, *, after=True, brace=False, within=None, why=""):
-        self.file, self.anchor, self.lines = UBT / file, anchor, lines
-        self.after, self.brace, self.within, self.why = after, brace, within, why
+    def __init__(self, file, anchor, lines, *, after=True, brace=False, within=None, there=None, root=UBT, why=""):
+        self.file, self.anchor, self.lines = root / file, anchor, lines
+        self.after, self.brace, self.within, self.there, self.why = after, brace, within, there, why
+
+    def by_hand(self, lines) -> bool:
+        """Whether `lines`, without our own, have it already."""
+        return self.there is not None and any(line.strip().startswith(self.there) for line in lines)
 
 
 EDITS = [
@@ -128,6 +135,10 @@ EDITS = [
     Edit("Executors/ExecutorFactory.cs", "public ActionExecutor? PrecreateExecutor(",
          ["\t\t{ ActionExecutor? jccBuild = JccBuildExecutor.TryCreate(targetDescriptors, logger); if (jccBuild != null) { return jccBuild; } } " + MARKER],
          brace=True, why="the executor in PrecreateExecutor"),
+    # 16. The editor reads the project's Compiler= too, as an enum of its own. A name it does not know is
+    #    an error in its log, and one such error fails every cook. (The number is only a value no other has.)
+    Edit("", "Default = 0,", ["\tJcc = 200 UMETA(DisplayName = \"JCC\"), " + MARKER],
+         within="enum class ECompilerVersion", there="Jcc =", root=EDITOR_SETTINGS, why="the editor knows the project's compiler setting"),
 ]
 
 
@@ -197,6 +208,8 @@ def apply(engine: Path, uninstall: bool) -> list:
         if uninstall:
             continue
         lines = results[path][1]
+        if edit.by_hand(lines):
+            continue
         at = place(lines, edit)
         if isinstance(at, str):
             problems.append(f"{edit.file} ({edit.why}): {at}")
@@ -237,6 +250,8 @@ def check(engine: Path) -> list:
             stripped = strip(lines)
             seen[path] = (lines, stripped)
         lines, stripped = seen[path]
+        if edit.by_hand(stripped):
+            continue
         at = place(list(stripped), edit)
         if isinstance(at, str):
             problems.append(f"{edit.file} ({edit.why}): {at}")

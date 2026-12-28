@@ -37322,7 +37322,7 @@ static bool only_in_classes_or_blocks(Sema* s, u32 ident, u32 scope) {
         const Decl& d = p->decls.data[i];
         if (d.name != ident) continue;
         const Scope& home = p->scopes.data[d.scope];
-        if ((home.kind != ScopeKind::Class && home.kind != ScopeKind::Block) || (d.flags & kDeclFriend)) return false;
+        if ((home.kind != ScopeKind::Class && home.kind != ScopeKind::Block && home.kind != ScopeKind::Function) || (d.flags & kDeclFriend)) return false;
         // (A member of a class or union without a name is a name of what is around it.)
         if (home.kind == ScopeKind::Class && (home.owner == 0 || p->decls.data[home.owner].name == 0)) return false;
         found = true;
@@ -37359,7 +37359,8 @@ static void check_unknown_type(Sema* s, u32 decl) {
         if (p->lang_c || (!object && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef)) return;
         name = template_name_before(s, name);
         if (name == 0 && !tok_is(s, 1, Tok::Less)) return;
-    } else if (!object && !(name == 0 && (d.kind == DeclKind::Function || d.kind == DeclKind::Typedef))) {
+    } else if (!object && !((d.kind == DeclKind::Function || d.kind == DeclKind::Typedef) &&
+                           (name == 0 || (tok_at(s, name).kind == Tok::Identifier && only_in_classes_or_blocks(s, tok_at(s, name).ident, d.scope))))) {
         return;
     }
     const PpToken& type = tok_at(s, name);

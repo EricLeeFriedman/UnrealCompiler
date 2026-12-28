@@ -692,7 +692,7 @@ enum class DiagCode : u16 {
     HandlerOfBaseFirst,
     ThrowFromNoexcept, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
     ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
-    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage,
+    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,
@@ -819,6 +819,9 @@ enum class DiagCode : u16 {
     FallthroughOutsideSwitch,
     FallthroughOnDeclaration,
     AlignasTooSmall,
+    AlignasCannotBeWritten,
+    AttributeBeforeFriend,
+    FallthroughNotBeforeCase,
     DllImportDefinition,
     DllLocalClass,
     DeclspecStorage,
@@ -833,6 +836,8 @@ enum class DiagCode : u16 {
     MemberOfTypeName,
     SubscriptEmpty,
     DefaultArgumentNotOfFunction,
+    DefaultArgumentAddedOutside,
+    DefaultArgumentUsesLocal,
     EnumDefinedInType,
     PartialSpecializationFriend,
     FriendTypeElaborated,
@@ -1178,6 +1183,7 @@ struct Sema {
     bool clause_untold;                 // the last deduce_call answered "not told" because of the template's constraints
     u32 models_cut;                     // how many times a concept was asked about inside its own
                                         // question, and whatever asked was left out for it
+    u32 comparison_depth;               // how many defaulted comparisons are being asked about, each by the one before (comparison_deleted)
     u64 eval_stack;                     // where the stack was when the outermost constexpr call being run
                                         //   began (an address), 0 outside one: how deep its calls go
     TArg explicit_own[kMaxExplicitOwn]; // the template arguments written for a call of a lambda with template parameters
@@ -1332,6 +1338,8 @@ bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why);
 u32 sema_decl_align(Sema* s, u32 var, u32 inst);
 // Whether "alignas" on the variable, member or class `decl` asks for less than its type has.
 bool sema_alignas_too_small(Sema* s, u32 decl);
+// Whether "alignas" is written for the declaration.
+bool sema_alignas_written(Sema* s, u32 decl);
 
 // Writes a type as clang prints it in -fdump-record-layouts (C printing rules: "_Bool",
 // "(void)", records with their keyword).

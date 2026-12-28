@@ -1149,7 +1149,6 @@ bool class_facts(Sema* s, u32 decl, u32 inst, u32* out, Why* why, u32 depth) {
 
 // ---- the traits -----------------------------------------------------------------------------
 
-enum class Answer : u8 { No, Yes, Unknown };
 
 Answer answer(bool b) { return b ? Answer::Yes : Answer::No; }
 
@@ -1386,7 +1385,8 @@ static Answer constexpr_default(Sema* s, Entity cls, u32 depth) {
 // each as a tree takes time exponential in the depth. One that could not be told is asked again once anything more has been
 // instantiated, and none is kept that was reached inside a question about itself.
 // The questions that are no trait of trait_value's, beside those that are (Trait << 2 | the count of types).
-enum : u32 { kAskUniqueBits = 1u << 16, kAskDefaultByMembers = kAskUniqueBits + 2, kAskAbstract = kAskUniqueBits + 3, kAskNoPure = kAskUniqueBits + 4 };
+enum : u32 { kAskUniqueBits = 1u << 16, kAskDefaultByMembers = kAskUniqueBits + 2, kAskAbstract = kAskUniqueBits + 3, kAskNoPure = kAskUniqueBits + 4,
+             kAskComparison = kAskUniqueBits + 5, kAskGivenEquality = kAskUniqueBits + 6 };
 
 static u64 class_answer_key(Sema* s, u32 question, QualType a, QualType b) {
     const u32 parts[4] = {question, a, b, (s->access_inside != 0 ? 1u : 0u) | (s->end_let != 0 && a == s->end_let ? 2u : 0u)};
@@ -1586,6 +1586,133 @@ static Answer defaulted_equality(Sema* s, QualType type, u32 depth) {
     }
     return result;
 }
+
+// Whether part `part` of a class, a base or a member, keeps its defaulted comparison `fn` from being one ([class.compare.default],
+// [class.spaceship]). `ordering`: for operator<=>, the type it is declared to return, 0 for "auto".
+static Answer part_deletes_comparison(Sema* s, u32 fn, u32 inst, Tok op, QualType part, QualType ordering) {
+    if (part == 0 || is_unresolved(s, part)) return Answer::Unknown;
+    Type c = canonical_type(s, part);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return Answer::Yes;
+    while (c.kind == TypeKind::Array && !is_unresolved(s, c.a)) c = canonical_type(s, part = c.a);
+    QualType gives = 0;
+    int usable = op == Tok::Spaceship && (c.kind == TypeKind::MemberPointer || (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr)) ? 0 : part_compares(s, fn, inst, op, part, &gives);
+    if (usable < 0) return Answer::Unknown;
+    if (op != Tok::Spaceship) return answer(usable == 0);
+    const QualType categories[3] = {std_ordering(s, str_lit("strong_ordering")), std_ordering(s, str_lit("weak_ordering")), std_ordering(s, str_lit("partial_ordering"))};
+    const auto category = [&](QualType type) {
+        for (QualType one : categories) {
+            if (one != 0 && (canonical(s, one) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) return true;
+        }
+        return false;
+    };
+    if (ordering == 0) return answer(usable == 0 || !category(gives));
+    if (usable == 1) {
+        Expr made = {};
+        made.type = gives;
+        made.category = kPrvalue;
+        const int converts = expr_converts(s, made, ordering);
+        return converts < 0 ? Answer::Unknown : answer(converts == 0);
+    }
+    // (Made of its "==" and its "<".)
+    if (!category(ordering)) return Answer::Yes;
+    usable = part_compares(s, fn, inst, Tok::EqualEqual, part, &gives);
+    if (usable == 1) usable = part_compares(s, fn, inst, Tok::Less, part, &gives);
+    return usable < 0 ? Answer::Unknown : answer(usable == 0);
+}
+
+// part_deletes_comparison of each base and member of the class laid out as `layout`, those of an unnamed struct in it too.
+static Answer comparison_deleted_parts(Sema* s, u32 fn, u32 inst, Tok op, QualType ordering, const RecordLayout& layout, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (depth > 16 || !class_pattern(s, layout.decl, layout.inst, &def, &env, &why)) return Answer::Unknown;
+    Answer result = Answer::No;
+    for (u32 i = 0; i == 0 || i < count; ++i) {
+        if (!class_bases(s, def, env, &bases, &count, &why)) return Answer::Unknown;  // (read again: asking may move the list)
+        if (i >= count) break;
+        const Answer one = part_deletes_comparison(s, fn, inst, op, type_record(s, bases[i].decl, bases[i].inst), ordering);
+        if (one == Answer::Yes) return one;
+        if (one == Answer::Unknown) result = one;
+    }
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        Answer one = Answer::Unknown;
+        if (p->decls.data[field].kind != DeclKind::Field) {
+            if (p->decls.data[field].flags & kDeclUnion) return Answer::Yes;  // (an unnamed union: its members may not be there)
+            const RecordLayout* inner = layout_of(s, field, layout.inst, &why);
+            if (inner != nullptr) {
+                const RecordLayout own = *inner;  // (a copy: what is asked below may move them)
+                one = comparison_deleted_parts(s, fn, inst, op, ordering, own, depth + 1);
+            }
+        } else {
+            bool bit_field = false;
+            field_bit_width(s, field, layout.inst, &bit_field);
+            if (bit_field && p->decls.data[field].name == 0) continue;
+            one = part_deletes_comparison(s, fn, inst, op, decl_type(s, field, layout.inst), ordering);
+        }
+        if (one == Answer::Yes) return one;
+        if (one == Answer::Unknown) result = one;
+    }
+    return result;
+}
+
+static Answer comparison_deleted_walk(Sema* s, u32 fn, u32 inst, Tok op) {
+    const QualType type = decl_type(s, fn, inst);
+    const Type ft = type != 0 ? canonical_type(s, type) : Type{};
+    const u32 around = class_around(s, fn);
+    const QualType self = around != 0 ? type_record(s, tag_key(s, around), inst) : 0;
+    if (self == 0 || is_unresolved(s, self) || canonical_type(s, self).kind != TypeKind::Record) return Answer::Unknown;
+    if (op != Tok::EqualEqual && op != Tok::Spaceship) {
+        // ("!=" is by the class's "==", and "<" and the like by its "<=>".)
+        QualType gives = 0;
+        const int usable = part_compares(s, fn, inst, op == Tok::ExclaimEqual ? Tok::EqualEqual : Tok::Spaceship, self, &gives);
+        return usable < 0 ? Answer::Unknown : answer(usable == 0);
+    }
+    QualType ordering = 0;
+    if (op == Tok::Spaceship) {
+        if (std_ordering(s, str_lit("strong_ordering")) == 0 || std_ordering(s, str_lit("partial_ordering")) == 0) return Answer::Unknown;
+        const DeclSyntax* sx = syntax_or_null(s, fn);
+        bool deduced = false;
+        for (u32 t = sx->spec_first; t < sx->spec_end; ++t) deduced = deduced || kw_at(s, t) == Kw::auto_;
+        if (!deduced) {
+            if (ft.kind != TypeKind::Function || is_unresolved(s, ft.a)) return Answer::Unknown;
+            ordering = canonical(s, ft.a) & ~kQualMask;
+        }
+    }
+    Why why = Why::None;
+    const Type c = canonical_type(s, self);
+    const RecordLayout* found = layout_of(s, c.a, c.d, &why);
+    if (found == nullptr) return Answer::Unknown;
+    const RecordLayout layout = *found;  // (a copy: what is asked below may move them)
+    if ((layout.flags & kLayoutUnion) && layout.field_count != 0) return Answer::Yes;  // (of a union with no members it is made)
+    return comparison_deleted_parts(s, fn, inst, op, ordering, layout, 0);
+}
+
+}  // namespace
+
+Answer comparison_deleted(Sema* s, u32 fn, u32 inst, bool given) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.kind != DeclKind::Function || d.name < kNameOperatorTok) return Answer::No;
+    const Tok op = given ? Tok::EqualEqual : static_cast<Tok>(d.name - kNameOperatorTok);
+    if (op != Tok::EqualEqual && op != Tok::ExclaimEqual && op != Tok::Spaceship && op != Tok::Less && op != Tok::Greater && op != Tok::LessEqual && op != Tok::GreaterEqual) return Answer::No;
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    if (sx == nullptr || (sx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) != kSyntaxDefaulted) return Answer::No;
+    if ((inst == 0 && decl_is_dependent(s, fn)) || s->comparison_depth > kClassDepth) return Answer::Unknown;
+    const u64 key = class_answer_key(s, given ? kAskGivenEquality : kAskComparison, fn, inst);
+    if (const u64* known = class_answer(s, key)) return static_cast<Answer>((*known & 3) - 1);
+    const u32 cut_before = s->models_cut;
+    ++s->comparison_depth;
+    const Answer result = comparison_deleted_walk(s, fn, inst, op);
+    --s->comparison_depth;
+    keep_class_answer(s, key, result, cut_before);
+    return result;
+}
+
+namespace {
 
 // Whether each pure function of the bases of a class (`decl` in `inst`) that declares none itself is overridden. (`unknown`: not all of
 // the class's facts are.) Where each base overrides those of its own there is none left; else a table of the class with a slot left pure

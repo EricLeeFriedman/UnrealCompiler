@@ -1,0 +1,79 @@
+// A reference or a pointer whose initializer is constant is bound while compiling, through the constexpr functions and constructors
+// that take and return references to variables whose own values are not constants. (`compiling` says who computed it.) And a constexpr
+// pointer that a function gives is not computed again where it is read.
+constexpr bool compiling() { return __builtin_is_constant_evaluated(); }
+struct B { int x, y; };
+struct D : B { short s[3]; int z; B in; int row[2]; };
+int number = 9, numbers[4] = {1, 2, 3, 4};
+int* pointer = &numbers[3];
+int* pointers[2] = {&numbers[1], &number};
+D objects[2] = {{{1, 2}, {3, 4, 5}, 6, {7, 8}, {9, 10}}, {{11, 12}, {13, 14, 15}, 16, {17, 18}, {19, 20}}};
+constexpr int known = 77;
+constexpr D constants[2] = {{{21, 22}, {23, 24, 25}, 26, {27, 28}, {29, 30}}, {{31, 32}, {33, 34, 35}, 36, {37, 38}, {39, 40}}};
+constexpr B alone{41, 42};
+static const int table[3] = {61, 62, 63};
+namespace n0 {
+constexpr int& element(int k) { return compiling() ? numbers[k] : numbers[0]; }
+constexpr D& object(int k) { return compiling() ? objects[k] : objects[0]; }
+constexpr int& inside(D* p, int i) { D& q = p[i]; int& r = q.row[compiling() ? 1 : 0]; return r; }
+constexpr int& a = element(2);
+constexpr D& b = object(1);
+constexpr int& c = inside(objects, 1);
+int run() { constexpr int& d = element(3); constexpr D& e = object(1); static constexpr int& f = inside(objects, 1); return a + b.z * 2 + c * 3 + d * 5 + e.in.y * 7 + f * 11; }
+}
+namespace n1 {
+template <class T> constexpr T& same(T& x) { return x; }
+template <class T> constexpr T& pick(T& a, T& b) { return compiling() ? a : b; }
+template <class T> constexpr T& by_pointer(bool k, T& a, T& b) { T* p = &a; if (k != compiling()) p = &b; return *p; }
+template <class T> constexpr T& counted(T& a, T& b) { int n = 0; for (int i = 0; i < 3; ++i) n += i; return same(compiling() && n == 3 ? a : same(b)); }
+template <class T> constexpr T& captured(T& a, T& b) { return [&]() -> T& { return compiling() ? a : b; }(); }
+template <class T> constexpr T& compared(T& a, T& b) { T& x = a; T& y = b; return &x == &y || compiling() ? x : y; }
+constexpr const int& a = pick<const int>(known, number);
+constexpr const int& b = by_pointer<const int>(true, number, known);
+constexpr int*& c = counted(pointer, pointers[0]);
+constexpr const B& d = captured<const B>(constants[1].in, alone);
+constexpr const B& e = compared<const B>(alone, objects[1]);
+constexpr const int* f = &pick<const int>(*(table + 1), constants[0].in.x);
+constexpr const int* g = &counted<const int>(constants[1].z, table[0]);
+int run() { constexpr const int& h = captured<const int>(constants[1].row[1], number); constexpr D* i = &pick(objects[1], objects[0]); return a + b * 2 + *c * 3 + d.y * 5 + e.x * 7 + *f * 11 + *g * 13 + h * 17 + i->s[2]; }
+}
+namespace n2 {
+struct Holder { const int& r; const B* p; int k; constexpr Holder(const int& a, const B& b) : r(compiling() ? b.y : a), p(&b), k(compiling() ? 1 : 2) {} constexpr const int& get() const { return r; } };
+constexpr Holder a(number, objects[1]), b(known, constants[1]), c(known, alone);
+constexpr const int& d = Holder(number, objects[1].in).get();
+int run() { constexpr Holder e(number, objects[1].in); static constexpr Holder f(numbers[1], constants[0].in); return a.r + a.k * 2 + b.r * 3 + b.p->x + c.r * 5 + d * 7 + e.r * 11 + f.r * 13 + f.p->x; }
+}
+namespace n3 {
+int calls = 0;
+constexpr const char* name(int k) { return compiling() ? (k ? "one" : "two") : "never"; }
+constexpr const int* chosen(const int& x) { return compiling() ? &x : nullptr; }
+constexpr const int* nothing(const int& x) { return compiling() ? nullptr : &x; }
+constexpr const char* a = name(1);
+constexpr const int* b = chosen(numbers[2]);
+constexpr const int* c = nothing(number);
+template <class T> struct Of { static constexpr const int* value = chosen(numbers[sizeof(T) - 1]); static constexpr const char* text = name(sizeof(T) - 1); };
+int run() { return a[1] + (a == a) * 2 + (b ? *b : 100) * 3 + (c == nullptr) * 5 + *Of<char>::value * 7 + Of<char>::text[0] + Of<int>::text[0]; }
+}
+namespace n4 {
+using n1::pick;  // (called with its template arguments written, too)
+struct Inner { int x, y; constexpr const int& second() const { return compiling() ? y : x; } };
+struct M {
+    int x, y; int row[3]; Inner in;
+    constexpr int& get(int k) { return compiling() ? (k ? y : row[1]) : x; }
+    constexpr const int* at(int i) const { return compiling() ? row + i : &x; }
+    constexpr M& self() { return *this; }
+    M& add(int n) { x += n; return *this; }
+};
+M all[2] = {{1, 2, {3, 4, 5}, {6, 7}}, {11, 12, {13, 14, 15}, {16, 17}}};
+constexpr int& a = all[1].get(1);
+constexpr int& b = all[1].self().get(0);
+constexpr M& c = all[1].self();
+constexpr const int* d = (&all[0])->at(2);
+constexpr const int& e = pick<const int>(*all[1].at(1), all[1].x);
+constexpr const int& f = pick<const int>(all[1].self().in.x, all[0].in.x);
+constexpr const int& g = all[0].in.second();
+// (Each call of a long chain is looked at a few times, not twice as often as the one after it.)
+int h = all[0].add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).add(1).x;
+int run() { return a + b * 2 + c.x * 3 + *d * 5 + e * 7 + f * 11 + g * 13 + h * 17; }
+}
+int run() { numbers[2] = 30; objects[1].row[1] = 50; return n0::run() + n1::run() * 3 + n2::run() * 5 + n3::run() * 7 + n4::run() * 11; }

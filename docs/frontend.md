@@ -1195,7 +1195,7 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   (`= default` of a copy, move or constructor that a member or base makes deleted), both on with no flag, and
   `-Wmismatched-tags` (`class X` of what is elsewhere `struct X`; in `-Wall`). Also on with no flag:
   `-Wmicrosoft-extra-qualification` (`void C::f();` in `C` itself), `-Wmissing-declarations` (`int;`),
-  `-Wextern-initializer` (`extern int x = 1;`), `-Wmain` (a variable named `main`, or `return true;` from it),
+  `-Wextern-initializer` (`extern int x = 1;`), `-Wmain-return-type` (`void main(void)` in C), `-Wmain` (a variable named `main`, or `return true;` from it),
   `-Winline-namespace-reopened-noninline`, `-Wmicrosoft-unqualified-friend` (`friend class B;` of a `B` in a namespace
   outside), `-Wdllexport-explicit-instantiation-decl`, `-Wuser-defined-literals` (a suffix without `_`) and
   `-Wexplicit-specialization-storage-class` (`template <> static void f<int>()`).

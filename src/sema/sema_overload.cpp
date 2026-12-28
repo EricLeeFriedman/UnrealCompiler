@@ -4478,6 +4478,11 @@ UC_OUT_OF_LINE static void add_shifted_candidate(Set* set, u32 decl, u32 inst, c
     if (set->list.count > before) set->list.data[before].has_object = true;
 }
 
+// Adds `c`, of whose conversions only the first conv_count are there: a Candidate has room for kMaxArgs, some kilobytes.
+static void push_candidate(Set* set, const Candidate& c) {
+    std::memcpy(static_cast<void*>(set->list.push_n(1)), &c, offsetof(Candidate, conv) + c.conv_count * sizeof(Conv));
+}
+
 // Adds function `fn` (or the function a template declares) as a candidate for the arguments.
 // `object` is what a member function is called on, or null.
 void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed) {
@@ -4505,12 +4510,12 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         fn = p->decls.data[decl].target;
         if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) {
             c.decl = decl;
-            set->list.push(c);
+            push_candidate(set, c);
             return;
         }
     } else if (p->decls.data[decl].kind != DeclKind::Function) {
         c.decl = decl;  // a using-declaration: not followed
-        set->list.push(c);
+        push_candidate(set, c);
         return;
     } else if (p->decls.data[decl].flags & kDeclSpecialization) {
         // "template <> float Abs(float);": not a function to choose, but what the template's
@@ -4662,7 +4667,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         int is_explicit = !c.is_template || deduced ? explicit_in(s, fn, inst) : -1;
         if ((is_explicit == 1 && set->copy_init) || (is_explicit == -2 && deduced)) return;
         if (is_explicit < 0 && set->copy_init) {
-            set->list.push(c);
+            push_candidate(set, c);
             return;
         }
     }
@@ -4686,7 +4691,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             const u32 fewest = required_params(s, fn, &takes, &packed);
             if (argc < fewest || (argc > takes && !packed)) return;
         }
-        set->list.push(c);
+        push_candidate(set, c);
         return;
     }
     // (Which keep_enum_operators would leave out: before any conversion is looked at.)
@@ -4698,7 +4703,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     // (A C function with no prototype takes any arguments, as the variadic part of one does.)
     bool variadic = (ft.flags & (kTypeVariadic | kTypeNoProto)) != 0;
     if (!pack && declared != ft.c) {
-        set->list.push(c);  // "(void)" through a typedef and the like
+        push_candidate(set, c);  // "(void)" through a typedef and the like
         return;
     }
     if (argc < needed || (argc > declared && !variadic && !pack)) {
@@ -4794,7 +4799,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         c.conv[c.conv_count++] = conv;
     }
     c.state = maybe ? kMaybe : kViable;
-    set->list.push(c);
+    push_candidate(set, c);
 }
 
 // Whether the class a friend `decl` is declared in, or one that class is written in, is written around token `tok`: a member's body
@@ -5698,7 +5703,65 @@ void add_member_candidates(Set* set, u32 name, const Expr* object, const Expr* a
     Found r = lookup_in_class(s, c.a, c.d, name, &found, &inst, &why, 0);
     if (r == Found::Unknown) set->overflow = true;
     if (r != Found::Yes) return;
+    // (A base's operator== is hidden by the one that a defaulted operator<=> gives the class, or a base nearer to it.)
+    if (name == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual) && tag_key(s, class_around(s, found)) != tag_key(s, c.a) && base_given_equality(s, object->type, 1) != 0) return;
     add_scope_candidates(set, found, inst, object, args, argc, reversed, true, nullptr, 0);
+}
+
+// Adds each operator<=> `x` of the class `def` (in `env`) that is defaulted and so gives the class an operator== ([class.compare.default]/4):
+// the members, or the friends. It has the operator<=>'s parameters, and is a bool.
+static void add_given_of_class(Set* set, u32 def, u32 env, bool friends, const Expr* operands, bool reversed) {
+    const Parser* p = set->s->p;
+    u32 scope = p->decls.data[def].own_scope;
+    // (A friend is declared in the namespace around the class.)
+    while (friends && scope != 0 && p->scopes.data[scope].kind != ScopeKind::Namespace) scope = p->scopes.data[scope].parent;
+    const u32* three = p->names.find((u64{scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::Spaceship)));
+    for (u32 x = three != nullptr ? *three : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::Function || ((d.flags & kDeclFriend) != 0) != friends || (friends && class_around(set->s, x) != def)) continue;
+        const DeclSyntax* sx = syntax_or_null(set->s, x);
+        if (sx == nullptr || (sx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) != kSyntaxDefaulted || declares_equality(set->s, def)) continue;
+        // (A friend of a class that both operands are of or have for a base: once.)
+        bool have = false;
+        for (const Candidate& c : set->list) have = have || (c.decl == x && c.inst == env && c.reversed == reversed);
+        if (have) continue;
+        const u32 before = set->list.count;
+        add_candidate(set, x, env, friends ? nullptr : operands, friends ? operands : operands + 1, friends ? 2 : 1, reversed);
+        for (u32 i = before; i < set->list.count; ++i) set->list.data[i].result = type_builtin(set->s, Builtin::Bool);
+    }
+}
+
+// The friends of the class `type` and of its bases that add_given_of_class adds.
+static void add_given_friends(Set* set, QualType type, const Expr* operands, bool reversed, u32 depth) {
+    Sema* s = set->s;
+    const Type c = canonical_type(s, type);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 16 || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why) || def == 0) return;
+    add_given_of_class(set, def, env, true, operands, reversed);
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    for (u32 i = 0; class_bases(s, def, env, &bases, &count, &why) && i < count; ++i) {  // (read again: asking may move the list)
+        if (bases[i].decl != 0) add_given_friends(set, type_record(s, bases[i].decl, bases[i].inst), operands, reversed, depth + 1);
+    }
+}
+
+// The operator== functions that a defaulted operator<=> gives the operands' classes, for "operands[0] == operands[1]".
+static void add_given_equality(Set* set, const Expr* operands, bool reversed) {
+    Sema* s = set->s;
+    const QualType member = canonical_type(s, operands[0].type).kind == TypeKind::Record ? base_given_equality(s, canonical(s, operands[0].type) & ~kQualMask, 1) : 0;
+    if (member != 0) {
+        const Type c = canonical_type(s, member);
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        if (class_pattern(s, c.a, c.d, &def, &env, &why) && def != 0) add_given_of_class(set, def, env, false, operands, reversed);
+    }
+    const QualType left = canonical(s, operands[0].type) & ~kQualMask;
+    const QualType right = canonical(s, operands[1].type) & ~kQualMask;
+    add_given_friends(set, left, operands, reversed, 0);
+    if (right != left) add_given_friends(set, right, operands, reversed, 0);
 }
 
 // Of two function templates that take the arguments alike: -1 where `b` ends in a pack that `a` has no parameter for, 1 the other way,
@@ -6863,8 +6926,15 @@ static OverloadResult operator_result(Sema* s, u32 function, u32 name, const Exp
         add_member_candidates(&set, name, &swapped[0], swapped + 1, 1, true);
         add_nonmember_candidates(&set, function, name, swapped, 2, true);
     }
+    const bool gives = any_class && count == 2 && name == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual) && !s->p->before_cxx20;
+    if (gives) {
+        const Expr swapped[2] = {operands[1], operands[0]};
+        add_given_equality(&set, operands, false);
+        if (with_reversed) add_given_equality(&set, swapped, true);
+    }
     if (!any_class) keep_enum_operators(&set, operands, count);
     out = choose(&set);
+    out.given = gives && out.kind == Overload::Chosen && out.decl != 0 && s->p->decls.data[out.decl].name != name;
     out.number_to_pointer = s->numbers_to_pointers != pointers_before;
     find_makers(s, &out, operands, count, out.decl != 0 && s->p->scopes.data[s->p->decls.data[out.decl].scope].kind == ScopeKind::Class && !has_explicit_object_param(s->p, out.decl) ? 1 : 0);
     out.latest = set.latest;
@@ -7616,20 +7686,6 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
     }
     const bool equal = op == Tok::EqualEqual || op == Tok::ExclaimEqual;
     const bool ordered = op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
-    // (An operator<=> gives an operator== when it is defaulted: not looked at here.)
-    if (equal && count == 2) {
-        const OverloadResult three = resolve_operator(s, function, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), operands, 2, true);
-        const DeclSyntax* written = three.kind == Overload::Chosen && three.decl != 0 ? syntax_or_null(s, three.decl) : nullptr;
-        if (three.kind != Overload::None &&
-            (written == nullptr || ((written->extra & kSyntaxDefaulted) && !declares_equality(s, s->p->scopes.data[s->p->decls.data[three.decl].scope].owner)))) {
-            return -1;
-        }
-        // (An operator<=> that the class writes itself hides a base's, but not the operator== that base, or the class by another
-        // operator<=>, is given.)
-        for (u32 i = 0; i < 2; ++i) {
-            if (canonical_type(s, operands[i].type).kind == TypeKind::Record && base_given_equality(s, operands[i].type, 1) != 0) return -1;
-        }
-    }
     Temp temp = temp_begin(&s->scratch);
     Set set = {};
     set.s = s;
@@ -7655,6 +7711,10 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
             set.reversed_equal = equal;
             add_member_candidates(&set, one, &swapped[0], swapped + 1, 1, true);
             add_nonmember_candidates(&set, function, one, swapped, 2, true);
+            if (equal && any_class) {
+                add_given_equality(&set, operands, false);
+                add_given_equality(&set, swapped, true);
+            }
         }
         for (u32 i = before; i < set.list.count && which == 1; ++i) set.list.data[i].rewritten = true;
     }

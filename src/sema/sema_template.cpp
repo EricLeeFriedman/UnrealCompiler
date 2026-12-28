@@ -11077,6 +11077,12 @@ void check_defaulted_operator(Sema* s, u32 decl) {
         const Type r = canonical_type(s, result);
         if (member && f.c == 1 && !(r.kind == TypeKind::LValueRef && qt_quals(canonical(s, r.a)) == 0 && canonical_type(s, r.a).kind == TypeKind::Record)) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefaultedForm);
+        } else if (member && f.c == 1) {
+            // (A copy or a move assignment takes a reference to the class: "operator=(A)" and "operator=(int)" are neither.)
+            const QualType given = s->type_lists.data[f.b];
+            const Type ref = is_unresolved(s, given) ? Type{} : canonical_type(s, given);
+            if (ref.kind != TypeKind::None && !((ref.kind == TypeKind::LValueRef || ref.kind == TypeKind::RValueRef) && canonical_type(s, ref.a).kind == TypeKind::Record))
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefaultedForm);
         }
         return;
     }

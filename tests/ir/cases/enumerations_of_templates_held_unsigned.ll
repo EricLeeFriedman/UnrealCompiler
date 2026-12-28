@@ -500,10 +500,9 @@ L36:
 define linkonce_odr dso_local i32 @"??$sum_of@D@@YAHXZ"() comdat {
 L0:
   %v87 = alloca i32, align 4
-  %t0 = sub nsw i32 1, 2
-  store i32 %t0, ptr %v87, align 4
-  %t1 = load i32, ptr %v87, align 4
-  ret i32 %t1
+  store i32 4294967295, ptr %v87, align 4
+  %t0 = load i32, ptr %v87, align 4
+  ret i32 %t0
 }
 
 $"??$sum_of@D@@YAHXZ" = comdat any

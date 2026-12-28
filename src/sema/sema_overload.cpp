@@ -3241,7 +3241,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                         c.list_element = element;
                     }
                     if (listed != 0) c.to_initializer_list = true;
-                    if (target_kind == TypeKind::Record && listed == 0) c.list_class = class_is_aggregate(s, target) ? kListAggregate : target & ~kQualMask;
+                    if (target_kind == TypeKind::Record && listed == 0) c.list_class = class_is_aggregate(s, target) && !takes_constructors_of_base(s, target) ? kListAggregate : target & ~kQualMask;
                     return c;
                 }
             }
@@ -3956,7 +3956,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         Conv c = conv_of(Rank::User);
         c.is_ref = is_ref;
         c.rref = tc.kind == TypeKind::RValueRef;
-        c.list_class = class_is_aggregate(s, target) ? kListAggregate : target & ~kQualMask;
+        c.list_class = class_is_aggregate(s, target) && !takes_constructors_of_base(s, target) ? kListAggregate : target & ~kQualMask;
         // (Lists among its initializers: whether they fit was not looked into past their number.)
         c.list_not_judged = arg.list_items != 0 || (arg.list_count > 1 && arg.list_lists != 0) || elided;
         if (list_not_constructed(s, arg, target, is_ref)) c.deleted_copy = true;
@@ -4456,6 +4456,37 @@ static QualType made_by_constructor_of(Sema* s, const Expr& arg, QualType param)
     return held & ~kQualMask;
 }
 
+// The class whose constructor from a std::initializer_list makes a `given` of `list`, where that is a base's and `given` inherits it with
+// none of its own that takes one: of two classes that inherit one constructor, the conversions are by the same function. `given` otherwise.
+static QualType list_constructor_class(Sema* s, QualType given, const Expr& list) {
+    QualType cls = given;
+    for (u32 steps = 0; steps < 8; ++steps) {
+        const Type c = canonical_type(s, cls);
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why) || !inherits_constructors(s, def)) return given;
+        const u32* own = s->p->names.find((u64{s->p->decls.data[def].own_scope} << 32) | kNameConstructor);
+        for (u32 x = own != nullptr ? *own : 0; x != 0; x = s->p->decls.data[x].prev_named) {
+            const QualType type = decl_type(s, x, c.d);
+            if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return given;
+            const Type ft = canonical_type(s, type);
+            if (ft.c == 0) continue;
+            QualType first = canonical(s, s->type_lists.data[ft.b]);
+            if (type_of(s, first).kind == TypeKind::LValueRef || type_of(s, first).kind == TypeKind::RValueRef) first = canonical(s, type_of(s, first).a);
+            if (std_list_element(s, first & ~kQualMask) != 0) return given;
+        }
+        const BaseSpec* bases = nullptr;
+        u32 count = 0;
+        if (!class_bases(s, def, env, &bases, &count, &why) || count != 1) return given;
+        const QualType base = type_record(s, bases[0].decl, bases[0].inst);
+        const OverloadResult made = best_list_constructor(s, base, list, true);
+        if (made.kind == Overload::Chosen && made.list_element != 0) return canonical(s, base) & ~kQualMask;
+        cls = canonical(s, base) & ~kQualMask;
+    }
+    return given;
+}
+
 void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed);
 
 // An explicit object function, "f(this Self&& self, ...)", given `object` as its first argument. (Apart from add_candidate, which
@@ -4787,6 +4818,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         if (conv.rank == Rank::None) {
             return;
         }
+        if (conv.rank == Rank::User && conv.list_class != 0 && conv.list_class != kListAggregate && args[i].is_list) conv.list_class = list_constructor_class(s, conv.list_class, args[i]);
         if (conv.rank == Rank::User && conv.list_class == 0 && i < ft.c) conv.maker_class = made_by_constructor_of(s, args[i], s->type_lists.data[ft.b + i]);
         if (conv.rank == Rank::Unknown) maybe = true;
         c.conv[c.conv_count++] = conv;

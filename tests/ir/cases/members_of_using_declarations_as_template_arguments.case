@@ -1,0 +1,46 @@
+// The same with member functions and function templates that a using-declaration brings in.
+struct C1 {
+    int i = 4;
+    int m(short) { return 13; }
+    int m(int) { return 14 + i; }
+    template <class T>
+    static int t(T) {
+        return sizeof(T);
+    }
+};
+struct C0 {
+    int j = 9;
+    int z(int) { return j; }
+    int z(char) { return 2 * j; }
+};
+struct C2 : C1 {
+    using C1::m;
+    using C1::t;
+};
+struct C4 : C0, C1 {
+    using C0::z;
+    using C1::m;
+    using C1::t;
+};
+template <class T, int (C1::*F)(T)>
+struct Hold {
+    static int go(C1& c) { return (c.*F)(1) + 23; }
+};
+template <int (*F)(int)>
+int ff() {
+    return F(2);
+}
+int run() {
+    C2 c;
+    C4 d;
+    int r = Hold<int, &C2::m>::go(c);
+    r = r * 3 + Hold<short, &C4::m>::go(d);
+    r = r * 3 + ff<C2::t>();
+    r = r * 3 + ff<&C4::t>();
+    r = r * 3 + ff<C4::t<int>>();
+    int (C2::*p)(int) = &C2::m;
+    r = r * 3 + (c.*p)(1);
+    int (C4::*q)(int) = &C4::z;
+    int (C4::*q2)(int) = &C4::m;
+    return r * 3 + (d.*q)(1) + (d.*q2)(2);
+}

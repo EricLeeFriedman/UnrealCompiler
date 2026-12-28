@@ -8290,6 +8290,19 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
 // list from *item on, which it moves past what it takes. `own_list`: they are the whole list
 // for this object. Otherwise one that is itself a list is this object's, and an array or an
 // aggregate given something else takes as many as it needs (the braces left out).
+// The function that initializer `node` names, of several the one of function type `function`: its address, as function_value gives one.
+static bool function_of_type(Eval* e, u32 node, QualType function, Value* out, u32 depth) {
+    Sema* s = e->s;
+    if (node == 0 || is_unresolved(s, function) || canonical_type(s, function).kind != TypeKind::Function) return false;
+    TArg arg = {};
+    if (!function_address_to(s, node, e->env, canonical(s, function) & ~kQualMask, &arg, depth + 1) || arg.kind != ArgKind::Value || arg.reserved != kArgFunction ||
+        arg.type == 0 || canonical_type(s, arg.type).kind != TypeKind::Pointer) {
+        return false;
+    }
+    *out = value_of_arg(s, arg);
+    return true;
+}
+
 bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_list, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -8429,7 +8442,7 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
     if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) {
         Value bound = {};
         u64 have = 0;
-        if (*item == 0 || !(bind_member(e, *item, type, &bound, depth + 1) || bind_temporary(e, *item, type, &bound, depth + 1))) return fail(e, Why::Call);
+        if (*item == 0 || !(function_of_type(e, *item, c.a, &bound, depth) || bind_member(e, *item, type, &bound, depth + 1) || bind_temporary(e, *item, type, &bound, depth + 1))) return fail(e, Why::Call);
         Value* slots = block_slots(e, object, &have);
         if (slots == nullptr || at >= have) return fail(e, Why::Call);
         slots[at] = bound;
@@ -8447,7 +8460,7 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
         if (in.first != in.last) return fail(e, Why::Call);
         node = in.first;
     }
-    if (node != 0 && !eval(e, node, &v, depth + 1)) return false;
+    if (node != 0 && !(c.kind == TypeKind::Pointer && function_of_type(e, node, c.a, &v, depth)) && !eval(e, node, &v, depth + 1)) return false;
     Value converted = {};
     bool ok = scalar_value(e, v, node, type, false, &converted, depth + 1);
     if (!ok && c.kind == TypeKind::Pointer && v.object != 0 && !is_record_value(s, v) && !loses_class(s, type, v)) {
@@ -16745,6 +16758,8 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
     } else if (!resolve_name(&e, n, &decl, &inst) || decl == 0) {
         return false;
     }
+    // ("&D::f" where D has "using Base::f;" alone: the base's functions.)
+    base_members_of_using(s, &decl, &inst);
     through_template_using(s, qualified_tok(n), &decl, &inst);
     if (written_args) {
         // ("h<f<short>>()" of several templates f: with the arguments written, which the set keeps after the template.)
@@ -17447,6 +17462,7 @@ bool object_value_arg(Sema* s, u32 node, Env env, TArg* out) {
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     cells_make(&own, &s->scratch, 4096);
+    own.for_image = true;  // (what it points to and refers to are variables)
     Eval e = {s, env, Why::None, nullptr, 0, &own};
     Value v = {};
     bool ok = eval(&e, node, &v, 0) && v.object != 0 && v.type != 0 && is_record_value(s, v) && keep_result(&e, &v, ~0u) && v.bits == 0;
@@ -17584,6 +17600,7 @@ bool empty_object_arg(Sema* s, QualType record, TArg* out) {
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     cells_make(&own, &s->scratch, 4096);
+    own.for_image = true;  // (what it points to and refers to are variables)
     Eval e = {s, Env{}, Why::None, nullptr, 0, &own};
     Value object = {};
     bool ok = construct(&e, record, nullptr, nullptr, 0, &object, 0) && keep_result(&e, &object, ~0u);
@@ -17610,6 +17627,7 @@ bool braced_object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     cells_make(&own, &s->scratch, 4096);
+    own.for_image = true;  // (what it points to and refers to are variables)
     Eval e = {s, Env{inst, 0}, Why::None, nullptr, 0, &own};
     bool ok = true;
     Value object = {};
@@ -17647,6 +17665,7 @@ bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     cells_make(&own, &s->scratch, 4096);
+    own.for_image = true;  // (what it points to and refers to are variables)
     Eval e = {s, Env{}, Why::None, nullptr, 0, &own};
     Value arg = value_of_arg(s, in);
     Expr typed = {};
@@ -17791,6 +17810,15 @@ bool write_object_in(Sema* s, QualType t, const Value* slots, u32 length, u32* a
             // A member that is a reference: the address of the variable it is bound to.
             if (*at >= length || offset + 8 > size) return false;
             const Value v = slots[(*at)++];
+            if (function_address_value(s, v)) {
+                if (sink == nullptr || sink->count == sink->cap) return false;
+                ConstString& made = sink->strings[sink->count++];
+                made = {};
+                made.at = offset;
+                made.function = static_cast<u32>(v.bits);
+                made.function_inst = static_cast<u32>(v.bits >> 32);
+                return true;
+            }
             return v.object != 0 && sink_variable(s, sink, v, type_pointer(s, c.a), offset);
         }
         case TypeKind::Builtin:
@@ -17988,6 +18016,8 @@ bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size) {
     std::memset(out, 0, size);
     return write_object(s, object.type, slots, length, &at, out, size, 0, 0, nullptr);
 }
+
+bool constant_function_address(const Sema* s, const Value& v) { return function_address_value(s, v); }
 
 u32 constant_address_of_variable(const Sema* s, const Value& pointer) {
     if (pointer.bits != 0 || !opaque_variable_block(s, pointer.object)) return 0;

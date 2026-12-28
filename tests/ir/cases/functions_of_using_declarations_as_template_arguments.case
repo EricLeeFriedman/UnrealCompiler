@@ -1,0 +1,47 @@
+// A template argument "&C2::s" where "using C1::s;" brings the overloads into C2.
+struct C1 {
+    static int s(short) { return 13; }
+    static int s(int) { return 14; }
+    static int o(int) { return 5; }
+};
+struct C2 : C1 {
+    using C1::o;
+    using C1::s;
+};
+struct C3 : C1 {
+    using C1::s;
+    static int s(char) { return 1; }
+};
+template <class T, int (*F)(T)>
+struct Hold {
+    static int go() { return F(1) + 23; }
+};
+template <int (*F)(int)>
+int ff() {
+    return F(2);
+}
+int a1() { return Hold<int, &C2::s>::go(); }
+int a2() { return Hold<short, C2::s>::go(); }
+int a3() { return ff<&C2::s>(); }
+int a4() { return ff<C3::s>() + Hold<char, &C3::s>::go(); }
+int a5() { return ff<&C2::o>(); }
+int a6() {
+    int (*p)(short) = &C2::s;
+    int (*q)(char) = C3::s;
+    return p(1) + q(1);
+}
+template <class T>
+int tt() {
+    return Hold<int, &T::s>::go() + ff<T::s>();
+}
+int a7() { return tt<C2>() + tt<C3>() + tt<C1>(); }
+namespace n {
+int g(int) { return 1; }
+int g(char) { return 2; }
+}  // namespace n
+namespace w {
+using n::g;
+int g(short) { return 3; }
+}  // namespace w
+int a8() { return Hold<int, &w::g>::go() * 100 + Hold<char, w::g>::go() * 10 + Hold<short, w::g>::go(); }
+int run() { return a1() + a2() * 2 + a3() * 3 + a4() * 4 + a5() * 5 + a6() * 6 + a7() * 7 + a8(); }

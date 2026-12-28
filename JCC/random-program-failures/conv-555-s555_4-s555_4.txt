@@ -1,0 +1,99 @@
+%% s555_4
+namespace std { template <class E> struct initializer_list { const E* a; const E* b; const E* begin() const { return a; } const E* end() const { return b; } unsigned long long size() const { return b - a; } }; }
+static unsigned h = 0;
+static void note(int x) { h = h * 131 + static_cast<unsigned>(x) + 1; }
+struct C0;
+struct C1;
+struct C2;
+struct C3;
+struct C0 {
+    int v0 = 1;
+    C0() { note(1); }
+    C0(const C0& o) : v0(o.v0) { note(2); }
+    C0(std::initializer_list<int> l) : v0(static_cast<int>(l.size()) * 7) { note(7); }
+    operator int() { note(20); return v0 + 1; }
+    explicit operator bool() const { note(23); return v0 % 2 != 0; }
+    int f() && { note(32); return 2; }
+    int f() & { note(31); return 1; }
+    friend bool operator==(const C0& a, int b) { note(51); return a.v0 == b; }
+};
+struct C1 {
+    int v1 = 9;
+    C1() { note(101); }
+    C1(const C1& o) : v1(o.v1) { note(102); }
+    explicit C1(double a) : v1(static_cast<int>(a) + 2) { note(105); }
+    C1(const C0& o) : v1(o.v0 + 3) { note(109); }
+    explicit operator bool() const { note(123); return v1 % 2 != 0; }
+    int f() & { note(131); return 11; }
+    int f() && { note(132); return 12; }
+    int f() const&& { note(137); return 17; }
+};
+struct C2 : C0 {
+    int v2 = 8;
+    using C0::C0;
+    using C0::f;
+    C2() { note(201); }
+    C2(const C2& o) : C0(o), v2(o.v2) { note(202); }
+    C2(int a) : v2(a) { note(204); }
+    C2(double a) : v2(static_cast<int>(a) + 2) { note(205); }
+    C2(int a, int b = 4) : v2(a * 10 + b) { note(206); }
+    explicit operator C0() const;
+    int f() & { note(231); return 21; }
+    int f() const&& { note(237); return 27; }
+    int g(int a = 6, int b = 6) const { note(242); return a * 3 + b; }
+    bool operator==(const C2& o) const { note(250); return v2 == o.v2; }
+};
+struct C3 : C0 {
+    int v3 = 6;
+    using C0::C0;
+    C3() { note(301); }
+    C3(const C3& o) : C0(o), v3(o.v3) { note(302); }
+    C3(C3&& o) : v3(o.v3 + 1) { note(303); }
+    C3(double a) : v3(static_cast<int>(a) + 2) { note(305); }
+    explicit C3(int a, int b = 2) : v3(a * 10 + b) { note(306); }
+    C3(std::initializer_list<int> l) : v3(static_cast<int>(l.size()) * 7) { note(307); }
+    int f() & { note(331); return 31; }
+};
+C2::operator C0() const { note(227); return C0(); }
+int q(std::initializer_list<int>) { note(700); return 1; }
+int q(const C1&) { note(701); return 2; }
+int q(C0&) { note(702); return 3; }
+int w(C2&&) { note(700); return 1; }
+int w(const C0&) { note(701); return 2; }
+int run() {
+    h = 0;
+    C0 a0; C0 b0; const C0 k0;
+    C1 a1; C1 b1; const C1 k1;
+    C2 a2; C2 b2; const C2 k2;
+    C3 a3; C3 b3; const C3 k3;
+    note(b2 <= 2.5);
+    note(w({}));
+    note(q({1}));
+    note(q({1}));
+    note(q({1}));
+    note(3 != 2.5);
+    note(w(2.5));
+    note(q({1}));
+    { C2 x{}; note(x.v2); }
+    note(w(false ? b2 : a0));
+    note(static_cast<int>(b0 || 2.5));
+    note(b3.f());
+    note(3 != 3);
+    note(w({1, 2, 3}));
+    note(k2 == static_cast<C2&&>(a2));
+    note(static_cast<int>(C0() * 1));
+    note(3 != 3);
+    { C3 x = {1, 2}; note(x.v3); }
+    note([](const C0& x) -> C0 { return x; }(k0).v0);
+    note(C0() <= C0());
+    { C1 x{}; note(x.v1); }
+    note(static_cast<int>(static_cast<double>(C2())));
+    note(q({1, 2}));
+    { C1 x{}; note(x.v1); }
+    note(w(a3 ? C2() : static_cast<C2&&>(a2)));
+    note(w(C0() ? a0 : C3()));
+    return static_cast<int>(h % 100000007);
+}
+
+extern "C" int printf(const char*, ...);
+int main() { int r = run(); printf("\nrun() gave %d\n", r); return 0; }

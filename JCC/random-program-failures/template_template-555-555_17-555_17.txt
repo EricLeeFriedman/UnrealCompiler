@@ -1,0 +1,34 @@
+%% 555_17
+extern "C" int printf(const char*, ...);
+template <class T> constexpr int id = 1; template <> constexpr int id<int> = 2; template <> constexpr int id<char> = 3; template <> constexpr int id<double> = 5; template <class T> constexpr int id<T*> = 7 + id<T>; template <class T> constexpr int id<const T> = 11 + id<T>;
+template <class... T> struct List {}; template <class T, class I> T dep(I) { return T(); }
+template <class T> struct One { static constexpr int n = 100 + id<T>; };
+template <class A0, int A1 = 4> struct L0 { static constexpr int n = 1000 + id<A0> * 1 + A1 * 18; };
+template <class A0, auto A1> struct L1 { static constexpr int n = 8000 + id<A0> * 1 + (int)A1 * 18; };
+template <class A0> using L2 = One<A0>;
+template <template <class> class A0> struct L3 { static constexpr int n = 2000 + A0<char>::n * 1; };
+template <int A0, int A1 = 2> struct L4 { static constexpr int n = 3000 + A0 * 1 + A1 * 18; };
+template <class A0, class... A1> struct L5 { static constexpr int n = 9000 + id<A0> * 1 + ((id<A1> * 3) + ... + 1) * 18; };
+template <template <class> class A0> struct L6 { static constexpr int n = 7000 + A0<char>::n * 1; };
+template <class T> struct S1 { static constexpr int k = -5; };
+template <template <auto> class C, auto A0> struct S1<C<A0>> { static constexpr int k = 10000 + (int)A0 * 1;  };
+template <class T> struct S2 { static constexpr int k = -5; };
+template <template <class...> class C, class... A0> struct S2<C<A0...>> { static constexpr int k = 10000 + ((id<A0> * 3) + ... + 1) * 1; template <class... B> using to = C<B...>; };
+template <template <class, int> class C, class A0, int A1> struct S2<C<A0, A1>> { static constexpr int k = 20000 + id<A0> * 1 + A1 * 18;  };
+template <class T, template <class> class C = One> struct D3 { template <class U> struct In { static constexpr int n = id<T> * 100 + id<U>; }; template <template <class> class E> static constexpr int via = E<T>::n + C<T>::n; static constexpr int n = C<T>::n; };
+template <template <class, class...> class C, class A0, class... A1> constexpr int h4(const C<A0, A1...>&, int = 0) { return 100000 + id<A0> * 1 + ((id<A1> * 3) + ... + 1) * 18; }
+template <template <class> class C, class A0> constexpr int h4(C<A0>) { return 200000 + id<A0> * 1; }
+template <template <class...> class C, class... A0> constexpr int h5(C<A0...>) { return 100000 + ((id<A0> * 3) + ... + 1) * 1; }
+template <template <class> class C, class A0> constexpr int h5(C<A0>, int = 0) { return 200000 + id<A0> * 1; }
+template <template <class, int> class C, class A0, int A1> constexpr int h5(C<A0, A1>, int = 0) { return 300000 + id<A0> * 1 + A1 * 18; }
+template <template <class, auto> class C, class A0, auto A1> constexpr int h5(const C<A0, A1>&, int = 0) { return 400000 + id<A0> * 1 + (int)A1 * 18; }
+template <class T, template <class> class C = L0> struct D6 { template <class U> struct In { static constexpr int n = id<T> * 100 + id<U>; }; template <template <class> class E> static constexpr int via = E<T>::n + C<T>::n; static constexpr int n = C<T>::n; };
+template <template <class, int> class C> constexpr bool t7(int) { return true; } template <class> constexpr bool t7(int) { return false; } template <int> constexpr bool t7(int) { return false; }
+template <class T> struct S8 { static constexpr int k = -5; };
+template <template <class...> class C, class... A0> struct S8<C<A0...>> { static constexpr int k = 10000 + ((id<A0> * 3) + ... + 1) * 1; template <class... B> using to = C<B...>; };
+template <template <class, int> class C, class A0, int A1> struct S8<C<A0, A1>> { static constexpr int k = 20000 + id<A0> * 1 + A1 * 18;  };
+int run() { printf("%d ", S1<L6<One>>::k); printf("%d ", S1<One<char>>::k); printf("%d ", S1<L1<char, 3>>::k); printf("%d ", S2<L5<const int>>::k); printf("%d ", S2<L0<double>>::k); printf("%d ", S2<L5<char>>::k); printf("%d ", D3<char*>::n + D3<char, One>::n); printf("%d ", D3<char*>::template via<D3<const int>::template In>); printf("%d ", [](auto i) { if constexpr (requires { h4(dep<L6<L0>>(i)); }) return h4(dep<L6<L0>>(i)); else return -1; }(0)); printf("%d ", [](auto i) { if constexpr (requires { h4(dep<L1<List<int, char>, 'a'>>(i)); }) return h4(dep<L1<List<int, char>, 'a'>>(i)); else return -1; }(0)); printf("%d ", [](auto i) { if constexpr (requires { h4(dep<L3<One>*>(i)); }) return h4(dep<L3<One>*>(i)); else return -1; }(0)); printf("%d ", [](auto i) { if constexpr (requires { h4(dep<L5<int*, int, const int, const int>>(i)); }) return h4(dep<L5<int*, int, const int, const int>>(i)); else return -1; }(0)); printf("%d ", [](auto i) { if constexpr (requires { h5(dep<L6<L0>*>(i)); }) return h5(dep<L6<L0>*>(i)); else return -1; }(0)); printf("%d ", [](auto i) { if constexpr (requires { h5(dep<L4<2>*>(i)); }) return h5(dep<L4<2>*>(i)); else return -1; }(0)); printf("%d ", [](auto i) { if constexpr (requires { h5(dep<L1<List<int, char>, 3>>(i)); }) return h5(dep<L1<List<int, char>, 3>>(i)); else return -1; }(0)); printf("%d ", [](auto i) { if constexpr (requires { h5(dep<L3<One>>(i)); }) return h5(dep<L3<One>>(i)); else return -1; }(0)); printf("%d ", D6<int*>::n + D6<char*, L0>::n); printf("%d ", D6<int*>::template via<D6<int*>::template In>); printf("%d ", (int)[](auto i) { return requires { t7<L4>(i); }; }(0)); printf("%d ", (int)[](auto i) { return requires { t7<L0>(i); }; }(0)); printf("%d ", (int)[](auto i) { return requires { t7<L4>(i); }; }(0)); printf("%d ", S8<One<char*>>::k); printf("%d ", S8<L6<L0>>::k); printf("%d ", S8<L4<6, 4>>::k); printf("\n"); return 0; }
+
+
+extern "C" int printf(const char*, ...);
+int main() { int r = run(); printf("\nrun() gave %d\n", r); return 0; }

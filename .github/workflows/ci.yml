@@ -458,6 +458,76 @@ jobs:
           name: conformance-windows-results
           path: "JCC/*.json"
 
+  conformance-windows-c:
+    name: Conformance suites (Windows torture and g++.dg)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: JCC/llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM ${{ env.LLVM_VERSION }}
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)"
+          Invoke-WebRequest "$base/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
+      - uses: actions/cache@v4
+        with:
+          path: JCC/conformance-cache
+          key: conformance-win-c-${{ hashFiles('JCC/tests/conformance/conformance.py') }}
+      - name: Build the frontend
+        shell: pwsh
+        run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
+      - name: Fetch the suites at their pinned commits
+        run: python tests/conformance/conformance.py fetch --cache conformance-cache
+      - name: GCC torture
+        shell: pwsh
+        run: |
+          python tests/conformance/conformance.py run torture --cache conformance-cache --jcc-frontend build\bin\jcc-frontend.exe --clang "$PWD\llvm\bin\clang.exe" --out torture.json
+          python tests/conformance/conformance.py check torture.json
+      - name: GCC g++.dg, programs that run
+        if: always()
+        shell: pwsh
+        run: |
+          python tests/conformance/conformance.py run gxx-run --cache conformance-cache --jcc-frontend build\bin\jcc-frontend.exe --clang "$PWD\llvm\bin\clang.exe" --out gxx-run.json
+          python tests/conformance/conformance.py check gxx-run.json
+      # (Temporary, until the two baselines are recorded: the passing tests, as annotations.)
+      - name: What passes
+        if: always()
+        shell: bash
+        run: |
+          python - <<'END'
+          import json, os
+          for s in ("torture", "gxx-run"):
+              if not os.path.exists(s + ".json"):
+                  continue
+              tests = json.load(open(s + ".json"))["tests"]
+              linux = set(open("tests/conformance/baseline/" + s + ".txt").read().split())
+              print(f"::notice title={s} passes here only::" + " ".join(t for t, r in sorted(tests.items()) if r["status"] == "pass" and t not in linux))
+              print(f"::notice title={s} passes on Linux only::" + " ".join(f"{t}={r['status']}" for t, r in sorted(tests.items()) if r["status"] != "pass" and t in linux))
+              print(f"::notice title={s} fails here::" + " ".join(f"{t}={r['status']}" for t, r in sorted(tests.items()) if r["status"] not in ("pass", "not-counted")))
+          END
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conformance-windows-c-results
+          path: "JCC/*.json"
+
   conformance-msvc-stl:
     name: MSVC STL tests (${{ matrix.shard }})
     strategy:
@@ -1217,7 +1287,7 @@ jobs:
 
   passed:
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'Not run for a draft' || 'CI passed' }}
-    needs: [changes, windows, linux, self-host, ubt, package, conformance, backend, conformance-windows, conformance-msvc-stl, backend-fuzz, backend-mixed, backend-interp, backend-ours, backend-optimized-ir, backend-self-host, backend-cxx-windows, backend-c-windows, backend-msvc-stl]
+    needs: [changes, windows, linux, self-host, ubt, package, conformance, backend, conformance-windows, conformance-windows-c, conformance-msvc-stl, backend-fuzz, backend-mixed, backend-interp, backend-ours, backend-optimized-ir, backend-self-host, backend-cxx-windows, backend-c-windows, backend-msvc-stl]
     if: always()
     runs-on: ubuntu-24.04
     # This job checks nothing out, so there is no JCC folder to run in.

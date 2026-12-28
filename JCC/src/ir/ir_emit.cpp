@@ -6311,6 +6311,20 @@ static Val property_put(Emit* e, const PropertyUse& use, Tok op, u32 rhs, bool p
     return postfix ? old : result;
 }
 
+// "x" of "x.f", "&x.f" and "(p->f)" where f is a static member: evaluated for what it does.
+static void object_of_static(Emit* e, u32 node) {
+    const Parser* p = e->s->p;
+    while (node != 0 && (p->nodes.data[node].kind == NodeKind::Paren ||
+                         (p->nodes.data[node].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Amp)))
+        node = p->nodes.data[node].first;
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Member) return;
+    const Node& n = p->nodes.data[node];
+    if (n.op == static_cast<u16>(Tok::Arrow))
+        arrow_object(e, n.first);
+    else
+        expr(e, n.first);
+}
+
 Val member_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -6348,6 +6362,7 @@ Val member_expr(Emit* e, u32 node) {
     u32 decl = 0;
     u32 inst = 0;
     if (!body_member(&e->typer, node, &decl, &inst)) return fail(e, "a member that is not decided");
+    if (p->decls.data[decl].kind == DeclKind::UsingDecl) using_member_function(s, &decl, &inst);  // (the one function it brings)
     const Decl& d = p->decls.data[decl];
     if (d.kind == DeclKind::Enumerator) {
         // ("this->NumElementsPerChunk" of a base that depends on the template's parameters:
@@ -6357,13 +6372,16 @@ Val member_expr(Emit* e, u32 node) {
         if (scalar_node(s, node, e->typer.env, &value, &why) || decl_value(s, decl, inst, &value, &why)) return constant_of(e, typed.type, value);
         return fail(e, "an expression that should be a constant and has no value here");
     }
-    if (d.kind == DeclKind::Var || d.kind == DeclKind::VarTemplate || (d.kind == DeclKind::Function && is_static_member(s, decl)) ||
-        (d.kind == DeclKind::FunctionTemplate && d.target != 0 && has_specifier(s, d.target, Kw::static_))) {
+    // (Of several functions, the one chosen where it was given to something.)
+    u32 chosen = 0;
+    u32 chosen_inst = 0;
+    const bool of_several = (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::UsingDecl) &&
+                            body_callee(&e->typer, node, &chosen, &chosen_inst);
+    if (d.kind == DeclKind::Var || d.kind == DeclKind::VarTemplate || of_several || (d.kind == DeclKind::Function && is_static_member(s, decl))) {
         // A static member: "a.m" is the class's m, with "a" still evaluated for its effects.
-        if (n.op == static_cast<u16>(Tok::Arrow)) arrow_object(e, n.first);
-        else expr(e, n.first);
+        object_of_static(e, node);
         if (e->why != nullptr) return Val{};
-        return d.kind == DeclKind::FunctionTemplate ? template_id_address(e, node) : declared_expr(e, node, decl);
+        return of_several ? template_id_address(e, node) : declared_expr(e, node, decl);
     }
     if (d.kind == DeclKind::Property) {
         PropertyUse use = {};
@@ -8663,6 +8681,8 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
     }
     // ("g<int>", which says all of one function, and of another once the pointer's type is known, is typed as that one.)
     if (e->why != nullptr || (typed.type != 0 && typed.address_count == 0) || !body_function_for(&e->typer, node, target, &decl, &inst)) return rvalue(e, node);
+    object_of_static(e, node);
+    if (e->why != nullptr) return Val{};
     // (A function declared in a block, "extern int f();", is the namespace's.)
     if (home_scope(p, decl).kind == ScopeKind::Class) {
         // (A function that takes the object as its first parameter, "f(this S&)", is called as a plain one.)
@@ -9587,6 +9607,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // (Or named through an object, "p->F": the class's.)
             bool found = p->nodes.data[node].kind == NodeKind::Name ? body_name(&e->typer, node, &named, &fn_inst)
                          : p->nodes.data[node].kind == NodeKind::Member && body_member(&e->typer, node, &named, &fn_inst);
+            if (found && p->decls.data[named].kind == DeclKind::UsingDecl) using_member_function(s, &named, &fn_inst);
             if (!is_static || !found || named != decl) {
                 return fail(e, "a member function's name as a value");
             }

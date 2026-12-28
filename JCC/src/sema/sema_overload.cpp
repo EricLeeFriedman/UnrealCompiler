@@ -2703,16 +2703,26 @@ u32 function_of_set(Sema* s, const Expr& arg, QualType to) {
     if ((wt.kind != TypeKind::Pointer && wt.kind != TypeKind::MemberPointer) || canonical_type(s, wt.a).kind != TypeKind::Function) return 0;
     const u32 count = s->type_lists.data[arg.address_inst];
     u32 found = 0;
+    bool exact = false;
     for (u32 i = 0; i < count; ++i) {
         const QualType pointer = canonical(s, s->type_lists.data[arg.address_inst + 1 + i]);
-        if (pointer == wanted) return i + 1;
+        if (pointer == wanted) {
+            // (Two functions of that type, of two namespaces: neither is meant, [over.over]/5.)
+            if (exact || (found != 0 && wt.kind == TypeKind::Pointer)) return 0;
+            exact = true;
+            found = i + 1;
+            continue;
+        }
+        if (exact && wt.kind != TypeKind::Pointer) continue;
         // (A function that does not throw for a pointer to one that may, and a member of a base for a pointer to the derived class's.)
         const Type pt = type_of(s, pointer);
         if (pt.kind != wt.kind || type_without_noexcept(s, canonical(s, pt.a)) != type_without_noexcept(s, canonical(s, wt.a))) continue;
         Expr one = {};
         one.type = pointer;
         const Rank rank = convert_value(s, one, wanted, false, false, 1).rank;
-        if (rank != Rank::None && rank != Rank::Unknown) found = i + 1;
+        if (rank == Rank::None || rank == Rank::Unknown) continue;
+        if (found != 0 && wt.kind == TypeKind::Pointer) return 0;
+        found = i + 1;
     }
     return found;
 }
@@ -4929,7 +4939,7 @@ static int hides_brought(Sema* s, u32 first, u32 scope, u32 inst, const Candidat
             hides = -1;
             continue;
         }
-        if (of.c != ft.c || !qualifiers_hide(of.flags, ft.flags)) continue;
+        if (of.c != ft.c || !qualifiers_hide(of.flags, ft.flags, is_static_member(s, x) != is_static_member(s, c.decl))) continue;
         bool same = same_trailing_clause(s, x, c.decl);
         for (u32 i = 0; i < ft.c && same; ++i) same = canonical(s, s->type_lists.data[ft.b + i]) == canonical(s, s->type_lists.data[of.b + i]);
         if (same) hides = 1;
@@ -6249,8 +6259,11 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
         if ((a.tmpl_of_instance || b.tmpl_of_instance) && a.has_object && a.inherited != b.inherited &&
             s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) {
             u32 argc = a.conv_count - 1;
-            int order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, argc);
-            return order;
+            const int order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, argc);
+            if (order != 0 || !function_templates_alike(s, a.tmpl, b.tmpl, argc)) return order;
+            // (Alike but for a pack one ends in, or for what constrains them: as below.)
+            const int packs = pack_order(s, a, b);
+            return packs != 0 ? packs : function_template_constraint_order(s, a.tmpl, b.tmpl, argc);
         }
         const bool apart = (a.tmpl_of_instance || b.tmpl_of_instance) && !friend_beside_free && s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope;
         if (apart && a.has_object) return 0;
@@ -6736,27 +6749,35 @@ bool using_base_function(Sema* s, u32* decl, u32* inst) {
 bool using_member_function(Sema* s, u32* decl, u32* inst) {
     const Parser* p = s->p;
     if (p->decls.data[*decl].kind != DeclKind::UsingDecl) return true;
-    u32 found = *decl;
-    u32 found_inst = *inst;
-    if (!using_base_function(s, &found, &found_inst)) return false;
-    // (Nor beside the class's own functions of the name, or those another using-declaration brings.)
-    const Decl& u = p->decls.data[*decl];
-    if (p->scopes.data[u.scope].kind == ScopeKind::Class) {
-        const u32* own = p->names.find((u64{u.scope} << 32) | u.name);
-        for (u32 x = own != nullptr ? *own : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
-            if (x != *decl && p->decls.data[x].scope == u.scope) return false;
+    if (p->scopes.data[p->decls.data[*decl].scope].kind != ScopeKind::Class) return true;
+    // One function: the class's own first, which hides one of its type that a using-declaration brings. Of several, which is meant is not chosen
+    // here.
+    u32 heads[kMostNamespaces] = {};
+    u32 insts[kMostNamespaces] = {};
+    const u32 count = member_chains(s, *decl, *inst, heads, insts);
+    u32 found = 0;
+    u32 found_inst = 0;
+    QualType type = 0;
+    for (u32 h = 0; h < count; ++h) {
+        const u32 scope = p->decls.data[heads[h]].scope;
+        for (u32 x = heads[h], steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != scope || d.kind == DeclKind::UsingDecl || d.kind == DeclKind::Class || d.kind == DeclKind::Enum) continue;
+            if (d.kind != DeclKind::Function) return false;
+            const QualType own = found != 0 && type == 0 ? decl_type(s, found, found_inst) : type;
+            if (found != 0) {
+                const QualType other = decl_type(s, x, insts[h]);
+                if (own == 0 || other == 0 || is_unresolved(s, own) || is_unresolved(s, other) ||
+                    type_without_noexcept(s, own) != type_without_noexcept(s, other))
+                    return false;
+                type = own;
+                continue;
+            }
+            found = x;
+            found_inst = insts[h];
         }
     }
-    // (One function of that name in the base: of several, which is meant is not chosen here.)
-    const Decl& fd = p->decls.data[found];
-    if (fd.kind != DeclKind::Function) return false;
-    const u32* latest = p->names.find((u64{fd.scope} << 32) | fd.name);
-    u32 same_name = 0;
-    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
-        DeclKind kind = p->decls.data[x].kind;
-        if (p->decls.data[x].scope == fd.scope && (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate)) ++same_name;
-    }
-    if (same_name != 1) return false;
+    if (found == 0) return false;
     *decl = found;
     *inst = found_inst;
     return true;
@@ -8653,6 +8674,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     QualType any_element = 0;     // the element type every constructor from a list takes, or kAnyElements if they differ
     const QualType kAnyElements = ~QualType{0};
     bool default_ctor = false;  // one that takes no arguments, or a template that may
+    bool default_told = false;  // one that certainly does
     bool template_lists = false;  // a constructor template from "std::initializer_list<E>", E deduced
     bool list_untold = false;     // and whether it takes the braces is not told
     const u32* found = p->names.find((u64{scope} << 32) | kNameConstructor);
@@ -8675,7 +8697,10 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             continue;
         }
         const Type ft = canonical_type(s, type);
-        if (ft.kind == TypeKind::Function && ft.c == 0) default_ctor = true;
+        if (ft.kind == TypeKind::Function && ft.c == 0) {
+            default_ctor = true;
+            default_told = default_told || !has_trailing_requires(s, x);
+        }
         if (ft.kind != TypeKind::Function || ft.c == 0) continue;
         const Type first = canonical_type(s, s->type_lists.data[ft.b]);
         u32 count = 0;
@@ -8777,6 +8802,11 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     }
     bool same_class_argument = argc == 1 && (canonical(s, args[0].type) & ~kQualMask) == self;
     if (braces) {
+        // (A template whose parameters are not deduced, or one with a requires-clause that does not hold, takes no arguments either.)
+        if (takes_list && argc == 0 && default_ctor && !default_told && !inherits && list_any_alone == 1 && list_constructor != 0) {
+            const OverloadResult plain = resolve_constructor(s, cls, nullptr, 0, copy_init, false);
+            default_ctor = plain.kind != Overload::None && !(plain.kind == Overload::Unknown && plain.why == kWhyNoCandidate);
+        }
         if (takes_list && argc == 0 && !default_ctor && !inherits && list_any_alone == 1 && list_constructor != 0) {
             // "T{}" of a class with no default constructor: the one that takes a list alone, given an
             // empty one ([over.match.list]).

@@ -98,7 +98,7 @@ L0:
 
 define dso_local i32 @"?t9@brought_templates@@YAHXZ"() {
 L0:
-  ret i32 0
+  ret i32 303030
 }
 
 define dso_local i32 @"?t10@brought_templates@@YAHXZ"() {

@@ -30,7 +30,7 @@ template <class T, class U> void member(MemberOf<U, T>);
 template <class T> void array(const Array<T, 3>&);
 template <class R, class A> void function(R (*)(A));
 void uses(Derived d, int (&numbers)[3], int (&functions)(int)) {
-    d.f();           // error
+    d.f();           // (the static one, which hides the other)
     d.g(1);          // error
     Derived().g(1);
     d.h(1);          // error

@@ -1,0 +1,112 @@
+// Functions of several namespaces by one name, given to pointers: a plain function goes before a template, and two of one type are none.
+namespace c0 {
+namespace n1 {
+int f(int) { return 5; }
+}  // namespace n1
+namespace w {
+template <class T>
+int f(T) {
+    return 7;
+}
+using n1::f;
+}  // namespace w
+template <int (*F)(int)>
+int nt() {
+    return F(1);
+}
+int run() { return nt<w::f>() + nt<&w::f>() * 10; }
+}  // namespace c0
+namespace c1 {
+namespace n0 {
+int f(int = 7) { return 3; }
+}  // namespace n0
+namespace n1 {
+int f(int) { return 4; }
+template <class T>
+int f(T) {
+    return 5;
+}
+}  // namespace n1
+using n0::f;
+using n1::f;
+struct Fn {
+    int k;
+    Fn(int (*p)(int)) { k = 1; }
+    Fn(int (*p)(char*)) { k = 2; }
+};
+int run() { return Fn(c1::f).k + Fn(&c1::f).k * 10 + Fn(f).k * 100 + Fn(&f).k * 1000 + Fn{c1::f}.k * 10000; }
+}  // namespace c1
+namespace c2 {
+namespace n0 {
+int f(int = 7) { return 3; }
+}  // namespace n0
+namespace n1 {
+int f(int) { return 4; }
+template <class T>
+int f(T) {
+    return 5;
+}
+}  // namespace n1
+using n0::f;
+using n1::f;
+int t(int (*p)(int)) { return 1; }
+int t(int (*p)(char*)) { return 2; }
+int t(...) { return 3; }
+int u(int (*p)(int)) { return 1; }
+int u(...) { return 3; }
+int run() { return t(c2::f) + t(&c2::f) * 10 + t(f) * 100 + t(&f) * 1000; }
+}  // namespace c2
+namespace c3 {
+template <class T>
+T g(T) {
+    return 1;
+}
+template <class... T>
+int g(T...) {
+    return 2;
+}
+int g(char) { return 3; }
+struct Fn {
+    int k;
+    Fn(int (*f)(int)) : k(f(1) + 10) {}
+    Fn(int (*f)(int*)) : k(f(nullptr) + 11) {}
+};
+int run() { return 5; }
+}  // namespace c3
+namespace c4 {
+template <class T>
+int g(T*) {
+    return 1;
+}
+int g(char*) { return 3; }
+struct Fn {
+    int k;
+    Fn(int (*f)(int)) : k(f(1) + 10) {}
+    Fn(int (*f)(int*)) : k(f(nullptr) + 11) {}
+};
+int run() {
+    Fn x = &g;
+    Fn y(g);
+    Fn z{g};
+    return x.k + 100 * y.k + 10000 * z.k;
+}
+}  // namespace c4
+namespace c5 {
+struct C {
+    template <class T>
+    static int s(T) {
+        return sizeof(T);
+    }
+};
+int run() { return ((int (*)(int))(C()).s<int>)(1) * 100; }
+}  // namespace c5
+int run() {
+    int sum = 0;
+    sum = sum * 31 + c0::run();
+    sum = sum * 31 + c1::run();
+    sum = sum * 31 + c2::run();
+    sum = sum * 31 + c3::run();
+    sum = sum * 31 + c4::run();
+    sum = sum * 31 + c5::run();
+    return sum;
+}

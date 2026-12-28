@@ -265,7 +265,7 @@ bool converts_to_any(Sema* s, u32 tmpl, u32 inst);
 // Whether two functions, or two function templates, certainly take parameters of the same types, whatever they return and whatever object
 // they are called on.
 bool takes_alike(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);
-bool qualifiers_hide(u32 own, u32 brought);
+bool qualifiers_hide(u32 own, u32 brought, bool one_static);
 // Whether they are certainly one template, so that defining both is a redefinition.
 bool function_template_redefined(Sema* s, u32 a, u32 b);
 // Whether two function templates are written alike, but for the names of their parameters, and so are the same one. No type is read.
@@ -341,7 +341,7 @@ u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads);
 u32 brought_function(const Parser* p, u32 decl);
 bool brings_functions(const Parser* p, u32 decl);
 // The name token of `n` where it is qualified, "A::f", else 0.
-inline u32 qualified_tok(const Node& n) { return n.extra != 0 && n.extra != n.tok ? n.tok : 0; }
+inline u32 qualified_tok(const Node& n) { return n.kind != NodeKind::Member && n.extra != 0 && n.extra != n.tok ? n.tok : 0; }
 // Whether `decl` is a member of an explicit specialization of a class template, and the declaration `of` is not in that one.
 // The parser looks in every specialization of the template that a class inherits from, "struct D : A<char> { type x; };", so
 // that a name it found there may be another specialization's: it is to be looked up again in the bases as they are.
@@ -669,6 +669,9 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out);
 // with kArgFunction. False if there is none of that type (*out a Dependent then) or if that is not
 // told (*out unchanged).
 bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out);
+// For a parameter declared "auto", which says no type: the one function that a kArgOverloads argument with template arguments written names. False if
+// it is not one.
+bool overload_alone(Sema* s, TArg set, TArg* out);
 // The value as a number of the given integer type's width and sign.
 Value value_convert(const Sema* s, Value v, QualType to);
 // The value of an enumerator or constant variable in an instance.
@@ -2014,6 +2017,11 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
 // (`wanted` may be a pointer to that type, which takes no non-static member function, or a pointer to a member, which takes no other.)
 // What it is for a parameter or a variable of type `type`, a pointer or a reference to a function; 0 for any other type.
 QualType function_wanted(Sema* s, QualType type);
+// The functions that `written`, arguments written after a name found as `decl` of `inst`, say all of: each template's that takes them and has no
+// parameter left (at most 4), of two of one type the more specialized. *none: no template takes them. *maybe, where given: whether one does is
+// not known. False if that is not told. (`name_tok`: where the name was looked up, for those beside it; 0: not said.)
+bool written_template_functions(Sema* s, u32 decl, u32 inst, u32 name_tok, const TArg* written, u32 written_count, u32* fns, u32* insts, u32* count,
+                                bool* none, bool* maybe);
 // template_function_for, for an argument that names function templates (Expr::address_set).
 bool template_argument_for(Sema* s, const Expr& arg, QualType wanted, u32* decl, u32* inst);
 

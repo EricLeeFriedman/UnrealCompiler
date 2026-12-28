@@ -17,3 +17,4 @@ struct D {
 template <class T> struct O { struct S { void f(int); }; };
 template <> struct O<int>::S { void f(int); };
 void O<int>::S::f(int = 1) {}
+template <> void X<int>::Inner::g(int = 17) {} // error

@@ -11370,6 +11370,7 @@ void check_defaulted_operator(Sema* s, u32 decl) {
 static void check_specializes_something(Sema* s, u32 decl);
 static void check_requires_agrees(Sema* s, u32 decl);
 static void check_instantiated_member(Sema* s, u32 decl);
+static bool specializes_no_member(Sema* s, u32 decl, u32 owner);
 
 // "template struct A<int>;" where A is only declared.
 void check_instantiation_defined(Sema* s, u32 decl) {
@@ -11489,7 +11490,7 @@ static Headers headers_before(Sema* s, u32 name) {
 static void check_partial_defined_again(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!(d.flags & kDeclDefinition) || d.target == 0 || !tok_is(s, d.tok + 1, Tok::Less) || leading_requires(s, decl) != 0) return;
+    if (!((d.flags & kDeclDefinition) || (d.kind != DeclKind::Class && d.kind != DeclKind::ClassTemplate && d.init != 0)) || d.target == 0 || !tok_is(s, d.tok + 1, Tok::Less) || leading_requires(s, decl) != 0) return;
     const u32 end = skip_template_args(s, d.tok + 1);
     const u32 home = template_home_scope(p, decl);
     Deduction mine = {};
@@ -11517,7 +11518,7 @@ static void check_partial_defined_again(Sema* s, u32 decl) {
                 for (u32 k = 0; k < mine.count && same; ++k) same = k == i || p->decls.data[mine.params[k]].name != p->decls.data[theirs.params[i]].name || p->decls.data[mine.params[k]].name == 0;
             }
             if (same && clauses_alike(s, d.tok + 2, end - 1, mine, o.tok + 2, skip_template_args(s, o.tok + 1) - 1, theirs)) {
-                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
+                sema_report(s, d.tok, DiagSeverity::Error, d.kind == DeclKind::Class || d.kind == DeclKind::ClassTemplate ? DiagCode::ClassRedefined : DiagCode::VariableRedefined);
                 return;
             }
         }
@@ -11643,6 +11644,22 @@ static void check_instantiated_member(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);
 }
 
+// Whether class `owner`, written out in namespace scope, declares functions of `decl`'s name and no template among them.
+static bool specializes_no_member(Sema* s, u32 decl, u32 owner) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->scopes.data[p->decls.data[owner].scope].kind != ScopeKind::Namespace) return false;
+    bool function = false;
+    const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (steps == 64 || (o.scope == d.scope && (o.kind == DeclKind::UsingDecl || o.kind == DeclKind::FunctionTemplate))) return false;
+        if (o.scope == d.scope && o.parent != 0 && o.parent != owner && p->decls.data[o.parent].parent == owner) return false;
+        function = function || (o.scope == d.scope && o.parent == owner && o.kind == DeclKind::Function);
+    }
+    return function;
+}
+
 // "template <class T> class A<T>::C {};" where A declares no C.
 static void check_defined_member_class(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -11722,6 +11739,13 @@ void check_template_declaration(Sema* s, u32 decl) {
         return;
     }
     const u32 owner = home.kind == ScopeKind::Class ? home.owner : 0;
+    // ("template<> void A::f() {}" where A is no template, nor a member of one, and has no member template "f".)
+    if (owner != 0 && d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && !(d.reserved & kFunctionInstantiation) && d.parent != owner &&
+        d.name != 0 && d.name < kNameSpecial && d.tok != 0 && tok_is(s, d.tok - 1, Tok::ColonColon) && !(home.flags & kScopeTemplated) &&
+        !(p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) && !decl_is_dependent(s, owner) && specializes_no_member(s, decl, owner)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoTemplateToSpecialize);
+        return;
+    }
     // ("enum { e }; int e;": a member and an enumerator of one name.)
     if (owner != 0 && d.name != 0 && d.name < kNameSpecial && (d.kind == DeclKind::Enumerator || d.kind == DeclKind::Field || d.kind == DeclKind::Var || d.kind == DeclKind::Function)) {
         for (u32 x = d.prev_named, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
@@ -11738,6 +11762,7 @@ void check_template_declaration(Sema* s, u32 decl) {
         check_partial_parameters(s, decl);
         check_partial_arguments(s, decl);
         check_specializes_something(s, decl);
+        check_partial_defined_again(s, decl);
         return;
     }
     if (d.kind == DeclKind::ClassTemplate) check_requires_agrees(s, decl);

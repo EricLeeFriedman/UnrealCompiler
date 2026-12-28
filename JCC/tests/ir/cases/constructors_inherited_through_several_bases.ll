@@ -56,16 +56,13 @@ L0:
   %t6 = load i32, ptr %t5, align 4
   %t7 = mul nsw i32 %t6, 10
   %t8 = add nsw i32 %t4, %t7
-  %t9 = load ptr, ptr %v62, align 8
-  %t10 = getelementptr inbounds ptr, ptr %t9, i64 0
-  %t11 = load ptr, ptr %t10, align 8
-  %t12 = call i32 %t11(ptr %v62)
-  %t13 = mul nsw i32 %t12, 100
-  %t14 = add nsw i32 %t8, %t13
-  %t15 = call i32 @"?run_chain@@YAHXZ"()
-  %t16 = mul nsw i32 %t15, 1000
-  %t17 = add nsw i32 %t14, %t16
-  ret i32 %t17
+  %t9 = call i32 @"?get@?$One@H@@UEAAHXZ"(ptr %v62)
+  %t10 = mul nsw i32 %t9, 100
+  %t11 = add nsw i32 %t8, %t10
+  %t12 = call i32 @"?run_chain@@YAHXZ"()
+  %t13 = mul nsw i32 %t12, 1000
+  %t14 = add nsw i32 %t11, %t13
+  ret i32 %t14
 }
 
 define linkonce_odr dso_local ptr @"??0?$Storage@_K@@QEAA@_K@Z"(ptr %this, i64 %a0) comdat {
@@ -137,10 +134,6 @@ L0:
 
 $"?load@Det@@QEBAHXZ" = comdat any
 
-@"??_7?$One@H@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?get@?$One@H@@UEAAHXZ"], comdat, align 8
-
-$"??_7?$One@H@@6B@" = comdat any
-
 define linkonce_odr dso_local i32 @"?get@?$One@H@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -152,4 +145,8 @@ L0:
 }
 
 $"?get@?$One@H@@UEAAHXZ" = comdat any
+
+@"??_7?$One@H@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?get@?$One@H@@UEAAHXZ"], comdat, align 8
+
+$"??_7?$One@H@@6B@" = comdat any
 

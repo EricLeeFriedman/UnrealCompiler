@@ -841,7 +841,16 @@ enum class DiagCode : u16 {
     CatchRValueReference,
     MemberIsType,
     StringOfOtherCharacters,
+    DeducedVoid,
+    AutoFromEmptyList,
+    ThrownIncomplete,
+    ExternOnStaticMember,
+    ThreadLocalDiffers,
+    ThisNotCaptured,
+    TypedefTakesClassName,
     EnumDefinedInType,
+    ClassDefinedInType,
+    IncompleteTrait,
     PartialSpecializationFriend,
     FriendTypeElaborated,
     ConversionReturnType,
@@ -1418,6 +1427,8 @@ bool sema_vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>*
 // the offset of the table in an object of its class, which is also where its "this" points
 // in that object, and the slot. The table at the object's start if it is there.
 bool sema_vtable_place(Sema* s, u32 fn, u32 inst, u64* offset, u32* index);
+// Whether a table of class `cls` (in `cls_inst`) holds virtual function `fn` (in `inst`): no class down to `cls` overrides it there.
+bool sema_class_has_in_vtable(Sema* s, u32 cls, u32 cls_inst, u32 fn, u32 inst);
 // A line for each class that has one table of virtual functions: the table's mangled name
 // ("??_7S@@6B@"), then a tab and the mangled name of each slot's function ("_purecall" for a
 // pure one, "?" for one with no name yet). For checking against the tables in clang's IR.

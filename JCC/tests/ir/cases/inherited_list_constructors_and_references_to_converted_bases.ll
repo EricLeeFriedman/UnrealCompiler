@@ -38,14 +38,11 @@ L0:
   store i32 7, ptr %t5, align 4
   %t6 = getelementptr inbounds i8, ptr %v334, i64 20
   %t7 = call ptr @"??0M@@QEAA@XZ"(ptr %t6)
-  %t8 = load ptr, ptr %v334, align 8
-  %t9 = getelementptr inbounds ptr, ptr %t8, i64 0
-  %t10 = load ptr, ptr %t9, align 8
-  %t11 = call i32 %t10(ptr %v334)
-  %t12 = getelementptr inbounds i8, ptr %v334, i64 20
-  call void @"??1M@@QEAA@XZ"(ptr %t12)
+  %t8 = call i32 @"?f@B@@UEAAHXZ"(ptr %v334)
+  %t9 = getelementptr inbounds i8, ptr %v334, i64 20
+  call void @"??1M@@QEAA@XZ"(ptr %t9)
   call void @"??1A@@QEAA@XZ"(ptr %v334)
-  ret i32 %t11
+  ret i32 %t8
 }
 
 define internal i32 @"lambda.0"(ptr %closure) {
@@ -84,14 +81,11 @@ L0:
   store i32 7, ptr %t1, align 4
   %t2 = getelementptr inbounds i8, ptr %v336, i64 20
   %t3 = call ptr @"??0M@@QEAA@XZ"(ptr %t2)
-  %t4 = load ptr, ptr %v336, align 8
-  %t5 = getelementptr inbounds ptr, ptr %t4, i64 0
-  %t6 = load ptr, ptr %t5, align 8
-  %t7 = call i32 %t6(ptr %v336)
-  %t8 = getelementptr inbounds i8, ptr %v336, i64 20
-  call void @"??1M@@QEAA@XZ"(ptr %t8)
+  %t4 = call i32 @"?f@B@@UEAAHXZ"(ptr %v336)
+  %t5 = getelementptr inbounds i8, ptr %v336, i64 20
+  call void @"??1M@@QEAA@XZ"(ptr %t5)
   call void @"??1A@@QEAA@XZ"(ptr %v336)
-  ret i32 %t7
+  ret i32 %t4
 }
 
 define internal i32 @"lambda.2"(ptr %closure) {
@@ -129,14 +123,11 @@ L0:
   store i32 7, ptr %t1, align 4
   %t2 = getelementptr inbounds i8, ptr %v338, i64 20
   %t3 = call ptr @"??0M@@QEAA@XZ"(ptr %t2)
-  %t4 = load ptr, ptr %v338, align 8
-  %t5 = getelementptr inbounds ptr, ptr %t4, i64 0
-  %t6 = load ptr, ptr %t5, align 8
-  %t7 = call i32 %t6(ptr %v338)
-  %t8 = getelementptr inbounds i8, ptr %v338, i64 20
-  call void @"??1M@@QEAA@XZ"(ptr %t8)
+  %t4 = call i32 @"?f@B@@UEAAHXZ"(ptr %v338)
+  %t5 = getelementptr inbounds i8, ptr %v338, i64 20
+  call void @"??1M@@QEAA@XZ"(ptr %t5)
   call void @"??1A@@QEAA@XZ"(ptr %v338)
-  ret i32 %t7
+  ret i32 %t4
 }
 
 define internal i32 @"lambda.4"(ptr %closure) {
@@ -257,14 +248,11 @@ L0:
   %t12 = call i32 %t11(ptr %t8)
   %t13 = mul nsw i32 %t12, 100
   %t14 = getelementptr inbounds i8, ptr %v343, i64 16
-  %t15 = load ptr, ptr %t14, align 8
-  %t16 = getelementptr inbounds ptr, ptr %t15, i64 0
-  %t17 = load ptr, ptr %t16, align 8
-  %t18 = call i32 %t17(ptr %t14)
-  %t19 = add nsw i32 %t13, %t18
-  %t20 = getelementptr inbounds i8, ptr %v343, i64 16
-  call void @"??1A@@QEAA@XZ"(ptr %t20)
-  ret i32 %t19
+  %t15 = call i32 @"?f@A@@UEAAHXZ"(ptr %t14)
+  %t16 = add nsw i32 %t13, %t15
+  %t17 = getelementptr inbounds i8, ptr %v343, i64 16
+  call void @"??1A@@QEAA@XZ"(ptr %t17)
+  ret i32 %t16
 }
 
 define internal i32 @"lambda.8"(ptr %closure) {
@@ -333,14 +321,11 @@ L0:
   %t15 = call i32 %t14(ptr %t11)
   %t16 = mul nsw i32 %t15, 100
   %t17 = getelementptr inbounds i8, ptr %v346, i64 16
-  %t18 = load ptr, ptr %t17, align 8
-  %t19 = getelementptr inbounds ptr, ptr %t18, i64 0
-  %t20 = load ptr, ptr %t19, align 8
-  %t21 = call i32 %t20(ptr %t17)
-  %t22 = add nsw i32 %t16, %t21
-  %t23 = getelementptr inbounds i8, ptr %v346, i64 16
-  call void @"??1A@@QEAA@XZ"(ptr %t23)
-  ret i32 %t22
+  %t18 = call i32 @"?f@BB@@UEAAHXZ"(ptr %t17)
+  %t19 = add nsw i32 %t16, %t18
+  %t20 = getelementptr inbounds i8, ptr %v346, i64 16
+  call void @"??1A@@QEAA@XZ"(ptr %t20)
+  ret i32 %t19
 }
 
 define internal i32 @"lambda.10"(ptr %closure) {
@@ -484,25 +469,19 @@ L0:
   store i32 7, ptr %t13, align 4
   %t14 = getelementptr inbounds i8, ptr %t8, i64 20
   %t15 = call ptr @"??0M@@QEAA@XZ"(ptr %t14)
-  %t16 = load ptr, ptr %v352, align 8
-  %t17 = getelementptr inbounds ptr, ptr %t16, i64 0
-  %t18 = load ptr, ptr %t17, align 8
-  %t19 = call i32 %t18(ptr %v352)
-  %t20 = mul nsw i32 %t19, 100
+  %t16 = call i32 @"?f@B@@UEAAHXZ"(ptr %v352)
+  %t17 = mul nsw i32 %t16, 100
+  %t18 = getelementptr inbounds i8, ptr %v352, i64 24
+  %t19 = call i32 @"?f@B@@UEAAHXZ"(ptr %t18)
+  %t20 = add nsw i32 %t17, %t19
   %t21 = getelementptr inbounds i8, ptr %v352, i64 24
-  %t22 = load ptr, ptr %t21, align 8
-  %t23 = getelementptr inbounds ptr, ptr %t22, i64 0
-  %t24 = load ptr, ptr %t23, align 8
-  %t25 = call i32 %t24(ptr %t21)
-  %t26 = add nsw i32 %t20, %t25
-  %t27 = getelementptr inbounds i8, ptr %v352, i64 24
-  %t28 = getelementptr inbounds i8, ptr %t27, i64 20
-  call void @"??1M@@QEAA@XZ"(ptr %t28)
-  call void @"??1A@@QEAA@XZ"(ptr %t27)
-  %t29 = getelementptr inbounds i8, ptr %v352, i64 20
-  call void @"??1M@@QEAA@XZ"(ptr %t29)
+  %t22 = getelementptr inbounds i8, ptr %t21, i64 20
+  call void @"??1M@@QEAA@XZ"(ptr %t22)
+  call void @"??1A@@QEAA@XZ"(ptr %t21)
+  %t23 = getelementptr inbounds i8, ptr %v352, i64 20
+  call void @"??1M@@QEAA@XZ"(ptr %t23)
   call void @"??1A@@QEAA@XZ"(ptr %v352)
-  ret i32 %t26
+  ret i32 %t20
 }
 
 define internal i32 @"lambda.14"(ptr %closure) {
@@ -570,23 +549,17 @@ L0:
   %t14 = getelementptr inbounds i8, ptr %t6, i64 32
   store i32 5, ptr %t14, align 4
   %t15 = getelementptr inbounds i8, ptr %v354, i64 16
-  %t16 = load ptr, ptr %t15, align 8
-  %t17 = getelementptr inbounds ptr, ptr %t16, i64 0
-  %t18 = load ptr, ptr %t17, align 8
-  %t19 = call i32 %t18(ptr %t15)
-  %t20 = mul nsw i32 %t19, 100
+  %t16 = call i32 @"?f@A@@UEAAHXZ"(ptr %t15)
+  %t17 = mul nsw i32 %t16, 100
+  %t18 = getelementptr inbounds i8, ptr %v354, i64 40
+  %t19 = call i32 @"?g@MB@@UEAAHXZ"(ptr %t18)
+  %t20 = add nsw i32 %t17, %t19
   %t21 = getelementptr inbounds i8, ptr %v354, i64 40
-  %t22 = load ptr, ptr %t21, align 8
-  %t23 = getelementptr inbounds ptr, ptr %t22, i64 0
-  %t24 = load ptr, ptr %t23, align 8
-  %t25 = call i32 %t24(ptr %t21)
-  %t26 = add nsw i32 %t20, %t25
-  %t27 = getelementptr inbounds i8, ptr %v354, i64 40
-  %t28 = getelementptr inbounds i8, ptr %t27, i64 16
-  call void @"??1A@@QEAA@XZ"(ptr %t28)
-  %t29 = getelementptr inbounds i8, ptr %v354, i64 16
-  call void @"??1A@@QEAA@XZ"(ptr %t29)
-  ret i32 %t26
+  %t22 = getelementptr inbounds i8, ptr %t21, i64 16
+  call void @"??1A@@QEAA@XZ"(ptr %t22)
+  %t23 = getelementptr inbounds i8, ptr %v354, i64 16
+  call void @"??1A@@QEAA@XZ"(ptr %t23)
+  ret i32 %t20
 }
 
 define internal i32 @"lambda.16"(ptr %closure) {
@@ -727,17 +700,14 @@ L0:
   %t6 = call ptr @"??0M@@QEAA@XZ"(ptr %t5)
   %t7 = getelementptr inbounds i8, ptr %v362, i64 24
   store i32 3, ptr %t7, align 4
-  %t8 = load ptr, ptr %v362, align 8
-  %t9 = getelementptr inbounds ptr, ptr %t8, i64 0
-  %t10 = load ptr, ptr %t9, align 8
-  %t11 = call i32 %t10(ptr %v362)
-  %t12 = getelementptr inbounds i8, ptr %v362, i64 24
-  %t13 = load i32, ptr %t12, align 4
-  %t14 = add nsw i32 %t11, %t13
-  %t15 = getelementptr inbounds i8, ptr %v362, i64 20
-  call void @"??1M@@QEAA@XZ"(ptr %t15)
+  %t8 = call i32 @"?f@B@@UEAAHXZ"(ptr %v362)
+  %t9 = getelementptr inbounds i8, ptr %v362, i64 24
+  %t10 = load i32, ptr %t9, align 4
+  %t11 = add nsw i32 %t8, %t10
+  %t12 = getelementptr inbounds i8, ptr %v362, i64 20
+  call void @"??1M@@QEAA@XZ"(ptr %t12)
   call void @"??1A@@QEAA@XZ"(ptr %v362)
-  ret i32 %t14
+  ret i32 %t11
 }
 
 define internal i32 @"lambda.20"(ptr %closure) {
@@ -955,14 +925,11 @@ L0:
   store i32 7, ptr %t4, align 4
   %t5 = getelementptr inbounds i8, ptr %v368, i64 20
   %t6 = call ptr @"??0M@@QEAA@XZ"(ptr %t5)
-  %t7 = load ptr, ptr %v368, align 8
-  %t8 = getelementptr inbounds ptr, ptr %t7, i64 0
-  %t9 = load ptr, ptr %t8, align 8
-  %t10 = call i32 %t9(ptr %v368)
-  %t11 = getelementptr inbounds i8, ptr %v368, i64 20
-  call void @"??1M@@QEAA@XZ"(ptr %t11)
+  %t7 = call i32 @"?f@B@@UEAAHXZ"(ptr %v368)
+  %t8 = getelementptr inbounds i8, ptr %v368, i64 20
+  call void @"??1M@@QEAA@XZ"(ptr %t8)
   call void @"??1A@@QEAA@XZ"(ptr %v368)
-  ret i32 %t10
+  ret i32 %t7
 }
 
 define internal i32 @"lambda.28"(ptr %closure) {
@@ -1021,20 +988,17 @@ L0:
   %t12 = getelementptr inbounds i8, ptr %t6, i64 20
   %t13 = load i32, ptr %t12, align 4
   store i32 %t13, ptr %t11, align 4
-  %t14 = load ptr, ptr %v371, align 8
-  %t15 = getelementptr inbounds ptr, ptr %t14, i64 0
-  %t16 = load ptr, ptr %t15, align 8
-  %t17 = call i32 %t16(ptr %v371)
-  %t18 = getelementptr inbounds i8, ptr %v370, i64 8
-  %t19 = load i32, ptr %t18, align 4
-  %t20 = add nsw i32 %t17, %t19
-  %t21 = getelementptr inbounds i8, ptr %v371, i64 20
-  call void @"??1M@@QEAA@XZ"(ptr %t21)
+  %t14 = call i32 @"?f@B@@UEAAHXZ"(ptr %v371)
+  %t15 = getelementptr inbounds i8, ptr %v370, i64 8
+  %t16 = load i32, ptr %t15, align 4
+  %t17 = add nsw i32 %t14, %t16
+  %t18 = getelementptr inbounds i8, ptr %v371, i64 20
+  call void @"??1M@@QEAA@XZ"(ptr %t18)
   call void @"??1A@@QEAA@XZ"(ptr %v371)
-  %t22 = getelementptr inbounds i8, ptr %v370, i64 20
-  call void @"??1M@@QEAA@XZ"(ptr %t22)
+  %t19 = getelementptr inbounds i8, ptr %v370, i64 20
+  call void @"??1M@@QEAA@XZ"(ptr %t19)
   call void @"??1A@@QEAA@XZ"(ptr %v370)
-  ret i32 %t20
+  ret i32 %t17
 }
 
 define internal i32 @"lambda.30"(ptr %closure) {
@@ -1092,20 +1056,17 @@ L0:
   %t11 = getelementptr inbounds i8, ptr %v373, i64 20
   %t12 = load i32, ptr %t11, align 4
   store i32 %t12, ptr %t10, align 4
-  %t13 = load ptr, ptr %v374, align 8
-  %t14 = getelementptr inbounds ptr, ptr %t13, i64 0
-  %t15 = load ptr, ptr %t14, align 8
-  %t16 = call i32 %t15(ptr %v374)
-  %t17 = getelementptr inbounds i8, ptr %v373, i64 8
-  %t18 = load i32, ptr %t17, align 4
-  %t19 = add nsw i32 %t16, %t18
-  %t20 = getelementptr inbounds i8, ptr %v374, i64 20
-  call void @"??1M@@QEAA@XZ"(ptr %t20)
+  %t13 = call i32 @"?f@B@@UEAAHXZ"(ptr %v374)
+  %t14 = getelementptr inbounds i8, ptr %v373, i64 8
+  %t15 = load i32, ptr %t14, align 4
+  %t16 = add nsw i32 %t13, %t15
+  %t17 = getelementptr inbounds i8, ptr %v374, i64 20
+  call void @"??1M@@QEAA@XZ"(ptr %t17)
   call void @"??1A@@QEAA@XZ"(ptr %v374)
-  %t21 = getelementptr inbounds i8, ptr %v373, i64 20
-  call void @"??1M@@QEAA@XZ"(ptr %t21)
+  %t18 = getelementptr inbounds i8, ptr %v373, i64 20
+  call void @"??1M@@QEAA@XZ"(ptr %t18)
   call void @"??1A@@QEAA@XZ"(ptr %v373)
-  ret i32 %t19
+  ret i32 %t16
 }
 
 define internal i32 @"lambda.32"(ptr %closure) {
@@ -1165,20 +1126,17 @@ L0:
   %t12 = getelementptr inbounds i8, ptr %v376, i64 20
   %t13 = load i32, ptr %t12, align 4
   store i32 %t13, ptr %t11, align 4
-  %t14 = load ptr, ptr %v377, align 8
-  %t15 = getelementptr inbounds ptr, ptr %t14, i64 0
-  %t16 = load ptr, ptr %t15, align 8
-  %t17 = call i32 %t16(ptr %v377)
-  %t18 = getelementptr inbounds i8, ptr %v376, i64 8
-  %t19 = load i32, ptr %t18, align 4
-  %t20 = add nsw i32 %t17, %t19
-  %t21 = getelementptr inbounds i8, ptr %v377, i64 20
-  call void @"??1M@@QEAA@XZ"(ptr %t21)
+  %t14 = call i32 @"?f@B@@UEAAHXZ"(ptr %v377)
+  %t15 = getelementptr inbounds i8, ptr %v376, i64 8
+  %t16 = load i32, ptr %t15, align 4
+  %t17 = add nsw i32 %t14, %t16
+  %t18 = getelementptr inbounds i8, ptr %v377, i64 20
+  call void @"??1M@@QEAA@XZ"(ptr %t18)
   call void @"??1A@@QEAA@XZ"(ptr %v377)
-  %t22 = getelementptr inbounds i8, ptr %v376, i64 20
-  call void @"??1M@@QEAA@XZ"(ptr %t22)
+  %t19 = getelementptr inbounds i8, ptr %v376, i64 20
+  call void @"??1M@@QEAA@XZ"(ptr %t19)
   call void @"??1A@@QEAA@XZ"(ptr %v376)
-  ret i32 %t20
+  ret i32 %t17
 }
 
 define internal i32 @"lambda.34"(ptr %closure) {
@@ -3018,12 +2976,9 @@ L0:
   call void @"??BC@@QEBA?AUD@@XZ"(ptr %m0, ptr sret([24 x i8]) align 8 %m1)
   %t0 = call ptr @"??0A@@QEAA@$$QEAU0@@Z"(ptr %v448, ptr %m1)
   call void @"??1D@@QEAA@XZ"(ptr %m1)
-  %t1 = load ptr, ptr %v448, align 8
-  %t2 = getelementptr inbounds ptr, ptr %t1, i64 0
-  %t3 = load ptr, ptr %t2, align 8
-  %t4 = call i32 %t3(ptr %v448)
+  %t1 = call i32 @"?f@A@@UEAAHXZ"(ptr %v448)
   call void @"??1A@@QEAA@XZ"(ptr %v448)
-  ret i32 %t4
+  ret i32 %t1
 }
 
 define internal i32 @"lambda.119"(ptr %closure) {
@@ -3061,12 +3016,9 @@ L0:
   call void @"??BC@@QEBA?AUD@@XZ"(ptr %m0, ptr sret([24 x i8]) align 8 %m1)
   %t1 = call ptr @"??4A@@QEAAAEAU0@$$QEAU0@@Z"(ptr %v450, ptr %m1)
   call void @"??1D@@QEAA@XZ"(ptr %m1)
-  %t2 = load ptr, ptr %v450, align 8
-  %t3 = getelementptr inbounds ptr, ptr %t2, i64 0
-  %t4 = load ptr, ptr %t3, align 8
-  %t5 = call i32 %t4(ptr %v450)
+  %t2 = call i32 @"?f@A@@UEAAHXZ"(ptr %v450)
   call void @"??1A@@QEAA@XZ"(ptr %v450)
-  ret i32 %t5
+  ret i32 %t2
 }
 
 define internal i32 @"lambda.121"(ptr %closure) {
@@ -4139,6 +4091,26 @@ L0:
 
 $"??0M@@QEAA@XZ" = comdat any
 
+define linkonce_odr dso_local i32 @"?f@B@@UEAAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = load ptr, ptr %this.addr, align 8
+  %t4 = getelementptr inbounds i8, ptr %t3, i64 16
+  %t5 = load i32, ptr %t4, align 4
+  %t6 = add nsw i32 %t2, %t5
+  %t7 = load ptr, ptr %this.addr, align 8
+  %t8 = getelementptr inbounds i8, ptr %t7, i64 20
+  %t9 = load i32, ptr %t8, align 4
+  %t10 = add nsw i32 %t6, %t9
+  ret i32 %t10
+}
+
+$"?f@B@@UEAAHXZ" = comdat any
+
 define linkonce_odr dso_local void @"??1M@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -4223,6 +4195,63 @@ L0:
 
 $"??0A@@QEAA@H@Z" = comdat any
 
+define linkonce_odr dso_local i32 @"?f@A@@UEAAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load i32, ptr %t1, align 4
+  ret i32 %t2
+}
+
+$"?f@A@@UEAAHXZ" = comdat any
+
+define linkonce_odr dso_local i32 @"?f@BB@@UEAAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %this.start = getelementptr inbounds i8, ptr %this, i64 -16
+  store ptr %this.start, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 40
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = load ptr, ptr %this.addr, align 8
+  %t4 = getelementptr inbounds i8, ptr %t3, i64 32
+  %t5 = load i32, ptr %t4, align 4
+  %t6 = add nsw i32 %t2, %t5
+  %t7 = load ptr, ptr %this.addr, align 8
+  %t8 = getelementptr inbounds i8, ptr %t7, i64 24
+  %t9 = load i32, ptr %t8, align 4
+  %t10 = add nsw i32 %t6, %t9
+  %t11 = load ptr, ptr %this.addr, align 8
+  %t12 = getelementptr inbounds i8, ptr %t11, i64 8
+  %t13 = load i32, ptr %t12, align 4
+  %t14 = add nsw i32 %t10, %t13
+  ret i32 %t14
+}
+
+$"?f@BB@@UEAAHXZ" = comdat any
+
+define linkonce_odr dso_local i32 @"?g@MB@@UEAAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = load ptr, ptr %this.addr, align 8
+  %t4 = getelementptr inbounds i8, ptr %t3, i64 32
+  %t5 = load i32, ptr %t4, align 4
+  %t6 = add nsw i32 %t2, %t5
+  %t7 = load ptr, ptr %this.addr, align 8
+  %t8 = getelementptr inbounds i8, ptr %t7, i64 24
+  %t9 = load i32, ptr %t8, align 4
+  %t10 = add nsw i32 %t6, %t9
+  ret i32 %t10
+}
+
+$"?g@MB@@UEAAHXZ" = comdat any
+
 define linkonce_odr dso_local ptr @"??0A@@QEAA@$$QEAU0@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -4256,12 +4285,9 @@ L0:
   %v225 = alloca ptr, align 8
   store ptr %a0, ptr %v225, align 8
   %t0 = load ptr, ptr %v225, align 8
-  %t1 = load ptr, ptr %t0, align 8
-  %t2 = getelementptr inbounds ptr, ptr %t1, i64 0
-  %t3 = load ptr, ptr %t2, align 8
-  %t4 = call i32 %t3(ptr %t0)
+  %t1 = call i32 @"?f@A@@UEAAHXZ"(ptr %t0)
   call void @"??1A@@QEAA@XZ"(ptr %a0)
-  ret i32 %t4
+  ret i32 %t1
 }
 
 define internal i32 @"?rx@@YAH$$QEAUA@@@Z"(ptr %a0) {
@@ -5181,26 +5207,6 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local i32 @"?f@B@@UEAAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = getelementptr inbounds i8, ptr %t3, i64 16
-  %t5 = load i32, ptr %t4, align 4
-  %t6 = add nsw i32 %t2, %t5
-  %t7 = load ptr, ptr %this.addr, align 8
-  %t8 = getelementptr inbounds i8, ptr %t7, i64 20
-  %t9 = load i32, ptr %t8, align 4
-  %t10 = add nsw i32 %t6, %t9
-  ret i32 %t10
-}
-
-$"?f@B@@UEAAHXZ" = comdat any
-
 define linkonce_odr dso_local i32 @"?g@P@@UEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -5212,63 +5218,6 @@ L0:
 }
 
 $"?g@P@@UEAAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?g@MB@@UEAAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = getelementptr inbounds i8, ptr %t3, i64 32
-  %t5 = load i32, ptr %t4, align 4
-  %t6 = add nsw i32 %t2, %t5
-  %t7 = load ptr, ptr %this.addr, align 8
-  %t8 = getelementptr inbounds i8, ptr %t7, i64 24
-  %t9 = load i32, ptr %t8, align 4
-  %t10 = add nsw i32 %t6, %t9
-  ret i32 %t10
-}
-
-$"?g@MB@@UEAAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?f@A@@UEAAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t2 = load i32, ptr %t1, align 4
-  ret i32 %t2
-}
-
-$"?f@A@@UEAAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?f@BB@@UEAAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %this.start = getelementptr inbounds i8, ptr %this, i64 -16
-  store ptr %this.start, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 40
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = getelementptr inbounds i8, ptr %t3, i64 32
-  %t5 = load i32, ptr %t4, align 4
-  %t6 = add nsw i32 %t2, %t5
-  %t7 = load ptr, ptr %this.addr, align 8
-  %t8 = getelementptr inbounds i8, ptr %t7, i64 24
-  %t9 = load i32, ptr %t8, align 4
-  %t10 = add nsw i32 %t6, %t9
-  %t11 = load ptr, ptr %this.addr, align 8
-  %t12 = getelementptr inbounds i8, ptr %t11, i64 8
-  %t13 = load i32, ptr %t12, align 4
-  %t14 = add nsw i32 %t10, %t13
-  ret i32 %t14
-}
-
-$"?f@BB@@UEAAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?f@D@@UEAAHXZ"(ptr %this) comdat {
 L0:

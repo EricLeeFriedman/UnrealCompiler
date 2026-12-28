@@ -318,6 +318,16 @@ void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32
                 if (w->t->in_template && a.first != 0 && w->gives != 0 && p->nodes.data[a.first].kind != NodeKind::InitList) report_written_conversion(w->t, w->gives, a.first, true);
                 if (w->t->in_template) {
                     if (a.first == 0 && w->never_void && !pp_in_system_header(p->pp, p->toks.data[a.tok].loc)) sema_report(s, a.tok, DiagSeverity::Error, DiagCode::NoValueReturned);
+                    if (a.first != 0 && w->gives_nothing) {
+                        // ("return {1, 2};" and "return 1;" give a value whatever the arguments are.)
+                        bool wrong = p->nodes.data[a.first].kind == NodeKind::InitList;
+                        if (!wrong) {
+                            const Expr value = body_expr(w->t, a.first);
+                            const Type v = value.type != 0 && !is_unresolved(s, value.type) ? canonical_type(s, value.type) : Type{};
+                            wrong = v.kind == TypeKind::Builtin && (builtin_is_integer(v.builtin) || v.builtin == Builtin::Float || v.builtin == Builtin::Double);
+                        }
+                        if (wrong) sema_report(s, a.tok, DiagSeverity::Error, DiagCode::ValueReturnedFromVoid);
+                    }
                     break;
                 }
                 if (a.first == 0) {
@@ -4273,6 +4283,7 @@ void check_statement_mistakes(Sema* s, u32 decl) {
             placeholder = placeholder || kw_at(s, tok - 1) == Kw::auto_ || kw_at(s, tok - 1) == Kw::decltype_;
         }
         if (function.kind == TypeKind::Function && function.a != 0 && !is_unresolved(s, function.a) && !placeholder) w.gives = function.a;
+        if (w.gives != 0) w.gives_nothing = canonical_type(s, w.gives).kind == TypeKind::Builtin && canonical_type(s, w.gives).builtin == Builtin::Void;
     } else {
         // (A conversion to what is not "void" gives it. "operator auto()" takes its type from what it returns.)
         const QualType target = conversion_target(s, decl, 0);

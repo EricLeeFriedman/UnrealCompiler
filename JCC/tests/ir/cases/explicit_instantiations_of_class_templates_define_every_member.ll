@@ -19,18 +19,15 @@ L0:
   %t5 = add nsw i32 %t4, 3
   %t6 = call i32 @"?inverse@?$Rot@H@@QEBAHXZ"(ptr %v56)
   %t7 = add nsw i32 %t5, %t6
-  %t8 = load ptr, ptr %v56, align 8
-  %t9 = getelementptr inbounds ptr, ptr %t8, i64 0
-  %t10 = load ptr, ptr %t9, align 8
-  %t11 = call i32 %t10(ptr %v56)
-  %t12 = add nsw i32 %t7, %t11
-  %t13 = call i32 @"?get@Part@?$Rot@H@@QEBAHXZ"(ptr %v57)
-  %t14 = add nsw i32 %t12, %t13
-  %t15 = load i32, ptr @"?count@?$Rot@H@@2HA", align 4
-  %t16 = add nsw i32 %t14, %t15
-  %t17 = call i32 @"??$as@H@?$Vec@N@@QEBAHXZ"(ptr %v55)
-  %t18 = add nsw i32 %t16, %t17
-  ret i32 %t18
+  %t8 = call i32 @"?spin@?$Rot@H@@UEAAHXZ"(ptr %v56)
+  %t9 = add nsw i32 %t7, %t8
+  %t10 = call i32 @"?get@Part@?$Rot@H@@QEBAHXZ"(ptr %v57)
+  %t11 = add nsw i32 %t9, %t10
+  %t12 = load i32, ptr @"?count@?$Rot@H@@2HA", align 4
+  %t13 = add nsw i32 %t11, %t12
+  %t14 = call i32 @"??$as@H@?$Vec@N@@QEBAHXZ"(ptr %v55)
+  %t15 = add nsw i32 %t13, %t14
+  ret i32 %t15
 }
 
 define weak_odr dso_local dllexport ptr @"??4?$Vec@N@@QEAAAEAU0@AEBU0@@Z"(ptr %this, ptr %other) comdat {
@@ -89,6 +86,19 @@ L0:
 }
 
 $"?inverse@?$Rot@H@@QEBAHXZ" = comdat any
+
+define weak_odr dso_local i32 @"?spin@?$Rot@H@@UEAAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = mul nsw i32 %t2, 3
+  ret i32 %t3
+}
+
+$"?spin@?$Rot@H@@UEAAHXZ" = comdat any
 
 define weak_odr dso_local i32 @"?get@Part@?$Rot@H@@QEBAHXZ"(ptr %this) comdat {
 L0:
@@ -172,19 +182,6 @@ L0:
 }
 
 $"??0?$Rot@H@@QEAA@H@Z" = comdat any
-
-define weak_odr dso_local i32 @"?spin@?$Rot@H@@UEAAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = mul nsw i32 %t2, 3
-  ret i32 %t3
-}
-
-$"?spin@?$Rot@H@@UEAAHXZ" = comdat any
 
 define weak_odr dso_local dllexport i32 @"?inverse@?$Rot@J@@QEBAJXZ"(ptr %this) comdat {
 L0:

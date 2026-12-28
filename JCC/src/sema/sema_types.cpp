@@ -1410,6 +1410,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PartialSpecializationFriend: return "a partial specialization cannot be a friend";
         case DiagCode::FriendTypeElaborated: return "a friend that is a type of a template needs \"class\", \"struct\" or \"union\"";
         case DiagCode::ConversionReturnType: return "a conversion function cannot write part of a return type after \"operator auto\"";
+        case DiagCode::IncompleteTrait: return "a type trait asks about a class that is only declared";
+        case DiagCode::ClassDefinedInType: return "a class cannot be defined in a parameter or a result type (is a ';' missing after it?)";
         case DiagCode::EnumDefinedInType: return "an enumeration cannot be defined in a parameter or a result type";
         case DiagCode::BindingNoValue: return "a structured binding needs an initializer";
         case DiagCode::BindingConstexpr: return "a structured binding cannot be declared \"constexpr\"";
@@ -1422,6 +1424,13 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::DefaultArgumentAddedOutside: return "a member of a class template is given its default arguments in the class";
         case DiagCode::DefaultArgumentUsesLocal: return "a default argument cannot use a local variable or \"this\"";
         case DiagCode::StringOfOtherCharacters: return "an array cannot be initialized by a string of characters of another type";
+        case DiagCode::AutoFromEmptyList: return "\"auto\" cannot be deduced from an empty list";
+        case DiagCode::ThrownIncomplete: return "a class that is never defined, or a pointer to one, cannot be thrown";
+        case DiagCode::ExternOnStaticMember: return "the definition of a static data member takes no storage class";
+        case DiagCode::ThreadLocalDiffers: return "one declaration of this variable is thread_local and another is not";
+        case DiagCode::ThisNotCaptured: return "'this' is used in a lambda that does not capture it";
+        case DiagCode::DeducedVoid: return "a variable cannot take its type from a value of type void";
+        case DiagCode::TypedefTakesClassName: return "a typedef gives the name of a class to another type";
         case DiagCode::MemberIsType: return "a member that is a type cannot be named after '.' or '->'";
         case DiagCode::CatchRValueReference: return "an exception cannot be caught by rvalue reference";
         case DiagCode::ConstexprMismatch: return "one declaration of the function says \"constexpr\" and another does not";

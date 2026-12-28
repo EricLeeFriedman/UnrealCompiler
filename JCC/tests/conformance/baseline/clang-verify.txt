@@ -655,6 +655,7 @@ SemaCXX/PR75221.cpp
 SemaCXX/PR7944.cpp
 SemaCXX/PR8012.cpp
 SemaCXX/PR86790.cpp
+SemaCXX/PR9459.cpp
 SemaCXX/PR9461.cpp
 SemaCXX/PR9884.cpp
 SemaCXX/PR9902.cpp
@@ -752,6 +753,7 @@ SemaCXX/direct-initializer.cpp
 SemaCXX/disallow_void_deref.cpp
 SemaCXX/dllimport-memptr.cpp
 SemaCXX/do-while-scope.cpp
+SemaCXX/dynamic-cast.cpp
 SemaCXX/empty-class-layout.cpp
 SemaCXX/enum-increment.cpp
 SemaCXX/err-missing-noreturn-2.cpp
@@ -783,6 +785,7 @@ SemaCXX/lambda-attributes.cpp
 SemaCXX/lambda-expressions-gh56071.cpp
 SemaCXX/lambdas-implicit-explicit-template.cpp
 SemaCXX/libcxx_move_hack.cpp
+SemaCXX/libstdcxx_gets_hack.cpp
 SemaCXX/linkage-invalid-decl.cpp
 SemaCXX/local-classes.cpp
 SemaCXX/lookup-template-name-extern-CXX.cpp
@@ -812,6 +815,7 @@ SemaCXX/nullability-declspec.cpp
 SemaCXX/nullptr-98.cpp
 SemaCXX/out-of-line-def-mismatch.cpp
 SemaCXX/overload-bitint.cpp
+SemaCXX/overload-decl.cpp
 SemaCXX/overload-value-dep-arg.cpp
 SemaCXX/overloaded-builtin-operators-0x.cpp
 SemaCXX/overloaded-operators-display-order-crash.cpp
@@ -838,11 +842,13 @@ SemaCXX/rdar42746401.cpp
 SemaCXX/recursive-lambda.cpp
 SemaCXX/ref-init-ambiguous.cpp
 SemaCXX/restrict-this.cpp
+SemaCXX/return-void.cpp
 SemaCXX/short-wchar-sign.cpp
 SemaCXX/single-element-init-list.cpp
 SemaCXX/source_location.cpp
 SemaCXX/specialization-diagnose-crash.cpp
 SemaCXX/static-cast-complete-type.cpp
+SemaCXX/static-data-member.cpp
 SemaCXX/static-initializers.cpp
 SemaCXX/string-init.cpp
 SemaCXX/struct-class-redecl.cpp

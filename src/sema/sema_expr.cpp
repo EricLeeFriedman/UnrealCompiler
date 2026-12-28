@@ -474,6 +474,32 @@ static bool same_written(Sema* s, u32 ta, u32 a, u32 a_end, u32 skip_a, u32 tb, 
     }
 }
 
+// Whether the lists of template template parameters `a` and `b` are told apart, by the number of their parameters, a kind or a pack, or
+// the types of two values, "template <int> class C" beside "template <class...> class C".
+static bool template_lists_differ(Sema* s, u32 a, u32 b, u32 depth) {
+    const Parser* p = s->p;
+    u32 x = p->decls.data[a].first_child;
+    u32 y = p->decls.data[b].first_child;
+    for (;; x = p->decls.data[x].next, y = p->decls.data[y].next) {
+        while (x != 0 && !is_template_param_kind(p->decls.data[x].kind)) x = p->decls.data[x].next;
+        while (y != 0 && !is_template_param_kind(p->decls.data[y].kind)) y = p->decls.data[y].next;
+        if (x == 0 || y == 0) return x != y;
+        const Decl& dx = p->decls.data[x];
+        const Decl& dy = p->decls.data[y];
+        if (dx.kind != dy.kind || (dx.flags & kDeclPack) != (dy.flags & kDeclPack)) return true;
+        if (dx.kind == DeclKind::TemplateTemplateParam && depth < 8 && template_lists_differ(s, x, y, depth + 1)) return true;
+        if (dx.kind != DeclKind::TemplateValueParam) continue;
+        const DeclSyntax* sx = syntax_or_null(s, x);
+        const DeclSyntax* sy = syntax_or_null(s, y);
+        if (sx == nullptr || sy == nullptr || sx->spec_end == 0 || sy->spec_end == 0) continue;
+        const bool auto_x = kw_at(s, sx->spec_first) == Kw::auto_;
+        if (auto_x != (kw_at(s, sy->spec_first) == Kw::auto_)) return true;
+        const QualType tx = auto_x ? 0 : decl_type(s, x, 0);
+        const QualType ty = auto_x ? 0 : decl_type(s, y, 0);
+        if (tx != 0 && ty != 0 && !is_unresolved(s, tx) && !is_unresolved(s, ty) && ((canonical(s, tx) ^ canonical(s, ty)) & ~kQualMask) != 0) return true;
+    }
+}
+
 }  // namespace
 
 // Whether function templates `a` and `b` declare alike template parameters: as many, each of
@@ -491,6 +517,7 @@ bool same_template_params(Sema* s, u32 a, u32 b) {
         const Decl& dx = p->decls.data[x];
         const Decl& dy = p->decls.data[y];
         if (dx.kind != dy.kind || (dx.flags & kDeclPack) != (dy.flags & kDeclPack)) return false;
+        if (dx.kind == DeclKind::TemplateTemplateParam && template_lists_differ(s, x, y, 0)) return false;
         u32 args_x = 0;
         u32 args_x_end = 0;
         u32 args_y = 0;
@@ -2924,7 +2951,7 @@ QualType auto_list_variable(Typer* t, u32 decl) {
     u32 init = p->decls.data[decl].init;
     Tok op = Tok::None;
     // ("auto x{a};" without "=" is an x of a's type, [dcl.type.auto.deduct].)
-    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && simple_declarator(s, decl, &op) && op == Tok::None &&
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && simple_declarator(s, decl, &op) && op != Tok::Star &&
         p->nodes.data[init].tok != 0 && tok_is(s, p->nodes.data[init].tok - 1, Tok::Equal)) {
         u32 first = p->nodes.data[init].first;
         Expr one = {};
@@ -2962,7 +2989,10 @@ QualType auto_list_variable(Typer* t, u32 decl) {
                 for (u32 tok = sx != nullptr ? sx->spec_first : 0; tok < (sx != nullptr ? sx->spec_end : 0); ++tok) {
                     if (kw_at(s, tok) == Kw::const_ || kw_at(s, tok) == Kw::constexpr_) quals = kQualConst;
                 }
-                if (list != 0 && !is_unresolved(s, list)) return list | quals;
+                if (list == 0 || is_unresolved(s, list)) return 0;
+                // ("auto&& x = {...}" and "const auto& x = {...}": a reference to one that lives as long.)
+                if (op == Tok::Amp && quals == 0) return 0;
+                return op == Tok::None ? list | quals : type_reference(s, list | quals, op == Tok::AmpAmp);
             }
         }
     }

@@ -12300,6 +12300,12 @@ static bool made_by_consteval(Typer* t, u32 arg, QualType to, bool* bound) {
     return true;
 }
 
+// The class of a parameter of type `param`, or that it refers to.
+static QualType class_of_param(Sema* s, QualType param) {
+    const Type c = canonical_type(s, param);
+    return canonical(s, c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef ? c.a : param) & ~kQualMask;
+}
+
 // A call with an argument that no constant expression gives, of a consteval function, or whose parameter a consteval
 // constructor makes of it, "std::format(text, 1)".
 static void report_consteval_call(Typer* t, u32 node, u32 fn, u32 inst) {
@@ -12319,7 +12325,9 @@ static void report_consteval_call(Typer* t, u32 node, u32 fn, u32 inst) {
         bool bound = param != 0 && taken_unread(s, param);
         if (!whole && (param == 0 || !made_by_consteval(t, arg, param, &bound))) continue;
         reads = reads || (bound && never_constant_node(s, arg, env) != 0);
-        if (consteval_runs_alone(t, node) && never_given_constant(s, arg, bound, env)) {
+        const bool alone = consteval_runs_alone(t, node);
+        // (Or what a consteval constructor makes of it throws: "std::format("{} {}", 1)".)
+        if (alone && (never_given_constant(s, arg, bound, env) || (!whole && !(bound && never_constant_node(s, arg, env) != 0) && never_constant_object(s, arg, class_of_param(s, param), env) != 0))) {
             sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
             return;
         }
@@ -12353,7 +12361,8 @@ static void check_consteval_initializer(Sema* s, u32 decl) {
     typer_begin(s, &t, owner);
     bool bound = false;
     if (t.in_template || !made_by_consteval(&t, arg, type, &bound) || !consteval_runs_alone(&t, arg)) return;
-    if (never_given_constant(s, arg, bound, Env{0, t.function})) sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
+    const Env env = {0, t.function};
+    if (never_given_constant(s, arg, bound, env) || (!(bound && never_constant_node(s, arg, env) != 0) && never_constant_object(s, arg, canonical(s, type) & ~kQualMask, env) != 0)) sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
 }
 
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {

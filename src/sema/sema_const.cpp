@@ -4465,6 +4465,13 @@ static bool holds_rows(Sema* s, const Value* slots) {
 }
 
 
+// Whether `v`, what the expression at `node` gives, is a null pointer.
+static bool null_pointer(Eval* e, u32 node, const Value& v, u32 depth) {
+    if (v.object != 0 || v.bits != 0 || v.width != 64 || function_address_value(e->s, v)) return false;
+    const QualType type = expression_type(e, node, depth + 1);
+    return type != 0 && !is_unresolved(e->s, type) && canonical_type(e->s, type).kind == TypeKind::Pointer;
+}
+
 // Where a local variable or an element of a local array is kept, for an expression that names
 // one: "x", "a[i]", "p[i]". Null, having failed, for anything else.
 // An element of a member array of numbers, "x.w[1]": its slot in the object. `handled` is
@@ -4488,6 +4495,11 @@ static Value* member_element(Eval* e, u32 array_node, u32 index_node, u32 depth,
     u64 k = index.is_unsigned || index.width == 64 ? index.bits : static_cast<u64>(value_signed(index));
     slots = block_slots(e, object, &length);
     if (slots != nullptr && k < tc.b && at + k < length) return &slots[at + k];
+    // (Past its end: no element. "&a[3]" of an int[3] is a place, though.)
+    if (tc.b != 0 && !(tc.flags & (kTypeIncomplete | kTypeVariable)) && (k > tc.b || (k == tc.b && e->addressed == 0))) {
+        not_constant(e);
+        return nullptr;
+    }
     fail(e, Why::Call);
     return nullptr;
 }
@@ -4738,6 +4750,10 @@ static Value* find_place(Eval* e, u32 node, u32 depth) {
             const Value number = base;
             base = index;
             index = number;
+        }
+        if (e->addressed == 0 && null_pointer(e, n.first, base, depth)) {
+            not_constant(e);
+            return nullptr;
         }
         to_contents(s, &base);
         u64 length = 0;
@@ -8086,6 +8102,19 @@ bool misuses_heap(Sema* s, u32 node, QualType type, Env env) {
     return misused;
 }
 
+// What never_constant_node says, of the object of class `type` that `node` makes.
+u8 never_constant_object(Sema* s, u32 node, QualType type, Env env) {
+    Eval e = {s, env, Why::None, nullptr, 0};
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    cells_make(&own, &s->scratch, eval_cells(s));
+    e.cells = &own;
+    Value out = {};
+    local_object(&e, type, node, &out, 0);
+    temp_end(temp);
+    return e.never;
+}
+
 // Whether `cls` is an aggregate although it declares constructors (C++17 and before).
 bool aggregate_declaring_constructors(Sema* s, QualType cls) {
     if (!s->p->before_cxx20) return false;
@@ -10241,6 +10270,8 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
     for (u32 i = 0; flow == Flow::Return && i < argc && i < ft.c && i < frame.count; ++i) {
         if (writes_through(s, s->type_lists.data[ft.b + i]) && frame.values[i].width != kWidthPlace) args[i] = frame.values[i];
     }
+    // (The end of a function that has a value to return.)
+    if (flow == Flow::Next && fd.name != kNameConstructor && fd.name != kNameDestructor && !is_unresolved(s, ft.a)) not_constant(&inner);
     // This call's arrays are gone; an object it returns is moved down to where they started.
     bool kept = flow == Flow::Return && keep_result(&inner, &result, cells_before) && (e->cells != nullptr || all_deleted(&inner, result));
     if (!kept) cells_cut(cells, cells_before);
@@ -12075,7 +12106,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 continue;
             }
             if (takes_value(e, call_node, argc)) note_read(e, arg);
-            if (e->why == Why::Constant) e->why = Why::Call;
+            if (e->why == Why::Constant && (e->never != kNeverConstant || e->calls == 0)) e->why = Why::Call;  // (as call_failed)
             return false;
         }
         // (A slot of an object no one has written, "B x{}; f(x.w[1])": zero, of the type the
@@ -15059,6 +15090,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             Value v = {};
             e->member_bits = 0;
             if (!(static_cast<Tok>(n.op) == Tok::Exclaim ? eval_condition(e, n.first, &v, depth + 1) : eval(e, n.first, &v, depth + 1))) return false;
+            if (static_cast<Tok>(n.op) == Tok::Star && null_pointer(e, n.first, v, depth)) return not_constant(e);
             if (static_cast<Tok>(n.op) == Tok::Exclaim && is_record_value(s, v)) {
                 // ("!std::is_same<V, ESkip>()": of the bool its conversion function gives.)
                 bool truth = false;

@@ -19021,9 +19021,29 @@ static u32 enclosing_namespace(const Parser* p, u32 scope) {
     return scope;
 }
 
+// A variable and an enumerator or a template of one name in a namespace, whichever is first: "enum { a }; int a;",
+// "template <class T> void f(); int f;". Whether `decl` is the second of such a pair.
+static bool shares_a_variables_name(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const auto other = [](DeclKind k) { return k == DeclKind::Enumerator || k == DeclKind::FunctionTemplate || k == DeclKind::ClassTemplate; };
+    if (p->lang_c || (d.kind != DeclKind::Var && !other(d.kind)) || d.name == 0 || d.name >= kNameSpecial || d.scope == 0) return false;
+    constexpr u32 kApart = kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal;
+    const Scope& home = p->scopes.data[d.scope];
+    if (home.kind != ScopeKind::Namespace || (home.flags & kScopeTemplated) || (d.flags & kApart) || (d.kind == DeclKind::Var && (d.flags & kDeclTemplated))) return false;
+    if (declarator_is_qualified(s, d)) return false;
+    for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+        const Decl& o = p->decls.data[before];
+        if (o.scope != d.scope || (o.flags & kApart) || declarator_is_qualified(s, o)) continue;
+        if (d.kind == DeclKind::Var ? other(o.kind) : o.kind == DeclKind::Var && !(o.flags & kDeclTemplated)) return true;
+    }
+    return false;
+}
+
 static void check_other_kind(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    if (shares_a_variables_name(s, decl)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeclaredAsAnotherKind);
     constexpr u32 kApart = kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal | kDeclTypedefName;
     if (d.name == 0 || d.name >= kNameSpecial || (d.flags & (kApart & ~kDeclTemplated)) || d.scope == 0) return;
     // (C's tags are names apart from all others: there only a variable and a function meet.)
@@ -19049,13 +19069,20 @@ static void check_other_kind(Sema* s, u32 decl) {
     }
 }
 
-// "using U = unsigned long*;": an alias written with keywords and punctuation alone, whose type is certainly read as written.
+// "using U = unsigned long*;" or "using U = N::S;": an alias written with no template arguments or parentheses, whose type is
+// certainly read as written.
 static bool is_plain_alias(Sema* s, const Decl& d) {
     if (d.tok == 0 || kw_at(s, d.tok - 1) != Kw::using_ || !tok_is(s, d.tok + 1, Tok::Equal)) return false;
     for (u32 tok = d.tok + 2, steps = 0; tok < s->p->toks.count && steps < 8; ++tok, ++steps) {
         if (tok_is(s, tok, Tok::Semi)) return true;
         const PpToken& t = tok_at(s, tok);
-        if ((t.kind == Tok::Identifier && t.reserved == 0) || t.kind == Tok::LParen || t.kind == Tok::Less) return false;
+        if (t.kind == Tok::LParen || t.kind == Tok::Less) return false;
+        // (A name of a class, an enumeration, a typedef or a namespace before "::" is read as written too.)
+        if (t.kind == Tok::Identifier && t.reserved == 0) {
+            const u32 named = s->p->tok_ref.data[tok];
+            const DeclKind kind = named != 0 ? s->p->decls.data[named].kind : DeclKind::None;
+            if (kind != DeclKind::Class && kind != DeclKind::Enum && kind != DeclKind::Typedef && kind != DeclKind::Namespace) return false;
+        }
     }
     return false;
 }

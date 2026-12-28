@@ -1408,6 +1408,11 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::DefaultArgumentAddedOutside: return "a member of a class template is given its default arguments in the class";
         case DiagCode::DefaultArgumentUsesLocal: return "a default argument cannot use a local variable or \"this\"";
         case DiagCode::StringOfOtherCharacters: return "an array cannot be initialized by a string of characters of another type";
+        case DiagCode::AutoFromEmptyList: return "\"auto\" cannot be deduced from an empty list";
+        case DiagCode::ReferenceInUnion: return "a union member cannot be a reference";
+        case DiagCode::ThrownIncomplete: return "a class that is never defined, or a pointer to one, cannot be thrown";
+        case DiagCode::DeducedVoid: return "a variable cannot take its type from a value of type void";
+        case DiagCode::TypedefTakesClassName: return "a typedef gives the name of a class to another type";
         case DiagCode::MemberIsType: return "a member that is a type cannot be named after '.' or '->'";
         case DiagCode::CatchRValueReference: return "an exception cannot be caught by rvalue reference";
         case DiagCode::ConstexprMismatch: return "one declaration of the function says \"constexpr\" and another does not";

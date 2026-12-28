@@ -60,7 +60,7 @@ L0:
   %t3 = getelementptr inbounds i8, ptr %m1, i64 4
   store i32 15, ptr %t3, align 4
   %t4 = getelementptr inbounds i8, ptr %m1, i64 8
-  store ptr @.str.3, ptr %t4, align 8
+  store ptr @.str.2, ptr %t4, align 8
   %t5 = getelementptr inbounds i8, ptr %m1, i64 16
   store i32 6, ptr %t5, align 4
   call void @"?pp@@YAXUP@@@Z"(ptr %m1)
@@ -69,7 +69,7 @@ L0:
   %t6 = getelementptr inbounds i8, ptr %m2, i64 4
   store i32 15, ptr %t6, align 4
   %t7 = getelementptr inbounds i8, ptr %m2, i64 8
-  store ptr @.str.4, ptr %t7, align 8
+  store ptr @.str.2, ptr %t7, align 8
   %t8 = getelementptr inbounds i8, ptr %m2, i64 16
   store i32 15, ptr %t8, align 4
   call void @"?pp@@YAXUP@@@Z"(ptr %m2)
@@ -79,7 +79,7 @@ L0:
   %t9 = getelementptr inbounds i8, ptr %v37, i64 4
   store i32 15, ptr %t9, align 4
   %t10 = getelementptr inbounds i8, ptr %v37, i64 8
-  store ptr @.str.5, ptr %t10, align 8
+  store ptr @.str.2, ptr %t10, align 8
   %t11 = getelementptr inbounds i8, ptr %v37, i64 16
   store i32 33, ptr %t11, align 4
   %t12 = getelementptr inbounds i8, ptr %v37, i64 24
@@ -88,7 +88,7 @@ L0:
   %t13 = getelementptr inbounds i8, ptr %t12, i64 4
   store i32 16, ptr %t13, align 4
   %t14 = getelementptr inbounds i8, ptr %t12, i64 8
-  store ptr @.str.6, ptr %t14, align 8
+  store ptr @.str.2, ptr %t14, align 8
   %t15 = getelementptr inbounds i8, ptr %t12, i64 16
   store i32 7, ptr %t15, align 4
   %t16 = sext i32 0 to i64
@@ -107,7 +107,7 @@ L0:
   %t23 = getelementptr inbounds i8, ptr %t22, i64 4
   store i32 17, ptr %t23, align 4
   %t24 = getelementptr inbounds i8, ptr %t22, i64 8
-  store ptr @.str.7, ptr %t24, align 8
+  store ptr @.str.2, ptr %t24, align 8
   %t25 = getelementptr inbounds i8, ptr %t22, i64 16
   store i32 17, ptr %t25, align 4
   store ptr %t22, ptr %v38, align 8
@@ -127,7 +127,7 @@ L2:
   call void @"?show@@YAXAEBUC@@@Z"(ptr %m6)
   store i32 8, ptr %v40, align 4
   %t31 = load i32, ptr %v40, align 4
-  %t32 = call i32 (ptr, ...) @"printf"(ptr @.str.8, i32 %t31)
+  %t32 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t31)
   ret i32 0
 }
 
@@ -139,7 +139,7 @@ L0:
   %t1 = load ptr, ptr %this.addr, align 8
   store i32 4, ptr %t1, align 4
   %t2 = getelementptr inbounds i8, ptr %t1, i64 8
-  store ptr @.str.9, ptr %t2, align 8
+  store ptr @.str.4, ptr %t2, align 8
   %t3 = getelementptr inbounds i8, ptr %t1, i64 16
   store i32 1, ptr %t3, align 4
   %t4 = load ptr, ptr %this.addr, align 8
@@ -158,7 +158,7 @@ L0:
   %t1 = load ptr, ptr %this.addr, align 8
   store i32 6, ptr %t1, align 4
   %t2 = getelementptr inbounds i8, ptr %t1, i64 8
-  store ptr @.str.10, ptr %t2, align 8
+  store ptr @.str.5, ptr %t2, align 8
   %t3 = getelementptr inbounds i8, ptr %t1, i64 16
   %t4 = load i32, ptr %v25, align 4
   store i32 %t4, ptr %t3, align 4
@@ -178,21 +178,11 @@ declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
 @.str.2 = private unnamed_addr constant [22 x i8] c"int __cdecl run(void)\00", align 1
 
-@.str.3 = private unnamed_addr constant [22 x i8] c"int __cdecl run(void)\00", align 1
+@.str.3 = private unnamed_addr constant [6 x i8] c"D %u|\00", align 1
 
-@.str.4 = private unnamed_addr constant [22 x i8] c"int __cdecl run(void)\00", align 1
+@.str.4 = private unnamed_addr constant [19 x i8] c"__cdecl C::C(void)\00", align 1
 
-@.str.5 = private unnamed_addr constant [22 x i8] c"int __cdecl run(void)\00", align 1
-
-@.str.6 = private unnamed_addr constant [22 x i8] c"int __cdecl run(void)\00", align 1
-
-@.str.7 = private unnamed_addr constant [22 x i8] c"int __cdecl run(void)\00", align 1
-
-@.str.8 = private unnamed_addr constant [6 x i8] c"D %u|\00", align 1
-
-@.str.9 = private unnamed_addr constant [19 x i8] c"__cdecl C::C(void)\00", align 1
-
-@.str.10 = private unnamed_addr constant [18 x i8] c"__cdecl C::C(int)\00", align 1
+@.str.5 = private unnamed_addr constant [18 x i8] c"__cdecl C::C(int)\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

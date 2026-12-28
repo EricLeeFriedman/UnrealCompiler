@@ -290,7 +290,7 @@ L21:
   %t30 = trunc i8 %t29 to i1
   br i1 %t30, label %L22, label %L23
 L22:
-  %t31 = call ptr @"??0Pt@@QEAA@PEBD@Z"(ptr %m3, ptr @.str.3)
+  %t31 = call ptr @"??0Pt@@QEAA@PEBD@Z"(ptr %m3, ptr @.str.1)
   br label %L24
 L23:
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m3, ptr align 4 @"?pt@@3UPt@@A", i64 4, i1 false)
@@ -558,8 +558,6 @@ L0:
 @.str.1 = private unnamed_addr constant [2 x i8] c"b\00", align 1
 
 @.str.2 = private unnamed_addr constant [1 x i8] c"\00", align 1
-
-@.str.3 = private unnamed_addr constant [2 x i8] c"b\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

@@ -70,8 +70,8 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
   call void @"?add@@YAXPEBD@Z"(ptr @.str.0)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.0)
   call void @"?add@@YAXPEBD@Z"(ptr @.str.1)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.2)
   %t2 = load ptr, ptr %this.addr, align 8
   ret ptr %t2
 }
@@ -82,9 +82,9 @@ define linkonce_odr dso_local i32 @"??BM@?1??run@@YAHXZ@QEAAHXZ"(ptr %this) comd
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.2)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.2)
   call void @"?add@@YAXPEBD@Z"(ptr @.str.3)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.4)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.5)
   ret i32 1
 }
 
@@ -94,10 +94,10 @@ define linkonce_odr dso_local ptr @"??BM@?1??run@@YAHXZ@QEAAPEBDXZ"(ptr %this) c
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.6)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.7)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.8)
-  ret ptr @.str.9
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.4)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.4)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.5)
+  ret ptr @.str.6
 }
 
 $"??BM@?1??run@@YAHXZ@QEAAPEBDXZ" = comdat any
@@ -108,9 +108,9 @@ L0:
   %v61 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v61, align 4
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.10)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.11)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.12)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.7)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.7)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.8)
   ret void
 }
 
@@ -118,9 +118,9 @@ $"?f@M@?1??run@@YAHXZ@QEBAXH@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"?s@M@?1??run@@YAHXZ@SAHXZ"() comdat {
 L0:
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.13)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.14)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.15)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.9)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.9)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.10)
   ret i32 0
 }
 
@@ -132,9 +132,9 @@ L0:
   %v64 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v64, align 4
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.16)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.17)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.18)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.11)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.11)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.12)
   %t0 = load i32, ptr %v64, align 4
   ret i32 %t0
 }
@@ -147,9 +147,9 @@ L0:
   %v66 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v66, align 4
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.19)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.20)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.21)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.13)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.13)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.14)
   %t0 = load i32, ptr %v66, align 4
   ret i32 %t0
 }
@@ -160,9 +160,9 @@ define linkonce_odr dso_local ptr @"??2M@?1??run@@YAHXZ@SAPEAX_K@Z"(i64 %a0) com
 L0:
   %v57 = alloca i64, align 8
   store i64 %a0, ptr %v57, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.22)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.23)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.24)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.15)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.15)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.16)
   ret ptr @"?b@?1???2M@?1??run@@YAHXZ@SAPEAX_K@Z@4PADA"
 }
 
@@ -172,9 +172,9 @@ define linkonce_odr dso_local void @"??1M@?1??run@@YAHXZ@QEAA@XZ"(ptr %this) com
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.25)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.26)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.27)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.17)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.17)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.18)
   br label %L1
 L1:
   %t0 = load ptr, ptr %this.addr, align 8
@@ -187,7 +187,7 @@ define linkonce_odr dso_local zeroext i1 @"??BS@@QEAA_NXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.28)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.19)
   ret i1 true
 }
 
@@ -220,7 +220,7 @@ define linkonce_odr dso_local ptr @"??B?$C@H@@QEAAPEAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.29)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.20)
   ret ptr null
 }
 
@@ -260,7 +260,7 @@ L0:
   store double %a0, ptr %v33, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v35, ptr align 1 %m0, i64 1, i1 false)
   call void @"lambda.0"(ptr %v35, i32 1)
-  call void @"?z@B@?1??h@?A0x74C3D617@@YAHN@Z@SAXPEBD@Z"(ptr @.str.30)
+  call void @"?z@B@?1??h@?A0x74C3D617@@YAHN@Z@SAXPEBD@Z"(ptr @.str.21)
   ret i32 0
 }
 
@@ -268,9 +268,9 @@ define linkonce_odr dso_local void @"??3M@?1??run@@YAHXZ@SAXPEAX@Z"(ptr %a0) com
 L0:
   %v55 = alloca ptr, align 8
   store ptr %a0, ptr %v55, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.31)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.32)
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.33)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.22)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.22)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.23)
   ret void
 }
 
@@ -313,7 +313,7 @@ define linkonce_odr dso_local void @"?f@L@?1??g@S@@QEAAXHD@Z@QEAAXXZ"(ptr %this)
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.34)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.24)
   ret void
 }
 
@@ -323,7 +323,7 @@ define linkonce_odr dso_local i32 @"??BN@L@?1??g@S@@QEAAXHD@Z@QEAAJXZ"(ptr %this
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.35)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.25)
   ret i32 1
 }
 
@@ -333,7 +333,7 @@ define linkonce_odr dso_local void @"?f@L@?1???R<lambda_1>@?1???R2?1??h@?A0x74C3
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.36)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.26)
   ret void
 }
 
@@ -345,7 +345,7 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.37)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.27)
   %t2 = load ptr, ptr %this.addr, align 8
   ret ptr %t2
 }
@@ -356,7 +356,7 @@ define linkonce_odr dso_local void @"??1K@?1???R<lambda_1>@?1??h@?A0x74C3D617@@Y
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.38)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.28)
   br label %L1
 L1:
   %t0 = load ptr, ptr %this.addr, align 8
@@ -369,7 +369,7 @@ define linkonce_odr dso_local void @"?z@B@?1??h@?A0x74C3D617@@YAHN@Z@SAXPEBD@Z"(
 L0:
   %v48 = alloca ptr, align 8
   store ptr %a0, ptr %v48, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.39)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.29)
   ret void
 }
 
@@ -377,83 +377,63 @@ $"?z@B@?1??h@?A0x74C3D617@@YAHN@Z@SAXPEBD@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"M\00", align 1
 
-@.str.1 = private unnamed_addr constant [2 x i8] c"M\00", align 1
+@.str.1 = private unnamed_addr constant [14 x i8] c"run()::M::M()\00", align 1
 
-@.str.2 = private unnamed_addr constant [14 x i8] c"run()::M::M()\00", align 1
+@.str.2 = private unnamed_addr constant [13 x i8] c"operator int\00", align 1
 
-@.str.3 = private unnamed_addr constant [13 x i8] c"operator int\00", align 1
+@.str.3 = private unnamed_addr constant [29 x i8] c"int run()::M::operator int()\00", align 1
 
-@.str.4 = private unnamed_addr constant [13 x i8] c"operator int\00", align 1
+@.str.4 = private unnamed_addr constant [22 x i8] c"operator const char *\00", align 1
 
-@.str.5 = private unnamed_addr constant [29 x i8] c"int run()::M::operator int()\00", align 1
+@.str.5 = private unnamed_addr constant [46 x i8] c"const char *run()::M::operator const char *()\00", align 1
 
-@.str.6 = private unnamed_addr constant [22 x i8] c"operator const char *\00", align 1
+@.str.6 = private unnamed_addr constant [2 x i8] c"x\00", align 1
 
-@.str.7 = private unnamed_addr constant [22 x i8] c"operator const char *\00", align 1
+@.str.7 = private unnamed_addr constant [2 x i8] c"f\00", align 1
 
-@.str.8 = private unnamed_addr constant [46 x i8] c"const char *run()::M::operator const char *()\00", align 1
+@.str.8 = private unnamed_addr constant [28 x i8] c"void run()::M::f(int) const\00", align 1
 
-@.str.9 = private unnamed_addr constant [2 x i8] c"x\00", align 1
+@.str.9 = private unnamed_addr constant [2 x i8] c"s\00", align 1
 
-@.str.10 = private unnamed_addr constant [2 x i8] c"f\00", align 1
+@.str.10 = private unnamed_addr constant [25 x i8] c"static int run()::M::s()\00", align 1
 
-@.str.11 = private unnamed_addr constant [2 x i8] c"f\00", align 1
+@.str.11 = private unnamed_addr constant [10 x i8] c"operator+\00", align 1
 
-@.str.12 = private unnamed_addr constant [28 x i8] c"void run()::M::f(int) const\00", align 1
+@.str.12 = private unnamed_addr constant [29 x i8] c"int run()::M::operator+(int)\00", align 1
 
-@.str.13 = private unnamed_addr constant [2 x i8] c"s\00", align 1
+@.str.13 = private unnamed_addr constant [11 x i8] c"operator[]\00", align 1
 
-@.str.14 = private unnamed_addr constant [2 x i8] c"s\00", align 1
+@.str.14 = private unnamed_addr constant [30 x i8] c"int run()::M::operator[](int)\00", align 1
 
-@.str.15 = private unnamed_addr constant [25 x i8] c"static int run()::M::s()\00", align 1
+@.str.15 = private unnamed_addr constant [13 x i8] c"operator new\00", align 1
 
-@.str.16 = private unnamed_addr constant [10 x i8] c"operator+\00", align 1
+@.str.16 = private unnamed_addr constant [56 x i8] c"static void *run()::M::operator new(unsigned long long)\00", align 1
 
-@.str.17 = private unnamed_addr constant [10 x i8] c"operator+\00", align 1
+@.str.17 = private unnamed_addr constant [3 x i8] c"~M\00", align 1
 
-@.str.18 = private unnamed_addr constant [29 x i8] c"int run()::M::operator+(int)\00", align 1
+@.str.18 = private unnamed_addr constant [15 x i8] c"run()::M::~M()\00", align 1
 
-@.str.19 = private unnamed_addr constant [11 x i8] c"operator[]\00", align 1
+@.str.19 = private unnamed_addr constant [14 x i8] c"operator bool\00", align 1
 
-@.str.20 = private unnamed_addr constant [11 x i8] c"operator[]\00", align 1
+@.str.20 = private unnamed_addr constant [15 x i8] c"operator int *\00", align 1
 
-@.str.21 = private unnamed_addr constant [30 x i8] c"int run()::M::operator[](int)\00", align 1
+@.str.21 = private unnamed_addr constant [1 x i8] c"\00", align 1
 
-@.str.22 = private unnamed_addr constant [13 x i8] c"operator new\00", align 1
+@.str.22 = private unnamed_addr constant [16 x i8] c"operator delete\00", align 1
 
-@.str.23 = private unnamed_addr constant [13 x i8] c"operator new\00", align 1
+@.str.23 = private unnamed_addr constant [46 x i8] c"static void run()::M::operator delete(void *)\00", align 1
 
-@.str.24 = private unnamed_addr constant [56 x i8] c"static void *run()::M::operator new(unsigned long long)\00", align 1
+@.str.24 = private unnamed_addr constant [29 x i8] c"void S::g(int, char)::L::f()\00", align 1
 
-@.str.25 = private unnamed_addr constant [3 x i8] c"~M\00", align 1
+@.str.25 = private unnamed_addr constant [44 x i8] c"long S::g(int, char)::L::N::operator long()\00", align 1
 
-@.str.26 = private unnamed_addr constant [3 x i8] c"~M\00", align 1
+@.str.26 = private unnamed_addr constant [98 x i8] c"void h(double)::(anonymous class)::operator()(int)::(anonymous class)::operator()()::L::f() const\00", align 1
 
-@.str.27 = private unnamed_addr constant [15 x i8] c"run()::M::~M()\00", align 1
+@.str.27 = private unnamed_addr constant [54 x i8] c"h(double)::(anonymous class)::operator()(int)::K::K()\00", align 1
 
-@.str.28 = private unnamed_addr constant [14 x i8] c"operator bool\00", align 1
+@.str.28 = private unnamed_addr constant [55 x i8] c"h(double)::(anonymous class)::operator()(int)::K::~K()\00", align 1
 
-@.str.29 = private unnamed_addr constant [15 x i8] c"operator int *\00", align 1
-
-@.str.30 = private unnamed_addr constant [1 x i8] c"\00", align 1
-
-@.str.31 = private unnamed_addr constant [16 x i8] c"operator delete\00", align 1
-
-@.str.32 = private unnamed_addr constant [16 x i8] c"operator delete\00", align 1
-
-@.str.33 = private unnamed_addr constant [46 x i8] c"static void run()::M::operator delete(void *)\00", align 1
-
-@.str.34 = private unnamed_addr constant [29 x i8] c"void S::g(int, char)::L::f()\00", align 1
-
-@.str.35 = private unnamed_addr constant [44 x i8] c"long S::g(int, char)::L::N::operator long()\00", align 1
-
-@.str.36 = private unnamed_addr constant [98 x i8] c"void h(double)::(anonymous class)::operator()(int)::(anonymous class)::operator()()::L::f() const\00", align 1
-
-@.str.37 = private unnamed_addr constant [54 x i8] c"h(double)::(anonymous class)::operator()(int)::K::K()\00", align 1
-
-@.str.38 = private unnamed_addr constant [55 x i8] c"h(double)::(anonymous class)::operator()(int)::K::~K()\00", align 1
-
-@.str.39 = private unnamed_addr constant [42 x i8] c"static void h(double)::B::z(const char *)\00", align 1
+@.str.29 = private unnamed_addr constant [42 x i8] c"static void h(double)::B::z(const char *)\00", align 1
 
 $"?b@?1???2M@?1??run@@YAHXZ@SAPEAX_K@Z@4PADA" = comdat any
 

@@ -51,14 +51,14 @@ L0:
   %t4 = call i32 @"?G@@YAHAEBUMap@@@Z"(ptr %m0)
   %t5 = mul nsw i32 %t4, 1000
   call void @llvm.memset.p0.i64(ptr align 8 %m7, i8 0, i64 16, i1 false)
-  store ptr @.str.1, ptr %m7, align 8
+  store ptr @.str.0, ptr %m7, align 8
   %t6 = getelementptr inbounds i8, ptr %m7, i64 8
   call void @llvm.memset.p0.i64(ptr align 4 %m8, i8 0, i64 4, i1 false)
   store i32 7, ptr %m8, align 4
   %t7 = call ptr @"??0Value@@QEAA@AEBUText@@@Z"(ptr %t6, ptr %m8)
   %t8 = getelementptr inbounds i8, ptr %m7, i64 16
   call void @llvm.memset.p0.i64(ptr align 8 %t8, i8 0, i64 16, i1 false)
-  store ptr @.str.2, ptr %t8, align 8
+  store ptr @.str.1, ptr %t8, align 8
   %t9 = getelementptr inbounds i8, ptr %t8, i64 8
   call void @llvm.memset.p0.i64(ptr align 4 %m9, i8 0, i64 4, i1 false)
   store i32 5, ptr %m9, align 4
@@ -183,9 +183,7 @@ $"?end@?$initializer_list@UPair@@@std@@QEBAPEBUPair@@XZ" = comdat any
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"A\00", align 1
 
-@.str.1 = private unnamed_addr constant [2 x i8] c"A\00", align 1
-
-@.str.2 = private unnamed_addr constant [2 x i8] c"B\00", align 1
+@.str.1 = private unnamed_addr constant [2 x i8] c"B\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

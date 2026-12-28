@@ -33,16 +33,16 @@ L0:
   %t2 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t1)
   %t3 = load i8, ptr %m1, align 1
   %t4 = call i32 @"??$name@NU?$List@H@@H@@YAHU?$List@NU?$List@H@@H@@@Z"(i8 %t3)
-  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t4)
-  %t6 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 4, i32 1)
-  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 4)
+  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t4)
+  %t6 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 4, i32 1)
+  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 4)
   %t8 = load i8, ptr %m2, align 1
   %t9 = call i32 @"??$count@U?$List@HH@@U?$List@U?$List@H@@D@@@@YAHU?$List@U?$List@HH@@U?$List@U?$List@H@@D@@@@@Z"(i8 %t8)
-  %t10 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t9)
+  %t10 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t9)
   %t11 = load i8, ptr %m3, align 1
   %t12 = call i32 @"??$name@U?$List@H@@H@@YAHU?$List@U?$List@H@@H@@@Z"(i8 %t11)
-  %t13 = call i32 (ptr, ...) @"printf"(ptr @.str.5, i32 %t12)
-  %t14 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 2)
+  %t13 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t12)
+  %t14 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 2)
   ret i32 0
 }
 
@@ -248,17 +248,7 @@ $"??$count@D@@YAHD@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
 
-@.str.1 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.2 = private unnamed_addr constant [7 x i8] c"%d %d\0A\00", align 1
-
-@.str.3 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.4 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.5 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.6 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
+@.str.1 = private unnamed_addr constant [7 x i8] c"%d %d\0A\00", align 1
 
 declare dso_local i32 @"printf"(ptr, ...)
 

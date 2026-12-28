@@ -1,0 +1,12 @@
+// A function's name as a value where a class or an enum has the name too: "struct stat" beside "stat()".
+struct read_data { int a; };
+static long long read_data(void*, int);
+enum mode { m0 };
+static int mode(int x) { return x + 1; }
+static long long call(long long (*f)(void*, int), void* p) { return f(p, 3); }
+static long long read_data(void* p, int n) { return ((struct read_data*)p)->a * n; }
+int run() {
+    struct read_data d = {14};
+    int (*f)(int) = mode;
+    return (int)call(read_data, &d) + f(m0);
+}

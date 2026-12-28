@@ -126,10 +126,10 @@ define linkonce_odr dso_local i32 @"??$g@H@?$S@H@n0@@QEAAH$$QEAH0@Z"(ptr %this, 
 L0:
   %this.addr = alloca ptr, align 8
   %v55 = alloca ptr, align 8
-  %v151 = alloca ptr, align 8
+  %v311 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v55, align 8
-  store ptr %a1, ptr %v151, align 8
+  store ptr %a1, ptr %v311, align 8
   %t0 = sext i32 10 to i64
   %t1 = mul i64 1, %t0
   %t2 = add i64 %t1, 1

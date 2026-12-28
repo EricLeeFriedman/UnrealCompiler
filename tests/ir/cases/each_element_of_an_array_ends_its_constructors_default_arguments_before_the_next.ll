@@ -71,7 +71,7 @@ L8:
   call void @"??_V@YAXPEAX_K@Z"(ptr %t20, i64 %t27)
   br label %L5
 L5:
-  %t28 = call i32 (ptr, ...) @"printf"(ptr @.str.1)
+  %t28 = call i32 (ptr, ...) @"printf"(ptr @.str.0)
   store i64 0, ptr %m6, align 8
   br label %L9
 L9:
@@ -120,7 +120,7 @@ L0:
   %t2 = load i32, ptr %v16, align 4
   store i32 %t2, ptr %t1, align 4
   %t3 = load i32, ptr %v16, align 4
-  %t4 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t3)
+  %t4 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t3)
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5
 }
@@ -137,7 +137,7 @@ L0:
   %t1 = load ptr, ptr %this.addr, align 8
   %t2 = load ptr, ptr %v21, align 8
   %t3 = load i32, ptr %t2, align 4
-  %t4 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t3)
+  %t4 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t3)
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5
 }
@@ -150,7 +150,7 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t1)
+  %t2 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t1)
   br label %L1
 L1:
   %t3 = load ptr, ptr %this.addr, align 8
@@ -163,7 +163,7 @@ define linkonce_odr dso_local void @"??1W@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.5)
+  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.4)
   br label %L1
 L1:
   %t1 = load ptr, ptr %this.addr, align 8
@@ -178,15 +178,13 @@ declare dso_local void @"??_V@YAXPEAX_K@Z"(ptr, i64)
 
 @.str.0 = private unnamed_addr constant [3 x i8] c"| \00", align 1
 
-@.str.1 = private unnamed_addr constant [3 x i8] c"| \00", align 1
+@.str.1 = private unnamed_addr constant [5 x i8] c"G%d \00", align 1
 
-@.str.2 = private unnamed_addr constant [5 x i8] c"G%d \00", align 1
+@.str.2 = private unnamed_addr constant [5 x i8] c"W%d \00", align 1
 
-@.str.3 = private unnamed_addr constant [5 x i8] c"W%d \00", align 1
+@.str.3 = private unnamed_addr constant [5 x i8] c"~%d \00", align 1
 
-@.str.4 = private unnamed_addr constant [5 x i8] c"~%d \00", align 1
-
-@.str.5 = private unnamed_addr constant [4 x i8] c"~W \00", align 1
+@.str.4 = private unnamed_addr constant [4 x i8] c"~W \00", align 1
 
 declare dso_local i32 @"printf"(ptr, ...)
 

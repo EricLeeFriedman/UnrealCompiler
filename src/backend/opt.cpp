@@ -218,12 +218,30 @@ void forget_notes(Opt* o, Body* b, u32 block, u32 to) {
     auto before = [](const DebugNote& x, u32 inst) { return x.at < inst; };
     const u32 place = static_cast<u32>(std::lower_bound(b->notes.begin(), b->notes.end(), at, before) - b->notes.begin());
     const u32 first = static_cast<u32>(std::lower_bound(b->notes.begin(), b->notes.end(), gone.first_inst, before) - b->notes.begin());
-    // (Before those that are there.)
+    // (Before those that are there. One that is there already for the same bytes says enough: with a second for each way, a row of
+    // blocks that go away one after the other would have as many as there are ways through all of them.)
+    u32 there = place;
+    while (there < count && b->notes.data[there].at == at) there++;
     Array<DebugNote> forgotten = {};
     forgotten.init(o->scratch, 8);
+    HashIndex known = {};
+    known.init(o->scratch, 16);
+    auto is_new = [&](const DebugNote& note, u32 id) {
+        const u64 hash = hash_u64(hash_u64(u64{note.var} << 32 | note.offset) + note.size);
+        const u32 same = known.find(hash, [&](u32 other) {
+            const DebugNote& x = other < count ? b->notes.data[other] : forgotten.data[other - count];
+            return x.var == note.var && x.offset == note.offset && x.size == note.size;
+        });
+        if (same != HashIndex::kNone) return false;
+        known.add(hash, id);
+        return true;
+    };
+    for (u32 n = place; n < there; n++) {
+        if (!(b->notes.data[n].flags & NOTE_JOIN)) is_new(b->notes.data[n], n);
+    }
     for (u32 n = first; n < count && b->notes.data[n].at < gone.first_inst + gone.inst_count; n++) {
         DebugNote note = b->notes.data[n];
-        if (note.flags & NOTE_JOIN) continue;
+        if ((note.flags & NOTE_JOIN) || !is_new(note, count + forgotten.count)) continue;
         note.at = at;
         note.value = 0;
         forgotten.push(note);

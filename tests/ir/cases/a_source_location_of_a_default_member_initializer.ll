@@ -110,25 +110,19 @@ $"??0B@n@@QEAA@H@Z" = comdat any
 
 @.str.1 = private unnamed_addr constant [7 x i8] c"A::A()\00", align 1
 
-@.str.2 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
+@.str.2 = private unnamed_addr constant [10 x i8] c"int run()\00", align 1
 
-@.str.3 = private unnamed_addr constant [10 x i8] c"int run()\00", align 1
+@.str.3 = private unnamed_addr constant [10 x i8] c"n::B::B()\00", align 1
 
-@.str.4 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
-
-@.str.5 = private unnamed_addr constant [10 x i8] c"n::B::B()\00", align 1
-
-@.str.6 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
-
-@.str.7 = private unnamed_addr constant [13 x i8] c"n::B::B(int)\00", align 1
+@.str.4 = private unnamed_addr constant [13 x i8] c"n::B::B(int)\00", align 1
 
 @.srcloc.0 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.0, ptr @.str.1, i32 15, i32 8 }
 
-@.srcloc.1 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.2, ptr @.str.3, i32 30, i32 9 }
+@.srcloc.1 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.0, ptr @.str.2, i32 30, i32 9 }
 
-@.srcloc.2 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.4, ptr @.str.5, i32 19, i32 5 }
+@.srcloc.2 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.0, ptr @.str.3, i32 19, i32 5 }
 
-@.srcloc.3 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.6, ptr @.str.7, i32 20, i32 5 }
+@.srcloc.3 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.0, ptr @.str.4, i32 20, i32 5 }
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

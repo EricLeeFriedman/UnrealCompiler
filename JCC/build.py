@@ -505,7 +505,9 @@ def tests(bin_dir, info, out):
     t = {}
     t["base.unit"] = ([b("uc_base_tests")], {})
     for name, arg, expect in (("sealed_heap", "heap", "heap allocation of 48 bytes while the heap is sealed"),
-                              ("arena_exhausted", "arena", "arena exhausted.*death-test-arena"),
+                              ("arena_exhausted", "arena", "arena exhausted.*death-test-arena, which holds 0 MB of 0 MB"),
+                              # (A sanitizer needs memory of its own, which that test leaves none of.)
+                              *(() if WINDOWS or info["sanitize"] else (("out_of_memory", "memory", "out of memory.*death-test-arena, which holds 3 MB"),)),
                               ("check_failed", "check", "check failed: zero == 1")):
         t["base.abort." + name] = ([py, str(REPO / "build.py"), "expect-abort", b("uc_abort_test"), arg, expect], {})
     # (In base and all of a compile: a call that a template of the C++ library makes names nothing in our sources.)
@@ -537,7 +539,8 @@ def tests(bin_dir, info, out):
     t["jcc_merge_messages"] = ([b("jcc_merge_messages_test")], {})
     t["jcc_end_to_end"] = ([py, str(REPO / "tests/server/end_to_end_test.py"), "--shim", b("jcc-shim"), "--compiler", b("jcc_fake_compiler")], {})
     t["jcc_backend_switch"] = ([py, str(REPO / "tests/server/backend_switch_test.py"), "--shim", b("jcc-shim"),
-                                "--compiler", b("jcc_fake_compiler"), "--objrun", b("jcc-objrun")], {})
+                                "--compiler", b("jcc_fake_compiler"), "--objrun", b("jcc-objrun"),
+                                *(["--sanitized"] if info["sanitize"] else [])], {})
     t["jcc_messages"] = ([py, str(REPO / "tests/server/messages_test.py"), "--shim", b("jcc-shim"),
                           "--compiler", b("jcc_fake_compiler"), "--objrun", b("jcc-objrun")], {})
     t["jcc_passthrough_check"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/ubt"), "-v"],

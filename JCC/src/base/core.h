@@ -54,7 +54,8 @@ constexpr u64 gigabytes(u64 n) { return n << 30; }
 
 // Called for unrecoverable errors (arena exhausted, failed UC_CHECK). Prints "file:line: message"
 // to stderr and terminates the process. Never allocates.
-[[noreturn]] void fatal(const char* file, int line, const char* message);
+// With an `exit_code` the process ends with it, else as one that crashed does.
+[[noreturn]] void fatal(const char* file, int line, const char* message, int exit_code = 0);
 
 // A handler runs before the default print-and-abort. It may not return normally if it wants to
 // keep the process alive (tests longjmp out of it). Process-wide. Returns the previous handler.

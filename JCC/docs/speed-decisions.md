@@ -159,7 +159,8 @@ same bytes with and without them; run that check before suspecting them.
 
 ### Build order, job count and the memory brake (`jcc-build`)
 - **What it does:** runs every action of the build from one scheduler: costliest chain first,
-  from the last build's times or from the size of each module, with a brake on memory.
+  from the last build's times or from the size of each module, with a brake on memory: nothing new starts while 90% of
+  physical memory is in use, or 90% of what Windows can promise programs (physical memory and page file) is promised.
 - **When it is on:** builds run through `jcc-build`, and CMake's through `jcc-ninja` ([ninja.md](ninja.md)).
 - **Turn it off:** `JCC_BUILD_DISABLE=1` gives UBT's own executor; for CMake, `CMAKE_MAKE_PROGRAM` set to Ninja.
 - **Effect on the output:** output-neutral: the same commands run, in another order

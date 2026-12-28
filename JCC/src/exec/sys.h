@@ -113,8 +113,18 @@ void cond_wait(Cond* cond, Lock* lock);
 void cond_wait_ms(Cond* cond, Lock* lock, u32 ms);
 void cond_wake_all(Cond* cond);
 
-// How much of physical memory is in use, 0 to 100. 0 where it is not measured.
+// How much of memory is in use, 0 to 100: memory_load of the machine as it is. 0 where it is not measured.
 u32 memory_load_percent();
+
+// Physical memory in use, in percent, unless the system has promised programs nearly all it can back with physical
+// memory and page file together: then how much of that. Past its end every program that asks for memory is refused, while
+// physical memory may still look free.
+constexpr u32 kPromisedMemoryPercent = 90;
+inline u32 memory_load(u32 physical_percent, u64 can_promise, u64 left_to_promise) {
+    if (can_promise == 0 || left_to_promise > can_promise) return physical_percent;
+    const u32 promised = static_cast<u32>(100 - left_to_promise / (can_promise / 100 + 1));
+    return promised >= kPromisedMemoryPercent && promised > physical_percent ? promised : physical_percent;
+}
 
 // Processor time of the whole machine, every process and every logical core, since it started:
 // `busy` is the part spent running anything, `total` adds the idle time. Two readings apart give

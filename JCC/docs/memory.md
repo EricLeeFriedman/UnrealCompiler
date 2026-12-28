@@ -49,6 +49,9 @@ uc::arena_reset(&tu);                                // O(1); pages stay committ
 - The reservation size is the hard limit for whatever lives in the arena. Hitting it is fatal
   with a message that names the arena; `arena_try_push` returns null instead, for callers that
   want to report "translation unit too large" themselves.
+- When the system has no memory to give, `arena_push` is fatal too, with "out of memory" in place of "arena
+  exhausted". Both messages say how much the arena holds, and the process ends with `kNoMemoryExitCode`. A compile that
+  ends so is an error of its file: it is not handed to clang-cl.
 - `arena_reset` never gives memory back, which is what makes the steady state syscall-free.
   `arena_trim` decommits, for use after an outlier job.
 - An arena belongs to one thread. Nothing here takes a lock.

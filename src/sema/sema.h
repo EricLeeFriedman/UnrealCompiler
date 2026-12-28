@@ -849,6 +849,7 @@ enum class DiagCode : u16 {
     ThisNotCaptured,
     TypedefTakesClassName,
     EnumDefinedInType,
+    ClassDefinedInType,
     PartialSpecializationFriend,
     FriendTypeElaborated,
     ConversionReturnType,

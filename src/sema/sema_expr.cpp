@@ -18478,6 +18478,11 @@ static bool is_object(Sema* s, u32 decl) {
     return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind != TypeKind::Function;
 }
 
+static u32 enclosing_namespace(const Parser* p, u32 scope) {
+    for (u32 steps = 0; scope != 0 && steps < 256 && (p->scopes.data[scope].kind == ScopeKind::Block || p->scopes.data[scope].kind == ScopeKind::Function); ++steps) scope = p->scopes.data[scope].parent;
+    return scope;
+}
+
 static void check_other_kind(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -18715,11 +18720,14 @@ static void check_declaration_form(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Param || d.kind == DeclKind::Function) {
         const DeclSyntax* x = syntax_or_null(s, decl);
         for (u32 t = x != nullptr ? x->spec_first : 0; x != nullptr && t < x->spec_end && t + 1 < p->toks.count; ++t) {
-            if (kw_at(s, t) != Kw::enum_) continue;
+            // (A lambda's body in a template argument may define what it likes.)
+            if (tok_is(s, t, Tok::LSquare) && !tok_is(s, t + 1, Tok::LSquare) && !(t > 0 && tok_is(s, t - 1, Tok::LSquare))) break;
+            const bool is_class = !p->lang_c && (kw_at(s, t) == Kw::struct_ || kw_at(s, t) == Kw::class_ || kw_at(s, t) == Kw::union_);
+            if (kw_at(s, t) != Kw::enum_ && !is_class) continue;
             u32 u = t + 1;
             while (u < x->spec_end && !tok_is(s, u, Tok::LBrace) && !tok_is(s, u, Tok::Comma) && !tok_is(s, u, Tok::Greater) && !tok_is(s, u, Tok::RParen)) ++u;
             if (u < x->spec_end && tok_is(s, u, Tok::LBrace)) {
-                sema_report(s, t, DiagSeverity::Error, DiagCode::EnumDefinedInType);
+                sema_report(s, t, DiagSeverity::Error, is_class && !(t > 0 && kw_at(s, t - 1) == Kw::enum_) ? DiagCode::ClassDefinedInType : DiagCode::EnumDefinedInType);
                 break;
             }
         }
@@ -19065,23 +19073,26 @@ static void check_redefinition(Sema* s, u32 decl) {
             }
         }
     }
-    if (is_function && !p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) {
+    if (is_function && !p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) {
         // A function of a namespace declared again in C++ with the same parameters and another return type, "int f(int); float f(int);".
         // (Only where the parameters are the same types exactly, and nothing is a template or has an unresolved type.)
-        const Scope& fhome = p->scopes.data[d.scope];
+        // One declared in a block, "extern int f();", is the namespace's.
+        const u32 home = enclosing_namespace(p, d.scope);
+        const Scope& fhome = p->scopes.data[home];
+        const bool is_main = home != 0 && fhome.parent == 0 && tok_at(s, d.tok).kind == Tok::Identifier && str_eq(ident_text(s, tok_at(s, d.tok).ident), str_lit("main"));
         if (fhome.kind == ScopeKind::Namespace && !(fhome.flags & kScopeTemplated) && !declared_with_attribute_list(s, decl) && !decl_is_dependent(s, decl)) {
             QualType mine = decl_type(s, decl, 0);
             if (mine != 0 && !is_unresolved(s, mine) && canonical_type(s, mine).kind == TypeKind::Function) {
                 for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
                     const Decl& o = p->decls.data[before];
-                    if (o.scope != d.scope || o.kind != DeclKind::Function || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) continue;
+                    if (o.kind != DeclKind::Function || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack)) || (o.scope != d.scope && enclosing_namespace(p, o.scope) != home)) continue;
                     if (declared_with_attribute_list(s, before) || decl_is_dependent(s, before)) continue;
                     QualType theirs = decl_type(s, before, 0);
                     if (theirs == 0 || is_unresolved(s, theirs) || canonical_type(s, theirs).kind != TypeKind::Function) continue;
                     const Type& fa = canonical_type(s, mine);
                     const Type& fb = canonical_type(s, theirs);
                     // (extern "C" functions are not overloaded: one of other parameters conflicts.)
-                    if ((d.reserved & o.reserved & kDeclCLinkage) && !((fa.flags | fb.flags) & kTypeNoProto) &&
+                    if (((d.reserved & o.reserved & kDeclCLinkage) || is_main) && !((fa.flags | fb.flags) & kTypeNoProto) &&
                         !has_specifier(s, decl, Kw::static_) && !has_specifier(s, before, Kw::static_)) {  // (a static one has no C linkage)
                         bool other = fa.c != fb.c || ((fa.flags ^ fb.flags) & kTypeVariadic);
                         for (u32 k = 0; k < fa.c && !other; ++k) {

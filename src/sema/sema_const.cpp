@@ -8313,10 +8313,8 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
         Why why = Why::None;
         const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
         if (layout == nullptr) return fail(e, Why::Call);
-        // (One with virtual functions is no aggregate: from nothing or "{}" its implicit constructor makes it, whose tables it has.)
-        const bool made = (layout->flags & kLayoutPolymorphic) != 0 && (*item == 0 || p->nodes.data[*item].kind == NodeKind::InitList);
-        if (made || ((layout->flags & kLayoutUserCtor) && !aggregate_declaring_constructors(s, type))) {
-            // A member (or element) of a class with constructors: made by one, from its
+        if ((layout->flags & kLayoutUserCtor) ? !aggregate_declaring_constructors(s, type) : !class_is_aggregate(s, type)) {
+            // A member (or element) of a class with constructors, or with private members: made by one, from its
             // initializer, or by its default constructor where the list leaves it out ("{7}" of
             // "struct { int A; FReg R; }"), which must be constexpr.
             u32 node = *item;
@@ -15490,6 +15488,10 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     return true;
                 }
                 const TypeKind target_kind = canonical_type(s, target).kind;
+                if (target_kind == TypeKind::Builtin && canonical_type(s, target).builtin == Builtin::Void) {
+                    *out = v;  // ("(void)f()": evaluated, and set aside.)
+                    return true;
+                }
                 // ("bool(v)" and "int{v}" as "static_cast<bool>(v)".)
                 if (target_kind == TypeKind::Builtin || target_kind == TypeKind::Enum) return cast_by_conversion(e, v, operand, target, true, out, depth);
                 if (e->cells == nullptr || canonical_type(s, target).kind != TypeKind::Record || n.kind == NodeKind::CStyleCast ||

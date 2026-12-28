@@ -292,6 +292,15 @@ several threads.
   given back, and a process whose compile did not succeed ends. Behaviour: a file with an error is tried once more. Binary size: none.
 - **Measured:** [build-scheduler.md](build-scheduler.md#workers).
 
+### What constant evaluation does not work out twice
+- **What it does:** the branch that an "if constexpr" takes in an instance's body is worked out the first time that a constant runs into it
+  and kept, and so is what a function template's parameters are deduced as for the same types of arguments.
+- **When it is on:** always. The branch is not kept while a generic lambda's body runs, whose parameters' types the instance does not tell.
+- **Turn it off:** there is no switch.
+- **Effect on the output:** none.
+- **Risks:** correctness: an answer kept from where a class was not complete yet would be used after it is (C++ gives such a program no meaning).
+- **Measured:** libc++'s test of `std::format`'s character widths, 6,000 calls of `std::ranges::upper_bound` in constants: 2.4 s, 21 s before.
+
 ### What the optimizer does not do twice
 - **What it does:** a pass that needs a function's blocks as a graph (what leads where, what dominates what) uses the one that the pass
   before it made, when that one changed nothing. Functions nothing refers to any more once they are copied into their callers are dropped before the last

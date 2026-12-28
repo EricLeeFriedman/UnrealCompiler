@@ -549,6 +549,15 @@ constexpr u8 kNeverArithmetic = 2;
 u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0, bool* had = nullptr);  // *had: it gave a value
 // The same of the initializer of a constexpr number or (`pointer`) pointer that never_constant_node has no answer to: also one that is out
 // of its array, reads an element of a variable, or is into a variable that lives only while its function runs.
+enum class Answer : u8 { No, Yes, Unknown };
+// Whether the comparison operator `fn` of `inst`, declared "= default", is deleted ([class.compare.default]); or (`given`) the operator== that the
+// defaulted operator<=> `fn` gives its class.
+Answer comparison_deleted(Sema* s, u32 fn, u32 inst, bool given);
+// The class, `type` or a base of it, whose defaulted operator<=> gives it an operator==; 0 if none does.
+QualType given_equality_class(Sema* s, QualType type);
+// Whether the operator `op` of two const objects of type `part` can be used in function `fn` of `inst`: 1 or 0, -1 if not told. *gives: its type.
+// *by: the function that is called for it, an operator<=> where one stands for "op"; 0 if none is.
+int part_compares(Sema* s, u32 fn, u32 inst, Tok op, QualType part, QualType* gives, u32* by = nullptr, u32* by_inst = nullptr);
 bool never_constant_initializer(Sema* s, u32 node, Env env, bool pointer);
 // Whether the expression calls a namespace's function that is not constexpr, so that it is
 // certainly no constant.
@@ -1165,6 +1174,7 @@ struct RangeFor {
     u32 body;      // the statement repeated
     u32 init;      // "for (init; x : r)": the statement before, or 0
     bool is_array;
+    bool differ_given;     // ... that `differ_fn`, a defaulted operator<=>, gives its class
     bool differ_negated;   // "it != end" is by an operator==, whose answer is turned around
     bool differ_reversed;  //   and it takes end first
     bool no_compare;       // nothing compares the iterator with the end
@@ -1539,6 +1549,7 @@ struct OverloadResult {
     u8 implicit;  // Chosen, by resolve_constructor: kImplicit if it is a constructor the class does not declare
     u8 why;       // not Chosen: kWhy, what stood in the way
     bool reversed;  // Chosen, by resolve_operator: the function takes the operands the other way round
+    bool given;     // Chosen, by resolve_operator for "==": `decl` is a defaulted operator<=>, and the function the operator== that it gives its class
     bool far;       // Chosen: no argument fits exactly or by a promotion
     bool deleted_arg;  // Chosen: some argument is a class taken by value that its deleted copy constructor cannot make, or is
                        // converted by a constructor or conversion function that is deleted
@@ -1624,6 +1635,7 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
 // The nearest class above that of `type` whose operator<=> is defaulted, which gives it an operator==; 0 where there is none. (`depth`: 0)
 QualType base_given_equality(Sema* s, QualType type, u32 depth);
 bool declares_equality(Sema* s, u32 def);
+u32 class_around(const Sema* s, u32 fn);
 
 // The operator function `name` (kNameOperatorTok + the token, kNameOperatorCall, ...) for the
 // operands, among the members of the first operand's class and the functions that are not

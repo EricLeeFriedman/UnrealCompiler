@@ -283,6 +283,7 @@ static bool several_functions(Sema* s, u32 fn) {
     return false;
 }
 
+static void deleted_comparison(Typer* t, u32 fn, u32 inst, bool given);
 void judge_chosen(Typer* t, u32 fn) {
     if (!t->judging || fn == 0) return;
     const DeclSyntax* sx = syntax_or_null(t->s, fn);
@@ -380,7 +381,7 @@ static bool takes_the_undefined_by_value(Sema* s, const OverloadResult& r) {
 
 // (`operands`: of an operator or a call of an object, what it is applied to. Its function, a member of one of their classes, may be
 // reached only through a base that the code may not use.)
-void judge_result(Typer* t, const OverloadResult& r, const Expr* operands = nullptr, u32 count = 0) {
+static void judge_function(Typer* t, const OverloadResult& r, const Expr* operands, u32 count) {
     judge_chosen(t, r.decl);
     if (t->judging && r.implicit == kImplicitNone && !t->invalid && count != 0) {
         const u32 at = r.reversed && count == 2 ? 1 : 0;
@@ -395,6 +396,20 @@ void judge_result(Typer* t, const OverloadResult& r, const Expr* operands = null
     }
     if (t->judging && takes_the_undefined_by_value(t->s, r)) t->invalid = true;
     if (t->judging && (r.deleted_arg || argument_hidden(t, r))) t->invalid = true;
+}
+
+void judge_result(Typer* t, const OverloadResult& r, const Expr* operands = nullptr, u32 count = 0) {
+    judge_function(t, r, operands, count);
+    if (count == 2) deleted_comparison(t, r.decl, r.inst, r.given);
+}
+
+// A comparison declared "= default" that was chosen and is deleted, as nothing compares a part of the class (`given`: the operator== that the
+// operator<=> `fn` gives it): not valid.
+static void deleted_comparison(Typer* t, u32 fn, u32 inst, bool given) {
+    if (fn == 0 || t->invalid || (!t->judging && !typed_for_code(t))) return;
+    if (comparison_deleted(t->s, fn, inst, given) != Answer::Yes) return;
+    if (t->judging) t->invalid = true;
+    else t->deleted_operator = true;
 }
 
 // Whether `other`, a function with a body, is a definition of `fn`: its type in `inst` is
@@ -14284,6 +14299,7 @@ static bool function_beats_builtin(Sema* s, const OverloadResult& r, const Expr*
 // "a != b" by an "operator==" whose result is no bool: it cannot be turned round ([over.match.oper]/9).
 static void report_rewritten_not_bool(Typer* t, const OverloadResult& r) {
     Sema* s = t->s;
+    if (r.given) return;
     if (t->judging && r.value.type != 0 && !is_unresolved(s, r.value.type)) {
         // (Where it is judged whether the expression is well-formed, it is not then, an integer's either: clang's warning is for code alone.)
         const Type rt = canonical_type(s, r.value.type);
@@ -14306,7 +14322,7 @@ static void report_rewritten_not_bool(Typer* t, const OverloadResult& r) {
 
 // The defaulted operator<=> that the class `type`, or else a base, declares, which gives it an operator== where it declares none ([class.compare.default]/4);
 // 0 if there is none. *inst: the class's instance, *self: the class.
-static u32 own_given_equality(Sema* s, QualType type, u32* inst, QualType* self, u32 depth) {
+static u32 own_given_equality(Sema* s, QualType type, u32* inst, QualType* self, u32 depth, bool friends_only) {
     const Parser* p = s->p;
     const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     u32 def = 0;
@@ -14314,18 +14330,19 @@ static u32 own_given_equality(Sema* s, QualType type, u32* inst, QualType* self,
     if (depth > 16 || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, inst, &why) || def == 0) return 0;
     *self = canonical(s, type) & ~kQualMask;
     const u64 scope = u64{p->decls.data[def].own_scope} << 32;
-    if (p->names.find(scope | (kNameOperatorTok + static_cast<u32>(Tok::EqualEqual))) != nullptr) return 0;
-    const u32* three = p->names.find(scope | (kNameOperatorTok + static_cast<u32>(Tok::Spaceship)));
+    // (An operator== of its own hides the members its bases are given, not the friends.)
+    const bool declares = declares_equality(s, def);
+    const bool as_friends = friends_only || p->names.find(scope | (kNameOperatorTok + static_cast<u32>(Tok::EqualEqual))) != nullptr;
+    const u32* three = as_friends || declares ? nullptr : p->names.find(scope | (kNameOperatorTok + static_cast<u32>(Tok::Spaceship)));
     for (u32 x = three != nullptr ? *three : 0; x != 0; x = p->decls.data[x].prev_named) {
         const DeclSyntax* sx = (u64{p->decls.data[x].scope} << 32) == scope ? syntax_or_null(s, x) : nullptr;
         if (sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted) && !has_trailing_requires(s, x)) return x;
     }
     // (One that is a friend, whose operator== is a friend too.)
     u32 given = 0;
-    for (u32 x = p->decls.data[def].first_child; x != 0; x = p->decls.data[x].next) {
+    for (u32 x = declares ? 0 : p->decls.data[def].first_child; x != 0; x = p->decls.data[x].next) {
         const Decl& d = p->decls.data[x];
         if (!(d.flags & kDeclFriend) || d.kind != DeclKind::Function) continue;
-        if (d.name == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual)) return 0;
         const DeclSyntax* sx = d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship) ? syntax_or_null(s, x) : nullptr;
         if (sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted) && !has_trailing_requires(s, x)) given = x;
     }
@@ -14335,7 +14352,7 @@ static u32 own_given_equality(Sema* s, QualType type, u32* inst, QualType* self,
     u32 count = 0;
     for (u32 i = 0; class_bases(s, def, env, &bases, &count, &why) && i < count; ++i) {  // (read again: asking may move the list)
         if (bases[i].decl == 0) continue;
-        given = own_given_equality(s, type_record(s, bases[i].decl, bases[i].inst), inst, self, depth + 1);
+        given = own_given_equality(s, type_record(s, bases[i].decl, bases[i].inst), inst, self, depth + 1, as_friends);
         if (given != 0) return given;
     }
     return 0;
@@ -14580,6 +14597,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     if (r.kind == Overload::None && any_class && (op == Tok::EqualEqual || op == Tok::ExclaimEqual)) {
         // A class whose operator<=> is defaulted is given an operator== of its own, defaulted
         // too ([class.compare.default]): "a == b" and "a != b" by that one.
+        // (Those of the operands' own classes and their bases are candidates already, see add_given_equality.)
         OverloadResult three = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), operands, count, true);
         if (three.kind == Overload::Unknown) {
             // (Not decided, "auto operator<=>(const S&) const = default;" whose result is not known here.)
@@ -14587,36 +14605,12 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             return unknown();
         }
         // (None beside an operator== that the class declares, one that does not take these operands, [class.compare.default]/4.)
-        const bool gives = three.kind == Overload::Chosen && three.decl != 0 && !declares_equality(s, s->p->scopes.data[s->p->decls.data[three.decl].scope].owner);
+        const bool gives = three.kind == Overload::Chosen && three.decl != 0 && (s->p->decls.data[three.decl].flags & kDeclFriend) && !declares_equality(s, class_around(s, three.decl));
         const DeclSyntax* tx = gives ? syntax_or_null(s, three.decl) : nullptr;
-        // (An operator<=> of the class's own, or its base's, that takes the other operand better, "operator<=>(int)" beside the defaulted one, gives no
-        // operator==: the one the defaulted gives takes an object made of that operand.)
-        for (u32 i = 0; i < count && count == 2 && (tx == nullptr || !(tx->extra & kSyntaxDefaulted)); ++i) {
-            u32 given_inst = 0;
-            QualType self = 0;
-            const u32 given = own_given_equality(s, operands[i].type, &given_inst, &self, 0);
-            if (given == 0 || expr_converts(s, operands[1 - i], type_reference(s, self | kQualConst, false)) != 1) continue;
-            three = {};
-            three.kind = Overload::Chosen;
-            three.decl = given;
-            three.inst = given_inst;
-            three.reversed = i == 1;
-            tx = syntax_or_null(s, given);
-        }
-        // (An operator<=> that the class writes itself hides a base's, but not the operator== that base is given.)
-        for (u32 i = 0; i < count && (tx == nullptr || !(tx->extra & kSyntaxDefaulted)); ++i) {
-            const QualType base = base_given_equality(s, operands[i].type, 0);
-            if (base == 0) continue;
-            Expr parts[2] = {operands[0], operands[1]};
-            parts[i].type = base | qt_quals(canonical(s, operands[i].type));
-            const OverloadResult of_base = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), parts, count, true);
-            if (of_base.kind != Overload::Chosen || of_base.decl == 0) continue;
-            three = of_base;
-            tx = syntax_or_null(s, three.decl);
-        }
         // (Its operands either way round, "b == a" of a b that converts to a's class.)
         if (tx != nullptr && (tx->extra & kSyntaxDefaulted) && !(tx->extra & kSyntaxDeleted)) {
-            judge_result(t, three, operands, count);
+            judge_function(t, three, operands, count);
+            deleted_comparison(t, three.decl, three.inst, true);
             note_operator(t, three.decl, three.inst, kWhyNone, three.reversed);
             return prvalue(type_builtin(s, Builtin::Bool));
         }
@@ -14687,6 +14681,10 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                 const bool beaten = possible != 0 && any_class && other.kind == Overload::Chosen && better && !worse && builtin.type != 0 &&
                                     operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.built_in;
                 if (beaten) return builtin;
+                // (As good by those: by the rest of what tells two conversions apart, a nearer base.)
+                if (other.kind == Overload::Chosen && any_class && !better && !worse) {
+                    better = operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.rewritten && best.decl == other.decl;
+                }
                 if (other.kind == Overload::Chosen && better && !worse) {
                     judge_result(t, other, operands, count);
                     want_body(s, other.decl, other.inst);
@@ -14808,6 +14806,14 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
 
 }  // namespace
 
+// The class that function `fn` is written in, as a member or a friend; 0 if in none.
+u32 class_around(const Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    u32 at = p->decls.data[fn].parent;
+    while (at != 0 && p->decls.data[at].kind != DeclKind::Class) at = p->decls.data[at].parent;
+    return at;
+}
+
 // Whether the class definition `def` declares an operator==, as a member or a friend: a defaulted operator<=> gives it none then.
 bool declares_equality(Sema* s, u32 def) {
     const Parser* p = s->p;
@@ -14832,7 +14838,7 @@ QualType base_given_equality(Sema* s, QualType type, u32 depth) {
     if (depth > 16 || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why) || def == 0) return 0;
     const u64 scope = u64{p->decls.data[def].own_scope} << 32;
     if (p->names.find(scope | (kNameOperatorTok + static_cast<u32>(Tok::EqualEqual))) != nullptr) return 0;
-    if (depth != 0) {
+    if (depth != 0 && !declares_equality(s, def)) {
         const u32* three = p->names.find(scope | (kNameOperatorTok + static_cast<u32>(Tok::Spaceship)));
         for (u32 x = three != nullptr ? *three : 0; x != 0; x = p->decls.data[x].prev_named) {
             const DeclSyntax* sx = (u64{p->decls.data[x].scope} << 32) == scope ? syntax_or_null(s, x) : nullptr;
@@ -14861,6 +14867,41 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
     report_function_access(t, t->op_tok, static_cast<u32>(*callee), operands[reversed ? 1 : 0].type);
     return result;
 }
+
+}  // namespace
+
+QualType given_equality_class(Sema* s, QualType type) {
+    u32 inst = 0;
+    QualType self = 0;
+    return own_given_equality(s, type, &inst, &self, 0, false) != 0 ? self : 0;
+}
+
+int part_compares(Sema* s, u32 fn, u32 inst, Tok op, QualType part, QualType* gives, u32* by, u32* by_inst) {
+    Typer t = {};
+    // (Kept as what an expression calls is, under a key that no expression has.)
+    const u32 key[4] = {fn, inst, canonical(s, part), static_cast<u32>(op)};
+    if (by != nullptr) t.op_key = hash_bytes(key, sizeof key, 0xC2B2AE3D27D4EB4Full);
+    t.s = s;
+    t.judging = true;
+    t.function = fn;
+    t.env = Env{inst, fn};
+    const Expr operands[2] = {lvalue(canonical(s, part) | kQualConst), lvalue(canonical(s, part) | kQualConst)};
+    const u32 rewritten = op == Tok::ExclaimEqual ? kNameOperatorTok + static_cast<u32>(Tok::EqualEqual)
+                          : op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual ? kNameOperatorTok + static_cast<u32>(Tok::Spaceship) : 0;
+    ++s->unevaluated;
+    const Expr made = operator_expr(&t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, rewritten);
+    --s->unevaluated;
+    if (t.invalid) return 0;
+    *gives = made.type;
+    if (by != nullptr) {
+        const u64* callee = s->callees.find(t.op_key);
+        *by = callee != nullptr && (*callee >> 32) < 0xFFFFFFF0u ? static_cast<u32>(*callee) : 0;
+        *by_inst = *by != 0 ? static_cast<u32>(*callee >> 32) : 0;
+    }
+    return made.type != 0 && !is_unresolved(s, made.type) ? 1 : -1;
+}
+
+namespace {
 
 // Whether `e`, being judged, is a const object that is no class: no assignment, "++" or "--"
 // takes it ("a = b" of an "int* const& a" in std::assignable_from, of a sentinel_for's
@@ -30042,6 +30083,7 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
     out->differ_fn = differ.decl;
     out->differ_inst = differ.inst;
     out->differ_reversed = differ.reversed;
+    out->differ_given = differ.given;
     out->next_fn = next.decl;
     out->next_inst = next.inst;
     out->star_fn = star.decl;
@@ -30350,6 +30392,55 @@ static int class_ordering(Sema* s, u32 fn, QualType type) {
     return -1;
 }
 
+// The category, 0 strong, 1 weak, 2 partial, that the bases and members of the class laid out as `layout` give the operator<=> `fn` declared
+// "auto" and defaulted, those of an unnamed struct in it too. -1 if some part gives none, or is not known.
+static int parts_ordering(Sema* s, u32 fn, const RecordLayout& layout, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (depth > 16 || (layout.flags & kLayoutUnion) || !class_pattern(s, layout.decl, layout.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return -1;
+    int category = 0;
+    for (u32 i = 0; i < count; ++i) {
+        if (!class_bases(s, def, env, &bases, &count, &why)) return -1;  // (read again: asking may move the list)
+        const int own = class_ordering(s, fn, type_record(s, tag_key(s, bases[i].decl), bases[i].inst));
+        if (own < 0) return -1;
+        category = max_of(category, own);
+    }
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) {
+            const RecordLayout* inner = layout_of(s, field, layout.inst, &why);
+            if (inner == nullptr) return -1;
+            const RecordLayout copy = *inner;  // (what is asked below may move them)
+            const int own = parts_ordering(s, fn, copy, depth + 1);
+            if (own < 0) return -1;
+            category = max_of(category, own);
+            continue;
+        }
+        QualType type = decl_type(s, field, layout.inst);
+        if (type == 0 || is_unresolved(s, type)) return -1;
+        Type c = canonical_type(s, type);
+        // (An array: compared element by element, so as its elements are.)
+        for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) {
+            type = c.a;
+            c = canonical_type(s, type);
+        }
+        if (c.kind == TypeKind::Builtin && is_floating(c.builtin)) {
+            category = 2;
+        } else if (c.kind == TypeKind::Record) {
+            const int own = class_ordering(s, fn, type);
+            if (own < 0) return -1;
+            category = max_of(category, own);
+        } else if (!(c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)))) {
+            return -1;
+        }
+    }
+    return category;
+}
+
 // What "auto operator<=>(...) const = default;" returns, for a class (of no class template, or
 // in `inst`, the instance of one it is written in) with no virtual bases, whose bases and members
 // are numbers, enums, pointers, classes compared by an operator<=> that gives a comparison
@@ -30367,35 +30458,10 @@ static QualType defaulted_ordering(Sema* s, u32 fn, u32 inst) {
     if (inst == 0 && ((p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls))) return 0;
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, cls, inst, &why);
-    if (layout == nullptr || layout->vbase_count != 0 || (layout->flags & kLayoutUnion)) return 0;
-    int category = 0;  // 0 strong, 1 weak, 2 partial
-    for (u32 i = 0; i < layout->base_count; ++i) {
-        const BasePlace base = s->bases.data[layout->first_base + i];
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        int own = bl != nullptr ? class_ordering(s, fn, type_record(s, tag_key(s, bl->name_decl != 0 ? bl->name_decl : bl->decl), bl->inst)) : -1;
-        if (own < 0) return 0;
-        category = max_of(category, own);
-    }
-    for (u32 i = 0; i < layout->field_count; ++i) {
-        u32 field = s->field_decls.data[layout->first_field + i];
-        QualType type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, inst) : 0;
-        if (type == 0 || is_unresolved(s, type)) return 0;
-        Type c = canonical_type(s, type);
-        // (An array: compared element by element, so as its elements are.)
-        for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) {
-            type = c.a;
-            c = canonical_type(s, type);
-        }
-        if (c.kind == TypeKind::Builtin && is_floating(c.builtin)) {
-            category = 2;
-        } else if (c.kind == TypeKind::Record) {
-            int own = class_ordering(s, fn, type);
-            if (own < 0) return 0;
-            category = max_of(category, own);
-        } else if (!(c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)))) {
-            return 0;
-        }
-    }
+    if (layout == nullptr) return 0;
+    const RecordLayout copy = *layout;  // (what is asked below may move them)
+    const int category = parts_ordering(s, fn, copy, 0);
+    if (category < 0) return 0;
     return std_ordering(s, category == 2 ? str_lit("partial_ordering") : category == 1 ? str_lit("weak_ordering") : str_lit("strong_ordering"));
 }
 
@@ -30422,6 +30488,8 @@ static bool alone_of_its_name(Sema* s, u32 fn) {
 
 QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType written) {
     if (QualType ordering = defaulted_ordering(s, fn, inst); ordering != 0) return ordering;
+    // (One that is deleted: as one written so, see deduce_return.)
+    if (s->p->decls.data[fn].name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship) && comparison_deleted(s, fn, inst, false) == Answer::Yes) return type_builtin(s, Builtin::Void);
     // Kept, beside what lambdas return: worked out once, and 0 while it is being worked out
     // (a function that calls itself before its first return).
     u64 key = hash_u64((u64{inst} << 32) | fn) ^ 0xD1B54A32D192ED03ull;

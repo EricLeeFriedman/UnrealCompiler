@@ -13179,6 +13179,233 @@ static bool objects_equal(Eval* e, QualType cls, const Value& a, const Value& b,
     return true;
 }
 
+static bool run_operator(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Value* args, u32 argc, const Value& this_value, Value* out, u32 depth);
+
+// Which of its constants an object of a comparison category is: -1 less, 0 equivalent, 1 greater, 2 unordered.
+static bool ordering_of(Eval* e, const Value& given, int* order) {
+    Sema* s = e->s;
+    const QualType category = canonical(s, given.type) & ~kQualMask;
+    const Str names[4] = {str_lit("less"), str_lit("equivalent"), str_lit("greater"), str_lit("unordered")};
+    for (u32 k = 0; k < 4; ++k) {
+        u32 member = 0;
+        u32 member_inst = 0;
+        Value constant = {};
+        Why why = Why::None;
+        if (!class_member(s, category, names[k], &member, &member_inst) || s->p->decls.data[member].kind != DeclKind::Var) continue;
+        bool equal = false;
+        if (!decl_value_any(s, member, member_inst, &constant, &why) || !objects_equal(e, category, given, constant, &equal)) return false;
+        if (!equal) continue;
+        *order = static_cast<int>(k) - 1;
+        return true;
+    }
+    return false;
+}
+
+// The constant of the comparison category `category` that `order` is.
+static bool ordering_constant(Sema* s, QualType category, int order, Value* out) {
+    const Str names[4] = {str_lit("less"), str_lit("equivalent"), str_lit("greater"), str_lit("unordered")};
+    u32 member = 0;
+    u32 member_inst = 0;
+    Why why = Why::None;
+    return category != 0 && class_member(s, canonical(s, category) & ~kQualMask, names[order + 1], &member, &member_inst) && s->p->decls.data[member].kind == DeclKind::Var &&
+           decl_value_any(s, member, member_inst, out, &why);
+}
+
+// Whether "order `op` 0".
+static bool order_holds(Tok op, int order) {
+    if (order == 2) return op == Tok::ExclaimEqual;
+    return op == Tok::Less ? order < 0 : op == Tok::Greater ? order > 0 : op == Tok::LessEqual ? order <= 0 : op == Tok::GreaterEqual ? order >= 0 : op == Tok::EqualEqual ? order == 0 : order != 0;
+}
+
+static bool compare_object(Eval* e, u32 fn, u32 inst, Tok op, QualType type, const Value& a, const Value& b, int* answer, u32 depth);
+
+// The numbers and pointers in one slot each, compared as compare_parts does.
+static bool compare_slots(Eval* e, Tok op, const Value& a, const Value& b, int* answer) {
+    Sema* s = e->s;
+    if (a.width == kWidthUnknown || b.width == kWidthUnknown) return false;
+    if (a.object != 0 || b.object != 0) {
+        if (a.object != b.object || op != Tok::EqualEqual) return false;
+        *answer = a.bits == b.bits ? 1 : 0;
+        return true;
+    }
+    Value equal = {};
+    if (!apply_binary(s, Tok::EqualEqual, a, b, &equal)) return false;
+    *answer = op == Tok::EqualEqual ? (is_true(s, equal) ? 1 : 0) : 0;
+    if (op == Tok::EqualEqual || is_true(s, equal)) return true;
+    Value less = {};
+    Value greater = {};
+    if (!apply_binary(s, Tok::Less, a, b, &less) || !apply_binary(s, Tok::Greater, a, b, &greater)) return false;
+    *answer = is_true(s, less) ? -1 : is_true(s, greater) ? 1 : 2;
+    return true;
+}
+
+// Objects `a` and `b` of class `cls` compared base by base and member by member, as the comparison function `fn` of `inst` does that is
+// declared "= default": *answer is 1 or 0 for "==", the order for "<=>" (see ordering_of).
+static bool compare_parts(Eval* e, u32 fn, u32 inst, Tok op, QualType cls, Value a, Value b, int* answer, u32 depth) {
+    Sema* s = e->s;
+    part_of_base(s, cls, &a);
+    part_of_base(s, cls, &b);
+    if (depth > 64 || !is_record_value(s, a) || !is_record_value(s, b) || (canonical(s, a.type) & ~kQualMask) != cls || (canonical(s, b.type) & ~kQualMask) != cls) return false;
+    const Type c = canonical_type(s, cls);
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    u32 leaves[64];  // plain-data-ok: filled below up to `count`
+    u32 insts[64];   // plain-data-ok: filled below up to `count`
+    u32 count = 0;
+    if (layout == nullptr || layout->vbase_count != 0 || !member_leaves(s, layout, leaves, insts, 64, &count, 0, 0, nullptr)) return false;
+    const u32 first_base = layout->first_base;
+    const u32 base_count = layout->base_count;
+    const int same = op == Tok::EqualEqual ? 1 : 0;
+    *answer = same;
+    u32 at = 0;
+    for (u32 i = 0; i < base_count + count && *answer == same; ++i) {
+        const bool is_base = i < base_count;
+        const u32 field = is_base ? 0 : leaves[i - base_count];
+        const BasePlace base = is_base ? s->bases.data[first_base + i] : BasePlace{};
+        const QualType held = is_base ? type_record(s, base.decl, base.inst) : decl_type(s, field, insts[i - base_count]);
+        if (held == 0 || is_unresolved(s, held)) return false;
+        u32 slot = at;
+        QualType slot_type = 0;
+        const u32 slots = slot_count(s, held, 0);
+        if (is_base) at += slots;
+        UnionsAround unions = {};
+        if (!is_base && (!field_slot(s, cls, field, &slot, &slot_type, 0, &unions) || unions.count != 0)) return false;
+        const QualType element = innermost_element(s, held);
+        const TypeKind kind = canonical_type(s, element).kind;
+        if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return false;
+        const u32 each = slot_count(s, element, 0);
+        if (each == 0) {
+            // (A base or a member that holds nothing: equal, unless a function of its own says otherwise.)
+            if (kind != TypeKind::Record) return false;
+            Value x = a;
+            Value y = b;
+            x.type = y.type = canonical(s, element) & ~kQualMask;
+            if (canonical_type(s, held).kind == TypeKind::Array || !compare_object(e, fn, inst, op, x.type, x, y, answer, depth + 1)) return false;
+            continue;
+        }
+        for (u32 k = 0; k < slots && *answer == same; k += each) {
+            if (kind == TypeKind::Record) {
+                Value x = a;
+                Value y = b;
+                x.type = y.type = canonical(s, element) & ~kQualMask;
+                x.bits += slot + k;
+                y.bits += slot + k;
+                if (!compare_object(e, fn, inst, op, x.type, x, y, answer, depth + 1)) return false;
+                continue;
+            }
+            u64 have_a = 0;
+            u64 have_b = 0;
+            const Value* sa = block_slots(e, a.object, &have_a);
+            const Value* sb = block_slots(e, b.object, &have_b);
+            if (each != 1 || sa == nullptr || sb == nullptr || a.bits + slot + k >= have_a || b.bits + slot + k >= have_b) return false;
+            if (!compare_slots(e, op, sa[a.bits + slot + k], sb[b.bits + slot + k], answer)) return false;
+        }
+    }
+    return true;
+}
+
+// "a `op` b" by the function `by` that was chosen for it, objects of the class it takes or of one made from that. *answer: as compare_parts gives.
+static bool compare_by(Eval* e, u32 by, u32 by_inst, Tok op, Value a, Value b, int* answer, u32 depth) {
+    Sema* s = e->s;
+    const u32 defined = definition_of(s, by, by_inst);
+    if (defined != 0 && s->p->decls.data[defined].init != 0) by = defined;
+    const Tok own = static_cast<Tok>(s->p->decls.data[by].name - kNameOperatorTok);
+    const QualType fn_type = decl_type(s, by, by_inst);
+    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+    if (depth > 64 || ft.kind != TypeKind::Function || ft.c == 0 || ft.c > 2 || is_unresolved(s, ft.a)) return false;
+    const DeclSyntax* sx = syntax_or_null(s, by);
+    const bool defaulted = sx != nullptr && (sx->extra & kSyntaxDefaulted) != 0;
+    const bool equality = op == Tok::EqualEqual || op == Tok::ExclaimEqual;
+    int got = 0;
+    if (defaulted) {
+        const QualType param = s->type_lists.data[ft.b + ft.c - 1];
+        const Type pc = canonical_type(s, param);
+        const QualType cls = canonical(s, pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef ? pc.a : param) & ~kQualMask;
+        if (canonical_type(s, cls).kind != TypeKind::Record) return false;
+        if (pc.kind == TypeKind::Record && e->cells != nullptr) {
+            // (By value: objects of its own, which a member's function may tell from the operands by where they are.)
+            part_of_base(s, cls, &a);
+            part_of_base(s, cls, &b);
+            if (!own_parameter(e, cls, &a, kLvalue, depth) || !own_parameter(e, cls, &b, kLvalue, depth)) return false;
+        }
+        if (own == Tok::EqualEqual || own == Tok::Spaceship) {
+            // (An operator<=> that is the answer to "==": it gives the class an operator==.)
+            if (!compare_parts(e, by, by_inst, own == Tok::Spaceship && !equality ? Tok::Spaceship : Tok::EqualEqual, cls, a, b, &got, depth + 1)) return false;
+        } else {
+            // ("a != b" is "!(a == b)", and "a < b" is "(a <=> b) < 0".)
+            Value x = a;
+            Value y = b;
+            part_of_base(s, cls, &x);
+            part_of_base(s, cls, &y);
+            const bool unequal = own == Tok::ExclaimEqual;
+            if (!compare_object(e, by, by_inst, unequal ? Tok::EqualEqual : Tok::Spaceship, cls, x, y, &got, depth + 1)) return false;
+            *answer = unequal ? (got == 0 ? 1 : 0) : (order_holds(own, got) ? 1 : 0);
+            return own == op;
+        }
+    } else {
+        if (own == Tok::Spaceship && equality) return false;
+        if (s->p->decls.data[by].init == 0 || !is_constexpr_function(s, by)) return false;
+        Value args[2] = {a, b};
+        Value places[2] = {};
+        for (Value& place : places) {
+            place.width = kWidthNamedObject;
+            place.bits = kLvalue | u32{kNamedConst};
+        }
+        const u32 first = ft.c == 1 ? 1 : 0;
+        for (u32 i = first; i < 2; ++i) {
+            // (Of a base of the object's class: that part of it.)
+            const QualType param = s->type_lists.data[ft.b + i - first];
+            const Type pc = canonical_type(s, param);
+            part_of_base(s, canonical(s, pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef ? pc.a : param) & ~kQualMask, &args[i]);
+        }
+        Value given = {};
+        Value** wanted = e->returned_place;
+        e->returned_place = nullptr;
+        e->arg_places = places + first;
+        const bool ran = run_operator(e, by, by_inst, fn_type, args + first, ft.c, ft.c == 1 ? a : Value{}, &given, depth + 1);
+        e->arg_places = nullptr;
+        e->returned_place = wanted;
+        if (!ran) return false;
+        if (is_record_value(s, given)) {
+            if (own != Tok::Spaceship || !ordering_of(e, given, &got)) return false;
+        } else if (own == Tok::Spaceship) {
+            const i64 number = given.is_unsigned ? static_cast<i64>(given.bits) : as_signed(given);
+            got = number < 0 ? -1 : number > 0 ? 1 : 0;
+        } else {
+            got = is_true(s, given) ? 1 : 0;
+        }
+    }
+    *answer = op == Tok::ExclaimEqual && own != op ? (got == 0 ? 1 : 0) : own == Tok::Spaceship && op != own && !equality ? (order_holds(op, got) ? 1 : 0) : got;
+    return true;
+}
+
+// Two parts of class `type` compared by the operator function that is chosen for them where `fn` of `inst`, a defaulted one, compares them.
+static bool compare_object(Eval* e, u32 fn, u32 inst, Tok op, QualType type, const Value& a, const Value& b, int* answer, u32 depth) {
+    Sema* s = e->s;
+    QualType gives = 0;
+    u32 by = 0;
+    u32 by_inst = 0;
+    const int usable = part_compares(s, fn, inst, op, type, &gives, &by, &by_inst);
+    if (usable == 1) return by != 0 && compare_by(e, by, by_inst, op, a, b, answer, depth + 1);
+    if (usable != 0 || op != Tok::Spaceship) return false;
+    // (Made of its "==" and its "<".)
+    int holds = 0;
+    if (!compare_object(e, fn, inst, Tok::EqualEqual, type, a, b, &holds, depth + 1)) return false;
+    *answer = 0;
+    if (holds != 0) return true;
+    if (!compare_object(e, fn, inst, Tok::Less, type, a, b, &holds, depth + 1)) return false;
+    *answer = -1;
+    if (holds != 0) return true;
+    *answer = 1;
+    const QualType fn_type = decl_type(s, fn, inst);
+    const QualType partial = std_ordering(s, str_lit("partial_ordering"));
+    if (fn_type == 0 || is_unresolved(s, fn_type) || partial == 0) return false;
+    if ((canonical(s, canonical_type(s, fn_type).a) & ~kQualMask) != (canonical(s, partial) & ~kQualMask)) return true;
+    if (!compare_object(e, fn, inst, Tok::Less, type, b, a, &holds, depth + 1)) return false;
+    *answer = holds != 0 ? 1 : 2;
+    return true;
+}
+
 static bool assign_object(Eval* e, QualType cls, const Value& to, const Value& from) {
     Sema* s = e->s;
     u32 length = slot_count(s, cls, 0);
@@ -13582,8 +13809,7 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         QualType fn_type = decl_type(s, fn, fn_inst);
         const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
         const DeclSyntax* fx = syntax_or_null(s, fn);
-        if (ft.kind == TypeKind::Function && fx != nullptr && (fx->extra & kSyntaxDefaulted) && (op == Tok::EqualEqual || op == Tok::ExclaimEqual) &&
-            (ft.c == 1 || ft.c == 2)) {
+        if (ft.kind == TypeKind::Function && fx != nullptr && (fx->extra & kSyntaxDefaulted) && (ft.c == 1 || ft.c == 2)) {
             // "friend bool operator==(const T&, const T&) = default": equal where each member
             // is, in the class the parameter names (a base of the objects' own, as _Base128 is
             // of _Unsigned128).
@@ -13599,10 +13825,17 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
                 Expr typed = value_expr(s, from);
                 if (e->cells == nullptr || !construct(e, cls, &from, &typed, 1, side, depth + 1)) return fail(e, Why::Call);
             }
-            bool equal = false;
-            if (!objects_equal(e, cls, a, b, &equal)) return fail(e, Why::Call);
-            *out = bool_value(s, op == Tok::EqualEqual ? equal : !equal);
-            return true;
+            // (The operands the other way round: so is what is asked of them.)
+            Tok asked = op;
+            if (reversed) asked = op == Tok::Less ? Tok::Greater : op == Tok::Greater ? Tok::Less : op == Tok::LessEqual ? Tok::GreaterEqual : op == Tok::GreaterEqual ? Tok::LessEqual : op;
+            int answer = 0;
+            if (!compare_by(e, fn, fn_inst, asked, reversed ? b : a, reversed ? a : b, &answer, depth)) return fail(e, Why::Call);
+            if (op != Tok::Spaceship) {
+                *out = bool_value(s, answer != 0);
+                return true;
+            }
+            if (reversed && answer != 2) answer = -answer;
+            return ordering_constant(s, ft.a, answer, out) || fail(e, Why::Constant);
         }
         if (ft.kind != TypeKind::Function || ft.c == 0 || ft.c > 2 || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) {
             return fail(e, Why::Call);
@@ -13663,29 +13896,12 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
             const i64 order = reversed ? -given : given;
             *out = bool_value(s, op == Tok::Less ? order < 0 : op == Tok::Greater ? order > 0 : op == Tok::LessEqual ? order <= 0 : order >= 0);
         } else if (ok && three_way) {
-            // Which of the category's constants it is: less, equivalent, greater or unordered.
-            QualType category = canonical(s, out->type) & ~kQualMask;
             int order = 2;
-            const Str names[4] = {str_lit("less"), str_lit("equivalent"), str_lit("greater"), str_lit("unordered")};
-            for (u32 k = 0; k < 4 && order == 2 && ok; ++k) {
-                u32 member = 0;
-                u32 member_inst = 0;
-                Value constant = {};
-                Why why = Why::None;
-                if (!class_member(s, category, names[k], &member, &member_inst) || s->p->decls.data[member].kind != DeclKind::Var) continue;
-                bool equal = false;
-                ok = decl_value_any(s, member, member_inst, &constant, &why) && objects_equal(e, category, *out, constant, &equal);
-                if (ok && equal) order = static_cast<int>(k) - 1;
-            }
-            if (ok && order == 2) ok = fail(e, Why::Constant);
+            if (!ordering_of(e, *out, &order)) ok = fail(e, Why::Constant);
             if (ok) {
                 // (Reversed, "0 < (b <=> a)": the other way round.)
                 if (reversed && order != 2) order = -order;
-                bool holds = false;
-                if (order != 2) {
-                    holds = op == Tok::Less ? order < 0 : op == Tok::Greater ? order > 0 : op == Tok::LessEqual ? order <= 0 : op == Tok::GreaterEqual ? order >= 0 : false;
-                }
-                *out = bool_value(s, holds);
+                *out = bool_value(s, order_holds(op, order));
             }
         }
         if (outer == nullptr) {

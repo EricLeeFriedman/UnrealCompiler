@@ -11,3 +11,6 @@ template <class T> bool c = false;
 template <Big T> bool c<T> = true;
 template <class T> bool d = false;
 template <class T> requires Big<T> bool d<T> = true;
+template <class T, class U> bool swapped = false;
+template <class T, class U> bool swapped<U, T> = true; // error
+template <class T, class U> bool swapped<U, T*> = true;

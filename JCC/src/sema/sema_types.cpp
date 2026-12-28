@@ -1416,7 +1416,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PartialSpecializesNothing: return "this partial specialization takes the template's own arguments, and specializes nothing";
         case DiagCode::RequiresClauseDiffers: return "the requires clause differs from that of an earlier declaration of the template";
         case DiagCode::UsingNotAType: return "'typename' is written for a member that is no type";
-        case DiagCode::StaticInAnonymousUnion: return "an anonymous union cannot have a static data member";
+        case DiagCode::StaticInAnonymousUnion: return "an anonymous class or union cannot have a static data member";
         case DiagCode::InstantiationUndefined: return "an explicit instantiation of a template that is not defined";
         case DiagCode::MemberWithoutTemplateArguments: return "a member of a class template is defined with the template's parameters, \"A<T>::\"";
         case DiagCode::MemberHeadDiffers: return "the template parameters do not match the class template's";

@@ -16,3 +16,11 @@ struct F : B { u f(); };
 struct G : S { u f(); static u g; };
 S::u S::many = 1;
 void h() { using v = int; static v x; v g(); }
+void p1(u);                                               // error
+void p2(const u&);                                        // error
+void p3(int, u x);                                        // error
+struct H { void f(u); };                                  // error
+struct I { using t = u; };                                // error
+struct J : S { void f(u); using t = u; };
+void p4(S::u, int a = 1);
+void p5(int u, int v = 0);

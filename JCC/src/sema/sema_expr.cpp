@@ -37378,6 +37378,48 @@ static u32 before_type_name(Sema* s, u32 tok) {
     return tok;
 }
 
+// Reports the type name at `tok` where no code in `scope` can mean a declaration of it.
+static void check_type_name_at(Sema* s, u32 tok, u32 scope) {
+    const PpToken& type = tok_at(s, tok);
+    if (type.kind != Tok::Identifier || type.reserved != 0 || s->p->tok_ref.data[tok] != 0) return;
+    Str text = ident_text(s, type.ident);
+    if (text.len != 0 && text.data[0] != '_' && only_in_classes_or_blocks(s, type.ident, scope)) sema_report(s, tok, DiagSeverity::Error, DiagCode::UnknownTypeName);
+}
+
+// "void f(const u&);", "using t = u;": the same for a parameter's type, named or not, and for what an alias names.
+static void check_written_types_in_scope(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.tok == 0 || (d.kind != DeclKind::Function && d.kind != DeclKind::Typedef) || (d.flags & (kDeclLambda | kDeclSpecialization)) || decl_is_dependent(s, decl)) return;
+    if (tok_at(s, d.tok).kind != Tok::Identifier || tok_at(s, d.tok).ident != d.name) return;
+    if (d.kind == DeclKind::Typedef) {
+        if (kw_at(s, d.tok - 1) != Kw::using_ || !tok_is(s, d.tok + 1, Tok::Equal)) return;
+        u32 at = d.tok + 2;
+        while (kw_at(s, at) == Kw::const_ || kw_at(s, at) == Kw::volatile_) ++at;
+        if (!tok_is(s, at + 1, Tok::ColonColon)) check_type_name_at(s, at, d.scope);
+        return;
+    }
+    if (!tok_is(s, d.tok + 1, Tok::LParen)) return;
+    u32 depth = 0;
+    bool value = false;  // in a default argument
+    bool start = true;   // where a parameter begins
+    for (u32 at = d.tok + 2; at + 1 < p->toks.count; ++at) {
+        const Tok kind = tok_at(s, at).kind;
+        if (kind == Tok::LBrace || kind == Tok::Semi) return;
+        if (start && kw_at(s, at) != Kw::const_ && kw_at(s, at) != Kw::volatile_) {
+            const Tok next = tok_at(s, at + 1).kind;
+            if (next == Tok::RParen || next == Tok::Comma || next == Tok::Amp || next == Tok::AmpAmp || next == Tok::Star || next == Tok::Identifier || next == Tok::Equal) check_type_name_at(s, at, d.scope);
+            start = false;
+        }
+        if (kind == Tok::LParen || kind == Tok::LSquare || (!value && kind == Tok::Less)) ++depth;
+        else if (kind == Tok::RParen && depth == 0) return;
+        else if (kind == Tok::RParen || kind == Tok::RSquare || (!value && kind == Tok::Greater)) depth -= depth != 0;
+        else if (!value && kind == Tok::GreaterGreater) depth -= depth > 1 ? 2 : depth;
+        else if (kind == Tok::Equal && depth == 0) value = true;
+        else if (kind == Tok::Comma && depth == 0) value = false, start = true;
+    }
+}
+
 // "struct S { struct u {}; }; static u* f();": the name is a type only where this declaration cannot see.
 static bool check_type_name_out_of_scope(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -39757,6 +39799,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_consteval_initializer(s, decl);
     for (u32 decl : checked.decls) check_c_static_variable(s, decl);
     for (u32 decl : checked.decls) check_unknown_type(s, decl);
+    for (u32 decl : checked.decls) check_written_types_in_scope(s, decl);
     for (u32 decl : checked.decls) check_union_initializers(s, decl);
     if (s->options.warnings & kWarnInaccessibleBase) {
         for (u32 decl : checked.decls) check_bases_accessible(s, decl);

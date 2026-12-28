@@ -190,6 +190,28 @@ u32 cases_written(Sema* s, u32 tok) {
     return ~0u;
 }
 
+// Whether the enumeration `decl` says that values it does not list are its own: "flag_enum" (any combination of its
+// flags) or "enum_extensibility". The attribute is before the braces or after them.
+bool takes_other_values(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    u32 tok = p->decls.data[decl].tok;
+    while (tok > 0 && kw_at(s, tok) != Kw::enum_) --tok;
+    u32 depth = 0;
+    for (; tok < p->toks.count; ++tok) {
+        if (tok_is(s, tok, Tok::LBrace)) {
+            ++depth;
+        } else if (tok_is(s, tok, Tok::RBrace)) {
+            --depth;
+        } else if (depth == 0 && tok_is(s, tok, Tok::Semi)) {
+            break;
+        } else if (depth == 0 && tok_at(s, tok).kind == Tok::Identifier) {
+            const Str word = ident_text(s, tok_at(s, tok).ident);
+            if (str_eq(word, str_lit("flag_enum")) || str_eq(word, str_lit("__flag_enum__")) || str_eq(word, str_lit("enum_extensibility")) || str_eq(word, str_lit("__enum_extensibility__"))) return true;
+        }
+    }
+    return false;
+}
+
 // -Wswitch, of a switch on an enumeration: a value of it that no "case" has where there is no "default", and a
 // "case" whose value no enumerator has.
 void check_switch_values(StatementWalk* w, const Node& n, u32 condition, const SwitchLabels* labels) {
@@ -219,7 +241,8 @@ void check_switch_values(StatementWalk* w, const Node& n, u32 condition, const S
         if (!handled && !enumerator_deprecated(s, child)) missing = true;
     }
     if (count == 0) return;
-    for (u32 i = 0; i < labels->count; ++i) {
+    const bool open = takes_other_values(s, c.a);
+    for (u32 i = 0; i < labels->count && !open; ++i) {
         bool found = false;
         for (u32 k = 0; k < count && !found; ++k) found = listed[k] == labels->values[i];
         if (found) continue;

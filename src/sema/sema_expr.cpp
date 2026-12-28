@@ -7214,7 +7214,19 @@ Expr call_result(Sema* s, u32 fn, u32 inst) {
 
 }  // namespace
 
-bool enumerator_deprecated(Sema* s, u32 decl) { return decl_is_deprecated(s, decl); }
+bool enumerator_deprecated(Sema* s, u32 decl) {
+    if (decl_is_deprecated(s, decl)) return true;
+    // (An unavailable one too.)
+    const Parser* p = s->p;
+    const u32 after = p->decls.data[decl].tok + 1;
+    if (!(kw_at(s, after) == Kw::attribute || (tok_is(s, after, Tok::LSquare) && tok_is(s, after + 1, Tok::LSquare)))) return false;
+    for (u32 t = after; t < after + 8 && t < p->toks.count; ++t) {
+        if (tok_at(s, t).kind != Tok::Identifier) continue;
+        const Str word = ident_text(s, tok_at(s, t).ident);
+        if (str_eq(word, str_lit("unavailable")) || str_eq(word, str_lit("__unavailable__"))) return true;
+    }
+    return false;
+}
 
 // A member found as a using-declaration alone in its class ("using Super::operator->;",
 // "using Super::field;"): the base's members of that name, *decl and *inst made those.

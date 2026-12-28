@@ -57,3 +57,9 @@ const E kept_back = static_cast<E>(5);
 void own_constant(E e) { switch (e) { case a: case b: case c: case kept_back: break; } }
 template <class T> void dependent(T t) { switch (t) { case a: break; } }
 void use() { dependent(a); }
+enum __attribute__((flag_enum)) Flags { one_flag = 1, two_flag = 2 };
+void flags(Flags f) { switch (f) { case static_cast<Flags>(3): case one_flag: case two_flag: break; } }
+enum [[clang::enum_extensibility(open)]] Open { o1 = 1, o2 = 2 };
+void open_one(Open o) { switch (o) { case static_cast<Open>(3): case o1: case o2: break; } }
+enum Gone { g1, g2 __attribute__((unavailable)) };
+void gone(Gone g) { switch (g) { case g1: break; } }

@@ -1081,7 +1081,12 @@ namespace {
 static bool written_deduced(Sema* s, u32 fn) {
     const QualType written = decl_type_written(s, fn);
     const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
-    return ft.kind == TypeKind::Function && ft.a != 0 && is_unresolved(s, ft.a) && unresolved_why(s, ft.a) == Why::Auto;
+    if (ft.kind != TypeKind::Function || ft.a == 0 || !is_unresolved(s, ft.a)) return false;
+    const Why why = unresolved_why(s, ft.a);
+    if (why == Why::Auto) return true;
+    // ("decltype(auto)".)
+    const u32 at = why == Why::Decltype ? type_of(s, ft.a).b : 0;
+    return at != 0 && kw_at(s, at) == Kw::decltype_ && tok_is(s, at + 1, Tok::LParen) && kw_at(s, at + 2) == Kw::auto_;
 }
 
 void want_body(Sema* s, u32 fn, u32 inst) {
@@ -21529,6 +21534,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 report_declared_returns(t, &inside_body, node);
             } else if (t->body_inst != 0 && n.last != 0 && typed_for_code(t)) {
                 report_captures(t, node);
+            }
+            // (In a template's instance too, where the type written is told only there.)
+            if (t->body_inst != 0 && !t->in_template && !t->judging && !p->lang_c && s->unevaluated == 0 && s->report_muted == 0 && n.last != 0 && t->lambda_count < kMaxLambdaDepth &&
+                !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw))) {
+                Typer inside_body = *t;
+                inside_body.lambdas[inside_body.lambda_count++] = node;
+                report_declared_returns(t, &inside_body, node);
             }
             if (t->function != 0 && s->lambda_functions.find(node) == nullptr) {
                 // (The function it is written in: a variable's initializer is typed as the

@@ -11326,8 +11326,9 @@ static int overflow_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u
         result = size[larger] - size[1 - larger];
         negative = below[larger];
     }
-    const u32 width = canonical_type(s, held).builtin == Builtin::Bool ? 1 : limit.width;
-    const u64 most = limit.is_unsigned || width == 1 ? (negative ? 0 : ~u64{0} >> (64 - width)) : (u64{1} << (width - 1)) - (negative ? 0 : 1);
+    const Builtin kind = canonical_type(s, held).builtin;  // (a short's value is an int's)
+    const u32 width = kind == Builtin::Bool ? 1 : builtin_size(kind) * 8;
+    const u64 most = !builtin_is_signed(kind) || width == 1 ? (negative ? 0 : ~u64{0} >> (64 - width)) : (u64{1} << (width - 1)) - (negative ? 0 : 1);
     const u64 bits = negative ? 0 - result : result;
     const Value stored = convert_to(s, make_value(bits, 64, limit.is_unsigned), held, &ok);
     if (!ok) return -1;

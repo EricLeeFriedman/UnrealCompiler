@@ -3,7 +3,11 @@ unsigned told = 0;
 void add(const char* s) {
     while (*s) told = told * 31 + (unsigned)*s++;
 }
-void add(double d) { told = told * 31 + (unsigned)(int)(d * 100); }
+void add(double d) { told = told * 31 + (unsigned)(long long)(d * 8); }
+template <class T>
+void add(T v) {
+    told = told * 31 + (unsigned)v;
+}
 template <class... T>
 void tell(const char*, T... values) {
     (add(values), ...);

@@ -1,0 +1,44 @@
+// The name of an array that is a member of a constant, as a pointer to a base of its elements that is not the first: the address of that base, also where the array is the first thing in its object and the pointer goes on to const void*.
+struct B1 { int a = 1; };
+struct B2 { short b = 2; constexpr B2() = default; constexpr B2(int x) : b((short)x) {} };
+struct D : B1, B2 { char c = 3; constexpr D() = default; constexpr D(int x) : B2(x) {} };
+struct F { D d[2] = {41, 42}; int z = 1; };
+struct G : B1, B2 { constexpr G() : B2(7) {} };
+struct H { G g[2]; D d[2] = {61, 62}; };
+struct K : B1, B2 { D d[2] = {71, 72}; constexpr K() : B2(70) {} };
+struct Z { K k[2]; };
+static constexpr F ff[2]{};
+static constexpr F f1{};
+static constexpr H hh[2]{};
+static constexpr Z zz[2]{};
+static constexpr D m[2][2]{{81, 82}, {83, 84}};
+constexpr const B2* same(const B2* x) { return x; }
+constexpr const B2* rf(const F& x) { return x.d; }
+constexpr const B2* rz(const Z& x) { return x.k; }
+constexpr const D* sd(const D* x) { return x; }
+constexpr const B2* rm(int i) { return m[i]; }
+constexpr const B2* loc(const F& x) { const B2* p = x.d; return p; }
+constexpr const B2* asg(const F& x) { const B2* p = nullptr; p = x.d; return p; }
+constexpr const B2* cnd(const F& x, bool b) { return b ? x.d : nullptr; }
+constexpr const void* rv(const F& x) { return static_cast<const B2*>(x.d); }
+struct P { const B2* p; constexpr P(const F& x) : p(x.d) {} constexpr P(const B2* q) : p(q) {} };
+static constexpr P s1{ff[1]};
+static constexpr P s2{ff[1].d};
+static constexpr P s3{zz[1].k};
+#define L(X) X(0, ff[1].d) X(1, f1.d) X(2, same(ff[1].d)) X(3, same(f1.d)) X(4, rf(ff[1])) X(5, rf(f1)) X(6, hh[1].g) X(7, same(hh[1].g)) X(8, zz[1].k) X(9, same(zz[1].k)) \
+ X(10, rz(zz[1])) X(11, m[1]) X(12, same(m[1])) X(13, rm(1)) X(14, loc(ff[1])) X(15, asg(ff[1])) X(16, cnd(ff[1], true)) X(17, sd(ff[1].d)) X(18, sd(m[1])) X(19, zz[1].k[1].d) \
+ X(20, same(zz[1].k[0].d)) X(21, s1.p) X(22, s2.p) X(23, s3.p) X(24, 1 ? ff[1].d : nullptr) X(25, ff[1].d + 1) X(26, &ff[1].d[0]) X(27, same(ff[1].d + 1)) X(28, same(m[1] + 1)) X(29, static_cast<const B2*>(ff[1].d))
+#define DEF(i, x) static constexpr const B2* p##i = x; static constexpr const void* v##i = static_cast<const B2*>(x); constexpr int n##i = p##i->b; constexpr int o##i = (x)->b; constexpr bool q##i = v##i == p##i;
+L(DEF)
+static const char* base(const void* p) {
+    const char* c = (const char*)p;
+#define IN(x) if (c >= (const char*)&x && c < (const char*)(&x + 1)) return (const char*)&x;
+    IN(ff) IN(f1) IN(hh) IN(zz) IN(m) return c;
+}
+static int far(const void* x) { return static_cast<int>(static_cast<const char*>(x) - base(x)); }
+#define ADD(i, x) sum = sum * 31 + far(p##i) + far(v##i) * 3 + n##i + o##i + p##i->b + q##i;
+int run() {
+    unsigned sum = 0;
+    L(ADD)
+    return static_cast<int>(sum & 0xffffff);
+}

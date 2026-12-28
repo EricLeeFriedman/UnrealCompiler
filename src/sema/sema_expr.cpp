@@ -13298,7 +13298,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // using-declaration in the block brings in are not among the candidates of a call written so. Nor for a name in no
         // scope that begins with an underscore, "__builtin_ia32_rdpmc(a)": the compiler may provide it.)
         const bool may_be_provided = by_arguments != 0 && by_arguments < kNameSpecial && ident_text(s, by_arguments).data[0] == '_';
-        if (!may_be_provided && r.why == kWhyNoCandidate && !p->lang_c && callee.kind != NodeKind::Paren && !t->judging && !t->in_template && (s->unevaluated == 0 || (t->body_inst == 0 && t->auto_count == 0 && t->auto_pack == 0)) && instance_plain &&
+        // (Nor where a declaration that could not be parsed may be what declares it.)
+        const bool lost = by_arguments != 0 && p->error_count != 0;
+        if (!lost && !may_be_provided && r.why == kWhyNoCandidate && !p->lang_c && callee.kind != NodeKind::Paren && !t->judging && !t->in_template && (s->unevaluated == 0 || (t->body_inst == 0 && t->auto_count == 0 && t->auto_pack == 0)) && instance_plain &&
             (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_n == 0 && templates_n == 0 && (!any_list || !list_unsure) && !written_dependent) {
             // (Lists: only where no candidate is a template, which deduction from a list may leave out.)
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);

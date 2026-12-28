@@ -878,6 +878,11 @@ bool skip_function_body(Parser* p) {
 
 bool function_definition(Parser* p, Declarator* d, u32 decl, DeclCtx ctx) {
     if (p->tentative != 0) return skip_function_body(p);
+    if (p->explicit_instantiation != 0 && p->class_depth == 0) {
+        // (Of a definition elsewhere: "template <>" is what a specialization begins with.)
+        fail(p, "a function cannot be defined in an explicit instantiation");
+        return skip_function_body(p);
+    }
     refuse_star_bound(p, d);
     p->decls.data[decl].flags |= kDeclDefinition;
     u32 body_scope = d->proto_scope != 0 ? d->proto_scope : p->scope;
@@ -1311,6 +1316,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         give(p, &tags);
     }
     u32 brace_tok = p->pos;
+    if (p->explicit_instantiation != 0 && has_args && at(p, Tok::LBrace) && p->class_depth == 0) fail(p, "a class cannot be defined in an explicit instantiation");
     ok = ok && expect(p, Tok::LBrace, "expected '{' to start the class");
 
     u32 saved_first = p->head_first;

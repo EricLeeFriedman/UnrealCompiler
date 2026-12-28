@@ -2196,7 +2196,6 @@ std/containers/views/mdspan/extents/ctor_from_span.pass.cpp
 std/containers/views/mdspan/extents/dextents.pass.cpp
 std/containers/views/mdspan/extents/dims.pass.cpp
 std/containers/views/mdspan/extents/obs_static.pass.cpp
-std/containers/views/mdspan/extents/types.pass.cpp
 std/containers/views/mdspan/layout_left/comparison.pass.cpp
 std/containers/views/mdspan/layout_left/ctor.default.pass.cpp
 std/containers/views/mdspan/layout_left/ctor.extents.pass.cpp

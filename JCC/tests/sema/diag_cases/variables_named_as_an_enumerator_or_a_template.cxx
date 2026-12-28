@@ -24,3 +24,10 @@ int h;
 enum { i };
 void use() { int i; }
 decltype(f<int>) *unused;
+template <class T> using al = T;
+int al;                                                          // error
+void nothing();
+void use2() { decltype(auto) x(nothing()); }                     // error
+void use3() { decltype(auto) x = nothing(); }                    // error
+int number();
+void use4() { decltype(auto) x = number(); decltype(auto) y(number()); }

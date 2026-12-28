@@ -18534,7 +18534,8 @@ static void check_incomplete_object(Sema* s, u32 decl) {
         p->nodes.data[p->nodes.data[value].first].next == 0) {
         value = p->nodes.data[value].first;
     }
-    if (d.kind == DeclKind::Var && value != 0 && !p->lang_c && p->nodes.data[value].kind == NodeKind::Call && has_specifier(s, decl, Kw::auto_)) {
+    if (d.kind == DeclKind::Var && value != 0 && !p->lang_c && p->nodes.data[value].kind == NodeKind::Call &&
+        (has_specifier(s, decl, Kw::auto_) || (d.tok > 4 && tok_is(s, d.tok - 1, Tok::RParen) && kw_at(s, d.tok - 2) == Kw::auto_ && kw_at(s, d.tok - 4) == Kw::decltype_))) {
         Typer t = {};
         typer_begin(s, &t, decl);
         t.judging = true;  // (what a "using namespace" of the block brings in is not found from here: no error for that)
@@ -19026,7 +19027,7 @@ static u32 enclosing_namespace(const Parser* p, u32 scope) {
 static bool shares_a_variables_name(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    const auto other = [](DeclKind k) { return k == DeclKind::Enumerator || k == DeclKind::FunctionTemplate || k == DeclKind::ClassTemplate; };
+    const auto other = [](DeclKind k) { return k == DeclKind::Enumerator || k == DeclKind::FunctionTemplate || k == DeclKind::ClassTemplate || k == DeclKind::AliasTemplate; };
     if (p->lang_c || (d.kind != DeclKind::Var && !other(d.kind)) || d.name == 0 || d.name >= kNameSpecial || d.scope == 0) return false;
     constexpr u32 kApart = kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal;
     const Scope& home = p->scopes.data[d.scope];

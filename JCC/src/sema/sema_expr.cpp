@@ -37810,16 +37810,18 @@ void check_enum_mix(Sema* s, u32 at, const Expr& left, const Expr& right, bool c
     const Type b = canonical_type(s, right.type);
     const u32 first = a.kind == TypeKind::Enum ? a.a : 0;
     const u32 second = b.kind == TypeKind::Enum ? b.a : 0;
-    if ((first == 0 && second == 0) || pp_before_cxx20(p->pp->options)) return;
+    if ((first == 0 && second == 0) || (first == second && a.d == b.d)) return;
+    const Type other = first != 0 ? b : a;
+    const bool floating = other.kind == TypeKind::Builtin && (other.builtin == Builtin::Float || other.builtin == Builtin::Double || other.builtin == Builtin::LongDouble);
+    // (Asked last: it reads the predefines.)
+    if (((first == 0 || second == 0) && !floating) || pp_before_cxx20(p->pp->options)) return;
     if (first != 0 && second != 0) {
-        if (first == second && a.d == b.d) return;
         const bool unnamed = (p->decls.data[first].name == 0 && !(p->decls.data[first].flags & kDeclTypedefName)) || (p->decls.data[second].name == 0 && !(p->decls.data[second].flags & kDeclTypedefName));
         const u64 bit = unnamed ? kMoreAnonEnumConversion : conditional ? kMoreEnumCompareConditional : compares ? kMoreEnumCompare : kMoreEnumEnumConversion;
         if (s->options.warnings_more & bit) sema_report(s, at, DiagSeverity::Warning, unnamed ? DiagCode::AnonEnumConversion : conditional ? DiagCode::EnumCompareConditional : compares ? DiagCode::EnumCompare : DiagCode::EnumEnumConversion);
         return;
     }
-    const Type other = first != 0 ? b : a;
-    if ((s->options.warnings_more & kMoreEnumFloatConversion) && other.kind == TypeKind::Builtin && (other.builtin == Builtin::Float || other.builtin == Builtin::Double || other.builtin == Builtin::LongDouble))
+    if (s->options.warnings_more & kMoreEnumFloatConversion)
         sema_report(s, at, DiagSeverity::Warning, DiagCode::EnumFloatConversion);
 }
 
@@ -38053,32 +38055,16 @@ static void check_names_declared(Sema* s) {
 static void check_unused_functions(Sema* s, Slice<u32> decls) {
     const Parser* p = s->p;
     const u64 mark = arena_pos(&s->scratch);
+    // The candidates first: most files have none, and their tokens are not gone through again.
+    u32* found = push_array<u32>(&s->scratch, decls.count);
+    u32 count = 0;
     u32 idents = 0;
-    for (u32 t = 0; t < p->toks.count; ++t) {
-        const PpToken& word = p->toks.data[t];
-        if (word.kind == Tok::Identifier && word.ident >= idents) idents = word.ident + 1;
-    }
-    u8* seen = push_array_zero<u8>(&s->scratch, idents);  // how often, up to 2
-    for (u32 t = 0; t < p->toks.count; ++t) {
-        const PpToken& word = p->toks.data[t];
-        if (word.kind != Tok::Identifier) continue;
-        if (seen[word.ident] < 2) ++seen[word.ident];
-        // (An "alias" or "ifunc" attribute names a function by a string: nothing is told then.)
-        if (t >= 2 && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t - 2, Tok::LParen)) {
-            const Str name = attribute_name(s, t);
-            if (str_eq(name, str_lit("alias")) || str_eq(name, str_lit("ifunc")) || str_eq(name, str_lit("weakref"))) {
-                arena_reset_to(&s->scratch, mark);
-                return;
-            }
-        }
-    }
     for (u32 decl : decls) {
         const Decl& d = p->decls.data[decl];
-        if (d.kind != DeclKind::Function || d.name >= idents || d.name >= kNameSpecial || seen[d.name] != 1) continue;
-        if (!(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclFriend | kDeclLocal | kDeclLambda))) continue;
-        if (p->scopes.data[d.scope].kind != ScopeKind::Namespace) continue;
+        if (d.kind != DeclKind::Function || d.name >= kNameSpecial || !(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclFriend | kDeclLocal | kDeclLambda))) continue;
+        if (p->scopes.data[d.scope].kind != ScopeKind::Namespace || !(p->toks.data[d.tok].flags & kPpFileLoc)) continue;
         const DeclSyntax* x = syntax_or_null(s, decl);
-        if (x == nullptr || x->decl_end > p->toks.count || !(p->toks.data[d.tok].flags & kPpFileLoc) || !in_main_file(s, d.tok)) continue;
+        if (x == nullptr || x->decl_end > p->toks.count) continue;
         bool internal = declared_static(s, x);
         const bool is_static = internal;
         for (u32 scope = d.scope; !internal && scope != 0 && p->scopes.data[scope].kind == ScopeKind::Namespace; scope = p->scopes.data[scope].parent) {
@@ -38086,11 +38072,37 @@ static void check_unused_functions(Sema* s, Slice<u32> decls) {
             internal = owner != 0 && p->decls.data[owner].name == kNameAnonNamespace;
         }
         // (With C linkage a function of an unnamed namespace may be named from other files.)
-        if (!internal || (!is_static && (d.reserved & kDeclCLinkage))) continue;
+        if (!internal || (!is_static && (d.reserved & kDeclCLinkage)) || !in_main_file(s, d.tok)) continue;
         // (An attribute may keep it, or say it is meant.)
         bool marked = false;
         for (u32 t = x->spec_first; t < x->decl_end && !marked; ++t) marked = kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec || (tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare));
-        if (!marked) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::UnusedFunction);
+        if (marked) continue;
+        found[count++] = decl;
+        if (d.name >= idents) idents = d.name + 1;
+    }
+    if (count != 0) {
+        u8* seen = push_array_zero<u8>(&s->scratch, idents);  // for a candidate's name: 1, and 1 more for each token of it, up to 3
+        for (u32 i = 0; i < count; ++i) seen[p->decls.data[found[i]].name] = 1;
+        const PpToken* toks = p->toks.data;
+        for (u32 t = 0, end = static_cast<u32>(p->toks.count); t < end; ++t) {
+            if (toks[t].kind == Tok::Identifier && toks[t].ident < idents && seen[toks[t].ident] != 0 && seen[toks[t].ident] < 3) ++seen[toks[t].ident];
+        }
+        bool told = false;  // whether it is known that no attribute names a function by a string
+        for (u32 i = 0; i < count; ++i) {
+            const Decl& d = p->decls.data[found[i]];
+            if (seen[d.name] != 2) continue;  // (only its own name's token)
+            // (An "alias" or "ifunc" attribute names a function by a string: nothing is told then.)
+            for (u32 t = 2; !told && t < p->toks.count; ++t) {
+                if (toks[t].kind != Tok::Identifier || !tok_is(s, t - 1, Tok::LParen) || !tok_is(s, t - 2, Tok::LParen)) continue;
+                const Str name = attribute_name(s, t);
+                if (str_eq(name, str_lit("alias")) || str_eq(name, str_lit("ifunc")) || str_eq(name, str_lit("weakref"))) {
+                    arena_reset_to(&s->scratch, mark);
+                    return;
+                }
+            }
+            told = true;
+            sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::UnusedFunction);
+        }
     }
     arena_reset_to(&s->scratch, mark);
 }

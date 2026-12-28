@@ -147,6 +147,33 @@ Not counted: RUN lines in a language or mode we do not compile (Objective-C, Ope
 HLSL, OpenMP, SYCL, clang modules, Blocks, `-ast-dump`, `-emit-llvm`), RUN lines for a target
 other than x86, tests clang itself rejects for the Windows target, and tests with no `%clang_cc1 -verify` line.
 
+## Beside clang, outside the suites
+
+The suites are fixed. Two more checks look for what they do not hold, and `tools/conformance` has what they need:
+
+```sh
+tools/conformance/install_clang.sh        # clang 20.1.8, the version we match, in /opt/clang20
+python3 tools/conformance/random_programs.py run --seconds 600 --seed 7000 \
+    --jcc-frontend build/release/bin/jcc-frontend --objrun build/release/bin/jcc-objrun
+```
+
+`random_programs.py` makes valid C++ programs, each about one part of the language (overloads, copies, object
+lifetimes, structured bindings, constants, layouts and calls between two files, coroutines, ...), and compiles and
+runs them with our frontend and with clang. A program we refuse, cannot generate or run differently is a bug; it is saved, and
+`random_programs.py check FILE` runs it again. A new generator is one file in `tools/conformance/generators`. Use clang
+20.1.8 and no other: older versions differ from it in ways that look like our mistakes. Failures being worked on
+are in `known_failures.txt`, so that a new one stands out; take the line out with the fix.
+
+`tests/sema/valid_near_errors` holds valid programs that stand close to an error. Any error we give in one is false.
+They are part of `python3 build.py test`; after adding one, run
+`tests/sema/valid_near_errors_test.py <jcc-frontend> --clang /opt/clang20/bin/clang++` to see that clang accepts it. A
+change that adds an error adds the valid programs next to it.
+
+The workflow "Random programs" runs both every night with new seeds, and keeps the programs that failed.
+
+`tools/conformance/worklist.py` turns the results of `clang-verify` into a list of the tests left, by folder and nearest to
+passing first, with the messages each one misses.
+
 ## Where they stand
 
 For the code on `main` on 2026-12-28 (MSVC STL and `SingleSource` C++ from CI's Windows runners):

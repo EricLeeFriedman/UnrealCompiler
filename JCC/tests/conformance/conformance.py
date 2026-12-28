@@ -1186,7 +1186,11 @@ def run_valid_test(args, relative):
             if "-ffreestanding" in run:
                 includes.append(os.path.join(args.cache, "llvm-project", "clang", "lib", "Headers"))
             write_job(folder, path, "c++" if cxx else "c", extra, includes)
-            rc, out = run_frontend(args.jcc_frontend, folder, ir=False, check=True)
+            # (clang's "-w" silences the warnings that are errors by default too.)
+            off = re.findall(r"\s(-Wno-[\w+=-]+)", run)
+            if re.search(r"\s-w(?=\s|$)", run):
+                off += ["-Wno-implicit-function-declaration", "-Wno-incompatible-function-pointer-types"]
+            rc, out = run_frontend(args.jcc_frontend, folder, ir=False, check=True, warn_flags=off)
             if rc is None:
                 return "crash", out[-800:]
             errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]

@@ -33704,12 +33704,12 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
         u64 field_size = 0;
         Why why = Why::None;
         if (!sema_size_align(s, field_type, &field_size, &field_align, &why)) field_align = 1;
-        const Str first_left = part_address(e, layout, part, self);
-        const Str first_right = part_address(e, layout, part, other);
+        const Str in_left = part.is_virtual ? part_address(e, layout, part, self) : self;
+        const Str in_right = part.is_virtual ? part_address(e, layout, part, other) : other;
         for (u64 k = 0; k < elements && e->why == nullptr; ++k) {
             ensure_block(e);
-            Str left = offset_address(e, first_left, k * field_size);
-            Str right = offset_address(e, first_right, k * field_size);
+            Str left = offset_address(e, in_left, part.bits / 8 + k * field_size);
+            Str right = offset_address(e, in_right, part.bits / 8 + k * field_size);
             if (by_class) {
                 u32 by = 0;
                 u32 by_inst = 0;

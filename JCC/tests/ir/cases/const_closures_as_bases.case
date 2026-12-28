@@ -1,0 +1,35 @@
+// A class template derived from the closure of a lambda that a const variable holds: its parameter is the const class, its base is not.
+int three = 3;
+const auto adds_one = [](int x) { return x + 1; };
+const auto adds_three = [k = three](int x) { return x + k; };
+template <class F> struct ByConstRef : F {
+    ByConstRef(const F& f) : F(f) {}
+};
+template <class F> struct ByValue : F {
+    int more = 2;
+    ByValue(F f) : F(f) {}
+};
+template <class F> struct ByRvalue : F {
+    ByRvalue(F&& f) : F(static_cast<F&&>(f)) {}
+};
+template <class F, class G> struct Both : F, G {
+    using F::operator();
+    using G::operator();
+    Both(const F& f, const G& g) : F(f), G(g) {}
+};
+template <class... Fs> struct Each : Fs... {
+    using Fs::operator()...;
+    Each(const Fs&... fs) : Fs(fs)... {}
+};
+
+int run() {
+    ByConstRef<decltype(adds_one)> a(adds_one);
+    ByConstRef<decltype(adds_three)> b(adds_three);
+    ByConstRef<decltype(adds_three)> copy = b;
+    ByValue<decltype(adds_three)> c(adds_three);
+    ByRvalue<decltype(adds_three)> d(static_cast<decltype(adds_three)&&>(adds_three));
+    const auto text = [k = three * 3](const char*) { return k; };
+    Both<decltype(adds_three), decltype(text)> e(adds_three, text);
+    Each<decltype(adds_three), decltype(text)> f(adds_three, text);
+    return a(1) + b(2) * 3 + copy(3) * 5 + (c(4) + c.more) * 7 + d(5) * 11 + (e(6) + e("x")) * 13 + (f(7) + f("x")) * 17;
+}

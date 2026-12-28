@@ -4406,13 +4406,19 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             }
             if (args[i].type == 0) return 0;
             const TypeKind member_kind = type_of(s, canonical(s, param)).kind;
-            if ((member_kind == TypeKind::Array || member_kind == TypeKind::DependentArray) && canonical_type(s, args[i].type).kind == TypeKind::Array) {
-                // (A string literal for an array member is deduced as for "const T (&)[N]".)
+            // (One of a told number of T is initialized element by element, by a string literal too: "K{"ab", "cd"}" of "T b[2];" has T = const
+            // char*.)
+            const Type member = canonical_type(s, param);
+            const bool holds_text =
+                member_kind == TypeKind::DependentArray || (member_kind == TypeKind::Array && canonical_type(s, member.a).kind == TypeKind::Builtin);
+            if (holds_text && args[i].is_string) {
+                // (A string literal for a member of an untold number is deduced as for "const T (&)[N]".)
                 param = type_reference(s, canonical(s, param) | kQualConst, false);
             } else if (member_kind == TypeKind::Array) {
                 // (Without braces of its own, an array takes an argument for each element, "K{1, 2, 3}" of "T a; T b[2];".)
                 u64 elements = 1;
                 for (Type at = type_of(s, canonical(s, param)); at.kind == TypeKind::Array; at = type_of(s, param)) {
+                    if (args[i].is_string && canonical_type(s, at.a).kind == TypeKind::Builtin) break;  // (a row of text: one literal)
                     elements *= at.b != 0 ? at.b : 1;
                     param = canonical(s, at.a);
                 }

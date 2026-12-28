@@ -31017,13 +31017,13 @@ void member_initializers(Emit* e, u32 fn) {
         if (base.decl == 0) {
             // A lambda's closure, "template <class T> struct invoker : T { invoker(T f) :
             // T(std::move(f)) {} }": from the initializer whose type is the closure, a copy of
-            // the closure it is given; one that holds nothing needs none.
+            // the closure it is given; one that holds nothing needs none. (T may be const, of "const auto f = []...": the base is not.)
             u32 init = 0;
             for (u32 child = p->nodes.data[body].first; child != 0 && init == 0; child = p->nodes.data[child].next) {
                 const Node& mi = p->nodes.data[child];
                 if (mi.kind != NodeKind::MemInit || (mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Field)) continue;
                 QualType meant = read_type_id(s, mi.tok, mi.extra, e->typer.env);
-                if (meant != 0 && !is_unresolved(s, meant) && canonical(s, meant) == canonical(s, base.inst)) init = child;
+                if (meant != 0 && !is_unresolved(s, meant) && (canonical(s, meant) & ~kQualMask) == canonical(s, base.inst)) init = child;
             }
             // "Fs(fs)..." for the closures a pack is: the initializer, with the pack's element
             // that names this closure.
@@ -31038,7 +31038,7 @@ void member_initializers(Emit* e, u32 fn) {
                     u32 before = body_pack_begin(&e->typer, each, k);
                     QualType meant = read_type_id(s, mi.tok, mi.extra, e->typer.env);
                     body_pack_end(&e->typer, each, before);
-                    if (meant != 0 && !is_unresolved(s, meant) && canonical(s, meant) == canonical(s, base.inst)) {
+                    if (meant != 0 && !is_unresolved(s, meant) && (canonical(s, meant) & ~kQualMask) == canonical(s, base.inst)) {
                         init = child;
                         element = k;
                         of_pack = true;

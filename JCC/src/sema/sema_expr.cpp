@@ -6273,6 +6273,15 @@ static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u
     return ok;
 }
 
+// Whether the function template `tmpl` is one that the chain of names from `head` has before it: declared and then defined, one template.
+static bool template_named_before(Sema* s, u32 head, u32 tmpl) {
+    const Parser* p = s->p;
+    for (u32 x = head, steps = 0; x != 0 && x != tmpl && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].kind == DeclKind::FunctionTemplate && p->decls.data[x].scope == p->decls.data[tmpl].scope && function_template_again(s, x, tmpl)) return true;
+    }
+    return false;
+}
+
 // Whether one of the function templates of the name `n`, found as `decl` of `inst`, with arguments written after it, "f<int>" or "f<>", has a
 // parameter they say nothing of and that has no default, or a pack, or two of them take the arguments: what the name is given to tells which
 // function is meant, [over.over]. *out, what the name is typed
@@ -6305,7 +6314,7 @@ static bool open_template_args(Typer* t, const Node& n, u32 decl, u32 inst, Expr
             for (u32 i = 0; i < written.count && fits; ++i) {
                 fits = (p->decls.data[params[i < count ? i : count - 1]].kind == DeclKind::TemplateTypeParam) == (written.data[i].kind == ArgKind::Type);
             }
-            if (!fits) continue;
+            if (!fits || template_named_before(s, heads[h], x)) continue;
             // (A pack may go on past the arguments written for it. And of two templates what the name is given to chooses.)
             open = pack || ++fitting > 1;
             for (u32 i = written.count; i < count && !open; ++i) open = !template_param_has_default(s, x, params[i], i);
@@ -6319,7 +6328,7 @@ static bool open_template_args(Typer* t, const Node& n, u32 decl, u32 inst, Expr
             const u32 scope = p->decls.data[heads[h]].scope;
             for (u32 x = heads[h], steps = 0; x != 0 && steps < 256 && told_count < 8; x = p->decls.data[x].prev_named, ++steps) {
                 const u32 fn = p->decls.data[x].target;
-                if (p->decls.data[x].kind != DeclKind::FunctionTemplate || p->decls.data[x].scope != scope || fn == 0) continue;
+                if (p->decls.data[x].kind != DeclKind::FunctionTemplate || p->decls.data[x].scope != scope || fn == 0 || template_named_before(s, heads[h], x)) continue;
                 u32 made = 0;
                 if (deduce_call(s, x, head_insts[h], written.data, written.count, nullptr, kDeduceAddress, &made) != 1) continue;
                 const QualType type = expr_decl_type(s, fn, made);
@@ -33748,7 +33757,7 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
             if (type == 0 || is_unresolved(s, type) || type_without_noexcept(s, canonical(s, type) & ~kQualMask) != type_without_noexcept(s, wanted)) continue;
             // (One declared again is the same function.)
             bool again = false;
-            for (u32 i = 0; i < matched && !again; ++i) again = p->decls.data[matching[i].tmpl].target == other.target || matching[i].made == made;
+            for (u32 i = 0; i < matched && !again; ++i) again = p->decls.data[matching[i].tmpl].target == other.target || matching[i].made == made || function_template_again(s, matching[i].tmpl, x);
             if (again) continue;
             if (matched == 8) return false;
             matching[matched++] = Matching{x, owner, made, h};

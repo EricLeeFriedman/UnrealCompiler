@@ -35134,23 +35134,23 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
         case NodeKind::Type: case NodeKind::Lambda: return;
-        case NodeKind::Sizeof: {
+        case NodeKind::Sizeof: case NodeKind::Alignof: {
             // (A struct never defined, an array of no known bound and a bit-field have no size. "void" and functions have GNU's.)
             u32 operand = n.first;
             while (operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren) operand = p->nodes.data[operand].first;
             if (operand == 0) return;
             const Node& of = p->nodes.data[operand];
-            if (of.kind == NodeKind::Member) {
-                if (type_expr(t, operand, 0).bit_width != 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+            if (of.kind == NodeKind::Member && type_expr(t, operand, 0).bit_width != 0) {
+                sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
                 return;
             }
             const QualType type = of.kind == NodeKind::Type ? read_type_id(s, of.tok, of.extra, t->env) : type_expr(t, operand, 0).type;
             if (type == 0 || is_unresolved(s, type)) return;
             const Type& measured = canonical_type(s, type);
             // (An array declared twice has the bound either gives it, so only one declared once, or written as a type, is known to have none.)
-            const bool once = of.kind == NodeKind::Type || (of.kind == NodeKind::Name && of.ref != 0 && p->decls.data[of.ref].prev_named == 0 &&
+            const bool once = of.kind == NodeKind::Type || of.kind == NodeKind::Member || (of.kind == NodeKind::Name && of.ref != 0 && p->decls.data[of.ref].prev_named == 0 &&
                                                                  !(has_specifier(s, of.ref, Kw::extern_) && p->decls.data[of.ref].parent != p->global_decl));
-            if ((measured.kind == TypeKind::Record && never_defined_class(s, type)) || (measured.kind == TypeKind::Array && (measured.flags & kTypeIncomplete) && once)) {
+            if ((measured.kind == TypeKind::Record && never_defined_class(s, type)) || (n.kind == NodeKind::Sizeof && measured.kind == TypeKind::Array && (measured.flags & kTypeIncomplete) && once)) {
                 sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
             }
             return;
@@ -35187,8 +35187,19 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
         case NodeKind::Unary: {
             const Tok op = static_cast<Tok>(n.op);
             if (op == Tok::Amp) {
+                // (A member or an element of a register variable is in the register too; not what a pointer in one leads to.)
                 u32 operand = n.first;
-                while (operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren) operand = p->nodes.data[operand].first;
+                for (u32 steps = 0; operand != 0 && steps < 64; ++steps) {
+                    const Node& part = p->nodes.data[operand];
+                    if (part.kind == NodeKind::Member && static_cast<Tok>(part.op) == Tok::Arrow) break;
+                    if (part.kind == NodeKind::Subscript) {
+                        const QualType base = type_expr(t, part.first, 0).type;
+                        if (base == 0 || is_unresolved(s, base) || canonical_type(s, base).kind != TypeKind::Array) break;
+                    } else if (part.kind != NodeKind::Paren && part.kind != NodeKind::Member) {
+                        break;
+                    }
+                    operand = part.first;
+                }
                 const Node& of = p->nodes.data[operand];
                 if (operand != 0 && of.kind == NodeKind::Name && of.ref != 0 && p->decls.data[of.ref].kind == DeclKind::Var && has_specifier(s, of.ref, Kw::register_)) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
@@ -35233,7 +35244,14 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
 static void check_c_function_bodies(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!p->lang_c || d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || (d.flags & kDeclHidden)) return;
+    if (!p->lang_c || d.init == 0 || (d.flags & kDeclHidden)) return;
+    if (d.kind == DeclKind::Var && d.parent == p->global_decl) {
+        Typer at_file = {};
+        typer_begin(s, &at_file, decl);
+        check_c_expression(s, &at_file, d.init, 0);
+        return;
+    }
+    if (d.kind != DeclKind::Function || p->nodes.data[d.init].kind != NodeKind::Body) return;
     Typer t = {};
     typer_begin(s, &t, decl);
     bool returns_value = false;

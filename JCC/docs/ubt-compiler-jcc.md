@@ -33,7 +33,7 @@ shows the whole change in an engine, and `--uninstall` removes exactly those lin
 
 ## The edits
 
-All paths are under `Engine/Source/Programs/UnrealBuildTool/`.
+All paths but the last are under `Engine/Source/Programs/UnrealBuildTool/`.
 
 | # | File | Find (`within`, then `anchor`) | Insert | Why |
 |---|---|---|---|---|
@@ -52,6 +52,7 @@ All paths are under `Engine/Source/Programs/UnrealBuildTool/`.
 | 13 | same | `public ActionExecutor? PrecreateExecutor(` | the same line | UBT asks here first for most builds |
 | 14 | `Platform/Windows/VCCompileAction.cs` | in `public VCCompileAction(VCEnvironment environment)`, `CompilerVersion = environment.CompilerVersion.ToString();` | after it: `if (CompilerType == WindowsCompiler.Jcc) { CompilerVersion = JccPackage.CompileVersion(CompilerVersion, environment.CompilerPath); }` | UBT recompiles an object when the command's recorded version changes. `jcc.exe`'s file version is always clang's (20.1.8), so this adds the package's own version (`20.1.8 jcc 2026-12-20-25d7dd36`): moving to another package recompiles everything the old one compiled, as moving to another MSVC does |
 | 15 | `Platform/Windows/UEBuildWindows.cs` | `base.GetExternalBuildMetadata(ProjectFile, Metadata);` | after it: `Metadata.Append(JccPackage.BuildMetadata(ProjectFile));` | the versions of edit 14 are only worked out when UBT makes a target's makefile, and it uses the makefile again for as long as this text is the same. With the package's version and the backend in the text, a changed `jcc.cfg`, `JCC_BACKEND` or package is seen by the next build. Without a package nothing is added |
+| 16 | `Engine/Source/Developer/Windows/WindowsTargetPlatformSettings/Classes/WindowsTargetSettings.h` (from the top of the engine) | in `enum class ECompilerVersion`, `Default = 0,` | after it: `Jcc = 200 UMETA(DisplayName = "JCC"),` | the editor reads the project's `Compiler=` as this enum. It logs a name it does not know as an error ("import failed for Compiler"), and that error fails every cook. A `Jcc =` line that is already there, added by hand, is left alone and counts as applied |
 
 And two files, copied to `Engine/Restricted/JCC/Source/Programs/UnrealBuildTool/`
 (UBT's project compiles `Restricted/*/Source/Programs/UnrealBuildTool/**/*.cs`):

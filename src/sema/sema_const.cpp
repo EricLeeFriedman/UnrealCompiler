@@ -8429,10 +8429,12 @@ static bool eval_argument(Eval* e, u32 node, Value* out, Value* place, QualType*
             if (!ran) return false;
             if (at == kPlaceIfKnown) at = nullptr;
             // (Or it was in the frame of that call, a number given to a reference parameter, "min(a.size(), 3)": which nothing after can change.)
-            const bool unknown = at != nullptr && at->width == kWidthUnknown;
-            if (at != nullptr && (out->width > kWidthPlace || unknown) && !place_entry(e, at, place)) *place = {};
+            // (Then it is not there any more.)
+            Value held = {};
+            if (at != nullptr && !place_entry(e, at, &held) && out->width == kWidthUnknown) return fail(e, Why::Constant);
+            const bool unknown = held.width != 0 && at->width == kWidthUnknown;
+            if (at != nullptr && (out->width > kWidthPlace || unknown)) *place = held;
             if (unknown) *out = *at;
-            if (unknown && place->width == 0) return fail(e, Why::Constant);
             if (at != nullptr && (out->width > kWidthPlace || unknown)) return true;
             if (written_after(p, node)) place->width = kWidthUnknownPlace;
             return true;

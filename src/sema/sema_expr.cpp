@@ -31786,7 +31786,7 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature
     }
     if (member && has_specifier(s, declared, Kw::static_)) put(str_lit("static "));
     // (Virtual too where only what it overrides says so.)
-    if (member && member_is_virtual(s, fn, 0)) put(str_lit("virtual "));
+    if (member && member_is_virtual(s, fn, inst)) put(str_lit("virtual "));
     // The result type, with what is written after the name: "int (*f(char) [T = int])(int)".
     char after[256];  // plain-data-ok: filled up to `after_len`
     u32 after_len = 0;

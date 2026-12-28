@@ -3134,7 +3134,8 @@ static bool list_not_constructed(Sema* s, const Expr& arg, QualType target, bool
     // (A constructor that takes the list itself, "X(std::initializer_list<T>)", makes it whatever the others do. An explicit one that is
     // chosen, [over.match.list], is ill-formed.)
     const OverloadResult made = constructors_for(s, made_class, &element, 1, false, true, false);
-    if (made.kind == Overload::Chosen && made.implicit == kImplicitNone) none = made.list_element == 0 && (none || explicit_in(s, made.decl, made.inst) == 1);
+    if (made.kind == Overload::Chosen && made.implicit == kImplicitNone)
+        none = (none && made.list_element == 0) || explicit_in(s, made.decl, made.inst) == 1;
     --s->copy_probe;
     return none || (arg.list_zero && made.kind == Overload::None);
 }

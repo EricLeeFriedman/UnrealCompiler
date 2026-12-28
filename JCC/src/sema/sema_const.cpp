@@ -17379,8 +17379,10 @@ static u32 variable_around(Sema* s, u32 node, Env env, u32 depth) {
     }
     if (n.kind != NodeKind::Name || n.ref == 0) return 0;
     const Decl& d = p->decls.data[n.ref];
-    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclPack))) return 0;
-    const QualType type = decl_type(s, n.ref, 0);
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclSpecialization | kDeclPack))) return 0;
+    // (A template's own, or a variable of its body.)
+    if ((d.flags & kDeclTemplated) && !(d.flags & kDeclLocal)) return 0;
+    const QualType type = decl_type(s, n.ref, env.inst);
     return type != 0 && !is_unresolved(s, type) ? n.ref : 0;
 }
 
@@ -17388,7 +17390,7 @@ static u32 variable_around(Sema* s, u32 node, Env env, u32 depth) {
 // constant.
 static bool in_passing_variable(Sema* s, u32 node, Env env, u32 depth) {
     const u32 variable = variable_around(s, node, env, depth);
-    if (variable == 0 || refers(s, decl_type(s, variable, 0))) return false;
+    if (variable == 0 || refers(s, decl_type(s, variable, env.inst))) return false;
     const Decl& d = s->p->decls.data[variable];
     if (d.kind == DeclKind::Param || has_specifier(s, variable, Kw::thread_local_)) return true;
     return (d.flags & kDeclLocal) && !has_specifier(s, variable, Kw::static_) && !has_specifier(s, variable, Kw::extern_);
@@ -17411,10 +17413,10 @@ static bool to_passing_variable(Sema* s, u32 node, Env env, u32 depth) {
 }
 
 // Whether what `variable` holds, an object or an array or a reference to one, is read by no constant expression: one that is not constexpr, const or not.
-static bool holds_no_constants(Sema* s, u32 variable) {
+static bool holds_no_constants(Sema* s, u32 variable, Env env) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[variable];
-    if (refers(s, decl_type(s, variable, 0))) return d.kind == DeclKind::Param;  // (another may name a constexpr variable)
+    if (refers(s, decl_type(s, variable, env.inst))) return d.kind == DeclKind::Param;  // (another may name a constexpr variable)
     if (d.kind == DeclKind::Param) return true;
     // (A static member's definition may be the one that says constexpr.)
     if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.init == 0) return false;
@@ -17433,13 +17435,13 @@ bool reads_runtime_object(Sema* s, u32 node, Env env, u32 depth) {
     if (n.kind == NodeKind::Paren || ((n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) && n.first == n.last)) return reads_runtime_object(s, n.first, env, depth + 1);
     if (n.kind == NodeKind::Member || n.kind == NodeKind::Subscript) {
         const u32 variable = variable_around(s, node, env, 0);
-        return variable != 0 && holds_no_constants(s, variable) && number(node);
+        return variable != 0 && holds_no_constants(s, variable, env) && number(node);
     }
     if (n.kind == NodeKind::Name) {
         // (A pointer that is const but not constexpr. never_readable has the numbers.)
         const u32 variable = variable_around(s, node, env, 0);
-        const QualType type = variable != 0 ? decl_type(s, variable, 0) : 0;
-        return type != 0 && canonical_type(s, type).kind == TypeKind::Pointer && holds_no_constants(s, variable);
+        const QualType type = variable != 0 ? decl_type(s, variable, env.inst) : 0;
+        return type != 0 && canonical_type(s, type).kind == TypeKind::Pointer && holds_no_constants(s, variable, env);
     }
     if (n.kind == NodeKind::Unary && n.first != 0) {
         const Tok op = static_cast<Tok>(n.op);
@@ -17451,7 +17453,7 @@ bool reads_runtime_object(Sema* s, u32 node, Env env, u32 depth) {
             const QualType whole = known_type(s, pointer, env);
             if (whole == 0 || canonical_type(s, whole).kind != TypeKind::Array) return false;
             const u32 variable = variable_around(s, pointer, env, 0);
-            return variable != 0 && holds_no_constants(s, variable) && number(node);
+            return variable != 0 && holds_no_constants(s, variable, env) && number(node);
         }
         return (op == Tok::Plus || op == Tok::Minus || op == Tok::Tilde || op == Tok::Exclaim) && number(n.first) && reads_runtime_object(s, n.first, env, depth + 1);
     }

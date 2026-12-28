@@ -11877,7 +11877,7 @@ static int item_converts_to_number(Typer* t, u32 item, QualType from, QualType t
                                                                  : es == fs && builtin_is_signed(e.builtin) == builtin_is_signed(f.builtin));
         if (fits) return 1;
     } else if (!from_int && !to_int) {
-        if (es >= fs) return 1;
+        if (es >= fs && f.builtin != Builtin::LongDouble) return 1;  // (a long double is as wide as a double, and yet narrows to it)
     } else if (to_int) {
         return 0;
     }
@@ -11885,13 +11885,16 @@ static int item_converts_to_number(Typer* t, u32 item, QualType from, QualType t
     if (s->p->nodes.data[item].kind == NodeKind::Pack) return -1;
     double number = 0;
     if (!from_int && !to_int && eval_floating_node(s, item, t->env, &number)) {
+        if (never_constant_node(s, item, t->env) != 0 || reads_runtime_object(s, item, t->env)) return 0;
         // (One in the range of the narrower type is no narrowing, exact or not.)
         const double size = number < 0 ? -number : number;
-        return e.builtin != Builtin::Float ? -1 : size > 3.4028235677973366e38 && size <= 1.7976931348623157e308 ? 0 : 1;
+        return e.builtin == Builtin::Float && size > 3.4028235677973366e38 && size <= 1.7976931348623157e308 ? 0 : 1;
     }
     Value v = {};
     Why why = Why::None;
     if (!eval_number_node(s, item, t->env, &v, &why)) return why == Why::Dependent ? -1 : 0;
+    // (A value that is known and yet no constant: of a member of a const object that is not constexpr.)
+    if (never_constant_node(s, item, t->env) != 0 || reads_runtime_object(s, item, t->env)) return 0;
     // (A constant: its value says whether it fits, "{1, 2}" for "const unsigned (&)[2]". One of a wider floating type fits a
     // narrower one's range, which is not looked at.)
     if (!from_int) return -1;

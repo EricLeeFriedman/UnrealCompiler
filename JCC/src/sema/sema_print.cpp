@@ -57,13 +57,18 @@ void put_u64(Arena* out, u64 v) {
     put(out, Str{text, n});
 }
 
-void put_place(Sema* s, Buf* out, u32 tok) {
+void put_place(Sema* s, Buf* out, u32 tok, bool with_column = false) {
     Str file = {};
     u32 line = 0;
     parse_token_place(s->p, tok, &file, &line);
     put(out, file);
     put(out, ":");
     put_u64(out, line);
+    u32 column = 0;
+    if (with_column && tok < s->p->toks.count && pp_column(s->p->pp, s->p->toks.data[tok].loc, &column)) {
+        put(out, ":");
+        put_u64(out, column);
+    }
 }
 
 void put_type(Sema* s, Buf* out, QualType t, Str declarator, u8 brief);
@@ -77,6 +82,9 @@ void put_debug_unnamed(Sema* s, Buf* out, u32 decl, u32 inst);
 // put_type's `brief` for the names a debugger shows, as clang writes them into CodeView: every template
 // argument, a default's too, "," between them, and numbers for enumerators and "true".
 const u8 kPrintDebug = 3;
+
+// put_type's `brief` for __FUNCTION__: as C++ has a type, with "struct" and "enum" before the names, "struct S *".
+const u8 kPrintTagged = 4;
 
 }  // namespace
 
@@ -165,7 +173,7 @@ void put_qualified(Sema* s, Buf* out, u32 decl, u32 inst, bool later, u8 brief) 
             put_debug_unnamed(s, out, parts[i].decl, parts[i].inst);
         } else {
             put(out, "(unnamed at ");
-            put_place(s, out, part.tok);
+            put_place(s, out, part.tok, brief == kPrintTagged);
             put(out, ")");
         }
         put(out, "::");
@@ -182,7 +190,7 @@ void put_qualified(Sema* s, Buf* out, u32 decl, u32 inst, bool later, u8 brief) 
     } else {
         bool anonymous = later && d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember);
         put(out, anonymous ? "(anonymous at " : "(unnamed at ");
-        put_place(s, out, d.tok);
+        put_place(s, out, d.tok, brief == kPrintTagged);
         put(out, ")");
     }
 }
@@ -245,7 +253,7 @@ u32 keyword_decl(Sema* s, u32 decl, u32 inst) {
 void put_record_name(Sema* s, Buf* out, u32 decl, u32 inst, bool later, u8 brief) {
     u32 named = keyword_decl(s, decl, inst);
     const Decl& d = s->p->decls.data[named];
-    if (brief == 0 && !(later && d.name == 0 && (d.flags & kDeclTypedefName))) {
+    if ((brief == 0 || brief == kPrintTagged) && !(later && d.name == 0 && (d.flags & kDeclTypedefName))) {
         put(out, class_keyword(s, named));
         put(out, " ");
     }
@@ -833,7 +841,7 @@ void put_args(Sema* s, Buf* out, u32 inst, u8 brief, bool own_name) {
     if (!(in.flags & (kInstDependent | kInstRaw)) && brief != kPrintDebug) {
         // (Where a specialization's member is named, "A<5U>::m()", clang writes the arguments themselves; a type's name
         // is as its declaration writes them, "A<5u>".)
-        u32 spec = own_name && !s->printing_function_class ? explicit_specialization_of(s, inst) : 0;
+        u32 spec = own_name && !s->printing_function_class && brief != kPrintTagged ? explicit_specialization_of(s, inst) : 0;
         // (A value is not written as the declaration has it: "C<3UL>" for one declared "C<3ul>".)
         for (u32 i = 0; spec != 0 && brief == 2 && i < in.arg_count; ++i) {
             if (s->targs.data[in.first_arg + i].kind != ArgKind::Type) spec = 0;
@@ -868,7 +876,7 @@ void put_args(Sema* s, Buf* out, u32 inst, u8 brief, bool own_name) {
         }
     }
     if (cut_count != 0) {
-        if (s->options.mark_defaulted_values != 0 && brief != 2) {
+        if (s->options.mark_defaulted_values != 0 && brief != 2 && brief != kPrintTagged) {
             // Each longer form clang may print, as an optional piece inside the one before.
             u32 from = shown;
             for (u32 c = 0; c < cut_count; ++c) {
@@ -879,7 +887,8 @@ void put_args(Sema* s, Buf* out, u32 inst, u8 brief, bool own_name) {
             for (u32 c = 0; c < cut_count; ++c) put(out, "]`");
         } else {
             // The longest form whose last value was written where this was first named.
-            u32 written = in.written != 0 ? in.written - 1u : 0;
+            // (__FUNCTION__ leaves out what has its default value, written or not.)
+            u32 written = brief != kPrintTagged && in.written != 0 ? in.written - 1u : 0;
             u32 upto = shown;
             for (u32 c = 0; c < cut_count; ++c) {
                 if (cuts[c] <= written) upto = cuts[c];
@@ -890,7 +899,7 @@ void put_args(Sema* s, Buf* out, u32 inst, u8 brief, bool own_name) {
     s->printing_function_class = naming;
     bool close_space = out->len > 0 && out->data[out->len - 1] == '>';
     if (out->len > 1 && out->data[out->len - 1] == '`' && out->data[out->len - 2] == ']') close_space = false;
-    put(out, close_space && brief != 2 ? " >" : ">");
+    put(out, close_space && brief != 2 && brief != kPrintTagged ? " >" : ">");
 }
 
 // A name in a qualifier ("X::") that names a class: clang prints it with its keyword.
@@ -1089,6 +1098,10 @@ void put_type_inner(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
             Buf op = buf_new(s);
             const Type cls = canonical_type(s, ty.b);
             if (cls.kind == TypeKind::Record) {
+                if (brief == kPrintTagged) {  // ("int struct S::*", as clang-cl has it)
+                    put(&op, class_keyword(s, keyword_decl(s, cls.a, cls.d)));
+                    put(&op, " ");
+                }
                 put_qualified(s, &op, cls.a, cls.d, false, brief == kPrintDebug || brief == 2 ? brief : 0);
             } else {
                 put(&op, "?");
@@ -1125,7 +1138,7 @@ void put_type_inner(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
             if (ty.flags & kTypeVolatile) put(&d, " volatile");
             if (ty.flags & kTypeRefLValue) put(&d, " &");
             if (ty.flags & kTypeRefRValue) put(&d, " &&");
-            if (brief == kPrintDebug && (ty.flags & kTypeVectorcall)) put(&d, " __attribute__((vectorcall))");
+            if ((brief == kPrintDebug || brief == kPrintTagged) && (ty.flags & kTypeVectorcall)) put(&d, " __attribute__((vectorcall))");
             if (brief >= 2 && (ty.flags & kTypeNoexcept)) put(&d, " noexcept");
             put_type(s, out, ty.a, text_of(&d), brief);
             return;
@@ -1151,7 +1164,7 @@ void put_type_inner(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
         case TypeKind::Record: put_record_name(s, out, ty.a, ty.d, true, brief); break;
         case TypeKind::Enum: {
             u32 def = enum_definition_in(s, ty.a, ty.d);
-            if (brief == 0) put(out, "enum ");
+            if (brief == 0 || brief == kPrintTagged) put(out, "enum ");
             put_qualified(s, out, def != 0 ? def : ty.a, ty.d, false, brief);
             break;
         }
@@ -1245,275 +1258,6 @@ void put_type_inner(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
         if (declarator.data[0] != '[') put(out, " ");
         put(out, declarator);
     }
-}
-
-// ---- cl.exe's names -------------------------------------------------------------------------
-//
-// A function's name in __FUNCTION__ as cl.exe writes it (tools/funcsig/funcsig.cpp is what it was read from):
-// "N::W<struct N::T>::operator +=". Two styles of a type: in a
-// parameter or a result, "const int *" and "void (__cdecl *)(int)"; among template arguments,
-// "const int*" and "void(__cdecl *)(int)". Nothing for what is not followed (false).
-
-bool cl_type(Sema* s, Buf* out, QualType t, Str declarator, bool in_args, u32 depth);
-bool cl_args(Sema* s, Buf* out, u32 inst, const TArg* args, u32 count, bool function, u32 depth);
-bool cl_scoped_name(Sema* s, Buf* out, u32 decl, u32 inst, u32 depth);
-
-const char* cl_builtin(Builtin b) {
-    switch (b) {
-        case Builtin::Bool: return "bool";
-        case Builtin::LongLong: return "__int64";
-        case Builtin::ULongLong: return "unsigned __int64";
-        case Builtin::NullPtr: return "nullptr";
-        case Builtin::Int128:
-        case Builtin::UInt128:
-        case Builtin::Float16:
-        case Builtin::Float128:
-        case Builtin::BFloat16: return nullptr;
-        default: return builtin_name(b);
-    }
-}
-
-// "(int,float,...)", "(void)".
-bool cl_parameters(Sema* s, Buf* out, const Type& fn, u32 depth) {
-    put(out, "(");
-    for (u32 i = 0; i < fn.c; ++i) {
-        if (i != 0) put(out, ",");
-        if (!cl_type(s, out, s->type_lists.data[fn.b + i], Str{}, false, depth)) return false;
-    }
-    if (fn.flags & kTypeVariadic) put(out, fn.c != 0 ? ",..." : "...");
-    else if (fn.c == 0) put(out, "void");
-    put(out, ")");
-    return true;
-}
-
-// What follows a function's parameters.
-void cl_function_qualifiers(Buf* out, u16 flags) {
-    if (flags & kTypeConst) put(out, " const");
-    if (flags & kTypeVolatile) put(out, " volatile");
-    if (flags & kTypeRefLValue) put(out, " &");
-    if (flags & kTypeRefRValue) put(out, " &&");
-    if (flags & kTypeNoexcept) put(out, " noexcept");
-}
-
-const char* cl_convention(u16 flags) { return (flags & kTypeVectorcall) ? "__vectorcall" : "__cdecl"; }
-
-// A type, around `declarator` ("*", "(__cdecl *)", "[3]" come from the levels outside).
-bool cl_type(Sema* s, Buf* out, QualType t, Str declarator, bool in_args, u32 depth) {
-    if (t == 0 || depth > 16) return false;
-    QualType c = canonical(s, t);
-    u32 quals = qt_quals(c);
-    const Type ty = type_of(s, c);
-    switch (ty.kind) {
-        case TypeKind::Pointer:
-        case TypeKind::LValueRef:
-        case TypeKind::RValueRef:
-        case TypeKind::MemberPointer: {
-            const Type to = canonical_type(s, ty.a);
-            Buf d = buf_new(s);
-            bool wrapped = to.kind == TypeKind::Function || to.kind == TypeKind::Array;
-            if (wrapped) put(&d, "(");
-            if (to.kind == TypeKind::Function) {
-                put(&d, cl_convention(to.flags));
-                put(&d, " ");
-            }
-            if (ty.kind == TypeKind::MemberPointer) {
-                const Type cls = canonical_type(s, ty.b);
-                if (cls.kind != TypeKind::Record || !cl_scoped_name(s, &d, cls.a, cls.d, depth + 1)) return false;
-                put(&d, "::* ");
-            } else {
-                put(&d, ty.kind == TypeKind::Pointer ? "*" : ty.kind == TypeKind::LValueRef ? "&" : "&&");
-            }
-            if (quals & kQualConst) put(&d, "const ");
-            if (quals & kQualVolatile) put(&d, "volatile ");
-            put(&d, declarator);
-            if (wrapped) put(&d, ")");
-            return cl_type(s, out, ty.a, text_of(&d), in_args, depth + 1);
-        }
-        case TypeKind::Array: {
-            if (ty.flags & (kTypeIncomplete | kTypeVariable)) return false;
-            Buf d = buf_new(s);
-            put(&d, declarator);
-            put(&d, "[");
-            put_u64(&d, ty.b);
-            put(&d, "]");
-            return cl_type(s, out, ty.a | quals, text_of(&d), in_args, depth + 1);
-        }
-        case TypeKind::Function: {
-            Buf d = buf_new(s);
-            put(&d, declarator);
-            if (!cl_parameters(s, &d, ty, depth + 1)) return false;
-            cl_function_qualifiers(&d, ty.flags);
-            Buf result = buf_new(s);
-            if (!cl_type(s, &result, ty.a, Str{}, in_args, depth + 1)) return false;
-            put(out, text_of(&result));
-            if (!in_args) put(out, " ");
-            put(out, text_of(&d));
-            return true;
-        }
-        default: break;
-    }
-    if (quals & kQualConst) put(out, "const ");
-    if (quals & kQualVolatile) put(out, "volatile ");
-    if (ty.kind == TypeKind::Builtin) {
-        const char* name = cl_builtin(ty.builtin);
-        if (name == nullptr) return false;
-        put(out, name);
-    } else if (ty.kind == TypeKind::Record) {
-        u32 named = keyword_decl(s, ty.a, ty.d);
-        put(out, class_keyword(s, named));
-        put(out, " ");
-        bool is_spec = ty.d != 0 && s->insts.data[ty.d].tmpl != 0 && s->p->decls.data[s->insts.data[ty.d].tmpl].target == ty.a;
-        if (!cl_scoped_name(s, out, is_spec ? ty.a : named, ty.d, depth + 1)) return false;
-    } else if (ty.kind == TypeKind::Enum) {
-        u32 def = enum_definition_in(s, ty.a, ty.d);
-        put(out, "enum ");
-        if (!cl_scoped_name(s, out, def != 0 ? def : ty.a, ty.d, depth + 1)) return false;
-    } else {
-        return false;
-    }
-    if (declarator.len != 0) {
-        // "const int *const ", "int (&)[3]", and among template arguments "const int*".
-        if (!in_args && declarator.data[0] != '[') put(out, " ");
-        put(out, declarator);
-    }
-    return true;
-}
-
-// A template argument that is a value: a number in hexadecimal, "true", an enumerator.
-// `declared`: its parameter's type, for an argument that does not say its own.
-bool cl_value(Sema* s, Buf* out, TArg arg, QualType declared) {
-    if (arg.type == 0) arg.type = declared;
-    const Type c = arg.type != 0 ? canonical_type(s, arg.type) : Type{};
-    if (arg.reserved & kArgFunction) return false;
-    if (c.kind == TypeKind::Enum) {
-        Buf name = buf_new(s);
-        put_value(s, &name, arg, 0);
-        if (name.len == 0 || (name.data[0] >= '0' && name.data[0] <= '9') || name.data[0] == '-') return false;
-        put(out, text_of(&name));
-        return true;
-    }
-    if (c.kind != TypeKind::Builtin) return false;
-    if (c.builtin == Builtin::Bool) {
-        put(out, arg.value != 0 ? "true" : "false");
-        return true;
-    }
-    u64 value = arg.value;
-    if (c.builtin == Builtin::Char || c.builtin == Builtin::SChar || c.builtin == Builtin::UChar) value &= 0xff;
-    char text[24];
-    std::snprintf(text, sizeof(text), "0x%llx", static_cast<unsigned long long>(value));
-    put(out, text);
-    return true;
-}
-
-bool cl_arg(Sema* s, Buf* out, const TArg& arg, QualType declared, u32 depth, bool* first) {
-    if (arg.kind == ArgKind::Pack) {
-        // (An empty pack after other arguments leaves its comma: "pack_values<int,>".)
-        if (pack_count(arg) == 0 && !*first) put(out, ",");
-        for (u32 i = 0; i < pack_count(arg); ++i) {
-            if (!cl_arg(s, out, s->targs.data[pack_first(arg) + i], declared, depth, first)) return false;
-        }
-        return true;
-    }
-    if (!*first) put(out, ",");
-    *first = false;
-    if (arg.kind == ArgKind::Type) return cl_type(s, out, arg.type, Str{}, true, depth);
-    if (arg.kind == ArgKind::Value) return cl_value(s, out, arg, declared);
-    if (arg.kind == ArgKind::Template) {
-        u32 tmpl = static_cast<u32>(arg.value);
-        const Decl& td = s->p->decls.data[tmpl];
-        if (td.kind == DeclKind::TemplateTemplateParam || td.target == 0) return false;
-        put(out, class_keyword(s, td.target));
-        put(out, " ");
-        return cl_scoped_name(s, out, td.target, static_cast<u32>(arg.value >> 32), depth + 1);
-    }
-    return false;
-}
-
-// "<int,struct S>". A class's list that ends in another's closes "> >"; a function's does not.
-bool cl_args(Sema* s, Buf* out, u32 inst, const TArg* args, u32 count, bool function, u32 depth) {
-    u32 params[16];  // plain-data-ok: template_params fills `named`
-    u32 named = template_params(s, s->insts.data[inst].tmpl, params, 16);
-    put(out, "<");
-    bool first = true;
-    for (u32 i = 0; i < count; ++i) {
-        QualType declared = i < named && s->p->decls.data[params[i]].kind == DeclKind::TemplateValueParam ? decl_type(s, params[i], inst) : 0;
-        if (!cl_arg(s, out, args[i], declared, depth, &first)) return false;
-    }
-    put(out, !function && out->len > 0 && out->data[out->len - 1] == '>' ? " >" : ">");
-    return true;
-}
-
-// A class's or enum's name with the scopes around it, a specialization's with its arguments:
-// "N::W<struct S>", "`anonymous-namespace'::Hidden".
-bool cl_scoped_name(Sema* s, Buf* out, u32 decl, u32 inst, u32 depth) {
-    const Parser* p = s->p;
-    if (depth > 16) return false;
-    NamePart parts[32];  // plain-data-ok: filled below up to `count`
-    u32 count = 0;
-    u32 self_inst = 0;
-    u32 around = inst;
-    u32 start = decl;
-    if (inst != 0) {
-        const Inst& in = s->insts.data[inst];
-        if (in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::ClassTemplate && (p->decls.data[in.tmpl].target == decl || in.tmpl == decl)) {
-            self_inst = inst;
-            around = in.parent;
-            start = in.tmpl;
-        }
-    }
-    for (u32 sc = p->decls.data[start].scope; sc > 1;) {
-        const Scope& scope = p->scopes.data[sc];
-        if (scope.kind == ScopeKind::Redirect || scope.kind == ScopeKind::TemplateParams) {
-            sc = scope.parent;
-            continue;
-        }
-        if (scope.kind == ScopeKind::Function || scope.kind == ScopeKind::Block || count == 32) return false;
-        u32 owner = scope.owner;
-        if (scope.kind == ScopeKind::Namespace) {
-            parts[count++] = NamePart{owner, 0};
-            sc = scope.parent;
-            continue;
-        }
-        if (scope.kind == ScopeKind::Class) {
-            const Decl& c = p->decls.data[owner];
-            u32 spec = (c.flags & (kDeclTemplated | kDeclSpecialization)) ? inst_of_pattern(s, owner, around) : 0;
-            if (spec != 0) {
-                const Inst& in = s->insts.data[spec];
-                parts[count++] = NamePart{p->decls.data[in.tmpl].target, spec};
-                around = in.parent;
-                sc = p->decls.data[in.tmpl].scope;
-                continue;
-            }
-            if ((c.flags & kDeclTemplated) || c.name == 0 || c.name >= kNameSpecial) return false;
-            parts[count++] = NamePart{owner, 0};
-            sc = c.scope;
-            continue;
-        }
-        sc = scope.parent;
-    }
-    for (u32 i = count; i-- > 0;) {
-        const Decl& part = p->decls.data[parts[i].decl];
-        if (part.kind == DeclKind::Namespace && (part.name == kNameAnonNamespace || part.name == 0)) {
-            put(out, "`anonymous-namespace'");
-        } else if (part.name != 0 && part.name < kNameSpecial) {
-            put(out, ident_text(s, part.name));
-            if (parts[i].inst != 0) {
-                const Inst& in = s->insts.data[parts[i].inst];
-                if ((in.flags & (kInstDependent | kInstRaw)) || !cl_args(s, out, parts[i].inst, s->targs.data + in.first_arg, in.arg_count, false, depth + 1)) return false;
-            }
-        } else {
-            return false;
-        }
-        put(out, "::");
-    }
-    const Decl& d = p->decls.data[decl];
-    if (d.name == 0 || d.name >= kNameSpecial) return false;
-    put(out, ident_text(s, d.name));
-    if (self_inst != 0) {
-        const Inst& in = s->insts.data[self_inst];
-        if ((in.flags & (kInstDependent | kInstRaw)) || !cl_args(s, out, self_inst, s->targs.data + in.first_arg, in.arg_count, false, depth + 1)) return false;
-    }
-    return true;
 }
 
 // ---- layouts --------------------------------------------------------------------------------
@@ -1728,140 +1472,28 @@ void sema_print_type(Sema* s, QualType t, Arena* out) {
     temp_end(temp);
 }
 
-// What was written into `out`, on `arena`: nothing else is left there, so a caller can join texts.
-static Str pushed_text(const Buf& out, bool ok, Arena* arena) {
-    if (!ok || out.len >= out.cap) return Str{};
-    char* at = static_cast<char*>(arena_push(arena, out.len, 1));
-    std::memcpy(at, out.data, out.len);
-    return Str{at, out.len};
-}
-
-Str cl_class_text(Sema* s, u32 spec, Arena* arena) {
-    char text[1024];  // plain-data-ok: filled up to `out.len`
-    Buf out = {};
-    out.data = text;
-    out.cap = sizeof(text);
-    // (Its own working text on the scratch arena goes first: `arena` may be that one.)
-    Temp temp = temp_begin(&s->scratch);
-    const bool ok = cl_scoped_name(s, &out, s->p->decls.data[s->insts.data[spec].tmpl].target, spec, 0);
-    temp_end(temp);
-    return pushed_text(out, ok, arena);
-}
-
-Str cl_type_text(Sema* s, QualType type, Arena* arena) {
-    char text[1024];  // plain-data-ok: filled up to `out.len`
-    Buf out = {};
-    out.data = text;
-    out.cap = sizeof(text);
-    Temp temp = temp_begin(&s->scratch);
-    const bool ok = cl_type(s, &out, type, Str{}, false, 0);
-    temp_end(temp);
-    return pushed_text(out, ok, arena);
-}
-
-// __FUNCTION__ in function `fn` of instance `inst` (0: no template's), as cl.exe writes it.
-// Empty for a function this does not follow: a lambda's, one declared in a function, a member of
-// a class template's partial specialization.
 Str cl_function_full_name(Sema* s, u32 fn, u32 inst, Arena* arena) {
-    const Parser* p = s->p;
     if (fn == 0) return Str{};
-    const Decl& d = p->decls.data[fn];
+    const Decl& d = s->p->decls.data[fn];
     if (d.kind != DeclKind::Function || d.name == 0 || (d.flags & kDeclLambda)) return Str{};
-    if (member_of_local_class(s, fn)) return local_member_function_text(s, fn, inst, FunctionText::Name, arena);
-    if (d.flags & kDeclLocal) return Str{};
-    QualType type = decl_type(s, fn, inst);
-    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-    if (ft.kind != TypeKind::Function) return Str{};
-    Temp temp = temp_begin(&s->scratch);
-    Buf name = buf_new(s);
-    bool ok = true;
-    bool structor = d.name == kNameConstructor || d.name == kNameDestructor;
-    // The function's own instance, where it is a template's: its arguments follow its name.
-    const Inst* own = nullptr;
-    u32 around = inst;
-    if (inst != 0) {
-        const Inst& in = s->insts.data[inst];
-        if (in.tmpl != 0 && p->decls.data[in.tmpl].kind == DeclKind::FunctionTemplate) {
-            if (in.flags & (kInstDependent | kInstRaw)) ok = false;
-            own = &in;
-            around = in.parent;
-        }
-    }
-    // The scopes around it: a class as a type's name is written, and namespaces.
-    u32 scope = own != nullptr ? p->decls.data[own->tmpl].scope : d.scope;
-    while (scope > 1 && (p->scopes.data[scope].kind == ScopeKind::TemplateParams || p->scopes.data[scope].kind == ScopeKind::Redirect)) scope = p->scopes.data[scope].parent;
-    if (ok && scope > 1) {
-        const Scope& sc = p->scopes.data[scope];
-        if (sc.kind == ScopeKind::Class) {
-            const Decl& c = p->decls.data[sc.owner];
-            u32 spec = (c.flags & (kDeclTemplated | kDeclSpecialization)) ? inst_of_pattern(s, sc.owner, around) : 0;
-            if (spec != 0) {
-                ok = cl_scoped_name(s, &name, p->decls.data[s->insts.data[spec].tmpl].target, spec, 0);
-            } else {
-                ok = !(c.flags & kDeclTemplated) && cl_scoped_name(s, &name, sc.owner, 0, 0);
-            }
-            put(&name, "::");
-        } else if (sc.kind == ScopeKind::Namespace) {
-            u32 chain[32] = {};
-            u32 count = 0;
-            for (u32 n = scope; n > 1 && ok; n = p->scopes.data[n].parent) {
-                if (p->scopes.data[n].kind != ScopeKind::Namespace) continue;
-                if (count == 32) ok = false;
-                else chain[count++] = p->scopes.data[n].owner;
-            }
-            for (u32 i = count; i-- > 0;) {
-                const Decl& ns = p->decls.data[chain[i]];
-                put(&name, ns.name == 0 || ns.name == kNameAnonNamespace ? str_lit("`anonymous-namespace'") : ident_text(s, ns.name));
-                put(&name, "::");
-            }
-        } else {
-            ok = false;
-        }
-    }
-    bool conversion = d.name == kNameConversion;
-    if (structor) {
-        u32 sc = p->scopes.data[scope].kind == ScopeKind::Class ? p->scopes.data[scope].owner : 0;
-        if (d.name == kNameDestructor) put(&name, "~");
-        if (sc != 0 && p->decls.data[sc].name != 0 && p->decls.data[sc].name < kNameSpecial) put(&name, ident_text(s, p->decls.data[sc].name));
-        else ok = false;
-    } else if (conversion) {
-        put(&name, "operator ");
-        ok = ok && cl_type(s, &name, conversion_target(s, fn, inst), Str{}, false, 0);
-    } else if (d.name >= kNameSpecial) {
-        const char* text = d.name == kNameOperatorCall        ? "()"
-                           : d.name == kNameOperatorSubscript ? "[]"
-                           : d.name == kNameOperatorNew       ? "new"
-                           : d.name == kNameOperatorDelete    ? "delete"
-                           : d.name >= kNameOperatorTok && d.name < kNameOperatorTok + static_cast<u32>(Tok::Count) ? operator_spelling(static_cast<Tok>(d.name - kNameOperatorTok))
-                                                                                                                   : nullptr;
-        if (text != nullptr) {
-            put(&name, "operator ");
-            put(&name, text[0] == ' ' ? text + 1 : text);
-        } else {
-            ok = false;
-        }
-    } else {
-        put(&name, ident_text(s, d.name));
-    }
-    Str result = {};
-    ok = ok && name.len < name.cap;
-    u32 len = name.len;
-    const char* data = name.data;
-    // (The text is on the scratch arena, which `arena` may be: then it is copied above what was
-    // built, and all of it is the caller's to release.)
-    if (ok) {
-        char* at = static_cast<char*>(arena_push(arena, len, 1));
-        std::memcpy(at, data, len);
-        result = Str{at, len};
-    }
-    if (!ok || arena != &s->scratch) temp_end(temp);
-    return result;
+    if ((d.flags & kDeclLocal) && !member_of_local_class(s, fn)) return Str{};
+    return local_member_function_text(s, fn, inst, FunctionText::Name, arena);
 }
 
 u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap) {
     Temp temp = temp_begin(&s->scratch);
     Buf b = buf_new(s);
     put_type(s, &b, t, Str{}, 2);
+    u32 len = b.len < cap ? b.len : cap;
+    std::memcpy(out, b.data, len);
+    temp_end(temp);
+    return len;
+}
+
+u32 sema_print_type_tagged(Sema* s, QualType t, char* out, u32 cap) {
+    Temp temp = temp_begin(&s->scratch);
+    Buf b = buf_new(s);
+    put_type(s, &b, t, Str{}, kPrintTagged);
     u32 len = b.len < cap ? b.len : cap;
     std::memcpy(out, b.data, len);
     temp_end(temp);

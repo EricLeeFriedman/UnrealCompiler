@@ -16,11 +16,14 @@ def main():
     failed = 0
     names = sorted(n for n in os.listdir(cases) if n.endswith((".cpp", ".cxx", ".c")))
     with tempfile.TemporaryDirectory() as folder:
-        open(os.path.join(folder, "pre.h"), "w").close()
         for name in names:
             path = os.path.join(cases, name)
             lines = open(path, encoding="utf-8").read().split("\n")
             expected = {i + 1 for i, l in enumerate(lines) if "// error" in l}
+            # "// predefines: #define X 1" as the first line: the macros the case is read with.
+            predefines = lines[0][len("// predefines:"):].strip() + "\n" if lines[0].startswith("// predefines:") else ""
+            with open(os.path.join(folder, "pre.h"), "w") as f:
+                f.write(predefines)
             job = os.path.join(folder, "job.txt")
             with open(job, "w") as f:
                 f.write(f"cwd {cases}\nmain {name}\npredefines {os.path.join(folder, 'pre.h')}\ndate Jan  1 2026\ntime 00:00:00\npack 8\n")

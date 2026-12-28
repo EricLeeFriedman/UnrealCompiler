@@ -96,18 +96,11 @@ L0:
   store ptr @"??_7E@@6B@", ptr %v112, align 8
   %t0 = getelementptr inbounds i8, ptr %v112, i64 8
   %t1 = call ptr @"??0Variant@@QEAA@XZ"(ptr %t0)
-  %t2 = load ptr, ptr %v112, align 8
-  %t3 = getelementptr inbounds ptr, ptr %t2, i64 0
-  %t4 = load ptr, ptr %t3, align 8
-  call void %t4(ptr %v112, ptr sret([8 x i8]) align 8 %m0)
-  %t5 = load i64, ptr %m0, align 8
-  %t6 = trunc i64 %t5 to i32
-  ret i32 %t6
+  call void @"?args@E@@UEAA?AV?$vector@UVariant@@U?$allocator@UVariant@@@std@@@std@@XZ"(ptr %v112, ptr sret([8 x i8]) align 8 %m0)
+  %t2 = load i64, ptr %m0, align 8
+  %t3 = trunc i64 %t2 to i32
+  ret i32 %t3
 }
-
-@"??_7E@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?args@E@@UEAA?AV?$vector@UVariant@@U?$allocator@UVariant@@@std@@@std@@XZ"], comdat, align 8
-
-$"??_7E@@6B@" = comdat any
 
 define linkonce_odr dso_local void @"?args@E@@UEAA?AV?$vector@UVariant@@U?$allocator@UVariant@@@std@@@std@@XZ"(ptr %this, ptr sret([8 x i8]) align 8 %ret) comdat {
 L0:
@@ -180,6 +173,10 @@ L0:
 }
 
 $"?size@?$initializer_list@UVariant@@@std@@QEBA_KXZ" = comdat any
+
+@"??_7E@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?args@E@@UEAA?AV?$vector@UVariant@@U?$allocator@UVariant@@@std@@@std@@XZ"], comdat, align 8
+
+$"??_7E@@6B@" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

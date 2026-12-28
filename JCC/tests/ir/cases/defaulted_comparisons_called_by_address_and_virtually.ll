@@ -45,19 +45,16 @@ L0:
   %t16 = zext i1 %t15 to i32
   %t17 = mul nsw i32 %t16, 8
   %t18 = add nsw i32 %t13, %t17
-  %t19 = load ptr, ptr %v35, align 8
-  %t20 = getelementptr inbounds ptr, ptr %t19, i64 0
-  %t21 = load ptr, ptr %t20, align 8
-  %t22 = call zeroext i1 %t21(ptr %v35, ptr %v35)
-  %t23 = zext i1 %t22 to i32
-  %t24 = mul nsw i32 %t23, 16
-  %t25 = add nsw i32 %t18, %t24
-  %t26 = load ptr, ptr %v41, align 8
-  %t27 = call zeroext i1 %t26(ptr %v38, ptr %v39)
-  %t28 = zext i1 %t27 to i32
-  %t29 = mul nsw i32 %t28, 32
-  %t30 = add nsw i32 %t25, %t29
-  ret i32 %t30
+  %t19 = call zeroext i1 @"??8V@@UEBA_NAEBU0@@Z"(ptr %v35, ptr %v35)
+  %t20 = zext i1 %t19 to i32
+  %t21 = mul nsw i32 %t20, 16
+  %t22 = add nsw i32 %t18, %t21
+  %t23 = load ptr, ptr %v41, align 8
+  %t24 = call zeroext i1 %t23(ptr %v38, ptr %v39)
+  %t25 = zext i1 %t24 to i32
+  %t26 = mul nsw i32 %t25, 32
+  %t27 = add nsw i32 %t22, %t26
+  ret i32 %t27
 }
 
 define linkonce_odr dso_local zeroext i1 @"??8A@@QEBA_NAEBU0@@Z"(ptr %this, ptr %a0) comdat {
@@ -114,10 +111,6 @@ L0:
 
 $"??ML@@QEBA_NAEBU0@@Z" = comdat any
 
-@"??_7V@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"??8V@@UEBA_NAEBU0@@Z"], comdat, align 8
-
-$"??_7V@@6B@" = comdat any
-
 define linkonce_odr dso_local zeroext i1 @"??8V@@UEBA_NAEBU0@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -139,6 +132,10 @@ L1:
 }
 
 $"??8V@@UEBA_NAEBU0@@Z" = comdat any
+
+@"??_7V@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"??8V@@UEBA_NAEBU0@@Z"], comdat, align 8
+
+$"??_7V@@6B@" = comdat any
 
 $"??_9V@@$BA@AA" = comdat any
 

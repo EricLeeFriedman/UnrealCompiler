@@ -1,0 +1,16 @@
+// __FUNCTION__ says "virtual" of an overrider defined outside its class template, in a partial specialization, in a
+// class nested in one, and in a local class of a function template. run() hashes the names clang-cl gives.
+int hash(const char* s) { unsigned h = 0; while (*s) h = h * 31 + static_cast<unsigned char>(*s++); return static_cast<int>(h % 100003); }
+struct B { virtual int v() { return hash(__FUNCTION__); } };
+struct Z { int v() { return 0; } };
+template <class T> struct O : T { int v(); };
+template <class T> int O<T>::v() { return hash(__FUNCTION__) + hash(__PRETTY_FUNCTION__); }
+template <class T> struct O<T*> : B { int v(); int n(); };
+template <class T> int O<T*>::v() { return hash(__FUNCTION__); }
+template <class T> int O<T*>::n() { return hash(__FUNCTION__); }
+template <class T> struct A { struct In : T { int v() { return hash(__FUNCTION__); } }; };
+template <class T> int local() { struct L : T { int v() { return hash(__FUNCTION__); } int n() { return hash(__FUNCTION__); } }; L l; return l.v() + 3 * l.n(); }
+int run() {
+    O<B> a; O<Z> b; O<int*> c; A<B>::In d; A<Z>::In e;
+    return a.v() + 3 * b.v() + 5 * c.v() + 7 * c.n() + 11 * d.v() + 13 * e.v() + local<B>() + 17 * local<Z>();
+}

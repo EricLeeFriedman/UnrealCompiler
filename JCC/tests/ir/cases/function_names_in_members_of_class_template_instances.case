@@ -1,6 +1,5 @@
-// cl.exe's spellings differ from clang's, so run() only asks that there is one; the strings
-// themselves are in the module beside this case.
-int hash(const char* s) { return s[0] != 0; }
+// run() hashes each name: it is clang-cl's.
+int hash(const char* s) { unsigned h = 0; while (*s) h = h * 31 + static_cast<unsigned char>(*s++); return static_cast<int>(h % 100003); }
 namespace gte {
 template <class R> struct Fit {
   const char* a;

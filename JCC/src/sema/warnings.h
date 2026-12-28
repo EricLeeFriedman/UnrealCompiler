@@ -151,11 +151,12 @@ enum : u64 {
     kMoreSpecializationStorage = u64{1} << 38,   // "template <> static void f<int>()"
     kMoreWritableStrings = u64{1} << 39,         // "char* p = \"x\";"
     kMoreMainReturnType = u64{1} << 40,          // C's "void main(void)"
-
     kMoreWarningDirective = u64{1} << 41,        // "#warning x" (the preprocessor's)
     kMorePragmaMessage = u64{1} << 42,           // "#pragma message("x")", which "-Werror" makes no error
     kMoreNamespaceQualification = u64{1} << 43,  // "void N::g();" in N
     kMoreMissingDesignated = u64{1} << 44,       // "{.a = 1}" of a struct with more members
+    kMoreImplicitFunctionOff = u64{1} << 45,     // -Wno-implicit-function-declaration: C's call of an undeclared function is not an error
+    kMoreFunctionPointerOff = u64{1} << 46,      // -Wno-incompatible-function-pointer-types: nor is C's function pointer of another type
 
     kMoreClangDefault = kMoreNamespaceQualification | kMoreWarningDirective | kMorePragmaMessage | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses | kMoreReorderInitList | kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion |
                         kMoreConstantLogicalOperand | kMoreExceptions | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreUnknownAttributes | kMorePureCall | kMoreNullDereference |
@@ -207,8 +208,13 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
     Str name = {flag.data + 2, flag.len - 2};
     const bool off = name.len > 3 && name.data[0] == 'n' && name.data[1] == 'o' && name.data[2] == '-';
     if (off) name = Str{name.data + 3, name.len - 3};
+    // (The errors that are on without a flag: "no-" or "no-error=" turns one off.)
+    Str error = name;
+    if (off && error.len > 6 && str_eq(Str{error.data, 6}, str_lit("error="))) error = Str{error.data + 6, error.len - 6};
+    if (str_eq(error, str_lit("implicit-function-declaration")) || str_eq(error, str_lit("implicit"))) return off ? (more | kMoreImplicitFunctionOff) : (more & ~u64{kMoreImplicitFunctionOff});
+    if (str_eq(error, str_lit("incompatible-function-pointer-types")) || str_eq(error, str_lit("incompatible-pointer-types"))) return off ? (more | kMoreFunctionPointerOff) : (more & ~u64{kMoreFunctionPointerOff});
     // (Turned on, these two bring what clang has on anyway too; off, only what is in clang's group.)
-    if (off && str_eq(name, str_lit("all"))) return more & ~u64{kMoreMost | kMoreLogicalOpParentheses | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses};
+    if (off && str_eq(name, str_lit("all"))) return (more | kMoreImplicitFunctionOff) & ~u64{kMoreMost | kMoreLogicalOpParentheses | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses};
     if (off && str_eq(name, str_lit("extra"))) return more & ~u64{kMoreMissingFieldInitializers | kMoreMissingDesignated};
     for (const Named& n : kNamed) {
         if (str_eq(name, str_from_cstr(n.name))) return off ? (more & ~n.bits) : (more | n.bits);

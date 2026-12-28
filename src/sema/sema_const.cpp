@@ -510,6 +510,19 @@ static bool runtime_alone(Sema* s, u32 node, Env env) {
     return name.len != 0 && name.data[0] != '_' && !pp_in_system_header(p->pp, p->toks.data[f.tok].loc, &near);
 }
 
+// Whether variable `decl` is declared constexpr or constinit, here or before: "constexpr float pi = 3.14; extern const float pi;".
+static bool declared_constant(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const u32 scope = p->decls.data[decl].scope;
+    for (u32 one = decl, steps = 0; one != 0 && steps < 64; one = p->decls.data[one].prev_named, ++steps) {
+        const DeclSyntax* ox = p->decls.data[one].scope == scope ? syntax_or_null(s, one) : nullptr;
+        for (u32 t = ox != nullptr ? ox->spec_first : 0; ox != nullptr && t < ox->spec_end; ++t) {
+            if (kw_at(s, t) == Kw::constexpr_ || kw_at(s, t) == Kw::constinit_) return true;
+        }
+    }
+    return false;
+}
+
 // Whether `decl` is a variable that is neither const nor constexpr nor a reference: no constant
 // expression reads it. A variable of a namespace or a static member; and, where nothing is being
 // called (`outside`), a local or a parameter of the function the expression is written in.
@@ -523,13 +536,7 @@ static bool never_readable(Sema* s, u32 decl, u32 inst, bool outside, u32 depth)
     if (local && !outside) return false;
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr) return false;
-    // ("constexpr float pi = 3.14; extern const float pi;": constexpr from the declaration before.)
-    for (u32 one = decl, steps = 0; one != 0 && steps < 64; one = p->decls.data[one].prev_named, ++steps) {
-        const DeclSyntax* ox = p->decls.data[one].scope == d.scope ? syntax_or_null(s, one) : nullptr;
-        for (u32 t = ox != nullptr ? ox->spec_first : 0; ox != nullptr && t < ox->spec_end; ++t) {
-            if (kw_at(s, t) == Kw::constexpr_ || kw_at(s, t) == Kw::constinit_) return false;
-        }
-    }
+    if (declared_constant(s, decl)) return false;
     QualType type = decl_type(s, decl, inst);
     if (type == 0 || is_unresolved(s, type)) return false;
     const Type c = canonical_type(s, type);
@@ -16340,37 +16347,48 @@ static QualType known_type(Sema* s, u32 node, Env env) {
     return invalid || is_unresolved(s, type) ? 0 : type;
 }
 
-// Whether the lvalue at `node` is in a variable that lives only while its function runs, or while its thread does: whose address is no
-// constant. (Followed through members and elements of arrays, not through references or pointers.)
-static bool in_passing_variable(Sema* s, u32 node, Env env, u32 depth) {
+static bool refers(const Sema* s, QualType type) {
+    const TypeKind kind = canonical_type(s, type).kind;
+    return kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
+}
+
+// The variable or parameter that the lvalue at `node` is a part of, followed through members and elements of arrays, not through references or pointers; else 0.
+static u32 variable_around(Sema* s, u32 node, Env env, u32 depth) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
-    if (depth > 16) return false;
-    if (n.kind == NodeKind::Paren && n.first != 0) return in_passing_variable(s, n.first, env, depth + 1);
+    if (depth > 16) return 0;
+    if (n.kind == NodeKind::Paren && n.first != 0) return variable_around(s, n.first, env, depth + 1);
     if (n.kind == NodeKind::Subscript && n.first != 0) {
         const QualType whole = known_type(s, n.first, env);
-        return whole != 0 && canonical_type(s, whole).kind == TypeKind::Array && in_passing_variable(s, n.first, env, depth + 1);
+        return whole != 0 && canonical_type(s, whole).kind == TypeKind::Array ? variable_around(s, n.first, env, depth + 1) : 0;
     }
-    const auto direct = [&](QualType type) {
-        if (type == 0 || is_unresolved(s, type)) return false;
-        const TypeKind kind = canonical_type(s, type).kind;
-        return kind != TypeKind::LValueRef && kind != TypeKind::RValueRef;
-    };
     if (n.kind == NodeKind::Member && n.first != 0) {
         const QualType whole = n.op != static_cast<u16>(Tok::Arrow) ? known_type(s, n.first, env) : 0;
         const PpToken& name = tok_at(s, n.tok);
-        if (whole == 0 || canonical_type(s, whole).kind != TypeKind::Record || name.kind != Tok::Identifier || name.reserved != 0) return false;
+        if (whole == 0 || canonical_type(s, whole).kind != TypeKind::Record || name.kind != Tok::Identifier || name.reserved != 0) return 0;
         const Type c = canonical_type(s, whole);
         u32 field = 0;
         u32 inst = 0;
         Why why = Why::None;
-        return lookup_in_class(s, c.a, c.d, name.ident, &field, &inst, &why, 0) == Found::Yes && p->decls.data[field].kind == DeclKind::Field && direct(decl_type(s, field, inst)) && in_passing_variable(s, n.first, env, depth + 1);
+        if (lookup_in_class(s, c.a, c.d, name.ident, &field, &inst, &why, 0) != Found::Yes || p->decls.data[field].kind != DeclKind::Field) return 0;
+        const QualType type = decl_type(s, field, inst);
+        return type != 0 && !is_unresolved(s, type) && !refers(s, type) ? variable_around(s, n.first, env, depth + 1) : 0;
     }
-    if (n.kind != NodeKind::Name || n.ref == 0) return false;
+    if (n.kind != NodeKind::Name || n.ref == 0) return 0;
     const Decl& d = p->decls.data[n.ref];
-    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclPack)) || !direct(decl_type(s, n.ref, 0))) return false;
-    if (d.kind == DeclKind::Param || has_specifier(s, n.ref, Kw::thread_local_)) return true;
-    return (d.flags & kDeclLocal) && !has_specifier(s, n.ref, Kw::static_) && !has_specifier(s, n.ref, Kw::extern_);
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclPack))) return 0;
+    const QualType type = decl_type(s, n.ref, 0);
+    return type != 0 && !is_unresolved(s, type) ? n.ref : 0;
+}
+
+// Whether the lvalue at `node` is in a variable that lives only while its function runs, or while its thread does: whose address is no
+// constant.
+static bool in_passing_variable(Sema* s, u32 node, Env env, u32 depth) {
+    const u32 variable = variable_around(s, node, env, depth);
+    if (variable == 0 || refers(s, decl_type(s, variable, 0))) return false;
+    const Decl& d = s->p->decls.data[variable];
+    if (d.kind == DeclKind::Param || has_specifier(s, variable, Kw::thread_local_)) return true;
+    return (d.flags & kDeclLocal) && !has_specifier(s, variable, Kw::static_) && !has_specifier(s, variable, Kw::extern_);
 }
 
 // Whether the pointer at `node` is into such a variable: "&n", "a", "a + 1", "&a[1]".
@@ -16387,6 +16405,61 @@ static bool to_passing_variable(Sema* s, u32 node, Env env, u32 depth) {
     if (n.kind != NodeKind::Name && n.kind != NodeKind::Subscript && n.kind != NodeKind::Member) return false;
     const QualType type = known_type(s, node, env);
     return type != 0 && canonical_type(s, type).kind == TypeKind::Array && in_passing_variable(s, node, env, depth + 1);
+}
+
+// Whether what `variable` holds, an object or an array or a reference to one, is read by no constant expression: one that is not constexpr, const or not.
+static bool holds_no_constants(Sema* s, u32 variable) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[variable];
+    if (refers(s, decl_type(s, variable, 0))) return d.kind == DeclKind::Param;  // (another may name a constexpr variable)
+    if (d.kind == DeclKind::Param) return true;
+    // (A static member's definition may be the one that says constexpr.)
+    if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.init == 0) return false;
+    return !declared_constant(s, variable);
+}
+
+bool reads_runtime_object(Sema* s, u32 node, Env env, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32 || p->lang_c) return false;
+    const Node& n = p->nodes.data[node];
+    const auto number = [&](u32 at) {
+        const QualType type = known_type(s, at, env);
+        const TypeKind kind = type != 0 ? canonical_type(s, type).kind : TypeKind::None;
+        return kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer;
+    };
+    if (n.kind == NodeKind::Paren || ((n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) && n.first == n.last)) return reads_runtime_object(s, n.first, env, depth + 1);
+    if (n.kind == NodeKind::Member || n.kind == NodeKind::Subscript) {
+        const u32 variable = variable_around(s, node, env, 0);
+        return variable != 0 && holds_no_constants(s, variable) && number(node);
+    }
+    if (n.kind == NodeKind::Name) {
+        // (A pointer that is const but not constexpr. never_readable has the numbers.)
+        const u32 variable = variable_around(s, node, env, 0);
+        const QualType type = variable != 0 ? decl_type(s, variable, 0) : 0;
+        return type != 0 && canonical_type(s, type).kind == TypeKind::Pointer && holds_no_constants(s, variable);
+    }
+    if (n.kind == NodeKind::Unary && n.first != 0) {
+        const Tok op = static_cast<Tok>(n.op);
+        if (op == Tok::Star) {
+            // ("*a" and "*(a + 2)" of an array.)
+            u32 pointer = n.first;
+            while (p->nodes.data[pointer].kind == NodeKind::Paren && p->nodes.data[pointer].first != 0) pointer = p->nodes.data[pointer].first;
+            if (const Node& sum = p->nodes.data[pointer]; sum.kind == NodeKind::Binary && static_cast<Tok>(sum.op) == Tok::Plus) pointer = sum.first;
+            const QualType whole = known_type(s, pointer, env);
+            if (whole == 0 || canonical_type(s, whole).kind != TypeKind::Array) return false;
+            const u32 variable = variable_around(s, pointer, env, 0);
+            return variable != 0 && holds_no_constants(s, variable) && number(node);
+        }
+        return (op == Tok::Plus || op == Tok::Minus || op == Tok::Tilde || op == Tok::Exclaim) && number(n.first) && reads_runtime_object(s, n.first, env, depth + 1);
+    }
+    if (n.kind == NodeKind::Binary && n.first != 0) {
+        const Tok op = static_cast<Tok>(n.op);
+        const u32 right = p->nodes.data[n.first].next;
+        if (op == Tok::Comma || op == Tok::PeriodStar || op == Tok::ArrowStar || !number(n.first) || right == 0 || !number(right)) return false;
+        // (Not the second operand of "&&" or "||", which may not be reached.)
+        return reads_runtime_object(s, n.first, env, depth + 1) || (op != Tok::AmpAmp && op != Tok::PipePipe && reads_runtime_object(s, right, env, depth + 1));
+    }
+    return false;
 }
 
 bool never_constant_initializer(Sema* s, u32 node, Env env, bool pointer) {

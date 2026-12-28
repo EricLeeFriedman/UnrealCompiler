@@ -17330,7 +17330,7 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         if (type == 0 || is_unresolved(s, type)) return;
         const Type c = canonical_type(s, type);
         bool had = false;
-        if ((c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) && (never_constant_node(s, d.init, Env{0, decl}, 0, &had) || calls_runtime_function(s, d.init, Env{0, decl}, 0) ||
+        if ((c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) && (never_constant_node(s, d.init, Env{0, decl}, 0, &had) || reads_runtime_object(s, d.init, Env{0, decl}) || calls_runtime_function(s, d.init, Env{0, decl}, 0) ||
              ((!had || c.kind == TypeKind::Pointer) && never_constant_initializer(s, d.init, Env{0, decl}, c.kind == TypeKind::Pointer)))) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstinitNotConstant);
         }
@@ -17364,7 +17364,7 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         return;
     }
     bool had = false;
-    if (!p->lang_c && never_constant_node(s, d.init, Env{0, decl}, 0, &had)) {
+    if (!p->lang_c && (never_constant_node(s, d.init, Env{0, decl}, 0, &had) || reads_runtime_object(s, d.init, Env{0, decl}))) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
@@ -33456,7 +33456,7 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
                 // (Its values, "case n:" of a variable that is not constant.)
                 for (u32 value = switches != 0 && c->function != 0 && n.kind == NodeKind::Case ? n.first : 0; value != 0; value = p->nodes.data[value].next) {
                     if (value != n.first && n.op != 1) break;
-                    if (never_constant_node(c->s, value, Env{0, c->function})) sema_report(c->s, first_token(p, value, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+                    if (never_constant_node(c->s, value, Env{0, c->function}) || reads_runtime_object(c->s, value, Env{0, c->function})) sema_report(c->s, first_token(p, value, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
                 }
                 break;
             case NodeKind::Label: {
@@ -36203,7 +36203,7 @@ static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note,
     type_operands(t, note.node, 0);
     if (t->invalid) return;
     bool had = false;
-    if (!p->lang_c && never_constant_node(s, note.node, t->env, 0, &had)) {
+    if (!p->lang_c && (never_constant_node(s, note.node, t->env, 0, &had) || reads_runtime_object(s, note.node, t->env))) {
         sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
         return;
     }
@@ -36472,7 +36472,7 @@ static void check_template_numbers(Sema* s, u32 decl) {
                 const QualType type = by_value ? read_type_id(s, px->spec_first, px->spec_end, Env{0, params[i]}) : 0;
                 const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
                 const bool number = c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin));
-                if (number && never_constant_node(s, *node, Env{0, decl}) == kNeverConstant) {
+                if (number && (never_constant_node(s, *node, Env{0, decl}) == kNeverConstant || reads_runtime_object(s, *node, Env{0, decl}))) {
                     sema_report(s, first, DiagSeverity::Error, DiagCode::NotConstantExpression);
                 }
                 ++i;
@@ -36599,8 +36599,9 @@ static void check_constant_operands(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Enumerator) {
         if (d.init == 0 && !decl_is_dependent(s, decl)) check_next_enumerator(s, decl);
         if (d.init == 0 || decl_is_dependent(s, decl)) return;
-        u8 found = never_constant_node(s, d.init, Env{0, decl});
         bool scoped = d.parent != 0 && (p->decls.data[d.parent].flags & kDeclScoped);
+        u8 found = never_constant_node(s, d.init, Env{0, decl});
+        if (found == 0 && scoped && reads_runtime_object(s, d.init, Env{0, decl})) found = kNeverConstant;
         if (found == kNeverConstant || (found != 0 && scoped)) sema_report(s, first_token(p, d.init, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
         else if (found == 0) check_enumerator_type(s, decl);
         return;
@@ -36626,7 +36627,7 @@ static void check_constant_operands(Sema* s, u32 decl) {
             // (Evaluated where the class or namespace is, not in the function being declared.)
             const u32 owner = p->scopes.data[d.scope].owner != 0 ? p->scopes.data[d.scope].owner : p->global_decl;
             const Env env = {0, owner};
-            if (never_constant_node(s, condition, env) || calls_runtime_function(s, condition, env, 0)) {
+            if (never_constant_node(s, condition, env) || reads_runtime_object(s, condition, env) || calls_runtime_function(s, condition, env, 0)) {
                 sema_report(s, first_token(p, condition, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
             }
         }

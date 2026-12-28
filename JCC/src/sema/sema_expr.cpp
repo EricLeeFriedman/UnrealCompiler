@@ -8514,7 +8514,7 @@ static bool c_never_converts(Typer* t, QualType type, u32 value_node) {
     // ("void" of a call: of "({ ... })" the type is not told well enough.)
     if (from.kind == TypeKind::Builtin && from.builtin == Builtin::Void) return given.kind == NodeKind::Call;
     if (to.kind == TypeKind::Record) return from.kind != TypeKind::Record || to.a != from.a || to.d != from.d;
-    if (to.kind == TypeKind::Pointer && !(s->options.warnings_more & kMoreFunctionPointerOff) && to.a != 0 && canonical_type(s, to.a).kind == TypeKind::Function) {
+    if (to.kind == TypeKind::Pointer && !((s->options.warnings_more | parse_more_warnings_off_at(p, given.tok)) & kMoreFunctionPointerOff) && to.a != 0 && canonical_type(s, to.a).kind == TypeKind::Function) {
         // (A function, or a pointer to one, of another type.)
         const QualType function = from.kind == TypeKind::Function ? value.type : from.kind == TypeKind::Pointer ? from.a : 0;
         if (function != 0 && canonical_type(s, function).kind == TypeKind::Function) return c_types_differ(s, to.a, function, 0);
@@ -19103,7 +19103,7 @@ static void check_redefinition(Sema* s, u32 decl) {
     }
     // (C's enumerator takes an integer: C++ says this of a value that narrows.)
     // (C99 took away declaring a function by calling it; clang makes an error of it. The names with "_" are a compiler's own.)
-    if (d.kind == DeclKind::Function && p->lang_c && d.name != 0 && d.name < kNameSpecial && !(s->options.warnings_more & kMoreImplicitFunctionOff)) {
+    if (d.kind == DeclKind::Function && p->lang_c && d.name != 0 && d.name < kNameSpecial && !((s->options.warnings_more | parse_more_warnings_off_at(p, d.tok)) & kMoreImplicitFunctionOff)) {
         // (C89 has no "__STDC_VERSION__".)
         StrId version = {};
         const bool c89 = !strtab_find(&p->pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= p->pp->macro_of.count || p->pp->macro_of.data[version.value] == 0;

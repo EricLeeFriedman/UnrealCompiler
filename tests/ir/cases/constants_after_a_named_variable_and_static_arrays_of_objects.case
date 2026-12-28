@@ -1,0 +1,42 @@
+// "(z, f(3))" is a constant whatever z is: a variable that is only named is not read. (A volatile one, a reference and an increment
+// are something else.) A static array of objects given nothing is made while compiling, and so is a pointer to a member function that a
+// constexpr function gives.
+constexpr int f(int k) { return __builtin_is_constant_evaluated() ? k : 50; }
+int z = 3;
+volatile int vv = 1;
+struct Pair { int k; } pair = {1};
+struct Part { int v; constexpr Part() : v(f(3)) {} };
+struct S { int a; int one() const { return a; } int two() const { return a * 2; } };
+struct Other { int o; };
+struct Both : Other, S {};
+using Member = int (S::*)() const;
+constexpr Member choose(int k) { return __builtin_is_constant_evaluated() == (k == 1) ? &S::two : &S::one; }
+constexpr Member none() { return __builtin_is_constant_evaluated() ? nullptr : &S::one; }
+struct Holder { int n; Member m; };
+class __declspec(dllimport) Elsewhere* elsewhere;  // (this module's own: the class is imported)
+int run() {
+    int local = 1;
+    int sum = 0;
+    const int a = (z, f(3));
+    const int b = (z++, f(3));
+    const int c = (z, (local, pair.k), f(4));
+    const int d = (vv, f(3));
+    static const int e = (z, f(6));
+    const long g = ((void)z, f(5));
+    const int h[2] = {(z, f(1)), f(2)};
+    sum = a + b * 2 + c * 3 + d * 5 + e * 7 + static_cast<int>(g) * 11 + h[0] * 13 + h[1] * 17;
+    static constexpr Part parts[2];
+    static Part more[2][2];
+    constexpr Part own[3];
+    const Part* at = own;
+    sum = sum * 3 + parts[1].v + more[1][1].v * 5 + at[2].v * 7;
+    constexpr Member m = choose(1);
+    constexpr Member n = none();
+    constexpr Holder held = {1, &S::two};
+    constexpr int (Both::*wide)() const = &S::one;
+    S s = {4};
+    Both both;
+    both.a = 5;
+    elsewhere = nullptr;
+    return sum * 3 + (s.*m)() + (n == nullptr) + (s.*held.m)() + (both.*wide)() + (elsewhere == nullptr);
+}

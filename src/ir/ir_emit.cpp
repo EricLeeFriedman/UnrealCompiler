@@ -6519,7 +6519,7 @@ static bool calls_something(Sema* s, u32 node, u32 depth) {
             return c.kind == TypeKind::Record || (c.kind == TypeKind::Enum && depth != 0);
         }
         case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Binary: case NodeKind::Conditional: case NodeKind::Member:
-        case NodeKind::InitList: case NodeKind::ParenInit: case NodeKind::Designator: case NodeKind::Subscript:
+        case NodeKind::Comma: case NodeKind::InitList: case NodeKind::ParenInit: case NodeKind::Designator: case NodeKind::Subscript:
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                 if (calls_something(s, child, depth + 1)) return true;
             }
@@ -7967,6 +7967,10 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     // LocalNetAnalyticsMap)": its bytes in each thread's copy from the start, its ending registered
     // the first time through in that thread.)
     StaticMaking making = {};
+    // (Or an array of objects given nothing, "static Part Parts[2];", each made by a constexpr constructor.)
+    QualType innermost = type;
+    while (canonical_type(s, innermost).kind == TypeKind::Array) innermost = canonical_type(s, innermost).a;
+    const bool objects = c.kind == TypeKind::Array && canonical_type(s, innermost).kind == TypeKind::Record;
     // (A constexpr one is ended while compiling, as every constexpr variable is: nothing of it is left to run.)
     const bool ends = needs_destruction(s, type, 0) && !has_specifier(s, decl, Kw::constexpr_);
     bool destroyed = !ok && ends;
@@ -7978,7 +7982,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         putf(e->scratch, "ptr %.*s", S(bound));
         constant_text = Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at};
     }
-    if (!ok && !reference && (d.init != 0 || tables_only || c.kind == TypeKind::Record) && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || c.kind == TypeKind::Vector || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
+    if (!ok && !reference && (d.init != 0 || tables_only || c.kind == TypeKind::Record || objects) && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || c.kind == TypeKind::Vector || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
         sema_size_align(s, type, &size, &align, &why) && (destroyed || !ends)) {
         size += flexible;
         QualType element = c.kind == TypeKind::Array ? canonical(s, c.a) : canonical(s, type);
@@ -36129,6 +36133,8 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = static_cast<u8>(bits >> (8 * i));
         return true;
     }
+    // (Another pointer to a member function: the function and where its class is, which is no number.)
+    if (tc.kind == TypeKind::MemberPointer) return false;
     if (sc.kind == kComplex) {
         // A complex number: each part's bytes. (Of integer parts too, "100 + 200i", GNU's.)
         double parts[2] = {};
@@ -36431,8 +36437,9 @@ static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u
             // import table when the program starts.)
             QualType fn_type = decl_type(s, str.function, str.function_inst);
             if (fn_type == 0 || is_unresolved(s, fn_type) || is_imported(s, str.function)) return false;
-            Val v = function_address(e, str.function, str.function_inst, fn_type);
-            if (e->why != nullptr || v.text.len == 0) {
+            const u64 before = arena_pos(e->out);
+            Val v = str.member != 0 ? member_function_value(e, str.function, str.function_inst, str.member) : function_address(e, str.function, str.function_inst, fn_type);
+            if (e->why != nullptr || v.text.len == 0 || (str.member != 0 && (v.text.data[0] != '@' || v.scalar.kind != kPointer || arena_pos(e->out) != before))) {
                 e->why = nullptr;
                 return false;
             }

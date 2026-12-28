@@ -23,3 +23,7 @@ void f3() { int a[3]; a[] = 1; } // error
 int f4(int* p) { return p[]; } // error
 void f5() { int ...y = 17; } // error
 struct S { int ...m; }; // error
+// (A lambda's own parameters take defaults, wherever it is written.)
+int fine1([](int x = 2) { return x; }());
+int fine2{[](int x = 2) { return x; }()};
+int fine3([]<class T>(T x, int (*p)(int) = nullptr) { return x; }(1));

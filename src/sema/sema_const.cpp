@@ -4300,7 +4300,7 @@ bool has_specifier(Sema* s, u32 decl, Kw kw) {
                 return true;
             }
             // (A variable of a block that is imported, "__declspec(dllimport) int n;", is the DLL's: extern, as clang-cl has it.)
-            const bool may_import = kw == Kw::extern_ && tok > sx->spec_first && (kw_at(s, tok - 1) == Kw::declspec || kw_at(s, tok - 1) == Kw::attribute) && variable_of_a_block(s, decl);
+            const bool may_import = kw == Kw::extern_ && tok > sx->spec_first && (kw_at(s, tok - 1) == Kw::declspec || kw_at(s, tok - 1) == Kw::attribute) && variable_of_a_block(s, decl) && sema_declspec_own(s, decl, str_lit("dllimport"));
             u32 depth = 0;
             for (; tok < sx->spec_end; ++tok) {
                 Tok inner = tok_at(s, tok).kind;
@@ -14316,6 +14316,35 @@ static bool casts_up(Eval* e, u32 operand, QualType type, u32 depth) {
     return derives || (is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derives, &why, 0) && derives);
 }
 
+// Whether `node`, the left of a comma, only names a variable or a member of one: nothing is read there, so "(z, 3)" is a constant
+// whatever z is. (Not a volatile one, which is read, nor a reference, whose object is not known.)
+static bool names_without_reading(Eval* e, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Paren) return names_without_reading(e, n.first, depth + 1);
+    if (n.kind == NodeKind::Comma) {
+        for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
+            if (!names_without_reading(e, c, depth + 1)) return false;
+        }
+        return true;
+    }
+    QualType type = 0;
+    if (n.kind == NodeKind::Member && n.op != static_cast<u16>(Tok::Arrow)) {
+        if (!names_without_reading(e, n.first, depth + 1)) return false;
+        type = expression_type(e, node, 0);
+    } else if (n.kind == NodeKind::Name) {
+        u32 decl = 0;
+        u32 inst = 0;
+        if (n.ref == 0 || !resolve_name(e, n, &decl, &inst) || (p->decls.data[decl].kind != DeclKind::Var && p->decls.data[decl].kind != DeclKind::Param)) return false;
+        type = decl_type(s, decl, inst);
+    }
+    if (type == 0 || is_unresolved(s, type) || (canonical(s, type) & kQualVolatile)) return false;
+    const TypeKind kind = canonical_type(s, type).kind;
+    return kind != TypeKind::LValueRef && kind != TypeKind::RValueRef;
+}
+
 static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     if (node == 0 || depth > 256) return fail(e, Why::Constant);
@@ -14631,6 +14660,8 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             for (u32 c = n.first; c != 0 && c != n.last; c = s->p->nodes.data[c].next) {
                 if (unevaluated_invalid(s, c, e->env)) return fail(e, Why::Substitution);
                 const Node& cn = s->p->nodes.data[c];
+                Eval naming = *e;
+                if (names_without_reading(&naming, c, 0)) continue;
                 if ((cn.kind == NodeKind::NamedCast || cn.kind == NodeKind::CStyleCast) && cn.first != 0 && s->p->nodes.data[cn.first].kind == NodeKind::Type) {
                     const Node tn = s->p->nodes.data[cn.first];
                     QualType to = read_type_id(s, tn.tok, tn.extra, e->env);
@@ -17240,13 +17271,13 @@ bool write_object_in(Sema* s, QualType t, const Value* slots, u32 length, u32* a
             const u32 member = static_cast<u32>(v.bits);
             const u32 member_inst = static_cast<u32>(v.bits >> 32);
             if (member == 0) return v.bits == 0;
-            // (A virtual one's is that of a function that calls through the table.)
-            if (v.type == 0 || ((canonical(s, v.type) ^ canonical(s, t)) & ~kQualMask) != 0 || is_virtual_function(s, member, member_inst) || sink == nullptr || sink->count == sink->cap) return false;
+            if (v.type == 0 || ((canonical(s, v.type) ^ canonical(s, t)) & ~kQualMask) != 0 || sink == nullptr || sink->count == sink->cap) return false;
             ConstString& made = sink->strings[sink->count++];
             made = {};
             made.at = offset;
             made.function = member;
             made.function_inst = member_inst;
+            made.member = canonical(s, t) & ~kQualMask;
             return true;
         }
         case TypeKind::Vector: {

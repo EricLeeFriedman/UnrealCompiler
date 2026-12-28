@@ -611,6 +611,7 @@ struct Parser {
     u32 diag_depth;
     u64 diag_stack[32];
     u64 diag_off_more;              // the same of the second word (kMore bits)
+    bool diag_error;                // a "#pragma clang diagnostic error" makes an error of a warning somewhere
     u64 diag_stack_more[32];
     Array<PackChange> optimize_changes; // #pragma clang optimize off and MSVC's optimize("", off), in token order: 1, functions
                                     //   defined after it are not optimized (bit 0 clang's, bit 1 MSVC's)

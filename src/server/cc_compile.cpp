@@ -23,6 +23,24 @@ namespace uc::jcc {
 const char* const kCcBackendFlags[8] = {"--target=x86_64-pc-windows-msvc", "-msse4.2", "-mcx16", "-w", "-O2", "-ffunction-sections", "-fdata-sections",
                                         "-mno-incremental-linker-compatible"};
 
+// The warnings of a compile whose object is made, on standard error as clang-cl gives them, each once for a line.
+static void print_warnings(const Sema* sema) {
+    u16 last_code = 0;
+    u32 last_line = 0;
+    Str last_file = {};
+    for (u32 i = 0; i < sema->diags.count; ++i) {
+        const SemaDiag& diag = sema->diags.data[i];
+        Str file = {};
+        u32 line = 0;
+        parse_token_use(sema->p, diag.tok, &file, &line);
+        if (i != 0 && diag.code == last_code && line == last_line && str_eq(file, last_file)) continue;
+        errf("%.*s(%u): warning: %s\n", static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(diag.code)));
+        last_code = diag.code;
+        last_line = line;
+        last_file = file;
+    }
+}
+
 const char* cc_exit_reason(i32 code) {
     switch (code) {
         case 0: return "compiled";
@@ -966,8 +984,8 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
         if (settings.keep_ir) os_write_file(os_of(arena, concat(arena, cc.object, str_lit(".jcc.ll"))), bytes_of(module));
         return kCcIncomplete;
     }
-    // Sema's checks, which generating code does not run. A file they say anything of goes to clang-cl, which
-    // gives the errors and warnings in its own words and applies -Werror; where we are wrong, it still builds.
+    // Sema's checks, which generating code does not run. A file they find an error in, or a warning that the flags make one,
+    // goes to clang-cl, which says it in its own words; where we are wrong, it still builds. Other warnings we give ourselves.
     // (After the module: the checks fill in tables of their own, and the module is what a build without them gets.)
     if (!str_eq(check, str_lit("off"))) {
         sema_check(sema, scratch);
@@ -984,7 +1002,9 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             errf("jcc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(diag.code)));
         }
         prof->sema_ir_ns += checked_ns;
-        if (sema->diags.count != 0) return kCcErrors;
+        const bool only_warnings = sema->error_count == 0 && !cc.warnings_are_errors && !parser->diag_error;
+        if (sema->diags.count != 0 && !only_warnings) return kCcErrors;
+        print_warnings(sema);
     }
     u64 emitted = mark;
 

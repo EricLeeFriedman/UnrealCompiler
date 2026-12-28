@@ -1,4 +1,5 @@
 // Unit tests for the config parser and the argument reader. Any platform.
+#include "sema/warnings.h"
 #include "base/arena.h"
 #include "server/args.h"
 #include "server/cc_args.h"
@@ -220,6 +221,11 @@ static void test_cc_args(Arena* arena) {
     CHECK(read({"/c", "a.cpp", "/Foa.obj", "-vd0"}).vtordisp == 1);
     CHECK(read({"/c", "pch.cpp", "/Ycpch.h", "/Fopch.obj"}).not_ours != nullptr);
     CHECK(read({"/c", "a.c", "/Foa.obj", "/W0", "-Wshadow"}).warnings == 0 && read({"/c", "a.cpp", "/Foa.obj", "-w", "/W4"}).warnings == 0);
+    CHECK(read({"/c", "a.c", "/Foa.obj", "/W4"}).warnings & kWarnDeprecatedDeclarations);
+    CHECK(!(read({"/c", "a.c", "/Foa.obj", "/W4", "/wd4996"}).warnings & kWarnDeprecatedDeclarations));
+    // Whether a warning stops the compile: the last flag counts, and one warning made an error is enough.
+    CHECK(!read({"/c", "a.c", "/Foa.obj", "/W4"}).warnings_are_errors && read({"/c", "a.c", "/Foa.obj", "/WX"}).warnings_are_errors);
+    CHECK(!read({"/c", "a.c", "/Foa.obj", "/WX", "/WX-"}).warnings_are_errors && read({"/c", "a.c", "/Foa.obj", "-Werror=undef"}).warnings_are_errors);
     // Sections of their own for functions (/Gy, which /O1 and /O2 turn on) and for variables (/Gw): the last one counts.
     cc = read({"/c", "a.cpp", "/Foa.obj", "/Ox"});
     CHECK(!cc.function_sections && !cc.data_sections);

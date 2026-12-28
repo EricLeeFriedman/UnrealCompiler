@@ -276,6 +276,7 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
             }
             p->arena.pos = mark;
             if (named != 0 || named_more != 0) set = ignored ? 1 : 0;
+            if (set == 0 && !spelled_as(p, t[2], "warning")) p->diag_error = true;
         }
     } else if (t[1].kind == Tok::LParen && count > 2) {
         push = spelled_as(p, t[2], "push");

@@ -208,7 +208,8 @@ same bytes with and without them; run that check before suspecting them.
   A `static_assert` in a header is always evaluated; one that is true is not looked at for other mistakes.
 - **When it is on:** every compile of ours through `jcc.exe`.
 - **Turn it off:** `JCC_CHECK=all` checks headers too. (`JCC_CHECK=off` checks nothing.)
-- **Effect on the output:** output-neutral: it only decides which files are handed to clang-cl for their messages.
+- **Effect on the output:** output-neutral: it only decides which files are handed to clang-cl for their messages. (A file with
+  warnings alone, none of them an error by the flags, is not handed over: our compiler prints them in its own words.)
 - **Risks:** an error or warning in a header's code that code generation does not meet, a header template's instance
   included, is not reported. Nor is a wrong declaration in a system header. A plain `clang-cl` compile reports it.
 - **Measured:** 24 of the engine's unity files with their precompiled headers, processor time on a 4-core machine: the

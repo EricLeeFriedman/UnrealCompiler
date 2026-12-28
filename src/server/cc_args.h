@@ -31,6 +31,7 @@ struct CcCompile {
     u32 vtordisp;             // /vd<n>: n + 1; 0 if none
     u64 warnings;             // kWarn bits: clang's defaults, then /W and -W flags in order
     u64 warnings_more;        // kMore bits, the same way
+    bool warnings_are_errors;  // /WX, -Werror, of one warning too: clang-cl then says which are
     Slice<Str> default_libs;  // compile_suite.py runtime_libraries: libcmt (or msvcrt, ...) and oldnames
     // 0 when our frontend takes it; otherwise why clang-cl compiles it, for the log.
     const char* not_ours;

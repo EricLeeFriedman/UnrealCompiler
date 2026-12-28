@@ -1141,9 +1141,11 @@ of its job line. The clang `-verify` conformance run uses it.
 A compile through `jcc.exe` runs these checks after it has generated a file's code, on what is written in source
 files. Function bodies in headers are not checked. Of the declarations in headers, only the program's own are, and only
 for what a declaration alone shows to be wrong; a `static_assert` in any header is evaluated. What comes from a
-precompiled header's image is passed over without a look. `jcc-frontend --ir --check-sources` does the same. A file they say anything of, error or warning, is
-compiled by clang-cl instead, which reports it in its own words and applies `-Werror`; an error of ours that clang does
-not have costs that file time and nothing else. `JCC_CHECK=all` checks headers too, at a much higher cost, and
+precompiled header's image is passed over without a look. `jcc-frontend --ir --check-sources` does the same. A file they find an error in is
+compiled by clang-cl instead, which reports it in its own words; an error of ours that clang does
+not have costs that file time and nothing else. So is one with a warning where a warning may be an error (`/WX`, `-Werror`,
+`-Werror=<name>`, `#pragma clang diagnostic error`). Any other warning `jcc.exe` prints itself, `<file>(<line>): warning: <text>`,
+and the object is ours. `/wd4996`, `/wd4100` and `/wd4018` are clang's `-Wno-deprecated-declarations`, `-Wno-unused-parameter` and `-Wno-sign-compare`. `JCC_CHECK=all` checks headers too, at a much higher cost, and
 `JCC_CHECK=off` checks nothing ([speed-decisions.md](speed-decisions.md#checking-only-source-files)).
 
 `jcc.exe` starts with those of the warnings below that clang has on without a flag. `jcc-frontend` starts with none. clang-cl style flags

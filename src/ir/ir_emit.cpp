@@ -7561,6 +7561,11 @@ bool thread_made_by_code(Emit* e, u32 var) {
     Why why = Why::None;
     if (!sema_size_align(s, canonical(s, type) & ~kQualMask, &size, &align, &why)) return true;
     const char* was = e->why;
+    // (The temporaries it takes are none of the function's; the list of them may be made here, in what is given back.)
+    u32* const slot_sizes = e->slot_sizes;
+    u32* const slot_aligns = e->slot_aligns;
+    const u32 slot_count = e->slot_count;
+    const u32 slot_capacity = e->slot_capacity;
     Temp temp = temp_begin(e->scratch);
     Str text = {};
     // (Its initializer typed as the variable's, not as the function's that names it.)
@@ -7569,6 +7574,10 @@ bool thread_made_by_code(Emit* e, u32 var) {
     bool constant = constant_value_text(e, false, canonical(s, type) & ~kQualMask, def, 0, size, false, &text, nullptr);
     e->typer = around;
     temp_end(temp);
+    e->slot_sizes = slot_sizes;
+    e->slot_aligns = slot_aligns;
+    e->slot_count = slot_count;
+    e->slot_capacity = slot_capacity;
     e->why = was;
     return !constant;
 }

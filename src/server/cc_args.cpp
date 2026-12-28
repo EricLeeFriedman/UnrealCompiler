@@ -413,6 +413,12 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
             cc_warning_flag(&cc, str_lit("-Wextra"));
         }
         if (is(a, "/Wall")) cc_warning_flag(&cc, str_lit("-Weverything"));
+        // (MSVC's numbers that clang-cl has a warning for.)
+        if (is(a, "/wd4996") || is(a, "-wd4996")) cc_warning_flag(&cc, str_lit("-Wno-deprecated-declarations"));
+        if (is(a, "/wd4100") || is(a, "-wd4100")) cc_warning_flag(&cc, str_lit("-Wno-unused-parameter"));
+        if (is(a, "/wd4018") || is(a, "-wd4018")) cc_warning_flag(&cc, str_lit("-Wno-sign-compare"));
+        if (is(a, "/WX") || is(a, "-WX") || starts_with(a, "-Werror") || is(a, "-pedantic-errors")) cc.warnings_are_errors = true;
+        if (is(a, "/WX-") || is(a, "-WX-") || is(a, "-Wno-error")) cc.warnings_are_errors = false;
         quiet = quiet || is(a, "/W0") || is(a, "-W0") || is(a, "/w") || is(a, "-w");
         if (a.len < 2 || (a.data[0] != '/' && a.data[0] != '-')) continue;
         Str flag = after(a, 1);

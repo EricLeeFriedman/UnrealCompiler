@@ -1,0 +1,35 @@
+// Whether an object converts to a reference by a conversion function template, where the class referred to is not copied: no constructor
+// of that class is asked, and it is only bound to what the function refers to. ("std::is_constructible_v<T, exact_t<serial&>>".)
+template <class, class> constexpr bool same = false;
+template <class T> constexpr bool same<T, T> = true;
+struct serial { serial(const serial&) = delete; };
+struct E1 { template <class U> requires (same<U&, serial&>) operator U&() const noexcept; };
+struct E2 { template <class U> operator U&() const noexcept; };
+struct E3 { operator serial&() const noexcept; };
+template<class T> struct E4 { T obj; template <class U> requires (same<U&, T>) operator U&() const noexcept; };
+template<class T> struct E5 { T obj; template <class U> operator U&() const noexcept; };
+bool b1=__is_convertible_to(E1,serial&), b2=__is_convertible_to(E2,serial&), b3=__is_convertible_to(E3,serial&), b4=__is_convertible_to(E4<serial&>,serial&), b5=__is_convertible_to(E5<serial&>,serial&);
+struct ser2 { };
+struct E6 { template <class U> operator U&() const noexcept; };
+bool c1=__is_convertible_to(E6,ser2&), c2=__is_constructible(ser2&,E6), c3=__is_constructible(serial&,E2);
+struct D1 { template <class U> operator U&() const = delete; };
+struct D2 { operator serial&() const = delete; };
+struct D3 { template <class U> operator U() const; };
+class P1 { template <class U> operator U&() const; };
+bool d1=__is_convertible_to(E2,const serial&), d2=__is_convertible_to(D1,serial&), d3=__is_convertible_to(D2,serial&), d4=__is_convertible_to(D3,serial&),d5=__is_convertible_to(D3,serial), d6=__is_convertible_to(E2,serial),d7=__is_convertible_to(P1,serial&), d8=__is_convertible_to(E2,serial&&), d9=__is_convertible_to(D3,serial&&),d10=__is_convertible_to(D3,const serial&);
+struct fn {};
+template <class T> struct exact_t { T obj; template <class U> requires (same<U&, T>) operator U&() const noexcept { return obj; } };
+template <class T> struct sp {};
+template <class T, class... A> requires (__is_constructible(T, A&&...)) static sp<T> make_shared_(A&&... a) noexcept { return {}; }
+struct S { S(serial&); static fn load(serial& ar); };
+template <class T> fn load_func(sp<T> p) { return {}; }
+fn S::load(serial& ar) { return load_func(make_shared_<S>(exact_t<serial&>(ar))); }
+S::S(serial&) {}
+int run() {
+    const bool all[] = {b1, b2, b3, b4, b5, c1, c2, c3, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10};
+    int bits = 0;
+    for (bool b : all) bits = bits * 2 + b;
+    alignas(serial) char room[sizeof(serial)] = {};
+    S::load(reinterpret_cast<serial&>(room));
+    return bits;
+}

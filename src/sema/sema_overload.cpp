@@ -11502,7 +11502,9 @@ u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too,
             return 0;
         }
         // (Its copy constructor, by a conversion function to it: that one is looked for below.)
-        if (made.kind == Overload::Chosen && !made.tied && made.implicit == kImplicitNone && made.worst != 3) maker = made.decl;
+        // (Nor does a constructor make anything where a reference is bound to what a conversion function refers to: "T&" of a T that is not copied.)
+        const bool bound = refers && oc.kind == TypeKind::Record && reference_from_temporary(s, value, to, explicit_too) == 0;
+        if (made.kind == Overload::Chosen && !made.tied && made.implicit == kImplicitNone && made.worst != 3 && !bound) maker = made.decl;
     }
     if (maker == 0) {
         if (oc.kind != TypeKind::Record) return 0;

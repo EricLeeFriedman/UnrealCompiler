@@ -3925,7 +3925,7 @@ bool has_specifier(Sema* s, u32 decl, Kw kw) {
                 return true;
             }
             // (A variable of a block that is imported, "__declspec(dllimport) int n;", is the DLL's: extern, as clang-cl has it.)
-            const bool may_import = kw == Kw::extern_ && tok > sx->spec_first && (kw_at(s, tok - 1) == Kw::declspec || kw_at(s, tok - 1) == Kw::attribute) && variable_of_a_block(s, decl);
+            const bool may_import = kw == Kw::extern_ && tok > sx->spec_first && (kw_at(s, tok - 1) == Kw::declspec || kw_at(s, tok - 1) == Kw::attribute) && variable_of_a_block(s, decl) && sema_declspec_own(s, decl, str_lit("dllimport"));
             u32 depth = 0;
             for (; tok < sx->spec_end; ++tok) {
                 Tok inner = tok_at(s, tok).kind;
@@ -13423,6 +13423,35 @@ static bool casts_up(Eval* e, u32 operand, QualType type, u32 depth) {
     return derives || (is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derives, &why, 0) && derives);
 }
 
+// Whether `node`, the left of a comma, only names a variable or a member of one: nothing is read there, so "(z, 3)" is a constant
+// whatever z is. (Not a volatile one, which is read, nor a reference, whose object is not known.)
+static bool names_without_reading(Eval* e, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Paren) return names_without_reading(e, n.first, depth + 1);
+    if (n.kind == NodeKind::Comma) {
+        for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
+            if (!names_without_reading(e, c, depth + 1)) return false;
+        }
+        return true;
+    }
+    QualType type = 0;
+    if (n.kind == NodeKind::Member && n.op != static_cast<u16>(Tok::Arrow)) {
+        if (!names_without_reading(e, n.first, depth + 1)) return false;
+        type = expression_type(e, node, 0);
+    } else if (n.kind == NodeKind::Name) {
+        u32 decl = 0;
+        u32 inst = 0;
+        if (n.ref == 0 || !resolve_name(e, n, &decl, &inst) || (p->decls.data[decl].kind != DeclKind::Var && p->decls.data[decl].kind != DeclKind::Param)) return false;
+        type = decl_type(s, decl, inst);
+    }
+    if (type == 0 || is_unresolved(s, type) || (canonical(s, type) & kQualVolatile)) return false;
+    const TypeKind kind = canonical_type(s, type).kind;
+    return kind != TypeKind::LValueRef && kind != TypeKind::RValueRef;
+}
+
 static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     if (node == 0 || depth > 256) return fail(e, Why::Constant);
@@ -13734,6 +13763,8 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             for (u32 c = n.first; c != 0 && c != n.last; c = s->p->nodes.data[c].next) {
                 if (unevaluated_invalid(s, c, e->env)) return fail(e, Why::Substitution);
                 const Node& cn = s->p->nodes.data[c];
+                Eval naming = *e;
+                if (names_without_reading(&naming, c, 0)) continue;
                 if ((cn.kind == NodeKind::NamedCast || cn.kind == NodeKind::CStyleCast) && cn.first != 0 && s->p->nodes.data[cn.first].kind == NodeKind::Type) {
                     const Node tn = s->p->nodes.data[cn.first];
                     QualType to = read_type_id(s, tn.tok, tn.extra, e->env);
@@ -16196,6 +16227,32 @@ bool write_object_in(Sema* s, QualType t, const Value* slots, u32 length, u32* a
             u64 bits = c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool ? (v.bits != 0 ? 1 : 0) : v.bits;
             if (!v.is_unsigned && v.width == 32) bits = static_cast<u64>(value_signed(v));
             for (u64 i = 0; i < bytes; ++i) out[offset + i] = static_cast<u8>(bits >> (8 * i));
+            return true;
+        }
+        case TypeKind::MemberPointer: {
+            // One to a member function that is the function's address alone (another says where in its class the member's is), or to
+            // a data member, its offset.
+            u64 bytes = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            if (*at >= length || !sema_size_align(s, t, &bytes, &align, &why) || offset + bytes > size) return false;
+            const Value v = slots[(*at)++];
+            const Type of = v.type != 0 && !is_unresolved(s, v.type) ? canonical_type(s, v.type) : Type{};
+            if (v.object != 0 || of.kind != TypeKind::MemberPointer || (canonical(s, v.type) & ~kQualMask) != (canonical(s, t) & ~kQualMask)) return false;
+            if (canonical_type(s, c.a).kind != TypeKind::Function) {
+                if (bytes != 4 || !is_true(s, v)) return false;
+                for (u64 i = 0; i < bytes; ++i) out[offset + i] = static_cast<u8>(v.bits >> (8 * i));
+                return true;
+            }
+            if (bytes != 8) return false;
+            if (v.bits == 0) return true;
+            if (sink == nullptr || sink->count == sink->cap) return false;
+            ConstString& made = sink->strings[sink->count++];
+            made = {};
+            made.at = offset;
+            made.function = static_cast<u32>(v.bits);
+            made.function_inst = static_cast<u32>(v.bits >> 32);
+            made.member = canonical(s, t) & ~kQualMask;
             return true;
         }
         case TypeKind::Vector: {

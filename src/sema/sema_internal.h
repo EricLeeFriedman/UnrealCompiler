@@ -512,6 +512,7 @@ struct ConstString {
     u32 function_inst;
     u32 variable;  // or the address of this variable (an array's, in no template's instance), `element` bytes on
     QualType table;  // or the address of the `element`th table of virtual functions of this class (sema_vtables)
+    QualType member;  // of a `function` that is a member: the type of the pointer to it
 };
 UC_ASSERT_PLAIN_DATA(ConstString);
 // A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's

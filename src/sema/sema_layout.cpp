@@ -834,6 +834,26 @@ bool requires_vtordisp(Sema* s, Entity base, const Array<Entity>& marked, u32 de
 
 u32 sema_required_align(Sema* s, QualType t) { return required_by_type(s, t); }
 
+bool sema_alignas_written(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr || sx->spec_end == 0) return false;
+    const bool tag = d.kind == DeclKind::Class || d.kind == DeclKind::Enum;
+    const u32 first = tag ? sx->spec_first : leading_attributes(s, sx->spec_first);
+    const u32 end = tag ? d.tok : sx->spec_end;
+    u32 braces = 0;  // a class defined among the specifiers: its members' are theirs
+    u32 parens = 0;
+    for (u32 t = first; t < end && t < p->toks.count; ++t) {
+        if (tok_is(s, t, Tok::LBrace)) ++braces;
+        else if (tok_is(s, t, Tok::RBrace) && braces != 0) --braces;
+        else if (tok_is(s, t, Tok::LParen)) ++parens;
+        else if (tok_is(s, t, Tok::RParen) && parens != 0) --parens;
+        else if (braces == 0 && parens == 0 && kw_at(s, t) == Kw::alignas_) return true;
+    }
+    return false;
+}
+
 bool sema_alignas_too_small(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -842,14 +862,7 @@ bool sema_alignas_too_small(Sema* s, u32 decl) {
     const bool is_class = d.kind == DeclKind::Class;
     const u32 first = is_class ? sx->spec_first : leading_attributes(s, sx->spec_first);
     const u32 end = is_class ? d.tok : sx->spec_end;
-    bool alignas_written = false;
-    u32 braces = 0;  // a class defined among the specifiers: its members' are theirs
-    for (u32 t = first; t < end && t < p->toks.count; ++t) {
-        if (tok_is(s, t, Tok::LBrace)) ++braces;
-        else if (tok_is(s, t, Tok::RBrace) && braces != 0) --braces;
-        else if (braces == 0 && kw_at(s, t) == Kw::alignas_) alignas_written = true;
-    }
-    if (!alignas_written || decl_is_dependent(s, decl)) return false;
+    if (!sema_alignas_written(s, decl) || decl_is_dependent(s, decl)) return false;
     Why why = Why::None;
     QualType type = is_class ? 0 : decl_type(s, decl, 0);
     if (!is_class && type == 0) return false;

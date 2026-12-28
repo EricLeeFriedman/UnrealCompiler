@@ -687,7 +687,6 @@ CodeGen/cfguardtable.c
 CodeGen/cfstring-elf-cfbuild-x86_64.c
 CodeGen/cfstring-elf-sections-x86_64.c
 CodeGen/cfstring2.c
-CodeGen/char-literal.c
 CodeGen/check-regcall4-moduleflag.c
 CodeGen/cleanup-stack.c
 CodeGen/clear_cache.c

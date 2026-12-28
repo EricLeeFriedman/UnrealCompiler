@@ -19217,16 +19217,18 @@ static bool named_by_pragma_unused(const Parser* p, u32 name) {
 
 // Whether `decl` is a local variable of a function, a member function or a lambda, declared with no attribute
 // (maybe_unused, unused), with no template around it.
-static bool is_plain_local(Sema* s, u32 decl) {
+// (`templated`: also one in a template, of a type that no parameter is in.)
+static bool is_plain_local(Sema* s, u32 decl, bool templated = false) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Var || d.name == 0 || d.name >= kNameSpecial || !(d.flags & kDeclLocal)) return false;
-    if (d.flags & (kDeclTemplated | kDeclHidden | kDeclPack | kDeclDependent)) return false;
-    if (p->scopes.data[d.scope].kind != ScopeKind::Block || (p->scopes.data[d.scope].flags & kScopeTemplated)) return false;
+    if (d.flags & (kDeclHidden | kDeclPack | kDeclDependent | (templated ? 0 : kDeclTemplated))) return false;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Block || (!templated && (p->scopes.data[d.scope].flags & kScopeTemplated))) return false;
     bool in_function = false;  // (a lambda's locals have the variable it initializes between them and the function)
     for (u32 up = d.parent, steps = 0; up != 0 && steps < 64; up = p->decls.data[up].parent, ++steps) {
         const Decl& o = p->decls.data[up];
         in_function = in_function || o.kind == DeclKind::Function;
+        if (templated) continue;
         if (o.kind == DeclKind::Function && (o.flags & kDeclTemplated)) return false;
         if (o.kind == DeclKind::Class && (o.flags & (kDeclTemplated | kDeclSpecialization))) return false;
         if (o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::ClassTemplate) return false;
@@ -19341,8 +19343,10 @@ static void check_unused_variables(Sema* s, const VariableUses& uses, const u8* 
         if (!here[decl]) continue;
         const Decl& d = p->decls.data[decl];
         // (A condition reads what it declares, "if (T* p = find())"; a range-for does not. clang says nothing of a handler's variable.)
-        if (uses.named[decl] != 0 || (uses.declared[decl] & (kDeclaredByHandler | kDeclaredByCondition)) || !is_plain_local(s, decl)) continue;
+        if (uses.named[decl] != 0 || (uses.declared[decl] & (kDeclaredByHandler | kDeclaredByCondition)) || !is_plain_local(s, decl, true)) continue;
         QualType type = decl_type(s, decl, 0);
+        if (!is_plain_local(s, decl)) type = decl_type_written(s, decl);  // (a template's: as it is written)
+        if (!is_plain_local(s, decl) && (type == 0 || is_unresolved(s, type))) continue;  // (one a parameter is in: told by what is made of it)
         if (type == 0) continue;
         if (is_unresolved(s, type) && canonical_type(s, type).kind != TypeKind::Pointer && canonical_type(s, type).kind != TypeKind::LValueRef) {
             Typer typer = {};  // ("auto x = ...": what it is deduced as)
@@ -36168,11 +36172,90 @@ static void check_attributes_before_key(Sema* s, u32 key, u32 name) {
     if (written[1] != 0 && alone) sema_report(s, written[1], DiagSeverity::Warning, DiagCode::IgnoredAttribute);
 }
 
+// Whether an object of the class `type` is made by what a constant evaluation could run, when nothing but constants
+// is given: clang says nothing of an unused variable whose constructor may do more. Only where that is plain.
+static bool made_constantly(Sema* s, QualType type, u32 depth) {
+    const Parser* p = s->p;
+    if (type == 0 || is_unresolved(s, type) || depth > 4) return false;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array && c.a != 0) {
+        type = c.a;
+        c = canonical_type(s, type);
+    }
+    if (c.kind != TypeKind::Record) return c.kind != TypeKind::Closure;
+    if (type_is_trivial(s, type) == 1) return true;
+    if (c.a == 0 || c.a >= p->decls.count) return false;
+    const Decl& made = p->decls.data[c.a];
+    if (made.flags & (kDeclDependent | kDeclTemplated | kDeclSpecialization)) return false;
+    for (u32 t = made.tok, steps = 0; !tok_is(s, t, Tok::LBrace); ++t, ++steps) {
+        if (t >= p->toks.count || steps > 64 || tok_is(s, t, Tok::Colon)) return false;  // (a base: not followed)
+    }
+    bool declares = false;  // a constructor
+    bool leaves = false;    // a member without a value of its own that nothing gives one
+    for (u32 child = made.first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& member = p->decls.data[child];
+        if (member.kind == DeclKind::FunctionTemplate) return false;
+        declares |= member.kind == DeclKind::Function && member.name == kNameConstructor;
+        if (member.kind == DeclKind::Function) {
+            if (has_specifier(s, child, Kw::virtual_) || (member.name == kNameConstructor && !has_specifier(s, child, Kw::constexpr_) && !has_specifier(s, child, Kw::consteval_))) return false;
+        } else if (member.kind == DeclKind::Field) {
+            bool had = false;
+            if (member.init != 0 && (calls_runtime_function(s, member.init, Env{0, child}, 0) || never_constant_node(s, member.init, Env{0, child}, 0, &had))) return false;
+            const QualType held = decl_type(s, child, 0);
+            if (!made_constantly(s, held, depth + 1)) return false;
+            leaves |= member.init == 0 && type_is_trivial(s, held) == 1;
+        }
+    }
+    return declares || !leaves;
+}
+
+// Whether each of the arguments from `first` on is a constant.
+static bool constant_arguments(Sema* s, u32 decl, u32 first, u32 depth) {
+    const Parser* p = s->p;
+    for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) {
+        const Node& n = p->nodes.data[arg];
+        Value v = {};
+        Why why = Why::None;
+        if (n.kind == NodeKind::String) continue;
+        if (n.kind == NodeKind::InitList) {
+            if (depth > 4 || !constant_arguments(s, decl, n.first, depth + 1)) return false;
+        } else if (!eval_number_node(s, arg, Env{0, decl}, &v, &why)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Whether the initializer of the variable `decl`, of the class `type` or an array of it, leaves clang telling of it.
+static bool quiet_initializer(Sema* s, u32 decl, QualType type) {
+    const Parser* p = s->p;
+    const u32 init = p->decls.data[decl].init;
+    if (init == 0) return made_constantly(s, type, 0);
+    const Node& n = p->nodes.data[init];
+    switch (n.kind) {
+        case NodeKind::ParenInit: return made_constantly(s, type, 0) && constant_arguments(s, decl, n.first, 0);
+        case NodeKind::InitList: return class_is_aggregate(s, type) || (made_constantly(s, type, 0) && constant_arguments(s, decl, n.first, 0));
+        case NodeKind::Construct: {
+            const u32 given = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            if (given != 0 && p->nodes.data[given].kind == NodeKind::InitList && class_is_aggregate(s, type)) return true;
+            return made_constantly(s, type, 0) && constant_arguments(s, decl, given, 0);
+        }
+        // (One that a function gives, or a copy of another by no more than its bytes.)
+        case NodeKind::Call: return true;
+        case NodeKind::Name: return copies_trivially(s, type);
+        default: return false;
+    }
+}
+
 // Whether clang tells of a variable of the class `type` that nothing names: one that "warn_unused" is written of, or
 // one that is made and ends with nothing run. Of others that it does tell of, nothing is said here.
 static bool class_variable_is_told_of(Sema* s, u32 decl, QualType type) {
     const Parser* p = s->p;
-    const Type c = canonical_type(s, type);
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array && c.a != 0) {
+        type = c.a;
+        c = canonical_type(s, type);
+    }
     if (c.kind != TypeKind::Record || c.a == 0 || c.a >= p->decls.count) return false;
     const Decl& made = p->decls.data[c.a];
     if (made.tok == 0 || made.tok >= p->toks.count || (made.flags & kDeclDependent)) return false;
@@ -36191,9 +36274,7 @@ static bool class_variable_is_told_of(Sema* s, u32 decl, QualType type) {
         if (written[1] != 0 || written[2] != 0) return false;
         if (written[0] != 0) return true;
     }
-    const u32 init = p->decls.data[decl].init;
-    if (init != 0 && !(p->nodes.data[init].kind == NodeKind::InitList && class_is_aggregate(s, type))) return false;
-    return ends_trivially(s, type) && (init != 0 || type_is_trivial(s, type) == 1);
+    return ends_trivially(s, type) && quiet_initializer(s, decl, type);
 }
 
 // Attributes clang drops with a warning for what they are written on (-Wignored-attributes). Only those of which it is plain.

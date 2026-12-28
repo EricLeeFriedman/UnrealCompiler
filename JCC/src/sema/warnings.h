@@ -8,6 +8,8 @@
 #include "pp/pp.h"
 #include "base/core.h"
 
+#include <cstring>
+
 namespace uc {
 
 enum : u64 {
@@ -101,6 +103,11 @@ enum : u64 {
     kWarnEverything = kWarnStatementDefaults | kWarnStatementAll | kWarnParentheses | kWarnReorder | kWarnUndef | kWarnMacroRedefined | kWarnExtraTokens | kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor | kWarnShadow | kWarnUnusedComparison | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedResult | kWarnUnusedVariable | kWarnImplicitFallthrough | kWarnDeprecated | kWarnFormat | kWarnIgnoredAttributes | kWarnUnusedValue | kWarnReturnType | kWarnUnusedLabel | kWarnUnusedParameter | kWarnSignCompare | kWarnTautologicalCompare | kWarnInaccessibleBase | kWarnBitfieldEnum,
 };
 
+// Clang's groups -Wmost and -Wall of these, what is on without a flag included: "-Wno-all" turns that off too.
+constexpr u64 kWarnGroupMost = (kWarnAll & ~u64{kWarnParentheses | kWarnBitwiseParentheses}) | kWarnUnusedLabel | kWarnUnusedValue | kWarnFormat | kWarnFormatSecurity | kWarnReturnType | kWarnSelfAssign | kWarnSelfAssignField |
+                               kWarnSizeofArrayArgument | kWarnStringPlusInt | kWarnUninitialized;
+constexpr u64 kWarnGroupAll = kWarnGroupMost | kWarnAll | kWarnLogicalNotParentheses | kWarnShiftParentheses | kWarnSwitchBool;
+
 // The warnings for which the word above has no bit left: a second word of them, kept beside it.
 enum : u64 {
     kMoreLogicalOpParentheses = u64{1} << 0,     // "a || b && c"
@@ -129,7 +136,7 @@ enum : u64 {
     kMoreVexingParse = u64{1} << 23,             // "T x();" in a function declares a function
     kMoreMismatchedTags = u64{1} << 24,          // "class X" of what is elsewhere "struct X"
     kMoreDefaultedDeleted = u64{1} << 25,        // "S(const S&) = default;" where a member cannot be copied
-    kMoreExtraQualification = u64{1} << 26,      // "void C::f();" in C itself, "void N::g();" in N
+    kMoreExtraQualification = u64{1} << 26,      // "void C::f();" in C itself
     kMoreMissingDeclarations = u64{1} << 27,     // "int;", "typedef struct A {};"
     kMoreDeprecatedVolatile = u64{1} << 28,      // "++v" of a volatile, a volatile parameter
     kMoreBitwiseForLogical = u64{1} << 29,       // "f() | g()" of two truth values
@@ -144,22 +151,37 @@ enum : u64 {
     kMoreSpecializationStorage = u64{1} << 38,   // "template <> static void f<int>()"
     kMoreWritableStrings = u64{1} << 39,         // "char* p = \"x\";"
     kMoreMainReturnType = u64{1} << 40,          // C's "void main(void)"
-    kMoreImplicitFunctionOff = u64{1} << 41,     // -Wno-implicit-function-declaration: C's call of an undeclared function is not an error
-    kMoreFunctionPointerOff = u64{1} << 42,      // -Wno-incompatible-function-pointer-types: nor is C's function pointer of another type
-    kMoreUnqualifiedStdCast = u64{1} << 43,      // "move(x)" or "forward<T>(x)" of std's
-    kMoreSwitch = u64{1} << 44,                  // a switch on an enumeration that leaves values out
-    kMoreMissingOverride = u64{1} << 45,         // an override not marked so, in a class that marks another
+    kMoreWarningDirective = u64{1} << 41,        // "#warning x" (the preprocessor's)
+    kMorePragmaMessage = u64{1} << 42,           // "#pragma message("x")", which "-Werror" makes no error
+    kMoreNamespaceQualification = u64{1} << 43,  // "void N::g();" in N
+    kMoreMissingDesignated = u64{1} << 44,       // "{.a = 1}" of a struct with more members
+    kMoreImplicitFunctionOff = u64{1} << 45,     // -Wno-implicit-function-declaration: C's call of an undeclared function is not an error
+    kMoreFunctionPointerOff = u64{1} << 46,      // -Wno-incompatible-function-pointer-types: nor is C's function pointer of another type
+    kMoreUnqualifiedStdCast = u64{1} << 47,      // "move(x)" or "forward<T>(x)" of std's
+    kMoreSwitch = u64{1} << 48,                  // a switch on an enumeration that leaves values out
+    kMoreMissingOverride = u64{1} << 49,         // an override not marked so, in a class that marks another
 
-    kMoreClangDefault = kMoreParenthesesEquality | kMoreOverloadedShiftParentheses | kMoreReorderInitList | kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion |
+    kMoreClangDefault = kMoreNamespaceQualification | kMoreWarningDirective | kMorePragmaMessage | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses | kMoreReorderInitList | kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion |
                         kMoreConstantLogicalOperand | kMoreExceptions | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreUnknownAttributes | kMorePureCall | kMoreNullDereference |
                         kMoreUnsequenced | kMoreXorAsPower | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreAbsoluteValue | kMoreVexingParse | kMoreDefaultedDeleted | kMoreExtraQualification | kMoreMissingDeclarations | kMoreDeprecatedVolatile | kMoreBitwiseForLogical | kMoreUnqualifiedFriend | kMoreExportedDeclaration | kMoreConstantToFloat | kMoreInlineReopened | kMoreExternInitializer | kMoreMain | kMoreUnevaluated | kMoreUserLiteral | kMoreSpecializationStorage | kMoreWritableStrings | kMoreMainReturnType | kMoreUnqualifiedStdCast | kMoreSwitch | kMoreMissingOverride,
     kMoreAll = kMoreClangDefault | kMoreMismatchedTags | kMoreLogicalOpParentheses | kMoreForLoopAnalysis | kMoreMissingBraces,  // (-Wall)
-    kMoreExtra = kMoreAll | kMoreMissingFieldInitializers,
+    kMoreMost = kMoreReorderInitList | kMoreForLoopAnalysis | kMoreMissingBraces | kMoreMismatchedTags | kMoreBitwiseForLogical | kMoreUnevaluated,
+    kMoreExtra = kMoreAll | kMoreMissingFieldInitializers | kMoreMissingDesignated,
 };
 
-// The preprocessor's warnings among `warnings` (PpOptions::warnings).
-inline u32 sema_pp_warnings(u64 warnings) {
-    return ((warnings & kWarnUndef) ? kPpWarnUndef : 0u) | ((warnings & kWarnMacroRedefined) ? kPpWarnMacroRedefined : 0u) | ((warnings & kWarnExtraTokens) ? kPpWarnExtraTokens : 0u);
+// The name of the warning MSVC's number stands for in "/wd<number>" and "#pragma warning(disable : <number>)"; empty for a
+// number clang gives no meaning.
+inline Str sema_msvc_warning(Str number) {
+    if (str_eq(number, str_lit("4005"))) return str_lit("macro-redefined");
+    if (str_eq(number, str_lit("4018"))) return str_lit("sign-compare");
+    if (str_eq(number, str_lit("4100"))) return str_lit("unused-parameter");
+    if (str_eq(number, str_lit("4996"))) return str_lit("deprecated-declarations");
+    return Str{};
+}
+
+// The preprocessor's warnings among `warnings` and `more` (PpOptions::warnings).
+inline u32 sema_pp_warnings(u64 warnings, u64 more) {
+    return ((more & kMoreWarningDirective) ? kPpWarnDirective : 0u) | ((more & kMorePragmaMessage) ? kPpWarnPragmaMessage : 0u) | ((warnings & kWarnUndef) ? kPpWarnUndef : 0u) | ((warnings & kWarnMacroRedefined) ? kPpWarnMacroRedefined : 0u) | ((warnings & kWarnExtraTokens) ? kPpWarnExtraTokens : 0u);
 }
 
 // The same of the second word: returns `more` with the flag applied.
@@ -171,27 +193,33 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
     static const Named kNamed[] = {
         {"parentheses", kMoreLogicalOpParentheses | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses}, {"logical-op-parentheses", kMoreLogicalOpParentheses}, {"parentheses-equality", kMoreParenthesesEquality},
         {"overloaded-shift-op-parentheses", kMoreOverloadedShiftParentheses}, {"reorder", kMoreReorderInitList}, {"reorder-init-list", kMoreReorderInitList}, {"pointer-bool-conversion", kMorePointerBool}, {"undefined-bool-conversion", kMoreUndefinedBool},
-        {"bool-conversion", kMorePointerBool | kMoreUndefinedBool}, {"conversion", kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion}, {"for-loop-analysis", kMoreForLoopAnalysis}, {"loop-analysis", kMoreForLoopAnalysis},
-        {"all", kMoreAll}, {"extra", kMoreExtra}, {"everything", kMoreExtra}, {"constant-conversion", kMoreConstantConversion}, {"literal-conversion", kMoreLiteralConversion},
-        {"constant-logical-operand", kMoreConstantLogicalOperand}, {"missing-field-initializers", kMoreMissingFieldInitializers}, {"missing-braces", kMoreMissingBraces}, {"exceptions", kMoreExceptions},
+        {"bool-conversion", kMorePointerBool | kMoreUndefinedBool}, {"bool-conversions", kMorePointerBool | kMoreUndefinedBool}, {"address", kMorePointerBool}, {"conversion", kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat}, {"non-gcc", kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat}, {"for-loop-analysis", kMoreForLoopAnalysis}, {"loop-analysis", kMoreForLoopAnalysis},
+        {"all", kMoreAll}, {"most", kMoreMost}, {"extra", kMoreExtra}, {"everything", kMoreExtra}, {"constant-conversion", kMoreConstantConversion}, {"literal-conversion", kMoreLiteralConversion},
+        {"constant-logical-operand", kMoreConstantLogicalOperand}, {"missing-field-initializers", kMoreMissingFieldInitializers | kMoreMissingDesignated}, {"missing-designated-field-initializers", kMoreMissingDesignated}, {"missing-braces", kMoreMissingBraces}, {"exceptions", kMoreExceptions},
         {"int-to-pointer-cast", kMoreIntToPointerCast}, {"pointer-to-int-cast", kMorePointerToIntCast}, {"unknown-attributes", kMoreUnknownAttributes}, {"attributes", kMoreUnknownAttributes},
         {"call-to-pure-virtual-from-ctor-dtor", kMorePureCall}, {"null-dereference", kMoreNullDereference}, {"unsequenced", kMoreUnsequenced}, {"sequence-point", kMoreUnsequenced},
-        {"unqualified-std-cast-call", kMoreUnqualifiedStdCast}, {"switch", kMoreSwitch}, {"inconsistent-missing-override", kMoreMissingOverride}, {"xor-used-as-pow", kMoreXorAsPower}, {"shift-count-negative", kMoreShiftCountNegative}, {"memset-transposed-args", kMoreTransposedMemset}, {"absolute-value", kMoreAbsoluteValue}, {"vexing-parse", kMoreVexingParse}, {"mismatched-tags", kMoreMismatchedTags}, {"defaulted-function-deleted", kMoreDefaultedDeleted},
-        {"extra-qualification", kMoreExtraQualification}, {"microsoft-extra-qualification", kMoreExtraQualification}, {"missing-declarations", kMoreMissingDeclarations}, {"deprecated-volatile", kMoreDeprecatedVolatile},
-        {"bitwise-instead-of-logical", kMoreBitwiseForLogical}, {"microsoft-unqualified-friend", kMoreUnqualifiedFriend}, {"dllexport-explicit-instantiation-decl", kMoreExportedDeclaration},
-        {"implicit-const-int-float-conversion", kMoreConstantToFloat},
-        {"inline-namespace-reopened-noninline", kMoreInlineReopened}, {"extern-initializer", kMoreExternInitializer}, {"main", kMoreMain}, {"main-return-type", kMoreMainReturnType}, {"unevaluated-expression", kMoreUnevaluated},
-        {"user-defined-literals", kMoreUserLiteral}, {"explicit-specialization-storage-class", kMoreSpecializationStorage},
-        {"writable-strings", kMoreWritableStrings}, {"c++11-compat-deprecated-writable-strings", kMoreWritableStrings},
+        {"xor-used-as-pow", kMoreXorAsPower}, {"shift-count-negative", kMoreShiftCountNegative}, {"memset-transposed-args", kMoreTransposedMemset}, {"suspicious-memaccess", kMoreTransposedMemset}, {"absolute-value", kMoreAbsoluteValue}, {"vexing-parse", kMoreVexingParse}, {"mismatched-tags", kMoreMismatchedTags}, {"defaulted-function-deleted", kMoreDefaultedDeleted},
+        {"extra-qualification", kMoreNamespaceQualification}, {"microsoft-extra-qualification", kMoreExtraQualification}, {"missing-declarations", kMoreMissingDeclarations}, {"deprecated-volatile", kMoreDeprecatedVolatile}, {"deprecated", kMoreDeprecatedVolatile | kMoreWritableStrings},
+        {"bitwise-instead-of-logical", kMoreBitwiseForLogical}, {"bool-operation", kMoreBitwiseForLogical}, {"microsoft-unqualified-friend", kMoreUnqualifiedFriend}, {"microsoft", kMoreUnqualifiedFriend | kMoreExtraQualification}, {"dllexport-explicit-instantiation-decl", kMoreExportedDeclaration},
+        {"implicit-const-int-float-conversion", kMoreConstantToFloat}, {"implicit-int-float-conversion", kMoreConstantToFloat}, {"implicit-float-conversion", kMoreConstantToFloat},
+        {"inline-namespace-reopened-noninline", kMoreInlineReopened}, {"extern-initializer", kMoreExternInitializer}, {"main", kMoreMain}, {"main-return-type", kMoreMainReturnType}, {"unevaluated-expression", kMoreUnevaluated}, {"unused", kMoreUnevaluated}, {"unused-value", kMoreUnevaluated},
+        {"user-defined-literals", kMoreUserLiteral}, {"reserved-identifier", kMoreUserLiteral}, {"explicit-specialization-storage-class", kMoreSpecializationStorage},
+        {"writable-strings", kMoreWritableStrings}, {"write-strings", kMoreWritableStrings}, {"deprecated-writable-strings", kMoreWritableStrings}, {"c++11-compat-deprecated-writable-strings", kMoreWritableStrings},
+        {"#warnings", kMoreWarningDirective}, {"cpp", kMoreWarningDirective}, {"#pragma-messages", kMorePragmaMessage},
+        {"unqualified-std-cast-call", kMoreUnqualifiedStdCast}, {"switch", kMoreSwitch}, {"inconsistent-missing-override", kMoreMissingOverride},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return more;
     Str name = {flag.data + 2, flag.len - 2};
     const bool off = name.len > 3 && name.data[0] == 'n' && name.data[1] == 'o' && name.data[2] == '-';
     if (off) name = Str{name.data + 3, name.len - 3};
     // (The errors that are on without a flag: "no-" or "no-error=" turns one off.)
-    if (off && name.len > 6 && str_eq(Str{name.data, 6}, str_from_cstr("error="))) name = Str{name.data + 6, name.len - 6};
-    if (str_eq(name, str_from_cstr("implicit-function-declaration")) || str_eq(name, str_from_cstr("implicit"))) return off ? (more | kMoreImplicitFunctionOff) : (more & ~kMoreImplicitFunctionOff);
-    if (str_eq(name, str_from_cstr("incompatible-function-pointer-types")) || str_eq(name, str_from_cstr("incompatible-pointer-types"))) return off ? (more | kMoreFunctionPointerOff) : (more & ~kMoreFunctionPointerOff);
+    Str error = name;
+    if (off && error.len > 6 && str_eq(Str{error.data, 6}, str_lit("error="))) error = Str{error.data + 6, error.len - 6};
+    if (str_eq(error, str_lit("implicit-function-declaration")) || str_eq(error, str_lit("implicit"))) return off ? (more | kMoreImplicitFunctionOff) : (more & ~u64{kMoreImplicitFunctionOff});
+    if (str_eq(error, str_lit("incompatible-function-pointer-types")) || str_eq(error, str_lit("incompatible-pointer-types"))) return off ? (more | kMoreFunctionPointerOff) : (more & ~u64{kMoreFunctionPointerOff});
+    // (Turned on, these two bring what clang has on anyway too; off, only what is in clang's group.)
+    if (off && str_eq(name, str_lit("all"))) return (more | kMoreImplicitFunctionOff) & ~u64{kMoreMost | kMoreSwitch | kMoreLogicalOpParentheses | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses};
+    if (off && str_eq(name, str_lit("extra"))) return more & ~u64{kMoreMissingFieldInitializers | kMoreMissingDesignated};
     for (const Named& n : kNamed) {
         if (str_eq(name, str_from_cstr(n.name))) return off ? (more & ~n.bits) : (more | n.bits);
     }
@@ -206,7 +234,7 @@ inline u64 sema_apply_warning_flag(u64 warnings, Str flag) {
     };
     static const Named kNamed[] = {
         {"unused-variable", kWarnUnusedVariable}, {"unused", kWarnUnusedVariable | kWarnUnusedValue | kWarnUnusedLabel | kWarnUnusedResult | kWarnUnusedButSetVariable | kWarnUnusedComparison}, {"unused-comparison", kWarnUnusedComparison}, {"unused-but-set-variable", kWarnUnusedButSetVariable}, {"unused-but-set-parameter", kWarnUnusedButSetParameter}, {"unused-result", kWarnUnusedResult}, {"unused-label", kWarnUnusedLabel}, {"unused-parameter", kWarnUnusedParameter}, {"unused-value", kWarnUnusedValue | kWarnUnusedResult | kWarnUnusedComparison}, {"return-type", kWarnReturnType}, {"format", kWarnFormat | kWarnFormatSecurity}, {"format-security", kWarnFormatSecurity}, {"format-insufficient-args", kWarnFormat},
-        {"format-extra-args", kWarnFormat}, {"sign-compare", kWarnSignCompare}, {"tautological-compare", kWarnTautologicalCompare}, {"self-compare", kWarnTautologicalCompare}, {"all", kWarnAll | kWarnUnusedLabel}, {"extra", kWarnAll | kWarnUnusedLabel | kWarnUnusedParameter | kWarnUnusedButSetParameter | kWarnSignCompare}, {"everything", kWarnEverything},
+        {"format-extra-args", kWarnFormat}, {"sign-compare", kWarnSignCompare}, {"tautological-compare", kWarnTautologicalCompare}, {"self-compare", kWarnTautologicalCompare}, {"all", kWarnGroupAll}, {"most", kWarnGroupMost}, {"extra", kWarnAll | kWarnUnusedLabel | kWarnUnusedParameter | kWarnUnusedButSetParameter | kWarnSignCompare}, {"everything", kWarnEverything},
         {"implicit-fallthrough", kWarnImplicitFallthrough}, {"shadow", kWarnShadow}, {"undef", kWarnUndef}, {"parentheses", kWarnParentheses | kWarnLogicalNotParentheses | kWarnBitwiseParentheses | kWarnShiftParentheses}, {"dangling-else", kWarnParentheses},
         {"logical-not-parentheses", kWarnLogicalNotParentheses}, {"bitwise-op-parentheses", kWarnBitwiseParentheses}, {"shift-op-parentheses", kWarnShiftParentheses},
         {"unreachable-code", kWarnUnreachableCode}, {"unreachable-code-aggressive", kWarnUnreachableCode | kWarnUnreachableJump}, {"unreachable-code-break", kWarnUnreachableJump}, {"unreachable-code-return", kWarnUnreachableJump},
@@ -221,16 +249,62 @@ inline u64 sema_apply_warning_flag(u64 warnings, Str flag) {
         {"deprecated-copy-with-user-provided-copy", kWarnDeprecatedCopyProvided},
         {"deprecated-copy-with-dtor", kWarnDeprecatedDtorDeclared | kWarnDeprecatedDtorProvided}, {"deprecated-copy-dtor", kWarnDeprecatedDtorDeclared | kWarnDeprecatedDtorProvided},
         {"deprecated-copy-with-user-provided-dtor", kWarnDeprecatedDtorProvided},
+        {"format-invalid-specifier", kWarnFormat}, {"format=2", kWarnFormatSecurity}, {"address", kWarnStringCompare}, {"attributes", kWarnIgnoredAttributes}, {"c++2c-compat", kWarnDeleteIncomplete}, {"c++26-compat", kWarnDeleteIncomplete},
+        {"div-by-zero", kWarnDivisionByZero}, {"endif-labels", kWarnExtraTokens}, {"loop-analysis", kWarnRangeLoopConstruct}, {"range-loop-analysis", kWarnRangeLoopConstruct}, {"pedantic-macros", kWarnMacroRedefined},
+        {"return-local-addr", kWarnReturnStackAddress}, {"shadow-all", kWarnShadow}, {"suspicious-memaccess", kWarnDynamicClassMemaccess | kWarnSizeofPointerMemaccess},
+        {"non-gcc", kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnBitfieldEnum | kWarnSignCompare},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return warnings;
     Str name = {flag.data + 2, flag.len - 2};
     bool off = name.len > 3 && name.data[0] == 'n' && name.data[1] == 'o' && name.data[2] == '-';
     if (off) name = Str{name.data + 3, name.len - 3};
     if (str_eq(name, str_from_cstr("c++11-narrowing")) || str_eq(name, str_from_cstr("narrowing"))) return off ? (warnings | kWarnNarrowingOff) : (warnings & ~kWarnNarrowingOff);
+    if (off && str_eq(name, str_lit("extra"))) return warnings & ~u64{kWarnUnusedParameter | kWarnUnusedButSetParameter | kWarnSignCompare};
     for (const Named& n : kNamed) {
         if (str_eq(name, str_from_cstr(n.name))) return off ? (warnings & ~n.bits) : (warnings | n.bits);
     }
     return warnings;
+}
+
+// Which warnings are errors: "-Werror" (or /WX) and "-Werror=<name>", with "-Wno-error=<name>" for those it leaves out.
+struct WarningsAsErrors {
+    u64 errors;  // the kWarn and kMore bits made errors by name
+    u64 errors_more;
+    u64 kept;    // and those that stay warnings by name
+    u64 kept_more;
+    bool all;
+};
+UC_ASSERT_PLAIN_DATA(WarningsAsErrors);
+
+// Applies one argument to `as`. Returns the flag that "-Werror=<name>" also is, "-W<name>", which turns the warning on; else `flag`.
+// The text is written to `buffer`.
+inline Str sema_apply_error_flag(WarningsAsErrors* as, Str flag, char (&buffer)[80]) {
+    if (str_eq(flag, str_lit("-Werror"))) as->all = true;
+    if (str_eq(flag, str_lit("-Wno-error"))) as->all = false;
+    constexpr Str kOn = str_lit("-Werror=");
+    constexpr Str kOff = str_lit("-Wno-error=");
+    const bool on = flag.len > kOn.len && str_eq(Str{flag.data, kOn.len}, kOn);
+    const bool off = flag.len > kOff.len && str_eq(Str{flag.data, kOff.len}, kOff);
+    if (!on && !off) return flag;
+    const Str name = on ? Str{flag.data + kOn.len, flag.len - kOn.len} : Str{flag.data + kOff.len, flag.len - kOff.len};
+    if (name.len + 2 > sizeof(buffer)) return flag;
+    buffer[0] = '-';
+    buffer[1] = 'W';
+    memcpy(buffer + 2, name.data, name.len);
+    const Str plain = {buffer, name.len + 2};
+    const u64 bits = sema_apply_warning_flag(0, plain);
+    const u64 more = sema_apply_more_warning_flag(0, plain);
+    as->errors = on ? as->errors | bits : as->errors & ~bits;
+    as->errors_more = on ? as->errors_more | more : as->errors_more & ~more;
+    as->kept = on ? as->kept & ~bits : as->kept | bits;
+    as->kept_more = on ? as->kept_more & ~more : as->kept_more | more;
+    return on ? plain : flag;
+}
+
+// Whether a warning with these bits (one of the two is 0) is an error.
+inline bool sema_warning_is_error(const WarningsAsErrors& as, u64 bit, u64 more) {
+    if ((as.errors & bit) || (as.errors_more & more)) return true;
+    return as.all && !(as.kept & bit) && !(as.kept_more & more) && !(more & kMorePragmaMessage);
 }
 
 }  // namespace uc

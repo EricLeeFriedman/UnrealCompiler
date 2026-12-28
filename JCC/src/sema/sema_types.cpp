@@ -699,10 +699,9 @@ void sema_destroy(Sema* s) {
     *s = {};
 }
 
-enum : u32 { kMaxDiags = 256 };
 
 // The -W flag a warning comes under, for "#pragma clang diagnostic ignored"; 0 for one that is under none.
-static u64 more_warning_bit(DiagCode code) {
+u64 sema_more_warning_bit(DiagCode code) {
     switch (code) {
         case DiagCode::LogicalAndInOr: return kMoreLogicalOpParentheses;
         case DiagCode::EqualityParentheses: return kMoreParenthesesEquality;
@@ -718,12 +717,14 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::LiteralChanged: return kMoreLiteralConversion;
         case DiagCode::LogicalOfConstant: return kMoreConstantLogicalOperand;
         case DiagCode::MissingFieldInitializer: return kMoreMissingFieldInitializers;
+        case DiagCode::MissingDesignatedInitializer: return kMoreMissingDesignated;
         case DiagCode::MissingBraces: return kMoreMissingBraces;
         case DiagCode::HandlerOfBaseFirst: case DiagCode::ThrowFromNoexcept: return kMoreExceptions;
         case DiagCode::IntegerToPointer: return kMoreIntToPointerCast;
         case DiagCode::PointerToSmallerInteger: return kMorePointerToIntCast;
         case DiagCode::UnknownAttribute: return kMoreUnknownAttributes;
         case DiagCode::ExtraQualification: return kMoreExtraQualification;
+        case DiagCode::ExtraNamespaceQualification: return kMoreNamespaceQualification;
         case DiagCode::BitwiseOfTruths: return kMoreBitwiseForLogical;
         case DiagCode::UnqualifiedFriend: return kMoreUnqualifiedFriend;
         case DiagCode::ExportedDeclaration: return kMoreExportedDeclaration;
@@ -737,7 +738,7 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::SpecializationStorage: return kMoreSpecializationStorage;
         case DiagCode::ConstantNotExact: return kMoreConstantToFloat;
         case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return kMoreDeprecatedVolatile;
-        case DiagCode::NothingDeclared: case DiagCode::TypedefNoName: return kMoreMissingDeclarations;
+        case DiagCode::NothingDeclared: case DiagCode::DeclaresNothing: case DiagCode::TypedefNoName: return kMoreMissingDeclarations;
         case DiagCode::PureVirtualCall: return kMorePureCall;
         case DiagCode::UnqualifiedStdCast: return kMoreUnqualifiedStdCast;
         case DiagCode::SwitchMissesValue: case DiagCode::SwitchValueNotListed: return kMoreSwitch;
@@ -752,7 +753,7 @@ static u64 more_warning_bit(DiagCode code) {
     }
 }
 
-static u64 warning_bit(DiagCode code) {
+u64 sema_warning_bit(DiagCode code) {
     switch (code) {
         case DiagCode::UnusedVariable: return kWarnUnusedVariable;
         case DiagCode::UnusedButSetVariable: return kWarnUnusedButSetVariable;
@@ -819,11 +820,16 @@ static u64 warning_bit(DiagCode code) {
         case DiagCode::DeleteIncomplete: return kWarnDeleteIncomplete;
         case DiagCode::DeprecatedCopy: return kWarnDeprecated;
         case DiagCode::DeprecatedDeclaration: return kWarnDeprecatedDeclarations;
+        case DiagCode::FormatMissingArguments: case DiagCode::FormatExtraArguments: case DiagCode::FormatArgumentType: case DiagCode::FormatInvalidSpecifier:
+        case DiagCode::FormatIncompleteSpecifier: case DiagCode::FormatMeaninglessModifier: case DiagCode::FormatStarNotInt: case DiagCode::FormatEmbeddedNul: return kWarnFormat;
+        case DiagCode::SelfComparison: case DiagCode::ArrayComparison: return kWarnTautologicalCompare;
         default: return 0;
     }
 }
 
-void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
+void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) { sema_report_more(s, tok, severity, code, 0, Str{}); }
+
+void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u32 note, Str detail) {
     if (s->report_muted != 0 || (s->instances_too_deep && code != DiagCode::TemplateTooDeep)) return;
     if (s->warnings_only != 0 && severity == DiagSeverity::Error) return;
     // A name made by ## has no place of its own (its spelling is in scratch text): the diagnostic goes
@@ -832,14 +838,14 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) {
     // A warning in a system header is not the project's to fix (clang does the same).
     // (Narrowing is a warning of clang's that is an error unless told otherwise.)
     if ((severity == DiagSeverity::Warning || code == DiagCode::NarrowingConversion) && tok < s->p->toks.count && pp_in_system_header(s->p->pp, s->p->toks.data[tok].loc)) return;
-    if (severity == DiagSeverity::Warning && ((parse_warnings_off_at(s->p, tok) & warning_bit(code)) || (parse_more_warnings_off_at(s->p, tok) & more_warning_bit(code)))) return;
+    if (severity == DiagSeverity::Warning && ((parse_warnings_off_at(s->p, tok) & sema_warning_bit(code)) || (parse_more_warnings_off_at(s->p, tok) & sema_more_warning_bit(code)))) return;
     if (s->diags.arena == nullptr) s->diags.init(&s->arena);
     // (Counted apart: an error is not lost for the warnings before it.)
     if ((severity == DiagSeverity::Error ? s->error_count : s->diags.count - s->error_count) >= kMaxDiags) return;
     for (u32 i = 0; i < s->diags.count; ++i) {
         if (s->diags.data[i].tok == tok && s->diags.data[i].code == static_cast<u16>(code)) return;
     }
-    SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code)};
+    SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code), note, detail.len != 0 ? push_str(&s->arena, detail) : Str{}};
     s->diags.push(diag);
     s->error_count += severity == DiagSeverity::Error;
 }
@@ -1183,14 +1189,15 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ConstantChanged: return "this constant does not fit the type, which changes its value";
         case DiagCode::LiteralChanged: return "this number loses its fraction, or does not fit";
         case DiagCode::LogicalOfConstant: return "a logical operator with a constant operand: the bitwise one may be what was meant";
-        case DiagCode::MissingFieldInitializer: return "not every member is given an initializer";
+        case DiagCode::MissingFieldInitializer: case DiagCode::MissingDesignatedInitializer: return "not every member is given an initializer";
         case DiagCode::MissingBraces: return "braces are missing around the initializer of an element";
         case DiagCode::HandlerOfBaseFirst: return "an earlier handler of a base class takes this exception";
         case DiagCode::ThrowFromNoexcept: return "this throws out of a function that says it does not";
         case DiagCode::IntegerToPointer: return "this integer is smaller than the pointer it is cast to";
         case DiagCode::PointerToSmallerInteger: return "this pointer is cast to an integer that is smaller than it";
         case DiagCode::UnknownAttribute: return "this attribute is not known, and is ignored";
-        case DiagCode::ExtraQualification: return "the name of the class or namespace is not needed before a declaration inside it";
+        case DiagCode::ExtraNamespaceQualification: return "the name of the namespace is not needed before a declaration inside it";
+        case DiagCode::ExtraQualification: return "the name of the class is not needed before a declaration inside it";
         case DiagCode::NothingDeclared: return "this declaration declares nothing";
         case DiagCode::TypedefNoName: return "this typedef names nothing";
         case DiagCode::ConstantNotExact: return "this constant changes value as a floating number";

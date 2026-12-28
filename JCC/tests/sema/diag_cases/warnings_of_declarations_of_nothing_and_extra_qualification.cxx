@@ -1,4 +1,4 @@
-// flags: -Wmicrosoft-extra-qualification -Wmissing-declarations
+// flags: -Wextra-qualification -Wmicrosoft-extra-qualification -Wmissing-declarations
 // "int;" and "typedef struct A {};" declare no name; "void C::f();" in C itself names the class for nothing.
 typedef struct A { int a; };  // error
 typedef struct { int b; } Named;

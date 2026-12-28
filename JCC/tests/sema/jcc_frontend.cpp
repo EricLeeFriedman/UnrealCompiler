@@ -49,6 +49,7 @@
 #include "parse/pch.h"
 #include "ir/ir.h"
 #include "sema/sema.h"
+#include "sema/sema_messages.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -89,6 +90,8 @@ int main(int argc, char** argv) {
     bool share = false;             // with --ir, write <output file>.share (--share-index)
     u64 warnings = 0;               // -W flags: the sema warnings that are on
     u64 warnings_more = 0;
+    MessageOptions messages = {};
+    bool write_messages = false;    // --messages: the warnings as jcc.exe writes them, after the job's lines
     u32 strict = 0;                 // --strict: the standard's rules, not clang-cl's (SemaOptions::strict)
     bool check_sources = false;     // --check-sources: with --ir, the checks of jcc.exe after the module
     bool pch_types = false;         // --pch-types: the first forced include's classes are declared only
@@ -107,6 +110,10 @@ int main(int argc, char** argv) {
             types = true;  // (types every expression of every body, as --types does, for the errors sema reports)
         } else if (strcmp(argv[i], "--check-sources") == 0) {
             check_sources = true;
+        } else if (strcmp(argv[i], "--messages") == 0) {
+            write_messages = true;
+        } else if (strcmp(argv[i], "--absolute-paths") == 0) {
+            messages.absolute_paths = true;
         } else if (strcmp(argv[i], "--strict") == 0) {
             strict = 1;
         } else if (strcmp(argv[i], "--no-debug-info") == 0) {
@@ -132,8 +139,10 @@ int main(int argc, char** argv) {
         } else if (strcmp(argv[i], "--trace") == 0 && i + 1 < argc) {
             trace_path = argv[++i];
         } else if (argv[i][0] == '-' && argv[i][1] == 'W') {
-            warnings = sema_apply_warning_flag(warnings, str_from_cstr(argv[i]));
-            warnings_more = sema_apply_more_warning_flag(warnings_more, str_from_cstr(argv[i]));
+            char buffer[80];  // plain-data-ok: sema_apply_error_flag fills what it uses
+            const Str flag = sema_apply_error_flag(&messages.as_errors, str_from_cstr(argv[i]), buffer);
+            warnings = sema_apply_warning_flag(warnings, flag);
+            warnings_more = sema_apply_more_warning_flag(warnings_more, flag);
         } else {
             list_path = nullptr;
             break;
@@ -294,7 +303,7 @@ int main(int argc, char** argv) {
                 job_ir_options.share_index = &share_arena;
             }
             PpOptions job_options = job.options;
-            job_options.warnings = sema_pp_warnings(warnings);
+            job_options.warnings = sema_pp_warnings(warnings, warnings_more);
             job_ir_options.default_libs = job.default_libs;
             if (pch_in != nullptr && pass == 0 && &job == &jobs.data[0] && image_ok) {
                 bool torn = false;
@@ -429,6 +438,11 @@ int main(int argc, char** argv) {
                 else parse_token_use(&parser, sema.diags.data[i].tok, &file, &line);
                 printf("  %s %.*s(%u): %s\n", sema.diags.data[i].severity == static_cast<u8>(DiagSeverity::Error) ? "error" : "warning",
                        static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(sema.diags.data[i].code)));
+            }
+            if (write_messages) {
+                messages.cwd = job.options.cwd;
+                const Str written = sema_write_warnings(&sema, &out_arena, messages);
+                printf("messages, %u of them errors:\n%.*s", sema_warnings_as_errors(&sema, messages.as_errors), static_cast<int>(written.len), written.data);
             }
             if (!ok || pp.error_count != 0) failed = 1;
             char out_path[1024] = {};

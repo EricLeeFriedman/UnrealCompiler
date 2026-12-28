@@ -211,6 +211,14 @@ static void test_cc_args(Arena* arena) {
     CHECK(read({"/c", "a.cpp", "/Foa.obj", "-vd0"}).vtordisp == 1);
     CHECK(read({"/c", "pch.cpp", "/Ycpch.h", "/Fopch.obj"}).not_ours != nullptr);
     CHECK(read({"/c", "a.c", "/Foa.obj", "/W0", "-Wshadow"}).warnings == 0 && read({"/c", "a.cpp", "/Foa.obj", "-w", "/W4"}).warnings == 0);
+    cc = read({"/c", "a.cpp", "/Foa.obj", "/W4", "/wd4100", "-wd4018", "/wd4244"});
+    CHECK((cc.warnings & (kWarnUnusedParameter | kWarnSignCompare)) == 0 && (cc.warnings & kWarnUnusedVariable) != 0);
+    // Which warnings are errors, and how messages are written: the last of each kind counts.
+    cc = read({"/c", "a.cpp", "/Foa.obj", "/WX", "-Werror=shadow", "-Wno-error=format", "/FC", "/diagnostics:classic", "-fno-diagnostics-show-option", "-fcolor-diagnostics"});
+    CHECK(cc.as_errors.all && cc.as_errors.errors == kWarnShadow && (cc.as_errors.kept & kWarnFormat) != 0 && (cc.warnings & kWarnShadow) != 0);
+    CHECK(cc.absolute_paths && cc.no_source_line && cc.no_column && cc.no_flag_names && cc.color);
+    cc = read({"/c", "a.cpp", "/Foa.obj", "-Werror", "/WX-", "/diagnostics:classic", "/diagnostics:caret", "-fcolor-diagnostics", "-fno-color-diagnostics"});
+    CHECK(!cc.as_errors.all && !cc.no_source_line && !cc.no_column && !cc.color);
     // Sections of their own for functions (/Gy, which /O1 and /O2 turn on) and for variables (/Gw): the last one counts.
     cc = read({"/c", "a.cpp", "/Foa.obj", "/Ox"});
     CHECK(!cc.function_sections && !cc.data_sections);

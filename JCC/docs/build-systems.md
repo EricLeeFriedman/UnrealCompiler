@@ -37,7 +37,7 @@ MSVC's `cl.exe` and some of clang's. It makes code for 64-bit Windows, in COFF o
 objects from MSVC and clang-cl.
 
 **It never refuses a command that clang-cl takes.** Whatever our own compiler does not do, `jcc.exe` hands to the clang-cl
-in the package: another form of command, C++ it does not know yet, and every file it finds an error or a warning in. So a command in
+in the package: another form of command, C++ it does not know yet, and every file it finds an error in. So a command in
 the wrong form still works, and is slower.
 
 A compile is ours when its arguments:

@@ -35,6 +35,7 @@ struct Frame {
     u32 living;     // how many of Cells::living there were when its body began
     Value making;   // of a constructor's or a destructor's call: the object, which is of no class derived from its own yet or any more
     Value** returned_place;  // Eval::returned_place as it was for this call: where its return statements put what they name
+    Env of;         // of a function's call: the function
 };
 
 // An entry of a frame that is no value but the place of one, for what refers to a number or a pointer
@@ -7826,15 +7827,89 @@ static bool heap_block(Eval* e, QualType type, u32 length, Value* out) {
     return true;
 }
 
+// Whether declaration `decl` is in namespace std, or in a namespace in it.
+static bool declared_in_std(const Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    u32 parent = p->decls.data[decl].parent;
+    while (parent > 1 && p->decls.data[parent].parent > 1) parent = p->decls.data[parent].parent;
+    return parent != 0 && p->decls.data[parent].kind == DeclKind::Namespace && str_eq(ident_text(s, p->decls.data[parent].name), str_lit("std"));
+}
+
+// The T of the innermost call of std::allocator<T>'s member function `name` in progress, 0 if there is none. Its "allocate" and
+// "deallocate" are the only functions, with those they call, that may name "operator new" and "operator delete" in a constant
+// evaluation ([expr.const]/5).
+static QualType in_std_allocator(const Eval* e, Str name) {
+    const Sema* s = e->s;
+    const Parser* p = s->p;
+    for (const Frame* frame = e->frame; frame != nullptr; frame = frame->caller) {
+        const u32 fn = frame->of.of;
+        if (fn == 0 || frame->of.inst == 0 || p->decls.data[fn].kind != DeclKind::Function || !str_eq(ident_text(s, p->decls.data[fn].name), name)) continue;
+        const Scope& home = p->scopes.data[p->decls.data[fn].scope];
+        if (home.kind != ScopeKind::Class || home.owner == 0 || !str_eq(ident_text(s, p->decls.data[home.owner].name), str_lit("allocator")) || !declared_in_std(s, home.owner)) continue;
+        const Inst& in = s->insts.data[frame->of.inst];
+        const TArg& arg = s->targs.data[in.first_arg];
+        return in.arg_count == 1 && arg.kind == ArgKind::Type && !is_unresolved(s, arg.type) ? canonical(s, arg.type) & ~kQualMask : 0;
+    }
+    return 0;
+}
+
+// "::operator new(n)" and "::operator delete(p)" (libc++ writes "__builtin_operator_new(n)") in std::allocator's members: n bytes for
+// objects of its T that are not made yet, and their end. 1 if done, -1 if not, 0 for a call of something else.
+static int allocation_call(Eval* e, const Node& callee, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    if (callee.kind != NodeKind::Name || first_arg == 0) return 0;
+    bool allocates = false;
+    const PpToken& word = tok_at(s, callee.tok);
+    if (kw_at(s, callee.tok) == Kw::operator_) {
+        const Kw what = kw_at(s, callee.tok + 1);
+        if ((what != Kw::new_ && what != Kw::delete_) || tok_is(s, callee.tok + 2, Tok::LSquare)) return 0;
+        allocates = what == Kw::new_;
+    } else {
+        if (word.kind != Tok::Identifier || callee.ref != 0) return 0;
+        const Str text = ident_text(s, word.ident);
+        allocates = str_eq(text, str_lit("__builtin_operator_new"));
+        if (!allocates && !str_eq(text, str_lit("__builtin_operator_delete"))) return 0;
+    }
+    const QualType type = in_std_allocator(e, allocates ? str_lit("allocate") : str_lit("deallocate"));
+    if (type == 0 || e->cells == nullptr) return 0;
+    Value given = {};
+    if (!eval(e, first_arg, &given, depth + 1) || is_record_value(s, given)) return -1;
+    if (allocates) {
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        const u32 each = slot_count(s, type, 0);
+        if (given.object != 0 || each == 0 || !sema_size_align(s, type, &size, &align, &why) || size == 0 || given.bits % size != 0 || !note_pointer(e)) return -1;
+        const u64 count = given.bits / size;
+        if (count > e->cells->end / each || count > 0xffffffffu) return -1;
+        // (One more slot, for no objects.)
+        const u32 slots = static_cast<u32>(count) * each;
+        if (!heap_block(e, type_array(s, type, static_cast<u32>(count), false), slots + (slots == 0), out)) return -1;
+        e->cells->data[out->object - 1].is_unsigned = false;  // (which "delete" may not end)
+        for (u32 i = 0; i < slots; ++i) e->cells->data[out->object + i] = unknown_value();
+        out->type = type_pointer(s, type);
+        return 1;
+    }
+    *out = Value{};
+    if (given.object == 0) return given.bits == 0 ? 1 : -1;
+    if (!is_heap(e->cells, given) || given.bits != 0 || e->cells->data[given.object - 1].is_unsigned) {
+        e->cells->misused = true;
+        return -1;
+    }
+    Value& head = e->cells->data[given.object - 1];
+    head.object = kHeapGone;
+    for (u32 i = 0; i < head.bits; ++i) e->cells->data[given.object + i] = unknown_value();
+    --e->cells->allocated;
+    return 1;
+}
+
 // Whether what is evaluated is in std::construct_at, the only function whose "::new (p) T(args...)" a constant evaluation
 // may run ([expr.const]/6).
 static bool in_construct_at(const Eval* e) {
     const Parser* p = e->s->p;
     const u32 fn = e->env.of;
     if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function || !str_eq(ident_text(e->s, p->decls.data[fn].name), str_lit("construct_at"))) return false;
-    u32 parent = p->decls.data[fn].parent;
-    while (parent > 1 && p->decls.data[parent].parent > 1) parent = p->decls.data[parent].parent;
-    return parent != 0 && p->decls.data[parent].kind == DeclKind::Namespace && str_eq(ident_text(e->s, p->decls.data[parent].name), str_lit("std"));
+    return declared_in_std(e->s, fn);
 }
 
 // "new T", "new T(args)" and "new T[n]{...}" by the global operator new, which a constant evaluation may use where it deletes
@@ -8009,6 +8084,10 @@ static bool eval_delete(Eval* e, u32 node, Value* out, u32 depth) {
     const QualType whole = e->cells->data[head].type;
     const Type wc = canonical_type(s, whole);
     const bool array = n.op != 0;
+    if (!e->cells->data[head].is_unsigned) {
+        e->cells->misused = true;  // (what std::allocator gave)
+        return fail(e, Why::Call);
+    }
     if (array != (wc.kind == TypeKind::Array)) e->cells->misused = true;
     if (array != (wc.kind == TypeKind::Array) || allocates_itself(s, named, array ? kNameOperatorDeleteArray : kNameOperatorDelete)) return fail(e, Why::Call);
     if (array ? v.bits != 0 || (canonical(s, wc.a) & ~kQualMask) != named : (canonical(s, whole) & ~kQualMask) != named) {
@@ -10217,6 +10296,7 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
     const u32 living = cells->living_count;
     frame.living = e->cells != nullptr && e->frame != nullptr ? e->frame->living : 0;
     Eval inner = {s, Env{body_inst, chosen}, Why::None, &frame, e->calls + 1, cells, this_value};
+    frame.of = inner.env;
     frame.returned_place = e->returned_place;
     e->returned_place = nullptr;
     bool owned = true;
@@ -11784,6 +11864,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         int done = object_operator_call(e, read, known, callee_value, callee_node, first_arg, subscript ? u32{kNameOperatorSubscript} : u32{kNameOperatorCall}, &found, &inst, &this_value, wanted, out, depth);
         if (done >= 0) return done == 1;
     }
+    if (const int done = object_call ? 0 : allocation_call(e, callee, first_arg, out, depth); done != 0) return done == 1 || fail(e, Why::Call);
     if (first_arg == 0 && !object_call && is_constant_evaluated_call(s, callee)) {
         *out = bool_value(s, true);
         return true;

@@ -3784,7 +3784,7 @@ static int class_guide_order(Sema* s, const ClassGuide& a, const ClassGuide& b, 
     return a.written != 0 && b.written != 0 ? guide_order(s, canonical_type(s, a.written), canonical_type(s, b.written), argc) : 0;
 }
 
-// Whether parameter `index` of constructor `fn` of class `cls`, `tmpl`'s, is written as the class's own name with no arguments, a reference or not.
+// Whether parameter `index` of constructor `fn` of class `cls`, `tmpl`'s, is of the class's own name with no arguments, a reference or not.
 static bool parameter_of_own_class(Sema* s, u32 tmpl, u32 cls, u32 fn, u32 index) {
     const Parser* p = s->p;
     u32 param = 0;
@@ -3793,8 +3793,12 @@ static bool parameter_of_own_class(Sema* s, u32 tmpl, u32 cls, u32 fn, u32 index
         if (d.kind == DeclKind::Param && p->scopes.data[d.scope].kind == ScopeKind::Function && p->scopes.data[d.scope].owner == fn && at++ == index) param = c;
     }
     const DeclSyntax* sx = param != 0 ? syntax_or_null(s, param) : nullptr;
+    u32 inside = 0;  // (Not one inside template arguments, "basic_format_args<basic_format_context>".)
     for (u32 k = sx != nullptr ? sx->spec_first : 0; sx != nullptr && k < sx->spec_end; ++k) {
-        if (tok_at(s, k).kind != Tok::Identifier || k >= p->tok_ref.count) continue;
+        const Tok kind = tok_at(s, k).kind;
+        if (kind == Tok::Less) ++inside;
+        if (kind == Tok::Greater || kind == Tok::GreaterGreater) inside -= min_of(inside, kind == Tok::Greater ? 1u : 2u);
+        if (inside != 0 || kind != Tok::Identifier || k >= p->tok_ref.count) continue;
         const u32 named = p->tok_ref.data[k];
         const bool own = named != 0 && (named == cls || named == tmpl || (p->decls.data[named].name == p->decls.data[tmpl].name && p->decls.data[named].kind == DeclKind::Class));
         if (own && !(k + 1 < p->toks.count && (tok_is(s, k + 1, Tok::Less) || tok_is(s, k + 1, Tok::ColonColon)))) return true;

@@ -1687,7 +1687,7 @@ static Answer comparison_deleted_walk(Sema* s, u32 fn, u32 inst, Tok op) {
     const RecordLayout* found = layout_of(s, c.a, c.d, &why);
     if (found == nullptr) return Answer::Unknown;
     const RecordLayout layout = *found;  // (a copy: what is asked below may move them)
-    if (layout.flags & kLayoutUnion) return Answer::Yes;
+    if ((layout.flags & kLayoutUnion) && layout.field_count != 0) return Answer::Yes;  // (of a union with no members it is made)
     return comparison_deleted_parts(s, fn, inst, op, ordering, layout, 0);
 }
 

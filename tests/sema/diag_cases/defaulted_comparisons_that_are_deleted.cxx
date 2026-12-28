@@ -8,6 +8,7 @@ struct Derived : NoEqual { int b; bool operator==(const Derived&) const = defaul
 struct Array { Less a[2]; bool operator==(const Array&) const = default; bool operator!=(const Array&) const = default; };
 struct Refers { int& a; bool operator==(const Refers&) const = default; };
 struct Union { union { int a; float b; }; bool operator==(const Union&) const = default; };
+union Empty { bool operator==(const Empty&) const = default; };
 struct NoOrder { int v; bool operator<(const NoOrder&) const = default; };
 struct OfHidden { Hidden a; bool operator==(const OfHidden&) const = default; };
 template <class T> struct Holds { T a; bool operator==(const Holds&) const = default; };
@@ -38,3 +39,4 @@ bool f10(const Holds<Less>& a) { return a == a; }  // error
 bool g1(const Good& a) { return a == a && a != a; }
 bool g2(const Goods& a) { return a == a && a != a; }
 bool g3(const Holds<int>& a) { return a == a; }
+bool ofempty() { return Empty() == Empty(); }

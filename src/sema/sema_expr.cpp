@@ -498,8 +498,8 @@ static bool template_lists_differ(Sema* s, u32 ta, u32 a, u32 tb, u32 b, u32 dep
         if (sx == nullptr || sy == nullptr || sx->spec_end == 0 || sy->spec_end == 0) continue;
         const bool auto_x = kw_at(s, sx->spec_first) == Kw::auto_;
         if (auto_x != (kw_at(s, sy->spec_first) == Kw::auto_)) return true;
-        const QualType tx = auto_x ? 0 : decl_type(s, x, 0);
-        const QualType ty = auto_x ? 0 : decl_type(s, y, 0);
+        const QualType tx = auto_x ? 0 : decl_type_written(s, x);
+        const QualType ty = auto_x ? 0 : decl_type_written(s, y);
         if (tx == 0 || ty == 0) continue;
         if (!is_unresolved(s, tx) && !is_unresolved(s, ty)) {
             if (((canonical(s, tx) ^ canonical(s, ty)) & ~kQualMask) != 0) return true;
@@ -25712,6 +25712,40 @@ static int operands_made_throw(Typer* t, u32 node, u32 fn, u32 inst) {
     return result;
 }
 
+// Whether one of the `count` arguments is an object of a class made there, "G(make())".
+static bool given_new_object(Sema* s, const Expr* args, u32 count) {
+    for (u32 i = 0; i < count; ++i) {
+        if (args[i].category == kPrvalue && args[i].type != 0 && !is_unresolved(s, args[i].type) && canonical_type(s, args[i].type).kind == TypeKind::Record) return true;
+    }
+    return false;
+}
+
+// Whether making the parameters of function `fn` of instance `inst` from the arguments may throw: 0, 1, or -1 where that is not known. A
+// parameter of a class that is given an object of it made there is that object: nothing is called.
+static int arguments_made_throw(Sema* s, u32 fn, u32 inst, const Expr* args, u32 count, u32 depth) {
+    const QualType type = expr_decl_type(s, fn, inst);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (ft.kind != TypeKind::Function) return -1;
+    int result = 0;
+    for (u32 i = 0; i < count && i < ft.c; ++i) {
+        const QualType param = s->type_lists.data[ft.b + i];
+        if (args[i].type == 0 || is_unresolved(s, args[i].type) || is_unresolved(s, param)) return -1;
+        Type pc = canonical_type(s, param);
+        if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) pc = canonical_type(s, pc.a);
+        if (pc.kind != TypeKind::Record && canonical_type(s, args[i].type).kind != TypeKind::Record) continue;
+        if (args[i].category == kPrvalue && (canonical(s, args[i].type) & ~kQualMask) == (canonical(s, param) & ~kQualMask)) continue;
+        int one = making_throws(s, args[i], param);
+        if (one == 1 && depth < 16 && pc.kind == TypeKind::Record && given_new_object(s, args + i, 1)) {
+            // (Made by a constructor that takes that object.)
+            const OverloadResult made = resolve_constructor(s, type_record(s, pc.a, pc.d), args + i, 1, true, false);
+            if (made.kind == Overload::Chosen && made.decl != 0 && function_throws(s, made.decl, made.inst, depth) == 0) one = arguments_made_throw(s, made.decl, made.inst, args + i, 1, depth + 1);
+        }
+        if (one == 1) return 1;
+        if (one < 0) result = -1;
+    }
+    return result;
+}
+
 // Whether evaluating the expression at `node`, typed by `t`, may throw: 0 if it certainly does
 // not, 1 if it certainly may (something in it may throw and is evaluated), -1 if not told.
 static int expression_throws(Typer* t, u32 node, u32 depth) {
@@ -25919,6 +25953,12 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 // (A value of the class already: it is the result itself, nothing made.)
                 bool itself = count == 2 && given[0].category == kPrvalue && canonical(s, types[1]) == types[0];
                 int r = itself ? 0 : constructing_throws(s, types, count);
+                if (r == 1 && given_new_object(s, given, count - 1)) {
+                    // (A parameter given an object made there is that object, where the trait asks for a copy of one.)
+                    const OverloadResult made = resolve_constructor(s, types[0], given, count - 1, false, braces);
+                    const int told = made.kind == Overload::Chosen && made.decl != 0 ? function_throws(s, made.decl, made.inst, depth) : -1;
+                    if (told == 0) r = arguments_made_throw(s, made.decl, made.inst, given, count - 1, depth);
+                }
                 if (r == 1) return 1;
                 if (r < 0) result = -1;
                 for (u32 a = first; a != 0; a = p->nodes.data[a].next) {

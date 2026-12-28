@@ -85,3 +85,23 @@ static_assert(__is_trivial(L) && __is_pod(L) && __is_standard_layout(L) && __has
 static_assert(__has_trivial_assign(L) && !__has_trivial_assign(const L) && __has_trivial_constructor(L) && __has_nothrow_constructor(L));
 static_assert(!__is_empty(B[2]) && !__is_empty(D[2]) && !__is_empty(L[2]));
 }  // namespace closures
+
+// An object made for a parameter of its class is that parameter: noexcept asks for no copy of it, as the trait does.
+struct Throws {
+    Throws(Throws&&) noexcept(false);
+    Throws(int) noexcept;
+};
+struct Kept {
+    Kept(const Kept&) = delete;
+};
+Throws throws() noexcept;
+Kept kept() noexcept;
+struct Taker {
+    Taker(Throws) noexcept;
+    Taker(Kept) noexcept;
+};
+struct TwoTaken {
+    TwoTaken(const Throws&, Taker) noexcept;
+};
+static_assert(noexcept(Taker(throws())) && noexcept(Taker{kept()}) && noexcept(TwoTaken(throws(), throws())));
+static_assert(!noexcept(Taker(static_cast<Throws&&>(throws()))) && !__is_nothrow_constructible(Taker, Throws) && !__is_constructible(Taker, Kept));

@@ -520,6 +520,7 @@ def tests(bin_dir, info, out):
     t["ir.debug_info"] = ([py, str(REPO / "tests/ir/debug_info_test.py"), b("jcc-frontend"), str(out / "tests" / "ir_debug_info")], {})
     t["ir.many_cases"] = ([py, str(REPO / "tests/ir/many_cases_test.py"), b("jcc-frontend"), str(out / "tests" / "ir_many_cases")], {})
     t["sema.diag"] = ([py, str(REPO / "tests/sema/diag_test.py"), b("jcc-frontend")], {"timeout": 300})  # (with a sanitizer)
+    t["sema.valid_near_errors"] = ([py, str(REPO / "tests/sema/valid_near_errors_test.py"), b("jcc-frontend")], {"timeout": 300})
     t["exec.unit"] = ([b("uc_exec_test")], {})
     t["exec.end_to_end"] = ([py, str(REPO / "tests/exec/end_to_end_test.py"), "--jcc-build", b("jcc-build")], {})
     t["exec.plan"] = ([py, str(REPO / "tests/exec/plan_test.py"), "--jcc-build", b("jcc-build"), "--shim", b("jcc-shim"), "--compiler", b("jcc_fake_compiler")], {})

@@ -1412,8 +1412,7 @@ bool plain_class(Sema* s, const RecordLayout* layout, u32 depth) {
             if (!plain_type(s, base.inst, depth + 1)) return false;
             continue;
         }
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = layout_of_base(s, base);
         if (inner == nullptr || !plain_class(s, inner, depth + 1)) return false;
     }
     s->plain_classes.put(key, 1);
@@ -1465,8 +1464,7 @@ bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth) {
             if (!bytes_type(s, base.inst, depth + 1)) return false;
             continue;
         }
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = layout_of_base(s, base);
         if (inner == nullptr || !bytes_class(s, inner, depth + 1)) return false;
     }
     return true;
@@ -1524,7 +1522,7 @@ static bool holds_forwarding_constructor_template(Sema* s, const RecordLayout* l
     Why why = Why::None;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
-        const RecordLayout* inner = base.decl != 0 ? layout_of(s, base.decl, base.inst, &why) : nullptr;
+        const RecordLayout* inner = base.decl != 0 ? layout_of_base(s, base) : nullptr;
         if (inner != nullptr && holds_forwarding_constructor_template(s, inner, depth + 1, nonconst, nonconst, moving, name)) return true;
     }
     for (u32 i = 0; i < copy.field_count; ++i) {
@@ -1613,8 +1611,11 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
     }
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (base.decl == 0) {
+            if (!copy_trivial(s, base.inst, depth + 1)) return false;
+            continue;
+        }
+        const RecordLayout* inner = layout_of_base(s, base);
         if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1)) return false;
     }
     return true;
@@ -1670,7 +1671,6 @@ static bool ends_with_destructor(Sema* s, QualType type, u32 depth, bool* sure) 
 // The same of an object of the class laid out as `copy` (a copy: the layouts move as more are made).
 static bool class_ends_with_destructor(Sema* s, const RecordLayout copy, u32 depth, bool* sure) {
     const Parser* p = s->p;
-    Why why = Why::None;
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         const DeclSyntax* fx = d.kind == DeclKind::Function ? syntax_or_null(s, child) : nullptr;
@@ -1684,7 +1684,7 @@ static bool class_ends_with_destructor(Sema* s, const RecordLayout copy, u32 dep
             if (ends_with_destructor(s, base.inst, depth + 1, sure)) return true;
             continue;
         }
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = layout_of_base(s, base);
         if (inner == nullptr) *sure = false;
         if (inner != nullptr && ends_with_destructor(s, type_record(s, tag_key(s, inner->name_decl != 0 ? inner->name_decl : inner->decl), inner->inst), depth + 1, sure)) return true;
     }
@@ -1853,8 +1853,7 @@ bool base_place(Sema* s, const RecordLayout* layout, u32 cls, u64* offset, u32 d
     if (depth > kClassDepth) return false;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = layout_of_base(s, base);
         u64 within = 0;
         if (inner != nullptr && base_place(s, inner, cls, &within, depth + 1, like)) {
             *offset = base.offset + within;
@@ -1878,7 +1877,7 @@ bool collect_vbases(Sema* s, const RecordLayout* layout, const RecordLayout** ou
     if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
     for (u32 i = 0; i < base_count; ++i) {
         const BaseSpec b = bases[i];
-        const RecordLayout* inner = layout_of(s, b.decl, b.inst, &why);
+        const RecordLayout* inner = layout_of_base(s, BasePlace{b.decl, b.inst});
         if (inner == nullptr) return false;
         const RecordLayout* own[16] = {};
         u32 own_count = 0;
@@ -1962,8 +1961,7 @@ bool vbase_place(Sema* s, const RecordLayout* layout, u32 cls, const RecordLayou
     // (A base of the class's own before one inside another, as base_layout_place chooses.)
     for (u32 i = 0; target != nullptr && i < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        if (layout_of(s, base.decl, base.inst, &why) != target) continue;
+        if (layout_of_base(s, base) != target) continue;
         if (i + layout->vbase_count < layout->base_count) return false;
         *vbase = target;
         *within = 0;
@@ -1971,8 +1969,7 @@ bool vbase_place(Sema* s, const RecordLayout* layout, u32 cls, const RecordLayou
     }
     for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = layout_of_base(s, base);
         if (inner == nullptr) continue;
         bool found = target != nullptr ? base_layout_place(s, inner, target, within, 0) : base_place(s, inner, cls, within, 0, nullptr);
         if (!found) continue;
@@ -1993,15 +1990,13 @@ bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* 
     // choice, and clang's when it is compatible with cl.)
     for (u32 i = 0; layout->base_count > 1 && i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        if (layout_of(s, base.decl, base.inst, &why) != target) continue;
+        if (layout_of_base(s, base) != target) continue;
         *offset = base.offset;
         return true;
     }
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = layout_of_base(s, base);
         u64 within = 0;
         if (inner != nullptr && base_layout_place(s, inner, target, &within, depth + 1)) {
             *offset = base.offset + within;
@@ -2015,8 +2010,7 @@ bool base_layout_place(Sema* s, const RecordLayout* layout, const RecordLayout* 
 bool virtual_base_at(Sema* s, const RecordLayout* layout, u64 offset, BasePlace* found) {
     for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        const RecordLayout* inner = offset >= base.offset ? layout_of(s, base.decl, base.inst, &why) : nullptr;
+        const RecordLayout* inner = offset >= base.offset ? layout_of_base(s, base) : nullptr;
         if (inner == nullptr || offset - base.offset >= (inner->vbase_count != 0 ? inner->nv_size : inner->size)) continue;
         *found = base;
         return true;
@@ -2034,8 +2028,7 @@ static bool part_around(Sema* s, const RecordLayout* layout, const RecordLayout*
     if (depth > kClassDepth) return false;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        const RecordLayout* inner = offset >= base.offset ? layout_of(s, base.decl, base.inst, &why) : nullptr;
+        const RecordLayout* inner = offset >= base.offset ? layout_of_base(s, base) : nullptr;
         if (inner == nullptr || !part_around(s, inner, target, offset - base.offset, at, depth + 1)) continue;
         *at += base.offset;
         return true;
@@ -2063,7 +2056,7 @@ bool slot_this(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& slo
     // is in as a virtual base.
     BasePlace vb = {};
     const bool in_vb = virtual_base_at(s, layout, offset, &vb);
-    const RecordLayout* vl = in_vb ? layout_of(s, vb.decl, vb.inst, &why) : nullptr;
+    const RecordLayout* vl = in_vb ? layout_of_base(s, vb) : nullptr;
     if (in_vb && vl == nullptr) return false;
     u64 at = 0;
     const RecordLayout* in = nullptr;  // the virtual base that part is in, if in one
@@ -2076,7 +2069,7 @@ bool slot_this(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& slo
         if (!base_layout_place(s, layout, ol, &at, 0)) {
             for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count && in == nullptr; ++i) {
                 const BasePlace base = s->bases.data[layout->first_base + i];
-                const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+                const RecordLayout* inner = layout_of_base(s, base);
                 if (inner == nullptr || !base_layout_place(s, inner, ol, &at, 0)) continue;
                 at += base.offset;
                 in = inner;
@@ -3803,6 +3796,7 @@ Str offset_address(Emit* e, Str address, u64 offset) {
 
 // The class type a layout is of.
 QualType layout_type(Sema* s, const RecordLayout* layout) {
+    if (layout->decl == 0) return layout->inst;  // (a lambda's closure)
     return type_record(s, tag_key(s, layout->name_decl != 0 ? layout->name_decl : layout->decl), layout->inst);
 }
 
@@ -3828,8 +3822,7 @@ Str table_address(Emit* e, Str object, const RecordLayout* layout, u64 offset) {
     Sema* s = e->s;
     for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* bl = layout_of_base(s, base);
         // (An empty virtual base may be where one with a table is: the table is not in it.)
         if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || base.offset > offset || offset - base.offset >= (bl->nv_size != 0 ? bl->nv_size : 1)) continue;
         u32 index = 0;
@@ -3872,8 +3865,7 @@ void store_table(Emit* e, Str to, const RecordLayout* layout) {
     for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count && e->why == nullptr; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
         if (!base.vtordisp) continue;
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = layout_of_base(s, base);
         u32 index = 0;
         if (inner == nullptr || !vbtable_index(s, layout, inner, &index, 0)) {
             fail(e, "a virtual base whose place is not known");
@@ -3936,8 +3928,7 @@ static bool collect_vbptrs(Sema* s, const RecordLayout* layout, u64 at, Entity n
     }
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* bl = layout_of_base(s, base);
         if (bl == nullptr) return false;
         if (bl->vbase_count == 0) continue;
         if (!collect_vbptrs(s, bl, at + base.offset, named.decl != 0 ? named : Entity{base.decl, base.inst}, out, count, depth + 1)) return false;
@@ -3951,8 +3942,7 @@ static bool object_vbptrs(Sema* s, const RecordLayout* layout, VbptrAt* out, u32
     if (!collect_vbptrs(s, layout, 0, Entity{}, out, count, 0)) return false;
     for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* bl = layout_of_base(s, base);
         if (bl == nullptr) return false;
         if (bl->vbase_count != 0 && !collect_vbptrs(s, bl, base.offset, Entity{base.decl, base.inst}, out, count, 1)) return false;
     }
@@ -3963,8 +3953,7 @@ static bool object_vbptrs(Sema* s, const RecordLayout* layout, VbptrAt* out, u32
 static bool vbase_offset(Sema* s, const RecordLayout* layout, const RecordLayout* vbase, u64* offset) {
     for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        if (layout_of(s, base.decl, base.inst, &why) == vbase) {
+        if (layout_of_base(s, base) == vbase) {
             *offset = base.offset;
             return true;
         }
@@ -3976,8 +3965,7 @@ static bool vbase_offset(Sema* s, const RecordLayout* layout, const RecordLayout
 static const BasePlace* vbase_entry(Sema* s, const RecordLayout* layout, const RecordLayout* vbase) {
     for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
         const BasePlace* base = &s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        if (layout_of(s, base->decl, base->inst, &why) == vbase) return base;
+        if (layout_of_base(s, *base) == vbase) return base;
     }
     return nullptr;
 }
@@ -5019,7 +5007,7 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
         for (u32 i = direct; i-- > 0 && e->why == nullptr;) {
             const BasePlace base = s->bases.data[layout.first_base + i];
             // (A lambda's closure as a base has no class: `inst` is its type.)
-            const RecordLayout* bl = base.decl != 0 ? layout_of(s, base.decl, base.inst, &why) : nullptr;
+            const RecordLayout* bl = base.decl != 0 ? layout_of_base(s, base) : nullptr;
             if (base.decl != 0 ? bl == nullptr : !needs_destruction(s, base.inst, 0)) continue;
             const u32 before = e->temp_count;
             if (listing) list_parts_before(e, address, &layout, i, 0);
@@ -5050,12 +5038,11 @@ static void list_parts_before(Emit* e, Str address, const RecordLayout* layout, 
     const Parser* p = s->p;
     for (u32 i = 0; i < bases && e->why == nullptr; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
         if (base.decl == 0) {
             if (needs_destruction(s, base.inst, 0)) made_part(e, address, base.offset, base.inst & ~kQualMask);
             continue;
         }
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* bl = layout_of_base(s, base);
         if (bl != nullptr) made_base(e, address, base.offset, layout_type(s, bl), bl->vbase_count != 0);
     }
     for (u32 i = 0; i < fields && e->why == nullptr; ++i) {
@@ -5355,7 +5342,7 @@ static void copy_members(Emit* e, Str to, Str from, QualType type, const RecordL
                 copy_closure(e, a, b, base.inst & ~kQualMask);
                 continue;
             }
-            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+            const RecordLayout* bl = layout_of_base(s, base);
             if (bl == nullptr) {
                 fail(e, "a base whose layout is not known");
                 return;
@@ -6156,7 +6143,7 @@ Val field_of(Emit* e, Str address, QualType cls, u32 field, QualType type, u8 bi
         bool found = false;
         for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count && !found && (layout->flags & kLayoutVbptr); ++i) {
             const BasePlace& base = s->bases.data[layout->first_base + i];
-            const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+            const RecordLayout* inner = layout_of_base(s, base);
             u32 index = 0;
             if (inner == nullptr || !field_place(s, inner, field, &offset, 0, bit_width != 0 ? &bit : nullptr, &owner_inst)) continue;
             if (!vbtable_index(s, layout, inner, &index, 0)) break;
@@ -7137,8 +7124,7 @@ static bool polymorphic_part(Emit* e, const RecordLayout* layout, Str address, S
     if (!(layout->flags & kLayoutVbptr)) return false;
     for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = layout_of_base(s, base);
         if (inner == nullptr || !(inner->flags & kLayoutPolymorphic) || !own_table(e, inner)) continue;
         u32 index = 0;
         if (!vbtable_index(s, layout, inner, &index, 0)) return false;
@@ -7489,8 +7475,7 @@ static bool zero_object_but(Sema* s, QualType type, bool nulls, u32 depth) {
     }
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* bl = layout_of_base(s, base);
         if (bl == nullptr || !zero_object_but(s, layout_type(s, bl), nulls, depth + 1)) return false;
     }
     return true;
@@ -7538,7 +7523,7 @@ bool member_null_offsets(Sema* s, QualType type, u64 offset, u64* out, u32* coun
     if (layout == nullptr) return false;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* bl = layout_of_base(s, base);
         if (bl == nullptr || !member_null_offsets(s, layout_type(s, bl), offset + base.offset, out, count, cap, depth + 1)) return false;
     }
     for (u32 i = 0; i < layout->field_count; ++i) {
@@ -8626,8 +8611,7 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
             QualType next = 0;
             if (hl != nullptr && hl->base_count == 1) {
                 const BasePlace base = s->bases.data[hl->first_base];
-                Why base_why = Why::None;
-                const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+                const RecordLayout* bl = layout_of_base(s, base);
                 next = bl != nullptr ? layout_type(s, bl) : 0;
             }
             holder = next;
@@ -8968,7 +8952,7 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
         if (whole == nullptr || own == nullptr) return fail(e, "a pointer to a member of a class whose layout is not known");
         for (u32 i = own->base_count - own->vbase_count; i < own->base_count; ++i) {
             const BasePlace base = s->bases.data[own->first_base + i];
-            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+            const RecordLayout* bl = layout_of_base(s, base);
             if (bl == nullptr) return fail(e, "a base whose layout is not known");
             if (table < base.offset || table - base.offset >= (bl->nv_size != 0 ? bl->nv_size : 1)) continue;
             if (!vbtable_index(s, whole, bl, &entry, 0)) return fail(e, "a virtual base whose place in the vbtable is not known");
@@ -13760,8 +13744,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         bool found = false;
         for (u32 i = copy.base_count - copy.vbase_count; i < copy.base_count && !found; ++i) {
             const BasePlace base = s->bases.data[copy.first_base + i];
-            Why vb_why = Why::None;
-            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &vb_why);
+            const RecordLayout* bl = layout_of_base(s, base);
             u32 index = 0;
             if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || base.offset > table_at || table_at - base.offset >= (bl->vbase_count != 0 ? bl->nv_size : bl->size)) continue;
             if (!(copy.flags & kLayoutVbptr) || !vbtable_index(s, &copy, bl, &index, 0)) break;
@@ -18792,8 +18775,7 @@ Val call_expr(Emit* e, u32 node) {
                             }
                             if (at->base_count != 1 || at->vbase_count != 0) break;
                             const BasePlace& base = s->bases.data[at->first_base];
-                            Why base_why = Why::None;
-                            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+                            const RecordLayout* bl = layout_of_base(s, base);
                             if (bl == nullptr) break;
                             offset += base.offset;
                             named = layout_type(s, bl);
@@ -19791,8 +19773,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             first_item = p->nodes.data[first_item].next;
             continue;
         }
-        Why base_why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+        const RecordLayout* bl = layout_of_base(s, base);
         if (bl == nullptr) {
             fail(e, "a list of initializers for a class whose base is not laid out");
             return 0;
@@ -20166,9 +20147,11 @@ void closure_into(Emit* e, u32 init, Str address, QualType type, bool part) {
         --e->temp_count;
         eh_mark(e);
     } else if (closure_with_objects(e->m, s, type) != nullptr) {
-        // Another closure: copied, or moved from one that is about to end.
+        // Another closure: copied, or moved from one that is about to end (a variable thrown by its name among them).
         bool was = e->moving;
-        e->moving = typed.category != kLvalue && !is_const_closure(s, typed.type);
+        u32 named = init;
+        while (p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
+        e->moving = (typed.category != kLvalue || (e->typer.returned != 0 && named == e->typer.returned)) && !is_const_closure(s, typed.type);
         copy_closure(e, address, from.text, type);
         e->moving = was;
         return;
@@ -20546,8 +20529,7 @@ bool default_does_nothing(Emit* e, QualType type, u32 depth) {
     }
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = layout_of_base(s, base);
         if (inner == nullptr || !default_does_nothing(e, layout_type(s, inner), depth + 1)) return false;
     }
     return true;
@@ -20751,8 +20733,7 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
     const u32 parts = e->temp_count;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count && e->why == nullptr; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
-        Why base_why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+        const RecordLayout* bl = layout_of_base(s, base);
         if (bl == nullptr) {
             fail(e, "a base whose layout is not known");
             return;
@@ -20790,8 +20771,7 @@ static void make_bases(Emit* e, QualType type, u32 first, u32 end, Str to) {
     for (u32 b = first; b < end && e->why == nullptr; ++b) {
         const RecordLayout* layout = plain_layout(s, type);  // (asked again: making one may lay out other classes)
         const BasePlace other = s->bases.data[layout->first_base + b];
-        Why why = Why::None;
-        const RecordLayout* ol = layout_of(s, other.decl, other.inst, &why);
+        const RecordLayout* ol = layout_of_base(s, other);
         if (ol == nullptr) return (void)fail(e, "a base whose layout is not known");
         const u64 offset = other.offset;
         const QualType made = layout_type(s, ol);
@@ -20951,8 +20931,7 @@ static bool inherited_into(Emit* e, QualType type, const OverloadResult& r, cons
         call.steps[depth] = InheritedStep{at, which, offset, 0};
         ++depth;
         const BasePlace& base = s->bases.data[layout->first_base + which];
-        Why base_why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+        const RecordLayout* bl = layout_of_base(s, base);
         if (bl == nullptr) {
             fail(e, "a base whose layout is not known");
             return true;
@@ -24853,8 +24832,7 @@ static void debug_record(DebugTypes* t, QualType record, u32 id) {
         // Bases, then the pointer to the table of virtual functions, members and functions.
         for (u32 i = 0; i < layout.base_count; ++i) {
             const BasePlace base = s->bases.data[layout.first_base + i];
-            Why base_why = Why::None;
-            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+            const RecordLayout* bl = layout_of_base(s, base);
             if (bl == nullptr) continue;
             u32 base_type = debug_type(t, layout_type(s, bl));
             u32 node = t->next++;
@@ -31041,6 +31019,7 @@ void member_initializers(Emit* e, u32 fn) {
                 fail(e, "a lambda's closure base made from nothing");
                 return;
             }
+            if (!empty) eh_part(e, offset_address(e, self, base.offset), base.inst);
             layout = plain_layout(s, e->this_class);
             continue;
         }
@@ -31051,8 +31030,7 @@ void member_initializers(Emit* e, u32 fn) {
             element += p->decls.data[s->bases.data[layout->first_base + k].decl].name == p->decls.data[base.decl].name;
         }
         if (mi != 0 && element == 0) ++used;
-        Why base_why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+        const RecordLayout* bl = layout_of_base(s, base);
         if (bl == nullptr) {
             fail(e, "a base whose layout is not known");
             return;
@@ -33831,8 +33809,7 @@ static bool offset_of_base(Sema* s, QualType type, QualType base, u32 depth, u64
     const u32 count = found->base_count;
     for (u32 i = 0; i < count; ++i) {
         const BasePlace at = s->bases.data[first + i];
-        Why why = Why::None;
-        const RecordLayout* bl = layout_of(s, at.decl, at.inst, &why);
+        const RecordLayout* bl = layout_of_base(s, at);
         u64 inner = 0;
         if (bl == nullptr || !offset_of_base(s, layout_type(s, bl), base, depth + 1, &inner)) continue;
         *offset = at.offset + inner;
@@ -33944,7 +33921,9 @@ static void compared_parts(Emit* e, const RecordLayout& layout, u64 at, Array<Co
         ComparedPart part = {};
         part.is_virtual = bases[i].is_virtual != 0;
         const BasePlace base = part.is_virtual || plain >= layout.base_count ? BasePlace{} : s->bases.data[layout.first_base + plain++];
-        const RecordLayout* bl = part.is_virtual ? layout_of(s, bases[i].decl, bases[i].inst, &why) : base.decl != 0 ? layout_of(s, base.decl, base.inst, &why) : nullptr;
+        const RecordLayout* bl = part.is_virtual  ? layout_of(s, bases[i].decl, bases[i].inst, &why)
+                                 : base.decl != 0 ? layout_of_base(s, base)
+                                                  : nullptr;
         if (bl == nullptr) {
             fail(e, "a defaulted comparison of a class whose base is not known");
             return;
@@ -37359,8 +37338,7 @@ static bool image_record_items(Emit* e, ConstImage* image, QualType type, u32 no
     // out is zero, where nothing else is said of it.
     for (u32 b = 0; b < layout.base_count; ++b) {
         const BasePlace base = s->bases.data[layout.first_base + b];
-        Why why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* bl = base.decl != 0 ? layout_of_base(s, base) : nullptr;
         if (bl == nullptr) return false;
         QualType base_type = layout_type(s, bl);
         if (item == 0) {
@@ -39207,7 +39185,7 @@ static bool result_move(Sema* s, u32 fn, u32 inst, u32 sig, u32 sig_inst, Result
     bool own = false;
     for (u32 i = lf->base_count - lf->vbase_count; i < lf->base_count && !own; ++i) {
         const BasePlace base = s->bases.data[lf->first_base + i];
-        own = layout_of(s, base.decl, base.inst, &why) == lo;
+        own = layout_of_base(s, base) == lo;
     }
     if (!own && base_layout_place(s, lf, lo, &move->offset, 0)) {
         move->moved = move->offset != 0;
@@ -39667,8 +39645,11 @@ static bool special_deleted(Sema* s, const RecordLayout* layout, u32 kind, u32 d
     if ((kind == kSpecialCopy || kind == kSpecialCopyAssign) && d.decl[kind] == 0 && (d.decl[kSpecialMove] != 0 || d.decl[kSpecialMoveAssign] != 0)) return true;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (base.decl == 0) {
+            if (!closure_has_special(s, base.inst, kind, false)) return true;
+            continue;
+        }
+        const RecordLayout* inner = layout_of_base(s, base);
         if (inner == nullptr || special_deleted(s, inner, kind, depth + 1)) return true;
     }
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
@@ -39701,8 +39682,11 @@ static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 d
     }
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        if (base.decl == 0) {
+            if (kind == kSpecialDestructor ? needs_destruction(s, base.inst, 0) : !closure_has_special(s, base.inst, kind, true)) return false;
+            continue;
+        }
+        const RecordLayout* inner = layout_of_base(s, base);
         if (inner == nullptr || !special_trivial(s, inner, kind, depth + 1)) return false;
     }
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
@@ -39732,8 +39716,7 @@ static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth) {
     if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && (d.defaults_given || (copy.flags & kLayoutUserCtor)))) return false;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = base.decl != 0 ? layout_of_base(s, base) : nullptr;
         if (inner == nullptr || !default_is_zeros(s, inner, depth + 1)) return false;
     }
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
@@ -39781,8 +39764,7 @@ static bool default_leaves_indeterminate(Sema* s, const RecordLayout* layout, u3
     if ((d.decl[kSpecialDefault] != 0 && !d.defaulted[kSpecialDefault]) || (d.decl[kSpecialDefault] == 0 && d.defaults_given)) return false;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = base.decl != 0 ? layout_of_base(s, base) : nullptr;
         if (inner != nullptr && default_leaves_indeterminate(s, inner, depth + 1)) return true;
     }
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
@@ -39810,8 +39792,7 @@ static bool destructor_virtual(Sema* s, const RecordLayout* layout, u32 depth) {
     }
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = base.decl != 0 ? layout_of_base(s, base) : nullptr;
         if (inner != nullptr && destructor_virtual(s, inner, depth + 1)) return true;
     }
     return false;
@@ -39894,7 +39875,8 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
         eh_begin(e);
     }
     put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n  store ptr %this, ptr %this.addr, align 8\n"));
-    if (layout == nullptr) fail(e, "a special member of a class that is not plain");
+    const bool closure = canonical_type(s, type).kind == TypeKind::Closure;
+    if (layout == nullptr && !closure) fail(e, "a special member of a class that is not plain");
     e->moving = kind == kSpecialMove || kind == kSpecialMoveAssign;
     if (flagged && !class_abstract(s, layout)) {
         // The whole object's: its vbptrs, and its virtual bases, made as the constructor's kind
@@ -39929,16 +39911,21 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
         }
         layout = plain_layout(s, type);
     }
-    // (The rest member by member, as the class's own: not by a call of this.)
-    e->special_body = true;
+    // (The rest member by member, as the class's own: not by a call of this. A closure's captures by their classes' own.)
+    e->special_body = !closure;
     if ((kind == kSpecialCopy || kind == kSpecialCopyAssign) && decl != 0) e->copy_nonconst = takes_nonconst(s, decl, decl_inst);
     switch (kind) {
         case kSpecialDefault: default_into(e, type, str_lit("%this"), false, 0); break;
         case kSpecialCopy:
         case kSpecialMove:
+            if (closure) {
+                copy_closure(e, str_lit("%this"), str_lit("%other"), type);
+                break;
+            }
             copy_object(e, str_lit("%this"), str_lit("%other"), type, false, 0);
             // (The object is one of this class, whatever the one copied is.)
-            if (e->why == nullptr && (plain_layout(s, type)->flags & kLayoutPolymorphic)) store_table(e, str_lit("%this"), plain_layout(s, type));
+            if (e->why == nullptr && !closure && (plain_layout(s, type)->flags & kLayoutPolymorphic))
+                store_table(e, str_lit("%this"), plain_layout(s, type));
             break;
         case kSpecialCopyAssign:
         case kSpecialMoveAssign: copy_object(e, str_lit("%this"), str_lit("%other"), type, true, 0); break;
@@ -39953,7 +39940,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
             e->part = true;
             // (The object is one of this class again while its members end, as a destructor
             // written for it has it: its table, for virtual calls made meanwhile.)
-            if (plain_layout(s, type)->flags & kLayoutPolymorphic) store_table(e, str_lit("%this"), plain_layout(s, type));
+            if (!closure && (plain_layout(s, type)->flags & kLayoutPolymorphic)) store_table(e, str_lit("%this"), plain_layout(s, type));
             destroy_object(e, str_lit("%this"), type, 0);
             break;
         default: fail(e, "a special member of this kind"); break;
@@ -40009,24 +39996,36 @@ static void put_rva(Arena* out, Str name) {
     putf(out, "i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @\"%.*s\" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)", S(name));
 }
 
+// The layout of a class or of a lambda's closure (which is laid out where nothing asked before). Null for any other type, or where it
+// is not known.
+static const RecordLayout* eh_layout(Emit* e, QualType type) {
+    Why why = Why::None;
+    const TypeKind kind = canonical_type(e->s, type).kind;
+    if (kind == TypeKind::Record) return sema_type_layout(e->s, type, &why);
+    u32 size = 0;
+    u32 align = 0;
+    if (kind != TypeKind::Closure || !closure_size(e, type, &size, &align)) return nullptr;
+    return layout_of_base(e->s, BasePlace{0, canonical(e->s, type) & ~kQualMask});
+}
+
 // The function that copies (kSpecialCopy) or ends (kSpecialDestructor) an object of class
 // `type`, for the tables: empty if that is a copy of the bytes or nothing. The program's own is
 // called by its name; one the class is given without declaring it is made here.
 static Str eh_special(Emit* e, QualType type, u32 kind, Str complete, bool even_trivial) {
     Sema* s = e->s;
     Module* m = e->m;
-    Why why = Why::None;
-    const RecordLayout* found = sema_type_layout(s, type, &why);
+    const RecordLayout* found = eh_layout(e, type);
     if (found == nullptr) {
         fail(e, "a thrown object of a class whose layout is not known");
         return Str{};
     }
     const RecordLayout layout = *found;
+    const bool closure = layout.decl == 0;
     // (A catch by value copies the thrown object, which is no const one, by the constructor an lvalue of it picks: a
     // template "T(U&)" before "T(const T&)", as clang records.)
     u32 better = 0;
     u32 better_inst = 0;
-    if (kind == kSpecialCopy && complete.len == 0 && !even_trivial && layout.vbase_count == 0) {
+    if (kind == kSpecialCopy && complete.len == 0 && !even_trivial && layout.vbase_count == 0 && !closure) {
         Expr thrown = {};
         thrown.type = canonical(s, type) & ~kQualMask;
         thrown.category = kLvalue;
@@ -40041,8 +40040,10 @@ static Str eh_special(Emit* e, QualType type, u32 kind, Str complete, bool even_
             }
         }
     }
-    if (better == 0 && (kind == kSpecialDestructor ? !needs_destruction(s, type, 0) : !even_trivial && special_trivial(s, &layout, kind, 0))) return Str{};
-    DeclaredSpecials declared = declared_specials(s, &layout);
+    if (better == 0 && (kind == kSpecialDestructor ? !needs_destruction(s, type, 0)
+                                                   : !even_trivial && (closure ? bytes_type(s, type, 0) : special_trivial(s, &layout, kind, 0))))
+        return Str{};
+    const DeclaredSpecials declared = closure ? DeclaredSpecials{} : declared_specials(s, &layout);
     u32 own = better != 0 ? better : declared.decl[kind];
     const u32 own_inst = better != 0 ? better_inst : layout.inst;
     // (One picked before the class's copy and declared "= default", "N(N&)" beside "N(const N&)", is generated as that would be.)
@@ -40067,7 +40068,7 @@ static Str eh_special(Emit* e, QualType type, u32 kind, Str complete, bool even_
         }
         return name;
     }
-    bool is_virtual = kind == kSpecialDestructor && destructor_virtual(s, &layout, 0);
+    bool is_virtual = kind == kSpecialDestructor && !closure && destructor_virtual(s, &layout, 0);
     u64 at = arena_pos(m->scratch);
     // (One declared "= default" is named as declared, with its access: "??0A@@IEAA@AEBU0@@Z" of
     // a protected copy, std::bad_expected_access<void>'s.)
@@ -40150,7 +40151,7 @@ static bool rtti_on(Sema* s) { return macro_defined(s, str_lit("_CPPRTTI")); }
 
 // One class of a hierarchy, in the order the BaseClassDescriptors are.
 struct RttiClass {
-    const RecordLayout* layout;  // (a lambda's closure's has no `decl`, and its type as its `inst`)
+    const RecordLayout* layout;
     u32 bases;  // the classes after it that are its bases, at any depth
     u32 direct;
     u32 flags;
@@ -40169,11 +40170,6 @@ enum : u32 {
 };
 
 static constexpr u32 kRttiMaxClasses = 256;
-
-// The type of the class of `layout`, or of the lambda's closure.
-static QualType rtti_type(Sema* s, const RecordLayout* layout) {
-    return layout->decl != 0 ? canonical(s, layout_type(s, layout)) & ~kQualMask : layout->inst;
-}
 
 // Adds `layout`'s class (a base reached from `parent` through `spec`, or the class itself) and
 // its bases to `list`. False if they cannot all be told.
@@ -40209,8 +40205,7 @@ static bool rtti_classes(Sema* s, const RecordLayout* layout, const RttiClass* p
         if (parent->flags & kRttiPrivateOnPath) c.flags |= kRttiPrivateOnPath;
     }
     if (layout->decl == 0) {
-        // (A lambda's closure has no bases.)
-        list[index] = c;
+        list[index] = c;  // (a lambda's closure, which has no bases)
         return true;
     }
     u32 def = 0;
@@ -40223,14 +40218,7 @@ static bool rtti_classes(Sema* s, const RecordLayout* layout, const RttiClass* p
     list[index] = c;
     for (u32 i = 0; i < base_count; ++i) {
         const BaseSpec base = bases[i];
-        const RecordLayout* inner = nullptr;
-        if (base.decl != 0) {
-            inner = layout_of(s, base.decl, base.inst, &why);
-        } else {
-            RecordLayout* closure = push_struct_zero<RecordLayout>(&s->scratch);
-            closure->inst = canonical(s, base.inst) & ~kQualMask;
-            inner = closure;
-        }
+        const RecordLayout* inner = layout_of_base(s, BasePlace{base.decl, base.inst});
         RttiClass self = list[index];
         if (inner == nullptr || !rtti_classes(s, inner, &self, &base, list, count, depth + 1)) return false;
     }
@@ -40240,15 +40228,15 @@ static bool rtti_classes(Sema* s, const RecordLayout* layout, const RttiClass* p
 
 // A class met more than once, other than as the same virtual base, is ambiguous wherever it
 // is met.
-static void rtti_mark_ambiguous(Sema* s, RttiClass* list, u32 count) {
-    QualType seen_virtual[kRttiMaxClasses] = {};
-    QualType seen[kRttiMaxClasses] = {};
-    QualType ambiguous[kRttiMaxClasses] = {};
+static void rtti_mark_ambiguous(RttiClass* list, u32 count) {
+    const RecordLayout* seen_virtual[kRttiMaxClasses] = {};
+    const RecordLayout* seen[kRttiMaxClasses] = {};
+    const RecordLayout* ambiguous[kRttiMaxClasses] = {};
     u32 virtual_count = 0;
     u32 seen_count = 0;
     u32 ambiguous_count = 0;
     for (u32 i = 0; i < count;) {
-        const QualType l = rtti_type(s, list[i].layout);
+        const RecordLayout* l = list[i].layout;
         if (list[i].flags & kRttiVirtual) {
             bool again = false;
             for (u32 k = 0; k < virtual_count && !again; ++k) again = seen_virtual[k] == l;
@@ -40269,7 +40257,7 @@ static void rtti_mark_ambiguous(Sema* s, RttiClass* list, u32 count) {
     }
     for (u32 i = 0; i < count; ++i) {
         for (u32 k = 0; k < ambiguous_count; ++k) {
-            if (ambiguous[k] == rtti_type(s, list[i].layout)) list[i].flags |= kRttiAmbiguous;
+            if (ambiguous[k] == list[i].layout) list[i].flags |= kRttiAmbiguous;
         }
     }
 }
@@ -40277,7 +40265,7 @@ static void rtti_mark_ambiguous(Sema* s, RttiClass* list, u32 count) {
 // The class's name as a descriptor's name has it: its type's code without the U, V or T.
 static Str rtti_class_name(Module* m, const RecordLayout* layout) {
     u64 at = arena_pos(m->scratch);
-    if (!sema_mangle_type(m->s, rtti_type(m->s, layout), m->scratch) || arena_pos(m->scratch) - at < 2) return Str{};
+    if (!sema_mangle_type(m->s, layout_type(m->s, layout), m->scratch) || arena_pos(m->scratch) - at < 2) return Str{};
     return Str{reinterpret_cast<const char*>(m->scratch->base) + at + 1, arena_pos(m->scratch) - at - 1};
 }
 
@@ -40306,7 +40294,7 @@ static Str rtti_hierarchy(Module* m, const RecordLayout* layout, u32 depth) {
     RttiClass* list = static_cast<RttiClass*>(arena_push(a, sizeof(RttiClass) * kRttiMaxClasses, alignof(RttiClass)));
     u32 count = 0;
     if (!rtti_classes(s, layout, nullptr, nullptr, list, &count, 0)) return Str{};
-    rtti_mark_ambiguous(s, list, count);
+    rtti_mark_ambiguous(list, count);
     u32 attributes = 0;
     for (u32 i = 0; i < count; ++i) {
         if (list[i].direct > 1) attributes |= 1;
@@ -40317,7 +40305,7 @@ static Str rtti_hierarchy(Module* m, const RecordLayout* layout, u32 depth) {
     Str* names = static_cast<Str*>(arena_push(a, sizeof(Str) * count, alignof(Str)));
     for (u32 i = 0; i < count; ++i) {
         Str base_cls = rtti_class_name(m, list[i].layout);
-        Str td = base_cls.len != 0 ? rtti_type_descriptor(m, rtti_type(s, list[i].layout)) : Str{};
+        Str td = base_cls.len != 0 ? rtti_type_descriptor(m, layout_type(s, list[i].layout)) : Str{};
         Str base_chd = i == 0 ? chd : rtti_hierarchy(m, list[i].layout, depth + 1);
         if (td.len == 0 || base_chd.len == 0) return Str{};
         u64 at = arena_pos(a);
@@ -40463,12 +40451,11 @@ static bool eh_base(Emit* e, QualType base_type, const RecordLayout* bl, EhPlace
 
 // The classes a thrown object of class `type` is made of, for which of its bases catch it. Null if they cannot be told.
 static const RttiClass* eh_hierarchy(Emit* e, QualType type, u32* count) {
-    Why why = Why::None;
-    const RecordLayout* layout = sema_type_layout(e->s, type, &why);
+    const RecordLayout* layout = eh_layout(e, type);
     RttiClass* list = static_cast<RttiClass*>(arena_push(e->scratch, sizeof(RttiClass) * kRttiMaxClasses, alignof(RttiClass)));
     *count = 0;
     if (layout == nullptr || !rtti_classes(e->s, layout, nullptr, nullptr, list, count, 0)) return nullptr;
-    rtti_mark_ambiguous(e->s, list, *count);
+    rtti_mark_ambiguous(list, *count);
     return list;
 }
 
@@ -40478,16 +40465,16 @@ static const RttiClass* eh_hierarchy(Emit* e, QualType type, u32* count) {
 static bool eh_bases(Emit* e, QualType type, EhPlace at, bool pointer, const RttiClass* classes, u32 class_count, Str* list, u32* count, u32 depth) {
     Sema* s = e->s;
     Why why = Why::None;
+    if (canonical_type(s, type).kind == TypeKind::Closure) return true;
     const RecordLayout* found = depth < 16 ? sema_type_layout(s, type, &why) : nullptr;
     if (found == nullptr) return false;
     const RecordLayout layout = *found;
     u32 direct = layout.base_count - layout.vbase_count;
     for (u32 i = 0; i < direct; ++i) {
         const BasePlace base = s->bases.data[layout.first_base + i];
-        Why base_why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+        const RecordLayout* bl = layout_of_base(s, base);
         if (bl == nullptr) return false;
-        QualType base_type = layout_type(s, bl);
+        QualType base_type = canonical(s, layout_type(s, bl)) & ~kQualMask;
         EhPlace inner = at;
         inner.offset += base.offset;
         if (!eh_base(e, base_type, bl, inner, pointer, classes, class_count, list, count) || !eh_bases(e, base_type, inner, pointer, classes, class_count, list, count, depth + 1)) return false;
@@ -40495,11 +40482,10 @@ static bool eh_bases(Emit* e, QualType type, EhPlace at, bool pointer, const Rtt
     if (depth != 0) return true;
     for (u32 i = 0; i < layout.vbase_count; ++i) {
         const BasePlace base = s->bases.data[layout.first_base + direct + i];
-        Why base_why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+        const RecordLayout* bl = layout_of_base(s, base);
         u32 index = 0;
         if (bl == nullptr || !(layout.flags & kLayoutVbptr) || !vbtable_index(s, &layout, bl, &index, 0)) return false;
-        QualType base_type = layout_type(s, bl);
+        QualType base_type = canonical(s, layout_type(s, bl)) & ~kQualMask;
         EhPlace inner = {0, static_cast<i64>(layout.vbptr_offset), index * 4};
         if (!eh_base(e, base_type, bl, inner, pointer, classes, class_count, list, count) || !eh_bases(e, base_type, inner, pointer, classes, class_count, list, count, depth + 1)) return false;
     }
@@ -40532,9 +40518,9 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
     Str destructor = {};
     u64 size = 0;
     u32 align = 0;
-    if (tc.kind == TypeKind::Record) {
-        Why why = Why::None;
-        const RecordLayout* found = sema_type_layout(s, type, &why);
+    const bool object = tc.kind == TypeKind::Record || tc.kind == TypeKind::Closure;
+    if (object) {
+        const RecordLayout* found = eh_layout(e, type);
         if (found == nullptr) {
             fail(e, "a thrown object of a class whose layout is not known");
             return false;
@@ -40577,11 +40563,11 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
         // (A pointer to a class: and as a pointer to each of its bases, where that base is in
         // the object it points to.)
         QualType pointee = tc.kind == TypeKind::Pointer ? canonical(s, tc.a) : 0;
-        bool to_class = pointee != 0 && canonical_type(s, pointee).kind == TypeKind::Record;
+        const TypeKind pointee_kind = pointee != 0 ? canonical_type(s, pointee).kind : TypeKind::None;
+        const bool to_class = pointee_kind == TypeKind::Record || pointee_kind == TypeKind::Closure;
         const RecordLayout* pointee_layout = nullptr;
         if (to_class) {
-            Why pointee_why = Why::None;
-            pointee_layout = sema_type_layout(s, pointee & ~kQualMask, &pointee_why);
+            pointee_layout = eh_layout(e, pointee & ~kQualMask);
             if (pointee_layout == nullptr) {
                 fail(e, "a thrown pointer to a class whose layout is not known");
                 return false;
@@ -40602,7 +40588,7 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
     // The CatchableTypeArray and the ThrowInfo.
     Arena* a = m->scratch;
     u64 code_at = arena_pos(a);
-    if (tc.kind == TypeKind::Record || tc.kind == TypeKind::Enum) put(a, str_lit("?A"));
+    if (object || tc.kind == TypeKind::Enum) put(a, str_lit("?A"));
     if (!sema_mangle_type(s, type, a)) {
         fail(e, "a thrown object of a type with no mangled name yet");
         return false;
@@ -40664,7 +40650,7 @@ Val throw_expr(Emit* e, u32 node) {
     if (!eh_throw_info(e, typed.type, &type, &size, &align, &ti)) return Val{};
     Str slot = temp_slot(e, size != 0 ? static_cast<u32>(size) : 1, align);
     if (e->why != nullptr) return Val{};
-    if (canonical_type(s, type).kind == TypeKind::Record) {
+    if (const TypeKind kind = canonical_type(s, type).kind; kind == TypeKind::Record || kind == TypeKind::Closure) {
         // (A local variable or parameter thrown by its name is moved from, as "return x;" does, where no try block that ends
         // before the variable does is around the throw, [expr.prim.id.unqual]/4.)
         u32 named = n.first;
@@ -41388,8 +41374,7 @@ void destructor_parts(Emit* e) {
     const RecordLayout layout = *plain_layout(s, e->this_class);
     for (u32 i = 0; i < layout.base_count - layout.vbase_count && e->why == nullptr; ++i) {
         const BasePlace base = s->bases.data[layout.first_base + i];
-        Why why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* bl = layout_of_base(s, base);
         if (bl == nullptr) continue;
         const QualType type = layout_type(s, bl);
         if (!needs_destruction(s, type, 0)) continue;
@@ -41433,8 +41418,7 @@ void destructor_end(Emit* e) {
     // (Not the virtual bases: whoever ends the whole object ends those.)
     for (u32 i = layout.base_count - layout.vbase_count; i-- > 0 && e->why == nullptr;) {
         const BasePlace base = s->bases.data[layout.first_base + i];
-        Why why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* bl = layout_of_base(s, base);
         if (bl == nullptr) continue;
         const Str at = offset_address(e, self, base.offset);
         const QualType type = layout_type(s, bl);
@@ -41976,9 +41960,8 @@ static void export_class_specials(Module* m, QualType type, IrStats* stats, u32 
     }
     for (u32 i = 0; i < layout.base_count; ++i) {
         const BasePlace base = s->bases.data[layout.first_base + i];
-        if (base.inst == 0) continue;
-        Why base_why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &base_why);
+        if (base.decl == 0 || base.inst == 0) continue;
+        const RecordLayout* bl = layout_of_base(s, base);
         if (bl != nullptr) export_class_specials(m, layout_type(s, bl), stats, depth + 1);
     }
 }
@@ -42301,7 +42284,7 @@ static void look_note(Module* m, const IrStats* stats, u32 decl, LookMark* mark,
     bool gave = now.held != mark->held || look_undecided(s, decl);
     for (u32 i = mark->layouts; i < now.layouts && !gave; ++i) {
         const RecordLayout layout = s->layouts.data[i];
-        if (layout.inst == 0) continue;
+        if (layout.decl == 0 || layout.inst == 0) continue;
         u32 tmpl = s->insts.data[layout.inst].tmpl;
         gave = class_is_exported(s, layout.decl) || (tmpl != 0 && s->p->decls.data[tmpl].target != 0 && class_is_exported(s, s->p->decls.data[tmpl].target));
     }

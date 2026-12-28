@@ -1685,7 +1685,7 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
         // (Not a pointer: its own qualifiers are its code, "int* const f()" is "QEAH". Nor
         // void: "const void f()" is "X", as clang-cl has it, ImmediatePhysics' GetManifoldPointData.)
         bool is_void = rc.kind == TypeKind::Builtin && rc.builtin == Builtin::Void;
-        if (rc.kind == TypeKind::Record || rc.kind == TypeKind::Enum || rc.kind == TypeKind::Vector ||
+        if (rc.kind == TypeKind::Record || rc.kind == TypeKind::Closure || rc.kind == TypeKind::Enum || rc.kind == TypeKind::Vector ||
             (rc.kind != TypeKind::Pointer && !is_void && (qt_quals(result) & (kQualConst | kQualVolatile)) != 0)) {
             put(m, '?');
             put(m, qualifier_code(qt_quals(result)));
@@ -3736,7 +3736,33 @@ bool sema_mangle_type(Sema* s, QualType type, Arena* out, bool unmarked) {
     return true;
 }
 
+// The copy constructor or the destructor of a lambda's closure: "??0<lambda_1>@?0??f@@YAXXZ@QEAA@AEBV0?0??1@YAXXZ@@Z".
+static bool mangle_closure_special(Sema* s, QualType closure, u32 kind, Arena* out) {
+    if (kind != kSpecialCopy && kind != kSpecialDestructor) return false;
+    const QualType self = canonical(s, closure) & ~kQualMask;
+    const QualType param = type_reference(s, self | kQualConst, false);
+    const QualType function = type_function(s, type_builtin(s, Builtin::Void), &param, kind == kSpecialCopy ? 1 : 0, 0);
+    Mangler m = {};
+    m.s = s;
+    m.out = out;
+    const u64 start = out->pos;
+    put(&m, str_from_cstr(kind == kSpecialCopy ? "??0" : "??1"));
+    // (Its name and the scopes around it are those of its type, "V<lambda_1>@...", without the letter.)
+    const u64 name = out->pos;
+    bool ok = put_type(&m, self, false) && out->pos > name;
+    if (ok) {
+        std::memmove(out->base + name, out->base + name + 1, out->pos - name - 1);
+        --out->pos;
+        put(&m, str_lit("QEA"));
+        ok = put_function(&m, canonical_type(s, function), true, 0);
+    }
+    if (!ok) out->pos = start;
+    return ok;
+}
+
 bool sema_mangle_special(Sema* s, QualType record, u32 kind, bool is_virtual, Arena* out) {
+    if (record != 0 && !is_unresolved(s, record) && canonical_type(s, record).kind == TypeKind::Closure)
+        return mangle_closure_special(s, record, kind, out);
     if (record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
     const Parser* p = s->p;
     const Type ct = canonical_type(s, record);

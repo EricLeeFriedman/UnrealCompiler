@@ -59,29 +59,35 @@ L9:
   store i32 %t23, ptr %v29, align 4
   br label %L10
 L10:
-  %t24 = load ptr, ptr @"?W@@3UWhole@@A", align 8
-  %t25 = getelementptr inbounds ptr, ptr %t24, i64 0
-  %t26 = load ptr, ptr %t25, align 8
-  %t27 = call i32 %t26(ptr @"?W@@3UWhole@@A")
-  %t28 = icmp eq i32 %t27, 1
-  br i1 %t28, label %L11, label %L12
+  %t24 = call i32 @"?f@Whole@@UEAAHXZ"(ptr @"?W@@3UWhole@@A")
+  %t25 = icmp eq i32 %t24, 1
+  br i1 %t25, label %L11, label %L12
 L11:
-  %t29 = getelementptr inbounds i8, ptr @"?W@@3UWhole@@A", i64 8
-  %t30 = load i32, ptr %t29, align 4
-  %t31 = icmp eq i32 %t30, 4
+  %t26 = getelementptr inbounds i8, ptr @"?W@@3UWhole@@A", i64 8
+  %t27 = load i32, ptr %t26, align 4
+  %t28 = icmp eq i32 %t27, 4
   br label %L12
 L12:
-  %t32 = phi i1 [ false, %L10 ], [ %t31, %L11 ]
-  br i1 %t32, label %L13, label %L14
+  %t29 = phi i1 [ false, %L10 ], [ %t28, %L11 ]
+  br i1 %t29, label %L13, label %L14
 L13:
-  %t33 = load i32, ptr %v29, align 4
-  %t34 = or i32 %t33, 4
-  store i32 %t34, ptr %v29, align 4
+  %t30 = load i32, ptr %v29, align 4
+  %t31 = or i32 %t30, 4
+  store i32 %t31, ptr %v29, align 4
   br label %L14
 L14:
-  %t35 = load i32, ptr %v29, align 4
-  ret i32 %t35
+  %t32 = load i32, ptr %v29, align 4
+  ret i32 %t32
 }
+
+define linkonce_odr dso_local i32 @"?f@Whole@@UEAAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret i32 1
+}
+
+$"?f@Whole@@UEAAHXZ" = comdat any
 
 @"??_7Channel@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?Toggle@Channel@@UEAAHXZ"], comdat, align 8
 
@@ -99,13 +105,4 @@ L0:
 }
 
 $"?Toggle@Channel@@UEAAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?f@Whole@@UEAAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  ret i32 1
-}
-
-$"?f@Whole@@UEAAHXZ" = comdat any
 

@@ -1,0 +1,54 @@
+//--- pointer comparisons
+struct A { int x; }; struct B : A { int y; }; bool f(A* a, B* b, void* v, const A* c, int* i) { return a == b && a == v && c == a && i == nullptr && i == 0 && v != i && a < b && nullptr == nullptr; }
+//--- member pointer comparisons
+struct A { int x; void f(); }; struct B : A { int y; }; bool f(int A::*a, int B::*b, void (A::*m)()) { return a == b && a != nullptr && m == &A::f && m != 0; }
+//--- function pointer comparisons and calls
+void g(); void h() noexcept; bool f(void (*p)()) { p(); (*p)(); (**p)(); (&g)(); return p == g && p == &h && g != nullptr; }
+//--- enum arithmetic and comparison
+enum E { a, b }; enum F { c, d }; enum class G { x, y }; int f(E e, G g) { int i = e; i = e | b; i = a + 1; bool z = g == G::x && g < G::y && e == 0; return ~e + -e + !e; } int k = (int)G::y; E m = E(1); E n = static_cast<E>(2); E o = (E)c;
+//--- enum given by a using enum and nested in a class
+enum class G { x, y }; struct S { enum E { p, q }; using enum G; E e = p; G g = x; }; S::E e = S::q; int f() { using enum G; G g = y; switch (g) { case x: return 1; case y: return 2; } return S::p; }
+//--- same enumerator name in different scopes
+enum class E { a }; enum class F { a }; enum G { a }; namespace N { enum { a }; } struct S { enum { a }; }; void f() { enum { a }; } struct T { enum H { a } h; }; 
+//--- enum forward declared
+enum E : int; enum class F; enum class F : int; E e; F f; enum E : int { a, b }; enum class F { a, b }; int x = a; F g = F::a; bool h(F y) { return y == f; }
+//--- opaque enum in a class
+struct S { enum class K : unsigned char; K k; void set(K); }; enum class S::K : unsigned char { on, off }; void S::set(K n) { k = n == K::on ? K::off : n; }
+//--- casts between pointers
+struct A { virtual ~A(); }; struct B : A {}; struct C; void f(A* a, C* c, void* v, const int* ci, long long n, void (*fp)()) { static_cast<B*>(a); dynamic_cast<B*>(a); dynamic_cast<void*>(a); reinterpret_cast<C*>(a); (C*)a; (A*)c; static_cast<int*>(v); static_cast<const void*>(ci); const_cast<int*>(ci); (int*)ci; reinterpret_cast<int*>(n); reinterpret_cast<long long>(v); reinterpret_cast<void*>(fp); (void*)fp; reinterpret_cast<const char*>(ci); static_cast<void>(n); (void)c; reinterpret_cast<unsigned long long>(ci); reinterpret_cast<long long>(n); }
+//--- casts of references and values
+struct A { int x; operator int*(); }; struct B : A {}; struct C { C(int); explicit C(const char*); }; enum class E { a }; void f(A& a, const A& ca, int i, float g) { static_cast<B&>(a); const_cast<A&>(ca); (B&)ca; reinterpret_cast<int&>(g); reinterpret_cast<const char&>(ca); static_cast<A&&>(a); static_cast<C>(i); static_cast<C>("x"); (C)"x"; C(1); static_cast<int*>(a); static_cast<E>(i); static_cast<int>(E::a); static_cast<float>(E::a); static_cast<bool>(a); static_cast<const A&>(B()); (E)g; }
+//--- casts of member pointers and functions
+struct A { int x; void f(); void f(int); }; struct B : A {}; typedef void (*PF)(); void o(); void o(int); void g() { static_cast<int B::*>(&A::x); static_cast<int A::*>(static_cast<int B::*>(&A::x)); static_cast<void (A::*)(int)>(&A::f); static_cast<void (*)(int)>(o); (PF)o; reinterpret_cast<char A::*>(&A::x); }
+//--- casts in templates not instantiated
+template <class T> void f(T* t, void* v) { static_cast<T*>(v); static_cast<int*>(t); reinterpret_cast<T>(v); dynamic_cast<T*>(t); const_cast<T&>(*t); (T)v; (void)static_cast<T>(v); } struct D; void g(D* d); template <class T> struct S { static int k(T* p) { return static_cast<int>(*p); } };
+//--- static_cast down from a private-looking alias base and a CRTP base
+template <class D> struct B { D& self() { return static_cast<D&>(*this); } D* p() { return static_cast<D*>(this); } }; struct X : B<X> { int v; }; int f(X x) { return x.self().v + x.p()->v; } struct Y; struct Z { Y* y(); }; struct Y : Z {}; Y* Z::y() { return static_cast<Y*>(this); }
+//--- conversions in conditions
+struct A { explicit operator bool() const; }; struct B { operator int() const; }; struct C { operator void*() const; }; void f(A a, B b, C c, int* p, int A::*m) { if (a) {} while (b) break; for (; c;) break; do {} while (p && !a); if (m) {} a ? 1 : 2; !b; a && b || c; switch (b) { case 1:; } if (int x = 1) {} if (int y = 2; y) {} bool z(a); bool w{a}; if (nullptr) {} }
+//--- class operators, call, subscript, arrow, in bases and by conversion
+struct P { int v; }; struct A { int operator[](int); int operator()(); P* operator->(); A& operator*(); }; struct B : A {}; struct C { operator int*(); typedef int (*F)(int); operator F(); }; struct D { A operator->(); }; void f(B b, C c, D d) { b[1]; b(); b->v; *b; c[1]; 1[c]; c(1); d->v; int a[2]; 1[a]; "abc"[1]; 1["abc"]; }
+//--- arrow and dot on references, this, nested
+struct S { int a; S* n; static int s; static int g(); void h() { this->a = 1; (*this).a = 2; n->n->a = 3; this->S::a = 4; s = this->s; g(); this->g(); } }; int S::s; void f(S& s, S* const& p, const S& c) { s.a; p->a; p->g(); s.s; c.g(); s.S::a = 1; p->S::h(); }
+//--- const calls
+struct S { void f(); void f() const; int g() const; static void s(); mutable int m; void w() const { m = 1; s(); } }; void k(const S& c, const S* p) { c.f(); c.g(); c.s(); p->f(); p->m = 1; } template <class T> void t(const T& x) { x.f(); x.zz(); }
+//--- static member function naming a member unevaluated
+struct S { int a; static int g() { return sizeof(a) + sizeof(S::a); } using T = decltype(a); static decltype(a) h(); int b = a; int c[sizeof(a)]; void k(int x = sizeof(a)); static auto m(S s) { return s.a; } int f(); static decltype(sizeof(a)) z(); };
+//--- member named unevaluated outside of its class
+struct S { int a; int arr[4]; void f(); }; int x = sizeof(S::a); int y = sizeof(S::arr) / sizeof(S::arr[0]); decltype(S::a) z; auto p = &S::a; auto q = &S::f; int w = __builtin_offsetof(S, a);
+//--- bound member call forms
+struct S { void f(); int a; }; void g(S s, S* p, void (S::*m)(), int S::*d) { (s.*m)(); (p->*m)(); (s.f)(); (&s)->f(); (p->f)(); s.*d = 1; p->*d = 2; }
+//--- assignment to a member in a const looking place
+struct S { int a; int* p; int& r; int arr[2]; }; int g; void f(const S& s) { *s.p = 1; s.r = 2; } struct T { const int* p; int* const q; }; void h(T& t) { t.p = 0; *t.q = 1; t.p++; } void k() { const int* p; p = 0; const char* s = "x"; s++; int a[2]; const int* e = a; e += 1; } 
+//--- lvalues
+struct S { int a; }; S mk(); int& rf(); void f(int i, int j, bool b) { rf() = 1; (b ? i : j) = 2; ++i = 3; (i, j) = 4; (i = 1) = 2; *(&i) = 5; S s; (s = mk()).a = 1; mk() = s; (rf())++; --(++i); &(++i); &rf(); &(b ? i : j); }
+//--- address of things
+struct S { int a; void f(); static void g(); int b : 2; }; void ff(); void h() { int a[2]; &a; &a[2]; &ff; &S::g; &S::a; &*"x"; &"abc"; int* p = a; &*p; &p; auto x = &S::f; const auto& r = ff; &r; }
+//--- arithmetic on pointers
+struct A { int x; }; void f(A* a, A* b, char* c, int i, enum E* e) { a + 1; 1 + a; a - b; a - 1; a += i; c -= 2; a++; c - c; const A* k = a; k - a; a > b; !a; a && c; +a; bool z = a; z = c; } 
+//--- void expressions
+void g(); void f(bool b) { b ? g() : g(); b ? throw 1 : g(); b ? (void)0 : g(); g(), g(); (void)g(); void(); int x = b ? 1 : throw 2; decltype(g())* p; } 
+//--- conditional with classes and conversions
+struct A {}; struct B : A {}; struct C { operator int(); }; void f(bool b, A a, B c, C d, const char* s, A* pa, B* pb) { b ? a : c; b ? 1 : d; b ? s : nullptr; b ? 0 : s; b ? pa : pb; b ? 1 : 2.0; b ? "a" : "bcd"; b ? A() : a; b ? (const A*)pa : pb; b ? 'a' : 1u; }
+//--- delete and new
+struct S; struct T { ~T(); void* operator new(unsigned long long); void operator delete(void*); }; void f(S* s, void* v, int* i, const int* c, T* t, int (*a)[3], bool b) { delete i; delete[] i; delete c; delete t; ::delete t; delete[] a; delete s; delete v; b ? delete i : delete v; } struct C { operator int*(); }; void g(C c) { delete c; }

@@ -31,15 +31,12 @@ L0:
 
 define dso_local i32 @"?read_early@@YAHXZ"() {
 L0:
-  %t0 = load ptr, ptr @"?profiler@@3UDerived@@A", align 8
-  %t1 = getelementptr inbounds ptr, ptr %t0, i64 1
-  %t2 = load ptr, ptr %t1, align 8
-  %t3 = call i32 %t2(ptr @"?profiler@@3UDerived@@A")
-  %t4 = mul nsw i32 %t3, 10
-  %t5 = getelementptr inbounds i8, ptr @"?profiler@@3UDerived@@A", i64 8
-  %t6 = load i32, ptr %t5, align 4
-  %t7 = add nsw i32 %t4, %t6
-  ret i32 %t7
+  %t0 = call i32 @"?tag@Derived@@UEAAHXZ"(ptr @"?profiler@@3UDerived@@A")
+  %t1 = mul nsw i32 %t0, 10
+  %t2 = getelementptr inbounds i8, ptr @"?profiler@@3UDerived@@A", i64 8
+  %t3 = load i32, ptr %t2, align 4
+  %t4 = add nsw i32 %t1, %t3
+  ret i32 %t4
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -50,14 +47,11 @@ L0:
   %t3 = load i32, ptr %t2, align 4
   %t4 = mul nsw i32 %t3, 10
   %t5 = add nsw i32 %t1, %t4
-  %t6 = load ptr, ptr @"?counted@@3UWithCtor@@A", align 8
-  %t7 = getelementptr inbounds ptr, ptr %t6, i64 1
-  %t8 = load ptr, ptr %t7, align 8
-  %t9 = call i32 %t8(ptr @"?counted@@3UWithCtor@@A")
-  %t10 = add nsw i32 %t5, %t9
-  %t11 = load i32, ptr @"?ended@@3HA", align 4
-  %t12 = add nsw i32 %t10, %t11
-  ret i32 %t12
+  %t6 = call i32 @"?tag@Base@@UEAAHXZ"(ptr @"?counted@@3UWithCtor@@A")
+  %t7 = add nsw i32 %t5, %t6
+  %t8 = load i32, ptr @"?ended@@3HA", align 4
+  %t9 = add nsw i32 %t7, %t8
+  ret i32 %t9
 }
 
 define internal void @"static.end.0"() {
@@ -87,6 +81,24 @@ L0:
 }
 
 $"??0WithCtor@@QEAA@XZ" = comdat any
+
+define linkonce_odr dso_local i32 @"?tag@Derived@@UEAAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret i32 2
+}
+
+$"?tag@Derived@@UEAAHXZ" = comdat any
+
+define linkonce_odr dso_local i32 @"?tag@Base@@UEAAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret i32 1
+}
+
+$"?tag@Base@@UEAAHXZ" = comdat any
 
 define linkonce_odr dso_local void @"??1Derived@@UEAA@XZ"(ptr %this) comdat {
 L0:
@@ -188,24 +200,6 @@ L2:
 }
 
 $"??_GWithCtor@@UEAAPEAXI@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"?tag@Derived@@UEAAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  ret i32 2
-}
-
-$"?tag@Derived@@UEAAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?tag@Base@@UEAAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  ret i32 1
-}
-
-$"?tag@Base@@UEAAHXZ" = comdat any
 
 define internal void @"global.init.ordered"() {
 L0:

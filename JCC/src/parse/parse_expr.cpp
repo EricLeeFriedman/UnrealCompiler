@@ -1264,6 +1264,7 @@ bool parse_primary(Parser* p) {
             u32 made = 0;
             if (at(p, Tok::LBrace)) {
                 // A GNU statement expression.
+                if (p->tentative == 0 && p->scopes.data[p->scope].kind == ScopeKind::Namespace) fail(p, "a statement expression cannot stand at file scope");  // (and read on)
                 ok = parse_compound_statement(p);
                 made = node_wrap(p, NodeKind::StmtExpr, open, p->node);
             } else if (at(p, Tok::Ellipsis)) {

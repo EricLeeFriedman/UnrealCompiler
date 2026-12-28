@@ -594,6 +594,7 @@ void check_instance_assert(Sema* s, u32 index, Env env);
 bool unnamed_bitfield(Sema* s, u32 field);
 // What the default arguments a call of instance `inst` of `fn` with `argc` arguments uses name must be there.
 void check_used_defaults(Sema* s, u32 fn, u32 inst, u32 argc);
+void check_used_static(Sema* s, u32 var, u32 inst);
 // The declaration and class instance a name node names, as a constant expression reads it.
 bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst);
 u32 init_capture_source(const Parser* p, u32 decl);
@@ -887,9 +888,8 @@ bool member_of_local_class(Sema* s, u32 fn);
 Str local_member_function_text(Sema* s, u32 fn, u32 inst, FunctionText style, Arena* arena);
 // The instance, among `inst` and those around it, that class definition `cls` is the pattern of (sema_print.cpp).
 u32 inst_of_pattern(Sema* s, u32 cls, u32 inst);
-// A class template's instance and a type as cl.exe writes them, "B<struct S>" and "const struct S &".
-Str cl_class_text(Sema* s, u32 spec, Arena* arena);
-Str cl_type_text(Sema* s, QualType type, Arena* arena);
+// sema_print_type_cxx's with "struct" and "enum" before the names (sema_print.cpp).
+u32 sema_print_type_tagged(Sema* s, QualType t, char* out, u32 cap);
 
 enum class LiteralForm : u8;
 // Starts on the body of `function`, typed in `inst` or, with 0, as it is written.

@@ -62,24 +62,13 @@ L0:
   store i32 4, ptr %t45, align 4
   %t46 = load i32, ptr %v52, align 4
   %t47 = mul nsw i32 %t46, 31
-  %t48 = load ptr, ptr %v53, align 8
-  %t49 = getelementptr inbounds ptr, ptr %t48, i64 0
-  %t50 = load ptr, ptr %t49, align 8
-  %t51 = call i32 %t50(ptr %v53)
-  %t52 = add nsw i32 %t47, %t51
-  %t53 = getelementptr inbounds i8, ptr %v53, i64 8
-  %t54 = load i32, ptr %t53, align 4
-  %t55 = add nsw i32 %t52, %t54
-  ret i32 %t55
+  %t48 = call i32 @"?f@V@@UEAAHXZ"(ptr %v53)
+  %t49 = add nsw i32 %t47, %t48
+  %t50 = getelementptr inbounds i8, ptr %v53, i64 8
+  %t51 = load i32, ptr %t50, align 4
+  %t52 = add nsw i32 %t49, %t51
+  ret i32 %t52
 }
-
-@"??_7V@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?f@V@@UEAAHXZ"], comdat, align 8
-
-$"??_7V@@6B@" = comdat any
-
-@"??_7Polymorphic@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?f@V@@UEAAHXZ"], comdat, align 8
-
-$"??_7Polymorphic@@6B@" = comdat any
 
 define linkonce_odr dso_local i32 @"?f@V@@UEAAHXZ"(ptr %this) comdat {
 L0:
@@ -89,6 +78,14 @@ L0:
 }
 
 $"?f@V@@UEAAHXZ" = comdat any
+
+@"??_7V@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?f@V@@UEAAHXZ"], comdat, align 8
+
+$"??_7V@@6B@" = comdat any
+
+@"??_7Polymorphic@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?f@V@@UEAAHXZ"], comdat, align 8
+
+$"??_7Polymorphic@@6B@" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

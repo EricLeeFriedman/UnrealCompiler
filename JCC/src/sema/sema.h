@@ -841,7 +841,16 @@ enum class DiagCode : u16 {
     CatchRValueReference,
     MemberIsType,
     StringOfOtherCharacters,
+    DeducedVoid,
+    AutoFromEmptyList,
+    ThrownIncomplete,
+    ExternOnStaticMember,
+    ThreadLocalDiffers,
+    ThisNotCaptured,
+    TypedefTakesClassName,
     EnumDefinedInType,
+    ClassDefinedInType,
+    IncompleteTrait,
     PartialSpecializationFriend,
     FriendTypeElaborated,
     ConversionReturnType,
@@ -1073,8 +1082,15 @@ struct Sema {
     // these (deduced_return).
     Entity returns_deducing[kMaxReturnsDeducing];
     u32 returns_deducing_count;
+    u32 reporting_lambdas[16];    // the lambdas whose "return"s are being looked at, so that none is entered again
+    u32 reporting_lambda_count;
+    u32 typing_auto[16];          // the variables whose type "auto" stands for is being worked out
+    u32 typing_auto_count;
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
     u32 warnings_only;  // the walk for the warnings of an instance, whose errors the reading of its body has said
+    // The static data members also declared outside their class (scope and name), gathered when first asked for.
+    HashMap<u64, u32> members_outside;
+    bool members_outside_gathered;
     u32 returns_asked;                  // not 0 while a body is typed only to know what its function returns (deduced_return): what it calls is
                                         //   not used by that, as debug information asks of functions that nothing calls
     u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to
@@ -1411,6 +1427,8 @@ bool sema_vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>*
 // the offset of the table in an object of its class, which is also where its "this" points
 // in that object, and the slot. The table at the object's start if it is there.
 bool sema_vtable_place(Sema* s, u32 fn, u32 inst, u64* offset, u32* index);
+// Whether a table of class `cls` (in `cls_inst`) holds virtual function `fn` (in `inst`): no class down to `cls` overrides it there.
+bool sema_class_has_in_vtable(Sema* s, u32 cls, u32 cls_inst, u32 fn, u32 inst);
 // A line for each class that has one table of virtual functions: the table's mangled name
 // ("??_7S@@6B@"), then a tab and the mangled name of each slot's function ("_purecall" for a
 // pure one, "?" for one with no name yet). For checking against the tables in clang's IR.

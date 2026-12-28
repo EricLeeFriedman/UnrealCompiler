@@ -1,0 +1,76 @@
+//--- class forward declared then defined, used by value in declarations only
+struct A; A make(); void take(A a); extern A global; A* p; A& r = global; using F = A(A); struct A { int x; }; A make() { return {}; } void take(A a) {}
+//--- derived from a class completed through a template
+template <class T> struct Base; struct D; template <class T> struct Base { T* t; }; struct D : Base<D> {};
+//--- const member with an initializer or a constructor
+struct S { const int x = 1; const int y; S() : y(2) {} }; S a; struct T { const int x; }; T t{1}; T u = {2}; T* q = new T{3};
+//--- const member never defaulted
+struct S { const int x; int& r; }; int g; S f() { return S{1, g}; } struct W { S s; W() : s{1, g} {} };
+//--- const object of a class whose members all have initializers
+struct S { int a = 1; }; void f() { const S s; const S t = {}; } struct E {}; const E e;
+//--- const object with a user default constructor
+struct S { int a; S() {} }; const S s; struct D : S {}; const D d;
+//--- deleted default constructor never called
+struct S { S() = delete; S(int) {} }; S a(1); S b{2}; S* p; struct H { S s; H() : s(3) {} }; S arr[2] = {1, 2};
+//--- aggregate in C++20 with deleted copy, elided
+struct N { N() {} N(const N&) = delete; }; N f() { return N(); } N n = f(); struct H { N n; }; H h{N()}; H k = {f()}; N m = N(N());
+//--- explicit constructor direct init
+struct S { explicit S(int) {} explicit S(int, int) {} }; S a(1); S b{1}; S c = S(1); S d{1, 2}; S e = S{1, 2}; void f(S); void g() { f(S(1)); f(S{1, 2}); } struct M { S s{1}; S t = S(2); };
+//--- brace elision
+struct P { int x, y; }; P a[2] = {1, 2, 3, 4}; int m[2][2] = {1, 2, 3, 4}; struct Q { P p; int z; }; Q q = {1, 2, 3}; Q r[2] = {{1, 2, 3}, 4, 5, 6}; struct R { int a[3]; int b; }; R s = {1, 2, 3, 4};
+//--- designated initializers
+struct P { int x, y; int z = 3; }; P a = {.x = 1, .z = 2}; P b{.y = 2}; void f(P); void g() { f({.x = 1}); }
+//--- empty base aggregate
+struct B {}; struct D : B { int x; }; D d = {{}, 1}; D e = {B(), 2}; D f{}; D g = {{}};
+//--- string literals into arrays
+char a[] = "ab"; char b[3] = "ab"; char c[5] = {"ab"}; const char d[] = ("x"); wchar_t e[] = L"ab"; char16_t f[] = u"x"; unsigned char g[] = "u"; signed char h[4] = "abc"; struct S { char n[4]; int k; }; S s = {"abc", 1}; S t[] = {"ab", 1, "cd", 2}; char8_t u[] = u8"x"; const char* p[] = {"a", "bc"};
+//--- narrowing that is constant and fits
+const int k = 5; char a{k}; unsigned b{5}; unsigned char c{255}; float d{1.0}; float e{16777216}; short s[] = {1, 2, k}; constexpr long long big = 7; int i{big}; bool t{true}; bool u{1}; double w{3}; char ch{'a'}; long l{5}; long m{sizeof(int)}; float ff{0.1};
+//--- narrowing in a template not instantiated
+template <class T> void f() { char c{T(300)}; unsigned u{T(-1)}; } template <int N> struct S { char c{N}; }; S<4> s;
+//--- narrowing bit field and enum
+enum E : unsigned char { a, b }; int x{b}; enum F { c, d }; int y{d}; unsigned z{d}; enum class G : int {}; G g{5}; G h{G(3)}; struct B { unsigned v : 3; }; int f(B b) { return int{b.v}; } int k(B b) { int i{b.v}; return i; }
+//--- scalar from braces
+int a = {1}; int b{}; int c = {}; int* p = {}; int* q{nullptr}; int d = {(1, 2)}; const int& r = {3}; int f() { return {}; } int g() { return {4}; } double h = {1}; 
+//--- array of unknown bound from braces, new
+int* a = new int[3]{1, 2}; int* b = new int[]{1, 2}; int (*c)[2] = new int[2][2]{{1, 2}, {3, 4}}; struct S { S(int) {} }; S* d = new S[2]{1, 2}; auto e = new int(5); auto f = new auto(5); int* g = new (int);
+//--- array copied as a member, in a lambda or from a structured binding
+struct S { int a[2]; }; S f(S s) { S t = s; return t; } int g() { int a[2] = {1, 2}; auto [x, y] = a; auto l = [a] { return a[0]; }; return x + y + l(); }
+//--- function-local extern and static
+int f() { extern int x; extern int g(int); static int y; return x + y + g(1); } int x; int g(int a) { return a; }
+//--- constructor chosen by conversion function
+struct A { operator int() const { return 1; } }; struct S { S(int) {} }; S s(A{}); S t{A()}; int x = A(); int arr[2] = {A(), A()}; struct T { int a; double b; }; T u = {A(), 1.0};
+//--- inheriting constructors
+struct B { B(int) {} explicit B(char*, int) {} }; struct D : B { using B::B; int z = 1; }; D d(1); D e{1}; D f = 1; D g((char*)0, 1);
+//--- member initializers of bases by alias and template name
+template <class T> struct B { B(T) {} }; struct D : B<int> { using Base = B<int>; D() : Base(1) {} D(int) : B(2) {} D(char) : D() {} D(long) : B<int>(3) {} }; template <class T> struct E : B<T> { using Base = B<T>; E() : Base(T()) {} }; E<int> e; typedef B<int> BI; struct F : BI { F() : BI(1) {} };
+//--- virtual base initialized by the most derived
+struct V { V(int) {} }; struct A : virtual V { A() : V(1) {} }; struct B : virtual V { B() : V(2) {} }; struct C : A, B { C() : V(3) {} }; C c;
+//--- abstract class need not initialize its virtual base
+struct V { V(int) {} }; struct A : virtual V { A() {} virtual void f() = 0; }; struct C : A { C() : V(1) {} void f() {} }; C c;
+//--- anonymous union member in initializers
+struct S { union { int a; float b; }; struct { int c; int d; }; S() : a(1), c(2), d(3) {} }; S s; struct T { union { int a; float b; }; int c; }; T t = {{1}, 2}; T u = {1, 2};
+//--- return in constructors, void and void expressions
+struct S { S() { return; } ~S() { return; } }; void g(); void f() { return g(); } void h() { return (void)0; } template <class T> T k() { return T(); } void m() { return k<void>(); }
+//--- function falling off its end
+int f() {} int g(int x) { if (x) return 1; } [[noreturn]] void h(); int k() { h(); } int main() {}
+//--- reference bound to a temporary, conditional, bit field and derived
+struct A { int b : 3; }; struct B : A {}; B b; const A& a = b; A&& c = B(); const int& i = 1; const double& d = 1; int&& r = 5; const int& f(A& a) { static const int& z = a.b; return z; } const long long& ll = 1;
+//--- reference to array and function
+int a[3]; int (&r)[3] = a; const int (&c)[3] = a; void f(); void (&g)() = f; void (&&h)() = f; void (*const& p)() = f; int (&&t)[2] = {1, 2}; const int (&u)[] = {1, 2, 3}; int (&v)[] = a;
+//--- c tentative definitions and incomplete arrays
+int a[]; int a[3]; struct S; extern struct S s; struct S { int x; }; struct S s; int x; int x; static int y; static int y; int f(); int f(a) int a; { return a; }
+//--- c initializers
+struct P { int x, y; }; struct P p = {.y = 1, .x = 2}; int a[5] = {[2] = 1, [0] = 3}; union U { int i; float f; } u = {.f = 1.0f}; char s[2] = "ab"; const int k; void f(void) { const int j; int v = {1}; struct P q = p; enum E { A } e = 1; int* ip = 0; void* vp = ip; ip = vp; } int g[] = {[3] = 1};
+//--- c discarded qualifiers and pointer mixes are warnings
+void f(const int* p) { unsigned* u = (unsigned*)p; int x = 1; long y = x; char c = 300; unsigned char d = -1; float g = 1e300; }
+//--- explicit conversion function in direct braces
+struct A { explicit operator bool() const; }; void f(A a) { bool b{a}; bool c(a); if (bool d{a}) {} }
+//--- copies, brace elision, slicing and strings in braces
+struct P { int x; int y; }; struct L { P a; P b; }; struct D : P {}; D d; P p; P q{p}; P r{d}; L l = {1, 2, 3, 4}; L m = {p, 3, 4}; const char* n[] = {"a", nullptr}; char t[4] = {"abc"}; char u[2][3] = {"ab", {'c'}}; struct F { int n; int e[]; };
+//--- constants that fit in braces
+const int five = 5; char a{100}; char b{five}; unsigned char c{255}; float d{0.1}; float e{16777216}; unsigned long long f{18446744073709551615ull}; bool g{1}; enum S : int { X }; S s{3};
+//--- an unnamed bit-field is no member without a value
+struct A { int : 8; int i = 42; }; const A a; struct B : A {}; const B b; struct C { int : 0; }; const C c;
+//--- extern C const declared then defined
+extern "C" const int declared; extern "C" int const given = 0; extern const int later; const int later = 1;

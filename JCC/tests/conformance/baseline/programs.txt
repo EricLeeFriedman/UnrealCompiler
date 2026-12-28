@@ -1,4 +1,3 @@
-compiler-rt/test/BlocksRuntime/fail.c
 compiler-rt/test/asan/TestCases/Helpers/ignorelist-extra.cpp
 compiler-rt/test/asan/TestCases/Helpers/init-order-atexit-extra.cpp
 compiler-rt/test/asan/TestCases/Helpers/initialization-bug-extra.cpp
@@ -1256,7 +1255,6 @@ lldb/test/API/commands/watchpoints/watchpoint_set_command/main.cpp
 lldb/test/API/commands/watchpoints/watchpoint_size/main.c
 lldb/test/API/debuginfod/Normal/main.c
 lldb/test/API/debuginfod/SplitDWARF/main.c
-lldb/test/API/driver/batch_mode/main.c
 lldb/test/API/driver/quit_speed/main.c
 lldb/test/API/functionalities/alias/main.c
 lldb/test/API/functionalities/archives/a.c
@@ -1490,7 +1488,6 @@ lldb/test/API/functionalities/postmortem/wow64_minidump/fizzbuzz.cpp
 lldb/test/API/functionalities/pre_run_dylibs/foo.cpp
 lldb/test/API/functionalities/pre_run_dylibs/main.cpp
 lldb/test/API/functionalities/process_crash_info/main.c
-lldb/test/API/functionalities/process_group/main.c
 lldb/test/API/functionalities/process_save_core/main.cpp
 lldb/test/API/functionalities/process_save_core_minidump/main.cpp
 lldb/test/API/functionalities/progress_reporting/main.c
@@ -1587,7 +1584,6 @@ lldb/test/API/functionalities/watchpoint/large-watchpoint/main.c
 lldb/test/API/functionalities/watchpoint/modify-watchpoints/main.c
 lldb/test/API/functionalities/watchpoint/unaligned-large-watchpoint/main.c
 lldb/test/API/functionalities/watchpoint/unaligned-spanning-two-dwords/main.c
-lldb/test/API/iohandler/completion/main.c
 lldb/test/API/iohandler/sigint/cat.cpp
 lldb/test/API/iohandler/stdio/main.cpp
 lldb/test/API/lang/c/anonymous/main.c
@@ -1627,7 +1623,6 @@ lldb/test/API/lang/c/modules/main.c
 lldb/test/API/lang/c/non-mangled/main.c
 lldb/test/API/lang/c/offsetof/main.c
 lldb/test/API/lang/c/parray_vrs_char_array/main.c
-lldb/test/API/lang/c/recurse/main.c
 lldb/test/API/lang/c/register_variables/test.c
 lldb/test/API/lang/c/set_values/main.c
 lldb/test/API/lang/c/shared_lib/foo.c

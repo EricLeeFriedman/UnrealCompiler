@@ -61,22 +61,19 @@ L0:
   %v38 = alloca [8 x i8], align 8
   store ptr @"??_7V@@6B@", ptr %v38, align 8
   %t0 = call i32 @"?h@@YAHXZ"()
-  %t1 = load ptr, ptr %v38, align 8
-  %t2 = getelementptr inbounds ptr, ptr %t1, i64 0
-  %t3 = load ptr, ptr %t2, align 8
-  %t4 = call i32 %t3(ptr %v38)
-  %t5 = mul nsw i32 %t4, 2
-  %t6 = add nsw i32 %t0, %t5
-  %t7 = call i32 @"?g@V@@QEAAHXZ"(ptr %v38)
-  %t8 = mul nsw i32 %t7, 4
+  %t1 = call i32 @"?f@V@@UEAAHXZ"(ptr %v38)
+  %t2 = mul nsw i32 %t1, 2
+  %t3 = add nsw i32 %t0, %t2
+  %t4 = call i32 @"?g@V@@QEAAHXZ"(ptr %v38)
+  %t5 = mul nsw i32 %t4, 4
+  %t6 = add nsw i32 %t3, %t5
+  %t7 = call i32 @"?g2@V@@QEAAHXZ"(ptr %v38)
+  %t8 = mul nsw i32 %t7, 8
   %t9 = add nsw i32 %t6, %t8
-  %t10 = call i32 @"?g2@V@@QEAAHXZ"(ptr %v38)
-  %t11 = mul nsw i32 %t10, 8
+  %t10 = call i32 @"?in@V@@QEAAHXZ"(ptr %v38)
+  %t11 = mul nsw i32 %t10, 100
   %t12 = add nsw i32 %t9, %t11
-  %t13 = call i32 @"?in@V@@QEAAHXZ"(ptr %v38)
-  %t14 = mul nsw i32 %t13, 100
-  %t15 = add nsw i32 %t12, %t14
-  ret i32 %t15
+  ret i32 %t12
 }
 
 define linkonce_odr dso_local ptr @"??$cnt@U?$slog@Vrx@?1??h@@YAHXZ@@@@@YAAEAHXZ"() comdat {

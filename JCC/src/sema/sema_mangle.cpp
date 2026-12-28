@@ -2153,6 +2153,14 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put(m, '@');
                 return true;
             }
+            if (c.builtin == Builtin::Float16 || c.builtin == Builtin::BFloat16) {
+                // (Named as structs "__clang::_Float16" and "__clang::__bf16".)
+                put(m, 'U');
+                put_name(m, c.builtin == Builtin::Float16 ? str_lit("_Float16") : str_lit("__bf16"));
+                put_name(m, str_lit("__clang"));
+                put(m, '@');
+                return true;
+            }
             const char* code = builtin_code(c.builtin);
             if (code == nullptr) return false;
             put(m, str_from_cstr(code));

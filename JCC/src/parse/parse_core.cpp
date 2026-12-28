@@ -519,6 +519,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->lang_c = pp->options.lang_c;
     p->c23 = pp_is_c23(pp->options);
     p->before_cxx20 = pp_before_cxx20(pp->options);
+    p->cxx23 = pp_is_cxx23(pp->options);
     p->cxx26 = pp_is_cxx26(pp->options);
     p->c_linkage = p->lang_c ? 1 : 0;
 

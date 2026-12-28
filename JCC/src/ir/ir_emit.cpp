@@ -27744,6 +27744,21 @@ static void element_made_into(Emit* e, u32 node, QualType element_type, Val* ele
     emit_call(e, node, r.decl, r.inst, 0, false, nullptr, 0, false, into);
 }
 
+// C++23: every temporary of a range-based for's range lives as long as the loop, not only the one the range is.
+// (They end after what is listed from `before` on.)
+static void keep_all_temps(Emit* e, u32 before) {
+    const u32 count = e->temp_count;
+    const u32 listed = e->clean_count;
+    e->temp_count = e->temp_floor;
+    for (u32 i = count; i-- > e->temp_floor && e->why == nullptr;) push_clean_flagged(e, e->stacks.temp_at[i], e->stacks.temp_type[i], e->stacks.temp_flag[i], e->stacks.temp_held[i]);
+    if (e->clean_count != listed) {
+        const u32 kept = e->clean_count - listed;
+        params_destroyed_first_to_last(e, before);
+        params_destroyed_first_to_last(e, before + kept);
+    }
+    eh_mark(e);
+}
+
 // "for (T x : r) body": see RangeFor for the statements it stands for. The range must be an
 // object that has an address. The iterator and the end are kept in slots of the frame.
 void range_for_statement(Emit* e, u32 node) {
@@ -27782,6 +27797,7 @@ void range_for_statement(Emit* e, u32 node) {
         }
         Str array = temp_slot(e, static_cast<u32>(size * rf.bound), align);
         u32 at = 0;
+        const u32 elements_from = e->clean_count;
         // ("{Types...}": an element for each of the pack's, each made with the pack at it.)
         PackUse use = {};
         u32 k = 0;
@@ -27812,7 +27828,9 @@ void range_for_statement(Emit* e, u32 node) {
             }
         }
         // (What the elements were made from ends with the whole list, "{make(1).v, make(2).v}".)
-        flush_temps(e);
+        // (C++23: with the loop, after the elements.)
+        if (s->p->cxx23) keep_all_temps(e, elements_from);
+        else flush_temps(e);
         over.text = array;
         over.type = element;
         over.is_lvalue = true;
@@ -27825,7 +27843,11 @@ void range_for_statement(Emit* e, u32 node) {
         e->extended_at = Str{};
         over = expr(e, rf.range);
         e->extend_node = 0;
-        if (over.is_lvalue && e->why == nullptr) extend_temps(e, rf.range, operand, over.text, over.text);
+        if (s->p->cxx23) {
+            keep_all_temps(e, e->clean_count);
+        } else if (over.is_lvalue && e->why == nullptr) {
+            extend_temps(e, rf.range, operand, over.text, over.text);
+        }
     }
     if (e->why != nullptr) return;
     if (!over.is_lvalue && over.scalar.kind == kPointer) {
@@ -31727,11 +31749,12 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             }
             if (!of_lambda && source != 0 && e->pack_param != 0 && init_capture_source(p, e->pack_param) == source) of_lambda = true;
             // (Or of the function around the lambda whose closure is laid out away from it, "return [...ys = xs] {};".)
-            if (!of_lambda && named != e->pack_param && made && use.count != 0) {
+            // (And one made of the template's packs alone, "[...k = I * 2]".)
+            if (!of_lambda && (named == 0 || named != e->pack_param) && made && use.count != 0) {
                 source_count = use.count;
                 of_lambda = true;
             }
-            if (named == 0 || (named != e->pack_param && !of_lambda)) {
+            if (!of_lambda && (named == 0 || named != e->pack_param)) {
                 fail(e, "a lambda's capture pack initialized from anything but the function's parameter pack");
                 return;
             }
@@ -33009,6 +33032,47 @@ i32 namespace_lambda(Emit* e, const Type& c) {
     return index;
 }
 
+i32 generic_lambda_called(Emit* e, u32 node, u32 index, QualType closure, const TArg* explicit_types, u32 explicit_count);
+
+// Lays out, and generates, the lambda that argument `arg` of a call of a lambda with "auto" parameters is, before the function for these
+// types that takes it. False if it failed.
+static bool argument_lambda_first(Emit* e, u32 arg) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    // (A lambda written as the argument, "Copy(Normals, [&](int32 V) { ... })": its
+    // closure laid out first, which the function for these types takes by value.)
+    u32 written = arg;
+    while (written != 0 && p->nodes.data[written].kind == NodeKind::Paren) written = p->nodes.data[written].first;
+    if (written != 0 && p->nodes.data[written].kind == NodeKind::Lambda) {
+        i32 made = lambda_info(e, written);
+        if (made < 0) return false;
+        // (Its function too, which that one may call.)
+        if (!e->m->lambdas.data[made].emitted && !e->m->lambdas.data[made].generic) {
+            e->m->lambdas.data[made].emitted = true;
+            const char* lambda_why = nullptr;
+            if (!emit_lambda(e, static_cast<u32>(made), &lambda_why)) {
+                fail(e, lambda_why != nullptr ? lambda_why : "a lambda");
+                return false;
+            }
+        }
+    }
+    // (Or a call of another lambda with "auto" parameters, "list(wrap(f))": its function first,
+    // which the closure it gives back is written in.)
+    if (written != 0 && p->nodes.data[written].kind == NodeKind::Call) {
+        const QualType callee = body_expr(&e->typer, p->nodes.data[written].first).type;
+        const Type called = callee != 0 ? canonical_type(s, callee) : Type{};
+        if (called.kind == TypeKind::Closure) {
+            for (u32 i = 0; i < e->m->lambdas.count; ++i) {
+                const LambdaInfo& other = e->m->lambdas.data[i];
+                if (other.node != called.a || other.inst != called.d || other.bind != called.b || !other.generic) continue;
+                if (generic_lambda_called(e, written, i, callee, nullptr, 0) < 0) return false;
+                break;
+            }
+        }
+    }
+    return true;
+}
+
 // The function of the lambda with "auto" parameters at `index`, of a closure of type `closure`,
 // for the arguments of the call at `node`: generated the first time it is wanted for those
 // types. -1 (failed) if it is not known.
@@ -33035,37 +33099,7 @@ i32 generic_lambda_called(Emit* e, u32 node, u32 index, QualType closure, const 
                 if (picked != 0) given[given_count] = Expr{picked, kPrvalue};
             }
             ++given_count;
-            // (A lambda written as the argument, "Copy(Normals, [&](int32 V) { ... })": its
-            // closure laid out first, which the function for these types takes by value.)
-            u32 written = arg;
-            while (written != 0 && p->nodes.data[written].kind == NodeKind::Paren) written = p->nodes.data[written].first;
-            if (written != 0 && p->nodes.data[written].kind == NodeKind::Lambda) {
-                i32 made = lambda_info(e, written);
-                if (made < 0) return -1;
-                // (Its function too, which that one may call.)
-                if (!e->m->lambdas.data[made].emitted && !e->m->lambdas.data[made].generic) {
-                    e->m->lambdas.data[made].emitted = true;
-                    const char* lambda_why = nullptr;
-                    if (!emit_lambda(e, static_cast<u32>(made), &lambda_why)) {
-                        fail(e, lambda_why != nullptr ? lambda_why : "a lambda");
-                        return -1;
-                    }
-                }
-            }
-            // (Or a call of another lambda with "auto" parameters, "list(wrap(f))": its function first,
-            // which the closure it gives back is written in.)
-            if (written != 0 && p->nodes.data[written].kind == NodeKind::Call) {
-                const QualType callee = body_expr(&e->typer, p->nodes.data[written].first).type;
-                const Type called = callee != 0 ? canonical_type(s, callee) : Type{};
-                if (called.kind == TypeKind::Closure) {
-                    for (u32 i = 0; i < e->m->lambdas.count; ++i) {
-                        const LambdaInfo& other = e->m->lambdas.data[i];
-                        if (other.node != called.a || other.inst != called.d || other.bind != called.b || !other.generic) continue;
-                        if (generic_lambda_called(e, written, i, callee, nullptr, 0) < 0) return -1;
-                        break;
-                    }
-                }
-            }
+            if (!argument_lambda_first(e, arg)) return -1;
             continue;
         }
         // ("f(args...)": an argument for each element of the pack, none for an empty one.)
@@ -33081,7 +33115,9 @@ i32 generic_lambda_called(Emit* e, u32 node, u32 index, QualType closure, const 
             }
             u32 before = body_pack_begin(&e->typer, use, k);
             given[given_count++] = body_expr(&e->typer, p->nodes.data[arg].first);
+            const bool made = argument_lambda_first(e, p->nodes.data[arg].first);
             body_pack_end(&e->typer, use, before);
+            if (!made) return -1;
         }
     }
     for (u32 i = 0; i < given_count; ++i) {

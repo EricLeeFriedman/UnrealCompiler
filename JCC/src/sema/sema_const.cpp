@@ -15349,6 +15349,11 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 *out = make_value(count, 64, true);
                 return true;
             }
+            // (Of one made of the template's own packs alone, "[...k = I * 2]".)
+            if (u32 count = 0; decl != 0 && s->p->decls.data[decl].kind == DeclKind::Var && capture_pack_count(s, decl, e->env, &count)) {
+                *out = make_value(count, 64, true);
+                return true;
+            }
             TArg arg = {};
             // (A lambda's own, "[]<uint32... I>", is bound for one call as a whole pack.)
             bool bound_whole = decl != 0 && is_template_param(s->p->decls.data[decl].kind) && find_binding(s, e->env.inst, decl, &arg) && arg.kind == ArgKind::Pack;

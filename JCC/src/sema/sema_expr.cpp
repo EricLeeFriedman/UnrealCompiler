@@ -1426,8 +1426,10 @@ Expr number_type(Sema* s, u32 tok) {
                 i += 1;
             } else if (!imaginary && (c == 'i' || c == 'I' || c == 'j' || c == 'J')) {
                 imaginary = true;
+            } else if ((c == 'z' || c == 'Z') && longs == 0 && !s->p->lang_c) {
+                longs = 2;  // C++23's "5uz" and "3z": std::size_t, and the signed type of its width
             } else {
-                ok = false;  // size_t's z, a user-defined literal
+                ok = false;  // a user-defined literal
             }
         }
         if (ok && bit_precise && s->p->lang_c && longs == 0 && microsoft == 0 && !imaginary) {
@@ -2271,6 +2273,7 @@ static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualTy
 static bool sizeof_pack_operand(Sema* s, u32 tok);
 static void keep_outer_pack(Typer* t, u32 param);
 static u32 capture_pack_param(Sema* s, u32 init);
+static u32 capture_pack_initializer(const Parser* p, u32 decl);
 static void push_pack_sub(Sema* s, u32 param, u32 types, u32 count);
 static u32 push_lambda_packs(Typer* t, u32 stepped);
 static QualType array_from_list(Sema* s, u32 init, Env env, QualType type);
@@ -2590,6 +2593,8 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                     // (Not a "sizeof...(a)", which the expansion does not step: "(b + sizeof...(a))...".)
                     if (sizeof_pack_operand(s, tok)) named = 0;
                     if (named != 0) named = init_capture_source(p, named);  // ("[...x = a]" is as long as a)
+                    // (And "[...x = f(a)]".)
+                    if (const u32 made = named != 0 ? capture_pack_initializer(p, named) : 0) named = capture_pack_param(s, made);
                     for (u32 i = s->pack_subs.count; named != 0 && i-- > 0 && !auto_pack;) {
                         const PackSub& sub = s->pack_subs.data[i];
                         // (Or a lambda's own template parameter pack, "sizeof(T)..." of "[]<class... T>".)
@@ -2611,7 +2616,15 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
                     bool known = false;
                     for (u32 tok = first; tok < p->nodes.data[child].tok && !known; ++tok) {
                         u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
-                        if (named == 0 || p->decls.data[named].kind != DeclKind::Param || !(p->decls.data[named].flags & kDeclPack) || sizeof_pack_operand(s, tok)) continue;
+                        if (named == 0 || sizeof_pack_operand(s, tok)) continue;
+                        if (const u32 made = capture_pack_initializer(p, named)) {
+                            // (An init-capture pack: the template's packs its initializer names, "[...x = I * 2]", or the parameter's.)
+                            known = capture_pack_count(s, named, env, &count);
+                            if (known) break;
+                            named = capture_pack_param(s, made);
+                            if (named == 0) continue;
+                        }
+                        if (p->decls.data[named].kind != DeclKind::Param || !(p->decls.data[named].flags & kDeclPack)) continue;
                         const DeclSyntax* px = syntax_or_null(s, named);
                         known = px != nullptr && px->spec_first != 0 && find_packs(s, px->spec_first, px->spec_end, env, packs, 8, &found, &count);
                     }
@@ -4890,7 +4903,6 @@ static void template_argument_expansions(Sema* s, u32 first, u32 end, InnerExpan
     }
 }
 
-static u32 capture_pack_param(Sema* s, u32 init);
 static u32 capture_pack_param_in(Sema* s, u32 init, u32 depth);
 static u32 capture_pack_initializer(const Parser* p, u32 decl);
 bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExpansions* inner);
@@ -5010,6 +5022,16 @@ static u32 capture_pack_initializer(const Parser* p, u32 decl) {
     return d.init;
 }
 
+// How many elements init-capture pack `decl` has, if its initializer names packs of the template, "[...k = I * 2]".
+bool capture_pack_count(Sema* s, u32 decl, Env env, u32* count) {
+    const u32 init = capture_pack_initializer(s->p, decl);
+    if (init == 0) return false;
+    const u32 first = first_token(s->p, init, 0);
+    u32 packs[8] = {};
+    u32 found = 0;
+    return find_packs(s, first, capture_end(s, first), env, packs, 8, &found, count) && found != 0;
+}
+
 struct MadeRanges {  // the tokens of init-captures' initializers
     u32 from[8];
     u32 to[8];
@@ -5036,7 +5058,7 @@ static void add_made_ranges(Sema* s, u32 init, MadeRanges* made) {
 
 bool body_capture_pack(Typer* t, u32 init, PackUse* out) {
     u32 first = first_token(t->s->p, init, 0);
-    return pack_use_between(t, first, capture_end(t->s, first), out, nullptr) && out->param != 0;
+    return pack_use_between(t, first, capture_end(t->s, first), out, nullptr) && (out->param != 0 || out->found != 0);
 }
 
 // Whether each of the `count` parameter packs in `params` has `length` elements.

@@ -11691,10 +11691,24 @@ static void check_instantiated_member(Sema* s, u32 decl) {
     // a function's.)
     const u32 inside = p->decls.data[def].own_scope;
     if (inside == 0) return;
+    bool brought = false;
     const u32* found = p->names.find((u64{inside} << 32) | d.name);
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& o = p->decls.data[x];
         if (steps == 64 || (x != decl && o.scope == inside && !(o.flags & kDeclFriend) && !(o.reserved & kFunctionInstantiation) && o.kind != DeclKind::UsingDecl)) return;
+        brought = brought || (o.scope == inside && o.kind == DeclKind::UsingDecl);
+    }
+    // ("template void D::f(int);" of a base's f is that one's, but not where D names it with "using".)
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!brought && !class_bases(s, def, env, &bases, &base_count, &why)) return;
+    for (u32 i = 0; i < base_count; ++i) {
+        const BaseSpec base = bases[i];
+        u32 member = 0;
+        u32 member_inst = 0;
+        const Found in_base = lookup_in_class(s, base.decl, base.inst, d.name, &member, &member_inst, &why, 1);
+        s->through_virtual = false;
+        if (in_base != Found::No) return;
     }
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);
 }

@@ -8880,9 +8880,9 @@ static bool run_operator_at(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Valu
 // null) from *argc on.
 // `places` and `place_types`, unless null: for each that names a number or a pointer, where it is
 // (place_entry) and its type.
-// The type and the category of expression `node`, of value `v`, where it is an lvalue or an xvalue that is a number, a pointer or an
+// The type and the category of expression `node`, of value `v`, where it is an lvalue or an xvalue that is a number, a pointer, an array or an
 // object of v's class: "s.r()" of an "int& r()", which "T&&" takes with T "int&". False if it is none, or that is not told; *out is
-// then the type and the category of a prvalue of v's class, else nothing.
+// then the type and the category of a prvalue of v's class or a pointer, else nothing.
 static bool lvalue_told(Eval* e, u32 node, const Value& v, Expr* out) {
     Sema* s = e->s;
     bool invalid = false;
@@ -8891,8 +8891,8 @@ static bool lvalue_told(Eval* e, u32 node, const Value& v, Expr* out) {
     if (invalid || told.type == 0 || is_unresolved(s, told.type)) return false;
     const TypeKind kind = canonical_type(s, told.type).kind;
     const bool record = is_record_value(s, v);
-    if (record ? ((canonical(s, told.type) ^ canonical(s, v.type)) & ~kQualMask) != 0 : kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return false;
-    if (told.category != kPrvalue || record) *out = told;
+    if (record ? ((canonical(s, told.type) ^ canonical(s, v.type)) & ~kQualMask) != 0 : kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer && kind != TypeKind::Array) return false;
+    if (told.category != kPrvalue || record || (kind == TypeKind::Pointer && v.object != 0)) *out = told;
     return told.category != kPrvalue;
 }
 
@@ -10333,7 +10333,7 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
     if (!kept || cells->spoiled) return fail(e, Why::Call);
     // As the return type holds it. (A reference returned, "const T& Max(const T&, const T&)",
     // is read: its value is what a constant needs of it.)
-    if (result.object == 0 && result.width != kWidthUnknown && !is_unresolved(s, ft.a) && !gives_void) {
+    if (result.object == 0 && result.width != kWidthUnknown && !is_unresolved(s, ft.a) && !gives_void && !is_closure_value(s, result)) {
         const Type rc = canonical_type(s, ft.a);
         QualType held = rc.kind == TypeKind::LValueRef || rc.kind == TypeKind::RValueRef ? rc.a : ft.a;
         // ("return nullptr;" for a pointer, or the null pointer another call gave: zero.)

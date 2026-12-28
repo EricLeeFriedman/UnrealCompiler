@@ -1,0 +1,116 @@
+// Which function a call takes, and whether it takes one, where the parameters are numbers, pointers, references and small classes.
+struct Bits {
+    unsigned u : 3;
+    unsigned long long w : 40;
+    unsigned long long x : 20;
+};
+struct FromPtr {
+    FromPtr(const void*) {}
+};
+struct FromInt {
+    FromInt(int) {}
+};
+struct Whole {
+    int a;
+};
+struct Other {
+    int o;
+};
+struct Longer : Whole {
+    int b;
+};
+struct Two {
+    operator int&() const {
+        static int i;
+        return i;
+    }
+    operator long long() { return 2; }
+};
+int several(int) { return 1; }
+int several(char) { return 2; }
+enum E { e0, e1 };
+
+struct F {
+    static int bits(unsigned&) { return 1; }
+    static int bits(long) { return 2; }
+    static int made(FromPtr&&) { return 1; }
+    static int made(const FromPtr&&) { return 2; }
+    static int made(FromInt&&) { return 3; }
+    static int made(const FromInt&&) { return 4; }
+    static int real(float) { return 1; }
+    static int narrow(int) { return 1; }
+    static int through(const long&&) { return 1; }
+    static int through(unsigned char&&) { return 2; }
+    static int lists(Longer) { return 1; }
+    static int lists(Whole) { return 2; }
+    static int refs(const Whole&) { return 1; }
+    static int refs(Other&&) { return 2; }
+    static int below(const int*&&) { return 1; }
+    static int text(char*) { return 1; }
+    static int address(const void*) { return 1; }
+    static int function(int (&)(int)) { return 1; }
+    static int element(const int (&&)[3]) { return 1; }
+    static int element(int&&) { return 2; }
+    static int arrays(int (&&)[3]) { return 1; }
+    static int arrays(const double (&&)[2]) { return 2; }
+    template <class U>
+    static int deduced(U (&)(U)) {
+        return 1;
+    }
+    static int deduced(int) { return 2; }
+};
+
+#define ASK(call) if constexpr (requires { call; }) r = r * 5 + call; else r = r * 5;
+template <class T>
+int references() {
+    Bits b = {1, 2, 3};
+    const Bits c = {4, 5, 6};
+    int i = 3;
+    int* p = &i;
+    Two two;
+    int r = 1;
+    ASK(T::bits(b.u))
+    ASK(T::bits(c.u))
+    ASK(T::made(p))
+    ASK(T::made(i))
+    ASK(T::made({p}))
+    ASK(T::through(two))
+    ASK(T::below(p))
+    ASK(T::below({p}))
+    ASK(T::below(&i))
+    return r;
+}
+template <class T>
+int lists() {
+    Bits b = {1, 2, 3};
+    int i = 3;
+    double d = 2;
+    int r = 1;
+    ASK(T::real({1.5}))
+    ASK(T::real({1e300}))
+    ASK(T::real({d}))
+    ASK(T::narrow({b.w}))
+    ASK(T::narrow({b.x}))
+    ASK(T::narrow({b.u}))
+    ASK(T::lists({i}))
+    ASK(T::refs({i}))
+    ASK(T::element({e0}))
+    ASK(T::arrays({}))
+    ASK(T::deduced({i}))
+    return r;
+}
+template <class T>
+int names() {
+    int r = 1;
+    ASK(T::text("abc"))
+    ASK(T::address(several))
+    ASK(T::address(&several))
+    ASK(T::function(several))
+    ASK(T::function(&several))
+    ASK(T::made({0}))
+    return r;
+}
+
+int run() {
+    return references<F>() + lists<F>() * 3 + names<F>() * 7 + F::text("abc") + F::element({e1});
+}

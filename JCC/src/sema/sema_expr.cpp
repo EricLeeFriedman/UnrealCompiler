@@ -11691,6 +11691,12 @@ static int item_converts_to_number(Typer* t, u32 item, QualType from, QualType t
     }
     if (item == 0) return 0;
     if (s->p->nodes.data[item].kind == NodeKind::Pack) return -1;
+    double number = 0;
+    if (!from_int && !to_int && eval_floating_node(s, item, t->env, &number)) {
+        // (One in the range of the narrower type is no narrowing, exact or not.)
+        const double size = number < 0 ? -number : number;
+        return e.builtin != Builtin::Float ? -1 : size > 3.4028235677973366e38 && size <= 1.7976931348623157e308 ? 0 : 1;
+    }
     Value v = {};
     Why why = Why::None;
     if (!eval_number_node(s, item, t->env, &v, &why)) return why == Why::Dependent ? -1 : 0;
@@ -13314,6 +13320,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     // (Several may be, "compare(foo, foo, a)": the combination of one function from each that
     // the call can be of, when exactly one can.)
     struct ArgSet {
+        bool address;  // "&f"
         u32 at;
         u32 name;
         u32 count;
@@ -13421,6 +13428,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         {
             ArgSet& made = sets[set_n++];
+            made.address = address;
             made.at = at;
             made.name = named;
             made.count = set_count;
@@ -13539,6 +13547,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             Expr& arg = args[sets[k].at];
             arg = prvalue(sets[k].pointers[0]);
             arg.address_set = kFunctionSet;
+            arg.takes_address = sets[k].address;
             arg.address_inst = s->type_lists.count;
             s->type_lists.push(sets[k].count);
             for (u32 i = 0; i < sets[k].count; ++i) s->type_lists.push(sets[k].pointers[i]);
@@ -13562,6 +13571,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 ++settled_count;
             }
             if (settled_count != set_n) return by_count;
+        }
+        if (whole.kind != Overload::Chosen && whole.why == kWhyAmbiguous && whole.surely_ambiguous) {
+            if (t->judging) t->invalid = true;
+            if (can_report && !written_dependent) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
+            return by_count;
         }
         const bool by_sets = whole.kind == Overload::Chosen;
         for (u32 round = 0; round < set_n && settled_count < set_n && whole.kind != Overload::None; ++round) {
@@ -13593,6 +13607,14 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 progress = true;
             }
             if (!progress) break;
+        }
+        bool alone = whole.kind == Overload::None && whole.why == kWhyNoCandidate;
+        for (u32 k = 0; k < set_n && alone; ++k) alone = functions_alone(s, sets[k].fns, sets[k].count);
+        if (alone && settled_count != set_n) {
+            // (None takes the names as the sets they are, which make no "bool" or "void*" as one function would.)
+            if (t->judging) t->invalid = true;
+            if (can_report && !written_dependent) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+            return by_count;
         }
         if (settled_count != set_n) {
             // (No function that one of the names goes by makes a call, whatever the others are: an error.)
@@ -24165,7 +24187,14 @@ static int scalar_from(Typer* t, const Expr& from, u32 node, QualType to, bool b
     }
     // (A pointer made a bool narrows.)
     if (fc.kind != TypeKind::Builtin) return to_bool ? 0 : -1;
-    return from.bit_width != 0 ? -1 : item_converts_to_number(t, node, from.type, to);
+    if (from.bit_width != 0 && builtin_is_integer(fc.builtin) && builtin_is_integer(tc.builtin) && !to_bool) {
+        // (What a bit-field holds fits in a type of as many bits.)
+        const u32 bits = builtin_size(tc.builtin) * 8;
+        const bool from_signed = builtin_is_signed(fc.builtin);
+        if (builtin_is_signed(tc.builtin) ? from.bit_width < bits || (from_signed && from.bit_width == bits) : !from_signed && from.bit_width <= bits)
+            return 1;
+    }
+    return item_converts_to_number(t, node, from.type, to);
 }
 
 // The same of the initializer `at` of those given.

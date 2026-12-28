@@ -929,6 +929,7 @@ struct Expr {
     u8 category;
     u8 bit_width;  // a bit-field's width + 1, which decides how it is promoted; 0 if it is none
     bool is_null;  // the literal 0 or nullptr: converts to any pointer
+    bool takes_address;  // of an argument that names several functions (kFunctionSet): "&f", not "f"
     bool is_string;  // a string literal: also converts to "char*" (wchar_t* and the others for a wide one; clang and MSVC accept it, with a warning)
     bool is_list;  // an argument that is a list in braces, "f({a, b})": it has no type of its own, and
                    // makes an object of whatever class the parameter is, if that class can be made of it

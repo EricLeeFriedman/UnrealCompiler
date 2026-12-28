@@ -36175,7 +36175,8 @@ static void check_attributes_before_key(Sema* s, u32 key, u32 name) {
 
 // Whether an object of the class `type` is made by what a constant evaluation could run, when nothing but constants
 // is given: clang says nothing of an unused variable whose constructor may do more. Only where that is plain.
-static bool made_constantly(Sema* s, QualType type, u32 depth) {
+// (`given`: by a constructor that takes arguments, which "D() = default;" says nothing of.)
+static bool made_constantly(Sema* s, QualType type, u32 depth, bool given = false) {
     const Parser* p = s->p;
     if (type == 0 || is_unresolved(s, type) || depth > 4) return false;
     Type c = canonical_type(s, type);
@@ -36184,7 +36185,7 @@ static bool made_constantly(Sema* s, QualType type, u32 depth) {
         c = canonical_type(s, type);
     }
     if (c.kind != TypeKind::Record) return c.kind != TypeKind::Closure;
-    if (type_is_trivial(s, type) == 1) return true;
+    if (!given && type_is_trivial(s, type) == 1) return true;
     if (c.a == 0 || c.a >= p->decls.count) return false;
     const Decl& made = p->decls.data[c.a];
     if (made.flags & (kDeclDependent | kDeclTemplated | kDeclSpecialization)) return false;
@@ -36244,12 +36245,12 @@ static bool quiet_initializer(Sema* s, u32 decl, QualType type) {
         if (from.kind != TypeKind::Record || from.a != to.a || from.d != to.d) return false;
     }
     switch (n.kind) {
-        case NodeKind::ParenInit: return made_constantly(s, type, 0) && constant_arguments(s, decl, n.first, 0);
-        case NodeKind::InitList: return class_is_aggregate(s, type) || (made_constantly(s, type, 0) && constant_arguments(s, decl, n.first, 0));
+        case NodeKind::ParenInit: return made_constantly(s, type, 0, n.first != 0) && constant_arguments(s, decl, n.first, 0);
+        case NodeKind::InitList: return class_is_aggregate(s, type) || (made_constantly(s, type, 0, n.first != 0) && constant_arguments(s, decl, n.first, 0));
         case NodeKind::Construct: {
             const u32 given = n.first != 0 ? p->nodes.data[n.first].next : 0;
             if (given != 0 && p->nodes.data[given].kind == NodeKind::InitList && class_is_aggregate(s, type)) return true;
-            return made_constantly(s, type, 0) && constant_arguments(s, decl, given, 0);
+            return made_constantly(s, type, 0, given != 0) && constant_arguments(s, decl, given, 0);
         }
         // (One that a function gives, or a copy of another by no more than its bytes.)
         case NodeKind::Call: return true;

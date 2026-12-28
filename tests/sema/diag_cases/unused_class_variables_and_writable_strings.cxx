@@ -33,3 +33,10 @@ void l() { Cx x(3); } // error
 template <class T> void m() { T t; int i; } // error
 struct Takes { Takes(char*); };
 void n() { Takes t("x"); } // error
+struct Counted { int n; Counted() = default; Counted(int); constexpr Counted(int a, int b) : n(a + b) {} };
+void counted() {
+    Counted a;  // error
+    Counted b(1);
+    Counted c{1};
+    Counted d = Counted(2);
+}

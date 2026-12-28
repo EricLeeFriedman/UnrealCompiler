@@ -36577,6 +36577,20 @@ void check_used_static(Sema* s, u32 var, u32 inst) {
     if (d.kind != DeclKind::Var || d.init == 0 || scope.kind != ScopeKind::Class || scope.owner == 0 || !has_specifier(s, var, Kw::static_) || (!has_specifier(s, var, Kw::constexpr_) && !has_specifier(s, var, Kw::inline_))) return;
     const DeclSyntax* sx = syntax_or_null(s, var);
     if (sx == nullptr || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    // ("template <> int W<S>::k = 3;": a member also declared outside its class may have its own definition for this instance, whose
+    // initializer is not this one.)
+    if (!s->members_outside_gathered) {
+        s->members_outside_gathered = true;
+        s->members_outside.init(&s->arena);
+        for (u32 x = 1; x < p->decls.count; ++x) {
+            const Decl& m = p->decls.data[x];
+            const Scope& in = p->scopes.data[m.scope];
+            if (m.kind != DeclKind::Var || in.kind != ScopeKind::Class || in.owner == 0 || m.parent == in.owner) continue;
+            bool added = false;
+            s->members_outside.find_or_add((u64{m.scope} << 32) | m.name, 0, &added);
+        }
+    }
+    if (s->members_outside.find((u64{d.scope} << 32) | d.name) != nullptr) return;
     u32 end = sx->spec_first;
     for (; end < p->toks.count && !tok_is(s, end, Tok::Semi); ++end) {
         const Tok kind = tok_at(s, end).kind;

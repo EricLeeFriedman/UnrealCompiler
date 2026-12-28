@@ -19163,6 +19163,16 @@ static bool in_initializer_of(const Sema* s, u32 name, u32 at) {
     return false;
 }
 
+// Whether a "template <" with parameters begins the declaration whose name is at `name`. (The members of an explicit
+// specialization are defined with none, "void O<int>::S::f(int = 1) {}".)
+static bool has_parameter_header(Sema* s, u32 name) {
+    for (u32 t = name, steps = 0; t > 0 && steps < 128; --t, ++steps) {
+        if (tok_is(s, t - 1, Tok::Semi) || tok_is(s, t - 1, Tok::LBrace) || tok_is(s, t - 1, Tok::RBrace)) break;
+        if (kw_at(s, t - 1) == Kw::template_ && tok_is(s, t, Tok::Less) && !tok_is(s, t + 1, Tok::Greater)) return true;
+    }
+    return false;
+}
+
 // Whether an "alignas" stands in the specifiers or the declarator of a typedef or a function, outside brackets and not as
 // a class's or an enumeration's own.
 static bool alignas_on_no_object(Sema* s, u32 decl) {
@@ -19216,7 +19226,7 @@ static void check_declaration_form(Sema* s, u32 decl) {
         return;
     }
     if (!p->lang_c && d.kind == DeclKind::Function && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && declarator_is_qualified(s, d) &&
-        !(d.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda)) && ((p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclTemplated) || scope_is_templated(p, d.scope))) {
+        !(d.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda)) && ((p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclTemplated) || (scope_is_templated(p, d.scope) && has_parameter_header(s, d.tok)))) {
         // "template <class T> void X<T>::f(int = 1) {}": clang-cl refuses it, as the standard does.
         for (u32 one = d.first_child; one != 0; one = p->decls.data[one].next) {
             const Decl& param = p->decls.data[one];

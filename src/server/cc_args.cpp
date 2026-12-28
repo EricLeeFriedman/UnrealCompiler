@@ -272,6 +272,11 @@ static Str object_path(Arena* arena, Str value, Str source) {
     return join(arena, value, ".obj");
 }
 
+// /std:c++23, which newer MSBuild writes, is no name clang-cl knows: it warns and compiles as C++14.
+static Str known_std(Str arg) {
+    return is(arg, "/std:c++23") || is(arg, "-std:c++23") ? str_lit("/std:c++23preview") : arg;
+}
+
 CcCompile cc_read(Arena* arena, Slice<Str> args) {
     CcCompile cc = {};
     cc.warnings = kWarnClangDefault;
@@ -330,7 +335,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     rest.init(arena);
     flat.init(arena, static_cast<u32>(args.count));
     for (u64 i = 0; i < args.count; ++i)
-        if (!dropped(args, &i)) flat.push(args[i]);
+        if (!dropped(args, &i)) flat.push(known_std(args[i]));
     u32 sources = 0;
     bool only_sources = false;  // after "--", which CMake puts before the source
     struct Prefix {
@@ -571,24 +576,28 @@ static bool forced_include(Slice<Str> args, u64* i, Str* value) {
     return true;
 }
 
-bool cc_without_our_pchs(Arena* arena, Slice<Str> args, Slice<Str>* out) {
-    bool any = false;
+bool cc_for_clang_cl(Arena* arena, Slice<Str> args, Slice<Str>* out) {
+    bool any = false;         // a .pch of ours
+    bool renames_std = false;
     bool creates_pch = false;
     Str pch = {};
     for (u64 i = 0; i < args.count; ++i) {
         Str value = {};
+        renames_std |= known_std(args[i]).data != args[i].data;
         if (starts_with(args[i], "/Yc") || starts_with(args[i], "-Yc")) creates_pch = true;
         else if (starts_with(args[i], "/Fp") || starts_with(args[i], "-Fp")) pch = after(args[i], 3);
         else if (forced_include(args, &i, &value) && !any) any = cc_pch_is_ours(arena, with_pch_suffix(arena, value));
     }
     any |= !creates_pch && pch.len != 0 && cc_pch_is_ours(arena, pch);
-    if (!any) return false;
+    if (!any && !renames_std) return false;
     Array<Str> list = {};
     list.init(arena, static_cast<u32>(args.count) + 16);
     for (u64 i = 0; i < args.count; ++i) {
-        Str a = args[i];
+        Str a = known_std(args[i]);
         Str value = {};
-        if (forced_include(args, &i, &value)) {
+        if (!any) {
+            list.push(a);
+        } else if (forced_include(args, &i, &value)) {
             list.push(str_lit("-Xclang"));
             list.push(str_lit("-include"));
             list.push(str_lit("-Xclang"));

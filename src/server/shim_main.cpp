@@ -6,7 +6,7 @@
 // The command line is passed on as UBT wrote it, with two exceptions: when jcc.cfg sets
 // pch_debug_info, a compile that creates a precompiled header gets kPchDebugInfoArg (args.h)
 // added; and when a forced include has a .pch our frontend wrote beside it, which clang cannot
-// read, the forced includes are passed to clang itself (cc_without_our_pchs).
+// read, the forced includes are passed to clang itself (cc_for_clang_cl).
 //
 // With `frontend = 1` in jcc.cfg, a compile of a .cpp file to an object (or to a precompiled
 // header and its object) is compiled by our frontend and LLVM instead (cc_compile.h), in a
@@ -115,7 +115,7 @@ struct Shim {
     Config config;
     OsStr compiler;
     OsStr frontend_log;  // empty: no log
-    OsStr clang_rsp;     // the response file without_our_pchs wrote, deleted at exit; empty if none
+    OsStr clang_rsp;     // the response file args_for_clang_cl wrote, deleted at exit; empty if none
     bool verbose;
     bool profile;  // JCC_PROFILE: phase records beside the objects (docs/profiling.md)
     bool uba;  // under Unreal Build Accelerator (see above)
@@ -548,13 +548,14 @@ static void try_frontend(Shim* shim) {
 }
 
 // The arguments clang-cl is given: as they came, unless a forced include has a .pch of our
-// frontend's beside it, which clang would try to read (cc_without_our_pchs). Then they are
+// frontend's beside it, which clang would try to read, or /std has a value clang-cl does not know
+// (cc_for_clang_cl). Then they are
 // rewritten into a response file in the cache folder (under UBA, the temporary folder), as `@file`.
-static Bytes without_our_pchs(Shim* shim, Bytes native) {
+static Bytes args_for_clang_cl(Shim* shim, Bytes native) {
     Arena* arena = shim->arena;
     Slice<Str> expanded = {}, rewritten = {};
     Str unreadable = {};
-    if (!cc_expand(arena, cc_args_from_native(arena, native), &expanded, &unreadable) || !cc_without_our_pchs(arena, expanded, &rewritten)) return native;
+    if (!cc_expand(arena, cc_args_from_native(arena, native), &expanded, &unreadable) || !cc_for_clang_cl(arena, expanded, &rewritten)) return native;
     char name[48] = {};
     memcpy(name, "clang_", 6);
     u32 n = 6;
@@ -573,7 +574,7 @@ static Bytes without_our_pchs(Shim* shim, Bytes native) {
     at[0] = '@';
     memcpy(at + 1, path, len + 1);
     Str arg = {at, len + 1};
-    if (shim->verbose) errf("jcc: a forced include has a .pch of ours; clang-cl reads the headers (%s)\n", path);
+    if (shim->verbose) errf("jcc: clang-cl is given a .pch it cannot read or a /std it does not know: rewritten in %s\n", path);
     return os_args_from_list(arena, {&arg, 1});
 }
 
@@ -668,7 +669,7 @@ static int shim_main(int argc, char** argv) {
     if (shim.stage == kCcStageLlvm || (shim.config.frontend && !env_off(&arena, "JCC_FRONTEND"))) try_frontend(&shim);
     else if (shim.stage == kCcStageIr) forget_module(&arena, object_of(&shim));
 
-    Bytes args = without_our_pchs(&shim, shim.args);
+    Bytes args = args_for_clang_cl(&shim, shim.args);
     if (shim.config.resource_dir.size) {
         // (First, so that one the command line names wins.)
         Str resource = concat_cstr(&arena, str_lit("-resource-dir="), os_to_utf8(&arena, resolve_config_path(&arena, shim.config.resource_dir)));

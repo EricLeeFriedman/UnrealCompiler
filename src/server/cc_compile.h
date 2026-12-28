@@ -38,7 +38,7 @@
 // the image was not made on) or when it cannot be mapped. UBT lists the .pch as an input of
 // those compiles, so UBA sends it to the machine that runs them; it does not know of the image.
 // When clang-cl has to compile one of those after all, the shim passes it the forced includes
-// so that clang does not try to read that .pch (cc_without_our_pchs).
+// so that clang does not try to read that .pch (cc_for_clang_cl).
 //
 // An image is only for the build of jcc that made it, and UBT does not know of it: when the
 // package is upgraded, UBT keeps every PCH that is up to date, with the image the old build

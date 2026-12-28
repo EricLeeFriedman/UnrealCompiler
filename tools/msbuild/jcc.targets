@@ -23,6 +23,8 @@
     <CLToolExe>$(JccToolExe)</CLToolExe>
     <!-- One process for each source, and no more of them than the machine has cores over all projects. -->
     <UseMultiToolTask>true</UseMultiToolTask>
+    <!-- Visual Studio 2026 has set this to false by now, and then gives one compile many sources. -->
+    <MultiProcCL>true</MultiProcCL>
     <EnforceProcessCountAcrossBuilds>true</EnforceProcessCountAcrossBuilds>
   </PropertyGroup>
   <PropertyGroup Condition="'$(JccEnabled)' == 'true' and '$(JccLinker)' == 'lld'">

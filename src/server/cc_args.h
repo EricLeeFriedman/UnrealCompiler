@@ -104,12 +104,13 @@ u64 cc_pch_image_stamp(Arena* arena, Str path);
 // if neither.
 Slice<Str> cc_pch_creator_args(Arena* arena, Str path);
 
+// The arguments for clang-cl of a compile that it has to do after all, where they are not the ones
+// given; false, leaving `out` alone, when they are. /std:c++23 gets the name clang-cl has for it, and:
 // clang's driver uses X.h.pch for /FI X.h whenever that file exists, and a .pch of ours is not
-// one clang can read. For a compile that clang-cl has to do after all: when a forced include has a
+// one clang can read. When a forced include has a
 // .pch of ours beside it, `out` is `args` (expanded) with every forced include passed to clang
 // itself (-Xclang -include -Xclang X.h, in the same order, which the driver does not look beside)
-// and, unless the compile creates a PCH, without /Yu and /Fp. Returns false, leaving `out`
-// alone, when no forced include has one and /Fp names none.
-bool cc_without_our_pchs(Arena* arena, Slice<Str> args, Slice<Str>* out);
+// and, unless the compile creates a PCH, without /Yu and /Fp.
+bool cc_for_clang_cl(Arena* arena, Slice<Str> args, Slice<Str>* out);
 
 }  // namespace uc::jcc

@@ -176,7 +176,8 @@ Moving from the old names, once per engine:
    It also deletes the old change's two C# files in `Engine\Restricted\UnrealCompiler`. If they are in
    the depot, submit their deletion with the rest: UBT does not compile on a machine that still has them
    (`'WindowsCompiler' does not contain a definition for 'Ucc'`). Running the installer again removes them.
-3. Build. Everything compiles once, in new intermediate folders (`<Target>Jcc`).
+3. Build, then cook once: a cook fails where the editor does not know the project's compiler, and a build does not.
+   Everything compiles once, in new intermediate folders (`<Target>Jcc`).
 4. Delete `ThirdParty\UnrealCompiler`, the `<Target>Ucc` intermediate folders and
    `%LOCALAPPDATA%\UnrealCompiler`.
 

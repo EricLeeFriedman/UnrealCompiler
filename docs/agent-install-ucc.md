@@ -2,7 +2,8 @@
 
 > **The old names.** This compiler is now called JCC ([packaging.md](../JCC/docs/packaging.md#the-old-names)). This page is kept as it was
 > for projects that still build with `Compiler=Ucc`, from releases tagged `ucc-...`. For the new names, see
-> [agent-install-jcc.md](../JCC/docs/agent-install-jcc.md).
+> [agent-install-jcc.md](../JCC/docs/agent-install-jcc.md), and to move a project to them, its
+> [Moving from the old names](../JCC/docs/agent-install-jcc.md#moving-from-the-old-names).
 
 Follow these steps in order on the Windows machine that builds the project. Check the result after
 every step, and stop at the first check that fails: report the step, the command, and its full
@@ -118,8 +119,8 @@ Check that:
   for example `UnrealEditorUcc`: Ucc's own folders, apart from the other compiler's.
 
 Expect `ucc-check.json` to list every compile and link of the target on the first install: its
-folders start empty. That is not a failure. After an update to a new package, this list can be
-longer than what the build then runs.
+folders start empty. That is not a failure. Don't plan a build after an update to a
+new package: [Updating](#updating) says why.
 
 ## 5. Build once with Compiler=Ucc
 
@@ -183,11 +184,11 @@ the first check that fails, as above.
      under `Engine\Restricted\UnrealCompiler\` first, then run the installer and `-Check` again.
      A `format =` that changed between 1 and 2 always means this.
    - A `BuildConfiguration.xml` or a missing anchor is handled as in step 3.
-4. **Plan a build** as in step 4. The log must name the new version:
-   `Compiler=Ucc: using <PKGDIR> (version <new version>)`. A `Compiler=Ucc:` warning instead
-   says why UBT can't use the package, for example a format the engine doesn't read: go back to 3.
-   Expect `ucc-check.json` to list every compile: a new release recompiles everything the old one
-   compiled.
+4. **Don't plan a build.** `-WriteOutdatedActions` runs no compiles, but UBT saves the new version as the one that
+   made each object, and leaves the old objects where they are. The next build then takes them for current and skips
+   them, so objects of two releases end up in one program. If a plan has run since the package was replaced, delete
+   the `<Target>Ucc` folders under `Intermediate\Build\Win64\x64` of the project, its plugins and the engine before
+   you build.
 5. **Build and start the editor** as in step 5, with the same report. The build is a full one.
 6. **Submit** only if the person asks, as in step 6. Submit the new package (under Perforce,
    `p4 reconcile` the `PKGDIR` folder so added and deleted files are included), and, only if you
@@ -196,8 +197,8 @@ the first check that fails, as above.
 
 To roll back an update, put `PKGDIR.old` back as `PKGDIR`. If you ran the installer in 3, run the
 old package's installer (`PKGDIR.old\Engine\install-ucc.ps1` before you move it back), or under
-Perforce `p4 revert` the files you opened. Then plan a build as in step 4: it must name the old
-version.
+Perforce `p4 revert` the files you opened. The next build's log must
+name the old version.
 
 ## Rollback
 

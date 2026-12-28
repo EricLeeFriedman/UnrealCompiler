@@ -24896,7 +24896,7 @@ static u32 qualified_member(Typer* t, const Node& n, Entity* named = nullptr) {
     const Type cls = canonical_type(s, qualifier);
     u32 member = 0;
     u32 member_inst = 0;
-    if (named != nullptr) *named = Entity{cls.a, cls.d};
+    if (named != nullptr && cls.kind == TypeKind::Record) *named = Entity{cls.a, cls.d};
     return cls.kind == TypeKind::Record && lookup_in_class(s, cls.a, cls.d, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) == Found::Yes ? member : 0;
 }
 

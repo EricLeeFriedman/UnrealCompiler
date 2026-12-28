@@ -563,6 +563,9 @@ enum class DiagCode : u16 {
     NewReference,
     SpecializedElsewhere,
     MemberTemplateHeaders,
+    NoTemplateToSpecialize,
+    SpecializedAfterUse,
+    InstantiatedUndefined,
     AmbiguousOperator,
     NoMatchingConstructor,
     NoDeductionGuide,
@@ -689,7 +692,7 @@ enum class DiagCode : u16 {
     HandlerOfBaseFirst,
     ThrowFromNoexcept, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
     ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
-    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, UnevaluatedEffect,
+    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,
@@ -930,9 +933,16 @@ struct Expr {
     u32 address_set;    // an argument "&f" or "&C::f" naming function templates, no arguments
     u32 address_inst;   // written: one of them and the instance it is in. It has no type of its
                         // own; it converts to a pointer whose type deduces one ([temp.deduct.funcaddr])
+    u32 address_args;   // of such an argument with arguments written that leave one to be deduced, "f<>" or "&f<int>": where they start in
+    u32 address_count;  // Sema::targs, and how many there are, + 1; 0 where none are written. (The one before
+                        // them has the place in Sema::type_lists of the pointers to those functions.) Its type is that of the one template's
+                        // instance the arguments say all of, or a null pointer's
     u32 designated;     // a list whose first initializer is designated, "{.X = 1}": the name, X
 };
 UC_ASSERT_PLAIN_DATA(Expr);
+
+// Whether what `e` was typed as leaves open which function it is, where it names functions: it has no type, or that of only one of them.
+inline bool untyped_function(const Expr& e) { return e.type == 0 || e.address_count != 0; }
 
 // Whether a class may have a friend among what a piece of code is written in, as last asked.
 struct FriendAnswer {

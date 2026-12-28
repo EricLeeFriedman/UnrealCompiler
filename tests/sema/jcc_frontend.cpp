@@ -424,8 +424,8 @@ int main(int argc, char** argv) {
             for (u32 i = 0; i < sema.diags.count; ++i) {
                 Str file = {};
                 u32 line = 0;
-                // (A warning of what a macro writes is at the macro's use, as clang says it.)
-                if (sema.diags.data[i].severity == static_cast<u8>(DiagSeverity::Error)) parse_token_place(&parser, sema.diags.data[i].tok, &file, &line);
+                // (What a macro writes is reported at the macro's use, as clang does.)
+                if (sema.diags.data[i].severity == static_cast<u8>(DiagSeverity::Error)) parse_token_error_place(&parser, sema.diags.data[i].tok, &file, &line);
                 else parse_token_use(&parser, sema.diags.data[i].tok, &file, &line);
                 printf("  %s %.*s(%u): %s\n", sema.diags.data[i].severity == static_cast<u8>(DiagSeverity::Error) ? "error" : "warning",
                        static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(sema.diags.data[i].code)));

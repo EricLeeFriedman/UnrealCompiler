@@ -1,0 +1,44 @@
+namespace std { template<class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; }; template<class P = void> struct coroutine_handle; template<> struct coroutine_handle<void> { void* p; static coroutine_handle from_address(void* a) { return {a}; } void* address() const { return p; } void resume() const { __builtin_coro_resume(p); } void destroy() const { __builtin_coro_destroy(p); } bool done() const { return __builtin_coro_done(p); } }; template<class P> struct coroutine_handle { void* p; static coroutine_handle from_address(void* a) { return {a}; } static coroutine_handle from_promise(P& r) { return {__builtin_coro_promise((char*)&r, alignof(P), true)}; } P& promise() const { return *(P*)__builtin_coro_promise(p, alignof(P), false); } void* address() const { return p; } void resume() const { __builtin_coro_resume(p); } void destroy() const { __builtin_coro_destroy(p); } bool done() const { return __builtin_coro_done(p); } operator coroutine_handle<>() const { return {p}; } }; struct suspend_always { bool await_ready() const noexcept { return false; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} }; struct suspend_never { bool await_ready() const noexcept { return true; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} }; }
+extern "C" int printf(const char*, ...);
+template <class P = void> using H = std::coroutine_handle<P>;
+namespace n {
+struct Wait { int v; bool await_ready() { return false; } void await_suspend(H<>) {} int await_resume() { return v * 2; } };
+struct Free { int v; }; struct Both { int v; Wait operator co_await() && { return Wait{v + 1}; } };
+Wait operator co_await(const Free& f) { return Wait{f.v}; }
+Wait operator co_await(Both& b) { return Wait{b.v + 100}; }
+template <class X> struct Any { X v; }; template <class X> Wait operator co_await(Any<X> a) { return Wait{(int)a.v}; }
+}
+enum class E { a = 5 };
+n::Wait operator co_await(E e) { return n::Wait{(int)e}; }
+struct Next { H<>* kept; bool await_ready() { return false; } H<> await_suspend(H<> h) { *kept = h; return h; } void await_resume() {} };
+struct Task;
+struct Promise {
+  int val = 0;
+  struct Given { Promise* p; ~Given() { printf("~Given "); } };
+  Given get_return_object() { return Given{this}; }
+  std::suspend_always initial_suspend() { return {}; } std::suspend_always final_suspend() noexcept { return {}; }
+  void return_value(int x) { val = x; } void unhandled_exception() {}
+};
+struct Task { using promise_type = Promise; H<Promise> h; Task(const Promise::Given& g) : h(H<Promise>::from_promise(*g.p)) { printf("Task "); } ~Task() { h.destroy(); } };
+struct Number { struct promise_type {
+  H<> self; int get_return_object() { return 42; }
+  std::suspend_never initial_suspend() { return {}; } std::suspend_never final_suspend() noexcept { return {}; }
+  void return_void() { printf("over "); } void unhandled_exception() {} }; };
+template <> struct std::coroutine_traits<long, int> { using promise_type = Number::promise_type; };
+template <> struct std::coroutine_traits<void, int> { struct promise_type {
+  char get_return_object() { return 'c'; }
+  std::suspend_never initial_suspend() { return {}; } std::suspend_never final_suspend() noexcept { return {}; }
+  void return_void() { printf("void "); } void unhandled_exception() {} }; };
+Task f(int k) {
+  n::Both b{3}; H<> self;
+  int x = co_await n::Free{k};
+  printf("%d ", x);
+  printf("%d ", co_await n::Both{x});
+  printf("%d ", co_await b);
+  printf("%d ", co_await n::Any<long>{7});
+  co_await Next{&self};
+  co_return co_await E::a;
+}
+long g(int k) { printf("g%d ", k); co_return; }
+void v(int k) { printf("v%d ", k); co_return; }
+int run() { Task t = f(4); while (!t.h.done()) { printf("| "); t.h.resume(); } printf("%d %ld ", t.h.promise().val, g(1)); v(2); printf("\n"); return 0; }

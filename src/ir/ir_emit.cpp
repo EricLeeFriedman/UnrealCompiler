@@ -445,9 +445,11 @@ constexpr u32 kMaxParts = 4096;
 // In a constructor of a class with virtual bases: a base that has virtual bases of its own, which is ended without them;
 // a virtual base, `held` bytes into the object (as text), which is there if the constructor makes the whole object; and the object as
 // another of its constructors made it, with its virtual bases or not.
-enum : u8 { kPartNone = 0, kPartObject = 1, kPartElements = 2, kPartCall = 3, kPartBase = 4, kPartVirtual = 5, kPartDelegated = 6, kPartFinally = 7, kPartFrame = 8, kPartLasting = 9 };
+enum : u8 { kPartNone = 0, kPartObject = 1, kPartElements = 2, kPartCall = 3, kPartBase = 4, kPartVirtual = 5, kPartDelegated = 6, kPartFinally = 7, kPartFrame = 8, kPartLasting = 9, kPartCoroEnd = 10 };
 // (kPartFinally: the "__finally" block whose function `at` names, which runs as an exception passes.)
 // (kPartFrame: a coroutine's frame, freed as an exception leaves the call that began it.)
+// (kPartCoroEnd: an exception leaves the coroutine's body. Past the call that began it it goes no further than this: the coroutine then
+// stands at its final suspend point.)
 // (kPartLasting: an element of a list that lasts as long as the variable being made, listed with the
 // variable's parts so that one made after them is destroyed before them; flush_temps moves it to clean_at.)
 // In Emit::seh_escaped and seh_named: "this", and the frame of the function a "__finally" block's is in.
@@ -670,9 +672,11 @@ struct Emit {
     u32 co_cleanup;
     u32 co_body_clean;
     u32 co_ret;            //   and the label that returns from the call that began or resumed it
+    Str co_given;           // where get_return_object's object is, if it is of another type than the function returns
     Str co_ramp_at[16];    // the parameters passed by address that the call which began it destroys
     QualType co_ramp_type[16];  //   (the coroutine has copies of its own)
     u32 co_ramp_count;
+    u32 co_awaits;         // how many functions that call an await_suspend have been written
     u32 co_dispatch;       // with exceptions: the catchswitch of the try the body is in (its label + 1)
     bool co_framed;        // past llvm.coro.begin
     u32 co_node;           // the coroutine's body, for what a pad of its frame says
@@ -825,8 +829,11 @@ void eh_part(Emit* e, Str at, QualType type, u8 kind = kPartNone, u64 offset = 0
 static void eh_begin(Emit* e);
 static void eh_give_back(Emit* e);
 static u32 eh_label_of(Emit* e, u32 code);
+static u32 eh_node(Emit* e, Str at, Str flag, Str held, QualType type, u32 pad, u32 next, u8 part = kPartNone);
+static u32 eh_target_now(Emit* e);
 static void eh_end(Emit* e);
 static bool put_personality(Emit* e, bool seh);
+static Str co_suspend_function(Emit* outer, u32 node, const CoAwait& a, const Val& awaiter);
 static void eh_funclet(Emit* e, u64 from, u32 pad);
 static bool eh_push(Emit* e, u32 pad, u32 next);
 static void eh_pop(Emit* e);
@@ -6471,6 +6478,22 @@ QualType declared_type(Emit* e, u32 decl) {
     return type;
 }
 
+// Whether the number at `node` is worked out with a call: of a function, or of a constructor.
+static bool calls_something(const Parser* p, u32 node, u32 depth) {
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Call: case NodeKind::Construct: return true;
+        case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Binary: case NodeKind::Conditional: case NodeKind::Member:
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (calls_something(p, child, depth + 1)) return true;
+            }
+            return false;
+        case NodeKind::CStyleCast: case NodeKind::NamedCast: return calls_something(p, n.last, depth + 1);
+        default: return false;
+    }
+}
+
 // The value of a constant expression, as a constant of the node's type.
 Val constant_expr(Emit* e, u32 node, QualType type) {
     Value value = {};
@@ -8502,13 +8525,14 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
             return object.is_lvalue ? load(e, object) : object;
         }
     }
-    if (e->why == nullptr && typed.type == 0 && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::MemberPointer &&
+    if (e->why == nullptr && untyped_function(typed) && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::MemberPointer &&
         body_member_function_for(&e->typer, node, target, &decl, &inst)) {
         // "&C::f" of several member functions of C: the one of the function type the pointer
         // to a member is of, as a pointer of that type.
         return member_function_value(e, decl, inst, canonical(s, target) & ~kQualMask);
     }
-    if (e->why != nullptr || typed.type != 0 || !body_function_for(&e->typer, node, target, &decl, &inst)) return rvalue(e, node);
+    // ("g<int>", which says all of one function, and of another once the pointer's type is known, is typed as that one.)
+    if (e->why != nullptr || (typed.type != 0 && typed.address_count == 0) || !body_function_for(&e->typer, node, target, &decl, &inst)) return rvalue(e, node);
     // (A function declared in a block, "extern int f();", is the namespace's.)
     if (home_scope(p, decl).kind == ScopeKind::Class) {
         // (A function that takes the object as its first parameter, "f(this S&)", is called as a plain one.)
@@ -8729,7 +8753,8 @@ Val member_pointer_value(Emit* e, u32 node, QualType type) {
     while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
     u32 decl = 0;
     u32 inst = 0;
-    if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || !body_name(&e->typer, named, &decl, &inst) || !using_member_function(s, &decl, &inst)) {
+    if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || !body_name(&e->typer, named, &decl, &inst) ||
+        (!using_member_function(s, &decl, &inst) && !body_callee(&e->typer, named, &decl, &inst))) {
         return fail(e, "a pointer to a member function that is not named");
     }
     // (Or found as a function that is not a template beside it, "&C::f<A>" beside "C::f()".)
@@ -10045,7 +10070,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     made = rvalue_for(e, number_init, declared & ~kQualMask);
                 } else if (number) {
                     // (Of several functions, "constexpr FP a = f;", the one of the variable's type.)
-                    const bool several = sc.kind == kPointer && body_expr(&e->typer, number_init).type == 0;
+                    const bool several = sc.kind == kPointer && untyped_function(body_expr(&e->typer, number_init));
                     made = convert(e, several ? rvalue_for(e, number_init, declared & ~kQualMask) : rvalue(e, number_init), declared & ~kQualMask, false);
                 } else {
                     // An object: made in a temporary slot, as "T(init)" would be.
@@ -17731,7 +17756,10 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
     } else {
         // (An object of a class: direct-initialization, an explicit conversion function to the
         // type too, "new bool(SharedPtr)".)
-        Val given = expr(e, in.first);
+        // (Of a name several functions go by: the one of the type made.)
+        const Expr first = body_expr(&e->typer, in.first);
+        const bool of_functions = untyped_function(first) && (sc.kind == kPointer || sc.kind == kMember);
+        Val given = of_functions ? rvalue_for(e, in.first, made, true) : expr(e, in.first);
         if (e->why == nullptr && given.is_lvalue && given.scalar.kind == kNone && canonical_type(s, given.type).kind == TypeKind::Record) {
             given = through_conversion_to(e, given, made, body_expr(&e->typer, in.first).category != kLvalue, true);
         } else if (given.is_lvalue) {
@@ -22222,7 +22250,7 @@ Val cast_expr(Emit* e, u32 node) {
         v.scalar = scalar_of(s, typed.type);
         return v;
     }
-    if (body_expr(&e->typer, operand_node).type == 0) {
+    if (untyped_function(body_expr(&e->typer, operand_node))) {
         // "static_cast<bool (C::*)(FName, int16)>(&C::f)" of several functions f: the one of the
         // type cast to.
         const TypeKind to = canonical_type(s, typed.type).kind;
@@ -22534,7 +22562,6 @@ static void co_intrinsics(Emit* e) {
     use_intrinsic(e, "i8 @llvm.coro.suspend(token, i1)");
     use_intrinsic(e, "ptr @llvm.coro.free(token, ptr nocapture readonly)");
     use_intrinsic(e, "i1 @llvm.coro.end(ptr, i1, token)");
-    use_intrinsic(e, "void @llvm.coro.resume(ptr)");
 }
 
 // The call co_made makes, a class's object made at `into`. An argument that is written is passed as
@@ -22609,12 +22636,18 @@ struct CoRamp {
 };
 
 static void co_try_begin(Emit* e);
-
-// The coroutine is made: its copies stand in clean_at where what they copy stood, and the
-// promise and the frame are no longer destroyed on the way out. (The call destroys what it was
-// given first to last, as any function does, and the coroutine's copies of them are ended last
-// to first, as they were made, [class.dtor].)
+// The coroutine is made: its copies stand in clean_at where what they copy stood, and only an
+// exception that leaves the body still ends the promise and the frame, in the call that began it. (The
+// call destroys what it was given first to last, as any function does, and the coroutine's copies of
+// them are ended last to first, as they were made, [class.dtor].)
 static void co_ramp_over(Emit* e, const CoRamp* ramp) {
+    u32 left = 0;
+    if (e->m->unwind && e->eh_region_count == 1) {
+        const u32 temps = e->temp_count;
+        e->temp_count = 0;
+        left = eh_node(e, Str{}, Str{}, Str{}, 0, 0, eh_target_now(e), kPartCoroEnd);
+        e->temp_count = temps;
+    }
     e->clean_count = ramp->given_alive;
     e->part_count = ramp->parts;
     for (u32 i = 0; i < e->co_ramp_count; ++i) {
@@ -22622,6 +22655,7 @@ static void co_ramp_over(Emit* e, const CoRamp* ramp) {
         e->clean_made_as[ramp->slots[i]] = ++e->clean_made;
     }
     params_destroyed_first_to_last(e, 0);
+    if (left != 0) e->eh_regions[0] = EhRegion{e->clean_count, 0, 0, left};
     eh_mark(e);
     e->co_body_clean = e->clean_count;
 }
@@ -22651,30 +22685,25 @@ static Val co_await_value(Emit* e, u32 node, const CoAwait& a, Val operand, bool
     begin_block(e, suspend_label);
     Str save = temp_name(e);
     putf(e->out, "  %.*s = call token @llvm.coro.save(ptr null)\n", S(save));
-    // await_suspend is given the coroutine's handle, of the class it takes.
-    Val frame = {};
-    frame.text = str_lit("%coro.frame");
-    frame.type = type_pointer(s, type_builtin(s, Builtin::Void));
-    frame.scalar = Scalar{kPointer, 64, false};
-    Val handle = co_made(e, node, a.from_address, co_prvalue(a.handle_type), &frame, 1);
+    // (await_suspend is called in a function of its own, which stays one until the coroutine is split: its variables may not be part of
+    // the frame, as another thread may resume the coroutine, or end it, while it runs.)
+    const Str called = co_suspend_function(e, node, a, awaiter);
     if (e->why != nullptr) return Val{};
-    const Val given[2] = {awaiter, handle};
-    Val suspended = co_made(e, node, a.suspend, a.suspend_returns == kAwaitSuspendHandle ? a.suspend_result : co_prvalue(a.suspend_returns == kAwaitSuspendBool ? type_builtin(s, Builtin::Bool) : type_builtin(s, Builtin::Void)), given, 2);
-    if (e->why != nullptr) return Val{};
+    const char* quiet = function_never_throws(s, a.suspend.fn, a.suspend.inst) ? " nounwind" : "";
+    ensure_block(e);
     if (a.suspend_returns == kAwaitSuspendBool) {
         // (False: not suspended, resumed at once.)
-        if (suspended.is_lvalue) suspended = load(e, suspended);
-        Str bit = to_scalar(e, suspended, Scalar{kBool, 8, false}, false);
+        use_intrinsic(e, "i1 @llvm.coro.await.suspend.bool(ptr, ptr, ptr)");
+        Str bit = temp_name(e);
         u32 now = e->labels++;
+        putf(e->out, "  %.*s = call i1 @llvm.coro.await.suspend.bool(ptr %.*s, ptr %%coro.frame, ptr @\"%.*s\")%s\n", S(bit), S(awaiter.text), S(called), quiet);
         branch_if(e, bit, now, resume_label);
         begin_block(e, now);
-    } else if (a.suspend_returns == kAwaitSuspendHandle) {
+    } else {
         // (The coroutine whose handle it returns is resumed: "symmetric transfer".)
-        Val address = co_made(e, node, a.address, co_prvalue(frame.type), &suspended, 1);
-        if (address.is_lvalue) address = load(e, address);
-        if (e->why != nullptr) return Val{};
-        ensure_block(e);
-        putf(e->out, "  call void @llvm.coro.resume(ptr %.*s)\n", S(address.text));
+        const bool handle = a.suspend_returns == kAwaitSuspendHandle;
+        use_intrinsic(e, handle ? "void @llvm.coro.await.suspend.handle(ptr, ptr, ptr)" : "void @llvm.coro.await.suspend.void(ptr, ptr, ptr)");
+        putf(e->out, "  call void @llvm.coro.await.suspend.%s(ptr %.*s, ptr %%coro.frame, ptr @\"%.*s\")%s\n", handle ? "handle" : "void", S(awaiter.text), S(called), quiet);
     }
     ensure_block(e);
     if (ramp != nullptr) co_ramp_over(e, ramp);
@@ -22766,6 +22795,8 @@ static void co_try_begin(Emit* e) {
     ++e->try_depth;
     e->eh_dispatch = dispatch + 1;
     if (!eh_push(e, 0, kEhDispatch | dispatch)) return;
+    e->eh_regions[e->eh_region_count - 1].base_temp = 0;  // (the initial awaiter, alive until its await_resume has returned)
+    eh_mark(e);
     e->co_dispatch = dispatch + 1;
 }
 
@@ -22777,14 +22808,20 @@ static void co_try_end(Emit* e, u32 node) {
     e->eh_dispatch = 0;
     --e->try_depth;
     u32 pad = e->labels++;
-    putf(e->out, "L%u:\n  %%cs%u = catchswitch within none [label %%L%u] unwind to caller\n", dispatch, dispatch, pad);
+    const u32 left = e->eh_regions[0].next;
+    putf(e->out, "L%u:\n  %%cs%u = catchswitch within none [label %%L%u] unwind ", dispatch, dispatch, pad);
+    if (left != 0) {
+        putf(e->out, "label %%L%u\n", eh_label_of(e, left));
+    } else {
+        put(e->out, str_lit("to caller\n"));
+    }
     putf(e->out, "L%u:\n  %%cp%u = catchpad within %%cs%u [ptr null, i32 64, ptr null]\n", pad, pad, dispatch);
     u64 from = arena_pos(e->out) - e->fn_start;
     e->block = pad;
     e->terminated = false;
     ++e->try_depth;
     e->eh_pad = pad + 1;
-    if (!eh_push(e, pad + 1, 0)) return;
+    if (!eh_push(e, pad + 1, left)) return;
     Val promise = co_promise(e);
     co_made(e, node, e->co.unhandled_exception, co_prvalue(type_builtin(e->s, Builtin::Void)), &promise, 1);
     flush_temps(e);
@@ -22837,6 +22874,14 @@ static void co_return_object(Emit* e, Str returned, const Passing& result) {
     if (result.how == kPassCoerced) {
         Str value = temp_name(e);
         putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n  ret %s %.*s\n", S(value), reg_type(result.scalar), S(returned), result.align, reg_type(result.scalar), S(value));
+    } else if (result.how == kPassScalar) {
+        Val held = {};
+        held.text = returned;
+        held.type = e->result;
+        held.scalar = result.scalar;
+        held.is_lvalue = true;
+        const Str value = load(e, held).text;
+        putf(e->out, "  ret %s %.*s\n", reg_type(result.scalar), S(value));
     } else {
         put(e->out, str_lit("  ret void\n"));
     }
@@ -22850,6 +22895,57 @@ static void spill_parameter(Emit* e, u32 i, QualType type, Passing* passed) {
     putf(e->out, "  %%a%u = alloca [%u x i8], align %u\n  store %s %%a%u.in, ptr %%a%u, align %u\n", i, passed->size, passed->align, reg_type(passed->scalar), i, i,
          passed->align);
     passed->how = kPassAddress;
+}
+
+// Where the coroutine's result is made, which it returns as `result` says: the caller's object, or memory of the call that begins it.
+static Str co_result_slot(Emit* e, const Passing& result) {
+    if (result.how == kPassAddress) return str_lit("%ret");
+    if (result.how == kPassCoerced) return temp_slot(e, result.size, result.align);
+    if (result.how == kPassScalar) return temp_slot(e, result.scalar.bits <= 64 ? 8 : 16, result.scalar.bits <= 64 ? 8 : 16);
+    return Str{};
+}
+
+// What get_return_object gives is of another type than the coroutine returns ([dcl.fct.def.coroutine]/7): it is made at co_given, and the
+// result from it as the call that began the coroutine returns, as clang has it.
+static bool co_gives_another(Emit* e) {
+    return e->co.returned.category != kPrvalue || (canonical(e->s, e->co.returned.type) & ~kQualMask) != (canonical(e->s, e->result) & ~kQualMask);
+}
+
+// The result, at `returned`, from the object get_return_object gave, as "return object;" of a variable makes it.
+static void co_result_from_given(Emit* e, u32 node, Str returned) {
+    Sema* s = e->s;
+    const QualType from = canonical(s, e->co.returned.type) & ~kQualMask;
+    const QualType type = canonical(s, e->result) & ~kQualMask;
+    Val object = {};
+    object.text = e->co_given;
+    object.type = from;
+    object.scalar = scalar_of(s, from);
+    object.is_lvalue = true;
+    if (canonical_type(s, type).kind != TypeKind::Record) {
+        if (object.scalar.kind == kNone || returned.len == 0) {
+            fail(e, "a coroutine whose get_return_object gives another type");
+            return;
+        }
+        store(e, convert(e, load(e, object), type, false), returned);
+        return;
+    }
+    Expr given = {};
+    given.type = from;
+    given.category = kXvalue;
+    u32 inst = 0;
+    const u32 converter = canonical_type(s, from).kind == TypeKind::Record ? class_converter(s, referred_by(s, given), type, &inst, false, Bound::Value) : 0;
+    if (converter != 0) {
+        const u32 held_node = e->held_node;
+        const Val held_val = e->held_val;
+        e->held_node = node;
+        e->held_val = object;
+        converted_into(e, node, given, from, type, converter, inst, returned);
+        e->held_node = held_node;
+        e->held_val = held_val;
+        return;
+    }
+    const OverloadResult r = resolve_constructor(s, type, &given, 1, true, false);
+    if (!constructed_from(e, node, type, from, kXvalue, e->co_given, returned, &r)) fail(e, "a coroutine whose get_return_object gives another type");
 }
 
 // The coroutine's start, after its parameters are stored: the frame, the promise, the object
@@ -23026,12 +23122,45 @@ static void co_begin(Emit* e, u32 node, Str returned, const Passing& result, con
     if (e->why != nullptr) return;
     push_clean(e, e->co_promise, e->co.promise);
     Val promise = co_promise(e);
-    if ((canonical(s, e->co.returned.type) & ~kQualMask) != (canonical(s, e->result) & ~kQualMask)) {
-        fail(e, "a coroutine whose get_return_object gives another type");
-        return;
+    Str into = returned;
+    const Type gives = canonical_type(s, e->result);
+    const bool dropped = gives.kind == TypeKind::Builtin && gives.builtin == Builtin::Void;
+    if (!dropped && co_gives_another(e)) {
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (e->co.returned.category != kPrvalue || !sema_size_align(s, e->co.returned.type, &size, &align, &why) || why != Why::None || size > 0x7FFFFFFF) {
+            fail(e, "a coroutine whose get_return_object gives another type");
+            return;
+        }
+        into = e->co_given = temp_slot(e, static_cast<u32>(size), align);
     }
-    call_given(e, node, e->co.get_return_object.fn, e->co.get_return_object.inst, e->co.returned.type, &promise, 1, returned);
+    Val made = {};
+    if (dropped) {
+        co_made(e, node, e->co.get_return_object, e->co.returned, &promise, 1);
+        flush_temps(e);
+    } else {
+        made = call_given(e, node, e->co.get_return_object.fn, e->co.get_return_object.inst, e->co.returned.type, &promise, 1, into);
+    }
+    if (e->why == nullptr && into.len != 0 && canonical_type(s, e->co.returned.type).kind != TypeKind::Record) store(e, made, into);
     if (e->why != nullptr) return;
+    if (e->co_given.len != 0 && e->part_count == parts + 1 && parts + 1 < kMaxParts && needs_destruction(s, e->co.returned.type, 0)) {
+        // (It is the call's, not the coroutine's: an exception ends it after the frame.)
+        EmitStacks* k = &e->stacks;
+        k->part_at[parts] = e->co_given;
+        k->part_type[parts] = canonical(s, e->co.returned.type) & ~kQualMask;
+        k->part_kind[parts] = kPartObject;
+        k->part_eh_out[parts] = 0;
+        k->part_at[parts + 1] = Str{};
+        k->part_type[parts + 1] = 0;
+        k->part_kind[parts + 1] = kPartFrame;
+        k->part_held[parts + 1] = Str{};
+        k->part_clean[parts + 1] = given_alive;
+        k->part_eh_out[parts + 1] = 0;
+        k->part_region[parts + 1] = k->part_region[parts];
+        ++e->part_count;
+        eh_mark(e);
+    }
     Val initial = co_made(e, node, e->co.initial_suspend, e->co.initial, &promise, 1);
     CoAwait a = {};
     if (e->why == nullptr && !coroutine_await(&e->typer, e->co, e->co.initial, 2, &a)) fail(e, "a coroutine whose initial_suspend is not followed");
@@ -23112,13 +23241,33 @@ static void co_end(Emit* e, u32 node, Str returned, const Passing& result) {
     branch(e, e->co_ret);
     begin_block(e, e->co_ret);
     put(e->out, str_lit("  %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)\n"));
-    if (e->co_ramp_count != 0) {
+    if (e->co_ramp_count != 0 || e->co_given.len != 0) {
         // (Where the call that began it returns, coro.end false there, it destroys what it was given.)
         u32 ramp = e->labels++;
         u32 done = e->labels++;
         branch_if(e, str_lit("%coro.end"), done, ramp);
         begin_block(e, ramp);
-        for (u32 i = 0; i < e->co_ramp_count && e->why == nullptr; ++i) destroy_object(e, e->co_ramp_at[i], e->co_ramp_type[i], 0);
+        e->eh_regions[0] = EhRegion{};
+        e->clean_count = 0;
+        for (u32 i = e->co_ramp_count; i-- > 0;) push_clean(e, e->co_ramp_at[i], e->co_ramp_type[i]);
+        eh_mark(e);
+        if (e->co_given.len != 0) {
+            const QualType given = canonical(s, e->co.returned.type) & ~kQualMask;
+            const u32 made = e->clean_count;
+            if (needs_destruction(s, given, 0)) push_clean(e, e->co_given, given);
+            co_result_from_given(e, node, returned);
+            flush_temps(e);
+            if (e->clean_count != made && e->why == nullptr) {
+                e->clean_count = made;
+                eh_mark(e);
+                destroy_object(e, e->co_given, given, 0);
+            }
+        }
+        for (u32 i = 0; i < e->co_ramp_count && e->why == nullptr; ++i) {
+            --e->clean_count;
+            eh_mark(e);
+            destroy_object(e, e->co_ramp_at[i], e->co_ramp_type[i], 0);
+        }
         branch(e, done);
         begin_block(e, done);
     }
@@ -23422,7 +23571,7 @@ static Val expr_here(Emit* e, u32 node) {
                     // ("ThunkType(Lambda)": the function the lambda converts to.)
                     Expr from = body_expr(&e->typer, operand);
                     // ("Fn(name)" of overloaded functions or a template: the one of that type.)
-                    if (from.type == 0 || canonical_type(s, from.type).kind == TypeKind::Function) return rvalue_for(e, operand, typed.type, true);
+                    if (untyped_function(from) || canonical_type(s, from.type).kind == TypeKind::Function) return rvalue_for(e, operand, typed.type, true);
                     if (from.type != 0 && canonical_type(s, from.type).kind == TypeKind::Closure) return rvalue_for(e, operand, typed.type);
                 }
                 // (Of an object, its conversion function, an explicit one too: "bool(x)".)
@@ -26242,7 +26391,9 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
                 bool is_base = false;
                 virtual_base = virtual_base || (is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &is_base, &base_why, 0) && is_base);
             }
-            if (from != 0 && from != referred && canonical_type(s, referred).kind == TypeKind::Record && !virtual_base &&
+            // (Or from functions of one name, "const TDelegate& D = &N::f;": the one its constructor takes.)
+            const bool of_functions = from == 0 && converter == 0 && written != NodeKind::InitList && takes_temporary && given.type == 0;
+            if ((from != 0 || of_functions) && from != referred && canonical_type(s, referred).kind == TypeKind::Record && !virtual_base &&
                 (!from_class || (!(class_offset(s, from, referred, &offset, &down) && !down) && (converter == 0 || by_value)))) {
                 u64 size = 0;
                 u32 align = 0;
@@ -26396,9 +26547,23 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         // (Typed first as the body types it: the evaluation would otherwise be first to make the
         // instances the call names, "const int32 OldNum = WithScriptArray([this](auto* A) {...})",
         // and what it cannot type of them there would be kept.)
-        if ((has_specifier(s, decl, Kw::constexpr_) || const_number) && (sc.kind == kInt || sc.kind == kBool) && p->nodes.data[init].kind == NodeKind::Call &&
-            body_expr(&e->typer, init).type != 0 && scalar_node(s, init, e->typer.env, &known, &known_why) && known.object == 0) {
-            value = convert(e, constant_of(e, canonical(s, type) & ~kQualMask, known), type & ~kQualMask, false);
+        const bool fixed = has_specifier(s, decl, Kw::constexpr_);
+        const bool number = sc.kind == kInt || sc.kind == kBool;
+        const bool floats = fixed && sc.kind == kFloat && floating_type(s, type);
+        if (((number && (fixed || const_number)) || floats) && calls_something(p, init, 0) && body_expr(&e->typer, init).type != 0 &&
+            (floats ? eval_arg_node(s, init, e->typer.env, &known, &known_why) : scalar_node(s, init, e->typer.env, &known, &known_why)) && known.object == 0 &&
+            (known.type == 0 || floating_type(s, known.type) == floats)) {
+            Val made = {};
+            if (floats) {
+                double given = 0;
+                std::memcpy(&given, &known.bits, sizeof(given));
+                made.type = canonical(s, known.type) & ~kQualMask;
+                made.scalar = scalar_of(s, made.type);
+                made.text = double_text(e->scratch, given);
+            } else {
+                made = constant_of(e, canonical(s, type) & ~kQualMask, known);
+            }
+            value = convert(e, made, type & ~kQualMask, false);
         } else {
             value = convert(e, rvalue_for(e, init, type, direct_initialized(s, d.init)), type & ~kQualMask, false);
         }
@@ -33025,10 +33190,10 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         }
         Str co_returned = {};
         if (e->coroutine && e->why == nullptr) {
-            if (result.how != kPassAddress && result.how != kPassCoerced) {
+            if (result.how == kPassBad) {
                 fail(e, "a coroutine of this kind");
             } else {
-                co_returned = result.how == kPassAddress ? str_lit("%ret") : temp_slot(e, result.size, result.align);
+                co_returned = co_result_slot(e, result);
                 // (A lambda's promise's operator new is not given the closure, as clang has it.)
                 co_begin(e, ln.last, co_returned, result, params, passed, count, ft.b, false);
             }
@@ -33975,10 +34140,10 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         if (is_constructor && !function_try) member_initializers(e, fn);
         Str co_returned = {};
         if (e->coroutine && e->why == nullptr) {
-            if (is_constructor || e->is_destructor || function_try || (result.how != kPassAddress && result.how != kPassCoerced)) {
+            if (is_constructor || e->is_destructor || function_try || result.how == kPassBad) {
                 fail(e, "a coroutine of this kind");
             } else {
-                co_returned = result.how == kPassAddress ? str_lit("%ret") : temp_slot(e, result.size, result.align);
+                co_returned = co_result_slot(e, result);
                 co_begin(e, block, co_returned, result, params, passed, count, ft.b, has_this);
             }
         }
@@ -39875,7 +40040,7 @@ static bool eh_call(const char* line, u64 len, u64* call_at, bool asm_too) {
     }
     if (!eh_starts(line + at, len - at, "call ")) return false;
     *call_at = at;
-    return eh_find(line, len, " @llvm.") == nullptr && (asm_too || eh_find(line, len, " asm ") == nullptr);
+    return (eh_find(line, len, " @llvm.") == nullptr || eh_find(line, len, " @llvm.coro.await.suspend.") != nullptr) && (asm_too || eh_find(line, len, " asm ") == nullptr);
 }
 
 // The first line of an invoke: "  invoke ..." or "  %x = invoke ...".
@@ -40046,7 +40211,7 @@ static u32 eh_label_of(Emit* e, u32 code) {
     return n.label;
 }
 
-static u32 eh_node(Emit* e, Str at, Str flag, Str held, QualType type, u32 pad, u32 next, u8 part = kPartNone) {
+static u32 eh_node(Emit* e, Str at, Str flag, Str held, QualType type, u32 pad, u32 next, u8 part) {
     if (const Str entry = entry_address(e, at); entry.len != 0 && !str_eq(entry, str_lit("%ret"))) at = entry;  // (the result's variable keeps its name)
     // (Among the last few: those the cache in eh_target_now does not keep are made again.)
     Module* m = e->m;
@@ -40219,6 +40384,7 @@ static bool eh_may_throw(const Emit* e, const char* line, u64 len, u64 call_at) 
     if (name >= open || *name != '@') return true;  // (through a pointer)
     ++name;
     if (name < open && *name == '"') ++name;
+    if (eh_starts(name, static_cast<u64>(open - name), "llvm.coro.await.suspend.")) return true;
     if (open - name >= 3 && name[0] == '?' && name[1] == '?' && (name[2] == '1' || (name[2] == '_' && open - name >= 4 && name[3] == 'D'))) {
         // (Only one that is "noexcept(false)", as destroy_object notes.)
         u64 n = static_cast<u64>(open - name);
@@ -40390,7 +40556,7 @@ static void eh_end(Emit* e) {
             call_undoing(e, n.type, n.at);
         } else if (n.part == kPartFinally) {
             run_finally(e, n.at, true);
-        } else if (n.type == 0 && n.part != kPartCall && n.part != kPartFrame) {
+        } else if (n.type == 0 && n.part != kPartCall && n.part != kPartFrame && n.part != kPartCoroEnd) {
             use_intrinsic(e, "void @__std_terminate()");
             putf(e->out, "  call void @__std_terminate() [ \"funclet\"(token %%cl%u) ]\n  unreachable\n", n.label);
             e->terminated = true;
@@ -40443,6 +40609,8 @@ static void eh_end(Emit* e) {
             if (n.flag.len != 0) call_undoing(e, n.type, n.at);
         } else if (n.part == kPartFrame) {
             co_free_frame(e, e->co_node);
+        } else if (n.part == kPartCoroEnd) {
+            putf(e->out, "  %%coro.left = call i1 @llvm.coro.end(ptr null, i1 true, token none) [ \"funclet\"(token %%cl%u) ]\n", n.label);
         } else if (n.part != kPartFinally) {
             destroy_object(e, at, n.type, 0);
         }
@@ -40831,6 +40999,78 @@ static bool emit_seh_helper(Emit* outer, u32 filter, u32 block, Str name) {
     outer->escape_at += added;
     if (outer->features_at != 0) outer->features_at += added;
     return ok;
+}
+
+// The function that calls the await_suspend of `a` on what is awaited, `awaiter`, for the coroutine `outer` generates: written before it,
+// and given the awaiter and the coroutine's frame. It returns what await_suspend does, the address of a handle. Its name.
+static Str co_suspend_function(Emit* outer, u32 node, const CoAwait& a, const Val& awaiter) {
+    Module* m = outer->m;
+    Sema* s = outer->s;
+    const Str name = kept_text(outer, "%.*s.__await_suspend_wrapper__%u", S(seh_function_name(outer)), outer->co_awaits++);
+    if (outer->why != nullptr) return Str{};
+    const u64 from = outer->fn_start;
+    const u64 kept = arena_pos(m->out) - from;
+    char* saved = static_cast<char*>(arena_push(m->scratch, kept != 0 ? kept : 1, 1));
+    std::memcpy(saved, m->out->base + from, kept);
+    arena_reset_to(m->out, from);
+    Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
+    emit_clear(&emit);
+    Emit* e = &emit;
+    e->m = m;
+    e->s = s;
+    e->out = m->out;
+    e->scratch = m->scratch;
+    e->fn = outer->fn;
+    e->inst = outer->inst;
+    e->fn_start = from;
+    e->typer = outer->typer;
+    e->initializers = outer->initializers;
+    e->this_class = outer->this_class;
+    e->seh_name = name;
+    const char* returns = a.suspend_returns == kAwaitSuspendBool ? "i1" : a.suspend_returns == kAwaitSuspendHandle ? "ptr" : "void";
+    putf(e->out, "define private %s @\"%.*s\"(ptr %%coro.awaiter, ptr %%coro.frame) alwaysinline {\nL0:\n", returns, S(name));
+    e->labels = 1;
+    e->slots_at = arena_pos(e->out);
+    eh_begin(e);
+    // (It is given the coroutine's handle, of the class it takes.)
+    Val frame = {};
+    frame.text = str_lit("%coro.frame");
+    frame.type = type_pointer(s, type_builtin(s, Builtin::Void));
+    frame.scalar = Scalar{kPointer, 64, false};
+    Val given[2] = {awaiter, Val{}};
+    given[0].text = str_lit("%coro.awaiter");
+    given[1] = co_made(e, node, a.from_address, co_prvalue(a.handle_type), &frame, 1);
+    const Expr result = a.suspend_returns == kAwaitSuspendHandle ? a.suspend_result : co_prvalue(type_builtin(s, a.suspend_returns == kAwaitSuspendBool ? Builtin::Bool : Builtin::Void));
+    Val told = e->why == nullptr ? co_made(e, node, a.suspend, result, given, 2) : Val{};
+    if (e->why == nullptr && a.suspend_returns == kAwaitSuspendHandle) told = co_made(e, node, a.address, co_prvalue(frame.type), &told, 1);
+    Str text = {};
+    if (e->why == nullptr && a.suspend_returns != kAwaitSuspendVoid) {
+        if (told.is_lvalue) told = load(e, told);
+        text = a.suspend_returns == kAwaitSuspendBool ? to_scalar(e, told, Scalar{kBool, 8, false}, false) : told.text;
+    }
+    flush_temps(e);
+    if (e->why == nullptr) {
+        ensure_block(e);
+        putf(e->out, "  ret %s%s%.*s\n", returns, text.len != 0 ? " " : "", S(text));
+    }
+    eh_end(e);
+    put_entry_addresses(e);
+    put_temp_slots(e);
+    eh_give_back(e);
+    if (e->why == nullptr) {
+        put(e->out, str_lit("}\n\n"));
+    } else {
+        outer->why = e->why;
+        arena_reset_to(m->out, from);
+    }
+    // The coroutine goes on after it.
+    const u64 added = arena_pos(m->out) - from;
+    std::memcpy(arena_push(m->out, kept, 1), saved, kept);
+    outer->fn_start += added;
+    outer->slots_at += added;
+    outer->escape_at += added;
+    if (outer->features_at != 0) outer->features_at += added;
+    return name;
 }
 
 // Whether something is called in what is generated since `from`.

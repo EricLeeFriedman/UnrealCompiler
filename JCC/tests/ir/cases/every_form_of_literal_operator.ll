@@ -266,7 +266,7 @@ L0:
   %t0 = sext i32 100 to i64
   %t1 = mul i64 4, %t0
   %t2 = sext i32 1 to i64
-  %t3 = getelementptr inbounds i8, ptr @.str.7, i64 %t2
+  %t3 = getelementptr inbounds i8, ptr @"??__N2U?$Fixed@$03@@3D0GB@@0GC@@0GD@@0A@@@@@", i64 %t2
   %t4 = load i8, ptr %t3, align 1
   %t5 = sext i8 %t4 to i64
   %t6 = add i64 %t1, %t5
@@ -336,7 +336,7 @@ $"??$?__K_four@$2U?$Fixed@$03@@3D0GB@@0GC@@0GD@@0A@@@@@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local ptr @"??$?__K_copied@$2U?$Copied@$05@@3D0GI@@0GF@@0GM@@0GM@@0GP@@0A@@@@@@YAAEBU?$Copied@$05@@XZ"() comdat {
 L0:
-  ret ptr @.str.8
+  ret ptr @"??__N2U?$Copied@$05@@3D0GI@@0GF@@0GM@@0GM@@0GP@@0A@@@@@"
 }
 
 $"??$?__K_copied@$2U?$Copied@$05@@3D0GI@@0GF@@0GM@@0GM@@0GP@@0A@@@@@@YAAEBU?$Copied@$05@@XZ" = comdat any
@@ -389,7 +389,11 @@ L0:
 
 @.str.6 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
 
-@.str.7 = private unnamed_addr constant [4 x i8] c"abc\00", align 1
+$"??__N2U?$Fixed@$03@@3D0GB@@0GC@@0GD@@0A@@@@@" = comdat any
 
-@.str.8 = private unnamed_addr constant [6 x i8] c"hello\00", align 1
+@"??__N2U?$Fixed@$03@@3D0GB@@0GC@@0GD@@0A@@@@@" = linkonce_odr dso_local constant [4 x i8] c"abc\00", comdat, align 1
+
+$"??__N2U?$Copied@$05@@3D0GI@@0GF@@0GM@@0GM@@0GP@@0A@@@@@" = comdat any
+
+@"??__N2U?$Copied@$05@@3D0GI@@0GF@@0GM@@0GM@@0GP@@0A@@@@@" = linkonce_odr dso_local constant [6 x i8] c"hello\00", comdat, align 1
 

@@ -13,41 +13,11 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?s1@@3UR@@A" = dso_local global <{ ptr, [8 x i8] }> <{ ptr @"?g@@3HA", [8 x i8] c"\01\00\00\00\00\00\00\00" }>, align 8
 
+@"?s2@@3UA@@A" = dso_local global <{ ptr, ptr, ptr, ptr, ptr }> <{ ptr @"?ga@@3PAHA", ptr @"?gp@@3UP@@A", ptr @"?fn@@YAHXZ", ptr @"?gq@@3PEAHEA", ptr @"?gd@@3UD@@A" }>, align 8
+
+@"?s3@@3UA@@B" = internal constant <{ ptr, ptr, ptr, ptr, ptr }> <{ ptr @"?ga@@3PAHA", ptr @"?gp@@3UP@@A", ptr @"?fn@@YAHXZ", ptr @"?gq@@3PEAHEA", ptr @"?gd@@3UD@@A" }>, align 8
+
 define internal void @"global.init.0"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 8 @"?s2@@3UA@@A", i8 0, i64 40, i1 false)
-  store ptr @"?ga@@3PAHA", ptr @"?s2@@3UA@@A", align 8
-  %t0 = getelementptr inbounds i8, ptr @"?s2@@3UA@@A", i64 8
-  store ptr @"?gp@@3UP@@A", ptr %t0, align 8
-  %t1 = getelementptr inbounds i8, ptr @"?s2@@3UA@@A", i64 16
-  store ptr @"?fn@@YAHXZ", ptr %t1, align 8
-  %t2 = getelementptr inbounds i8, ptr @"?s2@@3UA@@A", i64 24
-  store ptr @"?gq@@3PEAHEA", ptr %t2, align 8
-  %t3 = getelementptr inbounds i8, ptr @"?s2@@3UA@@A", i64 32
-  store ptr @"?gd@@3UD@@A", ptr %t3, align 8
-  ret void
-}
-
-@"?s2@@3UA@@A" = dso_local global [40 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.1"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 8 @"?s3@@3UA@@B", i8 0, i64 40, i1 false)
-  store ptr @"?ga@@3PAHA", ptr @"?s3@@3UA@@B", align 8
-  %t0 = getelementptr inbounds i8, ptr @"?s3@@3UA@@B", i64 8
-  store ptr @"?gp@@3UP@@A", ptr %t0, align 8
-  %t1 = getelementptr inbounds i8, ptr @"?s3@@3UA@@B", i64 16
-  store ptr @"?fn@@YAHXZ", ptr %t1, align 8
-  %t2 = getelementptr inbounds i8, ptr @"?s3@@3UA@@B", i64 24
-  store ptr @"?gq@@3PEAHEA", ptr %t2, align 8
-  %t3 = getelementptr inbounds i8, ptr @"?s3@@3UA@@B", i64 32
-  store ptr @"?gd@@3UD@@A", ptr %t3, align 8
-  ret void
-}
-
-@"?s3@@3UA@@B" = internal global [40 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.2"() {
 L0:
   %t0 = load ptr, ptr @"?s1@@3UR@@A", align 8
   store ptr %t0, ptr @"?p1@@3PEAHEA", align 8
@@ -58,7 +28,7 @@ L0:
 
 @"?p2@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?s1@@3UR@@A", i64 8) }>, align 8
 
-define internal void @"global.init.3"() {
+define internal void @"global.init.1"() {
 L0:
   %t0 = load ptr, ptr @"?s2@@3UA@@A", align 8
   store ptr %t0, ptr @"?p3@@3PEAHEA", align 8
@@ -67,7 +37,7 @@ L0:
 
 @"?p3@@3PEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.4"() {
+define internal void @"global.init.2"() {
 L0:
   %t0 = load ptr, ptr @"?s2@@3UA@@A", align 8
   %t1 = sext i32 1 to i64
@@ -79,7 +49,7 @@ L0:
 
 @"?p4@@3PEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.5"() {
+define internal void @"global.init.3"() {
 L0:
   %t0 = load ptr, ptr @"?s2@@3UA@@A", align 8
   %t1 = sext i32 2 to i64
@@ -91,7 +61,7 @@ L0:
 
 @"?p5@@3PEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.6"() {
+define internal void @"global.init.4"() {
 L0:
   %t0 = getelementptr inbounds i8, ptr @"?s2@@3UA@@A", i64 8
   %t1 = load ptr, ptr %t0, align 8
@@ -105,7 +75,7 @@ L0:
 
 @"?p6@@3PEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.7"() {
+define internal void @"global.init.5"() {
 L0:
   %t0 = getelementptr inbounds i8, ptr @"?s2@@3UA@@A", i64 16
   %t1 = load ptr, ptr %t0, align 8
@@ -115,7 +85,7 @@ L0:
 
 @"?p7@@3P6AHXZEA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.8"() {
+define internal void @"global.init.6"() {
 L0:
   %t0 = getelementptr inbounds i8, ptr @"?s2@@3UA@@A", i64 24
   %t1 = load ptr, ptr %t0, align 8
@@ -125,7 +95,7 @@ L0:
 
 @"?p8@@3PEAPEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.9"() {
+define internal void @"global.init.7"() {
 L0:
   %t0 = getelementptr inbounds i8, ptr @"?s2@@3UA@@A", i64 32
   %t1 = load ptr, ptr %t0, align 8
@@ -138,7 +108,7 @@ L0:
 
 @"?p9@@3PEAUZ@@EA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.10"() {
+define internal void @"global.init.8"() {
 L0:
   %t0 = getelementptr inbounds i8, ptr @"?s3@@3UA@@B", i64 8
   %t1 = load ptr, ptr %t0, align 8
@@ -149,7 +119,7 @@ L0:
 
 @"?p10@@3PEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.11"() {
+define internal void @"global.init.9"() {
 L0:
   %t0 = load ptr, ptr @"?s1@@3UR@@A", align 8
   store ptr %t0, ptr @"?r1@@3AEAHEA", align 8
@@ -158,7 +128,7 @@ L0:
 
 @"?r1@@3AEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.12"() {
+define internal void @"global.init.10"() {
 L0:
   %t0 = load ptr, ptr @"?s3@@3UA@@B", align 8
   %t1 = sext i32 2 to i64
@@ -170,7 +140,7 @@ L0:
 
 @"?r2@@3AEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.13"() {
+define internal void @"global.init.11"() {
 L0:
   %t0 = getelementptr inbounds i8, ptr @"?s2@@3UA@@A", i64 32
   %t1 = load ptr, ptr %t0, align 8
@@ -181,7 +151,7 @@ L0:
 
 @"?r3@@3AEAUZ@@EA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.14"() {
+define internal void @"global.init.12"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?table@@3PAUT@@A", i8 0, i64 32, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 @"?table@@3PAUT@@A", i8 0, i64 16, i1 false)
@@ -412,8 +382,6 @@ L0:
   call void @"global.init.10"()
   call void @"global.init.11"()
   call void @"global.init.12"()
-  call void @"global.init.13"()
-  call void @"global.init.14"()
   ret void
 }
 

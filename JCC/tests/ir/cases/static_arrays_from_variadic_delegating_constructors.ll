@@ -39,7 +39,7 @@ L0:
   %v94 = alloca i32, align 4
   store i32 %a0, ptr %v94, align 4
   %t0 = load i32, ptr %v94, align 4
-  %t1 = call ptr @"??A?$StaticArray@W4Layout@@$0BE@@@QEBAAEBW4Layout@@I@Z"(ptr @.str.0, i32 %t0)
+  %t1 = call ptr @"??A?$StaticArray@W4Layout@@$0BE@@@QEBAAEBW4Layout@@I@Z"(ptr @"??__N2V?$StaticArray@W4Layout@@$0BE@@@3W4Layout@@0A@@00@01@02@03@04@0?0@00@01@02@03@04@0A@@00@01@02@03@04@01@0?0@@@@", i32 %t0)
   %t2 = load i32, ptr %t1, align 4
   ret i32 %t2
 }
@@ -51,7 +51,7 @@ L0:
   %v94 = alloca i32, align 4
   store i32 %a0, ptr %v94, align 4
   %t0 = load i32, ptr %v94, align 4
-  %t1 = call ptr @"??A?$StaticArray@H$02@@QEBAAEBHI@Z"(ptr @.str.1, i32 %t0)
+  %t1 = call ptr @"??A?$StaticArray@H$02@@QEBAAEBHI@Z"(ptr @"??__N2V?$StaticArray@H$02@@3H06@07@08@@@@", i32 %t0)
   %t2 = load i32, ptr %t1, align 4
   ret i32 %t2
 }
@@ -110,7 +110,11 @@ L0:
 
 $"??A?$StaticArray@H$02@@QEBAAEBHI@Z" = comdat any
 
-@.str.0 = private unnamed_addr constant [80 x i8] c"\00\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\FF\FF\FF\FF\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\00\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\02\00\00\00\FF\FF\FF\FF", align 4
+$"??__N2V?$StaticArray@W4Layout@@$0BE@@@3W4Layout@@0A@@00@01@02@03@04@0?0@00@01@02@03@04@0A@@00@01@02@03@04@01@0?0@@@@" = comdat any
 
-@.str.1 = private unnamed_addr constant [12 x i8] c"\07\00\00\00\08\00\00\00\09\00\00\00", align 4
+@"??__N2V?$StaticArray@W4Layout@@$0BE@@@3W4Layout@@0A@@00@01@02@03@04@0?0@00@01@02@03@04@0A@@00@01@02@03@04@01@0?0@@@@" = linkonce_odr dso_local constant [80 x i8] c"\00\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\FF\FF\FF\FF\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\00\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\02\00\00\00\FF\FF\FF\FF", comdat, align 4
+
+$"??__N2V?$StaticArray@H$02@@3H06@07@08@@@@" = comdat any
+
+@"??__N2V?$StaticArray@H$02@@3H06@07@08@@@@" = linkonce_odr dso_local constant [12 x i8] c"\07\00\00\00\08\00\00\00\09\00\00\00", comdat, align 4
 

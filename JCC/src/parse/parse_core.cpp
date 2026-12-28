@@ -459,7 +459,7 @@ void take_tokens(Parser* p, u32 from) {
         if (nullability) continue;
         // A built-in trait's name (and SEH's __except) is the keyword only before its "(": libstdc++ declares "struct __is_void", "__make_unsigned" and
         // others of the same names, which clang then reads as ordinary names.
-        if (!p->lang_c && p->toks.count != 0 && (p->toks.last().reserved == static_cast<u8>(Kw::type_trait) || p->toks.last().reserved == static_cast<u8>(Kw::type_transform) || p->toks.last().reserved == static_cast<u8>(Kw::seh_except)) && t.kind != Tok::LParen) p->toks.last().reserved = 0;
+        if (p->toks.count != 0 && t.kind != Tok::LParen && (p->toks.last().reserved == static_cast<u8>(Kw::seh_except) || (!p->lang_c && (p->toks.last().reserved == static_cast<u8>(Kw::type_trait) || p->toks.last().reserved == static_cast<u8>(Kw::type_transform))))) p->toks.last().reserved = 0;
         p->toks.push(t);
     }
     PpToken eof = {};
@@ -524,6 +524,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->lang_c = pp->options.lang_c;
     p->c23 = pp_is_c23(pp->options);
     p->before_cxx20 = pp_before_cxx20(pp->options);
+    p->cxx23 = pp_is_cxx23(pp->options);
     p->cxx26 = pp_is_cxx26(pp->options);
     p->c_linkage = p->lang_c ? 1 : 0;
 

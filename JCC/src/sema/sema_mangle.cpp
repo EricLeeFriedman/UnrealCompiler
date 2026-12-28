@@ -836,6 +836,99 @@ static u32 lambda_in_body_around(Sema* s, u32 body, u32 lambda) {
 bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length, u32* at, bool with_type, u32 depth);
 static bool put_variable_name(Mangler* m, u32 var, u32 var_inst);
 
+bool mangle_in_names(Mangler* m, u32 decl, u32 inst);
+static bool put_array_type(Mangler* m, QualType q, bool qualified);
+
+// The name of class `type` without the letter of its key before it, "V@N@@" of "UV@N@@".
+static bool put_class_name(Mangler* m, QualType type) {
+    const u64 at = arena_pos(m->out);
+    if (!put_type(m, type, false)) return false;
+    const u64 end = arena_pos(m->out);
+    if (end <= at + 1) return false;
+    char* text = reinterpret_cast<char*>(m->out->base) + at;
+    std::memmove(text, text + 1, end - at - 1);
+    arena_reset_to(m->out, end - 1);
+    return true;
+}
+
+// The name of the function `function` (its declaration, and its instance << 32) as a template's argument that is its address, of type
+// `vt`, has it, and `fields` after it.
+static bool put_function_address(Mangler* m, const Type& vt, u64 function, Str fields) {
+    Sema* s = m->s;
+    u32 fn = static_cast<u32>(function);
+    u32 fn_inst = static_cast<u32>(function >> 32);
+    const Decl& fd = s->p->decls.data[fn];
+    if (vt.kind == TypeKind::MemberPointer && fd.kind == DeclKind::Function && s->p->scopes.data[fd.scope].kind == ScopeKind::Class) {
+        // (A virtual member function's: the function that calls what the object's
+        // table has at its slot, "??_9C@@$B", the slot's place in the table, "AA".)
+        bool outside = false;
+        u32 owner_instance = owner_inst(s, fn, fn_inst, &outside);
+        bool unknown = false;
+        bool is_virtual = !outside && (function_facts(s, fn, owner_instance, &unknown) & kFactVirtual) != 0;
+        if (is_virtual || unknown) {
+            u64 table = 0;
+            u32 slot = 0;
+            u32 owner = s->p->scopes.data[fd.scope].owner;
+            if (unknown || !sema_vtable_place(s, member_declaration(s, fn, owner_instance), owner_instance, &table, &slot) || table != 0) return false;
+            put(m, str_lit("??_9"));
+            // (The class as one of this name's own, "1" where it came before; without the letter of its key.)
+            if (!put_class_name(m, canonical(s, type_record(s, tag_key(s, owner), owner_instance)) & ~kQualMask)) return false;
+            put(m, str_lit("$B"));
+            put_number(m, static_cast<i64>(slot) * 8);
+            put(m, str_lit("AA"));
+            put(m, fields);
+            return true;
+        }
+    }
+    const u32 outer_inst = m->inst;
+    const u32 outer_part = m->part_home;
+    m->inst = fn_inst;
+    m->part_home = 0;
+    const bool named = mangle_function(m, fn);
+    m->inst = outer_inst;
+    m->part_home = outer_part;
+    put(m, fields);
+    return named;
+}
+
+// A pointer to a member in an object given as a template argument: a function's name after "E", a data member's class and name
+// after "8" ("82@y@@"), "N" for none.
+static bool put_member_pointer_value(Mangler* m, const Type& c, const Value& v) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    u32 model = 0;
+    if (v.object != 0) return false;
+    if (canonical_type(s, c.a).kind == TypeKind::Function) {
+        if (v.bits == 0) {
+            if (!inheritance_model(s, c.b, &model)) return false;
+            put(m, model == 0 ? str_lit("N") : model == 1 ? str_lit("HA@") : model == 2 ? str_lit("IA@A@") : str_lit("JA@A@?0"));
+            return true;
+        }
+        put(m, 'E');
+        return put_function_address(m, c, v.bits, Str{});
+    }
+    if (v.width == 0 || v.bits == ~u64{0}) {
+        put(m, 'N');
+        return true;
+    }
+    const Type cls = canonical_type(s, c.b);
+    Why why = Why::None;
+    const RecordLayout* layout = cls.kind == TypeKind::Record ? layout_of(s, cls.a, cls.d, &why) : nullptr;
+    if (layout == nullptr || (layout->flags & kLayoutUnion)) return false;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        const u32 field = s->field_decls.data[layout->first_field + i];
+        const u32 name = p->decls.data[field].name;
+        if (s->field_offsets.data[layout->first_field + i] != v.bits * 8 || name == 0 || name >= kNameSpecial) continue;
+        // (The class's name without the letter of its key.)
+        put(m, '8');
+        if (!put_class_name(m, canonical(s, c.b) & ~kQualMask)) return false;
+        put_name(m, ident_text(s, name));
+        put(m, '@');
+        return true;
+    }
+    return false;
+}
+
 // A union's value: "7", the union, the member that holds it, its value and "@" ("7TV@@i@0A@@"). Its last slot says which member
 // that is.
 static bool put_union_value(Mangler* m, QualType type, const RecordLayout& layout, const Value* slots, u32 length, u32* at, u32 depth) {
@@ -849,7 +942,7 @@ static bool put_union_value(Mangler* m, QualType type, const RecordLayout& layou
     if (d.kind != DeclKind::Field || d.name == 0) return false;
     const QualType held = canonical(s, decl_type(s, field, layout.inst)) & ~kQualMask;
     const TypeKind kind = canonical_type(s, held).kind;
-    if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return false;
+    if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer && kind != TypeKind::Array && kind != TypeKind::Record) return false;
     put(m, '7');
     if (!put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
     put_name(m, ident_text(s, d.name));
@@ -859,6 +952,59 @@ static bool put_union_value(Mangler* m, QualType type, const RecordLayout& layou
     return true;
 }
 
+// A step into a variable on the way to a part of it: an element of an array, or a member or base by its name.
+struct PlaceStep {
+    u64 index;
+    u32 name;  // 0: an element
+    u32 pad;
+};
+UC_ASSERT_PLAIN_DATA(PlaceStep);
+enum : u32 { kMaxPlaceSteps = 16 };
+
+// The steps from an object of `type` to the one of type `to` at `offset` in it, put in `steps` from *count on. False if there is
+// none, or a base on the way is an instance of a class template (whose name is not followed here).
+static bool place_steps(Sema* s, QualType type, u64 offset, QualType to, PlaceStep* steps, u32* count) {
+    if (offset == 0 && ((canonical(s, type) ^ to) & ~kQualMask) == 0) return true;
+    const u32 at = *count;
+    if (at == kMaxPlaceSteps) return false;
+    const Type c = canonical_type(s, type);
+    Why why = Why::None;
+    u64 bytes = 0;
+    u32 align = 0;
+    if (c.kind == TypeKind::Array) {
+        if ((c.flags & kTypeIncomplete) || !sema_size_align(s, c.a, &bytes, &align, &why) || bytes == 0 || offset / bytes > c.b) return false;
+        // (The place past the last element is one too, "a + 3".)
+        steps[at] = {offset / bytes, 0, 0};
+        *count = at + 1;
+        if (offset / bytes < c.b ? place_steps(s, c.a, offset % bytes, to, steps, count) : offset % bytes == 0 && ((canonical(s, c.a) ^ to) & ~kQualMask) == 0) return true;
+        *count = at;
+        return false;
+    }
+    const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
+    if (layout == nullptr || layout->vbase_count != 0) return false;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace b = s->bases.data[layout->first_base + i];
+        const QualType base = type_record(s, b.decl, b.inst);
+        if (b.inst != 0 || offset < b.offset || !sema_size_align(s, base, &bytes, &align, &why) || offset - b.offset >= bytes) continue;
+        steps[at] = {0, s->p->decls.data[b.decl].name, 0};
+        *count = at + 1;
+        if (steps[at].name != 0 && place_steps(s, base, offset - b.offset, to, steps, count)) return true;
+    }
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        const u32 field = s->field_decls.data[layout->first_field + i];
+        const u64 bit = s->field_offsets.data[layout->first_field + i];
+        const QualType held = decl_type(s, field, layout->inst);
+        if (held == 0 || is_unresolved(s, held) || bit % 8 != 0 || offset < bit / 8 || !sema_size_align(s, held, &bytes, &align, &why) || offset - bit / 8 > bytes) continue;
+        // (An unnamed struct or union's members are named as the class's own.)
+        const u32 name = s->p->decls.data[field].name;
+        steps[at] = {0, name, 0};
+        *count = name != 0 ? at + 1 : at;
+        if (place_steps(s, held, offset - bit / 8, to, steps, count)) return true;
+    }
+    *count = at;
+    return false;
+}
+
 // One template argument: a type as it is, with "$$C" and its qualifiers before one that has
 // them; a value as "$0" and the number. A pack's arguments one after another, "$$V" if it has
 // none (an empty pack of values, "$S", is written by the caller, which knows the parameter).
@@ -866,7 +1012,7 @@ static bool put_union_value(Mangler* m, QualType type, const RecordLayout& layou
 // as clang writes it: "2", the class, each base and member in turn, "@" ("$2UV@@H02@@" for
 // "V{3}"). A member of a scalar type has its type before "0" and the number; an element of an
 // array does not, and has "@" after it ("3D0GB@@0A@@@" for char[2] "a"). False for what this
-// does not write: a union, a pointer, a floating-point number, a bit-field.
+// does not write.
 bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length, u32* at, bool with_type, u32 depth) {
     Sema* s = m->s;
     if (depth > 16) return false;
@@ -883,42 +1029,79 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
                 put_floating(m, c.builtin, v.bits);
                 return true;
             }
+            if (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr) {
+                put(m, with_type ? str_lit("$$T0A@") : str_lit("0A@"));
+                return true;
+            }
             if (c.kind == TypeKind::Builtin && !is_bool && !builtin_is_integer(c.builtin)) return false;
             if (with_type && !put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
             put(m, '0');
             if (is_bool) {
                 put_number(m, v.bits != 0 ? 1 : 0);
             } else if (v.is_unsigned || v.width == 64) {
-                if (v.is_unsigned && (v.bits >> 63) != 0) return false;
                 put_number(m, static_cast<i64>(v.bits));
             } else {
                 put_number(m, value_signed(v));
             }
             return true;
         }
+        case TypeKind::LValueRef:
+        case TypeKind::RValueRef:
         case TypeKind::Pointer: {
-            // A null one, "PEBD0A@", or a variable's address, "PEAHE?n@@3HA". (Of its elements and members it is not written here.)
+            // A null one, "PEBD0A@", a variable's address, "PEAHE?n@@3HA", an element's of an array, "PEAH5CE?a@@3PAHA02@@", a member's,
+            // "PEAH56E?s@@3US@@Ab@@@", or a function's, "P6AXXZE?f@@YAXXZ". A reference is what it is bound to.
             if (*at >= length) return false;
             const Value v = slots[(*at)++];
-            const u32 var = constant_address_of_variable(s, v);
+            if (with_type && !put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
+            ConstString place = {};
+            const u32 var = constant_pointer_address(s, v, c.kind == TypeKind::Pointer ? type : type_pointer(s, c.a), &place) ? place.variable : 0;
+            const u64 offset = place.element * place.unit;
             const QualType var_type = var != 0 ? decl_type(s, var, 0) : 0;
-            const Type to = canonical_type(s, c.a);
-            const TypeKind var_kind = var_type != 0 ? canonical_type(s, var_type).kind : TypeKind::None;
-            const bool untyped = to.kind == TypeKind::Builtin && to.builtin == Builtin::Void && var_kind != TypeKind::Array && var_kind != TypeKind::Record;
-            if (var_type != 0 && (untyped || ((canonical(s, var_type) ^ canonical(s, c.a)) & ~kQualMask) == 0)) {
-                if (with_type && !put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
+            const QualType to = canonical(s, c.a) & ~kQualMask;
+            const Type part = canonical_type(s, to);
+            const TypeKind of = var_type != 0 ? canonical_type(s, var_type).kind : TypeKind::None;
+            const bool untyped = part.kind == TypeKind::Builtin && part.builtin == Builtin::Void && of != TypeKind::Array && of != TypeKind::Record;
+            if (offset == 0 && var_type != 0 && (untyped || ((canonical(s, var_type) ^ to) & ~kQualMask) == 0)) {
                 put(m, 'E');
                 return put_variable_name(m, var, 0);
             }
-            if (v.object != 0 || v.bits != 0) return false;
-            if (with_type && !put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
+            PlaceStep steps[kMaxPlaceSteps] = {};
+            u32 count = 0;
+            if (var_type != 0 && place_steps(s, var_type, offset, to, steps, &count)) {
+                if (c.kind == TypeKind::Pointer) put(m, '5');
+                for (u32 i = count; i > 0; --i) put(m, steps[i - 1].name != 0 ? '6' : 'C');
+                put(m, 'E');
+                if (!put_variable_name(m, var, 0)) return false;
+                for (u32 i = 0; i < count; ++i) {
+                    if (steps[i].name != 0) {
+                        put_name(m, ident_text(s, steps[i].name));
+                    } else {
+                        put(m, '0');
+                        put_number(m, static_cast<i64>(steps[i].index));
+                    }
+                    put(m, '@');
+                }
+                if (c.kind == TypeKind::Pointer) put(m, '@');
+                return true;
+            }
+            if (constant_function_address(s, v)) {
+                put(m, 'E');
+                return put_function_address(m, Type{}, v.bits, Str{});
+            }
+            if (v.object != 0 || v.bits != 0 || c.kind != TypeKind::Pointer) return false;
             put(m, str_lit("0A@"));
             return true;
+        }
+        case TypeKind::MemberPointer: {
+            if (*at >= length) return false;
+            const Value v = slots[(*at)++];
+            return (!with_type || put_type(m, canonical(s, type) & ~kQualMask, false)) && put_member_pointer_value(m, c, v);
         }
         case TypeKind::Array: {
             if (c.flags & kTypeIncomplete) return false;
             put(m, '3');
-            if (!put_type(m, canonical(s, c.a) & ~kQualMask, false)) return false;
+            const QualType element = canonical(s, c.a) & ~kQualMask;
+            if (!(type_of(s, element).kind == TypeKind::Array ? put_array_type(m, element, true) : put_type(m, element, false))) return false;
             for (u32 i = 0; i < c.b; ++i) {
                 if (!put_object_value(m, c.a, slots, length, at, false, depth + 1)) return false;
                 put(m, '@');
@@ -929,7 +1112,7 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
         case TypeKind::Record: {
             Why why = Why::None;
             const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
-            if (layout == nullptr || layout->vbase_count != 0 || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr))) return false;
+            if (layout == nullptr || layout->vbase_count != 0) return false;
             if (layout->flags & kLayoutUnion) return put_union_value(m, type, *layout, slots, length, at, depth);
             put(m, '2');
             if (!put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
@@ -940,7 +1123,10 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
             if (layout->field_count == 0 && layout->base_count == 0) ++*at;  // (an empty class's one slot)
             for (u32 i = 0; i < layout->field_count; ++i) {
                 u32 field = s->field_decls.data[layout->first_field + i];
-                if (s->field_offsets.data[layout->first_field + i] % 8 != 0) return false;
+                if (s->p->decls.data[field].name == 0 && s->p->decls.data[field].kind == DeclKind::Field) {
+                    ++*at;  // (a bit-field with no name: left out)
+                    continue;
+                }
                 if (!put_object_value(m, decl_type(s, field, layout->inst), slots, length, at, true, depth + 1)) return false;
             }
             put(m, '@');
@@ -949,8 +1135,6 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
         default: return false;
     }
 }
-
-bool mangle_in_names(Mangler* m, u32 decl, u32 inst);
 
 // A variable's whole name, as a template's argument that refers to it has it.
 static bool put_variable_name(Mangler* m, u32 var, u32 var_inst) {
@@ -1152,46 +1336,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 }
                 put(m, "1HIJ"[model]);
                 const Str fields = Str{"A@A@A@", u64{model} * 2};
-                u32 fn = static_cast<u32>(arg.value);
-                u32 fn_inst = static_cast<u32>(arg.value >> 32);
-                const Decl& fd = s->p->decls.data[fn];
-                if (vt.kind == TypeKind::MemberPointer && fd.kind == DeclKind::Function && s->p->scopes.data[fd.scope].kind == ScopeKind::Class) {
-                    // (A virtual member function's: the function that calls what the object's
-                    // table has at its slot, "??_9C@@$B", the slot's place in the table, "AA".)
-                    bool outside = false;
-                    u32 owner_instance = owner_inst(s, fn, fn_inst, &outside);
-                    bool unknown = false;
-                    bool is_virtual = !outside && (function_facts(s, fn, owner_instance, &unknown) & kFactVirtual) != 0;
-                    if (is_virtual || unknown) {
-                        u64 table = 0;
-                        u32 slot = 0;
-                        u32 owner = s->p->scopes.data[fd.scope].owner;
-                        if (unknown || !sema_vtable_place(s, member_declaration(s, fn, owner_instance), owner_instance, &table, &slot) || table != 0) return false;
-                        put(m, str_lit("??_9"));
-                        // (The class as one of this name's own, "1" where it came before; without the letter of its key.)
-                        const u64 at = arena_pos(m->out);
-                        if (!put_type(m, canonical(s, type_record(s, tag_key(s, owner), owner_instance)) & ~kQualMask, false)) return false;
-                        const u64 end = arena_pos(m->out);
-                        if (end <= at + 1) return false;
-                        char* text = reinterpret_cast<char*>(m->out->base) + at;
-                        std::memmove(text, text + 1, end - at - 1);
-                        arena_reset_to(m->out, end - 1);
-                        put(m, str_lit("$B"));
-                        put_number(m, static_cast<i64>(slot) * 8);
-                        put(m, str_lit("AA"));
-                        put(m, fields);
-                        return true;
-                    }
-                }
-                const u32 outer_inst = m->inst;
-                const u32 outer_part = m->part_home;
-                m->inst = fn_inst;
-                m->part_home = 0;
-                const bool named = mangle_function(m, fn);
-                m->inst = outer_inst;
-                m->part_home = outer_part;
-                put(m, fields);
-                return named;
+                return put_function_address(m, vt, arg.value, fields);
             }
             if (m->auto_value && (vt.kind == TypeKind::Builtin || vt.kind == TypeKind::Enum || arg.type == 0) && arg.reserved != kArgFloating) {
                 // A number, or nullptr, for a parameter declared "auto": "$M", its type, "0" and the number.
@@ -2008,6 +2153,14 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put(m, '@');
                 return true;
             }
+            if (c.builtin == Builtin::Float16 || c.builtin == Builtin::BFloat16) {
+                // (Named as structs "__clang::_Float16" and "__clang::__bf16".)
+                put(m, 'U');
+                put_name(m, c.builtin == Builtin::Float16 ? str_lit("_Float16") : str_lit("__bf16"));
+                put_name(m, str_lit("__clang"));
+                put(m, '@');
+                return true;
+            }
             const char* code = builtin_code(c.builtin);
             if (code == nullptr) return false;
             put(m, str_from_cstr(code));
@@ -2208,8 +2361,12 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             u32 function = static_cast<u32>(*fn & 0xFFFFFFFFu);
             const Decl& fd = p->decls.data[function];
             u32 in_decltype = 0;
-            if (const u64* argument = s->argument_lambdas.find(c.a); argument != nullptr && *argument == kLambdaWrittenThere) {
-                // (A template argument, "B<[] { return 4; }>", or the default of a parameter: a name by where it is, this file's alone.)
+            // (In the type of a member or a variable, "decltype([] { ... }) l;", or in a class's "using L = decltype([] { ... });".)
+            const bool in_type = ((fd.kind == DeclKind::Typedef && p->scopes.data[fd.scope].kind == ScopeKind::Class) ||
+                                  ((fd.kind == DeclKind::Field || fd.kind == DeclKind::Var) && p->nodes.data[c.a].tok < fd.tok)) &&
+                                 decltype_lambda_ordinal(s, c.a, &in_decltype);
+            if (const u64* argument = s->argument_lambdas.find(c.a); in_type || (argument != nullptr && *argument == kLambdaWrittenThere)) {
+                // (Or a template argument, "B<[] { return 4; }>", or the default of a parameter: a name by where it is, this file's alone.)
                 char text[40] = {};
                 const u32 at = p->nodes.data[c.a].tok;
                 const int len = c.d != 0 ? std::snprintf(text, sizeof(text), "<lambda_%u_arg_%u>", at, c.d) : std::snprintf(text, sizeof(text), "<lambda_%u_arg>", at);

@@ -88,8 +88,10 @@ enum : u16 {
 inline constexpr u64 kClosureHasObjects = u64{1} << 63;
 // And one whose class has a destructor that does something, so that ending the closure does.
 inline constexpr u64 kClosureEndsObjects = u64{1} << 62;
+// And: it captures nothing, "[&](int a) { return a; }".
+inline constexpr u64 kClosureHoldsNothing = u64{1} << 61;
 // (closure_sizes: the size in bits 0-31, the alignment in bits 32-47, the alignment its
-// captures require whatever "#pragma pack" says in bits 48-61.)
+// captures require whatever "#pragma pack" says in bits 48-60.)
 inline constexpr u64 kClosureAlignMask = 0xFFFF;
 inline constexpr u32 kClosureRequiredShift = 48;
 
@@ -1059,7 +1061,7 @@ struct Sema {
     HashMap<u64, u64> inst_exprs; // an expression's Node | the instance its body is typed in << 32, to what
                                   //   expr_types, expr_info and expr_bits hold for a body outside every instance
     HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
-                                        //   as the generator lays the closure out (| kClosureHasObjects, | kClosureEndsObjects)
+                                        //   as the generator lays the closure out (| kClosureHasObjects, | kClosureEndsObjects, | kClosureHoldsNothing)
     HashMap<u64, u32> plain_classes;    // a class definition | instance << 32 the generator has found plain
                                         //   (plain_class in ir_emit.cpp): asked again for every object made
     HashMap<u64, u32> vtables_kept;     // a class definition | instance << 32 to its first table in
@@ -1227,11 +1229,13 @@ struct Sema {
     u32 copied_depth;             // while it is being answered (a constructor that takes the class by value) has no answer
     bool makers_judged;           // whether a constructor or a conversion function makes an object for a "T&&" is being told: not told again within
     u32 copied_cut;               // how many had none: a conversion judged by one is not kept
+    u32 taken_depth;                    // how many taken_without_throwing ask one another: two classes made of each other never end
     u32 access_inside;                  // inside constructing_throws: a private constructor may be reachable (the code's own
                                         //   class or friends), not the outside's
     DefaultSite default_site;           // the default member initializer the generator puts in an object's image
     u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
     u32 judged_operands;                // inside this many nested requirements of a function body: a "decltype" or "sizeof" operand is judged by the rules for calls
+    bool types_default_argument;        // while a default argument is typed for a call of its function, whose type is known
     HashMap<u64, u32> unequal_told;     // instance << 32 | operator== at namespace scope: whether an operator!= is beside it (unequal_beside)
     HashMap<u64, u32> no_conversions;   // instance << 32 | class: those with no conversion function (all_conversion_functions)
     u32 static_asked;                   // the function declared_static was asked about last, and what it told

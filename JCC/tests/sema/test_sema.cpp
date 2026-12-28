@@ -327,11 +327,12 @@ TEST(ir_modules_are_the_ones_that_ran_as_clangs_do) {
             fail(__FILE__, __LINE__, path);
             continue;
         }
-        // (A case whose name ends in "_in_c" is C, and one in "_in_cpp17" is C++17.)
+        // (A case whose name ends in "_in_c" is C, one in "_in_cpp17" is C++17, and one in "_in_cpp23" is C++23.)
         u64 name_len = std::strlen(name);
         bool in_c = name_len > 5 && std::memcmp(name + name_len - 5, "_in_c", 5) == 0;
         bool in_cpp17 = name_len > 9 && std::memcmp(name + name_len - 9, "_in_cpp17", 9) == 0;
-        bool ok = analyse_as(&f, text.data, in_c, in_cpp17 ? str_lit("#define _MSVC_LANG 201703L\n") : Str{});
+        bool in_cpp23 = name_len > 9 && std::memcmp(name + name_len - 9, "_in_cpp23", 9) == 0;
+        bool ok = analyse_as(&f, text.data, in_c, in_cpp17 ? str_lit("#define _MSVC_LANG 201703L\n") : in_cpp23 ? str_lit("#define _MSVC_LANG 202302L\n") : Str{});
         arena_reset(&f.out_arena);
         IrStats stats = {};
         IrOptions options = {};

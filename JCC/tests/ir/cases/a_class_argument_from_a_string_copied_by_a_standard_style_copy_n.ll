@@ -31,7 +31,7 @@ define linkonce_odr dso_local i32 @"?b@?$Col@H$2U?$VName@$02@@3D0GB@@0GC@@@@@@QE
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = call i32 @"?get@?$VName@$02@@QEBAHXZ"(ptr @.str.0)
+  %t0 = call i32 @"?get@?$VName@$02@@QEBAHXZ"(ptr @"??__N2U?$VName@$02@@3D0GB@@0GC@@@@@")
   ret i32 %t0
 }
 
@@ -41,7 +41,7 @@ define linkonce_odr dso_local i32 @"?b@?$Col@H$2U?$VName@$03@@3D0HI@@0HJ@@0HK@@@
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = call i32 @"?get@?$VName@$03@@QEBAHXZ"(ptr @.str.1)
+  %t0 = call i32 @"?get@?$VName@$03@@QEBAHXZ"(ptr @"??__N2U?$VName@$03@@3D0HI@@0HJ@@0HK@@@@@")
   ret i32 %t0
 }
 
@@ -51,7 +51,7 @@ define linkonce_odr dso_local i32 @"?b@?$Col@H$2U?$VName@$0A@@@3D0A@@@@@@QEBAHXZ
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = call i32 @"?get@?$VName@$0A@@@QEBAHXZ"(ptr @.str.2)
+  %t0 = call i32 @"?get@?$VName@$0A@@@QEBAHXZ"(ptr @"??__N2U?$VName@$0A@@@3D0A@@@@@")
   ret i32 %t0
 }
 
@@ -144,11 +144,17 @@ L3:
 
 $"?get@?$VName@$0A@@@QEBAHXZ" = comdat any
 
-@.str.0 = private unnamed_addr constant [2 x i8] c"ab", align 1
+$"??__N2U?$VName@$02@@3D0GB@@0GC@@@@@" = comdat any
 
-@.str.1 = private unnamed_addr constant [3 x i8] c"xyz", align 1
+@"??__N2U?$VName@$02@@3D0GB@@0GC@@@@@" = linkonce_odr dso_local constant [2 x i8] c"ab", comdat, align 1
 
-@.str.2 = private unnamed_addr constant [1 x i8] c"\00", align 1
+$"??__N2U?$VName@$03@@3D0HI@@0HJ@@0HK@@@@@" = comdat any
+
+@"??__N2U?$VName@$03@@3D0HI@@0HJ@@0HK@@@@@" = linkonce_odr dso_local constant [3 x i8] c"xyz", comdat, align 1
+
+$"??__N2U?$VName@$0A@@@3D0A@@@@@" = comdat any
+
+@"??__N2U?$VName@$0A@@@3D0A@@@@@" = linkonce_odr dso_local constant [1 x i8] c"\00", comdat, align 1
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

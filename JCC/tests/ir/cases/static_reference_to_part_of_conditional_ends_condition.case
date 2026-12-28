@@ -1,0 +1,48 @@
+// A static reference bound to a part of the object that "?:" chooses: the temporaries of the condition end with the initializer whichever operand is taken.
+unsigned ended = 0;
+struct L {
+    int v;
+    L(int x) : v(x) {}
+    ~L() { ended = ended * 31 + (unsigned)v; }
+};
+struct A {
+    L a;
+    L b;
+};
+A mk(int x) { return A{L(x), L(x + 1)}; }
+int read(const L& l) { return l.v; }
+
+const L& global = L(0).v ? mk(4).b : mk(read(L(6))).a;
+unsigned after_global = ended;
+
+int first() {
+    static const L& s = L(15).v ? mk(4).b : mk(6).a;
+    return s.v;
+}
+int second() {
+    static const L& s = !L(15).v ? mk(4).b : mk(read(L(6))).a;
+    return s.v;
+}
+int nested() {
+    static const L& s = L(0).v ? mk(1).a : L(0).v ? mk(read(L(3))).b : mk(read(L(5))).a;
+    return s.v;
+}
+int under_a_member() {
+    static const int& s = (L(0).v ? mk(4).b : (L(9), mk(6).a)).v;
+    return s;
+}
+struct Holder {
+    const L& part;
+    int k;
+};
+int in_a_member() {
+    static Holder h = {L(0).v ? mk(4).b : mk(6).a, read(L(77))};
+    return h.part.v + h.k;
+}
+
+int run() {
+    unsigned h = after_global;
+    int (*const all[])() = {first, second, nested, under_a_member, in_a_member};
+    for (int (*f)() : all) h = h * 31 + (unsigned)f() * 7 + ended;
+    return (int)(h + (unsigned)global.v);
+}

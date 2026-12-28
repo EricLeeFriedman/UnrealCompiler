@@ -7,69 +7,39 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?big@@3V<lambda_1>@0?A0x74C3D617@@B" = internal constant [1 x i8] zeroinitializer, align 1
 
-define internal i64 @"lambda.1"(ptr %closure, i64 %a0) {
-L0:
-  %v27 = alloca [8 x i8], align 8
-  store i64 %a0, ptr %v27, align 8
-  %t0 = load i64, ptr %v27, align 8
-  ret i64 %t0
-}
-
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [8 x i8], align 8
   %v36 = alloca i32, align 4
   %v37 = alloca i64, align 8
   %v38 = alloca [3 x i32], align 4
   %v39 = alloca i32, align 4
   %v46 = alloca [16 x i8], align 8
   store i32 3, ptr %v36, align 4
-  %t0 = call ptr @"??0Big@@QEAA@H@Z"(ptr %m0, i32 2)
-  %t1 = load i64, ptr %m0, align 8
-  %t2 = call i64 @"lambda.1"(ptr @"?big@@3V<lambda_1>@0?A0x74C3D617@@B", i64 %t1)
-  store i64 %t2, ptr %v37, align 8
-  %t3 = load i32, ptr %v36, align 4
-  %t4 = load i64, ptr %v37, align 8
-  %t5 = trunc i64 %t4 to i32
-  %t6 = mul nsw i32 %t5, 10
-  %t7 = add nsw i32 %t3, %t6
-  %t8 = trunc i64 12 to i32
-  %t9 = mul nsw i32 %t8, 100
-  %t10 = add nsw i32 %t7, %t9
-  %t11 = mul nsw i32 25, 1000
-  %t12 = add nsw i32 %t10, %t11
-  store i32 %t12, ptr %v39, align 4
+  store i64 6, ptr %v37, align 8
+  %t0 = load i32, ptr %v36, align 4
+  %t1 = load i64, ptr %v37, align 8
+  %t2 = trunc i64 %t1 to i32
+  %t3 = mul nsw i32 %t2, 10
+  %t4 = add nsw i32 %t0, %t3
+  %t5 = trunc i64 12 to i32
+  %t6 = mul nsw i32 %t5, 100
+  %t7 = add nsw i32 %t4, %t6
+  %t8 = mul nsw i32 25, 1000
+  %t9 = add nsw i32 %t7, %t8
+  store i32 %t9, ptr %v39, align 4
   store ptr @.str.0, ptr %v46, align 8
-  %t13 = load i32, ptr %v39, align 4
-  %t14 = load ptr, ptr %v46, align 8
-  %t15 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t14)
+  %t10 = load i32, ptr %v39, align 4
+  %t11 = load ptr, ptr %v46, align 8
+  %t12 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t11)
+  %t13 = add nsw i32 %t10, %t12
+  %t14 = trunc i64 4 to i32
+  %t15 = mul nsw i32 %t14, 7
   %t16 = add nsw i32 %t13, %t15
-  %t17 = trunc i64 4 to i32
-  %t18 = mul nsw i32 %t17, 7
+  %t17 = call i32 @"?f@M@?1??run@@YAHXZ@QEAAHPEBD@Z"(ptr %v46, ptr @.str.0)
+  %t18 = mul nsw i32 %t17, 11
   %t19 = add nsw i32 %t16, %t18
-  %t20 = call i32 @"?f@M@?1??run@@YAHXZ@QEAAHPEBD@Z"(ptr %v46, ptr @.str.0)
-  %t21 = mul nsw i32 %t20, 11
-  %t22 = add nsw i32 %t19, %t21
-  ret i32 %t22
+  ret i32 %t19
 }
-
-define linkonce_odr dso_local ptr @"??0Big@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v17 = alloca i32, align 4
-  store ptr %this, ptr %this.addr, align 8
-  store i32 %a0, ptr %v17, align 4
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load i32, ptr %v17, align 4
-  %t3 = mul nsw i32 %t2, 3
-  %t4 = sext i32 %t3 to i64
-  store i64 %t4, ptr %t1, align 8
-  %t5 = load ptr, ptr %this.addr, align 8
-  ret ptr %t5
-}
-
-$"??0Big@@QEAA@H@Z" = comdat any
 
 define internal i32 @"?hash@@YAHPEBD@Z"(ptr %a0) {
 L0:

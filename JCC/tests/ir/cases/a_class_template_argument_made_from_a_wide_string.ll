@@ -62,7 +62,7 @@ define linkonce_odr dso_local zeroext i1 @"?IsEnabled@?$FCVarBool@$2U?$CVarStrin
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = call ptr @"??B?$CVarString@$0L@@@QEBAPEB_WXZ"(ptr @.str.1)
+  %t0 = call ptr @"??B?$CVarString@$0L@@@QEBAPEB_WXZ"(ptr @"??__N2U?$CVarString@$0L@@@3_W0EM@@0GF@@0HG@@0GF@@0GM@@0CO@@0EG@@0GP@@0HC@@0GD@@0GF@@0A@@@@@")
   %t1 = sext i32 0 to i64
   %t2 = mul i64 %t1, 2
   %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
@@ -85,7 +85,7 @@ define linkonce_odr dso_local zeroext i1 @"?IsEnabled@?$FCVarBool@$2U?$CVarStrin
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = call ptr @"??B?$CVarString@$03@@QEBAPEB_WXZ"(ptr @.str.2)
+  %t0 = call ptr @"??B?$CVarString@$03@@QEBAPEB_WXZ"(ptr @"??__N2U?$CVarString@$03@@3_W0EF@@0GE@@0GJ@@0HE@@0A@@@@@")
   %t1 = sext i32 0 to i64
   %t2 = mul i64 %t1, 2
   %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
@@ -112,7 +112,7 @@ L0:
   store i32 0, ptr %v33, align 4
   br label %L1
 L1:
-  %t0 = call ptr @"??B?$CVarString@$0L@@@QEBAPEB_WXZ"(ptr @.str.3)
+  %t0 = call ptr @"??B?$CVarString@$0L@@@QEBAPEB_WXZ"(ptr @"??__N2U?$CVarString@$0L@@@3_W0EM@@0GF@@0HG@@0GF@@0GM@@0CO@@0EG@@0GP@@0HC@@0GD@@0GF@@0A@@@@@")
   %t1 = load i32, ptr %v33, align 4
   %t2 = sext i32 %t1 to i64
   %t3 = mul i64 %t2, 2
@@ -140,7 +140,7 @@ L0:
   store i32 0, ptr %v33, align 4
   br label %L1
 L1:
-  %t0 = call ptr @"??B?$CVarString@$03@@QEBAPEB_WXZ"(ptr @.str.4)
+  %t0 = call ptr @"??B?$CVarString@$03@@QEBAPEB_WXZ"(ptr @"??__N2U?$CVarString@$03@@3_W0EF@@0GE@@0GJ@@0HE@@0A@@@@@")
   %t1 = load i32, ptr %v33, align 4
   %t2 = sext i32 %t1 to i64
   %t3 = mul i64 %t2, 2
@@ -182,11 +182,11 @@ $"??B?$CVarString@$03@@QEBAPEB_WXZ" = comdat any
 
 @.str.0 = private unnamed_addr constant [4 x i16] [i16 104, i16 105, i16 33, i16 0], align 2
 
-@.str.1 = private unnamed_addr constant [24 x i8] c"L\00e\00v\00e\00l\00.\00F\00o\00r\00c\00e\00\00\00", align 2
+$"??__N2U?$CVarString@$0L@@@3_W0EM@@0GF@@0HG@@0GF@@0GM@@0CO@@0EG@@0GP@@0HC@@0GD@@0GF@@0A@@@@@" = comdat any
 
-@.str.2 = private unnamed_addr constant [10 x i8] c"E\00d\00i\00t\00\00\00", align 2
+@"??__N2U?$CVarString@$0L@@@3_W0EM@@0GF@@0HG@@0GF@@0GM@@0CO@@0EG@@0GP@@0HC@@0GD@@0GF@@0A@@@@@" = linkonce_odr dso_local constant [24 x i8] c"L\00e\00v\00e\00l\00.\00F\00o\00r\00c\00e\00\00\00", comdat, align 2
 
-@.str.3 = private unnamed_addr constant [24 x i8] c"L\00e\00v\00e\00l\00.\00F\00o\00r\00c\00e\00\00\00", align 2
+$"??__N2U?$CVarString@$03@@3_W0EF@@0GE@@0GJ@@0HE@@0A@@@@@" = comdat any
 
-@.str.4 = private unnamed_addr constant [10 x i8] c"E\00d\00i\00t\00\00\00", align 2
+@"??__N2U?$CVarString@$03@@3_W0EF@@0GE@@0GJ@@0HE@@0A@@@@@" = linkonce_odr dso_local constant [10 x i8] c"E\00d\00i\00t\00\00\00", comdat, align 2
 

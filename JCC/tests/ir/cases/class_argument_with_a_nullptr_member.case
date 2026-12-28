@@ -1,0 +1,15 @@
+// A class template argument with a member of type std::nullptr_t is a constant like any other.
+struct V {
+    decltype(nullptr) n;
+    int d;
+    double e;
+};
+template <auto X>
+const auto* address() {
+    return &X;
+}
+int _single_inheritance = 4;  // (a plain name, as in clang)
+int run() {
+    return (address<V{}>() == address<V{}>()) + address<V{nullptr, 40}>()->d + (int)address<V{nullptr, 1, 2.5}>()->e * 100 +
+           _single_inheritance * 1000;
+}

@@ -29,9 +29,9 @@ L3:
 
 define linkonce_odr dso_local i32 @"??$first@$2U?$Arr@H$02@@3H03@04@05@@@@@YAHXZ"() comdat {
 L0:
-  %t0 = call ptr @"??A?$Arr@H$02@@QEBAAEBHI@Z"(ptr @.str.0, i32 0)
+  %t0 = call ptr @"??A?$Arr@H$02@@QEBAAEBHI@Z"(ptr @"??__N2U?$Arr@H$02@@3H03@04@05@@@@", i32 0)
   %t1 = load i32, ptr %t0, align 4
-  %t2 = call ptr @"??A?$Arr@H$02@@QEBAAEBHI@Z"(ptr @.str.1, i32 2)
+  %t2 = call ptr @"??A?$Arr@H$02@@QEBAAEBHI@Z"(ptr @"??__N2U?$Arr@H$02@@3H03@04@05@@@@", i32 2)
   %t3 = load i32, ptr %t2, align 4
   %t4 = mul nsw i32 %t3, 10
   %t5 = add nsw i32 %t1, %t4
@@ -42,8 +42,8 @@ $"??$first@$2U?$Arr@H$02@@3H03@04@05@@@@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i64 @"??$both@$2UPair@@H02_J0CI@@@@YA_JXZ"() comdat {
 L0:
-  %t0 = load i32, ptr @.str.2, align 4
-  %t1 = getelementptr inbounds i8, ptr @.str.3, i64 8
+  %t0 = load i32, ptr @"??__N2UPair@@H02_J0CI@@@", align 4
+  %t1 = getelementptr inbounds i8, ptr @"??__N2UPair@@H02_J0CI@@@", i64 8
   %t2 = load i64, ptr %t1, align 8
   %t3 = sext i32 %t0 to i64
   %t4 = add nsw i64 %t3, %t2
@@ -56,7 +56,7 @@ define linkonce_odr dso_local ptr @"??$address@$2U?$Arr@H$02@@3H03@04@05@@@@@YAP
 L0:
   %t0 = sext i32 1 to i64
   %t1 = mul i64 %t0, 4
-  %t2 = getelementptr inbounds i8, ptr @.str.4, i64 %t1
+  %t2 = getelementptr inbounds i8, ptr @"??__N2U?$Arr@H$02@@3H03@04@05@@@@", i64 %t1
   ret ptr %t2
 }
 
@@ -78,13 +78,11 @@ L0:
 
 $"??A?$Arr@H$02@@QEBAAEBHI@Z" = comdat any
 
-@.str.0 = private unnamed_addr constant [12 x i8] c"\04\00\00\00\05\00\00\00\06\00\00\00", align 4
+$"??__N2U?$Arr@H$02@@3H03@04@05@@@@" = comdat any
 
-@.str.1 = private unnamed_addr constant [12 x i8] c"\04\00\00\00\05\00\00\00\06\00\00\00", align 4
+@"??__N2U?$Arr@H$02@@3H03@04@05@@@@" = linkonce_odr dso_local constant [12 x i8] c"\04\00\00\00\05\00\00\00\06\00\00\00", comdat, align 4
 
-@.str.2 = private unnamed_addr constant [16 x i8] c"\03\00\00\00\00\00\00\00(\00\00\00\00\00\00\00", align 8
+$"??__N2UPair@@H02_J0CI@@@" = comdat any
 
-@.str.3 = private unnamed_addr constant [16 x i8] c"\03\00\00\00\00\00\00\00(\00\00\00\00\00\00\00", align 8
-
-@.str.4 = private unnamed_addr constant [12 x i8] c"\04\00\00\00\05\00\00\00\06\00\00\00", align 4
+@"??__N2UPair@@H02_J0CI@@@" = linkonce_odr dso_local constant [16 x i8] c"\03\00\00\00\00\00\00\00(\00\00\00\00\00\00\00", comdat, align 8
 

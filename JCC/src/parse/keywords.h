@@ -57,6 +57,9 @@ namespace uc {
     X("__decltype", decltype_) X("__auto_type", auto_) X("_Static_assert", static_assert_) X("_Thread_local", thread_local_) \
     X("__private_extern__", extern_) X("__wchar_t", wchar_t_) X("_Bool", bool_) X("__nullptr", nullptr_) X("__char8_t", char8_t_) \
     X("_int8", int8) X("_int16", int16) X("_int32", int32) X("_int64", int64) X("_uuidof", uuidof) \
+    X("_alignof", alignof_) X("_forceinline", forceinline) X("_ptr32", ptr32) X("_ptr64", ptr64) X("_w64", w64) \
+    X("_unaligned", unaligned) X("_restrict", restrict_) X("_try", seh_try) X("_except", seh_except) X("_finally", seh_finally) X("_leave", seh_leave) \
+    X("_multiple_inheritance", multiple_inheritance) X("_virtual_inheritance", virtual_inheritance) \
     X("_declspec", declspec) X("__FUNCSIG__", func_name) X("__FUNCDNAME__", func_name) \
     X("__PRETTY_FUNCTION__", func_name) X("__func__", func_name) X("L__FUNCTION__", func_name) \
     X("L__FUNCSIG__", func_name) X("__complex__", complex_) X("__complex", complex_) X("__real__", real) X("__imag__", imag)

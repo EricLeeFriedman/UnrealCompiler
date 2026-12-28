@@ -2419,9 +2419,12 @@ bool pp_before_cxx20(const PpOptions& options) {
     return language != 0 && language < 202002;
 }
 
-bool pp_is_cxx26(const PpOptions& options) {
+static bool cxx_at_least(const PpOptions& options, u64 language) {
     if (options.lang_c) return false;
-    return predefined_number(options, str_lit("#define _MSVC_LANG ")) >= 202400 || predefined_number(options, str_lit("#define __cplusplus ")) >= 202400;
+    return predefined_number(options, str_lit("#define _MSVC_LANG ")) >= language || predefined_number(options, str_lit("#define __cplusplus ")) >= language;
 }
+
+bool pp_is_cxx23(const PpOptions& options) { return cxx_at_least(options, 202302); }
+bool pp_is_cxx26(const PpOptions& options) { return cxx_at_least(options, 202400); }
 
 }  // namespace uc

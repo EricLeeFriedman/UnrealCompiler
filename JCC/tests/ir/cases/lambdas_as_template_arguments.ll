@@ -359,13 +359,13 @@ L0:
 
 define dso_local i32 @"?t9@tests@lc@@YAHXZ"() {
 L0:
-  %t0 = call i32 @"?lt@?$Set@HV<lambda_2084_arg_127>@?A0x74C3D617@@@lc@@SAHHH@Z"(i32 1, i32 2)
-  %t1 = call i32 @"?lt@?$Set@NV<lambda_2084_arg_129>@?A0x74C3D617@@@lc@@SAHNN@Z"(double 0x4004000000000000, double 0x3FF8000000000000)
+  %t0 = call i32 @"?lt@?$Set@HV<lambda_2084_arg_136>@?A0x74C3D617@@@lc@@SAHHH@Z"(i32 1, i32 2)
+  %t1 = call i32 @"?lt@?$Set@NV<lambda_2084_arg_138>@?A0x74C3D617@@@lc@@SAHNN@Z"(double 0x4004000000000000, double 0x3FF8000000000000)
   %t2 = mul nsw i32 %t1, 2
   %t3 = add nsw i32 %t0, %t2
   %t4 = trunc i32 200 to i8
   %t5 = trunc i32 1 to i8
-  %t6 = call i32 @"?lt@?$Set@EV<lambda_2084_arg_131>@?A0x74C3D617@@@lc@@SAHEE@Z"(i8 %t5, i8 %t4)
+  %t6 = call i32 @"?lt@?$Set@EV<lambda_2084_arg_140>@?A0x74C3D617@@@lc@@SAHEE@Z"(i8 %t5, i8 %t4)
   %t7 = mul nsw i32 %t6, 4
   %t8 = add nsw i32 %t3, %t7
   ret i32 %t8
@@ -373,9 +373,9 @@ L0:
 
 define dso_local i32 @"?t10@tests@lc@@YAHXZ"() {
 L0:
-  %t0 = call i32 @"??$pick@HV<lambda_2139_arg_133>@?A0x74C3D617@@@lc@@YAHHH@Z"(i32 1, i32 2)
+  %t0 = call i32 @"??$pick@HV<lambda_2139_arg_142>@?A0x74C3D617@@@lc@@YAHHH@Z"(i32 1, i32 2)
   %t1 = mul nsw i32 %t0, 10
-  %t2 = call i32 @"??$pick@NV<lambda_2139_arg_135>@?A0x74C3D617@@@lc@@YAHNN@Z"(double 0x4004000000000000, double 0x3FF8000000000000)
+  %t2 = call i32 @"??$pick@NV<lambda_2139_arg_144>@?A0x74C3D617@@@lc@@YAHNN@Z"(double 0x4004000000000000, double 0x3FF8000000000000)
   %t3 = add nsw i32 %t1, %t2
   ret i32 %t3
 }
@@ -1030,7 +1030,7 @@ define linkonce_odr dso_local i32 @"??$h@N$2UC@la7@@H04@@la7@@YAHN@Z"(double %a0
 L0:
   %v125 = alloca double, align 8
   store double %a0, ptr %v125, align 8
-  %t0 = load i32, ptr @.str.14, align 4
+  %t0 = load i32, ptr @"??__N2UC@la7@@H04@@", align 4
   ret i32 %t0
 }
 
@@ -1040,7 +1040,7 @@ define linkonce_odr dso_local i32 @"??$h2@N$2UC@la7@@H05@@la7@@YAHN@Z"(double %a
 L0:
   %v130 = alloca double, align 8
   store double %a0, ptr %v130, align 8
-  %t0 = load i32, ptr @.str.15, align 4
+  %t0 = load i32, ptr @"??__N2UC@la7@@H05@@", align 4
   ret i32 %t0
 }
 
@@ -1050,9 +1050,9 @@ define linkonce_odr dso_local i32 @"??$k@N$2UAg@la7@@H00H01@@la7@@YAHN@Z"(double
 L0:
   %v135 = alloca double, align 8
   store double %a0, ptr %v135, align 8
-  %t0 = load i32, ptr @.str.16, align 4
+  %t0 = load i32, ptr @"??__N2UAg@la7@@H00H01@@", align 4
   %t1 = mul nsw i32 %t0, 10
-  %t2 = getelementptr inbounds i8, ptr @.str.17, i64 4
+  %t2 = getelementptr inbounds i8, ptr @"??__N2UAg@la7@@H00H01@@", i64 4
   %t3 = load i32, ptr %t2, align 4
   %t4 = add nsw i32 %t1, %t3
   ret i32 %t4
@@ -1064,9 +1064,9 @@ define linkonce_odr dso_local i32 @"??$m@N$2UAg@la7@@H02H03@@la7@@YAHN@Z"(double
 L0:
   %v140 = alloca double, align 8
   store double %a0, ptr %v140, align 8
-  %t0 = load i32, ptr @.str.18, align 4
+  %t0 = load i32, ptr @"??__N2UAg@la7@@H02H03@@", align 4
   %t1 = mul nsw i32 %t0, 10
-  %t2 = getelementptr inbounds i8, ptr @.str.19, i64 4
+  %t2 = getelementptr inbounds i8, ptr @"??__N2UAg@la7@@H02H03@@", i64 4
   %t3 = load i32, ptr %t2, align 4
   %t4 = add nsw i32 %t1, %t3
   ret i32 %t4
@@ -1317,7 +1317,7 @@ L0:
   %v266 = alloca i32, align 4
   store i32 %a0, ptr %v266, align 4
   %t0 = load i32, ptr %v266, align 4
-  %t1 = call i32 @"??$call@$2V<lambda_1852_arg_85>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %t0)
+  %t1 = call i32 @"??$call@$2V<lambda_1852_arg_92>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %t0)
   ret i32 %t1
 }
 
@@ -1328,7 +1328,7 @@ L0:
   %v266 = alloca i32, align 4
   store i32 %a0, ptr %v266, align 4
   %t0 = load i32, ptr %v266, align 4
-  %t1 = call i32 @"??$call@$2V<lambda_1852_arg_86>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %t0)
+  %t1 = call i32 @"??$call@$2V<lambda_1852_arg_93>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %t0)
   ret i32 %t1
 }
 
@@ -1339,7 +1339,7 @@ L0:
   %v270 = alloca i32, align 4
   store i32 %a0, ptr %v270, align 4
   %t0 = load i32, ptr %v270, align 4
-  %t1 = call i32 @"??$call@$1?__invoke@V<lambda_1898_arg_87>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %t0)
+  %t1 = call i32 @"??$call@$1?__invoke@V<lambda_1898_arg_94>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %t0)
   ret i32 %t1
 }
 
@@ -1350,7 +1350,7 @@ L0:
   %v270 = alloca i32, align 4
   store i32 %a0, ptr %v270, align 4
   %t0 = load i32, ptr %v270, align 4
-  %t1 = call i32 @"??$call@$1?__invoke@V<lambda_1898_arg_88>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %t0)
+  %t1 = call i32 @"??$call@$1?__invoke@V<lambda_1898_arg_95>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %t0)
   ret i32 %t1
 }
 
@@ -1399,7 +1399,7 @@ L0:
   ret i1 %t2
 }
 
-define linkonce_odr dso_local i32 @"?lt@?$Set@HV<lambda_2084_arg_127>@?A0x74C3D617@@@lc@@SAHHH@Z"(i32 %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"?lt@?$Set@HV<lambda_2084_arg_136>@?A0x74C3D617@@@lc@@SAHHH@Z"(i32 %a0, i32 %a1) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v314 = alloca i32, align 4
@@ -1413,7 +1413,7 @@ L0:
   ret i32 %t3
 }
 
-$"?lt@?$Set@HV<lambda_2084_arg_127>@?A0x74C3D617@@@lc@@SAHHH@Z" = comdat any
+$"?lt@?$Set@HV<lambda_2084_arg_136>@?A0x74C3D617@@@lc@@SAHHH@Z" = comdat any
 
 define internal zeroext i1 @"lambda.29"(ptr %closure, double %a0, double %a1) {
 L0:
@@ -1427,7 +1427,7 @@ L0:
   ret i1 %t2
 }
 
-define linkonce_odr dso_local i32 @"?lt@?$Set@NV<lambda_2084_arg_129>@?A0x74C3D617@@@lc@@SAHNN@Z"(double %a0, double %a1) comdat {
+define linkonce_odr dso_local i32 @"?lt@?$Set@NV<lambda_2084_arg_138>@?A0x74C3D617@@@lc@@SAHNN@Z"(double %a0, double %a1) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v314 = alloca double, align 8
@@ -1441,7 +1441,7 @@ L0:
   ret i32 %t3
 }
 
-$"?lt@?$Set@NV<lambda_2084_arg_129>@?A0x74C3D617@@@lc@@SAHNN@Z" = comdat any
+$"?lt@?$Set@NV<lambda_2084_arg_138>@?A0x74C3D617@@@lc@@SAHNN@Z" = comdat any
 
 define internal zeroext i1 @"lambda.30"(ptr %closure, i8 %a0, i8 %a1) {
 L0:
@@ -1457,7 +1457,7 @@ L0:
   ret i1 %t4
 }
 
-define linkonce_odr dso_local i32 @"?lt@?$Set@EV<lambda_2084_arg_131>@?A0x74C3D617@@@lc@@SAHEE@Z"(i8 %a0, i8 %a1) comdat {
+define linkonce_odr dso_local i32 @"?lt@?$Set@EV<lambda_2084_arg_140>@?A0x74C3D617@@@lc@@SAHEE@Z"(i8 %a0, i8 %a1) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v314 = alloca i8, align 1
@@ -1471,7 +1471,7 @@ L0:
   ret i32 %t3
 }
 
-$"?lt@?$Set@EV<lambda_2084_arg_131>@?A0x74C3D617@@@lc@@SAHEE@Z" = comdat any
+$"?lt@?$Set@EV<lambda_2084_arg_140>@?A0x74C3D617@@@lc@@SAHEE@Z" = comdat any
 
 define internal zeroext i1 @"lambda.31"(ptr %closure, i32 %a0, i32 %a1) {
 L0:
@@ -1485,7 +1485,7 @@ L0:
   ret i1 %t2
 }
 
-define linkonce_odr dso_local i32 @"??$pick@HV<lambda_2139_arg_133>@?A0x74C3D617@@@lc@@YAHHH@Z"(i32 %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"??$pick@HV<lambda_2139_arg_142>@?A0x74C3D617@@@lc@@YAHHH@Z"(i32 %a0, i32 %a1) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v321 = alloca i32, align 4
@@ -1505,7 +1505,7 @@ L3:
   ret i32 %t3
 }
 
-$"??$pick@HV<lambda_2139_arg_133>@?A0x74C3D617@@@lc@@YAHHH@Z" = comdat any
+$"??$pick@HV<lambda_2139_arg_142>@?A0x74C3D617@@@lc@@YAHHH@Z" = comdat any
 
 define internal zeroext i1 @"lambda.32"(ptr %closure, double %a0, double %a1) {
 L0:
@@ -1519,7 +1519,7 @@ L0:
   ret i1 %t2
 }
 
-define linkonce_odr dso_local i32 @"??$pick@NV<lambda_2139_arg_135>@?A0x74C3D617@@@lc@@YAHNN@Z"(double %a0, double %a1) comdat {
+define linkonce_odr dso_local i32 @"??$pick@NV<lambda_2139_arg_144>@?A0x74C3D617@@@lc@@YAHNN@Z"(double %a0, double %a1) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v321 = alloca double, align 8
@@ -1539,7 +1539,7 @@ L3:
   ret i32 %t3
 }
 
-$"??$pick@NV<lambda_2139_arg_135>@?A0x74C3D617@@@lc@@YAHNN@Z" = comdat any
+$"??$pick@NV<lambda_2139_arg_144>@?A0x74C3D617@@@lc@@YAHNN@Z" = comdat any
 
 define internal i32 @"lambda.33"(ptr %closure, i32 %a0) {
 L0:
@@ -1558,7 +1558,7 @@ L0:
   %v259 = alloca i32, align 4
   store i32 %a0, ptr %v259, align 4
   %t0 = load i32, ptr %v259, align 4
-  %t1 = call i32 @"lambda.33"(ptr @.str.20, i32 %t0)
+  %t1 = call i32 @"lambda.33"(ptr @.str.14, i32 %t0)
   ret i32 %t1
 }
 
@@ -1579,7 +1579,7 @@ L0:
   %v25 = alloca i32, align 4
   store i32 %a0, ptr %v25, align 4
   %t0 = load i32, ptr %v25, align 4
-  %t1 = call i32 @"lambda.16"(ptr @.str.21, i32 %t0)
+  %t1 = call i32 @"lambda.16"(ptr @.str.15, i32 %t0)
   %t2 = mul nsw i32 %t1, 2
   ret i32 %t2
 }
@@ -1601,7 +1601,7 @@ L0:
   %v25 = alloca i32, align 4
   store i32 %a0, ptr %v25, align 4
   %t0 = load i32, ptr %v25, align 4
-  %t1 = call i32 @"lambda.17"(ptr @.str.22, i32 %t0)
+  %t1 = call i32 @"lambda.17"(ptr @.str.16, i32 %t0)
   %t2 = mul nsw i32 %t1, 2
   ret i32 %t2
 }
@@ -1638,16 +1638,16 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local i32 @"??$call@$2V<lambda_1852_arg_85>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call@$2V<lambda_1852_arg_92>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %a0) comdat {
 L0:
   %v259 = alloca i32, align 4
   store i32 %a0, ptr %v259, align 4
   %t0 = load i32, ptr %v259, align 4
-  %t1 = call i32 @"lambda.35"(ptr @.str.23, i32 %t0)
+  %t1 = call i32 @"lambda.35"(ptr @.str.17, i32 %t0)
   ret i32 %t1
 }
 
-$"??$call@$2V<lambda_1852_arg_85>@?A0x74C3D617@@@@lc@@YAHH@Z" = comdat any
+$"??$call@$2V<lambda_1852_arg_92>@?A0x74C3D617@@@@lc@@YAHH@Z" = comdat any
 
 define internal i32 @"lambda.36"(ptr %closure, i8 %a0) {
 L0:
@@ -1660,17 +1660,17 @@ L0:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local i32 @"??$call@$2V<lambda_1852_arg_86>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call@$2V<lambda_1852_arg_93>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %a0) comdat {
 L0:
   %v259 = alloca i32, align 4
   store i32 %a0, ptr %v259, align 4
   %t0 = load i32, ptr %v259, align 4
   %t1 = trunc i32 %t0 to i8
-  %t2 = call i32 @"lambda.36"(ptr @.str.24, i8 %t1)
+  %t2 = call i32 @"lambda.36"(ptr @.str.18, i8 %t1)
   ret i32 %t2
 }
 
-$"??$call@$2V<lambda_1852_arg_86>@?A0x74C3D617@@@@lc@@YAHH@Z" = comdat any
+$"??$call@$2V<lambda_1852_arg_93>@?A0x74C3D617@@@@lc@@YAHH@Z" = comdat any
 
 define internal i32 @"lambda.37"(ptr %closure, i16 %a0) {
 L0:
@@ -1683,7 +1683,7 @@ L0:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local i32 @"??$call@$1?__invoke@V<lambda_1898_arg_87>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call@$1?__invoke@V<lambda_1898_arg_94>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %a0) comdat {
 L0:
   %v259 = alloca i32, align 4
   store i32 %a0, ptr %v259, align 4
@@ -1693,7 +1693,7 @@ L0:
   ret i32 %t2
 }
 
-$"??$call@$1?__invoke@V<lambda_1898_arg_87>@?A0x74C3D617@@@@lc@@YAHH@Z" = comdat any
+$"??$call@$1?__invoke@V<lambda_1898_arg_94>@?A0x74C3D617@@@@lc@@YAHH@Z" = comdat any
 
 define internal i32 @"lambda.38"(ptr %closure, i8 %a0) {
 L0:
@@ -1706,7 +1706,7 @@ L0:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local i32 @"??$call@$1?__invoke@V<lambda_1898_arg_88>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call@$1?__invoke@V<lambda_1898_arg_95>@?A0x74C3D617@@@@lc@@YAHH@Z"(i32 %a0) comdat {
 L0:
   %v259 = alloca i32, align 4
   store i32 %a0, ptr %v259, align 4
@@ -1716,7 +1716,7 @@ L0:
   ret i32 %t2
 }
 
-$"??$call@$1?__invoke@V<lambda_1898_arg_88>@?A0x74C3D617@@@@lc@@YAHH@Z" = comdat any
+$"??$call@$1?__invoke@V<lambda_1898_arg_95>@?A0x74C3D617@@@@lc@@YAHH@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [1 x i8] c"\00", align 1
 
@@ -1746,27 +1746,15 @@ $"??$call@$1?__invoke@V<lambda_1898_arg_88>@?A0x74C3D617@@@@lc@@YAHH@Z" = comdat
 
 @.str.13 = private unnamed_addr constant [1 x i8] c"\00", align 1
 
-@.str.14 = private unnamed_addr constant [4 x i8] c"\05\00\00\00", align 4
+@.str.14 = private unnamed_addr constant [1 x i8] c"\00", align 1
 
-@.str.15 = private unnamed_addr constant [4 x i8] c"\06\00\00\00", align 4
+@.str.15 = private unnamed_addr constant [1 x i8] c"\00", align 1
 
-@.str.16 = private unnamed_addr constant [8 x i8] c"\01\00\00\00\02\00\00\00", align 4
+@.str.16 = private unnamed_addr constant [1 x i8] c"\00", align 1
 
-@.str.17 = private unnamed_addr constant [8 x i8] c"\01\00\00\00\02\00\00\00", align 4
+@.str.17 = private unnamed_addr constant [1 x i8] c"\00", align 1
 
-@.str.18 = private unnamed_addr constant [8 x i8] c"\03\00\00\00\04\00\00\00", align 4
-
-@.str.19 = private unnamed_addr constant [8 x i8] c"\03\00\00\00\04\00\00\00", align 4
-
-@.str.20 = private unnamed_addr constant [1 x i8] c"\00", align 1
-
-@.str.21 = private unnamed_addr constant [1 x i8] c"\00", align 1
-
-@.str.22 = private unnamed_addr constant [1 x i8] c"\00", align 1
-
-@.str.23 = private unnamed_addr constant [1 x i8] c"\00", align 1
-
-@.str.24 = private unnamed_addr constant [1 x i8] c"\00", align 1
+@.str.18 = private unnamed_addr constant [1 x i8] c"\00", align 1
 
 @"static.85.0" = internal global i32 3, align 4
 
@@ -1783,6 +1771,22 @@ L0:
 }
 
 @"static.85.1" = internal global i32 3, align 4
+
+$"??__N2UC@la7@@H04@@" = comdat any
+
+@"??__N2UC@la7@@H04@@" = linkonce_odr dso_local constant [4 x i8] c"\05\00\00\00", comdat, align 4
+
+$"??__N2UC@la7@@H05@@" = comdat any
+
+@"??__N2UC@la7@@H05@@" = linkonce_odr dso_local constant [4 x i8] c"\06\00\00\00", comdat, align 4
+
+$"??__N2UAg@la7@@H00H01@@" = comdat any
+
+@"??__N2UAg@la7@@H00H01@@" = linkonce_odr dso_local constant [8 x i8] c"\01\00\00\00\02\00\00\00", comdat, align 4
+
+$"??__N2UAg@la7@@H02H03@@" = comdat any
+
+@"??__N2UAg@la7@@H02H03@@" = linkonce_odr dso_local constant [8 x i8] c"\03\00\00\00\04\00\00\00", comdat, align 4
 
 define internal i32 @"lambda.19.invoke"() {
 L0:

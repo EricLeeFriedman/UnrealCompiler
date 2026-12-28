@@ -29,14 +29,14 @@ L0:
 
 define linkonce_odr dso_local i32 @"?tag@?$S@$2UP@@H00MAEACAAAAA@NBMAAIAAAAAAAAAAAA@@@@SAHXZ"() comdat {
 L0:
-  %t0 = load i32, ptr @.str.0, align 4
-  %t1 = getelementptr inbounds i8, ptr @.str.1, i64 4
+  %t0 = load i32, ptr @"??__N2UP@@H00MAEACAAAAA@NBMAAIAAAAAAAAAAAA@@@", align 4
+  %t1 = getelementptr inbounds i8, ptr @"??__N2UP@@H00MAEACAAAAA@NBMAAIAAAAAAAAAAAA@@@", i64 4
   %t2 = load float, ptr %t1, align 4
   %t3 = sitofp i32 4 to float
   %t4 = fmul float %t2, %t3
   %t5 = fptosi float %t4 to i32
   %t6 = add nsw i32 %t0, %t5
-  %t7 = getelementptr inbounds i8, ptr @.str.2, i64 8
+  %t7 = getelementptr inbounds i8, ptr @"??__N2UP@@H00MAEACAAAAA@NBMAAIAAAAAAAAAAAA@@@", i64 8
   %t8 = load double, ptr %t7, align 8
   %t9 = sitofp i32 8 to double
   %t10 = fmul double %t8, %t9
@@ -49,14 +49,14 @@ $"?tag@?$S@$2UP@@H00MAEACAAAAA@NBMAAIAAAAAAAAAAAA@@@@SAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?tag@?$S@$2UP@@H00MAIAAAAAAA@NBA@@@@SAHXZ"() comdat {
 L0:
-  %t0 = load i32, ptr @.str.3, align 4
-  %t1 = getelementptr inbounds i8, ptr @.str.4, i64 4
+  %t0 = load i32, ptr @"??__N2UP@@H00MAIAAAAAAA@NBA@@@", align 4
+  %t1 = getelementptr inbounds i8, ptr @"??__N2UP@@H00MAIAAAAAAA@NBA@@@", i64 4
   %t2 = load float, ptr %t1, align 4
   %t3 = sitofp i32 4 to float
   %t4 = fmul float %t2, %t3
   %t5 = fptosi float %t4 to i32
   %t6 = add nsw i32 %t0, %t5
-  %t7 = getelementptr inbounds i8, ptr @.str.5, i64 8
+  %t7 = getelementptr inbounds i8, ptr @"??__N2UP@@H00MAIAAAAAAA@NBA@@@", i64 8
   %t8 = load double, ptr %t7, align 8
   %t9 = sitofp i32 8 to double
   %t10 = fmul double %t8, %t9
@@ -69,14 +69,14 @@ $"?tag@?$S@$2UP@@H00MAIAAAAAAA@NBA@@@@SAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?tag@?$S@$2UP@@H00MAA@NBIAAAAAAAAAAAAAAA@@@@SAHXZ"() comdat {
 L0:
-  %t0 = load i32, ptr @.str.6, align 4
-  %t1 = getelementptr inbounds i8, ptr @.str.7, i64 4
+  %t0 = load i32, ptr @"??__N2UP@@H00MAA@NBIAAAAAAAAAAAAAAA@@@", align 4
+  %t1 = getelementptr inbounds i8, ptr @"??__N2UP@@H00MAA@NBIAAAAAAAAAAAAAAA@@@", i64 4
   %t2 = load float, ptr %t1, align 4
   %t3 = sitofp i32 4 to float
   %t4 = fmul float %t2, %t3
   %t5 = fptosi float %t4 to i32
   %t6 = add nsw i32 %t0, %t5
-  %t7 = getelementptr inbounds i8, ptr @.str.8, i64 8
+  %t7 = getelementptr inbounds i8, ptr @"??__N2UP@@H00MAA@NBIAAAAAAAAAAAAAAA@@@", i64 8
   %t8 = load double, ptr %t7, align 8
   %t9 = sitofp i32 8 to double
   %t10 = fmul double %t8, %t9
@@ -107,14 +107,14 @@ $"??$twice@$2UP@@H01MADPIAAAAA@NBDPNAAAAAAAAAAAAA@@@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?tag@?$S@$2UP@@H0?6MALPMAAAAA@NBEACEAAAAAAAAAAAA@@@@SAHXZ"() comdat {
 L0:
-  %t0 = load i32, ptr @.str.9, align 4
-  %t1 = getelementptr inbounds i8, ptr @.str.10, i64 4
+  %t0 = load i32, ptr @"??__N2UP@@H0?6MALPMAAAAA@NBEACEAAAAAAAAAAAA@@@", align 4
+  %t1 = getelementptr inbounds i8, ptr @"??__N2UP@@H0?6MALPMAAAAA@NBEACEAAAAAAAAAAAA@@@", i64 4
   %t2 = load float, ptr %t1, align 4
   %t3 = sitofp i32 4 to float
   %t4 = fmul float %t2, %t3
   %t5 = fptosi float %t4 to i32
   %t6 = add nsw i32 %t0, %t5
-  %t7 = getelementptr inbounds i8, ptr @.str.11, i64 8
+  %t7 = getelementptr inbounds i8, ptr @"??__N2UP@@H0?6MALPMAAAAA@NBEACEAAAAAAAAAAAA@@@", i64 8
   %t8 = load double, ptr %t7, align 8
   %t9 = sitofp i32 8 to double
   %t10 = fmul double %t8, %t9
@@ -127,14 +127,14 @@ $"?tag@?$S@$2UP@@H0?6MALPMAAAAA@NBEACEAAAAAAAAAAAA@@@@SAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?tag@?$S@$2UP@@H01MADPIAAAAA@NBDPNAAAAAAAAAAAAA@@@@SAHXZ"() comdat {
 L0:
-  %t0 = load i32, ptr @.str.12, align 4
-  %t1 = getelementptr inbounds i8, ptr @.str.13, i64 4
+  %t0 = load i32, ptr @"??__N2UP@@H01MADPIAAAAA@NBDPNAAAAAAAAAAAAA@@@", align 4
+  %t1 = getelementptr inbounds i8, ptr @"??__N2UP@@H01MADPIAAAAA@NBDPNAAAAAAAAAAAAA@@@", i64 4
   %t2 = load float, ptr %t1, align 4
   %t3 = sitofp i32 4 to float
   %t4 = fmul float %t2, %t3
   %t5 = fptosi float %t4 to i32
   %t6 = add nsw i32 %t0, %t5
-  %t7 = getelementptr inbounds i8, ptr @.str.14, i64 8
+  %t7 = getelementptr inbounds i8, ptr @"??__N2UP@@H01MADPIAAAAA@NBDPNAAAAAAAAAAAAA@@@", i64 8
   %t8 = load double, ptr %t7, align 8
   %t9 = sitofp i32 8 to double
   %t10 = fmul double %t8, %t9
@@ -145,33 +145,23 @@ L0:
 
 $"?tag@?$S@$2UP@@H01MADPIAAAAA@NBDPNAAAAAAAAAAAAA@@@@SAHXZ" = comdat any
 
-@.str.0 = private unnamed_addr constant [16 x i8] c"\01\00\00\00\00\00 @\00\00\00\00\00\00\08\C0", align 8
+$"??__N2UP@@H00MAEACAAAAA@NBMAAIAAAAAAAAAAAA@@@" = comdat any
 
-@.str.1 = private unnamed_addr constant [16 x i8] c"\01\00\00\00\00\00 @\00\00\00\00\00\00\08\C0", align 8
+@"??__N2UP@@H00MAEACAAAAA@NBMAAIAAAAAAAAAAAA@@@" = linkonce_odr dso_local constant [16 x i8] c"\01\00\00\00\00\00 @\00\00\00\00\00\00\08\C0", comdat, align 8
 
-@.str.2 = private unnamed_addr constant [16 x i8] c"\01\00\00\00\00\00 @\00\00\00\00\00\00\08\C0", align 8
+$"??__N2UP@@H00MAIAAAAAAA@NBA@@@" = comdat any
 
-@.str.3 = private unnamed_addr constant [16 x i8] c"\01\00\00\00\00\00\00\80\00\00\00\00\00\00\00\00", align 8
+@"??__N2UP@@H00MAIAAAAAAA@NBA@@@" = linkonce_odr dso_local constant [16 x i8] c"\01\00\00\00\00\00\00\80\00\00\00\00\00\00\00\00", comdat, align 8
 
-@.str.4 = private unnamed_addr constant [16 x i8] c"\01\00\00\00\00\00\00\80\00\00\00\00\00\00\00\00", align 8
+$"??__N2UP@@H00MAA@NBIAAAAAAAAAAAAAAA@@@" = comdat any
 
-@.str.5 = private unnamed_addr constant [16 x i8] c"\01\00\00\00\00\00\00\80\00\00\00\00\00\00\00\00", align 8
+@"??__N2UP@@H00MAA@NBIAAAAAAAAAAAAAAA@@@" = linkonce_odr dso_local constant [16 x i8] c"\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80", comdat, align 8
 
-@.str.6 = private unnamed_addr constant [16 x i8] c"\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80", align 8
+$"??__N2UP@@H0?6MALPMAAAAA@NBEACEAAAAAAAAAAAA@@@" = comdat any
 
-@.str.7 = private unnamed_addr constant [16 x i8] c"\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80", align 8
+@"??__N2UP@@H0?6MALPMAAAAA@NBEACEAAAAAAAAAAAA@@@" = linkonce_odr dso_local constant [16 x i8] c"\F9\FF\FF\FF\00\00\C0\BF\00\00\00\00\00\00$@", comdat, align 8
 
-@.str.8 = private unnamed_addr constant [16 x i8] c"\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80", align 8
+$"??__N2UP@@H01MADPIAAAAA@NBDPNAAAAAAAAAAAAA@@@" = comdat any
 
-@.str.9 = private unnamed_addr constant [16 x i8] c"\F9\FF\FF\FF\00\00\C0\BF\00\00\00\00\00\00$@", align 8
-
-@.str.10 = private unnamed_addr constant [16 x i8] c"\F9\FF\FF\FF\00\00\C0\BF\00\00\00\00\00\00$@", align 8
-
-@.str.11 = private unnamed_addr constant [16 x i8] c"\F9\FF\FF\FF\00\00\C0\BF\00\00\00\00\00\00$@", align 8
-
-@.str.12 = private unnamed_addr constant [16 x i8] c"\02\00\00\00\00\00\80?\00\00\00\00\00\00\D0?", align 8
-
-@.str.13 = private unnamed_addr constant [16 x i8] c"\02\00\00\00\00\00\80?\00\00\00\00\00\00\D0?", align 8
-
-@.str.14 = private unnamed_addr constant [16 x i8] c"\02\00\00\00\00\00\80?\00\00\00\00\00\00\D0?", align 8
+@"??__N2UP@@H01MADPIAAAAA@NBDPNAAAAAAAAAAAAA@@@" = linkonce_odr dso_local constant [16 x i8] c"\02\00\00\00\00\00\80?\00\00\00\00\00\00\D0?", comdat, align 8
 

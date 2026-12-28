@@ -1,0 +1,165 @@
+// Members, bases and variables of a type "decltype([] { ... })", made by default or from a list.
+namespace members {
+using L = decltype([](int v) { return v * 3; });
+using K = decltype([](auto v) { return v + 3; });
+struct M {
+    L l;
+    int q;
+};
+struct M1 {
+    L l;
+    int q;
+    M1() : q(2) {}
+    M1(int) : l(), q(3) {}
+    M1(long) : l{}, q(4) {}
+    M1(char) : l(L{}), q(5) {}
+};
+struct M2 {
+    L l = {};
+    K k;
+    int q = 7;
+};
+struct M3 {
+    L l[2];
+    int q;
+};
+struct M4 : L {
+    int q;
+};
+struct M5 : L, K {
+    using L::operator();
+    int q;
+    M5() : q(4) {}
+};
+template <class F>
+struct Cmp {
+    [[msvc::no_unique_address]] F f;
+    int q;
+    int go(int a) { return f(a) + q; }
+};
+int run() {
+    int r = 0;
+    M a{{}, 3};
+    M b{};
+    M c = {L{}, 4};
+    M d{.q = 5};
+    r = r * 31 + a.l(2) + a.q;
+    r = r * 31 + b.l(2) + b.q;
+    r = r * 31 + c.l(2) + c.q;
+    r = r * 31 + d.l(2) + d.q;
+    r = r * 31 + M1().q + M1(1).q + M1(1L).q + M1('a').l(4) + (int)sizeof(M1);
+    M2 e;
+    M2 f{{}, {}, 1};
+    r = r * 31 + e.l(2) + e.k(3) + e.q + f.q;
+    M3 g{};
+    M3 h{{{}, {}}, 2};
+    r = r * 31 + g.l[1](2) + h.l[0](3) + h.q + (int)sizeof(M3);
+    M4 i{{}, 6};
+    M4 j{L{}, 7};
+    M4 m{};
+    r = r * 31 + i(2) + i.q + j(3) + j.q + m(1) + m.q + (int)sizeof(M4);
+    M5 n;
+    r = r * 31 + n(3) + n.q + (int)sizeof(M5);
+    Cmp<L> o{{}, 3};
+    Cmp<K> p{};
+    r = r * 31 + o.go(2) + p.go(3) + (int)sizeof(o);
+    M* x = new M();
+    r = r * 31 + x->l(2) + x->q;
+    delete x;
+    L* y = new L;
+    L* z = new L[3];
+    r = r * 31 + (*y)(2) + z[2](3);
+    delete y;
+    delete[] z;
+    L w{};
+    L v = L();
+    w = v;
+    r = r * 31 + w(1) + L{}(4) + L()(5);
+    a = b;
+    r = r * 31 + a.q;
+    return r & 0xffffff;
+}
+}  // namespace members
+namespace named {
+template <class T>
+int sh(T t) {
+    static int n;
+    return t(1) + ++n;
+}
+template <class T>
+struct N {
+    using L = decltype([](T v) { return (int)sizeof(v) * 3; });
+    L l;
+    decltype([](T v) { return (int)sizeof(v) * 4; }) k;
+    int q;
+};
+struct M {
+    using L = decltype([](int v) { return v * 3; });
+    L l;
+    decltype([](int v) { return v * 2; }) k;
+    int q;
+    static inline L s;
+};
+decltype([](int v) { return v * 11; }) gv;
+int run() {
+    M m{};
+    N<int> n{};
+    N<char> o{};
+    int r = 0;
+    int a[] = {sh(m.l), sh(m.k), sh(n.l), sh(n.k), sh(o.l), sh(o.k), sh(m.s), sh(gv), sh(m.l), gv(2)};
+    for (int x : a) r = r * 5 + x;
+    return r & 0xffffff;
+}
+}  // namespace named
+namespace variables {
+template <class T>
+int sh(T t) {
+    static int n;
+    return t(1) + ++n;
+}
+using L = decltype([](int v) { return v * 9; });
+static L sv;
+L gg;
+const L gk{};
+extern L ge;
+L ge;
+inline L ig;
+struct S {
+    static inline L t;
+    static L u;
+    static constexpr L w{};
+};
+L S::u;
+L ga[2];
+template <class T>
+inline L vt;
+template <class T>
+struct M {
+    using K = decltype([](T v) { return (int)sizeof(v) * 3; });
+    static inline K s;
+    static K u;
+    static constexpr K w{};
+};
+template <class T>
+typename M<T>::K M<T>::u;
+struct H {
+    L l;
+    int z;
+};
+H gh;
+inline H ih{{}, 3};
+H ha[2];
+static const L* pp = &gg;
+constexpr L cl;
+int run() {
+    static L ls;
+    static const H lh{{}, 7};
+    int a[] = {sv(3),          gg(1),      ig(2),         S::t(1),        S::u(1),       S::w(2),       gk(3),  ge(4),
+               ga[1](2),       vt<int>(2), sh(M<int>::s), sh(M<char>::s), sh(M<int>::u), sh(M<int>::w), sh(gg), gh.l(2) + gh.z,
+               ih.l(1) + ih.z, ha[1].l(1), (*pp)(2),      cl(3),          ls(2),         lh.l(1) + lh.z};
+    int r = 0;
+    for (int x : a) r = r * 5 + x;
+    return r & 0xffffff;
+}
+}  // namespace variables
+int run() { return ((members::run() * 31 + named::run()) * 31 + variables::run()) & 0xffffff; }

@@ -497,6 +497,8 @@ bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size);
 // is not one kept there.
 const Value* constant_object_slots(const Sema* s, u32 object, u32* length);
 // The variable whose start `pointer`, a slot of such an object, is the address of ("P{&n}"): 0 for any other pointer.
+// Whether `v` is the address of a function that is not null: its `bits` are the function and its instance << 32.
+bool constant_function_address(const Sema* s, const Value& v);
 u32 constant_address_of_variable(const Sema* s, const Value& pointer);
 // The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
 // makes the object its initializer does: by a constexpr constructor, say. False if it does not.
@@ -516,6 +518,8 @@ struct ConstString {
     QualType member;  // of a `function` that is a member: the type of the pointer to it
 };
 UC_ASSERT_PLAIN_DATA(ConstString);
+// The bytes of an object (constant_object_bytes) that may hold addresses: each is put in `strings` (room for `cap`, characters copied to `keep`) with where it goes.
+bool constant_object_image(Sema* s, const Value& object, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
 // A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's
 // address (or an element's or a member's in it): that address, in *out. False if it is not one.
 bool constant_pointer_address(Sema* s, const Value& v, QualType to, ConstString* out);
@@ -590,6 +594,7 @@ void check_used_static(Sema* s, u32 var, u32 inst);
 // The declaration and class instance a name node names, as a constant expression reads it.
 bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst);
 u32 init_capture_source(const Parser* p, u32 decl);
+bool capture_pack_count(Sema* s, u32 decl, Env env, u32* count);
 // The same, of a variable or parameter of a class with one constexpr conversion function to a
 // number: what that function gives.
 bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why);
@@ -1181,6 +1186,9 @@ bool class_is_dynamic(Sema* s, u32 decl, u32 inst);
 // The virtual function of a base that function `method` of class definition `cls` hides: one of its name that no function of
 // the class overrides. 0 where there is none, or that cannot be told.
 u32 hides_virtual(Sema* s, u32 cls, u32 method);
+
+// The class whose arguments local variable `decl`'s initializer, which `node` stands in, deduces in `env`, "pair p{1, 2};". 0 if that is not told.
+QualType unevaluated_class_variable(Sema* s, u32 decl, u32 node, Env env);
 
 // A range-based for, "for (T x : r) body", as the statements it stands for:
 //   auto&& range = r; auto it = begin; auto end = end;
@@ -2059,6 +2067,8 @@ inline bool tok_is(const Sema* s, u32 tok, Tok kind) { return s->p->toks.data[to
 // Whether the lambda at node `lambda` is written "[]": its closure holds nothing, an empty class
 // of one byte, known before the generator lays it out.
 inline bool lambda_captures_nothing(const Sema* s, u32 lambda) { return tok_is(s, s->p->nodes.data[lambda].tok + 1, Tok::RSquare); }
+// Whether it writes a capture, "[x]" or "[&, x]": not "[&]" or "[=]", which capture what the body uses, nor a pack, which may be empty.
+bool lambda_captures_something(const Sema* s, u32 lambda);
 // At ( [ or {: the token after the matching closer, not beyond `end`.
 u32 skip_group(const Sema* s, u32 tok, u32 end);
 // At a template argument list's "<": the token after it, from what the parser recorded, or 0.

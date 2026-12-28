@@ -1,0 +1,71 @@
+// Unions of arrays and of objects, and arrays of objects with virtual functions, in objects that are template arguments.
+struct A {
+    int x;
+    short y;
+};
+union U {
+    char c[3];
+    int i;
+    A a;
+    float f;
+    constexpr U() : i(0) {}
+    constexpr U(A q) : a(q) {}
+    constexpr U(int, int) : c{'a', 'b'} {}
+};
+struct H {
+    int z;
+    U u;
+    int w;
+};
+union V {
+    char c[3];
+    int i;
+};
+struct K {
+    V v;
+    int n;
+};
+union W {
+    int i : 3;
+    int j;
+};
+struct L {
+    W w;
+};
+struct M {
+    V v[2];
+};
+struct T {
+    short k;
+    constexpr virtual int vf() const { return 3; }
+};
+struct Z {
+    T t[2];
+    int n;
+};
+struct Y {
+    A a[3];
+};
+template <auto V>
+int d_() {
+    static int calls = sizeof(V);
+    return ++calls;
+}
+int run() {
+    int r = 0;
+    r = r * 3 + d_<H{1, U{}, 2}>();
+    r = r * 3 + d_<H{1, U{A{3, 4}}, 2}>();
+    r = r * 3 + d_<H{1, U{1, 2}, 2}>();
+    r = r * 3 + d_<K{{{'a'}}, 2}>();
+    r = r * 3 + d_<K{{.i = 4}, 2}>();
+    r = r * 3 + d_<L{{.i = 2}}>();
+    r = r * 3 + d_<L{{.j = 2}}>();
+    r = r * 3 + d_<M{{{{'a'}}, {.i = 3}}}>();
+    r = r * 3 + d_<M{}>();
+    r = r * 3 + d_<Z{{T{}}, 3}>();
+    r = r * 3 + d_<Z{}>();
+    r = r * 3 + d_<Y{{{1, 2}}}>();
+    r = r * 3 + d_<V{{1, 2, 3}}>();
+    r = r * 3 + d_<U{1, 1}>();
+    return r;
+}

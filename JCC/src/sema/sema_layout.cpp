@@ -15,10 +15,25 @@
 
 namespace uc {
 
+bool lambda_captures_something(const Sema* s, u32 lambda) {
+    const u32 open = s->p->nodes.data[lambda].tok;
+    if (tok_is(s, open + 1, Tok::RSquare)) return false;
+    if ((tok_is(s, open + 1, Tok::Amp) || tok_is(s, open + 1, Tok::Equal)) && tok_is(s, open + 2, Tok::RSquare)) return false;
+    u32 depth = 0;
+    for (u32 t = open; t < s->p->toks.count; ++t) {
+        const Tok kind = tok_at(s, t).kind;
+        if (kind == Tok::Ellipsis) return false;
+        if (kind == Tok::LSquare || kind == Tok::LParen || kind == Tok::LBrace) ++depth;
+        if ((kind == Tok::RSquare || kind == Tok::RParen || kind == Tok::RBrace) && --depth == 0) return true;
+    }
+    return false;
+}
+
 bool closure_is_empty(Sema* s, QualType closure) {
     const Type c = canonical_type(s, closure);
-    u32 open = s->p->nodes.data[c.a].tok;
-    return tok_is(s, open, Tok::LSquare) && tok_is(s, open + 1, Tok::RSquare);
+    if (lambda_captures_nothing(s, c.a)) return true;
+    const u64* known = s->closure_sizes.find(closure_key(c.a, c.d, c.b));
+    return known != nullptr && (*known & kClosureHoldsNothing);
 }
 
 
@@ -441,7 +456,7 @@ u32 required_by_type(Sema* s, QualType t) {
             case TypeKind::Closure: {
                 // What its captures require, as the generator laid it out.
                 const u64* known = s->closure_sizes.find(closure_key(ty.a, ty.d, ty.b));
-                u32 required = known != nullptr ? static_cast<u32>((*known & ~(kClosureHasObjects | kClosureEndsObjects)) >> kClosureRequiredShift) : 0;
+                u32 required = known != nullptr ? static_cast<u32>((*known & ~(kClosureHasObjects | kClosureEndsObjects | kClosureHoldsNothing)) >> kClosureRequiredShift) : 0;
                 return required > 1 ? required : 0;
             }
             case TypeKind::Record: {
@@ -709,6 +724,17 @@ const RecordLayout* layout_of_entity(Sema* s, u32 decl, u32 inst) {
     return layout_of(s, decl, inst, &why);
 }
 
+const RecordLayout* closure_base_layout(Sema* s, QualType closure, Why* why);
+
+// The layout of a base, a lambda's closure among them.
+const RecordLayout* layout_of_base(Sema* s, const BasePlace& base) {
+    Why why = Why::None;
+    return base.decl != 0 ? layout_of(s, base.decl, base.inst, &why) : closure_base_layout(s, base.inst, &why);
+}
+
+// Whether `a` and `b` are of one class. (A closure's layout is made each time it is asked for: its type is its `inst`.)
+bool same_class(const RecordLayout* a, const RecordLayout* b) { return a == b || (a->decl == 0 && b->decl == 0 && a->inst == b->inst); }
+
 // The class of a field of `layout` if its type is a class or an array of one, with the number
 // of elements (1 for a class) and the size of each.
 const RecordLayout* field_class(Sema* s, const RecordLayout* layout, u32 index, u64* count, u64* element_size) {
@@ -723,8 +749,9 @@ const RecordLayout* field_class(Sema* s, const RecordLayout* layout, u32 index, 
         elements *= c.b;
         c = canonical_type(s, c.a);
     }
-    if (c.kind != TypeKind::Record) return nullptr;
-    const RecordLayout* cls = layout_of_entity(s, c.a, c.d);
+    if (c.kind != TypeKind::Record && c.kind != TypeKind::Closure) return nullptr;
+    Why why = Why::None;
+    const RecordLayout* cls = c.kind == TypeKind::Record ? layout_of_entity(s, c.a, c.d) : closure_base_layout(s, type_closure(s, c.a, c.d, c.b), &why);
     if (cls == nullptr) return nullptr;
     *count = elements;
     *element_size = cls->size;
@@ -736,13 +763,13 @@ bool empty_map_can_place(EmptyMap* map, const RecordLayout* cls, u64 offset, boo
     if (depth > 64 || offset > map->max_offset || map->entries.count == 0) return true;
     if (cls->flags & kLayoutEmpty) {
         for (const EmptyAt& e : map->entries) {
-            if (e.cls == cls && e.offset == offset) return false;
+            if (e.offset == offset && same_class(e.cls, cls)) return false;
         }
     }
     u32 base_count = most_derived ? cls->base_count : cls->base_count - cls->vbase_count;
     for (u32 i = 0; i < base_count; ++i) {
         const BasePlace base = s->bases.data[cls->first_base + i];
-        const RecordLayout* base_layout = layout_of_entity(s, base.decl, base.inst);
+        const RecordLayout* base_layout = layout_of_base(s, base);
         if (base_layout != nullptr && !empty_map_can_place(map, base_layout, offset + base.offset, false, depth + 1)) return false;
     }
     for (u32 i = 0; i < cls->field_count; ++i) {
@@ -770,7 +797,7 @@ void empty_map_add(EmptyMap* map, const RecordLayout* cls, u64 offset, bool over
     u32 base_count = most_derived ? cls->base_count : cls->base_count - cls->vbase_count;
     for (u32 i = 0; i < base_count; ++i) {
         const BasePlace base = s->bases.data[cls->first_base + i];
-        const RecordLayout* base_layout = layout_of_entity(s, base.decl, base.inst);
+        const RecordLayout* base_layout = layout_of_base(s, base);
         if (base_layout != nullptr) empty_map_add(map, base_layout, offset + base.offset, overlapping, false, depth + 1);
     }
     for (u32 i = 0; i < cls->field_count; ++i) {
@@ -951,6 +978,7 @@ const RecordLayout* closure_base_layout(Sema* s, QualType closure, Why* why) {
     made->nv_size = empty ? 0 : static_cast<u32>(size);
     made->data_size = made->nv_size;
     made->vbptr_offset = ~0u;
+    made->inst = canonical(s, closure) & ~kQualMask;
     if (empty) made->flags = kLayoutEmpty | kLayoutEndsWithZeroSized | kLayoutLeadsWithZeroSized;
     return made;
 }
@@ -1027,7 +1055,13 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
                 break;
             }
             f.record = record_of(s, f.type, why);
-            f.is_record = canonical_type(s, f.type).kind == TypeKind::Record;
+            // (A lambda's closure is a class like any other.)
+            if (f.record == nullptr) {
+                QualType element = canonical(s, f.type) & ~kQualMask;
+                while (canonical_type(s, element).kind == TypeKind::Array) element = canonical(s, canonical_type(s, element).a) & ~kQualMask;
+                if (canonical_type(s, element).kind == TypeKind::Closure) f.record = closure_base_layout(s, element, why);
+            }
+            f.is_record = f.record != nullptr && canonical_type(s, f.type).kind != TypeKind::Array;
             if (member.kind == DeclKind::Field && f.record != nullptr && (info_of(s, c, inst)->facts & kFactNoUniqueAddress)) {
                 f.no_unique_address = true;
                 // clang's FieldDecl::isPotentiallyOverlapping, and what its Microsoft layout asks

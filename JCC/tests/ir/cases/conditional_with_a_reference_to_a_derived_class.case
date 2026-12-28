@@ -1,0 +1,66 @@
+// "c ? a : b" where b's conversion function gives a reference to an object of a class derived from a's: that object's part is the result, no copy of it.
+struct A {
+    int v;
+    A(int x = 1) : v(x) {}
+    A(const A& o) : v(o.v + 100) {}
+};
+struct Z {
+    int z = 3;
+};
+struct B : Z, A {
+    B(int x) : A(x) {}
+};
+struct Far : Z, virtual A {
+    Far(int x) : A(x) {}
+};
+B near_one(7);
+Far far_one(9);
+struct ToNear {
+    operator B&() const { return near_one; }
+};
+struct ToConst {
+    operator const B&() const { return near_one; }
+};
+struct ToMoved {
+    operator B&&() const { return static_cast<B&&>(near_one); }
+};
+struct ToFar {
+    operator Far&() const { return far_one; }
+};
+struct ToValue {
+    operator B() const { return B(20); }
+};
+
+int written(bool first) {
+    A a;
+    ToNear c;
+    (first ? a : c).v += 5;
+    (first ? c : a).v += 40;
+    const int sum = near_one.v * 100 + a.v;
+    near_one.v = 7;
+    return sum;
+}
+
+int places(bool first) {
+    A a;
+    const A k;
+    ToFar f;
+    A& r = first ? a : f;
+    const A& s = first ? k : ToConst();
+    const A& t = first ? k : ToMoved();
+    return (&r == &far_one) + 2 * (&s == &near_one) + 4 * (&t == &near_one) + 8 * (&(first ? a : ToNear()) == &near_one);
+}
+
+int copied(bool first) {
+    A a;
+    return (first ? static_cast<A&&>(a) : ToMoved()).v + 1000 * (first ? a : ToConst()).v + 1000000 * (first ? a : ToValue()).v;
+}
+
+int run() {
+    if (written(false) != 1241) return 1;
+    if (written(true) != 4706) return 2;
+    if (places(false) != 15) return 3;
+    if (places(true) != 0) return 4;
+    if (copied(false) != 120107007) return 5;
+    return 0;
+}

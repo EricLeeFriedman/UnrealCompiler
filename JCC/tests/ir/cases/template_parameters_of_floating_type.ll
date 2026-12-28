@@ -209,7 +209,7 @@ $"??$sum@$BDPPIAAAAAAAAAAAA@$BEAAEAAAAAAAAAAAA@$BEAAIAAAAAAAAAAAA@@@YANXZ" = com
 
 define linkonce_odr dso_local double @"??$metres@$2UMetres@@NBEAAEAAAAAAAAAAAA@@@@YANXZ"() comdat {
 L0:
-  %t0 = load double, ptr @.str.0, align 8
+  %t0 = load double, ptr @"??__N2UMetres@@NBEAAEAAAAAAAAAAAA@@@", align 8
   ret double %t0
 }
 
@@ -228,8 +228,6 @@ L0:
 }
 
 $"??$above_one@$ADPAAAAAA@@@YAHXZ" = comdat any
-
-@.str.0 = private unnamed_addr constant [8 x i8] c"\00\00\00\00\00\00\04@", align 8
 
 $"?v@?$S@$ADPMAAAAA@@@2MB" = comdat any
 
@@ -262,6 +260,10 @@ $"?count@?$Any@$MH0A@@@2HA" = comdat any
 $"?count@?$Any@$MNBA@@@2HA" = comdat any
 
 @"?count@?$Any@$MNBA@@@2HA" = linkonce_odr dso_local global [4 x i8] c"\00\00\00\00", comdat, align 4
+
+$"??__N2UMetres@@NBEAAEAAAAAAAAAAAA@@@" = comdat any
+
+@"??__N2UMetres@@NBEAAEAAAAAAAAAAAA@@@" = linkonce_odr dso_local constant [8 x i8] c"\00\00\00\00\00\00\04@", comdat, align 8
 
 $"?v@?$S@$AEBAAAAAA@@@2MB" = comdat any
 

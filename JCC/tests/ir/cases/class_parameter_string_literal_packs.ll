@@ -12,9 +12,9 @@ L0:
 
 define linkonce_odr dso_local i32 @"??$total@$2U?$Str@$01@@3D0GB@@0A@@@@$2U?$Str@$03@@3D0GC@@0GC@@0GC@@0A@@@@$2U?$Str@$02@@3D0GD@@0GD@@0A@@@@@@YAHXZ"() comdat {
 L0:
-  %t0 = call i32 @"?size@?$Str@$01@@QEBAHXZ"(ptr @.str.0)
-  %t1 = call i32 @"?size@?$Str@$03@@QEBAHXZ"(ptr @.str.1)
-  %t2 = call i32 @"?size@?$Str@$02@@QEBAHXZ"(ptr @.str.2)
+  %t0 = call i32 @"?size@?$Str@$01@@QEBAHXZ"(ptr @"??__N2U?$Str@$01@@3D0GB@@0A@@@@@")
+  %t1 = call i32 @"?size@?$Str@$03@@QEBAHXZ"(ptr @"??__N2U?$Str@$03@@3D0GC@@0GC@@0GC@@0A@@@@@")
+  %t2 = call i32 @"?size@?$Str@$02@@QEBAHXZ"(ptr @"??__N2U?$Str@$02@@3D0GD@@0GD@@0A@@@@@")
   %t3 = add nsw i32 %t2, 0
   %t4 = add nsw i32 %t1, %t3
   %t5 = add nsw i32 %t0, %t4
@@ -60,9 +60,15 @@ L0:
 
 $"?size@?$Str@$02@@QEBAHXZ" = comdat any
 
-@.str.0 = private unnamed_addr constant [2 x i8] c"a\00", align 1
+$"??__N2U?$Str@$01@@3D0GB@@0A@@@@@" = comdat any
 
-@.str.1 = private unnamed_addr constant [4 x i8] c"bbb\00", align 1
+@"??__N2U?$Str@$01@@3D0GB@@0A@@@@@" = linkonce_odr dso_local constant [2 x i8] c"a\00", comdat, align 1
 
-@.str.2 = private unnamed_addr constant [3 x i8] c"cc\00", align 1
+$"??__N2U?$Str@$03@@3D0GC@@0GC@@0GC@@0A@@@@@" = comdat any
+
+@"??__N2U?$Str@$03@@3D0GC@@0GC@@0GC@@0A@@@@@" = linkonce_odr dso_local constant [4 x i8] c"bbb\00", comdat, align 1
+
+$"??__N2U?$Str@$02@@3D0GD@@0GD@@0A@@@@@" = comdat any
+
+@"??__N2U?$Str@$02@@3D0GD@@0GD@@0A@@@@@" = linkonce_odr dso_local constant [3 x i8] c"cc\00", comdat, align 1
 

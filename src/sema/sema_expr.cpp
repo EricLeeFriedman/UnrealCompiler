@@ -17304,6 +17304,75 @@ static bool allocates_or_calls(const Parser* p, u32 node, u32 depth) {
 // constant, "constexpr int j = i;" with "int i;": an error ([dcl.constexpr]/10, [expr.const]).
 // Only a variable of a namespace or a block (a member is told by its class), and not where it
 // depends on a template parameter.
+static bool default_leaves_uninitialized(Sema* s, u32 cls, u32 depth);
+
+// Whether default-initializing an object of `type` leaves a number or pointer of it with no value.
+static bool type_left_uninitialized(Sema* s, QualType type, u32 depth) {
+    if (type == 0 || is_unresolved(s, type) || depth > 8) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return type_left_uninitialized(s, c.a, depth + 1);
+    if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) return true;
+    return c.kind == TypeKind::Record && c.d == 0 && default_leaves_uninitialized(s, c.a, depth + 1);
+}
+
+// Whether the default constructor of the class `cls`, no template's, plainly leaves a member without a value: its body is empty and
+// neither it nor the member names one. A class this cannot tell of (a union's, one with an unnamed member) does not.
+static bool default_leaves_uninitialized(Sema* s, u32 cls, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 8 || !class_pattern(s, cls, 0, &def, &env, &why) || env != 0) return false;
+    const Decl& d = p->decls.data[def];
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || d.tok == 0 || kw_at(s, d.tok - 1) == Kw::union_) return false;
+    u32 constructor = 0;
+    bool constructs = false;
+    for (u32 m = d.first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl& member = p->decls.data[m];
+        if (member.kind == DeclKind::FunctionTemplate && member.name == kNameConstructor) return false;
+        if (member.kind != DeclKind::Function || member.name != kNameConstructor || (member.flags & kDeclHidden)) continue;
+        constructs = true;
+        u32 param = member.first_child;
+        while (param != 0 && p->decls.data[param].kind != DeclKind::Param) param = p->decls.data[param].next;
+        if (param == 0) constructor = m;
+    }
+    u32 inits = 0;
+    if (constructor != 0) {
+        const u32 body = p->decls.data[constructor].init;
+        if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) return false;
+        for (u32 n = p->nodes.data[body].first; n != 0; n = p->nodes.data[n].next) {
+            const Node& node = p->nodes.data[n];
+            if (node.kind == NodeKind::MemInit) ++inits;
+            else if (node.kind != NodeKind::Compound || node.first != 0) return false;
+        }
+    } else if (constructs || depth == 0) {
+        return false;
+    }
+    // Whether the constructor's list names `name`; a delegating one, which names the class, names everything.
+    const u32 body = constructor != 0 ? p->decls.data[constructor].init : 0;
+    for (u32 m = d.first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl& member = p->decls.data[m];
+        if (member.kind != DeclKind::Field) continue;
+        if (member.name == 0) return false;
+        if (member.init != 0) continue;
+        bool named = false;
+        for (u32 n = inits != 0 ? p->nodes.data[body].first : 0; n != 0 && !named; n = p->nodes.data[n].next) {
+            const Node& node = p->nodes.data[n];
+            named = node.kind == NodeKind::MemInit && (tok_at(s, node.tok).ident == member.name || tok_at(s, node.tok).ident == d.name);
+        }
+        if (!named && type_left_uninitialized(s, decl_type(s, m, 0), depth)) return true;
+    }
+    if (inits == 0) {
+        const BaseSpec* bases = nullptr;
+        u32 count = 0;
+        if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+        for (u32 i = 0; i < count; ++i) {
+            if (!bases[i].is_virtual && bases[i].inst == 0 && default_leaves_uninitialized(s, bases[i].decl, depth + 1)) return true;
+        }
+    }
+    return false;
+}
+
 static void check_constexpr_variable(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -17335,6 +17404,10 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         const bool record = c.kind == TypeKind::Record;
         // (Or what its default constructor allocates, "constexpr W w;".)
         const bool made_bare = record && d.init == 0 && !p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated);
+        if (made_bare && c.d == 0 && default_leaves_uninitialized(s, c.a, 0)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+            return;
+        }
         if ((may_misuse || made_bare) && !(record && decl_value_any(s, decl, 0, &kept, &unkept)) && misuses_heap(s, d.init, record ? canonical(s, type) & ~kQualMask : 0, Env{0, decl})) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         }

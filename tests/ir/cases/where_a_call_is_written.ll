@@ -22,8 +22,8 @@ L0:
   %v22 = alloca ptr, align 8
   %v23 = alloca ptr, align 8
   %v24 = alloca i32, align 4
-  store ptr @.str.1, ptr %v22, align 8
-  store ptr @.str.2, ptr %v23, align 8
+  store ptr @.str.0, ptr %v22, align 8
+  store ptr @.str.0, ptr %v23, align 8
   store i32 0, ptr %v24, align 4
   br label %L1
 L1:
@@ -164,11 +164,5 @@ $"??0Rec@@QEAA@PEBDH@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
 
-@.str.1 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
-
-@.str.2 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
-
-@.str.3 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
-
-@"static.27.0" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.3, [8 x i8] c"\07\00\00\00\00\00\00\00" }>, align 8
+@"static.27.0" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\07\00\00\00\00\00\00\00" }>, align 8
 

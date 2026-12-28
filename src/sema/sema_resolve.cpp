@@ -2033,7 +2033,8 @@ void skip_declarator_id(Reader* r) {
                     const PpToken& x = tok_at(s, sub.pos);
                     Kw xk = kw_of(x);
                     u32 cls_end = 0;
-                    if (x.kind == Tok::Star || x.kind == Tok::Amp || x.kind == Tok::AmpAmp || xk == Kw::const_ || xk == Kw::volatile_) {
+                    if (x.kind == Tok::Star || x.kind == Tok::Amp || x.kind == Tok::AmpAmp || xk == Kw::const_ || xk == Kw::volatile_ || xk == Kw::restrict_ || xk == Kw::unaligned ||
+                        xk == Kw::ptr32 || xk == Kw::ptr64) {
                         ++sub.pos;
                     } else if ((x.kind == Tok::Identifier || x.kind == Tok::ColonColon) && member_pointer_at(&sub, &cls_end, &sub.pos)) {
                         continue;  // ("operator int A::*()")
@@ -3321,7 +3322,7 @@ static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) 
         }
         default: break;
     }
-    if (d.kind == DeclKind::Function && result != 0 && is_unresolved(s, result)) {
+    if (d.kind == DeclKind::Function && result != 0 && is_unresolved(s, result) && decl != s->undeduced_fn) {
         // "auto f() { return x; }" and "decltype(auto) f() { ... }": what the body returns.
         const Type ft = type_of(s, result);
         Type returned = ft.kind == TypeKind::Function && ft.a != 0 ? type_of(s, ft.a) : Type{};
@@ -3408,5 +3409,13 @@ QualType decl_type_written(Sema* s, u32 decl) {
 QualType sema_decl_type(Sema* s, u32 decl) { return decl_type(s, decl, 0); }
 
 QualType decl_type_fresh(Sema* s, u32 decl, u32 inst) { return read_decl_type(s, decl, inst, true); }
+
+QualType function_type_declared(Sema* s, u32 fn) {
+    const u32 around = s->undeduced_fn;
+    s->undeduced_fn = fn;
+    const QualType type = read_decl_type(s, fn, 0, true);
+    s->undeduced_fn = around;
+    return type;
+}
 
 }  // namespace uc

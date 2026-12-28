@@ -70,121 +70,121 @@ L0:
   %t2 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m2, ptr @.str.0, i32 0)
   %t3 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %m1, i32 0, ptr %m2)
   %t4 = getelementptr inbounds i8, ptr %m1, i64 8
-  %t5 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m3, ptr @.str.1, i32 1)
+  %t5 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m3, ptr @.str.0, i32 1)
   %t6 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t4, i32 1, ptr %m3)
   %t7 = getelementptr inbounds i8, ptr %m1, i64 16
-  %t8 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m4, ptr @.str.2, i32 2)
+  %t8 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m4, ptr @.str.0, i32 2)
   %t9 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t7, i32 2, ptr %m4)
   %t10 = getelementptr inbounds i8, ptr %m1, i64 24
-  %t11 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m5, ptr @.str.3, i32 0)
+  %t11 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m5, ptr @.str.0, i32 0)
   %t12 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t10, i32 3, ptr %m5)
   %t13 = getelementptr inbounds i8, ptr %m1, i64 32
-  %t14 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m6, ptr @.str.4, i32 1)
+  %t14 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m6, ptr @.str.0, i32 1)
   %t15 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t13, i32 4, ptr %m6)
   %t16 = getelementptr inbounds i8, ptr %m1, i64 40
-  %t17 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m7, ptr @.str.5, i32 2)
+  %t17 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m7, ptr @.str.0, i32 2)
   %t18 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t16, i32 5, ptr %m7)
   %t19 = getelementptr inbounds i8, ptr %m1, i64 48
-  %t20 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m8, ptr @.str.6, i32 0)
+  %t20 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m8, ptr @.str.0, i32 0)
   %t21 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t19, i32 6, ptr %m8)
   %t22 = getelementptr inbounds i8, ptr %m1, i64 56
-  %t23 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m9, ptr @.str.7, i32 1)
+  %t23 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m9, ptr @.str.0, i32 1)
   %t24 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t22, i32 7, ptr %m9)
   %t25 = getelementptr inbounds i8, ptr %m1, i64 64
-  %t26 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m10, ptr @.str.8, i32 2)
+  %t26 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m10, ptr @.str.0, i32 2)
   %t27 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t25, i32 8, ptr %m10)
   %t28 = getelementptr inbounds i8, ptr %m1, i64 72
-  %t29 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m11, ptr @.str.9, i32 0)
+  %t29 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m11, ptr @.str.0, i32 0)
   %t30 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t28, i32 9, ptr %m11)
   %t31 = getelementptr inbounds i8, ptr %m1, i64 80
-  %t32 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m12, ptr @.str.10, i32 1)
+  %t32 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m12, ptr @.str.0, i32 1)
   %t33 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t31, i32 10, ptr %m12)
   %t34 = getelementptr inbounds i8, ptr %m1, i64 88
-  %t35 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m13, ptr @.str.11, i32 2)
+  %t35 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m13, ptr @.str.0, i32 2)
   %t36 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t34, i32 11, ptr %m13)
   %t37 = getelementptr inbounds i8, ptr %m1, i64 96
-  %t38 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m14, ptr @.str.12, i32 0)
+  %t38 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m14, ptr @.str.0, i32 0)
   %t39 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t37, i32 12, ptr %m14)
   %t40 = getelementptr inbounds i8, ptr %m1, i64 104
-  %t41 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m15, ptr @.str.13, i32 1)
+  %t41 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m15, ptr @.str.0, i32 1)
   %t42 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t40, i32 13, ptr %m15)
   %t43 = getelementptr inbounds i8, ptr %m1, i64 112
-  %t44 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m16, ptr @.str.14, i32 2)
+  %t44 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m16, ptr @.str.0, i32 2)
   %t45 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t43, i32 14, ptr %m16)
   %t46 = getelementptr inbounds i8, ptr %m1, i64 120
-  %t47 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m17, ptr @.str.15, i32 0)
+  %t47 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m17, ptr @.str.0, i32 0)
   %t48 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t46, i32 15, ptr %m17)
   %t49 = getelementptr inbounds i8, ptr %m1, i64 128
-  %t50 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m18, ptr @.str.16, i32 1)
+  %t50 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m18, ptr @.str.0, i32 1)
   %t51 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t49, i32 16, ptr %m18)
   %t52 = getelementptr inbounds i8, ptr %m1, i64 136
-  %t53 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m19, ptr @.str.17, i32 2)
+  %t53 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m19, ptr @.str.0, i32 2)
   %t54 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t52, i32 17, ptr %m19)
   %t55 = getelementptr inbounds i8, ptr %m1, i64 144
-  %t56 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m20, ptr @.str.18, i32 0)
+  %t56 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m20, ptr @.str.0, i32 0)
   %t57 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t55, i32 18, ptr %m20)
   %t58 = getelementptr inbounds i8, ptr %m1, i64 152
-  %t59 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m21, ptr @.str.19, i32 1)
+  %t59 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m21, ptr @.str.0, i32 1)
   %t60 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t58, i32 19, ptr %m21)
   %t61 = getelementptr inbounds i8, ptr %m1, i64 160
-  %t62 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m22, ptr @.str.20, i32 2)
+  %t62 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m22, ptr @.str.0, i32 2)
   %t63 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t61, i32 20, ptr %m22)
   %t64 = getelementptr inbounds i8, ptr %m1, i64 168
-  %t65 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m23, ptr @.str.21, i32 0)
+  %t65 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m23, ptr @.str.0, i32 0)
   %t66 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t64, i32 21, ptr %m23)
   %t67 = getelementptr inbounds i8, ptr %m1, i64 176
-  %t68 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m24, ptr @.str.22, i32 1)
+  %t68 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m24, ptr @.str.0, i32 1)
   %t69 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t67, i32 22, ptr %m24)
   %t70 = getelementptr inbounds i8, ptr %m1, i64 184
-  %t71 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m25, ptr @.str.23, i32 2)
+  %t71 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m25, ptr @.str.0, i32 2)
   %t72 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t70, i32 23, ptr %m25)
   %t73 = getelementptr inbounds i8, ptr %m1, i64 192
-  %t74 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m26, ptr @.str.24, i32 0)
+  %t74 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m26, ptr @.str.0, i32 0)
   %t75 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t73, i32 24, ptr %m26)
   %t76 = getelementptr inbounds i8, ptr %m1, i64 200
-  %t77 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m27, ptr @.str.25, i32 1)
+  %t77 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m27, ptr @.str.0, i32 1)
   %t78 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t76, i32 25, ptr %m27)
   %t79 = getelementptr inbounds i8, ptr %m1, i64 208
-  %t80 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m28, ptr @.str.26, i32 2)
+  %t80 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m28, ptr @.str.0, i32 2)
   %t81 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t79, i32 26, ptr %m28)
   %t82 = getelementptr inbounds i8, ptr %m1, i64 216
-  %t83 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m29, ptr @.str.27, i32 0)
+  %t83 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m29, ptr @.str.0, i32 0)
   %t84 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t82, i32 27, ptr %m29)
   %t85 = getelementptr inbounds i8, ptr %m1, i64 224
-  %t86 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m30, ptr @.str.28, i32 1)
+  %t86 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m30, ptr @.str.0, i32 1)
   %t87 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t85, i32 28, ptr %m30)
   %t88 = getelementptr inbounds i8, ptr %m1, i64 232
-  %t89 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m31, ptr @.str.29, i32 2)
+  %t89 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m31, ptr @.str.0, i32 2)
   %t90 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t88, i32 29, ptr %m31)
   %t91 = getelementptr inbounds i8, ptr %m1, i64 240
-  %t92 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m32, ptr @.str.30, i32 0)
+  %t92 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m32, ptr @.str.0, i32 0)
   %t93 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t91, i32 30, ptr %m32)
   %t94 = getelementptr inbounds i8, ptr %m1, i64 248
-  %t95 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m33, ptr @.str.31, i32 1)
+  %t95 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m33, ptr @.str.0, i32 1)
   %t96 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t94, i32 31, ptr %m33)
   %t97 = getelementptr inbounds i8, ptr %m1, i64 256
-  %t98 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m34, ptr @.str.32, i32 2)
+  %t98 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m34, ptr @.str.0, i32 2)
   %t99 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t97, i32 32, ptr %m34)
   %t100 = getelementptr inbounds i8, ptr %m1, i64 264
-  %t101 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m35, ptr @.str.33, i32 0)
+  %t101 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m35, ptr @.str.0, i32 0)
   %t102 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t100, i32 33, ptr %m35)
   %t103 = getelementptr inbounds i8, ptr %m1, i64 272
-  %t104 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m36, ptr @.str.34, i32 1)
+  %t104 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m36, ptr @.str.0, i32 1)
   %t105 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t103, i32 34, ptr %m36)
   %t106 = getelementptr inbounds i8, ptr %m1, i64 280
-  %t107 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m37, ptr @.str.35, i32 2)
+  %t107 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m37, ptr @.str.0, i32 2)
   %t108 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t106, i32 35, ptr %m37)
   %t109 = getelementptr inbounds i8, ptr %m1, i64 288
-  %t110 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m38, ptr @.str.36, i32 0)
+  %t110 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m38, ptr @.str.0, i32 0)
   %t111 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t109, i32 36, ptr %m38)
   %t112 = getelementptr inbounds i8, ptr %m1, i64 296
-  %t113 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m39, ptr @.str.37, i32 1)
+  %t113 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m39, ptr @.str.0, i32 1)
   %t114 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t112, i32 37, ptr %m39)
   %t115 = getelementptr inbounds i8, ptr %m1, i64 304
-  %t116 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m40, ptr @.str.38, i32 2)
+  %t116 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m40, ptr @.str.0, i32 2)
   %t117 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t115, i32 38, ptr %m40)
   %t118 = getelementptr inbounds i8, ptr %m1, i64 312
-  %t119 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m41, ptr @.str.39, i32 0)
+  %t119 = call ptr @"??0Label@@QEAA@PEBDH@Z"(ptr %m41, ptr @.str.0, i32 0)
   %t120 = call ptr @"??0Pair@@QEAA@HAEBULabel@@@Z"(ptr %t118, i32 39, ptr %m41)
   store ptr %m1, ptr %m0, align 8
   %t121 = getelementptr inbounds i8, ptr %m0, i64 8
@@ -386,84 +386,6 @@ L0:
 $"?end@?$initializer_list@UPair@@@std@@QEBAPEBUPair@@XZ" = comdat any
 
 @.str.0 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.1 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.2 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.3 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.4 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.5 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.6 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.7 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.8 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.9 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.10 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.11 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.12 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.13 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.14 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.15 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.16 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.17 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.18 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.19 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.20 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.21 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.22 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.23 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.24 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.25 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.26 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.27 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.28 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.29 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.30 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.31 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.32 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.33 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.34 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.35 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.36 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.37 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.38 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.39 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

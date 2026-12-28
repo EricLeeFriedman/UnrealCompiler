@@ -84,7 +84,7 @@ L21:
   %t25 = invoke ptr @"??0H@@QEAA@H@Z"(ptr %t24, i32 4)
           to label %L22 unwind label %L8
 L22:
-  %t26 = invoke i32 (ptr, ...) @"printf"(ptr @.str.2)
+  %t26 = invoke i32 (ptr, ...) @"printf"(ptr @.str.0)
           to label %L23 unwind label %L8
 L23:
   %t27 = getelementptr inbounds i8, ptr %v55, i64 32
@@ -98,7 +98,7 @@ L8:
 L10:
   %cp10 = catchpad within %cs8 [ptr @"??_R0H@8", i32 0, ptr %v56]
   %t28 = load i32, ptr %v56, align 4
-  %t29 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t28) [ "funclet"(token %cp10) ]
+  %t29 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t28) [ "funclet"(token %cp10) ]
   catchret from %cp10 to label %L9
 L9:
   call void @llvm.memset.p0.i64(ptr align 8 %v57, i8 0, i64 48, i1 false)
@@ -131,7 +131,7 @@ L27:
   %t42 = invoke ptr @"??0H@@QEAA@H@Z"(ptr %t41, i32 5)
           to label %L28 unwind label %L11
 L28:
-  %t43 = invoke i32 (ptr, ...) @"printf"(ptr @.str.4)
+  %t43 = invoke i32 (ptr, ...) @"printf"(ptr @.str.0)
           to label %L29 unwind label %L11
 L29:
   %t44 = getelementptr inbounds i8, ptr %v57, i64 40
@@ -147,10 +147,10 @@ L11:
 L13:
   %cp13 = catchpad within %cs11 [ptr @"??_R0H@8", i32 0, ptr %v58]
   %t46 = load i32, ptr %v58, align 4
-  %t47 = call i32 (ptr, ...) @"printf"(ptr @.str.5, i32 %t46) [ "funclet"(token %cp13) ]
+  %t47 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t46) [ "funclet"(token %cp13) ]
   catchret from %cp13 to label %L12
 L12:
-  %t48 = call i32 (ptr, ...) @"printf"(ptr @.str.6)
+  %t48 = call i32 (ptr, ...) @"printf"(ptr @.str.2)
   br label %L3
 L3:
   %t49 = load i32, ptr @"?bad@@3HA", align 4
@@ -183,7 +183,7 @@ L1:
   unreachable
 L2:
   %t7 = load i32, ptr %v34, align 4
-  %t8 = call i32 (ptr, ...) @"printf"(ptr @.str.7, i32 %t7)
+  %t8 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t7)
   %t9 = load ptr, ptr %this.addr, align 8
   ret ptr %t9
 }
@@ -196,7 +196,7 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = call i32 (ptr, ...) @"printf"(ptr @.str.8, i32 %t1)
+  %t2 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t1)
   br label %L1
 L1:
   %t3 = load ptr, ptr %this.addr, align 8
@@ -213,19 +213,11 @@ declare void @_CxxThrowException(ptr, ptr)
 
 @.str.1 = private unnamed_addr constant [5 x i8] c"c%d \00", align 1
 
-@.str.2 = private unnamed_addr constant [4 x i8] c"ok \00", align 1
+@.str.2 = private unnamed_addr constant [2 x i8] c"\0A\00", align 1
 
-@.str.3 = private unnamed_addr constant [5 x i8] c"c%d \00", align 1
+@.str.3 = private unnamed_addr constant [5 x i8] c"H%d \00", align 1
 
-@.str.4 = private unnamed_addr constant [4 x i8] c"ok \00", align 1
-
-@.str.5 = private unnamed_addr constant [5 x i8] c"c%d \00", align 1
-
-@.str.6 = private unnamed_addr constant [2 x i8] c"\0A\00", align 1
-
-@.str.7 = private unnamed_addr constant [5 x i8] c"H%d \00", align 1
-
-@.str.8 = private unnamed_addr constant [6 x i8] c"~H%d \00", align 1
+@.str.4 = private unnamed_addr constant [6 x i8] c"~H%d \00", align 1
 
 @"??_7type_info@@6B@" = external constant ptr
 

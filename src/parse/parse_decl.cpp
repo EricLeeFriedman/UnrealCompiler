@@ -3,8 +3,6 @@
 
 namespace uc {
 
-namespace {
-
 bool is_builtin_type(Kw k) {
     switch (k) {
         case Kw::void_: case Kw::bool_: case Kw::char_: case Kw::char8_t_: case Kw::char16_t_: case Kw::char32_t_:
@@ -14,6 +12,8 @@ bool is_builtin_type(Kw k) {
         default: return false;
     }
 }
+
+namespace {
 
 bool is_qualifier(Kw k) {
     switch (k) {
@@ -2853,6 +2853,16 @@ static bool semicolon_missing_after(Parser* p, u32 body_close) {
     return false;
 }
 
+// Whether the token is a specifier that says nothing of the type.
+static bool is_bare_specifier(const PpToken& t) {
+    if (t.kind != Tok::Identifier || t.reserved == 0) return false;
+    switch (kw_of(t)) {
+        case Kw::static_: case Kw::extern_: case Kw::inline_: case Kw::friend_: case Kw::constexpr_: case Kw::virtual_: case Kw::explicit_:
+        case Kw::typedef_: case Kw::mutable_: case Kw::thread_local_: case Kw::const_: case Kw::volatile_: return true;
+        default: return false;
+    }
+}
+
 bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
     ds->first_tok = p->pos;
     u32 body_close = 0;  // the "}" of a class or enum defined here
@@ -2889,6 +2899,10 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         if (bad) fail(p, "an attribute list cannot appear here");
     }
     for (;;) {
+        // ("static [[x]] int", "friend [[x]] void": between a specifier and the type clang allows no "[[ ]]".)
+        if (p->tentative == 0 && !ds->has_type && ds->tag_decl == 0 && at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare && p->pos > ds->first_tok && is_bare_specifier(p->toks.data[p->pos - 1])) {
+            fail(p, "an attribute list cannot appear here");
+        }
         if (skip_attributes(p)) continue;
         const PpToken& t = cur(p);
         if (t.kind != Tok::ColonColon && t.kind != Tok::Identifier) break;

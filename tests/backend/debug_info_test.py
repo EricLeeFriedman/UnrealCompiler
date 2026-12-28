@@ -13,6 +13,7 @@ import concurrent.futures
 import os
 import pathlib
 import re
+import struct
 import subprocess
 import sys
 
@@ -291,6 +292,71 @@ def early(frontend, backend, work):
     return None if {3, 6, 8, 9} <= set(asked) else f"has only the lines {asked}"
 
 
+IN_A_ROW = """\
+int ask(int);
+static inline bool step(int i, int n) {
+    bool found = false;
+    int seen = n;
+    if (ask(i)) {
+        found = true;
+        seen = i;
+    } else if (ask(i + 1)) {
+        seen = 3;
+        found = true;
+    } else if (ask(i + 2)) {
+        found = false;
+    }
+    bool also = found;
+    int before = seen;
+    return also;
+}
+bool all(int n) {
+    bool fine = true;
+""" + "".join(f"    fine = fine && step({i}, n);\n" for i in range(60)) + """\
+    return fine;
+}
+"""
+
+
+def in_a_row(frontend, backend, work):
+    """What is wrong with a row of tests that each go on to the next, or None: what is said of the variables of those the optimizer takes away
+    is once said to be unknown after them, not once for each way through all of them, which are more than any memory holds."""
+    modules.module_of(frontend, work, "in_a_row", IN_A_ROW)
+    ran = subprocess.run([backend, "compile", "--opt", str(work / "in_a_row.ll"), "-o", str(work / "in_a_row.obj")], timeout=60, capture_output=True, text=True)
+    return f"exit status {ran.returncode}: {ran.stderr.strip()[:300]}" if ran.returncode else None
+
+
+FOLDED = """\
+static const float table[] = {0.5f, 1.5f, 2.5f};
+float taken(float x) { return table[0] * x + table[2]; }
+"""
+
+
+def empty(frontend, backend, work):
+    """What is wrong with the symbols of a module whose one variable the optimizer takes away, or None: a subsection with nothing in it, for
+    which link.exe leaves out the debug information of the whole object (LNK4209)."""
+    modules.module_of(frontend, work, "folded", FOLDED)
+    ran = subprocess.run([backend, "compile", "--opt", str(work / "folded.ll"), "-o", str(work / "folded.obj")], timeout=60, capture_output=True, text=True)
+    if ran.returncode:
+        return f"exit status {ran.returncode}: {ran.stderr.strip()[:300]}"
+    data = (work / "folded.obj").read_bytes()
+    count, optional = struct.unpack_from("<H", data, 2)[0], struct.unpack_from("<H", data, 16)[0]
+    seen = 0
+    for i in range(count):
+        header = 20 + optional + 40 * i
+        size, at = struct.unpack_from("<II", data, header + 16)
+        if data[header:header + 8] != b".debug$S":
+            continue
+        place = 4
+        while place < size:
+            kind, length = struct.unpack_from("<II", data, at + place)
+            seen += 1
+            if not length:
+                return f"an empty subsection of kind {kind:#x}"
+            place += 8 + (length + 3) // 4 * 4
+    return None if seen else "no symbols"
+
+
 INLINED = """\
 int g(int);
 struct Pair {
@@ -392,6 +458,7 @@ def main():
                         ("constants", constants(frontend, backend, work)), ("loops", loops(frontend, backend, work)), ("a turned loop", turned(frontend, backend, work)),
                         ("a compare made again", compared(frontend, backend, work)),
                         ("early returns", early(frontend, backend, work)),
+                        ("tests in a row", in_a_row(frontend, backend, work)), ("a variable taken away", empty(frontend, backend, work)),
                         ("a call at the end", last_call(frontend, backend, work)),
                         ("inlined calls", inlined(frontend, backend, work))):
         if wrong:

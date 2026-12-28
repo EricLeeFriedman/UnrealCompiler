@@ -1,0 +1,20 @@
+class H { public: static long volatile id; static long both; static const int in_class = 4; long next() { return id + both + in_class; } };
+__declspec(selectany) long volatile H::id = 1;
+long __declspec(selectany) H::both = 2;
+const int H::in_class;
+struct Of { int v; Of(int x) : v(x) {} static Of made; };
+__declspec(selectany) Of Of::made(5);
+struct Node { int v; };
+typedef int (*F)(int);
+char* _Nullable text = nullptr;
+struct S { F _Nullable alloc; int Node::* _Nonnull member; Node* _Nullable next; };
+int twice(int x) { return x * 2; }
+static int read(void* _Nullable p, int* _Nonnull q, F _Null_unspecified f, const Node* _Nullable* _Nonnull n) { return (p == nullptr) + f(*q) + (*n)->v; }
+int run() {
+    H h;
+    S s{twice, &Node::v, nullptr};
+    int seven = 7;
+    Node node{3};
+    const Node* at = &node;
+    return (int)h.next() + Of::made.v + read(text, &seven, s.alloc, &at) + node.*s.member + (s.next == nullptr);
+}

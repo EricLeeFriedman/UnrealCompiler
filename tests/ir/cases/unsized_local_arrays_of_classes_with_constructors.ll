@@ -307,13 +307,11 @@ $"??0Name@@QEAA@H@Z" = comdat any
 
 @.str.5 = private unnamed_addr constant [2 x i8] c"e\00", align 1
 
-@.str.6 = private unnamed_addr constant [2 x i8] c"x\00", align 1
+@.str.6 = private unnamed_addr constant [3 x i8] c"yy\00", align 1
 
-@.str.7 = private unnamed_addr constant [3 x i8] c"yy\00", align 1
+@.str.7 = private unnamed_addr constant [4 x i8] c"zzz\00", align 1
 
-@.str.8 = private unnamed_addr constant [4 x i8] c"zzz\00", align 1
-
-@"static.62.0" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.6, [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.7, [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @.str.8, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
+@"static.62.0" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.6, [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @.str.7, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

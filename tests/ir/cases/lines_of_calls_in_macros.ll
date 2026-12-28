@@ -148,15 +148,13 @@ $"?m@?$S@H@@QEBAHH@Z" = comdat any
 
 @.str.1 = private unnamed_addr constant [10 x i8] c"int run()\00", align 1
 
-@.str.2 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
-
-@.str.3 = private unnamed_addr constant [33 x i8] c"int S<int>::m(T) const [T = int]\00", align 1
+@.str.2 = private unnamed_addr constant [33 x i8] c"int S<int>::m(T) const [T = int]\00", align 1
 
 @.const.0 = private unnamed_addr constant [8 x i8] c"\1E\00\00\00\1F\00\00\00", align 4
 
 @.srcloc.1 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.0, ptr @.str.1, i32 34, i32 35 }
 
-@.srcloc.2 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.2, ptr @.str.3, i32 11, i32 55 }
+@.srcloc.2 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.0, ptr @.str.2, i32 11, i32 55 }
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

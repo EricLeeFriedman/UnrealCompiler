@@ -212,7 +212,7 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
 enum : u32 { kDeduceAddress = 0xFFFFFFFFu };
 // The most arguments a call or an initializer may have and still be resolved.
 enum : u32 { kMaxListElems = 64 };  // of a list in braces given as an argument, the most initializers whose types are recorded (Expr::list_elems)
-enum : u32 { kMaxCallArgs = 96 };
+enum : u32 { kMaxCallArgs = 256 };
 enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as deep as a body is typed
 // Which of two function templates is the more specialized for a call with `argc` arguments, by
 // whether each one's parameter types can be deduced from the other's: -1 if `a` is, 1 if `b`
@@ -568,6 +568,8 @@ bool template_args_invalid(Sema* s, u32 less, Env env);
 
 // Reports Parser::static_asserts[index] where it is false with the arguments of the instance `env` is in.
 void check_instance_assert(Sema* s, u32 index, Env env);
+// What the default arguments a call of instance `inst` of `fn` with `argc` arguments uses name must be there.
+void check_used_defaults(Sema* s, u32 fn, u32 inst, u32 argc);
 // The declaration and class instance a name node names, as a constant expression reads it.
 bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst);
 u32 init_capture_source(const Parser* p, u32 decl);
@@ -1012,6 +1014,8 @@ int nested_requirement_holds(Sema* s, u32 node, Env env);
 // A declaration's type read now, not remembered: for one whose type depends on what is bound
 // for this reading (a lambda's "auto" parameters, through Sema::pack_subs).
 QualType decl_type_fresh(Sema* s, u32 decl, u32 inst);
+// The type of function `fn`, whose result is "auto" where it is written so and not what the body returns.
+QualType function_type_declared(Sema* s, u32 fn);
 // The type of local variable `decl` of a lambda with "auto" parameters, for the call the typer
 // is bound to, where its declaration names them ("decltype(Values)..."); 0 where it does not.
 QualType body_lambda_local_type(Typer* t, u32 decl);
@@ -1036,16 +1040,15 @@ u32 operator_name_at(Sema* s, u32 tok);
 // "__FUNCTION__", "__func__" or "L__FUNCTION__", token `tok` of the literal at `node`: the name it is, on `arena`; empty if
 // it has no type here.
 Str body_function_name(Typer* t, u32 node, u32 tok, Arena* arena);
-// "__PRETTY_FUNCTION__" in function `fn` of instance `inst`, as clang spells it; empty where not followed.
-Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena);
+// "__PRETTY_FUNCTION__" in function `fn` of instance `inst`, as clang spells it, or "__FUNCSIG__" (`signature`); empty where
+// not followed.
+Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature = false);
 // And in the body of the lambda `t` is in; empty where it is not composed.
-Str lambda_pretty_function_text(Typer* t, Arena* arena);
+Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature = false);
 // And at token `tok`, in what is run at compile time in `env`: of the lambda it is written in, or of the function.
 Str evaluated_function_text(Sema* s, const Node& n, Env env, Arena* arena);
-// __FUNCSIG__ as cl.exe writes it (sema_print.cpp); empty where it is not followed.
-Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena);
-// __FUNCTION__ as cl.exe writes it: the signature's name alone, without a function template's
-// arguments. Empty where cl_function_signature is, too.
+// __FUNCTION__ as cl.exe writes it (sema_print.cpp): the name with its scopes, without a function
+// template's arguments. Empty where it is not followed.
 Str cl_function_full_name(Sema* s, u32 fn, u32 inst, Arena* arena);
 // A requires-expression in the body of function env.of (in instance env.inst), as that body's
 // typer judges it: 1 it holds, 0 it does not, -1 not decided.
@@ -1493,12 +1496,12 @@ enum class Overload : u8 {
 // Instances of templates that need one another, "A<I>" its "A<I - 1>": a type, a class's bases or layout, or a constant of one worked
 // out for another's. False, and reported, where they go too deep, which is most often without end; else instance_end follows.
 // (clang's limit is 1024 instances. One may count here for its type, its layout and a constant. And of the stack, where the
-// compiler has 64 megabytes, build.py's BIG_STACK.)
+// compiler has 160 megabytes, build.py's BIG_STACK: a frame with arguments has room for kMaxCallArgs of them.)
 enum : u32 { kMaxNestedInstances = 4096 };
 enum : u32 { kMostLevels = 1100 };         // of bases or of members in members, one class in the next, and of the walks through them
 enum : u32 { kMostChainedBodies = 1024 };  // and of function bodies, checked one after another, each asking for the next
-// (Under AddressSanitizer each frame is several times its size, and the tests' compiler has 240.)
-enum : u64 { kInstanceStackBytes = u64{UC_ASAN ? 224 : 56} << 20 };
+// (Under AddressSanitizer each frame is several times its size, and the tests' compiler has 600.)
+enum : u64 { kInstanceStackBytes = u64{UC_ASAN ? 560 : 140} << 20 };
 bool instance_begin(Sema* s, u32 decl);
 void instance_too_deep(Sema* s, u32 decl);  // reports it
 inline void instance_end(Sema* s) { --s->instances_nested; }

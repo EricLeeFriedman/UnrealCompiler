@@ -5,22 +5,22 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %v94 = alloca i32, align 4
   %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 1, i32 3, i32 4, i32 3)
-  %t1 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 6, i32 7, i32 3, i32 4)
-  %t2 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 1, i32 3, i32 1, i32 4)
-  %t3 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 3, i32 1, i32 8)
-  %t4 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 3, i32 1, i32 1)
-  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.5, i32 4, i32 5, i32 9, i32 0)
-  %t6 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 1, i32 3, i32 1)
-  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.7, i32 1, i32 4, i32 3)
-  %t8 = call i32 (ptr, ...) @"printf"(ptr @.str.8, i32 2, i32 1)
+  %t1 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 6, i32 7, i32 3, i32 4)
+  %t2 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 1, i32 3, i32 1, i32 4)
+  %t3 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 3, i32 1, i32 8)
+  %t4 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 3, i32 1, i32 1)
+  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 4, i32 5, i32 9, i32 0)
+  %t6 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 1, i32 3, i32 1)
+  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 1, i32 4, i32 3)
+  %t8 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 2, i32 1)
   %t9 = call i32 @"??$number@$M_J01@@YAHPEAU?$Num@$M_J01@@@Z"(ptr null)
   %t10 = call i32 @"??$number@$MJ01@@YAHPEAU?$Num@$MJ01@@@Z"(ptr null)
   %t11 = call i32 @"??$number@$MH01@@YAHPEAU?$Num@$MH01@@@Z"(ptr null)
-  %t12 = call i32 (ptr, ...) @"printf"(ptr @.str.9, i32 %t11, i32 %t10, i32 %t9)
-  %t13 = call i32 (ptr, ...) @"printf"(ptr @.str.10, i32 1, i32 2, i32 32, i32 32)
+  %t12 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t11, i32 %t10, i32 %t9)
+  %t13 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 1, i32 2, i32 32, i32 32)
   %t14 = call i32 @"??$sizes@$M_J01$MF01@@YAHXZ"()
   %t15 = call i32 @"??$sizes@$MD01$MH01$M_J02@@YAHXZ"()
-  %t16 = call i32 (ptr, ...) @"printf"(ptr @.str.11, i32 %t15, i32 %t14)
+  %t16 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t15, i32 %t14)
   ret i32 0
 }
 
@@ -111,27 +111,9 @@ $"??$sizes@$MD01$MH01$M_J02@@YAHXZ" = comdat any
 
 @.str.0 = private unnamed_addr constant [13 x i8] c"%d %d %d %d\0A\00", align 1
 
-@.str.1 = private unnamed_addr constant [13 x i8] c"%d %d %d %d\0A\00", align 1
+@.str.1 = private unnamed_addr constant [10 x i8] c"%d %d %d\0A\00", align 1
 
-@.str.2 = private unnamed_addr constant [13 x i8] c"%d %d %d %d\0A\00", align 1
-
-@.str.3 = private unnamed_addr constant [10 x i8] c"%d %d %d\0A\00", align 1
-
-@.str.4 = private unnamed_addr constant [10 x i8] c"%d %d %d\0A\00", align 1
-
-@.str.5 = private unnamed_addr constant [13 x i8] c"%d %d %d %d\0A\00", align 1
-
-@.str.6 = private unnamed_addr constant [10 x i8] c"%d %d %d\0A\00", align 1
-
-@.str.7 = private unnamed_addr constant [10 x i8] c"%d %d %d\0A\00", align 1
-
-@.str.8 = private unnamed_addr constant [7 x i8] c"%d %d\0A\00", align 1
-
-@.str.9 = private unnamed_addr constant [10 x i8] c"%d %d %d\0A\00", align 1
-
-@.str.10 = private unnamed_addr constant [13 x i8] c"%d %d %d %d\0A\00", align 1
-
-@.str.11 = private unnamed_addr constant [7 x i8] c"%d %d\0A\00", align 1
+@.str.2 = private unnamed_addr constant [7 x i8] c"%d %d\0A\00", align 1
 
 declare dso_local i32 @"printf"(ptr, ...)
 

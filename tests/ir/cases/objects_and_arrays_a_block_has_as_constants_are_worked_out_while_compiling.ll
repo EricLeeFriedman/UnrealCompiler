@@ -63,7 +63,7 @@ L1:
 L2:
   br label %L3
 L3:
-  %t5 = phi ptr [ @.str.1, %L1 ], [ @.str.2, %L2 ]
+  %t5 = phi ptr [ @.str.0, %L1 ], [ @.str.1, %L2 ]
   store ptr %t5, ptr %v66, align 8
   store i32 1, ptr %v67, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v68, ptr align 4 @.const.7, i64 16, i1 false)
@@ -101,7 +101,7 @@ L3:
   %t30 = trunc i8 %t29 to i1
   %t31 = zext i1 %t30 to i32
   %t32 = load i32, ptr %v55, align 4
-  %t33 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t32, i32 %t31, i32 %t27, i32 %t26, i32 %t22, i32 %t21, i32 %t17, i32 %t16, i32 %t12, i32 %t11)
+  %t33 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t32, i32 %t31, i32 %t27, i32 %t26, i32 %t22, i32 %t21, i32 %t17, i32 %t16, i32 %t12, i32 %t11)
   %t34 = load i32, ptr %v63, align 4
   %t35 = getelementptr inbounds i8, ptr %v62, i64 8
   %t36 = load i32, ptr %t35, align 4
@@ -122,7 +122,7 @@ L3:
   %t51 = mul i64 %t50, 4
   %t52 = getelementptr inbounds i8, ptr %v60, i64 %t51
   %t53 = load i32, ptr %t52, align 4
-  %t54 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t53, i32 %t49, i32 %t45, i32 %t41, i32 %t37, i32 %t36, i32 %t34)
+  %t54 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t53, i32 %t49, i32 %t45, i32 %t41, i32 %t37, i32 %t36, i32 %t34)
   %t55 = sext i32 1 to i64
   %t56 = mul i64 %t55, 8
   %t57 = getelementptr inbounds i8, ptr %v68, i64 %t56
@@ -139,7 +139,7 @@ L3:
   %t68 = zext i1 %t67 to i32
   %t69 = getelementptr inbounds i8, ptr %v63, i64 8
   %t70 = load i32, ptr %t69, align 4
-  %t71 = call i32 (ptr, ...) @"printf"(ptr @.str.5, i32 %t70, i32 %t68, ptr %t65, ptr %t64, i32 %t63, i32 %t62, i32 %t58)
+  %t71 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t70, i32 %t68, ptr %t65, ptr %t64, i32 %t63, i32 %t62, i32 %t58)
   %t72 = call ptr @"??0D@@QEAA@H@Z"(ptr %m2, i32 1)
   %t73 = load i32, ptr %m2, align 4
   %t74 = call i32 @"??$tm@UD@@@@YAHUD@@@Z"(i32 %t73)
@@ -166,7 +166,7 @@ L3:
   %t95 = load i32, ptr %v71, align 4
   %t96 = load i32, ptr @"static.70.1", align 4
   %t97 = load i32, ptr @"static.69.0", align 4
-  %t98 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 %t97, i32 %t96, i32 %t95, i32 %t94, double %t92, i32 %t87, i32 %t84, i32 %t82, i32 %t75, i32 %t74)
+  %t98 = call i32 (ptr, ...) @"printf"(ptr @.str.5, i32 %t97, i32 %t96, i32 %t95, i32 %t94, double %t92, i32 %t87, i32 %t84, i32 %t82, i32 %t75, i32 %t74)
   store i32 0, ptr %v80, align 4
   br label %L4
 L4:
@@ -176,7 +176,7 @@ L4:
 L5:
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v81, ptr align 4 @.const.14, i64 8, i1 false)
   %t101 = load i32, ptr %v81, align 4
-  %t102 = call i32 (ptr, ...) @"printf"(ptr @.str.7, i32 %t101)
+  %t102 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 %t101)
   br label %L6
 L6:
   %t103 = load i32, ptr %v80, align 4
@@ -298,19 +298,17 @@ $"??$tm@UD@@@@YAHUD@@@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"yes\00", align 1
 
-@.str.1 = private unnamed_addr constant [4 x i8] c"yes\00", align 1
+@.str.1 = private unnamed_addr constant [3 x i8] c"no\00", align 1
 
-@.str.2 = private unnamed_addr constant [3 x i8] c"no\00", align 1
+@.str.2 = private unnamed_addr constant [26 x i8] c"%d%d %d%d %d%d %d%d %d%d \00", align 1
 
-@.str.3 = private unnamed_addr constant [26 x i8] c"%d%d %d%d %d%d %d%d %d%d \00", align 1
+@.str.3 = private unnamed_addr constant [22 x i8] c"%d %d %d %d %d %d %d \00", align 1
 
-@.str.4 = private unnamed_addr constant [22 x i8] c"%d %d %d %d %d %d %d \00", align 1
+@.str.4 = private unnamed_addr constant [22 x i8] c"%d %d %s %s %d %d %d \00", align 1
 
-@.str.5 = private unnamed_addr constant [22 x i8] c"%d %d %s %s %d %d %d \00", align 1
+@.str.5 = private unnamed_addr constant [31 x i8] c"%d %d %d %d %f %d %d %d %d %d \00", align 1
 
-@.str.6 = private unnamed_addr constant [31 x i8] c"%d %d %d %d %f %d %d %d %d %d \00", align 1
-
-@.str.7 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
+@.str.6 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
 
 @.const.0 = private unnamed_addr constant [8 x i8] c"\03\00\00\00\01\00\00\00", align 4
 

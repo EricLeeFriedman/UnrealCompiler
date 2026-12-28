@@ -153,7 +153,7 @@ L0:
   %t13 = getelementptr inbounds i8, ptr %v66, i64 12
   store i32 3, ptr %t13, align 4
   %t14 = getelementptr inbounds i8, ptr %v66, i64 16
-  store ptr @.str.5, ptr %t14, align 8
+  store ptr @.str.1, ptr %t14, align 8
   %t15 = getelementptr inbounds i8, ptr %v66, i64 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m1, ptr align 4 %t15, i64 8, i1 false)
   %t16 = load i64, ptr %m1, align 4
@@ -166,7 +166,7 @@ L0:
   %t19 = getelementptr inbounds i8, ptr %v67, i64 12
   store i32 26, ptr %t19, align 4
   %t20 = getelementptr inbounds i8, ptr %v67, i64 16
-  store ptr @.str.6, ptr %t20, align 8
+  store ptr @.str.3, ptr %t20, align 8
   %t21 = getelementptr inbounds i8, ptr %v67, i64 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m2, ptr align 4 %t21, i64 8, i1 false)
   %t22 = load i64, ptr %m2, align 4
@@ -180,7 +180,7 @@ L0:
   %t26 = getelementptr inbounds i8, ptr %t23, i64 12
   store i32 3, ptr %t26, align 4
   %t27 = getelementptr inbounds i8, ptr %t23, i64 16
-  store ptr @.str.7, ptr %t27, align 8
+  store ptr @.str.1, ptr %t27, align 8
   store ptr %t23, ptr %v68, align 8
   %t28 = load ptr, ptr %v68, align 8
   %t29 = getelementptr inbounds i8, ptr %t28, i64 4
@@ -195,14 +195,14 @@ L0:
   %t33 = getelementptr inbounds i8, ptr %v69, i64 12
   store i32 3, ptr %t33, align 4
   %t34 = getelementptr inbounds i8, ptr %v69, i64 16
-  store ptr @.str.8, ptr %t34, align 8
+  store ptr @.str.1, ptr %t34, align 8
   %t35 = getelementptr inbounds i8, ptr %v69, i64 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m4, ptr align 4 %t35, i64 8, i1 false)
   %t36 = load i64, ptr %m4, align 4
   call void @"?p@@YAXUSL@@@Z"(i64 %t36)
   %t37 = getelementptr inbounds i8, ptr %v69, i64 16
   %t38 = load ptr, ptr %t37, align 8
-  %t39 = call i32 (ptr, ...) @"printf"(ptr @.str.9, ptr %t38)
+  %t39 = call i32 (ptr, ...) @"printf"(ptr @.str.5, ptr %t38)
   %t40 = call ptr @"??0B@@QEAA@XZ"(ptr %v70)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m5, ptr align 4 %v70, i64 8, i1 false)
   %t41 = load i64, ptr %m5, align 4
@@ -213,7 +213,7 @@ L0:
   call void @"?p@@YAXUSL@@@Z"(i64 %t43)
   %t44 = getelementptr inbounds i8, ptr %v71, i64 8
   %t45 = load i32, ptr %t44, align 4
-  %t46 = call i32 (ptr, ...) @"printf"(ptr @.str.10, i32 %t45)
+  %t46 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 %t45)
   %t47 = call ptr @"??0B@@QEAA@D@Z"(ptr %v72, i8 99)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m7, ptr align 4 %v72, i64 8, i1 false)
   %t48 = load i64, ptr %m7, align 4
@@ -241,7 +241,7 @@ L0:
   %t59 = getelementptr inbounds i8, ptr %v75, i64 12
   store i32 3, ptr %t59, align 4
   %t60 = getelementptr inbounds i8, ptr %v75, i64 16
-  store ptr @.str.11, ptr %t60, align 8
+  store ptr @.str.1, ptr %t60, align 8
   %t61 = getelementptr inbounds i8, ptr %v75, i64 24
   store i32 14, ptr %t61, align 4
   %t62 = getelementptr inbounds i8, ptr %v75, i64 4
@@ -250,7 +250,7 @@ L0:
   call void @"?p@@YAXUSL@@@Z"(i64 %t63)
   %t64 = getelementptr inbounds i8, ptr %v75, i64 24
   %t65 = load i32, ptr %t64, align 4
-  %t66 = call i32 (ptr, ...) @"printf"(ptr @.str.12, i32 %t65)
+  %t66 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 %t65)
   call void @llvm.memset.p0.i64(ptr align 8 %v76, i8 0, i64 32, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 %v76, i8 0, i64 24, i1 false)
   store i32 1, ptr %v76, align 4
@@ -260,7 +260,7 @@ L0:
   %t69 = getelementptr inbounds i8, ptr %v76, i64 12
   store i32 28, ptr %t69, align 4
   %t70 = getelementptr inbounds i8, ptr %v76, i64 16
-  store ptr @.str.13, ptr %t70, align 8
+  store ptr @.str.3, ptr %t70, align 8
   %t71 = getelementptr inbounds i8, ptr %v76, i64 24
   store i32 29, ptr %t71, align 4
   %t72 = getelementptr inbounds i8, ptr %v76, i64 4
@@ -269,7 +269,7 @@ L0:
   call void @"?p@@YAXUSL@@@Z"(i64 %t73)
   %t74 = getelementptr inbounds i8, ptr %v76, i64 24
   %t75 = load i32, ptr %t74, align 4
-  %t76 = call i32 (ptr, ...) @"printf"(ptr @.str.14, i32 %t75)
+  %t76 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 %t75)
   %t77 = call i64 @"?cur@SL@@SA?AU1@HH@Z"(i32 17, i32 27)
   store i64 %t77, ptr %v77, align 4
   %t78 = getelementptr inbounds i8, ptr %v77, i64 8
@@ -279,14 +279,14 @@ L0:
   call void @"?p@@YAXUSL@@@Z"(i64 %t79)
   %t80 = getelementptr inbounds i8, ptr %v77, i64 8
   %t81 = load i32, ptr %t80, align 4
-  %t82 = call i32 (ptr, ...) @"printf"(ptr @.str.15, i32 %t81)
+  %t82 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 %t81)
   %t83 = call ptr @"??0?$E@H@@QEAA@H@Z"(ptr %v78, i32 1)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m14, ptr align 4 %v78, i64 8, i1 false)
   %t84 = load i64, ptr %m14, align 4
   call void @"?p@@YAXUSL@@@Z"(i64 %t84)
   %t85 = getelementptr inbounds i8, ptr %v78, i64 8
   %t86 = load i32, ptr %t85, align 4
-  %t87 = call i32 (ptr, ...) @"printf"(ptr @.str.16, i32 %t86)
+  %t87 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 %t86)
   call void @llvm.memset.p0.i64(ptr align 4 %v79, i8 0, i64 12, i1 false)
   %t88 = call i64 @"?cur@SL@@SA?AU1@HH@Z"(i32 17, i32 27)
   store i64 %t88, ptr %v79, align 4
@@ -467,29 +467,9 @@ declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
 @.str.4 = private unnamed_addr constant [7 x i8] c"%d %s \00", align 1
 
-@.str.5 = private unnamed_addr constant [2 x i8] c"A\00", align 1
+@.str.5 = private unnamed_addr constant [4 x i8] c"%s \00", align 1
 
-@.str.6 = private unnamed_addr constant [4 x i8] c"run\00", align 1
-
-@.str.7 = private unnamed_addr constant [2 x i8] c"A\00", align 1
-
-@.str.8 = private unnamed_addr constant [2 x i8] c"A\00", align 1
-
-@.str.9 = private unnamed_addr constant [4 x i8] c"%s \00", align 1
-
-@.str.10 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
-
-@.str.11 = private unnamed_addr constant [2 x i8] c"A\00", align 1
-
-@.str.12 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
-
-@.str.13 = private unnamed_addr constant [4 x i8] c"run\00", align 1
-
-@.str.14 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
-
-@.str.15 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
-
-@.str.16 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
+@.str.6 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

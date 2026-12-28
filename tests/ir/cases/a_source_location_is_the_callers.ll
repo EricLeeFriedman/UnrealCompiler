@@ -84,7 +84,7 @@ L0:
   %t22 = call i32 @"?column@source_location@std@@QEBAIXZ"(ptr %v41)
   %t23 = add i32 %t21, %t22
   store i32 %t23, ptr %v39, align 4
-  store ptr @.str.6, ptr %v42, align 8
+  store ptr @.str.0, ptr %v42, align 8
   store i32 0, ptr %v43, align 4
   br label %L1
 L1:
@@ -201,25 +201,15 @@ L0:
 
 @.str.1 = private unnamed_addr constant [1 x i8] c"\00", align 1
 
-@.str.2 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
+@.str.2 = private unnamed_addr constant [10 x i8] c"int run()\00", align 1
 
-@.str.3 = private unnamed_addr constant [10 x i8] c"int run()\00", align 1
-
-@.str.4 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
-
-@.str.5 = private unnamed_addr constant [10 x i8] c"int run()\00", align 1
-
-@.str.6 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
-
-@.str.7 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
-
-@.str.8 = private unnamed_addr constant [7 x i8] c"A::A()\00", align 1
+@.str.3 = private unnamed_addr constant [7 x i8] c"A::A()\00", align 1
 
 @.srcloc.0 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.0, ptr @.str.1, i32 18, i32 13 }
 
-@.srcloc.1 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.2, ptr @.str.3, i32 23, i32 18 }
+@.srcloc.1 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.0, ptr @.str.2, i32 23, i32 18 }
 
-@.srcloc.2 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.4, ptr @.str.5, i32 24, i32 15 }
+@.srcloc.2 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.0, ptr @.str.2, i32 24, i32 15 }
 
-@.srcloc.3 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.7, ptr @.str.8, i32 19, i32 35 }
+@.srcloc.3 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.0, ptr @.str.3, i32 19, i32 35 }
 

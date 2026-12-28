@@ -38408,10 +38408,50 @@ static void gather_made_names(Sema* s, HashMap<u32, u32>* names, Array<MadeName>
     keep_made_names(s, names, kept, cls, open + 1, end);
 }
 
-static void check_made_names_once(Sema* s, HashMap<u32, u32>* names, Array<MadeName>* kept, HashMap<u32, u32>* made, u32 cls, u32 inst) {
+// "template <class T> struct C : T {}; C<F> c;" where F is final or a union.
+static void check_instance_bases(Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (!class_bases(s, cls, inst, &bases, &count, &why)) return;
+    for (u32 i = 0; i < count; ++i) {
+        u32 def = 0;
+        u32 env = 0;
+        if (bases[i].decl == 0 || !class_pattern(s, bases[i].decl, bases[i].inst, &def, &env, &why) || def == 0) continue;
+        const DeclSyntax* x = syntax_or_null(s, def);
+        if ((p->decls.data[def].flags & kDeclUnion) || (x != nullptr && (x->extra & kSyntaxFinal))) return sema_report(s, p->decls.data[cls].tok, DiagSeverity::Error, DiagCode::NoBaseClass);
+    }
+}
+
+// "friend void f(int) {}" in a class template whose second class defines the same function again: nothing in the declaration
+// depends on what the class is made with.
+static void check_friends_defined_twice(Sema* s, HashMap<u32, u32>* first_made, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind != DeclKind::Function || !(d.flags & kDeclFriend) || !(d.flags & kDeclDefinition) || (d.flags & kDeclSpecialization) || has_trailing_requires(s, child)) continue;
+        const DeclSyntax* x = syntax_or_null(s, child);
+        if (x == nullptr) continue;
+        bool depends = false;
+        for (u32 t = x->spec_first; t < x->decl_end && t < p->toks.count && !depends; ++t) {
+            if (t == d.tok || tok_at(s, t).kind != Tok::Identifier) continue;
+            const u32 ref = t < p->tok_ref.count ? p->tok_ref.data[t] : 0;
+            depends = tok_at(s, t).ident == p->decls.data[cls].name || (ref != 0 && (decl_is_dependent(s, ref) || (p->scopes.data[p->decls.data[ref].scope].flags & kScopeTemplated) != 0));
+        }
+        if (depends) continue;
+        bool added = false;
+        u32* first = first_made->find_or_add(child, inst, &added);
+        if (!added && *first != inst) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined);
+    }
+}
+
+static void check_made_names_once(Sema* s, HashMap<u32, u32>* names, Array<MadeName>* kept, HashMap<u32, u32>* made, HashMap<u32, u32>* friends, u32 cls, u32 inst) {
     bool added = false;
     made->find_or_add(inst, 0, &added);
     if (!added) return;
+    check_instance_bases(s, cls, inst);
+    check_friends_defined_twice(s, friends, cls, inst);
     if (names->find(cls) == nullptr) gather_made_names(s, names, kept, cls);
     const u32* head = names->find(cls);
     for (u32 at = head != nullptr ? *head : 0; at != 0; at = kept->data[at - 1].next) check_qualified_name(s, Env{inst, cls}, kept->data[at - 1].tok, true);
@@ -38491,6 +38531,8 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
     kept.init(&s->arena, 64);
     HashMap<u32, u32> made = {};
     made.init(&s->arena);
+    HashMap<u32, u32> friends = {};  // a friend defined in a class template, by the first class made of it
+    friends.init(&s->arena);
     // The same of the members in Sema::virtual_asked.
     HashMap<u32, u32> asked = {};
     asked.init(&s->scratch);
@@ -38527,7 +38569,7 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         u32 env = 0;
         Why why = Why::None;
         if (cls.inst == 0 || (s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)) || !class_defined(s, cls.decl, cls.inst) || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) continue;
-        check_made_names_once(s, &names, &kept, &made, def, env);
+        check_made_names_once(s, &names, &kept, &made, &friends, def, env);
     }
     // (Asking about one may lay out more.)
     for (u32 i = 0; i < s->layouts.count; ++i) {
@@ -38545,7 +38587,7 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
             while (open > 0 && !tok_is(s, open, Tok::LParen)) --open;
             if (tok_is(s, open, Tok::LParen)) check_qualified_names(s, Env{laid.inst, laid.decl}, start, skip_group(s, open, p->toks.count));
         }
-        check_made_names_once(s, &names, &kept, &made, laid.decl, laid.inst);
+        check_made_names_once(s, &names, &kept, &made, &friends, laid.decl, laid.inst);
     }
     // (And the classes of variables: one that could not be laid out for such a name is not among those.)
     for (u32 decl : checked) {
@@ -38558,7 +38600,7 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         u32 env = 0;
         Why why = Why::None;
         if (c.kind != TypeKind::Record || c.d == 0 || (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)) || !class_defined(s, c.a, c.d) || !class_pattern(s, c.a, c.d, &def, &env, &why)) continue;
-        check_made_names_once(s, &names, &kept, &made, def, env);
+        check_made_names_once(s, &names, &kept, &made, &friends, def, env);
         // ("W<S> w;" and "W<S> w(1);", not "= make()", which may construct nothing here.)
         if (canonical_type(s, type).kind == TypeKind::Record && !tok_is(s, p->decls.data[decl].tok + 1, Tok::Equal)) check_field_inits(s, decl, def, env);
     }

@@ -2676,6 +2676,16 @@ static bool member_of_template_follows(const Parser* p) {
     return false;
 }
 
+// Whether the "enum" here declares an enumeration by its own name, "enum E {" or "enum class E : int;": not one of a class
+// template defined outside it, "enum A<T>::E : int {", nor one a function returns, "enum E f()".
+static bool enum_declared_here(Parser* p) {
+    u32 i = 1;
+    if (kw_of(peek(p, i)) == Kw::class_ || kw_of(peek(p, i)) == Kw::struct_) ++i;
+    if (is_ident(peek(p, i))) ++i;
+    const Tok next = peek(p, i).kind;
+    return next == Tok::LBrace || next == Tok::Colon || next == Tok::Semi;
+}
+
 bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     // ("template <class T> struct A;" and "template struct A<int>;" in a function, and the first of them with C linkage.)
     if (ctx == DeclCtx::Block && p->tentative == 0) fail(p, "a template can only be declared in namespace or class scope");
@@ -2748,6 +2758,8 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
             if (!is_ident(peek(p)) || (kind != Tok::Equal && kind != Tok::LSquare && word != Kw::attribute && word != Kw::declspec))
                 fail(p, "a using directive or using declaration cannot be a template");
         }
+        if (at_kw(p, Kw::typedef_) && p->tentative == 0) fail(p, "a typedef cannot be a template");  // (and read on)
+        if (at_kw(p, Kw::enum_) && p->tentative == 0 && enum_declared_here(p)) fail(p, "an enumeration cannot be a template");  // (and read on)
         ok = parse_declaration(p, ctx);
     }
     --p->template_depth;

@@ -35546,6 +35546,7 @@ static void check_ignored_attributes(Sema* s, u32 decl) {
         if (!declared_attributes(s, &head, d.tok, kNames, kLooked, written)) return;
         ignored[kXray] = d.kind == DeclKind::Class;
         ignored[kNodiscard] = ignored[kMaybeUnused] = d.kind == DeclKind::Namespace;
+        ignored[kUsed] = d.kind == DeclKind::Class;
     } else {
         if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef) return;
         const DeclSyntax* x = syntax_or_null(s, decl);
@@ -35574,6 +35575,8 @@ static void check_ignored_attributes(Sema* s, u32 decl) {
         // (A declaration only: "extern", a linkage written without braces, or a static member with no value here.)
         ignored[kUsed] = d.kind == DeclKind::Var && ((is_extern && !is_static) || (is_static && scope == ScopeKind::Class)) && (tok_is(s, x->decl_end, Tok::Semi) || tok_is(s, x->decl_end, Tok::Comma));
         for (u32 t = d.tok + 1; t < x->decl_end && ignored[kUsed]; ++t) ignored[kUsed] = !tok_is(s, t, Tok::Equal) && !tok_is(s, t, Tok::LBrace);
+        // (And only what has storage that lasts has a use for it.)
+        ignored[kUsed] |= d.kind == DeclKind::Typedef || d.kind == DeclKind::Param || (d.kind == DeclKind::Field && !is_static) || (d.kind == DeclKind::Var && (d.flags & kDeclLocal) && !is_static && !is_extern);
 
         const bool wants_type = (written[kNodiscard] && variable) || (written[kNoescape] && d.kind == DeclKind::Param) ||
                                 ((written[kMalloc] || written[kNonnullName] || written[kNodiscard] || written[kWarnResult]) && d.kind == DeclKind::Function);

@@ -18,7 +18,7 @@ L0:
   %v18 = alloca ptr, align 8
   %v19 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  store ptr @.str.0, ptr %v17, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v17, ptr align 8 @.const.0, i64 8, i1 false)
   store ptr @.str.1, ptr %v18, align 8
   store ptr @.str.2, ptr %v19, align 8
   %t0 = load ptr, ptr %v17, align 8
@@ -59,7 +59,7 @@ L0:
   %v24 = alloca ptr, align 8
   %v25 = alloca ptr, align 8
   store i32 %a0, ptr %v21, align 4
-  store ptr @.str.3, ptr %v24, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v24, ptr align 8 @.const.1, i64 8, i1 false)
   store ptr @.str.4, ptr %v25, align 8
   %t0 = load ptr, ptr %v24, align 8
   %t1 = sext i32 0 to i64
@@ -91,4 +91,10 @@ $"??$f@H@N@@YAHH@Z" = comdat any
 @.str.3 = private unnamed_addr constant [5 x i8] c"N::f\00", align 1
 
 @.str.4 = private unnamed_addr constant [7 x i8] c"[N::f]\00", align 1
+
+@.const.0 = private unnamed_addr constant <{ ptr }> <{ ptr @.str.0 }>, align 8
+
+@.const.1 = private unnamed_addr constant <{ ptr }> <{ ptr @.str.3 }>, align 8
+
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

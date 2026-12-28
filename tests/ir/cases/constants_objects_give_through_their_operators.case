@@ -1,0 +1,113 @@
+// Constants an object of a class gives, by a conversion function or an operator of its class: in constexpr and const variables, in the
+// variables of a namespace that are no constants themselves, in arrays, in members; and constants that are pointers to members.
+constexpr bool ce() { return __builtin_is_constant_evaluated(); }
+static unsigned h = 7;
+inline void in(int v) { h = h * 31 + static_cast<unsigned>(v); }
+inline void in(long long v) { in(static_cast<int>(v)); }
+inline void in(unsigned v) { in(static_cast<int>(v)); }
+inline void in(double v) { h = h * 31 + static_cast<unsigned>(static_cast<int>(v * 16)); }
+inline void in(const char* s) { while (*s) in(int(*s++)); }
+template <class... T> void out(T... v) { (in(v), ...); }
+constexpr int pf(const char*) { return 1; }
+namespace numbers {
+struct F { int v; constexpr operator int() const { return ce() ? v : -5; } constexpr int operator-() const { return ce() ? v + 100 : -7;
+    } constexpr int operator+(int a) const { return ce() ? v + a : -6; }
+    constexpr int operator[](int a) const { return ce() ? v * a : -4; }
+    constexpr const F* operator->() const { return ce() ? this : nullptr; } constexpr int operator*() const { return ce() ? 77 : -3; } };
+struct G { int v; constexpr explicit operator bool() const { return ce(); } constexpr operator double() const { return ce() ? 2.5 : -1.5;
+    } };
+enum E2 { ea = 1, eb = 7 }; struct H { constexpr operator E2() const { return ce() ? eb : ea; } }; int gi, gj;
+    struct P { constexpr operator int*() const { return ce() ? &gi : &gj; } }; 
+constexpr F f{3}; constexpr G g{4}; constexpr H h; constexpr F fa[2] = {{1}, {2}}; struct W { F in; int k; }; constexpr W w = {{5}, 6};
+    constexpr P p;
+template <class T> int tt(T) { constexpr T t{9}; constexpr int a = t; constexpr int b = -t; constexpr int c = t + 1; const int d = t[2];
+    return a + b + c + d; }
+int run() {
+ constexpr int a = f; constexpr int b = -f; constexpr int c = f + 1; constexpr int d = f[3]; constexpr int e = *f; const int k = f;
+    const int l = f + 2; constexpr int m = f->v;
+  out(a, b, c, d, e, k, l, m);
+ constexpr bool q = bool(g); constexpr double r = g; constexpr double r2 = g + 1; constexpr E2 x = h; constexpr int y = h;
+    constexpr int z = fa[1]; constexpr int aa = w.in; constexpr int ab = w.in + 1; constexpr int ac = w.k; constexpr float r3 = g;
+    const bool bb = f;
+  out(q, r, r2, x, y, z, aa, ab, ac, r3, bb);
+ constexpr int* pp = p; static constexpr int* ps = p; constexpr long long ll = f; constexpr char cc = f; constexpr int ad = F{4};
+    constexpr int ae{F{4}}; constexpr int af(f); constexpr int ag = true ? f : f; constexpr int ah = {f}; constexpr unsigned au = f;
+  out(pp == &gi, ps == &gi, ll, cc, ad, ae, af, ag, ah, au);  out(tt(F{1})); if constexpr (f == 3) out("y "); if constexpr (g) out("y ");
+    constexpr F ff = f; constexpr int ai = ff; const F& fr = f; const int aj = f == 3;  out(ai, aj); (void)fr;
+ return 0; }
+
+}
+namespace operators {
+struct F { int v; constexpr operator int() const { return ce() ? v : -5; }
+    constexpr int operator+(int a) const { return ce() ? v + a : -6; } };
+template <class T> int tt() { constexpr T t{9}; constexpr int c = t + 1; return c; }
+struct Q { int a, b; constexpr Q operator+(Q o) const { return ce() ? Q{a + o.a, b + o.b} : Q{}; }
+    constexpr bool operator==(const Q&) const = default; constexpr int sum() const { return ce() ? a + b : -1; }
+    constexpr int operator()(int k) const { return ce() ? a * k : -2; } };
+template <class T> struct St { static constexpr T t{3, 4}; static constexpr T u = t + t; static constexpr int s = (t + u).sum();
+    static constexpr bool q = u == t; static constexpr int c = t(5); };
+template <class T> int t2() { constexpr T t{1, 2}; constexpr T u = t + t; constexpr int s = (t + u).sum(); constexpr bool q = t == u;
+    constexpr int c = u(3); static constexpr int d = u.a + u.sum(); if constexpr (u.sum() == 6) return s * 100 + q * 10 + c + d;
+    else return -1; }
+int t3() { constexpr Q t{1, 2}; constexpr Q u = t + t; constexpr int s = (t + u).sum(); constexpr bool q = t == u;
+    constexpr int c = u(3); static constexpr int d = u.a + u.sum(); if constexpr (u.sum() == 6) return s * 100 + q * 10 + c + d;
+    else return -1; }
+int run() { using S = St<Q>;  out(S::u.a, S::s, S::q, S::c, t2<Q>(), t3()); return tt<F>(); }
+
+}
+namespace variables {
+struct Cv { int v; constexpr operator int() const { return ce() ? v : -30; } }; struct Hc { Cv in; int k; }; constexpr Hc hc{{4}, 5};
+    constexpr Cv cv{6}; Hc hv{{1}, 2}; constexpr Cv ca[2] = {{1}, {2}};
+int g0 = hc.in;
+int g1 = cv;
+int g2 = ca[1];
+int g3 = hc.k;
+long long l0 = hc.in; bool b0 = cv; double d0 = cv;
+int gi, gj; struct P { constexpr operator int*() const { return ce() ? &gi : &gj; } }; constexpr P p; int* q0 = p; float f0 = cv;
+    struct Fd { constexpr operator double() const { return ce() ? 1.5 : 2.5; } }; constexpr Fd fd; double d1 = fd; float f1 = fd;
+    int i1 = fd; bool b1 = p; unsigned char uc = cv; int arr[3] = {cv, hc.in, 3}; struct Ag { int a; double b; int* c; }
+    ag = {cv, fd, p}; int g4 = hv.in; int g5 = Cv{9}; int fn(); int g6 = Cv{fn()};
+int fn() { return 12; }
+int run() { out(g0, g1, g2, g3, l0, b0, d0, q0 == &gi, f0, d1, f1, i1, b1, uc, arr[0], arr[1], ag.a, ag.b, ag.c == &gi, g4, g5, g6);
+    return 0; }
+
+}
+namespace members {
+struct A { int v; int f(int a) const { return a + v; } virtual int g(int a) { return a * v; } int d, e; }; struct B { int q;
+    virtual ~B() {} }; struct C : B, A { int g(int a) override { return a - 1; } };
+constexpr int (A::*mf)(int) const = &A::f; constexpr int (A::*mg)(int) = &A::g; constexpr int (C::*mc)(int) = &C::g;
+    constexpr int (C::*mb)(int) const = &A::f; constexpr int A::*md = &A::e; constexpr int (A::*mz)(int) = nullptr;
+int (A::*const cf)(int) const = &A::f; static int (A::*const tb[])(int) = {&A::g, nullptr};
+constexpr int (*const arr[2])(const char*) = {::pf, nullptr}; const char* const names[] = {"ab", "cd", nullptr}; int x1, x2;
+    int* const ps[] = {&x1, &x2};
+template <int (A::*M)(int) const> int tm(A& a) { return (a.*M)(1); }
+    template <class T> struct S { static constexpr int (T::*m)(int) const = &T::f; };
+bool isn(int (A::*p)(int)) { return p == nullptr; }
+int run() { C c; c.v = 5; c.e = 9; c.d = 8; A& a = c; A* p = &a; 
+ out((a.*mf)(1), (p->*mg)(2), (c.*mc)(3), (c.*mb)(4), a.*md);
+ out((a.*cf)(1), (a.*tb[0])(2), tm<mf>(a));  out(mz == nullptr, mf != nullptr, isn(mz), isn(mg));
+ out(arr[0] == ::pf, arr[1] == nullptr, names[0], names[1], names[2] == nullptr); *ps[1] = 4;  out(x1, x2); auto cp = mf;
+    constexpr auto lq = &A::f;  out((a.*cp)(7), (a.*lq)(8), (a.*S<A>::m)(9)); static_assert(mf != nullptr); static_assert(mz == nullptr);
+    static_assert(mf == &A::f); return sizeof(mb); }
+
+}
+namespace templates {
+struct Cv { int v; constexpr operator int() const { return ce() ? v : -30; } }; template <class T> constexpr T vv{4};
+template <class Z> int tf6() { constexpr int v = vv<Cv>; if constexpr (vv<Cv> > 0) return v; else return v * 2 + int(sizeof(Z)); }
+int a1() { const int s = vv<Cv>; int ar[s > 0 ? 3 : 4]; return s + int(sizeof(ar)); }
+int a2() { constexpr int v = vv<Cv>; return v; }
+template <class T> int a3() { constexpr int v = vv<T>; return v; }
+constexpr int g = vv<Cv>; int a4() { return g + tf6<int>() + a3<Cv>(); }
+int g2 = vv<Cv>;
+struct Hs { static constexpr Cv k{6}; }; template <class T> struct Ht { static constexpr T k{7}; };
+int b1() { const int a = Hs::k; constexpr int b = Hs::k + 1; const int c{Ht<Cv>::k}; const int d = Ht<Cv>::k * 2;
+    const int f(vv<Cv> + 2); constexpr double g = vv<Cv>; return a + b + c + d + f + int(g); }
+template <class T> int b2() { const int a = T::k; constexpr int b = T::k + 1; const int c{Ht<Cv>::k}; const int d = Ht<Cv>::k * 2;
+    const int f(vv<Cv> + 2);return a + b + c + d + f; } int b3() { return b2<Hs>(); }
+int run() { return a1() * 3 + a2() * 5 + a4() * 7 + g2 + b1() * 11 + b3() * 13; }
+
+}
+int run() {
+  in(numbers::run()); in(operators::run()); in(variables::run()); in(members::run()); in(templates::run());
+  return static_cast<int>(h % 100003);
+}

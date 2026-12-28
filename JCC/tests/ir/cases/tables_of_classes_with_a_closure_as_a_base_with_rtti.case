@@ -1,0 +1,23 @@
+// Classes with virtual functions and a lambda's closure as a base, compiled with RTTI: their tables, with each base's place in them.
+#define _CPPRTTI 1
+struct P { virtual int go() { return 0; } virtual ~P() {} };
+struct Q { virtual ~Q() {} int q = 1; };
+template <class D> struct Hold : private D { Hold(D d) : D(d) {} template <class T> int call(T x) { return static_cast<D&>(*this)(x); } };
+template <class D> struct Pub : D { Pub(D d) : D(d) {} };
+template <class D> struct Ctl : private Hold<D>, public P { Ctl(D d) : Hold<D>(d) {} int go() override { return this->call(3); } };
+template <class A, class B> struct Two : P, Q, Pub<A>, Pub<B> { Two(A a, B b) : Pub<A>(a), Pub<B>(b) {} int go() override { return static_cast<A&>(*this)(1) + static_cast<B&>(*this)(2); } };
+template <class A> struct Same : Q, Ctl<A>, Pub<A> { Same(A a) : Ctl<A>(a), Pub<A>(a) {} };
+template <class T> int casts(P* p, T* t) { return p->go() * 10 + (static_cast<void*>(p) == t); }
+int run() {
+    int k = 4;
+    auto none = [](int x) { return x + 1; };
+    auto holds = [k](int x) { return x + k; };
+    auto generic = [](auto x) { return x * 2; };
+    Ctl a(none); Ctl b(holds); Ctl c(generic);
+    Two d(none, holds); Two e(holds, generic);
+    Same<decltype(holds)> f(holds);
+    int r = 0;
+    int all[] = {casts(&a, &a), casts(&b, &b), casts(&c, &c), casts(&d, &d), casts(&e, &e), casts<Same<decltype(holds)>>(&f, &f)};
+    for (int i : all) { r = r * 7 + i; }
+    return r & 0xffffff;
+}

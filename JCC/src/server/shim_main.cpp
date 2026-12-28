@@ -20,8 +20,8 @@
 //   JCC_FRONTEND=0        no frontend route, whatever jcc.cfg says
 //   JCC_BACKEND=ours      the frontend route makes the object with our own backend instead of LLVM,
 //                         and with LLVM where ours does not compile the module (cc_compile.h);
-//                         ours-only: that is an error instead. auto: ours, optimized, but LLVM for a
-//                         Shipping or Test build of Unreal. 0 or llvm: LLVM. Unset: as `backend`
+//                         ours-only: that is an error instead. auto: ours, optimized.
+//                         0 or llvm: LLVM. Unset: as `backend`
 //                         in jcc.cfg says, and LLVM if that is not there either
 //   JCC_BACKEND_OPT=1     our own backend optimizes what is not compiled with /Od; or the optimizer's
 //                         flags, to find a pass that breaks something (docs/backend/optimizer.md)

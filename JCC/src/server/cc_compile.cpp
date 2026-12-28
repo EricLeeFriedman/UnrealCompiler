@@ -692,15 +692,6 @@ CcImageState cc_refresh_pch_image(Arena* arena, const CcSettings& settings, Str 
     return refresh_image(arena, settings, pch, concat(arena, pch, str_from_cstr(kCcPchImageSuffix)), stamp);
 }
 
-// The last line of a split compile's module when its first half found that LLVM is to make the object (kCcBackendAuto).
-static const char kLlvmLine[] = "; jcc-backend: llvm\n";
-
-// What a compile's report says of an object that LLVM is to make.
-static void leave_to_llvm(CcBackendReport* report) {
-    report->asked = true;
-    snprintf(report->why, sizeof(report->why), "a Shipping or Test build");
-}
-
 static MessageOptions message_options(const CcCompile& cc, Str cwd) {
     MessageOptions messages = {};
     messages.as_errors = cc.as_errors;
@@ -757,10 +748,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             // (os_read_file leaves one byte after the text, which our backend wants 16 zeros after.)
             memset(const_cast<u8*>(read.data) + read.size, 0, 1);
             push_array_zero<u8>(module, 16);
-            constexpr u64 line = sizeof(kLlvmLine) - 1;
-            const bool ours = settings.backend != kCcBackendAuto || read.size < line || memcmp(read.data + read.size - line, kLlvmLine, line) != 0;
-            if (!ours) leave_to_llvm(report);
-            i32 code = ours ? run_ours(arena, settings, cc, str_of(read), prof, report) : i32{kCcBackendRefused};
+            i32 code = run_ours(arena, settings, cc, str_of(read), prof, report);
             arena_destroy(module);
             mark = os_now_ns();
             if (code == 0) {
@@ -1026,14 +1014,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     Str ll = concat(arena, cc.object, str_lit(".jcc.ll"));
     OsStr ll_path = os_of(arena, ll);
     // (Our own backend reads the module in memory: a file only if LLVM needs one after all.)
-    const bool to_llvm = settings.backend == kCcBackendAuto && (pp_macro_is_on(pp, "UE_BUILD_SHIPPING") || pp_macro_is_on(pp, "UE_BUILD_TEST"));
-    const bool ours = settings.backend != kCcBackendLlvm && !to_llvm && share_index == nullptr;
-    if (to_llvm && share_index == nullptr) leave_to_llvm(report);
-    if (to_llvm && share_index != nullptr) {
-        constexpr u64 line = sizeof(kLlvmLine) - 1;
-        memcpy(push_array<char>(out_arena, line), kLlvmLine, line);  // (The module is the last thing in its arena.)
-        module.len += line;
-    }
+    const bool ours = settings.backend != kCcBackendLlvm && share_index == nullptr;
     if ((!ours || settings.keep_ir) && !os_write_file(ll_path, bytes_of(module))) return kCcWriteFailed;
     Str depfile_text = cc.depfile.len ? dependency_rule(arena, cc.object, &session->tree) : Str{};
     Str includes_text = cc.show_includes ? included_files(arena, &session->tree, options.cwd, cc.source) : Str{};

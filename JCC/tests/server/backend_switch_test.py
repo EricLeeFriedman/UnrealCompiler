@@ -166,26 +166,12 @@ class Test:
         for config, env in ((None, "auto"), ("backend = auto", None)):
             self.configure(*([config] if config else []))
             for flags, want, what in (([], optimized, "optimized"), (["/DUE_BUILD_DEVELOPMENT=1"], optimized, "Development"), (["/Od", "/DUE_BUILD_DEBUG=1"], plain, "Debug"),
-                                      (["/DUE_BUILD_SHIPPING=0"], optimized, "a macro that is 0")):
+                                      (["/DUE_BUILD_SHIPPING=1"], optimized, "Shipping"), (["/DUE_BUILD_TEST=1"], optimized, "Test")):
                 code, err, obj, log = self.compile("auto", shipping, *flags, backend=env)
                 self.check(code == 0 and obj == want and log[0][3] == "backend: ours", "%s: ours: %d %s %s" % (what, code, err, log))
-            for flags in (["/DUE_BUILD_SHIPPING=1"], ["/DUE_BUILD_TEST=1"]):
-                code, err, obj, log = self.compile("auto", shipping, *flags, backend=env)
-                self.check(code == 0 and llvm(obj) and log[0][3] == "backend: LLVM: a Shipping or Test build", "%s: LLVM: %d %s %s" % (flags, code, err, log))
-                self.compile("auto", shipping, "--jcc-stage=ir", *flags, backend=env)
-                code, err, obj, log = self.compile("auto", shipping, "--jcc-stage=llvm", *flags, backend=env)
-                self.check(code == 0 and llvm(obj) and log[0][3] == "backend: LLVM: a Shipping or Test build", "%s, split: LLVM: %d %s %s" % (flags, code, err, log))
             self.compile("auto", shipping, "--jcc-stage=ir", backend=env)
             code, err, obj, log = self.compile("auto", shipping, "--jcc-stage=llvm", backend=env)
             self.check(code == 0 and obj == optimized and log[0][3] == "backend: ours", "split: ours: %d %s %s" % (code, err, log))
-        # The macro comes from the precompiled header, as Unreal's does.
-        header = '#define UE_BUILD_SHIPPING 1\n#include "twice.h"\n'
-        (self.root / "autopch").mkdir()
-        (self.root / "autopch" / "all.h").write_text(header, encoding="utf-8")
-        code, err, obj, log = self.compile("autopch", '#include "all.h"\n', "/Ycall.h", "/Fpall.h.pch")
-        self.check(code == 0 and llvm(obj), "a Shipping build's precompiled header: LLVM: %d %s %s" % (code, err, log))
-        code, err, obj, log = self.compile("autopch", GOOD, "/FIall.h", "/Yuall.h", "/Fpall.h.pch")
-        self.check(code == 0 and llvm(obj) and log[0][3] == "backend: LLVM: a Shipping or Test build", "and what uses it: %d %s %s" % (code, err, log))
 
         print("- a precompiled header away from its .pch, as Visual Studio's projects have it", flush=True)
         work = self.root / "vs"
@@ -208,7 +194,7 @@ class Test:
         self.check(log and log[0][0] == "clang-cl", "a source without the header is an error, and clang-cl's to report: %s" % log)
 
         for env in ("llvm", "0"):
-            code, err, obj, log = self.compile("auto", shipping, backend=env)
+            code, err, obj, log = self.compile("auto", shipping, "/DUE_BUILD_SHIPPING=1", backend=env)
             self.check(code == 0 and llvm(obj), "JCC_BACKEND=%s wins over jcc.cfg: %d %s" % (env, code, err))
         code, err, obj, log = self.compile("auto", shipping, JCC_BACKEND_OPT="0")
         self.check(code == 0 and obj == plain, "JCC_BACKEND_OPT=0: not optimized: %d %s" % (code, err))

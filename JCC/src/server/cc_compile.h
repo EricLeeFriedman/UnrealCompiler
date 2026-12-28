@@ -51,8 +51,7 @@
 //
 // Our own backend (docs/self-host.md, "Through our own backend"). CcSettings::backend says who
 // makes the object from our module. It comes from jcc.cfg (`backend`), or from the compile's own environment
-// (JCC_BACKEND), which wins and which this process inherits. With kCcBackendAuto the frontend decides, by the macros the file was compiled
-// with (UE_BUILD_SHIPPING, UE_BUILD_TEST): nobody who runs the compile has to know the configuration. Nothing kept between compiles depends on it: the predefined macros and a precompiled
+// (JCC_BACKEND), which wins and which this process inherits. Nothing kept between compiles depends on it: the predefined macros and a precompiled
 // header's image are the same for both backends, and a split compile's module is too. The object is
 // the module's at -O0 whatever /O says, unless JCC_BACKEND_OPT or kCcBackendAuto turns our optimizer on for compiles
 // without /Od, and has a zero time stamp, as LLVM's here. A module our backend does not compile goes to LLVM whole, as if the switch were off, and
@@ -83,7 +82,7 @@ enum : u32 {
     kCcBackendLlvm = 0,
     kCcBackendOurs = 1,      // our backend, and LLVM for a module it does not compile
     kCcBackendOursOnly = 2,  // our backend, or an error
-    kCcBackendAuto = 3,      // as kCcBackendOurs, but LLVM for a Shipping or Test build of Unreal
+    kCcBackendAuto = 3,      // as kCcBackendOurs, with our optimizer for compiles without /Od
 };
 
 // A compile split in two, so that the share step (cc_share.h) can run between its halves, over

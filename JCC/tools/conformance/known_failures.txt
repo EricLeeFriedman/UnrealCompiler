@@ -5,5 +5,3 @@ constdata           a call of a function with no mangled name yet        # a cla
 constdata           a call of a function template whose arguments are not deduced  # ... with a function pointer made from a lambda
 coro                clang refuses our module: .*exit code 139            # LLVM's optimizer crashes on a valid module (correlated-propagation)
 overset             .                                                    # overload sets as arguments: several rare ones
-template_template   u[02] gives                                          # template template parameters: another overload chosen
-template_template   a call no candidate is the best for by the rules followed  # which overload

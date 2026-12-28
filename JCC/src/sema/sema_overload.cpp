@@ -8053,7 +8053,12 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     }
     out = choose(&set);
     // (A concept keeps the answer from before a function was declared that makes the call ambiguous.)
-    if (unqualified && out.kind != Overload::Chosen && out.why == kWhyAmbiguous && set.adl_all && set.before != 0) s->unsure = true;
+    if (unqualified && out.kind != Overload::Chosen && out.why == kWhyAmbiguous && set.adl_all && set.before != 0) {
+        for (const Candidate& c : set.list) {
+            const u32 of = c.tmpl != 0 ? c.tmpl : c.decl;
+            if ((c.state == kViable || c.state == kMaybe) && (of == 0 || s->p->decls.data[of].tok >= set.before)) s->unsure = true;
+        }
+    }
     if (s->unevaluated != 0 && !has_explicit_object_param(s->p, out.decl)) find_makers(s, &out, args, argc, 0);
     out.template_seen = set.template_seen;
     temp_end(temp);

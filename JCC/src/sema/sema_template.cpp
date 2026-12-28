@@ -6559,11 +6559,11 @@ static bool value_type_may_order(Sema* s, Deduction* d, u32 fn, u32 argc) {
     for (u32 i = 0; i < d->count; ++i) {
         const u32 param = d->params[i];
         if (s->p->decls.data[param].kind != DeclKind::TemplateValueParam) continue;
-        // (Written in keywords, "int N": of no parameter's type.)
+        // (Written in keywords, "int N" or "auto V": of no parameter's type.)
         const DeclSyntax* sx = syntax_or_null(s, param);
         bool builtin = sx != nullptr && sx->spec_first < sx->spec_end;
         for (u32 k = builtin ? sx->spec_first : 0; builtin && k < sx->spec_end; ++k) {
-            builtin = tok_at(s, k).kind == Tok::Identifier && tok_at(s, k).reserved != 0 && kw_at(s, k) != Kw::auto_ && kw_at(s, k) != Kw::decltype_;
+            builtin = tok_at(s, k).kind == Tok::Identifier && tok_at(s, k).reserved != 0 && kw_at(s, k) != Kw::decltype_;
         }
         if (builtin) continue;
         const QualType type = decl_type(s, param, 0);
@@ -6617,6 +6617,9 @@ bool function_ends_in_pack(Sema* s, u32 tmpl) {
     return false;
 }
 
+// Whether the type of value parameter `x` is "auto" and nothing else.
+static bool written_auto(Sema* s, const DeclSyntax& x) { return x.spec_end == x.spec_first + 1 && kw_at(s, x.spec_first) == Kw::auto_; }
+
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;
@@ -6664,6 +6667,8 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
         const DeclSyntax* y = syntax_or_null(s, db.params[i]);
         if (p->decls.data[da.params[i]].kind != DeclKind::TemplateValueParam || p->decls.data[db.params[i]].kind != DeclKind::TemplateValueParam) continue;
         if (!parameters_name(s, &da, i, canonical_type(s, decl_type_written(s, a_fn)), argc) && !parameters_name(s, &db, i, canonical_type(s, decl_type_written(s, b_fn)), argc)) continue;
+        // ("auto" takes a value of any type, and what is of its type is taken for any other: neither side is told apart by it.)
+        if (x != nullptr && y != nullptr && (written_auto(s, *x) || written_auto(s, *y))) continue;
         if (x == nullptr || y == nullptr || x->spec_end - x->spec_first != y->spec_end - y->spec_first) return false;
         for (u32 k = 0; k < x->spec_end - x->spec_first; ++k) {
             if (tok_at(s, x->spec_first + k).kind != Tok::Identifier || tok_at(s, x->spec_first + k).ident != tok_at(s, y->spec_first + k).ident) return false;

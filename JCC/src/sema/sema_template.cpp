@@ -5002,6 +5002,52 @@ static const u32* bracket_levels(Sema* s, const u32* seq, u32 n) {
     return open == 0 ? levels : nullptr;
 }
 
+// A token that is a '>' alone, the nearest one before the name of concept `decl` (as a rule the one that ends its head); 0 if there is none near.
+static u32 lone_greater(const Sema* s, u32 decl) {
+    u32 tok = s->p->decls.data[decl].tok;
+    for (u32 steps = 0; steps < 4096 && tok != 0 && angles_closed(tok_at(s, tok)) != 1; ++steps) --tok;
+    return angles_closed(tok_at(s, tok)) == 1 ? tok : 0;
+}
+
+// The arguments of a concept: the tokens given for each of its parameters.
+struct ConceptArgs {
+    u32 params[8];
+    const u32* toks[8];
+    u32 counts[8];
+    u32 count;
+};
+UC_ASSERT_PLAIN_DATA(ConceptArgs);
+
+// Adds the default argument of each parameter of the `param_count` of concept `decl` that nothing is given for, those before it replaced in it.
+// False if one is not a type's or has none.
+static bool add_default_arguments(Sema* s, u32 decl, ConceptArgs* args, u32 param_count) {
+    const Parser* p = s->p;
+    for (; args->count < param_count; ++args->count) {
+        const u32 param = args->params[args->count];
+        const DeclSyntax* sx = p->decls.data[param].kind == DeclKind::TemplateTypeParam ? syntax_or_null(s, param) : nullptr;
+        if (sx == nullptr || sx->spec_end <= sx->spec_first) return false;
+        // (The first '>' of a ">>" that ends the head too is its own.)
+        const u32 greater = angles_closed(tok_at(s, sx->spec_end)) == 2 ? lone_greater(s, decl) : 0;
+        u32 most = sx->spec_end - sx->spec_first + 1;
+        for (u32 i = 0; i < args->count; ++i) most += (sx->spec_end - sx->spec_first) * args->counts[i];
+        if (most > 4096) return false;
+        u32* toks = push_array<u32>(&s->scratch, most);
+        u32 n = 0;
+        for (u32 t = sx->spec_first; t < sx->spec_end; ++t) {
+            u32 which = args->count;
+            for (u32 i = 0; i < args->count && tok_at(s, t).kind == Tok::Identifier; ++i) {
+                if (p->decls.data[args->params[i]].name == tok_at(s, t).ident) which = i;
+            }
+            if (which == args->count) toks[n++] = t;
+            for (u32 i = 0; which < args->count && i < args->counts[which]; ++i) toks[n++] = args->toks[which][i];
+        }
+        if (greater != 0) toks[n++] = greater;
+        args->toks[args->count] = toks;
+        args->counts[args->count] = n;
+    }
+    return true;
+}
+
 static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized* out, u32 depth) {
     if (out->failed) return;
     if (n == 0 || depth > 24) {
@@ -5060,23 +5106,31 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
     u32 concept_decl = 0;
     if (!disjunction && at + 2 < n && tok_at(s, seq[at]).kind == Tok::Identifier && tok_is(s, seq[at + 1], Tok::Less) &&
         angles_closed(tok_at(s, seq[n - 1])) != 0) {
-        // (Qualified, "X::C<T>": the one the parser found.)
-        concept_decl = at == 0 ? concept_named(s, scope, tok_at(s, seq[at]).ident) : named_concept(s->p, seq[at] < s->p->tok_ref.count ? s->p->tok_ref.data[seq[at]] : 0);
+        // (The one the parser found: "X::C<T>", and a "C<T>" that a using-directive or a using-declaration brings in.)
+        concept_decl = named_concept(s->p, seq[at] < s->p->tok_ref.count ? s->p->tok_ref.data[seq[at]] : 0);
+        if (concept_decl == 0 && at == 0) concept_decl = concept_named(s, scope, tok_at(s, seq[at]).ident);
     }
     const Parser* p = s->p;
-    u32 params[8] = {};
+    ConceptArgs args = {};
     u32 param_count = 0;
     bool usable = concept_decl != 0;
     for (u32 c = usable ? p->decls.data[concept_decl].first_child : 0; c != 0 && usable; c = p->decls.data[c].next) {
         DeclKind k = p->decls.data[c].kind;
         if (k != DeclKind::TemplateTypeParam && k != DeclKind::TemplateValueParam && k != DeclKind::TemplateTemplateParam) continue;
         if (param_count == 8 || (p->decls.data[c].flags & kDeclPack)) usable = false;
-        if (usable) params[param_count++] = p->decls.data[c].name;
+        if (usable) args.params[param_count++] = c;
+    }
+    // (A ">>" that closes an inner list and this one is written as two tokens.)
+    const u32 greater = usable ? lone_greater(s, concept_decl) : 0;
+    if (greater != 0 && levels[n - 1] == 2 && angles_closed(tok_at(s, seq[n - 1])) == 2) {
+        u32* split = push_array<u32>(&s->scratch, n + 1);
+        for (u32 i = 0; i + 1 < n; ++i) split[i] = seq[i];
+        split[n - 1] = greater;
+        split[n] = greater;
+        normalize_into(s, scope, split, n + 1, out, depth + 1);
+        return;
     }
     // The arguments, split at the commas between them; the list closes on the last token.
-    u32 arg_from[8] = {};
-    u32 arg_to[8] = {};
-    u32 arg_count = 0;
     if (usable && param_count != 0) {
         u32 from = at + 2;
         for (u32 i = at + 2; i < n && usable; ++i) {
@@ -5085,22 +5139,18 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
                 usable = false;
                 break;
             }
-            // (A ">>" that closes an inner list and this one: its first '>' is the argument's.)
-            const bool last_inner = closes_list && levels[i] == 2;
             if ((levels[i] == 1 && tok_is(s, seq[i], Tok::Comma)) || closes_list) {
-                if (arg_count == 8) {
+                if (args.count == 8 || (closes_list && levels[i] != 1)) {
                     usable = false;
                     break;
                 }
-                arg_from[arg_count] = from;
-                arg_to[arg_count] = closes_list && last_inner ? i + 1 : i;
-                if (closes_list && last_inner) usable = false;  // (its tokens cannot be split here)
-                ++arg_count;
+                args.toks[args.count] = seq + from;
+                args.counts[args.count++] = i - from;
                 from = i + 1;
             }
         }
     }
-    if (usable && param_count != 0 && arg_count == param_count) {
+    if (usable && param_count != 0 && args.count <= param_count && add_default_arguments(s, concept_decl, &args, param_count)) {
         // The constraint-expression's tokens: from after "=" to the ";".
         const Decl& cd = p->decls.data[concept_decl];
         u32 begin = 0;
@@ -5121,16 +5171,15 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
                 const PpToken& tt = tok_at(s, t);
                 u32 which = param_count;
                 for (u32 k = 0; k < param_count && tt.kind == Tok::Identifier; ++k) {
-                    if (params[k] == tt.ident) which = k;
+                    if (p->decls.data[args.params[k]].name == tt.ident) which = k;
                 }
-                u32 from = which < param_count ? arg_from[which] : 0;
-                u32 to = which < param_count ? arg_to[which] : 1;
-                if (out->tok_count + (to - from) > out->tok_cap) {
+                const u32 count = which < param_count ? args.counts[which] : 1;
+                if (out->tok_count + count > out->tok_cap) {
                     out->failed = true;
                     break;
                 }
                 if (which < param_count) {
-                    for (u32 i = from; i < to; ++i) out->toks[out->tok_count++] = seq[i];
+                    for (u32 i = 0; i < count; ++i) out->toks[out->tok_count++] = args.toks[which][i];
                 } else {
                     out->toks[out->tok_count++] = t;
                 }
@@ -5170,8 +5219,13 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
 // Whether the atom of the `n` tokens at `toks` may hold constraints that are not told apart in it: a disjunction, or one that ends in
 // template arguments and may be a concept that was not followed, "C<T>". Not "is_x_v<T>", a variable that the parser found.
 static bool may_hold_more(const Sema* s, const u32* toks, u32 n) {
+    // (One inside brackets, "requires { requires A<T> || B<T>; }", is of an expression that is one atom.)
+    u32 open = 0;
     for (u32 i = 0; i < n; ++i) {
-        if (tok_is(s, toks[i], Tok::PipePipe)) return true;
+        const Tok k = tok_at(s, toks[i]).kind;
+        if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++open;
+        if (open != 0 && (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace)) --open;
+        if (k == Tok::PipePipe && open == 0) return true;
     }
     if (n == 0 || angles_closed(tok_at(s, toks[n - 1])) == 0 || tok_is(s, toks[0], Tok::Exclaim)) return false;  // ("!C<T>" is one atom)
     u32 at = tok_is(s, toks[0], Tok::ColonColon) ? 1 : 0;
@@ -5484,9 +5538,7 @@ static void normalize_function_constraints(Sema* s, u32 fn, const Deduction* own
             return;
         }
         // The concept's parameters, and what is given for each: the parameter itself, then the arguments written.
-        u32 names[8] = {};
-        const u32* given[8] = {};
-        u32 given_count[8] = {};
+        ConceptArgs args = {};
         u32 name_count = 0;
         for (u32 k = p->decls.data[concept_decl].first_child; k != 0; k = p->decls.data[k].next) {
             if (!is_template_param(p->decls.data[k].kind)) continue;
@@ -5494,10 +5546,10 @@ static void normalize_function_constraints(Sema* s, u32 fn, const Deduction* own
                 out->failed = true;
                 return;
             }
-            names[name_count++] = p->decls.data[k].name;
+            args.params[name_count++] = k;
         }
-        given[0] = &stand[i];
-        given_count[0] = 1;
+        args.toks[0] = &stand[i];
+        args.counts[0] = 1;
         u32 have = 1;
         u32 from = less + 1;
         int nest = 0;
@@ -5505,16 +5557,21 @@ static void normalize_function_constraints(Sema* s, u32 fn, const Deduction* own
             const Tok k = tok_at(s, t).kind;
             const bool last = t + 1 == args_end;
             if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace || k == Tok::Less) ++nest;
-            if (!last && (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace || k == Tok::Greater)) --nest;
-            if (k == Tok::GreaterGreater) nest = -1;  // (its tokens cannot be split here)
+            const int closed = static_cast<int>(angles_closed(tok_at(s, t)));
+            if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --nest;
+            // (A ">>" closes two lists: of the last, the first '>' is the argument's.)
+            const u32 greater = last && nest == 1 && closed == 2 ? lone_greater(s, concept_decl) : 0;
+            nest -= greater != 0 ? 1 : last && closed == 1 ? 0 : closed;
             if (nest < 0 || (last && nest != 0) || have > 8) break;
             if (!last && (nest != 0 || k != Tok::Comma)) continue;
             if (have == 8) {
                 have = 9;
                 break;
             }
-            given[have] = tokens_with_params(s, from, t, own, stand);
-            given_count[have++] = t - from;
+            u32* arg = tokens_with_params(s, from, greater != 0 ? t + 1 : t, own, stand);
+            if (greater != 0) arg[t - from] = greater;
+            args.toks[have] = arg;
+            args.counts[have++] = (greater != 0 ? t + 1 : t) - from;
             from = t + 1;
         }
         // Its constraint-expression: from after "=" to the ";".
@@ -5530,8 +5587,8 @@ static void normalize_function_constraints(Sema* s, u32 fn, const Deduction* own
             if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --nest;
             if (nest == 0 && k == Tok::Semi) end = t;
         }
-        // (An argument left to its default is not followed.)
-        if (have != name_count || end <= begin) {
+        args.count = have;
+        if (have > name_count || end <= begin || !add_default_arguments(s, concept_decl, &args, name_count)) {
             out->failed = true;
             return;
         }
@@ -5541,14 +5598,14 @@ static void normalize_function_constraints(Sema* s, u32 fn, const Deduction* own
             const PpToken& tt = tok_at(s, t);
             u32 which = name_count;
             for (u32 k = 0; k < name_count && tt.kind == Tok::Identifier; ++k) {
-                if (names[k] == tt.ident) which = k;
+                if (p->decls.data[args.params[k]].name == tt.ident) which = k;
             }
-            const u32 count = which < name_count ? given_count[which] : 1;
+            const u32 count = which < name_count ? args.counts[which] : 1;
             if (len + count > out->tok_cap) {
                 out->failed = true;
                 break;
             }
-            for (u32 k = 0; k < count; ++k) seq[len++] = which < name_count ? given[which][k] : t;
+            for (u32 k = 0; k < count; ++k) seq[len++] = which < name_count ? args.toks[which][k] : t;
         }
         ++out->in_concept;
         out->origin = concept_decl;
@@ -8309,12 +8366,43 @@ u32 template_key(Sema* s, u32 decl) {
     return key;
 }
 
+// Whether what two function templates return is one type, or written alike where a type is not told: "enable_if_t<A<T>, int> f()" and
+// "enable_if_t<!A<T>, int> f()" are two, though function_template_again does not say so.
+static bool results_alike(Sema* s, u32 a, u32 b) {
+    const u32 fns[2] = {s->p->decls.data[a].target, s->p->decls.data[b].target};
+    Deduction params[2] = {};
+    deduction_begin(s, &params[0], a);
+    deduction_begin(s, &params[1], b);
+    u32 first[2] = {};
+    u32 end[2] = {};
+    u32 told = 0;
+    for (u32 i = 0; i < 2; ++i) {
+        const QualType type = decl_type_written(s, fns[i]);
+        const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
+        const DeclSyntax* sx = syntax_or_null(s, fns[i]);
+        if (ft.kind != TypeKind::Function || sx == nullptr) return false;
+        told += type_is_told(s, canonical(s, ft.a), 0) ? 1 : 0;
+        first[i] = sx->spec_first;
+        end[i] = sx->spec_end;
+        for (; first[i] < end[i]; ++first[i]) {
+            const Kw word = tok_at(s, first[i]).kind == Tok::Identifier ? kw_at(s, first[i]) : Kw::auto_;
+            if (word != Kw::static_ && word != Kw::inline_ && word != Kw::constexpr_ && word != Kw::friend_ && word != Kw::extern_ &&
+                word != Kw::forceinline)
+                break;
+        }
+    }
+    // (Told of both: function_template_again has compared them.)
+    return told == 2 || (told == 0 && clauses_alike(s, first[0], end[0], params[0], first[1], end[1], params[1]));
+}
+
 u32 newest_declaration(Sema* s, u32 tmpl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[tmpl];
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
     for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && x != tmpl && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
-        if (p->decls.data[x].kind == d.kind && p->decls.data[x].scope == d.scope && p->decls.data[x].target != 0 && function_template_again(s, x, tmpl)) return x;
+        if (p->decls.data[x].kind == d.kind && p->decls.data[x].scope == d.scope && p->decls.data[x].target != 0 &&
+            function_template_again(s, x, tmpl) && results_alike(s, x, tmpl))
+            return x;
     }
     return tmpl;
 }

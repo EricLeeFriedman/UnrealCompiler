@@ -55,14 +55,14 @@ L4:
   br i1 %t11, label %L5, label %L6
 L5:
   %t12 = call i32 @"??$get@$0A@@P@@QEBAHXZ"(ptr @"static.50.0")
-  store i32 %t12, ptr @"static.50.0.rt0", align 4
-  store ptr @"static.50.0.rt0", ptr @"static.50.0.ptr0", align 8
+  store i32 %t12, ptr @"static.50.0.got0", align 4
+  store ptr @"static.50.0.got0", ptr @"static.50.0.ptr0", align 8
   %t13 = call i32 @"??$get@$00@P@@QEBAHXZ"(ptr @"static.50.0")
-  store i32 %t13, ptr @"static.50.0.rt1", align 4
-  store ptr @"static.50.0.rt1", ptr @"static.50.0.ptr1", align 8
+  store i32 %t13, ptr @"static.50.0.got1", align 4
+  store ptr @"static.50.0.got1", ptr @"static.50.0.ptr1", align 8
   %t14 = call i32 @"??$get@$01@P@@QEBAHXZ"(ptr @"static.50.0")
-  store i32 %t14, ptr @"static.50.0.rt2", align 4
-  store ptr @"static.50.0.rt2", ptr @"static.50.0.ptr2", align 8
+  store i32 %t14, ptr @"static.50.0.got2", align 4
+  store ptr @"static.50.0.got2", ptr @"static.50.0.ptr2", align 8
   call void @_Init_thread_footer(ptr @"static.50.0.guard0")
   br label %L6
 L6:
@@ -72,79 +72,63 @@ L6:
   store ptr %t16, ptr %v52, align 8
   %t17 = load ptr, ptr @"static.50.0.ptr2", align 8
   store ptr %t17, ptr %v53, align 8
-  %t18 = load atomic i32, ptr @"static.55.2.guard" unordered, align 4
+  %t18 = load atomic i32, ptr @"static.55.2.guard0" unordered, align 4
   %t19 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t20 = load i32, ptr %t19, align 4
   %t21 = icmp sgt i32 %t18, %t20
   br i1 %t21, label %L7, label %L9
 L7:
-  call void @_Init_thread_header(ptr @"static.55.2.guard")
-  %t22 = load atomic i32, ptr @"static.55.2.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.55.2.guard0")
+  %t22 = load atomic i32, ptr @"static.55.2.guard0" unordered, align 4
   %t23 = icmp eq i32 %t22, -1
   br i1 %t23, label %L8, label %L9
 L8:
-  %v55 = getelementptr inbounds i8, ptr @"static.55.2", i64 0
-  store ptr @"static.54.1", ptr %v55, align 8
-  call void @_Init_thread_footer(ptr @"static.55.2.guard")
+  %t24 = load ptr, ptr @"static.55.2", align 8
+  %t25 = call ptr @"??$get@$0A@@R@@QEAAAEAHXZ"(ptr %t24)
+  store ptr %t25, ptr @"static.55.2.ptr0", align 8
+  %t26 = load ptr, ptr @"static.55.2", align 8
+  %t27 = call ptr @"??$get@$00@R@@QEAAAEAHXZ"(ptr %t26)
+  store ptr %t27, ptr @"static.55.2.ptr1", align 8
+  call void @_Init_thread_footer(ptr @"static.55.2.guard0")
   br label %L9
 L9:
-  %t24 = load atomic i32, ptr @"static.55.2.guard0" unordered, align 4
-  %t25 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t26 = load i32, ptr %t25, align 4
-  %t27 = icmp sgt i32 %t24, %t26
-  br i1 %t27, label %L10, label %L12
+  %t28 = load ptr, ptr @"static.55.2.ptr0", align 8
+  store ptr %t28, ptr %v56, align 8
+  %t29 = load ptr, ptr @"static.55.2.ptr1", align 8
+  store ptr %t29, ptr %v57, align 8
+  %t30 = load i32, ptr %v48, align 4
+  %t31 = icmp ne i32 %t30, 0
+  br i1 %t31, label %L10, label %L11
 L10:
-  call void @_Init_thread_header(ptr @"static.55.2.guard0")
-  %t28 = load atomic i32, ptr @"static.55.2.guard0" unordered, align 4
-  %t29 = icmp eq i32 %t28, -1
-  br i1 %t29, label %L11, label %L12
+  %t32 = load i32, ptr %v48, align 4
+  %t33 = load ptr, ptr %v51, align 8
+  store i32 %t32, ptr %t33, align 4
+  %t34 = load i32, ptr %v48, align 4
+  %t35 = load ptr, ptr %v56, align 8
+  store i32 %t34, ptr %t35, align 4
+  br label %L11
 L11:
-  %t30 = load ptr, ptr @"static.55.2", align 8
-  %t31 = call ptr @"??$get@$0A@@R@@QEAAAEAHXZ"(ptr %t30)
-  store ptr %t31, ptr @"static.55.2.ptr0", align 8
-  %t32 = load ptr, ptr @"static.55.2", align 8
-  %t33 = call ptr @"??$get@$00@R@@QEAAAEAHXZ"(ptr %t32)
-  store ptr %t33, ptr @"static.55.2.ptr1", align 8
-  call void @_Init_thread_footer(ptr @"static.55.2.guard0")
-  br label %L12
-L12:
-  %t34 = load ptr, ptr @"static.55.2.ptr0", align 8
-  store ptr %t34, ptr %v56, align 8
-  %t35 = load ptr, ptr @"static.55.2.ptr1", align 8
-  store ptr %t35, ptr %v57, align 8
-  %t36 = load i32, ptr %v48, align 4
-  %t37 = icmp ne i32 %t36, 0
-  br i1 %t37, label %L13, label %L14
-L13:
-  %t38 = load i32, ptr %v48, align 4
-  %t39 = load ptr, ptr %v51, align 8
-  store i32 %t38, ptr %t39, align 4
-  %t40 = load i32, ptr %v48, align 4
-  %t41 = load ptr, ptr %v56, align 8
-  store i32 %t40, ptr %t41, align 4
-  br label %L14
-L14:
-  %t42 = load ptr, ptr %v51, align 8
+  %t36 = load ptr, ptr %v51, align 8
+  %t37 = load i32, ptr %t36, align 4
+  %t38 = mul nsw i32 %t37, 100
+  %t39 = load ptr, ptr %v52, align 8
+  %t40 = load i32, ptr %t39, align 4
+  %t41 = add nsw i32 %t38, %t40
+  %t42 = load ptr, ptr %v53, align 8
   %t43 = load i32, ptr %t42, align 4
-  %t44 = mul nsw i32 %t43, 100
-  %t45 = load ptr, ptr %v52, align 8
+  %t44 = add nsw i32 %t41, %t43
+  %t45 = load ptr, ptr %v56, align 8
   %t46 = load i32, ptr %t45, align 4
   %t47 = add nsw i32 %t44, %t46
-  %t48 = load ptr, ptr %v53, align 8
+  %t48 = load ptr, ptr %v57, align 8
   %t49 = load i32, ptr %t48, align 4
   %t50 = add nsw i32 %t47, %t49
-  %t51 = load ptr, ptr %v56, align 8
-  %t52 = load i32, ptr %t51, align 4
-  %t53 = add nsw i32 %t50, %t52
-  %t54 = load ptr, ptr %v57, align 8
-  %t55 = load i32, ptr %t54, align 4
-  %t56 = add nsw i32 %t53, %t55
-  %t57 = sext i32 0 to i64
-  %t58 = mul i64 %t57, 4
-  %t59 = getelementptr inbounds i8, ptr @"static.54.1", i64 %t58
-  %t60 = load i32, ptr %t59, align 4
-  %t61 = add nsw i32 %t56, %t60
-  ret i32 %t61
+  %t51 = sext i32 0 to i64
+  %t52 = mul i64 %t51, 4
+  %t53 = getelementptr inbounds i8, ptr @"static.54.1", i64 %t52
+  %t54 = load i32, ptr %t53, align 4
+  %t55 = add nsw i32 %t50, %t54
+  ret i32 %t55
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -281,14 +265,14 @@ L4:
   br i1 %t11, label %L5, label %L6
 L5:
   %t12 = call i32 @"??$get@$0A@@P@@QEBAHXZ"(ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A")
-  store i32 %t12, ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.rt0", align 4
-  store ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.rt0", ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr0", align 8
+  store i32 %t12, ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.got0", align 4
+  store ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.got0", ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr0", align 8
   %t13 = call i32 @"??$get@$00@P@@QEBAHXZ"(ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A")
-  store i32 %t13, ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.rt1", align 4
-  store ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.rt1", ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr1", align 8
+  store i32 %t13, ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.got1", align 4
+  store ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.got1", ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr1", align 8
   %t14 = call i32 @"??$get@$01@P@@QEBAHXZ"(ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A")
-  store i32 %t14, ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.rt2", align 4
-  store ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.rt2", ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr2", align 8
+  store i32 %t14, ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.got2", align 4
+  store ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.got2", ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr2", align 8
   call void @_Init_thread_footer(ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.guard0")
   br label %L6
 L6:
@@ -368,21 +352,19 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.50.0.ptr0" = internal global ptr null, align 8
 
-@"static.50.0.rt0" = internal global [4 x i8] zeroinitializer, align 4
+@"static.50.0.got0" = internal global [4 x i8] zeroinitializer, align 4
 
 @"static.50.0.ptr1" = internal global ptr null, align 8
 
-@"static.50.0.rt1" = internal global [4 x i8] zeroinitializer, align 4
+@"static.50.0.got1" = internal global [4 x i8] zeroinitializer, align 4
 
 @"static.50.0.ptr2" = internal global ptr null, align 8
 
-@"static.50.0.rt2" = internal global [4 x i8] zeroinitializer, align 4
+@"static.50.0.got2" = internal global [4 x i8] zeroinitializer, align 4
 
 @"static.54.1" = internal global [8 x i8] c"\04\00\00\00\05\00\00\00", align 4
 
-@"static.55.2" = internal global ptr null, align 8
-
-@"static.55.2.guard" = internal global i32 0, align 4
+@"static.55.2" = internal constant ptr @"static.54.1", align 8
 
 @"static.55.2.guard0" = internal global i32 0, align 4
 
@@ -406,25 +388,25 @@ $"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr0" = comdat any
 
 @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr0" = linkonce_odr dso_local global ptr null, comdat, align 8
 
-$"?$S1@?1??g@@YAHH@Z@4UP@@A.rt0" = comdat any
+$"?$S1@?1??g@@YAHH@Z@4UP@@A.got0" = comdat any
 
-@"?$S1@?1??g@@YAHH@Z@4UP@@A.rt0" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+@"?$S1@?1??g@@YAHH@Z@4UP@@A.got0" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
 $"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr1" = comdat any
 
 @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr1" = linkonce_odr dso_local global ptr null, comdat, align 8
 
-$"?$S1@?1??g@@YAHH@Z@4UP@@A.rt1" = comdat any
+$"?$S1@?1??g@@YAHH@Z@4UP@@A.got1" = comdat any
 
-@"?$S1@?1??g@@YAHH@Z@4UP@@A.rt1" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+@"?$S1@?1??g@@YAHH@Z@4UP@@A.got1" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
 $"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr2" = comdat any
 
 @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr2" = linkonce_odr dso_local global ptr null, comdat, align 8
 
-$"?$S1@?1??g@@YAHH@Z@4UP@@A.rt2" = comdat any
+$"?$S1@?1??g@@YAHH@Z@4UP@@A.got2" = comdat any
 
-@"?$S1@?1??g@@YAHH@Z@4UP@@A.rt2" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+@"?$S1@?1??g@@YAHH@Z@4UP@@A.got2" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
 $"?arr@?1??g@@YAHH@Z@4PAHA" = comdat any
 

@@ -1211,6 +1211,11 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         if (p->scopes.data[inside].flags & kScopeTemplated) r->flags |= kScopeTemplated;
         // (Of a namespace's: "struct N::S" in N itself.)
         if (p->tentative == 0 && !p->lang_c && p->scopes.data[n.scope].kind == ScopeKind::Namespace) note_extra_qualification(p, n.scope, n.name_tok);
+        // ("struct A::B {};" where A declares no B.)
+        // (One name before it only: "C::X::Y" may find Y through a base of C.)
+        if (p->tentative == 0 && !p->lang_c && found == 0 && n.decl == 0 && !has_args && n.template_qualifiers == 0 && !(p->scopes.data[n.scope].flags & kScopeTemplated) &&
+            n.name_tok >= 3 && p->toks.data[n.name_tok - 3].kind != Tok::ColonColon)
+            fail(p, "no class of that name is declared in the scope that qualifies it");  // (and read on)
     }
     p->parent = outer.parent;
     p->orphans = outer.orphans;
@@ -2063,6 +2068,17 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     // "struct List { Item List[4]; };". That is not a constructor. Nor is a function with a type
     // written, "void f::f()" of "typedef struct { void f(); } f;".)
     if (ds->has_type) d->flags &= ~u32{kNameIsConstructor};
+    // ("const A();": a qualifier is a type written before what has none.)
+    if ((d->flags & (kNameIsConstructor | kNameIsDestructor)) && !p->lang_c && p->tentative == 0) {
+        u32 inside = 0;  // ("explicit(sizeof(const T) > 1)" writes no qualifier of its own.)
+        for (u32 at = ds->first_tok; at < ds->end_tok; ++at) {
+            const Tok mark = p->toks.data[at].kind;
+            if (mark == Tok::LParen || mark == Tok::LSquare) ++inside;
+            if ((mark == Tok::RParen || mark == Tok::RSquare) && inside != 0) --inside;
+            const Kw word = kw_of(p->toks.data[at]);
+            if (inside == 0 && (word == Kw::const_ || word == Kw::volatile_)) fail(p, "a constructor or destructor cannot have a return type");
+        }
+    }
     if (d->flags & kNameIsConstructor) {
         name = kNameConstructor;
     } else if (kind == DeclKind::Function && !ds->has_type && name < kNameSpecial && classify(p, d->name_decl) == NameKind::ClassTemplate) {
@@ -2089,6 +2105,10 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     }
     u32 scope = declaring_scope(p, d);
     bool enter = !qualified;
+    // ("void Y::f() {}" inside another class. A class's own name before a member is taken, as MSVC takes it, and a friend names its class.)
+    if (p->tentative == 0 && !p->lang_c && !ds->is_friend && !ds->is_typedef && qualified && d->qualifier_scope != 0 && ctx == DeclCtx::Class &&
+        p->scopes.data[d->qualifier_scope].kind == ScopeKind::Class && d->qualifier_scope != scope && d->template_qualifiers == 0)
+        fail(p, "a member that is no friend cannot be declared with a qualified name");
     if (ds->is_friend && d->qualifier_scope != 0 && p->template_depth != 0 && qualifier_names_parameter(p, d->name_tok)) {
         // "friend void A<T>::f();": which f is not known until T is, and clang lists it as the
         // befriending class's.
@@ -2718,6 +2738,14 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
             parent_end(p, saved);
         }
     } else if (ok) {
+        // (Of what "using" begins, only an alias is a template.)
+        if (at_kw(p, Kw::using_) && p->tentative == 0) {
+            const u32 after = p->pos + 2 < p->toks.count ? p->pos + 2 : p->pos;
+            const Kw word = kw_of(p->toks.data[after]);
+            const Tok kind = p->toks.data[after].kind;
+            if (!is_ident(peek(p)) || (kind != Tok::Equal && kind != Tok::LSquare && word != Kw::attribute && word != Kw::declspec))
+                fail(p, "a using directive or using declaration cannot be a template");
+        }
         ok = parse_declaration(p, ctx);
     }
     --p->template_depth;
@@ -2825,6 +2853,16 @@ static bool semicolon_missing_after(Parser* p, u32 body_close) {
     return false;
 }
 
+// Whether the token is a specifier that says nothing of the type.
+static bool is_bare_specifier(const PpToken& t) {
+    if (t.kind != Tok::Identifier || t.reserved == 0) return false;
+    switch (kw_of(t)) {
+        case Kw::static_: case Kw::extern_: case Kw::inline_: case Kw::friend_: case Kw::constexpr_: case Kw::virtual_: case Kw::explicit_:
+        case Kw::typedef_: case Kw::mutable_: case Kw::thread_local_: case Kw::const_: case Kw::volatile_: return true;
+        default: return false;
+    }
+}
+
 bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
     ds->first_tok = p->pos;
     u32 body_close = 0;  // the "}" of a class or enum defined here
@@ -2861,6 +2899,10 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         if (bad) fail(p, "an attribute list cannot appear here");
     }
     for (;;) {
+        // ("static [[x]] int", "friend [[x]] void": between a specifier and the type clang allows no "[[ ]]".)
+        if (p->tentative == 0 && !ds->has_type && ds->tag_decl == 0 && at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare && p->pos > ds->first_tok && is_bare_specifier(p->toks.data[p->pos - 1])) {
+            fail(p, "an attribute list cannot appear here");
+        }
         if (skip_attributes(p)) continue;
         const PpToken& t = cur(p);
         if (t.kind != Tok::ColonColon && t.kind != Tok::Identifier) break;

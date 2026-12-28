@@ -71,7 +71,7 @@ L0:
   %t3 = sub i64 %t1, %t2
   %t4 = trunc i64 %t3 to i32
   %t5 = mul nsw i32 %t4, 100
-  %t6 = call ptr @"?find@@YAPEBDPEBDD@Z"(ptr @.str.0, i8 61)
+  %t6 = load ptr, ptr @"?ge@@3QEBDEB", align 8
   %t7 = ptrtoint ptr %t6 to i64
   %t8 = ptrtoint ptr @.str.0 to i64
   %t9 = sub i64 %t7, %t8
@@ -122,7 +122,7 @@ L0:
   %v53 = alloca ptr, align 8
   %v54 = alloca [2 x ptr], align 8
   store ptr @.str.0, ptr %v53, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v54, ptr align 8 @.const.8, i64 16, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v54, ptr align 8 @.const.9, i64 16, i1 false)
   %t0 = sext i32 1 to i64
   %t1 = mul i64 %t0, 8
   %t2 = getelementptr inbounds i8, ptr %v54, i64 %t1
@@ -152,14 +152,14 @@ L0:
 define dso_local i32 @"?t9@@YAHXZ"() {
 L0:
   %v61 = alloca ptr, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v61, ptr align 8 @.const.9, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v61, ptr align 8 @.const.10, i64 8, i1 false)
   %t0 = load ptr, ptr %v61, align 8
   %t1 = ptrtoint ptr %t0 to i64
   %t2 = ptrtoint ptr @.str.3 to i64
   %t3 = sub i64 %t1, %t2
   %t4 = trunc i64 %t3 to i32
   %t5 = mul nsw i32 %t4, 100
-  %t6 = call ptr @"?find@@YAPEBDPEBDD@Z"(ptr @.str.3, i8 61)
+  %t6 = load ptr, ptr @"?m@M@@2QEBDEB", align 8
   %t7 = ptrtoint ptr %t6 to i64
   %t8 = ptrtoint ptr @.str.3 to i64
   %t9 = sub i64 %t7, %t8
@@ -342,9 +342,9 @@ L0:
   %v28 = alloca ptr, align 8
   %v29 = alloca ptr, align 8
   %v30 = alloca ptr, align 8
-  store ptr @.str.5, ptr %v28, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v29, ptr align 8 @.const.11, i64 8, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v30, ptr align 8 @.const.12, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v28, ptr align 8 @.const.13, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v29, ptr align 8 @.const.14, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v30, ptr align 8 @.const.15, i64 8, i1 false)
   %t0 = load ptr, ptr %v30, align 8
   %t1 = load ptr, ptr %v29, align 8
   %t2 = ptrtoint ptr %t0 to i64
@@ -378,23 +378,31 @@ $"??$t1@H@@YAHXZ" = comdat any
 
 @.const.4 = private unnamed_addr constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.0, i64 6) }>, align 8
 
+@"?ge@@3QEBDEB" = internal constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.0, i64 6) }>, align 8
+
 @"static.49.0" = internal constant <{ ptr }> <{ ptr @.str.2 }>, align 8
 
 @"static.50.1" = internal constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.2, i64 6) }>, align 8
 
 @"static.51.2" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"\01\00\00\00\00\00\00\00" }>, align 8
 
-@.const.8 = private unnamed_addr constant <{ ptr, ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.0, i64 2), ptr getelementptr inbounds (i8, ptr @.str.0, i64 3) }>, align 8
+@.const.9 = private unnamed_addr constant <{ ptr, ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.0, i64 2), ptr getelementptr inbounds (i8, ptr @.str.0, i64 3) }>, align 8
 
-@.const.9 = private unnamed_addr constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.3, i64 7) }>, align 8
+@.const.10 = private unnamed_addr constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.3, i64 7) }>, align 8
+
+$"?m@M@@2QEBDEB" = comdat any
+
+@"?m@M@@2QEBDEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.3, i64 6) }>, comdat, align 8
 
 $"?v@M@@2UView@@B" = comdat any
 
 @"?v@M@@2UView@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @.str.3, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, comdat, align 8
 
-@.const.11 = private unnamed_addr constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.5, i64 24) }>, align 8
+@.const.13 = private unnamed_addr constant <{ ptr }> <{ ptr @.str.5 }>, align 8
 
-@.const.12 = private unnamed_addr constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.5, i64 30) }>, align 8
+@.const.14 = private unnamed_addr constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.5, i64 24) }>, align 8
+
+@.const.15 = private unnamed_addr constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.5, i64 30) }>, align 8
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

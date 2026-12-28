@@ -730,8 +730,10 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::InlineReopened: return kMoreInlineReopened;
         case DiagCode::ExternInitialized: return kMoreExternInitializer;
         case DiagCode::VariableNamedMain: case DiagCode::BoolFromMain: return kMoreMain;
+        case DiagCode::MainReturnType: return kMoreMainReturnType;
         case DiagCode::UnevaluatedEffect: return kMoreUnevaluated;
         case DiagCode::ReservedLiteralSuffix: return kMoreUserLiteral;
+        case DiagCode::WritableString: return kMoreWritableStrings;
         case DiagCode::SpecializationStorage: return kMoreSpecializationStorage;
         case DiagCode::ConstantNotExact: return kMoreConstantToFloat;
         case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return kMoreDeprecatedVolatile;
@@ -1193,8 +1195,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UnqualifiedFriend: return "this friend is of a namespace outside, which its name should say";
         case DiagCode::InlineReopened: return "this namespace was declared inline and is opened again without \"inline\"";
         case DiagCode::ExternInitialized: return "an \"extern\" variable has an initializer";
+        case DiagCode::MainReturnType: return "main returns something other than int";
         case DiagCode::VariableNamedMain: return "a variable named \"main\" that other files can see has undefined behavior";
         case DiagCode::BoolFromMain: return "a truth value is returned from \"main\"";
+        case DiagCode::WritableString: return "a string literal is given to a pointer to characters that are not const";
         case DiagCode::ReservedLiteralSuffix: return "a literal's suffix that does not start with \"_\" is reserved";
         case DiagCode::SpecializationStorage: return "an explicit specialization cannot have a storage class";
         case DiagCode::UnevaluatedEffect: return "what this changes is never evaluated here";
@@ -1401,6 +1405,11 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberOfTypeName: return "\".\" and \"->\" take an object; a member of a type is named with \"::\"";
         case DiagCode::SubscriptEmpty: return "there is no index between \"[\" and \"]\"";
         case DiagCode::DefaultArgumentNotOfFunction: return "a default argument is written only in a declaration of the function itself";
+        case DiagCode::DefaultArgumentAddedOutside: return "a member of a class template is given its default arguments in the class";
+        case DiagCode::DefaultArgumentUsesLocal: return "a default argument cannot use a local variable or \"this\"";
+        case DiagCode::StringOfOtherCharacters: return "an array cannot be initialized by a string of characters of another type";
+        case DiagCode::MemberIsType: return "a member that is a type cannot be named after '.' or '->'";
+        case DiagCode::CatchRValueReference: return "an exception cannot be caught by rvalue reference";
         case DiagCode::ConstexprMismatch: return "one declaration of the function says \"constexpr\" and another does not";
         case DiagCode::ConstinitNotConstant: return "a constinit variable is not given a constant value";
         case DiagCode::ConstevalNotConstant: return "a call of a consteval function is given what is no constant";
@@ -1409,6 +1418,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NoreturnNotFirst: return "a function declared 'noreturn' must say so on its first declaration";
         case DiagCode::FallthroughOutsideSwitch: return "'fallthrough' is only allowed inside a switch";
         case DiagCode::FallthroughOnDeclaration: return "'fallthrough' is written on an empty statement, not on a declaration";
+        case DiagCode::AttributeBeforeFriend: return "an attribute list cannot stand before 'friend' unless the friend is defined";
+        case DiagCode::AlignasCannotBeWritten: return "'alignas' cannot be written on an enumeration, a parameter, a handler's variable or a bit-field";
+        case DiagCode::FallthroughNotBeforeCase: return "'fallthrough' must come right before a case or default label";
         case DiagCode::AlignasTooSmall: return "'alignas' asks for less alignment than the type has";
         case DiagCode::DllImportDefinition: return "a 'dllimport' static data member cannot be defined here";
         case DiagCode::DllLocalClass: return "a class declared 'dllexport' or 'dllimport' must have external linkage";

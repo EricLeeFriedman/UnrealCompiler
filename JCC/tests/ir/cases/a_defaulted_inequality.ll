@@ -63,23 +63,9 @@ L0:
   store ptr %a0, ptr %v23, align 8
   %t0 = load ptr, ptr %v23, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = load i32, ptr %t0, align 4
-  %t4 = icmp eq i32 %t2, %t3
-  br i1 %t4, label %L2, label %L1
+  %t2 = call zeroext i1 @"??8S@@QEBA_NAEBU0@@Z"(ptr %t1, ptr %t0)
+  br i1 %t2, label %L2, label %L1
 L2:
-  %t5 = getelementptr inbounds i8, ptr %t1, i64 4
-  %t6 = getelementptr inbounds i8, ptr %t0, i64 4
-  %t7 = call zeroext i1 @"??8In@@QEBA_NAEBU0@@Z"(ptr %t5, ptr %t6)
-  br i1 %t7, label %L3, label %L1
-L3:
-  %t8 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t9 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t10 = load float, ptr %t8, align 4
-  %t11 = load float, ptr %t9, align 4
-  %t12 = fcmp oeq float %t10, %t11
-  br i1 %t12, label %L4, label %L1
-L4:
   ret i1 false
 L1:
   ret i1 true
@@ -127,10 +113,8 @@ L0:
   store ptr %a1, ptr %v32, align 8
   %t0 = load ptr, ptr %v32, align 8
   %t1 = load ptr, ptr %v31, align 8
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = load i32, ptr %t0, align 4
-  %t4 = icmp eq i32 %t2, %t3
-  br i1 %t4, label %L2, label %L1
+  %t2 = call zeroext i1 @"??8@YA_NAEBUF@@0@Z"(ptr %t1, ptr %t0)
+  br i1 %t2, label %L2, label %L1
 L2:
   ret i1 false
 L1:
@@ -154,6 +138,26 @@ L0:
 }
 
 $"??8In@@QEBA_NAEBU0@@Z" = comdat any
+
+define linkonce_odr dso_local zeroext i1 @"??8@YA_NAEBUF@@0@Z"(ptr %a0, ptr %a1) comdat {
+L0:
+  %v28 = alloca ptr, align 8
+  %v29 = alloca ptr, align 8
+  store ptr %a0, ptr %v28, align 8
+  store ptr %a1, ptr %v29, align 8
+  %t0 = load ptr, ptr %v29, align 8
+  %t1 = load ptr, ptr %v28, align 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = load i32, ptr %t0, align 4
+  %t4 = icmp eq i32 %t2, %t3
+  br i1 %t4, label %L2, label %L1
+L2:
+  ret i1 true
+L1:
+  ret i1 false
+}
+
+$"??8@YA_NAEBUF@@0@Z" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

@@ -1,0 +1,43 @@
+// References to initializer lists
+extern "C" int printf(const char*, ...);
+namespace std {
+template <class E>
+struct initializer_list {
+    const E* b;
+    decltype(sizeof 0) n;
+    constexpr const E* begin() const { return b; }
+    constexpr const E* end() const { return b + n; }
+};
+}  // namespace std
+struct S {
+    int v;
+    S(int x) : v(x) {}
+    S(const S& o) : v(o.v) { printf("c "); }
+    ~S() { printf("~%d ", v); }
+};
+auto&& g = {S(1), S(2)};
+const auto& h = {1, 2, 3};
+static auto&& i = {4.5};
+template <class T>
+int sum(T a) {
+    int t = 0;
+    auto&& l = {a, a, a};
+    const auto& m = {T(1)};
+    for (auto&& q : l) t += q;
+    for (auto q : m) t += q;
+    return t;
+}
+int run() {
+    auto&& l = {S(3), S(4)};
+    printf("in ");
+    int t = 0;
+    for (auto& s : l) t += s.v;
+    for (auto& s : g) t += s.v;
+    for (int k : h) t += k;
+    for (double k : i) t += int(k * 2);
+    printf("%d %d ", t, sum(5));
+    static const auto& st = {S(7)};
+    auto f = [&] { return l.begin()->v + st.begin()->v; };
+    printf("%d\n", f());
+    return 0;
+}

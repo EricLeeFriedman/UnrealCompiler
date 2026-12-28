@@ -1921,7 +1921,7 @@ void check_array_index(BugWalk* w, u32 node) {
         if (!body_member(w->t, base, &field, &inst) || field == 0 || field >= p->decls.count || p->decls.data[field].kind != DeclKind::Field) return;
         bool followed = false;
         for (u32 next = p->decls.data[field].next; next != 0 && !followed; next = p->decls.data[next].next) {
-            followed = p->decls.data[next].kind == DeclKind::Field && !is_static_member(s, next);
+            followed = p->decls.data[next].kind == DeclKind::Field;
         }
         if (!followed) return;
     }
@@ -1955,7 +1955,7 @@ bool is_unset(BugWalk* w, Unset unset, u32 ref) {
     if (d.kind != DeclKind::Field || d.scope != p->decls.data[unset.decl].scope) return false;
     if (ref >= unset.decl) return true;
     // (One before it has no value either, where nothing gives it one: "C() : b(a) {}".)
-    if (unset.ctor == 0 || d.init != 0 || is_static_member(w->s, ref) || initializes(p, unset.ctor, ref)) return false;
+    if (unset.ctor == 0 || d.init != 0 || (d.kind != DeclKind::Field && is_static_member(w->s, ref)) || initializes(p, unset.ctor, ref)) return false;
     const QualType type = decl_type(w->s, ref, 0);
     if (type == 0 || is_unresolved(w->s, type)) return false;
     const TypeKind kind = canonical_type(w->s, type).kind;
@@ -2134,7 +2134,7 @@ bool find_unset_reads_listed(BugWalk* w, u32 value, QualType self, Unset unset) 
     if (n.kind != NodeKind::InitList || object.kind != TypeKind::Record || object.a == 0 || object.a >= p->decls.count || kw_at(s, p->decls.data[object.a].tok - 1) == Kw::union_) return false;
     u32 field = p->decls.data[object.a].first_child;
     for (u32 item = n.first; item != 0; item = p->nodes.data[item].next, field = p->decls.data[field].next) {
-        while (field != 0 && (p->decls.data[field].kind != DeclKind::Field || is_static_member(s, field))) field = p->decls.data[field].next;
+        while (field != 0 && (p->decls.data[field].kind != DeclKind::Field)) field = p->decls.data[field].next;
         const NodeKind written = p->nodes.data[item].kind;
         if (field == 0 || written == NodeKind::InitList || written == NodeKind::Designator || has_bases(s, object.a)) return false;
         const QualType type = decl_type(s, field, 0);
@@ -2295,6 +2295,22 @@ void check_constant_beside_float(BugWalk* w, u32 node) {
 
 void check_constant_conversion(BugWalk* w, u32 value, QualType to);
 
+// "char* p = \"x\";": the characters of a literal are const, and clang says so where one loses that.
+static void check_writable_string(BugWalk* w, u32 value, QualType to) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreWritableStrings) || p->lang_c || value == 0 || to == 0 || is_unresolved(s, to)) return;
+    const u32 node = unparenthesized(p, value);
+    if (node == 0) return;
+    const Node& n = p->nodes.data[node];
+    if (n.kind != NodeKind::String || !own_code(p, n.tok)) return;
+    const Type pointer = canonical_type(s, to);
+    if (pointer.kind != TypeKind::Pointer || pointer.a == 0 || is_unresolved(s, pointer.a) || (canonical(s, pointer.a) & kQualConst)) return;
+    const Type element = canonical_type(s, pointer.a);
+    if (element.kind != TypeKind::Builtin || element.builtin < Builtin::Char || element.builtin > Builtin::Char32) return;
+    sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::WritableString);
+}
+
 // "float m = 16777217;" of a member, and "m(16777217)".
 static void check_member_value(BugWalk* w, u32 field, u32 value) {
     Sema* s = w->s;
@@ -2322,6 +2338,7 @@ static bool only_sign_changes(BugWalk* w, u32 value, QualType to) {
 void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
     Sema* s = w->s;
     const Parser* p = s->p;
+    check_writable_string(w, value, to);
     if (!(s->options.warnings_more & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat)) || value == 0) return;
     const u32 node = unparenthesized(p, value);
     if (node == 0 || !own_code(p, p->nodes.data[node].tok)) return;
@@ -2444,6 +2461,7 @@ static void check_constant_assigned(BugWalk* w, const Node& n) {
             if (left.bit_width != 0 && p->nodes.data[unparenthesized(p, n.first)].kind != NodeKind::Conditional) check_bitfield_value(w, left.bit_width - 1u, left.type, n.last, n.tok);
         }
         if (p->nodes.data[n.last].kind != NodeKind::InitList && value_type(w, n.first).kind == TypeKind::Builtin) check_constant_conversion(w, n.last, body_expr(w->t, n.first).type);
+        else if (p->nodes.data[n.last].kind != NodeKind::InitList) check_writable_string(w, n.last, body_expr(w->t, n.first).type);
         return;
     }
     if ((tok_is(s, n.tok, Tok::PlusEqual) || tok_is(s, n.tok, Tok::MinusEqual) || tok_is(s, n.tok, Tok::StarEqual) || tok_is(s, n.tok, Tok::SlashEqual)) && own_code(p, p->nodes.data[n.last].tok)) {
@@ -2477,6 +2495,23 @@ bool any_list(const Parser* p, u32 first) {
     return false;
 }
 
+// "K k("x")" and "K("x")": a literal given to a constructor's "char*", its arguments from `first` on.
+static void check_constructed_strings(BugWalk* w, QualType type, u32 value, u32 first, bool direct) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreWritableStrings) || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return;
+    bool written = false;
+    for (u32 arg = first; arg != 0 && !written; arg = p->nodes.data[arg].next) written = p->nodes.data[arg].kind == NodeKind::String;
+    if (!written) return;
+    const OverloadResult how = body_constructor(w->t, canonical(s, type) & ~kQualMask, value, direct);
+    if (how.kind != Overload::Chosen || how.decl == 0 || how.list_element != 0) return;
+    const QualType made = decl_type(s, how.decl, how.inst);
+    const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
+    if (function.kind != TypeKind::Function) return;
+    u32 at = 0;
+    for (u32 arg = first; arg != 0 && at < function.c; arg = p->nodes.data[arg].next, ++at) check_writable_string(w, arg, s->type_lists.data[function.b + at]);
+}
+
 // "C x({1})", "C({1})" and "C x{{1}}": the lists given to the constructor that `value` chooses, whose arguments
 // start at `first`.
 void check_listed_constructed(BugWalk* w, QualType type, u32 value, u32 first, bool direct) {
@@ -2497,8 +2532,9 @@ void check_listed_initializer(BugWalk* w, u32 node) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
-    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || n.first == 0 || n.extra <= n.tok || n.extra >= p->toks.count) return;
+    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces | kMoreWritableStrings)) || n.first == 0 || n.extra <= n.tok || n.extra >= p->toks.count) return;
     const bool braces = tok_is(s, n.extra, Tok::LBrace);
+    if (!braces && (s->options.warnings_more & kMoreWritableStrings) && n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field) check_constructed_strings(w, decl_type(s, n.ref, 0), node, n.first, true);
     // (In parentheses, only a list among the arguments is one to look at.)
     if (braces ? p->nodes.data[n.first].kind != NodeKind::InitList : !any_list(p, n.first)) return;
     const bool field = n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field;
@@ -2536,7 +2572,7 @@ void check_converted_arguments(BugWalk* w, u32 node) {
     const u32 callee = p->nodes.data[node].first;
     u32 decl = 0;
     u32 inst = 0;
-    if (!(s->options.warnings_more & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat)) || callee == 0 || p->nodes.data[callee].next == 0 || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return;
+    if (!(s->options.warnings_more & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat | kMoreWritableStrings)) || callee == 0 || p->nodes.data[callee].next == 0 || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return;
     const QualType made = decl_type(s, decl, inst);
     const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
     if (function.kind != TypeKind::Function) return;
@@ -2562,12 +2598,16 @@ void check_logical_constant(BugWalk* w, const Node& n) {
     if (plain || (value.bits != 0 && value.bits != 1)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::LogicalOfConstant);
 }
 
+}  // namespace
+
 // Whether member `field` is a bit-field with no name, not an unnamed union or class.
 bool unnamed_bitfield(Sema* s, u32 field) {
     if (s->p->decls.data[field].name != 0) return false;
     const QualType type = decl_type(s, field, 0);
     return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind != TypeKind::Record;
 }
+
+namespace {
 
 // "B x = {8};" and "B x = {.b = 8};": the constants a list puts into bit-fields.
 static void check_listed_bitfields(BugWalk* w, u32 list, QualType type, u32 depth) {
@@ -2578,12 +2618,33 @@ static void check_listed_bitfields(BugWalk* w, u32 list, QualType type, u32 dept
     if (n.kind != NodeKind::InitList || !own_code(p, n.tok)) return;
     const Type object = canonical_type(s, type);
     if (object.kind == TypeKind::Array) {
-        for (u32 item = n.first; item != 0; item = p->nodes.data[item].next) check_listed_bitfields(w, item, object.a, depth + 1);
+        for (u32 item = n.first; item != 0; item = p->nodes.data[item].next) {
+            check_listed_bitfields(w, item, object.a, depth + 1);
+            check_writable_string(w, item, object.a);
+        }
         return;
     }
-    if (object.kind != TypeKind::Record || object.a == 0 || object.a >= p->decls.count || has_bases(s, object.a) || !class_is_aggregate(s, type)) return;
+    if (object.kind != TypeKind::Record || object.a == 0 || object.a >= p->decls.count) return;
+    if (!class_is_aggregate(s, type)) {
+        check_constructed_strings(w, type, list, n.first, true);  // ("K k{"x"}": a constructor's arguments)
+        return;
+    }
+    // (A list for each base comes before the members'.)
+    u32 item = n.first;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (has_bases(s, object.a)) {
+        if (!class_pattern(s, object.a, object.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return;
+        for (u32 i = 0; i < count && item != 0; ++i, item = p->nodes.data[item].next) {
+            if (p->nodes.data[item].kind != NodeKind::InitList) return;
+            check_listed_bitfields(w, item, type_record(s, bases[i].decl, bases[i].inst), depth + 1);
+        }
+    }
     u32 field = p->decls.data[object.a].first_child;
-    for (u32 item = n.first; item != 0; item = p->nodes.data[item].next) {
+    for (; item != 0; item = p->nodes.data[item].next) {
         const Node& given = p->nodes.data[item];
         u32 value = item;
         if (given.kind == NodeKind::Designator) {
@@ -2593,7 +2654,7 @@ static void check_listed_bitfields(BugWalk* w, u32 list, QualType type, u32 dept
             value = given.last;
             for (field = p->decls.data[object.a].first_child; field != 0 && (p->decls.data[field].kind != DeclKind::Field || p->decls.data[field].name != name.ident);) field = p->decls.data[field].next;
         } else {
-            while (field != 0 && (p->decls.data[field].kind != DeclKind::Field || is_static_member(s, field) || unnamed_bitfield(s, field))) field = p->decls.data[field].next;
+            while (field != 0 && (p->decls.data[field].kind != DeclKind::Field || unnamed_bitfield(s, field))) field = p->decls.data[field].next;
         }
         if (field == 0 || value == 0) return;
         const QualType member = decl_type(s, field, 0);
@@ -2604,6 +2665,7 @@ static void check_listed_bitfields(BugWalk* w, u32 list, QualType type, u32 dept
             const TypeKind kind = canonical_type(s, member).kind;
             if (kind == TypeKind::Array || kind == TypeKind::Record) return;  // (braces left out: not followed)
             check_bitfield_member(w, field, value);
+            check_writable_string(w, value, member);
         }
         field = p->decls.data[field].next;
     }
@@ -2612,7 +2674,7 @@ static void check_listed_bitfields(BugWalk* w, u32 list, QualType type, u32 dept
 void check_listed(BugWalk* w, u32 list, QualType type) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (s->options.warnings & (kWarnBitfieldConstant | kWarnSingleBitfieldConstant)) check_listed_bitfields(w, list, type, 0);
+    if ((s->options.warnings & (kWarnBitfieldConstant | kWarnSingleBitfieldConstant)) || (s->options.warnings_more & kMoreWritableStrings)) check_listed_bitfields(w, list, type, 0);
     if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || list == 0 || type == 0 || is_unresolved(s, type)) return;
     const Node& n = p->nodes.data[list];
     if (n.kind != NodeKind::InitList || n.first == 0 || !written_here(p, n.tok)) return;
@@ -2652,7 +2714,7 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
     if (p->nodes.data[n.first].kind == NodeKind::Designator) {
         for (; field != 0; field = p->decls.data[field].next) {
             const Decl& d = p->decls.data[field];
-            if (d.kind != DeclKind::Field || is_static_member(s, field) || d.init != 0) continue;
+            if (d.kind != DeclKind::Field || d.init != 0) continue;
             if (d.name == 0) return;
             bool named = false;
             for (u32 item = n.first; item != 0 && !named; item = p->nodes.data[item].next) {
@@ -2667,7 +2729,7 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
     }
     for (u32 item = n.first; item != 0; item = p->nodes.data[item].next, field = p->decls.data[field].next) {
         // (A bit-field with no name is given nothing.)
-        while (field != 0 && (p->decls.data[field].kind != DeclKind::Field || is_static_member(s, field) || unnamed_bitfield(s, field))) field = p->decls.data[field].next;
+        while (field != 0 && (p->decls.data[field].kind != DeclKind::Field || unnamed_bitfield(s, field))) field = p->decls.data[field].next;
         const NodeKind written = p->nodes.data[item].kind;
         if (field == 0 || written == NodeKind::Designator || written == NodeKind::Pack) return;
         const QualType member = decl_type(s, field, 0);
@@ -2679,7 +2741,7 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
     }
     for (; field != 0; field = p->decls.data[field].next) {
         const Decl& d = p->decls.data[field];
-        if (d.kind != DeclKind::Field || is_static_member(s, field) || d.name == 0 || d.init != 0) continue;
+        if (d.kind != DeclKind::Field || d.name == 0 || d.init != 0) continue;
         const QualType member = decl_type(s, field, 0);
         if (member == 0 || is_unresolved(s, member)) return;
         const Type t = canonical_type(s, member);
@@ -3514,12 +3576,22 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         if (open != 0 && tok_is(s, open - 1, Tok::LParen)) check_listed_constructed(w, body_expr(w->t, node).type, node, list, false);  // ("C({1})")
         else check_listed(w, list, body_expr(w->t, node).type);
     }
+    // ("C("x")".)
+    if (n.kind == NodeKind::Construct && n.first != 0 && (s->options.warnings_more & kMoreWritableStrings) && body_expr(w->t, node).category == kPrvalue) check_constructed_strings(w, body_expr(w->t, node).type, node, p->nodes.data[n.first].next, false);
+    // (The same where the type is written as a name is, "C("x")".)
+    if (n.kind == NodeKind::Call && n.first != 0 && (s->options.warnings_more & kMoreWritableStrings)) {
+        u32 decl = 0;
+        u32 inst = 0;
+        const Expr made = body_expr(w->t, node);
+        if (made.category == kPrvalue && !body_callee(w->t, node, &decl, &inst)) check_constructed_strings(w, made.type, node, p->nodes.data[n.first].next, false);
+    }
     // ("new S{1}", "new C({1})".)
     if (n.kind == NodeKind::New && n.last != 0 && (p->nodes.data[n.last].kind == NodeKind::InitList || p->nodes.data[n.last].kind == NodeKind::ParenInit)) {
         const Type made = value_type(w, node);
         if (made.kind == TypeKind::Pointer && made.a != 0) {
             if (p->nodes.data[n.last].kind == NodeKind::InitList) check_listed(w, n.last, made.a);
             else check_listed_constructed(w, made.a, n.last, p->nodes.data[n.last].first, true);
+            if (p->nodes.data[n.last].kind == NodeKind::ParenInit) check_constructed_strings(w, made.a, n.last, p->nodes.data[n.last].first, true);
         }
     }
     // ("s = {1}", "c += {1}", "c[{1}]": an operator of the class takes the list as its parameter.)
@@ -3556,6 +3628,8 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                     if (is_bool(s, decl_type(s, x, 0))) check_truth(w, v.init);
                     if (p->nodes.data[v.init].kind == NodeKind::InitList) check_listed(w, v.init, decl_type(s, x, 0));
                     if (p->nodes.data[v.init].kind == NodeKind::ParenInit) check_listed_constructed(w, decl_type(s, x, 0), v.init, p->nodes.data[v.init].first, true);
+                    if (p->nodes.data[v.init].kind == NodeKind::ParenInit) check_constructed_strings(w, decl_type(s, x, 0), v.init, p->nodes.data[v.init].first, true);
+                    if (p->nodes.data[v.init].kind == NodeKind::InitList && p->nodes.data[v.init].first == p->nodes.data[v.init].last) check_writable_string(w, p->nodes.data[v.init].first, decl_type(s, x, 0));
                     if (p->nodes.data[v.init].kind != NodeKind::ParenInit) check_constant_conversion(w, v.init, decl_type(s, x, 0));
                     else if (p->nodes.data[v.init].first == p->nodes.data[v.init].last) check_constant_conversion(w, p->nodes.data[v.init].first, decl_type(s, x, 0));
                     // (One that is static is zero until then, which clang says under another name.)
@@ -3789,7 +3863,7 @@ void check_unset_in_defaults(Sema* s, u32 ctor) {
     }
     for (u32 field = p->decls.data[home.owner].first_child; field != 0; field = p->decls.data[field].next) {
         const Decl& d = p->decls.data[field];
-        if (d.kind != DeclKind::Field || d.init == 0 || is_static_member(s, field) || initializes(p, ctor, field)) continue;
+        if (d.kind != DeclKind::Field || d.init == 0 || initializes(p, ctor, field)) continue;
         Typer t = {};
         BugWalk w = {};
         w.s = s;
@@ -3943,6 +4017,53 @@ void check_vexing_parse(Sema* s, u32 decl) {
     sema_report(s, tok, DiagSeverity::Warning, DiagCode::VexingParse);
 }
 
+static void check_templated_member_number(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!(s->options.warnings_more & (kMoreConstantToFloat | kMoreConstantConversion | kMoreWritableStrings)) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    const Node& init = p->nodes.data[d.init];
+    const u32 value = (init.kind == NodeKind::InitList || init.kind == NodeKind::ParenInit) && init.first == init.last ? init.first : d.init;
+    if (value == 0) return;
+    const Node& written = p->nodes.data[value];
+    if (written.kind != NodeKind::Number && written.kind != NodeKind::String && !(written.kind == NodeKind::Unary && tok_is(s, written.tok, Tok::Minus) && written.first != 0 && p->nodes.data[written.first].kind == NodeKind::Number)) return;
+    // (A local of a template is not declared as a whole: its type as it is written.)
+    QualType type = d.kind == DeclKind::Var && (d.flags & kDeclLocal) ? decl_type_written(s, decl) : decl_type(s, decl, 0);
+    if (type != 0 && is_unresolved(s, type)) {
+        // ("float m" of a class template: unresolved without arguments, though no argument changes it.)
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        type = 0;
+        for (u32 tok = x != nullptr ? x->spec_first : 0; x != nullptr && tok < x->spec_end; ++tok) {
+            if (kw_at(s, tok) == Kw::float_) type = type_builtin(s, Builtin::Float);
+        }
+        if (type != 0 && x->spec_end != x->spec_first + 1) type = 0;
+    }
+    if (type == 0 || is_unresolved(s, type) || (canonical_type(s, type).kind != TypeKind::Builtin && canonical_type(s, type).kind != TypeKind::Pointer)) return;
+    Typer t = {};
+    BugWalk w = {};
+    w.s = s;
+    w.t = &t;
+    body_begin_variable(s, &t, decl);
+    check_constant_conversion(&w, value, type);
+}
+
+// "uint8 a = 300;" in a template, which may never be instantiated: numbers written for locals whose type no
+// parameter changes.
+static void check_templated_locals(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 100) return;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::DeclStmt) {
+        for (u32 x = n.ref; x < n.extra && x < p->decls.count; ++x) {
+            const Decl& v = p->decls.data[x];
+            if (v.kind == DeclKind::Var && v.parent == n.last && v.init != 0) check_templated_member_number(s, x);
+        }
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        check_templated_locals(s, child, depth + 1);
+        if (child == n.last) break;
+    }
+}
+
 void check_statement_mistakes(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[decl];
@@ -3990,6 +4111,7 @@ void check_statement_mistakes(Sema* s, u32 decl) {
     }
     if (t.in_template && d.name == kNameConstructor && !p->lang_c) check_scalar_member_initializers(&t, d.init);
     statements(&w, d.init, nullptr, false, 0);
+    if (t.in_template && !p->lang_c && (s->options.warnings_more & (kMoreConstantToFloat | kMoreConstantConversion | kMoreLiteralConversion | kMoreWritableStrings))) check_templated_locals(s, d.init, 0);
     if ((s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum) || s->options.warnings_more != 0) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
         BugWalk bugs = {};
         bugs.s = s;
@@ -4125,7 +4247,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
 
 void check_instance_mistakes(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
-    constexpr u64 wanted = kMoreUnevaluated | kMoreConstantToFloat | kMoreConstantConversion | kMoreUnsequenced | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreNullDereference | kMoreAbsoluteValue | kMoreTransposedMemset | kMoreMissingFieldInitializers | kMoreMissingBraces;
+    constexpr u64 wanted = kMoreWritableStrings | kMoreUnevaluated | kMoreConstantToFloat | kMoreConstantConversion | kMoreUnsequenced | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreNullDereference | kMoreAbsoluteValue | kMoreTransposedMemset | kMoreMissingFieldInitializers | kMoreMissingBraces;
     if (!((s->options.warnings_more & wanted) || (s->options.warnings & (kWarnDivisionByZero | kWarnShiftCountOverflow))) || p->lang_c || inst == 0 || decl >= p->decls.count) return;
     const Decl d = p->decls.data[decl];
     if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || (d.flags & kDeclHidden)) return;
@@ -4165,37 +4287,11 @@ void initializer_lambdas(BugWalk* w, u32 decl, u32 node, u32 depth) {
     }
 }
 
-static void check_templated_member_number(Sema* s, u32 decl) {
-    const Parser* p = s->p;
-    const Decl& d = p->decls.data[decl];
-    if (!(s->options.warnings_more & (kMoreConstantToFloat | kMoreConstantConversion)) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
-    const Node& init = p->nodes.data[d.init];
-    const u32 value = (init.kind == NodeKind::InitList || init.kind == NodeKind::ParenInit) && init.first == init.last ? init.first : d.init;
-    if (value == 0 || p->nodes.data[value].kind != NodeKind::Number) return;
-    QualType type = decl_type(s, decl, 0);
-    if (type != 0 && is_unresolved(s, type)) {
-        // ("float m" of a class template: unresolved without arguments, though no argument changes it.)
-        const DeclSyntax* x = syntax_or_null(s, decl);
-        type = 0;
-        for (u32 tok = x != nullptr ? x->spec_first : 0; x != nullptr && tok < x->spec_end; ++tok) {
-            if (kw_at(s, tok) == Kw::float_) type = type_builtin(s, Builtin::Float);
-        }
-        if (type != 0 && x->spec_end != x->spec_first + 1) type = 0;
-    }
-    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Builtin) return;
-    Typer t = {};
-    BugWalk w = {};
-    w.s = s;
-    w.t = &t;
-    body_begin_variable(s, &t, decl);
-    check_constant_conversion(&w, value, type);
-}
-
 // The moves clang names in the initializer of a variable that no function holds, and what it says in the lambdas there.
 void check_initializer_moves(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!(s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove | kWarnBitfieldEnum | kWarnDangling | kWarnUninitialized | kWarnDivisionByZero | kWarnShiftCountOverflow) || s->options.warnings_more != 0) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param) || d.init == 0) return;
+    if (!(s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove | kWarnBitfieldEnum | kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnDangling | kWarnUninitialized | kWarnDivisionByZero | kWarnShiftCountOverflow) || s->options.warnings_more != 0) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param) || d.init == 0) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) {
         // (A number written for a member whose type no parameter changes is judged where it stands.)
         if (d.kind == DeclKind::Field && !(d.flags & kDeclHidden)) check_templated_member_number(s, decl);
@@ -4214,7 +4310,7 @@ void check_initializer_moves(Sema* s, u32 decl) {
             instance_walk(&w, d.init, 0);
         }
         // (And for a constant that its type does not hold.)
-        if ((s->options.warnings_more & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat)) && !decl_is_dependent(s, decl) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
+        if ((s->options.warnings_more & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat | kMoreWritableStrings)) && !decl_is_dependent(s, decl) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
             body_begin_variable(s, &t, decl);
             const QualType type = decl_type(s, decl, 0);
             if (type != 0 && !is_unresolved(s, type)) check_constant_conversion(&w, d.init, type);
@@ -4236,12 +4332,22 @@ void check_initializer_moves(Sema* s, u32 decl) {
         check_bitfield_member(&w, decl, d.init);
         check_member_value(&w, decl, d.init);
     }
+    // ("uint8 g = 300;" at namespace scope, and of a static member.)
+    if (d.kind == DeclKind::Var && (s->options.warnings_more & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat | kMoreWritableStrings)) && !decl_is_dependent(s, decl) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
+        body_begin_variable(s, &t, decl);
+        const QualType type = decl_type(s, decl, 0);
+        const Node& given = p->nodes.data[d.init];
+        const u32 value = (given.kind == NodeKind::ParenInit || given.kind == NodeKind::InitList) && given.first == given.last ? given.first : d.init;
+        if (type != 0 && !is_unresolved(s, type) && value != 0 && p->nodes.data[value].kind != NodeKind::InitList) check_constant_conversion(&w, value, type);
+    }
     // (What no function holds has its lists looked at here.)
-    if (s->options.warnings_more != 0 && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {
+    if ((s->options.warnings_more != 0 || (s->options.warnings & (kWarnBitfieldConstant | kWarnSingleBitfieldConstant))) && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {
         body_begin_variable(s, &t, decl);
         if (p->nodes.data[d.init].kind == NodeKind::InitList) check_listed(&w, d.init, decl_type(s, decl, 0));
+        if (p->nodes.data[d.init].kind == NodeKind::ParenInit) check_constructed_strings(&w, decl_type(s, decl, 0), d.init, p->nodes.data[d.init].first, true);
         const Node& made = p->nodes.data[d.init];
         const u32 list = made.kind == NodeKind::Construct && made.first != 0 ? p->nodes.data[made.first].next : 0;
+        if (made.kind == NodeKind::Construct) check_constructed_strings(&w, decl_type(s, decl, 0), d.init, list, false);  // ("K k = K("x");")
         if (list != 0 && p->nodes.data[list].kind == NodeKind::InitList) check_listed(&w, list, decl_type(s, decl, 0));
     }
     if ((s->options.warnings & kWarnUninitialized) && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {

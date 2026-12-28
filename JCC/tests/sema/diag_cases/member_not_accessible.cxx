@@ -105,7 +105,7 @@ struct Another { static void only(Allocation& a) { a.memory = 0; } };  // error
 class Attributed {
     int hidden;
     friend __attribute__((__visibility__("hidden"))) bool operator==(Attributed a, Attributed b);
-    [[nodiscard]] friend int __declspec(noinline) peek(Attributed a);
+    [[nodiscard]] friend int __declspec(noinline) peek(Attributed a); // error
     friend decltype(1 + 1) look(Attributed a);
 };
 bool operator==(Attributed a, Attributed b) { return a.hidden == b.hidden; }

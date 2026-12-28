@@ -33087,6 +33087,7 @@ struct StatementCheck {
     u32 scope_serial;
     bool before_case;    // what follows the statement list being walked is a case or default label (or it cannot be told)
     bool in_list;        // the statements walked are those of a block, one after another
+    bool past_label;     // a case or default label of the innermost switch has been passed: what stands before the first runs never
     bool computed_goto;  // "goto *p;": any label may be used
     bool local_labels;  // GNU's "__label__": the same name may be a label of each block
     bool overflow;
@@ -33155,6 +33156,11 @@ static bool is_fallthrough_statement(const Sema* s, u32 semi) {
         if (w.kind != Tok::Identifier) continue;
         const Str text = ident_text(s, w.ident);
         if (!str_eq(text, str_lit("fallthrough")) && !str_eq(text, str_lit("__fallthrough__"))) continue;
+        // ("[[other::fallthrough]]" is another's attribute.)
+        if (k > 3 && tok_at(s, k - 2).kind == Tok::ColonColon) {
+            const Str scope = ident_text(s, tok_at(s, k - 3).ident);
+            if (!str_eq(scope, str_lit("clang")) && !str_eq(scope, str_lit("gnu"))) continue;
+        }
         // (As an attribute: not a variable of that name, "while (--fallthrough);".)
         if (tok_is(s, semi - 1, Tok::RSquare) || (k > 3 && tok_is(s, k - 2, Tok::LParen) && tok_is(s, k - 3, Tok::LParen) && kw_at(s, k - 4) == Kw::attribute)) return true;
     }
@@ -33196,7 +33202,9 @@ static bool value_unused_plainly(Sema* s, u32 node, u32 depth);
 static bool begins_with_case(const Parser* p, u32 node, bool after, u32 depth) {
     for (u32 steps = 0; node != 0 && steps < 64; node = p->nodes.data[node].next, ++steps) {
         const Node& n = p->nodes.data[node];
+        // (A label of the program's own may stand before the case: clang refuses that and GCC does not.)
         if (n.kind == NodeKind::Null) continue;
+        if (n.kind == NodeKind::Label) return true;
         if (n.kind == NodeKind::Compound && depth < 16) return begins_with_case(p, n.first, begins_with_case(p, n.next, after, depth + 1), depth + 1);
         return n.kind == NodeKind::Case || n.kind == NodeKind::Default;
     }
@@ -33219,6 +33227,7 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
                 continue;
             case NodeKind::Case:
             case NodeKind::Default:
+                c->past_label = true;
                 if (switches == 0) sema_report(c->s, n.tok, DiagSeverity::Error, DiagCode::CaseOutsideSwitch);
                 // (Its values, "case n:" of a variable that is not constant.)
                 for (u32 value = switches != 0 && c->function != 0 && n.kind == NodeKind::Case ? n.first : 0; value != 0; value = p->nodes.data[value].next) {
@@ -33242,7 +33251,7 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             }
             case NodeKind::Null:
                 if (kw_at(c->s, n.tok) == Kw::label) c->local_labels = true;
-                else if ((switches == 0 || !follows) && is_fallthrough_statement(c->s, n.tok)) {
+                else if ((switches == 0 || (!follows && c->past_label)) && is_fallthrough_statement(c->s, n.tok)) {
                     sema_report(c->s, n.tok, DiagSeverity::Error, switches == 0 ? DiagCode::FallthroughOutsideSwitch : DiagCode::FallthroughNotBeforeCase);
                 }
                 break;
@@ -33325,12 +33334,16 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
         }
         const bool outer_before = c->before_case;
         const bool outer_list = c->in_list;
+        const bool outer_past = c->past_label;
+        if (n.kind == NodeKind::Switch) c->past_label = false;
         c->in_list = n.kind == NodeKind::Compound || n.kind == NodeKind::Body;
         // (The end of a switch's body is before no label; a loop's or a handler's goes where this does not follow.)
-        c->before_case = n.kind == NodeKind::Switch ? false : (inner_loops != loops || n.kind == NodeKind::Try || n.kind == NodeKind::Handler || n.kind == NodeKind::SehTry || n.kind == NodeKind::SehExcept || n.kind == NodeKind::SehFinally) ? true : follows;
+        // (A switch inside another may fall through into the outer one's next label.)
+        c->before_case = n.kind == NodeKind::Switch ? switches != 0 && follows : (inner_loops != loops || n.kind == NodeKind::Try || n.kind == NodeKind::Handler || n.kind == NodeKind::SehTry || n.kind == NodeKind::SehExcept || n.kind == NodeKind::SehFinally) ? true : follows;
         if (depth < 200) check_statements(c, n.first, inner_loops, inner_switches, depth + 1);
         c->before_case = outer_before;
         c->in_list = outer_list;
+        if (n.kind == NodeKind::Switch) c->past_label = outer_past;
         if (opened) --c->scope_depth;
     }
 }

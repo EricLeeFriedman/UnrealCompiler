@@ -139,6 +139,19 @@ struct Tuple<> {
 template <class A, class... T>
 Tuple(Tag, A, T...) -> Tuple<T...>;
 
+// One that takes another template's specialization for the class itself.
+template <class T>
+struct Holds {
+    int held;
+};
+template <class A, class B>
+struct Context {
+    A first;
+    int second;
+    Context(A a, Holds<Context> h) : first(a), second(h.held) {}
+    int id() { return Is<A>::v * 10 + Is<B>::v + second; }
+};
+
 const int numbers[3] = {1, 2, 3};
 int run() {
     int i = 1;
@@ -159,5 +172,6 @@ int run() {
     sum = sum * 3 + Tuple(Tag(), 'a', 42).id();
     sum = sum * 3 + Tuple(Tag(), 'a', Other(), i).id();
     sum = sum * 3 + Tuple(Tag(), 'a', Tuple(Tag(), 'a', 42)).id();
+    sum = sum * 3 + Context('a', Holds<Context<char, int>>{4}).id();
     return sum;
 }

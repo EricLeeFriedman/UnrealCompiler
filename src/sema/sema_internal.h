@@ -543,6 +543,9 @@ constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
 u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0, bool* had = nullptr);  // *had: it gave a value
+// The same of the initializer of a constexpr number or (`pointer`) pointer that never_constant_node has no answer to: also one that is out
+// of its array, reads an element of a variable, or is into a variable that lives only while its function runs.
+bool never_constant_initializer(Sema* s, u32 node, Env env, bool pointer);
 // Whether the expression calls a namespace's function that is not constexpr, so that it is
 // certainly no constant.
 bool calls_runtime_function(Sema* s, u32 node, Env env, u32 depth = 0);

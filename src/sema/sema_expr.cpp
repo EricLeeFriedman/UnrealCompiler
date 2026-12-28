@@ -17259,7 +17259,8 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         if (type == 0 || is_unresolved(s, type)) return;
         const Type c = canonical_type(s, type);
         bool had = false;
-        if ((c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) && (never_constant_node(s, d.init, Env{0, decl}, 0, &had) || calls_runtime_function(s, d.init, Env{0, decl}, 0))) {
+        if ((c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) && (never_constant_node(s, d.init, Env{0, decl}, 0, &had) || calls_runtime_function(s, d.init, Env{0, decl}, 0) ||
+             ((!had || c.kind == TypeKind::Pointer) && never_constant_initializer(s, d.init, Env{0, decl}, c.kind == TypeKind::Pointer)))) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstinitNotConstant);
         }
         return;
@@ -17293,6 +17294,10 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     }
     bool had = false;
     if (!p->lang_c && never_constant_node(s, d.init, Env{0, decl}, 0, &had)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+        return;
+    }
+    if (!p->lang_c && (!had || c.kind == TypeKind::Pointer) && never_constant_initializer(s, d.init, Env{0, decl}, c.kind == TypeKind::Pointer)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }

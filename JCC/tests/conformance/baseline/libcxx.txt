@@ -185,7 +185,6 @@ libcxx/ranges/range.adaptors/range.move.wrap/has_value.pass.cpp
 libcxx/ranges/range.adaptors/range.move.wrap/properties.compile.pass.cpp
 libcxx/ranges/range.adaptors/range.split/no_unique_address.compile.pass.cpp
 libcxx/ranges/range.factories/range.istream.view/no_unique_address.compile.pass.cpp
-libcxx/ranges/range.factories/range.repeat.view/no_unique_address.compile.pass.cpp
 libcxx/ranges/range.nonprop.cache/assign.copy.pass.cpp
 libcxx/ranges/range.nonprop.cache/assign.move.pass.cpp
 libcxx/ranges/range.nonprop.cache/constraints.compile.pass.cpp
@@ -5155,8 +5154,6 @@ std/ranges/range.factories/range.iota.view/iterator/ctor.default.pass.cpp
 std/ranges/range.factories/range.iota.view/iterator/ctor.value.pass.cpp
 std/ranges/range.factories/range.iota.view/iterator/decrement.pass.cpp
 std/ranges/range.factories/range.iota.view/iterator/increment.pass.cpp
-std/ranges/range.factories/range.iota.view/iterator/member_typedefs.compile.pass.cpp
-std/ranges/range.factories/range.iota.view/iterator/minus.pass.cpp
 std/ranges/range.factories/range.iota.view/iterator/minus_eq.pass.cpp
 std/ranges/range.factories/range.iota.view/iterator/plus.pass.cpp
 std/ranges/range.factories/range.iota.view/iterator/plus_eq.pass.cpp

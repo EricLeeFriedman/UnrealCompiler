@@ -21,6 +21,7 @@ conversion/access1.C
 conversion/ambig1.C
 conversion/ambig3.C
 conversion/bitfield11.C
+conversion/bitfield7.C
 conversion/const1.C
 conversion/dynamic1.C
 conversion/err-recover2.C
@@ -275,6 +276,7 @@ cpp0x/ref-bind2.C
 cpp0x/ref-bind3.C
 cpp0x/ref-bind4.C
 cpp0x/ref-bind8.C
+cpp0x/ref-qual10.C
 cpp0x/ref-qual3.C
 cpp0x/reinterpret_cast2.C
 cpp0x/rv-cast6.C
@@ -754,6 +756,7 @@ overload/operator2.C
 overload/operator6.C
 overload/pmf1.C
 overload/template5.C
+overload/unknown1.C
 overload/using4.C
 parse/access11.C
 parse/access2.C

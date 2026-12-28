@@ -67,12 +67,15 @@ cpp0x/alias-decl-80296.C
 cpp0x/auto-60626.C
 cpp0x/auto-84662.C
 cpp0x/auto18.C
+cpp0x/auto21.C
 cpp0x/auto29.C
 cpp0x/auto42.C
 cpp0x/auto44.C
 cpp0x/auto50.C
+cpp0x/auto54.C
 cpp0x/bracket2.C
 cpp0x/constexpr-46336.C
+cpp0x/constexpr-59686.C
 cpp0x/constexpr-70204b.C
 cpp0x/constexpr-77482.C
 cpp0x/constexpr-79822.C
@@ -150,6 +153,7 @@ cpp0x/initlist15.C
 cpp0x/initlist17.C
 cpp0x/initlist19.C
 cpp0x/initlist21.C
+cpp0x/initlist22.C
 cpp0x/initlist24.C
 cpp0x/initlist27.C
 cpp0x/initlist28.C
@@ -189,6 +193,7 @@ cpp0x/lambda/lambda-ice4.C
 cpp0x/lambda/lambda-ice5.C
 cpp0x/lambda/lambda-ice6.C
 cpp0x/lambda/lambda-ice8.C
+cpp0x/lambda/lambda-in-class-neg.C
 cpp0x/lambda/lambda-initlist3.C
 cpp0x/lambda/lambda-lookup-neg.C
 cpp0x/lambda/lambda-mutable2.C
@@ -327,6 +332,9 @@ cpp0x/vt-35024.C
 cpp0x/vt-35026.C
 cpp0x/vt-57397-1.C
 cpp0x/vt-57397-2.C
+cpp1y/auto-fn2.C
+cpp1y/auto-fn37.C
+cpp1y/constexpr-return2.C
 cpp1y/digit-sep-neg-2.C
 cpp1y/feat-sized-dealloc-neg.C
 cpp1y/lambda-deduce-mult-neg.C
@@ -422,6 +430,7 @@ cpp2a/concepts-p2113a.C
 cpp2a/concepts-placeholder2.C
 cpp2a/concepts-pr58535.C
 cpp2a/concepts-pr60377.C
+cpp2a/concepts-pr60573.C
 cpp2a/concepts-pr65854.C
 cpp2a/concepts-pr67070.C
 cpp2a/concepts-pr68093-1.C
@@ -444,6 +453,7 @@ cpp2a/concepts2.C
 cpp2a/concepts3.C
 cpp2a/concepts6.C
 cpp2a/consteval36.C
+cpp2a/constexpr-init3.C
 cpp2a/decomp4.C
 cpp2a/desig11.C
 cpp2a/desig20.C
@@ -575,6 +585,7 @@ expr/lval4.C
 expr/member-of-incomplete-type-1.C
 expr/minmax.C
 expr/pmf-1.C
+expr/ptr-comp1.C
 expr/ptr-comp4.C
 expr/return1.C
 expr/sizeof1.C
@@ -750,6 +761,7 @@ parse/asm3.C
 parse/attr4.C
 parse/bitfield6.C
 parse/bitfield7.C
+parse/bitfield8.C
 parse/casting-operator2.C
 parse/catch1.C
 parse/catch2.C
@@ -892,6 +904,7 @@ parse/struct-5.C
 parse/template-keyword1.C
 parse/template1.C
 parse/template20.C
+parse/template22.C
 parse/template25.C
 parse/template27.C
 parse/typedef1.C
@@ -905,6 +918,7 @@ parse/typespec1.C
 parse/undefined2.C
 parse/undefined4.C
 parse/undefined5.C
+parse/using1.C
 parse/using2.C
 parse/virtual1.C
 pr104648.C
@@ -952,6 +966,7 @@ template/crash121.C
 template/crash122.C
 template/crash132.C
 template/crash25.C
+template/crash29.C
 template/crash31.C
 template/crash33.C
 template/crash38.C
@@ -974,6 +989,7 @@ template/crash92.C
 template/crash93.C
 template/crash96.C
 template/decl3.C
+template/defarg13.C
 template/dependent-args1.C
 template/duplicate1.C
 template/error-recovery4.C
@@ -996,6 +1012,7 @@ template/error50.C
 template/error52.C
 template/error53.C
 template/error56.C
+template/error59.C
 template/error6.C
 template/error60.C
 template/error60a.C
@@ -1032,6 +1049,7 @@ template/ptrmem7.C
 template/pure1.C
 template/qualttp21.C
 template/qualttp5.C
+template/qualttp6.C
 template/redecl1.C
 template/redecl4.C
 template/sfinae-dr657.C
@@ -1064,6 +1082,7 @@ template/unify4.C
 template/unify7.C
 template/unify9.C
 template/using14.C
+tls/diag-3.C
 tls/diag-5.C
 tls/thread_local-ice.C
 torture/accessor-fixits-1.C
@@ -1081,6 +1100,7 @@ torture/pr71464.C
 torture/pr85013.C
 warn/Waddress-7.C
 warn/Wbraces2.C
+warn/Wextra-3.C
 warn/Wlogical-op-3.C
 warn/Wshadow-1.C
 warn/Wshadow-local-1.C
@@ -1095,4 +1115,5 @@ warn/pr21983.C
 warn/pr23075.C
 warn/pr28943.C
 warn/pr30551-2.C
+warn/pr81119.C
 warn/var-args1.C

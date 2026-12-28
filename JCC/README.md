@@ -36,7 +36,9 @@ A clean Release build of LLVM and Clang 20.1.8 on a Windows laptop with 14 cores
 | MSVC with Ninja | 2,770 s |
 
 A clean Release build of PCSX2's Visual Studio solution on the same kind of machine takes 65 s with JCC and 147 s with clang-cl
-([PR 2010](https://github.com/EricLeeFriedman/UnrealCompiler/pull/2010)).
+([PR 2010](https://github.com/EricLeeFriedman/UnrealCompiler/pull/2010)). RPCS3's, 1,448 files with Qt and LLVM's
+headers, takes 299 s with JCC and 625 s with MSVC, both without link-time code generation
+([PR 2028](https://github.com/EricLeeFriedman/UnrealCompiler/pull/2028)).
 
 The Unreal Engine numbers are being measured again. [docs/benchmark-headline.md](docs/benchmark-headline.md) has the
 method and the earlier results.
@@ -110,7 +112,7 @@ steps to convert a build system.
 5. **The linker** is LLVM's `lld-link.exe`, from the same package. Visual Studio projects keep MSVC's `link.exe` unless told otherwise.
 
 LLVM steps in for two things. Its backend makes the code of Unreal's Shipping and Test builds, and of any module ours can't
-take. Its clang-cl compiles any file our frontend can't finish or finds an error in. One line in `jcc.cfg` gives
+take. Its clang-cl compiles any file our frontend can't finish or finds an error in, and an error that both find is told in our words. One line in `jcc.cfg` gives
 the machine code of every build back to LLVM ([docs/self-host.md](docs/self-host.md#the-switch)).
 
 ## What is tested

@@ -1880,7 +1880,8 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
     // clang numbers them. In one that is inline or a template's, the number of its scope, as a
     // named one's.)
     bool typedef_named = d.name == 0 && (d.flags & kDeclTypedefName) != 0 && d.target != 0;
-    if (d.name == 0 && !typedef_named) {
+    bool every_file = false;  // whether other object files may define the function too
+    if (!typedef_named) {
         bool inline_member = p->scopes.data[fd.scope].kind == ScopeKind::Class && fd.parent == p->scopes.data[fd.scope].owner;
         bool written_inline = false;
         for (u32 tok = fx != nullptr ? fx->spec_first : 0; fx != nullptr && tok < fx->spec_end && !written_inline; ++tok) {
@@ -1889,14 +1890,20 @@ bool put_local_home(Mangler* m, u32 cls, u32 inst) {
             Kw k = kw_at(s, tok);
             written_inline = k == Kw::inline_ || k == Kw::constexpr_ || k == Kw::forceinline;
         }
-        shared = inst != 0 || (fd.flags & kDeclTemplated) || inline_member || written_inline;
+        every_file = inst != 0 || (fd.flags & kDeclTemplated) != 0 || inline_member || written_inline;
+        if (d.name == 0) shared = every_file;
     }
     if (typedef_named) {
         // (Counted among those of its typedef's name, as cl.exe does: the first.)
         number = 1;
     } else if (shared) {
         u32 opened = 0;
-        if (!scope_of_local(p, fd.init, cls, 0, &opened, &number, 0) || number == 0) return false;
+        if (!scope_of_local(p, fd.init, cls, 0, &opened, &number, 0) || number == 0) {
+            // (Declared by its use in an expression, "get<once<class first_call>>()": no statement declares it, so clang gives it no
+            // scope's number, 0, and in a function of this file alone, its number among those of its name.)
+            if (d.name == 0 || (d.flags & kDeclDefinition)) return false;
+            number = every_file ? 0 : local_number(s, cls, sc);
+        }
     } else {
         number = local_number(s, cls, sc);
     }

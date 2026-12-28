@@ -1,0 +1,80 @@
+// what_a_lambda_captures_from_a_discarded_branch_and_its_own_locals: the branch an "if constexpr" discards captures nothing, unless its
+// condition depends on the lambda's own parameters. And the address of a variable the lambda declares does not ask, outside the
+// lambda, for a type that only the lambda's const copy makes.
+template <class A, class B> inline constexpr bool same = false;
+template <class A> inline constexpr bool same<A, A> = true;
+template <class S> int in_template(long long a, long long b) {
+    auto l = [&] {
+        if constexpr (same<S, int>) return (int)a;
+        else return (int)(a + b);
+    };
+    return sizeof(l) * 100 + l();
+}
+template <class S> int by_copy(long long a, long long b) {
+    auto l = [=] {
+        if constexpr (same<S, int>) return 1;
+        else return (int)(a + b);
+    };
+    return sizeof(l) * 100 + l();
+}
+int no_template(long long a, long long b) {
+    auto l = [&] {
+        if constexpr (true) return (int)a;
+        else return (int)(a + b);
+    };
+    return sizeof(l) * 100 + l();
+}
+int generic(long long a, long long b) {
+    auto l = [&](auto x) {
+        if constexpr (same<decltype(x), int>) return (int)a;
+        else return (int)(a + b);
+    };
+    return sizeof(l) * 100 + l(1);
+}
+template <class S> int nested(long long a, long long b) {
+    auto l = [&] {
+        auto m = [&] {
+            if constexpr (same<S, int>) return (int)a;
+            else return (int)(a + b);
+        };
+        return (int)sizeof(m) + m();
+    };
+    return sizeof(l) * 100 + l();
+}
+template <class T> typename T::Type* cast(int* o);
+struct Other {
+    using Type = int;
+};
+template <class S> int no_types_there(int* p) {
+    auto l = [p] {
+        if constexpr (same<S, Other>) {
+            const auto made = cast<S>(p);
+            return *&made != nullptr;
+        } else {
+            return *p;
+        }
+    };
+    return l();
+}
+struct Items {
+    int v[4];
+    int& operator[](int i) { return v[i]; }
+    const int& operator[](int i) const { return v[i]; }
+};
+template <class F> int run(F f) { return f(1); }
+int add(const int* a) { return *a + 1; }
+int of_a_copy(const Items& items) {
+    auto l = [held = items](int) {
+        return run([held](int i) {
+            const auto x = held[i];
+            return add(&x);
+        });
+    };
+    return l(0);
+}
+int run() {
+    int n = 20;
+    Items items = {{n, n + 1, n + 2, n + 3}};
+    return in_template<int>(n, 2) + in_template<char>(n, 3) + by_copy<int>(n, 4) + by_copy<char>(n, 5) + no_template(n, 6) + generic(n, 7) + nested<int>(n, 8) + nested<char>(n, 9) +
+           no_types_there<int>(&n) + of_a_copy(items);
+}

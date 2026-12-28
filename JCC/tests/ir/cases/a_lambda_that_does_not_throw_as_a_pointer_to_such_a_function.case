@@ -1,0 +1,42 @@
+// A lambda declared noexcept converts to a pointer to a function that is noexcept, and to one that is not (RPCS3's
+// shared_ptr keeps how to end its object this way).
+struct Counter {
+    void (*destroy)(Counter*) noexcept;
+    int refs;
+};
+static int ended = 0;
+struct Noted {
+    int v;
+    ~Noted() { ended += v; }
+};
+template <typename T>
+struct Shared {
+    Counter counter;
+    T data;
+};
+template <typename T>
+static void begin(Shared<T>* p) {
+    p->counter.destroy = [](Counter* c) noexcept { reinterpret_cast<Shared<T>*>(c)->data.~T(); };
+}
+using Quiet = int (*)(int) noexcept;
+using Loud = int (*)(int);
+static int call_quiet(Quiet f) { return f(1); }
+static int call_loud(Loud f) { return f(2); }
+static int which(Quiet) { return 1; }
+static int which(int) { return 2; }
+template <class F, class T>
+concept To = requires(void (*take)(T), F f) { take(f); };
+int run() {
+    alignas(8) char room[sizeof(Shared<Noted>)];
+    auto* p = reinterpret_cast<Shared<Noted>*>(room);
+    p->data.v = 7;
+    begin(p);
+    p->counter.destroy(&p->counter);
+    Quiet q = [](int v) noexcept { return v + 1; };
+    Loud l = [](int v) noexcept { return v + 2; };
+    auto quiet = [](int v) noexcept { return v * 3; };
+    auto loud = [](int v) { return v * 5; };
+    int r = ended * 10 + q(1) + l(1);
+    r = r * 10 + call_quiet(quiet) + call_loud(quiet) + call_loud(loud) + which(quiet);
+    return r * 16 + To<decltype(quiet), Quiet> + 2 * To<decltype(quiet), Loud> + 4 * To<decltype(loud), Quiet> + 8 * To<decltype(loud), Loud>;
+}

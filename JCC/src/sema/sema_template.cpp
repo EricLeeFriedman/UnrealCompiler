@@ -1494,6 +1494,8 @@ static bool written_template_refused(Sema* s, u32 param, const TArg& written) {
 
 }  // namespace
 
+bool param_without_argument(Sema* s, u32 param, u32 inst) { return param_depth(s, param) >= inst_depth(s, inst); }
+
 // Whether, of the arguments `binds` deduced for the parameters of `decl` (a function template or a partial specialization) from its
 // `first`th on, or given to those of a class template, a template has a pack where the template template parameter it is given for has a
 // parameter that is no pack: clang 20 takes such a match only where there is no other.
@@ -7985,8 +7987,8 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
         TypeKind wanted_kind = canonical_type(s, wanted.type).kind;
         if (written.kind == TypeKind::Record) return 0;
         if (written.kind == TypeKind::Pointer && wanted_kind != TypeKind::Pointer && !(wanted_kind == TypeKind::Builtin && canonical_type(s, wanted.type).builtin == Builtin::Bool)) return 0;
-        // ("template <class T> operator T()" to a number or a pointer: T is that type.)
-        if (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum && wanted_kind != TypeKind::Pointer) return -1;
+        // ("template <class T> operator T()" to a number, a pointer or a vector, "__m128i": T is that type.)
+        if (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum && wanted_kind != TypeKind::Pointer && wanted_kind != TypeKind::Vector) return -1;
         // ("template <class = void> operator bool()" to bool: the type it is written to give,
         // with what is not deduced from it taken from the defaults.)
         // (Not one that names the template's parameters, "operator T*()": deduced below.)

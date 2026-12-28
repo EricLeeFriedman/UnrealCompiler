@@ -1274,7 +1274,7 @@ struct Sema {
                                   //   made them: each a cell holding its length and type, then its slots
     HashMap<u64, u32> const_blocks;  // a hash of a block's type and slots to the latest of
     Array<ConstBlock> const_block_list;  //   const_block_list with that hash, + 1 (not a variable's own)
-    HashMap<u32, u32> const_variable_blocks;  // a variable to the head of its own block + 1
+    HashMap<u64, u32> const_variable_blocks;  // a variable (its instance above it) to the head of its own block + 1
     HashMap<u64, u32> const_calls;   // a hash of a function and its instance's arguments to the latest
     Array<ConstCall> const_call_list;  //   of const_call_list with that hash, + 1: results of calls that
                                        //   are always the same (sema_const.cpp keeps_result)
@@ -1324,6 +1324,9 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options);
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
 // The same, with the token of a second place it is about (0: none) and what its text ends in (copied; empty: nothing).
 void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u32 note, Str detail);
+// An error whose text ends in the types it is about: what is converted and to what, or the operands of an operator. `second`
+// may be 0.
+void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType second);
 // Whether any declaration in the program has the name `ident` (an identifier), in any scope.
 bool sema_name_is_declared(Sema* s, u32 ident);
 // Whether the file writes "__attribute__((word))" (or "__word__") anywhere, for the words that
@@ -1377,6 +1380,8 @@ void sema_print_type(Sema* s, QualType t, Arena* out);
 // "bool", trailing default template arguments left out. Into out[0, cap), as
 // sema_print_type_to.
 u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap);
+// Room for a type in the name of a function: a task with 18 parameters of class templates is over a thousand characters.
+constexpr u32 kPrintedType = 8192;
 // The same as it is in the name of a function that converts to it, "operator Y": a class by its name alone, no "N::" and no arguments.
 u32 sema_print_converted_to(Sema* s, QualType t, char* out, u32 cap);
 // The same into out[0, cap): how many characters, cap if it did not fit. (For a caller whose

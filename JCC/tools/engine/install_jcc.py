@@ -35,6 +35,10 @@ OLD_MARKERS = ["// UnrealCompiler: ucc"]  # installs from before the rename to J
 UBT = Path("Engine/Source/Programs/UnrealBuildTool")
 RESTRICTED = Path("Engine/Restricted/JCC/Source/Programs/UnrealBuildTool")
 SOURCES = ["JccPackage.cs", "JccBuildExecutor.cs"]
+# What installs from before the rename put there. UBT compiles every folder under Restricted, so these
+# have to go with the old edits they use.
+OLD_RESTRICTED = Path("Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool")
+OLD_SOURCES = ["UccPackage.cs", "UccBuildExecutor.cs"]
 
 
 class Edit:
@@ -163,6 +167,22 @@ def place(lines, edit: Edit):
     return at + 1 if edit.after else at
 
 
+def remove_sources(engine: Path, folder: Path, names) -> None:
+    """Deletes an install's files, and its folders under Restricted that are then empty. Anything else
+    in them stays. Raises OSError for a file that can't be deleted: UBT would still compile it."""
+    for name in names:
+        path = engine / folder / name
+        if path.is_file():
+            path.chmod(path.stat().st_mode | stat.S_IWRITE)  # Windows does not delete read-only files
+            path.unlink()
+    while folder.name != "Restricted":
+        if (engine / folder).is_dir():
+            if any((engine / folder).iterdir()):
+                return
+            (engine / folder).rmdir()
+        folder = folder.parent
+
+
 def apply(engine: Path, uninstall: bool) -> list:
     """Applies (or removes) every edit. Returns the problems; nothing is written if there are any."""
     problems, results = [], {}
@@ -189,7 +209,7 @@ def apply(engine: Path, uninstall: bool) -> list:
             write(path, new, newline, bom)
     target = engine / RESTRICTED
     if uninstall:
-        shutil.rmtree(engine / "Engine/Restricted/JCC", ignore_errors=True)
+        remove_sources(engine, RESTRICTED, SOURCES)
     else:
         target.mkdir(parents=True, exist_ok=True)
         for name in SOURCES:
@@ -197,8 +217,8 @@ def apply(engine: Path, uninstall: bool) -> list:
             if (target / name).exists():
                 (target / name).chmod((target / name).stat().st_mode | stat.S_IWRITE)
             shutil.copyfile(source, target / name)
-    # What installs from before the rename to JCC left. (UBT compiles every folder under Restricted.)
-    shutil.rmtree(engine / "Engine/Restricted/UnrealCompiler", ignore_errors=True)
+    remove_sources(engine, OLD_RESTRICTED, OLD_SOURCES)
+    # The binaries that the first installs copied into the engine. Nothing reads them.
     shutil.rmtree(engine / "Engine/Binaries/Win64/UnrealCompiler", ignore_errors=True)
     return []
 
@@ -229,6 +249,9 @@ def check(engine: Path) -> list:
             problems.append(f"{RESTRICTED / name}: not installed")
         elif installed.read_bytes().replace(b"\r\n", b"\n") != source.read_bytes().replace(b"\r\n", b"\n"):
             problems.append(f"{RESTRICTED / name}: differs from {source}")
+    for name in OLD_SOURCES:
+        if (engine / OLD_RESTRICTED / name).exists():
+            problems.append(f"{OLD_RESTRICTED / name}: left from before the rename to JCC; UBT does not compile with it")
     return problems
 
 
@@ -424,7 +447,12 @@ def main() -> int:
         print(f"install_jcc: {engine}: " + ("applied" if not problems else f"{len(problems)} problem(s)"))
         print(f"install_jcc: {compiler_line(engine, args.project)}")
         return 1 if problems else 0
-    problems = apply(engine, args.uninstall)
+    try:
+        problems = apply(engine, args.uninstall)
+    except OSError as error:
+        print(f"install_jcc: {error}", file=sys.stderr)
+        print("install_jcc: not finished; close what has that file open, then run this again", file=sys.stderr)
+        return 1
     if problems:
         for p in problems:
             print(f"install_jcc: {p}", file=sys.stderr)

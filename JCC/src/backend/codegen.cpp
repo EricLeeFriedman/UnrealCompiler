@@ -479,7 +479,8 @@ bool known_value(FnCg* c, Operand o, TypeId type, u32* budget, i64* out) {
             for (u32 e = 0; e < inst.b; e++) {
                 const Inst& t = terminator(c, from[2 * e + 1]);
                 u32 to = 0;
-                if (t.op == OP_CONDBR && branch_target(c, t, budget, &to) && to != c->block_of[at]) continue;
+                // (Before analyze, nobody knows the phi's block: every edge counts. find_early_ways asks then.)
+                if (t.op == OP_CONDBR && c->block_of && branch_target(c, t, budget, &to) && to != c->block_of[at]) continue;
                 if (!known_value(c, from[2 * e], inst.type, budget, &b) || (found++ != 0 && a != b)) return false;
                 a = b;
             }

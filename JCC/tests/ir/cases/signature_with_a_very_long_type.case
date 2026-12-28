@@ -1,0 +1,23 @@
+// __FUNCSIG__ where T is a type of hundreds of characters, as the expressions of RPCS3's recompilers have.
+template <class A, class B> struct operation { using type = operation; };
+template <int N> struct constant_bits {};
+struct Leaf {};
+struct Recompiler {
+    template <class T> const char* set(T&&) { return __PRETTY_FUNCTION__; }
+};
+template <class T> const char* named(const T&) { return __PRETTY_FUNCTION__; }
+using Middle = operation<operation<const operation<operation<const operation<operation<const operation<operation<const operation<Leaf, constant_bits<0>> &, constant_bits<1>>, constant_bits<2>> &, constant_bits<3>>, constant_bits<4>> &, constant_bits<5>>, constant_bits<6>> &, constant_bits<7>>, constant_bits<8>>;
+using Deep = operation<const Middle&, operation<Middle&&, constant_bits<10>>>;
+int length(const char* s) {
+    int n = 0;
+    while (s[n]) ++n;
+    return n;
+}
+int run() {
+    Recompiler r;
+    Deep deep;
+    const char* text = r.set(Deep());
+    if (length(text) < 600 || text[length(text) - 1] != ']') return 1;
+    if (length(r.set(deep)) != length(text) + 2) return 2;
+    return length(named(deep)) > 600 ? 0 : 3;
+}

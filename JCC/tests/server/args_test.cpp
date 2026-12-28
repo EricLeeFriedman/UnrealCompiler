@@ -1,4 +1,5 @@
 // Unit tests for the config parser and the argument reader. Any platform.
+#include "sema/warnings.h"
 #include "base/arena.h"
 #include "server/args.h"
 #include "server/cc_args.h"
@@ -184,12 +185,21 @@ static void test_cc_args(Arena* arena) {
     remove("jcc_cc_test.rsp");
 
     // What goes to clang-cl, and the defaults.
-    auto read = [&](std::initializer_list<const char*> args) {
+    auto make_list = [&](std::initializer_list<const char*> args) {
         Str* list_of = push_array<Str>(arena, args.size());
         u64 n = 0;
         for (const char* a : args) list_of[n++] = str_from_cstr(a);
-        return cc_read(arena, {list_of, n});
+        return Slice<Str>{list_of, n};
     };
+    auto read = [&](std::initializer_list<const char*> args) { return cc_read(arena, make_list(args)); };
+    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/analyze-"}).not_ours == nullptr);
+    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/analyze"}).not_ours != nullptr);
+    cc = read({"/c", "a.cpp", "/Foa.obj", "/std:c++23"});
+    CHECK(cc.not_ours == nullptr && same_list(cc.rest, {"/std:c++23preview"}));
+    Slice<Str> for_clang = {};
+    CHECK(cc_for_clang_cl(arena, make_list({"/c", "-std:c++23", "/FIa.h", "--", "a.cpp"}), &for_clang));
+    CHECK(same_list(for_clang, {"/c", "/std:c++23preview", "/FIa.h", "--", "a.cpp"}));
+    CHECK(!cc_for_clang_cl(arena, make_list({"/c", "/std:c++20", "a.cpp"}), &for_clang));
     cc = read({"/c", "a.cpp", "/Foa.obj", "/Zp", "/Zl"});
     CHECK(cc.not_ours == nullptr && cc.pack == 1 && cc.default_libs.count == 0);
     cc = read({"/c", "a.cpp", "/Foa.obj"});

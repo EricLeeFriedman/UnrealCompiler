@@ -2821,6 +2821,7 @@ Expr auto_source(Typer* t, u32 decl, u32 depth) {
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst);
 bool is_init_capture(Sema* s, u32 decl);
 Expr init_capture(Typer* t, u32 decl, u32 depth);
+QualType init_capture_declared(Typer* t, u32 decl, u32 depth);
 
 // What decltype of a structured binding's name is: the type of the member (or element) it names, as it
 // is declared ([dcl.type.decltype]), with the cv of the object it is a part of (a mutable member without
@@ -2867,10 +2868,7 @@ QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
         if (t->lambda_count != 0 && is_init_capture(s, named)) {
             // A name an init-capture declared, "[x = x, &y = y] { decltype(auto) a = x; }": the type it was declared with, a reference for "&y = y", and no
             // "const" the lambda's call operator adds.
-            Expr captured = init_capture(t, named, depth + 1);
-            if (captured.type == 0 || is_unresolved(s, captured.type)) return 0;
-            QualType base = canonical(s, captured.type);
-            return init_capture_by_reference(s, named) ? type_reference(s, base, false) : base & ~kQualMask;
+            return init_capture_declared(t, named, depth + 1);
         }
         QualType declared = expr_decl_type(s, named, named_inst);
         // (Of another "decltype(auto)" variable, "decltype(auto) j = i;": what that one is.)
@@ -3546,6 +3544,18 @@ Expr init_capture(Typer* t, u32 decl, u32 depth) {
         return lvalue(type);
     }
     return captured(t, decl, result, owner + 1);
+}
+
+// The type an init-capture is declared with, a reference for "&y = y", whatever the lambdas inside its own copy; 0 if not known.
+QualType init_capture_declared(Typer* t, u32 decl, u32 depth) {
+    Sema* s = t->s;
+    const u32 all = t->lambda_count;
+    while (t->lambda_count > 1 && s->p->nodes.data[t->lambdas[t->lambda_count - 1]].tok > s->p->decls.data[decl].tok) --t->lambda_count;
+    const Expr e = init_capture(t, decl, depth);
+    t->lambda_count = all;
+    if (e.type == 0 || is_unresolved(s, e.type)) return 0;
+    const QualType base = canonical(s, e.type);
+    return init_capture_by_reference(s, decl) ? type_reference(s, base, false) : base & ~kQualMask;
 }
 
 // Whether the object of a class at `node`, converted to the number `to` by a constexpr function that reads nothing of it, is not zero:
@@ -27071,11 +27081,7 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
                 // A variable a lambda's capture list declares: the type its initializer gives it,
                 // "[&x = init]" a reference ("decltype(x)" is not of the closure's member, which
                 // a lambda that is not mutable sees const).
-                Expr e = init_capture(&t, decl, 0);
-                if (e.type != 0 && !is_unresolved(s, e.type)) {
-                    const bool by_reference = init_capture_by_reference(s, decl);
-                    out = by_reference ? type_reference(s, canonical(s, e.type), false) : canonical(s, e.type) & ~kQualMask;
-                }
+                out = init_capture_declared(&t, decl, 0);
             } else if (kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field || (kind == DeclKind::Function && !(p->decls.data[decl].flags & kDeclTemplated))) {
                 // (A function, "decltype(separateTwistComponentByAxisX)*": its function type.)
                 QualType declared = expr_decl_type(s, decl, inst);

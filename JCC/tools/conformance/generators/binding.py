@@ -93,7 +93,11 @@ def prog(R):
             L.append(f'struct It{q} {{ {nm}* p; constexpr auto& operator*() const {{ return *p; }} constexpr It{q}& operator++() {{ ++p; return *this; }} constexpr bool operator!=(const It{q}& b) const {{ return p != b.p; }} }}; struct Rg{q} {{ {nm} v[2]; constexpr It{q} begin() {{ return {{v}}; }} constexpr It{q} end() {{ return {{v + 2}}; }} }};')
             L.append(f'template <class Q> constexpr int c{q}(Q o) {{ int r = 1; for ({d} {bl} : {R.choice(["o","o.v"])}) {{ {" ".join(f"r = r * 7 % 100003 + val({z}) + ty<decltype({z})>;" for z in names)} {poke} {cl} }} for (auto& {bl} : o.v) r = r * 5 % 100003 + val({x}); return r; }}')
             s=f'constexpr int k = c{q}(Rg{q}{{{{ {m}, {mk()} }}}}); printf("k%d ", k); Rg{q} o{{{{ {m}, {mk()} }}}}; printf("%d ", c{q}(o));'
-        elif f<.86 : s=f'{"static constexpr" if R.random()<.5 else "static"} {d} {bl}{init if src!="o" else " = "+(m if not arr else "o")}; {show}'
+        elif f<.86 :
+            # (Not "static const": clang leaves out the destructor of such an object where it could run as a constant.)
+            st="static constexpr" if R.random()<.5 else "static"
+            if st=="static": d=d.replace("const ","")
+            s=f'{st} {d} {bl}{init if src!="o" else " = "+(m if not arr else "o")}; {show}'
         elif f<.93: s=f'{make} {decl} auto g = [&]() -> decltype({R.choice([x,"("+x+")"])}) {{ return {R.choice([x,"static_cast<decltype("+x+")&&>("+x+")"])}; }}; printf("%d ", ty<decltype(g())>); {"auto&& z = g(); SHOW(z);"} {show}'
         else: s=f'{make} {decl} {{ auto {x} = val({names[0]}) + 1; SHOW({x}); }} struct W {{ decltype({x}) q; }}; printf("%d ", (int)sizeof(W)); auto w = {x}; SHOW(w); {show}'
         body.append(f'void f{q}() {{ {{ {s} }} printf("|\\n"); }}')

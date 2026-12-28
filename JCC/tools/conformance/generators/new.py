@@ -26,7 +26,7 @@ def make(seed):
         if kind == 'explicit': b += f' {n}() = default; explicit {n}(int x) : m0() {{ note(x + 1); }}'
         if kind in ('dtor', 'ctor'): b += f' ~{n}() {{ note(--serial); --alive; }}'
         if r.random() < .25: b += ' static void* operator new(u64 n) { note(int(n) + 1000); return ::operator new(n); } static void* operator new[](u64 n) { note(int(n) + 2000); return ::operator new[](n); } static void operator delete(void* p) { note(77); ::operator delete(p); } static void operator delete[](void* p, u64 n) { note(int(n) + 78); ::operator delete[](p); }'
-        if r.random() < .12: n2 = 'alignas(32) '
+        if r.random() < .12 and 'operator new' not in b: n2 = 'alignas(32) '  # (such an operator new gives memory aligned to 16)
         else: n2 = ''
         o += f'struct {n2}{n}{" : " + base if base else ""} {{{b} }};\n'; types.append(n)
         o += f'void look(const {n}& v) {{' + (f' look(static_cast<const {base}&>(v));' if base else '')

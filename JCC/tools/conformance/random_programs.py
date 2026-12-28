@@ -131,8 +131,16 @@ def check_case(tools, folder, files):
     for mix in TWO_FILES if len(names) == 2 else ONE_FILE:
         got = result(mix)
         if got[:2] != want[:2]:
-            return "FAIL", f"{'+'.join(mix)} gives {str(got)[:300]}, clang {str(want)[:300]}"
+            return "FAIL", f"{'+'.join(mix)} gives " + difference(got, want)
     return "ok", ""
+
+
+def difference(got, want):
+    """Ours and clang's (exit code, output, error), from a little before the place where they part"""
+    if got[0] != want[0]:
+        return f"exit code {got[0]} {got[2]}, clang {want[0]}"
+    at = max(0, len(os.path.commonprefix([got[1], want[1]])) - 40)
+    return f"{got[1][at:at + 120]!r}, clang {want[1][at:at + 120]!r}"
 
 
 def generate(tools, name, seed, count, work):

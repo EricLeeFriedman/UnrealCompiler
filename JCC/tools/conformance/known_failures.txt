@@ -1,6 +1,10 @@
 # Failures of random_programs.py that are being worked on: a generator, then a regular expression that is searched for
 # in the reason. Take a line out with the fix.
+binding             u[02] gives .*\b70\d\.                                 # "static auto [x] = ...": get() called at run time where clang has a constant
 constdata           a call of a function with no mangled name yet        # a class template argument with a null function pointer
 constdata           a call of a function template whose arguments are not deduced  # ... with a function pointer made from a lambda
-overset             a call with no type                                  # &C::s, where "using B::s" brings in an overload set
-template_template   .                                                    # template template parameters beside each other
+conv                fits these arguments equally well                    # f({1, 2}) of classes that inherit one constructor from a list
+coro                clang refuses our module: .*exit code 139            # LLVM's optimizer crashes on a valid module (correlated-propagation)
+ctad                .                                                    # deducing class template arguments
+overset             .                                                    # overload sets as arguments: several rare ones
+template_template   u[02] gives                                          # template template parameters: another overload chosen

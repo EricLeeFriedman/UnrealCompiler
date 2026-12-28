@@ -227,7 +227,7 @@ same bytes with and without them; run that check before suspecting them.
   shown, where clang-cl used to drop it. The words differ from clang's.
 - **Measured:** 520 engine files with `-Wall -Wextra` (the engine's own flags turn most of it off, and `-Werror` on): 89 have a warning of ours,
   so 17% were compiled twice. In 60 files compared with clang 20.1.8, all 314 of ours are clang's too, on the same line under the same
-  name. clang has 58 more in those source files, nearly all unused variables of class type, unused lambda captures and members left
+  name. clang has 59 more in those source files, nearly all unused variables of class type, unused lambda captures and members left
   out of a list, and about 1,000 places in headers.
 
 ## Off by default

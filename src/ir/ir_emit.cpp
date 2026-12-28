@@ -30715,7 +30715,12 @@ void member_initializers(Emit* e, u32 fn) {
         }
         bool by_name = name.kind == Tok::Identifier && name.ident == p->decls.data[own].name && whole_name &&
                        (mi.ref == 0 || p->decls.data[mi.ref].kind != DeclKind::Field);
-        if (!by_class && !by_name) continue;
+        if (!by_class && !by_name) {
+            // ("using Self = T;" and ": Self(args)".)
+            if (mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Field) continue;
+            const QualType meant = read_type_id(s, mi.tok, mi.extra, e->typer.env);
+            if (meant == 0 || is_unresolved(s, meant) || ((canonical(s, meant) ^ canonical(s, e->this_class)) & ~kQualMask) != 0) continue;
+        }
         // (Of a class with virtual bases: the other is told whether the object is whole as
         // this one was, and makes them or not.)
         if (const u32 value = whole_value_given(e, e->this_class & ~kQualMask, list_of(child))) {

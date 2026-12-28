@@ -1,0 +1,390 @@
+// What an argument, a returned object or an initializer of another class is converted by in constants: X(Y&&) or X(const Y&), by functions,
+// operators and lambdas.
+
+namespace n1 {
+template <class T>
+struct rr {
+    using type = T;
+};
+template <class T>
+struct rr<T&> {
+    using type = T;
+};
+template <class T>
+constexpr T&& fw(typename rr<T>::type& t) {
+    return static_cast<T&&>(t);
+}
+struct Y {
+    int i;
+    constexpr Y(int i) : i(i) {}
+};
+struct X {
+    int i;
+    constexpr X(int i) : i(i) {}
+    constexpr X(const Y& y) : i(y.i) {}
+    constexpr X(Y&& y) : i(y.i + 1) {}
+};
+template <class U>
+constexpr X a(U&& v) {
+    return static_cast<X>(fw<U>(v));
+}
+extern const int r1 = a(Y(3)).i;
+template <class U>
+constexpr X b(bool c, U&& v) {
+    return c ? X(1) : static_cast<X>(fw<U>(v));
+}
+extern const int r2 = b(false, Y(3)).i;
+template <class U>
+constexpr X c(U&& v) {
+    return X(fw<U>(v));
+}
+extern const int r3 = c(Y(3)).i;
+template <class U>
+constexpr X d(U&& v) {
+    X x(fw<U>(v));
+    return x;
+}
+extern const int r4 = d(Y(3)).i;
+template <class U>
+constexpr X e(U&& v) {
+    return static_cast<X>(static_cast<U&&>(v));
+}
+extern const int r5 = e(Y(3)).i;
+template <class U>
+constexpr X f(U&& v) {
+    return fw<U>(v);
+}
+extern const int r6 = f(Y(3)).i;
+template <class U>
+constexpr X g(U&& v) {
+    X x = fw<U>(v);
+    return x;
+}
+extern const int r7 = g(Y(3)).i;
+template <class U>
+constexpr X h(U&& v) {
+    return (X)fw<U>(v);
+}
+extern const int r8 = h(Y(3)).i;
+constexpr int in(X x) { return x.i; }
+template <class U>
+constexpr int j(U&& v) {
+    return in(fw<U>(v));
+}
+extern const int r9 = j(Y(3));
+template <class... U>
+constexpr int k(U&&... v) {
+    return (in(fw<U>(v)) + ...);
+}
+extern const int s1 = k(Y(3));
+constexpr int kk(X a, X b) { return a.i * 10 + b.i; }
+template <class... U>
+constexpr int l(U&&... v) {
+    return kk(fw<U>(v)...);
+}
+constexpr Y cy(5);
+extern const int s2 = l(Y(3), cy);
+struct Z {
+    constexpr int operator+(X x) const { return x.i; }
+    constexpr int operator()(const X& x) const { return x.i; }
+    constexpr int operator[](X x) const { return x.i; }
+    constexpr int m(X&& x) const { return x.i; }
+};
+constexpr int operator-(Z, X x) { return x.i; }
+extern const int s3 = Z() + Y(3);
+extern const int s4 = Z() + cy;
+extern const int s5 = Z()(Y(3));
+extern const int s6 = Z()[Y(3)];
+extern const int s7 = Z().m(Y(3));
+extern const int s8 = Z() - Y(3);
+extern const int s9 = Z() - cy;
+constexpr X ret() {
+    Y y(3);
+    return y;
+}
+extern const int t1 = ret().i;
+constexpr X ret2() { return Y(3); }
+extern const int t2 = ret2().i;
+constexpr X ret3() {
+    const Y y(3);
+    return y;
+}
+extern const int t3 = ret3().i;
+struct A2 {
+    X x;
+    int n;
+};
+constexpr int ag() {
+    Y y(3);
+    A2 a{Y(3), 1}, b{y, 1}, c{static_cast<Y&&>(y), 1};
+    X d[2] = {Y(3), y};
+    return a.x.i * 10000 + b.x.i * 1000 + c.x.i * 100 + d[0].i * 10 + d[1].i;
+}
+extern const int t4 = ag();
+struct M {
+    X x;
+    constexpr M(Y&& y) : x(static_cast<Y&&>(y)) {}
+    constexpr M(Y& y) : x(y) {}
+    constexpr M(Y&& y, int) : x(y) {}
+};
+constexpr int mm() {
+    Y y(3);
+    return M(y).x.i * 100 + M(Y(3)).x.i * 10 + M(Y(3), 1).x.i;
+}
+extern const int t5 = mm();
+constexpr int lam() {
+    auto l = [](X x) { return x.i; };
+    Y y(3);
+    return l(y) * 10 + l(Y(3));
+}
+extern const int t6 = lam();
+constexpr int asg() {
+    X x(1);
+    Y y(3);
+    x = Y(3);
+    int r = x.i;
+    x = y;
+    return r * 10 + x.i;
+}
+extern const int t7 = asg();
+constexpr int con(bool b) {
+    Y y(3);
+    X x = b ? static_cast<Y&&>(y) : Y(5);
+    return x.i;
+}
+extern const int t8 = con(true);
+extern const int t9 = con(false);
+
+}  // namespace n1
+
+int total1() {
+    const int all[] = {n1::r1, n1::r2, n1::r3, n1::r4, n1::r5, n1::r6, n1::r7, n1::r8, n1::r9, n1::s1, n1::s2, n1::s3, n1::s4, n1::s5,
+                       n1::s6, n1::s7, n1::s8, n1::s9, n1::t1, n1::t2, n1::t3, n1::t4, n1::t5, n1::t6, n1::t7, n1::t8, n1::t9};
+    unsigned h = 0;
+    for (int v : all) h = h * 31 + (unsigned)v;
+    return (int)h;
+}
+
+namespace n2 {
+struct Y {
+    int i;
+    constexpr Y(int i) : i(i) {}
+};
+struct X {
+    int i;
+    constexpr X(int i) : i(i + 20) {}
+    constexpr X(const Y& y) : i(y.i * 7) {}
+    constexpr X(Y&& y) : i(y.i + 1) {}
+    constexpr operator int() const { return i * 2; }
+};
+constexpr int a1() {
+    auto l = [](X x) { return x.i; };
+    Y y(3);
+    return l(y);
+}
+extern const int r1 = a1();
+constexpr int a2() {
+    auto l = [](X x) { return x.i; };
+    return l(Y(3));
+}
+extern const int r2 = a2();
+constexpr int a3() {
+    auto l = [](const X& x) { return x.i; };
+    return l(Y(3));
+}
+extern const int r3 = a3();
+constexpr int a4() {
+    auto l = [](X x) { return x.i; };
+    return l(3);
+}
+extern const int r4 = a4();
+constexpr int a5() {
+    auto l = [](int x) { return x; };
+    return l(X(3));
+}
+extern const int r5 = a5();
+constexpr int a6() {
+    auto l = [](Y y) -> X { return y; };
+    return l(Y(3)).i;
+}
+extern const int r6 = a6();
+constexpr int a7() {
+    auto l = []() -> X { return 3; };
+    return l().i;
+}
+extern const int r7 = a7();
+constexpr int a8() {
+    auto l = [](X x) -> int { return x; };
+    return l(Y(3));
+}
+extern const int r8 = a8();
+constexpr int a9() {
+    auto l = [](auto y) -> X { return y; };
+    return l(Y(3)).i;
+}
+extern const int r9 = a9();
+constexpr int b1() {
+    auto l = [](X x, auto z) { return x.i + z; };
+    Y y(3);
+    return l(y, 1);
+}
+extern const int s1 = b1();
+constexpr int b2() {
+    auto l = [](const Y& y) -> X { return y; };
+    return l(Y(3)).i;
+}
+extern const int s2 = b2();
+template <class F, class... T>
+constexpr int inv(F f, T&&... t) {
+    return f(static_cast<T&&>(t)...);
+}
+constexpr int b3() {
+    Y y(3);
+    return inv([](X a, X b) { return a.i * 10 + b.i; }, y, Y(3));
+}
+extern const int s3 = b3();
+constexpr int b4() {
+    auto l = [](X x, int d = 7) { return x.i + d; };
+    Y y(3);
+    return l(y);
+}
+extern const int s4 = b4();
+constexpr int b5() {
+    auto l = [](X x = Y(4)) { return x.i; };
+    return l();
+}
+extern const int s5 = b5();
+int d1(X x = Y(3)) { return x.i; }
+constexpr int d2(X x = Y(3)) { return x.i; }
+extern const int s6 = d2();
+
+}  // namespace n2
+
+int total2() {
+    const int all[] = {n2::r1, n2::r2, n2::r3, n2::r4, n2::r5, n2::r6, n2::r7, n2::r8, n2::r9, n2::s1, n2::s2, n2::s3, n2::s4, n2::s5, n2::s6};
+    unsigned h = 0;
+    for (int v : all) h = h * 31 + (unsigned)v;
+    return (int)h;
+}
+
+namespace n3 {
+struct Y {
+    int i;
+    constexpr Y(int i) : i(i) {}
+    constexpr Y(const Y& o) : i(o.i + 100) {}
+    constexpr Y(Y&& o) : i(o.i + 1000) {}
+};
+struct D : Y {
+    int k = 2;
+    constexpr D(int i) : Y(i) {}
+};
+struct X {
+    int i;
+    constexpr X(int i) : i(i + 20) {}
+    constexpr X(const Y& y) : i(y.i * 7) {}
+    constexpr X(Y&& y) : i(y.i + 1) {}
+    constexpr X(D& y) : i(y.k) {}
+};
+constexpr int a1() {
+    auto l = [](X x) { return x.i; };
+    Y y(3);
+    D d(4);
+    Y& r = d;
+    return l(y) * 10000 + l(d) * 100 + l(r);
+}
+extern const int r1 = a1();
+constexpr int f(X x) { return x.i; }
+constexpr int a2() {
+    Y y(3);
+    D d(4);
+    Y& r = d;
+    return f(y) * 10000 + f(d) * 100 + f(r);
+}
+extern const int r2 = a2();
+constexpr X g(int k) {
+    Y y(3);
+    D d(4);
+    Y& r = d;
+    if (k == 0) return y;
+    if (k == 1) return d;
+    if (k == 2) return r;
+    if (k == 3) return static_cast<Y&&>(r);
+    return static_cast<const Y&>(y);
+}
+extern const int r3 = g(0).i;
+extern const int r4 = g(1).i;
+extern const int r5 = g(2).i;
+extern const int r6 = g(3).i;
+extern const int r7 = g(4).i;
+constexpr int a8() {
+    auto g = [](int k) -> X {
+        Y y(3);
+        D d(4);
+        Y& r = d;
+        if (k == 0) return y;
+        if (k == 1) return d;
+        if (k == 2) return r;
+        if (k == 3) return static_cast<Y&&>(r);
+        return static_cast<const Y&>(y);
+    };
+    int h = 0;
+    for (int i = 0; i < 5; ++i) h = h * 41 + g(i).i;
+    return h;
+}
+extern const int r8 = a8();
+constexpr int a9() {
+    auto g = [](Y p) -> X { return p; };
+    auto q = [](Y& p) -> X { return p; };
+    auto t = [](const Y& p) -> X { return p; };
+    auto u = [](Y&& p) -> X { return p; };
+    Y y(3);
+    return g(y).i * 1000 + q(y).i + t(y).i * 30 + u(Y(3)).i * 7;
+}
+extern const int r9 = a9();
+struct Cv {
+    int k;
+    constexpr operator X() & { return X(k); }
+    constexpr operator X() && { return X(k + 1); }
+    constexpr operator X() const& { return X(k + 2); }
+};
+constexpr int b1() {
+    Cv c{3};
+    const Cv d{3};
+    auto l = [](X x) { return x.i; };
+    return f(c) * 10000 + f(Cv{3}) * 100 + f(d) + l(c) * 7 + l(Cv{3}) * 5 + l(d) * 3;
+}
+extern const int s1 = b1();
+constexpr X rc(int k) {
+    Cv c{3};
+    if (k) return Cv{3};
+    return c;
+}
+extern const int s2 = rc(0).i;
+extern const int s3 = rc(1).i;
+struct Nn {
+    int n;
+    constexpr Nn(long long v) : n(int(v) * 2) {}
+    constexpr Nn(double v) : n(5) {}
+};
+constexpr int b4() {
+    auto l = [](Nn a, const Nn& b) { return a.n * 100 + b.n; };
+    return l(3ll, 2.5);
+}
+extern const int s4 = b4();
+constexpr int b5() {
+    auto l = [](auto a, X b) { return a.i * 100 + b.i; };
+    Y y(1);
+    return l(y, y);
+}
+extern const int s5 = b5();
+
+}  // namespace n3
+
+int total3() {
+    const int all[] = {n3::r1, n3::r2, n3::r3, n3::r4, n3::r5, n3::r6, n3::r7, n3::r8, n3::r9, n3::s1, n3::s2, n3::s3, n3::s4, n3::s5};
+    unsigned h = 0;
+    for (int v : all) h = h * 31 + (unsigned)v;
+    return (int)h;
+}
+
+int run() { return (int)((unsigned)total1() * 7 + (unsigned)total2() * 7 + (unsigned)total3()); }

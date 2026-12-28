@@ -7214,6 +7214,8 @@ Expr call_result(Sema* s, u32 fn, u32 inst) {
 
 }  // namespace
 
+bool enumerator_deprecated(Sema* s, u32 decl) { return decl_is_deprecated(s, decl); }
+
 // A member found as a using-declaration alone in its class ("using Super::operator->;",
 // "using Super::field;"): the base's members of that name, *decl and *inst made those.
 void base_members_of_using(Sema* s, u32* decl, u32* inst) {

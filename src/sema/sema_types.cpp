@@ -740,6 +740,7 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::NothingDeclared: case DiagCode::TypedefNoName: return kMoreMissingDeclarations;
         case DiagCode::PureVirtualCall: return kMorePureCall;
         case DiagCode::UnqualifiedStdCast: return kMoreUnqualifiedStdCast;
+        case DiagCode::SwitchMissesValue: case DiagCode::SwitchValueNotListed: return kMoreSwitch;
         case DiagCode::NullDereference: return kMoreNullDereference;
         case DiagCode::Unsequenced: return kMoreUnsequenced;
         case DiagCode::XorAsPower: return kMoreXorAsPower;
@@ -1208,6 +1209,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::VolatileValue: return "using the value of an assignment to a volatile object is deprecated";
         case DiagCode::VolatileParameter: return "a volatile parameter is deprecated";
         case DiagCode::VolatileResult: return "a volatile return type is deprecated";
+        case DiagCode::SwitchMissesValue: return "the switch has no case for some value of its enumeration, and no default";
+        case DiagCode::SwitchValueNotListed: return "no enumerator of the switch's enumeration has this value";
         case DiagCode::UnqualifiedStdCast: return "std's move or forward is called without \"std::\"";
         case DiagCode::PureVirtualCall: return "a pure virtual function is called from a constructor or destructor of its class";
         case DiagCode::NullDereference: return "a null pointer is written or read through";

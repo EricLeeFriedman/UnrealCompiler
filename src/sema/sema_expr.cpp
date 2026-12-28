@@ -27443,6 +27443,14 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
             if (p->decls.data[decl].kind == DeclKind::Field) {
                 QualType declared = expr_decl_type(s, decl, inst);
                 if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+            } else if (p->decls.data[decl].kind == DeclKind::Var) {
+                // "decltype(a.s)" of a static data member: as declared, too.
+                QualType declared = expr_decl_type(s, decl, inst);
+                if (declared != 0 && unresolved_why(s, declared) == Why::Auto) declared = body_auto_type(&t, decl);
+                if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+            } else if (p->decls.data[decl].kind == DeclKind::Function) {
+                // "decltype(a.f)" of a static member function: its function type.
+                out = named_function_type(&t, *kept);
             } else if (p->decls.data[decl].kind == DeclKind::Property) {
                 Expr e = type_expr(&t, *kept, 0);
                 if (e.type != 0 && !is_unresolved(s, e.type)) out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);

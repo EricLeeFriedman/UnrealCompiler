@@ -1,0 +1,89 @@
+// "decltype(a.s)" of a static data member is the type it is declared with, as of any other member.
+template <class T>
+struct is {
+    static constexpr int v = 0;
+};
+template <>
+struct is<int> {
+    static constexpr int v = 1;
+};
+template <>
+struct is<const int> {
+    static constexpr int v = 2;
+};
+template <>
+struct is<int&> {
+    static constexpr int v = 3;
+};
+template <>
+struct is<int(int)> {
+    static constexpr int v = 4;
+};
+template <>
+struct is<const double> {
+    static constexpr int v = 5;
+};
+template <>
+struct is<int[3]> {
+    static constexpr int v = 6;
+};
+template <class T>
+struct is<T*> {
+    static constexpr int v = 10 + is<T>::v;
+};
+int g = 1;
+struct B {
+    static int bs;
+};
+int B::bs = 2;
+struct A : B {
+    static int s;
+    static int sf(int x) { return x; }
+    static const int c = 3;
+    static inline auto d = 1.5;
+    static constexpr auto e = 2.5;
+    static inline auto& r = g;
+    static int arr[3];
+    static inline int* p = &g;
+    int i;
+    using B::bs;
+};
+int A::s = 1;
+int A::arr[3] = {1, 2, 3};
+template <class T>
+struct C {
+    static T s;
+    static T* sp(T);
+    static inline auto q = T(3);
+    T t;
+};
+template <class T>
+T C<T>::s = 4;
+template <class T>
+int in(T t) {
+    decltype(t.s) a = 5;
+    decltype(t.s)* q = &a;
+    return *q + is<decltype(t.s)>::v;
+}
+template <class T>
+int sp(T t) {
+    return is<decltype(t.sp(1))>::v + is<decltype(t.q)>::v * 10;
+}
+int run() {
+    A a{};
+    const A k{};
+    A* p = &a;
+    int n = 0;
+    n = n * 7 + is<decltype(a.s)>::v;
+    n = n * 7 + is<decltype(k.s)>::v;
+    n = n * 7 + is<decltype(a.c)>::v;
+    n = n * 7 + is<decltype(p->e)>::v;
+    n = n * 7 + is<decltype(a.r)>::v;
+    n = n * 7 + is<decltype(k.arr)>::v;
+    n = n * 7 + is<decltype(a.p)>::v;
+    n = n * 7 + is<decltype(a.bs)>::v;
+    decltype(a.d) dd = 7;
+    int (*fp)(int) = &A::sf;
+    C<int> c{};
+    return n + int(dd / 2 * 100) + fp(3) + in(a) + in(c) + sp(c);
+}

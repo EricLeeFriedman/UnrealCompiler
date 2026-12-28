@@ -191,11 +191,8 @@ L0:
   %v156 = alloca ptr, align 8
   store ptr %a0, ptr %v156, align 8
   %t0 = load ptr, ptr %v156, align 8
-  %t1 = load ptr, ptr %t0, align 8
-  %t2 = getelementptr inbounds ptr, ptr %t1, i64 0
-  %t3 = load ptr, ptr %t2, align 8
-  %t4 = call i32 %t3(ptr %t0)
-  ret i32 %t4
+  %t1 = call i32 @"?f@V@@UEAAHXZ"(ptr %t0)
+  ret i32 %t1
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -407,6 +404,18 @@ L1:
 
 $"??1B@@QEAA@XZ" = comdat any
 
+define linkonce_odr dso_local i32 @"?f@V@@UEAAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load i32, ptr %t1, align 4
+  ret i32 %t2
+}
+
+$"?f@V@@UEAAHXZ" = comdat any
+
 define linkonce_odr dso_local ptr @"??0S2@@QEAA@F@Z"(ptr %this, i16 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -598,18 +607,6 @@ $"??0V@@QEAA@H@Z" = comdat any
 @"??_7V@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?f@V@@UEAAHXZ"], comdat, align 8
 
 $"??_7V@@6B@" = comdat any
-
-define linkonce_odr dso_local i32 @"?f@V@@UEAAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t2 = load i32, ptr %t1, align 4
-  ret i32 %t2
-}
-
-$"?f@V@@UEAAHXZ" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

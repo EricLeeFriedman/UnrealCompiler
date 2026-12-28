@@ -77,42 +77,39 @@ L0:
   %t7 = call ptr @"?st@?$Fit@M@gte@@SAPEBDXZ"()
   %t8 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t7)
   %t9 = add nsw i32 %t6, %t8
-  %t10 = load ptr, ptr %v86, align 8
-  %t11 = getelementptr inbounds ptr, ptr %t10, i64 0
-  %t12 = load ptr, ptr %t11, align 8
-  %t13 = call ptr %t12(ptr %v86)
+  %t10 = call ptr @"?v@?$Fit@M@gte@@UEAAPEBDXZ"(ptr %v86)
+  %t11 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t10)
+  %t12 = add nsw i32 %t9, %t11
+  %t13 = call ptr @"??$tm@H@?$Fit@M@gte@@QEAAPEBDH@Z"(ptr %v86, i32 1)
   %t14 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t13)
-  %t15 = add nsw i32 %t9, %t14
-  %t16 = call ptr @"??$tm@H@?$Fit@M@gte@@QEAAPEBDH@Z"(ptr %v86, i32 1)
+  %t15 = add nsw i32 %t12, %t14
+  %t16 = call ptr @"?fu@?$Fit@M@gte@@QEAAPEBDXZ"(ptr %v86)
   %t17 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t16)
   %t18 = add nsw i32 %t15, %t17
-  %t19 = call ptr @"?fu@?$Fit@M@gte@@QEAAPEBDXZ"(ptr %v86)
+  %t19 = call ptr @"?get@?$Two@PEAU?$Fit@H@gte@@$02@gte@@QEAAPEBDXZ"(ptr %v87)
   %t20 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t19)
   %t21 = add nsw i32 %t18, %t20
-  %t22 = call ptr @"?get@?$Two@PEAU?$Fit@H@gte@@$02@gte@@QEAAPEBDXZ"(ptr %v87)
+  %t22 = call ptr @"?g@?$T1@U?$Q@U?$Q@_N@n@@@n@@@@QEAAPEBDXZ"(ptr %m0)
   %t23 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t22)
   %t24 = add nsw i32 %t21, %t23
-  %t25 = call ptr @"?g@?$T1@U?$Q@U?$Q@_N@n@@@n@@@@QEAAPEBDXZ"(ptr %m0)
+  %t25 = call ptr @"?g@?$T1@PEBUP@n@@@@QEAAPEBDXZ"(ptr %m1)
   %t26 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t25)
   %t27 = add nsw i32 %t24, %t26
-  %t28 = call ptr @"?g@?$T1@PEBUP@n@@@@QEAAPEBDXZ"(ptr %m1)
+  %t28 = call ptr @"?g@?$T1@W4F@n@@@@QEAAPEBDXZ"(ptr %m2)
   %t29 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t28)
   %t30 = add nsw i32 %t27, %t29
-  %t31 = call ptr @"?g@?$T1@W4F@n@@@@QEAAPEBDXZ"(ptr %m2)
+  %t31 = call ptr @"?g@?$T3@$00H@@QEAAPEBDXZ"(ptr %m3)
   %t32 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t31)
   %t33 = add nsw i32 %t30, %t32
-  %t34 = call ptr @"?g@?$T3@$00H@@QEAAPEBDXZ"(ptr %m3)
+  %t34 = call ptr @"?g@?$T1@_K@@QEAAPEBDXZ"(ptr %m4)
   %t35 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t34)
   %t36 = add nsw i32 %t33, %t35
-  %t37 = call ptr @"?g@?$T1@_K@@QEAAPEBDXZ"(ptr %m4)
+  %t37 = call ptr @"?g@?$Fwd@UP@n@@@@QEAAPEBDXZ"(ptr %m5)
   %t38 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t37)
   %t39 = add nsw i32 %t36, %t38
-  %t40 = call ptr @"?g@?$Fwd@UP@n@@@@QEAAPEBDXZ"(ptr %m5)
-  %t41 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t40)
-  %t42 = add nsw i32 %t39, %t41
-  %t43 = call i32 @"?ops@@YAHXZ"()
-  %t44 = add nsw i32 %t42, %t43
-  ret i32 %t44
+  %t40 = call i32 @"?ops@@YAHXZ"()
+  %t41 = add nsw i32 %t39, %t40
+  ret i32 %t41
 }
 
 define linkonce_odr dso_local void @"??K?$Op@H@@QEAA?AU0@AEBU0@@Z"(ptr %this, ptr sret([8 x i8]) align 8 %ret, ptr %a0) comdat {
@@ -218,13 +215,22 @@ L0:
 
 $"?st@?$Fit@M@gte@@SAPEBDXZ" = comdat any
 
+define linkonce_odr dso_local ptr @"?v@?$Fit@M@gte@@UEAAPEBDXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret ptr @.str.8
+}
+
+$"?v@?$Fit@M@gte@@UEAAPEBDXZ" = comdat any
+
 define linkonce_odr dso_local ptr @"??$tm@H@?$Fit@M@gte@@QEAAPEBDH@Z"(ptr %this, i32 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v25 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v25, align 4
-  ret ptr @.str.8
+  ret ptr @.str.9
 }
 
 $"??$tm@H@?$Fit@M@gte@@QEAAPEBDH@Z" = comdat any
@@ -233,7 +239,7 @@ define linkonce_odr dso_local ptr @"?fu@?$Fit@M@gte@@QEAAPEBDXZ"(ptr %this) comd
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.9
+  ret ptr @.str.10
 }
 
 $"?fu@?$Fit@M@gte@@QEAAPEBDXZ" = comdat any
@@ -242,7 +248,7 @@ define linkonce_odr dso_local ptr @"?get@?$Two@PEAU?$Fit@H@gte@@$02@gte@@QEAAPEB
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.10
+  ret ptr @.str.11
 }
 
 $"?get@?$Two@PEAU?$Fit@H@gte@@$02@gte@@QEAAPEBDXZ" = comdat any
@@ -251,7 +257,7 @@ define linkonce_odr dso_local ptr @"?g@?$T1@U?$Q@U?$Q@_N@n@@@n@@@@QEAAPEBDXZ"(pt
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.11
+  ret ptr @.str.12
 }
 
 $"?g@?$T1@U?$Q@U?$Q@_N@n@@@n@@@@QEAAPEBDXZ" = comdat any
@@ -260,7 +266,7 @@ define linkonce_odr dso_local ptr @"?g@?$T1@PEBUP@n@@@@QEAAPEBDXZ"(ptr %this) co
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.12
+  ret ptr @.str.13
 }
 
 $"?g@?$T1@PEBUP@n@@@@QEAAPEBDXZ" = comdat any
@@ -269,7 +275,7 @@ define linkonce_odr dso_local ptr @"?g@?$T1@W4F@n@@@@QEAAPEBDXZ"(ptr %this) comd
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.13
+  ret ptr @.str.14
 }
 
 $"?g@?$T1@W4F@n@@@@QEAAPEBDXZ" = comdat any
@@ -278,7 +284,7 @@ define linkonce_odr dso_local ptr @"?g@?$T3@$00H@@QEAAPEBDXZ"(ptr %this) comdat 
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.14
+  ret ptr @.str.15
 }
 
 $"?g@?$T3@$00H@@QEAAPEBDXZ" = comdat any
@@ -287,7 +293,7 @@ define linkonce_odr dso_local ptr @"?g@?$T1@_K@@QEAAPEBDXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.15
+  ret ptr @.str.16
 }
 
 $"?g@?$T1@_K@@QEAAPEBDXZ" = comdat any
@@ -296,7 +302,7 @@ define linkonce_odr dso_local ptr @"?g@?$Fwd@UP@n@@@@QEAAPEBDXZ"(ptr %this) comd
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.16
+  ret ptr @.str.17
 }
 
 $"?g@?$Fwd@UP@n@@@@QEAAPEBDXZ" = comdat any
@@ -304,15 +310,6 @@ $"?g@?$Fwd@UP@n@@@@QEAAPEBDXZ" = comdat any
 @"??_7?$Fit@M@gte@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?v@?$Fit@M@gte@@UEAAPEBDXZ"], comdat, align 8
 
 $"??_7?$Fit@M@gte@@6B@" = comdat any
-
-define linkonce_odr dso_local ptr @"?v@?$Fit@M@gte@@UEAAPEBDXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.17
-}
-
-$"?v@?$Fit@M@gte@@UEAAPEBDXZ" = comdat any
 
 @.str.0 = private unnamed_addr constant [20 x i8] c"Op<int>::operator /\00", align 1
 
@@ -330,25 +327,25 @@ $"?v@?$Fit@M@gte@@UEAAPEBDXZ" = comdat any
 
 @.str.7 = private unnamed_addr constant [20 x i8] c"gte::Fit<float>::st\00", align 1
 
-@.str.8 = private unnamed_addr constant [20 x i8] c"gte::Fit<float>::tm\00", align 1
+@.str.8 = private unnamed_addr constant [19 x i8] c"gte::Fit<float>::v\00", align 1
 
-@.str.9 = private unnamed_addr constant [3 x i8] c"fu\00", align 1
+@.str.9 = private unnamed_addr constant [20 x i8] c"gte::Fit<float>::tm\00", align 1
 
-@.str.10 = private unnamed_addr constant [41 x i8] c"gte::Two<struct gte::Fit<int>*,0x3>::get\00", align 1
+@.str.10 = private unnamed_addr constant [3 x i8] c"fu\00", align 1
 
-@.str.11 = private unnamed_addr constant [40 x i8] c"T1<struct n::Q<struct n::Q<bool> > >::g\00", align 1
+@.str.11 = private unnamed_addr constant [41 x i8] c"gte::Two<struct gte::Fit<int>*,0x3>::get\00", align 1
 
-@.str.12 = private unnamed_addr constant [26 x i8] c"T1<const struct n::P*>::g\00", align 1
+@.str.12 = private unnamed_addr constant [40 x i8] c"T1<struct n::Q<struct n::Q<bool> > >::g\00", align 1
 
-@.str.13 = private unnamed_addr constant [17 x i8] c"T1<enum n::F>::g\00", align 1
+@.str.13 = private unnamed_addr constant [26 x i8] c"T1<const struct n::P*>::g\00", align 1
 
-@.str.14 = private unnamed_addr constant [16 x i8] c"T3<true,int>::g\00", align 1
+@.str.14 = private unnamed_addr constant [17 x i8] c"T1<enum n::F>::g\00", align 1
 
-@.str.15 = private unnamed_addr constant [24 x i8] c"T1<unsigned __int64>::g\00", align 1
+@.str.15 = private unnamed_addr constant [16 x i8] c"T3<true,int>::g\00", align 1
 
-@.str.16 = private unnamed_addr constant [20 x i8] c"Fwd<struct n::P>::g\00", align 1
+@.str.16 = private unnamed_addr constant [24 x i8] c"T1<unsigned __int64>::g\00", align 1
 
-@.str.17 = private unnamed_addr constant [19 x i8] c"gte::Fit<float>::v\00", align 1
+@.str.17 = private unnamed_addr constant [20 x i8] c"Fwd<struct n::P>::g\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

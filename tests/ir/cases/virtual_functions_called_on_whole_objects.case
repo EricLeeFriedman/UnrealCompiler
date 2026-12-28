@@ -1,0 +1,114 @@
+// A virtual function called on a variable, a member or a temporary that is no reference is called directly: the object is one of that very
+// class. One reached through a reference, a pointer or a using-declaration past an override goes through the table.
+extern "C" int printf(const char*, ...);
+extern "C" void* memset(void*, int, unsigned long long);
+struct A {
+    int a = 1;
+    virtual int f() { return 10 + a; }
+    virtual int g(int x) { return x + 1; }
+    virtual A* self() { return this; }
+    virtual ~A() {}
+    virtual int operator()(int k) { return k * 2; }
+    virtual operator int() { return 77; }
+};
+struct A2 {
+    int z = 5;
+    virtual int h() { return 500 + z; }
+    virtual int f2() { return 600 + z; }
+    virtual ~A2() {}
+};
+struct M : A, A2 {
+    int m = 2;
+    int g(int x) override { return x + 100 * m; }
+    M* self() override {
+        m += 1;
+        return this;
+    }
+    int f2() override { return 700 + m; }
+};
+struct B : M {
+    using A::g;
+    int b = 3;
+    int h() override { return 800 + b; }
+};
+struct V {
+    int v = 9;
+    virtual int vf() { return v; }
+    virtual int wf() { return v * 2; }
+    virtual ~V() {}
+};
+struct V1 : virtual V {
+    int x1 = 1;
+    int vf() override { return 1000 + v + x1; }
+};
+struct V2 : virtual V {
+    int x2 = 2;
+};
+struct V3 : V1, V2 {
+    int x3 = 3;
+    int wf() override { return v + x3 * 7; }
+};
+template <class T>
+struct Tm : T {
+    int t = 4;
+    int f() override { return T::f() * 2 + t; }
+    virtual T only(T q) { return q; }
+};
+struct Hold {
+    B b;
+    A& r;
+    M ms[2];
+    static B sb;
+    V3 v3;
+    int go() { return b.f() + r.f() * 3 + ms[1].g(2) + this->b.g(1) + sb.h() + v3.vf() + v3.wf() + (b).f2(); }
+};
+B Hold::sb;
+B make() { return B(); }
+M gm;
+int by(B p) { return p.g(1) + p.h() + p.f(); }
+template <class T>
+int tt(T t) {
+    T u = t;
+    auto w = t;
+    auto& r = w;
+    return u.f() + w.f() * 3 + r.f() * 5 + T().f();
+}
+int run() {
+    int n = 0;
+    B b;
+    n = n * 3 + b.g(1);
+    n = n * 3 + b.f();
+    n = n * 3 + b.h();
+    n = n * 3 + b.f2();
+    n = n * 3 + b.self()->m;
+    n = n * 3 + b(4);
+    n = n * 3 + int(b);
+    n = n * 3 + (b + 1);
+    b.self()->a = 6;
+    A& r = b;
+    n = n * 3 + r.f() + r.g(2);
+    Hold h{{}, b, {}, {}};
+    n = n * 3 + h.go();
+    n = n * 3 + make().h() + make().f2() + B().g(4);
+    n = n * 3 + gm.f2() + gm.h() + by(b);
+    V3 v;
+    n = n * 3 + v.vf() + v.wf();
+    V1 v1;
+    n = n * 3 + v1.vf() + v1.wf();
+    n = n * 3 + tt(b) + tt(Tm<M>()) + tt(Tm<Tm<A>>());
+    n = n * 3 + [=]() mutable { return b.g(1) + b.f(); }() + [&] { return b.h() + v.wf(); }();
+    n = n * 3 + [q = b]() mutable { return q.f() + q.f2(); }();
+    B arr[2];
+    n = n * 3 + arr[1].h() + b.A::f() + b.M::g(2);
+    auto mk = make();
+    n = n * 3 + mk.h();
+    A z;
+    memset((void*)&z, 0, sizeof(z));
+    n = n * 3 + z.f() + z.g(1);
+    n = n * 3 + (b, gm).g(3) + (n ? b : make()).h();
+    static B sl;
+    n = n * 3 + sl.h();
+    thread_local M tl;
+    n = n * 3 + tl.f2();
+    return n;
+}

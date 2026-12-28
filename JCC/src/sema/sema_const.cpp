@@ -7847,8 +7847,10 @@ static int eval_allocator(Eval* e, u32 fn, u32 inst, const Value* args, u32 argc
     u32 align = 0;
     Why why = Why::None;
     if (!sema_size_align(s, element, &size, &align, &why)) return fail(e, why == Why::None ? Why::Call : why);
-    // (Of a class whose contents are not followed here, one with a virtual base: only the address of the first.)
-    const u32 each = slot_count(s, element, 0);
+    // (Of a class whose contents are not followed here, one with a virtual base, and of one object larger than there is room for,
+    // which nothing here reads or writes: only the address of the first.)
+    const u32 in_one = slot_count(s, element, 0);
+    const u32 each = count.bits == 1 && u64{e->cells->count} + in_one + 1 > e->cells->cap ? 0 : in_one;
     if (count.bits > e->cells->end || (each == 0 && count.bits > 1) || u64{each} * count.bits > e->cells->end) return fail(e, Why::Call);
     const u32 slots = each * static_cast<u32>(count.bits);
     if (!heap_block(e, type_array(s, element, static_cast<u32>(count.bits), false), slots != 0 ? slots : 1, out)) return fail(e, Why::Call);

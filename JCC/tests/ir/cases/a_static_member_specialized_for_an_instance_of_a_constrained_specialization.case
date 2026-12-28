@@ -1,0 +1,9 @@
+// "template <> void fc<N>::format(...)" where a constrained partial specialization makes fc<N>: the names in its body are that specialization's members.
+struct Str { int n; Str& operator+=(const Str& o){ n+=o.n; return *this; } };
+template<class T> concept SC = requires(const T& t){ t.to_string(); };
+template<class T> struct fc { static void format(Str& out, long long a); static const T& get(long long a){ return *reinterpret_cast<const T*>(a); } };
+template<SC T> struct fc<T> { static __forceinline const T& get(long long a){ return *reinterpret_cast<const T*>(a); } static void format(Str& o, long long a){ o+=get(a).to_string(); } };
+struct N { int k; Str to_string() const { return {k}; } }; struct M { int k; Str to_string() const { return {k}; } }; struct P {int k;};
+template<> void fc<N>::format(Str& o, long long a){ o+=get(a).to_string(); o.n+=100; }
+template<> void fc<P>::format(Str& o, long long a){ o.n+=get(a).k; }
+int run(){ N n{5}; M m{7}; P p{9}; Str s{1}; fc<N>::format(s,(long long)&n); fc<M>::format(s,(long long)&m); fc<P>::format(s,(long long)&p); return s.n; }

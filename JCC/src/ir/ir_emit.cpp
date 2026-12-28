@@ -14418,13 +14418,44 @@ Val through_conversion(Emit* e, Val object, bool explicit_too, bool to_bool, Qua
     return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
 }
 
+static Str x86_shuffle_line(Emit* e, const char* type, Str first, Str second, const u32* places, u32 count);
+
 // A call of an x86 builtin of AVX-512 that clang writes as instructions of LLVM's own (X86Builtin::how), its operands computed: a mask is
 // an integer with a bit for each lane.
 static Val x86_masked(Emit* e, const X86Builtin& row, const Str* texts, const char* const* operand_types, Val v) {
     const bool compares = row.how == kX86Compare || row.how == kX86CompareUnsigned;
     const bool rotates = row.how == kX86RotateLeft || row.how == kX86RotateRight;
+    if (row.how == kX86NoneSet || row.how == kX86AllSet) {
+        const Str either = temp_name(e);
+        const Str answer = temp_name(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = or %s %.*s, %.*s\n", S(either), operand_types[0], S(texts[0]), S(texts[1]));
+        putf(e->out, "  %.*s = icmp eq %s %.*s, %s\n", S(answer), operand_types[0], S(either), row.how == kX86NoneSet ? "0" : "-1");
+        putf(e->out, "  %.*s = zext i1 %.*s to i32\n", S(v.text), S(answer));
+        return v;
+    }
+    if (row.how == kX86ExtractMasked) {
+        const u32 lanes = row.result == X86Type::D8 ? 8 : row.result == X86Type::Q2 ? 2 : 4;
+        const u32 all = row.args[0] == X86Type::D16 ? 16 : 8;
+        u32 part = 0;
+        for (u64 i = 0; i < texts[1].len; ++i) part = part * 10 + static_cast<u32>(texts[1].data[i] - '0');
+        u32 places[8] = {};
+        for (u32 i = 0; i < lanes; ++i) places[i] = part % (all / lanes) * lanes + i;
+        const Str taken = x86_shuffle_line(e, operand_types[0], texts[0], str_lit("poison"), places, lanes);
+        if (str_eq(texts[3], str_lit("255"))) {
+            v.text = taken;
+            return v;
+        }
+        Str mask = temp_name(e);
+        putf(e->out, "  %.*s = bitcast i8 %.*s to <8 x i1>\n", S(mask), S(texts[3]));
+        for (u32 i = 0; i < lanes; ++i) places[i] = i;
+        if (lanes != 8) mask = x86_shuffle_line(e, "<8 x i1>", mask, str_lit("poison"), places, lanes);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = select <%u x i1> %.*s, %s %.*s, %s %.*s\n", S(v.text), lanes, S(mask), operand_types[2], S(taken), operand_types[2], S(texts[2]));
+        return v;
+    }
     const u32 mask_at = compares ? 3 : row.how == kX86Select ? 0 : 2;
-    const X86Type vector_type = compares || rotates ? row.args[0] : row.result;
+    const X86Type vector_type = compares || rotates ? row.args[0] : row.how == kX86StoreMasked ? row.args[1] : row.result;
     const u32 lanes = vector_type == X86Type::B64 ? 64 : vector_type == X86Type::W32 ? 32 : vector_type == X86Type::D16 ? 16 : 8;
     const char* vector = compares || rotates ? operand_types[0] : operand_types[1];
     char* declaration = static_cast<char*>(arena_push(e->scratch, 256, 1));
@@ -14446,6 +14477,19 @@ static Val x86_masked(Emit* e, const X86Builtin& row, const Str* texts, const ch
         std::snprintf(declaration, 256, "%s @llvm.masked.load.v%ui%u.p0(ptr, i32, <%u x i1>, %s)", vector, lanes, 512 / lanes, lanes, vector);
         use_intrinsic(e, declaration);
         putf(e->out, "  %.*s = call %s @llvm.masked.load.v%ui%u.p0(ptr %.*s, i32 1, <%u x i1> %.*s, %s %.*s)\n", S(v.text), vector, lanes, 512 / lanes, S(texts[0]), lanes, S(mask), vector, S(texts[1]));
+        return v;
+    }
+    if (row.how == kX86StoreMasked) {
+        std::snprintf(declaration, 256, "void @llvm.masked.store.v%ui%u.p0(%s, ptr, i32, <%u x i1>)", lanes, 512 / lanes, vector, lanes);
+        use_intrinsic(e, declaration);
+        putf(e->out, "  call void @llvm.masked.store.v%ui%u.p0(%s %.*s, ptr %.*s, i32 1, <%u x i1> %.*s)\n", lanes, 512 / lanes, vector, S(texts[1]), S(texts[0]), lanes, S(mask));
+        v.text = Str{};
+        return v;
+    }
+    if (row.how == kX86Compress) {
+        std::snprintf(declaration, 256, "%s @llvm.x86.avx512.mask.compress.v%ui%u(%s, %s, <%u x i1>)", vector, lanes, 512 / lanes, vector, vector, lanes);
+        use_intrinsic(e, declaration);
+        putf(e->out, "  %.*s = call %s @llvm.x86.avx512.mask.compress.v%ui%u(%s %.*s, %s %.*s, <%u x i1> %.*s)\n", S(v.text), vector, lanes, 512 / lanes, vector, S(texts[0]), vector, S(texts[1]), lanes, S(mask));
         return v;
     }
     // (The predicates 3 and 7 are never and always.)

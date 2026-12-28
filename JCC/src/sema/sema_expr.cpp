@@ -2887,24 +2887,12 @@ QualType binding_declared_type(Typer* t, u32 decl) {
     return b.kind == kBindField && dk != TypeKind::LValueRef && dk != TypeKind::RValueRef && b.value.type != 0 ? canonical(s, b.value.type) : canonical(s, declared);
 }
 
-QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
+QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth);
+
+// What "decltype(auto)" stands for where `init` is the one value it is given; 0 if that is not told. `decl` is the variable declared so, or 0.
+QualType decltype_auto_of(Typer* t, u32 init, u32 decl, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    const DeclSyntax* sx = syntax_or_null(s, decl);
-    u32 init = p->decls.data[decl].init;
-    if (sx == nullptr || init == 0 || depth > 48) return 0;
-    // (The specifiers end with it; before it "static", "constexpr", or a type-constraint,
-    // "same_as<const I&> decltype(auto) x = ...".)
-    if (sx->spec_end < sx->spec_first + 4) return 0;
-    u32 tok = sx->spec_end - 4;
-    if (kw_at(s, tok) != Kw::decltype_ || !tok_is(s, tok + 1, Tok::LParen) || kw_at(s, tok + 2) != Kw::auto_ || !tok_is(s, tok + 3, Tok::RParen)) return 0;
-    Tok op = Tok::None;
-    if (!simple_declarator(s, decl, &op) || op != Tok::None) return 0;
-    const Node in = p->nodes.data[init];
-    if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
-        if (in.first == 0 || in.first != in.last) return 0;
-        init = in.first;
-    }
     NodeKind kind = p->nodes.data[init].kind;
     if (kind == NodeKind::Name) {
         // A variable's or a parameter's name alone: its declared type.
@@ -2937,6 +2925,27 @@ QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
     if (e.category == kLvalue) return type_reference(s, type, false);
     if (e.category != kPrvalue) return type_reference(s, type, true);
     return canonical_type(s, type).kind == TypeKind::Record ? type : type & ~kQualMask;
+}
+
+QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    u32 init = p->decls.data[decl].init;
+    if (sx == nullptr || init == 0 || depth > 48) return 0;
+    // (The specifiers end with it; before it "static", "constexpr", or a type-constraint,
+    // "same_as<const I&> decltype(auto) x = ...".)
+    if (sx->spec_end < sx->spec_first + 4) return 0;
+    u32 tok = sx->spec_end - 4;
+    if (kw_at(s, tok) != Kw::decltype_ || !tok_is(s, tok + 1, Tok::LParen) || kw_at(s, tok + 2) != Kw::auto_ || !tok_is(s, tok + 3, Tok::RParen)) return 0;
+    Tok op = Tok::None;
+    if (!simple_declarator(s, decl, &op) || op != Tok::None) return 0;
+    const Node in = p->nodes.data[init];
+    if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
+        if (in.first == 0 || in.first != in.last) return 0;
+        init = in.first;
+    }
+    return decltype_auto_of(t, init, decl, depth);
 }
 
 }  // namespace
@@ -5839,6 +5848,8 @@ bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst) {
     return true;
 }
 
+static QualType class_of_placed_member(Typer* t);
+
 static bool resolve_name_of(Typer* t, const Node& n, u32* decl, u32* inst) {
     Sema* s = t->s;
     // A qualified name is looked up in what its qualifier names, whether or not the parser
@@ -6004,7 +6015,7 @@ static bool resolve_name_of(Typer* t, const Node& n, u32* decl, u32* inst) {
             }
         }
     }
-    if (t->partial_member && t->this_known && t->this_type != 0 && (n.extra == 0 || n.extra == n.tok)) {
+    if (const QualType placed = n.extra == 0 || n.extra == n.tok ? class_of_placed_member(t) : 0; placed != 0) {
         // In a member of a partial specialization defined outside it, a member the parser found
         // in another specialization of the template, "mMatrix" of LexicoArray2<true, Real, R, C>
         // in LexicoArray2<true, Real>::operator(): the partial specialization's own.
@@ -6014,7 +6025,7 @@ static bool resolve_name_of(Typer* t, const Node& n, u32* decl, u32* inst) {
         if (named.parent != 0 && named.parent != t->cls && p->decls.data[named.parent].kind == DeclKind::Class &&
             (p->decls.data[named.parent].flags & (kDeclTemplated | kDeclSpecialization)) && word.kind == Tok::Identifier && word.reserved == 0 &&
             p->scopes.data[named.scope].kind == ScopeKind::Class) {
-            const Type own = canonical_type(s, t->this_type);
+            const Type own = canonical_type(s, placed);
             Why why = Why::None;
             u32 member = 0;
             u32 member_inst = 0;
@@ -12675,13 +12686,13 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 }
             }
         }
-        if (!own_operator && t->partial_member && target->ref != 0 && plain && operator_name == 0 && t->this_known && t->this_type != 0) {
+        if (const QualType placed = !own_operator && target->ref != 0 && plain && operator_name == 0 ? class_of_placed_member(t) : 0; placed != 0) {
             // In a member of a partial specialization defined outside it, a member the parser
             // found in the class template's own class: the partial specialization's.
             const Decl& named = p->decls.data[target->ref];
             const PpToken& word = tok_at(s, target->tok);
             if (named.parent != 0 && p->decls.data[named.parent].kind == DeclKind::Class && word.kind == Tok::Identifier && word.reserved == 0) {
-                const Type own = canonical_type(s, t->this_type);
+                const Type own = canonical_type(s, placed);
                 Why why = Why::None;
                 u32 member = 0;
                 u32 member_inst = 0;
@@ -21677,6 +21688,13 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AutoNewValues);
         }
     }
+    // ("new (p) decltype(auto)(f())": the type f returns.)
+    if ((type == 0 || is_unresolved(s, type)) && !array && end == tn.tok + 4 && kw_at(s, tn.tok) == Kw::decltype_ && tok_is(s, tn.tok + 1, Tok::LParen) && kw_at(s, tn.tok + 2) == Kw::auto_) {
+        const u32 child = s->p->nodes.data[type_node].next;
+        const NodeKind how = child != 0 ? s->p->nodes.data[child].kind : NodeKind::None;
+        const u32 value = how == NodeKind::ParenInit || how == NodeKind::InitList ? s->p->nodes.data[child].first : 0;
+        if (value != 0 && s->p->nodes.data[value].next == 0) type = decltype_auto_of(t, value, 0, depth + 1);
+    }
     if ((type == 0 || is_unresolved(s, type)) && plain_auto) {
         // "new auto(x)": what "auto v(x)" would be.
         for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {
@@ -23177,6 +23195,22 @@ static QualType member_class_record(Sema* s, u32 cls, u32 inst) {
         if (const u32 own = class_as_specialized(s, key, in); own != 0) return type_record(s, tag_key(s, own), inst);
     }
     return type_record(s, key, inst);
+}
+
+// Where the function typed is a member of a partial specialization defined outside it, and so placed among the class template's own: the
+// type of the specialization's class; 0 for any other. (A static one has no "this" to have it from: "template <> void C<N>::print(int)".)
+static QualType class_of_placed_member(Typer* t) {
+    if (t->partial_member) return t->this_known ? t->this_type : 0;
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (t->cls != 0 || t->function == 0 || t->env.inst == 0 || t->in_template) return 0;
+    const Decl& d = p->decls.data[t->function];
+    const u32 owner = p->scopes.data[d.scope].kind == ScopeKind::Class ? p->scopes.data[d.scope].owner : 0;
+    if (owner == 0 || d.parent == owner || (d.flags & kDeclFriend) || (p->decls.data[owner].flags & kDeclSpecialization)) return 0;
+    const Inst in = s->insts.data[t->env.inst];
+    if (in.pattern == 0 || in.tmpl == 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || p->decls.data[in.pattern].kind != DeclKind::Class) return 0;
+    if (!(p->decls.data[in.pattern].flags & kDeclSpecialization) || is_explicit_specialization(s, in.pattern) || class_as_specialized(s, owner, in) == 0) return 0;
+    return type_record(s, p->decls.data[in.tmpl].target, t->env.inst);
 }
 
 // The typer for the body of `function` in instance `inst`: a function template's instance, or
@@ -32882,8 +32916,8 @@ const char* operator_spelling(Tok tok) {
     }
 }
 
-// A parameter's declaration naming template parameters, from its words as written without its name, "T (&)[N]": for one
-// whose type does not print. False where it has what is not followed.
+// A parameter's declaration naming template parameters, from its words as written without its name, "T (&)[N]" or
+// "std::span<const be<T>>": for one whose type does not print. False where it has what is not followed.
 static bool put_written_parameter(Sema* s, u32 param, Arena* arena) {
     const DeclSyntax* sx = syntax_or_null(s, param);
     if (sx == nullptr || sx->spec_first == 0 || sx->decl_end <= sx->spec_first) return false;
@@ -32896,8 +32930,20 @@ static bool put_written_parameter(Sema* s, u32 param, Arena* arena) {
         const bool word = kind == Tok::Identifier || kind == Tok::Number;
         const bool op = kind == Tok::Star || kind == Tok::Amp || kind == Tok::AmpAmp;
         const bool sum = kind == Tok::Plus || kind == Tok::Minus;  // ("T (*)[N + 1]")
+        if (const u32 closed = angles_closed(tok_at(s, tok)); closed != 0) {
+            put(closed == 2 ? str_lit(">>") : str_lit(">"));
+            before = Tok::Greater;
+            continue;
+        }
+        if (kind == Tok::Less || kind == Tok::Comma) {
+            put(kind == Tok::Less ? str_lit("<") : str_lit(", "));
+            before = Tok::None;
+            continue;
+        }
+        // ("be<T> const" is written by clang with "const" first.)
+        if (before == Tok::Greater && kw_at(s, tok) == Kw::const_) return false;
         if (!word && !op && !sum && kind != Tok::LParen && kind != Tok::RParen && kind != Tok::LSquare && kind != Tok::RSquare && kind != Tok::Ellipsis && kind != Tok::ColonColon) return false;
-        if (before == Tok::Identifier && (word || op || kind == Tok::LParen)) put(str_lit(" "));
+        if ((before == Tok::Identifier || before == Tok::Greater) && (word || op || kind == Tok::LParen)) put(str_lit(" "));
         if (kind == Tok::Number || sum) {
             const Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok));
             if (sum) put(str_lit(" "));

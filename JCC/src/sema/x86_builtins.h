@@ -48,6 +48,12 @@ enum : u8 {
     kX86LoadMasked,       // from the pointer, or for a lane whose bit is not set from the second operand
     kX86RotateLeft,       // each lane by the other operand's
     kX86RotateRight,
+    kX86StoreMasked,  // through the pointer, only the lanes whose bit is set
+    kX86Compress,     // the lanes whose bit is set, one after the other from the first, then the second operand's
+    kX86ExtractMasked,  // the part of the first operand that the second numbers, or for a lane whose bit is not set the third operand's
+    // Of two masks, without a vector:
+    kX86NoneSet,  // whether no bit of either is set
+    kX86AllSet,   // whether each bit is set in one of them
 };
 
 struct X86Builtin {

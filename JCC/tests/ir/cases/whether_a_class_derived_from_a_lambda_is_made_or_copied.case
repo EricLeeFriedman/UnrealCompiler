@@ -1,0 +1,22 @@
+// What a class derived from a lambda's closure may be made of, by its own constructors or the ones it is given; and a base made of an object of a derived class, without throwing where its copy does not throw.
+struct Heavy { int v; Heavy(int n) : v(n) {} Heavy(const Heavy& o) : v(o.v + 1) {} ~Heavy() {} };
+template <class C> struct Plain : C {};
+template <class C> struct Kept : C { Kept(int, C&& f) noexcept : C(static_cast<C&&>(f)) {} };
+template <class C> struct Any : C { template <class... A> requires (__is_constructible(C, A&&...)) Any(A&&... a) noexcept : C(static_cast<A&&>(a)...) {} };
+template <class T> int bits() {
+    return __is_constructible(T) + __is_trivially_constructible(T) * 2 + __is_constructible(T, const T&) * 4 + __is_trivially_constructible(T, const T&) * 8 +
+           __is_constructible(T, T&&) * 16 + __is_trivially_constructible(T, T&&) * 32 + __is_assignable(T&, const T&) * 64 + __is_destructible(T) * 128 +
+           __is_nothrow_constructible(T, const T&) * 256;
+}
+template <class L> int all(L) { return bits<Plain<L>>() * 3 + bits<Kept<L>>() * 5 + bits<Any<L>>() * 7; }
+struct Base { int a = 0; Heavy m{1}; };
+struct Derived : Base { int k = 0; };
+struct Quiet { int a; };
+struct Louder : Quiet {};
+int run() {
+    int n = 3;
+    Heavy h(2);
+    int sum = all([] { return 1; }) + all([n] { return n; }) * 11 + all([&] { return n; }) * 13 + all([h] { return h.v; }) * 17;
+    sum += __is_nothrow_constructible(Base, Derived&) + __is_nothrow_constructible(Quiet, Louder&) * 2 + __is_nothrow_constructible(Quiet, Louder) * 4 + __is_nothrow_constructible(Base, Derived) * 8;
+    return sum % 100003;
+}

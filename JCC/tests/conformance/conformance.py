@@ -1952,6 +1952,8 @@ LIBCXX_NOT_COUNTED = (
     ("pairs.pair/assign_pair_cxx03.pass.cpp", "tests the C++03 emulation mode, which the harness does not model"),
     ("charconv.msvc/test.pass.cpp", "bit_cast<double>(uint64_t) needs sizeof(uint64_t) == 8, but the machine's C library says unsigned long for uint64_t and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
     ("numerics/bit/bit.cast/bit_cast.pass.cpp", "bit_cast<double>(std::int64_t) needs sizeof(std::int64_t) == 8, but the machine's C library says long for it and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
+    ("range.iota.view/iterator/member_typedefs.compile.pass.cpp", "says long for the difference type of iota_view<int> where _WIN32 is not defined, and the data model here is Windows's (long is 4 bytes)"),
+    ("range.iota.view/iterator/minus.pass.cpp", "says long for the difference type of iota_view<int> where _WIN32 is not defined, and the data model here is Windows's (long is 4 bytes)"),
 )
 # The same, for what clang refuses at the same line, since the machine's headers are written for a 64-bit
 # long and the data model and ABI here are Windows's: (what the whole path matches, why).
@@ -1976,7 +1978,7 @@ LIBCXX_NOT_COUNTED_LIKE = (
     (r"std/containers/views/mdspan/(mdspan|extents)/types\.pass\.cpp|libcxx/ranges/range\.adaptors/range\.move\.wrap/no_unique_address\.pass\.cpp",
      "needs [[no_unique_address]] to take no room, which Windows's ABI ignores"),
     (r"libcxx/ranges/range\.adaptors/range\.(chunk\.by|elements)/(elements_view\.|sentinel\.)?no_unique_address\.compile\.pass\.cpp"
-     r"|libcxx/ranges/range\.factories/range\.single\.view/no_unique_address\.compile\.pass\.cpp"
+     r"|libcxx/ranges/range\.factories/range\.(single|repeat)\.view/no_unique_address\.compile\.pass\.cpp"
      r"|libcxx/utilities/expected/expected\.(expected|void)/no_unique_address\.compile\.pass\.cpp"
      r"|std/algorithms/algorithms\.results/no_unique_address\.compile\.pass\.cpp"
      r"|std/utilities/expected/expected\.(expected|void)/observers/has_value\.pass\.cpp",

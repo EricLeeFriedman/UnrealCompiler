@@ -518,6 +518,25 @@ TEST(a_union_named_as_the_vector_of_the_processors_header) {
     fixture_end(&f);
 }
 
+TEST(ir_does_not_force_a_function_that_needs_avx_into_one_without_it) {
+    // RPCS3's cmp_rdata asks the processor, and calls a __forceinline function that tests 32 bytes at once, with no /arch: LLVM stops where that
+    // is put into a function without AVX. (Not an IR case: clang refuses the call.)
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "typedef long long wide __attribute__((__vector_size__(32), __aligned__(32)));\n"
+                      "static __forceinline bool same_wide(const wide* a, const wide* b) { wide x = *a ^ *b; return __builtin_ia32_ptestz256(x, x) != 0; }\n"
+                      "static __forceinline bool same_long(long long a, long long b) { return a == b; }\n"
+                      "bool same(bool has_avx, const wide* a, const wide* b) { return has_avx ? same_wide(a, b) : same_long((*a)[0], (*b)[0]); }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "same_wide@@YA_NPEBT__m256i@@0@Z\"(ptr %a0, ptr %a1) inlinehint   \"target-features\"=") != nullptr);
+    CHECK(std::strstr(text, "same_long@@YA_N_J0@Z\"(i64 %a0, i64 %a1) alwaysinline") != nullptr);
+    fixture_end(&f);
+}
+
 TEST(ir_makes_an_inline_thread_local_variable_once_per_thread) {
     // "inline thread_local L ti(4);" in a header: the function that makes it for each thread has
     // its own ".CRT$XDU" entry in the variable's comdat, as clang-cl has it, so the program keeps

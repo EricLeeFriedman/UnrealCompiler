@@ -33076,6 +33076,12 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
 // AVX where a value is in a ymm register (in_ymm). (After the build's own, kBuildFeatures.)
 static void put_needed_features(Emit* e) {
     if (e->why != nullptr || e->features == 0 || e->features_at == 0) return;
+    // (One that must be inlined would go into callers without them too, "if (has_avx) return same_avx(a, b);", where LLVM has no instruction
+    // for its calls. Only asked to be, it goes into those that have them.)
+    const Str forced = str_lit(" alwaysinline");
+    if (char* inlining = reinterpret_cast<char*>(e->out->base) + e->features_at - forced.len; std::memcmp(inlining, forced.data, forced.len) == 0) {
+        std::memcpy(inlining, " inlinehint  ", forced.len);
+    }
     u64 mark = arena_pos(e->scratch);
     putf(e->scratch, " \"target-features\"=\"%s", kBuildFeatures);
     const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c", "+avx", "+avx2", "+fma", "+bmi", "+bmi2", "+lzcnt", "+xsave", "+rdrnd", "+rdseed", "+vaes"};

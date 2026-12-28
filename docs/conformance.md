@@ -116,6 +116,10 @@ looked at: a test's other options, its conditions on the target and its checks o
 go without them, and clang says whether what is left is a program). Not counted: a test with a second source file, and
 the folders for sanitizers, OpenMP, plugins and modules.
 
+**GCC's tests of errors** (`gxx-errors`). The compile tests of `g++.dg` with a `dg-error` line. A test is counted when
+clang, compiling it, gives errors on exactly the lines the test says; we pass when `jcc-frontend --check` gives errors
+on those lines and nowhere else. Warnings and the wording of messages are not compared.
+
 **Valid code** (`clang-accept`). clang's tests that say `expected-no-diagnostics`, each RUN line
 as a job with `--ir`: no error, and every function generated. A run whose own `#if` blocks expect
 errors is left out, and so is a test that needs another run's output (a prebuilt module, pieces made
@@ -160,6 +164,7 @@ For the code on `main` on 2026-12-28 (MSVC STL and `SingleSource` C++ from CI's 
 | libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,759 | 7,759 | 100% |
 | GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 587 | 563 | 95.9% |
 | GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 7,052 | 6,993 | 99.2% |
+| GCC 14 `g++.dg`, errors (`gxx-errors`) | 11,968 | 2,558 | 1,099 | 43.0% |
 
 A percentage is of the counted tests only. **Tests** is what the suite's folders hold that the runner looks at
 (`libcxx` looks only at `.pass.cpp` files).
@@ -190,13 +195,13 @@ which `conformance.py` prints after a run, with the most common reasons in each:
 | `libcxx` | 380 | 165 | 91 | 0 | 124 |
 | `gxx-run` | 738 | 7 | 338 | 0 | 393 |
 | `gxx-accept` | 4,916 | 5 | 768 | 0 | 4,143 |
+| `gxx-errors` | 9,410 | 1 | 1,293 | 7,959 | 157 |
 
 "Another suite's" does not mean that some suite counts the test: clang's three suites look at 13,443 files between
 them, and at least one of the three counts 5,596.
 
 The largest of the runner's gaps:
 
-- **Errors in GCC's tests** (4,010 in `gxx-accept`): no suite checks what `g++.dg` expects to be an error.
 - **Other ways to run clang** (1,266 in `clang-valid`): RUN lines that use `%clang` and not `%clang_cc1`, or that
   dump, instrument or analyze the code they compile.
 - **Headers** (about 600): the C and C++ library headers in `sysroot` are few.

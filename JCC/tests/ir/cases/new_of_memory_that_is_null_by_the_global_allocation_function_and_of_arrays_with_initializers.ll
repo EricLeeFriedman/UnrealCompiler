@@ -7,7 +7,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?own@@3HA" = internal global i32 0, align 4
 
-@"?room@@3PADA" = internal global [256 x i8] zeroinitializer, align 1
+@"?room@@3PADA" = internal global [256 x i8] zeroinitializer, align 16
 
 @"?empty@@3_NA" = internal global i8 0, align 1
 

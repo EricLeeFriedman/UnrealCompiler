@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?first@@3PEAUA@@EA" = dso_local global [8 x i8] c"\10\00\00\00\00\00\00\00", align 8
 
-@"?several@@3PAPEAUB@@A" = dso_local global [16 x i8] c"4\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
+@"?several@@3PAPEAUB@@A" = dso_local global [16 x i8] c"4\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 16
 
 @"?held@@3US@@A" = dso_local global [8 x i8] c"T\00\00\00\00\00\00\00", align 8
 

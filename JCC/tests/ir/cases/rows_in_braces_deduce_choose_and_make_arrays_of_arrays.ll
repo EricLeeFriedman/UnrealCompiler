@@ -1,11 +1,11 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?x@deduced@@3PAY01HA" = dso_local global [24 x i8] zeroinitializer, align 4
+@"?x@deduced@@3PAY01HA" = dso_local global [24 x i8] zeroinitializer, align 16
 
-@"?y@deduced@@3QAY01$$CBHA" = internal global [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 4
+@"?y@deduced@@3QAY01$$CBHA" = internal global [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 16
 
-@"?z@deduced@@3PAY123HA" = dso_local global [96 x i8] zeroinitializer, align 4
+@"?z@deduced@@3PAY123HA" = dso_local global [96 x i8] zeroinitializer, align 16
 
 @"?c@deduced@@3QAY04$$CBDA" = internal global [10 x i8] c"\00\00\00\00\00\00\00\00\00\00", align 1
 

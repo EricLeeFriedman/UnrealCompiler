@@ -3,9 +3,9 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?calls@@3HA" = dso_local global i32 0, align 4
 
-@"?buf@@3PADA" = dso_local global [16 x i8] zeroinitializer, align 8
+@"?buf@@3PADA" = dso_local global [16 x i8] zeroinitializer, align 16
 
-@"?buf2@@3PADA" = dso_local global [16 x i8] zeroinitializer, align 8
+@"?buf2@@3PADA" = dso_local global [16 x i8] zeroinitializer, align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

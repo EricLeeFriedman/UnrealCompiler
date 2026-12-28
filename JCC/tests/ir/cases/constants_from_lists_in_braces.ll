@@ -39,7 +39,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?c14@@3HB" = dso_local constant i32 100, align 4
 
-@"?rows@@3QAY01$$CBUListed@@A" = internal global [16 x i8] c"i\00\00\00d\00\00\00d\00\00\00d\00\00\00", align 4
+@"?rows@@3QAY01$$CBUListed@@A" = internal global [16 x i8] c"i\00\00\00d\00\00\00d\00\00\00d\00\00\00", align 16
 
 @"?c15@@3HB" = dso_local constant i32 200, align 4
 

@@ -311,7 +311,7 @@ $"??0Name@@QEAA@H@Z" = comdat any
 
 @.str.7 = private unnamed_addr constant [4 x i8] c"zzz\00", align 1
 
-@"static.62.0" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.6, [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @.str.7, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
+@"static.62.0" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.6, [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @.str.7, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 16
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

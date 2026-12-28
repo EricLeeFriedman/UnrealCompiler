@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?freed@@3HA" = dso_local global i32 0, align 4
 
-@"?pool@@3PAEA" = dso_local global [8192 x i8] zeroinitializer, align 1
+@"?pool@@3PAEA" = dso_local global [8192 x i8] zeroinitializer, align 16
 
 @"?pool_used@@3_KA" = dso_local global i64 0, align 8
 

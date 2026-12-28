@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?Start@@3UV@@B" = internal constant [16 x i8] c"\00\00\00\00\00\00\00\00\03\00\00\00\00\00\00\00", align 8
 
-@"?arr@@3PAHA" = dso_local global [4 x i32] zeroinitializer, align 4
+@"?arr@@3PAHA" = dso_local global [4 x i32] zeroinitializer, align 16
 
 @"?Null@@3UW@@B" = internal constant [16 x i8] c"\00\00\00\00\00\00\00\00\02\00\00\00\00\00\00\00", align 8
 

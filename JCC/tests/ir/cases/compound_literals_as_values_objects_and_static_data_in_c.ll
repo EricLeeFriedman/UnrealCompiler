@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"g_config" = dso_local constant <{ ptr, [24 x i8] }> <{ ptr @"g_target", [24 x i8] c"\05\00\00\00\00\00\00\00\05\00\00\00\00\00\00\00\0A\00\00\00\03\00\00\00" }>, align 8
 
-@"g_table" = dso_local global <{ ptr, ptr }> <{ ptr @"g_target", ptr @"g_target" }>, align 8
+@"g_table" = dso_local global <{ ptr, ptr }> <{ ptr @"g_target", ptr @"g_target" }>, align 16
 
 @"g_kind" = dso_local global i32 7, align 4
 

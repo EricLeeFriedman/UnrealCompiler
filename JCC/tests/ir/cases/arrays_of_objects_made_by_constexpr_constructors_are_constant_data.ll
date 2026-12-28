@@ -1,11 +1,11 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?AllPoolDesc@@3QBUFPoolDesc@@B" = internal constant [24 x i8] c"@\00\00\00\E0\00\00\00`\00\00\00\90\00\00\00\80\00\00\00P\00\00\00", align 4
+@"?AllPoolDesc@@3QBUFPoolDesc@@B" = internal constant [24 x i8] c"@\00\00\00\E0\00\00\00`\00\00\00\90\00\00\00\80\00\00\00P\00\00\00", align 16
 
-@"?Pairs@@3QBUPair@@B" = internal constant [16 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00", align 4
+@"?Pairs@@3QBUPair@@B" = internal constant [16 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00", align 16
 
-@"?Aggs@@3QBUAgg@@B" = internal constant [24 x i8] c"\05\00\00\00\06\00\00\00\07\00\00\00\08\00\00\00\09\00\00\00\0A\00\00\00", align 4
+@"?Aggs@@3QBUAgg@@B" = internal constant [24 x i8] c"\05\00\00\00\06\00\00\00\07\00\00\00\08\00\00\00\09\00\00\00\0A\00\00\00", align 16
 
 define dso_local i32 @"?total@@YAIXZ"() {
 L0:

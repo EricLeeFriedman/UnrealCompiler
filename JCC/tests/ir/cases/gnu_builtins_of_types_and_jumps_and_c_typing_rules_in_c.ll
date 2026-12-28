@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"unset" = dso_local constant i32 0, align 4
 
-@"jump_buffer" = internal global [5 x ptr] zeroinitializer, align 8
+@"jump_buffer" = internal global [5 x ptr] zeroinitializer, align 16
 
 @"levels" = internal global i32 0, align 4
 

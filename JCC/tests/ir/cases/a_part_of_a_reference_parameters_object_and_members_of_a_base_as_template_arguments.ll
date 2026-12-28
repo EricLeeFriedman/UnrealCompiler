@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?gs@@3US@@A" = dso_local global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00", align 4
 
-@"?ga@@3PAHA" = dso_local global [4 x i32] [i32 7, i32 8, i32 9, i32 10], align 4
+@"?ga@@3PAHA" = dso_local global [4 x i32] [i32 7, i32 8, i32 9, i32 10], align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

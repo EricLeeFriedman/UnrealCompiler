@@ -1,15 +1,15 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?grid@@3PAY03HA" = dso_local global [48 x i8] zeroinitializer, align 4
+@"?grid@@3PAY03HA" = dso_local global [48 x i8] zeroinitializer, align 16
 
-@"?arr0@@3PAHA" = dso_local global [6 x i32] zeroinitializer, align 4
+@"?arr0@@3PAHA" = dso_local global [6 x i32] zeroinitializer, align 16
 
-@"?carr@@3PAHA" = dso_local global [6 x i32] zeroinitializer, align 4
+@"?carr@@3PAHA" = dso_local global [6 x i32] zeroinitializer, align 16
 
 @"?s1@@3US@@A" = dso_local global [20 x i8] zeroinitializer, align 4
 
-@"?s2@@3PAUS@@A" = dso_local global [60 x i8] zeroinitializer, align 4
+@"?s2@@3PAUS@@A" = dso_local global [60 x i8] zeroinitializer, align 16
 
 @"?s3@@3US3@@A" = dso_local global [20 x i8] zeroinitializer, align 4
 

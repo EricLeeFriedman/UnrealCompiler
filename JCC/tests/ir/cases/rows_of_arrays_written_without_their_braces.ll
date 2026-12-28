@@ -1,9 +1,9 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?ga@@3PAY01HA" = dso_local global [16 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\00\00\00\00", align 4
+@"?ga@@3PAY01HA" = dso_local global [16 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\00\00\00\00", align 16
 
-@"?gb@@3PAY02HA" = dso_local global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\00\00\00\00\00\00\00\00", align 4
+@"?gb@@3PAY02HA" = dso_local global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\00\00\00\00\00\00\00\00", align 16
 
 define dso_local i32 @"t0"() {
 L0:
@@ -573,7 +573,7 @@ L30:
 
 @.str.3 = private unnamed_addr constant [3 x i8] c"ef\00", align 1
 
-@"static.24.0" = internal global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\00\00\00\00\00\00\00\00", align 4
+@"static.24.0" = internal global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\00\00\00\00\00\00\00\00", align 16
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

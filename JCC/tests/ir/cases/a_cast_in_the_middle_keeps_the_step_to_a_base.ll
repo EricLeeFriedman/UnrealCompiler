@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?d@@3UD@@A" = dso_local global [12 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00", align 4
 
-@"?ds@@3PAUD@@A" = dso_local global [36 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00", align 4
+@"?ds@@3PAUD@@A" = dso_local global [36 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00", align 16
 
 @"?p@@3PEAUB@@EA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?d@@3UD@@A", i64 4) }>, align 8
 

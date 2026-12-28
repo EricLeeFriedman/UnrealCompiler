@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?g2@@3UCF@@A" = dso_local global <{ ptr, [8 x i8] }> <{ ptr @"?fn1@@YAHH@Z", [8 x i8] c"\04\00\00\00\00\00\00\00" }>, align 8
 
-@"?arr@@3PAUCF@@A" = dso_local global <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"?fn1@@YAHH@Z", [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"?fn0@@YAHH@Z", [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
+@"?arr@@3PAUCF@@A" = dso_local global <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"?fn1@@YAHH@Z", [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"?fn0@@YAHH@Z", [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 16
 
 @"?a1@@3UCF@@A" = dso_local global <{ ptr, [8 x i8] }> <{ ptr @"?fn0@@YAHH@Z", [8 x i8] c"\05\00\00\00\00\00\00\00" }>, align 8
 

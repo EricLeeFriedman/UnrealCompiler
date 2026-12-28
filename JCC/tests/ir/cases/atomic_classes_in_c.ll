@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"s8" = dso_local global [8 x i8] zeroinitializer, align 8
 
-@"sizes" = dso_local global [5 x i32] [i32 4, i32 8, i32 16, i32 8, i32 2], align 4
+@"sizes" = dso_local global [5 x i32] [i32 4, i32 8, i32 16, i32 8, i32 2], align 16
 
 define dso_local i32 @"run"() {
 L0:

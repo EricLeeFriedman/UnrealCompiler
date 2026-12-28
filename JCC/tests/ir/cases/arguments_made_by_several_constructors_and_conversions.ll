@@ -5,19 +5,19 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?v@a1@@3PAHA" = dso_local global [3 x i32] [i32 1, i32 1, i32 1], align 4
 
-@"?v@b@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 1, i32 1, i32 1], align 4
+@"?v@b@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 1, i32 1, i32 1], align 16
 
-@"?v@c@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 1, i32 1, i32 1], align 4
+@"?v@c@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 1, i32 1, i32 1], align 16
 
-@"?v@c2@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 1, i32 1, i32 1], align 4
+@"?v@c2@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 1, i32 1, i32 1], align 16
 
-@"?v@kb@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 1, i32 1, i32 1], align 4
+@"?v@kb@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 1, i32 1, i32 1], align 16
 
-@"?v@kb1@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 1, i32 1, i32 1], align 4
+@"?v@kb1@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 1, i32 1, i32 1], align 16
 
-@"?v@ka@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 1, i32 0, i32 1], align 4
+@"?v@ka@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 1, i32 0, i32 1], align 16
 
-@"?v@k2@@3PAHA" = dso_local global [5 x i32] [i32 1, i32 1, i32 1, i32 1, i32 1], align 4
+@"?v@k2@@3PAHA" = dso_local global [5 x i32] [i32 1, i32 1, i32 1, i32 1, i32 1], align 16
 
 @"?s1@k9@@3HA" = dso_local global i32 1, align 4
 

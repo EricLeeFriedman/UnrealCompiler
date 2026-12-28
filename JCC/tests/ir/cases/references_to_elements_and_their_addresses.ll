@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?table@@3PAUE@@A" = dso_local global [36 x i8] c"\01\00\00\00\01\00\02\00\03\00\04\00\02\00\00\00\05\00\06\00\07\00\08\00\03\00\00\00\09\00\0A\00\0B\00\0C\00", align 4
+@"?table@@3PAUE@@A" = dso_local global [36 x i8] c"\01\00\00\00\01\00\02\00\03\00\04\00\02\00\00\00\05\00\06\00\07\00\08\00\03\00\00\00\09\00\0A\00\0B\00\0C\00", align 16
 
 @"?a@@3AEAHEA" = dso_local constant ptr getelementptr (i8, ptr @"?table@@3PAUE@@A", i64 24), align 8
 

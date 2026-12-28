@@ -349,13 +349,13 @@ declare dso_local i32 @atexit(ptr)
 
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
-@"static.43.0" = internal global <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [16 x i8], ptr, [8 x i8], ptr, [8 x i8], ptr, [16 x i8] }> <{ ptr @"??_7P@@6B@", [8 x i8] c"\04\00\00\00\00\00\00\00", ptr @"??_7P@@6B@", [8 x i8] c"\04\00\00\00\00\00\00\00", ptr @"??_7P@@6B@", [16 x i8] c"\04\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??_7P@@6B@", [8 x i8] c"\04\00\00\00\00\00\00\00", ptr @"??_7P@@6B@", [8 x i8] c"\04\00\00\00\00\00\00\00", ptr @"??_7P@@6B@", [16 x i8] c"\04\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
+@"static.43.0" = internal global <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [16 x i8], ptr, [8 x i8], ptr, [8 x i8], ptr, [16 x i8] }> <{ ptr @"??_7P@@6B@", [8 x i8] c"\04\00\00\00\00\00\00\00", ptr @"??_7P@@6B@", [8 x i8] c"\04\00\00\00\00\00\00\00", ptr @"??_7P@@6B@", [16 x i8] c"\04\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??_7P@@6B@", [8 x i8] c"\04\00\00\00\00\00\00\00", ptr @"??_7P@@6B@", [8 x i8] c"\04\00\00\00\00\00\00\00", ptr @"??_7P@@6B@", [16 x i8] c"\04\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 16
 
-@"static.44.1" = internal global [16 x i8] c"\01\00\00\00\00\00\00\00\01\00\00\00\00\00\00\00", align 4
+@"static.44.1" = internal global [16 x i8] c"\01\00\00\00\00\00\00\00\01\00\00\00\00\00\00\00", align 16
 
 @"static.44.1.guard" = internal global i32 0, align 4
 
-@"static.48.2" = internal global [16 x i8] c"\01\00\00\00\01\00\00\00\01\00\00\00\02\00\00\00", align 4
+@"static.48.2" = internal global [16 x i8] c"\01\00\00\00\01\00\00\00\01\00\00\00\02\00\00\00", align 16
 
 @"static.48.2.guard" = internal global i32 0, align 4
 

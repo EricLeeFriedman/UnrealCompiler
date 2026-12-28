@@ -1,9 +1,9 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?a@@3QBHB" = dso_local constant [4 x i32] [i32 1, i32 2, i32 3, i32 4], align 4
+@"?a@@3QBHB" = dso_local constant [4 x i32] [i32 1, i32 2, i32 3, i32 4], align 16
 
-@"?plain@@3PAHA" = dso_local global [5 x i32] [i32 9, i32 8, i32 7, i32 6, i32 5], align 4
+@"?plain@@3PAHA" = dso_local global [5 x i32] [i32 9, i32 8, i32 7, i32 6, i32 5], align 16
 
 @"?b@@3QEBHEB" = internal constant <{ ptr }> <{ ptr getelementptr (i8, ptr @"?a@@3QBHB", i64 4) }>, align 8
 

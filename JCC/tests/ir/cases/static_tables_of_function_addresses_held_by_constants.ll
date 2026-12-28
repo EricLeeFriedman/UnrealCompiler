@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?Log@@3PAHA" = internal global [64 x i32] zeroinitializer, align 4
+@"?Log@@3PAHA" = internal global [64 x i32] zeroinitializer, align 16
 
 @"?N@@3HA" = internal global i32 0, align 4
 
@@ -276,15 +276,15 @@ $"??$Apply@$08@@YAHH@Z" = comdat any
 
 $"?Invokers@?1???$Visit@UWrapper@@$0A@$00$01$02@@YAHHHU?$Seq@$0A@$00$01$02@@@Z@4QBQ6AHH@ZB" = comdat any
 
-@"?Invokers@?1???$Visit@UWrapper@@$0A@$00$01$02@@YAHHHU?$Seq@$0A@$00$01$02@@@Z@4QBQ6AHH@ZB" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @"??$Apply@$0A@@@YAHH@Z", ptr @"??$Apply@$00@@YAHH@Z", ptr @"??$Apply@$01@@YAHH@Z", ptr @"??$Apply@$02@@YAHH@Z" }>, comdat, align 8
+@"?Invokers@?1???$Visit@UWrapper@@$0A@$00$01$02@@YAHHHU?$Seq@$0A@$00$01$02@@@Z@4QBQ6AHH@ZB" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @"??$Apply@$0A@@@YAHH@Z", ptr @"??$Apply@$00@@YAHH@Z", ptr @"??$Apply@$01@@YAHH@Z", ptr @"??$Apply@$02@@YAHH@Z" }>, comdat, align 16
 
 $"?T@?1???$ByTemplate@$02$03@@YAHHU?$Seq@$02$03@@@Z@4QBQ6AHH@ZB" = comdat any
 
-@"?T@?1???$ByTemplate@$02$03@@YAHHU?$Seq@$02$03@@@Z@4QBQ6AHH@ZB" = linkonce_odr dso_local constant <{ ptr, ptr }> <{ ptr @"??$Apply@$02@@YAHH@Z", ptr @"??$Apply@$03@@YAHH@Z" }>, comdat, align 8
+@"?T@?1???$ByTemplate@$02$03@@YAHHU?$Seq@$02$03@@@Z@4QBQ6AHH@ZB" = linkonce_odr dso_local constant <{ ptr, ptr }> <{ ptr @"??$Apply@$02@@YAHH@Z", ptr @"??$Apply@$03@@YAHH@Z" }>, comdat, align 16
 
 $"?T@?1??Members@@YAHH@Z@4QBQ6AHH@ZB" = comdat any
 
-@"?T@?1??Members@@YAHH@Z@4QBQ6AHH@ZB" = linkonce_odr dso_local constant <{ ptr, ptr }> <{ ptr @"??$Apply@$04@@YAHH@Z", ptr @"??$Apply@$08@@YAHH@Z" }>, comdat, align 8
+@"?T@?1??Members@@YAHH@Z@4QBQ6AHH@ZB" = linkonce_odr dso_local constant <{ ptr, ptr }> <{ ptr @"??$Apply@$04@@YAHH@Z", ptr @"??$Apply@$08@@YAHH@Z" }>, comdat, align 16
 
 $"?T@?1??NotConstant@@YAHXZ@4QBQ6AHH@ZB" = comdat any
 

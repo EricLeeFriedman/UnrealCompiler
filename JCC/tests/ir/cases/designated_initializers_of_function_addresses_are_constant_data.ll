@@ -87,5 +87,5 @@ $"?execB@L@@SAXPEAUO@@AEAUFr@@QEAX@Z" = comdat any
 
 $"?Funcs@St@@2QBUF@CG@@B" = comdat any
 
-@"?Funcs@St@@2QBUF@CG@@B" = linkonce_odr dso_local constant <{ ptr, ptr, [8 x i8], ptr, ptr, [16 x i8], ptr, [8 x i8] }> <{ ptr @.str.0, ptr @"?execA@L@@SAXPEAUO@@AEAUFr@@QEAX@Z", [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @.str.1, ptr @"?execB@L@@SAXPEAUO@@AEAUFr@@QEAX@Z", [16 x i8] c"\02\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"?execA@L@@SAXPEAUO@@AEAUFr@@QEAX@Z", [8 x i8] c"\03\00\00\00\00\00\00\00" }>, comdat, align 8
+@"?Funcs@St@@2QBUF@CG@@B" = linkonce_odr dso_local constant <{ ptr, ptr, [8 x i8], ptr, ptr, [16 x i8], ptr, [8 x i8] }> <{ ptr @.str.0, ptr @"?execA@L@@SAXPEAUO@@AEAUFr@@QEAX@Z", [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @.str.1, ptr @"?execB@L@@SAXPEAUO@@AEAUFr@@QEAX@Z", [16 x i8] c"\02\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"?execA@L@@SAXPEAUO@@AEAUFr@@QEAX@Z", [8 x i8] c"\03\00\00\00\00\00\00\00" }>, comdat, align 16
 

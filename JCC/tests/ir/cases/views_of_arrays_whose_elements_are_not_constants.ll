@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?Pairs@@3PAUPair@@A" = internal global <{ ptr, ptr, ptr, ptr }> <{ ptr @.str.0, ptr @.str.1, ptr @.str.2, ptr @.str.3 }>, align 8
+@"?Pairs@@3PAUPair@@A" = internal global <{ ptr, ptr, ptr, ptr }> <{ ptr @.str.0, ptr @.str.1, ptr @.str.2, ptr @.str.3 }>, align 16
 
 @"?Ints@@3PAHA" = internal global [3 x i32] [i32 1, i32 2, i32 3], align 4
 

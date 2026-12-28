@@ -17,7 +17,7 @@ L0:
   ret void
 }
 
-@"?ds@@3PAUD@@A" = dso_local global [80 x i8] zeroinitializer, align 8
+@"?ds@@3PAUD@@A" = dso_local global [80 x i8] zeroinitializer, align 16
 
 define internal void @"global.init.2"() {
 L0:
@@ -246,7 +246,7 @@ L6:
   ret void
 }
 
-@"?arr@@3PAPEAUB@@A" = dso_local global [24 x i8] zeroinitializer, align 8
+@"?arr@@3PAPEAUB@@A" = dso_local global [24 x i8] zeroinitializer, align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

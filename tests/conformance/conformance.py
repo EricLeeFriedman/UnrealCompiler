@@ -1782,7 +1782,7 @@ LIBCXX_NOT_COUNTED_LIKE = (
     (r"std/utilities/meta/meta\.unary\.prop\.query/alignment_of\.pass\.cpp", "takes sizeof(std::intptr_t) for a pointer's alignment, and the machine's C library says long for it: 4 bytes here"),
     (r"std/utilities/meta/meta\.trans/meta\.trans\.other/underlying_type\.pass\.cpp",
      "an enumeration without a fixed type may be unsigned for it, and is always an int in Windows's ABI (the test says so where _WIN32 is defined)"),
-    (r"std/containers/views/mdspan/mdspan/types\.pass\.cpp|libcxx/ranges/range\.adaptors/range\.move\.wrap/no_unique_address\.pass\.cpp",
+    (r"std/containers/views/mdspan/(mdspan|extents)/types\.pass\.cpp|libcxx/ranges/range\.adaptors/range\.move\.wrap/no_unique_address\.pass\.cpp",
      "needs [[no_unique_address]] to take no room, which Windows's ABI ignores"),
     (r"libcxx/ranges/range\.adaptors/range\.(chunk\.by|elements)/(elements_view\.|sentinel\.)?no_unique_address\.compile\.pass\.cpp"
      r"|libcxx/ranges/range\.factories/range\.single\.view/no_unique_address\.compile\.pass\.cpp"

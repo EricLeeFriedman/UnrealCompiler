@@ -21,22 +21,19 @@ L0:
   store ptr @"??_7?$TSimp@U?$TQ@N@@@@6B@", ptr %v33, align 8
   %t0 = getelementptr inbounds i8, ptr %v33, i64 8
   store i32 0, ptr %t0, align 4
-  %t1 = load ptr, ptr %v33, align 8
-  %t2 = getelementptr inbounds ptr, ptr %t1, i64 1
-  %t3 = load ptr, ptr %t2, align 8
-  call void %t3(ptr %v33, i32 1)
-  %t4 = getelementptr inbounds i8, ptr %v33, i64 8
-  %t5 = load i32, ptr %t4, align 4
-  %t6 = icmp eq i32 %t5, 2
-  br i1 %t6, label %L1, label %L2
+  call void @"?OnRemove@?$TSimp@U?$TQ@N@@@@UEAAXH@Z"(ptr %v33, i32 1)
+  %t1 = getelementptr inbounds i8, ptr %v33, i64 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = icmp eq i32 %t2, 2
+  br i1 %t3, label %L1, label %L2
 L1:
   br label %L3
 L2:
   br label %L3
 L3:
-  %t7 = phi i32 [ 0, %L1 ], [ 1, %L2 ]
+  %t4 = phi i32 [ 0, %L1 ], [ 1, %L2 ]
   call void @"??1?$TSimp@U?$TQ@N@@@@UEAA@XZ"(ptr %v33)
-  ret i32 %t7
+  ret i32 %t4
 }
 
 define weak_odr dso_local dllexport ptr @"??0?$TSimp@U?$TQ@N@@@@QEAA@XZ"(ptr %this) comdat {

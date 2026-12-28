@@ -6,20 +6,9 @@ L0:
   %v21 = alloca [8 x i8], align 8
   store ptr @"??_7Base@@6B@", ptr %v21, align 8
   store ptr @"??_7Derived@@6B@", ptr %v21, align 8
-  %t0 = load ptr, ptr %v21, align 8
-  %t1 = getelementptr inbounds ptr, ptr %t0, i64 0
-  %t2 = load ptr, ptr %t1, align 8
-  %t3 = call i32 %t2(ptr %v21, i32 5)
-  ret i32 %t3
+  %t0 = call i32 @"?f@Derived@@UEBAHH@Z"(ptr %v21, i32 5)
+  ret i32 %t0
 }
-
-@"??_7Base@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"_purecall"], comdat, align 8
-
-$"??_7Base@@6B@" = comdat any
-
-@"??_7Derived@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?f@Derived@@UEBAHH@Z"], comdat, align 8
-
-$"??_7Derived@@6B@" = comdat any
 
 define linkonce_odr dso_local i32 @"?f@Derived@@UEBAHH@Z"(ptr %this, i32 %a0) comdat {
 L0:
@@ -33,6 +22,14 @@ L0:
 }
 
 $"?f@Derived@@UEBAHH@Z" = comdat any
+
+@"??_7Base@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"_purecall"], comdat, align 8
+
+$"??_7Base@@6B@" = comdat any
+
+@"??_7Derived@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?f@Derived@@UEBAHH@Z"], comdat, align 8
+
+$"??_7Derived@@6B@" = comdat any
 
 declare dso_local void @_purecall()
 

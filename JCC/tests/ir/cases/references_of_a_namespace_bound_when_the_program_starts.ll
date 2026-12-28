@@ -126,41 +126,38 @@ L0:
   %v56 = alloca [8 x i8], align 8
   store ptr @"??_7Node@@6B@", ptr %v56, align 8
   %t0 = call zeroext i1 @"??$IsA@UNode@@@Node@@QEBA_NXZ"(ptr %v56)
-  %t1 = load ptr, ptr %v56, align 8
-  %t2 = getelementptr inbounds ptr, ptr %t1, i64 0
-  %t3 = load ptr, ptr %t2, align 8
-  %t4 = call ptr %t3(ptr %v56)
-  %t5 = load i32, ptr %t4, align 4
-  %t6 = zext i1 %t0 to i32
-  %t7 = add nsw i32 %t6, %t5
-  %t8 = load ptr, ptr @"?G@@3AEBUFName@@EB", align 8
+  %t1 = call ptr @"?GetType@Node@@UEBAAEBUFName@@XZ"(ptr %v56)
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = zext i1 %t0 to i32
+  %t4 = add nsw i32 %t3, %t2
+  %t5 = load ptr, ptr @"?G@@3AEBUFName@@EB", align 8
+  %t6 = load i32, ptr %t5, align 4
+  %t7 = add nsw i32 %t4, %t6
+  %t8 = load ptr, ptr @"?H@@3AEBUFName@@EB", align 8
   %t9 = load i32, ptr %t8, align 4
   %t10 = add nsw i32 %t7, %t9
-  %t11 = load ptr, ptr @"?H@@3AEBUFName@@EB", align 8
+  %t11 = load ptr, ptr @"?M@@3AEBUFName@@EB", align 8
   %t12 = load i32, ptr %t11, align 4
   %t13 = add nsw i32 %t10, %t12
-  %t14 = load ptr, ptr @"?M@@3AEBUFName@@EB", align 8
+  %t14 = load ptr, ptr @"?B@@3AEBUBase@@EB", align 8
   %t15 = load i32, ptr %t14, align 4
   %t16 = add nsw i32 %t13, %t15
-  %t17 = load ptr, ptr @"?B@@3AEBUBase@@EB", align 8
+  %t17 = load ptr, ptr @"?I@@3AEBHEB", align 8
   %t18 = load i32, ptr %t17, align 4
   %t19 = add nsw i32 %t16, %t18
-  %t20 = load ptr, ptr @"?I@@3AEBHEB", align 8
+  %t20 = load ptr, ptr @"?E@@3AEBUEnded@@EB", align 8
   %t21 = load i32, ptr %t20, align 4
   %t22 = add nsw i32 %t19, %t21
-  %t23 = load ptr, ptr @"?E@@3AEBUEnded@@EB", align 8
+  %t23 = load ptr, ptr @"?Other@Node@@2AEBUFName@@EB", align 8
   %t24 = load i32, ptr %t23, align 4
   %t25 = add nsw i32 %t22, %t24
-  %t26 = load ptr, ptr @"?Other@Node@@2AEBUFName@@EB", align 8
-  %t27 = load i32, ptr %t26, align 4
-  %t28 = add nsw i32 %t25, %t27
-  %t29 = load ptr, ptr @"?B@@3AEBUBase@@EB", align 8
-  %t30 = icmp eq ptr %t29, @"?derived@@3UDerived@@A"
-  %t31 = zext i1 %t30 to i32
-  %t32 = add nsw i32 %t28, %t31
-  %t33 = load i32, ptr @"?ended@@3HA", align 4
-  %t34 = add nsw i32 %t32, %t33
-  ret i32 %t34
+  %t26 = load ptr, ptr @"?B@@3AEBUBase@@EB", align 8
+  %t27 = icmp eq ptr %t26, @"?derived@@3UDerived@@A"
+  %t28 = zext i1 %t27 to i32
+  %t29 = add nsw i32 %t25, %t28
+  %t30 = load i32, ptr @"?ended@@3HA", align 4
+  %t31 = add nsw i32 %t29, %t30
+  ret i32 %t31
 }
 
 define internal void @"static.end.0"() {
@@ -221,6 +218,16 @@ L0:
 
 $"??$IsA@UNode@@@Node@@QEBA_NXZ" = comdat any
 
+define linkonce_odr dso_local ptr @"?GetType@Node@@UEBAAEBUFName@@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr @"?Type@Node@@2AEBUFName@@EB", align 8
+  ret ptr %t0
+}
+
+$"?GetType@Node@@UEBAAEBUFName@@XZ" = comdat any
+
 define linkonce_odr dso_local void @"??1Ended@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -239,16 +246,6 @@ $"??1Ended@@QEAA@XZ" = comdat any
 @"??_7Node@@6B@" = linkonce_odr dso_local unnamed_addr constant [2 x ptr] [ptr @"?GetType@Node@@UEBAAEBUFName@@XZ", ptr @"?IsA@Node@@UEBA_NAEBUFName@@@Z"], comdat, align 8
 
 $"??_7Node@@6B@" = comdat any
-
-define linkonce_odr dso_local ptr @"?GetType@Node@@UEBAAEBUFName@@XZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr @"?Type@Node@@2AEBUFName@@EB", align 8
-  ret ptr %t0
-}
-
-$"?GetType@Node@@UEBAAEBUFName@@XZ" = comdat any
 
 define linkonce_odr dso_local zeroext i1 @"?IsA@Node@@UEBA_NAEBUFName@@@Z"(ptr %this, ptr %a0) comdat {
 L0:

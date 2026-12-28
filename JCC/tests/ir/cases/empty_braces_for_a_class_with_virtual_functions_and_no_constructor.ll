@@ -80,28 +80,38 @@ L0:
   %t34 = getelementptr inbounds i8, ptr %v31, i64 8
   %t35 = load i32, ptr %t34, align 4
   %t36 = add nsw i32 %t33, %t35
-  %t37 = load ptr, ptr %v32, align 8
-  %t38 = getelementptr inbounds ptr, ptr %t37, i64 1
-  %t39 = load ptr, ptr %t38, align 8
-  %t40 = call i32 %t39(ptr %v32)
-  %t41 = add nsw i32 %t36, %t40
+  %t37 = call i32 @"?get@I@@UEBAHXZ"(ptr %v32)
+  %t38 = add nsw i32 %t36, %t37
+  %t39 = getelementptr inbounds i8, ptr %v30, i64 8
+  %t40 = call i32 @"?use@@YAHAEBUB@@@Z"(ptr %t39)
+  %t41 = add nsw i32 %t38, %t40
   %t42 = getelementptr inbounds i8, ptr %v30, i64 8
-  %t43 = call i32 @"?use@@YAHAEBUB@@@Z"(ptr %t42)
-  %t44 = add nsw i32 %t41, %t43
-  %t45 = getelementptr inbounds i8, ptr %v30, i64 8
-  %t46 = getelementptr inbounds i8, ptr %t45, i64 20
-  %t47 = load i8, ptr %t46, align 1
-  %t48 = trunc i8 %t47 to i1
-  %t49 = zext i1 %t48 to i32
-  %t50 = add nsw i32 %t44, %t49
+  %t43 = getelementptr inbounds i8, ptr %t42, i64 20
+  %t44 = load i8, ptr %t43, align 1
+  %t45 = trunc i8 %t44 to i1
+  %t46 = zext i1 %t45 to i32
+  %t47 = add nsw i32 %t41, %t46
   call void @"??1I@@UEAA@XZ"(ptr %v32)
   call void @"??1I@@UEAA@XZ"(ptr %v31)
-  %t51 = getelementptr inbounds i8, ptr %v30, i64 32
-  call void @"??1I@@UEAA@XZ"(ptr %t51)
-  %t52 = getelementptr inbounds i8, ptr %v30, i64 8
-  call void @"??1I@@UEAA@XZ"(ptr %t52)
-  ret i32 %t50
+  %t48 = getelementptr inbounds i8, ptr %v30, i64 32
+  call void @"??1I@@UEAA@XZ"(ptr %t48)
+  %t49 = getelementptr inbounds i8, ptr %v30, i64 8
+  call void @"??1I@@UEAA@XZ"(ptr %t49)
+  ret i32 %t47
 }
+
+define linkonce_odr dso_local i32 @"?get@I@@UEBAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = add nsw i32 %t2, 10
+  ret i32 %t3
+}
+
+$"?get@I@@UEBAHXZ" = comdat any
 
 define linkonce_odr dso_local void @"??1I@@UEAA@XZ"(ptr %this) comdat {
 L0:
@@ -184,19 +194,6 @@ L0:
 }
 
 $"?get@B@@UEBAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?get@I@@UEBAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = add nsw i32 %t2, 10
-  ret i32 %t3
-}
-
-$"?get@I@@UEBAHXZ" = comdat any
 
 declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 

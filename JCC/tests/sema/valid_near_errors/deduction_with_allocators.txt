@@ -1,0 +1,32 @@
+//--- braces: empty
+template <class T> struct TI { typedef T type; }; template <class T> struct Al { Al(); Al(int); }; template <class T, class A = Al<T>> struct V { V(); V(const V&, const typename TI<A>::type&); }; void f(V<short>& v) { V x(v, {}); }
+//--- braces: one
+template <class T> struct TI { typedef T type; }; template <class T> struct Al { Al(); Al(int); }; template <class T, class A = Al<T>> struct V { V(); V(const V&, const typename TI<A>::type&); }; void f(V<short>& v) { V x(v, {1}); }
+//--- derived
+template <class T> struct TI { typedef T type; }; template <class T> struct Al { Al(); Al(int); }; struct D : Al<short> {}; template <class T, class A = Al<T>> struct V { V(); V(const V&, const typename TI<A>::type&); }; void f(V<short>& v) { V x(v, D()); }
+//--- list init
+template <class T> struct TI { typedef T type; }; template <class T> struct Al { Al(); Al(int); }; struct D : Al<short> {}; template <class T, class A = Al<T>> struct V { V(); V(const V&, const typename TI<A>::type&); }; void f(V<short>& v) { V x{v, D()}; }
+//--- default argument of the alias
+template <class T> struct TI { typedef T type; }; template <class T> struct Al { Al(int); }; struct To { template <class T> operator Al<T>() const; }; namespace pmr { template <class T> struct PA { PA(int); }; template <class T> using V = int; } template <class T, class A = Al<T>> struct V { V(); V(V&&, const typename TI<A>::type&); template <class I> V(I, I, const A& = A(1)); }; V<short> mk(); void f() { V x(mk(), 1); V y(mk(), To()); }
+//--- member typedef of the allocator
+template <class T> struct TI { typedef T type; }; template <class T> using TI_t = typename TI<T>::type; template <class T> struct Al { Al(int); template <class U> Al(const Al<U>&); }; template <class T, class A = Al<T>> struct V { typedef A at; V(); V(const V&, const TI_t<at>&); }; void f(V<short>& v) { V x(v, Al<int>(1)); }
+//--- same allocator, member typedef
+template <class T> struct TI { typedef T type; }; template <class T> using TI_t = typename TI<T>::type; template <class T> struct Al { Al(int); template <class U> Al(const Al<U>&); }; template <class T, class A = Al<T>> struct V { typedef A at; V(); V(const V&, const TI_t<at>&); }; void f(V<short>& v) { V x(v, Al<short>(1)); }
+//--- not the default allocator
+template <class T> struct TI { typedef T type; }; template <class T> using TI_t = typename TI<T>::type; template <class T> struct Al { Al(int); template <class U> Al(const Al<U>&); }; template <class T> struct Bl { Bl(int); template <class U> Bl(const Bl<U>&); }; template <class T, class A = Al<T>> struct V { typedef A at; V(); V(const V&, const TI_t<at>&); }; void f(V<short, Bl<short>>& v) { V x(v, Bl<int>(1)); V y(v, Bl<short>(1)); }
+//--- plain parameter
+template <class T> struct Al { Al(int); }; template <class T, class A = Al<T>> struct V { V(); V(const V&, const A&); }; void f(V<short>& v) { V x(v, Al<short>(1)); }
+//--- member typedef without identity
+template <class T> struct Al { Al(int); }; template <class T, class A = Al<T>> struct V { typedef A at; V(); V(const V&, const at&); }; void f(V<short>& v) { V x(v, Al<short>(1)); }
+//--- partial specialization beside it
+template <class T> struct Al { Al(int); }; template <class T, class A = Al<T>> struct V { typedef A at; V(); V(const V&, const A&); }; template <class A> struct V<bool, A> { V(); V(int); }; void f(V<short>& v) { V x(v, Al<short>(1)); }
+//--- injected name with arguments and declared before
+template <class T> struct Al { Al(int); }; template <class T, class A = Al<T>> struct V; template <class T, class A> struct V { typedef A at; V(); V(const V&, const A&); V(V&&, const A&); }; void f(V<short>& v) { V x(v, Al<short>(1)); }
+//--- defaulted before, identity, not default allocator
+template <class T> struct TI { typedef T type; }; template <class T> using TI_t = typename TI<T>::type; template <class T> struct Al { Al(int); };  template <class T> struct Bl { Bl(int); template <class U> Bl(const Bl<U>&); }; template <class T, class A = Al<T>> struct V; template <class T, class A> struct V { typedef A at; V(); V(const V&, const TI_t<at>&); }; void f(V<short, Bl<short>>& v) { V x(v, Bl<short>(1)); V y(v, Bl<int>(1)); }
+//--- allocator given by something that converts to it
+template <class T> struct TI { typedef T type; }; template <class T> using TI_t = typename TI<T>::type; template <class T> struct Al { Al(int); }; struct ToAl { template <class T> operator Al<T>() const; }; template <class T, class A = Al<T>> struct V { V(); V(const V&, const TI_t<A>&); V(V&&, const TI_t<A>&); V(int, const T&, const A&); }; void f(V<short>& v) { V w(v, ToAl()); V x((V<short>&&)v, ToAl()); V y(v, Al<short>(1)); V z(v, 2); }
+//--- allocator given by a derived class or by braces
+template <class T> struct TI { typedef T type; }; template <class T> using TI_t = typename TI<T>::type; template <class T> struct Al { Al(); Al(int); }; struct DAl : Al<short> {}; template <class T, class A = Al<T>> struct V { V(); V(const V&, const TI_t<A>&); }; void f(V<short>& v) { V w(v, DAl()); V x(v, {}); V y(v, {1}); V z{v, DAl()}; }
+//--- hash map like constructors
+template <class T> struct TI { typedef T type; }; template <class T> using TI_t = typename TI<T>::type; template <class T> struct Al { typedef T value_type; explicit Al(int); template <class U> Al(const Al<U>&); }; struct CA { template <class T> operator Al<T>() const; }; template <class K, class M, class A = Al<K>> struct UM { UM(); explicit UM(const A&); UM(const UM&); UM(const UM&, const TI_t<A>&); UM(UM&&, const TI_t<A>&); template <class I> UM(I, I, int = 0); }; void f(UM<int, long>& m) { UM a(m); UM b(m, Al<int>(1)); UM c(m, CA()); UM d((UM<int, long>&&)m, Al<long>(3)); }

@@ -23,15 +23,12 @@ L0:
   %t7 = call i32 @"??$k@V?$AA@AEAY03$$CBD@@@@YAHXZ"()
   %t8 = mul nsw i32 %t7, 1000
   %t9 = add nsw i32 %t6, %t8
-  %t10 = load ptr, ptr %v80, align 8
-  %t11 = getelementptr inbounds ptr, ptr %t10, i64 2
-  %t12 = load ptr, ptr %t11, align 8
-  %t13 = call i32 %t12(ptr %v80, i32 1)
-  %t14 = mul nsw i32 %t13, 1000000
-  %t15 = add nsw i32 %t9, %t14
+  %t10 = call i32 @"?format@EA@@UEAAHH@Z"(ptr %v80, i32 1)
+  %t11 = mul nsw i32 %t10, 1000000
+  %t12 = add nsw i32 %t9, %t11
   call void @"??1EA@@UEAA@XZ"(ptr %v80)
   call void @"??1EA@@UEAA@XZ"(ptr %v79)
-  ret i32 %t15
+  ret i32 %t12
 }
 
 define linkonce_odr dso_local ptr @"??0Er@@QEAA@PEAH@Z"(ptr %this, ptr %a0) comdat {
@@ -161,6 +158,35 @@ L0:
 
 $"??$k@V?$AA@AEAY03$$CBD@@@@YAHXZ" = comdat any
 
+define linkonce_odr dso_local i32 @"?format@EA@@UEAAHH@Z"(ptr %this, i32 %a0) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  %v62 = alloca i32, align 4
+  store ptr %this, ptr %this.addr, align 8
+  store i32 %a0, ptr %v62, align 4
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load ptr, ptr %t1, align 8
+  %t3 = icmp ne ptr %t2, null
+  br i1 %t3, label %L1, label %L2
+L1:
+  %t4 = load ptr, ptr %this.addr, align 8
+  %t5 = getelementptr inbounds i8, ptr %t4, i64 8
+  %t6 = load ptr, ptr %t5, align 8
+  %t7 = load i32, ptr %t6, align 4
+  %t8 = load i32, ptr %v62, align 4
+  %t9 = add nsw i32 %t7, %t8
+  br label %L3
+L2:
+  %t10 = load i32, ptr %v62, align 4
+  br label %L3
+L3:
+  %t11 = phi i32 [ %t9, %L1 ], [ %t10, %L2 ]
+  ret i32 %t11
+}
+
+$"?format@EA@@UEAAHH@Z" = comdat any
+
 define linkonce_odr dso_local void @"??1EA@@UEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -279,35 +305,6 @@ L0:
 }
 
 $"?anch@fa@@UEAAXXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?format@EA@@UEAAHH@Z"(ptr %this, i32 %a0) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v62 = alloca i32, align 4
-  store ptr %this, ptr %this.addr, align 8
-  store i32 %a0, ptr %v62, align 4
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t2 = load ptr, ptr %t1, align 8
-  %t3 = icmp ne ptr %t2, null
-  br i1 %t3, label %L1, label %L2
-L1:
-  %t4 = load ptr, ptr %this.addr, align 8
-  %t5 = getelementptr inbounds i8, ptr %t4, i64 8
-  %t6 = load ptr, ptr %t5, align 8
-  %t7 = load i32, ptr %t6, align 4
-  %t8 = load i32, ptr %v62, align 4
-  %t9 = add nsw i32 %t7, %t8
-  br label %L3
-L2:
-  %t10 = load i32, ptr %v62, align 4
-  br label %L3
-L3:
-  %t11 = phi i32 [ %t9, %L1 ], [ %t10, %L2 ]
-  ret i32 %t11
-}
-
-$"?format@EA@@UEAAHH@Z" = comdat any
 
 declare dso_local void @_purecall()
 

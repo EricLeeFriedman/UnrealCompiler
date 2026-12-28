@@ -1,5 +1,5 @@
-// cl.exe's spellings differ from clang's, so run() only asks that there is one; the strings
-// themselves are in the module beside this case.
+// run() hashes each name: it is clang-cl's.
+int hash(const char* s) { unsigned h = 0; while (*s) h = h * 31 + static_cast<unsigned char>(*s++); return static_cast<int>(h % 100003); }
 namespace N {
 struct Base { virtual const char* who() { return __FUNCTION__; } virtual ~Base() {} };
 struct S : Base {
@@ -20,12 +20,12 @@ struct Conv {
   void* operator new(decltype(sizeof(0))) { static Conv c; c.last = __FUNCTION__; return &c; }
 };
 }
-int converted() { Conv* c = new Conv; int n = c->last[0] != 0; int v = *c; return n + v + (c->last[0] != 0); }
+int converted() { Conv* c = new Conv; int n = hash(c->last); int v = *c; return n + v + hash(c->last); }
 const char* N::S::outside() { return __FUNCTION__; }
-template <class T> int take(const char* f, T) { return f[0]; }
+template <class T> int take(const char* f, T) { return hash(f); }
 template <class T> const char* named(const T&) { return __FUNCTION__; }
 template <class T> int logged(const T& x) { return take(__FUNCTION__, x) + (int)sizeof(__FUNCTION__); }
-static int length(const char* p) { return p[0] != 0; }
+static int length(const char* p) { return hash(p); }
 int run() {
   N::S s;
   N::Implicit i;

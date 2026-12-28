@@ -30,14 +30,11 @@ L0:
   %t14 = load i32, ptr %t13, align 4
   store i32 %t14, ptr %t12, align 4
   %t15 = load i32, ptr %v50, align 4
-  %t16 = load ptr, ptr %v52, align 8
-  %t17 = getelementptr inbounds ptr, ptr %t16, i64 1
-  %t18 = load ptr, ptr %t17, align 8
-  %t19 = call i32 %t18(ptr %v52)
-  %t20 = add nsw i32 %t15, %t19
+  %t16 = call i32 @"?Path@Stats@@UEBAHXZ"(ptr %v52)
+  %t17 = add nsw i32 %t15, %t16
   call void @"??1Base@@UEAA@XZ"(ptr %v52)
   call void @"??1Base@@UEAA@XZ"(ptr %v51)
-  ret i32 %t20
+  ret i32 %t17
 }
 
 define linkonce_odr dso_local ptr @"??0Stats@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
@@ -78,6 +75,18 @@ L0:
 }
 
 $"??0Arr@@QEAA@AEBU0@@Z" = comdat any
+
+define linkonce_odr dso_local i32 @"?Path@Stats@@UEBAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 24
+  %t2 = load i32, ptr %t1, align 4
+  ret i32 %t2
+}
+
+$"?Path@Stats@@UEBAHXZ" = comdat any
 
 define linkonce_odr dso_local void @"??1Base@@UEAA@XZ"(ptr %this) comdat {
 L0:
@@ -171,18 +180,6 @@ L2:
 }
 
 $"??_GStats@@UEAAPEAXI@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"?Path@Stats@@UEBAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 24
-  %t2 = load i32, ptr %t1, align 4
-  ret i32 %t2
-}
-
-$"?Path@Stats@@UEBAHXZ" = comdat any
 
 declare dso_local void @_purecall()
 

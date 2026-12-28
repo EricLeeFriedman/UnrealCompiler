@@ -1,0 +1,98 @@
+//--- new with a size of a class with several number conversions
+struct S { operator int() const { return 1; } operator unsigned long long() const { return 2; } }; void f(S s) { int* p = new int[s]; delete[] p; } struct T { operator short(); operator unsigned long long(); }; void g(T t) { new char[t]; } enum E { a }; struct U { operator E() const; operator unsigned long long() const; }; void h(U u) { new int[u]; }
+//--- new with a size, one conversion exact by promotion of none
+struct S { operator int(); explicit operator long(); }; void f(S s) { new int[s]; } struct R { operator const int&() const; }; void g(R r) { new int[r]; }
+//--- delete of classes with conversions
+struct A { operator int*(); operator int() const; }; struct B { operator int*(); explicit operator char*(); }; struct C { operator int*() const; }; struct D : C { operator int*() const; }; void f(A a, B b, C c, D d) { delete a; delete b; delete c; delete d; }
+//--- pointer conversions const and not
+struct P { operator int*(); operator const int*() const; }; void t(const int*); void v(const void*); void k(int*); void f(P p, const P& q) { t(p); t(q); v(p); v(q); k(p); if (p) {} if (q) {} !p; !q; p && q; const int* a = p; const int* b = q; int* c = p; bool d(p); p[0]; q[0]; *p; *q; p + 1; p == nullptr; while (q) break; p ? 1 : 2; }
+//--- conversion to bool beside numbers
+struct S { explicit operator bool() const; operator int() const; }; void f(S s) { if (s) {} !s; s && s; bool a(s); bool b = s; int c = s; double d = s; long e = s; switch (s) { case 1:; } s ? 1 : 2; s + 1; s == 1; } struct T { operator bool() const; operator int() const; }; void g(T t) { if (t) {} int a = t; bool b = t; !t; }
+//--- conversion functions one exact
+struct S { operator int(); operator long(); operator double(); operator char(); }; void i(int); void l(long); void d(double); void f(S s) { i(s); l(s); d(s); int a = s; long b = s; double c = s; char e = s; const int& r = s; long&& q = s; switch ((int)s) {} static_cast<int>(s); static_cast<char>(s); int g{s}; int h(s); }
+//--- conversion functions hidden and inherited
+struct A { operator int(); operator char*(); }; struct B : A { operator int(); }; struct C : B { operator long(); }; void f(B b, C c) { int a = b; char x = b; int d = c; long e = c; char* p = c; if (b.operator int()) {} } struct D : A { operator const char*(); }; void g(D d) { char* p = d; const char* q = d; }
+//--- const and non const functions to different types
+struct S { operator int(); operator long() const; }; void f(S s, const S& c) { char x = s; char y = c; double d = s; double e = c; unsigned u = s; bool b = s; } struct R { operator int&(); operator int() const; operator const int&() const; }; void g(R r) { int& x = r; r = R(); int y = r; }
+//--- references by conversion functions
+struct S { operator int&(); operator const int&() const; }; struct T { operator int&() const; operator long() const; }; void a(int&); void b(const int&); void f(S s, const S& c, T t) { a(s); b(s); b(c); a(t); int& x = t; int y = s; int z = c; ++(int&)s; const long& l = t; }
+//--- reference qualified and template conversions
+struct S { operator int() &; operator int() &&; operator long() const&; }; S mk(); void f(S s) { int a = s; int b = mk(); } struct T { template <class U> operator U() const; operator int() const; }; void g(T t) { int a = t; char b = t; double d = t; if (t) {} } struct U { template <class V> operator V*() const; }; void h(U u) { int* p = u; const char* q = u; }
+//--- conversion functions of a template class
+template <class T> struct S { operator T&(); operator const T&() const; operator T*(); explicit operator bool() const; }; void f(S<int> s, const S<int>& c) { int a = s; int b = c; if (s) {} if (c) {} s + 1; c + 1; int* p = s; c == 1; long l = c; }
+//--- enum and number conversions
+enum E { x, y }; enum class F { p }; struct S { operator E() const; explicit operator int() const; }; struct T { operator F() const; operator int() const; }; void f(S s, T t) { E e = s; int i = s; switch (s) { case x:; } F g = t; int j = t; s == x; s | 1; int k(s); if (t == F::p) {} }
+//--- operator written by the class beside conversions
+struct S { bool operator!() const; operator char*() const; operator const char*() const; operator wchar_t*() const; bool operator==(const S&) const; int operator*() const; }; void f(S s) { !s; s == s; *s; const wchar_t* w = s; if (!s) {} }
+//--- argument by conversion with overloads
+struct S { operator int() const; operator const char*() const; }; void f(int); void f(const char*); void f(S); void g(int, const char*); void h(double); void k(...); struct M { M(int); M(const M&); }; void m(M); void t(S s) { f(s); g(s, s); h(s); k(1, (int)s); m(s.operator int()); m((int)s); }
+//--- bases twice with members told by name
+struct A { int a; void f(); static int s; static void g(); enum { e }; typedef int T; }; struct B : A { }; struct C : A { }; struct D : B, C { void t() { B::a = 1; C::f(); s = 1; g(); int x = e; T y; this->B::a = 2; } }; void u(D d) { d.B::a = 1; d.C::f(); d.s = 1; d.g(); static_cast<B&>(d).a = 1; A& r = static_cast<C&>(d); A* p = static_cast<B*>(&d); D::T z; D::e; ((B&)d).f(); }
+//--- virtual base with overrides
+struct V { int a; virtual void f(); void g(); }; struct A : virtual V { void f(); void g(); }; struct B : virtual V { }; struct C : A, B { void t() { f(); a = 1; g(); } }; void u(C c, C* p) { c.f(); p->g(); c.a = 1; V& v = c; V* w = p; dynamic_cast<A*>(w); static_cast<A&>(c); } struct D : C, virtual V {}; void x(D d) { d.g(); d.a = 1; V& v = d; }
+//--- hidden by the derived class or by using
+struct A { void f(int); int v; }; struct B { void f(char); int v; }; struct C : A, B { using A::f; using B::f; using A::v; void t() { f(1); f('a'); v = 1; } }; struct D : A, B { void f(); int v; void t() { f(); v = 1; A::f(1); } }; struct E : D {}; void u(C c, D d, E e) { c.f(1); c.v = 1; d.f(); d.v = 1; e.f(); e.v = 2; } struct F : A, B { using A::f; int g() { f(1); return A::v; } };
+//--- using of the same base function through two classes
+struct A { void f(); static int s; }; struct B : A { using A::f; using A::s; }; struct C : A { using A::s; }; struct D : B, C { void t() { s = 1; } }; void u(D d) { d.s = 1; d.B::f(); } struct V { void f(); int x; }; struct X : virtual V { using V::f; using V::x; }; struct Y : virtual V { using V::f; using V::x; }; struct Z : X, Y { void t() { X::f(); X::x = 1; } }; void w(Z z) { z.X::f(); z.Y::x = 1; }
+//--- types and members of the same name in two bases
+struct A { typedef int T; struct N {}; }; struct B { typedef int T; }; struct C : A, B { T x; }; struct P { int size; }; struct Q { int size(); }; struct R : P, Q { int t(int size) { return size; } int u() { int size = 1; return size; } int w() { return P::size + Q::size(); } int (*size)(); int z() { return size(); } };
+//--- names in lambdas, nested classes and templates in a class with two bases
+struct A { int a; }; struct B { int a; }; int a; struct C : A, B { struct N { int f() { return ::a; } }; int g() { auto l = [](int a) { return a; }; return l(1); } int h() { int a = A::a; { return a; } } static int k(C& c) { return c.A::a; } friend int fr(C& c) { return ::a; } }; template <class T> struct D : A, T { int f() { return A::a; } int g() { return a; } }; D<struct E>* p; struct E { int z; }; D<E> q; int z = q.f() + q.g();
+//--- a template instance with a member in its dependent base too
+struct A { int a; void f(); }; template <class T> struct D : A, T { int g() { f(); return a; } }; struct B { int a; void f(); }; int z() { D<B> d; return d.g(); } template <class T> struct F : T { int g() { return this->a; } }; struct AA : A {}; int y = F<AA>().g();
+//--- member access in instances with parameter packs of bases
+template <class T> struct L { int id(T); static constexpr int n = 1; }; template <class... T> struct M : L<T>... { using L<T>::id...; int g() { return id(1) + id('a'); } }; int z() { M<int, char> m; return m.g() + m.id(1) + m.L<int>::n; } template <class... F> struct O : F... { using F::operator()...; }; template <class... F> O(F...) -> O<F...>; int y = O{[](int) { return 1; }, [](char) { return 2; }}('a');
+//--- empty bases twice and tag bases
+struct E {}; struct A : E {}; struct B : E {}; struct C : A, B {}; C c; C d = c; bool q = __is_base_of(E, C); void f(const C&); void g(C* p) { f(*p); void* v = p; p == nullptr; const volatile void* w = p; } struct D : C { D() {} D(const D& o) : C(o) {} }; D x; D y(x);
+//--- direct base repeated as cl takes it
+struct A { int a; }; struct B : A {}; struct C : B, A {}; void f(C* c) { B* b = c; A* a = (A*)(B*)c; }
+//--- casts between bases
+struct A { int a; }; struct B : A { }; struct C : A { }; struct D : B, C { }; struct X; void f(A* a, D* d, D& r, void* v) { static_cast<B*>(a); static_cast<D*>(static_cast<B*>(a)); reinterpret_cast<D*>(a); (B*)d; (C&)r; static_cast<D*>(v); reinterpret_cast<A&>(r); int A::*m = &A::a; int B::*n = m; int D::*o = n; static_cast<int B::*>(o); }
+//--- dynamic casts across and down from a virtual base
+struct V { virtual ~V(); }; struct A : virtual V { }; struct B : virtual V { }; struct C : A, B { }; struct W { virtual ~W(); }; struct N1 : W {}; struct N2 : W {}; struct M : N1, N2 {}; void f(V* v, A* a, V& r, W* w) { dynamic_cast<A*>(v); dynamic_cast<C*>(v); dynamic_cast<B*>(a); dynamic_cast<C&>(r); dynamic_cast<M*>(w); dynamic_cast<void*>(v); dynamic_cast<const A*>(v); }
+//--- returning and binding to bases
+struct A { int a; }; struct B : A { }; struct V : virtual A {}; struct W : virtual A {}; struct X : V, W {}; const A& f(const X& x) { return x; } A* g(X* x) { return x; } A h(X x) { return x; } const A& k() { static X x; return x; } int A::* m() { return &A::a; } int B::* n() { return &A::a; } A& l(B& b) { return b; } A&& o(B&& b) { return static_cast<B&&>(b); }
+//--- operators told apart
+struct S { }; struct T : S { operator int() const; }; int operator+(const S&, int); int operator+(S&, int); int operator+(const S&, long); bool operator==(const S&, const S&); bool operator<(S, S); int operator<<(S&, const char*); int operator<<(S&, const void*); int operator<<(S&, bool); int operator<<(S&, char); int operator<<(S&, unsigned char); int operator<<(S&, int); int operator<<(S&, double); void f(S s, const S& c, T t) { s + 1; c + 1; c + 1L; s + 'a'; s == c; t == t; s << "x"; s << &s; s << true; s << 'a'; s << 1; s << 1.0f; s << (short)1; t + 1; s < c; }
+//--- member and free operators
+struct S { S operator+(const S&) const; S operator-(int) const; S& operator+=(int); bool operator==(const S&) const; bool operator!=(const S&) const; int operator[](int) const; int operator[](const char*) const; int& operator[](int); int operator()(int) const; int operator()(double) const; int operator()(int); S operator*() const; S* operator->(); const S* operator->() const; }; S operator-(int, const S&); S operator-(const S&, const S&); void f(S s, const S& c) { s + c; s - 1; 1 - s; s - s; s += 1; s == c; s != c; s[1]; c[1]; s["a"]; c["a"]; s[0]; s(1); c(1); s((int)'a'); *s; s->operator[](1); c->operator()(1); s[short(1)]; }
+//--- comparison rewritten and reversed
+struct S { bool operator==(const S&) const; bool operator==(int) const; }; struct T { bool operator==(const T&); }; struct U { int v; bool operator==(const U&) const = default; }; struct V { friend bool operator==(const V&, const V&); friend bool operator==(const V&, int); }; void f(S s, V v) { s == s; s != s; s == 1; 1 == s; 1 != s; v == v; v == 1; 1 == v; v != v; }
+//--- operators from two namespaces and argument lookup
+namespace N { struct A {}; int operator+(A, A); int operator+(A, int); } namespace M { struct B : N::A {}; int operator+(B, N::A); int operator+(B, B); } void f(N::A a, M::B b) { a + a; b + b; b + a; a + 1; } using namespace N; void g(A a) { a + a; }
+//--- member call overloads
+struct A {}; struct B : A {}; struct C : B {}; struct S { void f(int); void f(long) const; void f(double, int = 0); void g(const A&); void g(const B&); void h(A*); void h(const void*); void h(bool); void k(const char*, ...); void k(const char*, int); void m(int, long); void m(long, int) = delete; void n(int&); void n(const int&); void n(int&&); void o(S) const; void o(S); static void p(int); void p(double); void q(float); void q(double); void r(unsigned); void r(int); }; void f(S s, const S& c, C x, int i) { s.f(1); c.f(1); s.f(1.0); s.g(x); s.h(&x); s.h((char*)0); s.k("a", 1); s.m(1, 1L); s.n(i); s.n(1); s.n((const int&)i); s.o(s); c.o(s); s.p(1); s.p(1.0); s.q(1.0f); s.q(1.0); s.r('a'); s.r(true); }
+//--- member call without arguments
+struct S { void f(); void f() const; void f(int); void g(int = 1) const; void g(int, int); static void h(); void h(int); void k() &; void k() &&; int begin(); int begin() const; void z(...); void z(int); template <class T> void t(); void t(int = 0); }; S mk(); void f(S s, const S& c) { s.f(); c.f(); s.g(); s.h(); s.k(); mk().k(); mk().begin(); c.begin(); s.z(1); s.t(); s.t<int>(); }
+//--- crossed conversions told by user conversions
+struct X { X(int); }; struct Y { operator X() const; operator int() const; }; void f(X, int); void f(int, int); void g(X); void g(const char*); struct S { void m(X, int); void m(int, int); void n(const X&); void n(int); }; void t(S s, Y y) { f(1, 1); g(1); s.m(1, 1); s.n(1); }
+//--- pointers with qualifiers further in
+void a(const int* const*); void a(int**); void b(const int* const*); void b(int* const*); void c(int* const*); void c(const int* const* const&); void d(const int**); void d(int* const*); void e(const char* const*); void e(void*); void g(int* const* const*); void g(int** const*); void k(const volatile int*); void k(const int*); void f(int** p, int* const* q, const int** r, int*** t, char** s, int* i) { a(p); a(q); a(r); b(p); b(q); b(r); d(p); d(r); e(s); g(t); k(i); }
+//--- calls without arguments and namespaces in blocks
+namespace A { int f(); int g(int = 1); int h(); } namespace B { int k(); int g(double); } int h(int); void t() { using namespace A; using namespace B; f(); k(); g(); g(1.0); h(); { using A::f; f(); } A::f(); } void u() { { using namespace A; f(); } { using namespace B; k(); } } namespace C { int w(); } namespace D { using C::w; } void v() { using namespace C; using namespace D; w(); } inline namespace I { int ii(); } void x() { using namespace I; ii(); }
+//--- a function of the global namespace beside one in a block directive
+namespace A { int f(int); extern "C" int ec(); } extern "C" int ec(); int f(); void t() { using namespace A; f(); f(1); ec(); } namespace O { int f(); void q() { using namespace A; f(); } }
+//--- deduction of class arguments with written guides
+template <class T> struct V { V(); V(int, T); V(const T*, const T*); template <class I> V(I, I, int); T* d; }; template <class I> V(I, I) -> V<int>; template <class I> V(I, I, int) -> V<I>; V a(1, 2); V b(1, 2, 3); V c(1, 2.0); V d((int*)0, (const int*)0); V e{1, 2.0}; V f = V(1, 'a'); V<int> g; template <class T> struct W { W(T); }; W(const char*) -> W<const char*>; W h("a"); W i(1); W j = 2; W k = j; W l(j); W m{j}; W n{W(1)};
+//--- deduction where the guide is a constructor with defaults or a pack
+template <class T, class U = int> struct A { A(T, U = U()); }; A a(1); A b(1, 2.0); template <class... T> struct B { B(T...); }; B c; B d(1, 'a'); template <class T> struct C { C(T, T = T()); C(T, int, ...); }; C e(1); C g(1.0, 2, 3); template <class T = int> struct D { D(); D(T*); }; D h; D i{}; D j((char*)0); template <class T> struct E { template <class U> E(T, U); }; E l(1, 2.0);
+//--- deduction of aggregates and arrays
+template <class T> struct A { T a; T b; }; A a{1, 2}; A b = {1.0, 2.0}; A c{1}; template <class T, int N> struct B { T v[N]; }; template <class T, class... U> B(T, U...) -> B<T, 1 + sizeof...(U)>; B d{1, 2, 3}; template <class T> struct C { T* p; const T& r; }; int x; C e{&x, x}; template <class T, class U> struct P { T t; U u; }; P f{1, "a"}; P g{f, f}; template <class T> struct G { T t; }; G h{G{1}}; G i{1}; template <class T> struct H : G<T> { T u; }; template <class T> H(T, T) -> H<T>; H j{1, 2};
+//--- deduction from derived classes, conversions and references
+template <class T> struct B { B(); B(const T&); }; struct D : B<int> {}; D d; B a(d); B b = d; B c{d}; const D cd; B e(cd); template <class T> struct R { R(T&); }; int x; const int y = 1; R r(x); R s(y); template <class T> struct M { M(T&&); }; M m(1); template <class T> M(T&&) -> M<T>; template <class T> struct F { F(T (*)(int)); }; int fn(int); F f(fn); F g(&fn); template <class T> struct N { N(T*, unsigned long long); }; N n("abc", 3); N o(&x, 1);
+//--- deduction in the class itself and through aliases
+template <class T> struct A { A(T); A f() { return A(1); } A* g() { A a(*this); return new A(a); } static A h(T t) { return A{t}; } template <class U> void k(U u) { ::A b(u); } }; A a(1); template <class T> using AA = A<T>; void z() { a.k('a'); AA<int> x(1); } template <class T> void q(T t) { A a(t); A b{t}; auto c = A(t); } void w() { q(1); q("a"); }
+//--- a template template parameter and a local variable
+template <class T> struct A { A(T); T v; }; template <template <class> class C> int f() { C c(1); return c.v; } int x = f<A>(); void g() { static A a(1); const A b = 2; for (A c(1);;) break; if (A d(1); d.v) {} auto l = [a = A(1)] { return a.v; }; thread_local A e('a'); auto* p = new A(1); A q(*p), r(q); } extern A<int> z; A<int> z(1);
+//--- deduction with constraints, explicit and deleted guides
+template <class T> struct A { explicit A(T); A(T, int) requires (sizeof(T) == 4); }; A a(1); A b(1, 2); A c{1}; template <class T> explicit A(T*) -> A<long>; int x; template <class T> struct B { B(T*); }; B d(&x); template <class T> struct C { C(T) {} C(T, T) = delete; }; C e(1); template <class T> requires true struct G { G(T); }; G g(1); template <class T> struct I { using value = T; I(value); I(T, value); }; I i(1, 2); 
+//--- a guide declared after a use that does not need it
+template <class T> struct A { A(T); }; A a(1); template <class T> A(T*) -> A<T*>; int x; A b(&x); template <class T> struct V { template <class I> V(I, I); }; template <class I> V(I, I) -> V<I>; V v(1, 2); template <class T> struct L { L(int); }; template <class T = int> L(int) -> L<T>; L l(1); extern int q; 
+//--- class template name shadowed or not a deduction
+template <class T> struct A { A(T, T); }; struct S { int A; int f() { return A; } }; void g() { int A = 1; A++; { struct A {}; A a; } } namespace N { struct A {}; A a; } int z(int A) { return A; } template <class A> struct Q { A a; }; enum { B }; int y = B;
+//--- deduction by constructors that take any arguments
+template <class T> struct C { C(T, ...); }; C g(1.0, 2, 3);
+//--- deduction by constructors with a default and any arguments
+template <class T> struct C { C(T, int = 1, ...); }; C g(1.0); C h(1, 2, "a"); C i(1, 2);
+//--- a guide for constructors that take any arguments
+struct Any {}; template <class T> struct C { C(...); C(T*, ...); }; template <class... A> C(A...) -> C<int>; C g(1.0); int x; C h(&x, 1); C j;

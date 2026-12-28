@@ -86,5 +86,5 @@ L10:
 
 $"?table@Statics@@2QBUReg@@B" = comdat any
 
-@"?table@Statics@@2QBUReg@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, [8 x i8] }> <{ ptr @"?construct@@YAPEAUE@@W4Phase@@@Z", ptr @.str.0, ptr @"?info@@3UInfo@@A", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, comdat, align 8
+@"?table@Statics@@2QBUReg@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, [8 x i8] }> <{ ptr @"?construct@@YAPEAUE@@W4Phase@@@Z", ptr @.str.0, ptr @"?info@@3UInfo@@A", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, comdat, align 16
 

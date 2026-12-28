@@ -457,7 +457,7 @@ $"?z@B@?1??h@?A0x74C3D617@@YAHN@Z@SAXPEBD@Z" = comdat any
 
 $"?b@?1???2M@?1??run@@YAHXZ@SAPEAX_K@Z@4PADA" = comdat any
 
-@"?b@?1???2M@?1??run@@YAHXZ@SAPEAX_K@Z@4PADA" = linkonce_odr dso_local global [64 x i8] zeroinitializer, comdat, align 1
+@"?b@?1???2M@?1??run@@YAHXZ@SAPEAX_K@Z@4PADA" = linkonce_odr dso_local global [64 x i8] zeroinitializer, comdat, align 16
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

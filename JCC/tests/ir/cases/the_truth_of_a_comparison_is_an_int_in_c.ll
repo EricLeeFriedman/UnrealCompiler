@@ -41,7 +41,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"wide" = dso_local global i64 0, align 8
 
-@"table" = dso_local global [4 x i32] [i32 1, i32 1, i32 0, i32 1], align 4
+@"table" = dso_local global [4 x i32] [i32 1, i32 1, i32 0, i32 1], align 16
 
 define dso_local i32 @"pass"(i32 %a0, i32 %a1) {
 L0:

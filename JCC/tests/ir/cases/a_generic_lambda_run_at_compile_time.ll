@@ -3,13 +3,13 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?a@n5@@3PAHA" = dso_local global [1 x i32] zeroinitializer, align 4
 
-@"?a@n6@@3PAHA" = dso_local global [4 x i32] zeroinitializer, align 4
+@"?a@n6@@3PAHA" = dso_local global [4 x i32] zeroinitializer, align 16
 
-@"?a@n7@@3PAHA" = dso_local global [4 x i32] zeroinitializer, align 4
+@"?a@n7@@3PAHA" = dso_local global [4 x i32] zeroinitializer, align 16
 
-@"?a@n8@@3PAHA" = dso_local global [216 x i32] zeroinitializer, align 4
+@"?a@n8@@3PAHA" = dso_local global [216 x i32] zeroinitializer, align 16
 
-@"?a@n19@@3PAHA" = dso_local global [81 x i32] zeroinitializer, align 4
+@"?a@n19@@3PAHA" = dso_local global [81 x i32] zeroinitializer, align 16
 
 @"?a@n20@@3PAHA" = dso_local global [1 x i32] zeroinitializer, align 4
 

@@ -3237,7 +3237,7 @@ L0:
   ret void
 }
 
-@"static.118.5" = internal global [48 x i8] zeroinitializer, align 8
+@"static.118.5" = internal global [48 x i8] zeroinitializer, align 16
 
 @"static.118.5.guard" = internal global i32 0, align 4
 

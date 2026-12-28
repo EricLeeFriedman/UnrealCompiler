@@ -9,7 +9,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?rb@@3AEBHEB" = dso_local constant ptr getelementptr (i8, ptr @"?s@@3US@@B", i64 4), align 8
 
-@"?t@@3QBUS@@B" = internal constant [16 x i8] c"\06\00\00\00\07\00\00\00\08\00\00\00\09\00\00\00", align 4
+@"?t@@3QBUS@@B" = internal constant [16 x i8] c"\06\00\00\00\07\00\00\00\08\00\00\00\09\00\00\00", align 16
 
 @"?p@@3PEBHEB" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?t@@3QBUS@@B", i64 12) }>, align 8
 
@@ -25,7 +25,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?pu@@3PEBHEB" = dso_local global <{ ptr }> <{ ptr @"?cs@@3US@@B" }>, align 8
 
-@"?an@?A0x74C3D617@@3QBUS@@B" = internal constant [16 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00", align 4
+@"?an@?A0x74C3D617@@3QBUS@@B" = internal constant [16 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00", align 16
 
 @"?ai@?A0x74C3D617@@3HA" = internal global i32 5, align 4
 
@@ -41,7 +41,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?pras@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?as@?A0x74C3D617@@3US@@A", i64 4) }>, align 8
 
-@"?names@@3QBQEBDB" = internal constant <{ ptr, ptr }> <{ ptr @.str.0, ptr @.str.1 }>, align 8
+@"?names@@3QBQEBDB" = internal constant <{ ptr, ptr }> <{ ptr @.str.0, ptr @.str.1 }>, align 16
 
 @"?nm@@3AEBQEBDEB" = dso_local constant ptr getelementptr (i8, ptr @"?names@@3QBQEBDB", i64 8), align 8
 

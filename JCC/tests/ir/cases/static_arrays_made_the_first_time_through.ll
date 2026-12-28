@@ -154,7 +154,7 @@ declare dso_local void @_Init_thread_footer(ptr)
 
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
-@"static.34.0" = internal constant <{ ptr, ptr }> <{ ptr @"?twice@@YAHH@Z", ptr @"?thrice@@YAHH@Z" }>, align 8
+@"static.34.0" = internal constant <{ ptr, ptr }> <{ ptr @"?twice@@YAHH@Z", ptr @"?thrice@@YAHH@Z" }>, align 16
 
 @"static.35.1" = internal global [12 x i8] zeroinitializer, align 4
 
@@ -162,7 +162,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 $"?table@?1??destruct@?$Lookup@DNF@@SAX_KPEAX@Z@4QBQ6AX1@ZB" = comdat any
 
-@"?table@?1??destruct@?$Lookup@DNF@@SAX_KPEAX@Z@4QBQ6AX1@ZB" = linkonce_odr dso_local constant <{ ptr, ptr, ptr }> <{ ptr @"?destruct@?$Caller@D@@SAXPEAX@Z", ptr @"?destruct@?$Caller@N@@SAXPEAX@Z", ptr @"?destruct@?$Caller@F@@SAXPEAX@Z" }>, comdat, align 8
+@"?table@?1??destruct@?$Lookup@DNF@@SAX_KPEAX@Z@4QBQ6AX1@ZB" = linkonce_odr dso_local constant <{ ptr, ptr, ptr }> <{ ptr @"?destruct@?$Caller@D@@SAXPEAX@Z", ptr @"?destruct@?$Caller@N@@SAXPEAX@Z", ptr @"?destruct@?$Caller@F@@SAXPEAX@Z" }>, comdat, align 16
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

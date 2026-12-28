@@ -83,7 +83,7 @@ L0:
   ret void
 }
 
-@"?outer@@3PAUOuter@@A" = dso_local global [112 x i8] zeroinitializer, align 8
+@"?outer@@3PAUOuter@@A" = dso_local global [112 x i8] zeroinitializer, align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

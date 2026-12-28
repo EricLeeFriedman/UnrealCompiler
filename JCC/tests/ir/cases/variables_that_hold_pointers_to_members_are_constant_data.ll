@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?Log@@3PAHA" = internal global [64 x i32] zeroinitializer, align 4
+@"?Log@@3PAHA" = internal global [64 x i32] zeroinitializer, align 16
 
 @"?N@@3HA" = internal global i32 0, align 4
 
@@ -13,7 +13,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?gp@@3UMP@@A" = internal global <{ [8 x i8], ptr }> <{ [8 x i8] c"\0C\00\00\00\00\00\00\00", ptr @"?get@M@@QEBAHXZ" }>, align 8
 
-@"?tp@@3QBUMP@@B" = internal constant <{ [8 x i8], ptr, [24 x i8], ptr }> <{ [8 x i8] c"\08\00\00\00\00\00\00\00", ptr @"?get@M@@QEBAHXZ", [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0C\00\00\00\00\00\00\00", ptr @"??_9M@@$BA@AA" }>, align 8
+@"?tp@@3QBUMP@@B" = internal constant <{ [8 x i8], ptr, [24 x i8], ptr }> <{ [8 x i8] c"\08\00\00\00\00\00\00\00", ptr @"?get@M@@QEBAHXZ", [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0C\00\00\00\00\00\00\00", ptr @"??_9M@@$BA@AA" }>, align 16
 
 define internal void @"global.init.0"() {
 L0:

@@ -71,5 +71,5 @@ $"?Q10@FSer@@2UFCfg@@B" = comdat any
 
 $"?Cfgs@FSer@@2PAPEBUFCfg@@A" = comdat any
 
-@"?Cfgs@FSer@@2PAPEBUFCfg@@A" = linkonce_odr dso_local global <{ ptr, ptr, [8 x i8] }> <{ ptr @"?Q@FSer@@2UFCfg@@B", ptr @"?Q10@FSer@@2UFCfg@@B", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, comdat, align 8
+@"?Cfgs@FSer@@2PAPEBUFCfg@@A" = linkonce_odr dso_local global <{ ptr, ptr, [8 x i8] }> <{ ptr @"?Q@FSer@@2UFCfg@@B", ptr @"?Q10@FSer@@2UFCfg@@B", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, comdat, align 16
 

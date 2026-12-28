@@ -124,7 +124,7 @@ L0:
   ret void
 }
 
-@"?g8@@3PAUR@@A" = dso_local global [32 x i8] zeroinitializer, align 8
+@"?g8@@3PAUR@@A" = dso_local global [32 x i8] zeroinitializer, align 16
 
 define internal void @"global.init.8"() {
 L0:
@@ -849,7 +849,7 @@ declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
 @"static.53.2.rt2" = internal global [8 x i8] zeroinitializer, align 4
 
-@"static.54.3" = internal global [32 x i8] zeroinitializer, align 8
+@"static.54.3" = internal global [32 x i8] zeroinitializer, align 16
 
 @"static.54.3.guard" = internal global i32 0, align 4
 

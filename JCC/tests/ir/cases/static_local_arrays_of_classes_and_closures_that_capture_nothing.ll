@@ -148,7 +148,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @.str.4 = private unnamed_addr constant [2 x i8] c"y\00", align 1
 
-@"static.25.0" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.1, [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @.str.2, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
+@"static.25.0" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.1, [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @.str.2, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 16
 
 @"static.26.1" = internal global [8 x i8] zeroinitializer, align 4
 

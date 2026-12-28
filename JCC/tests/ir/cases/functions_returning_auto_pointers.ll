@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?g@@3HA" = dso_local global i32 3, align 4
 
-@"?arr@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 2, i32 3, i32 4], align 4
+@"?arr@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 2, i32 3, i32 4], align 16
 
 @"?der@@3UDerived@@A" = dso_local global [8 x i8] zeroinitializer, align 4
 

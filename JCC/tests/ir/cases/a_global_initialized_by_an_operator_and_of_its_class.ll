@@ -53,7 +53,7 @@ L0:
 
 @"?u@@3UU@@B" = internal global [1 x i8] zeroinitializer, align 1
 
-@"?sized@@3PAHA" = dso_local global [7 x i32] zeroinitializer, align 4
+@"?sized@@3PAHA" = dso_local global [7 x i32] zeroinitializer, align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

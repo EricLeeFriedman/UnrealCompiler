@@ -173,13 +173,13 @@ $"??$divisible@$01@@YA_NAEAI@Z" = comdat any
 
 $"?infos@?1???$divisible@$00@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$00@@YA_N0@Z@B" = comdat any
 
-@"?infos@?1???$divisible@$00@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$00@@YA_N0@Z@B" = linkonce_odr dso_local constant [16 x i8] c"\CD\CC\00\00\10\00\00\00)\A4\00\00\08\00\00\00", comdat, align 4
+@"?infos@?1???$divisible@$00@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$00@@YA_N0@Z@B" = linkonce_odr dso_local constant [16 x i8] c"\CD\CC\00\00\10\00\00\00)\A4\00\00\08\00\00\00", comdat, align 16
 
 @.const.1 = private unnamed_addr constant [8 x i8] c"\CD\CC\00\00\10\00\00\00", align 4
 
 $"?infos@?1???$divisible@$01@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$01@@YA_N0@Z@B" = comdat any
 
-@"?infos@?1???$divisible@$01@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$01@@YA_N0@Z@B" = linkonce_odr dso_local constant [16 x i8] c"\CD\CC\00\00\10\00\00\00)\A4\00\00\08\00\00\00", comdat, align 4
+@"?infos@?1???$divisible@$01@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$01@@YA_N0@Z@B" = linkonce_odr dso_local constant [16 x i8] c"\CD\CC\00\00\10\00\00\00)\A4\00\00\08\00\00\00", comdat, align 16
 
 @.const.3 = private unnamed_addr constant [8 x i8] c")\A4\00\00\08\00\00\00", align 4
 

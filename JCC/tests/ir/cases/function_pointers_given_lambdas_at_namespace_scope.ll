@@ -71,7 +71,7 @@ L0:
   ret i32 %t1
 }
 
-@"?table@@3PAP6AHH@ZA" = dso_local global <{ ptr, ptr, [8 x i8] }> <{ ptr @"lambda.4.invoke", ptr @"lambda.5.invoke", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 8
+@"?table@@3PAP6AHH@ZA" = dso_local global <{ ptr, ptr, [8 x i8] }> <{ ptr @"lambda.4.invoke", ptr @"lambda.5.invoke", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 16
 
 define dso_local i32 @"?read_early@@YAHXZ"() {
 L0:

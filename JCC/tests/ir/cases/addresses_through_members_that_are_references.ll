@@ -206,7 +206,7 @@ L0:
   ret void
 }
 
-@"?table@@3PAUT@@A" = dso_local global [32 x i8] zeroinitializer, align 8
+@"?table@@3PAUT@@A" = dso_local global [32 x i8] zeroinitializer, align 16
 
 define dso_local i32 @"?fn@@YAHXZ"() {
 L0:

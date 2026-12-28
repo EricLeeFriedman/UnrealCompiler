@@ -183,7 +183,7 @@ L4:
   ret i32 %t32
 }
 
-@"static.53.0" = internal constant [16 x i8] c"\00\00\00\00\08\00\00\00\10\00\00\00\18\00\00\00", align 4
+@"static.53.0" = internal constant [16 x i8] c"\00\00\00\00\08\00\00\00\10\00\00\00\18\00\00\00", align 16
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

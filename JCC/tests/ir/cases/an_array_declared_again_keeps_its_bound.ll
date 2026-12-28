@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?size_a@@3HA" = dso_local global i32 12, align 4
 
-@"?c@@3PAHA" = dso_local global [5 x i32] zeroinitializer, align 4
+@"?c@@3PAHA" = dso_local global [5 x i32] zeroinitializer, align 16
 
 @"?size_c@@3HA" = dso_local global i32 20, align 4
 
@@ -13,11 +13,11 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?size_g@@3HA" = dso_local global i32 8, align 4
 
-@"?q@@3PANA" = dso_local global [24 x i8] zeroinitializer, align 8
+@"?q@@3PANA" = dso_local global [24 x i8] zeroinitializer, align 16
 
 @"?a@@3PAHA" = dso_local global [3 x i32] zeroinitializer, align 4
 
-@"?d@n@@3PAHA" = dso_local global [6 x i32] zeroinitializer, align 4
+@"?d@n@@3PAHA" = dso_local global [6 x i32] zeroinitializer, align 16
 
 define dso_local i32 @"?each@@YAHXZ"() {
 L0:

@@ -251,7 +251,7 @@ $"??$plain@UA@a@@@@YAHUA@a@@@Z" = comdat any
 
 $"?t@?1???$ref@U?$Fr@H@a@@@@YAAEAU?$Fr@H@a@@XZ@4PAU12@A" = comdat any
 
-@"?t@?1???$ref@U?$Fr@H@a@@@@YAAEAU?$Fr@H@a@@XZ@4PAU12@A" = linkonce_odr dso_local global [32 x i8] zeroinitializer, comdat, align 4
+@"?t@?1???$ref@U?$Fr@H@a@@@@YAAEAU?$Fr@H@a@@XZ@4PAU12@A" = linkonce_odr dso_local global [32 x i8] zeroinitializer, comdat, align 16
 
 $"?t@?1???$ref@UA@a@@@@YAAEAUA@a@@XZ@4PAU12@A" = comdat any
 

@@ -73,5 +73,5 @@ L3:
   ret i32 %t7
 }
 
-@"static.13.0" = internal constant <{ ptr, ptr, ptr }> <{ ptr blockaddress(@"dispatch", %L1), ptr blockaddress(@"dispatch", %L2), ptr blockaddress(@"dispatch", %L3) }>, align 8
+@"static.13.0" = internal constant <{ ptr, ptr, ptr }> <{ ptr blockaddress(@"dispatch", %L1), ptr blockaddress(@"dispatch", %L2), ptr blockaddress(@"dispatch", %L3) }>, align 16
 

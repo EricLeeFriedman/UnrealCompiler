@@ -19,7 +19,7 @@ L0:
 
 @"?l@@3UL@@A" = dso_local global <{ ptr, ptr, [8 x i8] }> <{ ptr @"?$RT1@l@@3UL@@A", ptr getelementptr (i8, ptr @"?$RT1@l@@3UL@@A", i64 12), [8 x i8] c"\01\00\00\00\00\00\00\00" }>, align 8
 
-@"?ls@@3PAUL@@A" = dso_local global <{ ptr, ptr, [8 x i8], ptr, ptr, [8 x i8] }> <{ ptr @"?$RT1@ls@@3PAUL@@A", ptr getelementptr (i8, ptr @"?$RT1@ls@@3PAUL@@A", i64 4), [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"?$RT2@ls@@3PAUL@@A", ptr getelementptr (i8, ptr @"?$RT2@ls@@3PAUL@@A", i64 8), [8 x i8] c"\04\00\00\00\00\00\00\00" }>, align 8
+@"?ls@@3PAUL@@A" = dso_local global <{ ptr, ptr, [8 x i8], ptr, ptr, [8 x i8] }> <{ ptr @"?$RT1@ls@@3PAUL@@A", ptr getelementptr (i8, ptr @"?$RT1@ls@@3PAUL@@A", i64 4), [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"?$RT2@ls@@3PAUL@@A", ptr getelementptr (i8, ptr @"?$RT2@ls@@3PAUL@@A", i64 8), [8 x i8] c"\04\00\00\00\00\00\00\00" }>, align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

@@ -40,7 +40,7 @@ L0:
   ret void
 }
 
-@"?G@N@@3PAUHolder@@A" = internal global [32 x i8] zeroinitializer, align 8
+@"?G@N@@3PAUHolder@@A" = internal global [32 x i8] zeroinitializer, align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

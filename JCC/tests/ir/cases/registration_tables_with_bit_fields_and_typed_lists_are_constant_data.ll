@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?PropPointers@Z_Construct_UClass_UThing_Statics@@2QBQEBUFPropertyParamsBase@@B" = dso_local constant [1 x ptr] [ptr @"?NewProp_Count@Z_Construct_UClass_UThing_Statics@@2UFIntPropertyParams@@B"], align 8
 
-@"?DependentSingletons@Z_Construct_UClass_UThing_Statics@@2PAP6APEAUUClass@@W4ETypeConstructPhase@@@ZA" = dso_local global [2 x ptr] [ptr @"?Z_Construct_UClass_UBase@@YAPEAUUClass@@W4ETypeConstructPhase@@@Z", ptr @"?Z_Construct_UPackage@@YAPEAUUClass@@W4ETypeConstructPhase@@@Z"], align 8
+@"?DependentSingletons@Z_Construct_UClass_UThing_Statics@@2PAP6APEAUUClass@@W4ETypeConstructPhase@@@ZA" = dso_local global [2 x ptr] [ptr @"?Z_Construct_UClass_UBase@@YAPEAUUClass@@W4ETypeConstructPhase@@@Z", ptr @"?Z_Construct_UPackage@@YAPEAUUClass@@W4ETypeConstructPhase@@@Z"], align 16
 
 @"?ClassParams@Z_Construct_UClass_UThing_Statics@@2UFClassParams@@B" = dso_local constant <{ ptr, [8 x i8], ptr, ptr, [8 x i8], ptr, [24 x i8], ptr }> <{ ptr @"?Z_Construct_UClass_UThing@@YAPEAUUClass@@W4ETypeConstructPhase@@@Z", [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @"?StaticCppClassTypeInfo@Z_Construct_UClass_UThing_Statics@@2UFCppClassTypeInfoStatic@@B", ptr @"?DependentSingletons@Z_Construct_UClass_UThing_Statics@@2PAP6APEAUUClass@@W4ETypeConstructPhase@@@ZA", [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @"?PropPointers@Z_Construct_UClass_UThing_Statics@@2QBQEBUFPropertyParamsBase@@B", [24 x i8] c"\00\00\00\00\00\00\00\00\02\80\00\00\A0\00\08\00\02\00\00\00\00\00\00\00", ptr @"?Type_MetaData@Z_Construct_UClass_UThing_Statics@@2QBUFMetaDataPairParam@@B" }>, align 8
 
@@ -221,9 +221,9 @@ $"?StaticCppClassTypeInfo@Z_Construct_UClass_UThing_Statics@@2UFCppClassTypeInfo
 
 $"?Type_MetaData@Z_Construct_UClass_UThing_Statics@@2QBUFMetaDataPairParam@@B" = comdat any
 
-@"?Type_MetaData@Z_Construct_UClass_UThing_Statics@@2QBUFMetaDataPairParam@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @.str.1, ptr @.str.2, ptr @.str.3, ptr @.str.4 }>, comdat, align 8
+@"?Type_MetaData@Z_Construct_UClass_UThing_Statics@@2QBUFMetaDataPairParam@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @.str.1, ptr @.str.2, ptr @.str.3, ptr @.str.4 }>, comdat, align 16
 
 $"?ClassInfo@Z_CompiledInDeferFile_Statics@@2QBUFClassRegisterCompiledInInfo@@B" = comdat any
 
-@"?ClassInfo@Z_CompiledInDeferFile_Statics@@2QBUFClassRegisterCompiledInInfo@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr, [16 x i8] }> <{ ptr @"?Z_Construct_UClass_UThing@@YAPEAUUClass@@W4ETypeConstructPhase@@@Z", ptr @"?StaticClassOfThing@@YAPEAUUClass@@XZ", ptr @.str.5, ptr @"?Z_Registration_Info_UClass_UThing@@3U?$TRegistrationInfo@UUClass@@UFClassReloadVersionInfo@@@@A", [16 x i8] c"(\00\00\00\00\00\00\00\15[\19\A7\00\00\00\00" }>, comdat, align 8
+@"?ClassInfo@Z_CompiledInDeferFile_Statics@@2QBUFClassRegisterCompiledInInfo@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr, [16 x i8] }> <{ ptr @"?Z_Construct_UClass_UThing@@YAPEAUUClass@@W4ETypeConstructPhase@@@Z", ptr @"?StaticClassOfThing@@YAPEAUUClass@@XZ", ptr @.str.5, ptr @"?Z_Registration_Info_UClass_UThing@@3U?$TRegistrationInfo@UUClass@@UFClassReloadVersionInfo@@@@A", [16 x i8] c"(\00\00\00\00\00\00\00\15[\19\A7\00\00\00\00" }>, comdat, align 16
 

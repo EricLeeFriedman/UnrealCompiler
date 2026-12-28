@@ -3,7 +3,8 @@
 
 Members are numbers, pointers, strings, arrays of one and two dimensions, bit-fields, classes with constructors that say when they run, other
 such structs, anonymous unions and structs, and bases. The lists leave out braces, end early, name members (".a = 1") and give whole objects.
-Each program prints every member, and the order in which values are asked for and objects made and destroyed. The uses clang refuses are
+Each program prints every member, and the order in which values are asked for and objects made and destroyed. In half of them one value
+after another is thrown, which ends what was made so far. The uses clang refuses are
 taken out before the program is printed (clang++ on PATH is asked).
 """
 import random
@@ -14,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 PRE = '''extern "C" int printf(const char*, ...);
 inline void* operator new(decltype(sizeof(0)), void* p) noexcept { return p; }
-int next_value; int nx() { printf("n%d ", next_value + 1); return ++next_value; }
+int next_value, stop; int nx() { printf("n%d ", next_value + 1); if (++next_value == stop) throw next_value; return next_value; }
 struct Tr { int v; Tr(int x = 77) : v(x) { printf("+%d ", v); } Tr(const Tr& o) : v(o.v + 1000) { printf("c%d ", v); } ~Tr() { printf("-%d ", v); } };
 struct Two { int a, b; Two(int x, int y) : a(x), b(y) {} Two(const Two&) = default; };
 struct Ex { int v; explicit Ex(int x) : v(x) {} Ex() : v(55) {} };
@@ -232,6 +233,8 @@ class Program:
         for k in range(self.r.randint(3, 6)):
             self.struct(k)
         self.uses = [self.use(i) for i in range(12)]
+        if self.r.random() < .5:  # (each again and again, with the first, second, ... value asked for thrown)
+            self.uses = [(a, f'for (stop = 1; stop < 7; ++stop) try {{ next_value = 0; {b} }} catch (int) {{ printf("!\\n"); }}') for a, b in self.uses[:6]]
         return self
 
 

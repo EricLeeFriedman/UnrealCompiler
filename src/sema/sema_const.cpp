@@ -9572,7 +9572,7 @@ bool writes_through(Sema* s, QualType pt) {
 bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth);
 
 
-// Calls inside calls are as deep as the stack allows them, a megabyte of it, and five on Windows, where
+// Calls inside calls are as deep as the stack allows them, two and a half megabytes of it, and five on Windows, where
 // a thread has 160 (build.py's BIG_STACK) and a call takes 20 KB from our own optimizer: deep enough for a
 // function that calls itself once for each character of a string (Unreal's
 // GetTypeSubstr), and far from the end of a thread's stack.
@@ -9594,7 +9594,7 @@ enum : u64 { kEvalStackBytes = u64{10} << 20 };
 #elif defined(_WIN32)
 enum : u64 { kEvalStackBytes = u64{5} << 20 };
 #else
-enum : u64 { kEvalStackBytes = u64{1} << 20 };
+enum : u64 { kEvalStackBytes = u64{5} << 19 };
 #endif
 
 // Whether a call's result can be kept for the rest of the translation unit (Sema::const_calls):

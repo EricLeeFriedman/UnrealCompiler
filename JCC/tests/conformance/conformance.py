@@ -897,6 +897,8 @@ NOT_COUNTED = {
     "CodeGen/target-builtin-noerror.c": "includes a header of clang's own that Windows's folders do not have, written for Linux",
     "CodeGenCXX/unknown-anytype.cpp": "__unknown_anytype, a type for debuggers behind -funknown-anytype",
     "Misc/remap-file.c": "no C: -remap-file puts another file in its place",
+    "CodeGen/kcfi.c": "clang rejects it without -fsanitize=kcfi: it says #error itself",
+    "CodeGen/kcfi-normalize.c": "clang rejects it without -fsanitize=kcfi: it says #error itself",
 }
 
 # (What a RUN line asks for that we do not have: another language or target, Apple's blocks and clang's other
@@ -1123,7 +1125,7 @@ def run_accept_test(args, relative):
 
 # clang's codegen tests: valid code, compiled by clang to IR (no -verify, no `not`), for a target and options we support.
 VALID_DIRS = ("CodeGen", "CodeGenCXX", "CodeGenCoroutines", "Layout", "Headers", "Frontend", "Index", "Coverage", "CoverageMapping", "Profile", "AST", "ASTMerge", "Integration", "Analysis", "Misc", "Import", "PCH", "Refactor", "Rewriter", "Templight", "Tooling")
-VALID_UNSUPPORTED = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl|ir|assembler|c-header|c\+\+-header)|-fobjc|-fobjc-arc|-cl-std|-fopenmp|-fsycl|-fcuda|-fclangir|-ast-|-fmodules|-fmodule|-emit-pch|-emit-module|-triple\s+(?!x86_64|i[3-6]86)|-fsanitize|-fprofile|-fcoverage|-mllvm|-flto|-fpcc|-fno-delayed|-gen-pch|-include-pch|-fdump|-fcxx-modules|-std=c\+\+20.*-fmodules|-fblocks|-ffixed-point|-fexperimental|-fenable-matrix|-fvisibility-dllexport|-cc1as|-S\b.*-x\s*ir")
+VALID_UNSUPPORTED = re.compile(r"-x\s*(objective|cl|cuda|hip|hlsl|ir|assembler|c-header|c\+\+-header)|-fobjc|-fobjc-arc|-cl-std|-fopenmp|-fsycl|-fcuda|-fclangir|-fmodules|-fmodule|-emit-pch|-emit-module|-triple\s+(?!x86_64|i[3-6]86)|-fpcc|-fno-delayed|-gen-pch|-include-pch|-fcxx-modules|-std=c\+\+20.*-fmodules|-fblocks|-ffixed-point|-fexperimental|-fenable-matrix|-fvisibility-dllexport|-cc1as|-S\b.*-x\s*ir")
 VALID_SKIP_TEXT = re.compile(r"REQUIRES:\s*(?!x86-registered-target|asserts|clang-target-64-bits|linux|x86|system-linux|!system-windows)[^\n]*(arm|aarch64|riscv|ppc|powerpc|spirv|nvptx|amdgpu|wasm|mips|sparc|systemz|hexagon|loongarch|bpf|msp430|avr|xcore|lanai|webassembly|s390|objc|cuda|hip|opencl|hlsl|openmp)|UNSUPPORTED:\s*x86|XFAIL:\s*\*|REQUIRES:.*(aarch64|arm-registered|riscv|powerpc|systemz|nvptx|amdgpu|wasm|spirv|hexagon|mips)")
 
 
@@ -1160,7 +1162,7 @@ def run_valid_test(args, relative):
     if not runs:
         return "not-counted", "no %clang_cc1 RUN line"
     for r in runs:
-        m = VALID_UNSUPPORTED.search(r) or re.search(r"\s-(?:E(?=\s|$)|ast-dump|ast-print|dump-tokens|rewrite|analyze|fsyntax-only\s+-Xclang)", r)
+        m = VALID_UNSUPPORTED.search(r) or re.search(r"\s-(?:E(?=\s|$)|dump-tokens|rewrite)", r)
         if m:
             return "not-counted", "a language, target or mode we do not compile: " + " ".join(m.group(0).split())
     folder = tempfile.mkdtemp(prefix="uc-conf-")

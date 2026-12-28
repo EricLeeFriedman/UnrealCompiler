@@ -9641,8 +9641,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             if (other.scope != d.scope || x == decl) continue;
             // (A class or an enum of the same name, "struct stat" beside "stat()", is hidden by the function.)
             if (other.kind == DeclKind::Class || other.kind == DeclKind::Enum) continue;
-            // (A function declared in a block is seen from where it is declared on.)
-            if ((d.flags & kDeclLocal) && other.tok > p->nodes.data[node].tok) continue;
+            // (A function of a block or a namespace is seen from where it is declared on.)
+            if (other.tok > p->nodes.data[node].tok && ((d.flags & kDeclLocal) || p->scopes.data[d.scope].kind == ScopeKind::Namespace)) continue;
             // (A declaration through a typedef of the function's type, "static AesFunc F;", is
             // a variable to the parser: the same function.)
             bool same_kind = (other.kind == DeclKind::Function && !(other.flags & kDeclTemplated)) || (other.kind == DeclKind::Var && other.init == 0);
@@ -34938,7 +34938,7 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
             // (Of several by the name, an inline namespace's or a using-declaration's among them: the one of the pointer's type.)
             const QualType wanted = type_without_noexcept(s, canonical(s, pc.a) & ~kQualMask);
             u32 heads[kMostNamespaces] = {};
-            const u32 head_count = function_chains(s, declared, qualified_tok(fn_named), heads);
+            const u32 head_count = function_chains(s, declared, name_place(fn_named), heads);
             u32 matching = 0;
             u32 steps = 0;
             QualType only = 0;  // the type of all of them, where they have one: "(Fn*)f" takes a function of another type

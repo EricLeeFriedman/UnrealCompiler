@@ -1,0 +1,699 @@
+// A function's name used as a value, an argument, a template argument or an initializer, stands for the functions declared before it:
+// one declared further down is not among them, whether it would fit better or as well.
+
+namespace n0 {
+template <class R, class... A> int t(R (*)(A...)) { return sizeof...(A); }
+int f(int, char) { return 0; }
+int g() { return t(f); }
+int f(int) { return 1; }
+int run() { return g(); }
+}
+
+namespace n1 {
+int t(int (*p)(int)) { return p(1); } int t(int (*p)(char)) { return p(1) * 10; }
+int f(int) { return 3; }
+int g() { return t(f); }
+int f(char) { return 4; }
+int run() { return g(); }
+}
+
+namespace n2 {
+template <class T> int t(T (*p)(T)) { return sizeof(T); }
+int f(int) { return 0; }
+int g() { return t(f); }
+char f(char) { return 1; }
+int run() { return g(); }
+}
+
+namespace n3 {
+int f(int) { return 1; }
+auto p = f;
+int f(char) { return 2; }
+int run() { return p('a'); }
+}
+
+namespace n4 {
+int f(int) { return 1; }
+auto p = &f;
+int f(char) { return 2; } auto q = p;
+int run() { return q('a'); }
+}
+
+namespace n5 {
+int f(int) { return 1; } template <auto P> struct S { static int n() { return P(1); } };
+int g() { return S<f>::n(); }
+int f(char) { return 2; }
+int run() { return g(); }
+}
+
+namespace n6 {
+int f(long) { return 1; }
+int g() { return f(1); }
+int f(int) { return 2; }
+int run() { return g(); }
+}
+
+namespace n7 {
+int f(long) { return 1; }
+int g() { int (*p)(long) = f; return p(1) + sizeof(decltype(f(1))); }
+char f(int) { return 2; }
+int run() { return g(); }
+}
+
+namespace n8 {
+template <class F>
+int t(F f) { return f('a'); }
+int f(int) { return 1; }
+int g() { return t(f); }
+int f(char) { return 2; }
+int run() { return g(); }
+}
+
+namespace n9 {
+template <class F>
+int t(F&& f) { return f('a'); }
+int f(int) { return 1; }
+int g() { return t(f) + t(&f) * 10; }
+int f(char) { return 2; }
+int run() { return g(); }
+}
+
+namespace n10 {
+template <class F>
+int t(F f) { return f('a'); }
+namespace N { int f(int) { return 1; } }
+int g() { return t(N::f); }
+namespace N { int f(char) { return 2; } }
+int run() { return g(); }
+}
+
+namespace n11 {
+int f(int) { return 1; }
+int g() { auto l = [p = f](char c) { return p(c); }; return l('a'); }
+int f(char) { return 2; }
+int run() { return g(); }
+}
+
+namespace n12 {
+int f(int) { return 1; }
+int g() { auto p = true ? f : nullptr; return p('a'); }
+int f(char) { return 2; }
+int run() { return g(); }
+}
+
+namespace n13 {
+int f(int) { return 1; }
+int g() { return (*f)('a') + (&f)('a') * 10; }
+int f(char) { return 2; }
+int run() { return g(); }
+}
+
+namespace n14 {
+int f(int) { return 1; }
+using T = decltype(f);
+int f(char) { return 2; }
+int run() { return __is_same(T, int(int)); }
+}
+
+namespace n15 {
+int f(int) { return 1; }
+using T = decltype(&f);
+char f(char) { return 2; }
+int run() { return __is_same(T, int(*)(int)); }
+}
+
+namespace n16 {
+template <class F>
+int t(F f) { return f('a'); }
+int f(int) { return 1; }
+template <class T>
+int g(T) { return t(f); }
+int f(char) { return 2; }
+int run() { return g(1); }
+}
+
+namespace n17 {
+int f(int) { return 1; }
+auto& r = f;
+int f(char) { return 2; }
+int run() { return r('a'); }
+}
+
+namespace n18 {
+template <class T>
+int f(T) { return 1; } int t(int (*p)(int)) { return p(1); }
+int g() { return t(f); }
+int f(int) { return 2; }
+int run() { return g(); }
+}
+
+namespace n19 {
+template <class T>
+int f(T) { return 1; }
+int g() { int (*p)(int) = f;
+int (*q)(int) = &f; return p(1) + q(1) * 10; }
+int f(int) { return 2; }
+int run() { return g(); }
+}
+
+namespace n20 {
+int t(...) { return 9; } int t(int (*p)(char)) { return p(1); }
+int f(int) { return 3; }
+int g() { return t(f); }
+int f(char) { return 4; }
+int run() { return g(); }
+}
+
+namespace n21 {
+int f(int) { return 1; }
+bool b = f;
+int g() { return !f ? 3 : f == f; }
+int f(char) { return 2; }
+int run() { return g() + b; }
+}
+
+namespace n22 {
+template <class... F>
+int t(F... f) { return (f('a') + ...); }
+int f(int) { return 1; } int h(int) { return 10; }
+int g() { return t(f, h); }
+int f(char) { return 2; } int h(char) { return 20; }
+int run() { return g(); }
+}
+
+namespace n23 {
+int f(int);
+int g() { auto p = f; return p('a'); }
+int f(char) { return 2; }
+int f(int) { return 1; }
+int run() { return g(); }
+}
+
+namespace n24 {
+int f(int);
+int f(int);
+auto p = &f;
+int f(int) { return 1; }
+int f(char) { return 2; }
+int run() { return p('a'); }
+}
+
+namespace n25 {
+template <class T>
+int f(T);
+template <class F>
+int t(F f) { return f(1); }
+int g() { return t(f<int>); }
+template <class T>
+int f(T) { return 1; }
+int f(int) { return 2; }
+int run() { return g(); }
+}
+
+namespace n26 {
+template <class T>
+int f(T) { return 1; }
+template <class F>
+int t(F f) { return f(1); }
+int g() { return t(f<int>); }
+template <class T>
+int f(T, int = 0) { return 3; }
+int run() { return g(); }
+}
+
+namespace n27 {
+template <class T>
+int f(T) { return 1; } int t(int (*p)(int*)) { return p(nullptr); }
+int g() { return t(f); }
+template <class T>
+int f(T*) { return 3; }
+int run() { return g(); }
+}
+
+namespace n28 {
+template <class T>
+int f(T) { return 1; }
+int g() { int (*p)(int*) = &f; return p(nullptr); }
+template <class T>
+int f(T*) { return 3; }
+int run() { return g(); }
+}
+
+namespace n29 {
+template <class T>
+int f(T);
+int g() { int (*p)(int*) = &f; return p(nullptr); }
+template <class T>
+int f(T) { return 4; }
+int run() { return g(); }
+}
+
+namespace n30 {
+template <class T>
+int f(T); template <int (*P)(int)> int c() { return P(1); }
+int g() { return c<f>() + c<&f<int>>() * 10; }
+template <class T>
+int f(T) { return 4; }
+int f(int) { return 3; }
+int run() { return g(); }
+}
+
+namespace n31 {
+int f(int) { return 1; } template <int (*P)(int)> int c() { return P(1); }
+int g() { return c<f>() + c<&f>() * 10; }
+int f(char) { return 3; }
+int run() { return g(); }
+}
+
+namespace n32 {
+template <class T>
+int f(T) { return 1; } template <int (*P)(int)> int c() { return P(1); }
+int g() { return c<f>() + c<&f>() * 10; }
+int f(int) { return 3; }
+int run() { return g(); }
+}
+
+namespace n33 {
+template <auto P> int c() { return P('a'); }
+int f(int) { return 1; }
+int g() { return c<f>() + c<&f>() * 10 + c<(f)>() * 100; }
+int f(char) { return 3; }
+int run() { return g(); }
+}
+
+namespace n34 {
+template <auto P> struct S { };
+int f(int) { return 1; }
+S<f> s;
+int f(char) { return 3; }
+int run() { return __is_same(decltype(s), S<static_cast<int (*)(int)>(f)>); }
+}
+
+namespace n35 {
+namespace N { int f(int) { return 1; } } using namespace N;
+auto p = f;
+namespace N { int f(char) { return 2; } }
+int f(long) { return 3; }
+int run() { return p('a'); }
+}
+
+namespace n36 {
+namespace N { int f(int) { return 1; } }
+using N::f;
+auto p = f;
+int f(char) { return 2; }
+int run() { return p('a'); }
+}
+
+namespace n37 {
+namespace N { inline namespace A { int f(int) { return 1; } }
+auto p = f;
+int f(char) { return 2; } }
+int run() { return N::p('a'); }
+}
+
+namespace n38 {
+namespace N { int f(int) { return 1; } }
+int g() { using N::f;
+auto p = f; return p('a'); }
+namespace N { int f(char) { return 2; } }
+int run() { return g(); }
+}
+
+namespace n39 {
+struct C { static int m(int) { return 1; } int g() { auto p = static_cast<int (*)(char)>(m); return p(1); } static int m(char) { return 2; } };
+int run() { return C().g(); }
+}
+
+namespace n40 {
+int f(int) { return 1; }
+struct C { int (*q)(int) = f;
+int g() { auto p = f; return p('a') + q('a') * 10; } };
+int f(char) { return 2; }
+int run() { return C().g(); }
+}
+
+namespace n41 {
+int f(int) { return 1; }
+int g(int (*p)(int) = f) { return p('a'); }
+auto h = [] { return f; };
+int f(char) { return 2; }
+int run() { return g() + h()('a') * 10; }
+}
+
+namespace n42 {
+int f(int) { return 1; }
+auto h() { return f; }
+auto h2() { return &f; }
+int f(char) { return 2; }
+int run() { return h()('a') + h2()('a') * 10; }
+}
+
+namespace n43 {
+int f(int) { return 1; } struct A { int (*p)(int); };
+A a = {f};
+A b{&f};
+int (*c[])(int) = {f, &f};
+int f(char) { return 2; }
+int run() { return a.p('a') + b.p('a') * 10 + c[1]('a') * 100; }
+}
+
+namespace n44 {
+int f(int) { return 1; } struct W { template <class F> W(F p) : v(p('a')) { } int v; };
+W w(f);
+W x{&f};
+W y = f;
+int f(char) { return 2; }
+int run() { return w.v + x.v * 10 + y.v * 100; }
+}
+
+namespace n45 {
+int f(int) { return 1; }
+const void* v = (void*)f;
+const void* u = reinterpret_cast<void*>(&f);
+int f(char) { return 2; }
+int run() { return v == u && v == (void*)static_cast<int (*)(int)>(f); }
+}
+
+namespace n46 {
+int f(int) { return 1; }
+int f(char) { return 2; } template <class F> int t(int (*p)(F)) { return sizeof(F); } int t(long) { return 9; }
+int g() { int (*p)(char) = f; return p(1); }
+int f(long) { return 3; }
+int run() { return g(); }
+}
+
+namespace n47 {
+int f(int); template <auto P> struct S { };
+S<f> a;
+int f(int) { return 1; }
+S<f> b;
+int run() { return __is_same(decltype(a), decltype(b)); }
+}
+
+namespace n48 {
+int f(int); template <int (*P)(int)> struct S { };
+S<f> a;
+int f(int) { return 1; }
+S<f> b;
+int run() { return __is_same(decltype(a), decltype(b)); }
+}
+
+namespace n49 {
+int f(int); template <int (*P)(int)> struct S { };
+S<f> a;
+int f(char);
+int f(int) { return 1; }
+S<f> b;
+int run() { return __is_same(decltype(a), decltype(b)); }
+}
+
+namespace n50 {
+int f(int); template <int (*P)(int)> struct S { }; S<&f> a;
+int f(char);
+S<f> b;
+int f(int) { return 1; }
+S<f> c;
+int run() { return __is_same(decltype(a), decltype(b)) + __is_same(decltype(a), decltype(c)) * 2; }
+}
+
+namespace n51 {
+template <class T>
+int f(T); template <int (*P)(int)> struct S { }; S<&f> a;
+int f(char);
+S<f<int>> b;
+template <class T>
+int f(T) { return 1; }
+S<f> c;
+int run() { return __is_same(decltype(a), decltype(b)) + __is_same(decltype(a), decltype(c)) * 2; }
+}
+
+namespace n52 {
+template <class T>
+int f(T); template <int (*P)(int)> struct S { static int n() { return P(3); } };
+int g() { return S<&f>::n(); }
+int f(char);
+template <class T>
+int f(T) { return sizeof(T); }
+int h() { return S<f>::n(); }
+int run() { return g() + h() * 10; }
+}
+
+namespace n53 {
+int f(int); template <auto P> struct S { static int n() { return P(3); } };
+int g() { return S<&f>::n(); }
+int f(char);
+int f(int) { return 7; }
+int h() { return S<static_cast<int (*)(int)>(f)>::n(); }
+int run() { return g() + h() * 10; }
+}
+
+namespace n54 {
+int f(int); template <int (*P)(int)> int S() { static int k; return ++k; }
+int g() { return S<f>(); }
+int f(char);
+int f(int) { return 7; }
+int h() { return S<f>() + S<&f>() * 10; }
+int run() { return g() + h() * 10; }
+}
+
+namespace n55 {
+int f(int); template <int (&P)(int)> int S() { static int k; return ++k; }
+int g() { return S<f>(); }
+int f(char);
+int f(int) { return 7; }
+int h() { return S<f>() + S<(f)>() * 10; }
+int run() { return g() + h() * 10; }
+}
+
+namespace n56 {
+int f(int);
+constexpr auto p = f;
+constexpr auto q = &f;
+int f(char);
+int f(int) { return 7; }
+constexpr int (*r)(int) = f; static_assert(p == q && q == r);
+int run() { return (p == r) + p('a'); }
+}
+
+namespace n57 {
+int f(int);
+template <class T>
+int g(T) { constexpr auto p = f; return p(T(1)); }
+int f(char) { return 2; }
+int f(int) { return 7; }
+int run() { return g('a'); }
+}
+
+namespace n58 {
+int f(int);
+template <class T, int (*P)(T) = f> int g() { return P(1); }
+int f(char) { return 2; }
+int f(int) { return 7; }
+int run() { return g<int>(); }
+}
+
+namespace n59 {
+int f(int); struct A { template <class T> static int m(T) { return 3; } static int g(); static int m(int) { return 4; } }; int A::g() { int (*p)(int) = m; auto q = &A::m<int>; return p(1) + q(1) * 10; }
+int run() { return A::g(); }
+}
+
+namespace n60 {
+namespace N { int f(int) { return 1; } template <int (*P)(int)> int c() { return P('a'); } }
+int g() { return N::c<N::f>(); }
+namespace N { int f(char) { return 2; } }
+int run() { return g(); }
+}
+
+namespace n61 {
+template <class T>
+int f(T); template <int (*P)(int)> struct S { static int n() { return P(3); } };
+template <class T>
+int f(T) { return sizeof(T); }
+int h() { return S<f>::n(); }
+int run() { return h(); }
+}
+
+namespace n62 {
+template <class T>
+int f(T);
+int f(char); template <int (*P)(int)> struct S { static int n() { return P(3); } };
+template <class T>
+int f(T) { return sizeof(T); }
+int h() { return S<f>::n(); }
+int run() { return h(); }
+}
+
+namespace n63 {
+int f(char);
+template <class T>
+int f(T); template <int (*P)(int)> struct S { static int n() { return P(3); } };
+template <class T>
+int f(T) { return sizeof(T); }
+int h() { return S<f>::n(); }
+int run() { return h(); }
+}
+
+namespace n64 {
+int f(char); template <int (*P)(int)> struct S { static int n() { return P(3); } };
+template <class T>
+int f(T) { return sizeof(T); }
+int h() { return S<f>::n(); }
+int run() { return h(); }
+}
+
+namespace n65 {
+template <int (*P)(int)> struct S { static int n() { return P(3); } };
+template <class T>
+int f(T) { return sizeof(T); }
+int f(char);
+int h() { return S<f>::n(); }
+int run() { return h(); }
+}
+
+namespace n66 {
+template <int (*P)(int)> struct S { static int n() { return P(3); } };
+template <class T>
+int f(T) { return sizeof(T); }
+int f(char);
+int h() { return S<&f>::n(); }
+int run() { return h(); }
+}
+
+namespace n67 {
+template <int (*P)(int)> int S() { return P(3); }
+template <class T>
+int f(T) { return sizeof(T); }
+int f(char);
+int h() { return S<f>(); }
+int run() { return h(); }
+}
+
+namespace n68 {
+int f(int) { return 2; } template <auto P> struct S { static int n() { return P(3); } };
+int h() { return S<static_cast<int (*)(int)>(f)>::n(); }
+int run() { return h(); }
+}
+
+namespace n69 {
+int f(int) { return 2; }
+int f(char); template <int (*P)(int)> struct S { static int n() { return P(3); } };
+int h() { return S<static_cast<int (*)(int)>(f)>::n(); }
+int run() { return h(); }
+}
+
+namespace n70 {
+int f(int) { return 2; }
+int f(char); template <auto P> struct S { static int n() { return P(3); } };
+int h() { return S<static_cast<int (*)(int)>(f)>::n() + S<(int (*)(int))f>::n() * 10 + S<static_cast<int (*)(int)>(&f)>::n() * 100; }
+int run() { return h(); }
+}
+
+namespace n71 {
+template <class T>
+int f(T); template <int (*P)(int)> struct S { }; S<&f> a;
+S<f> b;
+S<f<int>> c; S<&f<int>> d;
+int run() { return __is_same(decltype(a), decltype(b)) + __is_same(decltype(a), decltype(c)) * 2 + __is_same(decltype(a), decltype(d)) * 4; }
+}
+
+namespace n72 {
+template <class T>
+int f(T); template <int (*P)(int)> struct S { }; S<&f> a;
+S<f> b;
+S<f<int>> c; S<&f<int>> d;
+template <class T>
+int f(T) { return 1; } S<&f> a1;
+S<f> b1;
+S<f<int>> c1; S<&f<int>> d1;
+int run() { return __is_same(decltype(a), decltype(b)) + __is_same(decltype(a), decltype(c)) * 2 + __is_same(decltype(a), decltype(d)) * 4 + __is_same(decltype(a), decltype(a1)) * 8 + __is_same(decltype(a), decltype(b1)) * 16 + __is_same(decltype(a), decltype(c1)) * 32 + __is_same(decltype(a), decltype(d1)) * 64; }
+}
+
+namespace n73 {
+template <class T>
+int f(T); template <auto P> struct S { };
+S<f<int>> c; S<&f<int>> d;
+template <class T>
+int f(T) { return 1; }
+S<f<int>> c1; S<&f<int>> d1;
+int run() { return __is_same(decltype(c), decltype(d)) * 4 + __is_same(decltype(c), decltype(c1)) * 32 + __is_same(decltype(c), decltype(d1)) * 64; }
+}
+
+int run() {
+  unsigned sum = 0;
+  sum = sum * 31 + n0::run();
+  sum = sum * 31 + n1::run();
+  sum = sum * 31 + n2::run();
+  sum = sum * 31 + n3::run();
+  sum = sum * 31 + n4::run();
+  sum = sum * 31 + n5::run();
+  sum = sum * 31 + n6::run();
+  sum = sum * 31 + n7::run();
+  sum = sum * 31 + n8::run();
+  sum = sum * 31 + n9::run();
+  sum = sum * 31 + n10::run();
+  sum = sum * 31 + n11::run();
+  sum = sum * 31 + n12::run();
+  sum = sum * 31 + n13::run();
+  sum = sum * 31 + n14::run();
+  sum = sum * 31 + n15::run();
+  sum = sum * 31 + n16::run();
+  sum = sum * 31 + n17::run();
+  sum = sum * 31 + n18::run();
+  sum = sum * 31 + n19::run();
+  sum = sum * 31 + n20::run();
+  sum = sum * 31 + n21::run();
+  sum = sum * 31 + n22::run();
+  sum = sum * 31 + n23::run();
+  sum = sum * 31 + n24::run();
+  sum = sum * 31 + n25::run();
+  sum = sum * 31 + n26::run();
+  sum = sum * 31 + n27::run();
+  sum = sum * 31 + n28::run();
+  sum = sum * 31 + n29::run();
+  sum = sum * 31 + n30::run();
+  sum = sum * 31 + n31::run();
+  sum = sum * 31 + n32::run();
+  sum = sum * 31 + n33::run();
+  sum = sum * 31 + n34::run();
+  sum = sum * 31 + n35::run();
+  sum = sum * 31 + n36::run();
+  sum = sum * 31 + n37::run();
+  sum = sum * 31 + n38::run();
+  sum = sum * 31 + n39::run();
+  sum = sum * 31 + n40::run();
+  sum = sum * 31 + n41::run();
+  sum = sum * 31 + n42::run();
+  sum = sum * 31 + n43::run();
+  sum = sum * 31 + n44::run();
+  sum = sum * 31 + n45::run();
+  sum = sum * 31 + n46::run();
+  sum = sum * 31 + n47::run();
+  sum = sum * 31 + n48::run();
+  sum = sum * 31 + n49::run();
+  sum = sum * 31 + n50::run();
+  sum = sum * 31 + n51::run();
+  sum = sum * 31 + n52::run();
+  sum = sum * 31 + n53::run();
+  sum = sum * 31 + n54::run();
+  sum = sum * 31 + n55::run();
+  sum = sum * 31 + n56::run();
+  sum = sum * 31 + n57::run();
+  sum = sum * 31 + n58::run();
+  sum = sum * 31 + n59::run();
+  sum = sum * 31 + n60::run();
+  sum = sum * 31 + n61::run();
+  sum = sum * 31 + n62::run();
+  sum = sum * 31 + n63::run();
+  sum = sum * 31 + n64::run();
+  sum = sum * 31 + n65::run();
+  sum = sum * 31 + n66::run();
+  sum = sum * 31 + n67::run();
+  sum = sum * 31 + n68::run();
+  sum = sum * 31 + n69::run();
+  sum = sum * 31 + n70::run();
+  sum = sum * 31 + n71::run();
+  sum = sum * 31 + n72::run();
+  sum = sum * 31 + n73::run();
+  return sum;
+}

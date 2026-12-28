@@ -7880,7 +7880,7 @@ u32 brought_function(const Parser* p, u32 decl) {
 
 bool brings_functions(const Parser* p, u32 decl) { return brought_function(p, decl) != 0; }
 
-u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads) {
+u32 function_chains(Sema* s, u32 decl, u32 place, u32* heads) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (decl == 0 || d.name == 0 || d.scope == 0) return 0;
@@ -7890,12 +7890,23 @@ u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads) {
     if (kind != ScopeKind::Namespace && kind != ScopeKind::Class && !in_block) return 0;
     u32 count = 0;
     if (kind == ScopeKind::Namespace) {
-        count = name_tok != 0 ? qualified_functions(s, name_tok, d.name, decl, heads) : 0;
+        count = place != 0 && !(place & kPlaceUnqualified) ? qualified_functions(s, place, d.name, decl, heads) : 0;
         if (count == 0) count = namespace_overload_heads(s, d.scope, d.name, heads, kMostNamespaces);
     }
     if (count == 0) {
         const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
         if (latest != nullptr && *latest != 0) heads[count++] = *latest;
+    }
+    if (place != 0 && kind != ScopeKind::Class) {
+        const u32 before = place & ~kPlaceUnqualified;
+        u32 kept = 0;
+        for (u32 i = 0; i < count; ++i) {
+            const u32 scope = p->decls.data[heads[i]].scope;
+            u32 x = heads[i];
+            while (x != 0 && (p->decls.data[x].tok >= before || p->decls.data[x].scope != scope)) x = p->decls.data[x].prev_named;
+            if (x != 0) heads[kept++] = x;
+        }
+        count = kept;
     }
     for (u32 i = 0; i < count; ++i) {
         const u32 scope = p->decls.data[heads[i]].scope;
@@ -7954,10 +7965,10 @@ u32 member_chains(Sema* s, u32 decl, u32 inst, u32* heads, u32* insts) {
     return count;
 }
 
-u32 named_chains(Sema* s, u32 decl, u32 inst, u32 name_tok, u32* heads, u32* insts) {
+u32 named_chains(Sema* s, u32 decl, u32 inst, u32 place, u32* heads, u32* insts) {
     const Parser* p = s->p;
     if (p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class) return member_chains(s, decl, inst, heads, insts);
-    const u32 count = function_chains(s, decl, name_tok, heads);
+    const u32 count = function_chains(s, decl, place, heads);
     for (u32 h = 0; h < count; ++h) insts[h] = inst;
     return count;
 }

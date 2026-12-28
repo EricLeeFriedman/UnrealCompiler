@@ -135,6 +135,8 @@ bool same_type_as_written(Sema* s, QualType a, QualType b, u32 depth);
 void templates_begin(Sema* s);
 // The first declaration of the template `decl` declares: what stands for the template.
 u32 template_key(Sema* s, u32 decl);
+// The newest declaration of function template `tmpl`, the one whose instances every use of its name as a value shares.
+u32 newest_declaration(Sema* s, u32 tmpl);
 // The operator a name of kNameOperatorTok stands for, as written after "operator": "+=", "[]"; nullptr
 // for one not followed.
 const char* operator_spelling(Tok tok);
@@ -328,20 +330,22 @@ Found lookup_super(Sema* s, Env env, u32 name, Entity* found, u32 cap, u32* coun
 // not among them.
 constexpr u32 kMostNamespaces = 32;
 u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out);
-// The chains of declarations that make up what a function's name stands for, `decl` what was found and `name_tok` the name's
-// token where it is qualified (else 0): a head for each scope, the ones using-declarations name among them. Walk a head by
-// prev_named, taking the declarations of its scope. How many, 0 where `decl` is no member of a namespace or a class.
+// The chains of declarations that make up what a function's name stands for, `decl` what was found and `place` where the
+// name is (see name_place): a head for each scope, the ones using-declarations name among them. Walk a head by prev_named, taking
+// the declarations of its scope. How many, 0 where `decl` is no member of a namespace or a class. Of a namespace only what is
+// declared before `place`, unless that is 0: a function's name used as a value is no call, and nothing declared after it is meant.
 // As function_chains of the class functions found as `decl` of instance `inst`: what the using-declarations there bring from bases too,
 // each with the instance of its class. 0 where that is not told.
 u32 member_chains(Sema* s, u32 decl, u32 inst, u32* heads, u32* insts);
-u32 named_chains(Sema* s, u32 decl, u32 inst, u32 name_tok, u32* heads, u32* insts);  // the one of the two that `decl` calls for
-u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads);
+u32 named_chains(Sema* s, u32 decl, u32 inst, u32 place, u32* heads, u32* insts);  // the one of the two that `decl` calls for
+u32 function_chains(Sema* s, u32 decl, u32 place, u32* heads);
 // The function or function template that `decl` names where it is a using-declaration of a namespace or a block, "using N::f;", perhaps
 // through another. 0 where it is anything else; brings_functions says whether there is one.
 u32 brought_function(const Parser* p, u32 decl);
 bool brings_functions(const Parser* p, u32 decl);
-// The name token of `n` where it is qualified, "A::f", else 0.
-inline u32 qualified_tok(const Node& n) { return n.kind != NodeKind::Member && n.extra != 0 && n.extra != n.tok ? n.tok : 0; }
+// Where the name of `n` is, for function_chains: its token, with kPlaceUnqualified where it is not qualified, "A::f". 0 for a member's, "x.f".
+constexpr u32 kPlaceUnqualified = 1u << 31;
+inline u32 name_place(const Node& n) { return n.kind == NodeKind::Member ? 0 : n.extra != 0 && n.extra != n.tok ? n.tok : n.tok | kPlaceUnqualified; }
 // Whether `decl` is a member of an explicit specialization of a class template, and the declaration `of` is not in that one.
 // The parser looks in every specialization of the template that a class inherits from, "struct D : A<char> { type x; };", so
 // that a name it found there may be another specialization's: it is to be looked up again in the bases as they are.
@@ -2012,7 +2016,7 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
 // Of the function templates named as function template `found` is (in instance `found_inst`),
 // the one instance whose function is of type `wanted`, the address given to a pointer to it.
 // (With `written`: "&f<short>", the arguments written, which functions that are no templates do not take.)
-bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 name_tok = 0, const TArg* written = nullptr, u32 written_count = 0);
+bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 place = 0, const TArg* written = nullptr, u32 written_count = 0);
 // (`wanted` may be a pointer to that type, which takes no non-static member function, or a pointer to a member, which takes no other.)
 // What it is for a parameter or a variable of type `type`, a pointer or a reference to a function; 0 for any other type.
 QualType function_wanted(Sema* s, QualType type);

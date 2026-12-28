@@ -8309,6 +8309,16 @@ u32 template_key(Sema* s, u32 decl) {
     return key;
 }
 
+u32 newest_declaration(Sema* s, u32 tmpl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[tmpl];
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && x != tmpl && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].kind == d.kind && p->decls.data[x].scope == d.scope && p->decls.data[x].target != 0 && function_template_again(s, x, tmpl)) return x;
+    }
+    return tmpl;
+}
+
 u32 template_of_class(Sema* s, u32 class_decl) {
     const Parser* p = s->p;
     u32 decl = class_decl;

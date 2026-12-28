@@ -43,3 +43,12 @@ auto c6 = &Of::x<int>;
 auto (&c7)(char) -> int = f;
 auto c8 = static_cast<int (*)(int)>(f);
 int (*c9)(char) = &f;
+
+// (One declared after the name is not among them.)
+int late(int);
+template <auto P> struct Holds { };
+auto d1 = late;
+auto d2{&late};
+Holds<late> d3;
+int late(char);
+auto d4 = late;  // error

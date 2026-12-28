@@ -209,6 +209,25 @@ TEST(pp_reports_errors_and_carries_on) {
     fixture_end(&f);
 }
 
+TEST(pp_warnings_are_told_unless_they_are_off) {
+    Fixture f = {};
+    fixture_begin(&f);
+    unit_begin(&f);
+    f.options.warnings = kPpWarnDirective | kPpWarnMacroRedefined;
+    unit_file(&f, "main.cpp",
+              "#warning not finished\n"
+              "#pragma clang diagnostic push\n#pragma clang diagnostic ignored \"-W#warnings\"\n#warning quiet\n#pragma clang diagnostic pop\n"
+              "#define M 1\n#define M 2\n"
+              "#pragma warning(push)\n#pragma warning(disable : 4996 4005)\n#define M 3\n#pragma warning(pop)\n#define M 4\n");
+    unit_run(&f);
+    CHECK_EQ(f.pp.error_count, 0);
+    REQUIRE(f.pp.warnings.count == 3);
+    CHECK(str_eq(f.pp.warnings[0].message, str_lit("not finished")) && f.pp.warnings[0].warning == kPpWarnDirective && f.pp.warnings[0].length == 7);
+    CHECK(str_eq(f.pp.warnings[1].message, str_lit("'M' macro redefined")) && f.pp.warnings[1].note + 12 == f.pp.warnings[1].loc);
+    CHECK(f.pp.warnings[2].warning == kPpWarnMacroRedefined && f.pp.warnings[2].note != 0);
+    fixture_end(&f);
+}
+
 TEST(pp_embed_gives_a_resources_bytes) {
     Fixture f = {};
     fixture_begin(&f);

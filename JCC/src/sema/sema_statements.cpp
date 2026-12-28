@@ -753,7 +753,7 @@ void check_delete(BugWalk* w, const Node& del) {
         }
         else if (past_type && kind != NodeKind::ParenInit && kind != NodeKind::InitList) array = true;
     }
-    if (array != (del.op == 1)) sema_report(s, del.tok, DiagSeverity::Warning, DiagCode::MismatchedNewDelete);
+    if (array != (del.op == 1)) sema_report_more(s, del.tok, DiagSeverity::Warning, DiagCode::MismatchedNewDelete, made.tok, Str{});
 }
 
 // The value of an integer literal; false if `node` is not one.
@@ -2517,7 +2517,7 @@ static void check_constructed_strings(BugWalk* w, QualType type, u32 value, u32 
 void check_listed_constructed(BugWalk* w, QualType type, u32 value, u32 first, bool direct) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || type == 0 || is_unresolved(s, type) || !any_list(p, first)) return;
+    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingDesignated | kMoreMissingBraces)) || type == 0 || is_unresolved(s, type) || !any_list(p, first)) return;
     const OverloadResult how = body_constructor(w->t, canonical(s, type) & ~kQualMask, value, direct);
     if (how.kind == Overload::Chosen && (how.implicit == kImplicitCopy || how.implicit == kImplicitMove)) {
         // ("S m; ... : m({1})": the list makes what is copied.)
@@ -2532,7 +2532,7 @@ void check_listed_initializer(BugWalk* w, u32 node) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
-    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces | kMoreWritableStrings)) || n.first == 0 || n.extra <= n.tok || n.extra >= p->toks.count) return;
+    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingDesignated | kMoreMissingBraces | kMoreWritableStrings)) || n.first == 0 || n.extra <= n.tok || n.extra >= p->toks.count) return;
     const bool braces = tok_is(s, n.extra, Tok::LBrace);
     if (!braces && (s->options.warnings_more & kMoreWritableStrings) && n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field) check_constructed_strings(w, decl_type(s, n.ref, 0), node, n.first, true);
     // (In parentheses, only a list among the arguments is one to look at.)
@@ -2552,7 +2552,7 @@ void check_listed_arguments(BugWalk* w, u32 node) {
     const u32 callee = p->nodes.data[node].first;
     u32 decl = 0;
     u32 inst = 0;
-    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || callee == 0) return;
+    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingDesignated | kMoreMissingBraces)) || callee == 0) return;
     bool listed = false;
     for (u32 arg = p->nodes.data[callee].next; arg != 0 && !listed; arg = p->nodes.data[arg].next) listed = p->nodes.data[arg].kind == NodeKind::InitList;
     if (!listed) return;
@@ -2671,11 +2671,25 @@ static void check_listed_bitfields(BugWalk* w, u32 list, QualType type, u32 dept
     }
 }
 
+// A list that ends before the member `field`, which its text names.
+void report_missing_member(Sema* s, u32 list, u32 field, DiagCode code) {
+    const Str name = strtab_get(&s->p->pp->session->idents, StrId{s->p->decls.data[field].name});
+    char text[128];  // plain-data-ok: the name between quotes
+    if (name.len + 2 > sizeof(text)) {
+        sema_report(s, closing_brace(s, list), DiagSeverity::Warning, code);
+        return;
+    }
+    text[0] = '\'';
+    std::memcpy(text + 1, name.data, name.len);
+    text[name.len + 1] = '\'';
+    sema_report_more(s, closing_brace(s, list), DiagSeverity::Warning, code, 0, Str{text, name.len + 2});
+}
+
 void check_listed(BugWalk* w, u32 list, QualType type) {
     Sema* s = w->s;
     const Parser* p = s->p;
     if ((s->options.warnings & (kWarnBitfieldConstant | kWarnSingleBitfieldConstant)) || (s->options.warnings_more & kMoreWritableStrings)) check_listed_bitfields(w, list, type, 0);
-    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingBraces)) || list == 0 || type == 0 || is_unresolved(s, type)) return;
+    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingDesignated | kMoreMissingBraces)) || list == 0 || type == 0 || is_unresolved(s, type)) return;
     const Node& n = p->nodes.data[list];
     if (n.kind != NodeKind::InitList || n.first == 0 || !written_here(p, n.tok)) return;
     const Type object = canonical_type(s, type);
@@ -2708,7 +2722,7 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
         check_listed_constructed(w, type, list, n.first, true);
         return;
     }
-    if (object.kind != TypeKind::Record || !(s->options.warnings_more & kMoreMissingFieldInitializers) || object.a == 0 || object.a >= p->decls.count || (p->decls.data[object.a].flags & kDeclUnion) || has_bases(s, object.a) || !class_is_aggregate(s, type)) return;
+    if (object.kind != TypeKind::Record || !(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingDesignated)) || object.a == 0 || object.a >= p->decls.count || (p->decls.data[object.a].flags & kDeclUnion) || has_bases(s, object.a) || !class_is_aggregate(s, type)) return;
     u32 field = p->decls.data[object.a].first_child;
     // ("{.a = 1}": every member that no name is given to, and that has no value of its own.)
     if (p->nodes.data[n.first].kind == NodeKind::Designator) {
@@ -2722,7 +2736,7 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
                 named = tok_at(s, p->nodes.data[item].tok).kind != Tok::Identifier || tok_at(s, p->nodes.data[item].tok).ident == d.name;
             }
             if (named) continue;
-            sema_report(s, closing_brace(s, list), DiagSeverity::Warning, DiagCode::MissingFieldInitializer);
+            if (s->options.warnings_more & kMoreMissingDesignated) report_missing_member(s, list, field, DiagCode::MissingDesignatedInitializer);
             return;
         }
         return;
@@ -2746,7 +2760,7 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
         if (member == 0 || is_unresolved(s, member)) return;
         const Type t = canonical_type(s, member);
         if (t.kind == TypeKind::Array && (t.flags & kTypeIncomplete)) continue;
-        sema_report(s, closing_brace(s, list), DiagSeverity::Warning, DiagCode::MissingFieldInitializer);
+        if (s->options.warnings_more & kMoreMissingFieldInitializers) report_missing_member(s, list, field, DiagCode::MissingFieldInitializer);
         return;
     }
 }
@@ -4375,7 +4389,7 @@ void check_hidden_virtual(Sema* s, u32 decl) {
     const Scope& home = p->scopes.data[d.scope];
     // (Said where it is declared in the class, not at a definition outside it.)
     if (home.kind != ScopeKind::Class || (home.flags & kScopeTemplated) || d.parent != home.owner || has_specifier(s, decl, Kw::static_)) return;
-    if (hides_virtual(s, home.owner, decl)) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::OverloadedVirtual);
+    if (const u32 hidden = hides_virtual(s, home.owner, decl)) sema_report_more(s, d.tok, DiagSeverity::Warning, DiagCode::OverloadedVirtual, p->decls.data[hidden].tok, Str{});
 }
 
 // "const int x;" of a variable: one that is const must be given a value, [dcl.init]/7, but for an object of a class that makes itself.

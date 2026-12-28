@@ -18,6 +18,7 @@
 #include "pp/os_files.h"
 #include "pp/pp.h"
 #include "sema/sema.h"
+#include "sema/sema_messages.h"
 #include "test.h"
 
 using namespace uct;
@@ -973,7 +974,11 @@ TEST(warning_flags_turn_warnings_on_and_off_in_order) {
     w = sema_apply_warning_flag(w, str_lit("-Wno-self-assign"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-range-loop-construct"));
     w = sema_apply_warning_flag(w, str_lit("-Wno-overloaded-virtual"));
-    CHECK_EQ(w, 0u);
+    CHECK_EQ(w & kWarnAll, 0u);
+    CHECK((w & kWarnReturnType) != 0);
+    w = sema_apply_warning_flag(w | kWarnDangling, str_lit("-Wno-all"));
+    CHECK_EQ(w, u64{kWarnDangling});
+    w = 0;
     w = sema_apply_warning_flag(w, str_lit("-Wunused"));
     CHECK((w & kWarnUnusedVariable) != 0);
     CHECK((w & kWarnDeprecatedDeclarations) == 0);
@@ -981,4 +986,32 @@ TEST(warning_flags_turn_warnings_on_and_off_in_order) {
     CHECK((w & kWarnDeprecatedDeclarations) != 0);
     w = sema_apply_warning_flag(w, str_lit("-Wno-deprecated-declarations"));
     CHECK((w & kWarnDeprecatedDeclarations) == 0);
+    // Of what "-Wall" is, "-Wno-all" leaves on what is no part of clang's group.
+    CHECK_EQ(sema_apply_more_warning_flag(kMoreClangDefault | kMoreMissingBraces, str_lit("-Wno-all")) & (kMoreMissingBraces | kMoreWarningDirective), u64{kMoreWarningDirective});
+}
+
+TEST(every_warning_a_flag_turns_off_has_that_flags_name) {
+    // What "[-W<name>]" after its text says (sema_messages.cpp, sema_warning_name): the way to turn it off.
+    for (u32 i = 1; i < 2048; ++i) {
+        const DiagCode code = static_cast<DiagCode>(i);
+        if ((sema_warning_bit(code) | sema_more_warning_bit(code)) == 0) continue;
+        if (sema_warning_name(code).len == 0) std::printf("DiagCode %u has no name: %s\n", i, sema_diag_text(code));
+        CHECK(sema_warning_name(code).len != 0);
+    }
+}
+
+TEST(warnings_are_errors_as_the_flags_say) {
+    WarningsAsErrors as = {};
+    char buffer[80] = {};
+    CHECK(!sema_warning_is_error(as, kWarnShadow, 0));
+    // "-Werror=x" turns x on too, and holds whatever "-Wno-error" says of all.
+    CHECK(str_eq(sema_apply_error_flag(&as, str_lit("-Werror=shadow"), buffer), str_lit("-Wshadow")));
+    sema_apply_error_flag(&as, str_lit("-Wno-error"), buffer);
+    CHECK(sema_warning_is_error(as, kWarnShadow, 0) && !sema_warning_is_error(as, kWarnFormat, 0));
+    sema_apply_error_flag(&as, str_lit("-Wno-error=missing-braces"), buffer);
+    sema_apply_error_flag(&as, str_lit("-Werror"), buffer);
+    CHECK(sema_warning_is_error(as, kWarnFormat, 0) && sema_warning_is_error(as, 0, kMoreWarningDirective));
+    CHECK(!sema_warning_is_error(as, 0, kMoreMissingBraces) && !sema_warning_is_error(as, 0, kMorePragmaMessage));
+    sema_apply_error_flag(&as, str_lit("-Wno-error=shadow"), buffer);
+    CHECK(!sema_warning_is_error(as, kWarnShadow, 0));
 }

@@ -561,6 +561,8 @@ bool template_args_invalid(Sema* s, u32 less, Env env);
 
 // Reports Parser::static_asserts[index] where it is false with the arguments of the instance `env` is in.
 void check_instance_assert(Sema* s, u32 index, Env env);
+// What the default arguments a call of instance `inst` of `fn` with `argc` arguments uses name must be there.
+void check_used_defaults(Sema* s, u32 fn, u32 inst, u32 argc);
 // The declaration and class instance a name node names, as a constant expression reads it.
 bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst);
 u32 init_capture_source(const Parser* p, u32 decl);

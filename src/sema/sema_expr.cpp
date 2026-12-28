@@ -18141,6 +18141,7 @@ static void check_incomplete_object(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Var && d.init != 0 && !p->lang_c && p->nodes.data[d.init].kind == NodeKind::Call && has_specifier(s, decl, Kw::auto_)) {
         Typer t = {};
         typer_begin(s, &t, decl);
+        t.judging = true;  // (what a "using namespace" of the block brings in is not found from here: no error for that)
         const Expr made = type_expr(&t, d.init, 0);
         const Type m = made.type != 0 && !is_unresolved(s, made.type) ? canonical_type(s, made.type) : Type{};
         if (!t.in_template && m.kind == TypeKind::Builtin && m.builtin == Builtin::Void) {

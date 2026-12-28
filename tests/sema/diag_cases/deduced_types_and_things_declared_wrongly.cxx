@@ -33,3 +33,17 @@ void throws_pointer(Never* p) { throw p; }              // error
 void throws_object(Never& p) { throw p; }               // error
 struct Known {};
 void throws_fine(Known* k, void* a) { if (k) throw k; throw a; }
+namespace literals { struct Text { const char* p; }; Text operator""_t(const char* p, unsigned long long); }
+template <class T> struct Two { T a, b; };
+template <class T> Two(T, T) -> Two<T>;
+template <class T> T same(T);
+void literals_of_a_block() {
+    {
+        using namespace literals;
+        Two a{"x"_t, "y"_t};
+        auto b = same(a);
+        auto c = same("z"_t);
+        (void)b;
+        (void)c;
+    }
+}

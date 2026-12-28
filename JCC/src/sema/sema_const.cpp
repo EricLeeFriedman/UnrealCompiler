@@ -15157,7 +15157,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             Value v = {};
             e->member_bits = 0;
             if (!(static_cast<Tok>(n.op) == Tok::Exclaim ? eval_condition(e, n.first, &v, depth + 1) : eval(e, n.first, &v, depth + 1))) return false;
-            if (static_cast<Tok>(n.op) == Tok::Star && null_pointer(e, n.first, v, depth)) return not_constant(e);
+            if (static_cast<Tok>(n.op) == Tok::Star && node != e->addressed && null_pointer(e, n.first, v, depth)) return not_constant(e);  // ("&*p" is p.)
             if (static_cast<Tok>(n.op) == Tok::Exclaim && is_record_value(s, v)) {
                 // ("!std::is_same<V, ESkip>()": of the bool its conversion function gives.)
                 bool truth = false;

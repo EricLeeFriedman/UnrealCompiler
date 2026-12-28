@@ -283,6 +283,7 @@ struct Declarator {
     ChildList params;     // parameters of every function part, to adopt
     bool has_name;
     bool is_function;     // the declared thing is a function
+    bool of_function;     // the declared type is a function type, of a name or not
     bool plain;           // the declared type is the specifier's type as it is
     bool is_pack;
     bool has_template_args;

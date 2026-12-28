@@ -1,0 +1,23 @@
+// A number made from a string's characters by __builtin_bit_cast of a local array, as a literal operator gives it (RPCS3's "PAGE_LCK"_u64): a template's
+// argument and a case's value.
+constexpr unsigned long long operator""_u64(const char* s, unsigned long long) { char buf[8]{s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]}; return __builtin_bit_cast(unsigned long long, buf); }
+constexpr unsigned lit(const char* s, unsigned long long) { char buf[4]{s[0], s[1], s[2], s[3]}; return __builtin_bit_cast(unsigned, buf); }
+constexpr unsigned operator""_u32(const char* s, unsigned long long n) { return lit(s, n); }
+template <unsigned long long Name, class... Sub> class perf_meter {
+    unsigned long long stamps[1 + sizeof...(Sub)];
+public:
+    perf_meter() noexcept { stamps[0] = Name; }
+    ~perf_meter() {}
+    unsigned long long name() const { return stamps[0]; }
+};
+int kind(unsigned v) {
+    switch (v) {
+        case "ps4\0"_u32: return 1;
+        case "psp2"_u32: return 2;
+        default: return 0;
+    }
+}
+int run() {
+    perf_meter<"PAGE_LCK"_u64> perf;
+    return (int)(perf.name() >> 32) % 100000 + kind(0x00347370) * 3 + kind(0x32707370) * 5;
+}

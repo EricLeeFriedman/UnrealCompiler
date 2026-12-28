@@ -1,0 +1,5 @@
+// "F open;" of "using F = int(int);" declares a member function, which takes no room in the class.
+using F = int(int); using P = int(*)(int); using R = int(&)(int);
+struct G { int a; F open; P p; short b; }; F ff; int ff(int x){return x+1;} int G::open(int y){return a+y;}
+static int gg(int x){return x*2;} R r=gg;
+int run(){ G g{1,ff,2}; return sizeof(G)+g.p(3)*100+g.b*1000+r(1); }

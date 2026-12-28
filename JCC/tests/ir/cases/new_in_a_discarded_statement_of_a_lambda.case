@@ -1,0 +1,38 @@
+// "new" in a statement that "if constexpr" leaves out, in a lambda in a template's instance: what it names is not looked for.
+inline void* operator new(decltype(sizeof 0), void* p) noexcept { return p; }
+struct Task { void (*run)(Task*); };
+template <class T> struct Result {
+    static constexpr bool empty = false;
+    T value;
+    T* place() { return &value; }
+};
+template <> struct Result<void> { static constexpr bool empty = true; };
+template <class F, class R> class Future : public Task, Result<R> {
+    F call;
+    using self = Future;
+public:
+    Future(F f) : call(f) {
+        run = +[](Task* task) {
+            const auto future = static_cast<self*>(task);
+            if constexpr (self::empty) {
+                future->call();
+            } else {
+                new (future->place()) decltype(auto)(future->call());
+            }
+        };
+    }
+    int answer() {
+        run(this);
+        if constexpr (self::empty) return 0;
+        else return this->value;
+    }
+};
+static int calls;
+static int one() { return ++calls * 5; }
+static void two() { calls += 10; }
+int run() {
+    Future<int (*)(), int> a(one);
+    Future<void (*)(), void> b(two);
+    const int r = a.answer() + b.answer();
+    return r * 100 + calls;
+}

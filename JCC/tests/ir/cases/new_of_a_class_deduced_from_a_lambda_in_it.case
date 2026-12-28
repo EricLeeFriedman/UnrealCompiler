@@ -1,0 +1,9 @@
+// "new named([x] {...})": the class holds the closure of the lambda written in the expression itself.
+template <class C> struct named { C c; named(C v) : c(v) {} int go() { return c(); } };
+struct base { virtual int go() = 0; virtual ~base() {} };
+template <class C> struct task : base { C c; int more; task(C v, int m) : c(v), more(m) {} int go() override { return c() + more; } };
+template <class T> base* make(T x) { return new task([x]() { return static_cast<int>(sizeof(x)) + 1; }, 5); }
+int f(int x) { auto* p = new named([x]() { return x; }); const int r = p->go(); delete p; return r; }
+int g(int x, long long y) { base* p = new task([x, y]() { return x + static_cast<int>(y); }, 7); const int r = p->go(); delete p; return r; }
+int h() { base* p = make(3LL); const int r = p->go(); delete p; return r; }
+int run() { return f(3) + g(40, 500) * 10 + h() * 100000; }

@@ -1,0 +1,46 @@
+// "Context::operator()()" in a member of a class derived from a lambda's closure (RPCS3's named threads), and
+// "x.operator()(n)" of an object of such a class, also with several such bases.
+template <typename Context>
+struct Thread : Context {
+    int n = 2;
+    int run() noexcept { return Context::operator()(n); }
+    int several() { return this->operator()(1) * 10 + (*this)(2) + Context::operator()(3); }
+    int later() {
+        auto call = [this] { return Context::operator()(4); };
+        return call();
+    }
+    int qualified(Thread& other) { return other.Context::operator()(5); }
+};
+template <typename F>
+Thread(F) -> Thread<F>;
+template <typename... Fs>
+struct Either : Fs... {
+    using Fs::operator()...;
+    int both() { return this->operator()(1) + this->operator()('a'); }
+};
+template <typename... Fs>
+Either(Fs...) -> Either<Fs...>;
+template <typename F>
+struct Outer : Thread<F> {
+    int up() { return Thread<F>::operator()(6); }
+};
+int run() {
+    int x = 1;
+    auto add = [&](int by) {
+        x += by;
+        return x;
+    };
+    Thread<decltype(add)> w{add};
+    int r = w.run();
+    r = r * 100 + w.several();
+    r = r * 100 + w.later();
+    r = r * 10 + w.qualified(w);
+    r = r + w.operator()(1);
+    Thread<decltype(add)>* p = &w;
+    r = r + p->operator()(1);
+    Either e{[](int v) { return v; }, [](char v) { return v * 2; }};
+    r = r + e.both() + e.operator()(3) + e.operator()('b');
+    auto twice = [](auto v) { return v * 2; };
+    Outer<decltype(twice)> o{{twice}};
+    return r * 7 + o.up() + o.run();
+}

@@ -19991,6 +19991,13 @@ void closure_into(Emit* e, u32 init, Str address, QualType type, bool part) {
         const Node& in = p->nodes.data[init];
         if ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit || in.kind == NodeKind::MemInit) && in.first == in.last) init = in.first;
     }
+    const Type closure = canonical_type(s, type);
+    if (init == 0 && closure.kind == TypeKind::Closure && tok_is(s, p->nodes.data[closure.a].tok, Tok::LSquare) && tok_is(s, p->nodes.data[closure.a].tok + 1, Tok::RSquare)) {
+        // (Of a lambda that captures nothing, "D d;" or ": d()" of a deleter's type: made from nothing, [expr.prim.lambda.closure]/14. The byte it has is 0.)
+        ensure_block(e);
+        putf(e->out, "  store i8 0, ptr %.*s, align 1\n", S(address));
+        return;
+    }
     if (init == 0) {
         fail(e, "a member that is a lambda's closure with no lambda");
         return;
@@ -20527,6 +20534,8 @@ void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualTyp
         const Node* in = fd.init != 0 ? &p->nodes.data[fd.init] : nullptr;
         bool direct = in != nullptr && (in->kind == NodeKind::ParenInit || in->kind == NodeKind::InitList);
         construct_into(e, field_type & ~kQualMask, fd.init, direct, address);
+    } else if (kind == TypeKind::Closure) {
+        closure_into(e, fd.init, address, field_type);
     } else if (kind == TypeKind::Array) {
         // ("char Name[4] = "foo"": the literal without braces, as "{"foo"}".)
         if (literal_for_array(e, fd.init, field_type) != 0) {

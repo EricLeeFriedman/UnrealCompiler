@@ -1,0 +1,21 @@
+// A deleter that is a lambda with no captures, made by ": d()" in the pair of a unique pointer (RPCS3's midi_ptr), and with no initializer.
+template <class T, class D> struct pair_ { D d; T v; template <class U> pair_(U u) : d(), v(u) {} pair_(int, T t) : v(t) {} pair_(char, T t) : d{}, v(t) {} };
+template <class T, class D> struct owner { pair_<T*, D> held; owner(T* t) : held(t) {} ~owner() { held.d(held.v); } };
+static int ended = 0;
+inline constexpr auto deleter = [](int* p) { ended += *p; };
+constexpr auto more = [](int x) { return x + 2; };
+struct plain { decltype(more) next; int n; };
+struct lists { decltype(more) next{}; int n = 3; };
+int run() {
+    int one = 1, two = 20, three = 300;
+    {
+        owner<int, const decltype(deleter)> a(&one);
+        pair_<int*, const decltype(deleter)> c('a', &three);
+        c.d(c.v);
+        pair_<int*, decltype(deleter)> b(0, &two);
+        b.d(b.v);
+    }
+    plain p{};
+    lists l;
+    return ended * 10 + p.next(1) + l.next(l.n);
+}

@@ -5943,6 +5943,19 @@ void leave(Emit* e) {
 
 // ---- expressions -----------------------------------------------------------------------------
 
+// The object a name of a tuple-like class stands for where "get<i>" gives a value: of the element's type, or what that refers to
+// ("const S&": the name is bound to the temporary).
+static QualType bound_temporary(Sema* s, const BindingOf& b) {
+    if (b.element == 0 || is_unresolved(s, b.element)) return 0;
+    return canonical(s, is_reference(s, b.element) ? canonical_type(s, b.element).a : b.element) & ~kQualMask;
+}
+
+// The object `object` as "get<i>" is given it: an rvalue unless the structured binding is an lvalue reference, [dcl.struct.bind]/4.
+static Val bound_object(Sema* s, const BindingOf& b, Val object) {
+    object.rvalue = canonical_type(s, b.whole_type).kind != TypeKind::LValueRef;
+    return object;
+}
+
 Val expr(Emit* e, u32 node);
 Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, bool arrow, const u32* arg_nodes, u32 arg_count, bool extra_zero, Str constructed);
 Val rvalue(Emit* e, u32 node, OperandWanted wanted = {});
@@ -26985,12 +26998,10 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type, bool w
     return reference_to(e, object, referred_type);
 }
 
-// "auto [x, y] = a;" of an array "a": its elements copied into `to`. False (and failed) if not
-// made.
-static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool direct) {
+// The array `from`, which the expression at `init` names or gives as `category` says, copied into `to`, an element at a time: "auto [x, y] = a;" and
+// "for (auto [x, y] : rows)". False (and failed) if not made.
+static bool array_copied(Emit* e, u32 init, const Val& from, u8 category, Str to, QualType type, bool direct) {
     Sema* s = e->s;
-    Val from = expr(e, init);
-    if (e->why != nullptr) return false;
     if (!from.is_lvalue || canonical(s, from.type) != canonical(s, type & ~kQualMask)) {
         fail(e, "a structured binding's copy of an array from something else");
         return false;
@@ -27028,7 +27039,7 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
             if (i != 0) made_part(e, to, each * (i - 1), element, Str{}, kPartObject);
             Str into = offset_address(e, to, each * i);
             Str out_of = offset_address(e, from.text, each * i);
-            e->moving = body_expr(&e->typer, init).category != kLvalue && !is_const_closure(s, given_element) && !is_const_closure(s, from.type);
+            e->moving = category != kLvalue && !is_const_closure(s, given_element) && !is_const_closure(s, from.type);
             copy_closure(e, into, out_of, element);
             e->moving = was;
         }
@@ -27038,7 +27049,7 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
         // (Each by the constructor its own initialization chooses, [dcl.struct.bind]/1: of "= a" none that is explicit.)
         Expr given = {};
         given.type = canonical(s, given_element) | qt_quals(canonical(s, from.type));
-        given.category = body_expr(&e->typer, init).category == kLvalue ? kLvalue : kXvalue;
+        given.category = category == kLvalue ? kLvalue : kXvalue;
         const OverloadResult made = resolve_constructor(s, element, &given, 1, !direct, false);
         // (One declared "= default" copies as an implicit one does: there may be no function to call.)
         const DeclSyntax* written = made.kind == Overload::Chosen && made.decl != 0 ? syntax_or_null(s, made.decl) : nullptr;
@@ -27074,6 +27085,12 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
     return true;
 }
 
+// "auto [x, y] = a;" of an array "a": its elements copied into `to`.
+static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool direct) {
+    const Val from = expr(e, init);
+    return e->why == nullptr && array_copied(e, init, from, body_expr(&e->typer, init).category, to, type, direct);
+}
+
 // Where the name `b` describes is, in its object `object`: an element, a member, or what
 // "get<i>" refers to.
 static Str binding_address(Emit* e, const BindingOf& b, const Val& object, u32 node) {
@@ -27104,7 +27121,8 @@ static Str binding_address(Emit* e, const BindingOf& b, const Val& object, u32 n
             break;
         }
         case kBindTuple: {
-            Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, Str{});
+            const Val given = bound_object(s, b, object);
+            Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &given, 1, Str{});
             if (e->why != nullptr) return Str{};
             if (!got.is_lvalue) {
                 fail(e, "a structured binding to what get gives by value");
@@ -27189,7 +27207,7 @@ static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
         if (b.got.category != kPrvalue) {
             address = binding_address(e, b, object, node);
         } else {
-            QualType element = b.element != 0 ? canonical(s, b.element) & ~kQualMask : 0;
+            QualType element = bound_temporary(s, b);
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
@@ -27201,7 +27219,8 @@ static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
             u64 type_at = arena_pos(e->scratch);
             putf(e->scratch, "[%llu x i8] zeroinitializer%c", static_cast<unsigned long long>(size), 0);
             address = global("rt", index, reinterpret_cast<const char*>(e->scratch->base) + type_at, align);
-            Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, record ? address : Str{});
+            const Val given = bound_object(s, b, object);
+            Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &given, 1, record ? address : Str{});
             if (e->why != nullptr) return;
             if (!record) store(e, convert(e, got, element, false), address);
             flush_temps(e);
@@ -27237,14 +27256,15 @@ static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
 // The temporary what "get<i>" gives by value is in, [dcl.struct.bind]/4: ended with the scope.
 static Str binding_value(Emit* e, const BindingOf& b, const Val& object, u32 node) {
     Sema* s = e->s;
-    QualType held = canonical(s, b.element) & ~kQualMask;
+    const QualType held = bound_temporary(s, b);
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
-    if (b.element == 0 || !sema_size_align(s, held, &size, &align, &why) || size == 0 || size > 0xFFFFFFFFull) {
+    if (held == 0 || !sema_size_align(s, held, &size, &align, &why) || size == 0 || size > 0xFFFFFFFFull) {
         fail(e, "a structured binding to what get gives by value of this type");
         return Str{};
     }
+    const Val given = bound_object(s, b, object);
     Str slot = temp_slot(e, static_cast<u32>(size), align);
     if (e->why != nullptr) return Str{};
     if (canonical_type(s, held).kind == TypeKind::Record) {
@@ -27252,9 +27272,9 @@ static Str binding_value(Emit* e, const BindingOf& b, const Val& object, u32 nod
             fail(e, "a structured binding to what get gives by value of this type");
             return Str{};
         }
-        call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, slot);
+        call_given(e, node, b.get_fn, b.get_inst, b.got.type, &given, 1, slot);
     } else {
-        Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, Str{});
+        Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &given, 1, Str{});
         if (e->why != nullptr) return Str{};
         store(e, convert(e, got, held, false), slot);
     }
@@ -27988,6 +28008,11 @@ void range_for_statement(Emit* e, u32 node) {
                 }
                 push_clean(e, slot, held & ~kQualMask);
             }
+        } else if (canonical_type(s, held).kind == TypeKind::Array) {
+            // ("for (auto [x, y] : rows)" of an array of arrays: a copy of the row.)
+            if (!array_copied(e, node, element, rf.element.category, slot, held, false)) return;
+            flush_temps(e);
+            push_clean(e, slot, held & ~kQualMask);
         } else if (canonical_type(s, held).kind == TypeKind::Closure) {
             // ("for (F g : fs)": the closure copied, or moved from where "*it" gives an xvalue.)
             if (!element.is_lvalue || canonical(s, element.type & ~kQualMask) != canonical(s, held & ~kQualMask)) {
@@ -34919,7 +34944,7 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
         }
         object.scalar = scalar_of(s, object.type);
         Str bound = {};
-        QualType held = b.element != 0 ? canonical(s, b.element) & ~kQualMask : 0;
+        QualType held = bound_temporary(s, b);
         const bool by_value = b.got.category == kPrvalue;
         const bool record = by_value && held != 0 && canonical_type(s, held).kind == TypeKind::Record;
         if (by_value) {
@@ -34936,7 +34961,8 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
             }
         }
         if (e->why == nullptr) {
-            Val got = call_given(e, d.init, b.get_fn, b.get_inst, b.got.type, &object, 1, record ? temporary : Str{});
+            const Val given = bound_object(s, b, object);
+            Val got = call_given(e, d.init, b.get_fn, b.get_inst, b.got.type, &given, 1, record ? temporary : Str{});
             if (e->why == nullptr && !by_value) {
                 if (!got.is_lvalue) fail(e, "a structured binding outside a function to what get gives by value of this type");
                 if (e->why == nullptr) bound = with_address(e, got).text;

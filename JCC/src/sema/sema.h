@@ -1387,6 +1387,8 @@ void sema_print_type(Sema* s, QualType t, Arena* out);
 // "bool", trailing default template arguments left out. Into out[0, cap), as
 // sema_print_type_to.
 u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap);
+// Room for a type in the name of a function: a task with 18 parameters of class templates is over a thousand characters.
+constexpr u32 kPrintedType = 8192;
 // The same as it is in the name of a function that converts to it, "operator Y": a class by its name alone, no "N::" and no arguments.
 u32 sema_print_converted_to(Sema* s, QualType t, char* out, u32 cap);
 // The same into out[0, cap): how many characters, cap if it did not fit. (For a caller whose

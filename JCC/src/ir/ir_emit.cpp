@@ -31136,13 +31136,20 @@ static bool is_local_constant(Emit* e, u32 decl) {
     return (kind == kInt || kind == kBool) && local_number(e, decl, &known);
 }
 
+// Whether the name `n`, in the lambda at `lambda`, is of such a constant of a function around that lambda. (One declared in it is not
+// captured, and its type cannot be asked for from outside: what it is made of may be const in the lambda alone.)
+static bool names_outer_constant(Emit* e, u32 lambda, const Node& n) {
+    const Parser* p = e->s->p;
+    return n.ref != 0 && (p->decls.data[n.ref].flags & kDeclLocal) && p->decls.data[n.ref].tok < p->nodes.data[lambda].tok && is_local_constant(e, n.ref);
+}
+
 // Whether the expression at `node` may be the object of a constant number of the function around the lambda at `lambda`.
 static bool may_name_constant(Emit* e, u32 lambda, u32 node, u32 depth) {
     const Parser* p = e->s->p;
     if (node == 0 || depth > kTreeDepth) return false;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Name) {
-        return n.ref != 0 && (p->decls.data[n.ref].flags & kDeclLocal) && p->decls.data[n.ref].tok < p->nodes.data[lambda].tok && is_local_constant(e, n.ref);
+        return names_outer_constant(e, lambda, n);
     }
     if (n.kind == NodeKind::Paren) return may_name_constant(e, lambda, n.first, depth + 1);
     if (n.kind == NodeKind::Comma) return may_name_constant(e, lambda, n.last, depth + 1);
@@ -31182,7 +31189,7 @@ static void capture_places(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) 
     if (node == 0 || depth > kTreeDepth) return;
     const Node& n = p->nodes.data[node];
     // (What is no constant is captured when it is come to: copies are made in the order they are named in.)
-    if (n.kind == NodeKind::Name && n.ref != 0 && is_local_constant(e, n.ref)) {
+    if (n.kind == NodeKind::Name && names_outer_constant(e, lambda, n)) {
         e->capture_named = n.tok;
         capture_decl(e, lambda, n.ref, first, depth, true);
     }
@@ -31538,6 +31545,24 @@ static void capture_bounds(Emit* e, u32 lambda, QualType type, u32 first, u32 de
     }
 }
 
+// The branch of the "if constexpr" at `node`, in the body of the lambda at `lambda`, that its condition discards, or 0. What it names is not
+// captured, and may not even have types here. (Where the condition depends on the parameters of that lambda or of one inside it, neither is
+// discarded yet where clang decides what is captured.)
+static u32 discarded_branch(Emit* e, u32 lambda, u32 node) {
+    const Parser* p = e->s->p;
+    const Node& n = p->nodes.data[node];
+    const u32 condition = (n.reserved & 1) ? p->nodes.data[n.first].next : n.first;
+    if (condition == 0 || scanned_depends(e, lambda, first_token(p, condition, 0), 0)) return 0;
+    u32 taken = 0;
+    u32 init = 0;
+    const u32 outside = typed_inside_begin(e, lambda);
+    const bool decided = e->why == nullptr && decided_branch(e, node, &taken, &init);
+    e->typer.lambda_count = outside;
+    if (!decided) return 0;
+    const u32 then = p->nodes.data[condition].next;
+    return then != taken ? then : p->nodes.data[then].next;
+}
+
 void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -31698,7 +31723,9 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         }
     }
     const bool inside = n.kind == NodeKind::Lambda;
+    const u32 discarded = n.kind == NodeKind::If && n.op == 1 ? discarded_branch(e, lambda, node) : 0;
     for (u32 child = n.first; child != 0 && e->why == nullptr; child = p->nodes.data[child].next) {
+        if (child == discarded) continue;
         const bool body = inside && child == n.last;
         if (body && e->scanned_count == kMaxLambdaDepth) {
             fail(e, "lambdas nested this deep");

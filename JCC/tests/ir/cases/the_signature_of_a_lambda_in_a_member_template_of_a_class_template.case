@@ -1,0 +1,71 @@
+// the_signature_of_a_lambda_in_a_member_template_of_a_class_template: __PRETTY_FUNCTION__ there names the class's instance and lists
+// the class's arguments, not the member template's; and a generic lambda's other parameters are written with the class's arguments.
+template <class T, int d> struct Box {};
+int hash = 7;
+void use(const char* text) {
+    for (; *text != 0; ++text) hash = (hash * 31 + *text) & 0xFFFFFF;
+}
+template <class T, int d> struct Volume {
+    template <class P> void one(P, T) {
+        auto c = [](Box<T, d>&, bool) -> T {
+            use(__PRETTY_FUNCTION__);
+            return T();
+        };
+        Box<T, d> b;
+        c(b, true);
+    }
+    template <class P> static P of_class(P* p) {
+        auto c = [p](P q) {
+            use(__PRETTY_FUNCTION__);
+            return q;
+        };
+        return c(*p);
+    }
+    template <class P> Volume(P) {
+        [] { use(__PRETTY_FUNCTION__); }();
+    }
+    template <class P> void nested(P) {
+        auto c = [](int) {
+            auto e = [](T) { use(__PRETTY_FUNCTION__); };
+            e(T());
+        };
+        c(1);
+    }
+    template <class P> void generic(P p) {
+        auto c = [](auto x, Box<T, d>, T*) { use(__PRETTY_FUNCTION__); };
+        c(p, Box<T, d>(), nullptr);
+    }
+    void in_a_generic_one() {
+        auto c = [](auto) {
+            auto e = [](T, Box<T, d>) { use(__PRETTY_FUNCTION__); };
+            e(T(), Box<T, d>());
+        };
+        c(2L);
+    }
+    template <class P> void outside(P);
+    template <int n> void number() {
+        [](T) { use(__PRETTY_FUNCTION__); }(T());
+    }
+    struct Inner {
+        template <class P> void deep(P) {
+            [] { use(__PRETTY_FUNCTION__); }();
+        }
+    };
+};
+template <class T, int d> template <class P> void Volume<T, d>::outside(P) {
+    [](P, T) { use(__PRETTY_FUNCTION__); }(P(), T());
+}
+int run() {
+    Volume<double, 3> v(1);
+    v.one(1, 2.0);
+    int i = 0;
+    v.of_class(&i);
+    v.nested('c');
+    v.generic(2L);
+    v.in_a_generic_one();
+    v.outside(1);
+    v.number<4>();
+    Volume<double, 3>::Inner in;
+    in.deep(1);
+    return hash;
+}

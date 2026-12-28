@@ -341,8 +341,6 @@ None of these occurred in the 72 compiles.
 - **`/##/`**: pasting two slashes makes a comment in Microsoft mode, which swallows the rest
   of the line. We leave the two tokens.
 - **`__TIMESTAMP__`** is a fixed string, not the file's modification time.
-- **`#line` history.** Only the most recent `#line` of a file is kept, so a location before it
-  reports the line the latest one implies. Nothing asks about such a location yet.
 - **`__is_identifier(x)`** and the other feature questions for a name outside the generated
   table answer 0.
 - **Messages.** The wording of errors is ours, `#warning` is not reported, and of the preprocessor's
@@ -1128,11 +1126,13 @@ code)` adds a `SemaDiag` (token, severity, `DiagCode`) to `Sema::diags`, once fo
 code, at most 256 errors and as many warnings. The list is empty, and costs nothing, unless something is reported. The text
 of a code is our own wording (`sema_diag_text`); the conformance harness compares lines and
 severity, not wording. Where sema cannot tell, it says nothing: a type that depends on a template
-parameter and a template pattern that was never instantiated are not reported, and a name that
+parameter is not reported, a template pattern that was never instantiated only for what is wrong whatever its
+arguments are (a member defined outside that matches none declared, say), and a name that
 does not resolve is reported (as an undeclared identifier or an unknown type name) only when no
 declaration anywhere in the translation unit has that name, so no scope, base class or namespace
 could supply it. A translation unit that is or imports a C++20 module is not judged for such
 names, since what a module exports is not read.
+An error in what a macro writes is placed where the macro is used, as clang places it.
 
 `jcc-frontend --check` types every expression of every body, as `--types` does, and prints sema's diagnostics after the
 parser's as `error <file>(<line>): <text>` (or `warning`). They are counted in the `errors` figure
@@ -1180,17 +1180,25 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `out << a == b`; `-Wreorder-init-list` (designators out of the class's order); `-Wpointer-bool-conversion` and
   `-Wundefined-bool-conversion` (`&x`, a function, an array or `this` taken as true or false); `-Wfor-loop-analysis` (a condition
   nothing in the loop changes, a variable stepped in the header and again at the end of the body).
-- Also not in templates: `-Wconstant-conversion` and `-Wliteral-conversion` (a constant that does not fit where it goes),
-  `-Wconstant-logical-operand`, `-Wself-assign-overloaded`,
+- Also not in templates: `-Wconstant-logical-operand`, `-Wself-assign-overloaded`,
   `-Wshadow-field-in-constructor-modified` (with `-Wshadow`) and `-Wexceptions` (a handler after its base's, a `throw`
   out of a `noexcept` function).
 - Also not in templates: `-Wunknown-attributes` (in `[[ ]]`) and `-Wcall-to-pure-virtual-from-ctor-dtor`.
-- In the instances of a source file's function templates too: `-Wint-to-pointer-cast` and `-Wpointer-to-int-cast`,
+- In the instances of a source file's function templates too: `-Wconstant-conversion` and `-Wliteral-conversion` (a constant
+  that does not fit where it goes), `-Wimplicit-const-int-float-conversion` (`float f = 2147483647;`),
+  `-Wunevaluated-expression` (`sizeof(x++)`), `-Wint-to-pointer-cast` and `-Wpointer-to-int-cast`,
   `-Wnull-dereference`, `-Wunsequenced` (the two sides of an operator), `-Wxor-used-as-pow`, `-Wshift-count-negative`,
   `-Wmemset-transposed-args`, `-Wabsolute-value`, `-Wmissing-field-initializers` and `-Wmissing-braces`.
 - **Declarations**: `-Wvexing-parse` (`T x();` in a function, which declares a function), `-Wdefaulted-function-deleted`
   (`= default` of a copy, move or constructor that a member or base makes deleted), both on with no flag, and
-  `-Wmismatched-tags` (`class X` of what is elsewhere `struct X`; in `-Wall`).
+  `-Wmismatched-tags` (`class X` of what is elsewhere `struct X`; in `-Wall`). Also on with no flag:
+  `-Wmicrosoft-extra-qualification` (`void C::f();` in `C` itself), `-Wmissing-declarations` (`int;`),
+  `-Wextern-initializer` (`extern int x = 1;`), `-Wmain` (a variable named `main`, or `return true;` from it),
+  `-Winline-namespace-reopened-noninline`, `-Wmicrosoft-unqualified-friend` (`friend class B;` of a `B` in a namespace
+  outside), `-Wdllexport-explicit-instantiation-decl`, `-Wuser-defined-literals` (a suffix without `_`) and
+  `-Wexplicit-specialization-storage-class` (`template <> static void f<int>()`).
+- On with no flag, not in templates: `-Wdeprecated-volatile` (`++v` of a volatile, a volatile parameter or result) and
+  `-Wbitwise-instead-of-logical` (`f() | g()` of two truth values).
 - Pointers and references to temporaries: `-Wdangling` (on with no flag; an error in Unreal's newest build settings) for
   a pointer or reference left pointing into a temporary: its array member, or what a member function marked
   `[[clang::lifetimebound]]` gives of it (as `*FString`), a pointer made with `new` or captured by a lambda that is kept, what a `[[clang::lifetimebound]]` parameter of a function or constructor keeps (a string view made of a temporary string), what `return` gives of a local through them, and what
@@ -1232,8 +1240,9 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 - **`-Wformat`**: a printf-family call (or a function declared `format(printf, n, m)`) whose
   literal format has more or fewer conversions than arguments, or an argument whose type does
   not fit its conversion; for scanf-family calls, the count and a non-pointer argument.
-- **`-Wignored-attributes`**: a function-only attribute (`leaf`, `noduplicate`, `returns_twice`,
-  `no_stack_protector`, `noinline`, `force_align_arg_pointer`, `malloc`) written on a variable.
+- **`-Wignored-attributes`**: an attribute on a kind of declaration it does nothing for: a function-only one (`leaf`,
+  `noduplicate`, `returns_twice`, `no_stack_protector`, `noinline`, `force_align_arg_pointer`, `malloc`) on a variable,
+  `[[nodiscard]]` of a function that returns nothing, and others.
   Part of `-Weverything` only; the clang-verify harness passes it, as clang has it on by default.
 - **`-Wunused-value`** (also under `-Wunused` and `-Weverything`): in C only, an expression
   statement made of names, literals and operators with no effect (`x + 1;`, `a ? : b;`,
@@ -2976,7 +2985,8 @@ for 256 and 512 bits), any other `__clang::__vector<element, count>`.
 
 The compiler's own functions (`builtin_expr`, `vector_builtin`). Semantic analysis gives a
 call of one its type and names no function for it; the generator writes what the function
-means. `__builtin_expect` is its first argument, `__builtin_is_constant_evaluated` is false,
+means. `__builtin_expect` is its first argument, `__builtin_is_constant_evaluated` is false
+(but true while the initializer of a `constexpr` variable, or of a `const` integer, is worked out as a constant),
 `__builtin_unreachable` and `__builtin_trap` end the block, and the bit counts and rotations
 are LLVM's intrinsics (`llvm.ctpop`, `llvm.ctlz`, `llvm.cttz`, `llvm.fshl`, `llvm.fshr`). The C library's
 math functions may be called by their `__builtin_` names with no declaration: `__builtin_floor`,

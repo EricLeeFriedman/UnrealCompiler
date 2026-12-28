@@ -549,7 +549,11 @@ TEST(ir_does_not_force_a_function_that_needs_avx_into_one_without_it) {
                       "bool same(bool has_avx, const wide* a, const wide* b) { return has_avx ? same_wide(a, b) : same_long((*a)[0], (*b)[0]); }\n"
                       "static __inline__ unsigned char __attribute__((__always_inline__, __target__(\"waitpkg\"))) _tpause(unsigned c, unsigned long long n) {\n"
                       "    return __builtin_ia32_tpause(c, (unsigned)(n >> 32), (unsigned)n); }\n"
-                      "void wait(unsigned c) { _tpause(1, c); }\n"));
+                      "void wait(unsigned c) { _tpause(1, c); }\n"
+                      "static __inline__ wide __attribute__((__always_inline__, __target__(\"avx2\"))) _and_wide(wide a, wide b) { return a & b; }\n"
+                      "static __inline__ void __attribute__((__always_inline__, __target__(\"avx\"))) _zero_upper() { __builtin_ia32_vzeroupper(); }\n"
+                      "void both(wide* a, const wide* b) { *a = _and_wide(*a, *b); }\n"
+                      "void leave(bool has_avx) { if (has_avx) _zero_upper(); }\n"));
     arena_reset(&f.out_arena);
     IrStats stats = {};
     IrOptions options = {};
@@ -558,6 +562,11 @@ TEST(ir_does_not_force_a_function_that_needs_avx_into_one_without_it) {
     CHECK(std::strstr(text, "same_wide@@YA_NPEBT__m256i@@0@Z\"(ptr %a0, ptr %a1) inlinehint   \"target-features\"=") != nullptr);
     CHECK(std::strstr(text, "same_long@@YA_N_J0@Z\"(i64 %a0, i64 %a1) alwaysinline") != nullptr);
     CHECK(std::strstr(text, "wait@@YAXI@Z\"(i32 %a0) \"target-features\"=") != nullptr);  // (what "_tpause" needs, which goes into it)
+    // (What takes vectors of 32 bytes has the header function's sets; what may run without them only calls it.)
+    const char* both = std::strstr(text, "@\"?both@@");
+    CHECK(both != nullptr && std::strstr(both, ",+avx2\" {") != nullptr && std::strstr(both, ",+avx2\" {") < std::strchr(both, '\n'));
+    const char* leave = std::strstr(text, "leave@@YAX_N@Z\"(i1 zeroext %a0) {");
+    CHECK(leave != nullptr && std::strstr(leave, "_zero_upper@@YAXXZ\"() noinline\n") != nullptr);
     fixture_end(&f);
 }
 

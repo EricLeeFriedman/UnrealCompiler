@@ -2650,6 +2650,21 @@ namespace {
 Expr type_expr(Typer* t, u32 node, u32 depth);
 static void forget_type(Typer* t, u32 node);
 static void keep_type(Typer* t, u32 node, Expr e);
+// The operand "tf", "&f" or "&C::m" of an operator, which names function templates or several functions and has no type of its own.
+struct NamedFunctions {
+    u32 node;      // the operand, and the name in it
+    u32 name;
+    u32 tmpl;      // the template, or 0 for the functions below
+    u32 count;
+    u32 fns[8];
+    u32 insts[8];
+    QualType pointers[8];
+    bool templates;  // the name is of function templates too, which the functions leave out
+};
+UC_ASSERT_PLAIN_DATA(NamedFunctions);
+
+static bool functions_as_operand(Typer* t, u32 node, NamedFunctions* found, Expr* out);
+static bool settle_argument_functions(Typer* t, const NamedFunctions& found, const Expr& arg, u32 fn, u32 inst, u32 at);
 static void type_chosen_function(Typer* t, u32 node, u32 name, u32 fn, u32 inst, QualType pointer);
 
 // The tokens of a declaration's declarator before its name: "&", "*", "&&" or nothing.
@@ -9873,6 +9888,9 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         u32 list_nodes[kMaxCallArgs] = {};
         bool any_list = false;
         u32 at = 0;
+        NamedFunctions sets[4] = {};
+        u32 sets_at[4] = {};
+        u32 set_count = 0;
         for (u32 arg = p->nodes.data[callee].next; arg != 0; arg = p->nodes.data[arg].next) {
             if (p->nodes.data[arg].kind == NodeKind::InitList && !t->in_template && at < kMaxCallArgs) {
                 // "f({a, b})": the list has no type; the operator() chosen says what it makes.
@@ -9880,6 +9898,12 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
                 if (args[at].type == 0) return quick;
                 list_nodes[at++] = arg;
                 any_list = true;
+                continue;
+            }
+            if (p->nodes.data[arg].kind != NodeKind::Pack && set_count < 4 && at < kMaxCallArgs && untyped_function(type_expr(t, arg, depth + 1)) &&
+                functions_as_operand(t, arg, &sets[set_count], &args[at])) {
+                // ("qOverload<int>(&C::f)" of several functions: the parameter it is given to picks the one.)
+                sets_at[set_count++] = at++;
                 continue;
             }
             if (!typed_arguments(t, arg, args, &at, depth)) return quick;
@@ -9980,6 +10004,10 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         if (r.kind == Overload::Chosen) judge_by_value_copies(t, r, args, at);
         if (settled) return quick;
         if (r.kind == Overload::Chosen && any_list && !lists_make_parameters(t, r, args, list_nodes, at, depth)) return quick;
+        for (u32 k = 0; k < set_count && r.kind == Overload::Chosen; ++k) {
+            const u32 own = p->lang_c || !has_explicit_object_param(p, r.decl) ? 0 : 1;
+            if (r.decl == 0 || !settle_argument_functions(t, sets[k], args[sets_at[k]], r.decl, r.inst, sets_at[k] + own)) return quick;
+        }
         // (Not of a class that converts to something else as well: a pointer to a function would be a candidate too.)
         Expr surrogate = {};
         if (r.kind != Overload::Chosen && !any_list && operators_tied(t, r) && class_scalar_conversion(s, object, true, &surrogate) == 0) {
@@ -15621,19 +15649,6 @@ static u32 names_templates(Typer* t, u32 node, Expr* out) {
     return node;
 }
 
-// The operand "tf", "&f" or "&C::m" of an operator, which names function templates or several functions and has no type of its own.
-struct NamedFunctions {
-    u32 node;      // the operand, and the name in it
-    u32 name;
-    u32 tmpl;      // the template, or 0 for the functions below
-    u32 count;
-    u32 fns[8];
-    u32 insts[8];
-    QualType pointers[8];
-    bool templates;  // the name is of function templates too, which the functions leave out
-};
-UC_ASSERT_PLAIN_DATA(NamedFunctions);
-
 // Reads the operand at `node` as such, and as the argument *out that overload resolution takes one of them for.
 static bool functions_as_operand(Typer* t, u32 node, NamedFunctions* found, Expr* out) {
     Sema* s = t->s;
@@ -15657,13 +15672,13 @@ static bool functions_as_operand(Typer* t, u32 node, NamedFunctions* found, Expr
     return true;
 }
 
-// The operator function `fn` of instance `inst` was chosen for the operand `arg`: notes which of the functions its parameter takes.
-static bool settle_operand_functions(Typer* t, const NamedFunctions& found, const Expr& arg, u32 fn, u32 inst, bool reversed) {
+// Function `fn` of instance `inst` was chosen for the argument `arg`, its parameter `at`'s: notes which of the functions that parameter takes.
+static bool settle_argument_functions(Typer* t, const NamedFunctions& found, const Expr& arg, u32 fn, u32 inst, u32 at) {
     Sema* s = t->s;
     const QualType type = decl_type(s, fn, inst);
     const Type f = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-    if (f.kind != TypeKind::Function || f.c == 0) return false;
-    const QualType param = s->type_lists.data[f.b + (reversed ? 0 : f.c - 1)];
+    if (f.kind != TypeKind::Function || at >= f.c) return false;
+    const QualType param = s->type_lists.data[f.b + at];
     u32 picked = 0;
     u32 picked_inst = 0;
     if (found.tmpl != 0) {
@@ -15680,6 +15695,14 @@ static bool settle_operand_functions(Typer* t, const NamedFunctions& found, cons
     }
     judge_chosen(t, picked);
     return true;
+}
+
+// The same of an operator function chosen for the operand `arg`, its last parameter's, or the first's where the operands are `reversed`.
+static bool settle_operand_functions(Typer* t, const NamedFunctions& found, const Expr& arg, u32 fn, u32 inst, bool reversed) {
+    const QualType type = decl_type(t->s, fn, inst);
+    const Type f = type != 0 && !is_unresolved(t->s, type) ? canonical_type(t->s, type) : Type{};
+    if (f.kind != TypeKind::Function || f.c == 0) return false;
+    return settle_argument_functions(t, found, arg, fn, inst, reversed ? 0 : f.c - 1);
 }
 
 // "a = tf;", "a += &f;", "a[f]": operator `name`, a member function, of an object and such an operand. False where that is not told.
@@ -26609,6 +26632,99 @@ static void bind_call_types(Typer* typer, u32 fn) {
 
 static bool emitted_lambda_typer(Sema* s, u32 node, Env env, Typer* t);
 
+// Whether making an object of `type` from the braces at node `list` may throw: 1 if it may, 0 if not, -1 if that is not told.
+static int list_throws(Typer* t, QualType type, u32 list, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (type == 0 || is_unresolved(s, type) || depth > 16) return -1;
+    const Type c = canonical_type(s, type);
+    const u32 first = p->nodes.data[list].first;
+    u32 count = 0;
+    for (u32 a = first; a != 0; a = p->nodes.data[a].next, ++count) {
+        if (p->nodes.data[a].kind == NodeKind::Pack || p->nodes.data[a].kind == NodeKind::Designator) return -1;
+    }
+    int result = 0;
+    auto add = [&](int one) {
+        if (one == 1 || (one < 0 && result == 0)) result = one;
+    };
+    // An object of `to` made from the element `a`.
+    auto from = [&](QualType to, u32 a) -> int {
+        if (p->nodes.data[a].kind == NodeKind::InitList) return list_throws(t, to, a, depth + 1);
+        const Type tc = canonical_type(s, to);
+        const Expr given = type_expr(t, a, 0);
+        if (given.type == 0 || is_unresolved(s, given.type)) return -1;
+        const int value = expression_throws(t, a, 0);
+        if (value == 1) return 1;
+        const bool same = (canonical(s, to) & ~kQualMask) == (canonical(s, given.type) & ~kQualMask);
+        const bool classes = tc.kind == TypeKind::Record || tc.kind == TypeKind::Closure || canonical_type(s, given.type).kind == TypeKind::Record;
+        // (A value of the class already is the object itself.)
+        const int making = !classes || (same && given.category == kPrvalue) ? 0 : making_throws(s, given, to);
+        return making == 1 ? 1 : making < 0 ? -1 : value;
+    };
+    // An object of `to` made from nothing.
+    auto from_nothing = [&](QualType to) -> int {
+        Type tc = canonical_type(s, to);
+        while (tc.kind == TypeKind::Array) tc = canonical_type(s, to = tc.a);
+        const QualType made = canonical(s, to) & ~kQualMask;
+        return tc.kind == TypeKind::Record ? constructing_throws(s, &made, 1) : tc.kind == TypeKind::Closure ? -1 : 0;
+    };
+    if (c.kind == TypeKind::Array) {
+        for (u32 a = first; a != 0; a = p->nodes.data[a].next) {
+            // (Elements of an array of arrays or of classes may be written with no braces of their own.)
+            const bool braced = p->nodes.data[a].kind == NodeKind::InitList;
+            const TypeKind element = canonical_type(s, c.a).kind;
+            if (!braced && (element == TypeKind::Array || element == TypeKind::Record)) return -1;
+            add(from(c.a, a));
+        }
+        if ((c.flags & kTypeIncomplete) || count < c.b) add(from_nothing(c.a));
+        return result;
+    }
+    if (c.kind != TypeKind::Record) return first == 0 ? 0 : count == 1 ? from(type, first) : -1;
+    const QualType self = canonical(s, type) & ~kQualMask;
+    if (first == 0) return from_nothing(type);
+    if (count == 1 && p->nodes.data[first].kind != NodeKind::InitList && (canonical(s, type_expr(t, first, 0).type) & ~kQualMask) == self) return from(type, first);
+    Why why = Why::None;
+    if (!class_is_aggregate(s, self)) {
+        if (!class_not_aggregate(s, self)) return -1;
+        const OverloadResult chosen = constructor_for(t, self, list, true, 0);
+        if (chosen.kind != Overload::Chosen || chosen.decl == 0) return -1;
+        add(function_throws(s, chosen.decl, chosen.inst, 0));
+        // (Then what makes the constructor's parameters from the elements, one for each.)
+        const QualType type_of_it = expr_decl_type(s, chosen.decl, chosen.inst);
+        const Type ft = type_of_it != 0 && !is_unresolved(s, type_of_it) ? canonical_type(s, type_of_it) : Type{};
+        if (ft.kind != TypeKind::Function || ft.c != count) add(-1);
+        u32 i = 0;
+        for (u32 a = first; a != 0 && result != 1; a = p->nodes.data[a].next, ++i) add(ft.c == count ? from(s->type_lists.data[ft.b + i], a) : -1);
+        return result;
+    }
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why) || base_count != 0 || (p->decls.data[def].flags & kDeclUnion)) return -1;
+    u32 at = first;
+    for (u32 m = p->decls.data[def].first_child; m != 0 && result != 1; m = p->decls.data[m].next) {
+        const Decl& member = p->decls.data[m];
+        if (member.kind == DeclKind::Class && (member.reserved & kClassAnonymousMember) != 0) return -1;
+        if (member.kind != DeclKind::Field || member.name == 0) continue;
+        const u32 init = member.init;
+        const QualType own = decl_type(s, m, env);
+        if (own == 0 || is_unresolved(s, own)) return -1;
+        if (at == 0) {
+            add(init != 0 ? noexcept_operand(s, init, Env{env, m}) : from_nothing(own));
+            continue;
+        }
+        const TypeKind kind = canonical_type(s, own).kind;
+        const bool braced = p->nodes.data[at].kind == NodeKind::InitList;
+        // ("std::array<int*, 2> t{nullptr}": the only member takes all, its braces left out.)
+        if (!braced && kind == TypeKind::Array && at == first && p->nodes.data[at].kind != NodeKind::String) return list_throws(t, own, list, depth + 1);
+        if (!braced && (kind == TypeKind::Array || kind == TypeKind::Record) && making_throws(s, type_expr(t, at, 0), own) < 0) return -1;
+        add(from(own, at));
+        at = p->nodes.data[at].next;
+    }
+    return at != 0 && result == 0 ? -1 : result;
+}
+
 int noexcept_operand(Sema* s, u32 operand, Env env) {
     const Parser* p = s->p;
     if (operand == 0 || unevaluated_too_deep(s)) return -1;
@@ -26627,7 +26743,15 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
         // In no function: a variable template's or a static member's initializer, a class
         // template's base, in an instance. (Or the initializer of a variable of a namespace.)
         if (env.of == 0) return -1;
-        if (env.inst == 0) {
+        if (p->decls.data[env.of].kind == DeclKind::Field) {
+            // (A default member initializer may name "this".)
+            if (env.inst != 0) {
+                typer_begin_inst(s, &t, env.of, env.inst);
+            } else {
+                typer_begin(s, &t, env.of);
+            }
+            t.judging = true;
+        } else if (env.inst == 0) {
             if (!unevaluated_typer(s, operand, env, &t)) return -1;
         } else {
             t.s = s;
@@ -26654,11 +26778,7 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
     int r = expression_throws(&t, operand, 0);
     if (r != 1 && env.of != 0 && p->decls.data[env.of].kind == DeclKind::Field && p->nodes.data[operand].kind == NodeKind::InitList) {
         // (A member's own initializer in braces, "ConstantRange Use{64, true};": the constructor they choose may throw.)
-        const QualType made = decl_type(s, env.of, env.inst);
-        if (made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind == TypeKind::Record) {
-            const OverloadResult c = constructor_for(&t, canonical(s, made) & ~kQualMask, operand, true, 0);
-            if (c.kind == Overload::Chosen && c.decl != 0 && function_throws(s, c.decl, c.inst, 0) == 1) r = 1;
-        }
+        r = list_throws(&t, decl_type(s, env.of, env.inst), operand, 0);
     }
     --s->unevaluated;
     return r;
@@ -33142,7 +33262,8 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
         for (u32 at = inst; at != 0; at = s->insts.data[at].parent) {
             const u32 tmpl = s->insts.data[at].tmpl;
             if (class_count == 8 || (s->insts.data[at].flags & (kInstDependent | kInstRaw)) || tmpl == 0) return Str{};
-            if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate) break;
+            // (A function template's own arguments are not listed: its parameters are written with what they stand for.)
+            if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate) continue;
             classes[class_count++] = at;
         }
     }
@@ -33158,11 +33279,11 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
         if (class_count != 0) {
             // (The class as its instance is written, "ns::S<int *>".)
             const u32 owner = p->scopes.data[d.scope].kind == ScopeKind::Class ? p->scopes.data[d.scope].owner : 0;
-            const u32 tmpl = s->insts.data[inst].tmpl;
-            if (owner == 0 || tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate) return Str{};
+            const u32 tmpl = s->insts.data[classes[0]].tmpl;
+            if (owner == 0) return Str{};
             const u32 named = (p->decls.data[owner].flags & kDeclSpecialization) && p->decls.data[tmpl].target != 0 ? p->decls.data[tmpl].target : owner;
             s->printing_function_class = true;
-            put_type(type_record(s, tag_key(s, named), inst));
+            put_type(type_record(s, tag_key(s, named), classes[0]));
             s->printing_function_class = false;
             put(str_lit("::"));
         } else {
@@ -33204,7 +33325,12 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
         u32 count = 0;
         for (u32 c = ln.ref; ok && c != 0 && count < ln.op; c = p->decls.data[c].next, ++count) {
             if (count != 0) put(str_lit(", "));
-            put_type(decl_type(s, c, inst));
+            // (One declared "auto" has the type of this call's argument.)
+            QualType type = decl_type(s, c, inst);
+            for (u32 k = 0; k < t->auto_count; ++k) {
+                if (t->auto_params[k] == c) type = t->auto_types[k];
+            }
+            put_type(type);
         }
         ok = ok && count == ln.op;
         put(str_lit(")::"));

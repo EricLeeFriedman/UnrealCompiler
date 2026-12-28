@@ -1163,15 +1163,17 @@ constexpr const char* kBuildFeatures = "+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popc
 enum : u32 { kFeatureAvx = 1u << 4 };  // in Emit::features
 
 // The bits of Emit::features: kX86Sha and those after it, then the instruction sets that only a program's own words use, never LLVM by itself
-// (from kFeatureAsked on).
-enum : u32 { kFeatureAsked = 14, kFeatureCount = 24 };
+// (from kFeatureAsked on), then those of AVX-512 (from kFeatureWide on).
+enum : u32 { kFeatureAsked = 14, kFeatureWide = 24, kFeatureCount = 32 };
 constexpr const char* kFeatureNames[kFeatureCount] = {"sha", "aes", "pclmul", "f16c", "avx", "avx2", "fma", "bmi", "bmi2", "lzcnt", "xsave", "rdrnd", "rdseed", "vaes",
-                                                      "waitpkg", "rtm", "clflushopt", "clwb", "rdpid", "fsgsbase", "movdiri", "movdir64b", "serialize", "cldemote"};
+                                                      "waitpkg", "rtm", "clflushopt", "clwb", "rdpid", "fsgsbase", "movdiri", "movdir64b", "serialize", "cldemote",
+                                                      "avx512f", "avx512bw", "avx512dq", "avx512vl", "avx512cd", "avx512vbmi", "avx512vbmi2", "avx512vnni"};
+// Those of them that LLVM's instructions for a call of the compiler's own function are missing without, and that it uses by itself with.
+constexpr u32 kFeaturesUsedAnywhere = 1u << 3 | kFeatureAvx | 1u << 5 | 1u << 8 | 0xFFu << kFeatureWide;  // (F16C, AVX, AVX2, BMI2, AVX-512)
 
-// What a function that calls `fn` needs where that is one of clang's headers, "_tpause", which must be inlined and has an instruction set of its
-// own, "__target__("waitpkg")": that set too, as LLVM inlines it all the same and then has no such instruction. (Only the sets LLVM uses
-// where it is told to: AVX in the whole of a function that asks the processor first would be used before it has asked.)
-static u32 inlined_features(Sema* s, u32 fn) {
+// The instruction sets that a function of clang's headers, "_mm256_add_epi32", says it is for: "__target__("avx2")". Every function there must be
+// inlined, and LLVM inlines it into one without them all the same and then has no such instruction. (0 of any other function.)
+static u32 header_function_features(Sema* s, u32 fn) {
     const Decl& d = s->p->decls.data[fn];
     if (d.name == 0 || d.name >= kNameSpecial || ident_text(s, d.name).data[0] != '_') return 0;
     const DeclSyntax* sx = syntax_or_null(s, fn);
@@ -1182,9 +1184,13 @@ static u32 inlined_features(Sema* s, u32 fn) {
         Temp temp = temp_begin(&s->scratch);
         const Str spelled = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok + 2));
         u32 features = 0;
-        for (u32 i = kFeatureAsked; i < kFeatureCount; ++i) {
-            const u64 length = std::strlen(kFeatureNames[i]);
-            if (spelled.len == length + 2 && std::memcmp(spelled.data + 1, kFeatureNames[i], length) == 0) features = 1u << i;
+        // (Between the quotes, separated by commas.)
+        for (u64 start = 1, i = 1; i < spelled.len; ++i) {
+            if (i + 1 != spelled.len && spelled.data[i] != ',') continue;
+            for (u32 k = 0; k < kFeatureCount; ++k) {
+                if (str_eq(Str{spelled.data + start, i - start}, str_from_cstr(kFeatureNames[k]))) features |= 1u << k;
+            }
+            start = i + 1;
         }
         temp_end(temp);
         return features;
@@ -1199,6 +1205,23 @@ static u32 inlined_features(Sema* s, u32 fn) {
 static bool in_ymm(Scalar sc) {
     if (sc.kind == kVector) return sc.lanes * sc.bits == 256;
     return sc.kind == kHva && (sc.bits >> 3) >= 8;  // (reg_type's elements from "<8 x float>" on)
+}
+
+// Whether a value of `sc` is a vector of 32 bytes or more.
+static bool wide_vector(Scalar sc) { return sc.kind == kVector && sc.lanes * sc.bits >= 256; }
+
+// Notes what a call of a function of clang's headers that is for the sets `needed` takes in the function `e` generates, which a program may
+// write anywhere with MSVC. `wide`: it takes or gives vectors of 32 bytes or more. The sets of such a call are the whole function's, as those
+// vectors are passed in registers that only a function with the sets has; so are those LLVM uses only where it is told to, "sha". A function
+// that asks the processor first, "if (has_avx) _mm256_zeroupper();", would use AVX before it has asked: true where the call is to stay a call.
+static bool needs_features(Emit* e, u32 needed, bool wide) {
+    if (needed == 0) return false;
+    if (wide || (needed & kFeaturesUsedAnywhere) == 0) {
+        // (FMA, BMI, LZCNT: LLVM has other instructions for these calls.)
+        e->features |= wide ? needed : needed & ~(1u << 6 | 1u << 7 | 1u << 9);
+        return false;
+    }
+    return e->features_at != 0 && (needed & kFeaturesUsedAnywhere & ~e->features) != 0;
 }
 
 // The attributes of a function made to call another, after its parameters: AVX where the result
@@ -14274,7 +14297,9 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     if (object_pending && !place_object()) return Val{};
     if (constructed.len == 0) result = vectorcall_result(s, (ft.flags & kTypeVectorcall) != 0, ft.a, closure != nullptr ? closure->with_this : has_object, result);
     if (in_ymm(result.scalar)) e->features |= kFeatureAvx;
-    if (callee != 0) e->features |= inlined_features(s, callee);
+    bool wide = wide_vector(result.scalar);
+    for (u32 i = 0; i < argc; ++i) wide = wide || wide_vector(args[i].scalar);
+    const bool stays_a_call = callee != 0 && !is_virtual && closure == nullptr && needs_features(e, header_function_features(s, callee), wide);
     // An object that is the result is made where the caller wants it, or in a temporary.
     Str made = {};
     if (result.how == kPassAddress || result.how == kPassCoerced) {
@@ -14366,7 +14391,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             putf(e->out, ", i32 %d", part_call ? 0 : 1);
         }
     }
-    put(e->out, str_lit(")\n"));
+    put(e->out, stays_a_call ? str_lit(") noinline\n") : str_lit(")\n"));
     if (result.how == kPassCoerced) {
         // The integer is the object's bytes.
         putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", reg_type(result.scalar), S(v.text), S(made), result.align);
@@ -15481,6 +15506,25 @@ Val source_location_object(Emit* e, QualType type, Str file, Str function, u32 l
     v.scalar = scalar_of(s, type);
     v.text = object;
     return v;
+}
+
+// What a function that tests a bit in memory makes of it: 's' set, 'r' reset, 'c' the other, 't' nothing. 0 of any other name.
+static char bit_test_name(Str name, bool* locked, bool* wide) {
+    struct Known {
+        const char* name;
+        char what;
+        bool locked;
+    };
+    static constexpr Known known[] = {{"_bittest", 't', false},           {"_bittestandset", 's', false},           {"_bittestandreset", 'r', false},
+                                      {"_bittestandcomplement", 'c', false}, {"_interlockedbittestandset", 's', true}, {"_interlockedbittestandreset", 'r', true}};
+    *wide = name.len > 2 && name.data[name.len - 2] == '6' && name.data[name.len - 1] == '4';
+    if (*wide) name.len -= 2;
+    for (const Known& one : known) {
+        if (!str_eq(name, str_from_cstr(one.name))) continue;
+        *locked = one.locked;
+        return one.what;
+    }
+    return 0;
 }
 
 Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
@@ -16830,6 +16874,49 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         ensure_block(e);
         v.text = temp_name(e);
         putf(e->out, "  %.*s = zext i8 %%seh.abnormal to i32\n", S(v.text));
+        return v;
+    }
+    if (bool locked = false, wide = false; argc == 2 && bit_test_name(name, &locked, &wide) != 0) {
+        // "_bittestandset(p, n)" and its kind: whether bit n from p on was set, and then what it is made. The word of 4 or 8 bytes that has it, before
+        // p for one below 0.
+        const char what = bit_test_name(name, &locked, &wide);
+        const Val from = rvalue(e, args[0]);
+        const Str bit = to_scalar(e, rvalue(e, args[1]), Scalar{kInt, static_cast<u8>(wide ? 64 : 32), true, 0, false}, false);
+        if (e->why != nullptr) return Val{};
+        if (from.scalar.kind != kPointer) return fail(e, "a bit test of what is not memory");
+        ensure_block(e);
+        const char* ty = wide ? "i64" : "i32";
+        const Str words = temp_name(e);
+        const Str place = temp_name(e);
+        const Str within = temp_name(e);
+        const Str mask = temp_name(e);
+        const Str was = temp_name(e);
+        putf(e->out, "  %.*s = ashr %s %.*s, %d\n", S(words), ty, S(bit), wide ? 6 : 5);
+        putf(e->out, "  %.*s = getelementptr %s, ptr %.*s, %s %.*s\n", S(place), ty, S(from.text), ty, S(words));
+        putf(e->out, "  %.*s = and %s %.*s, %d\n", S(within), ty, S(bit), wide ? 63 : 31);
+        putf(e->out, "  %.*s = shl %s 1, %.*s\n", S(mask), ty, S(within));
+        Str other = mask;
+        if (what == 'r') {
+            other = temp_name(e);
+            putf(e->out, "  %.*s = xor %s %.*s, -1\n", S(other), ty, S(mask));
+        }
+        const char* operation = what == 's' ? "or" : what == 'r' ? "and" : "xor";
+        if (locked) {
+            putf(e->out, "  %.*s = atomicrmw %s ptr %.*s, %s %.*s seq_cst, align %d\n", S(was), operation, S(place), ty, S(other), wide ? 8 : 4);
+        } else {
+            putf(e->out, "  %.*s = load %s, ptr %.*s, align %d\n", S(was), ty, S(place), wide ? 8 : 4);
+            if (what != 't') {
+                const Str made = temp_name(e);
+                putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(made), operation, ty, S(was), S(other));
+                putf(e->out, "  store %s %.*s, ptr %.*s, align %d\n", ty, S(made), S(place), wide ? 8 : 4);
+            }
+        }
+        const Str had = temp_name(e);
+        const Str is_set = temp_name(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = and %s %.*s, %.*s\n", S(had), ty, S(was), S(mask));
+        putf(e->out, "  %.*s = icmp ne %s %.*s, 0\n", S(is_set), ty, S(had));
+        putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(v.text), S(is_set));
         return v;
     }
     if ((str_eq(name, str_lit("_ReadWriteBarrier")) || str_eq(name, str_lit("_ReadBarrier")) || str_eq(name, str_lit("_WriteBarrier"))) && argc == 0) {
@@ -18962,8 +19049,10 @@ Val call_expr(Emit* e, u32 node) {
                                                    // (clang-cl's too, for most of which the runtime has no function.)
                                                    "_AddressOfReturnAddress", "__emulu", "__emul", "__fastfail", "__popcnt16",
                                                    "_byteswap_ushort", "_byteswap_ulong", "_byteswap_uint64", "_rotl8", "_rotr8",
-                                                   "_rotl16", "_rotr16", "_rotl", "_rotr", "_lrotl", "_lrotr", "_rotl64", "_rotr64", "__GetExceptionInfo"};
-            bool is_declared = false;
+                                                   "_rotl16", "_rotr16", "_rotl", "_rotr", "_lrotl", "_lrotr", "_rotl64", "_rotr64", "__GetExceptionInfo", "__debugbreak"};
+            bool locked = false;
+            bool wide = false;
+            bool is_declared = bit_test_name(text, &locked, &wide) != 0;
             for (const char* one : declared) is_declared = is_declared || str_eq(text, str_from_cstr(one));
             // (And in C, conj, creal and cimag, which clang makes instructions too.)
             if (p->lang_c && complex_library(text) != 0 && scalar_of(s, body_expr(&e->typer, node).type).kind != kNone) is_declared = true;

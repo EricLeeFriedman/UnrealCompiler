@@ -4080,7 +4080,9 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, Q
                 // (Else as "noexcept(initializer)" has it, but for what makes an object of its value.)
                 const int throws = noexcept_operand(s, init, Env{env, field});
                 if (throws == 1) return Answer::No;
-                if (object || throws != 0) result = Answer::Unknown;
+                // (In braces, "U u{this};", what makes the object is told too.)
+                const bool braced = p->nodes.data[init].kind == NodeKind::InitList;
+                if ((object && !braced) || throws != 0) result = Answer::Unknown;
                 continue;
             }
             while (t.kind == TypeKind::Array) t = canonical_type(s, t.a);

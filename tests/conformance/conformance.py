@@ -227,7 +227,7 @@ CLANG_DEFAULT_WARNINGS = [
     "-Wexceptions", "-Wint-to-pointer-cast", "-Wpointer-to-int-cast", "-Wunknown-attributes",
     "-Wcall-to-pure-virtual-from-ctor-dtor", "-Wnull-dereference", "-Wunsequenced", "-Wxor-used-as-pow",
     "-Wshift-count-negative", "-Wmemset-transposed-args", "-Wabsolute-value", "-Wvexing-parse",
-    "-Wdefaulted-function-deleted", "-Wextra-qualification", "-Wmissing-declarations", "-Wdeprecated-volatile",
+    "-Wdefaulted-function-deleted", "-Wextra-qualification", "-Wmicrosoft-extra-qualification", "-Wmissing-declarations", "-Wdeprecated-volatile",
     "-Wbitwise-instead-of-logical", "-Wmicrosoft-unqualified-friend", "-Wdllexport-explicit-instantiation-decl", "-Wimplicit-const-int-float-conversion",
     "-Winline-namespace-reopened-noninline", "-Wextern-initializer", "-Wmain", "-Wunevaluated-expression",
     "-Wuser-defined-literals", "-Wexplicit-specialization-storage-class",

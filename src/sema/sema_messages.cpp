@@ -469,12 +469,14 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::ConstantNotExact: return str_lit("implicit-const-int-float-conversion");
         case DiagCode::LogicalOfConstant: return str_lit("constant-logical-operand");
         case DiagCode::MissingFieldInitializer: return str_lit("missing-field-initializers");
+        case DiagCode::MissingDesignatedInitializer: return str_lit("missing-designated-field-initializers");
         case DiagCode::MissingBraces: return str_lit("missing-braces");
         case DiagCode::HandlerOfBaseFirst: case DiagCode::ThrowFromNoexcept: return str_lit("exceptions");
         case DiagCode::IntegerToPointer: return str_lit("int-to-pointer-cast");
         case DiagCode::PointerToSmallerInteger: return str_lit("pointer-to-int-cast");
         case DiagCode::UnknownAttribute: return str_lit("unknown-attributes");
         case DiagCode::ExtraQualification: return str_lit("microsoft-extra-qualification");
+        case DiagCode::ExtraNamespaceQualification: return str_lit("extra-qualification");
         case DiagCode::BitwiseOfTruths: return str_lit("bitwise-instead-of-logical");
         case DiagCode::UnqualifiedFriend: return str_lit("microsoft-unqualified-friend");
         case DiagCode::ExportedDeclaration: return str_lit("dllexport-explicit-instantiation-decl");

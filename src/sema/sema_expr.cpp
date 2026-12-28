@@ -37698,13 +37698,15 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     check_declared(s);
     check_trait_operands(s);
     // (After the errors, so that none of these is added to one.)
-    if (s->options.warnings_more & kMoreExtraQualification) {
+    if (s->options.warnings_more & (kMoreExtraQualification | kMoreNamespaceQualification)) {
         for (u32 k = 0; k < p->extra_qualified_count; ++k) {
             const u32 name = p->extra_qualified[k];
             // ("friend void C::g();" in C is let be.)
             bool friends = false;
             for (u32 tok = name; tok != 0 && !friends && !tok_is(s, tok - 1, Tok::Semi) && !tok_is(s, tok - 1, Tok::LBrace) && !tok_is(s, tok - 1, Tok::RBrace); --tok) friends = kw_at(s, tok - 1) == Kw::friend_;
-            if (!friends && !error_near(s, name)) sema_report(s, name, DiagSeverity::Warning, DiagCode::ExtraQualification);
+            const bool in_namespace = (p->extra_qualified_in_namespace >> k) & 1;
+            if (!(s->options.warnings_more & (in_namespace ? kMoreNamespaceQualification : kMoreExtraQualification))) continue;
+            if (!friends && !error_near(s, name)) sema_report(s, name, DiagSeverity::Warning, in_namespace ? DiagCode::ExtraNamespaceQualification : DiagCode::ExtraQualification);
         }
     }
     if (s->options.warnings_more & kMoreMissingDeclarations) {

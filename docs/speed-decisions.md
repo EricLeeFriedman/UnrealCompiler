@@ -225,7 +225,10 @@ same bytes with and without them; run that check before suspecting them.
 - **Risks:** a warning clang-cl has and we do not is not told: those in the bodies of a header's functions (see the entry above) and
   the kinds we do not look for yet. Before, a file showed them only when we happened to find another warning in it. A false warning is
   shown, where clang-cl used to drop it. The words differ from clang's.
-- **Measured:** @@MEASURED@@
+- **Measured:** 520 engine files with `-Wall -Wextra` (the engine's own flags turn most of it off, and `-Werror` on): 89 have a warning of ours,
+  so 17% were compiled twice. In 60 files compared with clang 20.1.8, all 314 of ours are clang's too, on the same line under the same
+  name. clang has 58 more in those source files, nearly all unused variables of class type, unused lambda captures and members left
+  out of a list, and about 1,000 places in headers.
 
 ## Off by default
 

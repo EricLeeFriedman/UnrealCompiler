@@ -871,6 +871,8 @@ enum class DiagCode : u16 {
     AttributeNeedsExternalName,
     AttributeIndexOutOfBounds,
     AttributeArgumentCount,
+    ExtraNamespaceQualification,
+    MissingDesignatedInitializer,
     PropertyWithoutAccessor,
     AddressOfProperty,
     ListForEllipsis,

@@ -136,7 +136,7 @@ enum : u64 {
     kMoreVexingParse = u64{1} << 23,             // "T x();" in a function declares a function
     kMoreMismatchedTags = u64{1} << 24,          // "class X" of what is elsewhere "struct X"
     kMoreDefaultedDeleted = u64{1} << 25,        // "S(const S&) = default;" where a member cannot be copied
-    kMoreExtraQualification = u64{1} << 26,      // "void C::f();" in C itself, "void N::g();" in N
+    kMoreExtraQualification = u64{1} << 26,      // "void C::f();" in C itself
     kMoreMissingDeclarations = u64{1} << 27,     // "int;", "typedef struct A {};"
     kMoreDeprecatedVolatile = u64{1} << 28,      // "++v" of a volatile, a volatile parameter
     kMoreBitwiseForLogical = u64{1} << 29,       // "f() | g()" of two truth values
@@ -152,13 +152,15 @@ enum : u64 {
 
     kMoreWarningDirective = u64{1} << 39,        // "#warning x" (the preprocessor's)
     kMorePragmaMessage = u64{1} << 40,           // "#pragma message("x")", which "-Werror" makes no error
+    kMoreNamespaceQualification = u64{1} << 41,  // "void N::g();" in N
+    kMoreMissingDesignated = u64{1} << 42,       // "{.a = 1}" of a struct with more members
 
-    kMoreClangDefault = kMoreWarningDirective | kMorePragmaMessage | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses | kMoreReorderInitList | kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion |
+    kMoreClangDefault = kMoreNamespaceQualification | kMoreWarningDirective | kMorePragmaMessage | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses | kMoreReorderInitList | kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion |
                         kMoreConstantLogicalOperand | kMoreExceptions | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreUnknownAttributes | kMorePureCall | kMoreNullDereference |
                         kMoreUnsequenced | kMoreXorAsPower | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreAbsoluteValue | kMoreVexingParse | kMoreDefaultedDeleted | kMoreExtraQualification | kMoreMissingDeclarations | kMoreDeprecatedVolatile | kMoreBitwiseForLogical | kMoreUnqualifiedFriend | kMoreExportedDeclaration | kMoreConstantToFloat | kMoreInlineReopened | kMoreExternInitializer | kMoreMain | kMoreUnevaluated | kMoreUserLiteral | kMoreSpecializationStorage,
     kMoreAll = kMoreClangDefault | kMoreMismatchedTags | kMoreLogicalOpParentheses | kMoreForLoopAnalysis | kMoreMissingBraces,  // (-Wall)
     kMoreMost = kMoreReorderInitList | kMoreForLoopAnalysis | kMoreMissingBraces | kMoreMismatchedTags | kMoreBitwiseForLogical | kMoreUnevaluated,
-    kMoreExtra = kMoreAll | kMoreMissingFieldInitializers,
+    kMoreExtra = kMoreAll | kMoreMissingFieldInitializers | kMoreMissingDesignated,
 };
 
 // The name of the warning MSVC's number stands for in "/wd<number>" and "#pragma warning(disable : <number>)"; empty for a
@@ -187,11 +189,11 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
         {"overloaded-shift-op-parentheses", kMoreOverloadedShiftParentheses}, {"reorder", kMoreReorderInitList}, {"reorder-init-list", kMoreReorderInitList}, {"pointer-bool-conversion", kMorePointerBool}, {"undefined-bool-conversion", kMoreUndefinedBool},
         {"bool-conversion", kMorePointerBool | kMoreUndefinedBool}, {"bool-conversions", kMorePointerBool | kMoreUndefinedBool}, {"address", kMorePointerBool}, {"conversion", kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat}, {"non-gcc", kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat}, {"for-loop-analysis", kMoreForLoopAnalysis}, {"loop-analysis", kMoreForLoopAnalysis},
         {"all", kMoreAll}, {"most", kMoreMost}, {"extra", kMoreExtra}, {"everything", kMoreExtra}, {"constant-conversion", kMoreConstantConversion}, {"literal-conversion", kMoreLiteralConversion},
-        {"constant-logical-operand", kMoreConstantLogicalOperand}, {"missing-field-initializers", kMoreMissingFieldInitializers}, {"missing-braces", kMoreMissingBraces}, {"exceptions", kMoreExceptions},
+        {"constant-logical-operand", kMoreConstantLogicalOperand}, {"missing-field-initializers", kMoreMissingFieldInitializers | kMoreMissingDesignated}, {"missing-designated-field-initializers", kMoreMissingDesignated}, {"missing-braces", kMoreMissingBraces}, {"exceptions", kMoreExceptions},
         {"int-to-pointer-cast", kMoreIntToPointerCast}, {"pointer-to-int-cast", kMorePointerToIntCast}, {"unknown-attributes", kMoreUnknownAttributes}, {"attributes", kMoreUnknownAttributes},
         {"call-to-pure-virtual-from-ctor-dtor", kMorePureCall}, {"null-dereference", kMoreNullDereference}, {"unsequenced", kMoreUnsequenced}, {"sequence-point", kMoreUnsequenced},
         {"xor-used-as-pow", kMoreXorAsPower}, {"shift-count-negative", kMoreShiftCountNegative}, {"memset-transposed-args", kMoreTransposedMemset}, {"suspicious-memaccess", kMoreTransposedMemset}, {"absolute-value", kMoreAbsoluteValue}, {"vexing-parse", kMoreVexingParse}, {"mismatched-tags", kMoreMismatchedTags}, {"defaulted-function-deleted", kMoreDefaultedDeleted},
-        {"extra-qualification", kMoreExtraQualification}, {"microsoft-extra-qualification", kMoreExtraQualification}, {"missing-declarations", kMoreMissingDeclarations}, {"deprecated-volatile", kMoreDeprecatedVolatile}, {"deprecated", kMoreDeprecatedVolatile},
+        {"extra-qualification", kMoreNamespaceQualification}, {"microsoft-extra-qualification", kMoreExtraQualification}, {"missing-declarations", kMoreMissingDeclarations}, {"deprecated-volatile", kMoreDeprecatedVolatile}, {"deprecated", kMoreDeprecatedVolatile},
         {"bitwise-instead-of-logical", kMoreBitwiseForLogical}, {"bool-operation", kMoreBitwiseForLogical}, {"microsoft-unqualified-friend", kMoreUnqualifiedFriend}, {"microsoft", kMoreUnqualifiedFriend | kMoreExtraQualification}, {"dllexport-explicit-instantiation-decl", kMoreExportedDeclaration},
         {"implicit-const-int-float-conversion", kMoreConstantToFloat}, {"implicit-int-float-conversion", kMoreConstantToFloat}, {"implicit-float-conversion", kMoreConstantToFloat},
         {"inline-namespace-reopened-noninline", kMoreInlineReopened}, {"extern-initializer", kMoreExternInitializer}, {"main", kMoreMain}, {"unevaluated-expression", kMoreUnevaluated}, {"unused", kMoreUnevaluated}, {"unused-value", kMoreUnevaluated},
@@ -204,7 +206,7 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
     if (off) name = Str{name.data + 3, name.len - 3};
     // (Turned on, these two bring what clang has on anyway too; off, only what is in clang's group.)
     if (off && str_eq(name, str_lit("all"))) return more & ~u64{kMoreMost | kMoreLogicalOpParentheses | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses};
-    if (off && str_eq(name, str_lit("extra"))) return more & ~u64{kMoreMissingFieldInitializers};
+    if (off && str_eq(name, str_lit("extra"))) return more & ~u64{kMoreMissingFieldInitializers | kMoreMissingDesignated};
     for (const Named& n : kNamed) {
         if (str_eq(name, str_from_cstr(n.name))) return off ? (more & ~n.bits) : (more | n.bits);
     }

@@ -9316,7 +9316,7 @@ static void report_range_element(Typer* t, u32 node) {
     if (report_element_copied(t, r, element)) return;
     const QualType made = decl_type(s, r.variable, 0);
     if (made == 0 || is_unresolved(s, made)) return;
-    if (expr_converts(s, element, canonical(s, made)) == 0) sema_report(s, p->decls.data[r.variable].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+    if (expr_converts(s, element, canonical(s, made)) == 0) sema_report_types(s, p->decls.data[r.variable].tok, DiagCode::InvalidConversion, element.type, made);
 }
 
 // The statement that an "if constexpr" in an instance's body leaves, or 0: none, or it is not told here.
@@ -14245,7 +14245,7 @@ static void report_invalid_operands(Typer* t, Tok op, const Expr* operands, u32 
             return;
         }
     }
-    sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+    sema_report_types(s, t->op_tok, DiagCode::InvalidOperands, operands[0].type, count == 2 ? operands[1].type : 0);
 }
 
 // The kinds of operand the built-in binary operators tell apart. 0: one they are not judged by.
@@ -14387,7 +14387,7 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
     bad = bad || (steps && (pointer_without_steps(s, operands[0].type) || pointer_without_steps(s, operands[1].type)));
     // ("b += p" of a bool and a pointer: the sum, a pointer, becomes a bool.)
     if (bad && op == Tok::PlusEqual && b == Scalar::Object && canonical_type(s, operands[0].type).kind == TypeKind::Builtin && canonical_type(s, operands[0].type).builtin == Builtin::Bool) bad = false;
-    if (bad) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+    if (bad) sema_report_types(s, t->op_tok, DiagCode::InvalidOperands, operands[0].type, operands[1].type);
 }
 
 // "a[b]" that the built-in operator does not take.
@@ -14535,7 +14535,7 @@ static void report_class_not_made(Typer* t, QualType to, u32 value_node, const E
         null.is_null = true;
         if (expr_converts(s, null, canonical(s, to) & ~kQualMask) != 0) return;
     }
-    sema_report(s, s->p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::ClassNotMade);
+    sema_report_types(s, s->p->nodes.data[value_node].tok, DiagCode::ClassNotMade, value.type, to);
 }
 
 // A pointer or a floating number is no value of a "switch".
@@ -14575,7 +14575,7 @@ static void report_condition(Typer* t, u32 node, bool integral) {
     } else if (!(c.kind == TypeKind::Enum && expr_is_scoped_enum(s, c))) {
         return;
     }
-    sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::NotACondition);
+    sema_report_types(s, p->nodes.data[node].tok, DiagCode::NotACondition, value.type, 0);
 }
 
 // "if (f())" and "!f()" where "f" returns nothing: a value of type void is no condition. Told from the
@@ -16750,7 +16750,7 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
             bool related = (from.kind == TypeKind::Builtin || from.kind == TypeKind::Record || from.kind == TypeKind::Enum) && (canonical(s, held.type) & ~kQualMask) == (canonical(s, to.a) & ~kQualMask);
             Why why = Why::None;
             if (!related && from.kind == TypeKind::Record && bound.kind == TypeKind::Record && !is_base_of(s, Entity{bound.a, bound.d}, Entity{from.a, from.d}, &related, &why, 0)) return;
-            if (related) sema_report(s, p->nodes.data[only].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+            if (related) sema_report_types(s, p->nodes.data[only].tok, DiagCode::InvalidConversion, held.type, type);
             return;
         }
         if (to.kind == TypeKind::LValueRef && !p->lang_c) return report_list_for_reference(t, to.a, value_node);
@@ -16803,7 +16803,7 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
         const bool either = returned && returned_as_rvalue(p, value_node, value);
         value.category = kXvalue;
         if (either && !class_converts_to_no(s, value, type, direct)) return;
-        return sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+        return sema_report_types(s, p->nodes.data[value_node].tok, DiagCode::InvalidConversion, value.type, type);
     }
     if (to_enum || to_reference) {
         // (A class that may be converted to it, a function whose overload the type chooses and an array are left alone.)
@@ -16835,11 +16835,11 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
         }
         // ("return x;" of a local or a parameter may be taken as an rvalue, C++23; not of one that is a reference, or of anything else.)
         if (returned && value.category == kLvalue && to.kind == TypeKind::RValueRef && may_be_moved_out(s, value_node)) return;
-        return sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+        return sema_report_types(s, p->nodes.data[value_node].tok, DiagCode::InvalidConversion, value.type, type);
     }
     // "int i = nullptr;": std::nullptr_t makes pointers, pointers to members and, directly, a bool.
     if (!p->lang_c && to_number && to.builtin != Builtin::Bool && to.builtin != Builtin::NullPtr && from.kind == TypeKind::Builtin && from.builtin == Builtin::NullPtr) {
-        return sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+        return sema_report_types(s, p->nodes.data[value_node].tok, DiagCode::InvalidConversion, value.type, type);
     }
     // ("bool b(p);" and "bool b{p};" of a std::nullptr_t: direct-initialization makes it false.)
     if (direct && !p->lang_c && to_number && to.builtin == Builtin::Bool && from.kind == TypeKind::Builtin && from.builtin == Builtin::NullPtr) return;
@@ -16850,7 +16850,7 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
         // (Where the class converts to some number or pointer: an error only if certainly to none that makes this one.)
         Expr scalar = {};
         if (class_scalar_conversion(s, value, true, &scalar) != 0) {
-            if (!p->lang_c && class_converts_to_no(s, value, type, true)) sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+            if (!p->lang_c && class_converts_to_no(s, value, type, true)) sema_report_types(s, p->nodes.data[value_node].tok, DiagCode::InvalidConversion, value.type, type);
             return;
         }
     }
@@ -16903,7 +16903,7 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
             if (limited_by_enable_if(s, x)) return;
         }
     }
-    sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+    sema_report_types(s, p->nodes.data[value_node].tok, DiagCode::InvalidConversion, value.type, type);
 }
 
 static void report_ambiguous_constructor(Sema* s, Typer* t, u32 tok, const OverloadResult& r);
@@ -17092,7 +17092,7 @@ static void report_narrowing(Sema* s, Typer* t, QualType type, u32 node) {
         }
     }
     if (!made && !leaf && !never_constant(t, node, 0)) return;
-    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
+    sema_report_types(s, n.tok, DiagCode::NarrowingConversion, value.type, type);
 }
 
 // Whether the constant `v` is a value of the number type `to`: 1 if it is, 0 if not, -1 if that is not judged.
@@ -17130,7 +17130,7 @@ static bool report_constant_narrowing(Sema* s, Typer* t, QualType type, u32 node
     const Type from = canonical_type(s, value.type);
     // (A pointer made a bool narrows.)
     if (to.builtin == Builtin::Bool && (from.kind == TypeKind::Pointer || from.kind == TypeKind::MemberPointer || from.kind == TypeKind::Array || from.kind == TypeKind::Function)) {
-        sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
+        sema_report_types(s, p->nodes.data[node].tok, DiagCode::NarrowingConversion, value.type, type);
         return true;
     }
     if (from.kind != TypeKind::Builtin) return false;
@@ -17150,7 +17150,7 @@ static bool report_constant_narrowing(Sema* s, Typer* t, QualType type, u32 node
     } else if (builtin_is_integer(from.builtin) && eval_number_node(s, node, t->env, &v, &why)) {
         narrows = constant_fits(v, to) == 0;
     }
-    if (narrows) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::NarrowingConversion);
+    if (narrows) sema_report_types(s, p->nodes.data[node].tok, DiagCode::NarrowingConversion, value.type, type);
     return narrows;
 }
 
@@ -19351,7 +19351,7 @@ static void check_redefinition(Sema* s, u32 decl) {
             }
             const Decl& o = p->decls.data[other];
             if (others == 1 && o.kind == DeclKind::Function && o.init != 0 && o.parent == mhome.owner && !(o.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden))) {
-                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined);
+                sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined, o.tok, Str{});
                 return;
             }
         }
@@ -19362,7 +19362,7 @@ static void check_redefinition(Sema* s, u32 decl) {
             const Decl& o = p->decls.data[before];
             if (o.scope != d.scope || o.kind != DeclKind::Enum || o.own_scope == 0 || o.own_scope == d.own_scope || (o.flags & (kDeclTemplated | kDeclHidden)) || !(o.flags & kDeclDefinition)) continue;
             if (!(d.flags & kDeclDefinition)) break;
-            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
+            sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined, o.tok, Str{});
             return;
         }
     }
@@ -19393,7 +19393,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
             const Decl& o = p->decls.data[before];
             if (o.scope != d.scope || o.kind != DeclKind::Enumerator || (o.flags & (kDeclTemplated | kDeclHidden))) continue;
-            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::EnumeratorRedefined);
+            sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::EnumeratorRedefined, o.tok, Str{});
             return;
         }
         return;
@@ -19441,7 +19441,7 @@ static void check_redefinition(Sema* s, u32 decl) {
                 QualType theirs = decl_type(s, before, 0);
                 if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) continue;
                 if (!variable_types_conflict(s, mine, theirs, p->lang_c, 0)) continue;
-                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TypedefConflicting);
+                sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::TypedefConflicting, o.tok, Str{});
                 // (What is declared with the name after this has the first type, as clang has it.)
                 info_of(s, decl, 0)->type = theirs;
                 return;
@@ -19499,7 +19499,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
             const Decl& o = p->decls.data[before];
             if (o.scope != d.scope || o.kind != DeclKind::Param || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
-            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined);
+            sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined, o.tok, Str{});
             return;
         }
     }
@@ -19533,7 +19533,7 @@ static void check_redefinition(Sema* s, u32 decl) {
                 if (o.scope != (pass == 0 ? d.scope : pass == 1 ? outer : outer2) || (o.kind != DeclKind::Var && o.kind != DeclKind::Param) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
                 if (o.kind == DeclKind::Var && (variable_is_extern(s, before) || has_specifier(s, before, Kw::typedef_))) continue;
                 if (is_placeholder_name(s, d.name) && !has_specifier(s, decl, Kw::static_)) return;
-                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined);
+                sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined, o.tok, Str{});
                 return;
             }
         }
@@ -19551,7 +19551,7 @@ static void check_redefinition(Sema* s, u32 decl) {
                 QualType theirs = decl_type(s, before, 0);
                 if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) continue;
                 if (!variable_types_conflict(s, mine, theirs, p->lang_c, 0)) continue;
-                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableConflicting);
+                sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::VariableConflicting, o.tok, Str{});
                 return;
             }
         }
@@ -19571,7 +19571,7 @@ static void check_redefinition(Sema* s, u32 decl) {
             QualType mine = decl_type(s, decl, 0);
             QualType theirs = decl_type(s, before, 0);
             if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs) || canonical(s, mine) != canonical(s, theirs)) continue;
-            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableRedefined);
+            sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::VariableRedefined, o.tok, Str{});
             return;
         }
         return;
@@ -19610,7 +19610,7 @@ static void check_redefinition(Sema* s, u32 decl) {
                         }
                     }
                     if (!conflict) continue;
-                    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionConflicting);
+                    sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionConflicting, o.tok, Str{});
                     return;
                 }
             }
@@ -19644,7 +19644,7 @@ static void check_redefinition(Sema* s, u32 decl) {
                             other = pa != 0 && pb != 0 && !is_unresolved(s, pa) && !is_unresolved(s, pb) && (canonical(s, pa) & ~kQualMask) != (canonical(s, pb) & ~kQualMask);
                         }
                         if (other) {
-                            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionConflicting);
+                            sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionConflicting, o.tok, Str{});
                             return;
                         }
                     }
@@ -19661,7 +19661,7 @@ static void check_redefinition(Sema* s, u32 decl) {
                         return;
                     }
                     if (!same || (canonical(s, fa.a) & ~kQualMask) == (canonical(s, fb.a) & ~kQualMask)) continue;
-                    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionConflicting);
+                    sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionConflicting, o.tok, Str{});
                     return;
                 }
             }
@@ -19676,7 +19676,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         if (first != 0) s->spec_prev.put(decl, first);
         for (u32 before = first, steps = 0; before != 0 && steps < 256; ++steps) {
             if (p->decls.data[before].scope == d.scope && same_explicit_specialization(s, decl, before)) {
-                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
+                sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined, p->decls.data[before].tok, Str{});
                 return;
             }
             const u32* prev = s->spec_prev.find(before);
@@ -19692,7 +19692,7 @@ static void check_redefinition(Sema* s, u32 decl) {
             const Decl& o = p->decls.data[before];
             if (o.scope != d.scope || o.kind != DeclKind::ClassTemplate || o.target == 0 || (o.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden))) continue;
             if (!(p->decls.data[o.target].flags & kDeclDefinition) || (p->decls.data[o.target].flags & (kDeclSpecialization | kDeclFriend | kDeclHidden))) continue;
-            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
+            sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined, o.tok, Str{});
             return;
         }
         return;
@@ -19710,7 +19710,7 @@ static void check_redefinition(Sema* s, u32 decl) {
             const DeclSyntax* ox = syntax_or_null(s, o.target);
             if (ox != nullptr && (ox->extra & (kSyntaxDefaulted | kSyntaxDeleted))) continue;
             if (!function_template_redefined(s, decl, before) || limited_by_enable_if(s, decl) || limited_by_enable_if(s, before)) continue;
-            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined);
+            sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined, o.tok, Str{});
             return;
         }
         return;
@@ -19738,7 +19738,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         if (((o.flags & kDeclSpecialization) != 0) != specialization) continue;
         if (is_class) {
             if ((o.flags & kDeclUnion) != (d.flags & kDeclUnion)) continue;
-            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
+            sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined, o.tok, Str{});
             return;
         }
         const DeclSyntax* ox = syntax_or_null(s, before);
@@ -19747,7 +19747,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         QualType mine = decl_type(s, decl, 0);
         QualType theirs = decl_type(s, before, 0);
         if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs) || canonical(s, mine) != canonical(s, theirs)) continue;
-        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined);
+        sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined, o.tok, Str{});
         return;
     }
 }
@@ -21944,7 +21944,7 @@ Expr cast_expr(Typer* t, const Node& n) {
         if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind != TypeKind::Function &&
             (named_cast_not_allowed(s, kw_at(s, n.tok), type, given) || (kw_at(s, n.tok) == Kw::static_cast_ && cast_never_possible(s, type, given, false))) &&
             (given.address_count == 0 || (c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && c.kind != TypeKind::LValueRef))) {
-            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+            sema_report_types(s, n.tok, DiagCode::CastNotAllowed, given.type, type);
         }
     }
     // (C: "(struct S)1" and "(int)s" of a structure. A structure cast to itself and anything cast to a union are GNU extensions.)
@@ -21955,7 +21955,7 @@ Expr cast_expr(Typer* t, const Node& n) {
             const Type from = canonical_type(s, decayed(s, given));
             const bool to_struct = c.kind == TypeKind::Record && !(s->p->decls.data[c.a].flags & kDeclUnion) && (canonical(s, type) & ~kQualMask) != (canonical(s, given.type) & ~kQualMask);
             const bool to_scalar = c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && is_arithmetic(c));
-            if (to_struct || (to_scalar && from.kind == TypeKind::Record)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+            if (to_struct || (to_scalar && from.kind == TypeKind::Record)) sema_report_types(s, n.tok, DiagCode::CastNotAllowed, given.type, type);
         }
     }
     const Kw word = n.kind == NodeKind::NamedCast ? kw_at(s, n.tok) : Kw::static_cast_;
@@ -21964,7 +21964,7 @@ Expr cast_expr(Typer* t, const Node& n) {
         s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack && !is_unresolved(s, type)) {
         const Expr given = type_expr(t, value_node, 1);
         if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind != TypeKind::Function && cast_never_possible(s, type, given, true) && (given.address_count == 0 || (c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && c.kind != TypeKind::LValueRef))) {
-            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+            sema_report_types(s, n.tok, DiagCode::CastNotAllowed, given.type, type);
         }
     }
     if (typed_for_code(t) && (word == Kw::static_cast_ || word == Kw::dynamic_cast_) && value_node != 0 &&
@@ -21996,7 +21996,7 @@ Expr cast_expr(Typer* t, const Node& n) {
         if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind == TypeKind::Record && !report_ambiguous_conversion(t, n.tok, given, type, true) &&
             s->unevaluated == 0 && class_converts_to_no(s, given, type, true)) {
             // (A number that the class converts to is made no enumeration.)
-            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+            sema_report_types(s, n.tok, DiagCode::CastNotAllowed, given.type, type);
         }
     }
     // (A "const S&" or an "S&&" of a value that is no class is bound to an S that is made of it.)
@@ -38565,7 +38565,7 @@ static void check_c_static_variable(Sema* s, u32 decl) {
         for (u32 one = d.prev_named, steps = 0; one != 0 && steps < 64; one = p->decls.data[one].prev_named, ++steps) {
             const Decl& o = p->decls.data[one];
             if (o.scope == d.scope && o.kind == DeclKind::Var && o.init != 0) {
-                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableRedefined);
+                sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::VariableRedefined, o.tok, Str{});
                 break;
             }
         }

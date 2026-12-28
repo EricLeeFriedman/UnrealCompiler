@@ -1334,6 +1334,9 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options);
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
 // The same, with the token of a second place it is about (0: none) and what its text ends in (copied; empty: nothing).
 void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u32 note, Str detail);
+// An error whose text ends in the types it is about: what is converted and to what, or the operands of an operator. `second`
+// may be 0.
+void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType second);
 // Whether any declaration in the program has the name `ident` (an identifier), in any scope.
 bool sema_name_is_declared(Sema* s, u32 ident);
 // Whether the file writes "__attribute__((word))" (or "__word__") anywhere, for the words that

@@ -19163,6 +19163,26 @@ static bool in_initializer_of(const Sema* s, u32 name, u32 at) {
     return false;
 }
 
+// Whether an "alignas" stands in the specifiers or the declarator of a typedef or a function, outside brackets and not as
+// a class's or an enumeration's own.
+static bool alignas_on_no_object(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    u32 first = p->decls.data[decl].tok;
+    for (u32 steps = 0; first > 0 && steps < 128; ++steps, --first) {
+        if (tok_is(s, first - 1, Tok::Semi) || tok_is(s, first - 1, Tok::LBrace) || tok_is(s, first - 1, Tok::RBrace) || tok_is(s, first - 1, Tok::Colon)) break;
+    }
+    u32 open = 0;
+    for (u32 t = first; t < p->toks.count && t < first + 256; ++t) {
+        if (open == 0 && (tok_is(s, t, Tok::Semi) || tok_is(s, t, Tok::LBrace))) return false;
+        if (tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::Less)) ++open;
+        else if ((tok_is(s, t, Tok::RParen) || tok_is(s, t, Tok::Greater)) && open != 0) --open;
+        const Kw word = kw_at(s, t);
+        if (word == Kw::struct_ || word == Kw::class_ || word == Kw::union_ || word == Kw::enum_) return false;
+        if (word == Kw::alignas_ && open == 0) return true;
+    }
+    return false;
+}
+
 // "const int : 0;", "inline struct S {};", "int & &&r = x;", "template <class T> friend void f<T>(T) {}" and "auto a = a;".
 static void check_declaration_form(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -19196,7 +19216,7 @@ static void check_declaration_form(Sema* s, u32 decl) {
         return;
     }
     if (!p->lang_c && d.kind == DeclKind::Function && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && declarator_is_qualified(s, d) &&
-        !(d.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda)) && (p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclTemplated)) {
+        !(d.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda)) && ((p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclTemplated) || scope_is_templated(p, d.scope))) {
         // "template <class T> void X<T>::f(int = 1) {}": clang-cl refuses it, as the standard does.
         for (u32 one = d.first_child; one != 0; one = p->decls.data[one].next) {
             const Decl& param = p->decls.data[one];
@@ -19206,6 +19226,22 @@ static void check_declaration_form(Sema* s, u32 decl) {
             }
         }
     }
+    // ("S::S(int = 1) {}": a default for every parameter, given outside the class, makes a default constructor of one that
+    // was declared as none.)
+    if (!p->lang_c && d.kind == DeclKind::Function && d.name == kNameConstructor && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && declarator_is_qualified(s, d) &&
+        !(d.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclTemplated)) && !scope_is_templated(p, d.scope)) {
+        u32 given = 0;
+        u32 params = 0;
+        for (u32 one = d.first_child; one != 0; one = p->decls.data[one].next) {
+            const Decl& param = p->decls.data[one];
+            if (param.kind != DeclKind::Param || param.parent != decl) continue;
+            ++params;
+            given += param.init != 0 ? 1u : 0u;
+        }
+        if (params != 0 && given == params) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefaultArgumentAddedOutside);
+    }
+    // ("typedef int A alignas(4);", "alignas(8) void f();": only a variable, a member or a tag is aligned so.)
+    if (!p->lang_c && (d.kind == DeclKind::Typedef || d.kind == DeclKind::Function) && alignas_on_no_object(s, decl)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AlignasCannotBeWritten);
     if (!p->lang_c && d.kind == DeclKind::Param && d.name != 0 && tok_is(s, d.tok + 1, Tok::LSquare)) {
         // "int a[][]", "int a[3][]": only the first bound of an array may be left out.
         for (u32 t = skip_group(s, d.tok + 1, p->toks.count); tok_is(s, t, Tok::LSquare); t = skip_group(s, t, p->toks.count)) {
@@ -36639,6 +36675,8 @@ static void report_captures(Typer* t, u32 lambda) {
                     const u32 decl = p->tok_ref.data[name];
                     if (!amp && !wrong && next == name + 1) report_copy_captured(t, name, decl);
                     wrong = wrong || (amp && binds_bit_field(t, decl, lambda));
+                    // ("[&f]" of a function.)
+                    wrong = wrong || (decl != 0 && decl < p->decls.count && p->decls.data[decl].kind == DeclKind::Function);
                     u32 variable = decl < p->decls.count ? decl : 0;
                     while (variable != 0 && p->decls.data[variable].kind == DeclKind::Binding) --variable;  // (the object it is a part of)
                     if (variable != 0 && (p->decls.data[variable].kind == DeclKind::Var || p->decls.data[variable].kind == DeclKind::Decomposition)) {
@@ -39567,8 +39605,31 @@ static void check_using_repeated(Sema* s, u32 decl) {
     }
 }
 
+// "using typename B::x;" of a member that is no type.
+static void check_using_typename(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::UsingDecl || d.name == 0 || d.name >= kNameSpecial || p->lang_c || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclInheriting))) return;
+    if (d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || scope_is_templated(p, d.scope)) return;
+    const PpToken& word = tok_at(s, d.tok);
+    if (word.kind != Tok::Identifier || word.reserved != 0 || d.tok < 4 || !tok_is(s, d.tok - 1, Tok::ColonColon) || tok_at(s, d.tok - 2).kind != Tok::Identifier ||
+        kw_at(s, d.tok - 3) != Kw::typename_ || kw_at(s, d.tok - 4) != Kw::using_) {
+        return;
+    }
+    QualType type = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, d.tok - 2, d.tok - 1, Env{0, decl}, &type, &is_namespace, &why) || is_namespace || canonical_type(s, type).kind != TypeKind::Record) return;
+    u32 member = 0;
+    u32 member_inst = 0;
+    if (!class_member(s, type, ident_text(s, word.ident), &member, &member_inst)) return;
+    const DeclKind kind = p->decls.data[member].kind;
+    if (kind == DeclKind::Field || kind == DeclKind::Var || kind == DeclKind::Function || kind == DeclKind::Enumerator) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNotAType);
+}
+
 // "using Base::x;" in a class, of a member that is private in that base.
 static void check_using_of_private(Sema* s, u32 decl) {
+    check_using_typename(s, decl);
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::UsingDecl || d.name == 0 || d.name >= kNameSpecial || p->lang_c || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclInheriting))) return;

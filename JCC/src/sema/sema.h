@@ -787,6 +787,7 @@ enum class DiagCode : u16 {
     PartialSpecializesNothing,
     RequiresClauseDiffers,
     StaticInAnonymousUnion,
+    UsingNotAType,
     MemberWithoutTemplateArguments,
     MemberHeadDiffers,
     ConceptRedefined,

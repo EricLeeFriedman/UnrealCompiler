@@ -11716,6 +11716,18 @@ void check_template_declaration(Sema* s, u32 decl) {
     const Decl& d = p->decls.data[decl];
     if (p->lang_c || d.scope == 0 || (d.flags & (kDeclHidden | kDeclLambda)) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
     if (d.kind == DeclKind::Function) check_defaulted_operator(s, decl);
+    // ("D(const D& = D()) = default;".)
+    if (d.kind == DeclKind::Function && d.first_child != 0) {
+        const DeclSyntax* written = syntax_or_null(s, decl);
+        if (written != nullptr && (written->extra & kSyntaxDefaulted)) {
+            for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
+                if (p->decls.data[c].kind == DeclKind::Param && p->decls.data[c].parent == decl && p->decls.data[c].init != 0) {
+                    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefaultedForm);
+                    break;
+                }
+            }
+        }
+    }
     if (d.flags & kDeclFriend) return;
     if (d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Class && has_specifier(s, decl, Kw::static_)) {
         const u32 around = p->scopes.data[d.scope].owner;

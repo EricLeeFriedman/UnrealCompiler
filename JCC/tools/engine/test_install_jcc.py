@@ -5,12 +5,16 @@ UE 5.8.4. A real engine check: python install_jcc.py --engine <engine> --check.
     python -m unittest discover -s tools/engine -p "test_*.py"
 """
 
+import contextlib
+import io
 import os
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -390,6 +394,48 @@ class InstallJcc(unittest.TestCase):
         self.assertNotIn(b"Ucc", self.ini(uproject))
         self.assertEqual(run("--engine", str(self.engine), "--uninstall", "--project", str(uproject), home=home).returncode, 0)
         self.assertEqual(self.ini(uproject), before)
+
+    def test_read_only_files_are_removed(self):
+        """Perforce leaves files read-only, and Windows does not delete those: the old install's files
+        still go, and so do ours on --uninstall."""
+        old = HERE.parent / "package" / "old-names" / "install_ucc.py"
+        subprocess.run([sys.executable, str(old), "--engine", str(self.engine)], check=True, capture_output=True, timeout=60)
+        for folder, names, argument in ((install_jcc.OLD_RESTRICTED, install_jcc.OLD_SOURCES, []),
+                                        (install_jcc.RESTRICTED, install_jcc.SOURCES, ["--uninstall"])):
+            for name in names:
+                (self.engine / folder / name).chmod(stat.S_IREAD)
+            result = run("--engine", str(self.engine), *argument)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse((self.engine / "Engine/Restricted" / folder.parts[2]).exists(), folder)
+
+    def test_only_the_old_installs_files_are_removed(self):
+        """A file that no installer put in the old folder stays. --check names an old file that is back,
+        as a sync brings it, and installing again removes it."""
+        folder = self.engine / install_jcc.OLD_RESTRICTED
+        folder.mkdir(parents=True)
+        (folder / "UccPackage.cs").write_text("old")
+        (folder / "Theirs.cs").write_text("theirs")
+        self.assertEqual(run("--engine", str(self.engine)).returncode, 0)
+        self.assertEqual([p.name for p in folder.iterdir()], ["Theirs.cs"])
+        self.assertEqual(run("--engine", str(self.engine), "--check").returncode, 0)
+        (folder / "UccPackage.cs").write_text("old")
+        check = run("--engine", str(self.engine), "--check")
+        self.assertEqual(check.returncode, 1)
+        self.assertIn("UccPackage.cs: left from before the rename", check.stdout)
+        self.assertEqual(run("--engine", str(self.engine)).returncode, 0)
+        self.assertFalse((folder / "UccPackage.cs").exists())
+
+    def test_a_file_that_cannot_be_deleted_is_an_error(self):
+        """Not a silent success: UBT would fail to compile with the file still there."""
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError(13, "in use", "UccPackage.cs")), \
+                mock.patch.object(sys, "argv", ["install_jcc.py", "--engine", str(self.engine)]), \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            folder = self.engine / install_jcc.OLD_RESTRICTED
+            folder.mkdir(parents=True)
+            (folder / "UccPackage.cs").write_text("old")
+            self.assertEqual(install_jcc.main(), 1)
+        self.assertIn("UccPackage.cs", errors.getvalue())
+        self.assertIn("not finished", errors.getvalue())
 
     def test_project_compiler_new_section(self):
         uproject = self.project()

@@ -1,0 +1,15 @@
+// Whether a thread's variable needs code to start is asked by trying its initializer, a lambda as a pointer to a function, whose temporary is not the
+// function's: the function's own temporaries after it (RPCS3's logs::message::broadcast).
+struct Text { int n; Text(int v = 0) : n(v) {} Text(const Text& o) : n(o.n + 1) {} ~Text() { n = -1; } };
+thread_local void (*control)(const char*, int) = [](const char*, int) {};
+thread_local Text (*prefix)() = []() -> Text { return Text(5); };
+static int add(const Text& a, const Text& b, int x, ...) { return a.n * 10 + b.n + x; }
+int broadcast(const char* text, int n) {
+    control(text, 0);
+    Text p = prefix();
+    int sum = 0;
+    for (int i = 0; i < n; ++i) sum += add(Text(p), Text(i), i, text, 1.5, "a long enough name for the memory given back to be written again");
+    control(text, -1);
+    return sum;
+}
+int run() { return broadcast("x", 4); }

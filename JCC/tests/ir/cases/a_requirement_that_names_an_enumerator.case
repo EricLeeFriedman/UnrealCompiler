@@ -1,0 +1,32 @@
+// "requires { T::last; }" of an enumeration T that has an enumerator of that name, or has none.
+enum class Scoped : unsigned { a, b, last };
+enum Old { x, y, last };
+enum class Without : unsigned { a, b };
+struct Static {
+    static int last;
+};
+template <typename T, typename U>
+concept Same = __is_same(T, U);
+template <typename T>
+concept HasLast = requires { T::last; };
+template <typename T>
+concept HasLastOfItself = requires {
+    { T::last } -> Same<T>;
+};
+template <typename T>
+concept HasLastWithoutThrowing = requires {
+    { (T::last) } noexcept;
+};
+template <HasLast T>
+static int chosen(T) { return 1; }
+template <typename T>
+static int chosen(T, ...) { return 2; }
+template <typename T>
+static bool in_a_body() { return requires { T::last; }; }
+int run() {
+    int r = HasLast<Scoped> + 2 * HasLast<Old> + 4 * HasLast<Without> + 8 * HasLast<Static> + 16 * HasLast<int>;
+    r = r * 32 + HasLastOfItself<Scoped> + 2 * HasLastOfItself<Old> + 4 * HasLastOfItself<Without> + 8 * HasLastOfItself<Static>;
+    r = r * 8 + HasLastWithoutThrowing<Scoped> + 2 * HasLastWithoutThrowing<Without>;
+    r = r * 100 + chosen(Scoped::a) * 10 + chosen(Without::a);
+    return r * 4 + in_a_body<Scoped>() + 2 * in_a_body<Without>();
+}

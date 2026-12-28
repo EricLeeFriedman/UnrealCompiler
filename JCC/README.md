@@ -36,7 +36,9 @@ A clean Release build of LLVM and Clang 20.1.8 on a Windows laptop with 14 cores
 | MSVC with Ninja | 2,770 s |
 
 A clean Release build of PCSX2's Visual Studio solution on the same kind of machine takes 65 s with JCC and 147 s with clang-cl
-([PR 2010](https://github.com/EricLeeFriedman/UnrealCompiler/pull/2010)).
+([PR 2010](https://github.com/EricLeeFriedman/UnrealCompiler/pull/2010)). RPCS3's, 1,448 files with Qt and LLVM's
+headers, takes 299 s with JCC and 625 s with MSVC, both without link-time code generation
+([PR 2028](https://github.com/EricLeeFriedman/UnrealCompiler/pull/2028)).
 
 The Unreal Engine numbers are being measured again. [docs/benchmark-headline.md](docs/benchmark-headline.md) has the
 method and the earlier results.

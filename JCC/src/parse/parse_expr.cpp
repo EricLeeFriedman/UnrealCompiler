@@ -1725,7 +1725,8 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
             p->nodes.data[callee].ref = declared;
             return;
         }
-    } else if (!p->lang_c || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0)) {
+    } else if (!p->lang_c || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0) ||
+               (text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0)) {
         return;
     } else {
         // (One of the C library's that returns something other than int, "p = malloc(n);":
@@ -1748,6 +1749,17 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
     p->decls.data[decl].reserved = static_cast<u8>(p->decls.data[decl].reserved | kDeclCLinkage);
     syntax_of(p, decl)->extra = kSyntaxImplicitC | (library << 8);
     p->nodes.data[callee].ref = decl;
+}
+
+// "::__builtin_launder(p)": a built-in function belongs to the global scope, and is the one its name alone calls.
+static void drop_builtin_qualifier(Parser* p, u32 callee) {
+    if (callee == 0) return;
+    Node& n = p->nodes.data[callee];
+    if (n.kind != NodeKind::Name || n.ref != 0 || n.tok == 0 || n.extra != n.tok - 1 || p->toks.data[n.extra].kind != Tok::ColonColon) return;
+    const PpToken& t = p->toks.data[n.tok];
+    if (t.kind != Tok::Identifier || t.ident == 0) return;
+    const Str text = strtab_get(&p->pp->session->idents, StrId{t.ident});
+    if (text.len > 10 && std::memcmp(text.data, "__builtin_", 10) == 0) n.extra = n.tok;
 }
 
 static bool parse_postfix_after(Parser* p, u32 left);
@@ -1775,6 +1787,7 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 break;
             }
             case Tok::LParen: {
+                drop_builtin_qualifier(p, left);
                 implicit_c_declaration(p, left);
                 u32 made = node_wrap(p, NodeKind::Call, p->pos, left);
                 bump(p);

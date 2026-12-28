@@ -416,7 +416,7 @@ struct DeclSyntax {
     u32 spec_end;
     u32 decl_first;
     u32 decl_end;
-    u32 extra;  // Field: the bit-field width's Node. Function: kSyntax flags. Class: kSyntaxFinal.
+    u32 extra;  // Field: the bit-field width's Node. Function: kSyntax flags. Class: kSyntaxFinal. Typedef: kSyntaxOfFunction.
 };
 UC_ASSERT_PLAIN_DATA(DeclSyntax);
 
@@ -425,6 +425,7 @@ enum : u32 {
     kSyntaxPure = 1 << 1,      // "= 0"
     kSyntaxOverride = 1 << 2,  // override
     kSyntaxFinal = 1 << 6,     // final, sealed
+    kSyntaxOfFunction = 1 << 10,  // Typedef: "using F = R(args);"
     kSyntaxRepeated = 1 << 9,  // one of the two written twice
     kSyntaxHandler = 1 << 8,   // Var: a handler's, "catch (int a[3])", whose type is adjusted as a parameter's is
     kSyntaxImplicitC = 1 << 7, // Function: declared by a call: in C of a name never declared, "int f()",
@@ -671,6 +672,7 @@ struct Parser {
     bool cxx23;         // C++23 or later: what a range-based for's range is made from lives as long as the loop, [class.temporary]/7
     bool cxx26;         // C++26: fold expressions over constraints are ordered by what they repeat, [temp.constr.order]/2
     u32 class_depth;    // classes being defined around the current token
+    bool body_again;    // C: the structure read next is read again for a member of its type with no name, "INFO;", so has none itself
     u32 template_depth; // template parameter lists around the current token
     u8 module_unit;     // after "module M;": 1 for an implementation unit, 2 for "export module M;", 0 before any
     bool module_imported;  // after "import M;" or "import <h>;", whose declarations are not read

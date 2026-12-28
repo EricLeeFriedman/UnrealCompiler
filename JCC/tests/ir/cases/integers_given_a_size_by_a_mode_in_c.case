@@ -1,0 +1,13 @@
+// "__attribute__((mode(TI)))": an integer of 128 bits, signed or not as the type written is (wolfSSL's fp_word).
+typedef unsigned long fp_word __attribute__((mode(TI)));
+typedef long wide __attribute__((__mode__(__TI__)));
+typedef unsigned int u64 __attribute__((__mode__(__DI__)));
+int run(void) {
+    fp_word w = 5;
+    wide s = -3;
+    u64 b = ~0u;
+    w = (w << 64) * 3 + 7;
+    s = s * 4 / 5;
+    b += 2;
+    return (int)(w >> 64) * 1000 + (int)w * 100 + (int)sizeof(w) + (int)s + (int)(b >> 32) + (s < 0) * 7;
+}

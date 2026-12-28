@@ -1287,7 +1287,7 @@ struct Sema {
                                   //   made them: each a cell holding its length and type, then its slots
     HashMap<u64, u32> const_blocks;  // a hash of a block's type and slots to the latest of
     Array<ConstBlock> const_block_list;  //   const_block_list with that hash, + 1 (not a variable's own)
-    HashMap<u32, u32> const_variable_blocks;  // a variable to the head of its own block + 1
+    HashMap<u64, u32> const_variable_blocks;  // a variable (its instance above it) to the head of its own block + 1
     HashMap<u64, u32> const_calls;   // a hash of a function and its instance's arguments to the latest
     Array<ConstCall> const_call_list;  //   of const_call_list with that hash, + 1: results of calls that
                                        //   are always the same (sema_const.cpp keeps_result)

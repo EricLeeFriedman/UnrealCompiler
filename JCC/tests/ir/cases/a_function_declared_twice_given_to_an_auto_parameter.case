@@ -1,0 +1,13 @@
+// A function declared and then defined is one function: the only one of its name, where an "auto" parameter takes its address.
+int one(int);
+int one(int v) { return v + 1; }
+namespace n {
+int two(int);
+int two(int v) { return v + 2; }
+}
+using n::two;
+template <auto F> int call(int v) { return F(v); }
+template <auto* F> int call_pointer(int v) { return F(v) * 10; }
+template <auto& F> int call_reference(int v) { return F(v) * 100; }
+template <auto F> struct Holder { static constexpr auto held = F; };
+int run() { return call<&one>(1) + call_pointer<one>(1) + call_reference<one>(1) + call<&two>(1) * 1000 + Holder<&n::two>::held(5); }

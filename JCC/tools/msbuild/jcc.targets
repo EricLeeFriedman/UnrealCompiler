@@ -16,6 +16,8 @@
     <JccEnabled Condition="'$(JccEnabled)' == '' and '$(Platform)' == 'x64'">true</JccEnabled>
     <JccToolPath Condition="'$(JccToolPath)' == ''">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'Win64', 'toolchain', 'bin'))</JccToolPath>
     <JccToolExe Condition="'$(JccToolExe)' == ''">jcc.exe</JccToolExe>
+    <!-- What code that uses "__int128" calls to divide one, which MSVC has no type for and its runtime no function. -->
+    <JccBuiltinsLib Condition="'$(JccBuiltinsLib)' == ''">$([MSBuild]::NormalizePath('$(JccToolPath)', '..', 'lib', 'clang', '20', 'lib', 'windows', 'clang_rt.builtins-x86_64.lib'))</JccBuiltinsLib>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(JccEnabled)' == 'true'">
@@ -23,6 +25,8 @@
     <CLToolExe>$(JccToolExe)</CLToolExe>
     <!-- One process for each source, and no more of them than the machine has cores over all projects. -->
     <UseMultiToolTask>true</UseMultiToolTask>
+    <!-- Visual Studio 2026 has set this to false by now, and then gives one compile many sources. -->
+    <MultiProcCL>true</MultiProcCL>
     <EnforceProcessCountAcrossBuilds>true</EnforceProcessCountAcrossBuilds>
   </PropertyGroup>
   <PropertyGroup Condition="'$(JccEnabled)' == 'true' and '$(JccLinker)' == 'lld'">
@@ -38,5 +42,8 @@
       <!-- MSVC lets any source use the intrinsics of SSE4; clang and we want the compile to say so. -->
       <AdditionalOptions>-msse4.2 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
+    <Link Condition="Exists('$(JccBuiltinsLib)')">
+      <AdditionalDependencies>%(Link.AdditionalDependencies);$(JccBuiltinsLib)</AdditionalDependencies>
+    </Link>
   </ItemDefinitionGroup>
 </Project>

@@ -1,0 +1,7 @@
+// "cnt<class rb>()" in a member function: the class is that function's, and its name says so as clang's does.
+template<class T> struct slog { int n; int bump(){ return ++n; } };
+template<class T> int& cnt(){ static int c; return c; }
+struct V { virtual int f(); int g(); int g2(); int in(){ return ++cnt<class rq>(); } }; 
+int h(){ return ++cnt<slog<class rx>>(); }
+int V::f(){ if (true) return ++cnt<slog<class rb>>(); return 0; } int V::g(){ return ++cnt<slog<class rc>>(); } int V::g2(){ slog<class rc> x{1}; return x.bump()+(++cnt<slog<class rc>>()); }
+int run(){ V v; return h() + v.f()*2 + v.g()*4 + v.g2()*8 + v.in()*100; }

@@ -303,19 +303,19 @@ void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, 
 namespace {
 
 // The virtual functions named as `method` that the bases of class definition `cls` show: on each way up, those of the first
-// class that declares the name. False once one of them is hidden by every function of that name in `own`.
-bool finds_hidden(Sema* s, u32 cls, u32 inst, u32 own, u32 name, u32 depth) {
+// class that declares the name. The first one that no function of that name in `own` overrides; 0 if there is none.
+u32 finds_hidden(Sema* s, u32 cls, u32 inst, u32 own, u32 name, u32 depth) {
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     Why why = Why::None;
-    if (depth > 64 || !class_bases(s, cls, inst, &bases, &count, &why)) return false;
+    if (depth > 64 || !class_bases(s, cls, inst, &bases, &count, &why)) return 0;
     for (u32 i = 0; i < count; ++i) {
         u32 base = 0;
         u32 base_inst = 0;
         if (bases[i].decl == 0 || !class_pattern(s, bases[i].decl, bases[i].inst, &base, &base_inst, &why) || base == cls) continue;
         const u32 first = member_functions(s, base, name);
         if (first == 0) {
-            if (finds_hidden(s, base, base_inst, own, name, depth + 1)) return true;
+            if (const u32 hidden = finds_hidden(s, base, base_inst, own, name, depth + 1)) return hidden;
             continue;
         }
         for (u32 at = first; at != 0; at = s->member_fn_list.data[at - 1].next) {
@@ -326,19 +326,19 @@ bool finds_hidden(Sema* s, u32 cls, u32 inst, u32 own, u32 name, u32 depth) {
             for (u32 mine = member_functions(s, own, name); mine != 0 && !overridden && !unknown; mine = s->member_fn_list.data[mine - 1].next) {
                 overridden = same_signature(s, Entity{s->member_fn_list.data[mine - 1].decl, 0}, Entity{m, base_inst}, &unknown);
             }
-            if (!overridden && !unknown) return true;
+            if (!overridden && !unknown) return m;
         }
     }
-    return false;
+    return 0;
 }
 
 }  // namespace
 
-bool hides_virtual(Sema* s, u32 cls, u32 method) {
+u32 hides_virtual(Sema* s, u32 cls, u32 method) {
     const u32 name = s->p->decls.data[method].name;
     // ("using Base::f;" brings the hidden ones back.)
     for (u32 m = s->p->decls.data[cls].first_child; m != 0; m = s->p->decls.data[m].next) {
-        if (s->p->decls.data[m].name == name && s->p->decls.data[m].kind != DeclKind::Function) return false;
+        if (s->p->decls.data[m].name == name && s->p->decls.data[m].kind != DeclKind::Function) return 0;
     }
     // (One that overrides something itself is meant, as clang takes it.)
     Temp temp = temp_begin(&s->scratch);
@@ -348,7 +348,7 @@ bool hides_virtual(Sema* s, u32 cls, u32 method) {
     find_overridden(s, cls, 0, Entity{method, 0}, &overridden, &unknown, 0);
     const bool overrides = overridden.count != 0 || unknown;
     temp_end(temp);
-    return !overrides && finds_hidden(s, cls, 0, cls, name, 0);
+    return overrides ? 0 : finds_hidden(s, cls, 0, cls, name, 0);
 }
 
 namespace {

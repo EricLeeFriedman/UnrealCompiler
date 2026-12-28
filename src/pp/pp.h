@@ -183,6 +183,8 @@ enum : u32 {
     kPpWarnUndef = 1,           // -Wundef
     kPpWarnMacroRedefined = 2,  // -Wmacro-redefined
     kPpWarnExtraTokens = 4,     // -Wextra-tokens
+    kPpWarnDirective = 8,       // -W#warnings
+    kPpWarnPragmaMessage = 16,  // -W#pragma-messages (told by the parser, which reads the pragmas that are not the preprocessor's own)
 };
 
 struct PpOptions {
@@ -219,6 +221,9 @@ enum : u8 { kPpUndefAsAsked, kPpUndefIgnored, kPpUndefWarning, kPpUndefError }; 
 
 struct PpDiag {
     u32 loc;
+    u32 warning;  // the kPpWarn bit of a warning; 0 for an error
+    u32 length;   // of the text at `loc` that a warning is about
+    u32 note;     // the location of a second place it is about: a macro's definition before; 0 for none
     Str message;
 };
 UC_ASSERT_PLAIN_DATA(PpDiag);
@@ -254,6 +259,7 @@ struct PpTuFile {
     u32 dir_node;    // the directory quoted includes in it are looked for in first
     u32 once;        // #pragma once was seen
     u32 system;      // found in a system directory, or included from such a file: its warnings are not shown
+    u32 included_at; // the location of the first #include that read it; 0 for the main file and the forced includes
     Str name;        // as __FILE__ gives it: how the file was first named
     Str dir_name;    // `name` without its last component
     const PpLineMark* line;  // the last "#line" read in it, or null
@@ -444,5 +450,12 @@ bool pp_in_macro_definition(Pp* pp, u32 loc);
 bool pp_in_system_header(Pp* pp, u32 loc);
 // How far into its line the place `loc` is, counted from 1. False for a place no file has.
 bool pp_column(Pp* pp, u32 loc, u32* column);
+// The line of its file that `loc` is in, as written, without what ends it. Empty for a place no file has.
+Str pp_line_text(Pp* pp, u32 loc);
+// The #include that read the file `loc` is in; 0 if there is none.
+u32 pp_included_at(const Pp* pp, u32 loc);
+// Reports a warning of the kind `which` (a kPpWarn bit) about the `length` bytes at `loc`, unless it is off or `loc` is in a
+// system header. `note` is PpDiag's.
+void pp_warn(Pp* pp, u32 loc, u32 length, u32 which, const char* before, Str name, const char* after, u32 note);
 
 }  // namespace uc

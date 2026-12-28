@@ -753,7 +753,7 @@ void check_delete(BugWalk* w, const Node& del) {
         }
         else if (past_type && kind != NodeKind::ParenInit && kind != NodeKind::InitList) array = true;
     }
-    if (array != (del.op == 1)) sema_report(s, del.tok, DiagSeverity::Warning, DiagCode::MismatchedNewDelete);
+    if (array != (del.op == 1)) sema_report_more(s, del.tok, DiagSeverity::Warning, DiagCode::MismatchedNewDelete, made.tok, Str{});
 }
 
 // The value of an integer literal; false if `node` is not one.
@@ -4269,7 +4269,7 @@ void check_hidden_virtual(Sema* s, u32 decl) {
     const Scope& home = p->scopes.data[d.scope];
     // (Said where it is declared in the class, not at a definition outside it.)
     if (home.kind != ScopeKind::Class || (home.flags & kScopeTemplated) || d.parent != home.owner || has_specifier(s, decl, Kw::static_)) return;
-    if (hides_virtual(s, home.owner, decl)) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::OverloadedVirtual);
+    if (const u32 hidden = hides_virtual(s, home.owner, decl)) sema_report_more(s, d.tok, DiagSeverity::Warning, DiagCode::OverloadedVirtual, p->decls.data[hidden].tok, Str{});
 }
 
 // "const int x;" of a variable: one that is const must be given a value, [dcl.init]/7, but for an object of a class that makes itself.

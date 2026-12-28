@@ -606,12 +606,14 @@ struct Parser {
     Array<PackChange> vtordisps;    // #pragma vtordisp, in token order: its mode + 1
     Array<u32> pragma_unused;       // the identifiers named by #pragma unused(a, b), or in an unread __if_exists statement
     Array<DiagChange> diag_changes; // #pragma clang/GCC diagnostic and MSVC warning, in token order: the warnings turned off
-                                    //   after it (kWarn bits; MSVC's C4996 is -Wdeprecated-declarations)
+                                    //   after it (kWarn bits; MSVC's numbers as sema_msvc_warning has them)
     u64 diag_off;                   // the same after the tokens taken so far, and what pushes kept
     u32 diag_depth;
     u64 diag_stack[32];
     u64 diag_off_more;              // the same of the second word (kMore bits)
     u64 diag_stack_more[32];
+    u64 diag_error;                 // the warnings that some "#pragma clang diagnostic error" names, wherever it is
+    u64 diag_error_more;
     Array<PackChange> optimize_changes; // #pragma clang optimize off and MSVC's optimize("", off), in token order: 1, functions
                                     //   defined after it are not optimized (bit 0 clang's, bit 1 MSVC's)
     u32 optimize_off;               // the same after the tokens taken so far
@@ -747,6 +749,7 @@ void parse_token_use(Parser* p, u32 tok, Str* file, u32* line);
 // The place an error at token `tok` is shown at: where it is written, also as an argument of a macro; of what a macro's body
 // writes, where the macro is used.
 void parse_token_error_place(Parser* p, u32 tok, Str* file, u32* line);
+u32 parse_token_error_loc(const Parser* p, u32 tok);  // (the same, as a location of the preprocessor's)
 // The file alone (`near`: pp_presumed_file's).
 // Where token `tok` is written; for one of a macro's expansion where the use of the macro ends, which is where __LINE__ and
 // __builtin_LINE() have it.

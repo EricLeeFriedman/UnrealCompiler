@@ -766,6 +766,36 @@ void push_or_pop_macro(Pp* pp, bool push, Str name) {
 
 enum { kPragmaPass, kPragmaPassUnexpanded, kPragmaDone };
 
+void push_warnings(Pp* pp) {
+    // (Deeper than 32 the state is not kept, and a "pop" there leaves it as it is.)
+    const u32 shift = 2 * pp->undef_depth;
+    if (pp->undef_depth < 32) pp->undef_stack = (pp->undef_stack & ~(3ull << shift)) | (static_cast<u64>(pp->undef_says) << shift);
+    if (pp->undef_depth < 32) pp->warnings_off_stack[pp->undef_depth] = static_cast<u8>(pp->warnings_off);
+    ++pp->undef_depth;
+}
+
+void pop_warnings(Pp* pp) {
+    if (pp->undef_depth == 0) return;
+    --pp->undef_depth;
+    if (pp->undef_depth < 32) {
+        pp->undef_says = static_cast<u8>((pp->undef_stack >> (2 * pp->undef_depth)) & 3);
+        pp->warnings_off = pp->warnings_off_stack[pp->undef_depth];
+    }
+}
+
+// "#pragma warning(push | pop | disable : 4005)": MSVC's C4005 is -Wmacro-redefined, and the pushes are the ones
+// of "#pragma clang diagnostic", as in clang. `tokens` start at the "warning".
+void pragma_msvc_warnings(Pp* pp, const PpToken* tokens, u32 count, u32 loc_add) {
+    if (count < 4 || tokens[1].kind != Tok::LParen || tokens[2].kind != Tok::Identifier) return;
+    const Str verb = strtab_get(&pp->session->idents, StrId{tokens[2].ident});
+    if (str_eq(verb, str_lit("push"))) push_warnings(pp);
+    if (str_eq(verb, str_lit("pop"))) pop_warnings(pp);
+    if (!str_eq(verb, str_lit("disable"))) return;
+    for (u32 i = 3; i < count && tokens[i].kind != Tok::Semi; ++i) {
+        if (tokens[i].kind == Tok::Number && str_eq(Str{pp_loc_text(pp, tokens[i].loc + loc_add), tokens[i].length}, str_lit("4005"))) pp->warnings_off |= kPpWarnMacroRedefined;
+    }
+}
+
 // "#pragma clang diagnostic push | pop | ignored "-W..." | warning "-W..."" (also GCC), for the preprocessor's
 // warnings; "error "-Wundef"" too. `tokens` start at the "clang" or "GCC".
 void pragma_warnings(Pp* pp, const PpToken* tokens, u32 count, u32 loc_add) {
@@ -774,24 +804,16 @@ void pragma_warnings(Pp* pp, const PpToken* tokens, u32 count, u32 loc_add) {
     if (!str_eq(strtab_get(&session->idents, StrId{tokens[1].ident}), str_lit("diagnostic"))) return;
     const Str verb = strtab_get(&session->idents, StrId{tokens[2].ident});
     if (str_eq(verb, str_lit("push"))) {
-        // (Deeper than 32 the state is not kept, and a "pop" there leaves it as it is.)
-        const u32 shift = 2 * pp->undef_depth;
-        if (pp->undef_depth < 32) pp->undef_stack = (pp->undef_stack & ~(3ull << shift)) | (static_cast<u64>(pp->undef_says) << shift);
-        if (pp->undef_depth < 32) pp->warnings_off_stack[pp->undef_depth] = static_cast<u8>(pp->warnings_off);
-        ++pp->undef_depth;
+        push_warnings(pp);
     } else if (str_eq(verb, str_lit("pop"))) {
-        if (pp->undef_depth == 0) return;
-        --pp->undef_depth;
-        if (pp->undef_depth < 32) {
-            pp->undef_says = static_cast<u8>((pp->undef_stack >> (2 * pp->undef_depth)) & 3);
-            pp->warnings_off = pp->warnings_off_stack[pp->undef_depth];
-        }
+        pop_warnings(pp);
     } else if (count > 3 && tokens[3].kind == Tok::StringLiteral) {
         const Str flag = string_content(pp, tokens[3], loc_add);
         const bool all = str_eq(flag, str_lit("-Weverything"));
-        u32 others = all ? kPpWarnMacroRedefined | kPpWarnExtraTokens : 0u;
+        u32 others = all ? kPpWarnMacroRedefined | kPpWarnExtraTokens | kPpWarnDirective : 0u;
         if (str_eq(flag, str_lit("-Wmacro-redefined"))) others = kPpWarnMacroRedefined;
         if (str_eq(flag, str_lit("-Wextra-tokens"))) others = kPpWarnExtraTokens;
+        if (str_eq(flag, str_lit("-W#warnings")) || str_eq(flag, str_lit("-Wcpp"))) others = kPpWarnDirective;
         pp->warnings_off = str_eq(verb, str_lit("ignored")) ? pp->warnings_off | others : pp->warnings_off & ~others;
         if (!all && !str_eq(flag, str_lit("-Wundef"))) return;
         if (str_eq(verb, str_lit("ignored"))) pp->undef_says = kPpUndefIgnored;
@@ -830,6 +852,9 @@ int run_own_pragma(Pp* pp, const PpToken* tokens, u32 count, u32 tu_file, u32 lo
             }
             pragma_warnings(pp, tokens, count, loc_add);
             return kPragmaPassUnexpanded;
+        case kPpName_warning:
+            pragma_msvc_warnings(pp, tokens, count, loc_add);
+            return kPragmaPass;
         default:
             return kPragmaPass;
     }
@@ -1527,7 +1552,12 @@ void define_macro(Pp* pp, PpContext* c, u32 directive_index) {
     macro.loc_base = c->loc_base;
     const u32 before = macro_index(pp, d.name);
     if (before != 0 && (pp->options.warnings & kPpWarnMacroRedefined) && !same_definition(pp, pp->macros.data[before], c, d)) {
-        pp_warn(pp, loc, kPpWarnMacroRedefined, "'", strtab_get(&pp->session->idents, StrId{d.name}), "' macro redefined");
+        // (The name is the third token of a "#define". One of the command line's has no place to show.)
+        const PpToken& name = c->file->tokens[d.hash_tok + 2];
+        const PpMacro& old = pp->macros.data[before];
+        const PpFile& old_file = pp->session->files.data[old.file];
+        const u32 note = old.builtin != 0 || old.file == 0 ? 0 : old.loc_base + old_file.tokens[old_file.directives[old.directive].hash_tok + 2].loc;
+        pp_warn(pp, c->loc_base + name.loc, name.length, kPpWarnMacroRedefined, "'", strtab_get(&pp->session->idents, StrId{d.name}), "' macro redefined", note);
     }
     set_macro(pp, d.name, pp->macros.push(macro));
 }
@@ -1562,7 +1592,8 @@ void check_closed(Pp* pp, PpContext* c, const Directive& d) {
 // -Wextra-tokens: what stands after "#else" or "#endif" on its line.
 void check_extra_tokens(Pp* pp, const PpContext* c, const Directive& d) {
     if ((d.kind != Dir::Else && d.kind != Dir::Endif) || d.body_tok == d.end_tok) return;
-    pp_warn(pp, c->loc_base + c->file->tokens[d.hash_tok].loc, kPpWarnExtraTokens, d.kind == Dir::Else ? "extra tokens at end of #else directive" : "extra tokens at end of #endif directive", Str{}, "");
+    const PpToken& extra = c->file->tokens[d.body_tok];
+    pp_warn(pp, c->loc_base + extra.loc, extra.length, kPpWarnExtraTokens, d.kind == Dir::Else ? "extra tokens at end of #else directive" : "extra tokens at end of #endif directive", Str{}, "", 0);
 }
 
 void skip_group(Pp* pp, PpContext* c, u32 index) {
@@ -1634,6 +1665,7 @@ void do_include(Pp* pp, PpContext* c, const Directive& d) {
         return;
     }
     u32 tu_file = tu_file_for(pp, file_index, found, name);
+    if (pp->tu_files.data[tu_file].included_at == 0 && c->tu_file != 0) pp->tu_files.data[tu_file].included_at = loc;
     if (found.dir_index == 0 && pp->tu_files.data[c->tu_file].system) pp->tu_files.data[tu_file].system = 1;
     if (pp->tu_files.data[tu_file].once) {
         ++pp->stats.includes_skipped;
@@ -1827,8 +1859,18 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
             *out = marker_token(Tok::PragmaBegin, loc);
             return true;
         }
+        case Dir::Warning: {
+            const PpToken& word = c->file->tokens[d.hash_tok + 1];
+            if (d.body_tok < d.end_tok) {
+                const PpToken& first = c->file->tokens[d.body_tok];
+                const PpToken& last = c->file->tokens[d.end_tok - 1];
+                pp_warn(pp, c->loc_base + word.loc, word.length, kPpWarnDirective, "", {c->file->text.data + first.loc, last.loc + last.length - first.loc}, "", 0);
+            } else {
+                pp_warn(pp, c->loc_base + word.loc, word.length, kPpWarnDirective, "#warning", {}, "", 0);
+            }
+            return false;
+        }
         case Dir::Null:
-        case Dir::Warning:
         case Dir::Ident:
             return false;
         case Dir::Unknown:
@@ -1842,7 +1884,7 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
 
 // ---- shared with pp_expr.cpp -----------------------------------------------------------------
 
-void pp_warn(Pp* pp, u32 loc, u32 which, const char* before, Str name, const char* after) {
+void pp_warn(Pp* pp, u32 loc, u32 token_length, u32 which, const char* before, Str name, const char* after, u32 note) {
     if (!(pp->options.warnings & which) || (pp->warnings_off & which) || pp_in_system_header(pp, loc)) return;
     ++pp->warning_count;
     if (pp->warnings.count >= 64) return;
@@ -1854,7 +1896,7 @@ void pp_warn(Pp* pp, u32 loc, u32 which, const char* before, Str name, const cha
     if (name.len != 0) std::memcpy(text + head.len, name.data, name.len);
     std::memcpy(text + head.len + name.len, tail.data, tail.len);
     text[length] = 0;
-    pp->warnings.push(PpDiag{loc, Str{text, length}});
+    pp->warnings.push(PpDiag{loc, which, token_length, note, Str{text, length}});
 }
 
 void pp_warn_undef(Pp* pp, u32 ident) {
@@ -1869,7 +1911,7 @@ void pp_warn_undef(Pp* pp, u32 ident) {
     std::memcpy(text + 1 + name.len, tail.data, tail.len);
     text[1 + name.len + tail.len] = 0;
     if (pp->undef_says == kPpUndefError) pp->warnings_as_errors |= 1ull << pp->warnings.count;
-    pp->warnings.push(PpDiag{pp->condition_loc, Str{text, name.len + tail.len + 1}});
+    pp->warnings.push(PpDiag{pp->condition_loc, kPpWarnUndef, 1, 0, Str{text, name.len + tail.len + 1}});
 }
 
 void pp_error(Pp* pp, u32 loc, const char* message, Str detail) {
@@ -1886,7 +1928,7 @@ void pp_error(Pp* pp, u32 loc, const char* message, Str detail) {
         at += detail.len;
     }
     joined[at] = 0;
-    PpDiag diag = {loc, Str{joined, at}};
+    PpDiag diag = {loc, 0, 0, 0, Str{joined, at}};
     pp->diags.push(diag);
 }
 
@@ -2340,6 +2382,17 @@ bool pp_column(Pp* pp, u32 loc, u32* column) {
     *column = offset - tables->line_starts[line - 1] + 1;
     return true;
 }
+
+Str pp_line_text(Pp* pp, u32 loc) {
+    u32 column = 0;
+    if (!pp_column(pp, loc, &column)) return Str{};
+    const char* from = pp_loc_text(pp, loc) - (column - 1);
+    u64 n = 0;
+    while (from[n] != 0 && from[n] != '\n' && from[n] != '\r') ++n;
+    return Str{from, n};
+}
+
+u32 pp_included_at(const Pp* pp, u32 loc) { return loc >= kPpScratchBase ? 0 : pp->tu_files.data[tu_file_at(pp, loc)].included_at; }
 
 // The number the last "#define NAME " of the predefines, `key`, gives its macro: 0 if there is none.
 static u64 predefined_number(const PpOptions& options, Str key) {

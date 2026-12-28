@@ -1,0 +1,19 @@
+// A requirement that calls a data member: no call can be made of an array.
+template <class T> auto data_(T& c) -> decltype(c.data()) { return c.data(); }
+template <class T, int N> T* data_(T (&a)[N]) { return a; }
+template <class T> concept Bytes = requires (T& t) { data_(t)[0]; };
+template <class T> struct cls { static void format(int&); };
+template <Bytes T> struct cls<T> { static void format(int&) {} };
+struct info { void (*f)(int&); template <class T> static constexpr info make() { return info{ &cls<T>::format }; } };
+struct S { char data[16]; };
+template <class T> concept Calls = requires (T& t) { t.data(); };
+struct N { int data; };
+struct V { int v[2]; int* data() { return v; } };
+template <> void cls<S>::format(int& x);
+int run() {
+    int x = 0;
+    info::make<S>().f(x);
+    info::make<V>().f(x);
+    return x + Bytes<S> * 10 + Bytes<N> * 20 + Bytes<V> * 40 + Bytes<int[3]> * 80 + Calls<S> * 1000 + Calls<N> * 2000 + Calls<V> * 4000;
+}
+template <> void cls<S>::format(int& x) { x += 100000; }

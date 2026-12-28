@@ -17929,7 +17929,10 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
-    if (!sema_size_align(s, made, &size, &align, &why) || size == 0) return fail(e, "new of this type");
+    // (Of a class that holds the closure of a lambda written in it, "new named([x] {...})": that one laid out first.)
+    bool sized = sema_size_align(s, made, &size, &align, &why);
+    if (!sized && closures_wanted(e, made)) sized = sema_size_align(s, made, &size, &align, &why);
+    if (!sized || size == 0) return fail(e, "new of this type");
     const Scalar sc = scalar_of(s, made);
     const bool is_class = canonical_type(s, made).kind == TypeKind::Record;
     if (is_class && plain_layout(s, made) == nullptr) return fail(e, "new of a class that is not plain");

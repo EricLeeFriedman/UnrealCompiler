@@ -6582,7 +6582,9 @@ static bool find_declared_static(Sema* s, u32 fn) {
     for (u32 c = p->decls.data[p->scopes.data[d.scope].owner].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& other = p->decls.data[c];
         if (c == fn || other.name != d.name || other.scope != d.scope || tok_is(s, other.tok - 1, Tok::ColonColon)) continue;
-        if (other.kind != DeclKind::Function || !is_static_member(s, c)) return false;
+        // (A specialization is as the template it is of: "template <> int C::f<int>()".)
+        const u32 function = other.kind == DeclKind::FunctionTemplate && (d.flags & kDeclSpecialization) ? other.target : other.kind == DeclKind::Function ? c : 0;
+        if (function == 0 || !is_static_member(s, function)) return false;
         any = true;
     }
     return any;
@@ -9912,7 +9914,7 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
     }
     if (c.kind != TypeKind::Function) {
         // (What is no function, "decltype(std::declval<int S::*>()(args...))".)
-        if (t->judging && (c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Pointer)) t->invalid = true;
+        if (t->judging && (c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Pointer || c.kind == TypeKind::Array)) t->invalid = true;
         return unknown();
     }
     if (argc < c.c || (argc > c.c && !(c.flags & (kTypeVariadic | kTypeNoProto)))) {
@@ -31702,9 +31704,8 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
     // (An operator is named "operator[]", "operator()", "operator+".)
     const char* operator_text = d.name >= kNameSpecial ? operator_name_text(d.name) : nullptr;
     const Str allocation = allocation_function_name(d.name);
-    // (An explicit specialization of a namespace's function template is named as a function that is none's: "f(int)".)
-    const bool specialization = (d.flags & kDeclSpecialization) && p->scopes.data[d.scope].kind != ScopeKind::Namespace;
-    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclLambda | kDeclLocal)) || specialization || d.name == 0 ||
+    // (An explicit specialization of a function template, a namespace's or a plain class's, is named as a function that is none's: "f(int)".)
+    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclLambda | kDeclLocal)) || d.name == 0 ||
         (d.name >= kNameSpecial && operator_text == nullptr && allocation.len == 0 && d.name != kNameConstructor && d.name != kNameDestructor && d.name != kNameConversion)) {
         return Str{};
     }
@@ -31747,7 +31748,8 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
     bool member = d.scope > 1 && p->scopes.data[d.scope].kind == ScopeKind::Class;
     u32 declared = member ? member_declaration(s, fn, 0) : fn;
     if (declared == 0) return Str{};
-    if (member && (has_specifier(s, declared, Kw::static_) || allocation.len != 0)) put(str_lit("static "));
+    // (A template's specialization is static where the template is.)
+    if (member && (has_specifier(s, declared, Kw::static_) || allocation.len != 0 || ((d.flags & kDeclSpecialization) && declared_static(s, fn)))) put(str_lit("static "));
     // (Virtual too where only what it overrides says so.)
     if (member && member_is_virtual(s, fn, 0)) put(str_lit("virtual "));
     // (A conversion function's result is what it converts to, which its type does not have.)
@@ -32141,13 +32143,18 @@ static bool put_written_parameter(Sema* s, u32 param, Arena* arena);
 // "void ns::S<int *>::m(const T &) const [T = int *]".
 Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature) {
     const Parser* p = s->p;
-    if (fn != 0 && (inst == 0 || (p->decls.data[fn].flags & (kDeclSpecialization | kDeclTemplated)) == kDeclSpecialization)) return plain_pretty_function_text(s, fn, signature, arena);
-    if (fn == 0 || inst == 0) return Str{};
+    if (fn == 0) return Str{};
+    // (A member template's specialization in an instance of a class template, "template <> template <> void S<int>::f(char)", is
+    // named as a member of that instance.)
+    const bool specialization = (p->decls.data[fn].flags & (kDeclSpecialization | kDeclTemplated)) == kDeclSpecialization;
+    const u32 of_class = specialization ? member_specialization_inst(s, fn) : 0;
+    if (of_class != 0) inst = of_class;
+    if (inst == 0 || (specialization && of_class == 0)) return plain_pretty_function_text(s, fn, signature, arena);
     // (One with no parameters, its result's words as written: what type names are read from.)
     if (const Str written = written_pretty_function_text(s, fn, inst, signature, arena); written.len != 0) return written;
     const Decl& d = p->decls.data[fn];
     const char* operator_text = d.name >= kNameSpecial ? operator_name_text(d.name) : nullptr;
-    if (d.kind != DeclKind::Function || (d.flags & (kDeclSpecialization | kDeclLambda | kDeclLocal)) || d.name == 0 ||
+    if (d.kind != DeclKind::Function || ((d.flags & kDeclSpecialization) && of_class == 0) || (d.flags & (kDeclLambda | kDeclLocal)) || d.name == 0 ||
         (d.name >= kNameSpecial && operator_text == nullptr && d.name != kNameConstructor && d.name != kNameDestructor && d.name != kNameConversion)) {
         return Str{};
     }
@@ -32191,7 +32198,7 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature
     for (u32 sc = d.scope; member && sc > 1; sc = p->scopes.data[sc].parent) {
         if (p->scopes.data[sc].kind == ScopeKind::Function || p->scopes.data[sc].kind == ScopeKind::Block) return Str{};
     }
-    if (member && has_specifier(s, declared, Kw::static_)) put(str_lit("static "));
+    if (member && (has_specifier(s, declared, Kw::static_) || (of_class != 0 && declared_static(s, fn)))) put(str_lit("static "));
     // (Virtual too where only what it overrides says so.)
     if (member && member_is_virtual(s, fn, inst)) put(str_lit("virtual "));
     // The result type, with what is written after the name: "int (*f(char) [T = int])(int)".

@@ -5338,7 +5338,6 @@ static void copy_members(Emit* e, Str to, Str from, QualType type, const RecordL
                     fail(e, "an assignment of a closure that holds objects");
                     return;
                 }
-                e->part = true;
                 copy_closure(e, a, b, base.inst & ~kQualMask);
                 continue;
             }
@@ -31006,7 +31005,6 @@ void member_initializers(Emit* e, u32 fn) {
             bool empty = closure_is_empty(s, base.inst);
             u32 pack_before = of_pack ? body_pack_begin(&e->typer, each, element) : 0;
             if (init != 0 && p->nodes.data[init].first != 0) {
-                e->part = true;
                 if (empty) {
                     expr(e, p->nodes.data[init].first);
                 } else {

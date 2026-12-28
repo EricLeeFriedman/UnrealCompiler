@@ -395,6 +395,8 @@ bool parse_function_body(Parser* p) {
     }
     if (!parse_compound_statement(p)) return false;
     node_add(p, made, p->node);
+    // ("void f() try { }": a function's try block has a handler too.)
+    if (is_try && !at_kw(p, Kw::catch_) && p->tentative == 0) fail(p, "expected catch after the try block");  // (and read on)
     bool ok = !is_try || parse_handlers(p, made);
     p->node = made;
     return ok;

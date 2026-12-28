@@ -934,6 +934,18 @@ bool function_definition(Parser* p, Declarator* d, u32 decl, DeclCtx ctx) {
 
 // ---- classes and enums ----------------------------------------------------------------------
 
+// Whether any declaration read so far makes `name` a type. (Asked only where a diagnostic is about to be given.)
+static bool names_a_type(const Parser* p, u32 name) {
+    for (u32 i = 1; i < p->decls.count; ++i) {
+        const Decl& d = p->decls.data[i];
+        if (d.name == name && d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Enumerator &&
+            d.kind != DeclKind::Namespace && d.kind != DeclKind::NamespaceAlias) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool parse_base_clause(Parser* p, u32 class_scope) {
     // The scopes of the bases read so far, linked once the whole clause is read: "struct C : A, B" names the B outside C, not a
     // member B of A.
@@ -984,6 +996,11 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
             NameInfo n = {};
             u32 name_first = p->pos;
             if (!parse_name(p, &n, kNameWantType)) return false;
+            // ("struct D : x {}", "struct D : N {}": a variable or a namespace, where no type has the name. (A type that one hides is
+            // found all the same.))
+            if (p->tentative == 0 && !p->lang_c && n.decl != 0 && !n.dependent_scope && n.name != 0 && (n.kind == NameKind::Value || n.kind == NameKind::Namespace) && !names_a_type(p, n.name)) {
+                fail(p, "expected the name of a class to derive from");  // (and read on)
+            }
             if (n.decl != 0 && class_scope != 0) {
                 bool dependent = false;
                 u32 base_scope = qualifier_scope(p, n.decl, &dependent);
@@ -1322,6 +1339,11 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             const u32 before = p->decls.data[declared].own_scope;
             const bool replaces = before != 0 && !for_instance && !template_for_instance &&
                                   (p->decls.data[p->scopes.data[before].owner].reserved & (kClassForInstance | kClassTemplateForInstance)) != 0;
+            // ("struct A::B {}; struct A::B {};": of no template, so it is one class defined twice.)
+            if (before != 0 && !for_instance && !template_for_instance && !c.is_template && c.count == 0 && n.template_qualifiers == 0 && !p->lang_c && p->decls.data[found].kind == DeclKind::Class &&
+                !(p->scopes.data[scope].flags & kScopeTemplated)) {
+                fail(p, "a class is defined twice in one scope");  // (and read on)
+            }
             if (before == 0 || replaces) p->decls.data[declared].own_scope = class_scope;
             if (replaces) link_specialization(p, class_scope, before);
         }
@@ -1425,6 +1447,7 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     }
     skip_attributes(p);
     ds->has_type = true;
+    if (scoped && !named && !p->lang_c && p->tentative == 0) fail(p, "a scoped enumeration needs a name");  // (and read on)
     bool qualified = (n.flags & kNameQualified) != 0;
     u32 under_first = 0;
     u32 under_end = 0;
@@ -2277,6 +2300,10 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         // ("using impl::test;" and then "template <> bool lib::test<S> = true;": the template it names.)
         for (u32 steps = 0; of != 0 && p->decls.data[of].kind == DeclKind::UsingDecl && p->decls.data[of].target != 0 && steps < 8; ++steps) of = p->decls.data[of].target;
         made->target = of;
+        // ("template <> int x;": a variable named with no arguments and no qualifier specializes nothing.)
+        if (c.is_specialization && !d->has_template_args && d->redirect_scope == 0 && d->name_tok > 0 && p->toks.data[d->name_tok - 1].kind != Tok::ColonColon && p->tentative == 0) {
+            fail(p, "extraneous 'template <>': this variable is no specialization");  // (and read on)
+        }
     }
     if (kind == DeclKind::Typedef) {
         if (ds->is_dependent) {
@@ -2548,6 +2575,10 @@ bool parse_using(Parser* p) {
     u32 using_tok = p->pos;
     bump(p);  // using
     u32 scope = scope_for_declaration(p, p->scope);
+    if (at_kw(p, Kw::template_) && p->tentative == 0) {
+        fail(p, "'template' cannot follow 'using'");  // (and read on)
+        bump(p);
+    }
     if (eat_kw(p, Kw::namespace_)) {
         skip_attributes(p);
         NameInfo n = {};
@@ -3802,6 +3833,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     }
                 } else if (ok && (at(p, Tok::LBrace) || at(p, Tok::Colon) || at_kw(p, Kw::try_))) {
                     if (ctx == DeclCtx::Block) fail(p, "a function cannot be defined inside another function");  // (and read on)
+                    // ("void f() : x(0) {}": a constructor has no type written, and only it initializes members.)
+                    if (at(p, Tok::Colon) && ds.has_type && !p->lang_c && p->tentative == 0) fail(p, "only a constructor takes member initializers");  // (and read on)
                     ok = function_definition(p, &d, decl, ctx);
                     declarator_leave(p, &d);
                     return ok;

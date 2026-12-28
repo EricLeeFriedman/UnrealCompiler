@@ -22460,7 +22460,7 @@ Expr cast_expr(Typer* t, const Node& n) {
         const Expr given = type_expr(t, value_node, 1);
         const bool same = given.type != 0 && given.category == kPrvalue && ((canonical(s, given.type) ^ canonical(s, type)) & ~kQualMask) == 0;
         if (given.type != 0 && !is_unresolved(s, given.type) && !same && !(to_made && canonical_type(s, given.type).kind == TypeKind::Record)) {
-            const OverloadResult r = resolve_constructor(s, canonical(s, to_made ? c.a : type) & ~kQualMask, &given, 1, false, false);
+            const OverloadResult r = resolve_constructor(s, canonical(s, to_made ? c.a : type) & ~kQualMask, &given, 1, to_made, false);
             report_no_constructor(s, t, n.tok, r);
             report_deleted_constructor(s, t, n.tok, r);
             report_constructor_base(s, t, n.tok, r);

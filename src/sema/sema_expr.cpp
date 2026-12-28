@@ -31625,6 +31625,9 @@ static Str initializer_lambda_name(Typer* t, Arena* arena) {
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
+static Str instance_lambda_name(Typer* t, Arena* arena);
+static bool written_in_function(Sema* s, u32 fn, u32 tok, bool unsure);
+
 // "__FUNCTION__" in a lambda, as clang-cl has it: the function the lambdas are in, with its
 // parameters' types, then for each lambda "::(anonymous class)::operator()", with its parameters'
 // types for each but the innermost: "N::f(int)::(anonymous class)::operator()". (Types are
@@ -31634,6 +31637,11 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (t->function != 0 && p->decls.data[t->function].kind == DeclKind::Var) return initializer_lambda_name(t, arena);
+    // (In a template's instance, and in a default member initializer or argument, which the function only runs.)
+    if (t->function != 0 && t->lambda_count != 0 && !t->in_template && (p->decls.data[t->function].kind == DeclKind::Field ||
+        (p->decls.data[t->function].kind == DeclKind::Function && (t->body_inst != 0 || !written_in_function(s, t->function, p->nodes.data[t->lambdas[0]].tok, false))))) {
+        return instance_lambda_name(t, arena);
+    }
     Typer outer = *t;
     outer.lambda_count = 0;
     outer.clang_names = true;
@@ -31986,6 +31994,53 @@ Str local_member_function_text(Sema* s, u32 fn, u32 inst, FunctionText style, Ar
             if (ok) chain[count++] = at;
         }
         if (ok && count != 0) ok = put_instance_params(s, chain, count, arena);
+    }
+    if (!ok) {
+        arena_reset_to(arena, start);
+        return Str{};
+    }
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
+// "__FUNCTION__" in a lambda in a template's instance, "B<struct S>::m(struct S)::(anonymous class)::operator()", or in an
+// initializer or default argument that no function is around, "G::(anonymous class)::operator()".
+static Str instance_lambda_name(Typer* t, Arena* arena) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const u32 fn = t->function;
+    const u32 inst = t->body_inst;
+    const bool in_function = p->decls.data[fn].kind == DeclKind::Function && written_in_function(s, fn, p->nodes.data[t->lambdas[0]].tok, false);
+    const u64 start = arena->pos;
+    bool ok = put_local_scopes(s, fn, inst, FunctionText::Name, arena);
+    if (ok && in_function) {
+        ok = put_function_name(s, fn, inst, arena) && put_around_parameters(s, fn, inst, FunctionText::Name, arena);
+        if (ok) put_text(arena, str_lit("::"));
+    }
+    for (u32 i = 0; ok && i < t->lambda_count; ++i) {
+        put_text(arena, str_lit("(anonymous class)::operator()"));
+        if (i + 1 == t->lambda_count) break;
+        const Node& ln = p->nodes.data[t->lambdas[i]];
+        put_text(arena, str_lit("("));
+        u32 count = 0;
+        for (u32 c = ln.ref; ok && c != 0 && count < ln.op; c = p->decls.data[c].next, ++count) {
+            QualType type = decl_type(s, c, inst);
+            ok = type != 0 && !is_unresolved(s, type);
+            if (!ok) break;
+            const Type ct = canonical_type(s, type);
+            if (ct.kind == TypeKind::Array) type = type_pointer(s, ct.a);  // (as the parameter is adjusted)
+            else if (inst != 0) type = canonical(s, type);
+            bool tagged = false;
+            if (inst != 0) {
+                const QualType written = decl_type_written(s, c);
+                Type w = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
+                while (w.kind == TypeKind::Pointer || w.kind == TypeKind::LValueRef || w.kind == TypeKind::RValueRef) w = type_of(s, w.a);
+                tagged = w.kind == TypeKind::Param;
+            }
+            if (count != 0) put_text(arena, str_lit(", "));
+            ok = put_local_type(s, type, false, tagged, arena);
+        }
+        ok = ok && count == ln.op;
+        put_text(arena, str_lit(")::"));
     }
     if (!ok) {
         arena_reset_to(arena, start);

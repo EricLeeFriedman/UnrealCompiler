@@ -6102,6 +6102,7 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type, bool w
 void closure_into(Emit* e, u32 init, Str address, QualType type, bool part = false);
 Val closure_copied(Emit* e, u32 source, QualType closure);
 void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth);
+static bool first_of_union_made(Emit* e, const RecordLayout* layout, Str to);
 void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_size);
 void array_into(Emit* e, u32 list, Str to, QualType type);
 Val operator_call(Emit* e, u32 node);
@@ -20282,7 +20283,13 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
     // (A union takes one initializer, for its first member.)
     u32 fields = (layout->flags & kLayoutUnion) && layout->field_count != 0 ? 1 : layout->field_count;
     u32 written = first_item;
-    for (u32 next = 0; written != 0 && e->why == nullptr && !(elided && index == fields); written = next, ++index) {
+    // (An unnamed bit-field takes none, "int : 0;" at the end neither.)
+    const auto unnamed_bits = [&](u32 at) {
+        const Decl& d = p->decls.data[s->field_decls.data[layout->first_field + at]];
+        return d.kind == DeclKind::Field && d.name == 0;
+    };
+    while (!(layout->flags & kLayoutUnion) && fields != 0 && unnamed_bits(fields - 1)) --fields;
+    for (u32 next = 0; written != 0 && e->why == nullptr && !(elided && index >= fields); written = next, ++index) {
         next = p->nodes.data[written].next;
         u32 item = written;
         if (p->nodes.data[written].kind == NodeKind::Pack) {
@@ -20504,7 +20511,8 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
     // The members the list does not reach have their own initializers, if any.
     // (Not a union's: the one member written is the one it holds.)
     bool given = first_item != 0;
-    for (; index < layout->field_count && e->why == nullptr && !((layout->flags & kLayoutUnion) && given); ++index) {
+    const bool first = !given && first_of_union_made(e, layout, to);
+    for (; index < layout->field_count && e->why == nullptr && !((layout->flags & kLayoutUnion) && (given || first)); ++index) {
         default_member(e, layout, index, to);
         made_member(e, layout, index, to);
     }
@@ -21019,7 +21027,29 @@ static u32 part_site(Emit* e, const RecordLayout& layout, bool* implicit) {
     return cls != 0 ? implicit_constructor_token(e->s, layout) : 0;
 }
 
-void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
+static void default_member_of(Emit* e, const RecordLayout* layout, u32 i, Str to, bool first_of_union);
+
+// Of the union laid out as `layout`, made from "{}" at `to`, no member of which has an initializer of its own: its first member is made from "{}" too
+// ([dcl.init.aggr]/5), which does something where that is an object with such members, "union { Handle h; long bits; } u = {};". False if none is
+// made so.
+static bool first_of_union_made(Emit* e, const RecordLayout* layout, Str to) {
+    Sema* s = e->s;
+    if (!(layout->flags & kLayoutUnion) || layout->field_count == 0) return false;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        const Decl& d = s->p->decls.data[s->field_decls.data[layout->first_field + i]];
+        if (d.kind != DeclKind::Field ? i == 0 : d.init != 0) return false;
+    }
+    const QualType type = decl_type(s, s->field_decls.data[layout->first_field], layout->inst);
+    if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return false;
+    const RecordLayout copy = *layout;
+    if (default_does_nothing(e, type, 0)) return false;
+    default_member_of(e, &copy, 0, to, true);
+    return true;
+}
+
+void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) { default_member_of(e, layout, i, to, false); }
+
+static void default_member_of(Emit* e, const RecordLayout* layout, u32 i, Str to, bool first_of_union) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (e->why != nullptr) return;
@@ -21038,6 +21068,8 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         }
         const RecordLayout copy = *inner;
         Str at = offset_address(e, to, bits / 8);
+        // (In a class with a constructor of its own, that may make a member of the union.)
+        if (e->list_site != 0 && first_of_union_made(e, &copy, at)) return;
         for (u32 j = 0; j < copy.field_count && e->why == nullptr; ++j) default_member(e, &copy, j, at);
         return;
     }
@@ -21048,7 +21080,7 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         return;
     }
     TypeKind kind = canonical_type(s, field_type).kind;
-    if (fd.init == 0 && kind == TypeKind::Array && !(layout->flags & kLayoutUnion)) {
+    if (fd.init == 0 && kind == TypeKind::Array && (first_of_union || !(layout->flags & kLayoutUnion))) {
         // An array of objects: each element made as one declared alone would be, in order.
         QualType element = field_type;
         u64 total = 1;
@@ -21079,7 +21111,7 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     // (A union's members: only the one with an initializer of its own is made: a number, a
     // pointer or an array of them, "int ABC[3] = { InvalidID, InvalidID, InvalidID };".)
     // (An object with one is made by its constructor: "FSchemaView InnerSchema{NoInit};".)
-    if ((layout->flags & kLayoutUnion) && fd.init == 0) return;
+    if ((layout->flags & kLayoutUnion) && fd.init == 0 && !first_of_union) return;
     Str address = offset_address(e, to, bits / 8);
     // The initializer means what it does in the class (in a class template's instance, there:
     // "Index = kNull"), wherever the object is made: typed there, generated here.
@@ -21226,7 +21258,9 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
         layout = plain_layout(s, type);  // (making the base may have laid out more classes)
     }
     store_table(e, to, layout);
-    for (u32 i = 0; i < layout->field_count && e->why == nullptr; ++i) {
+    const bool first = class_is_aggregate(s, type) && first_of_union_made(e, layout, to);
+    layout = plain_layout(s, type);
+    for (u32 i = 0; i < layout->field_count && e->why == nullptr && !first; ++i) {
         default_member(e, layout, i, to);
         layout = plain_layout(s, type);
         if (i + 1 < layout->field_count) made_member(e, layout, i, to);

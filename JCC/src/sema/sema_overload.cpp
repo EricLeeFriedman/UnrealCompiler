@@ -2956,8 +2956,10 @@ static Rank part_rank(Sema* s, QualType type, bool has_init, ListPlace* in, u32 
         return rank_told(one.is_list ? convert_argument(s, one, reference ? type : plain) : convert(s, one, type, true, false, 0));
     }
     if (c.kind != TypeKind::Record) return Rank::Unknown;
-    const Rank whole = rank_told(convert(s, one, plain, true, false, 0));
-    if (whole == Rank::None && class_is_aggregate(s, plain) && !class_not_aggregate(s, plain)) {
+    const bool aggregate = class_is_aggregate(s, plain) && !class_not_aggregate(s, plain);
+    // (A string literal makes no aggregate, only its first member.)
+    const Rank whole = one.is_string && aggregate ? Rank::None : rank_told(convert(s, one, plain, true, false, 0));
+    if (whole == Rank::None && aggregate) {
         const u32 first = in->at;
         const Rank members = aggregate_rank(s, plain, in, depth + 1);
         return members == Rank::Exact && in->at == first ? Rank::None : members;
@@ -2982,7 +2984,16 @@ static Rank aggregate_rank(Sema* s, QualType cls, ListPlace* in, u32 depth) {
     for (u32 i = 0; i < layout.field_count; ++i) {
         const u32 field = s->field_decls.data[layout.first_field + i];
         const Decl d = s->p->decls.data[field];
-        if (d.kind != DeclKind::Field) return Rank::Unknown;  // (an unnamed struct or union)
+        if (d.kind != DeclKind::Field) {
+            // (An unnamed struct or union takes its own, as a member with a name does. One of a named type, "struct A;" in Microsoft's mode, is not
+            // told.)
+            if (d.kind != DeclKind::Class || !(d.reserved & kClassAnonymousMember) || d.name != 0) return Rank::Unknown;
+            if (in->at == in->count) continue;
+            const Rank inner = part_rank(s, type_record(s, tag_key(s, field), layout.inst), true, in, depth + 1);
+            if (inner != Rank::Exact) return inner;
+            if (layout.flags & kLayoutUnion) break;
+            continue;
+        }
         const QualType member = decl_type(s, field, layout.inst);
         if (d.name == 0) continue;  // ("int : 8;")
         const Rank one = part_rank(s, member, d.init != 0, in, depth + 1);

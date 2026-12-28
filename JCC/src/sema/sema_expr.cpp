@@ -2484,10 +2484,10 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
     }
     bool aggregate = c.kind == TypeKind::Record && plain_aggregate(s, type);
     if (c.kind == TypeKind::Record && !aggregate) {
-        // (With bases, which come before the members.)
+        // (With bases, which come before the members, or with an unnamed struct or union.)
         Why why = Why::None;
         const RecordLayout* layout = sema_type_layout(s, type, &why);
-        aggregate = layout != nullptr && layout->base_count != 0 && layout->vbase_count == 0 && class_is_aggregate(s, type);
+        aggregate = layout != nullptr && layout->vbase_count == 0 && class_is_aggregate(s, type) && !class_not_aggregate(s, type);
     }
     if (aggregate && !clause_makes_whole(s, clause, env, type)) {
         Why why = Why::None;
@@ -2502,7 +2502,7 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
         }
         for (u32 f = 0; f < count && at->clause != 0; ++f) {
             const u32 field = s->field_decls.data[first + f];
-            const QualType held = decl_type(s, field, inst);
+            const QualType held = p->decls.data[field].kind == DeclKind::Class ? type_record(s, tag_key(s, field), inst) : decl_type(s, field, inst);
             // (An unnamed bit-field takes no initializer; an anonymous union or struct does.)
             if (p->decls.data[field].name == 0 && !is_unresolved(s, held) && canonical_type(s, held).kind != TypeKind::Record) continue;
             if (!read_clauses_for(s, at, env, held, depth + 1)) return false;
@@ -2510,7 +2510,7 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
         return true;
     }
     if (c.kind == TypeKind::Record) {
-        // (An aggregate of another kind, with bases or an unnamed union: what its elements take is not told. One that declares a
+        // (An aggregate of another kind: what its elements take is not told. One that declares a
         // constructor is made from the one clause.)
         u32 def = 0;
         u32 def_env = 0;
@@ -24656,7 +24656,9 @@ static int array_from(Typer* t, const Type& c, GivenAt* in, u32 depth) {
             ++in->at;
             return text.b <= c.b ? 1 : 0;
         }
-        if (element.kind == TypeKind::Array || element.kind == TypeKind::Record || is_character(element)) return -1;
+        // (It may begin an aggregate or an array of them whose braces are left out.)
+        const bool begins = element.kind == TypeKind::Record && class_is_aggregate(t->s, c.a) && !class_not_aggregate(t->s, c.a);
+        if ((element.kind == TypeKind::Record && !begins) || is_character(element)) return -1;
     }
     for (u32 i = 0; i < c.b; ++i) {
         const int one = aggregate_part(t, c.a, false, in, depth + 1);

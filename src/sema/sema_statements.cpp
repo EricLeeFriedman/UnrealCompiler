@@ -3165,6 +3165,35 @@ void check_pure_call(BugWalk* w, u32 node) {
     sema_report(s, callee.tok, DiagSeverity::Warning, DiagCode::PureVirtualCall);
 }
 
+// "move(x)" or "forward<T>(x)" where the function found is std's, by a using declaration or directive or by the
+// argument's type.
+void check_std_cast_call(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreUnqualifiedStdCast)) return;
+    const Node& n = p->nodes.data[node];
+    if (n.first == 0 || p->nodes.data[n.first].next == 0 || p->nodes.data[p->nodes.data[n.first].next].next != 0) return;
+    const Node& callee = p->nodes.data[n.first];
+    if (p->toks.data[callee.tok].kind != Tok::Identifier || !written_here(p, callee.tok) || tok_is(s, callee.tok - 1, Tok::ColonColon) || tok_is(s, callee.tok - 1, Tok::Period) || tok_is(s, callee.tok - 1, Tok::Arrow)) return;
+    const Str name = ident_text(s, p->toks.data[callee.tok].ident);
+    if (!str_eq(name, str_lit("move")) && !str_eq(name, str_lit("forward"))) return;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count || p->decls.data[decl].kind != DeclKind::Function || p->decls.data[decl].name != p->toks.data[callee.tok].ident) return;
+    // (In namespace std, or in an inline namespace of it.)
+    for (u32 sc = p->decls.data[decl].scope, steps = 0; sc > 1 && steps < 8; sc = p->scopes.data[sc].parent, ++steps) {
+        const Scope& scope = p->scopes.data[sc];
+        if (scope.kind == ScopeKind::Redirect || scope.kind == ScopeKind::TemplateParams) continue;
+        if (scope.kind != ScopeKind::Namespace) return;
+        const Decl& ns = p->decls.data[scope.owner];
+        if (scope.parent <= 1) {
+            if (ns.name != 0 && ns.name < kNameSpecial && str_eq(ident_text(s, ns.name), str_lit("std"))) sema_report(s, callee.tok, DiagSeverity::Warning, DiagCode::UnqualifiedStdCast);
+            return;
+        }
+        if (!(ns.flags & kDeclInline)) return;
+    }
+}
+
 // "*(int*)0" or "*(T*)nullptr" where it is read or written: not volatile.
 void check_null_dereference(BugWalk* w, u32 value) {
     Sema* s = w->s;
@@ -3606,6 +3635,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     if (n.kind == NodeKind::Call) {
         check_listed_arguments(w, node);
         check_pure_call(w, node);
+        check_std_cast_call(w, node);
         check_library_call(w, node);
     }
     if (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe))) check_logical_constant(w, n);

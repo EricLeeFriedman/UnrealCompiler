@@ -111,7 +111,7 @@ L0:
   %t2 = mul nsw i32 %t1, 3
   %t3 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.1)
   %t4 = add nsw i32 %t2, %t3
-  %t5 = trunc i64 2 to i32
+  %t5 = trunc i64 12 to i32
   %t6 = add nsw i32 %t4, %t5
   ret i32 %t6
 }
@@ -120,5 +120,5 @@ $"?f@M@?1??run@@YAHXZ@QEAAHPEBD@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"run\00", align 1
 
-@.str.1 = private unnamed_addr constant [2 x i8] c"f\00", align 1
+@.str.1 = private unnamed_addr constant [12 x i8] c"run()::M::f\00", align 1
 

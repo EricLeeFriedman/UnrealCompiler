@@ -1741,8 +1741,10 @@ static Str instance_member_name(Typer* t, bool qualified, u32 owner, u32 owner_i
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
+}  // namespace
+
 // Whether function `fn` is a member of a class that is in a function.
-static bool member_of_local_class(Sema* s, u32 fn) {
+bool member_of_local_class(Sema* s, u32 fn) {
     const Parser* p = s->p;
     const u32 declared_in = p->decls.data[fn].scope;
     if (p->scopes.data[declared_in].kind != ScopeKind::Class) return false;
@@ -1752,6 +1754,8 @@ static bool member_of_local_class(Sema* s, u32 fn) {
     }
     return false;
 }
+
+namespace {
 
 // Where "__FUNCTION__" puts the function the typer is in: the class or namespace it is a member
 // of (for a member defined outside its class, the class), and what clang-cl writes before its
@@ -31661,6 +31665,246 @@ static void put_after_parameters(const Type& ft, Arena* arena) {
 // What stands before a function's name in "__FUNCSIG__" and not in "__PRETTY_FUNCTION__": how it is called.
 static Str convention_word(const Type& ft) { return ft.flags & kTypeVectorcall ? str_lit("__vectorcall ") : str_lit("__cdecl "); }
 
+static bool put_instance_params(Sema* s, const u32* chain, u32 depth, Arena* arena);
+
+// The parameters of function type `whole` as declared, where it has as many as its canonical type `of`.
+static u32 written_parameters(Sema* s, QualType whole, const Type& of) {
+    const Type written = type_of(s, whole);
+    return written.kind == TypeKind::Function && written.c == of.c ? written.b : of.b;
+}
+
+// A type beside a local class's member, as clang prints it. With `tagged`, as __FUNCTION__ has a parameter of an enclosing
+// template's function that is written as the template's parameter: "struct S *".
+static bool put_local_type(Sema* s, QualType t, bool named, bool tagged, Arena* arena) {
+    if (tagged) {
+        const u64 from = arena->pos;
+        return cl_type_text(s, t, arena).len != 0 && arena->pos != from;
+    }
+    char printed[512];  // plain-data-ok: filled up to `len`
+    const u32 len = (named ? sema_print_converted_to : sema_print_type_cxx)(s, t, printed, sizeof(printed));
+    if (len == 0 || len >= sizeof(printed)) return false;
+    for (u32 c = 0; c < len; ++c) {
+        if (printed[c] == '?' || printed[c] == '`') return false;
+    }
+    put_text(arena, Str{printed, len});
+    return true;
+}
+
+// Function `fn`'s own name: "f", "L", "~L", "operator+=", "operator int".
+static bool put_function_name(Sema* s, u32 fn, u32 inst, Arena* arena) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.name == 0) return false;
+    if (d.name == kNameConstructor || d.name == kNameDestructor) {
+        const u32 cls = p->scopes.data[d.scope].kind == ScopeKind::Class ? p->scopes.data[d.scope].owner : 0;
+        if (cls == 0 || p->decls.data[cls].name == 0 || p->decls.data[cls].name >= kNameSpecial) return false;
+        if (d.name == kNameDestructor) put_text(arena, str_lit("~"));
+        put_text(arena, ident_text(s, p->decls.data[cls].name));
+        return true;
+    }
+    if (d.name == kNameConversion) {
+        bool other = false;
+        const Str placeholder = conversion_placeholder(s, fn, &other);
+        put_text(arena, str_lit("operator "));
+        if (placeholder.len != 0) put_text(arena, placeholder);
+        return !other && (placeholder.len != 0 || put_local_type(s, canonical(s, conversion_target(s, fn, inst)), true, false, arena));
+    }
+    const Str allocation = allocation_function_name(d.name);
+    if (allocation.len != 0) {
+        put_text(arena, allocation);
+        return true;
+    }
+    if (d.name >= kNameSpecial) {
+        const char* text = operator_name_text(d.name);
+        if (text == nullptr) return false;
+        put_text(arena, str_lit("operator"));
+        put_text(arena, str_from_cstr(text));
+        return true;
+    }
+    put_text(arena, ident_text(s, d.name));
+    return true;
+}
+
+// The parameters of function `fn` around a local class, with the types its instance has: "(int, const char *)".
+static bool put_around_parameters(Sema* s, u32 fn, u32 inst, FunctionText style, Arena* arena) {
+    const QualType whole = decl_type(s, fn, inst);
+    Type of = whole != 0 && !is_unresolved(s, whole) ? canonical_type(s, whole) : Type{};
+    if (of.kind != TypeKind::Function) return false;
+    // (Outside templates, the types as written, "I" and not "int".)
+    if (inst == 0) of.b = written_parameters(s, whole, of);
+    const QualType as_written = style == FunctionText::Name && inst != 0 ? decl_type_written(s, fn) : 0;
+    const Type written = as_written != 0 ? type_of(s, type_of(s, as_written).canonical) : Type{};
+    put_text(arena, str_lit("("));
+    for (u32 k = 0; k < of.c; ++k) {
+        if (k != 0) put_text(arena, str_lit(", "));
+        bool tagged = false;
+        if (written.kind == TypeKind::Function && k < written.c) {
+            Type w = type_of(s, s->type_lists.data[written.b + k]);
+            while (w.kind == TypeKind::Pointer || w.kind == TypeKind::LValueRef || w.kind == TypeKind::RValueRef) w = type_of(s, w.a);
+            tagged = w.kind == TypeKind::Param;
+        }
+        const QualType param = inst == 0 ? s->type_lists.data[of.b + k] : canonical(s, s->type_lists.data[of.b + k]);
+        if (is_unresolved(s, param) || !put_local_type(s, param, false, tagged, arena)) return false;
+    }
+    if (of.flags & kTypeVariadic) put_text(arena, of.c != 0 ? str_lit(", ...") : str_lit("..."));
+    put_text(arena, str_lit(")"));
+    return true;
+}
+
+// The lambdas inside function scope `around` that token `tok` is written in, each "(anonymous class)::operator()(int)::".
+static bool put_lambdas_around(Sema* s, u32 around, u32 tok, Arena* arena) {
+    const Parser* p = s->p;
+    u32 written_in[8] = {};
+    u32 lambdas = 0;
+    for (u32 node = 1; node < p->nodes.count; ++node) {
+        const Node& ln = p->nodes.data[node];
+        if (ln.kind != NodeKind::Lambda || ln.tok >= tok || ln.tok <= around || ln.last == 0) continue;
+        const u32 open = p->nodes.data[ln.last].tok;
+        if (!tok_is(s, open, Tok::LBrace) || open >= tok || tok >= skip_group(s, open, p->toks.count)) continue;
+        if (lambdas == 8) return false;
+        u32 at = lambdas++;
+        for (; at > 0 && p->nodes.data[written_in[at - 1]].tok > ln.tok; --at) written_in[at] = written_in[at - 1];
+        written_in[at] = node;
+    }
+    for (u32 k = 0; k < lambdas; ++k) {
+        const Node& ln = p->nodes.data[written_in[k]];
+        // (One with template parameters has other types in each call: not told here.)
+        if (tok_is(s, skip_group(s, ln.tok, p->toks.count), Tok::Less)) return false;
+        put_text(arena, str_lit("(anonymous class)::operator()("));
+        u32 count = 0;
+        for (u32 param = ln.ref; param != 0 && count < ln.op; param = p->decls.data[param].next, ++count) {
+            if (count != 0) put_text(arena, str_lit(", "));
+            const QualType typed = decl_type(s, param, 0);
+            if (typed == 0 || is_unresolved(s, typed) || !put_local_type(s, typed, false, false, arena)) return false;
+        }
+        put_text(arena, str_lit(")::"));
+    }
+    return true;
+}
+
+// The namespaces, classes and functions around a local class's member, the outermost first, each followed by "::".
+static bool put_local_scopes(Sema* s, u32 fn, u32 inst, FunctionText style, Arena* arena) {
+    const Parser* p = s->p;
+    u32 chain[32] = {};
+    u32 depth = 0;
+    for (u32 sc = p->decls.data[fn].scope; sc > 1; sc = p->scopes.data[sc].parent) {
+        const u32 owner = p->scopes.data[sc].owner;
+        const ScopeKind kind = p->scopes.data[sc].kind;
+        if (kind == ScopeKind::Block || kind == ScopeKind::Redirect || kind == ScopeKind::TemplateParams) continue;
+        // (A lambda's body is a function's scope too; the lambdas are found by where the class is written.)
+        if (kind == ScopeKind::Function && (owner == 0 || p->decls.data[owner].kind != DeclKind::Function || (p->decls.data[owner].flags & kDeclLambda))) continue;
+        if (is_inline_namespace(p, owner)) continue;
+        if (owner == 0 || depth == 32) return false;
+        chain[depth++] = owner;
+        // (A class template's instance is printed with the scopes around it.)
+        if (kind == ScopeKind::Class && inst != 0 && (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) && inst_of_pattern(s, owner, inst) != 0) break;
+    }
+    for (u32 i = depth; i-- > 0;) {
+        const Decl& d = p->decls.data[chain[i]];
+        if (d.kind == DeclKind::Function) {
+            if (i == 0 || !put_function_name(s, chain[i], inst, arena) || !put_around_parameters(s, chain[i], inst, style, arena)) return false;
+            put_text(arena, str_lit("::"));
+            if (!put_lambdas_around(s, d.tok, p->decls.data[chain[i - 1]].tok, arena)) return false;
+            continue;
+        }
+        if (d.kind == DeclKind::Namespace) {
+            put_text(arena, d.name == 0 || d.name == kNameAnonNamespace ? str_lit("(anonymous namespace)") : ident_text(s, d.name));
+        } else {
+            const u32 spec = inst != 0 && (d.flags & (kDeclTemplated | kDeclSpecialization)) ? inst_of_pattern(s, chain[i], inst) : 0;
+            const u32 tmpl = spec != 0 ? s->insts.data[spec].tmpl : 0;
+            if (tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate) {
+                if (style == FunctionText::Name) {
+                    if (cl_class_text(s, spec, arena).len == 0) return false;
+                } else {
+                    const u32 named = (d.flags & kDeclSpecialization) && p->decls.data[tmpl].target != 0 ? p->decls.data[tmpl].target : chain[i];
+                    s->printing_function_class = true;
+                    const bool good = put_local_type(s, type_record(s, tag_key(s, named), spec), false, false, arena);
+                    s->printing_function_class = false;
+                    if (!good) return false;
+                }
+            } else {
+                if (d.name == 0 || d.name >= kNameSpecial) return false;
+                put_text(arena, ident_text(s, d.name));
+            }
+        }
+        put_text(arena, str_lit("::"));
+    }
+    return true;
+}
+
+// The return type, "static", parameters and so on around the name, as clang has them: a template's function has its own as
+// written ("T"), with its class templates' arguments after, "[T = S]".
+Str local_member_function_text(Sema* s, u32 fn, u32 inst, FunctionText style, Arena* arena) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.kind != DeclKind::Function || d.name == 0 || (d.flags & (kDeclSpecialization | kDeclLambda))) return Str{};
+    const bool structor = d.name == kNameConstructor || d.name == kNameDestructor;
+    const bool conversion = d.name == kNameConversion;
+    const QualType type = inst != 0 ? decl_type_written(s, fn) : decl_type(s, fn, 0);
+    if (type == 0 || (inst == 0 && is_unresolved(s, type))) return Str{};
+    Type ft = inst != 0 ? type_of(s, type_of(s, type).canonical) : canonical_type(s, type);
+    if (inst == 0 && ft.kind == TypeKind::Function) {
+        ft.b = written_parameters(s, type, ft);
+        if (type_of(s, type).kind == TypeKind::Function) ft.a = type_of(s, type).a;
+    }
+    if (ft.kind != TypeKind::Function || (ft.flags & kTypeVolatile)) return Str{};
+    const u32 declared = member_declaration(s, fn, inst);
+    if (declared == 0) return Str{};
+    // (A result written "auto" is named as written: not here.)
+    if (inst == 0 && style != FunctionText::Name && !structor && !conversion) {
+        const QualType declared_type = function_type_declared(s, fn);
+        const Type written = declared_type != 0 ? canonical_type(s, declared_type) : Type{};
+        if (written.kind != TypeKind::Function || is_unresolved(s, written.a)) return Str{};
+    }
+    const u64 start = arena->pos;
+    auto put = [&](Str text) { put_text(arena, text); };
+    auto put_type = [&](QualType t) { return put_local_type(s, t, false, false, arena); };
+    if (has_specifier(s, declared, Kw::static_) || allocation_function_name(d.name).len != 0) put(str_lit("static "));
+    if (has_specifier(s, declared, Kw::virtual_)) put(str_lit("virtual "));
+    bool ok = true;
+    if (style != FunctionText::Name) {
+        bool other = false;
+        const Str placeholder = conversion ? conversion_placeholder(s, fn, &other) : Str{};
+        ok = !other;
+        if (!structor) {
+            if (placeholder.len != 0) put(placeholder);
+            else ok = ok && put_type(conversion ? conversion_target(s, fn, 0) : ft.a);
+            const char last = arena->pos != start ? static_cast<char>(arena->base[arena->pos - 1]) : 0;
+            if (last != '*' && last != '&') put(str_lit(" "));
+        }
+        if (style == FunctionText::Funcsig) put(convention_word(ft));
+    }
+    ok = ok && put_local_scopes(s, fn, inst, style, arena) && put_function_name(s, fn, inst, arena);
+    if (style != FunctionText::Name) {
+        put(str_lit("("));
+        for (u32 i = 0; ok && i < ft.c; ++i) {
+            if (i != 0) put(str_lit(", "));
+            ok = put_type(s->type_lists.data[ft.b + i]);
+        }
+        if (ft.flags & kTypeVariadic) put(ft.c != 0 ? str_lit(", ...") : str_lit("..."));
+        else if (ft.c == 0 && style == FunctionText::Funcsig) put(str_lit("void"));
+        put(str_lit(")"));
+        if (ft.flags & kTypeConst) put(str_lit(" const"));
+        if (ft.flags & kTypeRefLValue) put(str_lit(" &"));
+        if (ft.flags & kTypeRefRValue) put(str_lit(" &&"));
+        // (Only class templates' arguments are told, not a function template's.)
+        u32 chain[8] = {};
+        u32 count = 0;
+        for (u32 at = inst; ok && at != 0; at = s->insts.data[at].parent) {
+            const u32 tmpl = s->insts.data[at].tmpl;
+            if (tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate) continue;
+            ok = count < 8 && !(s->insts.data[at].flags & (kInstDependent | kInstRaw));
+            if (ok) chain[count++] = at;
+        }
+        if (ok && count != 0) ok = put_instance_params(s, chain, count, arena);
+    }
+    if (!ok) {
+        arena_reset_to(arena, start);
+        return Str{};
+    }
+    return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
+}
+
 // A function that is no template's, in a namespace or a class that is none's, as clang names it: "void N::C::f(int *) const".
 // Nothing for a constructor, a destructor, an operator, one with "...", or a type that does not print plainly.
 static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* arena) {
@@ -31749,32 +31993,7 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
             put(ident_text(s, scope.name));
             put_parameters(chain[i]);
             put(str_lit("::"));
-            // (And the lambdas the class is written in, inside it: each "(anonymous class)::operator()(int)".)
-            u32 written_in[8] = {};
-            u32 lambdas = 0;
-            const u32 tok = p->decls.data[chain[i - 1]].tok;
-            for (u32 node = 1; node < p->nodes.count; ++node) {
-                const Node& ln = p->nodes.data[node];
-                if (ln.kind != NodeKind::Lambda || ln.tok >= tok || ln.last == 0) continue;
-                const u32 open = p->nodes.data[ln.last].tok;
-                if (!tok_is(s, open, Tok::LBrace) || open >= tok || tok >= skip_group(s, open, p->toks.count)) continue;
-                if (lambdas == 8) return Str{};
-                u32 at = lambdas++;
-                for (; at > 0 && p->nodes.data[written_in[at - 1]].tok > ln.tok; --at) written_in[at] = written_in[at - 1];
-                written_in[at] = node;
-            }
-            for (u32 k = 0; k < lambdas; ++k) {
-                const Node& ln = p->nodes.data[written_in[k]];
-                // (One with template parameters has other types in each call: not told here.)
-                if (tok_is(s, skip_group(s, ln.tok, p->toks.count), Tok::Less)) return Str{};
-                put(str_lit("(anonymous class)::operator()("));
-                u32 count = 0;
-                for (u32 param = ln.ref; param != 0 && count < ln.op; param = p->decls.data[param].next, ++count) {
-                    if (count != 0) put(str_lit(", "));
-                    put_type(decl_type(s, param, 0));
-                }
-                put(str_lit(")::"));
-            }
+            if (!put_lambdas_around(s, scope.tok, p->decls.data[chain[i - 1]].tok, arena)) return Str{};
             continue;
         }
         put(scope.name == 0 || scope.name == kNameAnonNamespace ? str_lit("(anonymous namespace)") : ident_text(s, scope.name));
@@ -32104,6 +32323,13 @@ Str implicit_constructor_text(Sema* s, u32 cls, u32 inst, Arena* arena) {
 // "void ns::S<int *>::m(const T &) const [T = int *]".
 Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature) {
     const Parser* p = s->p;
+    // (A member of a class written in a function has that function in its name: one in a template, or one the plain
+    // text does not take, is told there.)
+    if (fn != 0 && member_of_local_class(s, fn)) {
+        const Str local = local_member_function_text(s, fn, inst, signature ? FunctionText::Funcsig : FunctionText::Pretty, arena);
+        // (Outside templates, a result the body decides is the plain text's.)
+        return local.len != 0 || inst != 0 ? local : plain_pretty_function_text(s, fn, signature, arena);
+    }
     if (fn != 0 && (inst == 0 || (p->decls.data[fn].flags & (kDeclSpecialization | kDeclTemplated)) == kDeclSpecialization)) return plain_pretty_function_text(s, fn, signature, arena);
     if (fn == 0 || inst == 0) return Str{};
     // (One with no parameters, its result's words as written: what type names are read from.)

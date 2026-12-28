@@ -77,3 +77,17 @@ void after_fallthrough(int i) {
     }
 }
 auto in_lambda = [] { [[fallthrough]]; }; // error
+struct Overloads { void o(int); [[noreturn]] void o(long); };
+[[noreturn]] void Overloads::o(long) { for (;;) {} }
+[[noreturn]] void Overloads::o(int) { for (;;) {} } // error
+struct Mixed { template <class T> [[noreturn]] void o(T); void o(int); };
+template <class T> [[noreturn]] void Mixed::o(T) { for (;;) {} }
+template <class T> struct Of { void m(); [[noreturn]] void n(); };
+template <class T> [[noreturn]] void Of<T>::n() { for (;;) {} }
+template <> [[noreturn]] void Of<int>::m() { for (;;) {} }
+template <class T> void one(T);
+template <class T> [[noreturn]] void one(T); // error
+template <class T> void special(T);
+template <> [[noreturn]] void special(int); // error
+template <class T> void two(T*);
+template <class T> [[noreturn]] void two(T);

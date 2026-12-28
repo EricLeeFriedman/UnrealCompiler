@@ -17483,16 +17483,30 @@ static void check_decl_attributes(Sema* s, u32 decl) {
             const Scope& scope = p->scopes.data[d.scope];
             // (In a template the types are not to be compared: only where one declaration bears the name can it be told.)
             const bool by_name = specialization || (d.flags & kDeclTemplated) || (scope.kind == ScopeKind::Class && scope.owner != 0 && (p->decls.data[scope.owner].flags & kDeclTemplated));
-            for (u32 e = 1; e < decl; ++e) {
+            const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+            for (u32 e = latest != nullptr ? *latest : 0, steps = 0; e != 0 && steps < 256; e = p->decls.data[e].prev_named, ++steps) {
                 const Decl& other = p->decls.data[e];
-                if (other.name != d.name || other.kind != DeclKind::Function || other.scope != d.scope || (other.flags & kDeclSpecialization)) continue;
-                if (by_name) {
-                    if (specialization && !(other.flags & kDeclTemplated)) continue;
-                    if (++named == 1) original = e;
-                } else if (same_function(s, decl, e, 0, &type)) {
+                if (e >= decl || other.scope != d.scope || (other.flags & kDeclSpecialization)) continue;
+                if (other.kind == DeclKind::FunctionTemplate) {
+                    // (For a template, itself; for a specialization, the only one of the name.)
+                    const bool is_template = p->decls.data[d.parent].kind == DeclKind::FunctionTemplate;
+                    if (other.target == decl || !by_name || (!specialization && (!is_template || !function_template_redefined(s, d.parent, e)))) continue;
+                    named = specialization ? named + 1 : 1;
+                    original = other.target;
+                } else if (other.kind != DeclKind::Function) {
+                    continue;
+                } else if (!by_name) {
+                    if (same_function(s, decl, e, 0, &type)) original = e;  // (and on to the first)
+                } else if (!specialization && p->decls.data[d.parent].kind != DeclKind::FunctionTemplate) {
+                    ++named;
                     original = e;
-                    break;
                 }
+            }
+            // (A member of an instance, "template <> void A<int>::m()": clang does not hold it against the template's.)
+            if (scope.kind == ScopeKind::Class && original != 0) {
+                const DeclSyntax* x = syntax_or_null(s, decl);
+                const u32 first = x != nullptr ? leading_attributes(s, x->spec_first) : 0;
+                if (specialization || (first >= 3 && tok_is(s, first - 1, Tok::Greater) && tok_is(s, first - 2, Tok::Less) && kw_at(s, first - 3) == Kw::template_)) original = 0;
             }
             if (by_name && named != 1) original = 0;
             if (original != 0 && !(standard_attributes_of(s, original) & kSaysNoreturn)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoreturnNotFirst);

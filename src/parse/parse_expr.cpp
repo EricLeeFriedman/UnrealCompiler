@@ -1155,7 +1155,7 @@ static const char* quoted_error(const char* text, u64 length, u32 bits, u64* uni
     return nullptr;
 }
 
-// What is wrong with a character or string literal, or nullptr. Its suffix is not looked at.
+// What is wrong with a character or string literal of `kind`, or nullptr. Its suffix is not looked at.
 static const char* literal_error(Str text, Tok kind, bool cpp) {
     u64 first = 0;
     while (first < text.len && text.data[first] != '"' && text.data[first] != '\'') ++first;
@@ -1178,12 +1178,20 @@ static const char* literal_error(Str text, Tok kind, bool cpp) {
     return nullptr;
 }
 
-// Reports a literal at the current token that clang cannot read.
-static bool check_literal(Parser* p) {
+// The kind of the string literal at the current token with those it is joined to: 'u"a" "b"' is all UTF-16.
+static Tok joined_kind(const Parser* p) {
+    for (u32 t = p->pos; t < p->toks.count && is_string_literal(p->toks.data[t].kind); ++t) {
+        if (p->toks.data[t].kind != Tok::StringLiteral) return p->toks.data[t].kind;
+    }
+    return Tok::StringLiteral;
+}
+
+// Reports a literal at the current token, of `kind`, that clang cannot read.
+static bool check_literal(Parser* p, Tok kind) {
     if (p->tentative != 0) return true;
     const PpToken& t = cur(p);
     const Str text = pp_spelling(p->pp, &p->arena, t);
-    const char* wrong = literal_error(text, t.kind, !p->lang_c);  // (numbers: wrong_number)
+    const char* wrong = literal_error(text, kind, !p->lang_c);  // (numbers: wrong_number)
     return wrong == nullptr || fail(p, wrong);
 }
 
@@ -1203,7 +1211,7 @@ bool parse_primary(Parser* p) {
         case Tok::Utf8CharConstant:
         case Tok::Utf16CharConstant:
         case Tok::Utf32CharConstant:
-            if (!check_literal(p)) return false;
+            if (!check_literal(p, tk(p))) return false;
             p->node = node_new(p, NodeKind::Char, p->pos);
             bump(p);
             return true;
@@ -1217,7 +1225,7 @@ bool parse_primary(Parser* p) {
             Tok prefixed = Tok::StringLiteral;  // the kind of the first literal with a prefix
             u32 length = 0;
             while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) {
-                if (is_string_literal(tk(p)) && !check_literal(p)) return false;
+                if (is_string_literal(tk(p)) && !check_literal(p, prefixed != Tok::StringLiteral ? prefixed : joined_kind(p))) return false;
                 length += cur(p).length;
                 if (is_string_literal(tk(p)) && tk(p) != Tok::StringLiteral) {
                     if (prefixed != Tok::StringLiteral && prefixed != tk(p) && p->tentative == 0) fail(p, "adjacent string literals have different prefixes");

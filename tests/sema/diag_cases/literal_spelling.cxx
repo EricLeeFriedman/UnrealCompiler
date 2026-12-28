@@ -28,3 +28,6 @@ const char* s6 = "\x"; // error
 int skipped = 0b12;
 #endif
 #define UNUSED 1xyz
+auto joined = u"a" "\x1ff";
+auto joined_after = "\x1ff" L"a";
+auto not_joined = "a" "\x1ff"; // error

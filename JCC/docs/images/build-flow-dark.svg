@@ -64,8 +64,7 @@ rect{stroke-width:1.5}.dash{stroke-dasharray:6 4}
 <!-- LLVM, kept as a fallback -->
 <rect class="b-n dash" x="330" y="492" width="220" height="74" rx="8"/>
 <text class="h n1" x="440" y="516">LLVM backend (-O2)</text>
-<text class="s n2" x="440" y="536">Unreal Shipping and Test builds,</text>
-<text class="s n2" x="440" y="552">modules our backend can't take</text>
+<text class="s n2" x="440" y="544">modules our backend can't take</text>
 
 <!-- clang-cl, kept as a fallback -->
 <rect class="b-y dash" x="580" y="332" width="196" height="56" rx="8"/>

@@ -307,7 +307,7 @@ several threads.
 - **What it does:** our backend ([backend/codegen.md](backend/codegen.md)) makes the object from our
   frontend's module, in the same process and without writing the module to disk. LLVM makes the
   whole object when our backend does not compile the module.
-- **When it is on:** with `backend = auto`, which the package's `jcc.cfg` has, for every configuration but Shipping and Test; or
+- **When it is on:** with `backend = auto`, which the package's `jcc.cfg` has, in every configuration (Shipping and Test since 2026-12); or
   with `JCC_BACKEND=ours` or `ours-only` in the environment, for all.
 - **Turn it off:** `backend = llvm` in `jcc.cfg`, or `JCC_BACKEND=llvm` for one build. Unreal Build Tool rebuilds by itself.
 - **Effect on the output:** changes the objects (other code; with `auto` or `JCC_BACKEND_OPT=1` optimized by our own optimizer,

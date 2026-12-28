@@ -2297,20 +2297,6 @@ Str pp_spelling(const Pp* pp, Arena* arena, const PpToken& token) {
     return Str{out, length};
 }
 
-bool pp_macro_is_on(const Pp* pp, const char* name) {
-    StrId ident = {};
-    if (!strtab_find(&pp->session->idents, str_from_cstr(name), &ident)) return false;
-    const u32 index = macro_index(pp, ident.value);
-    if (index == 0) return false;
-    const PpMacro& macro = pp->macros.data[index];
-    if (macro.builtin) return false;
-    const PpFile& file = macro.file != 0 ? pp->session->files.data[macro.file] : pp->predefines;
-    const Directive& d = file.directives[macro.directive];
-    if (d.end_tok != d.body_tok + 1) return false;
-    const PpToken& body = file.tokens[d.body_tok];
-    return body.kind == Tok::Number && !(body.length == 1 && file.text.data[body.loc] == '0');
-}
-
 // The "#line" in force at `loc` of the file, or null.
 static const PpLineMark* line_mark_at(const PpTuFile& f, u32 loc) {
     const PpLineMark* mark = f.line;

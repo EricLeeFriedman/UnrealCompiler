@@ -17423,7 +17423,7 @@ static bool allocates_or_calls(const Parser* p, u32 node, u32 depth) {
     return false;
 }
 
-static bool default_leaves_uninitialized(Sema* s, u32 cls, u32 depth);
+static bool default_leaves_uninitialized(Sema* s, u32 cls, u32 inst, u32 depth);
 
 // Whether default-initializing an object of `type` leaves a number or pointer of it with no value.
 static bool type_left_uninitialized(Sema* s, QualType type, u32 depth) {
@@ -17437,30 +17437,40 @@ static bool type_left_uninitialized(Sema* s, QualType type, u32 depth) {
         return sema_size_align(s, type, &size, &align, &why) && size != 0 && type_left_uninitialized(s, c.a, depth + 1);
     }
     if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) return true;
-    return c.kind == TypeKind::Record && c.d == 0 && default_leaves_uninitialized(s, c.a, depth + 1);
+    return c.kind == TypeKind::Record && default_leaves_uninitialized(s, c.a, c.d, depth + 1);
 }
 
-// Whether the default constructor of the class `cls`, no template's, plainly leaves a member without a value: its body is empty and
-// neither it nor the member names one. A class this cannot tell of (a union's, one with an unnamed member) does not.
-static bool default_leaves_uninitialized(Sema* s, u32 cls, u32 depth) {
+// The default constructor that the class defined by `def` declares, 0 if none; `constructs` says whether it declares any.
+// A constructor template is one whose pick is not told here: false.
+static bool declared_default_constructor(const Parser* p, u32 def, u32* constructor, bool* constructs) {
+    *constructor = 0;
+    *constructs = false;
+    for (u32 m = p->decls.data[def].first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl& member = p->decls.data[m];
+        if (member.kind == DeclKind::FunctionTemplate && member.name == kNameConstructor) return false;
+        if (member.kind != DeclKind::Function || member.name != kNameConstructor || (member.flags & kDeclHidden)) continue;
+        *constructs = true;
+        u32 param = member.first_child;
+        while (param != 0 && p->decls.data[param].kind != DeclKind::Param) param = p->decls.data[param].next;
+        if (param == 0) *constructor = m;
+    }
+    return true;
+}
+
+// Whether default-initializing the class `cls`, or its instance `inst`, plainly leaves a member without a value: the constructor's
+// body is empty, or it is implicit, and neither it nor the member names one. A class this cannot tell of (a union's, one with an
+// unnamed member) does not.
+static bool default_leaves_uninitialized(Sema* s, u32 cls, u32 inst, u32 depth) {
     const Parser* p = s->p;
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (depth > 8 || !class_pattern(s, cls, 0, &def, &env, &why) || env != 0) return false;
+    if (depth > 8 || !class_pattern(s, cls, inst, &def, &env, &why)) return false;
     const Decl& d = p->decls.data[def];
-    if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || d.tok == 0 || kw_at(s, d.tok - 1) == Kw::union_) return false;
+    if ((inst == 0 && (env != 0 || (d.flags & (kDeclTemplated | kDeclSpecialization)))) || d.tok == 0 || kw_at(s, d.tok - 1) == Kw::union_) return false;
     u32 constructor = 0;
     bool constructs = false;
-    for (u32 m = d.first_child; m != 0; m = p->decls.data[m].next) {
-        const Decl& member = p->decls.data[m];
-        if (member.kind == DeclKind::FunctionTemplate && member.name == kNameConstructor) return false;
-        if (member.kind != DeclKind::Function || member.name != kNameConstructor || (member.flags & kDeclHidden)) continue;
-        constructs = true;
-        u32 param = member.first_child;
-        while (param != 0 && p->decls.data[param].kind != DeclKind::Param) param = p->decls.data[param].next;
-        if (param == 0) constructor = m;
-    }
+    if (!declared_default_constructor(p, def, &constructor, &constructs)) return false;
     u32 inits = 0;
     if (constructor != 0) {
         const u32 body = p->decls.data[constructor].init;
@@ -17470,7 +17480,7 @@ static bool default_leaves_uninitialized(Sema* s, u32 cls, u32 depth) {
             if (node.kind == NodeKind::MemInit) ++inits;
             else if (node.kind != NodeKind::Compound || node.first != 0) return false;
         }
-    } else if (constructs || depth == 0) {
+    } else if (constructs) {
         return false;
     }
     const u32 body = constructor != 0 ? p->decls.data[constructor].init : 0;
@@ -17500,12 +17510,80 @@ static bool default_leaves_uninitialized(Sema* s, u32 cls, u32 depth) {
             const Node& node = p->nodes.data[n];
             named = node.kind == NodeKind::MemInit && tok_at(s, node.tok).ident == member.name;
         }
-        if (!named && type_left_uninitialized(s, decl_type(s, m, 0), depth)) return true;
+        if (!named && type_left_uninitialized(s, decl_type(s, m, env), depth)) return true;
     }
     for (u32 i = 0; inits == 0 && i < count; ++i) {
-        if (!bases[i].is_virtual && bases[i].inst == 0 && default_leaves_uninitialized(s, bases[i].decl, depth + 1)) return true;
+        if (!bases[i].is_virtual && default_leaves_uninitialized(s, bases[i].decl, bases[i].inst, depth + 1)) return true;
     }
     return false;
+}
+
+// Whether "{}" gives the class `cls` a value that leaves something of it without one: it calls a default constructor that the
+// class declares, or, of an aggregate, that of a base or member, which "{}" initializes in turn. Anything else is zeroed first.
+static bool empty_list_leaves_uninitialized(Sema* s, QualType type, u32 depth) {
+    const Parser* p = s->p;
+    if (type == 0 || is_unresolved(s, type) || depth > 8) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return c.b != 0 && empty_list_leaves_uninitialized(s, c.a, depth + 1);
+    if (c.kind != TypeKind::Record) return false;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    u32 constructor = 0;
+    bool constructs = false;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || !declared_default_constructor(p, def, &constructor, &constructs)) return false;
+    if (constructor != 0) return default_leaves_uninitialized(s, c.a, c.d, depth);
+    if (constructs || !aggregate_of_parts(s, type)) return false;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        const Decl& base = p->decls.data[bases[i].decl];
+        if (bases[i].inst == 0 && !(base.flags & kDeclTemplated) && empty_list_leaves_uninitialized(s, decl_type(s, bases[i].decl, 0), depth + 1)) return true;
+    }
+    for (u32 m = p->decls.data[def].first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl& member = p->decls.data[m];
+        if (member.kind == DeclKind::Field && member.init == 0 && empty_list_leaves_uninitialized(s, decl_type(s, m, env), depth + 1)) return true;
+    }
+    return false;
+}
+
+// Whether the initializer `init` (0: none) of an object of `type`, a class or an array of one, leaves something of it without a value:
+// none at all, "{}", "T()" or "T{}", or a list of these.
+static bool initializer_leaves_uninitialized(Sema* s, u32 decl, QualType type, u32 init, u32 depth) {
+    const Parser* p = s->p;
+    if (type == 0 || is_unresolved(s, type) || depth > 8) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record && c.kind != TypeKind::Array) return false;
+    if (init == 0) {
+        QualType element = type;
+        for (u32 i = 0; i < 8 && canonical_type(s, element).kind == TypeKind::Array; ++i) element = canonical_type(s, element).a;
+        return canonical_type(s, element).kind == TypeKind::Record && type_left_uninitialized(s, type, depth);
+    }
+    const Node& n = p->nodes.data[init];
+    if (n.kind == NodeKind::InitList) {
+        if (n.first == 0) return empty_list_leaves_uninitialized(s, type, depth);
+        if (c.kind != TypeKind::Array) return false;
+        for (u32 item = n.first; item != 0; item = p->nodes.data[item].next) {
+            if (initializer_leaves_uninitialized(s, decl, c.a, item, depth + 1)) return true;
+        }
+        return false;
+    }
+    if (n.kind != NodeKind::Construct || c.kind != TypeKind::Record || n.first == 0) return false;
+    const Node& written = p->nodes.data[n.first];
+    const QualType made = read_type_id(s, written.tok, written.extra, Env{0, decl});
+    if (made == 0 || is_unresolved(s, made) || (canonical(s, made) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) return false;
+    const u32 argument = written.next;
+    if (argument != 0) return p->nodes.data[argument].kind == NodeKind::InitList && p->nodes.data[argument].first == 0 && p->nodes.data[argument].next == 0 && empty_list_leaves_uninitialized(s, type, depth);
+    // ("T()" zeroes what has no constructor of its own, and "T{}" does what "{}" does.)
+    if (tok_is(s, written.extra, Tok::LBrace)) return empty_list_leaves_uninitialized(s, type, depth);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    u32 constructor = 0;
+    bool constructs = false;
+    return class_pattern(s, c.a, c.d, &def, &env, &why) && declared_default_constructor(p, def, &constructor, &constructs) && constructor != 0 &&
+           default_leaves_uninitialized(s, c.a, c.d, depth);
 }
 
 // A constexpr variable of a number, an enumeration or a pointer type that is not given a value,
@@ -17519,18 +17597,28 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     if (d.kind != DeclKind::Var || (d.flags & (kDeclTemplated | kDeclSpecialization))) return;
     if (!has_specifier(s, decl, Kw::constexpr_)) {
         // "constinit int c = g();": the initializer of one too is a constant (only what no evaluation could make one is told).
-        if (p->lang_c || d.init == 0 || !has_specifier(s, decl, Kw::constinit_) || variable_is_extern(s, decl) || decl_is_dependent(s, decl)) return;
+        if (p->lang_c || !has_specifier(s, decl, Kw::constinit_) || variable_is_extern(s, decl) || decl_is_dependent(s, decl)) return;
         const QualType type = decl_type(s, decl, 0);
         if (type == 0 || is_unresolved(s, type)) return;
         const Type c = canonical_type(s, type);
+        // (An object of a class, too, has to have all its values: zeroing before the constructor runs is not enough.)
+        if (!(p->scopes.data[d.scope].flags & kScopeTemplated) && initializer_leaves_uninitialized(s, decl, type, d.init, 0)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstinitNotConstant);
+            return;
+        }
         bool had = false;
-        if ((c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) && (never_constant_node(s, d.init, Env{0, decl}, 0, &had) || reads_runtime_object(s, d.init, Env{0, decl}) || calls_runtime_function(s, d.init, Env{0, decl}, 0) ||
+        if (d.init != 0 && (c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) && (never_constant_node(s, d.init, Env{0, decl}, 0, &had) || reads_runtime_object(s, d.init, Env{0, decl}) || calls_runtime_function(s, d.init, Env{0, decl}, 0) ||
              ((!had || c.kind == TypeKind::Pointer) && never_constant_initializer(s, d.init, Env{0, decl}, c.kind == TypeKind::Pointer)))) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstinitNotConstant);
         }
         return;
     }
     ScopeKind home = p->scopes.data[d.scope].kind;
+    if (!p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated) && (home != ScopeKind::Class || has_specifier(s, decl, Kw::static_)) && !variable_is_extern(s, decl) &&
+        !decl_is_dependent(s, decl) && initializer_leaves_uninitialized(s, decl, decl_type(s, decl, 0), d.init, 0)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+        return;
+    }
     if (home == ScopeKind::Class || variable_is_extern(s, decl) || decl_is_dependent(s, decl)) return;
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
@@ -17544,10 +17632,6 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         const bool record = c.kind == TypeKind::Record;
         // (Or what its default constructor allocates, "constexpr W w;".)
         const bool made_bare = record && d.init == 0 && !p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated);
-        if (made_bare && c.d == 0 && default_leaves_uninitialized(s, c.a, 0)) {
-            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
-            return;
-        }
         if ((may_misuse || made_bare) && !(record && decl_value_any(s, decl, 0, &kept, &unkept)) && misuses_heap(s, d.init, record ? canonical(s, type) & ~kQualMask : 0, Env{0, decl})) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         }

@@ -6097,6 +6097,8 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
     const Node n = p->nodes.data[node];
     switch (n.kind) {
         case NodeKind::Null: return Flow::Next;
+        case NodeKind::Try: return exec(e, n.first, result, depth + 1);
+        case NodeKind::Handler: return Flow::Next;  // (no constant expression throws: after a block that ran to its end)
         case NodeKind::Body:
         case NodeKind::Compound:
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {

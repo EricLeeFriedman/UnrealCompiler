@@ -2929,7 +2929,7 @@ QualType auto_list_variable(Typer* t, u32 decl) {
     u32 init = p->decls.data[decl].init;
     Tok op = Tok::None;
     // ("auto x{a};" without "=" is an x of a's type, [dcl.type.auto.deduct].)
-    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && simple_declarator(s, decl, &op) && op == Tok::None &&
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && simple_declarator(s, decl, &op) && op != Tok::Star &&
         p->nodes.data[init].tok != 0 && tok_is(s, p->nodes.data[init].tok - 1, Tok::Equal)) {
         u32 first = p->nodes.data[init].first;
         Expr one = {};
@@ -2967,7 +2967,10 @@ QualType auto_list_variable(Typer* t, u32 decl) {
                 for (u32 tok = sx != nullptr ? sx->spec_first : 0; tok < (sx != nullptr ? sx->spec_end : 0); ++tok) {
                     if (kw_at(s, tok) == Kw::const_ || kw_at(s, tok) == Kw::constexpr_) quals = kQualConst;
                 }
-                if (list != 0 && !is_unresolved(s, list)) return list | quals;
+                if (list == 0 || is_unresolved(s, list)) return 0;
+                // ("auto&& x = {...}" and "const auto& x = {...}": a reference to one that lives as long.)
+                if (op == Tok::Amp && quals == 0) return 0;
+                return op == Tok::None ? list | quals : type_reference(s, list | quals, op == Tok::AmpAmp);
             }
         }
     }

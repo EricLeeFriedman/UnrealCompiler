@@ -642,14 +642,14 @@ TEST(sema_says_why_a_record_is_not_laid_out) {
     Str both = layouts(&f);
     CHECK(std::strstr(push_str(&f.arena, both).data, "struct HasDecltype") != nullptr);
 
-    // A constexpr function with a try block, which the evaluator does not follow yet.
-    CHECK(analyse(&f, "constexpr int count() { try { return 3; } catch (...) { return 4; } }\nstruct Calls { int a[count()]; };\n"));
+    // A constexpr function that throws, which has no value.
+    CHECK(analyse(&f, "constexpr int count() { throw 3; return 4; }\nstruct Calls { int a[count()]; };\n"));
     CHECK(not_laid_out(&f, "call", "struct Calls"));
 
     // A type trait that needs more than overload resolution (whether the constructor chosen can
     // throw, where its noexcept has a condition the evaluator does not follow). The
     // specialization that asks is named with its arguments, and so is not laid out either.
-    CHECK(analyse(&f, "constexpr bool quiet() { try { return true; } catch (...) { return false; } }\n"
+    CHECK(analyse(&f, "constexpr bool quiet() { throw 3; return false; }\n"
                       "struct A { A(int) noexcept(quiet()); };\ntemplate <class T> struct Asks { char c[__is_nothrow_constructible(T, int) ? 1 : 2]; };\n"
                       "struct Uses { Asks<A> a; };\n"));
     CHECK(not_laid_out(&f, "trait", "struct Uses"));
@@ -676,7 +676,7 @@ TEST(sema_says_why_a_record_is_not_laid_out) {
     CHECK_EQ(f.sema.stats.laid_out, 2u);
 
     // An alignas that cannot be evaluated is not taken for no alignas.
-    CHECK(analyse(&f, "constexpr int big() { try { return 16; } catch (...) { return 8; } }\nstruct alignas(big()) Wide { char c; };\n"
+    CHECK(analyse(&f, "constexpr int big() { throw 3; return 8; }\nstruct alignas(big()) Wide { char c; };\n"
                       "struct HasWide { Wide w; };\nstruct Field { alignas(big()) char c; };\n"));
     CHECK(not_laid_out(&f, "call", "struct Wide"));
     CHECK(not_laid_out(&f, "call", "struct HasWide"));

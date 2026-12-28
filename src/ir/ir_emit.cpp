@@ -14255,6 +14255,51 @@ Val through_conversion(Emit* e, Val object, bool explicit_too, bool to_bool, Qua
     return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
 }
 
+// A call of an x86 builtin of AVX-512 that clang writes as instructions of LLVM's own (X86Builtin::how), its operands computed: a mask is
+// an integer with a bit for each lane.
+static Val x86_masked(Emit* e, const X86Builtin& row, const Str* texts, const char* const* operand_types, Val v) {
+    const bool compares = row.how == kX86Compare || row.how == kX86CompareUnsigned;
+    const bool rotates = row.how == kX86RotateLeft || row.how == kX86RotateRight;
+    const u32 mask_at = compares ? 3 : row.how == kX86Select ? 0 : 2;
+    const X86Type vector_type = compares || rotates ? row.args[0] : row.result;
+    const u32 lanes = vector_type == X86Type::B64 ? 64 : vector_type == X86Type::W32 ? 32 : vector_type == X86Type::D16 ? 16 : 8;
+    const char* vector = compares || rotates ? operand_types[0] : operand_types[1];
+    char* declaration = static_cast<char*>(arena_push(e->scratch, 256, 1));
+    v.text = temp_name(e);
+    if (rotates) {
+        const char* name = row.how == kX86RotateLeft ? "fshl" : "fshr";
+        std::snprintf(declaration, 256, "%s @llvm.%s.v%ui%u(%s, %s, %s)", vector, name, lanes, 512 / lanes, vector, vector, vector);
+        use_intrinsic(e, declaration);
+        putf(e->out, "  %.*s = call %s @llvm.%s.v%ui%u(%s %.*s, %s %.*s, %s %.*s)\n", S(v.text), vector, name, lanes, 512 / lanes, vector, S(texts[0]), vector, S(texts[0]), vector, S(texts[1]));
+        return v;
+    }
+    const Str mask = temp_name(e);
+    putf(e->out, "  %.*s = bitcast %s %.*s to <%u x i1>\n", S(mask), operand_types[mask_at], S(texts[mask_at]), lanes);
+    if (row.how == kX86Select) {
+        putf(e->out, "  %.*s = select <%u x i1> %.*s, %s %.*s, %s %.*s\n", S(v.text), lanes, S(mask), vector, S(texts[1]), vector, S(texts[2]));
+        return v;
+    }
+    if (row.how == kX86LoadMasked) {
+        std::snprintf(declaration, 256, "%s @llvm.masked.load.v%ui%u.p0(ptr, i32, <%u x i1>, %s)", vector, lanes, 512 / lanes, lanes, vector);
+        use_intrinsic(e, declaration);
+        putf(e->out, "  %.*s = call %s @llvm.masked.load.v%ui%u.p0(ptr %.*s, i32 1, <%u x i1> %.*s, %s %.*s)\n", S(v.text), vector, lanes, 512 / lanes, S(texts[0]), lanes, S(mask), vector, S(texts[1]));
+        return v;
+    }
+    // (The predicates 3 and 7 are never and always.)
+    static const char* const predicates[2][8] = {{"eq", "slt", "sle", "", "ne", "sge", "sgt", ""}, {"eq", "ult", "ule", "", "ne", "uge", "ugt", ""}};
+    const u32 predicate = (texts[2].data[0] - '0') & 7u;
+    if (predicate == 3 || predicate == 7) {
+        v.text = predicate == 3 ? str_lit("0") : texts[3];
+        return v;
+    }
+    const Str compared = temp_name(e);
+    const Str kept = temp_name(e);
+    putf(e->out, "  %.*s = icmp %s %s %.*s, %.*s\n", S(compared), predicates[row.how == kX86CompareUnsigned][predicate], vector, S(texts[0]), S(texts[1]));
+    putf(e->out, "  %.*s = and <%u x i1> %.*s, %.*s\n", S(kept), lanes, S(compared), S(mask));
+    putf(e->out, "  %.*s = bitcast <%u x i1> %.*s to %s\n", S(v.text), lanes, S(kept), operand_types[3]);
+    return v;
+}
+
 // A call of an x86 builtin that is one call of an intrinsic: each argument as the intrinsic's
 // operand, and a constant one written into the call.
 static Val x86_call(Emit* e, const X86Builtin& row, const u32* args, u32 argc, Val v) {
@@ -14263,6 +14308,7 @@ static Val x86_call(Emit* e, const X86Builtin& row, const u32* args, u32 argc, V
         "void", "i8", "i16", "i32", "i64", "float", "double", "ptr",
         "<16 x i8>", "<32 x i8>", "<8 x i16>", "<16 x i16>", "<4 x i32>", "<8 x i32>", "<2 x i64>", "<4 x i64>",
         "<4 x float>", "<8 x float>", "<2 x double>", "<4 x double>",
+        "<64 x i8>", "<32 x i16>", "<16 x i32>", "<8 x i64>",
     };
     static_assert(sizeof(types) / sizeof(types[0]) == static_cast<u32>(X86Type::Count));
     if (argc != row.arg_count) return fail(e, "a call of one of the compiler's own functions with this many arguments");
@@ -14325,6 +14371,7 @@ static Val x86_call(Emit* e, const X86Builtin& row, const u32* args, u32 argc, V
         v.text = Str{};
         return v;
     }
+    if (row.how >= kX86Compare) return x86_masked(e, row, texts, operand_types, v);
     if (row.how == kX86Split) {
         Str whole = texts[argc - 1];
         Str high = temp_name(e);
@@ -14982,6 +15029,22 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         } else {
             putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s, %s %.*s)\n", S(v.text), ty, op, suffix, ty, S(a.text), ty, S(b.text));
         }
+        return v;
+    }
+    if (name.len > 17 && std::memcmp(name.data, "__builtin_reduce_", 17) == 0 && argc == 1) {
+        // The lanes of a vector of whole numbers made one: added, multiplied, ...
+        const Val a = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        if (a.scalar.kind != kVector || a.scalar.lane_float) return fail(e, "a vector of this type made one number");
+        const Str op = Str{name.data + 17, name.len - 17};
+        const char* sign = str_eq(op, str_lit("min")) || str_eq(op, str_lit("max")) ? (a.scalar.is_signed ? "s" : "u") : "";
+        char* declaration = static_cast<char*>(arena_push(e->scratch, 128, 1));
+        const u32 lanes = a.scalar.lanes, bits = a.scalar.bits;
+        std::snprintf(declaration, 128, "i%u @llvm.vector.reduce.%s%.*s.v%ui%u(%s)", bits, sign, S(op), lanes, bits, reg_type(a.scalar));
+        use_intrinsic(e, declaration);
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call i%u @llvm.vector.reduce.%s%.*s.v%ui%u(%s %.*s)\n", S(v.text), bits, sign, S(op), lanes, bits, reg_type(a.scalar), S(a.text));
         return v;
     }
     if (str_eq(name, str_lit("__builtin_convertvector")) && argc == 2) {
@@ -16566,6 +16629,22 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         put(e->out, str_lit("  fence syncscope(\"singlethread\") seq_cst\n"));
         return v;
     }
+    if ((str_eq(name, str_lit("_mm_monitorx")) || str_eq(name, str_lit("_mm_mwaitx"))) && argc == 3) {
+        // "_mm_monitorx(address, extensions, hints)" and "_mm_mwaitx(extensions, hints, clock)" where no header declares them: the
+        // instruction by its bytes, as no function need be compiled for a processor that has it.
+        const bool monitor = name.data[4] == 'm' && name.data[5] == 'o';
+        const Scalar word = {kInt, 32, false, 0, false};
+        const Val address = monitor ? rvalue(e, args[0]) : Val{};
+        const Str first = monitor ? address.text : to_scalar(e, rvalue(e, args[0]), word, false);
+        const Str second = to_scalar(e, rvalue(e, args[1]), word, false);
+        const Str third = to_scalar(e, rvalue(e, args[2]), word, false);
+        if (e->why != nullptr) return Val{};
+        if (monitor && address.scalar.kind != kPointer) return fail(e, "memory to monitor with no address");
+        ensure_block(e);
+        putf(e->out, "  call void asm sideeffect \"%s\", \"%s,~{memory},~{dirflag},~{fpsr},~{flags}\"(%s %.*s, i32 %.*s, i32 %.*s)\n",
+             monitor ? ".byte 0x0f, 0x01, 0xfa" : ".byte 0x0f, 0x01, 0xfb", monitor ? "{ax},{cx},{dx}" : "{cx},{ax},{bx}", monitor ? "ptr" : "i32", S(first), S(second), S(third));
+        return v;
+    }
     if (str_eq(name, str_lit("__faststorefence")) && argc == 0) {
         // Stores before it are seen before any load after it: a full fence, as clang-cl has it.
         ensure_block(e);
@@ -16721,6 +16800,28 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             made.text = temp_name(e);
             putf(e->out, "  %.*s = trunc i128 %.*s to i64\n", S(made.text), S(product));
         }
+        return convert(e, made, type, false);
+    }
+    if ((str_eq(name, str_lit("_udiv128")) || str_eq(name, str_lit("_div128"))) && argc == 4) {
+        // "_udiv128(high, low, divisor, &remainder)": the processor's own division of 128 bits by 64, which stops the program where
+        // the quotient does not fit, as MSVC's does.
+        const bool is_signed = name.data[1] == 'd';
+        const Scalar wide = {kInt, 64, is_signed, 0, false};
+        Str given[3] = {};
+        for (u32 i = 0; i < 3; ++i) given[i] = to_scalar(e, rvalue(e, args[i]), wide, false);
+        const Val where = rvalue(e, args[3]);
+        if (e->why != nullptr) return Val{};
+        if (where.scalar.kind != kPointer) return fail(e, "a 128-bit division whose remainder has no address");
+        ensure_block(e);
+        const Str both = temp_name(e);
+        const Str left = temp_name(e);
+        Val made = {};
+        made.scalar = wide;
+        made.text = temp_name(e);
+        putf(e->out, "  %.*s = call { i64, i64 } asm sideeffect \"%s $4\", \"={ax},={dx},{dx},{ax},r,~{flags}\"(i64 %.*s, i64 %.*s, i64 %.*s)\n", S(both), is_signed ? "idivq" : "divq", S(given[0]), S(given[1]), S(given[2]));
+        putf(e->out, "  %.*s = extractvalue { i64, i64 } %.*s, 0\n", S(made.text), S(both));
+        putf(e->out, "  %.*s = extractvalue { i64, i64 } %.*s, 1\n", S(left), S(both));
+        putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(left), S(where.text));
         return convert(e, made, type, false);
     }
     if ((str_eq(name, str_lit("__cpuid")) && argc == 2) || (str_eq(name, str_lit("__cpuidex")) && argc == 3)) {
@@ -18642,7 +18743,7 @@ Val call_expr(Emit* e, u32 node) {
             Str text = ident_text(s, cd.name);
             static const char* const declared[] = {"__va_start", "_ReadWriteBarrier", "_ReadBarrier", "_WriteBarrier", "_mm_sfence", "_mm_lfence",
                                                    "_mm_mfence", "_mm_pause", "__faststorefence", "_alloca", "_BitScanForward", "_BitScanForward64", "_BitScanReverse",
-                                                   "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh", "_setjmp", "_setjmpex",
+                                                   "_BitScanReverse64", "_umul128", "_mul128", "__umulh", "__mulh", "_udiv128", "_div128", "_setjmp", "_setjmpex",
                                                    "_exception_info", "_exception_code", "__exception_info", "__exception_code", "_abnormal_termination", "__abnormal_termination", "__rdtsc", "__cpuid", "__cpuidex",
                                                    "_xgetbv", "__readgsqword", "__readgsdword", "__readgsword", "__readgsbyte",
                                                    "__shiftright128", "__shiftleft128", "_mm_getcsr", "_mm_setcsr", "_mm_prefetch",

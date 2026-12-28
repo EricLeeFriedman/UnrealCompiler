@@ -1,0 +1,66 @@
+// A thread's class that takes a name and a lambda by its constructor, its arguments deduced, and derives from the lambda's closure (RPCS3's
+// named_thread).
+typedef unsigned long long u64;
+template <class A, class B> struct same { static constexpr bool value = false; };
+template <class A> struct same<A, A> { static constexpr bool value = true; };
+template <class T> struct rr { using type = T; }; template <class T> struct rr<T&> { using type = T; }; template <class T> struct rr<T&&> { using type = T; };
+template <class T> T&& declv() noexcept;
+template <class T> constexpr T&& fwd(typename rr<T>::type& t) noexcept { return static_cast<T&&>(t); }
+struct sv { const char* p; u64 n; constexpr sv(const char* s) : p(s), n(0) { while (s[n]) ++n; } sv() : p(""), n(0) {} };
+struct ptr_name { char* s; };
+ptr_name make_single(sv v) { return {const_cast<char*>(v.p)}; }
+enum class thread_state : unsigned { created, aborting, errored, finished };
+template <class F> concept named = requires(F& t) { t.thread_name; };
+template <class F, class... A> concept callable = requires(F f, A&&... a) { f(fwd<A>(a)...); };
+template <class T> constexpr bool is_void_v = same<T, void>::value;
+template <class F, class... A> struct res { using type = decltype(declv<F>()(declv<A>()...)); };
+template <class Ctx, class... Args>
+struct result_storage {
+    using type = typename res<Ctx, Args...>::type;
+    static constexpr bool empty = is_void_v<type>;
+};
+template <class Ctx, class... Args> requires (!is_void_v<typename res<Ctx, Args...>::type>)
+struct result_storage<Ctx, Args...> {
+    using type = typename res<Ctx, Args...>::type;
+    static constexpr bool empty = false;
+    alignas(type) char data[sizeof(type)];
+    type* get() { return reinterpret_cast<type*>(&data); }
+};
+struct thread_base { using native_entry = unsigned (*)(void*); native_entry entry; unsigned st = 0; int name = 0; thread_base(native_entry e, ptr_name n) noexcept : entry(e), name(n.s[0]) {} };
+template <class Context>
+class named_thread final : public Context, result_storage<Context>, thread_base {
+    using result = result_storage<Context>;
+    using thread = thread_base;
+    static unsigned entry_point(void* arg) { static_cast<named_thread*>(static_cast<thread*>(arg))->entry_point2(); return 0; }
+    unsigned entry_point2() {
+        if constexpr (result::empty) Context::operator()();
+        else new (result::get()) typename result::type(Context::operator()());
+        st = 3;
+        return 0;
+    }
+    static constexpr auto entry_ptr = &named_thread::entry_point;
+public:
+    void* operator new(__SIZE_TYPE__, void* p) { return p; }
+    template <typename... Args> requires (__is_constructible(Context, Args&&...)) && (named<Context>)
+    named_thread(Args&&... args) noexcept : Context(fwd<Args>(args)...), thread(entry_ptr, make_single(Context::thread_name)) { entry(static_cast<thread*>(this)); }
+    named_thread(sv name, Context&& f) noexcept requires (callable<Context&>) : Context(static_cast<Context&&>(f)), thread(entry_ptr, make_single(name)) { entry(static_cast<thread*>(this)); }
+    named_thread(const named_thread&) = delete;
+    named_thread& operator=(const named_thread&) = delete;
+    decltype(auto) operator()() { if constexpr (result::empty) return; else return (*result::get()); }
+    operator thread_state() const { return static_cast<thread_state>(st); }
+    ~named_thread() { st = 0; }
+};
+inline void* operator new(__SIZE_TYPE__, void* p) noexcept { return p; }
+template <class F> bool recover(F&& f, int& e) {
+    named_thread worker("LLVM JIT", [&]() { e = 4; fwd<F>(f)(); });
+    worker();
+    const bool r = static_cast<thread_state>(worker) == thread_state::finished;
+    return r && e;
+}
+int run() {
+    int hits = 0, e = 0;
+    bool ok = recover([&] { hits += 5; }, e);
+    named_thread two("PKG", [&] { ++hits; return hits > 3; });
+    int w = two <= thread_state::aborting;
+    return ok * 100 + hits * 10 + two() + w;
+}

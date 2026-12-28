@@ -477,6 +477,27 @@ TEST(ir_calls_what_another_dll_exports_through_its_import) {
     fixture_end(&f);
 }
 
+TEST(ir_has_the_functions_msvc_knows_and_clang_does_not) {
+    // The division of 128 bits by 64, and AMD's MONITORX: called with no declaration of them, as RPCS3 and wolfSSL do after MSVC's own
+    // <immintrin.h>. (Not an IR case: clang has nothing to compare with.)
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "unsigned long long u(unsigned long long h, unsigned long long l, unsigned long long d, unsigned long long* r) { return _udiv128(h, l, d, r); }\n"
+                      "long long s(long long h, long long l, long long d, long long* r) { return _div128(h, l, d, r); }\n"
+                      "void wait(void* p) { _mm_monitorx(p, 0, 0); _mm_mwaitx(2, 0xf0, 1000); }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "asm sideeffect \"divq $4\", \"={ax},={dx},{dx},{ax},r,~{flags}\"") != nullptr);
+    CHECK(std::strstr(text, "asm sideeffect \"idivq $4\"") != nullptr);
+    CHECK(std::strstr(text, "asm sideeffect \".byte 0x0f, 0x01, 0xfa\", \"{ax},{cx},{dx},") != nullptr);
+    CHECK(std::strstr(text, "asm sideeffect \".byte 0x0f, 0x01, 0xfb\", \"{cx},{ax},{bx},") != nullptr);
+    CHECK(std::strstr(text, "(i32 2, i32 240, i32 1000)") != nullptr);
+    fixture_end(&f);
+}
+
 TEST(ir_makes_an_inline_thread_local_variable_once_per_thread) {
     // "inline thread_local L ti(4);" in a header: the function that makes it for each thread has
     // its own ".CRT$XDU" entry in the variable's comdat, as clang-cl has it, so the program keeps

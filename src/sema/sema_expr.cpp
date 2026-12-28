@@ -9962,6 +9962,10 @@ static QualType x86_type(Sema* s, X86Type type, bool is_unsigned) {
         case X86Type::F8: return type_vector(s, type_builtin(s, Builtin::Float), 32);
         case X86Type::P2: return type_vector(s, type_builtin(s, Builtin::Double), 16);
         case X86Type::P4: return type_vector(s, type_builtin(s, Builtin::Double), 32);
+        case X86Type::B64: return type_vector(s, type_builtin(s, Builtin::Char), 64);
+        case X86Type::W32: return type_vector(s, type_builtin(s, Builtin::Short), 64);
+        case X86Type::D16: return type_vector(s, type_builtin(s, Builtin::Int), 64);
+        case X86Type::Q8: return type_vector(s, type_builtin(s, Builtin::LongLong), 64);
         case X86Type::Count: break;
     }
     return 0;
@@ -9993,6 +9997,10 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__assume", Builtin::Void},              {"__fastfail", Builtin::Void},
         {"__popcnt16", Builtin::UShort},          {"__emulu", Builtin::ULongLong},
         {"__emul", Builtin::LongLong},
+        // (Of 128 bits by 64, which MSVC's <immintrin.h> declares and clang's does not.)
+        {"_udiv128", Builtin::ULongLong},         {"_div128", Builtin::LongLong},
+        // (Of AMD's MONITORX, which clang's <x86intrin.h> declares for a whole file compiled for it alone, and MSVC's always.)
+        {"_mm_monitorx", Builtin::Void},          {"_mm_mwaitx", Builtin::Void},
         {"_byteswap_ushort", Builtin::UShort},    {"_byteswap_ulong", Builtin::ULong},
         {"_byteswap_uint64", Builtin::ULongLong},
         {"_rotl8", Builtin::UChar},               {"_rotr8", Builtin::UChar},
@@ -10323,6 +10331,15 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     bool is_known = str_eq(text, str_lit("__builtin_elementwise_min")) || str_eq(text, str_lit("__builtin_elementwise_max")) ||
                     str_eq(text, str_lit("__builtin_elementwise_abs")) || str_eq(text, str_lit("__builtin_elementwise_add_sat")) ||
                     str_eq(text, str_lit("__builtin_elementwise_sub_sat"));
+    // (Its lanes, of whole numbers, made one.)
+    static constexpr const char* const reductions[] = {"add", "mul", "and", "or", "xor", "min", "max"};
+    for (const char* one : reductions) {
+        if (is_known || text.len <= 17 || std::memcmp(text.data, "__builtin_reduce_", 17) != 0 || !str_eq(Str{text.data + 17, text.len - 17}, str_from_cstr(one))) continue;
+        const Type lane = canonical_type(s, fc.a);
+        if (lane.kind != TypeKind::Builtin || !builtin_is_integer(lane.builtin)) return unknown();
+        is_known = true;
+        gives = kElement;
+    }
     if (str_eq(text, str_lit("__builtin_nontemporal_store"))) {
         is_known = true;
         gives = kVoid;

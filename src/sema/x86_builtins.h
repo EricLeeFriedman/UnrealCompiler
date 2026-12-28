@@ -11,6 +11,7 @@ namespace uc {
 enum class X86Type : u8 {
     Void, I8, I16, I32, I64, F32, F64, Ptr,
     B16, B32, W8, W16, D4, D8, Q2, Q4, F4, F8, P2, P4,  // vectors: bytes, words, dwords, qwords, floats, doubles
+    B64, W32, D16, Q8,  // of 64 bytes, which only a function that says it is for AVX-512 has
     Count,
 };
 
@@ -40,6 +41,13 @@ enum : u8 {
     kX86Step,   // "rdrand16_step(p)": the number is stored through p, and the flag given back
     kX86Store,  // a plain store of the second operand through the first (the hint that it goes around the cache is left out)
     kX86Split,  // the last operand, 64 bits, is passed as its high and low halves
+    // Of AVX-512, with a mask that has a bit for each lane:
+    kX86Compare,          // two vectors by the predicate that the third operand is, then the mask: a mask
+    kX86CompareUnsigned,
+    kX86Select,           // the mask, then what a lane whose bit is set has, and another
+    kX86LoadMasked,       // from the pointer, or for a lane whose bit is not set from the second operand
+    kX86RotateLeft,       // each lane by the other operand's
+    kX86RotateRight,
 };
 
 struct X86Builtin {

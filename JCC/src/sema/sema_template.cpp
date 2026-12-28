@@ -4895,64 +4895,6 @@ ClauseMatch compare_clauses(Sema* s, u32 a_fn, u32 b_fn) {
 
 namespace {
 
-// The parts a constraint written from token `begin` to `end` is a conjunction of, each as the
-// tokens it spans, added to `starts` and `ends` (a part in parentheses split in turn). False
-// where there are more than `max` or the brackets do not match.
-static bool conjunction_parts(const Sema* s, u32 begin, u32 end, u32* starts, u32* ends, u32* count, u32 max, u32 nesting) {
-    if (begin >= end || nesting > 8) return false;
-    // (Wholly in parentheses: what is inside.)
-    if (tok_is(s, begin, Tok::LParen) && tok_is(s, end - 1, Tok::RParen)) {
-        int depth = 0;
-        u32 close = 0;
-        for (u32 tok = begin; tok < end && close == 0; ++tok) {
-            Tok k = tok_at(s, tok).kind;
-            if (k == Tok::LParen) ++depth;
-            if (k == Tok::RParen && --depth == 0) close = tok;
-        }
-        if (close == end - 1) return conjunction_parts(s, begin + 1, end - 1, starts, ends, count, max, nesting + 1);
-    }
-    int depth = 0;
-    u32 start = begin;
-    for (u32 tok = begin; tok <= end; ++tok) {
-        Tok k = tok < end ? tok_at(s, tok).kind : Tok::AmpAmp;
-        if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace || k == Tok::Less) ++depth;
-        if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --depth;
-        if (tok < end) depth -= static_cast<int>(angles_closed(tok_at(s, tok)));
-        if (depth < 0) return false;
-        if (k != Tok::AmpAmp || depth != 0) continue;
-        if (tok == start) return false;
-        bool wrapped = tok_is(s, start, Tok::LParen) && tok_is(s, tok - 1, Tok::RParen) && (start != begin || tok != end);
-        if (wrapped) {
-            if (!conjunction_parts(s, start, tok, starts, ends, count, max, nesting + 1)) return false;
-        } else {
-            if (*count == max) return false;
-            starts[*count] = start;
-            ends[*count] = tok;
-            ++*count;
-        }
-        start = tok + 1;
-    }
-    return depth == 0;
-}
-
-// The parts of function `fn`'s trailing requires-clause: up to the body, "= default" or the
-// end of the declaration. 0 parts where there is no clause or it is not read so.
-static u32 trailing_parts(Sema* s, u32 fn, u32* starts, u32* ends, u32 max) {
-    u32 req = trailing_requires(s, fn);
-    if (req == 0) return 0;
-    int depth = 0;
-    u32 end = 0;
-    for (u32 tok = req + 1; tok < s->p->toks.count && tok < req + 512 && end == 0; ++tok) {
-        Tok k = tok_at(s, tok).kind;
-        if (depth == 0 && (k == Tok::LBrace || k == Tok::Semi || k == Tok::Equal || k == Tok::Colon)) end = tok;
-        if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++depth;
-        if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --depth;
-    }
-    u32 count = 0;
-    if (end == 0 || !conjunction_parts(s, req + 1, end, starts, ends, &count, max, 0)) return 0;
-    return count;
-}
-
 // A constraint normalized, [temp.constr.normal]: the atomic constraints a conjunction of
 // concept-ids and other expressions comes to, each concept-id replaced by its concept's
 // constraint-expression with the arguments in place of the parameters. Each atom is a run of
@@ -5244,6 +5186,20 @@ static bool may_hold_more(const Sema* s, const u32* toks, u32 n) {
     return named == 0 || (s->p->decls.data[named].kind != DeclKind::VarTemplate && s->p->decls.data[named].kind != DeclKind::Var);
 }
 
+// Whether token `tok` stands in the constraint-expression of concept `decl`, not in an argument put in place of a parameter.
+static bool in_concept_body(const Sema* s, u32 decl, u32 tok) {
+    const u32 from = s->p->decls.data[decl].tok;
+    if (tok <= from || tok - from > 4096) return false;
+    int nest = 0;
+    for (u32 t = from; t < tok; ++t) {
+        const Tok k = tok_at(s, t).kind;
+        if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++nest;
+        if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --nest;
+        if (nest == 0 && k == Tok::Semi) return false;
+    }
+    return true;
+}
+
 // Whether atom `j` of `a` and atom `i` of `b` are written alike. One that stands in a clause itself is
 // an expression of its own, no constraint of the other's, [temp.constr.atomic]/2, "requires (sizeof(T) >= 4)" twice; but not told so of
 // one that may_hold_more.
@@ -5254,10 +5210,14 @@ static bool same_atom(Sema* s, const Normalized* a, u32 j, const Normalized* b, 
     if (a->origins[j] != 0 && b->origins[i] != 0 && a->origins[j] != b->origins[i]) return false;
     const u32* x = a->toks + a->starts[j];
     const u32* y = b->toks + b->starts[i];
-    bool shared = (!a->written[j] && !b->written[i]) || n == 1 || may_hold_more(s, x, n);
+    bool shared = (!a->written[j] && !b->written[i]) || may_hold_more(s, x, n);
     for (u32 k = 0; k < n; ++k) {
         // (An "auto" stands for the parameter it was invented for: the same token, not one written alike.)
         if (x[k] != y[k] && (kw_at(s, x[k]) == Kw::auto_ || !same_tokens(s, x[k], y[k], 1))) return false;
+        // (Written twice in one concept, "A<T> && true && true": two. Not told by a '>', which may be one that lone_greater found.)
+        if (x[k] != y[k] && angles_closed(tok_at(s, x[k])) == 0 && a->origins[j] != 0 && a->origins[j] == b->origins[i] &&
+            in_concept_body(s, a->origins[j], x[k]))
+            return false;
         shared = shared || (x[k] == y[k] && tok_at(s, x[k]).kind != Tok::Identifier);
     }
     return shared;
@@ -5338,6 +5298,8 @@ static int fold_subsumes(Sema* s, const Normalized* a, u32 j, const Normalized* 
     return one;
 }
 
+constexpr u32 kMostSubsumptionSteps = 65536;  // (each disjunction doubles them, or more)
+
 // Whether the constraint `a` subsumes `b`, [temp.constr.order]: whichever operand holds of each disjunction in `a`, every atom of `b` is
 // one of `a`'s, or is a disjunction with an operand of which that is so. -1 if that takes more than `*steps`, or a part is not read.
 static int subsumes(Sema* s, const Normalized* a, const Normalized* b, u32* steps) {
@@ -5402,7 +5364,7 @@ static bool atoms_are_told(Sema* s, const Normalized* c, u32 depth) {
 // Which of two normalized constraints subsumes the other: -1 if `a`, 1 if `b`, 0 if neither, both or not told.
 static int subsumption_order(Sema* s, const Normalized* a, const Normalized* b) {
     if (a->failed || b->failed) return 0;
-    u32 steps = 256;
+    u32 steps = kMostSubsumptionSteps;
     const int a_over_b = subsumes(s, a, b, &steps);
     const int b_over_a = a_over_b >= 0 ? subsumes(s, b, a, &steps) : -1;
     if (b_over_a < 0 || a_over_b == b_over_a) return 0;
@@ -5411,39 +5373,16 @@ static int subsumption_order(Sema* s, const Normalized* a, const Normalized* b) 
 
 // Function `fn`'s trailing requires-clause normalized, into `out`.
 static void normalize_trailing(Sema* s, u32 fn, Normalized* out) {
-    u32 req = trailing_requires(s, fn);
-    out->failed = req == 0;
-    if (req == 0) return;
-    u32 end = 0;
-    int depth = 0;
-    for (u32 tok = req + 1; tok < s->p->toks.count && tok < req + 512 && end == 0; ++tok) {
-        Tok k = tok_at(s, tok).kind;
-        if (depth == 0 && (k == Tok::LBrace || k == Tok::Semi || k == Tok::Equal || k == Tok::Colon)) end = tok;
-        if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++depth;
-        if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) --depth;
-    }
+    const u32 req = trailing_requires(s, fn);
+    const u32 end = req != 0 ? clause_expression_end(s, req) : 0;
     if (end <= req + 1) {
         out->failed = true;
         return;
     }
-    u32 n = end - (req + 1);
+    const u32 n = end - (req + 1);
     u32* seq = push_array<u32>(&s->scratch, n);
     for (u32 i = 0; i < n; ++i) seq[i] = req + 1 + i;
     normalize_into(s, s->p->decls.data[fn].scope, seq, n, out, 0);
-}
-
-// Of two functions' trailing requires-clauses, which subsumes the other once normalized: -1 if
-// `a_fn`'s, 1 if `b_fn`'s, 0 if neither or both ("requires copyable<T> && trivially<T>" over
-// "requires copy_constructible<T>", copyable being copy_constructible and more).
-static int normalized_order(Sema* s, u32 a_fn, u32 b_fn) {
-    Temp temp = temp_begin(&s->scratch);
-    Normalized a = normalized_begin(s);
-    Normalized b = normalized_begin(s);
-    normalize_trailing(s, a_fn, &a);
-    normalize_trailing(s, b_fn, &b);
-    const int order = subsumption_order(s, &a, &b);
-    temp_end(temp);
-    return order;
 }
 
 // Specialization `spec`'s constrained type parameters ("template <C T>"), each as its concept's
@@ -5690,6 +5629,16 @@ static bool has_own_atom(Sema* s, const Normalized* a, const Normalized* b, cons
     return false;
 }
 
+// Whether certainly neither of two normalized constraints is the stricter: neither implies the other, or both do.
+static bool normalized_apart(Sema* s, const Normalized* a, const Normalized* b, const u32* stand, u32 stand_count) {
+    if (a->failed || b->failed) return false;
+    if (has_own_atom(s, a, b, stand, stand_count) && has_own_atom(s, b, a, stand, stand_count)) return true;
+    if (!atoms_are_told(s, a, 0) || !atoms_are_told(s, b, 0)) return false;
+    u32 steps = kMostSubsumptionSteps;
+    const int over = subsumes(s, a, b, &steps);
+    return over >= 0 && subsumes(s, b, a, &steps) == over;
+}
+
 // Whether two constrained function templates of like parameters have constraints that certainly make neither the more constrained: neither
 // side's imply the other's, or both do.
 static bool function_constraints_apart(Sema* s, u32 a_fn, const Deduction* a_own, u32 b_fn, const Deduction* b_own) {
@@ -5710,13 +5659,7 @@ static bool function_constraints_apart(Sema* s, u32 a_fn, const Deduction* a_own
     }
     normalize_function_constraints(s, a_fn, a_own, stand, &a);
     if (!a.failed) normalize_function_constraints(s, b_fn, b_own, stand, &b);
-    bool apart = !a.failed && !b.failed && has_own_atom(s, &a, &b, stand, a_own->count) && has_own_atom(s, &b, &a, stand, a_own->count);
-    if (!apart && atoms_are_told(s, &a, 0) && atoms_are_told(s, &b, 0)) {
-        u32 steps = 256;
-        // (Or each implies the other, the same constraint written for both.)
-        const int over = subsumes(s, &a, &b, &steps);
-        apart = over >= 0 && subsumes(s, &b, &a, &steps) == over;
-    }
+    const bool apart = normalized_apart(s, &a, &b, stand, a_own->count);
     temp_end(temp);
     return apart;
 }
@@ -5750,6 +5693,11 @@ int spec_constraint_order(Sema* s, u32 a_spec, u32 b_spec) {
         temp_end(temp);
         return by_clauses;
     }
+    // (What only the parameters are written with does not order two that have requires-clauses as well.)
+    if (has_requires(s, a_spec) || has_requires(s, b_spec) || function_constraints_apart(s, a_spec, a_own, b_spec, b_own)) {
+        temp_end(temp);
+        return 0;
+    }
     Normalized a = normalized_begin(s);
     Normalized b = normalized_begin(s);
     normalize_param_constraints(s, a_spec, &a);
@@ -5761,29 +5709,16 @@ int spec_constraint_order(Sema* s, u32 a_spec, u32 b_spec) {
 
 }  // namespace
 
-int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn) {
-    u32 as[16] = {};
-    u32 ae[16] = {};
-    u32 bs[16] = {};
-    u32 be[16] = {};
-    u32 an = trailing_parts(s, a_fn, as, ae, 16);
-    u32 bn = trailing_parts(s, b_fn, bs, be, 16);
-    if (an == 0 || bn == 0 || an == bn) return normalized_order(s, a_fn, b_fn);
-    // (The one whose parts include all of the other's, and more, subsumes it.)
-    const u32* small_s = an < bn ? as : bs;
-    const u32* small_e = an < bn ? ae : be;
-    const u32* big_s = an < bn ? bs : as;
-    const u32* big_e = an < bn ? be : ae;
-    u32 small_n = an < bn ? an : bn;
-    u32 big_n = an < bn ? bn : an;
-    for (u32 i = 0; i < small_n; ++i) {
-        bool found = false;
-        for (u32 j = 0; j < big_n && !found; ++j) {
-            found = small_e[i] - small_s[i] == big_e[j] - big_s[j] && same_tokens(s, small_s[i], big_s[j], small_e[i] - small_s[i]);
-        }
-        if (!found) return normalized_order(s, a_fn, b_fn);
-    }
-    return an > bn ? -1 : 1;
+int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn, bool* tied) {
+    Temp temp = temp_begin(&s->scratch);
+    Normalized a = normalized_begin(s);
+    Normalized b = normalized_begin(s);
+    normalize_trailing(s, a_fn, &a);
+    normalize_trailing(s, b_fn, &b);
+    const int order = subsumption_order(s, &a, &b);
+    if (tied != nullptr) *tied = order == 0 && normalized_apart(s, &a, &b, nullptr, 0);
+    temp_end(temp);
+    return order;
 }
 
 namespace {
@@ -6042,28 +5977,6 @@ static bool clauses_alike(Sema* s, u32 a_tok, u32 a_end, const Deduction& da, u3
     }
 }
 
-// The token past a trailing requires-clause written from "requires" at `req`: the body, ';' or
-// '=' of its declaration, a requires-expression's braces being part of it. 0 where not found.
-static u32 trailing_clause_end(const Sema* s, u32 req) {
-    int depth = 0;
-    bool list_of_requires = false;  // the open parentheses are a requires-expression's parameters
-    bool body_next = false;         // and have closed: a '{' here is its body
-    for (u32 tok = req + 1; tok < s->p->toks.count && tok < req + 512; ++tok) {
-        Tok k = tok_at(s, tok).kind;
-        if (depth == 0) {
-            bool body = body_next || kw_at(s, tok - 1) == Kw::requires_;
-            if (k == Tok::Semi || k == Tok::Equal || k == Tok::Colon || (k == Tok::LBrace && !body)) return tok;
-            body_next = false;
-            if (k == Tok::LParen) list_of_requires = kw_at(s, tok - 1) == Kw::requires_;
-        }
-        if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) ++depth;
-        if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) {
-            if (--depth == 0 && k == Tok::RParen) body_next = list_of_requires;
-        }
-    }
-    return 0;
-}
-
 // The scope a function template is a member of: for a friend declared in a class, the
 // namespace around the class.
 static u32 template_home_scope(const Parser* p, u32 tmpl) {
@@ -6204,7 +6117,9 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
         if (wa != wb || wa == ~0u) return false;
     }
     if (a_clause != 0 && !clauses_alike(s, a_clause, p->decls.data[a_fn].tok, da, b_clause, p->decls.data[b_fn].tok, db)) return false;
-    if (a_trailing != 0 && !clauses_alike(s, a_trailing, trailing_clause_end(s, a_trailing), da, b_trailing, trailing_clause_end(s, b_trailing), db)) return false;
+    if (a_trailing != 0 &&
+        !clauses_alike(s, a_trailing, clause_expression_end(s, a_trailing), da, b_trailing, clause_expression_end(s, b_trailing), db))
+        return false;
     if (at.c == 0) return !certainly_other(s, at.a, bt.a, da, db);
     // (A parameter "T&" in one and "T&&" in the other: overloads, "Forward(RemoveRef<T>&)" and
     // "Forward(RemoveRef<T>&&)", each deducible from the other.)
@@ -6344,7 +6259,9 @@ int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst
     const u32 a_trailing = trailing_requires(s, a_fn);
     const u32 b_trailing = trailing_requires(s, b_fn);
     if ((a_trailing != 0) != (b_trailing != 0)) return 0;
-    if (a_trailing != 0 && !clauses_alike(s, a_trailing, trailing_clause_end(s, a_trailing), da, b_trailing, trailing_clause_end(s, b_trailing), db)) return -1;
+    if (a_trailing != 0 &&
+        !clauses_alike(s, a_trailing, clause_expression_end(s, a_trailing), da, b_trailing, clause_expression_end(s, b_trailing), db))
+        return -1;
     if (!constrained && a_clause == 0 && b_clause == 0) return 1;
     if ((a_clause != 0) != (b_clause != 0) || da.count != db.count) return 0;
     if (!same_template_params(s, own, brought)) return 0;
@@ -10706,10 +10623,12 @@ bool variable_template_instance(Sema* s, u32 tmpl, u32 parent, const TArg* args,
         Match chosen = {};
         Why reason = Why::None;
         ++s->depth;
-        bool ambiguous = false;  // (not reported of a variable template yet)
+        bool ambiguous = false;
         Found found = s->depth > kMostLevels ? Found::Unknown : choose_spec(s, ti, parent, s->targs.data + copy.first_arg, copy.arg_count, DeclKind::Var, &chosen, &ambiguous, &reason);
         --s->depth;
         if (found != Found::Yes) return fail_inst(s, inst, reason == Why::None ? Why::Template : reason, why);
+        // (Naming it is an error wherever it is, not only where its value is wanted, so it fails as its own requires-clause does.)
+        if (ambiguous) return fail_inst(s, inst, Why::Substitution, why);
         // (The member template's definition written for the class instance `parent` alone, if there is one, is that
         // instance's; no other instance's.)
         u32 own = 0;

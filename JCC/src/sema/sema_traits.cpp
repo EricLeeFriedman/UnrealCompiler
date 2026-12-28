@@ -3083,7 +3083,7 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         operands[1].type = (source != 0 ? source : cls) | (rvalue ? 0u : static_cast<u32>(kQualConst));
         operands[1].category = rvalue ? kXvalue : kLvalue;
         OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
-        if (r.kind == Overload::None) return Answer::No;
+        if (r.kind == Overload::None || (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous)) return Answer::No;
         if (r.kind != Overload::Chosen || r.decl == 0) {
             // (Undecided where "using Base::operator=;" brings in a base's, which that base may
             // only be given: from a const lvalue, its copy assignment, if it has one and takes
@@ -3490,7 +3490,7 @@ static Answer chosen_constructor(Sema* s, const OverloadResult& r, bool outside)
         if (access == kDeclPrivate || access == kDeclProtected) return outside ? Answer::No : s->access_inside != 0 ? Answer::Yes : Answer::Unknown;
         return Answer::Yes;
     }
-    if (r.kind == Overload::None) return Answer::No;
+    if (r.kind == Overload::None || (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous)) return Answer::No;
     if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != kImplicitNone) return Answer::Unknown;
     const DeclSyntax* fx = syntax_or_null(s, r.decl);
     if ((fx != nullptr && (fx->extra & kSyntaxDeleted)) || r.deleted_arg) return Answer::No;
@@ -4067,6 +4067,7 @@ static Answer own_assignment(Sema* s, Trait trait, QualType cls, bool rvalue) {
         operands[1].category = rvalue ? kXvalue : kLvalue;
         for (u32 tries = 0; tries < 2; ++tries) {
             const OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+            if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) return Answer::No;
             const QualType type = r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
             const DeclSyntax* fx = type != 0 ? syntax_or_null(s, r.decl) : nullptr;
             if (fx == nullptr || is_unresolved(s, type) || (fx->extra & kSyntaxDeleted) || p->scopes.data[p->decls.data[r.decl].scope].owner != def) return Answer::Unknown;

@@ -1,0 +1,64 @@
+// Whether a class can be assigned or made where two of its constrained members fit equally well: not by them. A class that holds such
+// a one is given a deleted move, which is passed over for its copy.
+template <class T>
+struct Box {
+    T t;
+    Box() = default;
+    Box(const Box& o) : t(o.t) {}
+    Box(Box&& o) noexcept : t(o.t) {}
+    Box& operator=(const Box& o) noexcept requires(__is_assignable(T&, const T&)) {
+        t = o.t;
+        return *this;
+    }
+    Box& operator=(Box&& o) noexcept requires(sizeof(T) == 4 && __is_trivially_assignable(T&, T)) = default;
+    Box& operator=(Box&& o) noexcept requires(__is_assignable(T&, T)) {
+        t = o.t;
+        o.t = 0;
+        return *this;
+    }
+};
+struct Holds {
+    Box<int> box;
+    int b;
+};
+struct Derived : Box<int> {
+    int b;
+};
+template <class T>
+struct Moved {
+    T t;
+    Moved() = default;
+    Moved(const Moved& o) : t(o.t) {}
+    Moved(Moved&& o) noexcept requires(sizeof(T) == 4) = default;
+    Moved(Moved&& o) noexcept requires(__is_assignable(T&, T)) : t(o.t) {}
+};
+struct HoldsMoved {
+    Moved<int> moved;
+};
+template <class T>
+struct Default {
+    T t;
+    Default() requires(sizeof(T) == 4) = default;
+    Default() requires(__is_assignable(T&, T)) {}
+};
+
+template <class T>
+int assigned() {
+    return __is_assignable(T&, T) * 8 + __is_nothrow_assignable(T&, T) * 4 + __is_assignable(T&, const T&) * 2 + __is_nothrow_assignable(T&, const T&);
+}
+template <class T>
+int made() {
+    return __is_constructible(T, T) * 8 + __is_nothrow_constructible(T, T) * 4 + __is_constructible(T, const T&) * 2 + __is_constructible(T);
+}
+
+int run() {
+    int r = assigned<Box<int>>() + assigned<Box<char>>() * 16 + assigned<Holds>() * 256 + assigned<Derived>() * 4096;
+    int q = made<Moved<int>>() + made<Moved<char>>() * 16 + made<HoldsMoved>() * 256 + made<Default<int>>() * 4096 + made<Default<char>>() * 65536;
+    Holds a;
+    Holds b;
+    a.box.t = 1;
+    b.box.t = 2;
+    a.b = b.b = 3;
+    a = static_cast<Holds&&>(b);
+    return r * 7 + q * 11 + a.box.t * 10 + b.box.t;
+}

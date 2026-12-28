@@ -1188,7 +1188,7 @@ bool defined_later(Sema* s, QualType type, u32 depth);  // after the static_asse
 // Of two functions' trailing requires-clauses, which subsumes the other, written as a conjunction
 // of parts token for token the same in each: -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither is seen
 // to ("requires random_access_range<B> && is_reference_v<R>" over "requires random_access_range<B>").
-int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn);
+int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn, bool* tied = nullptr);  // (`tied`: whether certainly neither is the stricter)
 // Whether class `type` has a pure virtual function that is not overridden.
 bool class_is_abstract(Sema* s, QualType type);
 bool has_virtual_destructor(Sema* s, u32 decl, u32 inst);  // (false where that is not known)

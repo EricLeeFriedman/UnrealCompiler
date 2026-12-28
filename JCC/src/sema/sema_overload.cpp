@@ -6545,7 +6545,11 @@ OverloadResult choose(Set* set) {
                 QualType mine = decl_type(s, c.decl, c.inst);
                 QualType theirs = decl_type(s, other.decl, other.inst);
                 // (Not two members that differ in their requires-clauses only: overloads.)
-                bool clauses_differ = has_trailing_requires(s, c.decl) != has_trailing_requires(s, other.decl) || trailing_clause_order(s, c.decl, other.decl) != 0;
+                // (Two with clauses in one class, neither of which is the stricter, are two as well: ambiguous.)
+                bool tied = false;
+                const bool constrained = has_trailing_requires(s, c.decl);
+                const bool clauses_differ = constrained != has_trailing_requires(s, other.decl) ||
+                                            (constrained && (trailing_clause_order(s, c.decl, other.decl, &tied) != 0 || tied));
                 if (mine != 0 && theirs != 0 && !is_unresolved(s, mine) && canonical(s, mine) == canonical(s, theirs) && !clauses_differ) continue;
             }
             // A template declared twice: the declaration found first, the later one, stands for both.

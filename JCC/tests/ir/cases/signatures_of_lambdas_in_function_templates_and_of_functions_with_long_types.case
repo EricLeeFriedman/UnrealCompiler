@@ -1,0 +1,49 @@
+// signatures_of_lambdas_in_function_templates_and_of_functions_with_long_types: __PRETTY_FUNCTION__ writes a lambda's parameters as they
+// are written, "T", also in a function template; those of a generic lambda, or of one inside it, with the template's arguments. And a
+// type may be a thousand characters and more.
+template <class T, int d> struct Box {};
+template <class... T> struct Long {};
+struct A_name_that_is_long_enough_for_a_list_of_thirteen_to_be_more_than_a_thousand_characters {};
+using A = A_name_that_is_long_enough_for_a_list_of_thirteen_to_be_more_than_a_thousand_characters;
+using Int = int;
+int hash = 7;
+void use(const char* text) {
+    for (; *text != 0; ++text) hash = (hash * 31 + *text) & 0xFFFFFF;
+}
+template <class T, int n> void written(T) {
+    [](T, Box<T, n>*, Int, const T&) { use(__PRETTY_FUNCTION__); }(T(), nullptr, 1, T());
+    [](auto, T, Box<T, n>, Int) { use(__PRETTY_FUNCTION__); }(1L, T(), Box<T, n>(), 1);
+    []<class U>(U, T, Int, Box<U, 2>) { use(__PRETTY_FUNCTION__); }(1L, T(), 1, Box<long, 2>());
+    [](auto) {
+        [](T, Int, Box<T, n>) { use(__PRETTY_FUNCTION__); }(T(), 1, Box<T, n>());
+    }(2L);
+    [](T) {
+        [](T, Box<T, n>) { use(__PRETTY_FUNCTION__); }(T(), Box<T, n>());
+    }(T());
+}
+template <class... T> void packed(T...) {
+    [](T..., int) { use(__PRETTY_FUNCTION__); }(T()..., 1);
+}
+template <class T> void one(T) {
+    use(__PRETTY_FUNCTION__);
+    [](T) { use(__PRETTY_FUNCTION__); }(T());
+}
+template <class T> struct Holder {
+    void member(T) { use(__PRETTY_FUNCTION__); }
+    void with_lambda() {
+        [](T) { use(__PRETTY_FUNCTION__); }(T());
+    }
+    template <class U> void member_template(U) { use(__PRETTY_FUNCTION__); }
+};
+int run() {
+    written<int, 3>(1);
+    written<A, 2>(A());
+    packed(1, A());
+    using Thirteen = Long<A, A, A, A, A, A, A, A, A, A, A, A, A>;
+    one(Thirteen());
+    Holder<Thirteen> h;
+    h.member(Thirteen());
+    h.with_lambda();
+    h.member_template(Thirteen());
+    return hash;
+}

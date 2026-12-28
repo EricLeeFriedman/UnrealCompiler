@@ -1494,6 +1494,8 @@ static bool written_template_refused(Sema* s, u32 param, const TArg& written) {
 
 }  // namespace
 
+bool param_without_argument(Sema* s, u32 param, u32 inst) { return param_depth(s, param) >= inst_depth(s, inst); }
+
 // Whether, of the arguments `binds` deduced for the parameters of `decl` (a function template or a partial specialization) from its
 // `first`th on, or given to those of a class template, a template has a pack where the template template parameter it is given for has a
 // parameter that is no pack: clang 20 takes such a match only where there is no other.

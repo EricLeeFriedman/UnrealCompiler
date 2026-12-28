@@ -5301,6 +5301,10 @@ static bool returned_as_declared(Eval* e, u32 node, Value* result, u32 depth) {
     const TypeKind to = returned != 0 ? type_of(s, returned).kind : TypeKind::None;
     if (record && (to == TypeKind::Enum || to == TypeKind::Pointer || (to == TypeKind::Builtin && type_of(s, returned).builtin != Builtin::Void))) {
         // ("operator int() const" of what "return a;" names, where a number is returned.)
+        // (Not the address of one, "return this;", which is held as the object too.)
+        bool invalid = false;
+        const QualType named = unevaluated_type(s, node, e->env, &invalid);
+        if (named == 0 || invalid || is_unresolved(s, named) || canonical_type(s, named).kind != TypeKind::Record) return true;
         const Value given = *result;
         return scalar_value(e, given, node, returned, false, result, depth + 1);
     }

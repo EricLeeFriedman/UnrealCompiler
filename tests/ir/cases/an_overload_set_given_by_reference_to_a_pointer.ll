@@ -41,7 +41,7 @@ L0:
   %m0 = alloca [16 x i8], align 8
   %m1 = alloca [8 x i8], align 8
   %v51 = alloca [24 x i8], align 8
-  %t0 = call ptr @"??0D@@QEAA@HPEBDH@Z"(ptr %m0, i32 1, ptr @.str.1, i32 2)
+  %t0 = call ptr @"??0D@@QEAA@HPEBDH@Z"(ptr %m0, i32 1, ptr @.str.0, i32 2)
   store ptr @"?f@@YAHH@Z", ptr %m1, align 8
   %t1 = call ptr @"??0?$pr@UD@@P6AHH@Z@@QEAA@AEBUD@@AEBQ6AHH@Z@Z"(ptr %v51, ptr %m0, ptr %m1)
   %t2 = getelementptr inbounds i8, ptr %v51, i64 16
@@ -192,8 +192,6 @@ L0:
 $"??0?$pr@HP8C@@EAAHH@Z@@QEAA@AEBHAEBQ8C@@EAAHH@Z@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.1 = private unnamed_addr constant [2 x i8] c"x\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

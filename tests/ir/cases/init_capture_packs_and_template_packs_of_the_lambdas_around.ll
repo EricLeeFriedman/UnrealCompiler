@@ -6,15 +6,15 @@ L0:
   %t0 = call i32 @"?run0@n0@@YAHXZ"()
   %t1 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t0)
   %t2 = call i32 @"?run1@n1@@YAHXZ"()
-  %t3 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t2)
+  %t3 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t2)
   %t4 = call i32 @"?run2@n2@@YAHXZ"()
-  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t4)
+  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t4)
   %t6 = call i32 @"?run3@n3@@YAHXZ"()
-  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t6)
+  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t6)
   %t8 = call i32 @"?run4@n4@@YAHXZ"()
-  %t9 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t8)
+  %t9 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t8)
   %t10 = call i32 @"?run5@n5@@YAHXZ"()
-  %t11 = call i32 (ptr, ...) @"printf"(ptr @.str.5, i32 %t10)
+  %t11 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t10)
   ret i32 0
 }
 
@@ -46,7 +46,7 @@ L0:
   %v86 = alloca ptr, align 8
   %v87 = alloca ptr, align 8
   %v88 = alloca ptr, align 8
-  %v182 = alloca i32, align 4
+  %v342 = alloca i32, align 4
   %v19 = alloca [5 x i32], align 4
   %v20 = alloca i32, align 4
   %v21 = alloca i32, align 4
@@ -56,7 +56,7 @@ L0:
   store ptr %c1, ptr %v87, align 8
   %c2 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c2, ptr %v88, align 8
-  store i32 %a0, ptr %v182, align 4
+  store i32 %a0, ptr %v342, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v19, i8 0, i64 20, i1 false)
   store i32 0, ptr %v19, align 4
   %t0 = getelementptr inbounds i8, ptr %v19, i64 4
@@ -72,7 +72,7 @@ L0:
   %t8 = load i32, ptr %t7, align 4
   store i32 %t8, ptr %t6, align 4
   %t9 = getelementptr inbounds i8, ptr %v19, i64 16
-  %t10 = load i32, ptr %v182, align 4
+  %t10 = load i32, ptr %v342, align 4
   store i32 %t10, ptr %t9, align 4
   store i32 0, ptr %v20, align 4
   store ptr %v19, ptr %m0, align 8
@@ -298,7 +298,7 @@ L0:
   %m1 = alloca [8 x i8], align 8
   %v86 = alloca ptr, align 8
   %v87 = alloca ptr, align 8
-  %v182 = alloca i64, align 8
+  %v342 = alloca i64, align 8
   %v67 = alloca [6 x i64], align 8
   %v68 = alloca i32, align 4
   %v69 = alloca i64, align 8
@@ -306,7 +306,7 @@ L0:
   store ptr %c0, ptr %v86, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 4
   store ptr %c1, ptr %v87, align 8
-  store i64 %a0, ptr %v182, align 8
+  store i64 %a0, ptr %v342, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v67, i8 0, i64 48, i1 false)
   store i64 4, ptr %v67, align 8
   %t0 = getelementptr inbounds i8, ptr %v67, i64 8
@@ -324,7 +324,7 @@ L0:
   %t9 = sext i8 %t8 to i64
   store i64 %t9, ptr %t6, align 8
   %t10 = getelementptr inbounds i8, ptr %v67, i64 40
-  %t11 = load i64, ptr %v182, align 8
+  %t11 = load i64, ptr %v342, align 8
   store i64 %t11, ptr %t10, align 8
   store i32 0, ptr %v68, align 4
   store ptr %v67, ptr %m0, align 8
@@ -461,14 +461,14 @@ L0:
   %v86 = alloca ptr, align 8
   %v87 = alloca ptr, align 8
   %v88 = alloca ptr, align 8
-  %v182 = alloca i32, align 4
+  %v342 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v86, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 4
   store ptr %c1, ptr %v87, align 8
   %c2 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c2, ptr %v88, align 8
-  store i32 %a0, ptr %v182, align 4
+  store i32 %a0, ptr %v342, align 4
   %t0 = load ptr, ptr %v86, align 8
   %t1 = load ptr, ptr %v87, align 8
   %t2 = load ptr, ptr %v88, align 8
@@ -479,7 +479,7 @@ L0:
   %t7 = load i32, ptr %t0, align 4
   %t8 = add nsw i32 %t7, %t6
   %t9 = mul nsw i32 %t8, 100
-  %t10 = load i32, ptr %v182, align 4
+  %t10 = load i32, ptr %v342, align 4
   %t11 = add nsw i32 %t10, 0
   %t12 = mul nsw i32 %t11, 10
   %t13 = add nsw i32 %t9, %t12
@@ -546,9 +546,9 @@ L0:
   %v90 = alloca ptr, align 8
   %v86 = alloca ptr, align 8
   %v87 = alloca ptr, align 8
-  %v182 = alloca i32, align 4
-  %v183 = alloca i32, align 4
-  %v184 = alloca i32, align 4
+  %v342 = alloca i32, align 4
+  %v343 = alloca i32, align 4
+  %v344 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v88, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 4
@@ -559,20 +559,20 @@ L0:
   store ptr %c3, ptr %v86, align 8
   %c4 = getelementptr inbounds i8, ptr %closure, i64 16
   store ptr %c4, ptr %v87, align 8
-  store i32 %a0, ptr %v182, align 4
-  store i32 %a1, ptr %v183, align 4
-  store i32 %a2, ptr %v184, align 4
+  store i32 %a0, ptr %v342, align 4
+  store i32 %a1, ptr %v343, align 4
+  store i32 %a2, ptr %v344, align 4
   %t0 = load ptr, ptr %v88, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = load i32, ptr %v182, align 4
+  %t2 = load i32, ptr %v342, align 4
   %t3 = mul nsw i32 %t1, %t2
   %t4 = load ptr, ptr %v89, align 8
   %t5 = load i32, ptr %t4, align 4
-  %t6 = load i32, ptr %v183, align 4
+  %t6 = load i32, ptr %v343, align 4
   %t7 = mul nsw i32 %t5, %t6
   %t8 = load ptr, ptr %v90, align 8
   %t9 = load i32, ptr %t8, align 4
-  %t10 = load i32, ptr %v184, align 4
+  %t10 = load i32, ptr %v344, align 4
   %t11 = mul nsw i32 %t9, %t10
   %t12 = add nsw i32 %t11, 0
   %t13 = add nsw i32 %t7, %t12
@@ -605,8 +605,8 @@ L0:
   %v86 = alloca ptr, align 8
   %v87 = alloca ptr, align 8
   %v88 = alloca ptr, align 8
-  %v182 = alloca i32, align 4
-  %v183 = alloca i32, align 4
+  %v342 = alloca i32, align 4
+  %v343 = alloca i32, align 4
   %v29 = alloca [20 x i8], align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v86, align 8
@@ -614,8 +614,8 @@ L0:
   store ptr %c1, ptr %v87, align 8
   %c2 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c2, ptr %v88, align 8
-  store i32 %a0, ptr %v182, align 4
-  store i32 %a1, ptr %v183, align 4
+  store i32 %a0, ptr %v342, align 4
+  store i32 %a1, ptr %v343, align 4
   %t0 = load ptr, ptr %v86, align 8
   %t1 = load i32, ptr %t0, align 4
   store i32 %t1, ptr %m0, align 4
@@ -628,10 +628,10 @@ L0:
   %t7 = load i32, ptr %t6, align 4
   store i32 %t7, ptr %t5, align 4
   %t8 = getelementptr inbounds i8, ptr %m0, i64 12
-  %t9 = load i32, ptr %v182, align 4
+  %t9 = load i32, ptr %v342, align 4
   store i32 %t9, ptr %t8, align 4
   %t10 = getelementptr inbounds i8, ptr %m0, i64 16
-  %t11 = load i32, ptr %v183, align 4
+  %t11 = load i32, ptr %v343, align 4
   store i32 %t11, ptr %t10, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v29, ptr align 4 %m0, i64 20, i1 false)
   %t12 = load ptr, ptr %v88, align 8
@@ -720,17 +720,17 @@ L0:
   %v88 = alloca ptr, align 8
   %v86 = alloca ptr, align 8
   %v87 = alloca ptr, align 8
-  %v182 = alloca i32, align 4
+  %v342 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v88, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 4
   store ptr %c1, ptr %v86, align 8
   %c2 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c2, ptr %v87, align 8
-  store i32 %a0, ptr %v182, align 4
+  store i32 %a0, ptr %v342, align 4
   %t0 = load ptr, ptr %v88, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = load i32, ptr %v182, align 4
+  %t2 = load i32, ptr %v342, align 4
   %t3 = mul nsw i32 %t1, %t2
   %t4 = add nsw i32 %t3, 0
   %t5 = mul nsw i32 %t4, 100
@@ -753,21 +753,21 @@ define internal i32 @"lambda.36"(ptr %closure, i32 %a0, i32 %a1) {
 L0:
   %m0 = alloca [12 x i8], align 4
   %v86 = alloca ptr, align 8
-  %v182 = alloca i32, align 4
-  %v183 = alloca i32, align 4
+  %v342 = alloca i32, align 4
+  %v343 = alloca i32, align 4
   %v29 = alloca [12 x i8], align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v86, align 8
-  store i32 %a0, ptr %v182, align 4
-  store i32 %a1, ptr %v183, align 4
+  store i32 %a0, ptr %v342, align 4
+  store i32 %a1, ptr %v343, align 4
   %t0 = load ptr, ptr %v86, align 8
   %t1 = load i32, ptr %t0, align 4
   store i32 %t1, ptr %m0, align 4
   %t2 = getelementptr inbounds i8, ptr %m0, i64 4
-  %t3 = load i32, ptr %v182, align 4
+  %t3 = load i32, ptr %v342, align 4
   store i32 %t3, ptr %t2, align 4
   %t4 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t5 = load i32, ptr %v183, align 4
+  %t5 = load i32, ptr %v343, align 4
   store i32 %t5, ptr %t4, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v29, ptr align 4 %m0, i64 12, i1 false)
   %t6 = load ptr, ptr %v86, align 8
@@ -888,20 +888,20 @@ L0:
   %v86 = alloca ptr, align 8
   %v87 = alloca ptr, align 8
   %v88 = alloca ptr, align 8
-  %v182 = alloca i32, align 4
-  %v183 = alloca i32, align 4
+  %v342 = alloca i32, align 4
+  %v343 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v86, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 4
   store ptr %c1, ptr %v87, align 8
   %c2 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c2, ptr %v88, align 8
-  store i32 %a0, ptr %v182, align 4
-  store i32 %a1, ptr %v183, align 4
-  %t0 = load i32, ptr %v182, align 4
+  store i32 %a0, ptr %v342, align 4
+  store i32 %a1, ptr %v343, align 4
+  %t0 = load i32, ptr %v342, align 4
   store i32 %t0, ptr %m0, align 4
   %t1 = getelementptr inbounds i8, ptr %m0, i64 4
-  %t2 = load i32, ptr %v183, align 4
+  %t2 = load i32, ptr %v343, align 4
   store i32 %t2, ptr %t1, align 4
   %t3 = getelementptr inbounds i8, ptr %m0, i64 8
   %t4 = load ptr, ptr %v86, align 8
@@ -989,16 +989,6 @@ L0:
 }
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.1 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.2 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.3 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.4 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.5 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

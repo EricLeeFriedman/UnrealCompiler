@@ -47,7 +47,7 @@ L0:
   %t17 = trunc i64 4 to i32
   %t18 = mul nsw i32 %t17, 7
   %t19 = add nsw i32 %t16, %t18
-  %t20 = call i32 @"?f@M@?1??run@@YAHXZ@QEAAHPEBD@Z"(ptr %v46, ptr @.str.1)
+  %t20 = call i32 @"?f@M@?1??run@@YAHXZ@QEAAHPEBD@Z"(ptr %v46, ptr @.str.0)
   %t21 = mul nsw i32 %t20, 11
   %t22 = add nsw i32 %t19, %t21
   ret i32 %t22
@@ -109,7 +109,7 @@ L0:
   %t0 = load ptr, ptr %v44, align 8
   %t1 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t0)
   %t2 = mul nsw i32 %t1, 3
-  %t3 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.2)
+  %t3 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.1)
   %t4 = add nsw i32 %t2, %t3
   %t5 = trunc i64 2 to i32
   %t6 = add nsw i32 %t4, %t5
@@ -120,7 +120,5 @@ $"?f@M@?1??run@@YAHXZ@QEAAHPEBD@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"run\00", align 1
 
-@.str.1 = private unnamed_addr constant [4 x i8] c"run\00", align 1
-
-@.str.2 = private unnamed_addr constant [2 x i8] c"f\00", align 1
+@.str.1 = private unnamed_addr constant [2 x i8] c"f\00", align 1
 

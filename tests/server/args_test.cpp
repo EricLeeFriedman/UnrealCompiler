@@ -174,6 +174,13 @@ static void test_cc_args(Arena* arena) {
 
     Str missing[] = {str_lit("@jcc_cc_test_missing.rsp")};
     CHECK(!cc_expand(arena, {missing, 1}, &expanded, &bad) && str_eq(bad, str_lit("jcc_cc_test_missing.rsp")));
+    // MSBuild's are UTF-16: "a\u00e9\u4e2d\U0001F600.cpp" /c, and a surrogate alone.
+    const u16 wide[] = {0xFEFF, '"', 'a', 0xE9, 0x4E2D, 0xD83D, 0xDE00, '.', 'c', 'p', 'p', '"', ' ', '/', 'c', ' ', 0xD83D};
+    FILE* f = fopen("jcc_cc_test.rsp", "wb");
+    CHECK(f != nullptr && fwrite(wide, 1, sizeof(wide), f) == sizeof(wide));
+    if (f) fclose(f);
+    CHECK(cc_expand(arena, {raw, 1}, &expanded, &bad));
+    CHECK(same_list(expanded, {"a\xC3\xA9\xE4\xB8\xAD\xF0\x9F\x98\x80.cpp", "/c", "\xEF\xBF\xBD"}));
     remove("jcc_cc_test.rsp");
 
     // What goes to clang-cl, and the defaults.
@@ -188,6 +195,19 @@ static void test_cc_args(Arena* arena) {
     cc = read({"/c", "a.cpp", "/Foa.obj"});
     CHECK(cc.pack == 0 && cc.vtordisp == 0 && same_list(cc.default_libs, {"libcmt", "oldnames"}));
     CHECK(read({"/c", "a.cpp", "/Foa.obj", "/vd2"}).vtordisp == 3);
+    // An output folder, as MSBuild gives it, and a name without an extension.
+    CHECK(str_eq(read({"/c", "/Foout\\", "src\\a.b.cpp"}).object, str_lit("out\\a.b.obj")));
+    CHECK(str_eq(read({"/c", "/Foout/", "a.cpp"}).object, str_lit("out/a.obj")) && read({"/c", "/Foout/", "a.cpp"}).not_ours == nullptr);
+    CHECK(str_eq(read({"/c", "/Foout.d/a", "a.cpp"}).object, str_lit("out.d/a.obj")));
+    // Macros whose names are arguments of their own, and a precompiled header's names.
+    cc = read({"/c", "/D", "A", "/D", "B=1", "/U", "C", "a.cpp", "/Foa.obj", "/Yupch.h", "/Fpobj/a.pch"});
+    CHECK(cc.not_ours == nullptr && cc.rest.count == 3 && str_eq(cc.rest[0], str_lit("/DA")) && str_eq(cc.rest[1], str_lit("/DB=1")) && str_eq(cc.rest[2], str_lit("/UC")));
+    CHECK(str_eq(cc.source, str_lit("a.cpp")) && str_eq(cc.pch_header, str_lit("pch.h")) && str_eq(cc.pch_used, str_lit("obj/a.pch")) && cc.pch.len == 0);
+    cc = read({"/c", "pch.cpp", "/Fopch.obj", "/Ycpch.h", "/Fpobj/a.pch"});
+    CHECK(str_eq(cc.pch, str_lit("obj/a.pch")) && str_eq(cc.pch_header, str_lit("pch.h")) && cc.pch_used.len == 0);
+    CHECK(read({"/c", "/Foout/", "a.cpp", "b.cpp"}).not_ours != nullptr);
+    CHECK(read({"/c", "a.cpp"}).not_ours != nullptr);
+    CHECK(read({"/c", "/Foa.o", "a.cpp"}).not_ours != nullptr);
     CHECK(read({"/c", "a.cpp", "/Foa.obj", "-vd0"}).vtordisp == 1);
     CHECK(read({"/c", "pch.cpp", "/Ycpch.h", "/Fopch.obj"}).not_ours != nullptr);
     CHECK(read({"/c", "a.c", "/Foa.obj", "/W0", "-Wshadow"}).warnings == 0 && read({"/c", "a.cpp", "/Foa.obj", "-w", "/W4"}).warnings == 0);

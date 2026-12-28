@@ -10,7 +10,7 @@ L0:
   store i32 1, ptr %m0, align 4
   %t0 = call ptr @"??0?$Spec@$00@@QEAA@PEBD@Z"(ptr %m1, ptr @.str.0)
   %t1 = call i32 @"??$fmt@I@@YAHAEBU?$Spec@$00@@AEBI@Z"(ptr %m1, ptr %m0)
-  %t2 = call ptr @"??0?$Spec@$00@@QEAA@PEBD@Z"(ptr %m2, ptr @.str.1)
+  %t2 = call ptr @"??0?$Spec@$00@@QEAA@PEBD@Z"(ptr %m2, ptr @.str.0)
   store i32 2, ptr %m3, align 4
   %t3 = call i32 @"??$swapped@I@@YAHAEBIAEBU?$Spec@$00@@@Z"(ptr %m3, ptr %m2)
   %t4 = add nsw i32 %t1, %t3
@@ -74,6 +74,4 @@ L0:
 $"??$swapped@I@@YAHAEBIAEBU?$Spec@$00@@@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [3 x i8] c"%d\00", align 1
-
-@.str.1 = private unnamed_addr constant [3 x i8] c"%d\00", align 1
 

@@ -1,0 +1,39 @@
+// Qt's QTypeNormalizer reads a type's name out of __FUNCSIG__ while compiling, with std::string_view's
+// compare() and find(), and sizes an array by it.
+template <class T, int N> struct ar { T v[N]; constexpr int size() const { return N; } };
+struct W { int a; };
+constexpr int starts(const char* at, const char* end, const char* word, int n) { return end - at >= n && __builtin_memcmp(at, word, n) == 0; }
+struct Normalizer {
+    char* out;
+    int len = 0;
+    constexpr void put(char c) { if (out) *out++ = c; ++len; }
+    constexpr int run(const char* b, const char* e) {
+        while (b < e) {
+            if (starts(b, e, "struct ", 7)) b += 7;
+            if (*b != ' ') put(*b);
+            ++b;
+        }
+        return len;
+    }
+};
+template <class T> constexpr auto name() {
+    constexpr auto f = __FUNCSIG__;
+    constexpr const char* b = __builtin_char_memchr(f, '=', sizeof(__FUNCSIG__)) + 2;
+    constexpr const char* e = f + sizeof(__FUNCSIG__) - 2;
+    constexpr int len = Normalizer{nullptr}.run(b, e);
+    ar<char, len + 1> r{};
+    Normalizer{r.v}.run(b, e);
+    return r;
+}
+template <class T> int sized() { return sizeof(ar<char, sizeof(__FUNCSIG__)>); }
+static_assert(__builtin_memcmp("abc", "abd", 3) < 0 && __builtin_memcmp("\xff", "a", 1) > 0 && __builtin_memcmp("abc", "abd", 2) == 0);
+static_assert(__builtin_wmemcmp(L"ab", L"aa", 2) > 0);
+constexpr const char* hello = "hello";
+constexpr const wchar_t* wide = L"hello";
+static_assert(__builtin_char_memchr(hello, 'l', 5) == hello + 2 && __builtin_char_memchr(hello, 'z', 5) == nullptr && __builtin_char_memchr(hello, 'e', 50) == hello + 1);
+static_assert(__builtin_wmemchr(wide, L'o', 5) == wide + 4);
+int run() {
+    constexpr auto w = name<W>();
+    constexpr auto p = name<const int*>();
+    return w.size() * 1000 + p.size() * 100 + w.v[0] + p.v[8] + sized<W>();
+}

@@ -90,7 +90,7 @@ COMPONENTS = {
 # (The libraries a Windows program links by default in Visual Studio.)
 WINDOWS_LIBS = ["kernel32.lib", "user32.lib", "gdi32.lib", "winspool.lib", "shell32.lib", "ole32.lib", "oleaut32.lib",
                 "uuid.lib", "comdlg32.lib", "advapi32.lib"]
-BIG_STACK = 64 << 20  # reserved, not used: templates that need one another a thousand deep, clang's limit, recurse
+BIG_STACK = 160 << 20  # reserved, not used: templates that need one another a thousand deep, clang's limit, recurse
 
 
 class Program:

@@ -23,7 +23,7 @@ L0:
   %t4 = call i32 @"?read@@YAHAEBUName@@@Z"(ptr @"?TypeName@Style@@2UName@@B")
   %t5 = mul nsw i32 %t4, 10
   %t6 = add nsw i32 %t3, %t5
-  %t7 = call ptr @"??0Name@@QEAA@PEBD@Z"(ptr %m1, ptr @.str.4)
+  %t7 = call ptr @"??0Name@@QEAA@PEBD@Z"(ptr %m1, ptr @.str.1)
   %t8 = call zeroext i1 @"??8Name@@QEBA_NAEBU0@@Z"(ptr @"?TypeName@Style@@2UName@@B", ptr %m1)
   br i1 %t8, label %L1, label %L2
 L1:
@@ -126,8 +126,6 @@ $"??0Selection@@QEAA@AEBUName@@@Z" = comdat any
 @.str.2 = private unnamed_addr constant [3 x i8] c"Mu\00", align 1
 
 @.str.3 = private unnamed_addr constant [3 x i8] c"Zz\00", align 1
-
-@.str.4 = private unnamed_addr constant [3 x i8] c"St\00", align 1
 
 define linkonce_odr dso_local void @"??__E?GroupName@TransformSelection@@2UName@@B@@YAXXZ"() comdat {
 L0:

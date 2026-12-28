@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Builds Visual Studio's C++ projects (.vcxproj) with our compiler, with no change to them or to Visual Studio:
+
+      msbuild <solution> /m /p:Platform=x64 "/p:ForceImportAfterCppTargets=<package>\MSBuild\jcc.targets"
+
+  MSBuild imports this file at the end of each C++ project. The project keeps its MSVC toolset, whose libraries and
+  headers it uses, and only the program that compiles is ours. docs/msbuild.md says what each setting is for.
+
+  JccEnabled=false   gives a build Visual Studio's own compiler
+  JccToolPath        the folder of the compiler (default: the package this file is in)
+  JccLinker=lld      links with LLVM's lld-link instead of MSVC's link.exe
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <JccEnabled Condition="'$(JccEnabled)' == '' and '$(Platform)' == 'x64'">true</JccEnabled>
+    <JccToolPath Condition="'$(JccToolPath)' == ''">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'Win64', 'toolchain', 'bin'))</JccToolPath>
+    <JccToolExe Condition="'$(JccToolExe)' == ''">jcc.exe</JccToolExe>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(JccEnabled)' == 'true'">
+    <CLToolPath>$(JccToolPath)</CLToolPath>
+    <CLToolExe>$(JccToolExe)</CLToolExe>
+    <!-- One process for each source, and no more of them than the machine has cores over all projects. -->
+    <UseMultiToolTask>true</UseMultiToolTask>
+    <EnforceProcessCountAcrossBuilds>true</EnforceProcessCountAcrossBuilds>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(JccEnabled)' == 'true' and '$(JccLinker)' == 'lld'">
+    <LinkToolPath>$(JccToolPath)</LinkToolPath>
+    <LinkToolExe>lld-link.exe</LinkToolExe>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup Condition="'$(JccEnabled)' == 'true'">
+    <ClCompile>
+      <!-- The debug information is in the objects (/Z7): no program database that compiles would share. -->
+      <DebugInformationFormat Condition="'%(ClCompile.DebugInformationFormat)' != 'None' and '%(ClCompile.DebugInformationFormat)' != ''">OldStyle</DebugInformationFormat>
+      <MultiProcessorCompilation>false</MultiProcessorCompilation>
+      <!-- MSVC lets any source use the intrinsics of SSE4; clang and we want the compile to say so. -->
+      <AdditionalOptions>-msse4.2 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>

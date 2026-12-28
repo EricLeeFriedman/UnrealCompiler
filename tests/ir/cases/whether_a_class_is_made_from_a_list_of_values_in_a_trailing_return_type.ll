@@ -36,7 +36,7 @@ L5:
   store i32 %t7, ptr %v77, align 4
   br label %L6
 L6:
-  %t8 = call ptr @"??0B@@QEAA@PEBD@Z"(ptr %m1, ptr @.str.1)
+  %t8 = call ptr @"??0B@@QEAA@PEBD@Z"(ptr %m1, ptr @.str.0)
   %t9 = call zeroext i1 @"??$can_instantiate@UA@@UB@@@@YA_N$$QEAUB@@@Z"(ptr %m1)
   br i1 %t9, label %L7, label %L8
 L7:
@@ -45,7 +45,7 @@ L7:
   store i32 %t11, ptr %v77, align 4
   br label %L8
 L8:
-  %t12 = call zeroext i1 @"??$can_instantiate@UB@@AEAY01$$CBD@@YA_NAEAY01$$CBD@Z"(ptr @.str.2)
+  %t12 = call zeroext i1 @"??$can_instantiate@UB@@AEAY01$$CBD@@YA_NAEAY01$$CBD@Z"(ptr @.str.1)
   br i1 %t12, label %L9, label %L10
 L9:
   %t13 = load i32, ptr %v77, align 4
@@ -158,7 +158,5 @@ $"??$can_instantiate@UC@@PEAUB@@UA@@@@YA_N$$QEAPEAUB@@$$QEAUA@@@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"x\00", align 1
 
-@.str.1 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.2 = private unnamed_addr constant [2 x i8] c"s\00", align 1
+@.str.1 = private unnamed_addr constant [2 x i8] c"s\00", align 1
 

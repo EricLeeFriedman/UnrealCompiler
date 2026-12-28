@@ -6,7 +6,7 @@ L0:
   %m0 = alloca [8 x i8], align 8
   %v19 = alloca ptr, align 8
   store ptr %a0, ptr %v19, align 8
-  %t0 = call i64 @"?current@SL@@SA?AU1@PEBD@Z"(ptr @.str.1)
+  %t0 = call i64 @"?current@SL@@SA?AU1@PEBD@Z"(ptr @.str.0)
   store i64 %t0, ptr %m0, align 8
   %t1 = load ptr, ptr %m0, align 8
   %t2 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t1, ptr @.str.0)
@@ -14,7 +14,7 @@ L0:
   %t4 = load i32, ptr %t3, align 4
   %t5 = add nsw i32 %t4, %t2
   store i32 %t5, ptr %t3, align 4
-  %t6 = call i32 @"?same@@YAHPEBD0@Z"(ptr @.str.3, ptr @.str.2)
+  %t6 = call i32 @"?same@@YAHPEBD0@Z"(ptr @.str.0, ptr @.str.0)
   %t7 = mul nsw i32 2, %t6
   %t8 = load ptr, ptr %v19, align 8
   %t9 = load i32, ptr %t8, align 4
@@ -31,10 +31,10 @@ L0:
   call void @"?local_test@@YAXAEAH@Z"(ptr %v22)
   %t0 = load i32, ptr %v22, align 4
   %t1 = mul nsw i32 %t0, 10
-  %t2 = call i64 @"?current@SL@@SA?AU1@PEBD@Z"(ptr @.str.5)
+  %t2 = call i64 @"?current@SL@@SA?AU1@PEBD@Z"(ptr @.str.1)
   store i64 %t2, ptr %m0, align 8
   %t3 = load ptr, ptr %m0, align 8
-  %t4 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t3, ptr @.str.4)
+  %t4 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t3, ptr @.str.1)
   %t5 = add nsw i32 %t1, %t4
   ret i32 %t5
 }
@@ -100,15 +100,7 @@ L3:
 
 @.str.0 = private unnamed_addr constant [31 x i8] c"void __cdecl local_test(int &)\00", align 1
 
-@.str.1 = private unnamed_addr constant [31 x i8] c"void __cdecl local_test(int &)\00", align 1
-
-@.str.2 = private unnamed_addr constant [31 x i8] c"void __cdecl local_test(int &)\00", align 1
-
-@.str.3 = private unnamed_addr constant [31 x i8] c"void __cdecl local_test(int &)\00", align 1
-
-@.str.4 = private unnamed_addr constant [22 x i8] c"int __cdecl run(void)\00", align 1
-
-@.str.5 = private unnamed_addr constant [22 x i8] c"int __cdecl run(void)\00", align 1
+@.str.1 = private unnamed_addr constant [22 x i8] c"int __cdecl run(void)\00", align 1
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

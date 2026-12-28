@@ -63,11 +63,11 @@ L0:
 
 @"?t@n8@@3QBUT@1@B" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"?a@n8@@3QEBDEB", [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @"?b@n8@@3QEBDEB", [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 8
 
-@"?w@B@n9@@2QEBDEB" = dso_local constant <{ ptr }> <{ ptr @.str.6 }>, align 8
+@"?w@B@n9@@2QEBDEB" = dso_local constant <{ ptr }> <{ ptr @.str.4 }>, align 8
 
 @"?t@n10@@3HA" = dso_local thread_local global i32 3, align 4
 
-@"?t@v1@A@n11@@3QEBDEB" = dso_local constant <{ ptr }> <{ ptr @.str.7 }>, align 8
+@"?t@v1@A@n11@@3QEBDEB" = dso_local constant <{ ptr }> <{ ptr @.str.5 }>, align 8
 
 @"?all@A@n11@@3PAPEBQEBDA" = dso_local global [2 x ptr] [ptr @"?s@?A0x74C3D617@A@n11@@3QEBDEB", ptr @"?t@v1@A@n11@@3QEBDEB"], align 8
 
@@ -89,7 +89,7 @@ L0:
 
 @"?pv@n14@@3PEDHED" = dso_local global <{ ptr }> <{ ptr @"?v@n14@@3HD" }>, align 8
 
-@"?n@n15@@3QBQEBDB" = internal constant <{ ptr, ptr, ptr }> <{ ptr @.str.9, ptr @.str.10, ptr @.str.11 }>, align 8
+@"?n@n15@@3QBQEBDB" = internal constant <{ ptr, ptr, ptr }> <{ ptr @.str.7, ptr @.str.8, ptr @.str.9 }>, align 8
 
 @"?e@n15@@3QEBQEBDEB" = internal constant <{ ptr }> <{ ptr getelementptr (i8, ptr @"?n@n15@@3QBQEBDB", i64 24) }>, align 8
 
@@ -575,39 +575,31 @@ L0:
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"y\00", align 1
 
-@.str.1 = private unnamed_addr constant [2 x i8] c"y\00", align 1
+@.str.1 = private unnamed_addr constant [2 x i8] c"z\00", align 1
 
-@.str.2 = private unnamed_addr constant [2 x i8] c"y\00", align 1
+@.str.2 = private unnamed_addr constant [3 x i8] c"aa\00", align 1
 
-@.str.3 = private unnamed_addr constant [2 x i8] c"z\00", align 1
+@.str.3 = private unnamed_addr constant [3 x i8] c"bc\00", align 1
 
-@.str.4 = private unnamed_addr constant [3 x i8] c"aa\00", align 1
+@.str.4 = private unnamed_addr constant [2 x i8] c"s\00", align 1
 
-@.str.5 = private unnamed_addr constant [3 x i8] c"bc\00", align 1
+@.str.5 = private unnamed_addr constant [2 x i8] c"m\00", align 1
 
-@.str.6 = private unnamed_addr constant [2 x i8] c"s\00", align 1
+@.str.6 = private unnamed_addr constant [2 x i8] c"k\00", align 1
 
-@.str.7 = private unnamed_addr constant [2 x i8] c"m\00", align 1
+@.str.7 = private unnamed_addr constant [2 x i8] c"a\00", align 1
 
-@.str.8 = private unnamed_addr constant [2 x i8] c"k\00", align 1
+@.str.8 = private unnamed_addr constant [3 x i8] c"bb\00", align 1
 
-@.str.9 = private unnamed_addr constant [2 x i8] c"a\00", align 1
+@.str.9 = private unnamed_addr constant [4 x i8] c"ccc\00", align 1
 
-@.str.10 = private unnamed_addr constant [3 x i8] c"bb\00", align 1
+@.str.10 = private unnamed_addr constant [2 x i8] c"w\00", align 1
 
-@.str.11 = private unnamed_addr constant [4 x i8] c"ccc\00", align 1
+@.str.11 = private unnamed_addr constant [2 x i8] c"q\00", align 1
 
-@.str.12 = private unnamed_addr constant [2 x i8] c"y\00", align 1
+@.str.12 = private unnamed_addr constant [2 x i8] c"r\00", align 1
 
-@.str.13 = private unnamed_addr constant [2 x i8] c"z\00", align 1
-
-@.str.14 = private unnamed_addr constant [2 x i8] c"w\00", align 1
-
-@.str.15 = private unnamed_addr constant [2 x i8] c"q\00", align 1
-
-@.str.16 = private unnamed_addr constant [2 x i8] c"r\00", align 1
-
-@"?j@n1@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.1 }>, align 8
+@"?j@n1@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.0 }>, align 8
 
 @"?j@n2@@3QEAHEA" = internal constant [8 x i8] c"\00\00\00\00\00\00\00\00", align 8
 
@@ -615,9 +607,9 @@ L0:
 
 @"?dd@n2@@3NB" = internal constant [8 x i8] c"\00\00\00\00\00\00\00@", align 8
 
-@"?j@n4@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.2 }>, align 8
+@"?j@n4@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.0 }>, align 8
 
-@"?l@n4@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.3 }>, align 8
+@"?l@n4@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.1 }>, align 8
 
 @"?a@n5@@3QEAHEA" = internal constant <{ ptr }> <{ ptr @"?g@n5@@3HA" }>, align 8
 
@@ -625,11 +617,11 @@ L0:
 
 @"?y@n6@@3MB" = internal constant [4 x i8] c"\AB\AA\AA>", align 4
 
-@"?a@n8@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.4 }>, align 8
+@"?a@n8@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.2 }>, align 8
 
-@"?b@n8@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.5 }>, align 8
+@"?b@n8@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.3 }>, align 8
 
-@"?s@?A0x74C3D617@A@n11@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.8 }>, align 8
+@"?s@?A0x74C3D617@A@n11@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.6 }>, align 8
 
 @"?m@n12@@3QEQS@1@HEQ21@" = internal constant [4 x i8] c"\04\00\00\00", align 4
 
@@ -645,19 +637,19 @@ L0:
 
 @"?ld@n13@@3OB" = internal constant [8 x i8] c"\00\00\00\00\00\00\00@", align 8
 
-@"?j@n3@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.12 }>, align 8
+@"?j@n3@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.0 }>, align 8
 
-@"?l@n3@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.13 }>, align 8
+@"?l@n3@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.1 }>, align 8
 
-@"?m@n3@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.14 }>, align 8
+@"?m@n3@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.10 }>, align 8
 
 $"?n@?$A@H@n9@@2QEBDEB" = comdat any
 
-@"?n@?$A@H@n9@@2QEBDEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @.str.15 }>, comdat, align 8
+@"?n@?$A@H@n9@@2QEBDEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @.str.11 }>, comdat, align 8
 
 $"?n@B@n9@@2QEBDEB" = comdat any
 
-@"?n@B@n9@@2QEBDEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @.str.16 }>, comdat, align 8
+@"?n@B@n9@@2QEBDEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @.str.12 }>, comdat, align 8
 
 define internal void @"global.init.2"() {
 L0:

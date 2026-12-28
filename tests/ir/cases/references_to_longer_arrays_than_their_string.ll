@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?global@@3AEAY06$$CBDEA" = dso_local constant ptr @"?$RT1@global@@3AEAY06$$CBDEA", align 8
 
-@"?same@@3AEAY02$$CBDEA" = dso_local constant ptr @.str.1, align 8
+@"?same@@3AEAY02$$CBDEA" = dso_local constant ptr @.str.0, align 8
 
 define dso_local i32 @"?text@@YAHAEAY05$$CBD@Z"(ptr %a0) {
 L0:
@@ -93,13 +93,13 @@ L0:
   %v36 = alloca [16 x i8], align 8
   %v37 = alloca i32, align 4
   call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 6, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 @.str.2, i64 3, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 @.str.1, i64 3, i1 false)
   store ptr %m0, ptr %v30, align 8
   call void @llvm.memset.p0.i64(ptr align 1 %m1, i8 0, i64 6, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 @.str.3, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 @.str.2, i64 4, i1 false)
   store ptr %m1, ptr %v31, align 8
   call void @llvm.memset.p0.i64(ptr align 1 %m2, i8 0, i64 6, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 @.str.4, i64 3, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 @.str.1, i64 3, i1 false)
   store ptr %m2, ptr %v32, align 8
   %t0 = load ptr, ptr %v32, align 8
   %t1 = sext i32 4 to i64
@@ -119,18 +119,18 @@ L1:
 L2:
   %v33 = getelementptr inbounds i8, ptr @"static.33.0", i64 0
   call void @llvm.memset.p0.i64(ptr align 1 @"static.33.0.rt1", i8 0, i64 9, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 @"static.33.0.rt1", ptr align 1 @.str.5, i64 7, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 @"static.33.0.rt1", ptr align 1 @.str.3, i64 7, i1 false)
   store ptr @"static.33.0.rt1", ptr %v33, align 8
   call void @_Init_thread_footer(ptr @"static.33.0.guard")
   br label %L3
 L3:
-  store ptr @.str.6, ptr %v34, align 8
+  store ptr @.str.4, ptr %v34, align 8
   call void @llvm.memset.p0.i64(ptr align 1 %m3, i8 0, i64 6, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m3, ptr align 1 @.str.7, i64 3, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m3, ptr align 1 @.str.5, i64 3, i1 false)
   store ptr %m3, ptr %v35, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v36, i8 0, i64 16, i1 false)
   call void @llvm.memset.p0.i64(ptr align 1 %m4, i8 0, i64 6, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m4, ptr align 1 @.str.8, i64 5, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m4, ptr align 1 @.str.6, i64 5, i1 false)
   store ptr %m4, ptr %v36, align 8
   %t10 = getelementptr inbounds i8, ptr %v36, i64 8
   store i32 5, ptr %t10, align 4
@@ -188,11 +188,11 @@ L3:
   %t61 = load i32, ptr %v37, align 4
   %t62 = mul nsw i32 %t61, 3
   call void @llvm.memset.p0.i64(ptr align 1 %m5, i8 0, i64 6, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m5, ptr align 1 @.str.9, i64 3, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m5, ptr align 1 @.str.7, i64 3, i1 false)
   %t63 = call i32 @"?text@@YAHAEAY05$$CBD@Z"(ptr %m5)
   %t64 = add nsw i32 %t62, %t63
   call void @llvm.memset.p0.i64(ptr align 2 %m6, i8 0, i64 10, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %m6, ptr align 2 @.str.10, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %m6, ptr align 2 @.str.8, i64 4, i1 false)
   %t65 = call i32 @"?wide@@YAHAEAY04$$CB_W@Z"(ptr %m6)
   %t66 = add nsw i32 %t64, %t65
   store i32 %t66, ptr %v37, align 4
@@ -294,7 +294,7 @@ L0:
   %v23 = alloca ptr, align 8
   store i8 %a0, ptr %v20, align 1
   call void @llvm.memset.p0.i64(ptr align 1 %m0, i8 0, i64 8, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 @.str.11, i64 2, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 @.str.9, i64 2, i1 false)
   store ptr %m0, ptr %v23, align 8
   %t0 = load ptr, ptr %v23, align 8
   %t1 = sext i32 0 to i64
@@ -329,27 +329,23 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @.str.0 = private unnamed_addr constant [3 x i8] c"gl\00", align 1
 
-@.str.1 = private unnamed_addr constant [3 x i8] c"gl\00", align 1
+@.str.1 = private unnamed_addr constant [3 x i8] c"xy\00", align 1
 
-@.str.2 = private unnamed_addr constant [3 x i8] c"xy\00", align 1
+@.str.2 = private unnamed_addr constant [4 x i8] c"xyz\00", align 1
 
-@.str.3 = private unnamed_addr constant [4 x i8] c"xyz\00", align 1
+@.str.3 = private unnamed_addr constant [7 x i8] c"static\00", align 1
 
-@.str.4 = private unnamed_addr constant [3 x i8] c"xy\00", align 1
+@.str.4 = private unnamed_addr constant [5 x i8] c"open\00", align 1
 
-@.str.5 = private unnamed_addr constant [7 x i8] c"static\00", align 1
+@.str.5 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
 
-@.str.6 = private unnamed_addr constant [5 x i8] c"open\00", align 1
+@.str.6 = private unnamed_addr constant [5 x i8] c"hold\00", align 1
 
-@.str.7 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
+@.str.7 = private unnamed_addr constant [3 x i8] c"mn\00", align 1
 
-@.str.8 = private unnamed_addr constant [5 x i8] c"hold\00", align 1
+@.str.8 = private unnamed_addr constant [2 x i16] [i16 107, i16 0], align 2
 
-@.str.9 = private unnamed_addr constant [3 x i8] c"mn\00", align 1
-
-@.str.10 = private unnamed_addr constant [2 x i16] [i16 107, i16 0], align 2
-
-@.str.11 = private unnamed_addr constant [2 x i8] c"q\00", align 1
+@.str.9 = private unnamed_addr constant [2 x i8] c"q\00", align 1
 
 @"static.33.0" = internal global ptr null, align 8
 

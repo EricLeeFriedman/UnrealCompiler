@@ -26,22 +26,22 @@ L0:
   %this.addr = alloca ptr, align 8
   %v37 = alloca i32, align 4
   %v69 = alloca ptr, align 8
-  %v165 = alloca ptr, align 8
-  %v166 = alloca ptr, align 8
+  %v325 = alloca ptr, align 8
+  %v326 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v37, align 4
   store ptr %a1, ptr %v69, align 8
-  store ptr %a2, ptr %v165, align 8
-  store ptr %a3, ptr %v166, align 8
+  store ptr %a2, ptr %v325, align 8
+  store ptr %a3, ptr %v326, align 8
   %t0 = load i32, ptr %v37, align 4
   %t1 = load ptr, ptr %v69, align 8
   %t2 = load i32, ptr %t1, align 4
   %t3 = add nsw i32 0, %t2
   %t4 = add nsw i32 %t0, %t3
-  %t5 = load ptr, ptr %v165, align 8
+  %t5 = load ptr, ptr %v325, align 8
   %t6 = load i32, ptr %t5, align 4
   %t7 = add nsw i32 0, %t6
-  %t8 = load ptr, ptr %v166, align 8
+  %t8 = load ptr, ptr %v326, align 8
   %t9 = load i32, ptr %t8, align 4
   %t10 = add nsw i32 %t7, %t9
   %t11 = add nsw i32 %t4, %t10
@@ -55,17 +55,17 @@ L0:
   %this.addr = alloca ptr, align 8
   %v69 = alloca i32, align 4
   %v70 = alloca i32, align 4
-  %v165 = alloca i32, align 4
+  %v325 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v69, align 4
   store i32 %a1, ptr %v70, align 4
-  store i32 %a2, ptr %v165, align 4
+  store i32 %a2, ptr %v325, align 4
   %t0 = load i32, ptr %v69, align 4
   %t1 = add nsw i32 0, %t0
   %t2 = load i32, ptr %v70, align 4
   %t3 = add nsw i32 %t1, %t2
   %t4 = mul nsw i32 %t3, 10
-  %t5 = load i32, ptr %v165, align 4
+  %t5 = load i32, ptr %v325, align 4
   %t6 = add nsw i32 0, %t5
   %t7 = add nsw i32 %t4, %t6
   %t8 = trunc i64 2 to i32

@@ -212,7 +212,7 @@ L0:
   %t36 = call i32 @"??$tt@UF@numbers@@@numbers@@YAHUF@0@@Z"(i32 %t35)
   call void @"??$out@H@@YAXH@Z"(i32 %t36)
   call void @"??$out@PEBD@@YAXPEBD@Z"(ptr @.str.2)
-  call void @"??$out@PEBD@@YAXPEBD@Z"(ptr @.str.3)
+  call void @"??$out@PEBD@@YAXPEBD@Z"(ptr @.str.2)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v106, ptr align 4 @.const.3, i64 4, i1 false)
   store i32 3, ptr %v107, align 4
   store ptr @"?f@numbers@@3UF@1@B", ptr %v108, align 8
@@ -1339,8 +1339,6 @@ declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 @.str.1 = private unnamed_addr constant [3 x i8] c"cd\00", align 1
 
 @.str.2 = private unnamed_addr constant [3 x i8] c"y \00", align 1
-
-@.str.3 = private unnamed_addr constant [3 x i8] c"y \00", align 1
 
 $"??_9A@members@@$BA@AA" = comdat any
 

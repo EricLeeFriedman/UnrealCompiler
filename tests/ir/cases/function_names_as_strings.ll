@@ -55,7 +55,7 @@ L3:
 define dso_local i32 @"?free_fn@@YAHXZ"() {
 L0:
   %t0 = call i32 @"?len@@YAHPEBD@Z"(ptr @.str.0)
-  %t1 = call i32 @"?len@@YAHPEBD@Z"(ptr @.str.1)
+  %t1 = call i32 @"?len@@YAHPEBD@Z"(ptr @.str.0)
   %t2 = mul nsw i32 %t1, 100
   %t3 = add nsw i32 %t0, %t2
   ret i32 %t3
@@ -74,7 +74,7 @@ L0:
 
 define internal i32 @"lambda.0"(ptr %closure) {
 L0:
-  %t0 = call i32 @"?len@@YAHPEBD@Z"(ptr @.str.2)
+  %t0 = call i32 @"?len@@YAHPEBD@Z"(ptr @.str.1)
   ret i32 %t0
 }
 
@@ -97,8 +97,8 @@ define linkonce_odr dso_local i32 @"?name@Cls@NS@@QEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = call i32 @"?len@@YAHPEBD@Z"(ptr @.str.3)
-  %t1 = call i32 @"?len@@YAHPEBD@Z"(ptr @.str.4)
+  %t0 = call i32 @"?len@@YAHPEBD@Z"(ptr @.str.2)
+  %t1 = call i32 @"?len@@YAHPEBD@Z"(ptr @.str.3)
   %t2 = mul nsw i32 %t1, 100
   %t3 = add nsw i32 %t0, %t2
   ret i32 %t3
@@ -120,11 +120,9 @@ $"??1Cls@NS@@QEAA@XZ" = comdat any
 
 @.str.0 = private unnamed_addr constant [8 x i8] c"free_fn\00", align 1
 
-@.str.1 = private unnamed_addr constant [8 x i8] c"free_fn\00", align 1
+@.str.1 = private unnamed_addr constant [11 x i8] c"operator()\00", align 1
 
-@.str.2 = private unnamed_addr constant [11 x i8] c"operator()\00", align 1
+@.str.2 = private unnamed_addr constant [5 x i8] c"name\00", align 1
 
-@.str.3 = private unnamed_addr constant [5 x i8] c"name\00", align 1
-
-@.str.4 = private unnamed_addr constant [14 x i8] c"NS::Cls::name\00", align 1
+@.str.3 = private unnamed_addr constant [14 x i8] c"NS::Cls::name\00", align 1
 

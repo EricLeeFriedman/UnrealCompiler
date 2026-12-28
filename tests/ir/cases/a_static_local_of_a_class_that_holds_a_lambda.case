@@ -1,0 +1,33 @@
+// "static const auto undo = guard([=] { ... });" is a class whose size is known once the lambda is laid out (Qt's
+// QMetaType::registerConverterImpl).
+int copies;
+int forgotten;
+struct Type { int i; Type(int n) : i(n) {} Type(const Type& o) : i(o.i) { ++copies; } ~Type() {} };
+void forget(int a, const Type& b) { forgotten += a * b.i; }
+template <class F> struct Guard {
+    F f;
+    bool active = true;
+    explicit Guard(F&& g) noexcept : f(static_cast<F&&>(g)) {}
+    ~Guard() noexcept { if (active) f(); }
+};
+template <class F> Guard<F> guard(F&& f) { return Guard<F>(static_cast<F&&>(f)); }
+bool plain(int n) {
+    static const auto undo = guard([n] { (void)n; });
+    return undo.active;
+}
+template <class T> bool kept(T a, const Type& b) {
+    if (a != 0) {
+        static const auto undo = guard([=] { forget(static_cast<int>(a), b); });
+        return undo.active;
+    }
+    return false;
+}
+int run() {
+    Type t(5);
+    int made = plain(1);
+    made += kept(2, t);
+    const int first = copies;
+    made += kept(2, t);
+    made += kept(3l, t);
+    return made + 10 * (copies > first) + 100 * (first != 0) + 1000 * forgotten;
+}

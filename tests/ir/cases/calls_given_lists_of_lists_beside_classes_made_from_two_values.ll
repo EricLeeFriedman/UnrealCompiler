@@ -33,17 +33,17 @@ L0:
   %t3 = call ptr @"??0?$Arr@UAttr@@@@QEAA@V?$initializer_list@UAttr@@@std@@@Z"(ptr %m0, ptr %m4)
   %t4 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m5, ptr @.str.3)
   %t5 = call i32 @"?Rec@Tel@@QEAAHAEBUStr@@AEBU?$Arr@UAttr@@@@@Z"(ptr %v73, ptr %m5, ptr %m0)
-  %t6 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m9, ptr @.str.4)
+  %t6 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m9, ptr @.str.2)
   %t7 = call ptr @"??0Attr@@QEAA@AEBUStr@@H@Z"(ptr %m8, ptr %m9, i32 2)
   %t8 = getelementptr inbounds i8, ptr %m8, i64 4
-  %t9 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m10, ptr @.str.5)
+  %t9 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m10, ptr @.str.4)
   %t10 = call ptr @"??0Attr@@QEAA@AEBUStr@@N@Z"(ptr %t8, ptr %m10, double 0x4008000000000000)
   store ptr %m8, ptr %m7, align 8
   %t11 = getelementptr inbounds i8, ptr %m7, i64 8
   store i64 2, ptr %t11, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m11, ptr align 8 %m7, i64 16, i1 false)
   %t12 = call ptr @"??0?$Arr@UAttr@@@@QEAA@V?$initializer_list@UAttr@@@std@@@Z"(ptr %m6, ptr %m11)
-  %t13 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m12, ptr @.str.6)
+  %t13 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m12, ptr @.str.5)
   %t14 = call i32 @"?Rec@Tel@@QEAAHAEBUStr@@AEBU?$Arr@UAttr@@@@@Z"(ptr %v73, ptr %m12, ptr %m6)
   %t15 = mul nsw i32 %t14, 10
   %t16 = add nsw i32 %t5, %t15
@@ -221,11 +221,9 @@ $"?end@?$initializer_list@UAttr@@@std@@QEBAPEBUAttr@@XZ" = comdat any
 
 @.str.3 = private unnamed_addr constant [2 x i8] c"x\00", align 1
 
-@.str.4 = private unnamed_addr constant [2 x i8] c"A\00", align 1
+@.str.4 = private unnamed_addr constant [2 x i8] c"B\00", align 1
 
-@.str.5 = private unnamed_addr constant [2 x i8] c"B\00", align 1
-
-@.str.6 = private unnamed_addr constant [2 x i8] c"y\00", align 1
+@.str.5 = private unnamed_addr constant [2 x i8] c"y\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

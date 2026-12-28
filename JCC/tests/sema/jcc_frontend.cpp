@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
     u64 warnings = 0;               // -W flags: the sema warnings that are on
     u64 warnings_more = 0;
     MessageOptions messages = {};
-    bool write_messages = false;    // --messages: the warnings as jcc.exe writes them, after the job's lines
+    bool write_messages = false;    // --messages: the errors and warnings as jcc.exe writes them, after the job's lines
     u32 strict = 0;                 // --strict: the standard's rules, not clang-cl's (SemaOptions::strict)
     bool check_sources = false;     // --check-sources: with --ir, the checks of jcc.exe after the module
     bool pch_types = false;         // --pch-types: the first forced include's classes are declared only
@@ -441,7 +441,9 @@ int main(int argc, char** argv) {
             }
             if (write_messages) {
                 messages.cwd = job.options.cwd;
-                const Str written = sema_write_warnings(&sema, &out_arena, messages);
+                // (As the compiler, which leaves out what sema says of a file whose syntax is wrong.)
+                const bool syntax = pp.error_count != 0 || parser.error_count != 0;
+                const Str written = syntax || sema.error_count != 0 ? sema_write_messages(&parser, syntax ? nullptr : &sema, &out_arena, messages) : sema_write_warnings(&sema, &out_arena, messages);
                 printf("messages, %u of them errors:\n%.*s", sema_warnings_as_errors(&sema, messages.as_errors), static_cast<int>(written.len), written.data);
             }
             if (!ok || pp.error_count != 0) failed = 1;

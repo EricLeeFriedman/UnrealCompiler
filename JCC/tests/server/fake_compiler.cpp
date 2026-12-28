@@ -17,6 +17,7 @@
 //
 // And as much of a compiler and a linker as a small build asks for (plan_test.py):
 //   /c               fail, if $JCC_TEST_ERROR is set
+//                    write the file $JCC_TEST_MESSAGES names to stderr, and fail if there is an error in it
 //   /out:FILE        write the arguments, with those of response files, to FILE, one per line
 //
 // Test tool only: it uses the standard library freely.
@@ -101,6 +102,10 @@ static int as_clang(const std::vector<std::string>& given, const std::string& re
     } else if (!program.empty()) {
         for (size_t i = 1; i < args.size(); ++i) text += args[i] + "\n";
         object = program;
+    } else if (compile && getenv("JCC_TEST_MESSAGES")) {
+        if (!read_whole(getenv("JCC_TEST_MESSAGES"), &text)) return 2;
+        fwrite(text.data(), 1, text.size(), stderr);
+        return text.find("error: ") != std::string::npos ? 1 : 0;
     } else if (compile && getenv("JCC_TEST_ERROR")) {
         return 1;
     } else {

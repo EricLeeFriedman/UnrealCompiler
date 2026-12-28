@@ -18,19 +18,16 @@ L0:
   %v39 = alloca [8 x i8], align 8
   store ptr @"??_7?$TSpec@U?$TWeak@UFNode@@$00@@@@6B@", ptr %v38, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v39, i8 0, i64 8, i1 false)
-  %t0 = load ptr, ptr %v38, align 8
-  %t1 = getelementptr inbounds ptr, ptr %t0, i64 1
-  %t2 = load ptr, ptr %t1, align 8
-  %t3 = call zeroext i1 %t2(ptr %v38, ptr %v39, ptr %v39)
-  br i1 %t3, label %L1, label %L2
+  %t0 = call zeroext i1 @"?Inherit@?$TSpec@U?$TWeak@UFNode@@$00@@@@UEBA_NAEBU?$TWeak@UFNode@@$00@@0@Z"(ptr %v38, ptr %v39, ptr %v39)
+  br i1 %t0, label %L1, label %L2
 L1:
   br label %L3
 L2:
   br label %L3
 L3:
-  %t4 = phi i32 [ 1, %L1 ], [ 0, %L2 ]
+  %t1 = phi i32 [ 1, %L1 ], [ 0, %L2 ]
   call void @"??1?$TSpec@U?$TWeak@UFNode@@$00@@@@UEAA@XZ"(ptr %v38)
-  ret i32 %t4
+  ret i32 %t1
 }
 
 define linkonce_odr dso_local void @"??1?$TSpec@U?$TWeak@UFNode@@$00@@@@UEAA@XZ"(ptr %this) comdat {

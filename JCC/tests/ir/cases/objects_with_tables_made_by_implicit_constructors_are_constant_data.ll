@@ -97,25 +97,22 @@ L3:
   store i32 %t9, ptr %v55, align 4
   br label %L1
 L4:
-  %t10 = load ptr, ptr @"?G@@3UNoneDec@@B", align 8
-  %t11 = getelementptr inbounds ptr, ptr %t10, i64 0
+  %t10 = call i32 @"?run@NoneDec@@UEBAHXZ"(ptr @"?G@@3UNoneDec@@B")
+  call void @"?put@@YAXH@Z"(i32 %t10)
+  %t11 = call ptr @"?get2@@YAPEBUDec@@H@Z"(i32 0)
   %t12 = load ptr, ptr %t11, align 8
-  %t13 = call i32 %t12(ptr @"?G@@3UNoneDec@@B")
-  call void @"?put@@YAXH@Z"(i32 %t13)
-  %t14 = call ptr @"?get2@@YAPEBUDec@@H@Z"(i32 0)
-  %t15 = load ptr, ptr %t14, align 8
-  %t16 = getelementptr inbounds ptr, ptr %t15, i64 0
+  %t13 = getelementptr inbounds ptr, ptr %t12, i64 0
+  %t14 = load ptr, ptr %t13, align 8
+  %t15 = call i32 %t14(ptr %t11)
+  call void @"?put@@YAXH@Z"(i32 %t15)
+  %t16 = call ptr @"?get2@@YAPEBUDec@@H@Z"(i32 1)
   %t17 = load ptr, ptr %t16, align 8
-  %t18 = call i32 %t17(ptr %t14)
-  call void @"?put@@YAXH@Z"(i32 %t18)
-  %t19 = call ptr @"?get2@@YAPEBUDec@@H@Z"(i32 1)
-  %t20 = load ptr, ptr %t19, align 8
-  %t21 = getelementptr inbounds ptr, ptr %t20, i64 0
-  %t22 = load ptr, ptr %t21, align 8
-  %t23 = call i32 %t22(ptr %t19)
-  call void @"?put@@YAXH@Z"(i32 %t23)
-  %t24 = call i32 @"?digest@@YAHXZ"()
-  ret i32 %t24
+  %t18 = getelementptr inbounds ptr, ptr %t17, i64 0
+  %t19 = load ptr, ptr %t18, align 8
+  %t20 = call i32 %t19(ptr %t16)
+  call void @"?put@@YAXH@Z"(i32 %t20)
+  %t21 = call i32 @"?digest@@YAHXZ"()
+  ret i32 %t21
 }
 
 define internal void @"?put@@YAXH@Z"(i32 %a0) {
@@ -138,6 +135,15 @@ L1:
 L2:
   ret void
 }
+
+define linkonce_odr dso_local i32 @"?run@NoneDec@@UEBAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret i32 2
+}
+
+$"?run@NoneDec@@UEBAHXZ" = comdat any
 
 define internal i32 @"?digest@@YAHXZ"() {
 L0:
@@ -201,15 +207,6 @@ $"??_7Dec@@6B@" = comdat any
 @"??_7Named@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?run@Named@@UEBAHXZ"], comdat, align 8
 
 $"??_7Named@@6B@" = comdat any
-
-define linkonce_odr dso_local i32 @"?run@NoneDec@@UEBAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  ret i32 2
-}
-
-$"?run@NoneDec@@UEBAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?run@BlockDec@@UEBAHXZ"(ptr %this) comdat {
 L0:

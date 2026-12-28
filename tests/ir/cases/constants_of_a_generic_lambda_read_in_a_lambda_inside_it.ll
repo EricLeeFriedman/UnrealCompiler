@@ -14,18 +14,17 @@ L0:
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v21, align 8
   store i8 %a0, ptr %v23, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v23)
-  %t1 = zext i1 %t0 to i8
-  store i8 %t1, ptr %v24, align 1
-  %t2 = load ptr, ptr %v21, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = mul nsw i32 %t3, 10
+  %t0 = zext i1 true to i8
+  store i8 %t0, ptr %v24, align 1
+  %t1 = load ptr, ptr %v21, align 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = mul nsw i32 %t2, 10
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
-  %t5 = load i8, ptr %m0, align 1
-  %t6 = call i32 @"??$cl@V<lambda_2_3bd59637b0f693d3>@?1??h1@@YAHXZ@@@YAHV<lambda_2_3bd59637b0f693d3>@?1??h1@@YAHXZ@@Z"(i8 %t5)
-  %t7 = add nsw i32 %t4, %t6
-  %t8 = load ptr, ptr %v21, align 8
-  store i32 %t7, ptr %t8, align 4
+  %t4 = load i8, ptr %m0, align 1
+  %t5 = call i32 @"??$cl@V<lambda_2_3bd59637b0f693d3>@?1??h1@@YAHXZ@@@YAHV<lambda_2_3bd59637b0f693d3>@?1??h1@@YAHXZ@@Z"(i8 %t4)
+  %t6 = add nsw i32 %t3, %t5
+  %t7 = load ptr, ptr %v21, align 8
+  store i32 %t6, ptr %t7, align 4
   ret void
 }
 
@@ -40,18 +39,17 @@ L0:
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v21, align 8
   store i8 %a0, ptr %v23, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$0A@@@QEBA_NXZ"(ptr %v23)
-  %t1 = zext i1 %t0 to i8
-  store i8 %t1, ptr %v24, align 1
-  %t2 = load ptr, ptr %v21, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = mul nsw i32 %t3, 10
+  %t0 = zext i1 false to i8
+  store i8 %t0, ptr %v24, align 1
+  %t1 = load ptr, ptr %v21, align 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = mul nsw i32 %t2, 10
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
-  %t5 = load i8, ptr %m0, align 1
-  %t6 = call i32 @"??$cl@V<lambda_2_97cd7602386a21e1>@?1??h1@@YAHXZ@@@YAHV<lambda_2_97cd7602386a21e1>@?1??h1@@YAHXZ@@Z"(i8 %t5)
-  %t7 = add nsw i32 %t4, %t6
-  %t8 = load ptr, ptr %v21, align 8
-  store i32 %t7, ptr %t8, align 4
+  %t4 = load i8, ptr %m0, align 1
+  %t5 = call i32 @"??$cl@V<lambda_2_97cd7602386a21e1>@?1??h1@@YAHXZ@@@YAHV<lambda_2_97cd7602386a21e1>@?1??h1@@YAHXZ@@Z"(i8 %t4)
+  %t6 = add nsw i32 %t3, %t5
+  %t7 = load ptr, ptr %v21, align 8
+  store i32 %t6, ptr %t7, align 4
   ret void
 }
 
@@ -84,24 +82,16 @@ L0:
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v28, align 8
   store i8 %a0, ptr %v30, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v30)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v31, align 4
-  %t2 = load ptr, ptr %v28, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = mul nsw i32 %t3, 10
+  store i32 5, ptr %v31, align 4
+  %t0 = load ptr, ptr %v28, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = mul nsw i32 %t1, 10
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
-  %t5 = load i8, ptr %m0, align 1
-  %t6 = call i32 @"??$cl@V<lambda_2_3bd59637b0f693d3>@?1??h2@@YAHXZ@@@YAHV<lambda_2_3bd59637b0f693d3>@?1??h2@@YAHXZ@@Z"(i8 %t5)
-  %t7 = add nsw i32 %t4, %t6
-  %t8 = load ptr, ptr %v28, align 8
-  store i32 %t7, ptr %t8, align 4
+  %t3 = load i8, ptr %m0, align 1
+  %t4 = call i32 @"??$cl@V<lambda_2_3bd59637b0f693d3>@?1??h2@@YAHXZ@@@YAHV<lambda_2_3bd59637b0f693d3>@?1??h2@@YAHXZ@@Z"(i8 %t3)
+  %t5 = add nsw i32 %t2, %t4
+  %t6 = load ptr, ptr %v28, align 8
+  store i32 %t5, ptr %t6, align 4
   ret void
 }
 
@@ -116,24 +106,16 @@ L0:
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v28, align 8
   store i8 %a0, ptr %v30, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$0A@@@QEBA_NXZ"(ptr %v30)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v31, align 4
-  %t2 = load ptr, ptr %v28, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = mul nsw i32 %t3, 10
+  store i32 6, ptr %v31, align 4
+  %t0 = load ptr, ptr %v28, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = mul nsw i32 %t1, 10
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
-  %t5 = load i8, ptr %m0, align 1
-  %t6 = call i32 @"??$cl@V<lambda_2_97cd7602386a21e1>@?1??h2@@YAHXZ@@@YAHV<lambda_2_97cd7602386a21e1>@?1??h2@@YAHXZ@@Z"(i8 %t5)
-  %t7 = add nsw i32 %t4, %t6
-  %t8 = load ptr, ptr %v28, align 8
-  store i32 %t7, ptr %t8, align 4
+  %t3 = load i8, ptr %m0, align 1
+  %t4 = call i32 @"??$cl@V<lambda_2_97cd7602386a21e1>@?1??h2@@YAHXZ@@@YAHV<lambda_2_97cd7602386a21e1>@?1??h2@@YAHXZ@@Z"(i8 %t3)
+  %t5 = add nsw i32 %t2, %t4
+  %t6 = load ptr, ptr %v28, align 8
+  store i32 %t5, ptr %t6, align 4
   ret void
 }
 
@@ -178,23 +160,15 @@ L0:
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v35, align 8
   store i8 %a0, ptr %v37, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v37)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v38, align 4
+  store i32 5, ptr %v38, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v39, ptr align 1 %m0, i64 1, i1 false)
-  %t2 = load ptr, ptr %v35, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = mul nsw i32 %t3, 10
-  %t5 = call i32 @"lambda.13"(ptr %v39, i32 1)
-  %t6 = add nsw i32 %t4, %t5
-  %t7 = load ptr, ptr %v35, align 8
-  store i32 %t6, ptr %t7, align 4
+  %t0 = load ptr, ptr %v35, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = mul nsw i32 %t1, 10
+  %t3 = call i32 @"lambda.13"(ptr %v39, i32 1)
+  %t4 = add nsw i32 %t2, %t3
+  %t5 = load ptr, ptr %v35, align 8
+  store i32 %t4, ptr %t5, align 4
   ret void
 }
 
@@ -221,23 +195,15 @@ L0:
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v35, align 8
   store i8 %a0, ptr %v37, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$0A@@@QEBA_NXZ"(ptr %v37)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v38, align 4
+  store i32 6, ptr %v38, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v39, ptr align 1 %m0, i64 1, i1 false)
-  %t2 = load ptr, ptr %v35, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = mul nsw i32 %t3, 10
-  %t5 = call i32 @"lambda.16"(ptr %v39, i32 1)
-  %t6 = add nsw i32 %t4, %t5
-  %t7 = load ptr, ptr %v35, align 8
-  store i32 %t6, ptr %t7, align 4
+  %t0 = load ptr, ptr %v35, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = mul nsw i32 %t1, 10
+  %t3 = call i32 @"lambda.16"(ptr %v39, i32 1)
+  %t4 = add nsw i32 %t2, %t3
+  %t5 = load ptr, ptr %v35, align 8
+  store i32 %t4, ptr %t5, align 4
   ret void
 }
 
@@ -282,23 +248,15 @@ L0:
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v43, align 8
   store i8 %a0, ptr %v45, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v45)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v46, align 4
+  store i32 5, ptr %v46, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v47, ptr align 1 %m0, i64 1, i1 false)
-  %t2 = load ptr, ptr %v43, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = mul nsw i32 %t3, 10
-  %t5 = call i32 @"lambda.20"(ptr %v47, i32 1)
-  %t6 = add nsw i32 %t4, %t5
-  %t7 = load ptr, ptr %v43, align 8
-  store i32 %t6, ptr %t7, align 4
+  %t0 = load ptr, ptr %v43, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = mul nsw i32 %t1, 10
+  %t3 = call i32 @"lambda.20"(ptr %v47, i32 1)
+  %t4 = add nsw i32 %t2, %t3
+  %t5 = load ptr, ptr %v43, align 8
+  store i32 %t4, ptr %t5, align 4
   ret void
 }
 
@@ -325,23 +283,15 @@ L0:
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v43, align 8
   store i8 %a0, ptr %v45, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$0A@@@QEBA_NXZ"(ptr %v45)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v46, align 4
+  store i32 6, ptr %v46, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v47, ptr align 1 %m0, i64 1, i1 false)
-  %t2 = load ptr, ptr %v43, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = mul nsw i32 %t3, 10
-  %t5 = call i32 @"lambda.23"(ptr %v47, i32 1)
-  %t6 = add nsw i32 %t4, %t5
-  %t7 = load ptr, ptr %v43, align 8
-  store i32 %t6, ptr %t7, align 4
+  %t0 = load ptr, ptr %v43, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = mul nsw i32 %t1, 10
+  %t3 = call i32 @"lambda.23"(ptr %v47, i32 1)
+  %t4 = add nsw i32 %t2, %t3
+  %t5 = load ptr, ptr %v43, align 8
+  store i32 %t4, ptr %t5, align 4
   ret void
 }
 
@@ -388,23 +338,15 @@ L0:
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v51, align 8
   store i8 %a0, ptr %v53, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v53)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v54, align 4
+  store i32 5, ptr %v54, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v55, ptr align 1 %m0, i64 1, i1 false)
-  %t2 = load ptr, ptr %v51, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = mul nsw i32 %t3, 10
-  %t5 = call i32 @"lambda.27"(ptr %v55, i32 1)
-  %t6 = add nsw i32 %t4, %t5
-  %t7 = load ptr, ptr %v51, align 8
-  store i32 %t6, ptr %t7, align 4
+  %t0 = load ptr, ptr %v51, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = mul nsw i32 %t1, 10
+  %t3 = call i32 @"lambda.27"(ptr %v55, i32 1)
+  %t4 = add nsw i32 %t2, %t3
+  %t5 = load ptr, ptr %v51, align 8
+  store i32 %t4, ptr %t5, align 4
   ret void
 }
 
@@ -433,23 +375,15 @@ L0:
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v51, align 8
   store i8 %a0, ptr %v53, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$0A@@@QEBA_NXZ"(ptr %v53)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v54, align 4
+  store i32 6, ptr %v54, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v55, ptr align 1 %m0, i64 1, i1 false)
-  %t2 = load ptr, ptr %v51, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = mul nsw i32 %t3, 10
-  %t5 = call i32 @"lambda.30"(ptr %v55, i32 1)
-  %t6 = add nsw i32 %t4, %t5
-  %t7 = load ptr, ptr %v51, align 8
-  store i32 %t6, ptr %t7, align 4
+  %t0 = load ptr, ptr %v51, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = mul nsw i32 %t1, 10
+  %t3 = call i32 @"lambda.30"(ptr %v55, i32 1)
+  %t4 = add nsw i32 %t2, %t3
+  %t5 = load ptr, ptr %v51, align 8
+  store i32 %t4, ptr %t5, align 4
   ret void
 }
 
@@ -490,23 +424,15 @@ L0:
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v59, align 8
   store i8 %a0, ptr %v61, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v61)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v62, align 4
+  store i32 5, ptr %v62, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v63, ptr align 1 %m0, i64 1, i1 false)
-  %t2 = load ptr, ptr %v59, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = mul nsw i32 %t3, 10
-  %t5 = call i32 @"lambda.33"(ptr %v63)
-  %t6 = add nsw i32 %t4, %t5
-  %t7 = load ptr, ptr %v59, align 8
-  store i32 %t6, ptr %t7, align 4
+  %t0 = load ptr, ptr %v59, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = mul nsw i32 %t1, 10
+  %t3 = call i32 @"lambda.33"(ptr %v63)
+  %t4 = add nsw i32 %t2, %t3
+  %t5 = load ptr, ptr %v59, align 8
+  store i32 %t4, ptr %t5, align 4
   ret void
 }
 
@@ -529,23 +455,15 @@ L0:
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v59, align 8
   store i8 %a0, ptr %v61, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$0A@@@QEBA_NXZ"(ptr %v61)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v62, align 4
+  store i32 6, ptr %v62, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v63, ptr align 1 %m0, i64 1, i1 false)
-  %t2 = load ptr, ptr %v59, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = mul nsw i32 %t3, 10
-  %t5 = call i32 @"lambda.35"(ptr %v63)
-  %t6 = add nsw i32 %t4, %t5
-  %t7 = load ptr, ptr %v59, align 8
-  store i32 %t6, ptr %t7, align 4
+  %t0 = load ptr, ptr %v59, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = mul nsw i32 %t1, 10
+  %t3 = call i32 @"lambda.35"(ptr %v63)
+  %t4 = add nsw i32 %t2, %t3
+  %t5 = load ptr, ptr %v59, align 8
+  store i32 %t4, ptr %t5, align 4
   ret void
 }
 
@@ -596,24 +514,16 @@ L0:
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v66, align 8
   store i8 %a0, ptr %v68, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v68)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v69, align 4
+  store i32 5, ptr %v69, align 4
   store ptr %v69, ptr %m0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v70, ptr align 8 %m0, i64 8, i1 false)
-  %t2 = load ptr, ptr %v66, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = mul nsw i32 %t3, 10
-  %t5 = call i32 @"lambda.38"(ptr %v70, i32 1)
-  %t6 = add nsw i32 %t4, %t5
-  %t7 = load ptr, ptr %v66, align 8
-  store i32 %t6, ptr %t7, align 4
+  %t0 = load ptr, ptr %v66, align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = mul nsw i32 %t1, 10
+  %t3 = call i32 @"lambda.38"(ptr %v70, i32 1)
+  %t4 = add nsw i32 %t2, %t3
+  %t5 = load ptr, ptr %v66, align 8
+  store i32 %t4, ptr %t5, align 4
   ret void
 }
 
@@ -638,15 +548,6 @@ L0:
   %t0 = load i32, ptr @"?answers@@3IA", align 4
   ret i32 %t0
 }
-
-define linkonce_odr dso_local zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  ret i1 true
-}
-
-$"??B?$IC@$00@@QEBA_NXZ" = comdat any
 
 define internal i32 @"lambda.39"(ptr %closure, i8 %a0) {
 L0:
@@ -702,15 +603,6 @@ L0:
 }
 
 $"??$cl@V<lambda_2_3bd59637b0f693d3>@?1??h1@@YAHXZ@@@YAHV<lambda_2_3bd59637b0f693d3>@?1??h1@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??B?$IC@$0A@@@QEBA_NXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  ret i1 false
-}
-
-$"??B?$IC@$0A@@@QEBA_NXZ" = comdat any
 
 define internal i32 @"lambda.41"(ptr %closure, i8 %a0) {
 L0:
@@ -871,6 +763,24 @@ L0:
   call void @"?told@@YAXH@Z"(i32 %t6)
   ret void
 }
+
+define linkonce_odr dso_local zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret i1 true
+}
+
+$"??B?$IC@$00@@QEBA_NXZ" = comdat any
+
+define linkonce_odr dso_local zeroext i1 @"??B?$IC@$0A@@@QEBA_NXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret i1 false
+}
+
+$"??B?$IC@$0A@@@QEBA_NXZ" = comdat any
 
 define internal void @"?told@@YAXH@Z"(i32 %a0) {
 L0:

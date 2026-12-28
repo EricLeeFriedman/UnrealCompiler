@@ -72,7 +72,7 @@ L0:
   %m0 = alloca [16 x i8], align 8
   %t0 = call i64 @"??__K_len@@YA_KPEBD_K@Z"(ptr @.str.3, i64 1)
   %t1 = trunc i64 %t0 to i32
-  call void @"??__K_v@@YA?AUView@@PEBD_K@Z"(ptr sret([16 x i8]) align 8 %m0, ptr @.str.4, i64 4)
+  call void @"??__K_v@@YA?AUView@@PEBD_K@Z"(ptr sret([16 x i8]) align 8 %m0, ptr @.str.0, i64 4)
   %t2 = getelementptr inbounds i8, ptr %m0, i64 8
   %t3 = load i64, ptr %t2, align 8
   %t4 = trunc i64 %t3 to i32
@@ -155,8 +155,6 @@ $"??__K_len@@YA_KPEBD_K@Z" = comdat any
 @.str.2 = private unnamed_addr constant [6 x i16] [i16 119, i16 105, i16 100, i16 101, i16 10, i16 0], align 2
 
 @.str.3 = private unnamed_addr constant [2 x i8] c"q\00", align 1
-
-@.str.4 = private unnamed_addr constant [5 x i8] c"abcd\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

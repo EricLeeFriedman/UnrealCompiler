@@ -408,7 +408,7 @@ $"??$ft@J@@YAXJH@Z" = comdat any
 
 define internal i32 @"lambda.12"(ptr %closure) {
 L0:
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.25)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.1)
   ret i32 1
 }
 
@@ -433,7 +433,7 @@ L0:
   %v102 = alloca ptr, align 8
   store i32 %a0, ptr %v101, align 4
   store ptr %a1, ptr %v102, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.26)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.25)
   ret void
 }
 
@@ -453,7 +453,7 @@ L0:
   %m1 = alloca [1 x i8], align 1
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @"lambda.13"(ptr %m0, i32 1, ptr @.str.27)
+  call void @"lambda.13"(ptr %m0, i32 1, ptr @.str.26)
   call void @"lambda.14"(ptr %m1)
   ret void
 }
@@ -464,7 +464,7 @@ define linkonce_odr dso_local void @"?g@?$N@$$BY01QEAH@@QEAAXXZ"(ptr %this) comd
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.30)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.29)
   ret void
 }
 
@@ -474,7 +474,7 @@ define linkonce_odr dso_local void @"?g@?$N@AEAY01REAH@@QEAAXXZ"(ptr %this) comd
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.31)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.30)
   ret void
 }
 
@@ -484,7 +484,7 @@ define linkonce_odr dso_local void @"?g@?$N@P6AXX_E@@QEAAXXZ"(ptr %this) comdat 
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.32)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.31)
   ret void
 }
 
@@ -494,7 +494,7 @@ define linkonce_odr dso_local void @"?g@?$N@P8S@@EBAXX_E@@QEAAXXZ"(ptr %this) co
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  call void @"?add@@YAXPEBD@Z"(ptr @.str.33)
+  call void @"?add@@YAXPEBD@Z"(ptr @.str.32)
   ret void
 }
 
@@ -575,23 +575,21 @@ L0:
 
 @.str.24 = private unnamed_addr constant [91 x i8] c"auto ft(long, int)::(anonymous class)::operator()()::(anonymous class)::operator()() const\00", align 1
 
-@.str.25 = private unnamed_addr constant [50 x i8] c"auto ns::M::(anonymous class)::operator()() const\00", align 1
+@.str.25 = private unnamed_addr constant [70 x i8] c"auto ns::M::f()::(anonymous class)::operator()(U, const char *) const\00", align 1
 
-@.str.26 = private unnamed_addr constant [70 x i8] c"auto ns::M::f()::(anonymous class)::operator()(U, const char *) const\00", align 1
+@.str.26 = private unnamed_addr constant [1 x i8] c"\00", align 1
 
-@.str.27 = private unnamed_addr constant [1 x i8] c"\00", align 1
+@.str.27 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
 
-@.str.28 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
+@.str.28 = private unnamed_addr constant [55 x i8] c"auto ns::M::f()::(anonymous class)::operator()() const\00", align 1
 
-@.str.29 = private unnamed_addr constant [55 x i8] c"auto ns::M::f()::(anonymous class)::operator()() const\00", align 1
+@.str.29 = private unnamed_addr constant [47 x i8] c"void N<int *const[2]>::g() [T = int *const[2]]\00", align 1
 
-@.str.30 = private unnamed_addr constant [47 x i8] c"void N<int *const[2]>::g() [T = int *const[2]]\00", align 1
+@.str.30 = private unnamed_addr constant [61 x i8] c"void N<int *volatile (&)[2]>::g() [T = int *volatile (&)[2]]\00", align 1
 
-@.str.31 = private unnamed_addr constant [61 x i8] c"void N<int *volatile (&)[2]>::g() [T = int *volatile (&)[2]]\00", align 1
+@.str.31 = private unnamed_addr constant [59 x i8] c"void N<void (*)() noexcept>::g() [T = void (*)() noexcept]\00", align 1
 
-@.str.32 = private unnamed_addr constant [59 x i8] c"void N<void (*)() noexcept>::g() [T = void (*)() noexcept]\00", align 1
-
-@.str.33 = private unnamed_addr constant [77 x i8] c"void N<void (S::*)() const noexcept>::g() [T = void (S::*)() const noexcept]\00", align 1
+@.str.32 = private unnamed_addr constant [77 x i8] c"void N<void (S::*)() const noexcept>::g() [T = void (S::*)() const noexcept]\00", align 1
 
 define internal i32 @"lambda.1"(ptr %closure) {
 L0:
@@ -613,7 +611,7 @@ $"?a@M@ns@@2HA" = comdat any
 
 @"?a@M@ns@@2HA" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
-@.srcloc.1 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.28, ptr @.str.29, i32 22, i32 200 }
+@.srcloc.1 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.27, ptr @.str.28, i32 22, i32 200 }
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

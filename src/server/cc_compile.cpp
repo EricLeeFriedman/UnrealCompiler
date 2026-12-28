@@ -3,6 +3,7 @@
 #include "backend/compile.h"
 #include "base/array.h"
 #include "base/hash.h"
+#include "base/os.h"
 #include "base/thread_arenas.h"
 #include "ir/ir.h"
 #include "parse/parse.h"
@@ -157,7 +158,8 @@ static Str path_join(Arena* arena, Str dir, Str leaf) {
 
 // clang's own headers (stddef.h, the intrinsics) beside the real clang-cl: <llvm>\lib\clang\<major>\include,
 // the major version from the predefined macros. Empty when that folder has no stddef.h.
-static Str clang_include_dir(Arena* arena, OsStr real_compiler, Str predefined) {
+static Str clang_include_dir(Arena* arena, const CcSettings& settings, Str predefined) {
+    if (!settings.resource_dir.empty()) return path_join(arena, utf8_of(arena, settings.resource_dir), str_lit("include"));
     const char* key = "#define __clang_major__ ";
     u64 key_len = strlen(key);
     Str major = {};
@@ -169,7 +171,7 @@ static Str clang_include_dir(Arena* arena, OsStr real_compiler, Str predefined) 
         break;
     }
     if (major.len == 0) return {};
-    Str path = utf8_of(arena, real_compiler);
+    Str path = utf8_of(arena, settings.real_compiler);
     for (u32 up = 0; up < 2; ++up) {  // <llvm>\bin\clang-cl.exe to <llvm>
         while (path.len && path.data[path.len - 1] != '\\' && path.data[path.len - 1] != '/') --path.len;
         if (path.len) --path.len;
@@ -503,7 +505,7 @@ static bool compile_options(Arena* arena, const CcSettings& settings, const CcCo
     options->include_dirs = copies(arena, cc.include_dirs);
     options->forced_includes = copies(arena, cc.forced_includes);
     if (!predefines(arena, settings, cwd, cc.rest, cc.lang_c, &options->predefines)) return false;
-    Str resource_include = clang_include_dir(arena, settings.real_compiler, options->predefines);
+    Str resource_include = clang_include_dir(arena, settings, options->predefines);
     options->system_dirs = copies(arena, cc_system_dirs(arena, cc, resource_include, utf8_of(arena, os_getenv(arena, "INCLUDE")),
                                                         utf8_of(arena, os_getenv(arena, "EXTERNAL_INCLUDE"))));
     options->lang_c = cc.lang_c;
@@ -518,6 +520,64 @@ static Str pch_header(Arena* arena, Str pch) {
     Str suffix = str_lit(".pch");
     if (pch.len <= suffix.len || memcmp(pch.data + pch.len - suffix.len, suffix.data, suffix.len) != 0) return {};
     return push_str(arena, Str{pch.data, pch.len - suffix.len});
+}
+
+// True if the .pch that `cc` creates lies beside its header, with the header's name before ".pch".
+static bool pch_beside_header(Arena* arena, const CcCompile& cc) {
+    Str beside = pch_header(arena, cc.pch);
+    return beside.len != 0 && os_file_exists(os_of(arena, beside));
+}
+
+// The header the image of `cc`'s .pch is of, for a compile that creates one. Where the .pch is beside the header,
+// as for UBT, the header's path; otherwise, as for Visual Studio's projects, the name that /Yc gives.
+static Str image_header_of(Arena* arena, const CcCompile& cc) {
+    if (pch_beside_header(arena, cc)) return pch_header(arena, cc.pch);
+    return cc.pch_header.len != 0 ? push_str(arena, cc.pch_header) : Str{};
+}
+
+static bool same_nocase(Str a, Str b) {
+    if (a.len != b.len) return false;
+    for (u64 i = 0; i < a.len; ++i) {
+        char x = a.data[i] >= 'A' && a.data[i] <= 'Z' ? static_cast<char>(a.data[i] - 'A' + 'a') : a.data[i];
+        char y = b.data[i] >= 'A' && b.data[i] <= 'Z' ? static_cast<char>(b.data[i] - 'A' + 'a') : b.data[i];
+        if (x != y) return false;
+    }
+    return true;
+}
+
+// True if the first directive of the file at `path` includes `header`: the form in which a source uses a precompiled
+// header without /FI. Only white space and comments may come before it.
+static bool starts_with_include(Arena* arena, Str path, Str header) {
+    Temp temp = temp_begin(arena);
+    char* head = push_array<char>(arena, 16384);
+    u64 n = os_read_file_head(push_str(arena, path).data, head, 16384);
+    u64 at = n >= 3 && memcmp(head, "\xEF\xBB\xBF", 3) == 0 ? 3 : 0;
+    auto blank = [](char c) { return c == ' ' || c == '\t'; };
+    bool found = false;
+    while (at < n) {
+        if (blank(head[at]) || head[at] == '\r' || head[at] == '\n') {
+            ++at;
+        } else if (at + 1 < n && head[at] == '/' && head[at + 1] == '/') {
+            while (at < n && head[at] != '\n') ++at;
+        } else if (at + 1 < n && head[at] == '/' && head[at + 1] == '*') {
+            at += 2;
+            while (at + 1 < n && !(head[at] == '*' && head[at + 1] == '/')) ++at;
+            at += 2;
+        } else {
+            if (head[at] != '#') break;
+            ++at;
+            while (at < n && blank(head[at])) ++at;
+            if (n - at < 7 || memcmp(head + at, "include", 7) != 0) break;
+            at += 7;
+            while (at < n && blank(head[at])) ++at;
+            // (Only the quoted form: /FI looks a name up as that does.)
+            if (n - at < header.len + 2 || head[at] != '"' || head[at + 1 + header.len] != '"') break;
+            found = same_nocase(Str{head + at + 1, header.len}, header);
+            break;
+        }
+    }
+    temp_end(temp);
+    return found;
 }
 
 // Before a prefix's image is written: lists what its declarations give a module, so that the
@@ -577,16 +637,6 @@ static Str path_leaf(Str path) {
     return {path.data + at, path.len - at};
 }
 
-static bool same_nocase(Str a, Str b) {
-    if (a.len != b.len) return false;
-    for (u64 i = 0; i < a.len; ++i) {
-        char x = a.data[i] >= 'A' && a.data[i] <= 'Z' ? static_cast<char>(a.data[i] - 'A' + 'a') : a.data[i];
-        char y = b.data[i] >= 'A' && b.data[i] <= 'Z' ? static_cast<char>(b.data[i] - 'A' + 'a') : b.data[i];
-        if (x != y) return false;
-    }
-    return true;
-}
-
 // Makes the image of the .pch at `pch` again, at `image` with `stamp`, by the compile that wrote
 // the .pch (cc_pch_creator_args), from the headers as they are now: the PCH is up to date, or UBT
 // would have compiled it again, so they are what it was made from.
@@ -598,7 +648,7 @@ static bool remake_image(Arena* arena, const CcSettings& settings, Str pch, Str 
     CcCompile cc = cc_read(arena, args);
     // (A response file found beside the .pch must be the compile that wrote it.)
     if (cc.not_ours || cc.lang_c || cc.pch.len == 0 || !same_nocase(path_leaf(cc.pch), path_leaf(pch))) return false;
-    Str header = pch_header(arena, cc.pch);
+    Str header = image_header_of(arena, cc);
     PpOptions options = {};
     if (header.len == 0 || !compile_options(arena, settings, cc, &options)) return false;
     // (Written beside it and renamed into place, so that no compile maps half of it.)
@@ -724,9 +774,11 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     Str image_header = {};  // the header the image is of, as the compiles that use it name it
     Str image_path = {};
     u64 image_stamp = 0;
+    Str pch = {};                 // the .pch this compile uses
+    bool through_source = false;  // and its header is no forced include: the source starts with it
     if (!cc.lang_c && !settings.no_pch_image) {
         if (creates_pch) {
-            image_header = pch_header(arena, cc.pch);
+            image_header = image_header_of(arena, cc);
             if (image_header.len != 0) {
                 image_path = concat(arena, cc.pch, str_from_cstr(kCcPchImageSuffix));
                 // (Any number that this compile's image alone has: the time, to the nanosecond.)
@@ -734,7 +786,17 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
                 image_stamp += image_stamp == 0;
             }
         } else if (cc.forced_includes.count != 0) {
-            Str pch = concat(arena, cc.forced_includes.data[0], str_lit(".pch"));
+            pch = concat(arena, cc.forced_includes.data[0], str_lit(".pch"));
+            // (Or where /Fp says, when the first forced include is the header /Yu names.)
+            if (cc.pch_used.len != 0 && str_eq(cc.forced_includes.data[0], cc.pch_header) && !os_file_exists(os_of(arena, pch))) pch = cc.pch_used;
+        } else if (cc.pch_used.len != 0 && cc.pch_header.len != 0 && starts_with_include(arena, cc.source, cc.pch_header)) {
+            // The source includes the header itself, first. Reading the header as a forced include comes to the same:
+            // the include then finds it read. (One without a guard is read twice, whose errors send the file to
+            // clang-cl.)
+            pch = cc.pch_used;
+            through_source = true;
+        }
+        if (pch.len != 0) {
             image_stamp = cc_pch_image_stamp(arena, pch);
             if (image_stamp != 0) {
                 image_path = concat(arena, pch, str_from_cstr(kCcPchImageSuffix));
@@ -763,6 +825,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     // when it is to read one.
     Frontend front = {};
     bool use_image = !creates_pch && image_path.len != 0;
+    if (use_image && through_source) options.forced_includes = copies(arena, {&cc.pch_header, 1});
     if (!frontend_init(arena, &front, use_image)) return kCcSetupFailed;
     Arena* out_arena = push_struct_zero<Arena>(arena);
     Arena* scratch = push_struct_zero<Arena>(arena);
@@ -810,6 +873,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
         }
     }
     if (!front.from_image) {
+        if (use_image && through_source) options.forced_includes = {};
         options.prefix_only = pch_prefix;
         options.prefix_includes = pch_prefix ? 1 : 0;
         prof->init_ns += since(&mark);
@@ -864,7 +928,10 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     IrOptions ir_options = {};
     ir_options.no_debug_info = !settings.debug_info;
     ir_options.prefix_types = pch_prefix ? prefix_decls : 0;
-    if (creates_pch) {
+    // (Where the .pch is not beside its header the object is that of any compile: the source may have code of its own
+    // after the header, and the compiles that use the header describe its types themselves, as a static library's
+    // program need not link this object.)
+    if (creates_pch && pch_beside_header(arena, cc)) {
         ir_options.prefix_decls = parser->decls.count;
         ir_options.pch_object = true;
     }
@@ -988,7 +1055,8 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             int n = snprintf(line, sizeof(line), "%s%016llx\n", kCcPchImageLine, static_cast<unsigned long long>(image_stamp));
             text = concat(arena, text, Str{line, static_cast<u64>(n)});
             // (Its arguments, for making the image again: cc_refresh_pch_image.)
-            for (Str a : raw) text = concat(arena, text, concat(arena, concat(arena, str_from_cstr(kCcPchArgLine), a), str_lit("\n")));
+            // (Visual Studio's projects have it in a response file that is gone after the compile, so what was in it.)
+            for (Str a : pch_beside_header(arena, cc) ? raw : args) text = concat(arena, text, concat(arena, concat(arena, str_from_cstr(kCcPchArgLine), a), str_lit("\n")));
         }
         if (!os_write_file(os_of(arena, cc.pch), bytes_of(text))) return kCcWriteFailed;
     }

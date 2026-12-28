@@ -41,6 +41,7 @@ inline bool eat_kw(Parser* p, Kw k) {
 
 // Records a syntax error at the current token (unless looking ahead) and returns false.
 bool fail(Parser* p, const char* message);
+bool is_builtin_type(Kw k);  // (one of the words a built-in type is written with)
 bool expect(Parser* p, Tok kind, const char* message);
 
 // Looking ahead: everything parsed between look_begin and look_end is undone by look_end, and

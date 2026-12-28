@@ -20,7 +20,7 @@ L2:
 L3:
   %t7 = phi i32 [ 7, %L1 ], [ 0, %L2 ]
   %t8 = add nsw i32 %t3, %t7
-  %t9 = call ptr @"??0Name@@QEAA@PEBD@Z"(ptr %m1, ptr @.str.1)
+  %t9 = call ptr @"??0Name@@QEAA@PEBD@Z"(ptr %m1, ptr @.str.0)
   %t10 = load i32, ptr %m1, align 4
   %t11 = call zeroext i1 @"?Supports@?$Policy@M@@SA_NUName@@@Z"(i32 %t10)
   br i1 %t11, label %L4, label %L5
@@ -102,14 +102,14 @@ $"?Supports@?$Policy@M@@SA_NUName@@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"?Get@?$TypeName@H@@SAPEBDXZ"() comdat {
 L0:
-  ret ptr @.str.2
+  ret ptr @.str.0
 }
 
 $"?Get@?$TypeName@H@@SAPEBDXZ" = comdat any
 
 define linkonce_odr dso_local ptr @"?Get@?$TypeName@M@@SAPEBDXZ"() comdat {
 L0:
-  ret ptr @.str.3
+  ret ptr @.str.1
 }
 
 $"?Get@?$TypeName@M@@SAPEBDXZ" = comdat any
@@ -136,11 +136,7 @@ $"??8Name@@QEBA_NAEBU0@@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [3 x i8] c"in\00", align 1
 
-@.str.1 = private unnamed_addr constant [3 x i8] c"in\00", align 1
-
-@.str.2 = private unnamed_addr constant [3 x i8] c"in\00", align 1
-
-@.str.3 = private unnamed_addr constant [3 x i8] c"fl\00", align 1
+@.str.1 = private unnamed_addr constant [3 x i8] c"fl\00", align 1
 
 define linkonce_odr dso_local void @"??__E?TypeName_@?$Policy@H@@2UName@@B@@YAXXZ"() comdat {
 L0:

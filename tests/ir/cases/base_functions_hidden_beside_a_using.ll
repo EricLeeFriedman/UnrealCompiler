@@ -11,7 +11,7 @@ L0:
   %t4 = mul nsw i32 %t3, 100
   %t5 = add nsw i32 %t1, %t4
   %t6 = sext i32 1 to i64
-  %t7 = call i32 @"?cmp@G@@SAHPEB_WPEBD_K@Z"(ptr @.str.5, ptr @.str.4, i64 %t6)
+  %t7 = call i32 @"?cmp@G@@SAHPEB_WPEBD_K@Z"(ptr @.str.1, ptr @.str.2, i64 %t6)
   %t8 = mul nsw i32 %t7, 10000
   %t9 = add nsw i32 %t5, %t8
   %t10 = call i32 @"?get@M@@QEBAHH@Z"(ptr %v44, i32 1)
@@ -91,8 +91,4 @@ $"?get@G@@QEBAH_J@Z" = comdat any
 @.str.2 = private unnamed_addr constant [2 x i8] c"b\00", align 1
 
 @.str.3 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.4 = private unnamed_addr constant [2 x i8] c"b\00", align 1
-
-@.str.5 = private unnamed_addr constant [2 x i16] [i16 97, i16 0], align 2
 

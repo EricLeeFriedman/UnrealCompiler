@@ -22,6 +22,6 @@ int b;
 #if 0
 #if 1
 #else
-#else
+#else // error
 #endif
 #endif

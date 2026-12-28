@@ -90,20 +90,20 @@ L0:
   %v85 = alloca [1 x i8], align 1
   %v86 = alloca [1 x i8], align 1
   %t0 = call i32 @"?f@Ob@@QEBAHPEBX@Z"(ptr %v83, ptr @.str.0)
-  %t1 = call i32 @"??H@YAHAEBUOb@@PEBX@Z"(ptr %v83, ptr @.str.1)
-  %t2 = call i32 @"??AOb@@QEBAHPEBX@Z"(ptr %v83, ptr @.str.2)
+  %t1 = call i32 @"??H@YAHAEBUOb@@PEBX@Z"(ptr %v83, ptr @.str.0)
+  %t2 = call i32 @"??AOb@@QEBAHPEBX@Z"(ptr %v83, ptr @.str.0)
   call void @"??$show@HHH@@YAXHHH@Z"(i32 %t2, i32 %t1, i32 %t0)
-  %t3 = call ptr @"??$?6$$BY01D@@YAAEAUOb@@AEAU0@AEAY01$$CBD@Z"(ptr %v83, ptr @.str.3)
-  %t4 = call i32 (ptr, ...) @"?k3@@YAHPEBDZZ"(ptr @.str.5, ptr @.str.4)
-  %t5 = call i32 @"?k@@YAHPEBDJ@Z"(ptr @.str.6, i32 1)
+  %t3 = call ptr @"??$?6$$BY01D@@YAAEAUOb@@AEAU0@AEAY01$$CBD@Z"(ptr %v83, ptr @.str.0)
+  %t4 = call i32 (ptr, ...) @"?k3@@YAHPEBDZZ"(ptr @.str.0, ptr @.str.1)
+  %t5 = call i32 @"?k@@YAHPEBDJ@Z"(ptr @.str.0, i32 1)
   call void @"??$show@HH@@YAXHH@Z"(i32 %t5, i32 %t4)
-  %t6 = call ptr @"??0S@@QEAA@PEBXJ@Z"(ptr %v84, ptr @.str.7, i32 1)
-  %t7 = call ptr @"??$?0$01@T2@@QEAA@AEAY01$$CBD@Z"(ptr %v85, ptr @.str.8)
-  %t8 = call ptr @"??0S@@QEAA@PEBXJ@Z"(ptr %v86, ptr @.str.9, i32 1)
+  %t6 = call ptr @"??0S@@QEAA@PEBXJ@Z"(ptr %v84, ptr @.str.0, i32 1)
+  %t7 = call ptr @"??$?0$01@T2@@QEAA@AEAY01$$CBD@Z"(ptr %v85, ptr @.str.0)
+  %t8 = call ptr @"??0S@@QEAA@PEBXJ@Z"(ptr %v86, ptr @.str.0, i32 1)
   %t9 = load i8, ptr %m0, align 1
-  %t10 = call i32 @"?m@@YAHPEBDUCo@@@Z"(ptr @.str.10, i8 %t9)
+  %t10 = call i32 @"?m@@YAHPEBDUCo@@@Z"(ptr @.str.0, i8 %t9)
   call void @"??$show@H@@YAXH@Z"(i32 %t10)
-  %t11 = call i32 @"?k3@@YAHPEAD0@Z"(ptr @.str.12, ptr @.str.11)
+  %t11 = call i32 @"?k3@@YAHPEAD0@Z"(ptr @.str.0, ptr @.str.1)
   call void @"??$show@H@@YAXH@Z"(i32 %t11)
   ret void
 }
@@ -244,27 +244,5 @@ L0:
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"x\00", align 1
 
-@.str.1 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.2 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.3 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.4 = private unnamed_addr constant [2 x i8] c"y\00", align 1
-
-@.str.5 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.6 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.7 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.8 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.9 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.10 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.11 = private unnamed_addr constant [2 x i8] c"y\00", align 1
-
-@.str.12 = private unnamed_addr constant [2 x i8] c"x\00", align 1
+@.str.1 = private unnamed_addr constant [2 x i8] c"y\00", align 1
 

@@ -286,11 +286,9 @@ declare dso_local i32 @atexit(ptr)
 
 @.str.2 = private unnamed_addr constant [2 x i16] [i16 109, i16 0], align 2
 
-@.str.3 = private unnamed_addr constant [5 x i16] [i16 78, i16 111, i16 100, i16 101, i16 0], align 2
-
 define linkonce_odr dso_local void @"??__E?Type@Node@@2AEBUFName@@EB@@YAXXZ"() comdat {
 L0:
-  %t0 = call ptr @"??0FName@@QEAA@PEB_W@Z"(ptr @"?$RT1@Type@Node@@2AEBUFName@@EB", ptr @.str.3)
+  %t0 = call ptr @"??0FName@@QEAA@PEB_W@Z"(ptr @"?$RT1@Type@Node@@2AEBUFName@@EB", ptr @.str.0)
   store ptr @"?$RT1@Type@Node@@2AEBUFName@@EB", ptr @"?Type@Node@@2AEBUFName@@EB", align 8
   ret void
 }

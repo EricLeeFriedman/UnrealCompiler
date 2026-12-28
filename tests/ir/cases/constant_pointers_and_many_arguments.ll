@@ -5,48 +5,49 @@ define dso_local i32 @"?run1@@YAHXZ"() {
 L0:
   %v27 = alloca ptr, align 8
   %v28 = alloca i32, align 4
-  store ptr @.str.0, ptr %v27, align 8
+  %t0 = load ptr, ptr @"?File@Info@@2QEBDEB", align 8
+  store ptr %t0, ptr %v27, align 8
   store i32 0, ptr %v28, align 4
   br label %L1
 L1:
-  %t0 = load ptr, ptr %v27, align 8
-  %t1 = load i32, ptr %v28, align 4
-  %t2 = sext i32 %t1 to i64
-  %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
-  %t4 = load i8, ptr %t3, align 1
-  %t5 = icmp ne i8 %t4, 0
-  br i1 %t5, label %L2, label %L3
+  %t1 = load ptr, ptr %v27, align 8
+  %t2 = load i32, ptr %v28, align 4
+  %t3 = sext i32 %t2 to i64
+  %t4 = getelementptr inbounds i8, ptr %t1, i64 %t3
+  %t5 = load i8, ptr %t4, align 1
+  %t6 = icmp ne i8 %t5, 0
+  br i1 %t6, label %L2, label %L3
 L2:
-  %t6 = load i32, ptr %v28, align 4
-  %t7 = add nsw i32 %t6, 1
-  store i32 %t7, ptr %v28, align 4
+  %t7 = load i32, ptr %v28, align 4
+  %t8 = add nsw i32 %t7, 1
+  store i32 %t8, ptr %v28, align 4
   br label %L1
 L3:
-  %t8 = load i32, ptr %v28, align 4
-  %t9 = icmp sgt i32 %t8, 0
-  br i1 %t9, label %L4, label %L5
+  %t9 = load i32, ptr %v28, align 4
+  %t10 = icmp sgt i32 %t9, 0
+  br i1 %t10, label %L4, label %L5
 L4:
   br label %L6
 L5:
   br label %L6
 L6:
-  %t10 = phi i32 [ 1, %L4 ], [ 0, %L5 ]
-  %t11 = sext i32 2 to i64
-  %t12 = mul i64 %t11, 2
-  %t13 = getelementptr inbounds i8, ptr @.str.1, i64 %t12
-  %t14 = load i16, ptr %t13, align 2
-  %t15 = zext i16 %t14 to i32
-  %t16 = add nsw i32 %t10, %t15
-  %t17 = call i32 @"??$len@UDim@@@@YAHXZ"()
-  %t18 = mul nsw i32 %t17, 1000
-  %t19 = add nsw i32 %t16, %t18
-  %t20 = sext i32 1 to i64
-  %t21 = getelementptr inbounds i8, ptr @.str.2, i64 %t20
-  %t22 = load i8, ptr %t21, align 1
-  %t23 = sext i8 %t22 to i32
-  %t24 = mul nsw i32 %t23, 10000
-  %t25 = add nsw i32 %t19, %t24
-  ret i32 %t25
+  %t11 = phi i32 [ 1, %L4 ], [ 0, %L5 ]
+  %t12 = sext i32 2 to i64
+  %t13 = mul i64 %t12, 2
+  %t14 = getelementptr inbounds i8, ptr @.str.1, i64 %t13
+  %t15 = load i16, ptr %t14, align 2
+  %t16 = zext i16 %t15 to i32
+  %t17 = add nsw i32 %t11, %t16
+  %t18 = call i32 @"??$len@UDim@@@@YAHXZ"()
+  %t19 = mul nsw i32 %t18, 1000
+  %t20 = add nsw i32 %t17, %t19
+  %t21 = sext i32 1 to i64
+  %t22 = getelementptr inbounds i8, ptr @.str.2, i64 %t21
+  %t23 = load i8, ptr %t22, align 1
+  %t24 = sext i8 %t23 to i32
+  %t25 = mul nsw i32 %t24, 10000
+  %t26 = add nsw i32 %t20, %t25
+  ret i32 %t26
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -293,6 +294,10 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 @.str.2 = private unnamed_addr constant [6 x i8] c"hello\00", align 1
 
 @.str.3 = private unnamed_addr constant [5 x i8] c"ABCD\00", align 1
+
+$"?File@Info@@2QEBDEB" = comdat any
+
+@"?File@Info@@2QEBDEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @.str.0 }>, comdat, align 8
 
 @"static.73.0" = internal global [4 x i8] zeroinitializer, align 4
 

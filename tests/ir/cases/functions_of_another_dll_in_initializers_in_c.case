@@ -1,0 +1,13 @@
+// The functions of another DLL in a table of C, as libzip has the C runtime's strdup: an initializer is constants, so
+// the address is that of the import library's function, not one read when the program starts.
+__declspec(dllimport) int doubled(int);
+typedef void* HANDLE;
+static int own(int n);
+static HANDLE __stdcall opened(const void* n);
+typedef struct { int (*a)(int); HANDLE(__stdcall* c)(const void*); int (*b)(int); } Ops;
+Ops ops = {own, opened, doubled};
+int (*one)(int) = doubled;
+static int (*const two)(int) = &doubled;
+static int own(int n) { return n ? doubled(n) + 1 : 0; }
+static HANDLE __stdcall opened(const void* n) { return (HANDLE)n; }
+int run(void) { return ops.a(3) + 100 * ops.b(4) + 10000 * one(5) + 1000000 * two(6) + (ops.c(&ops) == &ops); }

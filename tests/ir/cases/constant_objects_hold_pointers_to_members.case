@@ -1,0 +1,39 @@
+// A constant object may have members that are pointers to members, null ones too, and a constant expression may assign them.
+constexpr bool compiling() { return __builtin_is_constant_evaluated(); }
+struct S { int a, b; constexpr int one() const { return a; } constexpr int two() const { return b * 2; } virtual int three() const { return 7; } };
+struct T { int p, q; constexpr int last() const { return q; } };
+struct U : T { int r; };
+struct Set { int T::*d; int (T::*f)() const; int T::*z[2]; int (T::*y)() const = &T::last; };
+struct Made {
+    int S::*d; int (S::*f)() const;
+    constexpr Made(int k) : d(compiling() ? &S::b : &S::a), f(compiling() ? &S::two : &S::one) { if (k > 5) d = nullptr; }
+    constexpr Made() : d(), f() {}
+};
+struct Bound { S* object; int S::*member; constexpr Bound(S* s, int S::*k) : object(s), member(k) {} };
+struct OfDerived { int U::*m; int U::*r; };
+constexpr int T::*choose(int k) { return compiling() ? (k ? &T::q : &T::p) : nullptr; }
+constexpr int read(T t, int T::*m) { return m ? t.*m : -1; }
+constexpr int steps() {
+    Set i{choose(1), &T::last};
+    T t{3, 4};
+    int r = read(t, i.d);
+    r = r * 10 + (i.z[0] == nullptr); i.z[1] = &T::p; r = r * 10 + t.*i.z[1]; r = r * 10 + (t.*i.f)();
+    Set k = i; k.d = nullptr; i.f = nullptr;
+    return r * 10 + read(t, k.d) + (k.d == nullptr) + (i.y == &T::last) + !i.f + (i.z[1] == &T::p);
+}
+S object;
+constexpr Set a{choose(1), &T::last, {choose(0)}};
+constexpr Made b(1), c(9), none;
+constexpr Bound bound(&object, &S::b);
+constexpr OfDerived derived{&T::q, &U::r};
+constexpr int U::*alone = &T::q;
+Set several[2] = {{choose(0)}, {choose(1), nullptr, {nullptr, choose(0)}, nullptr}};
+int run() {
+    T t{5, 6}; S s; s.a = 11; s.b = 12; U u; u.p = 1; u.q = 2; u.r = 3; object.b = 77;
+    constexpr Set i{choose(1), &T::last, {choose(0)}}; constexpr Made j(2); constexpr Made e; constexpr int k = steps();
+    int r = t.*i.d + (t.*i.f)() * 2 + (i.z[1] == nullptr) * 3 + t.*i.z[0] * 5 + (t.*i.y)() * 7;
+    r = r * 3 + s.*j.d + (s.*j.f)() * 2 + (e.d == nullptr) * 3 + (e.f == nullptr) * 5 + k + steps();
+    r = r * 3 + t.*a.d + (t.*a.f)() * 2 + s.*b.d + (c.d == nullptr) * 3 + (s.*c.f)() + (none.f == nullptr) * 5;
+    r = r * 3 + bound.object->*bound.member + u.*alone + u.*derived.m + u.*derived.r;
+    return (r * 3 + t.*several[0].d + (several[0].f == nullptr) * 2 + (t.*several[0].y)() + (several[1].y == nullptr) * 3) % 1000003;
+}

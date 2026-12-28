@@ -1404,6 +1404,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::SubscriptEmpty: return "there is no index between \"[\" and \"]\"";
         case DiagCode::DefaultArgumentNotOfFunction: return "a default argument is written only in a declaration of the function itself";
         case DiagCode::DefaultArgumentAddedOutside: return "a member of a class template is given its default arguments in the class";
+        case DiagCode::DefaultArgumentUsesLocal: return "a default argument cannot use a local variable or \"this\"";
         case DiagCode::ConstexprMismatch: return "one declaration of the function says \"constexpr\" and another does not";
         case DiagCode::ConstinitNotConstant: return "a constinit variable is not given a constant value";
         case DiagCode::ConstevalNotConstant: return "a call of a consteval function is given what is no constant";
@@ -1412,6 +1413,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NoreturnNotFirst: return "a function declared 'noreturn' must say so on its first declaration";
         case DiagCode::FallthroughOutsideSwitch: return "'fallthrough' is only allowed inside a switch";
         case DiagCode::FallthroughOnDeclaration: return "'fallthrough' is written on an empty statement, not on a declaration";
+        case DiagCode::AttributeBeforeFriend: return "an attribute list cannot stand before 'friend' unless the friend is defined";
         case DiagCode::AlignasCannotBeWritten: return "'alignas' cannot be written on an enumeration, a parameter, a handler's variable or a bit-field";
         case DiagCode::FallthroughNotBeforeCase: return "'fallthrough' must come right before a case or default label";
         case DiagCode::AlignasTooSmall: return "'alignas' asks for less alignment than the type has";

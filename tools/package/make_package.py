@@ -10,6 +10,7 @@
       LICENSE.md                      JCC's license (MIT)
       Win64/jcc-build.exe             the build scheduler UBT hands each build to
       Win64/jcc-ninja.exe             runs CMake's Ninja builds with that scheduler (docs/ninja.md)
+      MSBuild/jcc.targets             builds Visual Studio's projects with our compiler (docs/msbuild.md)
       Win64/toolchain/                Compiler=Jcc: laid out as an LLVM install, as UBT expects
         bin/jcc.exe                   our frontend (jcc-shim); UBT runs it as the Jcc compiler
         bin/jcc.cfg                   its settings: paths relative to it, cache under %LOCALAPPDATA%
@@ -48,6 +49,7 @@ SHIM_CONFIG = """\
 # repository). Paths are relative to this folder; %NAME% is an environment variable.
 real_compiler = ..\\llvm\\bin\\clang-cl.exe
 clang = ..\\llvm\\bin\\clang-cl.exe
+resource_dir = ..\\lib\\clang\\20
 frontend = 1
 pch_debug_info = 1
 frontend_debug_info = 1
@@ -152,6 +154,9 @@ def build_package(out: Path, build_dir: Path, config: str, version: str, llvm: P
     (out / "Engine").mkdir()
     for name in OLD_ENGINE_FILES if old_names else ENGINE_FILES:
         shutil.copy2(REPO / name, out / "Engine")
+    if not old_names:
+        (out / "MSBuild").mkdir()
+        shutil.copy2(REPO / "tools/msbuild/jcc.targets", out / "MSBuild")
     shutil.copy2(REPO / ("tools/package/old-names/README-package.md" if old_names else "tools/package/README-package.md"), out / "README.md")
     shutil.copy2(REPO / "LICENSE.md", out / "LICENSE.md")
     built = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

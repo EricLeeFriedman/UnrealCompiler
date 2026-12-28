@@ -9,9 +9,9 @@ L0:
   %t0 = trunc i32 9 to i8
   store i8 %t0, ptr %v28, align 1
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 24, i1 false)
-  %t1 = sext i32 5 to i64
-  %t2 = getelementptr inbounds i8, ptr %m0, i64 8
-  store i64 %t1, ptr %t2, align 8
+  %t1 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t2 = sext i32 5 to i64
+  store i64 %t2, ptr %t1, align 8
   %t3 = getelementptr inbounds i8, ptr %m0, i64 16
   store i32 6, ptr %t3, align 4
   %t4 = call i32 @"?sum@@YAHUU@@@Z"(ptr %m0)

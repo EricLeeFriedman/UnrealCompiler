@@ -6,17 +6,17 @@ L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [8 x i8], align 8
   %v29 = alloca ptr, align 8
-  store ptr @.str.0, ptr %v29, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v29, ptr align 8 @.const.0, i64 8, i1 false)
   %t0 = call i32 @"??$hh@Uj@?1??ff@@YAHXZ@@@YAHXZ"()
   %t1 = load ptr, ptr %v29, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 8, i1 false)
-  store ptr @.str.1, ptr %m0, align 8
+  store ptr @.str.0, ptr %m0, align 8
   %t2 = load ptr, ptr %m0, align 8
   %t3 = icmp eq ptr %t1, %t2
   %t4 = zext i1 %t3 to i32
   %t5 = add nsw i32 %t0, %t4
   call void @llvm.memset.p0.i64(ptr align 8 %m1, i8 0, i64 8, i1 false)
-  store ptr @.str.2, ptr %m1, align 8
+  store ptr @.str.0, ptr %m1, align 8
   %t6 = call ptr @"?mm@j@?1??ff@@YAHXZ@QEAAPEBDXZ"(ptr %m1)
   %t7 = sext i32 0 to i64
   %t8 = getelementptr inbounds i8, ptr %t6, i64 %t7
@@ -45,7 +45,7 @@ define linkonce_odr dso_local i32 @"??$hh@Uj@?1??ff@@YAHXZ@@@YAHXZ"() comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
   %v20 = alloca [8 x i8], align 8
-  store ptr @.str.3, ptr %v20, align 8
+  store ptr @.str.0, ptr %v20, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v20, i64 8, i1 false)
   %t0 = load i64, ptr %m0, align 8
   %t1 = call i32 @"??$len@Uj@?1??ff@@YAHXZ@@@YAHUj@?1??ff@@YAHXZ@@Z"(i64 %t0)
@@ -59,7 +59,7 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = sext i32 1 to i64
-  %t1 = getelementptr inbounds i8, ptr @.str.4, i64 %t0
+  %t1 = getelementptr inbounds i8, ptr @.str.0, i64 %t0
   ret ptr %t1
 }
 
@@ -69,11 +69,11 @@ define linkonce_odr dso_local i32 @"??$f@$00@@YAHXZ"() comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
   %v24 = alloca ptr, align 8
-  store ptr @.str.5, ptr %v24, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v24, ptr align 8 @.const.1, i64 8, i1 false)
   %t0 = call i32 @"??$hh@Uj@?1???$f@$00@@YAHXZ@@@YAHXZ"()
   %t1 = load ptr, ptr %v24, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 8, i1 false)
-  store ptr @.str.6, ptr %m0, align 8
+  store ptr @.str.1, ptr %m0, align 8
   %t2 = load ptr, ptr %m0, align 8
   %t3 = icmp eq ptr %t1, %t2
   %t4 = zext i1 %t3 to i32
@@ -87,10 +87,10 @@ define linkonce_odr dso_local i32 @"??$f2@$00@@YAHXZ"() comdat {
 L0:
   %m0 = alloca [16 x i8], align 8
   %v37 = alloca ptr, align 8
-  store ptr @.str.7, ptr %v37, align 8
+  store ptr @.str.2, ptr %v37, align 8
   %t0 = call i32 @"??$hh@Uj@?1???$f2@$00@@YAHXZ@@@YAHXZ"()
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 16, i1 false)
-  store ptr @.str.7, ptr %m0, align 8
+  store ptr @.str.2, ptr %m0, align 8
   %t1 = getelementptr inbounds i8, ptr %m0, i64 8
   store ptr @"?dd@?1???$f2@$00@@YAHXZ@4QBDB", ptr %t1, align 8
   %t2 = getelementptr inbounds i8, ptr %m0, i64 8
@@ -108,30 +108,27 @@ L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [8 x i8], align 8
   %v47 = alloca ptr, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v47, ptr align 8 @.const.4, i64 8, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 8, i1 false)
   %t0 = sext i32 1 to i64
   %t1 = mul i64 %t0, 4
   %t2 = getelementptr inbounds i8, ptr @"?a@?1???$f3@H@@YAHXZ@4QBHB", i64 %t1
-  store ptr %t2, ptr %v47, align 8
-  call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 8, i1 false)
-  %t3 = sext i32 1 to i64
-  %t4 = mul i64 %t3, 4
-  %t5 = getelementptr inbounds i8, ptr @"?a@?1???$f3@H@@YAHXZ@4QBHB", i64 %t4
-  store ptr %t5, ptr %m0, align 8
-  %t6 = load ptr, ptr %m0, align 8
-  %t7 = load i32, ptr %t6, align 4
+  store ptr %t2, ptr %m0, align 8
+  %t3 = load ptr, ptr %m0, align 8
+  %t4 = load i32, ptr %t3, align 4
   call void @llvm.memset.p0.i64(ptr align 8 %m1, i8 0, i64 8, i1 false)
-  %t8 = sext i32 1 to i64
-  %t9 = mul i64 %t8, 4
-  %t10 = getelementptr inbounds i8, ptr @"?a@?1???$f3@H@@YAHXZ@4QBHB", i64 %t9
-  store ptr %t10, ptr %m1, align 8
-  %t11 = load ptr, ptr %m1, align 8
-  %t12 = sext i32 1 to i64
-  %t13 = mul i64 %t12, 4
-  %t14 = getelementptr inbounds i8, ptr @"?a@?1???$f3@H@@YAHXZ@4QBHB", i64 %t13
-  %t15 = icmp eq ptr %t11, %t14
-  %t16 = zext i1 %t15 to i32
-  %t17 = add nsw i32 %t7, %t16
-  ret i32 %t17
+  %t5 = sext i32 1 to i64
+  %t6 = mul i64 %t5, 4
+  %t7 = getelementptr inbounds i8, ptr @"?a@?1???$f3@H@@YAHXZ@4QBHB", i64 %t6
+  store ptr %t7, ptr %m1, align 8
+  %t8 = load ptr, ptr %m1, align 8
+  %t9 = sext i32 1 to i64
+  %t10 = mul i64 %t9, 4
+  %t11 = getelementptr inbounds i8, ptr @"?a@?1???$f3@H@@YAHXZ@4QBHB", i64 %t10
+  %t12 = icmp eq ptr %t8, %t11
+  %t13 = zext i1 %t12 to i32
+  %t14 = add nsw i32 %t4, %t13
+  ret i32 %t14
 }
 
 $"??$f3@H@@YAHXZ" = comdat any
@@ -177,7 +174,7 @@ define linkonce_odr dso_local i32 @"??$hh@Uj@?1???$f@$00@@YAHXZ@@@YAHXZ"() comda
 L0:
   %m0 = alloca [8 x i8], align 8
   %v20 = alloca [8 x i8], align 8
-  store ptr @.str.9, ptr %v20, align 8
+  store ptr @.str.1, ptr %v20, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v20, i64 8, i1 false)
   %t0 = load i64, ptr %m0, align 8
   %t1 = call i32 @"??$len@Uj@?1???$f@$00@@YAHXZ@@@YAHUj@?1???$f@$00@@YAHXZ@@Z"(i64 %t0)
@@ -190,7 +187,7 @@ define linkonce_odr dso_local i32 @"??$hh@Uj@?1???$f2@$00@@YAHXZ@@@YAHXZ"() comd
 L0:
   %m0 = alloca [16 x i8], align 8
   %v20 = alloca [16 x i8], align 8
-  store ptr @.str.7, ptr %v20, align 8
+  store ptr @.str.2, ptr %v20, align 8
   %t0 = getelementptr inbounds i8, ptr %v20, i64 8
   store ptr @"static.38.2", ptr %t0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v20, i64 16, i1 false)
@@ -277,23 +274,15 @@ $"??$len@Uj@?1???$f2@$00@@YAHXZ@@@YAHUj@?1???$f2@$00@@YAHXZ@@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [3 x i8] c"ff\00", align 1
 
-@.str.1 = private unnamed_addr constant [3 x i8] c"ff\00", align 1
+@.str.1 = private unnamed_addr constant [2 x i8] c"f\00", align 1
 
-@.str.2 = private unnamed_addr constant [3 x i8] c"ff\00", align 1
+@.str.2 = private unnamed_addr constant [6 x i8] c"hello\00", align 1
 
-@.str.3 = private unnamed_addr constant [3 x i8] c"ff\00", align 1
+@.str.3 = private unnamed_addr constant [6 x i8] c"world\00", align 1
 
-@.str.4 = private unnamed_addr constant [3 x i8] c"ff\00", align 1
+@.const.0 = private unnamed_addr constant <{ ptr }> <{ ptr @.str.0 }>, align 8
 
-@.str.5 = private unnamed_addr constant [2 x i8] c"f\00", align 1
-
-@.str.6 = private unnamed_addr constant [2 x i8] c"f\00", align 1
-
-@.str.7 = private unnamed_addr constant [6 x i8] c"hello\00", align 1
-
-@.str.8 = private unnamed_addr constant [6 x i8] c"world\00", align 1
-
-@.str.9 = private unnamed_addr constant [2 x i8] c"f\00", align 1
+@.const.1 = private unnamed_addr constant <{ ptr }> <{ ptr @.str.1 }>, align 8
 
 $"?dd@?1???$f2@$00@@YAHXZ@4QBDB" = comdat any
 
@@ -302,6 +291,8 @@ $"?dd@?1???$f2@$00@@YAHXZ@4QBDB" = comdat any
 $"?a@?1???$f3@H@@YAHXZ@4QBHB" = comdat any
 
 @"?a@?1???$f3@H@@YAHXZ@4QBHB" = linkonce_odr dso_local constant [12 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00", comdat, align 4
+
+@.const.4 = private unnamed_addr constant <{ ptr }> <{ ptr getelementptr (i8, ptr @"?a@?1???$f3@H@@YAHXZ@4QBHB", i64 4) }>, align 8
 
 @"static.38.2" = internal constant [6 x i8] c"world\00", align 1
 

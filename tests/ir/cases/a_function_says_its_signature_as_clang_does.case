@@ -1,5 +1,5 @@
-// __FUNCSIG__ and __FUNCDNAME__ are cl.exe's words (tools/funcsig/funcsig.cpp), which clang's
-// own differ from: run() is the same either way, and the module beside this case holds them.
+// __FUNCSIG__ is spelled as clang-cl spells it (Qt reads type names out of it, as a program that finds __clang__
+// defined does), and __FUNCDNAME__ as both do: the module beside this case holds the words.
 struct S {};
 enum class F { f0 };
 namespace N {

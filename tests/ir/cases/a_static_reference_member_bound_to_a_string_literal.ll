@@ -38,7 +38,7 @@ L0:
 
 define linkonce_odr dso_local i32 @"??$use@D@@YAHXZ"() comdat {
 L0:
-  %t0 = call i32 @"??$len@D@@YAHPEBD@Z"(ptr @.str.3)
+  %t0 = call i32 @"??$len@D@@YAHPEBD@Z"(ptr @.str.1)
   %t1 = trunc i64 5 to i32
   %t2 = mul nsw i32 %t1, 10
   %t3 = add nsw i32 %t0, %t2
@@ -49,7 +49,7 @@ $"??$use@D@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$use@_W@@YAHXZ"() comdat {
 L0:
-  %t0 = call i32 @"??$len@_W@@YAHPEB_W@Z"(ptr @.str.4)
+  %t0 = call i32 @"??$len@_W@@YAHPEB_W@Z"(ptr @.str.3)
   %t1 = trunc i64 10 to i32
   %t2 = mul nsw i32 %t1, 10
   %t3 = add nsw i32 %t0, %t2
@@ -119,7 +119,5 @@ $"??$len@_W@@YAHPEB_W@Z" = comdat any
 
 @.str.2 = private unnamed_addr constant [3 x i8] c"xy\00", align 1
 
-@.str.3 = private unnamed_addr constant [5 x i8] c"ab%d\00", align 1
-
-@.str.4 = private unnamed_addr constant [5 x i16] [i16 99, i16 100, i16 37, i16 100, i16 0], align 2
+@.str.3 = private unnamed_addr constant [5 x i16] [i16 99, i16 100, i16 37, i16 100, i16 0], align 2
 

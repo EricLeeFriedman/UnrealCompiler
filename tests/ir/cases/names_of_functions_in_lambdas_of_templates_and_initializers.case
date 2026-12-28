@@ -1,0 +1,37 @@
+// "__FUNCTION__" in lambdas inside templates' instances, default member initializers and default arguments.
+static int total = 0;
+static void add(const char *s) {
+    unsigned h = 0;
+    while (*s) h = h * 31 + static_cast<unsigned char>(*s++);
+    total = total * 7 + static_cast<int>(h % 100000);
+}
+struct S {};
+template <class T> struct B {
+    void m(T) {
+        [] { add(__FUNCTION__); }();
+        [](T) { [] { add(__FUNCTION__); }(); }(T{});
+    }
+    static void s() { auto x = [](auto) { add(__FUNCTION__); }; x(1); }
+};
+template <class T> void ft(T) { [] { add(__FUNCTION__); }(); }
+struct G { void (*p)() = [] { add(__FUNCTION__); }; };
+template <class T> struct H { void (*p)() = [] { add(__FUNCTION__); }; };
+namespace n {
+auto gl = [] { add(__FUNCTION__); };
+struct K { int k = [] { add(__FUNCTION__); return 1; }(); K() {} };
+}
+static void d(void (*f)() = [] { add(__FUNCTION__); }) { f(); }
+int run(void) {
+    B<int>{}.m(1);
+    B<S>{}.m(S{});
+    B<int>::s();
+    ft(1);
+    ft(S{});
+    G g;
+    g.p();
+    H<int>{}.p();
+    n::gl();
+    n::K k;
+    d();
+    return total + k.k;
+}

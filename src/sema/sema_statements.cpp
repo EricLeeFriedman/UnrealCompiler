@@ -1921,7 +1921,7 @@ void check_array_index(BugWalk* w, u32 node) {
         if (!body_member(w->t, base, &field, &inst) || field == 0 || field >= p->decls.count || p->decls.data[field].kind != DeclKind::Field) return;
         bool followed = false;
         for (u32 next = p->decls.data[field].next; next != 0 && !followed; next = p->decls.data[next].next) {
-            followed = p->decls.data[next].kind == DeclKind::Field && !is_static_member(s, next);
+            followed = p->decls.data[next].kind == DeclKind::Field;
         }
         if (!followed) return;
     }
@@ -1955,7 +1955,7 @@ bool is_unset(BugWalk* w, Unset unset, u32 ref) {
     if (d.kind != DeclKind::Field || d.scope != p->decls.data[unset.decl].scope) return false;
     if (ref >= unset.decl) return true;
     // (One before it has no value either, where nothing gives it one: "C() : b(a) {}".)
-    if (unset.ctor == 0 || d.init != 0 || is_static_member(w->s, ref) || initializes(p, unset.ctor, ref)) return false;
+    if (unset.ctor == 0 || d.init != 0 || (d.kind != DeclKind::Field && is_static_member(w->s, ref)) || initializes(p, unset.ctor, ref)) return false;
     const QualType type = decl_type(w->s, ref, 0);
     if (type == 0 || is_unresolved(w->s, type)) return false;
     const TypeKind kind = canonical_type(w->s, type).kind;
@@ -2495,6 +2495,23 @@ bool any_list(const Parser* p, u32 first) {
     return false;
 }
 
+// "K k("x")" and "K("x")": a literal given to a constructor's "char*", its arguments from `first` on.
+static void check_constructed_strings(BugWalk* w, QualType type, u32 value, u32 first, bool direct) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreWritableStrings) || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return;
+    bool written = false;
+    for (u32 arg = first; arg != 0 && !written; arg = p->nodes.data[arg].next) written = p->nodes.data[arg].kind == NodeKind::String;
+    if (!written) return;
+    const OverloadResult how = body_constructor(w->t, canonical(s, type) & ~kQualMask, value, direct);
+    if (how.kind != Overload::Chosen || how.decl == 0 || how.list_element != 0) return;
+    const QualType made = decl_type(s, how.decl, how.inst);
+    const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
+    if (function.kind != TypeKind::Function) return;
+    u32 at = 0;
+    for (u32 arg = first; arg != 0 && at < function.c; arg = p->nodes.data[arg].next, ++at) check_writable_string(w, arg, s->type_lists.data[function.b + at]);
+}
+
 // "C x({1})", "C({1})" and "C x{{1}}": the lists given to the constructor that `value` chooses, whose arguments
 // start at `first`.
 void check_listed_constructed(BugWalk* w, QualType type, u32 value, u32 first, bool direct) {
@@ -2515,8 +2532,9 @@ void check_listed_initializer(BugWalk* w, u32 node) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
-    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingDesignated | kMoreMissingBraces)) || n.first == 0 || n.extra <= n.tok || n.extra >= p->toks.count) return;
+    if (!(s->options.warnings_more & (kMoreMissingFieldInitializers | kMoreMissingDesignated | kMoreMissingBraces | kMoreWritableStrings)) || n.first == 0 || n.extra <= n.tok || n.extra >= p->toks.count) return;
     const bool braces = tok_is(s, n.extra, Tok::LBrace);
+    if (!braces && (s->options.warnings_more & kMoreWritableStrings) && n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field) check_constructed_strings(w, decl_type(s, n.ref, 0), node, n.first, true);
     // (In parentheses, only a list among the arguments is one to look at.)
     if (braces ? p->nodes.data[n.first].kind != NodeKind::InitList : !any_list(p, n.first)) return;
     const bool field = n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field;
@@ -2606,7 +2624,11 @@ static void check_listed_bitfields(BugWalk* w, u32 list, QualType type, u32 dept
         }
         return;
     }
-    if (object.kind != TypeKind::Record || object.a == 0 || object.a >= p->decls.count || !class_is_aggregate(s, type)) return;
+    if (object.kind != TypeKind::Record || object.a == 0 || object.a >= p->decls.count) return;
+    if (!class_is_aggregate(s, type)) {
+        check_constructed_strings(w, type, list, n.first, true);  // ("K k{"x"}": a constructor's arguments)
+        return;
+    }
     // (A list for each base comes before the members'.)
     u32 item = n.first;
     u32 def = 0;
@@ -3568,12 +3590,22 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         if (open != 0 && tok_is(s, open - 1, Tok::LParen)) check_listed_constructed(w, body_expr(w->t, node).type, node, list, false);  // ("C({1})")
         else check_listed(w, list, body_expr(w->t, node).type);
     }
+    // ("C("x")".)
+    if (n.kind == NodeKind::Construct && n.first != 0 && (s->options.warnings_more & kMoreWritableStrings) && body_expr(w->t, node).category == kPrvalue) check_constructed_strings(w, body_expr(w->t, node).type, node, p->nodes.data[n.first].next, false);
+    // (The same where the type is written as a name is, "C("x")".)
+    if (n.kind == NodeKind::Call && n.first != 0 && (s->options.warnings_more & kMoreWritableStrings)) {
+        u32 decl = 0;
+        u32 inst = 0;
+        const Expr made = body_expr(w->t, node);
+        if (made.category == kPrvalue && !body_callee(w->t, node, &decl, &inst)) check_constructed_strings(w, made.type, node, p->nodes.data[n.first].next, false);
+    }
     // ("new S{1}", "new C({1})".)
     if (n.kind == NodeKind::New && n.last != 0 && (p->nodes.data[n.last].kind == NodeKind::InitList || p->nodes.data[n.last].kind == NodeKind::ParenInit)) {
         const Type made = value_type(w, node);
         if (made.kind == TypeKind::Pointer && made.a != 0) {
             if (p->nodes.data[n.last].kind == NodeKind::InitList) check_listed(w, n.last, made.a);
             else check_listed_constructed(w, made.a, n.last, p->nodes.data[n.last].first, true);
+            if (p->nodes.data[n.last].kind == NodeKind::ParenInit) check_constructed_strings(w, made.a, n.last, p->nodes.data[n.last].first, true);
         }
     }
     // ("s = {1}", "c += {1}", "c[{1}]": an operator of the class takes the list as its parameter.)
@@ -3610,6 +3642,8 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                     if (is_bool(s, decl_type(s, x, 0))) check_truth(w, v.init);
                     if (p->nodes.data[v.init].kind == NodeKind::InitList) check_listed(w, v.init, decl_type(s, x, 0));
                     if (p->nodes.data[v.init].kind == NodeKind::ParenInit) check_listed_constructed(w, decl_type(s, x, 0), v.init, p->nodes.data[v.init].first, true);
+                    if (p->nodes.data[v.init].kind == NodeKind::ParenInit) check_constructed_strings(w, decl_type(s, x, 0), v.init, p->nodes.data[v.init].first, true);
+                    if (p->nodes.data[v.init].kind == NodeKind::InitList && p->nodes.data[v.init].first == p->nodes.data[v.init].last) check_writable_string(w, p->nodes.data[v.init].first, decl_type(s, x, 0));
                     if (p->nodes.data[v.init].kind != NodeKind::ParenInit) check_constant_conversion(w, v.init, decl_type(s, x, 0));
                     else if (p->nodes.data[v.init].first == p->nodes.data[v.init].last) check_constant_conversion(w, p->nodes.data[v.init].first, decl_type(s, x, 0));
                     // (One that is static is zero until then, which clang says under another name.)
@@ -4005,7 +4039,7 @@ static void check_templated_member_number(Sema* s, u32 decl) {
     const u32 value = (init.kind == NodeKind::InitList || init.kind == NodeKind::ParenInit) && init.first == init.last ? init.first : d.init;
     if (value == 0) return;
     const Node& written = p->nodes.data[value];
-    if (written.kind != NodeKind::Number && !(written.kind == NodeKind::Unary && tok_is(s, written.tok, Tok::Minus) && written.first != 0 && p->nodes.data[written.first].kind == NodeKind::Number)) return;
+    if (written.kind != NodeKind::Number && written.kind != NodeKind::String && !(written.kind == NodeKind::Unary && tok_is(s, written.tok, Tok::Minus) && written.first != 0 && p->nodes.data[written.first].kind == NodeKind::Number)) return;
     // (A local of a template is not declared as a whole: its type as it is written.)
     QualType type = d.kind == DeclKind::Var && (d.flags & kDeclLocal) ? decl_type_written(s, decl) : decl_type(s, decl, 0);
     if (type != 0 && is_unresolved(s, type)) {
@@ -4017,7 +4051,7 @@ static void check_templated_member_number(Sema* s, u32 decl) {
         }
         if (type != 0 && x->spec_end != x->spec_first + 1) type = 0;
     }
-    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Builtin) return;
+    if (type == 0 || is_unresolved(s, type) || (canonical_type(s, type).kind != TypeKind::Builtin && canonical_type(s, type).kind != TypeKind::Pointer)) return;
     Typer t = {};
     BugWalk w = {};
     w.s = s;
@@ -4324,8 +4358,10 @@ void check_initializer_moves(Sema* s, u32 decl) {
     if ((s->options.warnings_more != 0 || (s->options.warnings & (kWarnBitfieldConstant | kWarnSingleBitfieldConstant))) && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {
         body_begin_variable(s, &t, decl);
         if (p->nodes.data[d.init].kind == NodeKind::InitList) check_listed(&w, d.init, decl_type(s, decl, 0));
+        if (p->nodes.data[d.init].kind == NodeKind::ParenInit) check_constructed_strings(&w, decl_type(s, decl, 0), d.init, p->nodes.data[d.init].first, true);
         const Node& made = p->nodes.data[d.init];
         const u32 list = made.kind == NodeKind::Construct && made.first != 0 ? p->nodes.data[made.first].next : 0;
+        if (made.kind == NodeKind::Construct) check_constructed_strings(&w, decl_type(s, decl, 0), d.init, list, false);  // ("K k = K("x");")
         if (list != 0 && p->nodes.data[list].kind == NodeKind::InitList) check_listed(&w, list, decl_type(s, decl, 0));
     }
     if ((s->options.warnings & kWarnUninitialized) && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {

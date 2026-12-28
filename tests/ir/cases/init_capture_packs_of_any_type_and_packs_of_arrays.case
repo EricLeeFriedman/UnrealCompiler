@@ -1,0 +1,83 @@
+// Init-capture packs whose elements are of another type than the function's parameters, named by lambdas inside and
+// beside packs of their own; packs of references to arrays; what an expanded list makes ends with the whole list.
+extern "C" int printf(const char*, ...);
+namespace std { template <class T, T... I> struct integer_sequence {}; }
+template <int N> using Upto = __make_integer_seq<std::integer_sequence, int, N>;
+
+struct Told {
+    int v;
+    Told(int x) : v(x) { printf("m%d ", v); }
+    Told(const Told& o) : v(o.v + 100) { printf("c%d ", v); }
+    Told(Told& o) : v(o.v + 200) { printf("n%d ", v); }
+    ~Told() { printf("e%d ", v); }
+};
+int val(int i) { return i; }
+int val(double d) { return int(d * 2); }
+int val(const char* p) { return *p; }
+int val(const Told& t) { return t.v; }
+int nine() { return 9; }
+int val(int (*f)()) { return f(); }
+template <class T> T&& give(__remove_reference_t(T) & x) { return static_cast<T&&>(x); }
+template <class T> constexpr int id = 1;
+template <> constexpr int id<double> = 2;
+template <> constexpr int id<const char*> = 3;
+template <> constexpr int id<const double> = 4;
+
+template <class... T> int by_name(T&... a) { return [... b = a]() { return (val(b) + ... + 0); }(); }
+template <class... T> int by_call(T&&... a) { return [... b = give<T>(a)]() { return (val(b) + ... + 0); }(); }
+template <class... T> int by_value(const T&... a) { return [... b = val(a) * 1.5]() { return ((val(b) * 10 + id<decltype(b)>)+... + 0); }(); }
+template <class... T> int inside(const T&... a) {
+    auto l = [... b = val(a) * 1.5](int x) { return [... c = b, ... d = val(b) + 1, x](int y) { return (val(c) + ... + y) * x + (d + ... + 0); }; };
+    return l(5)(1);
+}
+template <class... T> int beside(T&... a) {
+    auto l = [... b = a](auto... j) { return [... c = b, ... k = j + 0.5]() { return (val(c) + ... + 0) * 10 + (val(k) + ... + 0); }(); };
+    return l(1, 2) + l();
+}
+template <class T> constexpr int id<T&> = 7;
+template <class T> constexpr int id<const T&> = 9;
+template <class... T> int copied(T... a) {
+    int k = 3;
+    auto l = [&... b = a, &c = k, d = k] { return [=] { return (id<decltype(b)> + ... + id<decltype(c)>)*100 + id<decltype((c))> * 10 + id<decltype(d)>; }(); };
+    return l();
+}
+template <class... T> int away(const T&... a) {
+    auto l = [... b = val(a) * 1.5](auto... j) { return [=](int y) { return (val(b) + ... + y) + ((j * 2) + ... + 0); }; };
+    return l(5, 6)(1) + l()(2);
+}
+template <class... T, int... N> int arrays(const T (&... x)[N]) { return ((val(x[N - 1]) * N) + ... + 0); }
+template <class... T> int adjusted(T&... a) {
+    int (*called)(T...) = [](T... z) { return (((int)sizeof(z) * val(z)) + ... + 0); };
+    return called(a...) + [](T... z) { return (val(z) + ... + 0); }(a...);
+}
+template <int N> int counted() {
+    return []<int... I>(std::integer_sequence<int, I...>) {
+        int a[] = {I..., 7};
+        return ((a[I] * (int)sizeof...(I)) + ... + a[sizeof...(I)]);
+    }(Upto<N>{});
+}
+template <class... T> int listed(const T&... a) {
+    int v[] = {0, val(Told(val(a)))...};
+    printf("| ");
+    return v[sizeof...(T)];
+}
+
+int run() {
+    Told s(4);
+    const Told cs(6);
+    int i = 3;
+    double d[] = {1.5, 2.5};
+    int p[] = {1, 2, 3};
+    char text[] = "abc";
+    printf("%d %d\n", by_name("yq", s, cs, i, nine), by_name());
+    printf("%d %d\n", by_call("yq", Told(8), i), by_call());
+    printf("%d %d\n", by_value("yq", 3, 2.5), by_value());
+    printf("%d %d\n", inside(1, "a", 2.5), inside());
+    printf("%d %d %d\n", beside(s, i), beside("a", nine), beside());
+    printf("%d %d\n", copied(1, 2.5), copied());
+    printf("%d %d\n", away(1, "a", 2.5), away());
+    printf("%d %d\n", arrays(d, p), adjusted(text, i, p[1]));
+    printf("%d %d\n", counted<4>(), counted<0>());
+    printf("%d\n", listed(1, 2.5, "a"));
+    return 0;
+}

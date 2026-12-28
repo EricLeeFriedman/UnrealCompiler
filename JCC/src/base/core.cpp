@@ -22,7 +22,7 @@ u32 format_u64(char* out, u64 value) {
     return n;
 }
 
-void fatal(const char* file, int line, const char* message) {
+void fatal(const char* file, int line, const char* message, int exit_code) {
     if (FatalHandler handler = atomic_load(&g_fatal_handler)) {
         handler(file, line, message);
     }
@@ -35,6 +35,7 @@ void fatal(const char* file, int line, const char* message) {
     os_write(2, ": ", 2);
     if (message) os_write(2, message, std::strlen(message));
     os_write(2, "\n", 1);
+    if (exit_code != 0) os_end(exit_code);
     os_abort();
 }
 

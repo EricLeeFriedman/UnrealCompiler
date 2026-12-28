@@ -35,6 +35,7 @@ unsigned short of_wide[] = L"abc";
 unsigned short of_16[] = u"abc";
 unsigned int of_32[] = U"abc";
 unsigned char bytes[] = "abc";
+signed char of_utf8[] = u8"abc";
 char too_short[2] = "abc";
 long long converted[1] = {"a"};
 struct { unsigned short w[4]; } held = { L"abc" };

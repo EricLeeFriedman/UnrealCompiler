@@ -706,6 +706,16 @@ static void test_run_empty(Arena* arena) {
 
 static u32 memory_full() { return 97; }
 
+static void test_memory_load() {
+    const u64 gb = u64{1} << 30;
+    CHECK(memory_load(60, 100 * gb, 30 * gb) == 60);   // plenty left: physical memory counts
+    CHECK(memory_load(60, 100 * gb, 12 * gb) == 60);
+    CHECK(memory_load(60, 100 * gb, 5 * gb) >= 90);    // nearly all promised, though physical memory looks free
+    CHECK(memory_load(60, 100 * gb, 0) == 100);
+    CHECK(memory_load(97, 100 * gb, 5 * gb) == 97);    // the higher of the two
+    CHECK(memory_load(60, 0, 0) == 60);                // not known
+}
+
 // With memory reported full, actions run one at a time however many jobs there are, and all
 // of them still run.
 static void test_run_memory_brake(Arena* arena) {
@@ -1436,6 +1446,7 @@ int main() {
     test_run_parallel(&arena);
     test_run_failure(&arena);
     test_run_empty(&arena);
+    test_memory_load();
     test_run_memory_brake(&arena);
     test_run_adaptive(&arena);
     test_run_remote(&arena);

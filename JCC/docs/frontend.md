@@ -343,8 +343,8 @@ None of these occurred in the 72 compiles.
 - **`__TIMESTAMP__`** is a fixed string, not the file's modification time.
 - **`__is_identifier(x)`** and the other feature questions for a name outside the generated
   table answer 0.
-- **Messages.** The wording of errors is ours, `#warning` is not reported, and of the preprocessor's
-  warnings only `-Wundef`, `-Wmacro-redefined` and `-Wextra-tokens` are given ([Diagnostics](#diagnostics)).
+- **Messages.** The wording is ours, and of the preprocessor's warnings only `#warning` (`-W#warnings`), `-Wundef`,
+  `-Wmacro-redefined` and `-Wextra-tokens` are given ([Diagnostics](#diagnostics)).
 - **Modules and `#embed`** are not implemented.
 
 ## The parser (`src/parse`)
@@ -2938,7 +2938,8 @@ its definition outside the class is generated.
 
 Virtual functions. A call of one loads the object's pointer to its class's table, and the
 function from the slot `sema_vtable_slot` gives it; a function named with its class
-(`Base::f()`) is called directly. A class with virtual functions is plain too if it has one
+(`Base::f()`) is called directly, and so is one called on a whole object, a variable, member or temporary
+that is no reference (`Local.f()`, `T().f()`), as nothing else can be there. A class with virtual functions is plain too if it has one
 table, at its start, and no destructor in it: an object is then its bytes and the pointer to
 the table. Whatever makes an object stores the pointer (a constructor after its bases', a
 copy after the bytes, so that a copy of a derived object's base part is a base object), and

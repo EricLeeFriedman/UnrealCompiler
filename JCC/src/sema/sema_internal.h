@@ -338,6 +338,9 @@ u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out);
 // each with the instance of its class. 0 where that is not told.
 u32 member_chains(Sema* s, u32 decl, u32 inst, u32* heads, u32* insts);
 u32 named_chains(Sema* s, u32 decl, u32 inst, u32 place, u32* heads, u32* insts);  // the one of the two that `decl` calls for
+// Whether `x`, one of the chain heads[head] of those a class's name stands for (named_chains), is hidden by a function that a class
+// whose using-declaration brings it declares itself, [namespace.udecl]/14: a static one hides one that is not, and the other way about.
+bool chain_hides(Sema* s, const u32* heads, const u32* insts, u32 head, u32 x);
 u32 function_chains(Sema* s, u32 decl, u32 place, u32* heads);
 // The function or function template that `decl` names where it is a using-declaration of a namespace or a block, "using N::f;", perhaps
 // through another. 0 where it is anything else; brings_functions says whether there is one.

@@ -17821,6 +17821,7 @@ bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out
             if ((canonical(s, type) & ~kQualMask) != wanted && type_without_noexcept(s, canonical(s, type) & ~kQualMask) != wanted) continue;
             // (Of one declared again, the one with the body. And a class's own hides one of its type that a using-declaration brings.)
             if (matching != 0 && (p->decls.data[x].init == 0 || (member || p->scopes.data[scope].kind == ScopeKind::Class))) continue;
+            if (h != 0 && chain_hides(s, heads, head_insts, h, x)) continue;
             matching = x;
             matching_inst = head_insts[h];
         }

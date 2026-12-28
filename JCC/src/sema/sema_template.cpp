@@ -2905,6 +2905,8 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         Expr fitting = {};
         for (u32 i = 0; i < count; ++i) {
             const QualType pointer = s->type_lists.data[list + 1 + i];
+            // (A reference to a function is to no non-static member.)
+            if (refers && canonical_type(s, pointer).kind == TypeKind::MemberPointer) continue;
             Expr one = {};
             one.type = refers ? canonical_type(s, pointer).a : pointer;
             one.category = refers ? kLvalue : kPrvalue;
@@ -6787,10 +6789,36 @@ int function_address_order(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 ar
         packs[i] = fns[i].c != 0 && type_of(s, canonical(s, s->type_lists.data[fns[i].b + fns[i].c - 1])).kind == TypeKind::PackExpansion;
     }
     bool from_other[2] = {};  // each is deducible from the other
+    // ("T&&" is deduced as "T" from a parameter that is an lvalue reference, [temp.deduct.type]/10: "f(T&&)" from "f(const U&)", which is the
+    // more specialized.)
+    const auto from = [&](u32 to, bool ignored) {
+        Deduction d = {};
+        deduction_begin(s, &d, to == 0 ? a : b);
+        const Type& other = fns[1 - to];
+        Type taken = fns[to];
+        Temp temp = temp_begin(&s->scratch);
+        Array<QualType> params = {};
+        params.init(&s->scratch, taken.c + 1);
+        for (u32 i = 0; i < taken.c; ++i) {
+            QualType one = s->type_lists.data[taken.b + i];
+            const Type c = type_of(s, canonical(s, one));
+            if (i < other.c && c.kind == TypeKind::RValueRef &&
+                type_of(s, canonical(s, s->type_lists.data[other.b + i])).kind == TypeKind::LValueRef) {
+                const Type of = type_of(s, canonical(s, c.a) & ~kQualMask);
+                if (qt_quals(canonical(s, c.a)) == 0 && of.kind == TypeKind::Param && param_place(d, of.a) < d.count) one = c.a;
+            }
+            params.push(one);
+        }
+        const u16 flags = static_cast<u16>(taken.flags & ~(kTypeNoexcept | kTypeNoexceptParam | kTypeUnresolvedPart));
+        const QualType pointer = type_pointer(s, type_function(s, taken.a, params.data, params.count, flags));
+        temp_end(temp);
+        return type_deducible_from(s, to == 0 ? a : b, type_function(s, type_builtin(s, Builtin::Void), &pointer, 1, 0),
+                                   as_one_parameter(s, other, ignored), 1, false);
+    };
     for (u32 i = 0; i < 2; ++i) {
         // (A pack of the other's that nothing here corresponds to is ignored, [temp.deduct.type]/10.)
         const bool ignored = packs[1 - i] && !packs[i] && fns[1 - i].c == fns[i].c + 1;
-        from_other[i] = type_deducible_from(s, i == 0 ? a : b, as_one_parameter(s, fns[i], false), as_one_parameter(s, fns[1 - i], ignored), 1, false);
+        from_other[i] = from(i, ignored);
     }
     if (from_other[0] != from_other[1]) return from_other[1] ? -1 : 1;
     if (!from_other[0]) return 0;

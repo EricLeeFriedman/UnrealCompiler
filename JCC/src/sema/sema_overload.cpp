@@ -4915,20 +4915,20 @@ static bool pack_names_base(Sema* s, u32 first, u32 end, Env env, const BaseSpec
     return false;
 }
 
-// Whether a function declared in class scope `scope` (in `inst`) itself, `first` the latest of that name, hides `c`, which a
-// using-declaration there brings in: 1, 0, or -1 where that is not known. (Also one that cannot be called here, "f() &" on a temporary.)
-static int hides_brought(Sema* s, u32 first, u32 scope, u32 inst, const Candidate& c) {
+// Whether a function declared in class scope `scope` (in `inst`) itself, `first` the latest of that name, hides `brought`, a function, or a
+// template of one where `is_template`, of a base (in `brought_inst`) that a using-declaration there brings in: 1, 0, or -1 where that is not known.
+// (Also one that cannot be called here, "f() &" on a temporary.)
+static int hides_brought(Sema* s, u32 first, u32 scope, u32 inst, u32 brought, u32 brought_inst, bool is_template) {
     const Parser* p = s->p;
-    if (c.decl == 0) return -1;
-    if (c.is_template && c.tmpl == 0) return -1;
-    const QualType type = c.is_template ? 0 : expr_decl_type(s, c.decl, c.inst);
+    if (brought == 0) return -1;
+    const QualType type = is_template ? 0 : expr_decl_type(s, brought, brought_inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-    int hides = !c.is_template && ft.kind != TypeKind::Function ? -1 : 0;
+    int hides = !is_template && ft.kind != TypeKind::Function ? -1 : 0;
     for (u32 x = first; x != 0 && hides <= 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
-        if (d.scope != scope || d.kind != (c.is_template ? DeclKind::FunctionTemplate : DeclKind::Function) || (d.flags & kDeclFriend)) continue;
-        if (c.is_template) {
-            const int one = template_hides_brought(s, x, inst, c.tmpl, c.tmpl_owner);
+        if (d.scope != scope || d.kind != (is_template ? DeclKind::FunctionTemplate : DeclKind::Function) || (d.flags & kDeclFriend)) continue;
+        if (is_template) {
+            const int one = template_hides_brought(s, x, inst, brought, brought_inst);
             if (one != 0) hides = one;
             continue;
         }
@@ -4939,8 +4939,8 @@ static int hides_brought(Sema* s, u32 first, u32 scope, u32 inst, const Candidat
             hides = -1;
             continue;
         }
-        if (of.c != ft.c || !qualifiers_hide(of.flags, ft.flags, is_static_member(s, x) != is_static_member(s, c.decl))) continue;
-        bool same = same_trailing_clause(s, x, c.decl);
+        if (of.c != ft.c || !qualifiers_hide(of.flags, ft.flags, is_static_member(s, x) != is_static_member(s, brought))) continue;
+        bool same = same_trailing_clause(s, x, brought);
         for (u32 i = 0; i < ft.c && same; ++i) same = canonical(s, s->type_lists.data[ft.b + i]) == canonical(s, s->type_lists.data[of.b + i]);
         if (same) hides = 1;
     }
@@ -5187,7 +5187,10 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
     u32 kept = from;
     for (u32 i = from; i < set->list.count; ++i) {
         Candidate& c = set->list.data[i];
-        const int hidden = c.inherited ? hides_brought(s, first, scope, inst, c) : 0;
+        const int hidden = c.inherited && c.decl != 0 ? hides_brought(s, first, scope, inst, c.is_template ? c.tmpl : c.decl,
+                                                                      c.is_template ? c.tmpl_owner : c.inst, c.is_template)
+                           : c.inherited              ? -1
+                                                      : 0;
         c.maybe_hidden = c.maybe_hidden || hidden < 0;
         if (hidden <= 0) set->list.data[kept++] = c;
     }
@@ -7963,6 +7966,30 @@ u32 member_chains(Sema* s, u32 decl, u32 inst, u32* heads, u32* insts) {
         }
     }
     return count;
+}
+
+bool chain_hides(Sema* s, const u32* heads, const u32* insts, u32 head, u32 x) {
+    const Parser* p = s->p;
+    if (head == 0 || p->scopes.data[p->decls.data[x].scope].kind != ScopeKind::Class) return false;
+    const bool is_template = p->decls.data[x].kind == DeclKind::FunctionTemplate;
+    // (Each class on the way from the one named to that base: the one whose using-declaration names the next.)
+    for (u32 at = head; at != 0;) {
+        u32 from = at;
+        for (u32 k = 0; k < at && from == at; ++k) {
+            const u32 scope = p->decls.data[heads[k]].scope;
+            for (u32 u = heads[k], steps = 0; u != 0 && steps < 4096 && from == at; u = p->decls.data[u].prev_named, ++steps) {
+                if (p->decls.data[u].scope != scope || p->decls.data[u].kind != DeclKind::UsingDecl) continue;
+                u32 found = 0;
+                u32 found_inst = 0;
+                if (used_base_member(s, u, insts[k], &found, &found_inst) != Found::Yes) return false;
+                if (found_inst == insts[at] && p->decls.data[found].scope == p->decls.data[heads[at]].scope) from = k;
+            }
+        }
+        if (from == at) return false;
+        if (hides_brought(s, heads[from], p->decls.data[heads[from]].scope, insts[from], x, insts[head], is_template) > 0) return true;
+        at = from;
+    }
+    return false;
 }
 
 u32 named_chains(Sema* s, u32 decl, u32 inst, u32 place, u32* heads, u32* insts) {

@@ -27173,7 +27173,8 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type, bool w
     }
     e->variable_members = members_were;
     if (e->why != nullptr) return Str{};
-    if (!within) flush_temps(e);
+    // (In an operand of "?:" they, and the condition's, end where the operands meet.)
+    if (!within && e->conditional == 0) flush_temps(e);
     end_static_member_temporary(e, held_at, whole_type);
     Val object = {};
     object.text = held_at;

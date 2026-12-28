@@ -20,3 +20,16 @@ char* arr[] = {"a"}; // error
 char* r() { return "x"; } // error
 void take(char*);
 void call() { take("z"); } // error
+enum Name_ { NoName };
+struct Named { int a; Named() = default; Named(Name_ n) : a(n) {} };
+struct Seen { int n; };
+Seen seen();
+struct From { From(const Seen&); int a; };
+void i() { Named n = NoName; Seen _ = seen(); int _ = 0; }
+void j(Seen v) { From w = v; From x = seen(); }
+void k() { Seen s = seen(); } // error
+struct Cx { int a; constexpr Cx(int i) : a(i) {} };
+void l() { Cx x(3); } // error
+template <class T> void m() { T t; int i; } // error
+struct Takes { Takes(char*); };
+void n() { Takes t("x"); } // error

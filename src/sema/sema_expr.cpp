@@ -19363,6 +19363,7 @@ static void check_unused_variables(Sema* s, const VariableUses& uses, const u8* 
             continue;
         }
         if (captured_by_name(s, uses.lambdas, d.tok, false)) continue;  // (a capture is a use)
+        if (str_eq(ident_text(s, d.name), str_lit("_"))) continue;  // (a placeholder, of which clang says nothing)
         sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::UnusedVariable);
     }
 }
@@ -36232,6 +36233,16 @@ static bool quiet_initializer(Sema* s, u32 decl, QualType type) {
     const u32 init = p->decls.data[decl].init;
     if (init == 0) return made_constantly(s, type, 0);
     const Node& n = p->nodes.data[init];
+    if (n.kind == NodeKind::Construct || n.kind == NodeKind::Call || n.kind == NodeKind::Name) {
+        // (Of what is another type's the class is made by a constructor, which may do anything.)
+        Typer typer = {};
+        body_begin_variable(s, &typer, decl);
+        const QualType given = body_expr(&typer, init).type;
+        if (given == 0 || is_unresolved(s, given)) return false;
+        const Type from = canonical_type(s, given);
+        const Type to = canonical_type(s, type);
+        if (from.kind != TypeKind::Record || from.a != to.a || from.d != to.d) return false;
+    }
     switch (n.kind) {
         case NodeKind::ParenInit: return made_constantly(s, type, 0) && constant_arguments(s, decl, n.first, 0);
         case NodeKind::InitList: return class_is_aggregate(s, type) || (made_constantly(s, type, 0) && constant_arguments(s, decl, n.first, 0));

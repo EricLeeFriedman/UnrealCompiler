@@ -8568,6 +8568,19 @@ static void report_declared_returns(Typer* t, Typer* body, u32 lambda);
 
 namespace {
 
+// Whether the template arguments written at `less` are those of instance `inst`, as far as they go.
+static bool arguments_of_instance(Typer* t, u32 less, u32 inst) {
+    Sema* s = t->s;
+    Temp temp = temp_begin(&s->scratch);
+    Array<TArg> args = {};
+    args.init(&s->scratch, 8);
+    Why why = Why::None;
+    const Inst made = s->insts.data[inst];
+    const bool same = read_body_template_args(t, less, &args, &why) && args.count <= made.arg_count && same_args(s, args.data, args.count, s->targs.data + made.first_arg, args.count);
+    temp_end(temp);
+    return same;
+}
+
 // The class that a member access names its member in, "this->_Base::fetch_add(x)" (a base of the object's class), into `cls`: only a
 // qualifier of names, "A::B::". `after` is the token past the qualifier.
 static bool qualified_member_class(Typer* t, const Node& n, u32 after, Entity* cls, u32* quals, u8* category, u32 depth) {
@@ -8588,7 +8601,9 @@ static bool qualified_member_class(Typer* t, const Node& n, u32 after, Entity* c
     }
     if (qualifier == 0 && !read_qualifier(s, start, after - 1, t->env, &qualifier, &is_namespace, &qualifier_why)) {
         // "this->V<T>::k()" in V itself: its own name with arguments, which no base brings in, is the object's class.
-        return start + 2 < after - 1 && tok_is(s, start + 1, Tok::Less) && skip_template_args(s, start + 1) == after - 1 && cls->decl != 0 && s->p->decls.data[cls->decl].name == tok_at(s, start).ident;
+        // (With the arguments it has: "p->W<char>::s" in a W<int> names another class.)
+        return start + 2 < after - 1 && tok_is(s, start + 1, Tok::Less) && skip_template_args(s, start + 1) == after - 1 && cls->decl != 0 && s->p->decls.data[cls->decl].name == tok_at(s, start).ident &&
+               (cls->inst == 0 || arguments_of_instance(t, start + 1, cls->inst));
     }
     if (is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return false;
     const Type qc = canonical_type(s, qualifier);
@@ -15041,7 +15056,13 @@ static void report_not_an_lvalue(Typer* t, const Node& n, const Expr& e) {
         // ("&Red": an enumerator has no address.)
         const Node* named = &s->p->nodes.data[n.first];
         while (named->kind == NodeKind::Paren && named->first != 0) named = &s->p->nodes.data[named->first];
-        if (named->kind == NodeKind::Name && named->ref != 0 && named->ref < s->p->decls.count && s->p->decls.data[named->ref].kind == DeclKind::Enumerator) sema_report(s, tok, DiagSeverity::Error, DiagCode::NotAnLvalue);
+        if (named->kind == NodeKind::Name && named->ref != 0 && named->ref < s->p->decls.count && s->p->decls.data[named->ref].kind == DeclKind::Enumerator) {
+            // (An operator function of the program's own may take one.)
+            const u32 outer_tok = t->op_tok;
+            t->op_tok = tok;
+            if (typed_operator(t, kNameOperatorTok + static_cast<u32>(op), &e, 1, false).kind == Overload::None) sema_report(s, tok, DiagSeverity::Error, DiagCode::NotAnLvalue);
+            t->op_tok = outer_tok;
+        }
         return;
     }
     if (!number && c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && !(c.kind == TypeKind::Enum && (op == Tok::Equal || s->p->lang_c))) return;

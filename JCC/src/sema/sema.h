@@ -890,6 +890,8 @@ enum class DiagCode : u16 {
     AttributeNeedsExternalName,
     AttributeIndexOutOfBounds,
     AttributeArgumentCount,
+    ExtraNamespaceQualification,
+    MissingDesignatedInitializer,
     PropertyWithoutAccessor,
     AddressOfProperty,
     ListForEllipsis,
@@ -903,8 +905,11 @@ struct SemaDiag {
     u32 tok;
     u8 severity;  // DiagSeverity
     u16 code;     // DiagCode
+    u32 note;     // the token of a second place it is about ("declared here"); 0 for none
+    Str detail;   // what the text ends in, after ": "; empty for none
 };
 UC_ASSERT_PLAIN_DATA(SemaDiag);
+constexpr u32 kMaxDiags = 256;  // errors, and as many warnings
 
 // Sema::class_words: what going over a class definition's tokens found, and what they were gone over for.
 constexpr u32 kClassWordsPackedAsked = 1;
@@ -1313,6 +1318,8 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options);
 // Records that the program has diagnostic `code` at token `tok`. One for each (token, code); at
 // most kMaxDiags errors and as many warnings. The tokens are in the parser's table; parse_token_place gives the line.
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
+// The same, with the token of a second place it is about (0: none) and what its text ends in (copied; empty: nothing).
+void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u32 note, Str detail);
 // Whether any declaration in the program has the name `ident` (an identifier), in any scope.
 bool sema_name_is_declared(Sema* s, u32 ident);
 // Whether the file writes "__attribute__((word))" (or "__word__") anywhere, for the words that
@@ -1328,6 +1335,9 @@ bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok);
 bool sema_name_out_of_reach(Sema* s, u32 ident, u32 from);  // every declaration is in a class or a namespace not seen from scope `from`
 // Our own wording for a diagnostic.
 const char* sema_diag_text(DiagCode code);
+// The kWarn or kMore bit that turns the warning `code` on (one of the two is 0; both, for what no flag turns off).
+u64 sema_warning_bit(DiagCode code);
+u64 sema_more_warning_bit(DiagCode code);
 
 // The type of a declaration (Var, Field, Function, Typedef, Param, Class, Enum), or 0.
 QualType sema_decl_type(Sema* s, u32 decl);

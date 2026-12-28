@@ -1,0 +1,42 @@
+// "__FUNCTION__", "__FUNCSIG__" and "__PRETTY_FUNCTION__" in members of classes written in functions, templates' too.
+static int total = 0;
+static void add(const char *s) {
+    unsigned h = 0;
+    while (*s) h = h * 31 + static_cast<unsigned char>(*s++);
+    total = total * 7 + static_cast<int>(h % 100000);
+}
+#define F add(__FUNCTION__); add(__FUNCSIG__); add(__PRETTY_FUNCTION__)
+typedef int I;
+struct S {};
+template <class T> struct V {};
+namespace n {
+struct C {
+    static void sc(I, const C *) { struct L { static void s() { F; } void q() const noexcept { F; } }; L::s(); L{}.q(); }
+    virtual void v() { struct L { virtual void q() { F; } L() { F; } ~L() { F; } operator int() { F; return 1; } L &operator+=(int) { F; return *this; } }; L l; l.q(); l += 1; total += static_cast<int>(l); }
+    C &operator=(const C &) { struct L { void q() { F; } }; L{}.q(); return *this; }
+};
+}
+namespace {
+void anonymous(int, ...) { struct M { struct N { void q() { F; } }; }; M::N{}.q(); { struct B { void q() { F; } }; B{}.q(); } }
+}
+template <class T, int N> void g(T *, V<T>, S) { struct L { void q(T) { F; } }; L{}.q(T{}); }
+template <class T> struct B {
+    static void s(T, S) { struct L { void q() { F; struct R { void r() { F; } }; R{}.r(); } }; L{}.q(); }
+};
+static void lambdas() {
+    auto x = [](int) { add(__FUNCSIG__); struct IL { void z() { F; } }; IL{}.z(); };
+    x(1);
+    auto y = [] { add(__FUNCSIG__); };
+    y();
+}
+int run(void) {
+    n::C c;
+    n::C::sc(1, &c);
+    c.v();
+    c = c;
+    anonymous(1);
+    g<S, 3>(nullptr, V<S>{}, S{});
+    B<S>::s(S{}, S{});
+    lambdas();
+    return total;
+}

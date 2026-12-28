@@ -1,8 +1,8 @@
 # Agent instructions: switch an Unreal project to Compiler=Ucc
 
-> **The old names.** This compiler is now called JCC ([packaging.md](packaging.md#the-old-names)). This page is kept as it was
+> **The old names.** This compiler is now called JCC ([packaging.md](../JCC/docs/packaging.md#the-old-names)). This page is kept as it was
 > for projects that still build with `Compiler=Ucc`, from releases tagged `ucc-...`. For the new names, see
-> [agent-install-jcc.md](agent-install-jcc.md).
+> [agent-install-jcc.md](../JCC/docs/agent-install-jcc.md).
 
 Follow these steps in order on the Windows machine that builds the project. Check the result after
 every step, and stop at the first check that fails: report the step, the command, and its full
@@ -85,7 +85,7 @@ Check that:
 
 - The first command prints `install_ucc: installed into <ROOT>`, then "Rebuilding UnrealBuildTool"
   with no error after it. Nothing else is needed for distributed builds through Horde: the
-  executor signs in to Horde the way UBT does ([distributed-builds.md](distributed-builds.md)).
+  executor signs in to Horde the way UBT does ([distributed-builds.md](../JCC/docs/distributed-builds.md)).
 - The first command also prints `install_ucc: <...>\Config\DefaultEngine.ini: Compiler=Ucc`.
 - The second prints `install_ucc: <ROOT>: applied`, then
   `install_ucc: compiler: Ucc, set in <...>\Config\DefaultEngine.ini`, and exits with 0.
@@ -96,7 +96,7 @@ will not use Ucc. Report the file and its setting and ask the person before chan
 
 If the installer says an edit's anchor was not found, the engine's UBT differs from the one it
 knows. The installer has changed nothing, so stop and report its message. The fix is in
-[ubt-compiler-jcc.md](ubt-compiler-jcc.md).
+[ubt-compiler-jcc.md](../JCC/docs/ubt-compiler-jcc.md).
 
 If UBT fails to compile, report the C# errors as they are. Then roll back (below) and stop.
 

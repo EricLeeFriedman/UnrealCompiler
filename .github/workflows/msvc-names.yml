@@ -1,13 +1,17 @@
 name: MSVC names
-# Compiles tools/mangling/*.cpp with cl.exe and prints the symbol names it gives them, the ground truth the
+# Compiles JCC/tools/mangling/*.cpp with cl.exe and prints the symbol names it gives them, the ground truth the
 # mangler is checked against.
 on:
   pull_request:
     paths:
-      - tools/mangling/**
-      - tools/funcsig/**
+      - JCC/tools/mangling/**
+      - JCC/tools/funcsig/**
       - .github/workflows/msvc-names.yml
   workflow_dispatch:
+defaults:
+  run:
+    working-directory: JCC
+
 jobs:
   names:
     runs-on: windows-latest
@@ -38,5 +42,5 @@ jobs:
         with:
           name: msvc-names
           path: |
-            out/*.symbols.txt
-            out/*.names.txt
+            JCC/out/*.symbols.txt
+            JCC/out/*.names.txt

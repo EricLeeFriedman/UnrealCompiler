@@ -133,6 +133,10 @@ Engine\Binaries\Win64\UnrealEditor-Cmd.exe <path to .uproject> -nullrhi -unatten
 
 It should exit with 0, and its log should have `Engine is initialized` and no `Error:` lines.
 
+Then cook once, the way the project does it. A cook fails on any error the editor logs, so it finds a setting that a
+build does not. [agent-install-jcc.md](agent-install-jcc.md#every-place-that-names-the-compiler) lists every place that
+names the compiler, for when a cook complains about it.
+
 If the package is missing or incomplete, UBT warns `Compiler=Jcc: ...` with the reason, then
 stops because it found no Jcc toolchain.
 
@@ -161,6 +165,10 @@ package's `version` with each compile (`20.1.8 jcc <version>`, edit 14 in
 Format 5 added that record, so an engine installed from an earlier package needs `install-jcc.ps1`
 once more. Until then UBT does not use the new package, and its warning says why. (Before format 5, a new release
 recompiled nothing, and objects from the old compiler stayed in the build.)
+
+Don't run UBT with `-WriteOutdatedActions` between replacing the package and the next build. It compiles nothing but
+records the new version for every object, so that build skips them. If it happened, delete the `<Target>Jcc`
+intermediate folders.
 
 The package folder is a download, not source: replace it whole, never merge a new release into an old
 folder. Check it in only so that other machines, UGS and Horde get it with the engine change; then

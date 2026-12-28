@@ -46,6 +46,10 @@ Nothing to install: pass `"/p:ForceImportAfterCppTargets=<full path of this fold
 
    For one build only, pass `-Compiler=Jcc`.
 
+4. Build, start the editor, then cook once. The editor reads the compiler setting too, and a cook fails
+   where it doesn't know the name; a build doesn't show that. `JCC/docs/agent-install-jcc.md` in the JCC
+   repository lists every place that names the compiler.
+
 ## What it does
 
 With `Compiler=Jcc`, UBT prints which package it uses:

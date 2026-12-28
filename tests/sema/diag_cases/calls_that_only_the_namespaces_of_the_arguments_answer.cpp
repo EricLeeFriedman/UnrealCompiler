@@ -68,3 +68,8 @@ template <> int only_some<char>() { return 1; }
 template <class T> int through() { return only_some<T>(); }
 int some = only_some<int>() + only_some<char>() + through<int>();
 int none = only_some<long>();  // error
+
+// (An overloaded function given as an argument: the namespaces of the types of all it can be, [basic.lookup.argdep]/4.)
+namespace sets { struct A {}; void k(A); void k(int); int taken(void (*)(int)); int taken(void (*)(char)); template <int I> int numbered(void (*)(int)); }
+int from_set = taken(sets::k) + taken(&sets::k) + numbered<3>(sets::k);
+int not_there = missing(sets::k);  // error

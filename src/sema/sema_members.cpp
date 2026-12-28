@@ -621,9 +621,15 @@ u32 parameter_without_default(Sema* s, u32 fn) {
 bool main_is_wrong(Sema* s, u32 fn, const Type& type, const Specifiers& spec) {
     const Decl& d = s->p->decls.data[fn];
     if (d.name == 0 || d.name >= kNameSpecial || (d.flags & kDeclFriend) || d.scope == 0 || d.parent != s->p->global_decl || !str_eq(ident_text(s, d.name), str_lit("main"))) return false;
-    if ((spec.words & (kSpecStatic | kSpecConstexpr | kSpecConsteval)) || has_specifier(s, fn, Kw::inline_)) return true;
+    // (C allows a static one, and only warns of other parameters and of "void main(void)".)
+    const bool c = s->p->lang_c;
+    if (has_specifier(s, fn, Kw::inline_) || (!c && (spec.words & (kSpecStatic | kSpecConstexpr | kSpecConsteval)))) return true;
     const Type result = canonical_type(s, type.a);
     if (is_unresolved(s, type.a)) return false;
+    if (c) {
+        if (result.kind != TypeKind::Builtin || result.builtin != Builtin::Int) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::MainReturnType);
+        return false;
+    }
     if (result.kind != TypeKind::Builtin || result.builtin != Builtin::Int || type.c > 3) return true;
     if (type.c == 0) return false;
     const QualType first = s->type_lists.data[type.b];
@@ -668,7 +674,7 @@ void check_type_of(Sema* s, u32 decl, const Specifiers& spec) {
         const u32 bare = p->lang_c ? 0 : parameter_without_default(s, decl);
         if (void_parameter_is_wrong(s, decl, c)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VoidParameter);
         if (bare != 0) sema_report(s, p->decls.data[bare].tok, DiagSeverity::Error, DiagCode::DefaultArgumentMissing);
-        if (!p->lang_c && main_is_wrong(s, decl, c, spec)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MainForm);
+        if (main_is_wrong(s, decl, c, spec)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MainForm);
         return;
     }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field) return;
@@ -718,11 +724,13 @@ static bool may_be_class_name(Sema* s, u32 cls, u32 ident, u32 depth) {
 }
 
 // Whether token `t` is a class template's name, written where it needs its arguments.
-static bool is_bare_template_name(Sema* s, u32 t, u32 scope) {
+static bool is_bare_template_name(Sema* s, u32 t, u32 scope, bool qualifier = false) {
     const Parser* p = s->p;
     const PpToken& word = tok_at(s, t);
-    if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, t + 1, Tok::Less) || tok_is(s, t + 1, Tok::ColonColon)) return false;
+    if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, t + 1, Tok::Less) || tok_is(s, t + 1, Tok::ColonColon) != qualifier) return false;
     u32 named = p->tok_ref.data[t];
+    // ("C::iterator" of a type parameter C: not the "iterator" that the scopes around declare.)
+    if (named == 0 && t > 0 && tok_is(s, t - 1, Tok::ColonColon)) return false;
     // (A base's name is not looked up by the parser: the first scope around that declares it tells.)
     for (u32 in = scope; named == 0; in = p->scopes.data[in].parent) {
         const u32* at = p->names.find((u64{in} << 32) | word.ident);
@@ -735,7 +743,8 @@ static bool is_bare_template_name(Sema* s, u32 t, u32 scope) {
     if (declared >= 2 && kw_at(s, declared - 2) == Kw::friend_) return false;
     if (t > 0 && (tok_is(s, t - 1, Tok::Tilde) || tok_is(s, t - 1, Tok::Period) || tok_is(s, t - 1, Tok::Arrow) || kw_at(s, t - 1) == Kw::template_)) return false;
     for (; scope != 0; scope = p->scopes.data[scope].parent) {
-        if (p->scopes.data[scope].flags & kScopeTemplated) return false;
+        // (In a class template its own name stands for it, and names of a dependent base may be found.)
+        if ((p->scopes.data[scope].flags & kScopeTemplated) && p->scopes.data[scope].kind == ScopeKind::Class) return false;
         if (p->scopes.data[scope].kind == ScopeKind::Class && may_be_class_name(s, p->scopes.data[scope].owner, word.ident, 0)) return false;
     }
     return true;
@@ -1135,12 +1144,29 @@ bool plainly_right(Sema* s, const Decl& d, const DeclSyntax& x, const Specifiers
     return true;
 }
 
+// "TA::g(1);" and "sizeof(TA)" in a function's body, of a class template TA: by the tokens, so that a template which
+// nothing instantiates is looked at too.
+static void check_body_names_templates(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    const u32 open = p->nodes.data[d.init].tok;
+    if (open >= p->toks.count || !tok_is(s, open, Tok::LBrace)) return;
+    const u32 end = skip_group(s, open, p->toks.count);
+    for (u32 t = open + 1; t + 1 < end; ++t) {
+        const bool qualifies = tok_is(s, t + 1, Tok::ColonColon);
+        if (!qualifies && !(tok_is(s, t + 1, Tok::RParen) && t >= 2 && tok_is(s, t - 1, Tok::LParen) && kw_at(s, t - 2) == Kw::sizeof_)) continue;
+        if (t >= p->tok_ref.count || p->tok_ref.data[t] == 0 || p->decls.data[p->tok_ref.data[t]].kind != DeclKind::ClassTemplate) continue;
+        if (is_bare_template_name(s, t, d.scope, qualifies)) sema_report(s, t, DiagSeverity::Error, DiagCode::TemplateArgumentsNeeded);
+    }
+}
+
 // "TA* p;", "void f(TA x);", "TA f();", "typedef TA T;": where nothing can deduce a class template's arguments
 // they are written. (A variable with an initializer, or one that stands alone, may have them deduced.)
 static void check_template_without_arguments(Sema* s, u32 decl, const DeclSyntax& x) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (p->lang_c || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda))) return;
+    // (A function template's own locals are looked at, though nothing may instantiate it.)
+    if (p->lang_c || (d.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda)) || ((d.flags & kDeclTemplated) && !(d.flags & kDeclLocal))) return;
     // (A member defined outside its class is in the class's scope, which is not looked into here.)
     if (d.tok > 0 && tok_is(s, d.tok - 1, Tok::ColonColon)) return;
     if (d.kind == DeclKind::Param && d.parent != 0 && p->decls.data[d.parent].tok > 0 && tok_is(s, p->decls.data[d.parent].tok - 1, Tok::ColonColon)) return;
@@ -1149,7 +1175,12 @@ static void check_template_without_arguments(Sema* s, u32 decl, const DeclSyntax
         if (tok_is(s, t, Tok::Less) || tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LBrace)) ++depth;
         else if ((tok_is(s, t, Tok::Greater) || tok_is(s, t, Tok::RParen) || tok_is(s, t, Tok::RBrace)) && depth != 0) --depth;
         else if (tok_is(s, t, Tok::GreaterGreater)) depth = depth > 2 ? depth - 2 : 0;
-        if (depth != 0 || !is_bare_template_name(s, t, d.scope)) continue;
+        if (!is_bare_template_name(s, t, d.scope)) continue;
+        if (depth != 0) {
+            // ("TArray<TSet*>": a template argument or a parameter that is a pointer or a reference is a type, which the name alone is not.)
+            if (tok_is(s, t + 1, Tok::Star) || tok_is(s, t + 1, Tok::Amp) || tok_is(s, t + 1, Tok::AmpAmp)) return sema_report(s, t, DiagSeverity::Error, DiagCode::TemplateArgumentsNeeded);
+            continue;
+        }
         // (A variable's may be deduced, unless what is declared is a pointer or a reference.)
         if (d.kind == DeclKind::Var && !tok_is(s, t + 1, Tok::Star) && !tok_is(s, t + 1, Tok::Amp) && !tok_is(s, t + 1, Tok::AmpAmp)) return;
         // (A static member may have them deduced from its initializer.)
@@ -1226,6 +1257,7 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     const Decl d = p->decls.data[decl];
     if (!p->lang_c) check_defined_again(s, decl);
     if (d.flags & (kDeclHidden | kDeclLambda)) return;
+    if ((d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate) && d.init != 0 && !p->lang_c) check_body_names_templates(s, decl);
     if (d.kind == DeclKind::Class) {
         if (p->lang_c) return;
         // ("template <class T> struct A<T*> {};" where no template A is declared.)
@@ -1285,6 +1317,20 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
 }
 
 }  // namespace
+
+void check_name_qualified_by_template(Sema* s, u32 first, u32 last, u32 scope) {
+    for (u32 t = first; t < last; ++t) {
+        if (is_bare_template_name(s, t, scope, true)) return sema_report(s, t, DiagSeverity::Error, DiagCode::TemplateArgumentsNeeded);
+    }
+}
+
+void check_type_names_template(Sema* s, u32 first, u32 end, u32 scope) {
+    for (u32 t = first; t < end; ++t) {
+        if (tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::Less)) return;  // ("sizeof(decltype(...))", "sizeof(A<int>)")
+        if (is_bare_template_name(s, t, scope)) return sema_report(s, t, DiagSeverity::Error, DiagCode::TemplateArgumentsNeeded);
+    }
+}
+
 
 // The member `fn` of a class template, one of Sema::virtual_asked, in the class's instance `inst`.
 void check_instance_override(Sema* s, u32 fn, u32 inst) {

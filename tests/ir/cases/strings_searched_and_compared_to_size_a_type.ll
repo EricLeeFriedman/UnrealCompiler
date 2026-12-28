@@ -37,25 +37,20 @@ L0:
   %v40 = alloca ptr, align 8
   %v41 = alloca i32, align 4
   %v42 = alloca [2 x i8], align 1
-  store ptr @.str.0, ptr %v38, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v39, ptr align 8 @.const.0, i64 8, i1 false)
-  %t0 = load ptr, ptr %v38, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 32
-  %t2 = sext i32 2 to i64
-  %t3 = sub i64 0, %t2
-  %t4 = getelementptr inbounds i8, ptr %t1, i64 %t3
-  store ptr %t4, ptr %v40, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v38, ptr align 8 @.const.0, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v39, ptr align 8 @.const.1, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v40, ptr align 8 @.const.2, i64 8, i1 false)
   call void @llvm.memset.p0.i64(ptr align 1 %v42, i8 0, i64 2, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 16, i1 false)
   store ptr %v42, ptr %m0, align 8
-  %t5 = getelementptr inbounds i8, ptr %m0, i64 8
-  store i32 0, ptr %t5, align 4
-  %t6 = load ptr, ptr %v40, align 8
-  %t7 = load ptr, ptr %v39, align 8
-  %t8 = call i32 @"?run@Normalizer@@QEAAHPEBD0@Z"(ptr %m0, ptr %t7, ptr %t6)
+  %t0 = getelementptr inbounds i8, ptr %m0, i64 8
+  store i32 0, ptr %t0, align 4
+  %t1 = load ptr, ptr %v40, align 8
+  %t2 = load ptr, ptr %v39, align 8
+  %t3 = call i32 @"?run@Normalizer@@QEAAHPEBD0@Z"(ptr %m0, ptr %t2, ptr %t1)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m1, ptr align 1 %v42, i64 2, i1 false)
-  %t9 = load i16, ptr %m1, align 1
-  ret i16 %t9
+  %t4 = load i16, ptr %m1, align 1
+  ret i16 %t4
 }
 
 $"??$name@UW@@@@YA?A_PXZ" = comdat any
@@ -68,22 +63,17 @@ L0:
   %v40 = alloca ptr, align 8
   %v41 = alloca i32, align 4
   %v42 = getelementptr inbounds i8, ptr %ret, i64 0
-  store ptr @.str.1, ptr %v38, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v39, ptr align 8 @.const.1, i64 8, i1 false)
-  %t0 = load ptr, ptr %v38, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 42
-  %t2 = sext i32 2 to i64
-  %t3 = sub i64 0, %t2
-  %t4 = getelementptr inbounds i8, ptr %t1, i64 %t3
-  store ptr %t4, ptr %v40, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v38, ptr align 8 @.const.3, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v39, ptr align 8 @.const.4, i64 8, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v40, ptr align 8 @.const.5, i64 8, i1 false)
   call void @llvm.memset.p0.i64(ptr align 1 %v42, i8 0, i64 10, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 16, i1 false)
   store ptr %v42, ptr %m0, align 8
-  %t5 = getelementptr inbounds i8, ptr %m0, i64 8
-  store i32 0, ptr %t5, align 4
-  %t6 = load ptr, ptr %v40, align 8
-  %t7 = load ptr, ptr %v39, align 8
-  %t8 = call i32 @"?run@Normalizer@@QEAAHPEBD0@Z"(ptr %m0, ptr %t7, ptr %t6)
+  %t0 = getelementptr inbounds i8, ptr %m0, i64 8
+  store i32 0, ptr %t0, align 4
+  %t1 = load ptr, ptr %v40, align 8
+  %t2 = load ptr, ptr %v39, align 8
+  %t3 = call i32 @"?run@Normalizer@@QEAAHPEBD0@Z"(ptr %m0, ptr %t2, ptr %t1)
   ret void
 }
 
@@ -240,9 +230,17 @@ declare i32 @memcmp(ptr, ptr, i64)
 
 @.str.2 = private unnamed_addr constant [8 x i8] c"struct \00", align 1
 
-@.const.0 = private unnamed_addr constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.0, i64 29) }>, align 8
+@.const.0 = private unnamed_addr constant <{ ptr }> <{ ptr @.str.0 }>, align 8
 
-@.const.1 = private unnamed_addr constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.1, i64 29) }>, align 8
+@.const.1 = private unnamed_addr constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.0, i64 29) }>, align 8
+
+@.const.2 = private unnamed_addr constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.0, i64 30) }>, align 8
+
+@.const.3 = private unnamed_addr constant <{ ptr }> <{ ptr @.str.1 }>, align 8
+
+@.const.4 = private unnamed_addr constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.1, i64 29) }>, align 8
+
+@.const.5 = private unnamed_addr constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @.str.1, i64 40) }>, align 8
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

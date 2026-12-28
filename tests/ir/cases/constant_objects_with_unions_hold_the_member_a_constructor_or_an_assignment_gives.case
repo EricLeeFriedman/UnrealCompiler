@@ -1,0 +1,71 @@
+// A constant expression follows which member a union has: one that a constructor, an assignment, std::construct_at or a copy
+// gives, in unnamed unions inside each other too. (`compiling` says whether the compiler or the program computed each number.)
+inline void* operator new(unsigned long long, void* p) noexcept { return p; }
+namespace std {
+template <class T, class... A> constexpr T* construct_at(T* p, A&&... a) { return ::new (static_cast<void*>(p)) T(static_cast<A&&>(a)...); }
+template <class T> constexpr void destroy_at(T* p) { p->~T(); }
+}
+constexpr bool compiling() { return __builtin_is_constant_evaluated(); }
+constexpr int twice(int k) { return compiling() ? k * 2 : k; }
+constexpr int length(const char* s) { int n = 0; while (s[n]) ++n; return n; }
+namespace n0 {
+union Number {
+    int i; float f; double d;
+    constexpr Number(int k) : i(twice(k)) {}
+    constexpr Number(float k) : f(compiling() ? k : -k) {}
+    constexpr Number(double k) : d(compiling() ? k : -k) {}
+};
+constexpr Number a(3), b(1.5f), c(2.25);
+int run() { constexpr Number d(4), e(0.5); return a.i + (int)(b.f * 10) + (int)(c.d * 100) + d.i + (int)(e.d * 10); }
+}
+namespace n1 {
+struct Text {
+    union { char here[8]; const char* there; };
+    int size;
+    constexpr Text(const char* s) : here{}, size(length(s)) {
+        if (size < 8) { for (int i = 0; i < size; ++i) here[i] = s[i]; } else { there = s; }
+        size += twice(0) + (compiling() ? 100 : 0);
+    }
+    constexpr const char* get() const { return size % 100 < 8 ? here : there; }
+};
+constexpr Text a("hello"), b("a long string");
+int run() { constexpr Text c("hey"), d("something longer"); return a.size + b.size + c.size + d.size + a.get()[4] + b.get()[7] + c.get()[1] + d.get()[12]; }
+}
+namespace n2 {
+struct In { int k; union { union { int a; double b; }; char c; }; int z; constexpr In(double d) : k(1), b(compiling() ? d : -d), z(twice(3)) {} constexpr In(char d) : k(2), c(d), z(twice(4)) {} };
+struct Base { int q; union { char n; int v; }; constexpr Base(int x) : q(twice(1)), v(twice(x)) {} };
+struct Der : In, Base { int e; constexpr Der(int x) : In(x + 0.5), Base(x), e(twice(x)) {} };
+constexpr Der a(3);
+int run() { constexpr In b('x'); constexpr Der c(4); return (int)(a.b * 10) + a.z + a.q + a.v + a.e + b.c + b.z + (int)(c.b * 10) + c.v; }
+}
+namespace n3 {
+struct Pair { int v, w; constexpr Pair(int x) : v(x), w(twice(x)) {} constexpr Pair(const Pair& o) : v(o.v), w(o.w) {} constexpr Pair& operator=(const Pair& o) { v = o.v; w = o.w + 1; return *this; } constexpr ~Pair() {} };
+template <class T> struct Maybe {
+    union { char no; T val; };
+    bool has;
+    constexpr Maybe() : no(), has(false) {}
+    constexpr explicit Maybe(int, const T& t) : val(t), has(true) {}
+    constexpr Maybe(const Maybe& o) : no(), has(false) { if (o.has) { std::construct_at(&val, o.val); has = true; } }
+    constexpr Maybe& operator=(const Maybe& o) { if (has && o.has) val = o.val; else if (o.has) { std::construct_at(__builtin_addressof(val), o.val); has = true; } else reset(); return *this; }
+    constexpr void reset() { if (has) { std::destroy_at(&val); has = false; no = 0; } }
+    constexpr ~Maybe() { if (has) val.~T(); }
+};
+constexpr int steps(int k) { Maybe<Pair> a(0, k), b, c(a); b = c; int r = b.val.w; b = a; r = r * 10 + b.val.w; b.reset(); r = r * 10 + b.has; b = a; return r * 10 + b.val.v; }
+int run() { constexpr int a = steps(3); return a * 3 + steps(3); }
+}
+namespace n4 {
+union W { int i; struct P { short a; char b; } p; long long l; };
+constexpr int steps(int k) {
+    W w{k}; int r = w.i; w.l = 5; r = r * 10 + (int)w.l; w.p = W::P{1, 2}; r = r * 10 + w.p.a + w.p.b; w.i = 7; W c = w; r = r * 10 + c.i; c.p.a = 3; r = r * 10 + c.p.a;
+    W arr[2] = {{.l = 4}, {.p = {5, 6}}}; r = r * 10 + (int)arr[0].l + arr[1].p.b; arr[0] = arr[1]; return r * 10 + arr[0].p.a + twice(1);
+}
+constexpr W a{.l = 1ll << 40}, b{.p = {1, 2}}, c{};
+int run() { constexpr int d = steps(1); return d + (int)(a.l >> 35) + b.p.a + b.p.b + c.i; }
+}
+namespace n5 {
+constexpr int numbers(int k) { union U { int a[3]; double d; } u{.d = 2}; u.a[0] = 1; u.a[1] = 2; u.a[2] = twice(k); int s = 0; for (int x : u.a) s = s * 10 + x; return s; }
+constexpr int inside(int k) { struct N { union { struct { int a, b; } p; struct { long long z; } q; }; } n{.q = {7}}; int r = (int)n.q.z; n.p.a = 3; n.p.b = twice(k); return r * 100 + n.p.a * 10 + n.p.b; }
+constexpr bool same() { union U { int i; long long l; } u{1}; return (void*)&u.l == (void*)&u.i; }
+int run() { constexpr int a = numbers(4), b = inside(3); constexpr bool c = same(); return a + b * 2 + c; }
+}
+int run() { return n0::run() + n1::run() * 3 + n2::run() * 5 + n3::run() * 7 + n4::run() * 11 + n5::run() * 13; }

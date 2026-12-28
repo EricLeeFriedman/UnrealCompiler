@@ -11710,18 +11710,6 @@ static void check_instantiated_member(Sema* s, u32 decl) {
         s->through_virtual = false;
         if (in_base != Found::No) return;
     }
-    // ("template void D::f(int);" of a base's f is that one's.)
-    const BaseSpec* bases = nullptr;
-    u32 base_count = 0;
-    if (!class_bases(s, def, env, &bases, &base_count, &why)) return;
-    for (u32 i = 0; i < base_count; ++i) {
-        const BaseSpec base = bases[i];
-        u32 member = 0;
-        u32 member_inst = 0;
-        const Found in_base = lookup_in_class(s, base.decl, base.inst, d.name, &member, &member_inst, &why, 1);
-        s->through_virtual = false;
-        if (in_base != Found::No) return;
-    }
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);
 }
 

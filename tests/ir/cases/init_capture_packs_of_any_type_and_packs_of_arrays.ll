@@ -95,44 +95,44 @@ L0:
   %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t6, i32 %t5)
   %t8 = call i32 @"??$by_call@$$V@@YAHXZ"()
   %t9 = call ptr @"??0Told@@QEAA@H@Z"(ptr %m0, i32 8)
-  %t10 = call i32 @"??$by_call@AEAY02$$CBDUTold@@AEAH@@YAHAEAY02$$CBD$$QEAUTold@@AEAH@Z"(ptr @.str.3, ptr %m0, ptr %v135)
-  %t11 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t10, i32 %t8)
+  %t10 = call i32 @"??$by_call@AEAY02$$CBDUTold@@AEAH@@YAHAEAY02$$CBD$$QEAUTold@@AEAH@Z"(ptr @.str.1, ptr %m0, ptr %v135)
+  %t11 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t10, i32 %t8)
   call void @"??1Told@@QEAA@XZ"(ptr %m0)
   %t12 = call i32 @"??$by_value@$$V@@YAHXZ"()
   store double 0x4004000000000000, ptr %m1, align 8
   store i32 3, ptr %m2, align 4
-  %t13 = call i32 @"??$by_value@$$BY02DHN@@YAHAEAY02$$CBDAEBHAEBN@Z"(ptr @.str.5, ptr %m2, ptr %m1)
-  %t14 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 %t13, i32 %t12)
+  %t13 = call i32 @"??$by_value@$$BY02DHN@@YAHAEAY02$$CBDAEBHAEBN@Z"(ptr @.str.1, ptr %m2, ptr %m1)
+  %t14 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t13, i32 %t12)
   %t15 = call i32 @"??$inside@$$V@@YAHXZ"()
   store double 0x4004000000000000, ptr %m3, align 8
   store i32 1, ptr %m4, align 4
-  %t16 = call i32 @"??$inside@H$$BY01DN@@YAHAEBHAEAY01$$CBDAEBN@Z"(ptr %m4, ptr @.str.7, ptr %m3)
-  %t17 = call i32 (ptr, ...) @"printf"(ptr @.str.8, i32 %t16, i32 %t15)
+  %t16 = call i32 @"??$inside@H$$BY01DN@@YAHAEBHAEAY01$$CBDAEBN@Z"(ptr %m4, ptr @.str.3, ptr %m3)
+  %t17 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t16, i32 %t15)
   %t18 = call i32 @"??$beside@$$V@@YAHXZ"()
-  %t19 = call i32 @"??$beside@$$BY01$$CBD$$A6AHXZ@@YAHAEAY01$$CBDA6AHXZ@Z"(ptr @.str.9, ptr @"?nine@@YAHXZ")
+  %t19 = call i32 @"??$beside@$$BY01$$CBD$$A6AHXZ@@YAHAEAY01$$CBDA6AHXZ@Z"(ptr @.str.3, ptr @"?nine@@YAHXZ")
   %t20 = call i32 @"??$beside@UTold@@H@@YAHAEAUTold@@AEAH@Z"(ptr %v133, ptr %v135)
-  %t21 = call i32 (ptr, ...) @"printf"(ptr @.str.10, i32 %t20, i32 %t19, i32 %t18)
+  %t21 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t20, i32 %t19, i32 %t18)
   %t22 = call i32 @"??$copied@$$V@@YAHXZ"()
   %t23 = call i32 @"??$copied@HN@@YAHHN@Z"(i32 1, double 0x4004000000000000)
-  %t24 = call i32 (ptr, ...) @"printf"(ptr @.str.11, i32 %t23, i32 %t22)
+  %t24 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t23, i32 %t22)
   %t25 = call i32 @"??$away@$$V@@YAHXZ"()
   store double 0x4004000000000000, ptr %m5, align 8
   store i32 1, ptr %m6, align 4
-  %t26 = call i32 @"??$away@H$$BY01DN@@YAHAEBHAEAY01$$CBDAEBN@Z"(ptr %m6, ptr @.str.12, ptr %m5)
-  %t27 = call i32 (ptr, ...) @"printf"(ptr @.str.13, i32 %t26, i32 %t25)
+  %t26 = call i32 @"??$away@H$$BY01DN@@YAHAEBHAEAY01$$CBDAEBN@Z"(ptr %m6, ptr @.str.3, ptr %m5)
+  %t27 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t26, i32 %t25)
   %t28 = sext i32 1 to i64
   %t29 = mul i64 %t28, 4
   %t30 = getelementptr inbounds i8, ptr %v137, i64 %t29
   %t31 = call i32 @"??$adjusted@$$BY03DHH@@YAHAEAY03DAEAH1@Z"(ptr %v138, ptr %v135, ptr %t30)
   %t32 = call i32 @"??$arrays@NH$01$02@@YAHAEAY01$$CBNAEAY02$$CBH@Z"(ptr %v136, ptr %v137)
-  %t33 = call i32 (ptr, ...) @"printf"(ptr @.str.14, i32 %t32, i32 %t31)
+  %t33 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t32, i32 %t31)
   %t34 = call i32 @"??$counted@$0A@@@YAHXZ"()
   %t35 = call i32 @"??$counted@$03@@YAHXZ"()
-  %t36 = call i32 (ptr, ...) @"printf"(ptr @.str.15, i32 %t35, i32 %t34)
+  %t36 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t35, i32 %t34)
   store double 0x4004000000000000, ptr %m7, align 8
   store i32 1, ptr %m8, align 4
-  %t37 = call i32 @"??$listed@HN$$BY01D@@YAHAEBHAEBNAEAY01$$CBD@Z"(ptr %m8, ptr %m7, ptr @.str.16)
-  %t38 = call i32 (ptr, ...) @"printf"(ptr @.str.17, i32 %t37)
+  %t37 = call i32 @"??$listed@HN$$BY01D@@YAHAEBHAEBNAEAY01$$CBD@Z"(ptr %m8, ptr %m7, ptr @.str.3)
+  %t38 = call i32 (ptr, ...) @"printf"(ptr @.str.5, i32 %t37)
   call void @"??1Told@@QEAA@XZ"(ptr %v134)
   call void @"??1Told@@QEAA@XZ"(ptr %v133)
   ret i32 0
@@ -150,7 +150,7 @@ L0:
   store i32 %t2, ptr %t1, align 4
   %t3 = load ptr, ptr %this.addr, align 8
   %t4 = load i32, ptr %t3, align 4
-  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.18, i32 %t4)
+  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 %t4)
   %t6 = load ptr, ptr %this.addr, align 8
   ret ptr %t6
 }
@@ -321,7 +321,7 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = call i32 (ptr, ...) @"printf"(ptr @.str.19, i32 %t1)
+  %t2 = call i32 (ptr, ...) @"printf"(ptr @.str.7, i32 %t1)
   br label %L1
 L1:
   %t3 = load ptr, ptr %this.addr, align 8
@@ -699,14 +699,14 @@ L0:
   %m0 = alloca [32 x i8], align 8
   %v140 = alloca ptr, align 8
   %v141 = alloca ptr, align 8
-  %v236 = alloca i32, align 4
-  %v237 = alloca i32, align 4
+  %v396 = alloca i32, align 4
+  %v397 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v140, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c1, ptr %v141, align 8
-  store i32 %a0, ptr %v236, align 4
-  store i32 %a1, ptr %v237, align 4
+  store i32 %a0, ptr %v396, align 4
+  store i32 %a1, ptr %v397, align 4
   %t0 = load ptr, ptr %v140, align 8
   %t1 = load ptr, ptr %t0, align 8
   store ptr %t1, ptr %m0, align 8
@@ -715,12 +715,12 @@ L0:
   %t4 = load ptr, ptr %t3, align 8
   store ptr %t4, ptr %t2, align 8
   %t5 = getelementptr inbounds i8, ptr %m0, i64 16
-  %t6 = load i32, ptr %v236, align 4
+  %t6 = load i32, ptr %v396, align 4
   %t7 = sitofp i32 %t6 to double
   %t8 = fadd double %t7, 0x3FE0000000000000
   store double %t8, ptr %t5, align 8
   %t9 = getelementptr inbounds i8, ptr %m0, i64 24
-  %t10 = load i32, ptr %v237, align 4
+  %t10 = load i32, ptr %v397, align 4
   %t11 = sitofp i32 %t10 to double
   %t12 = fadd double %t11, 0x3FE0000000000000
   store double %t12, ptr %t9, align 8
@@ -830,14 +830,14 @@ L0:
   %m0 = alloca [24 x i8], align 8
   %v140 = alloca ptr, align 8
   %v141 = alloca ptr, align 8
-  %v236 = alloca i32, align 4
-  %v237 = alloca i32, align 4
+  %v396 = alloca i32, align 4
+  %v397 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v140, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 4
   store ptr %c1, ptr %v141, align 8
-  store i32 %a0, ptr %v236, align 4
-  store i32 %a1, ptr %v237, align 4
+  store i32 %a0, ptr %v396, align 4
+  store i32 %a1, ptr %v397, align 4
   %t0 = load ptr, ptr %v140, align 8
   %t1 = call ptr @"??0Told@@QEAA@AEBU0@@Z"(ptr %m0, ptr %t0)
   %t2 = getelementptr inbounds i8, ptr %m0, i64 4
@@ -845,12 +845,12 @@ L0:
   %t4 = load i32, ptr %t3, align 4
   store i32 %t4, ptr %t2, align 4
   %t5 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t6 = load i32, ptr %v236, align 4
+  %t6 = load i32, ptr %v396, align 4
   %t7 = sitofp i32 %t6 to double
   %t8 = fadd double %t7, 0x3FE0000000000000
   store double %t8, ptr %t5, align 8
   %t9 = getelementptr inbounds i8, ptr %m0, i64 16
-  %t10 = load i32, ptr %v237, align 4
+  %t10 = load i32, ptr %v397, align 4
   %t11 = sitofp i32 %t10 to double
   %t12 = fadd double %t11, 0x3FE0000000000000
   store double %t12, ptr %t9, align 8
@@ -1144,16 +1144,16 @@ L0:
   %v140 = alloca ptr, align 8
   %v141 = alloca ptr, align 8
   %v142 = alloca ptr, align 8
-  %v236 = alloca i32, align 4
-  %v237 = alloca i32, align 4
+  %v396 = alloca i32, align 4
+  %v397 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v140, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c1, ptr %v141, align 8
   %c2 = getelementptr inbounds i8, ptr %closure, i64 16
   store ptr %c2, ptr %v142, align 8
-  store i32 %a0, ptr %v236, align 4
-  store i32 %a1, ptr %v237, align 4
+  store i32 %a0, ptr %v396, align 4
+  store i32 %a1, ptr %v397, align 4
   %t0 = load ptr, ptr %v140, align 8
   %t1 = load double, ptr %t0, align 8
   store double %t1, ptr %m0, align 8
@@ -1166,10 +1166,10 @@ L0:
   %t7 = load double, ptr %t6, align 8
   store double %t7, ptr %t5, align 8
   %t8 = getelementptr inbounds i8, ptr %m0, i64 24
-  %t9 = load i32, ptr %v236, align 4
+  %t9 = load i32, ptr %v396, align 4
   store i32 %t9, ptr %t8, align 4
   %t10 = getelementptr inbounds i8, ptr %m0, i64 28
-  %t11 = load i32, ptr %v237, align 4
+  %t11 = load i32, ptr %v397, align 4
   store i32 %t11, ptr %t10, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %m0, i64 32, i1 false)
   ret void
@@ -1501,7 +1501,7 @@ L0:
   call void @"??1Told@@QEAA@XZ"(ptr %m2)
   call void @"??1Told@@QEAA@XZ"(ptr %m1)
   call void @"??1Told@@QEAA@XZ"(ptr %m0)
-  %t17 = call i32 (ptr, ...) @"printf"(ptr @.str.20)
+  %t17 = call i32 (ptr, ...) @"printf"(ptr @.str.8)
   %t18 = mul i64 3, 4
   %t19 = getelementptr inbounds i8, ptr %v131, i64 %t18
   %t20 = load i32, ptr %t19, align 4
@@ -1524,7 +1524,7 @@ L0:
   store i32 %t4, ptr %t1, align 4
   %t5 = load ptr, ptr %this.addr, align 8
   %t6 = load i32, ptr %t5, align 4
-  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.21, i32 %t6)
+  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.9, i32 %t6)
   %t8 = load ptr, ptr %this.addr, align 8
   ret ptr %t8
 }
@@ -1545,7 +1545,7 @@ L0:
   store i32 %t4, ptr %t1, align 4
   %t5 = load ptr, ptr %this.addr, align 8
   %t6 = load i32, ptr %t5, align 4
-  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.22, i32 %t6)
+  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.10, i32 %t6)
   %t8 = load ptr, ptr %this.addr, align 8
   ret ptr %t8
 }
@@ -1588,45 +1588,21 @@ $"??$give@AEAH@@YAAEAHAEAH@Z" = comdat any
 
 @.str.2 = private unnamed_addr constant [7 x i8] c"%d %d\0A\00", align 1
 
-@.str.3 = private unnamed_addr constant [3 x i8] c"yq\00", align 1
+@.str.3 = private unnamed_addr constant [2 x i8] c"a\00", align 1
 
-@.str.4 = private unnamed_addr constant [7 x i8] c"%d %d\0A\00", align 1
+@.str.4 = private unnamed_addr constant [10 x i8] c"%d %d %d\0A\00", align 1
 
-@.str.5 = private unnamed_addr constant [3 x i8] c"yq\00", align 1
+@.str.5 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
 
-@.str.6 = private unnamed_addr constant [7 x i8] c"%d %d\0A\00", align 1
+@.str.6 = private unnamed_addr constant [5 x i8] c"m%d \00", align 1
 
-@.str.7 = private unnamed_addr constant [2 x i8] c"a\00", align 1
+@.str.7 = private unnamed_addr constant [5 x i8] c"e%d \00", align 1
 
-@.str.8 = private unnamed_addr constant [7 x i8] c"%d %d\0A\00", align 1
+@.str.8 = private unnamed_addr constant [3 x i8] c"| \00", align 1
 
-@.str.9 = private unnamed_addr constant [2 x i8] c"a\00", align 1
+@.str.9 = private unnamed_addr constant [5 x i8] c"n%d \00", align 1
 
-@.str.10 = private unnamed_addr constant [10 x i8] c"%d %d %d\0A\00", align 1
-
-@.str.11 = private unnamed_addr constant [7 x i8] c"%d %d\0A\00", align 1
-
-@.str.12 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.13 = private unnamed_addr constant [7 x i8] c"%d %d\0A\00", align 1
-
-@.str.14 = private unnamed_addr constant [7 x i8] c"%d %d\0A\00", align 1
-
-@.str.15 = private unnamed_addr constant [7 x i8] c"%d %d\0A\00", align 1
-
-@.str.16 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.17 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.18 = private unnamed_addr constant [5 x i8] c"m%d \00", align 1
-
-@.str.19 = private unnamed_addr constant [5 x i8] c"e%d \00", align 1
-
-@.str.20 = private unnamed_addr constant [3 x i8] c"| \00", align 1
-
-@.str.21 = private unnamed_addr constant [5 x i8] c"n%d \00", align 1
-
-@.str.22 = private unnamed_addr constant [5 x i8] c"c%d \00", align 1
+@.str.10 = private unnamed_addr constant [5 x i8] c"c%d \00", align 1
 
 define internal i32 @"lambda.40.invoke"(ptr %a0, i32 %a1, i32 %a2) {
 L0:

@@ -41,11 +41,11 @@ L0:
   %t8 = call i32 @"?values@@YAHXZ"()
   %t9 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t8)
   %t10 = call i32 @"?refs@@YAHXZ"()
-  %t11 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t10)
+  %t11 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t10)
   %t12 = call i32 @"?bound@@YAHXZ"()
-  %t13 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t12)
+  %t13 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t12)
   %t14 = call i32 @"?loops@@YAHXZ"()
-  %t15 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t14)
+  %t15 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t14)
   call void @llvm.memset.p0.i64(ptr align 4 %v159, i8 0, i64 8, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 %v159, i8 0, i64 4, i1 false)
   store i32 7, ptr %v159, align 4
@@ -71,7 +71,7 @@ L2:
   store i32 %t24, ptr %t22, align 4
   %t25 = load ptr, ptr %v161, align 8
   %t26 = load i32, ptr %t25, align 4
-  %t27 = call i32 (ptr, ...) @"printf"(ptr @.str.5, i32 %t26)
+  %t27 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t26)
   br label %L3
 L3:
   %t28 = load ptr, ptr %m0, align 8
@@ -111,7 +111,7 @@ L6:
   %t48 = load i32, ptr %t47, align 4
   %t49 = load ptr, ptr %v164, align 8
   %t50 = load i32, ptr %t49, align 4
-  %t51 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 %t50, i32 %t48)
+  %t51 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t50, i32 %t48)
   %t52 = getelementptr inbounds i8, ptr %v163, i64 4
   call void @"??1S@@QEAA@XZ"(ptr %t52)
   call void @"??1S@@QEAA@XZ"(ptr %v163)
@@ -190,7 +190,7 @@ L14:
   %t92 = mul i64 %t91, 4
   %t93 = getelementptr inbounds i8, ptr %t90, i64 %t92
   %t94 = load i32, ptr %t93, align 4
-  %t95 = call i32 (ptr, ...) @"printf"(ptr @.str.7, i32 %t94, i32 %t87, i32 %t85)
+  %t95 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t94, i32 %t87, i32 %t85)
   %t96 = getelementptr inbounds i8, ptr %v162, i64 8
   %t97 = getelementptr inbounds i8, ptr %t96, i64 4
   call void @"??1S@@QEAA@XZ"(ptr %t97)
@@ -706,7 +706,7 @@ L0:
   br i1 %t1, label %L1, label %L2
 L1:
   %t2 = load i32, ptr %v23, align 4
-  %t3 = call i32 (ptr, ...) @"printf"(ptr @.str.8, i32 %t2)
+  %t3 = call i32 (ptr, ...) @"printf"(ptr @.str.5, i32 %t2)
   br label %L2
 L2:
   ret void
@@ -735,19 +735,13 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @.str.1 = private unnamed_addr constant [4 x i8] c"%d|\00", align 1
 
-@.str.2 = private unnamed_addr constant [4 x i8] c"%d|\00", align 1
+@.str.2 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
 
-@.str.3 = private unnamed_addr constant [4 x i8] c"%d|\00", align 1
+@.str.3 = private unnamed_addr constant [7 x i8] c"%d %d \00", align 1
 
-@.str.4 = private unnamed_addr constant [4 x i8] c"%d|\00", align 1
+@.str.4 = private unnamed_addr constant [10 x i8] c"%d %d %d\0A\00", align 1
 
-@.str.5 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
-
-@.str.6 = private unnamed_addr constant [7 x i8] c"%d %d \00", align 1
-
-@.str.7 = private unnamed_addr constant [10 x i8] c"%d %d %d\0A\00", align 1
-
-@.str.8 = private unnamed_addr constant [4 x i8] c"%d.\00", align 1
+@.str.5 = private unnamed_addr constant [4 x i8] c"%d.\00", align 1
 
 @"static.166.0" = internal global ptr null, align 8
 

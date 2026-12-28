@@ -52,24 +52,24 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m8, ptr align 8 %m6, i64 16, i1 false)
   %t14 = call ptr @"??0Pairs@@QEAA@V?$initializer_list@UPair@@@std@@@Z"(ptr %v57, ptr %m8)
   call void @llvm.memset.p0.i64(ptr align 4 %v58, i8 0, i64 4, i1 false)
-  %t15 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m10, ptr @.str.3)
+  %t15 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m10, ptr @.str.0)
   %t16 = getelementptr inbounds i8, ptr %m10, i64 8
-  %t17 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t16, ptr @.str.4)
+  %t17 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t16, ptr @.str.1)
   store ptr %m10, ptr %m9, align 8
   %t18 = getelementptr inbounds i8, ptr %m9, i64 8
   store i64 2, ptr %t18, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m11, ptr align 8 %m9, i64 16, i1 false)
   %t19 = call ptr @"??0Arr@@QEAA@V?$initializer_list@UStr@@@std@@@Z"(ptr %v58, ptr %m11)
   call void @llvm.memset.p0.i64(ptr align 4 %v59, i8 0, i64 4, i1 false)
-  %t20 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m13, ptr @.str.5)
+  %t20 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m13, ptr @.str.0)
   %t21 = getelementptr inbounds i8, ptr %m13, i64 8
-  %t22 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t21, ptr @.str.6)
+  %t22 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t21, ptr @.str.1)
   %t23 = getelementptr inbounds i8, ptr %m13, i64 16
-  %t24 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t23, ptr @.str.7)
+  %t24 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t23, ptr @.str.2)
   %t25 = getelementptr inbounds i8, ptr %m13, i64 24
-  %t26 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t25, ptr @.str.8)
+  %t26 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t25, ptr @.str.3)
   %t27 = getelementptr inbounds i8, ptr %m13, i64 32
-  %t28 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t27, ptr @.str.9)
+  %t28 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t27, ptr @.str.4)
   store ptr %m13, ptr %m12, align 8
   %t29 = getelementptr inbounds i8, ptr %m12, i64 8
   store i64 5, ptr %t29, align 8
@@ -223,19 +223,9 @@ $"?size@?$initializer_list@UPair@@@std@@QEBA_KXZ" = comdat any
 
 @.str.2 = private unnamed_addr constant [6 x i8] c"Three\00", align 1
 
-@.str.3 = private unnamed_addr constant [4 x i8] c"One\00", align 1
+@.str.3 = private unnamed_addr constant [5 x i8] c"Four\00", align 1
 
-@.str.4 = private unnamed_addr constant [4 x i8] c"Two\00", align 1
-
-@.str.5 = private unnamed_addr constant [4 x i8] c"One\00", align 1
-
-@.str.6 = private unnamed_addr constant [4 x i8] c"Two\00", align 1
-
-@.str.7 = private unnamed_addr constant [6 x i8] c"Three\00", align 1
-
-@.str.8 = private unnamed_addr constant [5 x i8] c"Four\00", align 1
-
-@.str.9 = private unnamed_addr constant [5 x i8] c"Five\00", align 1
+@.str.4 = private unnamed_addr constant [5 x i8] c"Five\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

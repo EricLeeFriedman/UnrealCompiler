@@ -77,13 +77,11 @@ $"?hash@@YAHPEBD@Z" = comdat any
 
 @.str.1 = private unnamed_addr constant [33 x i8] c"S<int *>::S() [T = int *, K = 2]\00", align 1
 
-@.str.2 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
-
-@.str.3 = private unnamed_addr constant [27 x i8] c"O::I<char>::I() [T = char]\00", align 1
+@.str.2 = private unnamed_addr constant [27 x i8] c"O::I<char>::I() [T = char]\00", align 1
 
 @.srcloc.0 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.0, ptr @.str.1, i32 5, i32 38 }
 
-@.srcloc.1 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.2, ptr @.str.3, i32 6, i32 38 }
+@.srcloc.1 = private unnamed_addr constant { ptr, ptr, i32, i32 } { ptr @.str.0, ptr @.str.2, i32 6, i32 38 }
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

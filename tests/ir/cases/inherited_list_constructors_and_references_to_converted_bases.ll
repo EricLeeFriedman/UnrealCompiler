@@ -1449,7 +1449,7 @@ L0:
 define internal i32 @"lambda.51"(ptr %closure) {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %t0 = call ptr @"??0H3@@QEAA@PEBDH@Z"(ptr %m0, ptr @.str.1, i32 1)
+  %t0 = call ptr @"??0H3@@QEAA@PEBDH@Z"(ptr %m0, ptr @.str.0, i32 1)
   %t1 = load i32, ptr %m0, align 4
   ret i32 %t1
 }
@@ -4332,7 +4332,7 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store double %a0, ptr %v112, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = call ptr @"??0H1@@QEAA@PEBD@Z"(ptr %t0, ptr @.str.2)
+  %t1 = call ptr @"??0H1@@QEAA@PEBD@Z"(ptr %t0, ptr @.str.1)
   %t2 = load ptr, ptr %this.addr, align 8
   %t3 = load ptr, ptr %this.addr, align 8
   store i32 13, ptr %t3, align 4
@@ -4352,7 +4352,7 @@ L0:
   store i8 %t0, ptr %v116, align 1
   store i8 %a1, ptr %v117, align 1
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = call ptr @"??0H1@@QEAA@PEBD@Z"(ptr %t1, ptr @.str.3)
+  %t2 = call ptr @"??0H1@@QEAA@PEBD@Z"(ptr %t1, ptr @.str.1)
   %t3 = load ptr, ptr %this.addr, align 8
   %t4 = load ptr, ptr %this.addr, align 8
   store i32 15, ptr %t4, align 4
@@ -5319,11 +5319,7 @@ declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"a\00", align 1
 
-@.str.1 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.2 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.3 = private unnamed_addr constant [2 x i8] c"x\00", align 1
+@.str.1 = private unnamed_addr constant [2 x i8] c"x\00", align 1
 
 @"static.435.0" = internal global ptr null, align 8
 

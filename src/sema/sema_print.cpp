@@ -1245,8 +1245,8 @@ void put_type_inner(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
 
 // ---- cl.exe's names -------------------------------------------------------------------------
 //
-// __FUNCSIG__ as cl.exe writes it (tools/funcsig/funcsig.cpp is what it was read from):
-// "struct N::T &__cdecl N::T::operator +=(const struct N::T &)". Two styles of a type: in a
+// A function's name in __FUNCTION__ as cl.exe writes it (tools/funcsig/funcsig.cpp is what it was read from):
+// "N::W<struct N::T>::operator +=". Two styles of a type: in a
 // parameter or a result, "const int *" and "void (__cdecl *)(int)"; among template arguments,
 // "const int*" and "void(__cdecl *)(int)". Nothing for what is not followed (false).
 
@@ -1724,23 +1724,18 @@ void sema_print_type(Sema* s, QualType t, Arena* out) {
     temp_end(temp);
 }
 
-// __FUNCSIG__ of function `fn` in instance `inst` (0: no template's), as cl.exe writes it.
+// __FUNCTION__ in function `fn` of instance `inst` (0: no template's), as cl.exe writes it.
 // Empty for a function this does not follow: a lambda's, one declared in a function, a member of
 // a class template's partial specialization.
-static Str cl_function_text(Sema* s, u32 fn, u32 inst, bool name_only, Arena* arena) {
+Str cl_function_full_name(Sema* s, u32 fn, u32 inst, Arena* arena) {
     const Parser* p = s->p;
     if (fn == 0) return Str{};
     const Decl& d = p->decls.data[fn];
     if (d.kind != DeclKind::Function || d.name == 0 || (d.flags & (kDeclLambda | kDeclLocal))) return Str{};
     QualType type = decl_type(s, fn, inst);
-    Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     if (ft.kind != TypeKind::Function) return Str{};
-    // (The parameters as declared, where the type has them so: "const int *const " keeps the
-    // parameter's own const, which the canonical function type drops.)
-    const Type written = type_of(s, type);
-    if (written.kind == TypeKind::Function && written.c == ft.c) ft.b = written.b;
     Temp temp = temp_begin(&s->scratch);
-    Buf out = buf_new(s);
     Buf name = buf_new(s);
     bool ok = true;
     bool structor = d.name == kNameConstructor || d.name == kNameDestructor;
@@ -1811,52 +1806,10 @@ static Str cl_function_text(Sema* s, u32 fn, u32 inst, bool name_only, Arena* ar
     } else {
         put(&name, ident_text(s, d.name));
     }
-    if (ok && !name_only && own != nullptr && !conversion && !structor) ok = cl_args(s, &name, inst, s->targs.data + own->first_bind, own->bind_count, true, 0);
-    // The result, which a constructor, a destructor and a conversion have none of. A deduced
-    // one is written as declared, "auto" or "decltype(auto)"; a trailing one as its type.
-    if (ok && !name_only && !structor && !conversion) {
-        const DeclSyntax* sx = syntax_or_null(s, fn);
-        bool placeholder = false;
-        bool decltype_auto = false;
-        bool plain = true;  // "auto" with no cv-qualifier, constraint or declarator operator
-        bool trailing = false;
-        for (u32 t = sx != nullptr ? sx->spec_first : 0; sx != nullptr && t != 0 && t < sx->spec_end; ++t) {
-            Kw kw = kw_at(s, t);
-            placeholder = placeholder || kw == Kw::auto_;
-            decltype_auto = decltype_auto || kw == Kw::decltype_;
-            if (kw == Kw::const_ || kw == Kw::volatile_ || (kw == Kw::auto_ && t > sx->spec_first && tok_at(s, t - 1).kind == Tok::Identifier && kw_at(s, t - 1) == Kw::none))
-                plain = false;
-        }
-        for (u32 t = d.tok; sx != nullptr && placeholder && t + 1 < sx->decl_end; ++t) {
-            // (The arrow of "f() -> int", which follows the parameters or their qualifiers.)
-            Kw kw = kw_at(s, t);
-            trailing = trailing || ((tok_is(s, t, Tok::RParen) || tok_is(s, t, Tok::Amp) || tok_is(s, t, Tok::AmpAmp) || kw == Kw::const_ || kw == Kw::noexcept_) &&
-                                    tok_is(s, t + 1, Tok::Arrow));
-        }
-        for (u32 t = sx != nullptr ? sx->spec_end : 0; sx != nullptr && t != 0 && t < d.tok; ++t)
-            plain = plain && !(tok_is(s, t, Tok::Star) || tok_is(s, t, Tok::Amp) || tok_is(s, t, Tok::AmpAmp));
-        if (placeholder && !trailing) {
-            if (decltype_auto) put(&out, "decltype(auto) ");
-            else if (plain) put(&out, "auto ");
-            else ok = false;
-        } else {
-            ok = cl_type(s, &out, ft.a, Str{}, false, 0);
-            if (ok && out.len != 0 && out.data[out.len - 1] != '*' && out.data[out.len - 1] != '&') put(&out, " ");
-        }
-    }
-    if (!name_only) {
-        put(&out, cl_convention(ft.flags));
-        put(&out, " ");
-    }
-    put(&out, text_of(&name));
-    if (!name_only) {
-        ok = ok && cl_parameters(s, &out, ft, 0);
-        cl_function_qualifiers(&out, ft.flags);
-    }
     Str result = {};
-    ok = ok && out.len < out.cap;
-    u32 len = out.len;
-    const char* data = out.data;
+    ok = ok && name.len < name.cap;
+    u32 len = name.len;
+    const char* data = name.data;
     // (The text is on the scratch arena, which `arena` may be: then it is copied above what was
     // built, and all of it is the caller's to release.)
     if (ok) {
@@ -1867,10 +1820,6 @@ static Str cl_function_text(Sema* s, u32 fn, u32 inst, bool name_only, Arena* ar
     if (!ok || arena != &s->scratch) temp_end(temp);
     return result;
 }
-
-Str cl_function_signature(Sema* s, u32 fn, u32 inst, Arena* arena) { return cl_function_text(s, fn, inst, false, arena); }
-
-Str cl_function_full_name(Sema* s, u32 fn, u32 inst, Arena* arena) { return cl_function_text(s, fn, inst, true, arena); }
 
 u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap) {
     Temp temp = temp_begin(&s->scratch);

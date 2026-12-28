@@ -204,11 +204,11 @@ class PlanTest(unittest.TestCase):
     def test_analyze_says_what_goes_to_clang_cl(self):
         compiler = self.toolchain()
         good = {"kind": "compile", "program": str(compiler), "arguments": ["/c", "/Foa.obj", "--", "a.cpp"], "outputs": ["a.obj"]}
-        folder = {"kind": "compile", "program": str(compiler), "arguments": ["/c", "/Foout\\", "--", "b.cpp"], "outputs": ["out/b.obj"]}
-        result = jcc_build("analyze", self.write([good, folder]))
+        other = {"kind": "compile", "program": str(compiler), "arguments": ["/c", "/Foout/b.o", "--", "b.cpp"], "outputs": ["out/b.o"]}
+        result = jcc_build("analyze", self.write([good, other]))
         self.assertRan(result)
-        self.assertIn('1 of 2 compiles by our compiler go to clang-cl because of their arguments ("writes no /Fo<file>.obj"), '
-                      "the first of them action 1 (b.obj)", result.stdout)
+        self.assertIn('1 of 2 compiles by our compiler go to clang-cl because of their arguments ("names no .obj file with /Fo"), '
+                      "the first of them action 1 (b.o)", result.stdout)
 
     def test_the_plans_in_the_document(self):
         blocks = re.findall(r"```json\n(.*?)```", DOCUMENT.read_text(encoding="utf-8"), re.S)

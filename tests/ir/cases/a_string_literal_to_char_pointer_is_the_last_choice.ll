@@ -172,12 +172,12 @@ L0:
   %m2 = alloca [4 x i8], align 4
   %m3 = alloca [4 x i8], align 4
   %v70 = alloca i8, align 1
-  %t0 = icmp ne ptr @.str.1, null
+  %t0 = icmp ne ptr @.str.0, null
   %t1 = call i32 @"?to_bool@@YAH_N@Z"(i1 zeroext %t0)
   %t2 = icmp ne i32 %t1, 2
   br i1 %t2, label %L2, label %L1
 L1:
-  %t3 = icmp ne ptr @.str.2, null
+  %t3 = icmp ne ptr @.str.0, null
   %t4 = call i32 @"?to_bool@@YAH_N@Z"(i1 zeroext %t3)
   %t5 = icmp ne i32 %t4, 2
   br label %L2
@@ -185,7 +185,7 @@ L2:
   %t6 = phi i1 [ true, %L0 ], [ %t5, %L1 ]
   br i1 %t6, label %L4, label %L3
 L3:
-  %t7 = icmp ne ptr @.str.3, null
+  %t7 = icmp ne ptr @.str.1, null
   %t8 = call i32 @"?wide@@YAH_N@Z"(i1 zeroext %t7)
   %t9 = icmp ne i32 %t8, 2
   br label %L4
@@ -193,14 +193,14 @@ L4:
   %t10 = phi i1 [ true, %L2 ], [ %t9, %L3 ]
   br i1 %t10, label %L6, label %L5
 L5:
-  %t11 = call i32 (...) @"?variadic@@YAHZZ"(ptr @.str.4)
+  %t11 = call i32 (...) @"?variadic@@YAHZZ"(ptr @.str.0)
   %t12 = icmp ne i32 %t11, 2
   br label %L6
 L6:
   %t13 = phi i1 [ true, %L4 ], [ %t12, %L5 ]
   br i1 %t13, label %L8, label %L7
 L7:
-  %t14 = call ptr @"??0Const@@QEAA@PEBD@Z"(ptr %m0, ptr @.str.5)
+  %t14 = call ptr @"??0Const@@QEAA@PEBD@Z"(ptr %m0, ptr @.str.0)
   %t15 = load i8, ptr %m0, align 1
   %t16 = call i32 @"?to_class@@YAHUConst@@@Z"(i8 %t15)
   %t17 = icmp ne i32 %t16, 2
@@ -209,7 +209,7 @@ L8:
   %t18 = phi i1 [ true, %L6 ], [ %t17, %L7 ]
   br i1 %t18, label %L10, label %L9
 L9:
-  %t19 = call i32 @"?to_void@@YAHPEBX@Z"(ptr @.str.6)
+  %t19 = call i32 @"?to_void@@YAHPEBX@Z"(ptr @.str.0)
   %t20 = icmp ne i32 %t19, 2
   br label %L10
 L10:
@@ -218,12 +218,12 @@ L10:
 L11:
   ret i32 1
 L12:
-  %t22 = icmp ne ptr @.str.7, null
+  %t22 = icmp ne ptr @.str.0, null
   %t23 = call i32 @"?second@@YAH_NH@Z"(i1 zeroext %t22, i32 1)
   %t24 = icmp ne i32 %t23, 2
   br i1 %t24, label %L14, label %L13
 L13:
-  %t25 = icmp ne ptr @.str.8, null
+  %t25 = icmp ne ptr @.str.0, null
   %t26 = call i32 @"?reference@@YAH_N@Z"(i1 zeroext %t25)
   %t27 = icmp ne i32 %t26, 2
   br label %L14
@@ -231,14 +231,14 @@ L14:
   %t28 = phi i1 [ true, %L12 ], [ %t27, %L13 ]
   br i1 %t28, label %L16, label %L15
 L15:
-  %t29 = call i32 (...) @"?by_constructor@@YAHZZ"(ptr @.str.9)
+  %t29 = call i32 (...) @"?by_constructor@@YAHZZ"(ptr @.str.0)
   %t30 = icmp ne i32 %t29, 2
   br label %L16
 L16:
   %t31 = phi i1 [ true, %L14 ], [ %t30, %L15 ]
   br i1 %t31, label %L18, label %L17
 L17:
-  %t32 = call ptr @"??0Const@@QEAA@PEBD@Z"(ptr %m1, ptr @.str.10)
+  %t32 = call ptr @"??0Const@@QEAA@PEBD@Z"(ptr %m1, ptr @.str.0)
   %t33 = load i8, ptr %m1, align 1
   %t34 = call i32 @"?of_two@@YAHUConst@@@Z"(i8 %t33)
   %t35 = icmp ne i32 %t34, 2
@@ -247,7 +247,7 @@ L18:
   %t36 = phi i1 [ true, %L16 ], [ %t35, %L17 ]
   br i1 %t36, label %L20, label %L19
 L19:
-  %t37 = icmp ne ptr @.str.11, null
+  %t37 = icmp ne ptr @.str.0, null
   %t38 = call ptr @"??0Pair@@QEAA@_N@Z"(ptr %m2, i1 zeroext %t37)
   %t39 = load i32, ptr %m2, align 4
   %t40 = icmp ne i32 %t39, 2
@@ -258,12 +258,12 @@ L20:
 L21:
   ret i32 2
 L22:
-  %t42 = call i32 @"?alone@@YAHPEAD@Z"(ptr @.str.12)
+  %t42 = call i32 @"?alone@@YAHPEAD@Z"(ptr @.str.0)
   %t43 = sext i8 120 to i32
   %t44 = icmp ne i32 %t42, %t43
   br i1 %t44, label %L24, label %L23
 L23:
-  %t45 = call ptr @"??0Plain@@QEAA@PEAD@Z"(ptr %m3, ptr @.str.13)
+  %t45 = call ptr @"??0Plain@@QEAA@PEAD@Z"(ptr %m3, ptr @.str.0)
   %t46 = load i32, ptr %m3, align 4
   %t47 = call i32 @"?class_alone@@YAHUPlain@@@Z"(i32 %t46)
   %t48 = icmp ne i32 %t47, 1
@@ -279,7 +279,7 @@ L26:
   %t52 = phi i1 [ true, %L24 ], [ %t51, %L25 ]
   br i1 %t52, label %L28, label %L27
 L27:
-  %t53 = call i32 @"?to_bool@@YAHPEAD@Z"(ptr @.str.14)
+  %t53 = call i32 @"?to_bool@@YAHPEAD@Z"(ptr @.str.0)
   %t54 = icmp ne i32 %t53, 1
   br label %L28
 L28:
@@ -300,7 +300,7 @@ L31:
 L32:
   br label %L33
 L33:
-  %t61 = phi ptr [ @.str.15, %L31 ], [ @.str.16, %L32 ]
+  %t61 = phi ptr [ @.str.0, %L31 ], [ @.str.2, %L32 ]
   %t62 = icmp ne ptr %t61, null
   %t63 = call i32 @"?to_bool@@YAH_N@Z"(i1 zeroext %t62)
   %t64 = icmp eq i32 %t63, 2
@@ -369,35 +369,7 @@ L0:
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"x\00", align 1
 
-@.str.1 = private unnamed_addr constant [2 x i8] c"x\00", align 1
+@.str.1 = private unnamed_addr constant [2 x i16] [i16 120, i16 0], align 2
 
-@.str.2 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.3 = private unnamed_addr constant [2 x i16] [i16 120, i16 0], align 2
-
-@.str.4 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.5 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.6 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.7 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.8 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.9 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.10 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.11 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.12 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.13 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.14 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.15 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.16 = private unnamed_addr constant [2 x i8] c"y\00", align 1
+@.str.2 = private unnamed_addr constant [2 x i8] c"y\00", align 1
 

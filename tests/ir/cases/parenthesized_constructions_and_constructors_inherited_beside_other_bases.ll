@@ -44,7 +44,7 @@ define dso_local void @"?g2@@YA?AUN@@XZ"(ptr sret([4 x i8]) align 4 %ret) {
 L0:
   %m0 = alloca [16 x i8], align 8
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 16, i1 false)
-  store ptr @.str.1, ptr %m0, align 8
+  store ptr @.str.0, ptr %m0, align 8
   %t0 = getelementptr inbounds i8, ptr %m0, i64 8
   store i32 4, ptr %t0, align 4
   %t1 = call ptr @"??0N@@QEAA@UView@@@Z"(ptr %ret, ptr %m0)
@@ -58,7 +58,7 @@ L0:
   %m2 = alloca [4 x i8], align 4
   %v68 = alloca [4 x i8], align 4
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 16, i1 false)
-  store ptr @.str.2, ptr %m0, align 8
+  store ptr @.str.1, ptr %m0, align 8
   %t0 = getelementptr inbounds i8, ptr %m0, i64 8
   store i32 6, ptr %t0, align 4
   %t1 = call ptr @"??0N@@QEAA@UView@@@Z"(ptr %v68, ptr %m0)
@@ -185,9 +185,7 @@ $"??0Mixin@@QEAA@H@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"a\00", align 1
 
-@.str.1 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.2 = private unnamed_addr constant [2 x i8] c"b\00", align 1
+@.str.1 = private unnamed_addr constant [2 x i8] c"b\00", align 1
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

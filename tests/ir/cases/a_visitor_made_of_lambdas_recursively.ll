@@ -74,7 +74,7 @@ L0:
   store i32 %t6, ptr %v66, align 4
   store i32 3, ptr %m6, align 4
   %t7 = getelementptr inbounds i8, ptr %v59, i64 1
-  %t8 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m7, ptr @.str.1)
+  %t8 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m7, ptr @.str.0)
   %t9 = load i32, ptr %m7, align 4
   %t10 = call i32 @"lambda.0"(ptr %t7, i32 %t9)
   store i32 %t10, ptr %m8, align 4
@@ -336,6 +336,4 @@ L0:
 $"??0?$V@V<lambda_5>@?1??run@@YAHXZ@$$V@@QEAA@$$QEAV<lambda_5>@?1??run@@YAHXZ@@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"foo\00", align 1
-
-@.str.1 = private unnamed_addr constant [4 x i8] c"foo\00", align 1
 

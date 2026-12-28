@@ -1,0 +1,30 @@
+int made = 0;
+struct L { int v; L(int a) : v(a) { made = made * 10 + a; } L() : L(9) {} ~L() { made += v; } };
+struct I { int k; int arr[3]; };
+union U { struct { unsigned a : 4; unsigned b : 8; unsigned c; }; unsigned long long bits; };
+struct S { int z; struct { int x, y; unsigned f : 3; unsigned g : 7; }; int w = 9; };
+struct D { struct { int x; int y = 3; }; };
+struct M { int a; struct { L p; L q = 7; I in; }; union { struct { int u, w; }; double d; }; L last; };
+union V { struct { struct { int x : 5; int y : 9; }; int z; }; long long l; };
+int sum(U u) { return u.a + u.b * 2 + u.c * 3; }
+int fields(int i) {
+    S s{.z = 1, .x = i, .y = 3, .g = 100};
+    S t{.y = 4, .w = 2};
+    D d{.x = 1};
+    V v{.x = 3, .y = -4, .z = 6};
+    V w = {.z = 2};
+    return s.z + s.x * 2 + s.y * 3 + s.f * 4 + s.g * 5 + s.w * 6 + t.z + t.x + t.y * 7 + t.w * 8 + d.x * 9 + d.y * 10 + v.x * 11 + v.y * 12 + v.z * 13 + w.x + w.y + w.z * 14;
+}
+int objects() {
+    int total = 0;
+    {
+        M m{.a = 1, .q = 4, .in = {5, {6, 7}}, .w = 3};
+        total += m.a + m.p.v * 2 + m.q.v * 3 + m.in.k * 4 + m.in.arr[1] * 5 + m.in.arr[2] + m.u + m.w * 6 + m.last.v * 7;
+    }
+    {
+        M m{.p = 2, .last = 8};
+        total += m.p.v * 8 + m.q.v * 9 + m.last.v * 10;
+    }
+    return total * 7 + made;
+}
+int run() { return sum({U{.a = 3, .b = static_cast<unsigned>(made + 6)}}) + sum(U{.b = 255, .c = 7}) + sum(U{.c = 1}) + fields(5) * 3 + objects(); }

@@ -89,27 +89,27 @@ L0:
   call void @"?Add@Arr@@QEAAX$$QEAUDef@@@Z"(ptr %v77, ptr %m0)
   %t6 = call ptr @"??0FName@@QEAA@PEBD@Z"(ptr %m4, ptr @.str.2)
   %t7 = load i32, ptr %m4, align 4
-  %t8 = call ptr @"??0FString@@QEAA@PEBD@Z"(ptr %m5, ptr @.str.3)
+  %t8 = call ptr @"??0FString@@QEAA@PEBD@Z"(ptr %m5, ptr @.str.1)
   %t9 = load i64, ptr %m5, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m6, ptr align 4 %v78, i64 4, i1 false)
   %t10 = load i32, ptr %m6, align 4
-  %t11 = call ptr @"??0FString@@QEAA@PEBD@Z"(ptr %m7, ptr @.str.4)
+  %t11 = call ptr @"??0FString@@QEAA@PEBD@Z"(ptr %m7, ptr @.str.3)
   %t12 = load i64, ptr %m7, align 8
   %t13 = call ptr @"??0Def@@QEAA@UFName@@UFString@@01_N@Z"(ptr %m3, i32 %t7, i64 %t9, i32 %t10, i64 %t12, i1 zeroext false)
   call void @"?Add@Arr@@QEAAX$$QEAUDef@@@Z"(ptr %v77, ptr %m3)
-  %t14 = call ptr @"??0FName@@QEAA@PEBD@Z"(ptr %m9, ptr @.str.5)
+  %t14 = call ptr @"??0FName@@QEAA@PEBD@Z"(ptr %m9, ptr @.str.4)
   %t15 = load i32, ptr %m9, align 4
-  %t16 = call ptr @"??0FString@@QEAA@PEBD@Z"(ptr %m10, ptr @.str.6)
+  %t16 = call ptr @"??0FString@@QEAA@PEBD@Z"(ptr %m10, ptr @.str.1)
   %t17 = load i64, ptr %m10, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %m12, i8 0, i64 16, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m12, ptr align 4 %v78, i64 4, i1 false)
   %t18 = getelementptr inbounds i8, ptr %m12, i64 8
-  %t19 = call ptr @"??0FString@@QEAA@PEBD@Z"(ptr %t18, ptr @.str.7)
+  %t19 = call ptr @"??0FString@@QEAA@PEBD@Z"(ptr %t18, ptr @.str.3)
   %t20 = getelementptr inbounds i8, ptr %m12, i64 16
   call void @llvm.memset.p0.i64(ptr align 8 %t20, i8 0, i64 16, i1 false)
   %t21 = call ptr @"??0FName@@QEAA@H@Z"(ptr %t20, i32 5)
   %t22 = getelementptr inbounds i8, ptr %t20, i64 8
-  %t23 = call ptr @"??0FString@@QEAA@PEBD@Z"(ptr %t22, ptr @.str.8)
+  %t23 = call ptr @"??0FString@@QEAA@PEBD@Z"(ptr %t22, ptr @.str.5)
   store ptr %m12, ptr %m11, align 8
   %t24 = getelementptr inbounds i8, ptr %m11, i64 8
   %t25 = getelementptr inbounds i8, ptr %m12, i64 32
@@ -293,17 +293,11 @@ $"??0Def@@QEAA@UFName@@UFString@@01_N@Z" = comdat any
 
 @.str.2 = private unnamed_addr constant [2 x i8] c"P\00", align 1
 
-@.str.3 = private unnamed_addr constant [2 x i8] c"R\00", align 1
+@.str.3 = private unnamed_addr constant [2 x i8] c"C\00", align 1
 
-@.str.4 = private unnamed_addr constant [2 x i8] c"C\00", align 1
+@.str.4 = private unnamed_addr constant [3 x i8] c"UV\00", align 1
 
-@.str.5 = private unnamed_addr constant [3 x i8] c"UV\00", align 1
-
-@.str.6 = private unnamed_addr constant [2 x i8] c"R\00", align 1
-
-@.str.7 = private unnamed_addr constant [2 x i8] c"C\00", align 1
-
-@.str.8 = private unnamed_addr constant [2 x i8] c"D\00", align 1
+@.str.5 = private unnamed_addr constant [2 x i8] c"D\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

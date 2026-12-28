@@ -50,7 +50,7 @@ L0:
   %t0 = load i32, ptr @"?early@@3HA", align 4
   %t1 = mul nsw i32 %t0, 10
   %t2 = load i32, ptr @"?type@Event@@2UUid@@B", align 4
-  %t3 = call ptr @"??0?$View@_W@@QEAA@PEB_W@Z"(ptr %m0, ptr @.str.1)
+  %t3 = call ptr @"??0?$View@_W@@QEAA@PEB_W@Z"(ptr %m0, ptr @.str.0)
   %t4 = call i32 @"??$hash@_W@@YAIU?$View@_W@@@Z"(ptr %m0)
   %t5 = icmp eq i32 %t2, %t4
   br i1 %t5, label %L1, label %L2
@@ -194,8 +194,6 @@ L0:
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 @.str.0 = private unnamed_addr constant [9 x i16] [i16 68, i16 105, i16 115, i16 112, i16 97, i16 116, i16 99, i16 104, i16 0], align 2
-
-@.str.1 = private unnamed_addr constant [9 x i16] [i16 68, i16 105, i16 115, i16 112, i16 97, i16 116, i16 99, i16 104, i16 0], align 2
 
 $"?type@Event@@2UUid@@B" = comdat any
 

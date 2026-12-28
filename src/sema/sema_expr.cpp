@@ -30704,7 +30704,8 @@ static bool lambda_pack_types(Sema* s, u32 param, Env env, QualType* out, u32 ca
         QualType type = read_type_id(s, sx->spec_first, ellipsis, env);
         pack_end(s, found);
         if (type == 0 || is_unresolved(s, type)) return false;
-        out[i] = type;
+        const TypeKind kind = canonical_type(s, type).kind;
+        out[i] = kind == TypeKind::Array || kind == TypeKind::Function ? adjust_parameter(s, type) & ~kQualMask : type;  // ("T... z", an array)
     }
     *count = n;
     return true;

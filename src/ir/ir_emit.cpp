@@ -31459,6 +31459,27 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     }
 }
 
+// The type a closure holds a copy of a variable of `type` as: an array's or a function's address.
+static QualType captured_copy_type(Sema* s, QualType type) {
+    const Type tc = canonical_type(s, type);
+    const QualType own = canonical(s, type) & ~kQualMask;
+    if (tc.kind == TypeKind::Array) return type_pointer(s, tc.a);
+    return tc.kind == TypeKind::Function ? type_pointer(s, own) : own;
+}
+
+// The type of element `k` of an init-capture pack, "[...xs = init]"; fails and gives 0 if `init` has none.
+static QualType capture_element_type(Emit* e, u32 init, const PackUse& use, u32 k, bool by_ref) {
+    u32 before = body_pack_begin(&e->typer, use, k);
+    Expr typed = body_expr(&e->typer, init);
+    body_pack_end(&e->typer, use, before);
+    if (typed.type == 0) {
+        fail(e, "a lambda's capture with an initializer that has no type");
+        return 0;
+    }
+    const QualType type = canonical(e->s, typed.type);
+    return by_ref ? type : captured_copy_type(e->s, type);
+}
+
 // Declaration `decl`, named in the lambda at `lambda` (in its body or capture list): captured,
 // if it is a variable from around the lambda.
 // `place`: its object is wanted, not only its value.
@@ -31545,20 +31566,10 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
                 }
                 if (!made && is_reference(s, type)) type = canonical_type(s, type).a;
                 if (made) {
-                    u32 before = body_pack_begin(&e->typer, use, k);
-                    Expr typed = body_expr(&e->typer, d.init);
-                    body_pack_end(&e->typer, use, before);
-                    if (typed.type == 0) {
-                        fail(e, "a lambda's capture with an initializer that has no type");
-                        return;
-                    }
-                    type = canonical(s, typed.type);
-                }
-                if (!by_ref) {
-                    const Type tc = canonical_type(s, type);
-                    type = canonical(s, type) & ~kQualMask;
-                    if (tc.kind == TypeKind::Array) type = type_pointer(s, tc.a);
-                    if (tc.kind == TypeKind::Function) type = type_pointer(s, type);
+                    type = capture_element_type(e, d.init, use, k, by_ref);
+                    if (type == 0) return;
+                } else if (!by_ref) {
+                    type = captured_copy_type(s, type);
                 }
                 Capture c = {};
                 c.decl = decl;
@@ -31578,10 +31589,34 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             // (A lambda inside one whose capture pack is empty, "[&xs...]": nothing.)
             u32 elements = 0;
             // (Or a function's own pack with no elements, captured through a lambda around this one.)
-            if (param_pack_count(s, init_capture_source(p, decl), e->typer.env.inst, &elements) && elements == 0) return;
+            if (param_pack_count(s, made_pack_source(s, decl), e->typer.env.inst, &elements) && elements == 0) return;
             u32 bound_types = 0;
             u32 bound_count = 0;
-            bool bound = decl != e->pack_param && lambda_pack(&e->typer, decl, &bound_types, &bound_count);
+            bool bound = false;
+            for (u32 h = 0; h < e->held_packs && decl != e->pack_param && !bound; ++h) {
+                if (e->held[h].param != decl) continue;
+                bound = true;
+                bound_types = e->held[h].type_at;
+                bound_count = e->held[h].count;
+            }
+            // (An init-capture pack, away from its lambda's function: what each of its initializers gives.)
+            PackUse use = {};
+            if (!bound && decl != e->pack_param && decl != e->pack2_param && d.kind == DeclKind::Var && d.init != 0 && body_is_init_capture(s, decl) &&
+                body_capture_pack(&e->typer, d.init, &use)) {
+                const bool by_ref = init_capture_by_reference(s, decl);
+                QualType types[kMaxCallArgs] = {};
+                if (use.count > kMaxCallArgs) {
+                    fail(e, "a lambda that captures a pack of this many elements");
+                    return;
+                }
+                for (u32 k = 0; k < use.count; ++k) types[k] = capture_element_type(e, d.init, use, k, by_ref);
+                if (e->why != nullptr) return;
+                bound = true;
+                bound_types = s->type_lists.count;
+                bound_count = use.count;
+                for (u32 k = 0; k < use.count; ++k) s->type_lists.push(types[k]);
+            }
+            bound = bound || (decl != e->pack_param && lambda_pack(&e->typer, decl, &bound_types, &bound_count));
             // (The second of two, "template <class... U> static int f(T... t, U... u)".)
             if (!bound && decl != e->pack_param && e->pack2_param != 0 && decl == e->pack2_param) {
                 bound = true;

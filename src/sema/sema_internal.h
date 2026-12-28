@@ -1024,6 +1024,7 @@ int nested_requirement_holds(Sema* s, u32 node, Env env);
 // A declaration's type read now, not remembered: for one whose type depends on what is bound
 // for this reading (a lambda's "auto" parameters, through Sema::pack_subs).
 QualType decl_type_fresh(Sema* s, u32 decl, u32 inst);
+QualType adjust_parameter(Sema* s, QualType t);
 // The type of local variable `decl` of a lambda with "auto" parameters, for the call the typer
 // is bound to, where its declaration names them ("decltype(Values)..."); 0 where it does not.
 QualType body_lambda_local_type(Typer* t, u32 decl);

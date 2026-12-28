@@ -7020,7 +7020,7 @@ static bool construct_base(Eval* e, QualType base_type, u32 mi, u32 base_slot, u
         if (argc >= 8 || p->nodes.data[arg].kind == NodeKind::InitList) return fail(e, Why::Call);
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
             // ("Tup<T...>(Rest...)": each element of the pack.)
-            if (!expanded_args(e, arg, args, typed, &argc, 8, depth)) return fail(e, e->why == Why::None ? Why::Call : e->why);
+            if (!expanded_args(e, arg, args, typed, &argc, 8, depth, places)) return fail(e, e->why == Why::None ? Why::Call : e->why);
             continue;
         }
         QualType named = 0;
@@ -7505,7 +7505,7 @@ static bool construct_delegated(Eval* e, QualType record, u32 mi, u32 depth) {
     bool ok = true;
     for (u32 arg = first; arg != 0 && ok; arg = p->nodes.data[arg].next) {
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
-            ok = expanded_args(e, arg, args, typed, &argc, kMaxCallArgs, depth) || fail(e, Why::Call);
+            ok = expanded_args(e, arg, args, typed, &argc, kMaxCallArgs, depth, places) || fail(e, Why::Call);
             continue;
         }
         QualType named = 0;
@@ -9029,9 +9029,10 @@ static bool expanded_args(Eval* e, u32 node, Value* args, Expr* typed, u32* argc
     if (!open_packs(e, c.first, c.tok, &o)) return false;
     for (u32 i = 0; i < o.count; ++i) {
         if (*argc >= cap || !pack_step_begin(e, o, i)) return false;
-        bool ok = eval(e, c.first, &args[*argc], depth + 1);
-        if (ok && places != nullptr) places[*argc] = argument_place(e, c.first, args[*argc], depth);
-        if (ok && places != nullptr && places[*argc].width == kWidthPlace) place_types[*argc] = scalar_lvalue_type(e, c.first);
+        QualType named = 0;
+        bool ok = places != nullptr ? eval_argument(e, c.first, &args[*argc], &places[*argc], &named, depth) : eval(e, c.first, &args[*argc], depth + 1);
+        if (ok && places != nullptr && places[*argc].width == 0) places[*argc] = argument_place(e, c.first, args[*argc], depth);
+        if (ok && place_types != nullptr && places[*argc].width == kWidthPlace) place_types[*argc] = named != 0 ? named : scalar_lvalue_type(e, c.first);
         Expr lvalue = {};
         if (ok && (typed != nullptr || told != nullptr)) lvalue_told(e, c.first, args[*argc], &lvalue);
         if (ok && typed != nullptr) typed[*argc] = lvalue.type != 0 ? lvalue : object_expr(e, c.first, args[*argc]);
@@ -9439,7 +9440,7 @@ static bool local_object_in(Eval* e, QualType type, u32 init, u32 site, Value* o
     for (u32 arg = in.first; init != 0 && arg != 0; arg = p->nodes.data[arg].next) {
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
             // "T(V[I]...)": one argument for each of the pack's elements.
-            if (!expanded_args(e, arg, args, typed, &argc, kMaxCallArgs, depth)) return fail(e, Why::Call);
+            if (!expanded_args(e, arg, args, typed, &argc, kMaxCallArgs, depth, places)) return fail(e, Why::Call);
             continue;
         }
         const QualType cls = argc < ct.c && argc < kMaxCallArgs && p->nodes.data[arg].kind == NodeKind::InitList ? class_of_parameter(s, s->type_lists.data[ct.b + argc]) : 0;

@@ -64,6 +64,8 @@ Given as MSBuild properties, `/p:JccLinker=lld`:
 - Libraries that come ready-made can be of a newer toolset than the one pinned, and ask for functions that only its
   runtime library has ("unresolved external symbol __std_min_element_4i"). Put the newer toolset's `lib\x64` first in
   `LibraryPath` of the project that links, in a file given as `/p:ForceImportBeforeCppTargets=<file>`.
+- Whole program optimization (`/GL`, `/LTCG`) is not done: such a project is compiled and linked as one without it. For a
+  fair comparison with MSVC, turn it off there too, in each project that sets it.
 - A project that switches C++ exceptions off and uses `try` all the same does not compile: MSVC only warns of it (C4530),
   clang and we stop. Give it `/EHsc` (*C/C++ > Code Generation > Enable C++ Exceptions*).
 - MSBuild still decides what is out of date and in what order projects build. [`jcc-build`](build-scheduler.md) has no

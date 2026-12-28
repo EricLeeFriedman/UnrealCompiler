@@ -17456,6 +17456,11 @@ static u32 enum_key_before(Sema* s, u32 tok) {
 static u32 standard_attributes_of(Sema* s, u32 decl) {
     const Decl& d = s->p->decls.data[decl];
     const DeclSyntax* x = syntax_or_null(s, decl);
+    if (d.kind == DeclKind::Enumerator) {
+        // ("a [[x]] = 1": after the name alone.)
+        const bool after = tok_is(s, d.tok + 1, Tok::LSquare) && tok_is(s, d.tok + 2, Tok::LSquare);
+        return after ? standard_attributes_in(s, d.tok + 1, d.tok + 8) : 0;
+    }
     if (d.kind == DeclKind::Enum) {
         const u32 key = enum_key_before(s, d.tok);
         return standard_attributes_in(s, key, d.tok);
@@ -17501,7 +17506,7 @@ static void check_decl_attributes(Sema* s, u32 decl) {
     const Decl& d = p->decls.data[decl];
     if (p->lang_c || d.tok == 0 || (d.flags & kDeclHidden)) return;
     const bool object = d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param;
-    if (!object && d.kind != DeclKind::Function && d.kind != DeclKind::Class && d.kind != DeclKind::Typedef && d.kind != DeclKind::Enum) return;
+    if (!object && d.kind != DeclKind::Function && d.kind != DeclKind::Class && d.kind != DeclKind::Typedef && d.kind != DeclKind::Enum && d.kind != DeclKind::Enumerator) return;
     const u32 says = standard_attributes_of(s, decl);
     if (says & kSaysFallthrough) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FallthroughOnDeclaration);
     if (says & kSaysNoreturn) {

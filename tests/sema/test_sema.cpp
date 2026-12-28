@@ -518,6 +518,26 @@ TEST(a_union_named_as_the_vector_of_the_processors_header) {
     fixture_end(&f);
 }
 
+TEST(ir_has_the_array_members_of_microsofts_vectors) {
+    // "x.m128i_u64[1]" of a vector, a union in MSVC's headers (RPCS3's aesni.cpp). (Not an IR case: clang refuses it.)
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "typedef long long __m128i __attribute__((__vector_size__(16), __aligned__(16)));\n"
+                      "typedef float __m128 __attribute__((__vector_size__(16), __aligned__(16)));\n"
+                      "static_assert(sizeof(__m128i().m128i_u16) == 16 && sizeof(__m128().m128_f32[0]) == 4);\n"
+                      "unsigned long long both(unsigned long long a, const __m128i* p) { __m128i x; x.m128i_u64[1] = a; return x.m128i_u64[1] + p->m128i_u8[3]; }\n"
+                      "__m128i give();\n"
+                      "int one() { return give().m128i_i32[1]; }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "not generated") == nullptr);
+    CHECK(std::strstr(text, "store i64 %") != nullptr);
+    fixture_end(&f);
+}
+
 TEST(ir_does_not_force_a_function_that_needs_avx_into_one_without_it) {
     // RPCS3's cmp_rdata asks the processor, and calls a __forceinline function that tests 32 bytes at once, with no /arch: LLVM stops where that
     // is put into a function without AVX. (Not an IR case: clang refuses the call.)

@@ -49,7 +49,8 @@ Given as MSBuild properties, `/p:JccLinker=lld`:
 - **`-msse4.2`.** MSVC compiles the intrinsics of any instruction set in any source. Clang, and we, need to be told. A
   program that must run on a processor without SSE4.2 needs its own flag instead. A source that uses AVX intrinsics
   needs `/arch:AVX` or `/arch:AVX2`, as clang-cl asks for too. (`_udiv128`, `_div128`, `_mm_monitorx` and `_mm_mwaitx`,
-  which clang-cl does not have or has for some processors only, need no flag.)
+  which clang-cl does not have or has for some processors only, need no flag. Nor do the members of MSVC's vectors, `x.m128i_u64[1]`,
+  which clang-cl does not have.)
 
 ## What is not ours
 

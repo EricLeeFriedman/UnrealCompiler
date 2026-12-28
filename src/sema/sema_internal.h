@@ -2060,6 +2060,7 @@ u32 skip_attribute(const Sema* s, u32 tok, u32 end);
 Str ident_text(const Sema* s, u32 ident);
 // The lanes of an ext_vector_type vector that "v.xy" or "v.s01" names (up to 16): false if the name is neither.
 bool vector_swizzle_lanes(Str name, u32 lanes, u32* picked, u32* count);
+bool vector_union_member(Sema* s, Str name, u32 size, QualType* element, u32* count);
 // The number a Number token spells, if it is a plain integer.
 bool token_integer(const Sema* s, u32 tok, u64* out);
 

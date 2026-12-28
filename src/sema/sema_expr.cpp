@@ -9083,6 +9083,20 @@ Expr member_expr(Typer* t, u32 node, const Node& n, u32 depth) {
 not_swizzle:
 
     Sema* s = t->s;
+    if (const Str name = tok_at(s, n.tok).kind == Tok::Identifier ? ident_text(s, tok_at(s, n.tok).ident) : Str{};
+        n.first != 0 && name.len > 7 && name.data[0] == 'm' && (name.data[1] == '1' || name.data[1] == '2' || name.data[1] == '5')) {
+        // "x.m128i_u64" of a vector: MSVC's.
+        const bool arrow = n.op == static_cast<u16>(Tok::Arrow);
+        const Expr object = type_expr(t, n.first, depth + 1);
+        QualType of = object.type != 0 && !is_unresolved(s, object.type) ? canonical(s, object.type) : 0;
+        if (of != 0 && arrow) of = canonical_type(s, of).kind == TypeKind::Pointer && !is_unresolved(s, canonical_type(s, of).a) ? canonical(s, canonical_type(s, of).a) : 0;
+        const Type vc = of != 0 ? canonical_type(s, of) : Type{};
+        QualType element = 0;
+        u32 count = 0;
+        if (vc.kind == TypeKind::Vector && vector_union_member(s, name, vc.b, &element, &count)) {
+            return Expr{type_array(s, element | qt_quals(of), count, false), arrow ? static_cast<u8>(kLvalue) : object.category == kPrvalue ? static_cast<u8>(kXvalue) : object.category};
+        }
+    }
     if (!s->p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && n.first != 0) {
         // "A.x", "A->x" of a type A: "::" is meant.
         if (s->p->nodes.data[n.first].kind == NodeKind::Type) {

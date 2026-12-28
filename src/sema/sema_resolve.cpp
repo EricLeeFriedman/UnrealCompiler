@@ -48,6 +48,33 @@ u32 skip_attribute(const Sema* s, u32 tok, u32 end) {
 
 Str ident_text(const Sema* s, u32 ident) { return strtab_get(&s->p->pp->session->idents, StrId{ident}); }
 
+// Microsoft's __m128i and the others are unions of arrays, "x.m128i_u64[1]", where clang's are vectors: the element and the number of
+// them that member `name` of a vector of `size` bytes is an array of. False where the name is not one of theirs.
+bool vector_union_member(Sema* s, Str name, u32 size, QualType* element, u32* count) {
+    if (name.len < 8 || name.data[0] != 'm' || size < 16) return false;
+    const char* const bits = size == 16 ? "128" : size == 32 ? "256" : "512";
+    if (std::memcmp(name.data + 1, bits, 3) != 0) return false;
+    u32 at = 4;
+    if (name.data[at] == 'i' || name.data[at] == 'd') ++at;
+    if (name.data[at++] != '_') return false;
+    const Str kind = {name.data + at, name.len - at};
+    struct Row {
+        const char* name;
+        Builtin type;
+        u32 size;
+    };
+    static constexpr Row rows[] = {
+        {"i8", Builtin::Char, 1}, {"i16", Builtin::Short, 2}, {"i32", Builtin::Int, 4}, {"i64", Builtin::LongLong, 8}, {"u8", Builtin::UChar, 1},
+        {"u16", Builtin::UShort, 2}, {"u32", Builtin::UInt, 4}, {"u64", Builtin::ULongLong, 8}, {"f32", Builtin::Float, 4}, {"f64", Builtin::Double, 8}};
+    for (const Row& row : rows) {
+        if (!str_eq(kind, str_from_cstr(row.name))) continue;
+        *element = type_builtin(s, row.type);
+        *count = size / row.size;
+        return true;
+    }
+    return false;
+}
+
 // The lanes "v.xyzw", "v.rgba" or "v.s0f" (hex digits) name of an ext_vector_type vector of `lanes` lanes:
 // how many, and which, up to 16. False where the name is not one of those forms.
 bool vector_swizzle_lanes(Str name, u32 lanes, u32* picked, u32* count) {

@@ -6333,6 +6333,30 @@ Val member_expr(Emit* e, u32 node) {
             return v;
         }
     }
+    if (const Type array = canonical_type(s, typed.type); array.kind == TypeKind::Array && n.first != 0 && tok_at(s, n.tok).kind == Tok::Identifier) {
+        // "x.m128i_u64" of a vector (MSVC's): the vector's own memory, or that of a temporary.
+        const bool through = n.op == static_cast<u16>(Tok::Arrow);
+        const Expr object = body_expr(&e->typer, n.first);
+        QualType of = object.type != 0 && !is_unresolved(s, object.type) ? canonical(s, object.type) : 0;
+        if (of != 0 && through) of = canonical_type(s, of).kind == TypeKind::Pointer ? canonical(s, canonical_type(s, of).a) : 0;
+        const Type vc = of != 0 && !is_unresolved(s, of) ? canonical_type(s, of) : Type{};
+        QualType element = 0;
+        u32 count = 0;
+        if (vc.kind == TypeKind::Vector && vector_union_member(s, ident_text(s, tok_at(s, n.tok).ident), vc.b, &element, &count)) {
+            Val from = through ? arrow_object(e, n.first) : expr(e, n.first);
+            if (e->why != nullptr) return Val{};
+            Val v = {};
+            v.text = from.text;
+            v.type = typed.type;
+            v.scalar = scalar_of(s, typed.type);
+            v.is_lvalue = true;
+            if (!through && !from.is_lvalue) {
+                v.text = temp_slot(e, vc.b, vc.b);
+                store(e, from, v.text);
+            }
+            return v;
+        }
+    }
     u32 decl = 0;
     u32 inst = 0;
     if (!body_member(&e->typer, node, &decl, &inst)) return fail(e, "a member that is not decided");

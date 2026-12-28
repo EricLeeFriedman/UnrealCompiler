@@ -571,6 +571,46 @@ TEST(ir_does_not_force_a_function_that_needs_avx_into_one_without_it) {
     fixture_end(&f);
 }
 
+TEST(ir_has_the_processors_functions_for_fields_fixes_and_dot_products) {
+    // GFNI, VPDP* and VFIXUPIMM*, which RPCS3's recompilers use. (Not an IR case: clang wants the target's attributes on each.)
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "typedef char b16 __attribute__((__vector_size__(16)));\ntypedef int d4 __attribute__((__vector_size__(16)));\n"
+                      "typedef int d16 __attribute__((__vector_size__(64)));\ntypedef float f4 __attribute__((__vector_size__(16)));\n"
+                      "b16 field(b16 a, b16 b) { return __builtin_ia32_vgf2p8affineqb_v16qi(a, __builtin_ia32_vgf2p8mulb_v16qi(a, b), 7); }\n"
+                      "d4 dot(d4 a, d4 b, d4 c) { return __builtin_ia32_vpdpbusd128(a, b, c); }\n"
+                      "d16 dots(d16 a, d16 b, d16 c) { return __builtin_ia32_vpdpwssds512(a, b, c); }\n"
+                      "f4 fix(f4 a, f4 b, d4 c, unsigned char k) { return __builtin_ia32_fixupimmps128_mask(a, b, c, 5, k); }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "not generated") == nullptr);
+    CHECK(std::strstr(text, "@llvm.x86.vgf2p8affineqb.128(<16 x i8>") != nullptr);
+    CHECK(std::strstr(text, "@llvm.x86.vgf2p8mulb.128(<16 x i8>") != nullptr);
+    CHECK(std::strstr(text, "@llvm.x86.avx512.vpdpbusd.128(<4 x i32>") != nullptr);
+    CHECK(std::strstr(text, "@llvm.x86.avx512.vpdpwssds.512(<16 x i32>") != nullptr);
+    CHECK(std::strstr(text, "@llvm.x86.avx512.mask.fixupimm.ps.128(<4 x float>") != nullptr);
+    fixture_end(&f);
+}
+
+TEST(ir_exchanges_pointers_in_c_with_no_declaration) {
+    // SDL's SDL_atomic.c: the compiler's own function, not C's "int f()" of a name not declared. (Not an IR case: clang declares it only for Windows.)
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse_as(&f, "int cas(void** a, void* o, void* n) { return _InterlockedCompareExchangePointer(a, n, o) == o; }\n"
+                         "void* set(void** a, void* v) { return _InterlockedExchangePointer(a, v); }\n", true, Str{}));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "not generated") == nullptr);
+    CHECK(std::strstr(text, "cmpxchg") != nullptr && std::strstr(text, "atomicrmw xchg") != nullptr);
+    fixture_end(&f);
+}
+
 TEST(ir_makes_an_inline_thread_local_variable_once_per_thread) {
     // "inline thread_local L ti(4);" in a header: the function that makes it for each thread has
     // its own ".CRT$XDU" entry in the variable's comdat, as clang-cl has it, so the program keeps

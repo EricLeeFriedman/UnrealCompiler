@@ -1,0 +1,32 @@
+// A COM table written in C, "(void *)(f)"; atomic fences of each order; and GNU's exchanges of a pointer.
+static long query(void* self) { return *(long*)self + 1; }
+long release(void* self) { return *(long*)self * 2; }
+static void* table[] = {(void*)(query), (void*)(release), (void*)query};
+static void* plain = query;
+static long (*same)(void*) = (query);
+typedef long (*Method)(void*);
+int fences(int order) {
+    __atomic_thread_fence(0);
+    __atomic_thread_fence(2);
+    __c11_atomic_thread_fence(3);
+    __atomic_thread_fence(5);
+    __atomic_signal_fence(4);
+    __c11_atomic_signal_fence(5);
+    __atomic_thread_fence(order);
+    return 1;
+}
+int exchange(void) {
+    int a = 1, b = 2;
+    void* at = &a;
+    void** p = &at;
+    int got = __sync_bool_compare_and_swap(p, &b, &a) ? 100 : 0;
+    got += __sync_bool_compare_and_swap(p, &a, &b) ? 10 : 0;
+    got += *(int*)__sync_val_compare_and_swap(p, (void*)0, (void*)0);
+    got += __sync_lock_test_and_set(p, &a) == &b;
+    __sync_lock_release(p);
+    return got + (at == 0 ? 1000 : 0);
+}
+int run() {
+    long v = 20;
+    return (int)(((Method)table[0])(&v) + ((Method)table[1])(&v) * 100 + (table[2] == plain) + (((Method)plain) == same)) + fences(5) * 100000 + exchange() * 1000000;
+}

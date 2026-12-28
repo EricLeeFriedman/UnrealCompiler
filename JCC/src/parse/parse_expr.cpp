@@ -1697,7 +1697,8 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
             p->nodes.data[callee].ref = declared;
             return;
         }
-    } else if (!p->lang_c || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0)) {
+    } else if (!p->lang_c || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0) ||
+               (text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0)) {
         return;
     } else {
         // (One of the C library's that returns something other than int, "p = malloc(n);":

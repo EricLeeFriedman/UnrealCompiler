@@ -579,6 +579,12 @@ bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 // Whether one of the arguments written from the "<" at `less` certainly cannot be formed in env.
 bool template_args_invalid(Sema* s, u32 less, Env env);
 
+// Whether `name` is "__atomic_thread_fence", the fence a signal's handler in the same thread needs, or C11's name of one.
+inline bool atomic_fence(Str name) {
+    return str_eq(name, str_lit("__atomic_thread_fence")) || str_eq(name, str_lit("__c11_atomic_thread_fence")) || str_eq(name, str_lit("__atomic_signal_fence")) ||
+           str_eq(name, str_lit("__c11_atomic_signal_fence"));
+}
+
 // Reports Parser::static_asserts[index] where it is false with the arguments of the instance `env` is in.
 void check_instance_assert(Sema* s, u32 index, Env env);
 // Whether field `field` is a bit-field with no name, which holds no value.

@@ -3722,6 +3722,8 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 return c;
             }
         }
+        // (A class only declared is made of no list: QVariant's "QVariant(QUuid)" where no header defines QUuid.)
+        if (never_defined_class(s, target)) return conv_of(Rank::None);
         if (arg.list_count != 0 && arg.designated == 0 && arg.list_items == 0 && class_is_aggregate(s, target & ~kQualMask) && !class_not_aggregate(s, target & ~kQualMask)) {
             Conv c = convert_to_aggregate(s, arg, target);
             if (c.rank == Rank::None) return c;

@@ -10392,6 +10392,7 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     Str text = ident_text(s, name.ident);
     if (str_eq(text, str_lit("__sync_synchronize"))) return first_arg == 0 ? prvalue(type_builtin(s, Builtin::Void)) : unknown();
     if (first_arg == 0) return unknown();
+    if (atomic_fence(text)) return s->p->nodes.data[first_arg].next == 0 && type_expr(t, first_arg, depth + 1).type != 0 ? prvalue(type_builtin(s, Builtin::Void)) : unknown();
     if (str_eq(text, str_lit("__builtin_addressof"))) {
         // The address of its operand, whatever operator& the operand's class has.
         Expr operand = type_expr(t, first_arg, depth + 1);
@@ -10419,9 +10420,13 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         QualType pointee = canonical(s, pointer.a) & ~kQualMask;
         const Type pc = canonical_type(s, pointee);
         // ("__sync_lock_release(&flag)": stores zero, to a bool as well.)
-        if (str_eq(rest, str_lit("lock_release")) && pc.kind == TypeKind::Builtin && builtin_is_integer(pc.builtin) && s->p->nodes.data[first_arg].next == 0) {
+        const bool of_pointer = pc.kind == TypeKind::Pointer;
+        if (str_eq(rest, str_lit("lock_release")) && (of_pointer || (pc.kind == TypeKind::Builtin && builtin_is_integer(pc.builtin))) && s->p->nodes.data[first_arg].next == 0) {
             return prvalue(type_builtin(s, Builtin::Void));
         }
+        // (A pointer is exchanged: SDL's "__sync_bool_compare_and_swap(a, oldval, newval)" of a "void** a".)
+        if (of_pointer && (str_eq(rest, str_lit("val_compare_and_swap")) || str_eq(rest, str_lit("lock_test_and_set")))) return prvalue(pointee);
+        if (of_pointer && str_eq(rest, str_lit("bool_compare_and_swap"))) return prvalue(type_builtin(s, Builtin::Bool));
         if (pc.kind != TypeKind::Builtin || !builtin_is_integer(pc.builtin) || pc.builtin == Builtin::Bool) return unknown();
         static const char* const gives_value[] = {"fetch_and_add", "fetch_and_sub", "fetch_and_and", "fetch_and_or", "fetch_and_xor", "add_and_fetch",
                                                   "sub_and_fetch", "and_and_fetch", "or_and_fetch", "xor_and_fetch", "val_compare_and_swap", "lock_test_and_set"};
@@ -23413,7 +23418,14 @@ static u32 qualified_class_inst(Sema* s, u32 function, bool templated) {
     QualType type = 0;
     bool is_namespace = false;
     Why why = Why::None;
-    if (!read_qualifier(s, first, end - 1, Env{0, function}, &type, &is_namespace, &why) || is_namespace) return 0;
+    bool read = read_qualifier(s, first, end - 1, Env{0, function}, &type, &is_namespace, &why);
+    if (!is_namespace && (!read || type == 0 || is_unresolved(s, type))) {
+        // (An expression in it, "template <> void F<std::remove_cvref_t<decltype(table)>>::format(int)", is no part of the function: read as the class has it.)
+        why = Why::None;
+        type = 0;
+        read = read_qualifier(s, first, end - 1, Env{0, scope.owner}, &type, &is_namespace, &why);
+    }
+    if (!read || is_namespace) return 0;
     if (type == 0 || is_unresolved(s, type)) return 0;
     const Type c = canonical_type(s, type);
     if (c.kind != TypeKind::Record || c.d == 0) return 0;

@@ -9074,8 +9074,18 @@ static bool static_member_named(Emit* e, u32 node, u32* decl, u32* inst) {
     const Node& n = e->s->p->nodes.data[node];
     if (n.kind == NodeKind::Name) return body_name(&e->typer, node, decl, inst);
     if (n.kind != NodeKind::Member || n.first == 0) return false;
-    NodeKind object = e->s->p->nodes.data[n.first].kind;
-    return (object == NodeKind::Name || object == NodeKind::This) && body_member(&e->typer, node, decl, inst);
+    // (Of an object that is a member of others, "config.range.max", by no operator-> on the way: naming those does nothing.)
+    u32 object = n.first;
+    for (u32 steps = 0; steps < 32 && e->s->p->nodes.data[object].kind == NodeKind::Member && e->s->p->nodes.data[object].first != 0; ++steps) {
+        const Node& outer = e->s->p->nodes.data[object];
+        if (outer.op == static_cast<u16>(Tok::Arrow)) {
+            const Expr through = body_expr(&e->typer, outer.first);
+            if (through.type == 0 || is_unresolved(e->s, through.type) || canonical_type(e->s, through.type).kind != TypeKind::Pointer) return false;
+        }
+        object = outer.first;
+    }
+    const NodeKind kind = e->s->p->nodes.data[object].kind;
+    return (kind == NodeKind::Name || kind == NodeKind::This) && body_member(&e->typer, node, decl, inst);
 }
 
 // Whether the program specializes static member `member` for instance `inst` of its class
@@ -15910,18 +15920,19 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             // (Zero stored, releasing: the strictest order serves.)
             const Type held_pointer = canonical_type(s, body_expr(&e->typer, args[0]).type);
             Scalar held_scalar = held_pointer.kind == TypeKind::Pointer ? scalar_of(s, canonical(s, held_pointer.a) & ~kQualMask) : Scalar{};
-            if (held_scalar.kind != kInt && held_scalar.kind != kBool) return fail(e, "an atomic operation on this");
+            const bool of_pointer = held_scalar.kind == kPointer;
+            if (held_scalar.kind != kInt && held_scalar.kind != kBool && !of_pointer) return fail(e, "an atomic operation on this");
             Val place = rvalue(e, args[0]);
             if (e->why != nullptr) return Val{};
             ensure_block(e);
-            putf(e->out, "  store atomic %s 0, ptr %.*s seq_cst, align %u\n", held_scalar.kind == kBool ? "i8" : reg_type(held_scalar), S(place.text), scalar_align(held_scalar));
+            putf(e->out, "  store atomic %s %s, ptr %.*s seq_cst, align %u\n", held_scalar.kind == kBool ? "i8" : reg_type(held_scalar), of_pointer ? "null" : "0", S(place.text), scalar_align(held_scalar));
             return v;
         }
         const Type pointer = argc != 0 ? canonical_type(s, body_expr(&e->typer, args[0]).type) : Type{};
         if (pointer.kind != TypeKind::Pointer) return fail(e, "an atomic operation on this");
         QualType held = canonical(s, pointer.a) & ~kQualMask;
         Scalar sc = scalar_of(s, held);
-        if (sc.kind != kInt) return fail(e, "an atomic operation on this");
+        if (sc.kind != kInt && sc.kind != kPointer) return fail(e, "an atomic operation on this");
         const char* ty = reg_type(sc);
         u32 align = scalar_align(sc);
         static const char* const operations[] = {"add", "sub", "and", "or", "xor"};
@@ -15935,6 +15946,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                 after = true;
             }
         }
+        if (sc.kind == kPointer && operation != nullptr) return fail(e, "an atomic operation on this");
         if (str_eq(rest, str_lit("lock_test_and_set"))) operation = "xchg";
         if (operation != nullptr && argc == 2) {
             Val place = rvalue(e, args[0]);
@@ -15973,6 +15985,24 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         v.type = type_builtin(s, Builtin::Bool);
         v.scalar = scalar_of(s, v.type);
         v.text = value.bits != 0 ? str_lit("true") : str_lit("false");
+        return v;
+    }
+    if (atomic_fence(name) && argc == 1) {
+        // Of the order asked for: 0 relaxed, 1 consume, 2 acquire, 3 release, 4 both, 5 the strictest, which one not known here is too.
+        static constexpr const char* orders[] = {nullptr, "acquire", "acquire", "release", "acq_rel", "seq_cst"};
+        Value order = {};
+        Why why = Why::None;
+        if (!scalar_node(s, args[0], e->typer.env, &order, &why)) {
+            const Val asked = rvalue(e, args[0]);  // (for what it does)
+            if (e->why != nullptr) return Val{};
+            static_cast<void>(asked);
+            order.bits = 5;
+        }
+        if (order.bits > 5) return fail(e, "an atomic fence of an order there is not");
+        if (orders[order.bits] == nullptr) return v;
+        const bool of_signal = name.data[name.len - 7] == 'l';  // ("..._signal_fence")
+        ensure_block(e);
+        putf(e->out, "  fence %s%s\n", of_signal ? "syncscope(\"singlethread\") " : "", orders[order.bits]);
         return v;
     }
     bool c11 = name.len > 13 && std::memcmp(name.data, "__c11_atomic_", 13) == 0;
@@ -29744,7 +29774,10 @@ static void collect_label(Emit* e, u32 node, Scalar sc, u32* default_label, Case
         // (In a generic lambda, "case sizeof(x):": read with this call's types.)
         const bool bind = e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0;
         const u32 pushed = bind ? bind_auto_subs(&e->typer) : 0;
-        const bool known = eval_number_node(e->s, n.first, e->typer.env, &value, &why) && (n.op == 0 || eval_number_node(e->s, high_node, e->typer.env, &high, &why));
+        // (An object of a class, "case umax:", is what it converts to of the switch's type.)
+        const QualType wanted = type_builtin(e->s, sc.bits == 64 ? (sc.is_signed ? Builtin::LongLong : Builtin::ULongLong) : (sc.is_signed ? Builtin::Int : Builtin::UInt));
+        auto label_value = [&](u32 given, Value* out) { return eval_number_node(e->s, given, e->typer.env, out, &why) || (!e->s->p->lang_c && eval_object_as(e->s, given, e->typer.env, wanted, out)); };
+        const bool known = label_value(n.first, &value) && (n.op == 0 || label_value(high_node, &high));
         e->s->pack_subs.truncate(e->s->pack_subs.count - pushed);
         if (!known) {
             fail(e, "a case whose value is not known here");
@@ -36286,7 +36319,17 @@ static Str written_address(Emit* e, u32 node, QualType pointer) {
             const Type tc = typed.type != 0 && !is_unresolved(s, typed.type) ? canonical_type(s, typed.type) : Type{};
             if (tc.kind == TypeKind::Pointer) return image_address(e, operand, canonical(s, typed.type) & ~kQualMask);
             if (tc.kind == TypeKind::Array) return image_address(e, operand, type_pointer(s, canonical(s, tc.a)));
+            if (tc.kind == TypeKind::Function) return image_address(e, operand, type_pointer(s, canonical(s, typed.type)));
             return Str{};
+        }
+        u32 fn = 0;
+        u32 fn_inst = 0;
+        if (const QualType of = in.kind == NodeKind::Name ? body_expr(&e->typer, inner).type : 0;
+            of != 0 && !is_unresolved(s, of) && canonical_type(s, of).kind == TypeKind::Function && body_function_for(&e->typer, inner, type_pointer(s, canonical(s, of)), &fn, &fn_inst) &&
+            fn != 0 && p->decls.data[fn].kind == DeclKind::Function) {
+            // (A function's name, "void* p = f;" and "(void*)f" of a COM table written in C: its address, whatever the pointer is to.)
+            const Val v = function_address(e, fn, fn_inst, of);
+            return e->why != nullptr ? Str{} : v.text;
         }
         bool plus = in.kind == NodeKind::Binary && in.op == static_cast<u16>(Tok::Plus);
         bool minus = in.kind == NodeKind::Binary && in.op == static_cast<u16>(Tok::Minus);

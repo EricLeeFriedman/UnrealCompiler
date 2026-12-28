@@ -1,0 +1,80 @@
+// Names and conversions RPCS3 needs: a static member named through members of an object, "config.range.max", as an argument and by reference;
+// "case none:" of an object that converts to what is switched on; a specialization of a class whose argument is the decltype of a variable,
+// with one member defined; and "V({s, 1})" where V has constructors from a class never defined and from one that the list makes.
+template <int Min, int Max> struct Range {
+    static const double max;
+    static constexpr double low = Min;
+    static double set;
+    int held;
+};
+template <int Min, int Max> const double Range<Min, Max>::max = Max;
+template <int Min, int Max> double Range<Min, Max>::set = Max;
+struct Config {
+    Range<2, 50> range;
+    int other;
+};
+Config config;
+Config* config_at = &config;
+int as_int(const double& v) { return static_cast<int>(v); }
+int by_value(double v) { return static_cast<int>(v); }
+int limits(int extra) {
+    static const constexpr double low = Range<2, 50>::low;
+    auto more = [](int n) { return as_int(config.range.max) + as_int(config.range.low) + n; };
+    config.range.set = 7;
+    return more(extra) + as_int(config_at->range.max) + by_value(config.range.low) + by_value(config.range.set) + static_cast<int>(low);
+}
+
+struct AllOnes {
+    template <class T> consteval operator T() const { return static_cast<T>(~T{}); }
+};
+constexpr AllOnes all_ones{};
+int labels(unsigned long long wide, unsigned narrow) {
+    int found = 0;
+    switch (wide) {
+    case 0: found = 1; break;
+    case all_ones: found = 2; break;
+    }
+    switch (narrow) {
+    case all_ones: return found + 10;
+    default: return found;
+    }
+}
+
+template <class T> struct Plain { using type = T; };
+template <class T> struct Plain<const T> { using type = T; };
+template <class T> struct Text {
+    static int format(int v);
+};
+struct Version {
+    int a;
+};
+const Version versions[3] = {{1}, {2}, {3}};
+const Version one_version = {4};
+template <> int Text<typename Plain<decltype(one_version)>::type>::format(int v) { return v + 1; }
+template <> int Text<decltype(versions)>::format(int v) { return v + 2; }
+
+struct Unknown;
+struct Name {
+    Name(const char* t) : text(t) {}
+    const char* text;
+};
+struct Pair {
+    Pair(const Name& n, int c) : sum(n.text[0] + c) {}
+    int sum;
+};
+struct Variant {
+    Variant(int v) : held(v) {}
+    Variant(Unknown);
+    Variant(const Unknown*, int);
+    Variant(const Pair& p) : held(p.sum) {}
+    int held;
+};
+int variant(const Name& n, int i) { return Variant({n, i}).held; }
+
+int run() {
+    if (limits(1) != 50 + 2 + 1 + 50 + 2 + 7 + 2) return 1;
+    if (labels(~0ull, ~0u) != 12 || labels(0, 3) != 1 || labels(5, ~0u) != 10) return 2;
+    if (Text<Version>::format(1) != 2 || Text<const Version[3]>::format(1) != 3) return 3;
+    if (variant(Name("a"), 2) != 'a' + 2) return 4;
+    return 0;
+}

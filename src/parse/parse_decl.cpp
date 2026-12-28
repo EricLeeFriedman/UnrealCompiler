@@ -3717,6 +3717,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 }
             } else {
                 if (ctx == DeclCtx::Class && at(p, Tok::Colon)) {
+                    if (ds.is_static && !p->lang_c && p->tentative == 0) fail(p, "a static member cannot be a bit-field");  // (and read on)
                     bump(p);
                     p->node = 0;
                     ok = parse_constant_expression(p);

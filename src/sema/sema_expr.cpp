@@ -6883,6 +6883,8 @@ static bool brought_functions_differ(Sema* s, u32 decl, u32 name_tok) {
 }
 
 Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
+    if (n.extra != 0 && n.extra < n.tok && !t->in_template && !t->judging && t->body_inst == 0 && !t->s->p->lang_c)
+        check_name_qualified_by_template(t->s, n.extra, n.tok, t->function != 0 ? t->s->p->decls.data[t->function].scope : 0);  // "TA::x"
     u32 decl = 0;
     u32 inst = 0;
     if (!resolve_name(t, n, &decl, &inst)) {
@@ -22029,6 +22031,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Sizeof:
         case NodeKind::Alignof: {
+            if (n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Type && !t->in_template && !t->judging && t->body_inst == 0 && !p->lang_c)
+                check_type_names_template(s, p->nodes.data[n.first].tok, p->nodes.data[n.first].extra, t->function != 0 ? p->decls.data[t->function].scope : 0);
             // (A bit-field has no size of its own, "sizeof(s.bits)".)
             u32 sized = n.first;
             while (sized != 0 && p->nodes.data[sized].kind == NodeKind::Paren) sized = p->nodes.data[sized].first;
@@ -22103,6 +22107,15 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     const QualType got = type_expr(t, inner, depth + 1).type;
                     --s->unevaluated;
                     if (got != 0 && !is_unresolved(s, got) && canonical_type(s, got).kind == TypeKind::Builtin && canonical_type(s, got).builtin == Builtin::Void) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+                }
+                // ("sizeof a" of "extern int a[];", or of what a pointer or reference to such an array gives.)
+                const Node& sized_as = p->nodes.data[inner];
+                if ((sized_as.kind == NodeKind::Name || sized_as.kind == NodeKind::Member || (sized_as.kind == NodeKind::Unary && tok_is(s, sized_as.tok, Tok::Star))) && !t->in_template && t->body_inst == 0) {
+                    ++s->unevaluated;
+                    const QualType got = type_expr(t, inner, depth + 1).type;
+                    --s->unevaluated;
+                    const Type made = got != 0 && !is_unresolved(s, got) ? canonical_type(s, got) : Type{};
+                    if (made.kind == TypeKind::Array && (made.flags & kTypeIncomplete)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
                 }
                 // (Of a function's name.)
                 u32 named = n.first;

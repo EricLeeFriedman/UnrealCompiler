@@ -1050,6 +1050,11 @@ static const char* wrong_number(Str text) {
         eight = eight || text.data[i] == '8' || text.data[i] == '9';
         if (base == 2 && text.data[i] >= '2' && text.data[i] <= '9') return "invalid digit in a binary number";
     }
+    if (base != 10) {
+        bool digit = false;
+        for (u64 k = 2; k < i; ++k) digit = digit || is_digit_of(text.data[k], base);
+        if (!digit) return "a number has no digits after its prefix";
+    }
     const char exponent = base == 16 ? 'p' : 'e';
     if (base != 2 && i < text.len && (text.data[i] | 0x20) == exponent) {
         u64 at = i + 1;

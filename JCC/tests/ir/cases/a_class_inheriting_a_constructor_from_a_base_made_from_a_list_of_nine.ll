@@ -78,13 +78,10 @@ L0:
   %t45 = fptosi float %t44 to i32
   %t46 = mul nsw i32 %t45, 10
   %t47 = add nsw i32 %t39, %t46
-  %t48 = load ptr, ptr %v34, align 8
-  %t49 = getelementptr inbounds ptr, ptr %t48, i64 0
-  %t50 = load ptr, ptr %t49, align 8
-  %t51 = call i32 %t50(ptr %v34)
-  %t52 = mul nsw i32 %t51, 100
-  %t53 = add nsw i32 %t47, %t52
-  ret i32 %t53
+  %t48 = call i32 @"?Write@?$Json@U?$Matrix@$08@@@@UEBAHXZ"(ptr %v34)
+  %t49 = mul nsw i32 %t48, 100
+  %t50 = add nsw i32 %t47, %t49
+  ret i32 %t50
 }
 
 define linkonce_odr dso_local ptr @"??0?$Json@U?$Matrix@$07@@@@QEAA@AEBU?$Matrix@$07@@@Z"(ptr %this, ptr %a0) comdat {
@@ -125,6 +122,22 @@ L0:
 
 $"??0?$Json@U?$Matrix@$08@@@@QEAA@AEBU?$Matrix@$08@@@Z" = comdat any
 
+define linkonce_odr dso_local i32 @"?Write@?$Json@U?$Matrix@$08@@@@UEBAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = sext i32 0 to i64
+  %t3 = mul i64 %t2, 4
+  %t4 = getelementptr inbounds i8, ptr %t1, i64 %t3
+  %t5 = load float, ptr %t4, align 4
+  %t6 = fptosi float %t5 to i32
+  ret i32 %t6
+}
+
+$"?Write@?$Json@U?$Matrix@$08@@@@UEBAHXZ" = comdat any
+
 @"??_7Json8@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?Write@?$Json@U?$Matrix@$07@@@@UEBAHXZ"], comdat, align 8
 
 $"??_7Json8@@6B@" = comdat any
@@ -160,22 +173,6 @@ L0:
 }
 
 $"?Write@?$Json@U?$Matrix@$07@@@@UEBAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?Write@?$Json@U?$Matrix@$08@@@@UEBAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t2 = sext i32 0 to i64
-  %t3 = mul i64 %t2, 4
-  %t4 = getelementptr inbounds i8, ptr %t1, i64 %t3
-  %t5 = load float, ptr %t4, align 4
-  %t6 = fptosi float %t5 to i32
-  ret i32 %t6
-}
-
-$"?Write@?$Json@U?$Matrix@$08@@@@UEBAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?Write@Writer@@UEBAHXZ"(ptr %this) comdat {
 L0:

@@ -1,5 +1,5 @@
-// cl.exe's spellings differ from clang's, so run() only asks that there is one; the strings
-// themselves are in the module beside this case.
-namespace { struct C { int m() { return !__FUNCTION__[0]; } }; int Test() { return !__FUNCTION__[0] * 10 + !__func__[0]; } namespace In { int T2() { return !__FUNCTION__[0]; } } }
-namespace N { namespace { int T3() { return !__FUNCTION__[0]; } } }
+// run() hashes each name: it is clang-cl's.
+int hash(const char* s) { unsigned h = 0; while (*s) h = h * 31 + static_cast<unsigned char>(*s++); return static_cast<int>(h % 100003); }
+namespace { struct C { int m() { return hash(__FUNCTION__); } }; int Test() { return hash(__FUNCTION__) * 10 + hash(__func__); } namespace In { int T2() { return hash(__FUNCTION__); } } }
+namespace N { namespace { int T3() { return hash(__FUNCTION__); } } }
 int run() { C c; return Test() + c.m() * 1000 + In::T2() * 10000 + N::T3(); }

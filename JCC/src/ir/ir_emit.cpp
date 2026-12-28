@@ -13491,6 +13491,37 @@ static bool object_class_final(Emit* e, u32 object_node, bool arrow, const Val* 
     return syntax != nullptr && (syntax->extra & kSyntaxFinal) != 0;
 }
 
+// Whether the object expression of a member call is a whole object of its type, and virtual function `fn` (in `inst`) is
+// the one that class has for its slot: a variable or member that is no reference ("Local.f()", "this->Member.f()") or a
+// temporary, "T().f()". Nothing else can be there, so the function is called directly, as MSVC and clang do; the
+// object's table may not even be readable (one cleared with memset).
+static bool object_known_whole(Emit* e, u32 object_node, bool arrow, const Val* given, u32 fn, u32 inst) {
+    if (arrow || given != nullptr || object_node == 0) return false;
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    while (p->nodes.data[object_node].kind == NodeKind::Paren) object_node = p->nodes.data[object_node].first;
+    const Node& n = p->nodes.data[object_node];
+    const Expr object = body_expr(&e->typer, object_node);
+    if (object.type == 0 || is_unresolved(s, object.type)) return false;
+    if (object.category != kPrvalue) {
+        u32 decl = 0;
+        u32 decl_inst = 0;
+        const bool found = n.kind == NodeKind::Name ? body_name(&e->typer, object_node, &decl, &decl_inst)
+                                                    : n.kind == NodeKind::Member && body_member(&e->typer, object_node, &decl, &decl_inst);
+        if (!found || decl == 0) return false;
+        const DeclKind kind = p->decls.data[decl].kind;
+        if (kind != DeclKind::Var && kind != DeclKind::Param && kind != DeclKind::Field) return false;
+        QualType declared = expr_decl_type(s, decl, decl_inst);
+        if (declared != 0 && kind == DeclKind::Var && unresolved_why(s, declared) == Why::Auto) declared = body_auto_type(&e->typer, decl);
+        if (declared == 0 || is_unresolved(s, declared) || canonical_type(s, declared).kind != TypeKind::Record) return false;
+    }
+    const Type cls = canonical_type(s, object.type);
+    if (cls.kind != TypeKind::Record) return false;
+    if (tag_key(s, cls.a) == tag_key(s, p->decls.data[fn].parent) && cls.d == inst) return true;
+    // (Inherited: what lookup found may be a using-declaration's, whose function a class between overrides.)
+    return sema_class_has_in_vtable(s, cls.a, cls.d, fn, inst);
+}
+
 // A declaration need not say "__vectorcall" again, "H S::m(H h) {...}": a function has it
 // where any of its declarations does.
 u16 declared_convention(Sema* s, u32 fn, u32 inst) {
@@ -13709,7 +13740,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             if (!direct && !final) {
                 bool may_be = false;
                 u8 facts = function_facts(s, declared, class_instance(s, declared, callee_inst), &may_be);
-                if (((facts & kFactVirtual) != 0 || may_be) && !object_class_final(e, object_node, arrow, given)) {
+                if (((facts & kFactVirtual) != 0 || may_be) && !object_class_final(e, object_node, arrow, given) &&
+                    !object_known_whole(e, object_node, arrow, given, declared, class_instance(s, declared, callee_inst))) {
                     is_virtual = (facts & kFactVirtual) != 0;
                     unknown = may_be;
                 }
@@ -30715,7 +30747,12 @@ void member_initializers(Emit* e, u32 fn) {
         }
         bool by_name = name.kind == Tok::Identifier && name.ident == p->decls.data[own].name && whole_name &&
                        (mi.ref == 0 || p->decls.data[mi.ref].kind != DeclKind::Field);
-        if (!by_class && !by_name) continue;
+        if (!by_class && !by_name) {
+            // ("using Self = T;" and ": Self(args)".)
+            if (mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Field) continue;
+            const QualType meant = read_type_id(s, mi.tok, mi.extra, e->typer.env);
+            if (meant == 0 || is_unresolved(s, meant) || ((canonical(s, meant) ^ canonical(s, e->this_class)) & ~kQualMask) != 0) continue;
+        }
         // (Of a class with virtual bases: the other is told whether the object is whole as
         // this one was, and makes them or not.)
         if (const u32 value = whole_value_given(e, e->this_class & ~kQualMask, list_of(child))) {

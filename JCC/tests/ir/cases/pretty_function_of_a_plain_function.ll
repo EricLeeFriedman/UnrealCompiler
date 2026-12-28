@@ -50,20 +50,17 @@ L0:
   store ptr @"??_7S@@6B@", ptr %v33, align 8
   %t0 = load i32, ptr %v32, align 4
   %t1 = mul nsw i32 %t0, 1000
-  %t2 = load ptr, ptr %v33, align 8
-  %t3 = getelementptr inbounds ptr, ptr %t2, i64 0
-  %t4 = load ptr, ptr %t3, align 8
-  %t5 = call i32 %t4(ptr %v33)
-  %t6 = mul nsw i32 %t5, 100
-  %t7 = add nsw i32 %t1, %t6
-  %t8 = call i32 @"?get@S@@QEBAHPEBDAEAU1@@Z"(ptr %v33, ptr @.str.4, ptr %v33)
-  %t9 = mul nsw i32 %t8, 10
-  %t10 = add nsw i32 %t7, %t9
-  %t11 = call i64 @"?measure@N@@YA_KN@Z"(double 0x3FF0000000000000)
-  %t12 = sext i32 %t10 to i64
-  %t13 = add i64 %t12, %t11
-  %t14 = trunc i64 %t13 to i32
-  ret i32 %t14
+  %t2 = call i32 @"?v@S@@UEAAHXZ"(ptr %v33)
+  %t3 = mul nsw i32 %t2, 100
+  %t4 = add nsw i32 %t1, %t3
+  %t5 = call i32 @"?get@S@@QEBAHPEBDAEAU1@@Z"(ptr %v33, ptr @.str.4, ptr %v33)
+  %t6 = mul nsw i32 %t5, 10
+  %t7 = add nsw i32 %t4, %t6
+  %t8 = call i64 @"?measure@N@@YA_KN@Z"(double 0x3FF0000000000000)
+  %t9 = sext i32 %t7 to i64
+  %t10 = add i64 %t9, %t8
+  %t11 = trunc i64 %t10 to i32
+  ret i32 %t11
 }
 
 define internal i32 @"?same@@YAHPEBD0@Z"(ptr %a0, ptr %a1) {

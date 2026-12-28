@@ -70,52 +70,46 @@ L0:
   store i32 %t36, ptr %v64, align 4
   %t37 = load i32, ptr %v64, align 4
   %t38 = mul nsw i32 %t37, 3
-  %t39 = load ptr, ptr %v60, align 8
-  %t40 = getelementptr inbounds ptr, ptr %t39, i64 0
-  %t41 = load ptr, ptr %t40, align 8
-  %t42 = call i32 %t41(ptr %v60)
-  %t43 = add nsw i32 %t38, %t42
-  %t44 = load ptr, ptr %v61, align 8
-  %t45 = getelementptr inbounds ptr, ptr %t44, i64 0
-  %t46 = load ptr, ptr %t45, align 8
-  %t47 = call i32 %t46(ptr %v61)
-  %t48 = mul nsw i32 %t47, 3
-  %t49 = add nsw i32 %t43, %t48
-  %t50 = load ptr, ptr %v62, align 8
-  %t51 = load ptr, ptr %t50, align 8
-  %t52 = getelementptr inbounds ptr, ptr %t51, i64 1
-  %t53 = load ptr, ptr %t52, align 8
-  %t54 = call i32 %t53(ptr %t50)
-  %t55 = mul nsw i32 %t54, 5
-  %t56 = add nsw i32 %t49, %t55
-  %t57 = load ptr, ptr %v63, align 8
-  %t58 = load ptr, ptr %t57, align 8
-  %t59 = getelementptr inbounds ptr, ptr %t58, i64 0
-  %t60 = load ptr, ptr %t59, align 8
-  %t61 = call i32 %t60(ptr %t57)
-  %t62 = mul nsw i32 %t61, 7
-  %t63 = add nsw i32 %t56, %t62
-  store i32 %t63, ptr %v64, align 4
-  %t64 = load i32, ptr %v64, align 4
-  %t65 = mul nsw i32 %t64, 3
-  %t66 = call i32 @"??$by_name@AEAUA@@@@YAHAEAUA@@@Z"(ptr %v51)
-  %t67 = add nsw i32 %t65, %t66
-  %t68 = call i32 @"??$by_name@AEBUA@@@@YAHAEBUA@@@Z"(ptr %v52)
-  %t69 = mul nsw i32 %t68, 3
+  %t39 = call i32 @"??BW@@UEBAHXZ"(ptr %v60)
+  %t40 = add nsw i32 %t38, %t39
+  %t41 = call i32 @"??BW@@UEBAHXZ"(ptr %v61)
+  %t42 = mul nsw i32 %t41, 3
+  %t43 = add nsw i32 %t40, %t42
+  %t44 = load ptr, ptr %v62, align 8
+  %t45 = load ptr, ptr %t44, align 8
+  %t46 = getelementptr inbounds ptr, ptr %t45, i64 1
+  %t47 = load ptr, ptr %t46, align 8
+  %t48 = call i32 %t47(ptr %t44)
+  %t49 = mul nsw i32 %t48, 5
+  %t50 = add nsw i32 %t43, %t49
+  %t51 = load ptr, ptr %v63, align 8
+  %t52 = load ptr, ptr %t51, align 8
+  %t53 = getelementptr inbounds ptr, ptr %t52, i64 0
+  %t54 = load ptr, ptr %t53, align 8
+  %t55 = call i32 %t54(ptr %t51)
+  %t56 = mul nsw i32 %t55, 7
+  %t57 = add nsw i32 %t50, %t56
+  store i32 %t57, ptr %v64, align 4
+  %t58 = load i32, ptr %v64, align 4
+  %t59 = mul nsw i32 %t58, 3
+  %t60 = call i32 @"??$by_name@AEAUA@@@@YAHAEAUA@@@Z"(ptr %v51)
+  %t61 = add nsw i32 %t59, %t60
+  %t62 = call i32 @"??$by_name@AEBUA@@@@YAHAEBUA@@@Z"(ptr %v52)
+  %t63 = mul nsw i32 %t62, 3
+  %t64 = add nsw i32 %t61, %t63
+  %t65 = call i32 @"??$by_name@AEAUG@@@@YAHAEAUG@@@Z"(ptr %v53)
+  %t66 = mul nsw i32 %t65, 5
+  %t67 = add nsw i32 %t64, %t66
+  %t68 = call i32 @"??$by_name@AEBUG@@@@YAHAEBUG@@@Z"(ptr %v54)
+  %t69 = mul nsw i32 %t68, 7
   %t70 = add nsw i32 %t67, %t69
-  %t71 = call i32 @"??$by_name@AEAUG@@@@YAHAEAUG@@@Z"(ptr %v53)
-  %t72 = mul nsw i32 %t71, 5
+  %t71 = call i32 @"??$by_name@UG@@@@YAH$$QEAUG@@@Z"(ptr %v53)
+  %t72 = mul nsw i32 %t71, 11
   %t73 = add nsw i32 %t70, %t72
-  %t74 = call i32 @"??$by_name@AEBUG@@@@YAHAEBUG@@@Z"(ptr %v54)
-  %t75 = mul nsw i32 %t74, 7
+  %t74 = call i32 @"??$by_name@UG@@@@YAH$$QEAUG@@@Z"(ptr %m0)
+  %t75 = mul nsw i32 %t74, 13
   %t76 = add nsw i32 %t73, %t75
-  %t77 = call i32 @"??$by_name@UG@@@@YAH$$QEAUG@@@Z"(ptr %v53)
-  %t78 = mul nsw i32 %t77, 11
-  %t79 = add nsw i32 %t76, %t78
-  %t80 = call i32 @"??$by_name@UG@@@@YAH$$QEAUG@@@Z"(ptr %m0)
-  %t81 = mul nsw i32 %t80, 13
-  %t82 = add nsw i32 %t79, %t81
-  ret i32 %t82
+  ret i32 %t76
 }
 
 define linkonce_odr dso_local i32 @"??BA@@QEAAHXZ"(ptr %this) comdat {
@@ -226,6 +220,15 @@ L0:
 
 $"??B?$C@H@@QEAAPEAHXZ" = comdat any
 
+define linkonce_odr dso_local i32 @"??BW@@UEBAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret i32 22
+}
+
+$"??BW@@UEBAHXZ" = comdat any
+
 define linkonce_odr dso_local i32 @"??$by_name@AEAUA@@@@YAHAEAUA@@@Z"(ptr %a0) comdat {
 L0:
   %v47 = alloca ptr, align 8
@@ -306,15 +309,6 @@ L0:
 }
 
 $"??BV@@UEAAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??BW@@UEBAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  ret i32 22
-}
-
-$"??BW@@UEBAHXZ" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

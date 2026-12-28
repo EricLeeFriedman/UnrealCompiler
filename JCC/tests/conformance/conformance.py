@@ -44,6 +44,8 @@ Suites:
   gxx-accept     g++.dg's compile tests with no `dg-error` line: valid code, compiled by
                  `jcc-frontend --ir` and `--check` with no error and every function generated,
                  where clang accepts it too.
+  gxx-errors     g++.dg's compile tests with `dg-error` lines: where clang gives errors on exactly those lines,
+                 `jcc-frontend --check` must give errors on them and nowhere else.
   singlesource-cxx  Its C++ programs, on Windows only, against the machine's Visual Studio headers
                  and libraries (run it in a developer prompt): clang-cl compiles the reference, and
                  jcc.exe (--jcc, the shim with our frontend on) compiles ours with the same command
@@ -538,10 +540,13 @@ def multi_source_run_options(folder_path):
 def link_many_and_run(clang, folder, modules, exe, arguments, stdin, level="-O0"):
     """(status, exit status and output) of the program the modules (.ll files) make, run in `folder`."""
     if os.name == "nt":
-        rc, out = sh([clang, "-w", level, *modules, "-o", exe + ".exe", "-lm"], folder)
+        rc, out = sh([clang, "-w", level, *modules, "-o", exe + ".exe", *WINDOWS_LINK], folder)
     else:
         hosted = []
         for module in modules:
+            if not module.endswith(".ll"):
+                hosted.append(module)
+                continue
             retarget(os.path.join(folder, module), os.path.join(folder, module + ".host.ll"))
             hosted.append(module + ".host.ll")
         rc, out = sh([clang, "-w", "-no-pie", level, *hosted, "-o", exe, "-lm"], folder)
@@ -649,7 +654,59 @@ def let_integers_wrap(module):
         f.write(re.sub(r"^(\s+\S+ = (?:add|sub|mul|shl)(?: nuw)?) nsw ", r"\1 ", text, flags=re.M))
 
 
+def torture_tests(cache):
+    """The programs of the torture tests. In builtins/, "x-lib.c" is part of the program "x.c" and lib/ part of every
+    one, as its builtins.exp says."""
+    root = os.path.join(cache, TORTURE)
+    found = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/") for f, _, names in os.walk(root) for n in names if n.endswith(".c"))
+    return [t for t in found if not t.startswith("builtins/lib/") and not (t.startswith("builtins/") and t.endswith("-lib.c"))]
+
+
+def run_torture_files_test(args, sources):
+    """A torture program of several files: each is compiled by clang for the reference and by us, and they are linked."""
+    work = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        reference, ours = [], []
+        for number, path in enumerate(sources):
+            command = [args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"),
+                       *TORTURE_FLAGS, "-O0", "-S", "-emit-llvm", "-fno-builtin", "-o", f"ref{number}.ll", "-x", "c", "-std=gnu17", path]
+            rc, out = sh(command, work)
+            if rc != 0:
+                return "not-counted", "clang: " + out[-800:]
+            reference.append(f"ref{number}.ll")
+        status, detail = link_many_and_run(args.clang, work, reference, "ref", [], None)
+        if status != "pass" or not detail.startswith("exit 0\n"):
+            return "not-counted", f"clang's program: {status} {detail[:800]}"
+        for number, path in enumerate(sources):
+            folder = os.path.join(work, f"f{number}")
+            os.mkdir(folder)
+            write_job(folder, path, "c")
+            rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
+            if rc is None:
+                return "crash", out[-800:]
+            errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
+            if errors:
+                return "error", "\n".join(errors)[:800]
+            counts = re.search(r"functions (\d+) generated (\d+)", out)
+            if counts and counts.group(1) != counts.group(2):
+                return "not-generated", not_generated_reasons(folder)
+            module, why = our_module(args, folder)
+            if not module:
+                return "llvm", why
+            shutil.copy(os.path.join(folder, module), os.path.join(work, f"jcc{number}{os.path.splitext(module)[1]}"))
+            ours.append(f"jcc{number}{os.path.splitext(module)[1]}")
+        status, detail = link_many_and_run(args.clang, work, ours, "jcc", [], None)
+        if status != "pass":
+            return status, detail
+        return ("pass", "") if detail.startswith("exit 0\n") else ("run", detail[:800])
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def run_torture_test(args, path):
+    builtins = os.path.dirname(path)
+    if os.path.basename(builtins) == "builtins":
+        return run_torture_files_test(args, [path, path[:-2] + "-lib.c", os.path.join(builtins, "lib", "main.c")])
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
         command = [args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"),
@@ -1118,7 +1175,11 @@ def run_valid_test(args, relative):
             if "-ffreestanding" in run:
                 includes.append(os.path.join(args.cache, "llvm-project", "clang", "lib", "Headers"))
             write_job(folder, path, "c++" if cxx else "c", extra, includes)
-            rc, out = run_frontend(args.jcc_frontend, folder, ir=False, check=True)
+            # (clang's "-w" silences the warnings that are errors by default too.)
+            off = re.findall(r"\s(-Wno-[\w+=-]+)", run)
+            if re.search(r"\s-w(?=\s|$)", run):
+                off += ["-Wno-implicit-function-declaration", "-Wno-incompatible-function-pointer-types"]
+            rc, out = run_frontend(args.jcc_frontend, folder, ir=False, check=True, warn_flags=off)
             if rc is None:
                 return "crash", out[-800:]
             errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -1163,19 +1224,16 @@ GXX_SKIP_DIRS = {"analyzer", "asan", "tsan", "ubsan", "gomp", "tm", "vect", "lto
 GXX_SOURCE = (".C", ".cc", ".cpp", ".cxx")
 GXX_STD = {"98": 98, "03": 98, "0x": 11, "11": 11, "1y": 14, "14": 14, "1z": 17, "17": 17, "2a": 20, "20": 20, "2b": 23, "23": 23, "2c": 26, "26": 26}
 GXX_DEFAULT_STD = 17  # (what GCC 14 compiles as without -std=)
-# What we pass on of a test's dg-options: a language level, an optimization level, warnings off or on.
-GXX_OPTION = re.compile(r"^(-std=(?:gnu|c)\+\+(\w+)|-O\w?|-g\w*|-w|-W(?!error)[\w+=-]*|-fno-(?:diagnostics-show-caret|show-column))$")
-
-
 # The level g++.dg's own runner compiles a directory's tests at (cpp2a.exp, cpp23.exp, ...) where
 # they say none: the level its name stands for, not the default one.
 GXX_DIR_STD = {"cpp2a": 20, "cpp23": 23, "cpp26": 26}
 
 
 def gxx_plan(text, want, relative=""):
-    """(std, reason): the C++ level to compile a g++.dg test at, or (None, why it is not counted).
-    want: "run" or "compile"."""
-    kind, std, need = None, None, 0
+    """(std, defines, reason): the C++ level and the -D options to compile a g++.dg test with, or (None, [], why it is
+    not counted). want: "run", "compile" or "errors" (a compile test that says where errors are). A test's other options, its conditions on the target and its checks of the
+    assembly are not looked at: both compilers go without them, and the reference says whether what is left is a program."""
+    kind, std, need, most, defines = None, None, 0, None, []
     for line in text.splitlines():
         if "dg-" not in line:
             continue
@@ -1187,46 +1245,128 @@ def gxx_plan(text, want, relative=""):
                     continue
                 kind = k.group(1)
                 if re.search(r"xfail|shouldfail", k.group(2)):
-                    return None, "expected to fail"
-                sel = re.search(r"target\s+([^}]*)", k.group(2))
-                if sel:
-                    t = re.fullmatch(r"c\+\+(\w\w)\s*", sel.group(1))
-                    if t is None or t.group(1) not in GXX_STD:
-                        return None, "needs a target: " + sel.group(1).strip()
-                    need = max(need, GXX_STD[t.group(1)])
+                    return None, [], "expected to fail"
+                for level, bound in re.findall(r"c\+\+(\w\w)(_only|_down)?", k.group(2)):
+                    if level in GXX_STD and "!" not in k.group(2):
+                        if bound != "_down":
+                            need = max(need, GXX_STD[level])
+                        if bound:
+                            most = GXX_STD[level]
             elif name == "require-effective-target":
                 t = re.match(r"\s*c\+\+(\w\w)\s*$", rest)
-                if t is None or t.group(1) not in GXX_STD:
-                    return None, "needs " + rest.strip()
-                need = max(need, GXX_STD[t.group(1)])
+                if t and t.group(1) in GXX_STD:
+                    need = max(need, GXX_STD[t.group(1)])
             elif name in ("options", "additional-options"):
                 q = re.match(r'\s*"([^"]*)"\s*(.*)', rest)
-                if q is None or q.group(2).strip():
-                    return None, "options with a selector"
+                if q is None:
+                    continue
                 for opt in q.group(1).split():
-                    o = GXX_OPTION.match(opt)
-                    if o is None:
-                        return None, "option " + opt
-                    if o.group(2):
-                        if o.group(2) not in GXX_STD:
-                            return None, "option " + opt
-                        std = GXX_STD[o.group(2)]
-            elif name in ("additional-sources", "xfail-if", "xfail-run-if", "skip-if", "shouldfail", "excess-errors", "error", "lto-do") or name.startswith("require-") or name.startswith("lto"):
-                return None, "dg-" + name
-            elif name == "final" and "scan-" in rest:
-                return None, "checks the assembly"
+                    level = re.match(r"-std=(?:gnu|c)\+\+(\w+)$", opt)
+                    if level and level.group(1) in GXX_STD:
+                        # (One under a condition, "{ target c++14 }", only ever raises the level.)
+                        if q.group(2).startswith("{"):
+                            need = max(need, GXX_STD[level.group(1)])
+                        else:
+                            std = GXX_STD[level.group(1)]
+                    elif opt == "-ansi":
+                        std = 98
+                    elif opt.startswith("-D"):
+                        defines.append(opt)
+            elif name in ("additional-sources", "shouldfail", "lto-do") or (name == "error" and want != "errors") or name.startswith("lto"):
+                return None, [], "dg-" + name
     if kind is None:
         kind = "compile"
     if want == "run" and kind != "run":
-        return None, "dg-do " + kind
-    if want == "compile" and kind not in ("compile", "assemble", "link"):
-        return None, "dg-do " + kind
+        return None, [], "dg-do " + kind
+    if want != "run" and kind not in ("compile", "assemble", "link"):
+        return None, [], "dg-do " + kind
     if std == 98 and need != 0:
-        return None, "asks for C++98 and needs a later one"  # (g++'s runner does not compile it either)
+        return None, [], "asks for C++98 and needs a later one"  # (g++'s runner does not compile it either)
     std = max(std or GXX_DIR_STD.get(relative.split("/")[0], GXX_DEFAULT_STD), need)
+    if most:
+        std = min(std, most)
     if std < 11:
-        return None, "C++98"
-    return std, ""
+        return None, [], "C++98"
+    return std, defines, ""
+
+
+DG_ERROR = re.compile(r'\{\s*dg-error\s+("(?:[^"\\]|\\.)*"|\{[^{}]*\}|\S+)')
+
+
+def dg_error_lines(text, std):
+    """The lines of a g++.dg test where its dg-error directives say there is an error, compiled at C++`std`, or None
+    when one does not say which line. After the pattern come an optional comment, an optional "{ target c++NN }" and
+    an optional line: a number, or ".-1" and ".+1" from the directive's own."""
+    lines = set()
+    for number, line in enumerate(text.splitlines(), 1):
+        for m in DG_ERROR.finditer(line):
+            # (The rest of the directive: up to the brace that closes it.)
+            depth, end = 1, m.end()
+            while end < len(line) and depth:
+                depth += {"{": 1, "}": -1}.get(line[end], 0)
+                end += 1
+            rest = re.sub(r'"(?:[^"\\]|\\.)*"', "", line[m.end():end - 1])
+            selector = re.search(r"\{(.*)\}", rest)
+            if selector:
+                wanted = True
+                for level, bound in re.findall(r"c\+\+(\w\w)(_only|_down)?", selector.group(1)):
+                    value = GXX_STD.get(level, 0)
+                    value = 3 if value == 98 else value
+                    wanted = std == value if bound == "_only" else std <= value if bound else std >= value
+                if wanted == ("!" in selector.group(1)):
+                    continue
+                rest = rest[:selector.start()] + rest[selector.end():]
+            at = rest.split()
+            if not at:
+                lines.add(number)
+            elif re.fullmatch(r"\.[+-]\d+", at[-1]):
+                lines.add(number + int(at[-1][1:]))
+            elif at[-1].isdigit() and int(at[-1]):
+                lines.add(int(at[-1]))
+            else:
+                return None
+    return lines
+
+
+def run_gxx_error_test(args, relative):
+    """A test of errors: where clang, the reference, gives errors on exactly the lines the test says, so must we."""
+    path = os.path.join(args.cache, GXX_TEST, relative)
+    text = open(path, encoding="utf-8", errors="replace").read()
+    if not DG_ERROR.search(text):
+        return "not-counted", "expects no error"
+    std, defines, why = gxx_plan(text, "errors", relative)
+    if std is None:
+        return "not-counted", why
+    expected = dg_error_lines(text, std)
+    if expected is None:
+        return "not-counted", "expects an error on no particular line"
+    if not expected:
+        return "not-counted", "expects no error at this level of C++"
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        command = [args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-nostdinc++", "-isystem", os.path.join(SYSROOT, "include_cxx"),
+                   "-isystem", os.path.join(SYSROOT, "include"), "-w", "-fsyntax-only", "-ferror-limit=0", "-fno-caret-diagnostics",
+                   "-x", "c++", f"-std=gnu++{std}", "-I", os.path.dirname(path), *defines, path]
+        rc, out = sh(command, folder)
+        if "file not found" in out:
+            return "not-counted", "clang: " + out[-800:]
+        errors = re.findall(r"^(.*?):(\d+):\d+: (?:fatal )?error: ", out, re.M)
+        if rc is None or any(os.path.realpath(f) != os.path.realpath(path) for f, _ in errors) or {int(n) for _, n in errors} != expected:
+            return "not-counted", "clang does not give its errors on the lines the test says"
+        extra = std_defines(f"-std=gnu++{std}", True) + run_defines("".join(" " + d for d in defines))
+        write_job(folder, path, "c++", extra, [os.path.dirname(path)], library=True)
+        rc, out = run_frontend(args.jcc_frontend, folder, ir=False, check=True, warn_flags=["--strict"])
+        if rc is None:
+            return "crash", out[-800:]
+        got = {(os.path.realpath(m.group(1)), int(m.group(2))) for m in re.finditer(r"^\s*error (.*?)\((\d+)\): ", out, re.M)}
+        mine = {n for f, n in got if f == os.path.realpath(path)}
+        extra_lines = len(mine - expected) + len(got) - len(mine)
+        if not expected - mine and not extra_lines:
+            return "pass", ""
+        status = "missing-error" if expected - mine else "unexpected-diagnostic"
+        return status, json.dumps({"miss": [["error", n] for n in sorted(expected - mine)], "extra": extra_lines})
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def gxx_tests(cache, want):
@@ -1250,10 +1390,10 @@ def gxx_tests(cache, want):
     return found
 
 
-def gxx_reference(args, folder, path, std, run):
+def gxx_reference(args, folder, path, std, defines, run):
     """(status, detail): clang compiles the test for our target; for a program, links and runs it."""
-    command = [args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-nostdinc++", "-isystem", os.path.join(SYSROOT, "include"),
-               "-w", "-O0", "-x", "c++", f"-std=gnu++{std}", "-I", os.path.dirname(path)]
+    command = [args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-nostdinc++", "-isystem", os.path.join(SYSROOT, "include_cxx"),
+               "-isystem", os.path.join(SYSROOT, "include"), "-w", "-O0", "-x", "c++", f"-std=gnu++{std}", "-I", os.path.dirname(path), *defines]
     if run:
         rc, out = sh(command + ["-S", "-emit-llvm", "-o", "ref.ll", path], folder)
         if rc != 0:
@@ -1264,8 +1404,9 @@ def gxx_reference(args, folder, path, std, run):
     return ("pass", "") if rc == 0 else ("not-counted", "clang: " + out[-800:])
 
 
-def gxx_compile(args, folder, path, std, run):
-    write_job(folder, path, "c++", std_defines(f"-std=gnu++{std}", True), [os.path.dirname(path)])
+def gxx_compile(args, folder, path, std, defines, run):
+    extra = std_defines(f"-std=gnu++{std}", True) + run_defines("".join(" " + d for d in defines))
+    write_job(folder, path, "c++", extra, [os.path.dirname(path)], library=True)
     rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
     if rc is None:
         return "crash", out[-800:]
@@ -1288,15 +1429,15 @@ def gxx_compile(args, folder, path, std, run):
 
 def run_gxx_test(args, relative, run):
     path = os.path.join(args.cache, GXX_TEST, relative)
-    std, why = gxx_plan(open(path, encoding="utf-8", errors="replace").read(), "run" if run else "compile", relative)
+    std, defines, why = gxx_plan(open(path, encoding="utf-8", errors="replace").read(), "run" if run else "compile", relative)
     if std is None:
         return "not-counted", why
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
-        status, detail = gxx_reference(args, folder, path, std, run)
+        status, detail = gxx_reference(args, folder, path, std, defines, run)
         if status != "pass":
             return status, detail
-        status, detail = gxx_compile(args, folder, path, std, run)
+        status, detail = gxx_compile(args, folder, path, std, defines, run)
         if status != "pass" or not run:
             return status, detail
         status, detail = link_and_run(args.clang, folder, "jcc.ll", "jcc")
@@ -1785,6 +1926,9 @@ LIBCXX_NOT_COUNTED_LIKE = (
      r"|std/algorithms/alg\.sorting/alg\.sort/sort/pstl\.sort\.pass\.cpp"
      r"|libcxx/algorithms/robust_against_cpp20_hostile_iterators\.compile\.pass\.cpp",
      "an engine of 48 or 64 bits over uint_fast64_t or uint64_t, which the machine's C library says is unsigned long: 32 bits here"),
+    (r"std/numerics/rand/rand\.dist/(rand\.dist\.bern/rand\.dist\.bern\.bin|rand\.dist\.samp/rand\.dist\.samp\.(pconst|plinear))/eval(_param)?\.pass\.cpp"
+     r"|std/numerics/rand/rand\.dist/rand\.dist\.uni/rand\.dist\.uni\.(int|real)/eval\.pass\.cpp",
+     "draws from an engine of 48 or 64 bits, which the machine's C library says is unsigned long: 32 bits here"),
     (r"std/containers/container\.adaptors/flat\.(multi)?map/op_compare\.pass\.cpp|std/language\.support/cmp/cmp\.alg/(compare_strong_order_fallback|strong_order)\.pass\.cpp",
      "std::strong_order of a double needs sizeof(int64_t) == 8, but the machine's C library says long for it: 4 bytes here"),
     (r"std/algorithms/robust_against_adl\.compile\.pass\.cpp", "libc++ takes an unsigned long to be as large as a pointer: 4 bytes here"),
@@ -1830,6 +1974,11 @@ LIBCXX_PREDEFINES = """#undef _MSC_VER
 #define _LIBCPP_SHORT_WCHAR 1
 """
 LIBCXX_FEATURES = {"clang", "clang-20", "linux", "libcpp-hardening-mode=none", "libcpp-abi-version=1", "can-create-symlinks", "has-unix-headers"}
+
+
+# What a test may require to run and not to compile: locales the machine has, and leave to take long. Ours are only compiled.
+LIBCXX_RUN_FEATURES = {"long_tests", "large_tests", "c++experimental"} | {
+    "locale." + name for name in ("en_US.UTF-8", "fr_FR.UTF-8", "ja_JP.UTF-8", "ru_RU.UTF-8", "zh_CN.UTF-8", "fr_CA.ISO8859-1", "cs_CZ.ISO8859-2")}
 
 
 def libcxx_tests(cache):
@@ -1878,6 +2027,7 @@ def libcxx_standard(text):
     for std in LIBCXX_STANDARDS:
         value = lambda n: 3 if n == "03" else int(n)
         features = set(LIBCXX_FEATURES) | {"c++" + std} | {"std-at-least-c++" + n for n in LIBCXX_STANDARDS if value(n) <= value(std)}
+        features |= LIBCXX_RUN_FEATURES
         ok = True
         for group in requires:
             for term in group:
@@ -1910,6 +2060,8 @@ def run_libcxx_test(args, relative):
     std, flags, why = libcxx_standard(text)
     if std is None:
         return "not-counted", why
+    if any("%{LOCALE_CONV" in f for f in flags):
+        return "not-counted", "needs a locale's separators, which libc++'s own runner reads from the machine"
     macros = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n" for f in flags for m in [re.match(r"^-D([^=]+)(?:=(.*))?$", f)] if m)
     root = os.path.join(args.cache, LIBCXX)
     folder = tempfile.mkdtemp(prefix="uc-conf-")
@@ -2103,13 +2255,15 @@ def run(args):
             suite_name = f"{args.suite}.{args.ir}-ir.{backend_candidate_name(args)}"
     elif args.suite == "torture":
         root = os.path.join(args.cache, TORTURE)
-        tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
-                       for f, _, names in os.walk(root) for n in names if n.endswith(".c"))
+        tests = torture_tests(args.cache)
         one = lambda t: run_torture_test(args, os.path.join(root, t))
     elif args.suite in ("gxx-run", "gxx-accept"):
         run_it = args.suite == "gxx-run"
         tests = gxx_tests(args.cache, "run" if run_it else "compile")
         one = lambda t: run_gxx_test(args, t, run_it)
+    elif args.suite == "gxx-errors":
+        tests = gxx_tests(args.cache, "compile")
+        one = lambda t: run_gxx_error_test(args, t)
     elif args.suite == "singlesource":
         root = os.path.join(args.cache, SINGLE_SOURCE)
         tests = sorted(os.path.relpath(os.path.join(f, n), root).replace(os.sep, "/")
@@ -2166,7 +2320,8 @@ LEFT_OUT = (
                       r"|do not compile: -(E$|ast-|analyze|rewrite|dump|fdump|fsanitize|fprofile|fcoverage|flto|mllvm)"
                       r"|host we do not compile: (-fsanitize|/Unit/)"
                       r"|needs a target: .*(x86_64|c\+\+|concepts)|a feature we do not model: (locale|long_tests|large_tests|c\+\+experimental|libcpp|no-|\?)"),
-    (LEFT_OUT_ELSEWHERE, r"^expects diagnostics|^no %clang_cc1 -verify RUN line$|^every run expects diagnostics"),
+    (LEFT_OUT_REFERENCE, r"does not give its errors"),
+    (LEFT_OUT_ELSEWHERE, r"^expects no error$|^expects diagnostics|^no %clang_cc1 -verify RUN line$|^every run expects diagnostics"),
     (LEFT_OUT_REFERENCE, r"clang(-cl|\+\+)? rejects|clang(-cl)?'s program|rejects it|clang says|clang for (Windows|our target)|for Windows"
                          r"|Windows's (ABI|data model|folders)|32 bits here|4 bytes here|takes it for 4|host we do not compile: XFAIL"),
     (LEFT_OUT_OTHER, r"we do not (compile|run on)|needs a host|needs a target|no standard it supports|expected to fail|C\+\+98|-fblocks"
@@ -2281,7 +2436,7 @@ def main():
     p = sub.add_parser("fetch-stl", help="the MSVC STL's tests, for the STL on INCLUDE (Windows)")
     p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
-    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "programs", "libcxx", "gxx-run", "gxx-accept",
+    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "programs", "libcxx", "gxx-run", "gxx-accept", "gxx-errors",
                                     "backend-torture", "backend-singlesource", "backend-singlesource-cxx", "backend-cases"])
     p.add_argument("--objrun", help="backend suites: jcc-objrun (default: the one in build/)")
     p.add_argument("--reference", default="llvm-O2", help="backend suites: the backend whose object is right (tools/backend/backends.py)")

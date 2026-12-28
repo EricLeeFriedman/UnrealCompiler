@@ -2423,6 +2423,26 @@ bool sema_vtable_place(Sema* s, u32 fn, u32 inst, u64* offset, u32* index) {
     return found;
 }
 
+bool sema_class_has_in_vtable(Sema* s, u32 cls, u32 cls_inst, u32 fn, u32 inst) {
+    Temp temp = temp_begin(&s->scratch);
+    Array<VTableAt> tables = {};
+    tables.init(&s->scratch);
+    bool found = false;
+    if (sema_vtables(s, cls, cls_inst, &tables)) {
+        for (u32 t = 0; t < tables.count && !found; ++t) {
+            Array<VSlot> slots = {};
+            slots.init(&s->scratch);
+            if (!sema_vtable_at(s, cls, cls_inst, tables.data[t].offset, &slots)) break;
+            for (u32 i = 0; i < slots.count && !found; ++i) {
+                const VSlot& slot = slots.data[i];
+                found = slot.kind == kSlotFunction && !(slot.flags & kSlotShadowed) && slot.decl == fn && slot.inst == inst;
+            }
+        }
+    }
+    temp_end(temp);
+    return found;
+}
+
 Str sema_print_vtables(Sema* s, Arena* arena) {
     const Parser* p = s->p;
     u64 start = arena->pos;

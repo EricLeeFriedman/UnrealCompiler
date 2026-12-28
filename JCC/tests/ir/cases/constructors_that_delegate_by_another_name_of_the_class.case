@@ -1,0 +1,17 @@
+// A constructor that hands the object to another of its class's, by a name of the class that is not its own.
+int gone;
+struct A{ int x=9,y=8; using Self=A; A(int a,int b):x(a){ y=b; } A():Self(1,2){ x++; } A(float f):Self{(int)f,7}{} ~A(){ gone=gone*10+x; } };
+typedef struct B_ B; struct B_{ int v; B_(int a):v(a){} B_():B(5){ v*=2; } B_(char): ::B_(6){} };
+template<class T> struct W{ T x=T(4); using Me=W; typedef W<T> Me2; W(int):Me(1.f){ x+=1; } W(float f):x(T(f*2)){} W(char*):Me2(3){} W(double):W<T>(4){} };
+struct Bs{ int b; Bs(int k):b(k){} }; template<class P> struct D:P{ using Super=P; using Self=D; int m; D(int k):Super(k),m(k){} D():Self(12){ m++; } D(char):D::Self(3){} };
+struct Vi:virtual Bs{ using Self=Vi; int q; Vi(int k):Bs(k),q(1){} Vi():Self(7){} }; struct Vd:Vi{ Vd():Bs(50),Vi(){} };
+struct C{ int k; using S=C; constexpr C(int a):k(a){} constexpr C():S(33){} constexpr C(int a,int b):S{a+b}{} }; constexpr C c0; constexpr C c1(3,4); static_assert(c0.k==33&&c1.k==7); C c2,c3[2]={{},{1,2}};
+template<class T> struct CT{ T k; using S=CT; constexpr CT(int a):k(a){} constexpr CT():S(33){} }; constexpr CT<long> t0; static_assert(t0.k==33);
+struct Ov{ using S=Ov; int r; Ov(int):r(1){} Ov(long):r(2){} Ov(const char*):r(3){} Ov(char):S(1L){} Ov(bool):S("x"){} Ov():S(0){} };
+int run() {
+  int sum=0; { A a,b(3.5f); sum=a.x*1000+a.y*100+b.x*10+b.y; }
+  B b,b1('a'); W<int> w(1),w1((char*)0),w2(2.0); D<Bs> d,d1('a'); Vd v; Vi vi;
+  sum=sum*3+b.v+b1.v; sum=sum*3+w.x*100+w1.x*10+w2.x; sum=sum*3+d.b+d.m*10+d1.m*100; sum=sum*3+v.b+v.q*10+vi.b*100+vi.q;
+  sum=sum*3+c2.k+c3[0].k+c3[1].k*10+c1.k;
+  return sum*3+Ov('a').r*100+Ov(true).r*10+Ov().r+gone;
+}

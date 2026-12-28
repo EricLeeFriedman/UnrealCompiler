@@ -371,7 +371,6 @@ cpp1z/class-deduction90.C
 cpp1z/decomp-bitfield1.C
 cpp1z/decomp25.C
 cpp1z/decomp26.C
-cpp1z/decomp32.C
 cpp1z/decomp43.C
 cpp1z/fold12.C
 cpp1z/inh-ctor32.C

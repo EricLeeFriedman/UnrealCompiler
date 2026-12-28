@@ -37311,6 +37311,25 @@ static bool only_out_of_reach(Sema* s, u32 ident, u32 scope) {
     return found;
 }
 
+// Whether code of the global namespace cannot mean any declaration of the name: each is a member of a class or is
+// declared in a block.
+static bool only_in_classes_or_blocks(Sema* s, u32 ident, u32 scope) {
+    const Parser* p = s->p;
+    const Scope& from = p->scopes.data[scope];
+    if (p->module_unit != 0 || from.kind != ScopeKind::Namespace || (from.owner != 0 && from.owner != p->global_decl)) return false;
+    bool found = false;
+    for (u32 i = 1; i < p->decls.count; ++i) {
+        const Decl& d = p->decls.data[i];
+        if (d.name != ident) continue;
+        const Scope& home = p->scopes.data[d.scope];
+        if ((home.kind != ScopeKind::Class && home.kind != ScopeKind::Block) || (d.flags & kDeclFriend)) return false;
+        // (A member of a class or union without a name is a name of what is around it.)
+        if (home.kind == ScopeKind::Class && (home.owner == 0 || p->decls.data[home.owner].name == 0)) return false;
+        found = true;
+    }
+    return found;
+}
+
 // The name of the template-id that ends with the ">" at `tok`: 0 when the tokens before it are none.
 static u32 template_name_before(Sema* s, u32 tok) {
     u32 angles = 0;
@@ -37351,7 +37370,7 @@ static void check_unknown_type(Sema* s, u32 decl) {
         if (before.kind != Tok::Semi && before.kind != Tok::LBrace && before.kind != Tok::RBrace && before.kind != Tok::LParen && before.kind != Tok::Comma && kw_at(s, name - 1) != Kw::typedef_) return;
     }
     Str text = ident_text(s, type.ident);
-    if (text.len == 0 || text.data[0] == '_' || (!p->lang_c && sema_name_is_declared(s, type.ident) && !only_out_of_reach(s, type.ident, d.scope))) return;
+    if (text.len == 0 || text.data[0] == '_' || (!p->lang_c && sema_name_is_declared(s, type.ident) && !only_out_of_reach(s, type.ident, d.scope) && !only_in_classes_or_blocks(s, type.ident, d.scope))) return;
     // (Nor one whose own declaration, before it, could not be read: that error is told.)
     for (u32 i = 1; p->diags.count != 0 && i < name; ++i) {
         const Kw before = kw_at(s, i - 1);

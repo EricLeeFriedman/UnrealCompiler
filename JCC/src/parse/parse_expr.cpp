@@ -1036,6 +1036,25 @@ static bool is_digit_of(char c, u32 base) {
     return c >= '0' && c < '0' + static_cast<i32>(base);
 }
 
+// Whether the integer written in the first `end` characters of `text` is more than 64 bits hold.
+static bool too_large_for_64_bits(Str text, u64 end) {
+    if (end <= 16) return false;  // (whatever its base; most numbers end here)
+    u64 i = 0;
+    u64 radix = 10;
+    if (end > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X')) radix = 16, i = 2;
+    else if (end > 1 && text.data[0] == '0' && (text.data[1] == 'b' || text.data[1] == 'B')) radix = 2, i = 2;
+    else if (end > 1 && text.data[0] == '0') radix = 8, i = 1;
+    u64 value = 0;
+    for (; i < end; ++i) {
+        const char c = text.data[i];
+        if (c == '\'') continue;
+        const u64 digit = c <= '9' ? static_cast<u64>(c - '0') : static_cast<u64>((c | 0x20) - 'a' + 10);
+        if (value > (~0ull - digit) / radix) return true;
+        value = value * radix + digit;
+    }
+    return false;
+}
+
 // What is wrong with a number as it is spelled, "08" or "1abc"; null if nothing is. A suffix is one of C++'s, of its
 // library's literals, of MSVC's or GNU's, or a program's own, which starts with "_".
 static const char* wrong_number(Str text) {
@@ -1077,7 +1096,12 @@ static const char* wrong_number(Str text) {
         if (point && !exponent_written) return "a hexadecimal floating number needs an exponent";
     }
     if (base == 10 && !floating && eight && text.data[0] == '0') return "a number that starts with 0 is octal, which has no digit 8 or 9";
-    if (i >= text.len || text.data[i] == '_') return nullptr;
+    if (i < text.len && text.data[i] == '_') return nullptr;  // (a raw literal operator takes any number)
+    // ("wb": a "_BitInt" as wide as its number.)
+    bool bit_precise = false;
+    for (u64 k = i; k < text.len; ++k) bit_precise = bit_precise || (text.data[k] | 0x20) == 'w';
+    if (!floating && !bit_precise && too_large_for_64_bits(text, i)) return "an integer literal is too large for any integer type";
+    if (i >= text.len) return nullptr;
     char low[8] = {};
     const u64 length = text.len - i;
     if (length >= sizeof(low)) return "invalid suffix on a number";

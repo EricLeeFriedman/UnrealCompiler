@@ -1628,6 +1628,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->no_conversions.init(&s->arena, 1 << 8);
     s->closure_results.init(&s->arena, 1 << 8);
     s->closure_sizes.init(&s->arena, 1 << 6);
+    s->closure_layouts.init(&s->arena, 1 << 6);
     s->plain_classes.init(&s->arena, 1 << 8);
     s->vtables_kept.init(&s->arena, 1 << 8);
     s->vtables_kept_list.init(&s->arena);

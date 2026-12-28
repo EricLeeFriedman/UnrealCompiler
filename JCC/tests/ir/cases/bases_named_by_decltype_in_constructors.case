@@ -1,0 +1,9 @@
+// Member initializers that name the base by "decltype(...)", and by a member of one.
+namespace c0 { struct A { int v; A(int x) : v(x) {} }; A g(1); struct S : decltype(g) { S(int q) : decltype(g)(q) {} }; int run() { S s(4); return s.v; } }
+namespace c1 { struct A { int v; A(int x) : v(x) {} }; int run() { A g(1); struct S : decltype(g) { S(int q) : decltype(g)(q) {} }; S s(4); return s.v; } }
+namespace c2 { struct A { int v; A(int x) : v(x) {} }; A f(int); struct S : decltype(f(1)) { S(int q) : decltype(f(2)){q} {} }; int run() { S s(4); return s.v; } }
+namespace c3 { struct A { int v; A(int x) : v(x) {} }; struct S { S() : S(decltype(A(1))(4)) {} int k; S(A a) : k(a.v) {} }; int run() { S s; return s.k; } }
+namespace c4 { struct A { int v; A(int x) : v(x) {} }; template <class T> struct S : decltype(T(1)) { S(int q) : decltype(T(1))(q) {} }; int run() { S<A> s(4); return s.v; } }
+namespace c5 { auto g = [](int x) { return x; }; struct S : decltype(g) { S(int q) : decltype(g)(c5::g) {} }; int run() { S s(4); return s(6); } }
+namespace c6 { struct A { int v; A(int x) : v(x) {} }; struct N { using T = A; }; N n; struct S : decltype(n)::T { S(int q) : decltype(n)::T(q) {} }; int run() { S s(4); return s.v; } }
+int run() { unsigned sum = 0; sum = sum * 31 + c0::run(); sum = sum * 31 + c1::run(); sum = sum * 31 + c2::run(); sum = sum * 31 + c3::run(); sum = sum * 31 + c4::run(); sum = sum * 31 + c5::run(); sum = sum * 31 + c6::run(); return sum; }

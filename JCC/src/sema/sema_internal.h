@@ -390,6 +390,7 @@ bool arg_is_dependent(const Sema* s, const TArg& a);
 bool count_initialized(Sema* s, u32 first, Env env, QualType element, u64* count);
 
 const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why);
+const RecordLayout* layout_of_base(Sema* s, const BasePlace& base);  // (a lambda's closure among them)
 // The alignment a field of type `t` requires whatever "#pragma pack" says (an alignment attribute on
 // its typedef or class, or what a closure's captures require), 0 if none; ~0u if not known yet.
 u32 sema_required_align(Sema* s, QualType t);
@@ -2086,6 +2087,7 @@ bool has_specifier(Sema* s, u32 decl, Kw kw);
 void check_vexing_parse(Sema* s, u32 decl);
 bool has_hidden_special(Sema* s, QualType type, u32 what, bool private_only = false);
 bool part_refuses_special(Sema* s, QualType type, u32 what, u32 source_quals);
+bool closure_has_special(Sema* s, QualType closure, u32 kind, bool trivial);
 // What the constant or constexpr variable `decl` is worth, in the instance `inst` of its class (sema_const.cpp).
 bool named_constant_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 // Whether an object of `type` has a member declared mutable (sema_const.cpp).

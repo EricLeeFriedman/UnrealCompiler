@@ -18,3 +18,9 @@ void t2(X& x) { (void)typeid(x); }                               // error
 void t3() { (void)typeid(X&); }                                  // error
 void t4(X* x) { (void)typeid(x); (void)typeid(X*); }
 struct Y {}; void t5(Y y) { (void)typeid(y); (void)typeid(const Y&); }
+void t6() {
+    X x;                                                         // error
+    (void)typeid(x);
+}
+extern X ex;
+void t7() { (void)typeid(ex); }                                  // error

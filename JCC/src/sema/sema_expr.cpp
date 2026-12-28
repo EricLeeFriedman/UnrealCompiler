@@ -23348,7 +23348,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     // class, which the generator asks at run time; e's type otherwise.
                     Expr operand = type_expr(t, n.first, depth + 1);
                     if (operand.type == 0 || is_unresolved(s, operand.type)) return unknown();
-                    report_typeid_of_incomplete(t, n, operand.type);
+                    // (Of a variable that could not be made of it, "A a;", the declaration says so.)
+                    const Node& named = p->nodes.data[n.first];
+                    const bool said = named.kind == NodeKind::Name && named.ref != 0 && p->decls.data[named.ref].kind == DeclKind::Var && !has_specifier(s, named.ref, Kw::extern_);
+                    if (!said) report_typeid_of_incomplete(t, n, operand.type);
                 }
                 StrId info_name = {};
                 if (!strtab_find(&p->pp->session->idents, str_lit("type_info"), &info_name)) return unknown();

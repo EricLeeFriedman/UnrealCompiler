@@ -18314,6 +18314,9 @@ static void check_decl_attributes(Sema* s, u32 decl) {
                 const u32 first = x != nullptr ? leading_attributes(s, x->spec_first) : 0;
                 if (specialization || (first >= 3 && tok_is(s, first - 1, Tok::Greater) && tok_is(s, first - 2, Tok::Less) && kw_at(s, first - 3) == Kw::template_)) original = 0;
             }
+            // (In the class's own body nothing is declared again: "[[noreturn]] A(const A&)" beside "explicit A(T&&)".)
+            const u32 name_at = tok_is(s, d.tok - 1, Tok::Tilde) ? d.tok - 1 : d.tok;
+            if (scope.kind == ScopeKind::Class && !tok_is(s, name_at - 1, Tok::ColonColon)) original = 0;
             if (by_name && named != 1) original = 0;
             if (original != 0 && !(standard_attributes_of(s, original) & kSaysNoreturn)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoreturnNotFirst);
         }

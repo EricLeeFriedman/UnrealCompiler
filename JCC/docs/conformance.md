@@ -42,6 +42,9 @@ linked and run: exit status 0 passes. Off Windows the module is retargeted to th
 `tools/ir/gen_ir_cases.py` does. The same program compiled by clang for the same target, with the
 same headers, linked and run the same way, is the reference: a test whose reference fails is not
 counted (a GCC extension clang rejects, such as nested functions, or a test that needs Linux).
+CI also runs the torture tests (and GCC's C++ programs, `gxx-run`, below) on Windows, where a program that
+needs the Windows C++ runtime or reads variable arguments can run: these runs have baselines of their own
+(`torture-windows.txt`, `gxx-run-windows.txt`).
 A torture test in `builtins/` is a program of three files (`x.c`, `x-lib.c` and `lib/main.c`).
 A torture test passes when it exits 0; a `SingleSource` program passes when its exit status and
 output are the reference's. The benchmarks are optimised (`-O2`), ours and the reference alike,
@@ -178,12 +181,13 @@ passing first, with the messages each one misses.
 
 ## Where they stand
 
-For the code on `main` on 2026-12-28 (MSVC STL and `SingleSource` C++ from CI's Windows runners):
+For the code on `main` on 2026-12-28 (MSVC STL, `SingleSource` C++ and the rows marked Windows from CI's Windows runners):
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
 | GCC torture (`gcc.c-torture/execute`) | 1,626 | 1,485 | 1,463 | 98.5% |
-| llvm-test-suite `SingleSource`, C | 391 | 295 | 291 | 98.6% |
+| The same on Windows | 1,626 | 1,506 | 1,500 | 99.6% |
+| llvm-test-suite `SingleSource`, C | 391 | 292 | 291 | 99.7% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
 | llvm-test-suite `MultiSource`, C | 154 | 132 | 132 | 100% |
 | llvm-test-suite `MultiSource`, C++ | 25 | 22 | 22 | 100% |
@@ -194,6 +198,7 @@ For the code on `main` on 2026-12-28 (MSVC STL and `SingleSource` C++ from CI's 
 | lldb, compiler-rt and libc++abi test programs (`programs`) | 3,506 | 2,154 | 2,153 | 99.95% |
 | libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,759 | 7,759 | 100% |
 | GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 587 | 563 | 95.9% |
+| The same on Windows | 1,325 | 851 | 819 | 96.2% |
 | GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 7,052 | 6,993 | 99.2% |
 | GCC 14 `g++.dg`, errors (`gxx-errors`) | 11,968 | 2,558 | 1,118 | 43.7% |
 
@@ -214,7 +219,8 @@ which `conformance.py` prints after a run, with the most common reasons in each:
 | Suite | Left out | Not for JCC | Reference fails too | Another suite's | Runner cannot yet |
 |---|---|---|---|---|---|
 | GCC torture | 141 | 0 | 63 | 0 | 78 |
-| `SingleSource`, C | 96 | 0 | 90 | 0 | 6 |
+| GCC torture (Windows) | 120 | 0 | 68 | 0 | 52 |
+| `SingleSource`, C | 99 | 3 | 90 | 0 | 6 |
 | `SingleSource`, C++ (Windows) | 21 | 0 | 17 | 0 | 4 |
 | MSVC STL (Windows) | 20 | 0 | 5 | 0 | 15 |
 | `MultiSource`, C | 22 | 0 | 7 | 0 | 15 |
@@ -225,6 +231,7 @@ which `conformance.py` prints after a run, with the most common reasons in each:
 | `programs` | 1,352 | 610 | 216 | 0 | 526 |
 | `libcxx` | 380 | 165 | 91 | 0 | 124 |
 | `gxx-run` | 738 | 7 | 338 | 0 | 393 |
+| `gxx-run` (Windows) | 474 | 7 | 336 | 0 | 131 |
 | `gxx-accept` | 4,916 | 5 | 768 | 0 | 4,143 |
 | `gxx-errors` | 9,410 | 1 | 1,293 | 7,959 | 157 |
 
@@ -235,8 +242,8 @@ The largest of the runner's gaps:
 
 - **RUN lines it cannot read as a compile** (564 in `clang-valid`): no `%clang_cc1`, and no `%clang` that compiles.
 - **Headers** (about 320): the C and C++ library headers in `sysroot` are few.
-- **Linking and running** (about 350 in the torture tests and `gxx-run`): programs that need the Windows C++ runtime,
-  or that read variable arguments as Windows lays them out. CI runs these suites on Linux.
+- **Linking and running** (in the torture tests and `gxx-run`): on Linux, programs that need the Windows C++ runtime or
+  read variable arguments as Windows lays them out. The Windows runs count most of them.
 - **Sanitizer and unit tests** of the LLVM projects (448 in `programs`).
 - **libc++'s conditions** (124): a `REQUIRES` the runner does not know.
 

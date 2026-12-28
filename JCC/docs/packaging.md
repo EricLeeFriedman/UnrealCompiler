@@ -171,6 +171,9 @@ Moving from the old names, once per engine:
    new one, and turns the project's `Compiler=Ucc` into `Compiler=Jcc`. Under source control, open the
    nine UBT files and the project's `DefaultEngine.ini` first. A `Compiler` setting in a
    `BuildConfiguration.xml`, or `-Compiler=Ucc` in a build script, is yours to change.
+   It also deletes the old change's two C# files in `Engine\Restricted\UnrealCompiler`. If they are in
+   the depot, submit their deletion with the rest: UBT does not compile on a machine that still has them
+   (`'WindowsCompiler' does not contain a definition for 'Ucc'`). Running the installer again removes them.
 3. Build. Everything compiles once, in new intermediate folders (`<Target>Jcc`).
 4. Delete `ThirdParty\UnrealCompiler`, the `<Target>Ucc` intermediate folders and
    `%LOCALAPPDATA%\UnrealCompiler`.

@@ -37311,12 +37311,24 @@ static bool only_out_of_reach(Sema* s, u32 ident, u32 scope) {
     return found;
 }
 
-// Whether code of the global namespace cannot mean any declaration of the name: each is a member of a class or is
-// declared in a block.
+// Whether code in `scope`, of a namespace or a class without bases, cannot mean any declaration of the name: each
+// is a member of another class or is declared in a block.
 static bool only_in_classes_or_blocks(Sema* s, u32 ident, u32 scope) {
     const Parser* p = s->p;
-    const Scope& from = p->scopes.data[scope];
-    if (p->module_unit != 0 || from.kind != ScopeKind::Namespace || (from.owner != 0 && from.owner != p->global_decl)) return false;
+    if (p->module_unit != 0) return false;
+    u32 around[32];
+    u32 depth = 0;
+    for (u32 at = scope; at != 0; at = p->scopes.data[at].parent) {
+        const Scope& sc = p->scopes.data[at];
+        if (depth == 32 || (sc.kind != ScopeKind::Namespace && sc.kind != ScopeKind::Class)) return false;
+        around[depth++] = at;
+        if (sc.kind != ScopeKind::Class) continue;
+        // (A class may have the name from a base, and one defined outside its own from the class it belongs to.)
+        const BaseSpec* bases = nullptr;
+        u32 base_count = 0;
+        Why why = Why::None;
+        if (sc.owner == 0 || (sc.lexical != 0 && sc.lexical != sc.parent) || !class_bases(s, sc.owner, 0, &bases, &base_count, &why) || base_count != 0) return false;
+    }
     bool found = false;
     for (u32 i = 1; i < p->decls.count; ++i) {
         const Decl& d = p->decls.data[i];
@@ -37325,9 +37337,66 @@ static bool only_in_classes_or_blocks(Sema* s, u32 ident, u32 scope) {
         if ((home.kind != ScopeKind::Class && home.kind != ScopeKind::Block && home.kind != ScopeKind::Function) || (d.flags & kDeclFriend)) return false;
         // (A member of a class or union without a name is a name of what is around it.)
         if (home.kind == ScopeKind::Class && (home.owner == 0 || p->decls.data[home.owner].name == 0)) return false;
+        for (u32 k = 0; k < depth; ++k) {
+            if (around[k] == d.scope) return false;
+        }
         found = true;
     }
     return found;
+}
+
+// The first token of the declaration whose type's name is at `tok`, back over what may be written before it:
+// "static", "extern "C"", "[[nodiscard]]", "__declspec(...)".
+static u32 before_type_name(Sema* s, u32 tok) {
+    while (tok > 0) {
+        const u32 i = tok - 1;
+        const Kw kw = kw_at(s, i);
+        const Tok kind = tok_at(s, i).kind;
+        if (kw == Kw::const_ || kw == Kw::volatile_ || kw == Kw::static_ || kw == Kw::extern_ || kw == Kw::inline_ || kw == Kw::constexpr_ || kw == Kw::constinit_ || kw == Kw::consteval_ ||
+            kw == Kw::typedef_ || kw == Kw::mutable_ || kw == Kw::thread_local_ || kw == Kw::register_ || kw == Kw::virtual_ || kw == Kw::explicit_ || kw == Kw::forceinline || kw == Kw::friend_) {
+            tok = i;
+        } else if (kind == Tok::StringLiteral && i > 0 && kw_at(s, i - 1) == Kw::extern_) {
+            tok = i - 1;
+        } else if (kind == Tok::RSquare && i > 0 && tok_at(s, i - 1).kind == Tok::RSquare) {
+            u32 open = i - 1;
+            while (open > 0 && tok_at(s, open).kind != Tok::LSquare) --open;
+            if (open == 0 || tok_at(s, open - 1).kind != Tok::LSquare) return tok;
+            tok = open - 1;
+        } else if (kind == Tok::RParen) {
+            u32 open = i;
+            for (u32 parens = 0; open > 0; --open) {
+                const Tok at = tok_at(s, open).kind;
+                if (at == Tok::RParen) ++parens;
+                else if (at == Tok::LParen && --parens == 0) break;
+            }
+            if (open == 0 || (kw_at(s, open - 1) != Kw::declspec && kw_at(s, open - 1) != Kw::attribute)) return tok;
+            tok = open - 1;
+        } else {
+            return tok;
+        }
+    }
+    return tok;
+}
+
+// "struct S { struct u {}; }; static u* f();": the name is a type only where this declaration cannot see.
+static bool check_type_name_out_of_scope(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef)) return false;
+    u32 name = d.tok - 1;
+    while (name > 0 && (tok_at(s, name).kind == Tok::Star || tok_at(s, name).kind == Tok::Amp || tok_at(s, name).kind == Tok::AmpAmp || kw_at(s, name) == Kw::const_ || kw_at(s, name) == Kw::volatile_)) --name;
+    const PpToken& type = tok_at(s, name);
+    if (type.kind != Tok::Identifier || type.reserved != 0 || p->tok_ref.data[name] != 0) return false;
+    const u32 first = before_type_name(s, name);
+    if (first != 0) {
+        const PpToken& before = tok_at(s, first - 1);
+        const bool access = before.kind == Tok::Colon && first >= 2 && (kw_at(s, first - 2) == Kw::public_ || kw_at(s, first - 2) == Kw::private_ || kw_at(s, first - 2) == Kw::protected_);
+        if (before.kind != Tok::Semi && before.kind != Tok::LBrace && before.kind != Tok::RBrace && !access) return false;
+    }
+    Str text = ident_text(s, type.ident);
+    if (text.len == 0 || text.data[0] == '_' || !only_in_classes_or_blocks(s, type.ident, d.scope)) return false;
+    sema_report(s, name, DiagSeverity::Error, DiagCode::UnknownTypeName);
+    return true;
 }
 
 // The name of the template-id that ends with the ">" at `tok`: 0 when the tokens before it are none.
@@ -37351,7 +37420,7 @@ static u32 template_name_before(Sema* s, u32 tok) {
 static void check_unknown_type(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.name == 0 || d.tok < 1 || decl_is_dependent(s, decl)) return;
+    if (d.name == 0 || d.tok < 1 || decl_is_dependent(s, decl) || check_type_name_out_of_scope(s, decl)) return;
     const bool object = d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param;
     u32 name = d.tok - 1;
     // (A function or a typedef of one name is looked at where its type is read: here only the first of a file, and "C<...>".)
@@ -37359,8 +37428,7 @@ static void check_unknown_type(Sema* s, u32 decl) {
         if (p->lang_c || (!object && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef)) return;
         name = template_name_before(s, name);
         if (name == 0 && !tok_is(s, 1, Tok::Less)) return;
-    } else if (!object && !((d.kind == DeclKind::Function || d.kind == DeclKind::Typedef) &&
-                           (name == 0 || (tok_at(s, name).kind == Tok::Identifier && only_in_classes_or_blocks(s, tok_at(s, name).ident, d.scope))))) {
+    } else if (!object && !(name == 0 && (d.kind == DeclKind::Function || d.kind == DeclKind::Typedef))) {
         return;
     }
     const PpToken& type = tok_at(s, name);
@@ -37371,7 +37439,7 @@ static void check_unknown_type(Sema* s, u32 decl) {
         if (before.kind != Tok::Semi && before.kind != Tok::LBrace && before.kind != Tok::RBrace && before.kind != Tok::LParen && before.kind != Tok::Comma && kw_at(s, name - 1) != Kw::typedef_) return;
     }
     Str text = ident_text(s, type.ident);
-    if (text.len == 0 || text.data[0] == '_' || (!p->lang_c && sema_name_is_declared(s, type.ident) && !only_out_of_reach(s, type.ident, d.scope) && !only_in_classes_or_blocks(s, type.ident, d.scope))) return;
+    if (text.len == 0 || text.data[0] == '_' || (!p->lang_c && sema_name_is_declared(s, type.ident) && !only_out_of_reach(s, type.ident, d.scope))) return;
     // (Nor one whose own declaration, before it, could not be read: that error is told.)
     for (u32 i = 1; p->diags.count != 0 && i < name; ++i) {
         const Kw before = kw_at(s, i - 1);

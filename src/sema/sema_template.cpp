@@ -8174,7 +8174,7 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
         if (written.kind == TypeKind::Record) return 0;
         if (written.kind == TypeKind::Pointer && wanted_kind != TypeKind::Pointer && !(wanted_kind == TypeKind::Builtin && canonical_type(s, wanted.type).builtin == Builtin::Bool)) return 0;
         // ("template <class T> operator T()" to a number or a pointer: T is that type.)
-        if (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum && wanted_kind != TypeKind::Pointer) return -1;
+        if (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum && wanted_kind != TypeKind::Pointer && wanted_kind != TypeKind::MemberPointer) return -1;
         // ("template <class = void> operator bool()" to bool: the type it is written to give,
         // with what is not deduced from it taken from the defaults.)
         // (Not one that names the template's parameters, "operator T*()": deduced below.)

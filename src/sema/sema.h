@@ -1198,6 +1198,7 @@ struct Sema {
     u32 copied_depth;             // while it is being answered (a constructor that takes the class by value) has no answer
     bool makers_judged;           // whether a constructor or a conversion function makes an object for a "T&&" is being told: not told again within
     u32 copied_cut;               // how many had none: a conversion judged by one is not kept
+    u32 taken_depth;                    // how many taken_without_throwing ask one another: two classes made of each other never end
     u32 access_inside;                  // inside constructing_throws: a private constructor may be reachable (the code's own
                                         //   class or friends), not the outside's
     DefaultSite default_site;           // the default member initializer the generator puts in an object's image

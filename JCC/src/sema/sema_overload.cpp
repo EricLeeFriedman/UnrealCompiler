@@ -3330,6 +3330,8 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             // function is chosen, and the call is then an error.)
             Expr element = list_element(s, arg);
             element.is_null = arg.list_zero;
+            // (A bit-field is promoted by its width; a reference that could change it is judged as beside any object, and is an error once chosen.)
+            if (tc.kind != TypeKind::LValueRef || (target_quals & kQualConst) != 0) element.bit_width = arg.list_bits;
             return convert(s, element, to, false, false, 0);
         }
         if (arg.list_count == 1 && arg.list_nested == 0 && arg.designated == 0 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record &&
@@ -3483,6 +3485,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 Expr element = expr_of_declared(s, arg.type, false);
                 element.is_string = arg.list_strings != 0;
                 element.is_null = arg.list_count == 1 && arg.list_zero;
+                element.bit_width = arg.list_bits;
                 Conv c = convert(s, element, canonical(s, at.a) & ~kQualMask, false, false, 0);
                 if (c.rank != Rank::Unknown && c.rank != Rank::None) {
                     c.is_ref = is_ref;
@@ -3577,6 +3580,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 Expr one = expr_of_declared(s, held, false);
                 one.category = kLvalue;
                 one.is_null = arg.list_count == 1 ? arg.list_zero : arg.list_elems != 0 && ((arg.list_nulls >> i) & 1u) != 0;
+                one.bit_width = arg.list_bits;
                 one.is_string = list_string(arg, i);
                 Conv c = convert(s, one, element, true, false, 0);
                 if (c.rank == Rank::None) return conv_of(Rank::None);
@@ -3745,6 +3749,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 Expr one = is_empty ? empty_list(s) : expr_of_declared(s, held, false);
                 if (!each) one.category = arg.list_category;
                 one.is_null = each ? ((arg.list_nulls >> i) & 1u) != 0 : arg.list_zero;
+                one.bit_width = arg.list_bits;
                 one.is_string = !is_empty && list_string(arg, i);
                 Conv c = is_empty ? convert_argument(s, one, element_arg.type) : convert(s, one, element_arg.type, true, false, 0);
                 if (c.rank == Rank::None) return c;

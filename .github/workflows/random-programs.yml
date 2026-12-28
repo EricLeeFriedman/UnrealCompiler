@@ -1,0 +1,52 @@
+name: Random programs
+
+# Random valid C++ programs through our frontend, compared with clang (docs/conformance.md, "Beside clang, outside the
+# suites"). Every night with new seeds, on what is on `main`: too long and too much left to chance for a pull request.
+on:
+  schedule:
+    - cron: "40 9 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: How long to make programs
+        default: "2700"
+
+concurrency:
+  group: random-programs
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# Every command runs in the compiler's folder. The paths of actions start at the repository.
+defaults:
+  run:
+    working-directory: JCC
+
+jobs:
+  run:
+    name: Random programs beside clang
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      SECONDS_TO_RUN: ${{ inputs.seconds || '2700' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the frontend and the object runner
+        run: python3 build.py --compiler clang++ --config release --out build --programs jcc-frontend,jcc-objrun
+      - name: Fetch clang from LLVM's release
+        run: tools/conformance/install_clang.sh "$PWD/llvm"
+      - name: Valid programs close to an error
+        run: python3 tests/sema/valid_near_errors_test.py build/bin/jcc-frontend --clang "$PWD/llvm/bin/clang++"
+      # Each run has seeds of its own: a round takes one, and a night has room for a few hundred.
+      - name: Random programs
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tools/conformance/random_programs.py run --seconds "$SECONDS_TO_RUN" --seed "${{ github.run_number }}000" \
+            --jcc-frontend build/bin/jcc-frontend --objrun build/bin/jcc-objrun --clang "$PWD/llvm/bin/clang" --out failures
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: random-program-failures
+          path: JCC/failures
+          if-no-files-found: ignore

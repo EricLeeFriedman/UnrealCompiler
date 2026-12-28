@@ -35,6 +35,7 @@ const char* cc_exit_reason(i32 code) {
         case kCcLlvmFailed: return "LLVM did not make the object";
         case kCcWriteFailed: return "the module or the dependency file could not be written";
         case kCcBackendRefused: return "our backend does not compile the module";
+        case kNoMemoryExitCode: return "the compile ran out of memory";
         default: return "the frontend crashed";
     }
 }

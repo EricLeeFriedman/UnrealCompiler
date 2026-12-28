@@ -36568,13 +36568,13 @@ static void check_qualified_names(Sema* s, Env env, u32 tok, u32 end) {
 
 static void check_qualified_names(Sema* s, Env env, u32 tok, u32 end);
 
-// "static constexpr int v = T::nothing;": what the initializer names must be there once the member is used.
+// "static constexpr int v = T::nothing;", or an inline one: what the initializer names must be there once the member is used.
 void check_used_static(Sema* s, u32 var, u32 inst) {
     const Parser* p = s->p;
     if (p->lang_c || inst == 0 || s->report_muted != 0 || s->returns_asked != 0 || s->unevaluated != 0 || (s->insts.data[inst].flags & (kInstDependent | kInstRaw))) return;
     const Decl& d = p->decls.data[var];
     const Scope& scope = p->scopes.data[d.scope];
-    if (d.kind != DeclKind::Var || d.init == 0 || scope.kind != ScopeKind::Class || scope.owner == 0 || !has_specifier(s, var, Kw::static_) || !has_specifier(s, var, Kw::constexpr_)) return;
+    if (d.kind != DeclKind::Var || d.init == 0 || scope.kind != ScopeKind::Class || scope.owner == 0 || !has_specifier(s, var, Kw::static_) || (!has_specifier(s, var, Kw::constexpr_) && !has_specifier(s, var, Kw::inline_))) return;
     const DeclSyntax* sx = syntax_or_null(s, var);
     if (sx == nullptr || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
     u32 end = sx->spec_first;
@@ -36646,7 +36646,12 @@ static void keep_member_names(Sema* s, HashMap<u32, u32>* names, Array<MadeName>
     const bool function = m.kind == DeclKind::Function || m.kind == DeclKind::FunctionTemplate;
     const bool alias = m.kind == DeclKind::Typedef || m.kind == DeclKind::AliasTemplate;
     // (A static data member's initializer, where the member is a "const" one that needs no use.)
-    const bool value = m.kind == DeclKind::Var && has_specifier(s, d, Kw::static_) && has_specifier(s, d, Kw::const_) && !has_specifier(s, d, Kw::constexpr_);
+    bool value = m.kind == DeclKind::Var && has_specifier(s, d, Kw::static_) && has_specifier(s, d, Kw::const_) && !has_specifier(s, d, Kw::constexpr_);
+    // ("static inline const int v = T::x;" waits for a use too, but for an "auto" one, whose type the initializer tells.)
+    if (value && has_specifier(s, d, Kw::inline_)) {
+        value = false;
+        for (u32 at = sx->spec_first; at < p->toks.count && !tok_is(s, at, Tok::Equal) && !tok_is(s, at, Tok::Semi); ++at) value = value || kw_at(s, at) == Kw::auto_;
+    }
     u32 from = sx->spec_first;
     u32 depth = 0;
     u32 tok = from;
@@ -36720,7 +36725,8 @@ static bool says_member(Sema* s, u32 ctor, u32 inst, u32 cls, u32 field) {
     }
     for (u32 child = p->nodes.data[body].first; child != 0; child = p->nodes.data[child].next) {
         const Node& n = p->nodes.data[child];
-        if (n.kind == NodeKind::MemInit && n.ref != 0 && (n.ref == field || tag_key(s, n.ref) == tag_key(s, cls))) return true;
+        // (A typedef's name may be the class's own, "W2(1)": then another constructor's business.)
+        if (n.kind == NodeKind::MemInit && n.ref != 0 && (n.ref == field || p->decls.data[n.ref].kind == DeclKind::Typedef || tag_key(s, n.ref) == tag_key(s, cls))) return true;
     }
     return false;
 }

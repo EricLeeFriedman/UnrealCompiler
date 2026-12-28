@@ -1,0 +1,1 @@
+conditio c;                              // error

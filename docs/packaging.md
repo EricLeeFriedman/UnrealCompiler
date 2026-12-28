@@ -189,9 +189,9 @@ build machine's own, as UBT finds them for any Clang build.
 
 ## Making a package
 
-CI makes the package on every change to `main` that touches it, and publishes it as a GitHub
-Release (`JCC-Win64.zip`, with LLVM 20.1.8 from LLVM's own release). Pull requests
-keep it as a build artifact. To make one by hand:
+CI makes the package (`JCC-Win64.zip`, with LLVM 20.1.8 from LLVM's own release) on every pull request and
+every change to `main` that touches it, and keeps it as the run's artifact, `JCC-Win64`. Once a day it is
+published as a release ([below](#releases)). To make one by hand:
 
 ```powershell
 python build.py
@@ -204,6 +204,26 @@ package there, and refuses to touch a folder that is not one. The version is the
 and short hash unless `--version` is given. The published package is also built with link-time optimization and from a
 recorded profile, which makes the compiler itself faster; `tools/bench/pgo.py` does that in place of `build.py`
 ([full-build.md](full-build.md#the-compiler-the-timings-are-measured-with)).
+
+## Releases
+
+`.github/workflows/release.yml` publishes the package of `main` as a GitHub Release once a day, shortly before
+midnight Pacific time in winter and shortly after it in summer, and only when something in the package changed since the last
+release. A second run an hour later is a retry, for when GitHub drops the first or it fails.
+
+The 10 newest versions are kept, each as its `jcc-` and `ucc-` release. Publishing one deletes the releases older than
+those; their git tags stay, so an old version can still be built from its commit.
+
+To publish one now, for an urgent fix: on GitHub, Actions > Release > Run workflow, on `main`, or
+
+```powershell
+gh workflow run release.yml --repo EricLeeFriedman/UnrealCompiler
+```
+
+It takes about 15 minutes, and does nothing when the package has not changed since the last release. The daily
+run still publishes what is merged after it.
+
+To try a change before it is released, download the `JCC-Win64` artifact from its pull request's CI run.
 
 ## Other compilers
 

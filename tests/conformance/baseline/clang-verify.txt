@@ -138,6 +138,7 @@ CXX/dcl.decl/dcl.meaning/dcl.array/p1-cxx0x.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p10.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p2.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p5.cpp
+CXX/dcl.decl/dcl.meaning/dcl.fct.default/p8.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p9.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct/p3.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct/p8-0x.cpp
@@ -333,6 +334,7 @@ CXX/temp/temp.spec/temp.explicit/p12.cpp
 CXX/temp/temp.spec/temp.explicit/p3-0x.cpp
 CXX/temp/temp.spec/temp.explicit/p6.cpp
 FixIt/fixit-cxx-init-order.cpp
+FixIt/fixit-nullability-declspec.cpp
 FixIt/fixit-static-assert.cpp
 FixIt/fixit-unrecoverable.cpp
 FixIt/fixit-vexing-parse-cxx0x.cpp
@@ -547,6 +549,7 @@ Sema/format-string-percentm.c
 Sema/format-strings-bitfield-promotion.c
 Sema/format-strings-int-typedefs.c
 Sema/gnu-attributes.c
+Sema/gnu89.c
 Sema/i386-linux-android.c
 Sema/implicit-builtin-freestanding.c
 Sema/implicit-int-float-narrowing.cpp
@@ -581,6 +584,7 @@ Sema/pragma-pack-4.c
 Sema/pragma-pack-5.c
 Sema/pragma-pack-6.c
 Sema/pragma-warning.cpp
+Sema/recover-expr-gh88008-nocrash.c
 Sema/redefinition-same-header.c
 Sema/return-non-void.c
 Sema/return-silent.c
@@ -607,6 +611,7 @@ Sema/vla.cpp
 Sema/warn-binary-conditional-expression-unused.c
 Sema/warn-gnu-designators.c
 Sema/warn-lifetime-analysis-nocfg-disabled.cpp
+Sema/warn-main-return-type.c
 Sema/warn-memset-bad-sizeof.c
 Sema/warn-missing-variable-declarations-register.c
 Sema/warn-printf-insufficient-data-args.c
@@ -656,6 +661,7 @@ SemaCXX/access-control-check.cpp
 SemaCXX/access-member-pointer.cpp
 SemaCXX/address-packed-member-memops.cpp
 SemaCXX/address-space-arithmetic.cpp
+SemaCXX/adl.cpp
 SemaCXX/alignment-of-derived-class.cpp
 SemaCXX/ambig-user-defined-conversions.cpp
 SemaCXX/anonymous-union-cxx11.cpp
@@ -796,6 +802,7 @@ SemaCXX/no-implicit-builtin-decls.cpp
 SemaCXX/no-warn-composite-pointer-type.cpp
 SemaCXX/noescape-attr.cpp
 SemaCXX/nothrow-as-noexcept-ctor.cpp
+SemaCXX/nullability-declspec.cpp
 SemaCXX/nullptr-98.cpp
 SemaCXX/out-of-line-def-mismatch.cpp
 SemaCXX/overload-bitint.cpp

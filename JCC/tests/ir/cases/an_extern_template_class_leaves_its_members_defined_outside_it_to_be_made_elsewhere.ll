@@ -16,18 +16,12 @@ L0:
   %t0 = call ptr @"??0?$TA@H@@QEAA@XZ"(ptr %v43)
   %t1 = getelementptr inbounds i8, ptr %v43, i64 8
   store i32 3, ptr %t1, align 4
-  %t2 = load ptr, ptr %v43, align 8
-  %t3 = getelementptr inbounds ptr, ptr %t2, i64 1
-  %t4 = load ptr, ptr %t3, align 8
-  call void %t4(ptr %v43, ptr %v42)
-  %t5 = load i32, ptr %v42, align 4
-  %t6 = load ptr, ptr %v43, align 8
-  %t7 = getelementptr inbounds ptr, ptr %t6, i64 2
-  %t8 = load ptr, ptr %t7, align 8
-  %t9 = call i32 %t8(ptr %v43)
-  %t10 = add nsw i32 %t5, %t9
+  call void @"?w@?$TA@H@@UEBAXAEAUOS@@@Z"(ptr %v43, ptr %v42)
+  %t2 = load i32, ptr %v42, align 4
+  %t3 = call i32 @"?size@?$TA@H@@UEBAHXZ"(ptr %v43)
+  %t4 = add nsw i32 %t2, %t3
   call void @"??1Attr@@UEAA@XZ"(ptr %v43)
-  ret i32 %t10
+  ret i32 %t4
 }
 
 define linkonce_odr dso_local ptr @"??0?$TA@UStr@@@@QEAA@XZ"(ptr %this) comdat {
@@ -59,20 +53,6 @@ L0:
 
 $"??0?$TA@H@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local void @"??1Attr@@UEAA@XZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  store ptr @"??_7Attr@@6B@", ptr %t0, align 8
-  br label %L1
-L1:
-  %t1 = load ptr, ptr %this.addr, align 8
-  ret void
-}
-
-$"??1Attr@@UEAA@XZ" = comdat any
-
 define weak_odr dso_local void @"?w@?$TA@H@@UEBAXAEAUOS@@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -98,6 +78,20 @@ L0:
 }
 
 $"?size@?$TA@H@@UEBAHXZ" = comdat any
+
+define linkonce_odr dso_local void @"??1Attr@@UEAA@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  store ptr @"??_7Attr@@6B@", ptr %t0, align 8
+  br label %L1
+L1:
+  %t1 = load ptr, ptr %this.addr, align 8
+  ret void
+}
+
+$"??1Attr@@UEAA@XZ" = comdat any
 
 define linkonce_odr dso_local void @"?write@@YAXAEAUOS@@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:

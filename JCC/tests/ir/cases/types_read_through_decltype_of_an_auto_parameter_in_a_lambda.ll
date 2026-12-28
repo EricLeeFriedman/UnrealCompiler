@@ -98,16 +98,13 @@ L0:
   %t7 = call i32 @"?Get@S3@@QEBAHXZ"(ptr %v77)
   %t8 = mul nsw i32 %t7, 10
   %t9 = add nsw i32 %t6, %t8
-  %t10 = load ptr, ptr %v79, align 8
-  %t11 = getelementptr inbounds ptr, ptr %t10, i64 0
-  %t12 = load ptr, ptr %t11, align 8
-  %t13 = call i32 %t12(ptr %v79)
-  %t14 = add nsw i32 %t9, %t13
-  %t15 = load ptr, ptr %v71, align 8
-  %t16 = load i32, ptr %t15, align 4
-  %t17 = add nsw i32 %t14, %t16
-  %t18 = load ptr, ptr %this.addr, align 8
-  store i32 %t17, ptr %t18, align 4
+  %t10 = call i32 @"?Size@?$Single@US3@@@@UEBAHXZ"(ptr %v79)
+  %t11 = add nsw i32 %t9, %t10
+  %t12 = load ptr, ptr %v71, align 8
+  %t13 = load i32, ptr %t12, align 4
+  %t14 = add nsw i32 %t11, %t13
+  %t15 = load ptr, ptr %this.addr, align 8
+  store i32 %t14, ptr %t15, align 4
   ret void
 }
 
@@ -199,6 +196,16 @@ L0:
 
 $"?Get@S3@@QEBAHXZ" = comdat any
 
+define linkonce_odr dso_local i32 @"?Size@?$Single@US3@@@@UEBAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = trunc i64 3 to i32
+  ret i32 %t0
+}
+
+$"?Size@?$Single@US3@@@@UEBAHXZ" = comdat any
+
 define internal void @"lambda.2"(ptr %closure, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
@@ -229,16 +236,13 @@ L0:
   %t7 = call i32 @"?Get@S5@@QEBAHXZ"(ptr %v77)
   %t8 = mul nsw i32 %t7, 10
   %t9 = add nsw i32 %t6, %t8
-  %t10 = load ptr, ptr %v79, align 8
-  %t11 = getelementptr inbounds ptr, ptr %t10, i64 0
-  %t12 = load ptr, ptr %t11, align 8
-  %t13 = call i32 %t12(ptr %v79)
-  %t14 = add nsw i32 %t9, %t13
-  %t15 = load ptr, ptr %v71, align 8
-  %t16 = load i32, ptr %t15, align 4
-  %t17 = add nsw i32 %t14, %t16
-  %t18 = load ptr, ptr %this.addr, align 8
-  store i32 %t17, ptr %t18, align 4
+  %t10 = call i32 @"?Size@?$Single@US5@@@@UEBAHXZ"(ptr %v79)
+  %t11 = add nsw i32 %t9, %t10
+  %t12 = load ptr, ptr %v71, align 8
+  %t13 = load i32, ptr %t12, align 4
+  %t14 = add nsw i32 %t11, %t13
+  %t15 = load ptr, ptr %this.addr, align 8
+  store i32 %t14, ptr %t15, align 4
   ret void
 }
 
@@ -316,6 +320,16 @@ L0:
 
 $"?Get@S5@@QEBAHXZ" = comdat any
 
+define linkonce_odr dso_local i32 @"?Size@?$Single@US5@@@@UEBAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = trunc i64 5 to i32
+  ret i32 %t0
+}
+
+$"?Size@?$Single@US5@@@@UEBAHXZ" = comdat any
+
 @"??_7IPolicy@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"_purecall"], comdat, align 8
 
 $"??_7IPolicy@@6B@" = comdat any
@@ -327,26 +341,6 @@ $"??_7?$Single@US3@@@@6B@" = comdat any
 @"??_7?$Single@US5@@@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?Size@?$Single@US5@@@@UEBAHXZ"], comdat, align 8
 
 $"??_7?$Single@US5@@@@6B@" = comdat any
-
-define linkonce_odr dso_local i32 @"?Size@?$Single@US3@@@@UEBAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = trunc i64 3 to i32
-  ret i32 %t0
-}
-
-$"?Size@?$Single@US3@@@@UEBAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?Size@?$Single@US5@@@@UEBAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = trunc i64 5 to i32
-  ret i32 %t0
-}
-
-$"?Size@?$Single@US5@@@@UEBAHXZ" = comdat any
 
 declare dso_local void @_purecall()
 

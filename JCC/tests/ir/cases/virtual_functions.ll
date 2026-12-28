@@ -82,16 +82,10 @@ L0:
   %t0 = load ptr, ptr %v58, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v60, ptr align 8 %t0, i64 24, i1 false)
   store ptr @"??_7Square@@6B@", ptr %v60, align 8
-  %t1 = load ptr, ptr %v60, align 8
-  %t2 = getelementptr inbounds ptr, ptr %t1, i64 0
-  %t3 = load ptr, ptr %t2, align 8
-  %t4 = call i32 %t3(ptr %v60)
-  %t5 = load ptr, ptr %v60, align 8
-  %t6 = getelementptr inbounds ptr, ptr %t5, i64 1
-  %t7 = load ptr, ptr %t6, align 8
-  %t8 = call i32 %t7(ptr %v60)
-  %t9 = add nsw i32 %t4, %t8
-  ret i32 %t9
+  %t1 = call i32 @"?area@Square@@UEBAHXZ"(ptr %v60)
+  %t2 = call i32 @"?sides@Square@@UEBAHXZ"(ptr %v60)
+  %t3 = add nsw i32 %t1, %t2
+  ret i32 %t3
 }
 
 define dso_local void @"?give@@YA?AUSquare@@H@Z"(ptr sret([24 x i8]) align 8 %ret, i32 %a0) {
@@ -108,11 +102,8 @@ L0:
   %v63 = alloca ptr, align 8
   store ptr %a0, ptr %v63, align 8
   %t0 = load ptr, ptr %v63, align 8
-  %t1 = load ptr, ptr %t0, align 8
-  %t2 = getelementptr inbounds ptr, ptr %t1, i64 0
-  %t3 = load ptr, ptr %t2, align 8
-  %t4 = call i32 %t3(ptr %t0)
-  ret i32 %t4
+  %t1 = call i32 @"?area@Square@@UEBAHXZ"(ptr %t0)
+  ret i32 %t1
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -188,46 +179,31 @@ L4:
   %t32 = call i32 @"?copy_out@@YAHAEBUSquare@@@Z"(ptr %v67)
   %t33 = add nsw i32 %t31, %t32
   call void @"?give@@YA?AUSquare@@H@Z"(ptr sret([24 x i8]) align 8 %m0, i32 4)
-  %t34 = load ptr, ptr %m0, align 8
-  %t35 = getelementptr inbounds ptr, ptr %t34, i64 0
-  %t36 = load ptr, ptr %t35, align 8
-  %t37 = call i32 %t36(ptr %m0)
-  %t38 = add nsw i32 %t33, %t37
+  %t34 = call i32 @"?area@Square@@UEBAHXZ"(ptr %m0)
+  %t35 = add nsw i32 %t33, %t34
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %v67, i64 24, i1 false)
   store ptr @"??_7Square@@6B@", ptr %m1, align 8
-  %t39 = call i32 @"?take@@YAHUSquare@@@Z"(ptr %m1)
-  %t40 = add nsw i32 %t38, %t39
-  %t41 = load ptr, ptr %v69, align 8
-  %t42 = getelementptr inbounds ptr, ptr %t41, i64 0
-  %t43 = load ptr, ptr %t42, align 8
-  %t44 = call i32 %t43(ptr %v69)
-  %t45 = add nsw i32 %t40, %t44
-  %t46 = getelementptr inbounds i8, ptr %v69, i64 12
-  %t47 = load i32, ptr %t46, align 4
-  %t48 = add nsw i32 %t45, %t47
-  %t49 = load ptr, ptr %v73, align 8
-  %t50 = getelementptr inbounds ptr, ptr %t49, i64 0
-  %t51 = load ptr, ptr %t50, align 8
-  %t52 = call i32 %t51(ptr %v73)
-  %t53 = add nsw i32 %t48, %t52
-  %t54 = load ptr, ptr %v75, align 8
-  %t55 = getelementptr inbounds ptr, ptr %t54, i64 0
-  %t56 = load ptr, ptr %t55, align 8
-  %t57 = call i32 %t56(ptr %v75)
-  %t58 = add nsw i32 %t53, %t57
-  %t59 = load ptr, ptr %v75, align 8
-  %t60 = getelementptr inbounds ptr, ptr %t59, i64 1
-  %t61 = load ptr, ptr %t60, align 8
-  %t62 = call i32 %t61(ptr %v75)
-  %t63 = add nsw i32 %t58, %t62
-  %t64 = getelementptr inbounds i8, ptr %v68, i64 8
-  %t65 = load i32, ptr %t64, align 4
-  %t66 = add nsw i32 %t63, %t65
-  %t67 = trunc i64 32 to i32
-  %t68 = add nsw i32 %t66, %t67
-  %t69 = trunc i64 16 to i32
-  %t70 = add nsw i32 %t68, %t69
-  ret i32 %t70
+  %t36 = call i32 @"?take@@YAHUSquare@@@Z"(ptr %m1)
+  %t37 = add nsw i32 %t35, %t36
+  %t38 = call i32 @"?name@Named@@UEBAHXZ"(ptr %v69)
+  %t39 = add nsw i32 %t37, %t38
+  %t40 = getelementptr inbounds i8, ptr %v69, i64 12
+  %t41 = load i32, ptr %t40, align 4
+  %t42 = add nsw i32 %t39, %t41
+  %t43 = call i32 @"?area@Square@@UEBAHXZ"(ptr %v73)
+  %t44 = add nsw i32 %t42, %t43
+  %t45 = call i32 @"?area@Square@@UEBAHXZ"(ptr %v75)
+  %t46 = add nsw i32 %t44, %t45
+  %t47 = call i32 @"?sides@Square@@UEBAHXZ"(ptr %v75)
+  %t48 = add nsw i32 %t46, %t47
+  %t49 = getelementptr inbounds i8, ptr %v68, i64 8
+  %t50 = load i32, ptr %t49, align 4
+  %t51 = add nsw i32 %t48, %t50
+  %t52 = trunc i64 32 to i32
+  %t53 = add nsw i32 %t51, %t52
+  %t54 = trunc i64 16 to i32
+  %t55 = add nsw i32 %t53, %t54
+  ret i32 %t55
 }
 
 define linkonce_odr dso_local i32 @"?describe@Shape@@QEBAHXZ"(ptr %this) comdat {
@@ -250,6 +226,31 @@ L0:
 }
 
 $"?describe@Shape@@QEBAHXZ" = comdat any
+
+define linkonce_odr dso_local i32 @"?area@Square@@UEBAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 16
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = load ptr, ptr %this.addr, align 8
+  %t4 = getelementptr inbounds i8, ptr %t3, i64 16
+  %t5 = load i32, ptr %t4, align 4
+  %t6 = mul nsw i32 %t2, %t5
+  ret i32 %t6
+}
+
+$"?area@Square@@UEBAHXZ" = comdat any
+
+define linkonce_odr dso_local i32 @"?sides@Square@@UEBAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret i32 4
+}
+
+$"?sides@Square@@UEBAHXZ" = comdat any
 
 define linkonce_odr dso_local ptr @"??0Square@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:
@@ -312,6 +313,18 @@ L0:
 
 $"??0Dot@@QEAA@XZ" = comdat any
 
+define linkonce_odr dso_local i32 @"?name@Named@@UEBAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
+  %t2 = load i32, ptr %t1, align 4
+  ret i32 %t2
+}
+
+$"?name@Named@@UEBAHXZ" = comdat any
+
 @"??_7Square@@6B@" = linkonce_odr dso_local unnamed_addr constant [3 x ptr] [ptr @"?area@Square@@UEBAHXZ", ptr @"?sides@Square@@UEBAHXZ", ptr @"?scale@Square@@UEAAXH@Z"], comdat, align 8
 
 $"??_7Square@@6B@" = comdat any
@@ -332,31 +345,6 @@ $"??_7Rect@@6B@" = comdat any
 
 $"??_7Dot@@6B@" = comdat any
 
-define linkonce_odr dso_local i32 @"?area@Square@@UEBAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 16
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = load ptr, ptr %this.addr, align 8
-  %t4 = getelementptr inbounds i8, ptr %t3, i64 16
-  %t5 = load i32, ptr %t4, align 4
-  %t6 = mul nsw i32 %t2, %t5
-  ret i32 %t6
-}
-
-$"?area@Square@@UEBAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?sides@Square@@UEBAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  ret i32 4
-}
-
-$"?sides@Square@@UEBAHXZ" = comdat any
-
 define linkonce_odr dso_local void @"?scale@Square@@UEAAXH@Z"(ptr %this, i32 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -376,18 +364,6 @@ L0:
 }
 
 $"?scale@Square@@UEAAXH@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"?name@Named@@UEBAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t2 = load i32, ptr %t1, align 4
-  ret i32 %t2
-}
-
-$"?name@Named@@UEBAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?area@Shape@@UEBAHXZ"(ptr %this) comdat {
 L0:

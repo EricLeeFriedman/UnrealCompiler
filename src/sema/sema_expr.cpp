@@ -17020,7 +17020,7 @@ static bool part_made_of_nothing(Sema* s, const RecordLayout& layout, u32 at, u3
 static bool string_of_other_characters(Sema* s, QualType type, u32 node) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, type);
-    if (p->lang_c || p->nodes.data[node].kind != NodeKind::String || c.kind != TypeKind::Array) return false;
+    if (p->nodes.data[node].kind != NodeKind::String || c.kind != TypeKind::Array) return false;
     const Type element = canonical_type(s, c.a);
     if (element.kind != TypeKind::Builtin || !builtin_is_integer(element.builtin) || element.builtin == Builtin::Bool) return false;
     const Expr e = string_type(s, p->nodes.data[node]);
@@ -17029,6 +17029,8 @@ static bool string_of_other_characters(Sema* s, QualType type, u32 node) {
     if (lit.kind != TypeKind::Array) return false;
     const Type of = canonical_type(s, lit.a);
     if (of.kind != TypeKind::Builtin || of.builtin == element.builtin) return false;
+    // (C's "char16_t", "char32_t" and "wchar_t" are names of unsigned types.)
+    if (p->lang_c && ((element.builtin == Builtin::UShort && (of.builtin == Builtin::Char16 || of.builtin == Builtin::WChar)) || (element.builtin == Builtin::UInt && of.builtin == Builtin::Char32))) return false;
     const bool bytes = element.builtin == Builtin::Char || element.builtin == Builtin::SChar || element.builtin == Builtin::UChar;
     return !(bytes && (of.builtin == Builtin::Char || of.builtin == Builtin::Char8));
 }
@@ -35381,6 +35383,18 @@ static bool c_prototype(Typer* t, u32 callee, Type* function) {
     return true;
 }
 
+// Whether `node` is a pointer to what has no size, a structure never defined or an array of no bound: it cannot be stepped over.
+static bool c_points_to_no_size(Typer* t, u32 node) {
+    Sema* s = t->s;
+    if (node == 0) return false;
+    const QualType type = type_expr(t, node, 0).type;
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type pointer = canonical_type(s, type);
+    if ((pointer.kind != TypeKind::Pointer && pointer.kind != TypeKind::Array) || pointer.a == 0 || is_unresolved(s, pointer.a)) return false;
+    const Type to = canonical_type(s, pointer.a);
+    return (to.kind == TypeKind::Array && (to.flags & kTypeIncomplete)) || (to.kind == TypeKind::Record && never_defined_class(s, pointer.a));
+}
+
 // The rules of C that no other walk asks of an expression: how many arguments a call gives and whether a structure is one of
 // them where a number is taken, and no structure or "void" where a number or a pointer is needed.
 static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
@@ -35410,6 +35424,9 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
             }
             return;
         }
+        case NodeKind::Subscript:
+            if (n.first != 0 && (c_points_to_no_size(t, n.first) || c_points_to_no_size(t, p->nodes.data[n.first].next))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+            break;
         case NodeKind::Member: {
             // ("t->y" of a struct that is only declared.)
             if (n.first == 0) break;
@@ -35460,12 +35477,14 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
                 }
             }
+            if ((op == Tok::PlusPlus || op == Tok::MinusMinus) && c_points_to_no_size(t, n.first)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
             if ((op == Tok::Minus || op == Tok::Plus || op == Tok::Tilde || op == Tok::Exclaim || op == Tok::PlusPlus || op == Tok::MinusMinus) && c_no_scalar(t, n.first)) {
                 sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
             }
             break;
         }
         case NodeKind::Postfix:
+            if (c_points_to_no_size(t, n.first)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
             if (c_no_scalar(t, n.first)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
             break;
         case NodeKind::Binary:
@@ -35474,6 +35493,10 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
             if (op == Tok::Equal && n.kind == NodeKind::Assign && n.first != 0) {
                 const Node& left = p->nodes.data[n.first];
                 if (left.kind == NodeKind::Name && left.ref != 0 && p->decls.data[left.ref].kind == DeclKind::Function) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+            }
+            if ((op == Tok::Plus || op == Tok::Minus || op == Tok::PlusEqual || op == Tok::MinusEqual) && n.first != 0 &&
+                (c_points_to_no_size(t, n.first) || c_points_to_no_size(t, p->nodes.data[n.first].next))) {
+                sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
             }
             if (op == Tok::Comma || op == Tok::Equal || n.first == 0) break;
             const u32 right = p->nodes.data[n.first].next;
@@ -36912,7 +36935,7 @@ static void check_unknown_type(Sema* s, u32 decl) {
 static void check_string_fits(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field) || p->lang_c || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclPack)) || decl_is_dependent(s, decl)) return;
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclPack)) || decl_is_dependent(s, decl)) return;
     if (p->scopes.data[d.scope].flags & kScopeTemplated) return;
     u32 init = d.init;
     if (p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && p->nodes.data[init].first == p->nodes.data[init].last) init = p->nodes.data[init].first;
@@ -36920,7 +36943,15 @@ static void check_string_fits(Sema* s, u32 decl) {
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
     // (In braces, the list's own check says it.)
-    if (init == d.init && string_of_other_characters(s, type, init)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StringOfOtherCharacters);
+    // (In C the braces have no check of their own, and a string too long is only warned of.)
+    // (In C "int b[1] = {"a"};" gives the first element a pointer: only in an array of bytes is a string in braces the whole array.)
+    bool whole = init == d.init;
+    if (!whole && p->lang_c && canonical_type(s, type).kind == TypeKind::Array) {
+        const Type element = canonical_type(s, canonical_type(s, type).a);
+        whole = element.kind == TypeKind::Builtin && (element.builtin == Builtin::Char || element.builtin == Builtin::SChar || element.builtin == Builtin::UChar);
+    }
+    if (whole && string_of_other_characters(s, type, init)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StringOfOtherCharacters);
+    if (p->lang_c) return;
     if (string_overflows(s, type, init)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StringTooLong);
 }
 

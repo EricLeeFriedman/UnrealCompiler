@@ -16508,7 +16508,42 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             // may not fit, and is not done so), stored as the result's type, and whether that
             // changed it.
             bool product = name.data[10] == 'm';
-            if (product && given[0].bits == 64 && given[1].bits == 64) return fail(e, "an arithmetic with overflow of these types");
+            if (product && given[0].bits == 64 && given[1].bits == 64) {
+                // Two of 64 bits, of which 128 may not hold the product: multiplied as numbers of 64 bits, where all three types fit
+                // in those, and then cut to the result's type.
+                if (given[0].is_signed != given[1].is_signed || sc.bits == 128 || (sc.bits == 64 && sc.is_signed != given[0].is_signed)) return fail(e, "an arithmetic with overflow of these types");
+                Val a = rvalue(e, args[0]);
+                if (e->why != nullptr) return Val{};
+                Val b = rvalue(e, args[1]);
+                if (e->why != nullptr) return Val{};
+                Val out = rvalue(e, args[2]);
+                if (e->why != nullptr) return Val{};
+                const char sign = given[0].is_signed ? 's' : 'u';
+                char declaration[96] = {};  // plain-data-ok: snprintf fills it
+                std::snprintf(declaration, sizeof(declaration), "{ i64, i1 } @llvm.%cmul.with.overflow.i64(i64, i64)", sign);
+                use_intrinsic(e, declaration);
+                ensure_block(e);
+                Str pair = temp_name(e);
+                Str exact = temp_name(e);
+                Str over = temp_name(e);
+                putf(e->out, "  %.*s = call { i64, i1 } @llvm.%cmul.with.overflow.i64(i64 %.*s, i64 %.*s)\n", S(pair), sign, S(a.text), S(b.text));
+                putf(e->out, "  %.*s = extractvalue { i64, i1 } %.*s, 0\n  %.*s = extractvalue { i64, i1 } %.*s, 1\n", S(exact), S(pair), S(over), S(pair));
+                if (sc.bits == 64) {
+                    putf(e->out, "  store i64 %.*s, ptr %.*s, align 8\n", S(exact), S(out.text));
+                    v.text = over;
+                    return v;
+                }
+                Str cut = temp_name(e);
+                Str back = temp_name(e);
+                Str changed = temp_name(e);
+                v.text = temp_name(e);
+                const char* ty = reg_type(sc);
+                // (Cut to a signed type and widened as one, a number too large for it is another; an unsigned one's sign is lost so too.)
+                putf(e->out, "  %.*s = trunc i64 %.*s to %s\n  %.*s = %s %s %.*s to i64\n", S(cut), S(exact), ty, S(back), sc.is_signed ? "sext" : "zext", ty, S(cut));
+                putf(e->out, "  %.*s = icmp ne i64 %.*s, %.*s\n  %.*s = or i1 %.*s, %.*s\n", S(changed), S(back), S(exact), S(v.text), S(over), S(changed));
+                putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(cut), S(out.text), scalar_align(sc));
+                return v;
+            }
             Scalar wide = Scalar{kInt, 128, true};
             Str x[2] = {};
             for (u32 k = 0; k < 2; ++k) {
@@ -23812,6 +23847,9 @@ static Val expr_here(Emit* e, u32 node) {
                     if (scalar.kind == kVector && p->nodes.data[operand].next == 0 && lists_elements(e, operand)) return vector_from_list(e, typed.type, operand);
                     if (list.first != list.last || p->nodes.data[operand].next != 0) return fail(e, "a number made from a list of several");
                     operand = list.first;
+                    // ("T{args...}" of no arguments: zero.)
+                    PackUse none = {};
+                    if (operand != 0 && p->nodes.data[operand].kind == NodeKind::Pack && body_pack_use(&e->typer, operand, &none) && none.count == 0) operand = 0;
                 } else if (operand != 0 && !packed && p->nodes.data[operand].next != 0) {
                     // (Unless what follows is packs with no elements, "_SmartPtr(p, std::forward<_ArgsT>(_Args_)...)"
                     // of a pointer and no _ArgsT.)

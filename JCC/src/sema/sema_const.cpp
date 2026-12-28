@@ -2370,6 +2370,13 @@ static bool pack_step_begin(Eval* e, Opened& o, u32 index) {
     return true;
 }
 
+// Whether `node` is "pattern..." of packs with no elements.
+static bool is_empty_pack(Eval* e, u32 node) {
+    const Node& n = e->s->p->nodes.data[node];
+    Opened o = {};
+    return n.kind == NodeKind::Pack && open_packs(e, n.first, n.tok, &o) && o.count == 0;
+}
+
 static void pack_step_end(Eval* e, const Opened& o) {
     e->s->const_pack_at = o.outer;
     if (o.tmpl_count != 0) pack_end(e->s, o.tmpl_count);
@@ -6841,7 +6848,14 @@ static u32 base_mem_init(Sema* s, u32 body, u32 base, u32 base_inst, Env env, Ba
 bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32 argc, Value* out, u32 depth);
 
 static bool construct_base_from(Eval* e, QualType base_type, const Value* args, const Expr* typed, u32 argc, u32 base_slot, u32 depth);
-static bool expanded_args(Eval* e, u32 node, Value* args, Expr* typed, u32* argc, u32 cap, u32 depth, Value* places = nullptr, QualType* place_types = nullptr);
+// How the arguments of a pack's elements are typed, for a call of up to 16: 0 for one that lvalue_told does not tell.
+struct ToldArgs {
+    QualType types[16];
+    u8 categories[16];
+};
+UC_ASSERT_PLAIN_DATA(ToldArgs);
+static bool expanded_args(Eval* e, u32 node, Value* args, Expr* typed, u32* argc, u32 cap, u32 depth, Value* places = nullptr, QualType* place_types = nullptr, ToldArgs* told = nullptr);
+static bool lvalue_told(Eval* e, u32 node, const Value& v, Expr* out);
 static Expr constructor_arg(Eval* e, u32 arg, const Value& v, u32 depth);
 static bool eval_argument(Eval* e, u32 node, Value* out, Value* place, QualType* type, u32 depth);
 static bool place_for(Sema* s, QualType param, QualType type, Value* place);
@@ -7306,6 +7320,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
         if (in.kind == NodeKind::MemInit || in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
             if (in.first != in.last) return fail(e, Why::Call);
             value_node = in.first;  // (0 for "m()" and "m{}": zero)
+            if (value_node != 0 && is_empty_pack(e, value_node)) value_node = 0;
         }
         if (kind == TypeKind::Pointer && value_node != 0 && p->nodes.data[value_node].kind == NodeKind::Nullptr) continue;  // (null: zero)
         if (value_node != 0) {
@@ -7337,7 +7352,6 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
     return written == used + used_bases || fail(e, Why::Call);
 }
 
-static bool expanded_args(Eval* e, u32 node, Value* args, Expr* typed, u32* argc, u32 cap, u32 depth, Value* places, QualType* place_types);
 
 // The member initializer in constructor body `body` that names the constructor's own class
 // `record`, "TStaticArray(...) : TStaticArray{PerElement, ...}": the constructor it delegates to.
@@ -8783,7 +8797,23 @@ static bool run_operator_at(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Valu
 // null) from *argc on.
 // `places` and `place_types`, unless null: for each that names a number or a pointer, where it is
 // (place_entry) and its type.
-static bool expanded_args(Eval* e, u32 node, Value* args, Expr* typed, u32* argc, u32 cap, u32 depth, Value* places, QualType* place_types) {
+// The type and the category of expression `node`, of value `v`, where it is an lvalue or an xvalue that is a number, a pointer or an
+// object of v's class: "s.r()" of an "int& r()", which "T&&" takes with T "int&". False if it is none, or that is not told; *out is
+// then the type and the category of a prvalue of v's class, else nothing.
+static bool lvalue_told(Eval* e, u32 node, const Value& v, Expr* out) {
+    Sema* s = e->s;
+    bool invalid = false;
+    const Expr told = unevaluated_expr(s, node, e->env, &invalid);
+    *out = Expr{};
+    if (invalid || told.type == 0 || is_unresolved(s, told.type)) return false;
+    const TypeKind kind = canonical_type(s, told.type).kind;
+    const bool record = is_record_value(s, v);
+    if (record ? ((canonical(s, told.type) ^ canonical(s, v.type)) & ~kQualMask) != 0 : kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return false;
+    if (told.category != kPrvalue || record) *out = told;
+    return told.category != kPrvalue;
+}
+
+static bool expanded_args(Eval* e, u32 node, Value* args, Expr* typed, u32* argc, u32 cap, u32 depth, Value* places, QualType* place_types, ToldArgs* told) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node c = p->nodes.data[node];
@@ -8794,7 +8824,13 @@ static bool expanded_args(Eval* e, u32 node, Value* args, Expr* typed, u32* argc
         bool ok = eval(e, c.first, &args[*argc], depth + 1);
         if (ok && places != nullptr) places[*argc] = argument_place(e, c.first, args[*argc], depth);
         if (ok && places != nullptr && places[*argc].width == kWidthPlace) place_types[*argc] = scalar_lvalue_type(e, c.first);
-        if (ok && typed != nullptr) typed[*argc] = object_expr(e, c.first, args[*argc]);
+        Expr lvalue = {};
+        if (ok && (typed != nullptr || told != nullptr)) lvalue_told(e, c.first, args[*argc], &lvalue);
+        if (ok && typed != nullptr) typed[*argc] = lvalue.type != 0 ? lvalue : object_expr(e, c.first, args[*argc]);
+        if (told != nullptr) {
+            told->types[*argc] = lvalue.type;
+            told->categories[*argc] = lvalue.category;
+        }
         pack_step_end(e, o);
         if (!ok) return false;
         if (typed != nullptr) {
@@ -8827,6 +8863,10 @@ static Expr constructor_arg(Eval* e, u32 arg, const Value& v, u32 depth) {
     const Parser* p = s->p;
     Expr x = object_expr(e, arg, v);
     if (x.category != value_expr(s, v).category) return x;
+    if (is_record_value(s, v)) {
+        Expr told = {};
+        if (lvalue_told(e, arg, v, &told) || told.type != 0) return told;
+    }
     if (!is_record_value(s, v)) {
         // (A variable that is a number or a pointer, which "int&" takes, "Counter c(total);".)
         bool invalid = false;
@@ -11010,6 +11050,91 @@ static int bit_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 de
     return -1;
 }
 
+// "__builtin_add_overflow(a, b, &r)", "__builtin_smull_overflow(a, b, &r)" and the rest (MSVC's lcm and mdspan): the exact result as
+// *r's type holds it, and whether that is not all of it. 1, -1 and 0 as floating_builtin_call says.
+static int overflow_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Str tail = str_lit("_overflow");
+    if (text.len <= 10 + tail.len || std::memcmp(text.data + text.len - tail.len, tail.data, tail.len) != 0) return 0;
+    Str stem = {text.data + 10, text.len - 10 - tail.len};
+    // (Of the types named, or of any.)
+    const bool named = stem.len > 3 && (stem.data[0] == 'u' || (stem.data[0] == 's' && stem.data[1] != 'u') || (stem.data[0] == 's' && stem.data[2] == 'u'));
+    if (named) stem = Str{stem.data + 1, stem.len - 1};
+    while (named && stem.len > 3 && stem.data[stem.len - 1] == 'l') --stem.len;
+    const bool adds = str_eq(stem, str_lit("add"));
+    const bool takes = str_eq(stem, str_lit("sub"));
+    if (!adds && !takes && !str_eq(stem, str_lit("mul"))) return 0;
+    const u32 second = first_arg != 0 ? p->nodes.data[first_arg].next : 0;
+    u32 third = second != 0 ? p->nodes.data[second].next : 0;
+    if (third == 0 || p->nodes.data[third].next != 0) return -1;
+    bool invalid = false;
+    QualType held = unevaluated_type(s, third, e->env, &invalid);
+    if (held == 0 || is_unresolved(s, held) || canonical_type(s, held).kind != TypeKind::Pointer) return -1;
+    held = canonical(s, canonical_type(s, held).a) & ~kQualMask;
+    const auto wide = [s](QualType type) {
+        const Type c = canonical_type(s, type);
+        return c.kind == TypeKind::Builtin && (c.builtin == Builtin::Int128 || c.builtin == Builtin::UInt128);
+    };
+    bool ok = canonical_type(s, held).kind == TypeKind::Builtin && builtin_is_integer(canonical_type(s, held).builtin) && !wide(held);
+    const Value limit = ok ? convert_to(s, int_value(0), held, &ok) : Value{};
+    if (!ok) return -1;
+    u64 size[2] = {};
+    bool below[2] = {};
+    for (u32 i = 0; i < 2; ++i) {
+        Value v = {};
+        if (!eval(e, i == 0 ? first_arg : second, &v, depth + 1) || v.object != 0 || is_floating(s, v) || (v.type != 0 && wide(v.type))) return -1;
+        if (named) v = convert_to(s, v, held, &ok);
+        if (!ok) return -1;
+        const i64 n = value_signed(v);
+        below[i] = !v.is_unsigned && n < 0;
+        size[i] = below[i] ? 0 - static_cast<u64>(n) : v.is_unsigned && v.width != 64 ? v.bits & (~u64{0} >> (64 - v.width)) : v.is_unsigned ? v.bits : static_cast<u64>(n);
+    }
+    // The result as its size and its sign.
+    if (takes && size[1] != 0) below[1] = !below[1];
+    u64 result = 0;
+    bool negative = false;
+    bool more = false;  // (than 64 bits hold)
+    if (!adds && !takes) {
+        result = size[0] * size[1];
+        more = size[0] != 0 && size[1] > ~u64{0} / size[0];
+        negative = below[0] != below[1];
+    } else if (below[0] == below[1]) {
+        result = size[0] + size[1];
+        more = result < size[0];
+        negative = below[0];
+    } else {
+        const u32 larger = size[1] > size[0] ? 1 : 0;
+        result = size[larger] - size[1 - larger];
+        negative = below[larger];
+    }
+    const u32 width = canonical_type(s, held).builtin == Builtin::Bool ? 1 : limit.width;
+    const u64 most = limit.is_unsigned || width == 1 ? (negative ? 0 : ~u64{0} >> (64 - width)) : (u64{1} << (width - 1)) - (negative ? 0 : 1);
+    const u64 bits = negative ? 0 - result : result;
+    const Value stored = convert_to(s, make_value(bits, 64, limit.is_unsigned), held, &ok);
+    if (!ok) return -1;
+    // Where it is stored.
+    while (p->nodes.data[third].kind == NodeKind::Paren) third = p->nodes.data[third].first;
+    Value* place = nullptr;
+    if (p->nodes.data[third].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[third].op) == Tok::Amp) {
+        place = place_of(e, p->nodes.data[third].first, depth + 1);
+    } else {
+        Value to = {};
+        u64 length = 0;
+        if (!eval(e, third, &to, depth + 1) || to.object == 0 || is_record_value(s, to)) return -1;
+        place = block_slots(e, to.object, &length);
+        if (place == nullptr || to.bits >= length) return -1;
+        place += to.bits;
+    }
+    if (place == nullptr || place->object != 0 || is_persistent_slot(s, place)) return -1;
+    note_write(e, place);
+    const QualType was = place->type;
+    *place = stored;
+    place->type = was;
+    *out = bool_value(s, more || result > most);
+    return 1;
+}
+
 // "__builtin_huge_val()", "__builtin_inf()", "__builtin_nan("")" and their float forms
 // (std::numeric_limits<double>::infinity() and quiet_NaN() in MSVC's library): infinity and the
 // quiet NaN, as clang folds them. 1 if it is worked out, -1 if not, 0 for a call that is none of
@@ -11028,6 +11153,8 @@ static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Val
     if (tested != 0) return tested;
     const int counted = bit_builtin_call(e, text, first_arg, out, depth);
     if (counted != 0) return counted;
+    const int checked = overflow_builtin_call(e, text, first_arg, out, depth);
+    if (checked != 0) return checked;
     // ("__builtin_inf" itself ends in 'f': a double's.)
     bool is_float = text.len != 0 && text.data[text.len - 1] == 'f' && !str_eq(text, str_lit("__builtin_inf"));
     // (A long double is a double here: "__builtin_infl()", "__builtin_huge_vall()". Not
@@ -11883,6 +12010,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     QualType place_types[16];  // plain-data-ok: filled below up to `argc`, of those with a place
     u32 argc = 0;
     u32 expanded = 0;  // which are a pack's elements
+    ToldArgs pack_told;  // plain-data-ok: filled below for those
     u32 list_args = 0;  // which are braces made an array (list_array)
     u32 unread_args = 0;  // which are arrays of static storage, only referred to (not read)
     u32 empty_args = 0;  // which are "{}", or braces of no one type: what they make is known once the function is
@@ -11923,7 +12051,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             // "f(Args...)": an argument for each of the pack's elements.
             u32 before = argc;
             for (u32 k = before; k < 16; ++k) places[k] = {};
-            if (!expanded_args(e, arg, args, nullptr, &argc, 16, depth, places, place_types)) return fail(e, Why::Call);
+            if (!expanded_args(e, arg, args, nullptr, &argc, 16, depth, places, place_types, &pack_told)) return fail(e, Why::Call);
             for (u32 k = before; k < argc; ++k) {
                 arg_nodes[k] = p->nodes.data[arg].first;
                 expanded |= 1u << k;
@@ -12156,6 +12284,18 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                     if (typed[i].type == 0) typed[i].type = v.type;
                     typed[i].category = kLvalue;
                     continue;
+                }
+                // (It matters whether the argument is an lvalue, "f(i)" of "f(T&&)", and const:
+                // as the expression is typed.)
+                if (expanded & (1u << i)) {
+                    typed[i].type = pack_told.types[i];
+                    typed[i].category = pack_told.categories[i];
+                    if (typed[i].type != 0) continue;
+                } else if (!(list_args & (1u << i)) && arg_nodes[i] != 0) {
+                    bool invalid = false;
+                    typed[i] = unevaluated_expr(s, arg_nodes[i], e->env, &invalid);
+                    if (typed[i].type != 0 && !invalid && !is_unresolved(s, typed[i].type)) continue;
+                    typed[i] = Expr{};
                 }
                 // (An object of a class: of its type, as a temporary is, "query(tracked_t())"
                 // deducing P of "P&&".)
@@ -14884,6 +15024,14 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
     if (node == 0 || depth > 256) return fail(e, Why::Constant);
     const Node n = s->p->nodes.data[node];
     switch (n.kind) {
+        case NodeKind::Pack: {
+            // "value(args...)" of a number: the one element.
+            Opened o = {};
+            if (!open_packs(e, n.first, n.tok, &o) || o.count != 1 || !pack_step_begin(e, o, 0)) return fail(e, Why::Constant);
+            const bool ok = eval(e, n.first, out, depth + 1);
+            pack_step_end(e, o);
+            return ok;
+        }
         case NodeKind::Number: return eval_number(s, n.tok, out) || eval_floating(s, n.tok, out) || eval_number_udl(e, n, out, depth + 1) || fail(e, Why::Constant);
         case NodeKind::Char:
             if (tok_at(s, n.tok).flags & kTokHasUdSuffix) return eval_character_udl(e, n, out, depth + 1);
@@ -15476,7 +15624,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     if (o.count != 0) pack_step_end(e, o);
                     if (!ok) return false;
                     if (o.count == 0) v = int_value(0);
-                } else if (on.kind == NodeKind::InitList && on.first == 0) {
+                } else if (on.kind == NodeKind::InitList && (on.first == 0 || (on.first == on.last && is_empty_pack(e, on.first)))) {
                     v = int_value(0);
                 } else if (!eval(e, operand, &v, depth + 1)) {
                     return false;

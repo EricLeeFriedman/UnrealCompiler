@@ -219,7 +219,8 @@ same bytes with and without them; run that check before suspecting them.
 - **What it does:** a file in which our checks find warnings and no error keeps our object, and `jcc.exe` writes the warnings itself.
   clang-cl used to compile such a file a second time to tell them.
 - **When it is on:** every compile of ours through `jcc.exe`, unless a warning found is an error (`-Werror`, `/WX`, `-Werror=<name>`,
-  `#pragma clang diagnostic error`). Those files still go to clang-cl, so a wrong warning of ours cannot stop a build.
+  `#pragma clang diagnostic error`). Those files, and those with an error, still go to clang-cl, so a wrong message of ours cannot stop
+  a build; what both compilers find is told in our words ([frontend.md](frontend.md#diagnostics)).
 - **Turn it off:** `JCC_FRONTEND=0` gives a compile, and all its messages, to clang-cl. (`JCC_CHECK=off` checks nothing and tells nothing.)
 - **Effect on the output:** the object is ours in place of clang-cl's, as for every file without a warning.
 - **Risks:** a warning clang-cl has and we do not is not told: those in the bodies of a header's functions (see the entry above) and

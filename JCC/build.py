@@ -73,7 +73,7 @@ COMPONENTS = {
                                         "sema_resolve.cpp", "sema_template.cpp", "sema_expr.cpp", "x86_builtins.cpp",
                                         "sema_overload.cpp", "sema_traits.cpp", "sema_types.cpp")], ["parse"]),
     "ir": (["src/ir/ir_emit.cpp"], ["sema"]),
-    "server_core": (["src/server/" + f for f in ("args.cpp", "cc_args.cpp", "config.cpp", "errf.cpp", "os_posix.cpp",
+    "server_core": (["src/server/" + f for f in ("args.cpp", "cc_args.cpp", "config.cpp", "errf.cpp", "merge_messages.cpp", "os_posix.cpp",
                                                  "os_win32.cpp")], ["base"]),
     "cc": (["src/server/cc_compile.cpp", "src/server/cc_share.cpp"], ["server_core", "sema", "ir", "backend"]),
     # Our own backend (docs/backend.md): the IR, its reader, printer and verifier.
@@ -147,6 +147,7 @@ PROGRAMS = [
             includes=["tests/base"], gcc_flags=NO_CLOBBERED),
     Program("uc_exec_test", ["tests/exec/exec_test.cpp"], ["exec_core", "heap_guard"]),
     Program("jcc_args_test", ["tests/server/args_test.cpp"], ["server_core", "heap_guard"]),
+    Program("jcc_merge_messages_test", ["tests/server/merge_messages_test.cpp"], ["server_core", "heap_guard"]),
     # Stands in for clang-cl in the end-to-end tests: records how it was run and writes an "object".
     Program("jcc_fake_compiler", ["tests/server/fake_compiler.cpp"], [], tool=True),
     # The `data` speed benchmark (docs/backend/speed-benchmarks.md). Built here to test its answers, not to time it.
@@ -532,6 +533,7 @@ def tests(bin_dir, info, out):
                           "--backend", b("jcc-backend")],
                          {"timeout": 600})
     t["jcc_args"] = ([b("jcc_args_test")], {})
+    t["jcc_merge_messages"] = ([b("jcc_merge_messages_test")], {})
     t["jcc_end_to_end"] = ([py, str(REPO / "tests/server/end_to_end_test.py"), "--shim", b("jcc-shim"), "--compiler", b("jcc_fake_compiler")], {})
     t["jcc_backend_switch"] = ([py, str(REPO / "tests/server/backend_switch_test.py"), "--shim", b("jcc-shim"),
                                 "--compiler", b("jcc_fake_compiler"), "--objrun", b("jcc-objrun")], {})

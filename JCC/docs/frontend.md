@@ -1159,10 +1159,19 @@ there. Notes say where a macro wrote the code, what a declaration hides, or wher
 `-fdiagnostics-absolute-paths`, `-fno-caret-diagnostics`, `-fno-show-column`, `-fno-diagnostics-show-option` and
 `-fcolor-diagnostics` change the form. `#warning` and `#pragma message` are told the same way.
 
-A file with an error is compiled by clang-cl instead, which reports it, and the warnings beside it, in its own words; an error of ours
-that clang does not have costs that file time and nothing else. So is a file with a warning that `-Werror`, `/WX`,
-`-Werror=<name>` or `#pragma clang diagnostic error` makes an error: it would stop the build, so clang-cl decides
-(`sema_warnings_as_errors`). `JCC_CHECK=all` checks headers too, at a much higher cost, and
+An error stops the build, so clang-cl double-checks it. A file in which our frontend finds an error, or a warning that `-Werror`, `/WX`,
+`-Werror=<name>` or `#pragma clang diagnostic error` makes one (`sema_warnings_as_errors`), is compiled by clang-cl, whose object or exit
+code counts. `jcc.exe` then puts both compilers' messages together (`server/merge_messages.h`):
+
+- An error or warning both have on one line is told in our words. Where ours has no note, clang's notes stay, such as the functions that
+  do not fit a call.
+- What only clang-cl has is told as it wrote it.
+- An error only we have is not told. `frontend.log` holds its place and text: "our frontend reported errors, and clang-cl none:
+  Unit.cpp(12,5): error: ..." is a false error, and worth an issue. With "and clang-cl others" in place of "and clang-cl none" the
+  file is wrong, and most often ours only follows from an error both have.
+
+A file whose syntax is wrong is told what the preprocessor and the parser found; what its names and types have wrong is clang-cl's to say.
+`JCC_CHECK=all` checks headers too, at a much higher cost, and
 `JCC_CHECK=off` checks nothing ([speed-decisions.md](speed-decisions.md#checking-only-source-files)).
 
 `jcc.exe` starts with those of the warnings below that clang has on without a flag. `jcc-frontend` starts with none. clang-cl style flags

@@ -23,7 +23,8 @@
 // refusing the module, a crash, the time limit) ends the process with a non-zero code, and the
 // shim then hands the compile to clang-cl as it would without the route. A C file or anything
 // else cc_read turns down goes to clang-cl too. A file with only warnings ends in our object, and this process writes them to
-// standard error (sema/sema_messages.h); with a warning that -Werror makes an error it goes to clang-cl.
+// standard error (sema/sema_messages.h); a file with an error, or a warning that -Werror makes one, goes to clang-cl
+// too, and the shim puts its messages and ours together (merge_messages.h).
 //
 // A compile that creates a precompiled header (/Yc, /Fp<file>.pch) is ours as well. Its object
 // is the one clang-cl's /Yc makes with -fpch-debuginfo: the header's exported functions, and
@@ -126,6 +127,10 @@ struct CcBackendReport {
     char function[1024];  // the function `why` is about, cut short if need be; empty when it is about none
 };
 UC_ASSERT_PLAIN_DATA(CcBackendReport);
+
+// The file beside the object in which a compile that ends with kCcErrors leaves its errors and warnings as text
+// (sema_write_messages), for the shim to put together with clang-cl's (merge_messages.h).
+constexpr const char* kCcMessagesSuffix = ".jcc.msg";
 
 // The file beside the object that a compile with CcSettings::profile appends its phase record to.
 constexpr const char* kCcProfileSuffix = ".jcc.prof";

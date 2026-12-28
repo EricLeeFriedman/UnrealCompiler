@@ -211,8 +211,8 @@ compile where our frontend reports an error, or a warning that `-Werror` makes o
 generated`), LLVM rejects the module, the second process crashes, or it runs past
 `frontend_timeout_s` (600 s of processor time, the frontend's and its LLVM step's, so that a machine
 running more compiles than it has cores does not cut slow files short; or 4 times that on the clock,
-for a hang). A file with a real error
-therefore gets clang-cl's own messages; other warnings are ours. Each compile adds a line to `frontend.log` in the
+for a hang). An error that both compilers find is told in our words
+([frontend.md](frontend.md#diagnostics)). Each compile adds a line to `frontend.log` in the
 toolchain folder: `ours` or `clang-cl`, the milliseconds our try took, the source, and why
 clang-cl compiled it; `install-toolchain.ps1 -Check` counts them.
 

@@ -55,6 +55,7 @@
 #include "server/cc_share.h"
 #include "server/config.h"
 #include "server/errf.h"
+#include "server/merge_messages.h"
 #include "server/os.h"
 #include "server/worker.h"
 
@@ -116,6 +117,9 @@ struct Shim {
     OsStr compiler;
     OsStr frontend_log;  // empty: no log
     OsStr clang_rsp;     // the response file without_our_pchs wrote, deleted at exit; empty if none
+    Str found_source;    // when our frontend found errors, which clang-cl has to confirm: the source, the object, and
+    Str found_object;    //   how long it took. Empty when it did not
+    u64 found_ns;
     bool verbose;
     bool profile;  // JCC_PROFILE: phase records beside the objects (docs/profiling.md)
     bool uba;  // under Unreal Build Accelerator (see above)
@@ -236,7 +240,7 @@ static CcSettings frontend_settings(Shim* shim) {
 
 // One line in the frontend log: who compiled it ("ours", "clang-cl", or "error" when nobody did:
 // JCC_BACKEND=ours-only), how long our try took, the source, and why clang-cl compiled it when it
-// did. With JCC_BACKEND set, `why` says who made the object of a compile of ours (log_backend). The writes of concurrent compiles do not interleave.
+// did, with an error of ours that it does not have (confirm_errors). With JCC_BACKEND set, `why` says who made the object of a compile of ours (log_backend). The writes of concurrent compiles do not interleave.
 static void frontend_log(Shim* shim, const char* who, u64 ns, Str source, Str object, const char* why) {
     if (shim->frontend_log.empty()) return;
     char line[4096];
@@ -542,7 +546,13 @@ static void try_frontend(Shim* shim) {
         os_exit(1);
     }
     why = !r.spawned ? "the frontend could not be started" : r.timed_out ? "the frontend ran out of time" : cc_exit_reason(r.exit_code);
-    frontend_log(shim, "clang-cl", took, source, object, why);
+    if (r.spawned && !r.timed_out && r.exit_code == kCcErrors) {
+        shim->found_source = source;
+        shim->found_object = object;
+        shim->found_ns = took;
+    } else {
+        frontend_log(shim, "clang-cl", took, source, object, why);
+    }
     profile_route(shim, object, false, why, took, r.exit_code);
     if (shim->verbose) errf("jcc: %s: %s (exit code %d); clang-cl compiles it\n", source.data, why, r.exit_code);
 }
@@ -577,11 +587,55 @@ static Bytes without_our_pchs(Shim* shim, Bytes native) {
     return os_args_from_list(arena, {&arg, 1});
 }
 
+static OsStr beside(Arena* arena, Str object, const char* suffix) {
+    const Str path = concat_cstr(arena, object, suffix);
+    return os_from_utf8(arena, {reinterpret_cast<const u8*>(path.data), path.len});
+}
+
+// Runs clang-cl on a file in which our frontend found errors, and tells what both say in our words (merge_messages.h). The log
+// says whether clang-cl has the errors too: where it does not, we are wrong. False if clang-cl did not run.
+static bool confirm_errors(Shim* shim, Bytes args, i32* code) {
+    Arena* arena = shim->arena;
+    const OsStr ours_path = beside(arena, shim->found_object, kCcMessagesSuffix);
+    const OsStr clangs_path = beside(arena, shim->found_object, ".jcc.err");
+    constexpr u64 kLimit = megabytes(8);
+    Bytes ours = {};
+    const bool have_ours = os_read_file(arena, ours_path, &ours, kLimit);
+    os_delete_file(ours_path);
+    RunOptions run = {};
+    run.stderr_path = clangs_path;
+    const RunResult r = have_ours ? os_run(arena, shim->compiler, args, run) : RunResult{};
+    if (!r.spawned) {
+        frontend_log(shim, "clang-cl", shim->found_ns, shim->found_source, shim->found_object, cc_exit_reason(kCcErrors));
+        return false;
+    }
+    *code = r.exit_code;
+    Bytes clangs = {};
+    if (!os_read_file(arena, clangs_path, &clangs, kLimit)) {
+        errf("jcc: clang-cl's messages cannot be read: they are in %s\n", os_to_utf8(arena, clangs_path));
+        frontend_log(shim, "clang-cl", shim->found_ns, shim->found_source, shim->found_object, cc_exit_reason(kCcErrors));
+        return true;
+    }
+    os_delete_file(clangs_path);
+    const MergedMessages merged = merge_messages(arena, {reinterpret_cast<const char*>(ours.data), ours.size}, {reinterpret_cast<const char*>(clangs.data), clangs.size});
+    os_write_stderr({reinterpret_cast<const u8*>(merged.text.data), merged.text.len});
+    Str why = str_from_cstr(cc_exit_reason(kCcErrors));
+    if (merged.only_ours != 0) {
+        why = concat_cstr(arena, why, r.exit_code == 0 ? ", and clang-cl none: " : ", and clang-cl others: ");
+        why = concat_cstr(arena, why, merged.first_only_ours.data);
+    }
+    frontend_log(shim, "clang-cl", shim->found_ns, shim->found_source, shim->found_object, why.data);
+    if (shim->verbose)
+        errf("jcc: %s: clang-cl has %u of our errors too, and not %u; %u are only its own\n", shim->found_source.data, merged.confirmed, merged.only_ours, merged.only_clangs);
+    return true;
+}
+
 // Runs the real compiler on `args` and exits with its exit code.
 [[noreturn]] static void run_real_compiler(Shim* shim, Bytes args) {
     u64 started = os_now_ns();
     u32 os_error = 0;
-    i32 code = os_run_direct(shim->arena, shim->compiler, args, &os_error);
+    i32 code = 0;
+    if (shim->found_object.len == 0 || !confirm_errors(shim, args, &code)) code = os_run_direct(shim->arena, shim->compiler, args, &os_error);
     if (!shim->clang_rsp.empty()) os_delete_file(shim->clang_rsp);
     if (code == -1 && os_error) {
         errf("jcc: cannot run %s (error %u)\n", os_to_utf8(shim->arena, shim->compiler), os_error);

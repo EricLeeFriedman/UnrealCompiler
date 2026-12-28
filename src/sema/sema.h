@@ -844,6 +844,8 @@ enum class DiagCode : u16 {
     DeducedVoid,
     AutoFromEmptyList,
     ThrownIncomplete,
+    ExternOnStaticMember,
+    ThreadLocalDiffers,
     TypedefTakesClassName,
     EnumDefinedInType,
     PartialSpecializationFriend,

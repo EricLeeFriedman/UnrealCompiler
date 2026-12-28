@@ -18762,6 +18762,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         !(d.flags & (kDeclTemplated | kDeclFriend | kDeclHidden | kDeclSpecialization))) {
         // "static int C::n;" and "int C::x;" of a member "x" that is not static.
         if (has_specifier(s, decl, Kw::static_)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticOutsideClass);
+        if (has_specifier(s, decl, Kw::extern_)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ExternOnStaticMember);
         const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
         for (u32 one = named != nullptr ? *named : 0; one != 0; one = p->decls.data[one].prev_named) {
             if (p->decls.data[one].scope == d.scope && p->decls.data[one].kind == DeclKind::Field) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FieldOutsideClass);
@@ -18876,6 +18877,17 @@ static void check_redefinition(Sema* s, u32 decl) {
         // "inline void f();" in a block: a function declared there cannot be inline.
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InlineInBlock);
         return;
+    }
+    if (d.kind == DeclKind::Var && d.name != 0 && d.name < kNameSpecial && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal)) &&
+        !(p->scopes.data[d.scope].flags & kScopeTemplated)) {
+        // "extern thread_local int z; int z;": every declaration of a variable is thread_local, or none is.
+        const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
+        for (u32 before = named != nullptr ? *named : 0, steps = 0; before != 0 && steps < 64; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (before >= decl || o.scope != d.scope || o.kind != DeclKind::Var || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLocal))) continue;
+            if (has_specifier(s, decl, Kw::thread_local_) != has_specifier(s, before, Kw::thread_local_)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ThreadLocalDiffers);
+            break;
+        }
     }
     if (d.kind == DeclKind::Typedef && !p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal)) &&
         p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(p->scopes.data[d.scope].flags & kScopeTemplated)) {
@@ -21263,6 +21275,11 @@ Expr cast_expr(Typer* t, const Node& n) {
         (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer)) {
         report_ambiguous_base(t, n.tok, type_expr(t, value_node, 1), type, true, word == Kw::dynamic_cast_, n.kind != NodeKind::NamedCast);
     }
+    // ("dynamic_cast<B*>(p)" looks into B, which must be defined.)
+    if (word == Kw::dynamic_cast_ && typed_for_code(t) && !t->in_template && (c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) &&
+        !is_unresolved(s, c.a) && canonical_type(s, c.a).kind == TypeKind::Record && never_defined_class(s, c.a)) {
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+    }
     if (word == Kw::static_cast_ && typed_for_code(t) && value_node != 0 && s->p->nodes.data[value_node].next == 0 &&
         s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack && !is_unresolved(s, type) &&
         ((c.kind == TypeKind::Builtin && is_arithmetic(c)) || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum)) {
@@ -21489,6 +21506,10 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
     if (array && size_node != 0 && !tok_is(s, tn.tok - 1, Tok::LParen) && typed_for_code(t)) {
         Expr size = type_expr(t, size_node, depth + 1);
         if (size.type != 0 && class_conversion_tied(s, size, type_builtin(s, Builtin::ULongLong), false)) sema_report(s, s->p->nodes.data[size_node].tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
+        Value v = {};
+        Why why = Why::None;
+        if (!t->in_template && number_expression(s, size_node) && eval_number_node(s, size_node, t->env, &v, &why) && v.object == 0 && !v.is_unsigned && value_signed(v) < 0)
+            sema_report(s, s->p->nodes.data[size_node].tok, DiagSeverity::Error, DiagCode::NegativeArraySize);
     }
     // (In a lambda with "auto" parameters, the type may name them, as in node_type.)
     u32 pushed = t->auto_count != 0 || t->auto_pack != 0 || t->own_value_count != 0 ? bind_auto_subs(t) : 0;

@@ -12285,6 +12285,28 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         Expr open = {};
         return open_template_id(t, written_args[i].node, &open) != 0;
     };
+    // The types of the functions the arguments name: their namespaces are looked in too, [basic.lookup.argdep]/4.
+    QualType named_types[sizeof(s->adl_extra) / sizeof(QualType)] = {};
+    u32 named_types_n = 0;
+    auto add_named_types = [&](u32 i) -> bool {
+        u32 named = written_args[i].use == 0 ? written_args[i].node : 0;
+        while (named != 0 && (p->nodes.data[named].kind == NodeKind::Paren || (p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u32>(Tok::Amp)))) named = p->nodes.data[named].first;
+        u32 fns[8] = {};
+        u32 count = 0;
+        if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || !function_overloads(s, p->nodes.data[named].ref, fns, &count, true, qualified_tok(p->nodes.data[named]))) return true;
+        for (u32 k = 0; k < count; ++k) {
+            const QualType type = decl_type(s, fns[k], 0);
+            const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+            // (One of numbers alone brings in no namespace, nor does the same type again.)
+            bool known = ft.kind == TypeKind::Function && canonical_type(s, ft.a).kind == TypeKind::Builtin;
+            for (u32 a = 0; known && a < ft.c; ++a) known = canonical_type(s, s->type_lists.data[ft.b + a]).kind == TypeKind::Builtin;
+            for (u32 other = 0; !known && other < named_types_n; ++other) known = canonical(s, named_types[other]) == canonical(s, type);
+            if (known) continue;
+            if (named_types_n == sizeof(named_types) / sizeof(QualType)) return false;
+            named_types[named_types_n++] = type;
+        }
+        return true;
+    };
     u32 found = 0;
     u32 inst = 0;
     u32 object_quals = 0;
@@ -12551,7 +12573,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             }
             if (name.kind != Tok::Identifier || name.reserved != 0 || argc == 0 || argc > kMaxCallArgs || (written_less != 0 && operator_name != 0)) return unknown();
             for (u32 i = 0; i < listed; ++i) {
-                if (arg_type(i).type == 0 && !names_overloads(i)) return unknown();
+                if (arg_type(i).type == 0 && (!names_overloads(i) || !add_named_types(i))) return unknown();
             }
             // (Those are all it can mean: chosen among below, with no declaration found.)
             by_arguments = name.ident;
@@ -12624,6 +12646,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 with_adl = true;
                 for (u32 i = 0; i < listed; ++i) {
                     if (arg_type(i).type == 0 && !names_overloads(i)) return unknown();
+                    if (arg_type(i).type == 0) add_named_types(i);  // (more than fit are left out: the declarations found are not)
                 }
             }
         }
@@ -13010,6 +13033,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     auto resolve_now = [&]() -> OverloadResult {
         OverloadResult got = {};
         const u32 called = found != 0 ? p->decls.data[found].name : by_arguments;
+        s->adl_extra_count = with_adl ? named_types_n : 0;
+        for (u32 i = 0; i < s->adl_extra_count; ++i) s->adl_extra[i] = named_types[i];
         s->lookup_super_inst = t->env.inst;
         s->lookup_super_of = super_call ? t->env.of : 0;
         if (written_less != 0) {
@@ -13042,6 +13067,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             got = resolve_call(s, t->function, found, called, inst, object_or_null, args, argc, with_adl, nullptr, 0);
             s->lookup_name_tok = 0;
         }
+        s->adl_extra_count = 0;
         return got;
     };
     // (Where an error in the call can be told: written in no template, or one that is not judged, and named as a function is.)
@@ -17365,24 +17391,28 @@ static void check_constexpr_call(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
 }
 
-// Whether a declaration says "dllimport" (as "__declspec(dllimport)" or "__attribute__((dllimport))")
-// between the start of its declaration and its name, and has no definition here.
-// Whether `word` is written between the name at `tok` and the statement or brace before it.
-static bool written_before(Sema* s, u32 tok, Str word) {
-    for (u32 t = tok, steps = 0; t > 1 && steps < 48; ++steps) {
+// Whether `word` is written between the name at `tok` and the statement or brace before it: for the class of that name, or for the
+// variable or function (not for a class named in its declaration then, "class __declspec(dllimport) Foo* p;").
+static bool written_before(Sema* s, u32 tok, Str word, bool of_class) {
+    bool found = false;
+    for (u32 t = tok, steps = 0; t > 0 && steps < 48; ++steps) {
         --t;
         const PpToken& at = tok_at(s, t);
-        if (at.kind == Tok::Semi || at.kind == Tok::LBrace || at.kind == Tok::RBrace) return false;
-        if (at.kind == Tok::Identifier && str_eq(ident_text(s, at.ident), word)) return true;
+        if (at.kind == Tok::Semi || at.kind == Tok::LBrace || at.kind == Tok::RBrace) break;
+        const Kw kw = kw_at(s, t);
+        if (kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_) return of_class && found;
+        found = found || (at.kind == Tok::Identifier && str_eq(ident_text(s, at.ident), word));
     }
-    return false;
+    return found && !of_class;
 }
 
+// Whether a declaration says "dllimport" (as "__declspec(dllimport)" or "__attribute__((dllimport))")
+// between the start of its declaration and its name, and has no definition here.
 static bool declared_imported(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if ((d.kind != DeclKind::Var && d.kind != DeclKind::Function) || d.init != 0 || (d.flags & (kDeclTemplated | kDeclSpecialization))) return false;
-    return written_before(s, d.tok, str_lit("dllimport"));
+    return written_before(s, d.tok, str_lit("dllimport"), false);
 }
 
 static constexpr u32 kSaysNoreturn = 1;
@@ -17476,14 +17506,15 @@ static void check_decl_attributes(Sema* s, u32 decl) {
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Typedef && d.kind != DeclKind::Param && !(d.flags & (kDeclTemplated | kDeclSpecialization)) && sema_alignas_too_small(s, decl)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AlignasTooSmall);
     }
+    // (A constexpr one is inline: written again outside the class it is a declaration.)
     const u32 member = d.kind == DeclKind::Var && !(d.flags & kDeclTemplated) ? member_declaration(s, decl) : 0;
-    if (member != 0) {
+    if (member != 0 && !has_specifier(s, member, Kw::constexpr_)) {
         const Decl& owner = p->decls.data[p->scopes.data[d.scope].owner];
-        if (!(owner.flags & (kDeclTemplated | kDeclSpecialization)) && (written_before(s, owner.tok, str_lit("dllimport")) || written_before(s, p->decls.data[member].tok, str_lit("dllimport")))) {
+        if (!(owner.flags & (kDeclTemplated | kDeclSpecialization)) && (written_before(s, owner.tok, str_lit("dllimport"), true) || written_before(s, p->decls.data[member].tok, str_lit("dllimport"), false))) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DllImportDefinition);
         }
     }
-    if (d.kind == DeclKind::Class && (tok_is(s, d.tok + 1, Tok::LBrace) || tok_is(s, d.tok + 1, Tok::Colon)) && (written_before(s, d.tok, str_lit("dllexport")) || written_before(s, d.tok, str_lit("dllimport")))) {
+    if (d.kind == DeclKind::Class && (tok_is(s, d.tok + 1, Tok::LBrace) || tok_is(s, d.tok + 1, Tok::Colon)) && (written_before(s, d.tok, str_lit("dllexport"), true) || written_before(s, d.tok, str_lit("dllimport"), true))) {
         for (u32 at = d.scope, steps = 0; at != 0 && steps < 64; at = p->scopes.data[at].parent, ++steps) {
             const Scope& outer = p->scopes.data[at];
             if (outer.kind == ScopeKind::Function || outer.kind == ScopeKind::Block || (outer.kind == ScopeKind::Namespace && outer.parent != 0 && outer.owner != 0 && (p->decls.data[outer.owner].name == 0 || p->decls.data[outer.owner].name == kNameAnonNamespace))) {
@@ -17499,13 +17530,13 @@ static void check_decl_attributes(Sema* s, u32 decl) {
 static void check_declspec_storage(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Function) || d.tok < 2 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend)) ||
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Function) || d.tok == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend)) ||
         (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
     bool imported = false;
     bool exported = false;
     bool thread = false;
     bool inlined = false;
-    for (u32 t = d.tok, steps = 0; t > 1 && steps < 48; ++steps) {
+    for (u32 t = d.tok, steps = 0; t > 0 && steps < 48; ++steps) {
         --t;
         const PpToken& word = tok_at(s, t);
         if (word.kind == Tok::Semi || word.kind == Tok::LBrace || word.kind == Tok::RBrace) break;
@@ -17518,7 +17549,7 @@ static void check_declspec_storage(Sema* s, u32 decl) {
         imported = imported || str_eq(text, str_lit("dllimport"));
         exported = exported || str_eq(text, str_lit("dllexport"));
         inlined = inlined || str_eq(text, str_lit("__forceinline")) || str_eq(text, str_lit("__inline")) || str_eq(text, str_lit("__inline__"));
-        thread = thread || (str_eq(text, str_lit("thread")) && tok_is(s, t - 1, Tok::LParen) && kw_at(s, t - 2) == Kw::declspec);
+        thread = thread || (t > 1 && str_eq(text, str_lit("thread")) && tok_is(s, t - 1, Tok::LParen) && kw_at(s, t - 2) == Kw::declspec);
     }
     if (!imported && !exported && !thread) return;
     const ScopeKind home = p->scopes.data[d.scope].kind;
@@ -18204,9 +18235,17 @@ static void check_written_forms(Sema* s) {
 }
 
 // Whether token `at` is in the initializer of the declarator whose name is `name`, "int a = [](int x = 1) {...}()":
-// an "=" or "{" stands between them, outside the parentheses opened after the name.
+// an "=" or "{" stands between them, outside the parentheses opened after the name. Or `at` is in a lambda's
+// parameters, "int a([](int x = 1) {...}());".
 static bool in_initializer_of(const Sema* s, u32 name, u32 at) {
     i32 depth = 0;
+    for (u32 t = at; t > name + 2;) {
+        const Tok kind = tok_at(s, --t).kind;
+        if (kind == Tok::RParen) ++depth;
+        else if (kind == Tok::LParen && depth != 0) --depth;
+        else if (kind == Tok::LParen && (tok_is(s, t - 1, Tok::RSquare) || tok_is(s, t - 1, Tok::Greater))) return true;
+    }
+    depth = 0;
     for (u32 t = name + 1; t < at; ++t) {
         const Tok kind = tok_at(s, t).kind;
         depth += kind == Tok::LParen ? 1 : kind == Tok::RParen ? -1 : 0;

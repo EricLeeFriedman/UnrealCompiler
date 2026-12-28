@@ -1,0 +1,37 @@
+//--- friend and class use
+typedef unsigned long long U; struct S { int v; friend constexpr S operator""_fr(U v); }; constexpr S operator""_fr(U v) { return S{(int)v}; } S a = 5_fr; struct Q { S m = 6_fr; static constexpr S k = 7_fr; }; int arr[(8_fr).v];
+//--- used before a later overload, in a template
+typedef unsigned long long U; int operator""_a(U); template <class T> int f(T) { return 5_a; } int operator""_a(const char*, U); int g() { return f(1) + "x"_a; }
+//--- used in a class before the namespace's operator that follows it
+typedef unsigned long long U; namespace L { int operator""_a(U); } using namespace L; struct S { int f() { return 5_a; } int m = 6_a; int g(int x = 7_a); }; using L::operator""_a; int z = 8_a;
+//--- block using and nested blocks
+typedef unsigned long long U; namespace L { int operator""_a(U); int operator""_a(char); } namespace M { int operator""_a(const char*, U); } int f() { using namespace L; using namespace M; { return 5_a + 'c'_a + "s"_a; } } int g() { using L::operator""_a; auto l = [] { return 5_a + 'c'_a; }; return l(); }
+//--- block declaration
+typedef unsigned long long U; int f() { int operator""_zz(U); return 5_zz; }
+//--- directive after nested namespace, inline namespaces, aliases
+typedef unsigned long long U; namespace A { inline namespace B { inline namespace C { int operator""_h(U); int operator""_h(long double); } } } namespace Al = A::B; int f() { using namespace Al; return 1_h + 1.0_h; } int g() { using namespace A::C; return 2_h; } namespace A { int h() { return 3_h; } } int k = [] { using namespace A; return 4_h; }();
+//--- suffixes without an underscore, as the library's
+#pragma clang diagnostic ignored "-Wuser-defined-literals"
+typedef unsigned long long U; namespace std { inline namespace literals { constexpr int operator""s(U) { return 1; } constexpr int operator""s(long double) { return 1; } constexpr int operator""s(const char*, U) { return 1; } constexpr int operator""min(U) { return 1; } constexpr int operator""i(U) { return 1; } constexpr int operator""if(U) { return 1; } } } using namespace std; int a = 1s + 2.0s + "x"s + 3min + 5if;
+//--- macros and concatenation
+typedef unsigned long long U; int operator""_a(U); int operator""_a(const char*, U); int operator""_a(char16_t); int operator""_a(const char16_t*, U);
+#define X(n) n##_a
+#define Y 5_a
+#define Q(s) s ""_a
+int z = X(5) + Y + X("x") + Q("abc") + X(u'c') + X(u"q");
+//--- alias parameter types, const, default size types
+typedef decltype(sizeof(0)) Z; typedef const char* PC; using LD = long double; using ULL = unsigned long long; int operator""_a(const ULL); int operator""_a(LD); int operator""_b(PC, const Z); int operator""_b(PC const); int z = 5_a + 5.0_a + "x"_b + 5_b;
+//--- templates both kinds, constrained
+typedef unsigned long long U; template <char... C> requires (sizeof...(C) < 4) int operator""_a() { return 1; } template <char... C> constexpr int operator""_b() { return sizeof...(C); } template <U N> struct F { char16_t d[N]; constexpr F(const char16_t (&s)[N]) : d{} {} }; template <F S> int operator""_c() { return 2; } int z = 123_a + 1.5_b + u"ab"_c; template <class T> int f() { return 12_a + u"q"_c; } int y = f<int>();
+//--- string template with a function that takes characters too
+typedef unsigned long long U; template <U N> struct F { char d[N]; constexpr F(const char (&s)[N]) : d{} {} }; template <F S> int operator""_c() { return 2; } int operator""_c(const char*, U) { return 1; } int operator""_c(const wchar_t*, U) { return 1; } int z = "ab"_c + L"ab"_c;
+//--- in static_assert, enumerators, case labels, attributes, bounds and template arguments
+typedef unsigned long long U; constexpr int operator""_a(U v) { return (int)v; } constexpr char operator""_a(char v) { return v; } static_assert(5_a == 5); namespace N { static_assert(6_a == 6 && 'c'_a == 'c'); struct S { static_assert(7_a == 7); int b : 3_a; alignas(8_a) int c; template <int I = 9_a> static int f() { return I; } }; } enum { e = 5_a }; int f(int x) { switch (x) { case 1_a: return 1; case 'c'_a: return 2; } int a[4_a]; static_assert(1_a); if constexpr (2_a) return N::S::f<3_a>(); return 0; } template <class T> concept K = sizeof(T) >= 4_a; static_assert(K<int>); template <class T> int g() requires (sizeof(T) == 4_a) { static_assert(sizeof(T) == 4_a); return 0; } int h = g<int>();
+//--- not suffixes: format macros and hexadecimal
+#define PRI "d"
+#define _T(x) L##x
+int f(const char*, ...); int a = f("%" PRI "\n"); const wchar_t* w = _T("abc"); double d = 0x1.8p3; int h = 0xABCDEF; float g = 1.f; unsigned long long u = 1ui64 + 2i64 + 3uLL; double e = 1e5; int s = 'ab' + '\x1';
+//--- extern C and constexpr templates of numbers
+typedef unsigned long long U; struct T { int v; explicit constexpr T(U x) : v((int)x) {} constexpr T operator+(T o) const { return T(v + o.v); } }; constexpr T operator""_T(U v) { return T(v); } constexpr T k = 1_T + 2_T; static_assert(k.v == 3); template <T t> struct H {}; 
+//--- deduced result and consteval
+typedef unsigned long long U; auto operator""_a(U v) { return v; } consteval int operator""_b(U v) { return (int)v; } consteval int operator""_b(const char*, U n) { return (int)n; } auto x = 5_a; int y = 5_b + "abc"_b; decltype(5_a) z; decltype("s"_b) w; int s = sizeof(5_a);

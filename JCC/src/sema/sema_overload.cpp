@@ -4329,7 +4329,12 @@ bool type_expands_pack(Sema* s, QualType t, u32 depth) {
 // is judged as any other; one that is a specialization of a class template, "const TFoo<T>&",
 // takes only a class that is such a specialization or is derived from one.
 bool template_param_rejects(Sema* s, QualType param, const Expr& arg) {
-    if (!is_unresolved(s, param)) return convert_argument(s, arg, param).rank == Rank::None;
+    if (!is_unresolved(s, param)) {
+        // (A bit-field is chosen for "int&", and the call is ill-formed then: see Conv::to_bit_field.)
+        Expr whole = arg;
+        if (canonical_type(s, param).kind == TypeKind::LValueRef) whole.bit_width = 0;
+        return convert_argument(s, whole, param).rank == Rank::None;
+    }
     if (arg.is_list || arg.address_set == kFunctionSet) return false;  // (neither has a type of its own)
     Type pt = type_of(s, type_of(s, param).canonical);
     bool by_reference = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef;

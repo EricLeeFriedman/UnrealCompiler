@@ -111,6 +111,28 @@ int names() {
     return r;
 }
 
+// A bit-field for a reference that could change it: the function is chosen, templates among them, and the call is ill-formed then.
+struct Bits { bool flag : 1; int five : 5; };
+struct Chosen {
+    template <class U> static char flag(const long double&, U&);
+    template <class U> static short flag(volatile bool&, U);
+    template <class U> static char five(const long double&, U);
+    template <class U> static short five(int&, U);
+    static char plain(const long double&, int);
+    static short plain(int&, int);
+    template <class U> static char fits(const int&, U);
+};
+template <class T, class U>
+int bit_fields() {
+    int r = 0;
+    if constexpr (requires(Bits b, U u) { T::flag(b.flag, u); }) r += 1;
+    if constexpr (requires(Bits b, U u) { T::five(b.five, u); }) r += 2;
+    if constexpr (requires(Bits b, U u) { T::plain(b.five, u); }) r += 4;
+    if constexpr (requires(Bits b, U u) { T::fits(b.five, u); }) r += 8;
+    if constexpr (requires(Bits b, U u, void (*f)(int&)) { f(b.five); }) r += 16;
+    return r;
+}
+
 int run() {
-    return references<F>() + lists<F>() * 3 + names<F>() * 7 + F::text("abc") + F::element({e1});
+    return bit_fields<Chosen, int>() * 11 + references<F>() + lists<F>() * 3 + names<F>() * 7 + F::text("abc") + F::element({e1});
 }

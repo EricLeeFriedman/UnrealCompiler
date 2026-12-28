@@ -11930,6 +11930,7 @@ static int list_converts_to_numbers(Typer* t, u32 list, QualType from, QualType 
 }
 
 static bool number_fits(const Type& from, u32 from_bits, const Type& to);
+static int constant_fits(const Value& v, const Type& to);
 
 // Whether expression `node` is certainly no constant: a parameter, a variable that is not const, a call
 // of a function that is not constexpr, or one of those converted.
@@ -24546,8 +24547,27 @@ static int scalar_from(Typer* t, const Expr& from, u32 node, QualType to, bool b
         const int converts = class_makes_value(s, from, to, direct, &value);
         if (converts <= 0) return converts;
         if (direct ? cast_by_unusable(t, from, to) : made_by_unusable(t, from, to)) return 0;
-        // (What the conversion function gives, no constant, may not narrow either.)
-        return !braces ? 1 : canonical_type(s, value.type).kind == TypeKind::Record ? -1 : scalar_from(t, value, 0, to, true, false);
+        // (What the conversion function gives may not narrow either: a constant by its value, "std::size_t{std::integral_constant<int, 5>{}}".)
+        if (!braces || canonical_type(s, value.type).kind == TypeKind::Record) return braces ? -1 : 1;
+        const int made = scalar_from(t, value, 0, to, true, false);
+        if (made != 0) return made;
+        bool deleted = false;
+        bool ambiguous = false;
+        const u32 fn = conversion_maker(s, from, canonical(s, to) & ~kQualMask, direct, &deleted, &ambiguous);
+        if (fn == 0 || ambiguous || !function_is_constexpr(s, fn)) return 0;
+        const QualType number = canonical(s, value.type) & ~kQualMask;
+        Value held = {};
+        Why why = Why::None;
+        const RecordLayout* layout = layout_of(s, fc.a, fc.d, &why);
+        // (Of a class with no data the object's value is not asked for: a parameter does.)
+        const bool empty = layout != nullptr && (layout->flags & kLayoutEmpty) != 0;
+        if (!(empty && any_object_as(s, from.type, number, t->env, &held)) && (node == 0 || !eval_object_as(s, node, t->env, number, &held))) {
+            const Node* n = node != 0 ? &s->p->nodes.data[node] : nullptr;
+            const bool variable = n != nullptr && n->kind == NodeKind::Name && n->ref != 0 && !(canonical(s, from.type) & kQualConst) &&
+                                  (s->p->decls.data[n->ref].kind == DeclKind::Var || s->p->decls.data[n->ref].kind == DeclKind::Param);
+            return variable && !empty ? 0 : -1;
+        }
+        return tc.kind == TypeKind::Builtin ? constant_fits(held, tc) : -1;
     }
     if (tc.kind == TypeKind::Enum && direct && braces && (fc.kind != TypeKind::Enum || (!is_scoped_enum(s, fc) && (tc.a != fc.a || tc.d != fc.d)))) {
         // (A number, or an enumerator that is one, for an enumeration with a type of its own, [dcl.init.list]/3.8.)
@@ -24918,8 +24938,10 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         }
         if (!braces) continue;
         const TypeKind kind = canonical_type(s, param).kind;
-        if (kind != TypeKind::Builtin || canonical_type(s, given.values[i].type).kind == TypeKind::Record || (param & ~kQualMask) == (canonical(s, given.values[i].type) & ~kQualMask)) continue;
+        if (kind != TypeKind::Builtin || (param & ~kQualMask) == (canonical(s, given.values[i].type) & ~kQualMask)) continue;
         const int one = scalar_of_given(t, given, i, param & ~kQualMask, true, false);
+        // (What an object is converted to by a constexpr function, where its value is not told: taken to fit.)
+        if (one < 0 && canonical_type(s, given.values[i].type).kind == TypeKind::Record) continue;
         if (one <= 0) return one;
     }
     // (Its parameters are made of the arguments, and ended after it.)

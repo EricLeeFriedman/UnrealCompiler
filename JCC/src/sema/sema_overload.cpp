@@ -6471,29 +6471,6 @@ static bool member_and_free_apart(Sema* s, const Candidate& a, const Candidate& 
     return apart && function_template_constraint_order(s, a.tmpl, b.tmpl, a.conv_count - 1) == 0;
 }
 
-// Whether two candidates, each a function template, are certainly as good as each other for the arguments and as specialized.
-static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
-    const u32 given = a.conv_count - (a.has_object ? 1u : 0u);
-    // (Members of a class template's instance: of the one class, and with nothing of the class's own parameters in theirs.)
-    const bool own_alone = a.has_object == b.has_object && (!a.tmpl_of_instance && !b.tmpl_of_instance);
-    const bool of_instance = !own_alone && a.has_object && b.has_object && a.tmpl != 0 && b.tmpl != 0 && a.tmpl_owner == b.tmpl_owner &&
-                             s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope;
-    // (Friends defined in a class template, of its instance: the same of their parameters.)
-    const bool of_friend = !own_alone && !a.has_object && !b.has_object && a.tmpl != 0 && b.tmpl != 0;
-    bool tied = a.is_template && b.is_template && a.tmpl != 0 && b.tmpl != 0 && a.reversed == b.reversed &&
-                (!a.has_object || !b.has_object || a.inherited || b.inherited || s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope) &&
-                (a.has_object != b.has_object || own_alone || of_instance || of_friend) && !a.maybe_hidden && !b.maybe_hidden && a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count &&
-                pack_order(s, a, b) == 0;
-    for (u32 i = object_compared(a, b) ? 0 : 1; i < a.conv_count && tied; ++i) {
-        const Rank rank = a.conv[i].rank;
-        tied = (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || rank == Rank::Ellipsis) && !a.conv[i].list_not_judged && compare_conversions(s, a, i, b, i) == 0;
-    }
-    if (tied && of_friend && ((a.tmpl_of_instance && !names_own_parameters_alone(s, a.tmpl, given)) || (b.tmpl_of_instance && !names_own_parameters_alone(s, b.tmpl, given)))) return false;
-    if (!tied || (of_instance && (!names_own_parameters_alone(s, a.tmpl, given) || !names_own_parameters_alone(s, b.tmpl, given)))) return false;
-    if (a.has_object != b.has_object) return member_and_free_apart(s, a, b);
-    return function_templates_surely_tied(s, a.tmpl, b.tmpl, given);
-}
-
 // Whether conversion `i` of `a` and `j` of `b`, each by a constructor or a conversion function, are certainly by different functions:
 // to classes neither of which is a base of the other, or to a class and to what is no class. Neither is better then,
 // [over.ics.rank]/3.3.
@@ -6533,6 +6510,41 @@ static bool made_alike(Sema* s, const Candidate& a, const Candidate& b, u32 i) {
     return x != 0 && x == converted_to(s, b, i) && canonical_type(s, x).kind == TypeKind::Record;
 }
 
+// Whether neither of two functions converts argument `i` better than the other, for certain.
+static bool argument_tied(Sema* s, const Candidate& a, const Candidate& b, u32 i) {
+    const Conv& x = a.conv[i];
+    const Conv& y = b.conv[i];
+    const bool known = x.rank == Rank::Exact || x.rank == Rank::Promotion || x.rank == Rank::Conversion || x.rank == Rank::Ellipsis ||
+                       told_user(x, y) || made_apart(s, a, i, b, i) || made_alike(s, a, b, i) || (x.list_told && y.list_told) ||
+                       (x.rank == Rank::User && y.rank == Rank::User && (x.user_several || y.user_several));
+    return known && !x.list_not_judged && !y.list_not_judged && compare_conversions(s, a, i, b, i) == 0;
+}
+
+// Whether two candidates, each a function template, are certainly as good as each other for the arguments and as specialized.
+static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
+    const u32 given = a.conv_count - (a.has_object ? 1u : 0u);
+    // (Members of a class template's instance: of the one class, and with nothing of the class's own parameters in theirs.)
+    const bool own_alone = a.has_object == b.has_object && (!a.tmpl_of_instance && !b.tmpl_of_instance);
+    const bool of_instance = !own_alone && a.has_object && b.has_object && a.tmpl != 0 && b.tmpl != 0 && a.tmpl_owner == b.tmpl_owner &&
+                             s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope;
+    // (Friends defined in a class template, of its instance: the same of their parameters.)
+    const bool of_friend = !own_alone && !a.has_object && !b.has_object && a.tmpl != 0 && b.tmpl != 0;
+    bool tied = a.is_template && b.is_template && a.tmpl != 0 && b.tmpl != 0 && a.reversed == b.reversed &&
+                (!a.has_object || !b.has_object || a.inherited || b.inherited || s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope) &&
+                (a.has_object != b.has_object || own_alone || of_instance || of_friend) && !a.maybe_hidden && !b.maybe_hidden &&
+                a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count && pack_order(s, a, b) == 0;
+    for (u32 i = object_compared(a, b) ? 0 : 1; i < a.conv_count && tied; ++i) {
+        tied = argument_tied(s, a, b, i);
+    }
+    if (tied && of_friend &&
+        ((a.tmpl_of_instance && !names_own_parameters_alone(s, a.tmpl, given)) ||
+         (b.tmpl_of_instance && !names_own_parameters_alone(s, b.tmpl, given))))
+        return false;
+    if (!tied || (of_instance && (!names_own_parameters_alone(s, a.tmpl, given) || !names_own_parameters_alone(s, b.tmpl, given)))) return false;
+    if (a.has_object != b.has_object) return member_and_free_apart(s, a, b);
+    return function_templates_surely_tied(s, a.tmpl, b.tmpl, given);
+}
+
 // Whether each of two functions is better for a different argument, "f(T&, const U&)" and "f(const T&, U&)" of two ints, or
 // "f(void*, int)" and "f(T*, long)": the conversions decide before whether one is a template, or the more specialized, is asked,
 // [over.match.best]/2.
@@ -6563,12 +6575,7 @@ static bool functions_tied(Sema* s, const Candidate& a, const Candidate& b) {
     bool tied = !a.is_template && !b.is_template && a.tmpl == 0 && b.tmpl == 0 && a.reversed == b.reversed && !a.maybe_hidden && !b.maybe_hidden &&
                 a.implicit == kImplicitNone && b.implicit == kImplicitNone && (a.decl != 0 || a.built_in) && (b.decl != 0 || b.built_in) && a.conv_count == b.conv_count;
     for (u32 i = object_compared(a, b) ? 0 : 1; i < a.conv_count && tied; ++i) {
-        const Rank rank = a.conv[i].rank;
-        tied =
-            (rank == Rank::Exact || rank == Rank::Promotion || rank == Rank::Conversion || rank == Rank::Ellipsis ||
-             told_user(a.conv[i], b.conv[i]) || made_apart(s, a, i, b, i) || made_alike(s, a, b, i) || (a.conv[i].list_told && b.conv[i].list_told) ||
-             (rank == Rank::User && b.conv[i].rank == Rank::User && (a.conv[i].user_several || b.conv[i].user_several))) &&
-            !a.conv[i].list_not_judged && !b.conv[i].list_not_judged && compare_conversions(s, a, i, b, i) == 0;
+        tied = argument_tied(s, a, b, i);
     }
     return tied;
 }
@@ -8525,12 +8532,16 @@ static OverloadResult list_template_constructor(Sema* s, QualType cls, const Exp
     OverloadResult whole = constructors_in(s, cls, &list, 1, copy_init, false, false, false);
     s->list_whole = false;
     if (whole.kind == Overload::None) out.kind = Overload::None;
+    // (The class made of the braces first, for its copy or move constructor: worse than any std::initializer_list of them.)
+    if (whole.kind == Overload::Chosen && (whole.implicit == kImplicitCopy || whole.implicit == kImplicitMove)) out.kind = Overload::None;
     if (whole.kind != Overload::Chosen || whole.decl == 0) return out;
     QualType type = decl_type(s, whole.decl, whole.inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     if (ft.kind != TypeKind::Function || ft.c == 0) return out;
     Type first = canonical_type(s, s->type_lists.data[ft.b]);
     if (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) first = canonical_type(s, first.a);
+    const Type own = canonical_type(s, cls);
+    if (first.kind == TypeKind::Record && first.a == own.a && first.d == own.d) out.kind = Overload::None;
     if (first.kind != TypeKind::Record || first.d == 0) return out;
     const Inst& li = s->insts.data[first.d];
     u32 of = li.tmpl;
@@ -8856,6 +8867,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     bool default_told = false;  // one that certainly does
     bool template_lists = false;  // a constructor template from "std::initializer_list<E>", E deduced
     bool list_untold = false;     // and whether it takes the braces is not told
+    bool lists_refuse = false;    // or told that none of them, templates or not, does
     const u32* found = p->names.find((u64{scope} << 32) | kNameConstructor);
     u32 steps = 0;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
@@ -9004,8 +9016,9 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             // (A template from a "std::initializer_list<U>" beside one from a "std::initializer_list<long long>": the better for the list.)
             const OverloadResult whole = list_template_constructor(s, cls, args, argc, copy_init);
             if (whole.kind == Overload::Chosen) return whole;
+            lists_refuse = whole.kind == Overload::None;
         }
-        if (takes_list && argc != 0 && (list_any_alone != 0 || template_lists)) {
+        if (takes_list && argc != 0 && !lists_refuse && (list_any_alone != 0 || template_lists)) {
             // (Where every constructor from a list takes more than it, "RView(std::initializer_list<u64>,
             // EFlags)", none takes the braces alone ([over.match.list]): the others are looked at.)
             // The one constructor from a list, if every argument is something an element is
@@ -9069,6 +9082,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             OverloadResult whole = list_template_constructor(s, cls, args, argc, copy_init);
             if (whole.kind == Overload::Chosen) return whole;
             list_untold = whole.kind != Overload::None;
+            lists_refuse = !list_untold;
         }
         // (A class with a private member and no constructor of its own is no aggregate: "T{a}" copies it, or is an error.)
         no_aggregate = argc != 0 && !any_declared && !inherits && class_not_aggregate(s, self);
@@ -9494,7 +9508,8 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         // std::initializer_list were ruled out above.)
         const Type given = argc == 1 ? canonical_type(s, args[0].type) : Type{};
         const bool class_argument = given.kind == TypeKind::Record && !never_converts_to_class(s, Entity{given.a, given.d}, self);
-        out.surely_none = (any_declared || inherits || no_element || no_aggregate) && !copy_init && !class_argument && !(braces && (template_lists || std_list_element(s, self) != 0));
+        out.surely_none = (any_declared || inherits || no_element || no_aggregate) && !copy_init && !class_argument &&
+                          !(braces && ((template_lists && !lists_refuse) || std_list_element(s, self) != 0));
     }
     if (out.kind == Overload::None && (!sure || list_untold)) out.kind = Overload::Unknown;  // some constructor is meant: one this did not see
     temp_end(temp);

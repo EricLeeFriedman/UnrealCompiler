@@ -17571,7 +17571,7 @@ bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out) {
     return true;
 }
 
-bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value) {
+bool any_object_as(Sema* s, QualType type, QualType to, Env env, Value* out) {
     Eval e = {s, env, Why::None, nullptr, 0};
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
@@ -17581,8 +17581,15 @@ bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value)
     Value result = {};
     bool ok = local_object(&e, canonical(s, type) & ~kQualMask, 0, &object, 0) && is_record_value(s, object) &&
               cast_by_conversion(&e, object, 0, to, true, &result, 0) && result.object == 0 && !own_kind(s, result);
-    if (ok) *value = result.bits != 0;
+    if (ok) *out = result;
     temp_end(temp);
+    return ok;
+}
+
+bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value) {
+    Value held = {};
+    const bool ok = any_object_as(s, type, to, env, &held);
+    if (ok) *value = held.bits != 0;
     return ok;
 }
 

@@ -514,7 +514,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter);
 bool put_function(Mangler* m, const Type& ft, bool special, u32 fn = 0, bool templated = false, bool in_type = false);
 bool mangle_function(Mangler* m, u32 fn);
 bool mangle_function_part(Mangler* m, u32 fn, u32 inst);
-bool put_array_of_arrays(Mangler* m, QualType q);
+bool put_array_of_arrays(Mangler* m, QualType type);
 bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened, u32* found, u32 depth);
 
 // How many lambdas are written in the tree at `node` before the one at `lambda`, itself
@@ -1566,7 +1566,7 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
             u32 own = 0;
             // (A function type's own parameter, with no declaration: the qualifiers its type is
             // written with, which only a type as written keeps; see written_function.)
-            if (fn == 0) own = qt_quals(canonical(s, s->type_lists.data[ft.b + i])) & (kQualConst | kQualVolatile);
+            if (fn == 0) own = qt_quals(canonical(s, s->type_lists.data[ft.b + i])) & (kQualConst | kQualVolatile | kQualRestrict);
             QualType raw = s->type_lists.data[ft.b + i];
             if (declared != 0) {
                 QualType written = decl_type(s, declared, m->inst);
@@ -1931,6 +1931,15 @@ static Type written_function(Sema* s, QualType type, TypeKind kind, const Type& 
     return written;
 }
 
+// The element of the array `type`, whose canonical element is `element`, as written: a pointer to a function, whose
+// parameters keep their own qualifiers.
+static QualType written_element(Sema* s, QualType type, QualType element) {
+    if (canonical_type(s, element).kind != TypeKind::Pointer) return element;
+    QualType at = written_sugar_off(s, type);
+    while (type_of(s, at).kind == TypeKind::Array) at = written_sugar_off(s, type_of(s, at).a);
+    return canonical(s, at & ~kQualMask) == (element & ~kQualMask) ? (at & ~kQualMask) | qt_quals(element) : element;
+}
+
 // What qualifies a member a pointer to a member points to: an array's are its element's.
 u32 member_qualifiers(Sema* s, QualType member) {
     for (u32 depth = 0; type_of(s, member).kind == TypeKind::Array && depth < 16; ++depth) member = canonical(s, type_of(s, member).a);
@@ -1940,7 +1949,7 @@ u32 member_qualifiers(Sema* s, QualType member) {
 // The element of an array whose bounds are written, with qualifiers `quals`: "$$C" and them before it, or in its own letter
 // where it is a pointer ("D* const (&)[13]" is "AEAY0N@QEAUD@@").
 bool put_array_element(Mangler* m, QualType element, u32 quals) {
-    const TypeKind kind = type_of(m->s, element).kind;
+    const TypeKind kind = canonical_type(m->s, element).kind;
     if (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer) return put_type(m, element | (quals & (kQualConst | kQualVolatile)), false);
     if (quals & (kQualConst | kQualVolatile)) {
         put(m, str_lit("$$C"));
@@ -2598,8 +2607,9 @@ void put_array_pointer(Mangler* m, u32 quals) {
 
 // The type of a variable that is an array of arrays, `q`: "PA" (of const elements "QA", volatile "RA", both "SA"), "Y",
 // how many bounds follow the first and each of them, the element with its qualifiers, and "A".
-bool put_array_of_arrays(Mangler* m, QualType q) {
+bool put_array_of_arrays(Mangler* m, QualType type) {
     Sema* s = m->s;
+    const QualType q = canonical(s, type);
     u64 bounds[8] = {};
     u32 count = 0;
     u32 quals = qt_quals(q);
@@ -2617,7 +2627,7 @@ bool put_array_of_arrays(Mangler* m, QualType q) {
     put(m, str_lit("AY"));
     put_number(m, count);
     for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
-    if (!put_array_element(m, element, quals)) return false;
+    if (!put_array_element(m, written_element(s, type, element), quals)) return false;
     put(m, 'A');
     return true;
 }
@@ -3278,10 +3288,10 @@ bool mangle_variable(Mangler* m, u32 var) {
         // not written yet.
         QualType element = canonical(s, c.a);
         u32 quals = qt_quals(element) | qt_quals(q);
-        if (type_of(s, element).kind == TypeKind::Array) return put_array_of_arrays(m, q);
+        if (type_of(s, element).kind == TypeKind::Array) return put_array_of_arrays(m, type);
         if (type_of(s, element).kind == TypeKind::Function) return false;
         put_array_pointer(m, quals);
-        if (!put_type(m, type_of(s, element).kind == TypeKind::Pointer ? element : element & ~kQualMask, false)) return false;
+        if (!put_type(m, type_of(s, element).kind == TypeKind::Pointer ? written_element(s, type, element) : element & ~kQualMask, false)) return false;
         put(m, qualifier_code(quals));
         return true;
     }
@@ -3474,16 +3484,16 @@ bool sema_mangle_static_local(Sema* s, u32 var, u32 fn, u32 inst, QualType type,
             QualType element = canonical(s, c.a);
             u32 quals = qt_quals(element) | qt_quals(q);
             if (type_of(s, element).kind == TypeKind::Array) {
-                ok = put_array_of_arrays(&m, q);
+                ok = put_array_of_arrays(&m, type);
             } else {
                 ok = type_of(s, element).kind != TypeKind::Function;
                 if (ok) put_array_pointer(&m, quals);
                 // (An element that is a const pointer is written as one, "Q".)
-                ok = ok && put_type(&m, type_of(s, element).kind == TypeKind::Pointer ? element : element & ~kQualMask, false);
+                ok = ok && put_type(&m, type_of(s, element).kind == TypeKind::Pointer ? written_element(s, type, element) : element & ~kQualMask, false);
                 if (ok) put(&m, qualifier_code(quals));
             }
         } else {
-            ok = c.kind != TypeKind::Function && put_type(&m, q, false);
+            ok = c.kind != TypeKind::Function && put_type(&m, type, false);  // (as written: see mangle_variable)
             bool pointer = c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;
             if (ok && pointer) put(&m, 'E');
             if (ok) put(&m, qualifier_code(pointer ? qt_quals(canonical(s, c.a)) : qt_quals(q)));

@@ -1,0 +1,31 @@
+int log = 0;
+template <class T> struct Guard {
+    T f;
+    bool on = true;
+    Guard(T&& t) : f((T&&)t) {}
+    ~Guard() { if (on) f(); }
+    void cancel() { on = false; }
+};
+struct Device {
+    int m = 3;
+    int start(bool fails) {
+        int s = 0;
+        Guard guard = [this, &s]() { log = log * 10 + m + s; };
+        s = 2;
+        if (fails) return 1;
+        guard.cancel();
+        return 0;
+    }
+};
+template <class F> int each(F f) {
+    const auto l = [&](int i) { return f(i); };
+    Guard g = [&] { log += l(2); };
+    if (l(1) > 5) g.cancel();
+    return l(3);
+}
+int run() {
+    Device d;
+    int n = d.start(true) + d.start(false) * 2;
+    n += each([](int a) { return a; }) * 5 + each([&](int a) { return a * 6 + n; }) * 7;
+    return n * 100 + log;
+}

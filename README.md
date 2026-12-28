@@ -79,7 +79,7 @@ after each and a rollback.
 `UnrealEditor`), so the first build with it compiles everything once, and switching back and
 forth with your usual compiler afterwards only relinks.
 
-For a CMake project, see [docs/ninja.md](docs/ninja.md). To connect any other build system, see
+For a CMake project, see [docs/ninja.md](docs/ninja.md), and for a Visual Studio one [docs/msbuild.md](docs/msbuild.md). To connect any other build system, see
 [docs/build-systems.md](docs/build-systems.md): it defines what the compiler and the build scheduler take, with a
 complete example.
 

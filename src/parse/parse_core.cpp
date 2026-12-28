@@ -369,6 +369,7 @@ namespace {
 void take_tokens(Parser* p, u32 from) {
     const Pp* pp = p->pp;
     const KeywordTable* keywords = p->keywords;
+    bool after_nullability = false;
     PackState pack = {};
     pack.value = p->pack_value;
     bool in_pragma = false;
@@ -414,8 +415,17 @@ void take_tokens(Parser* p, u32 from) {
                 t.reserved = keywords->kw_of[t.ident];
             }
         }
-        // ("int* _Nonnull p": what a pointer may be is said for warnings alone, and is no part of a type.)
-        if (t.reserved == static_cast<u8>(Kw::nullability)) continue;
+        // (clang's "int* _Nonnull p": it says something to its analyzer, and nothing of the type. Beside the type pointed to it is
+        // an error, "_Nonnull int* p".)
+        bool nullability = t.reserved == static_cast<u8>(Kw::nullability);
+        u8 beside = !nullability ? t.reserved : p->toks.count != 0 ? p->toks.last().reserved : 0;
+        if ((nullability || after_nullability) && beside != 0 && is_builtin_type(static_cast<Kw>(beside))) {
+            ++p->error_count;
+            ParseDiag diag = {p->toks.count, "nullability specifier cannot be applied to non-pointer type"};
+            if (p->diags.count < 32) p->diags.push(diag);
+        }
+        after_nullability = nullability;
+        if (nullability) continue;
         // A built-in trait's name (and SEH's __except) is the keyword only before its "(": libstdc++ declares "struct __is_void", "__make_unsigned" and
         // others of the same names, which clang then reads as ordinary names.
         if (!p->lang_c && p->toks.count != 0 && (p->toks.last().reserved == static_cast<u8>(Kw::type_trait) || p->toks.last().reserved == static_cast<u8>(Kw::type_transform) || p->toks.last().reserved == static_cast<u8>(Kw::seh_except)) && t.kind != Tok::LParen) p->toks.last().reserved = 0;
@@ -497,6 +507,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->vtordisp_depth = 0;
     p->linker_pragmas.init(&p->arena);
     p->calls.init(&p->arena, pp->calls.count);
+    p->diags.init(&p->arena);
     take_tokens(p, 0);
     p->pp_count = pp->out.count;
     p->decls.init(&p->decl_arena);
@@ -512,7 +523,6 @@ void parser_begin(Parser* p, Pp* pp) {
     p->heads.init(&p->arena);
     p->split_log.init(&p->arena);
     p->closer_log.init(&p->arena);
-    p->diags.init(&p->arena);
     p->static_asserts.init(&p->arena);
     p->skipped_groups.init(&p->arena);
     p->rivals.init(&p->arena);

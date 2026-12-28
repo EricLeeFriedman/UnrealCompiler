@@ -3081,7 +3081,8 @@ static QualType list_deduced_class(Typer* t, u32 key, u32 owner, u32 list_node, 
         }
     }
     Expr list = list_argument(t, list_node, depth);
-    if ((!list.list_uniform && list.list_elems == 0) || list.type == 0) return 0;
+    const bool some_lists = list.list_count > 1 && (list.list_deep_elems != 0 || list.list_items != 0);  // ("{a, {b}}")
+    if (!some_lists && ((!list.list_uniform && list.list_elems == 0) || list.type == 0)) return 0;
     // (One element of the class's own specialization, or of a class derived from one, is a
     // copy of it, which the elements as arguments say.)
     if (list.list_count == 1 && copied_specialization(t->s, key, list.type) != 0) return 0;
@@ -29325,7 +29326,12 @@ static void report_narrowing_constructor(Typer* t, QualType made, u32 init, cons
         }
         if (!values || param == 0 || is_unresolved(s, param)) continue;
         const Type pt = canonical_type(s, param);
-        if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) param = pt.a;
+        if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) {
+            param = pt.a;
+            // (A reference's temporary made of what a conversion function gives, "A{cv}" of "A(short&&)", is not judged, as in clang.)
+            const Expr given = type_expr(t, arg, 0);
+            if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind == TypeKind::Record && canonical_type(s, param).kind != TypeKind::Record) continue;
+        }
         // (A first parameter of class type may be a std::initializer_list, which takes the whole list.)
         if (i == 0 && canonical_type(s, param).kind == TypeKind::Record && std_list_element(s, param) != 0) values = false;
         else if (!report_constant_narrowing(s, t, param, arg)) report_narrowing(s, t, param, arg);

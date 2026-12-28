@@ -18377,6 +18377,7 @@ bool write_object_in(Sema* s, QualType t, const Value* slots, u32 length, u32* a
                 for (u64 i = 0; i < bytes; ++i) out[offset + i] = static_cast<u8>(bits >> (8 * i));
                 return true;
             }
+            if (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr) return v.object == 0 && v.bits == 0;  // (its bytes are zeros)
             if (c.kind == TypeKind::Builtin && c.builtin != Builtin::Bool && !builtin_is_integer(c.builtin)) return false;
             if (v.object != 0) return false;
             u64 bits = c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool ? (v.bits != 0 ? 1 : 0) : v.bits;

@@ -3687,7 +3687,18 @@ static QualType as_deduced(Sema* s, QualType param, const Expr& arg) {
 static int binding_order(Sema* s, const Type& a, const Type& b, const Expr* args, u32 argc) {
     bool a_better = false;
     bool b_better = false;
-    for (u32 i = 0; i < argc && i < a.c && i < b.c; ++i) {
+    const bool a_any = (a.flags & kTypeVariadic) != 0;
+    const bool b_any = (b.flags & kTypeVariadic) != 0;
+    for (u32 i = 0; i < argc; ++i) {
+        // (An argument that only "..." takes is taken by the worst conversion of all, [over.ics.rank]/2.1.)
+        const bool a_ellipsis = i >= a.c && a_any;
+        const bool b_ellipsis = i >= b.c && b_any;
+        if (a_ellipsis || b_ellipsis) {
+            a_better = a_better || (!a_ellipsis && i < a.c);
+            b_better = b_better || (!b_ellipsis && i < b.c);
+            continue;
+        }
+        if (i >= a.c || i >= b.c) break;
         const QualType x = as_deduced(s, s->type_lists.data[a.b + i], args[i]);
         const QualType y = as_deduced(s, s->type_lists.data[b.b + i], args[i]);
         if (x == 0 || y == 0) return 0;
@@ -3814,6 +3825,13 @@ int type_reference_order(Sema* s, QualType a, QualType b, u32 argc, bool swap, u
 }  // namespace
 static int class_guide_constraint_order(Sema* s, const ClassGuide& a, const ClassGuide& b, u32 params);
 
+// Whether function type `type`, as written, has a pack for its last parameter. One that has is no "initializer-list constructor", whose
+// other parameters all have defaults, [dcl.init.list]/2: a class's whole initializer is not given to it as one list.
+static bool ends_in_pack(Sema* s, QualType type) {
+    const Type t = canonical_type(s, type);
+    return t.kind == TypeKind::Function && t.c != 0 && canonical_type(s, s->type_lists.data[t.b + t.c - 1]).kind == TypeKind::PackExpansion;
+}
+
 // The guides written for class template `tmpl` (a member of instance `parent`) that take the arguments, added to `out`. False where
 // that is not known of one.
 static bool written_guides(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 guides_before, bool converting_only, Array<ClassGuide>* out) {
@@ -3843,7 +3861,8 @@ static bool written_guides(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         // (A guide whose arguments do not convert to its parameters does not take them:
         // "tuple(allocator_arg_t, Alloc, Types...)" given an int first. Nor one with too few:
         // "scoped_lock(typename Tag::allow...)", whose pack is told by nothing, so of no element.)
-        bool converts = argc == ft.c || (is_template && argc < ft.c) || (argc > ft.c && (ft.flags & kTypeVariadic) != 0);
+        // (Nor does "..." take a class's whole initializer, "S s{x};" taken first as a list.)
+        bool converts = argc == ft.c || (is_template && argc < ft.c) || (argc > ft.c && (ft.flags & kTypeVariadic) != 0 && !(argc == 1 && args[0].list_whole));
         for (u32 i = 0; i < argc && i < ft.c && converts; ++i) {
             if (args[i].type == 0 && !is_template) return false;
             const QualType param = s->type_lists.data[ft.b + i];
@@ -3855,7 +3874,7 @@ static bool written_guides(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
                 converts = initializer_list_element(s, pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef ? canonical(s, pt.a) : canonical(s, param)) != 0;
             }
         }
-        if (!converts) continue;
+        if (!converts || (argc != 0 && args[0].list_whole && is_template && ends_in_pack(s, decl_type_written(s, fn)))) continue;
         ClassGuide guide = {};
         guide.made = canonical(s, ft.a) & ~kQualMask;
         guide.written = is_template ? decl_type_written(s, fn) : type;
@@ -3987,7 +4006,8 @@ static bool constructor_guides(Sema* s, u32 tmpl, u32 parent, u32 cls, u32 scope
         if (pack && type_of(s, expansion).kind != TypeKind::PackExpansion) return false;
         u32 fixed = pack ? ft.c - 1 : ft.c;
         if (pack && needed > fixed) needed = fixed;
-        if (argc < needed || (!pack && argc > ft.c)) continue;
+        if (pack && argc != 0 && args[0].list_whole) continue;
+        if (argc < needed || (!pack && argc > ft.c && (!(ft.flags & kTypeVariadic) || args[0].list_whole))) continue;
         Deduction deduction = {};
         deduction_begin(s, &deduction, params);
         if (deduction.count == 0 || deduction.count >= kMaxParams) return false;
@@ -3996,7 +4016,7 @@ static bool constructor_guides(Sema* s, u32 tmpl, u32 parent, u32 cls, u32 scope
         bool fits = true;
         for (u32 i = 0; i < argc && i < fixed && fits; ++i) {
             QualType param = s->type_lists.data[ft.b + i];
-            if (args[i].type == 0) return false;
+            if (args[i].type == 0 && !args[i].is_list) return false;
             if (args[i].is_list) {
                 // A list in braces, its elements all of one type: deduces only through a
                 // "std::initializer_list<E>" (by value or by const reference), E from each
@@ -4010,26 +4030,21 @@ static bool constructor_guides(Sema* s, u32 tmpl, u32 parent, u32 cls, u32 scope
                     continue;
                 }
                 if (ht.kind == TypeKind::LValueRef && (qt_quals(canonical(s, ht.a)) & kQualConst)) held = canonical(s, ht.a);
-                const Type lt = type_of(s, held);
                 if (!args[i].list_whole && !is_unresolved(s, param)) {
                     // (A parameter that names none of the class's own: the list is converted to it.)
                     fits = expr_converts(s, args[i], param) != 0;
                     continue;
                 }
                 if (!args[i].list_whole && deduce_array_from_list(&deduction, param, args[i], 0) > 0) continue;
-                fits = false;
-                if ((args[i].list_uniform || args[i].list_elems != 0) && lt.kind == TypeKind::Record && lt.d != 0) {
-                    const Inst& li = s->insts.data[lt.d];
-                    const Decl& ld = p->decls.data[li.tmpl];
-                    Str lname = li.tmpl != 0 && ld.name != 0 && ld.name < kNameSpecial ? ident_text(s, ld.name) : Str{};
-                    if (str_eq(lname, str_lit("initializer_list")) && li.arg_count == 1 && s->targs.data[li.first_arg].kind == ArgKind::Type) {
-                        if (args[i].list_uniform) {
-                            Expr element = expr_of_declared(s, args[i].type, false);
-                            element.category = kLvalue;
-                            fits = deduce_from_argument(&deduction, s->targs.data[li.first_arg].type, element);
-                        } else {
-                            fits = deduce_from_list_elements(&deduction, s->targs.data[li.first_arg].type, args[i]);
-                        }
+                // (For any other parameter the list tells nothing, "S({1, 2}, 1.5)" of "S(S<T>, T)", [temp.deduct.type]/5.6: judged below.)
+                fits = !args[i].list_whole;
+                if (const QualType of = initializer_list_element(s, held); of != 0) {
+                    if (args[i].list_uniform && args[i].type != 0) {
+                        Expr element = expr_of_declared(s, args[i].type, false);
+                        element.category = kLvalue;
+                        fits = deduce_from_argument(&deduction, of, element);
+                    } else {
+                        fits = deduce_list_elements(&deduction, of, args[i]) > 0;
                     }
                 }
                 continue;
@@ -4120,7 +4135,7 @@ static bool constructor_guides(Sema* s, u32 tmpl, u32 parent, u32 cls, u32 scope
             // vector's, judged once the class's arguments are known: not this guide if an
             // argument certainly does not convert to it.)
             bool unjudged = false;
-            for (u32 i = 0; i < argc && i < ft.c && !unjudged; ++i) unjudged = !args[i].is_list && is_unresolved(s, s->type_lists.data[ft.b + i]);
+            for (u32 i = 0; i < argc && i < ft.c && !unjudged; ++i) unjudged = is_unresolved(s, s->type_lists.data[ft.b + i]);
             const Type mt = canonical_type(s, made);
             u32 def = 0;
             u32 member_inst = 0;
@@ -4131,7 +4146,7 @@ static bool constructor_guides(Sema* s, u32 tmpl, u32 parent, u32 cls, u32 scope
                 bool refused = false;
                 for (u32 i = 0; it.kind == TypeKind::Function && i < argc && i < it.c && !refused; ++i) {
                     QualType param = s->type_lists.data[it.b + i];
-                    refused = !args[i].is_list && !is_unresolved(s, param) && expr_converts(s, args[i], param) == 0;
+                    refused = !is_unresolved(s, param) && expr_converts(s, args[i], param) == 0;
                 }
                 if (refused) continue;
             }
@@ -4150,7 +4165,7 @@ static bool constructor_guides(Sema* s, u32 tmpl, u32 parent, u32 cls, u32 scope
                 const Type it = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
                 bool refused = taken == 0;
                 for (u32 i = 0; it.kind == TypeKind::Function && i < argc && i < it.c && !refused; ++i) {
-                    refused = !args[i].is_list && expr_converts(s, args[i], s->type_lists.data[it.b + i]) == 0;
+                    refused = expr_converts(s, args[i], s->type_lists.data[it.b + i]) == 0;
                 }
                 if (refused) continue;
                 if (it.kind == TypeKind::Function) own_bound = type;

@@ -4487,8 +4487,10 @@ static QualType list_constructor_class(Sema* s, QualType given, const Expr& list
         if (!class_bases(s, def, env, &bases, &count, &why) || count != 1) return given;
         const QualType base = type_record(s, bases[0].decl, bases[0].inst);
         const OverloadResult made = best_list_constructor(s, base, list, true);
-        if (made.kind == Overload::Chosen && made.list_element != 0) return canonical(s, base) & ~kQualMask;
         cls = canonical(s, base) & ~kQualMask;
+        const Type bc = canonical_type(s, cls);
+        // (One that the base inherits in its turn is looked for in the next.)
+        if (made.kind == Overload::Chosen && made.list_element != 0 && class_pattern(s, bc.a, bc.d, &def, &env, &why) && s->p->decls.data[made.decl].scope == s->p->decls.data[def].own_scope) return cls;
     }
     return given;
 }
@@ -8252,7 +8254,7 @@ static bool template_takes_list(Sema* s, u32 tmpl) {
     if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return false;
     u32 count = 0;
     bool pack = false;
-    if (required_params(s, fn, &count, &pack) > 1 || count == 0) return false;
+    if (required_params(s, fn, &count, &pack) > 1 || count == 0 || pack) return false;  // (a pack is no parameter with a default)
     QualType written = decl_type_written(s, fn);
     const Type wt = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
     if (wt.kind != TypeKind::Function || wt.c == 0) return false;
@@ -8328,20 +8330,34 @@ OverloadResult best_list_constructor(Sema* s, QualType cls, const Expr& list, bo
     u32 env = 0;
     Why why = Why::None;
     if (!list.is_list || list.type == 0 || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return out;
-    if (inherits_constructors(s, def)) return out;
-    const u32 scope = p->decls.data[def].own_scope;
-    const u32* found = p->names.find((u64{scope} << 32) | kNameConstructor);
+    // (Those that a using-declaration inherits are candidates beside the class's own.)
+    InheritedBase bases[kMaxInheritedBases];  // plain-data-ok: inherited_bases fills `levels`
+    u32 levels = 0;
+    if (inherits_constructors(s, def) && !inherited_bases(s, def, env, bases, &levels, &why)) return out;
     constexpr u32 kMost = 16;
     Conv convs[kMost] = {};
     u32 fns[kMost] = {};
+    u32 envs[kMost] = {};
     QualType elements[kMost] = {};
     u32 fitting = 0;
     u32 steps = 0;
-    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+    const u32 own_env = env;
+    u32 level = 0;  // (0 the class itself, then bases[level - 1])
+    u32 scope = p->decls.data[def].own_scope;
+    const u32* found = p->names.find((u64{scope} << 32) | kNameConstructor);
+    for (u32 x = found != nullptr ? *found : 0;; x = p->decls.data[x].prev_named) {
+        while (x == 0 && level < levels) {
+            scope = p->decls.data[bases[level].def].own_scope;
+            env = bases[level++].env;
+            found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
+            x = found != nullptr ? *found : 0;
+        }
+        if (x == 0) break;
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
         if (++steps > 256) return out;
         if (d.kind == DeclKind::FunctionTemplate && !template_takes_list(s, x)) continue;
+        if (level != 0 && copy_init && d.kind == DeclKind::Function && never_implicit(s, x, env)) continue;  // (as constructors_for has it)
         const QualType type = d.kind == DeclKind::Function ? decl_type(s, x, env) : 0;
         if (type == 0 || is_unresolved(s, type)) return out;
         const Type ft = canonical_type(s, type);
@@ -8352,15 +8368,19 @@ OverloadResult best_list_constructor(Sema* s, QualType cls, const Expr& list, bo
         const Type first = canonical_type(s, param);
         const QualType element = std_list_element(s, first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef ? canonical(s, first.a) : param);
         if (element == 0) continue;
+        if (has_trailing_requires(s, x) && trailing_clause_holds(s, x, env) == 0) continue;
         if (has_trailing_requires(s, x) || fitting == kMost) return out;
-        bool again = false;  // (declared again where it is defined: one constructor)
-        for (u32 i = 0; i < fitting && !again; ++i) again = canonical(s, decl_type(s, fns[i], env)) == canonical(s, type);
+        bool again = level != 0 && own_constructor_takes_the_same(s, def, own_env, ft);  // (hidden by the class's own, or one it is inherited through)
+        for (u32 up = level != 0 ? bases[level - 1].through : 0; up != 0 && !again; up = bases[up - 1].through) again = own_constructor_takes_the_same(s, bases[up - 1].def, bases[up - 1].env, ft);
+        // (Declared again where it is defined: one constructor.)
+        for (u32 i = 0; i < fitting && !again; ++i) again = envs[i] == env && canonical(s, decl_type(s, fns[i], env)) == canonical(s, type);
         if (again) continue;
         const Conv conv = convert_argument(s, list, param);
         if (conv.rank == Rank::Unknown) return out;
         if (conv.rank == Rank::None) continue;
         convs[fitting] = conv;
         fns[fitting] = x;
+        envs[fitting] = env;
         elements[fitting++] = element;
     }
     for (u32 i = 0; i < fitting && out.decl == 0; ++i) {
@@ -8368,12 +8388,14 @@ OverloadResult best_list_constructor(Sema* s, QualType cls, const Expr& list, bo
         for (u32 k = 0; k < fitting && best; ++k) best = k == i || compare_conv(convs[i], convs[k]) < 0;
         if (!best) continue;
         out.decl = fns[i];
+        out.inst = envs[i];
         out.list_element = elements[i];
     }
     if (fitting == 0) out.kind = Overload::None;
     if (out.decl == 0) return out;
-    if (copy_init && explicit_in(s, out.decl, env) != 0) {
+    if (copy_init && explicit_in(s, out.decl, out.inst) != 0) {
         out.decl = 0;
+        out.inst = 0;
         out.list_element = 0;
         return out;
     }
@@ -8382,7 +8404,6 @@ OverloadResult best_list_constructor(Sema* s, QualType cls, const Expr& list, bo
     out.worst = 3;
     out.value.type = canonical(s, cls) & ~kQualMask;
     out.value.category = kPrvalue;
-    out.inst = env;
     return out;
 }
 
@@ -8649,6 +8670,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             u32 tmpl = s->insts.data[by_value.d].tmpl;
             Str name = tmpl != 0 && p->decls.data[tmpl].name != 0 && p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[tmpl].name) : Str{};
             if (name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0) {
+                if (has_trailing_requires(s, x) && trailing_clause_holds(s, x, env) == 0) continue;  // (no candidate for these arguments of the class's)
                 takes_list = true;
                 const Inst& list = s->insts.data[by_value.d];
                 const TArg element = list.arg_count == 1 ? s->targs.data[list.first_arg] : TArg{};
@@ -8681,7 +8703,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         out.why = kWhyTooMany;
     }
     u32 list_env = env;
-    if (braces && inherits && !takes_list) {
+    if (braces && inherits) {
         // (Inherited, a base's constructor from a std::initializer_list: braces mean it as they
         // would the class's own, "FGLTFMaterialArray({ Material })" of "using TArray::TArray".)
         for (u32 level = 0; level < levels; ++level) {
@@ -8707,11 +8729,11 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 Str name = tmpl != 0 && p->decls.data[tmpl].name != 0 && p->decls.data[tmpl].name < kNameSpecial ? ident_text(s, p->decls.data[tmpl].name) : Str{};
                 if (name.len != 16 || std::memcmp(name.data, "initializer_list", 16) != 0) continue;
                 // (Hidden by one of the same parameters in a class it is inherited through, [namespace.udecl].)
-                bool hidden = false;
+                bool hidden = own_constructor_takes_the_same(s, def, env, ft);
                 for (u32 up = bases[level].through; up != 0 && !hidden; up = bases[up - 1].through) {
                     hidden = own_constructor_takes_the_same(s, bases[up - 1].def, bases[up - 1].env, ft);
                 }
-                if (hidden) continue;
+                if (hidden || (has_trailing_requires(s, x) && trailing_clause_holds(s, x, bases[level].env) == 0)) continue;
                 takes_list = true;
                 ++list_constructors;
                 const Inst& list = s->insts.data[by_value.d];

@@ -8713,6 +8713,13 @@ static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* q
         member_in_unrelated_bases(s, cls.decl, cls.inst, ident)) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
     }
+    // ("d.T" of a member type.)
+    if (found == Found::Yes && name.kind == Tok::Identifier && typed_for_code(t) && t->body_inst == 0 && !s->p->lang_c && *decl != 0 && *decl < s->p->decls.count &&
+        !(n.tok > 0 && tok_is(s, n.tok - 1, Tok::Tilde)) &&               // (not a destructor's name, "d.B::~B()")
+        !(cls.decl < s->p->decls.count && s->p->decls.data[*decl].name == s->p->decls.data[cls.decl].name)) {  // (nor MSVC's "a.A::A()")
+        const DeclKind kind = s->p->decls.data[*decl].kind;
+        if (kind == DeclKind::Typedef || kind == DeclKind::Class || kind == DeclKind::Enum) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberIsType);
+    }
     // (Where the expression is judged, in a requirement or a substitution: it is not valid.)
     if (found == Found::Yes && name.kind == Tok::Identifier && t->judging && !s->p->lang_c && member_in_unrelated_bases(s, cls.decl, cls.inst, ident)) t->invalid = true;
     if (found == Found::Yes) through_using(s, decl, inst);
@@ -11963,11 +11970,13 @@ static void report_deleted_copy(Typer* t, u32 tok, QualType to, const Expr& valu
         if (moved.kind != Overload::Chosen || moved.implicit != kImplicitNone) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
         return;
     }
-    if (value.category != kLvalue) return;
     const Type made = canonical_type(s, to);
     const Type from = canonical_type(s, value.type);
     if (made.kind != TypeKind::Record || from.kind != TypeKind::Record) return;
-    if (made.a == from.a && made.d == from.d) {
+    const bool same = made.a == from.a && made.d == from.d;
+    // (A prvalue of the class itself is the object; one of a derived class is converted as an lvalue is.)
+    if (value.category != kLvalue && same) return;
+    if (same) {
         if (copy_is_deleted(s, to, value)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
         return;
     }
@@ -14060,9 +14069,9 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
                 const bool voids = a == Scalar::Void || b == Scalar::Void;
                 bad = !voids && (a != b || !pointers_meet(s, operands[0].type, operands[1].type));
             } else {
-                // A pointer with a number that is not a null pointer constant.
+                // A pointer with a number that is not a null pointer constant, or one ordered against any number.
                 const Expr& other = address(a) ? operands[1] : operands[0];
-                bad = !other.is_null;
+                bad = !equality || !other.is_null;
             }
             break;
         }
@@ -16069,6 +16078,8 @@ bool class_uses_base_assignment(Sema* s, QualType self) {
 
 static bool class_variable_is_told_of(Sema* s, u32 decl, QualType type);
 
+static void report_returned_copy(Typer* t, u32 tok, QualType type, u32 value_node);
+
 namespace {
 
 // Whether every operator= class `self` declares that is no template takes the class itself (by
@@ -16936,6 +16947,24 @@ static bool part_made_of_nothing(Sema* s, const RecordLayout& layout, u32 at, u3
     return made_of_nothing(s, aggregate_part_type(s, layout, at), depth);
 }
 
+// Whether the string literal `node` is of characters that the array `type` does not take: a char array takes plain and u8
+// literals, an array of another type of number only one of its own characters.
+static bool string_of_other_characters(Sema* s, QualType type, u32 node) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    if (p->lang_c || p->nodes.data[node].kind != NodeKind::String || c.kind != TypeKind::Array) return false;
+    const Type element = canonical_type(s, c.a);
+    if (element.kind != TypeKind::Builtin || !builtin_is_integer(element.builtin) || element.builtin == Builtin::Bool) return false;
+    const Expr e = string_type(s, p->nodes.data[node]);
+    if (e.type == 0 || is_unresolved(s, e.type)) return false;
+    const Type lit = type_of(s, e.type);
+    if (lit.kind != TypeKind::Array) return false;
+    const Type of = canonical_type(s, lit.a);
+    if (of.kind != TypeKind::Builtin || of.builtin == element.builtin) return false;
+    const bool bytes = element.builtin == Builtin::Char || element.builtin == Builtin::SChar || element.builtin == Builtin::UChar;
+    return !(bytes && (of.builtin == Builtin::Char || of.builtin == Builtin::Char8));
+}
+
 // The elements of the array or the members of the aggregate `type`, made of the initializers from `*item` on, which is left at the first
 // that is not used: all that it needs, where the braces around an aggregate in a list are left out. False where that is not followed.
 // Whether the string literal at `node` has more characters, its null among them, than the array `type` of them holds.
@@ -17041,7 +17070,8 @@ static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32
             const Type element = canonical_type(s, pc.a);
             const bool characters = element.kind == TypeKind::Builtin && builtin_is_integer(element.builtin);
             if (kind == NodeKind::String && characters) {
-                if (string_overflows(s, part, node)) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::StringTooLong);
+                if (string_of_other_characters(s, part, node)) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::StringOfOtherCharacters);
+                else if (string_overflows(s, part, node)) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::StringTooLong);
                 continue;
             }
             if (pc.b == 0 || (kind == NodeKind::Paren && characters)) return false;
@@ -17158,7 +17188,8 @@ static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 
             // (The characters of an array, which is all it takes.)
             const Type element = canonical_type(s, c.a);
             const u32 more = p->nodes.data[first].next;
-            if (string_overflows(s, type, first)) sema_report(s, p->nodes.data[first].tok, DiagSeverity::Error, DiagCode::StringTooLong);
+            if (string_of_other_characters(s, type, first)) sema_report(s, p->nodes.data[first].tok, DiagSeverity::Error, DiagCode::StringOfOtherCharacters);
+            else if (string_overflows(s, type, first)) sema_report(s, p->nodes.data[first].tok, DiagSeverity::Error, DiagCode::StringTooLong);
             if (kind == NodeKind::String && element.kind == TypeKind::Builtin && more != 0 && p->nodes.data[more].kind != NodeKind::Pack && p->nodes.data[more].kind != NodeKind::Designator) {
                 sema_report(s, p->nodes.data[more].tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
             }
@@ -17777,6 +17808,10 @@ static void check_decl_attributes(Sema* s, u32 decl) {
             if (kw_at(s, t) == Kw::alignas_) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AlignasCannotBeWritten);
         }
     } else if (d.kind == DeclKind::Param || (d.kind == DeclKind::Var && (syntax_extra(s, decl) & kSyntaxHandler)) || (d.kind == DeclKind::Field && syntax_extra(s, decl) != 0)) {
+        if (d.kind == DeclKind::Var) {
+            const QualType caught = decl_type(s, decl, 0);
+            if (caught != 0 && !is_unresolved(s, caught) && canonical_type(s, caught).kind == TypeKind::RValueRef) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CatchRValueReference);
+        }
         if (sema_alignas_written(s, decl)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AlignasCannotBeWritten);
     } else
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Typedef && d.kind != DeclKind::Param && !(d.flags & (kDeclTemplated | kDeclSpecialization)) && sema_alignas_too_small(s, decl)) {
@@ -18389,17 +18424,18 @@ static void check_other_kind(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     constexpr u32 kApart = kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal | kDeclTypedefName;
-    if (d.name == 0 || d.name >= kNameSpecial || (d.flags & kApart) || d.scope == 0) return;
+    if (d.name == 0 || d.name >= kNameSpecial || (d.flags & (kApart & ~kDeclTemplated)) || d.scope == 0) return;
     // (C's tags are names apart from all others: there only a variable and a function meet.)
     if (p->lang_c && d.kind != DeclKind::Var && d.kind != DeclKind::Function) return;
     const Scope& home = p->scopes.data[d.scope];
-    if ((home.flags & kScopeTemplated) || declarator_is_qualified(s, d)) return;
+    // (A class template's member has not its name either.)
     if (home.kind == ScopeKind::Class) {
         const u32 owner = home.owner;
-        if ((d.kind == DeclKind::Var || d.kind == DeclKind::Typedef || d.kind == DeclKind::Class || d.kind == DeclKind::Enum) && owner != 0 && p->decls.data[owner].name == d.name) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNamedAsItsClass);
+        if (!p->lang_c && (d.kind == DeclKind::Var || d.kind == DeclKind::Typedef || d.kind == DeclKind::Class || d.kind == DeclKind::Enum) && owner != 0 && p->decls.data[owner].name == d.name && !declarator_is_qualified(s, d))
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNamedAsItsClass);
         return;
     }
-    if (home.kind != ScopeKind::Namespace) return;
+    if (home.kind != ScopeKind::Namespace || (d.flags & kDeclTemplated) || (home.flags & kScopeTemplated) || declarator_is_qualified(s, d)) return;
     for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
         const Decl& o = p->decls.data[before];
         if (p->lang_c && o.kind != DeclKind::Var && o.kind != DeclKind::Function) continue;
@@ -19057,7 +19093,9 @@ static void check_redefinition(Sema* s, u32 decl) {
     }
     for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
         const Decl& o = p->decls.data[before];
-        if (o.scope != d.scope || o.kind != d.kind || !(o.flags & kDeclDefinition) || (o.flags & (kDeclTemplated | kDeclFriend | kDeclHidden | kDeclLambda))) continue;
+        if (o.scope != d.scope || o.kind != d.kind || (o.flags & (kDeclTemplated | kDeclFriend | kDeclHidden | kDeclLambda))) continue;
+        // (One deleted is defined, with no body.)
+        if (!(o.flags & kDeclDefinition) && (is_class || syntax_or_null(s, before) == nullptr || !(syntax_or_null(s, before)->extra & kSyntaxDeleted))) continue;
         if (((o.flags & kDeclSpecialization) != 0) != specialization) continue;
         if (is_class) {
             if ((o.flags & kDeclUnion) != (d.flags & kDeclUnion)) continue;
@@ -19065,7 +19103,7 @@ static void check_redefinition(Sema* s, u32 decl) {
             return;
         }
         const DeclSyntax* ox = syntax_or_null(s, before);
-        if (ox == nullptr || (ox->extra & (kSyntaxDefaulted | kSyntaxDeleted)) || declared_with_attributes(s, before) || has_trailing_requires(s, before)) continue;
+        if (ox == nullptr || (ox->extra & kSyntaxDefaulted) || declared_with_attributes(s, before) || has_trailing_requires(s, before)) continue;
         if (p->lang_c && (has_specifier(s, before, Kw::inline_) || has_specifier(s, before, Kw::extern_))) continue;
         QualType mine = decl_type(s, decl, 0);
         QualType theirs = decl_type(s, before, 0);
@@ -22572,9 +22610,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
                 }
                 // ("throw a;" copies what is no local to move from.)
-                if (n.kind == NodeKind::Throw && object.type != 0 && !is_unresolved(s, object.type) && canonical_type(s, object.type).kind == TypeKind::Record &&
-                    (!may_be_moved_out(s, n.first, t->body_inst != 0 ? t->env.inst : 0) || outlives_the_try(s, n.tok, n.first))) {
-                    report_deleted_copy(t, n.tok, canonical(s, object.type) & ~kQualMask, object);
+                if (n.kind == NodeKind::Throw && object.type != 0 && !is_unresolved(s, object.type) && canonical_type(s, object.type).kind == TypeKind::Record) {
+                    const QualType thrown = canonical(s, object.type) & ~kQualMask;
+                    // (A local that ends with the try is moved, as one returned is.)
+                    if (!may_be_moved_out(s, n.first, t->body_inst != 0 ? t->env.inst : 0) || outlives_the_try(s, n.tok, n.first)) report_deleted_copy(t, n.tok, thrown, object);
+                    else report_returned_copy(t, n.tok, thrown, n.first);
                 }
                 if (n.kind == NodeKind::Delete && object.type != 0 && !is_unresolved(s, object.type)) {
                     if (class_conversion_several(s, object)) sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
@@ -34342,7 +34382,7 @@ static void report_parameters_in_default(Sema* s, u32 node, u32 depth) {
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Param && n.extra == n.tok) {
                 sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DefaultArgumentUsesParameter);
             } else if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Var && (p->decls.data[n.ref].flags & kDeclLocal) && n.extra == n.tok &&
-                       !has_specifier(s, n.ref, Kw::static_) && !has_specifier(s, n.ref, Kw::extern_) && !has_specifier(s, n.ref, Kw::constexpr_) && !has_specifier(s, n.ref, Kw::const_)) {
+                       !has_specifier(s, n.ref, Kw::constexpr_) && !has_specifier(s, n.ref, Kw::const_)) {
                 // (A constant's value may be used where the variable itself is not.)
                 sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DefaultArgumentUsesLocal);
             }
@@ -36203,6 +36243,8 @@ static void check_string_fits(Sema* s, u32 decl) {
     if (p->nodes.data[init].kind != NodeKind::String) return;
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
+    // (In braces, the list's own check says it.)
+    if (init == d.init && string_of_other_characters(s, type, init)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StringOfOtherCharacters);
     if (string_overflows(s, type, init)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StringTooLong);
 }
 

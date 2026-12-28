@@ -37307,18 +37307,48 @@ static bool only_out_of_reach(Sema* s, u32 ident, u32 scope) {
     return found;
 }
 
+// The name of the template-id that ends with the ">" at `tok`: 0 when the tokens before it are none.
+static u32 template_name_before(Sema* s, u32 tok) {
+    u32 angles = 0;
+    u32 parens = 0;
+    for (u32 i = tok; i > 0; --i) {
+        const Tok kind = tok_at(s, i).kind;
+        if (kind == Tok::RParen) ++parens;
+        else if (kind == Tok::LParen && parens-- == 0) return 0;
+        else if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return 0;
+        if (parens != 0) continue;
+        if (kind == Tok::Greater) ++angles;
+        else if (kind == Tok::GreaterGreater) angles += 2;
+        else if (kind == Tok::Less && --angles == 0) return i - 1;
+    }
+    return 0;
+}
+
+// "Unknown x;", "typedef unknown<int> t;": a declaration that starts with a name nothing declares.
 static void check_unknown_type(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param) || d.name == 0 || d.tok < 2 || decl_is_dependent(s, decl)) return;
-    const PpToken& type = tok_at(s, d.tok - 1);
-    if (type.kind != Tok::Identifier || type.reserved != 0 || p->tok_ref.data[d.tok - 1] != 0) return;
+    if (d.name == 0 || d.tok < 1 || decl_is_dependent(s, decl)) return;
+    const bool object = d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param;
+    u32 name = d.tok - 1;
+    // (A function or a typedef of one name is looked at where its type is read: here only the first of a file, and "C<...>".)
+    if (tok_at(s, name).kind == Tok::Greater || tok_at(s, name).kind == Tok::GreaterGreater) {
+        if (p->lang_c || (!object && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef)) return;
+        name = template_name_before(s, name);
+        if (name == 0 && !tok_is(s, 1, Tok::Less)) return;
+    } else if (!object && !(name == 0 && (d.kind == DeclKind::Function || d.kind == DeclKind::Typedef))) {
+        return;
+    }
+    const PpToken& type = tok_at(s, name);
+    if (type.kind != Tok::Identifier || type.reserved != 0 || p->tok_ref.data[name] != 0) return;
     // (Only where it starts the declaration: not "const Unknown u" or "a::b u", which are left alone.)
-    const PpToken& before = tok_at(s, d.tok - 2);
-    if (before.kind != Tok::Semi && before.kind != Tok::LBrace && before.kind != Tok::RBrace && before.kind != Tok::LParen && before.kind != Tok::Comma) return;
+    if (name != 0) {
+        const PpToken& before = tok_at(s, name - 1);
+        if (before.kind != Tok::Semi && before.kind != Tok::LBrace && before.kind != Tok::RBrace && before.kind != Tok::LParen && before.kind != Tok::Comma && kw_at(s, name - 1) != Kw::typedef_) return;
+    }
     Str text = ident_text(s, type.ident);
     if (text.len == 0 || text.data[0] == '_' || (!p->lang_c && sema_name_is_declared(s, type.ident) && !only_out_of_reach(s, type.ident, d.scope))) return;
-    sema_report(s, d.tok - 1, DiagSeverity::Error, DiagCode::UnknownTypeName);
+    sema_report(s, name, DiagSeverity::Error, DiagCode::UnknownTypeName);
 }
 
 // "char a[1] = "f";": a string that does not fit the array of characters it initializes, in C++ (C only

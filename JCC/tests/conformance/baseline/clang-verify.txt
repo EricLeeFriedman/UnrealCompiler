@@ -432,7 +432,6 @@ Preprocessor/c2x.c
 Preprocessor/c2y.c
 Preprocessor/comment_save_if.c
 Preprocessor/cxx_oper_keyword_ms_compat.cpp
-Preprocessor/cxx_true.cpp
 Preprocessor/directive-invalid.c
 Preprocessor/disabled-cond-diags.c
 Preprocessor/embed___has_embed.c

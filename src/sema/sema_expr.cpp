@@ -20814,16 +20814,21 @@ static void report_trait_of_incomplete(Typer* t, const Node& n) {
     const Parser* p = s->p;
     if (p->lang_c || t->in_template || !typed_for_code(t) || n.first == 0 || p->nodes.data[n.first].kind != NodeKind::Type || tok_at(s, n.tok).kind != Tok::Identifier) return;
     const Str name = ident_text(s, tok_at(s, n.tok).ident);
-    const Str traits[] = {str_lit("__is_constructible"), str_lit("__is_trivially_constructible"), str_lit("__is_nothrow_constructible"), str_lit("__is_trivially_copyable"),
-                          str_lit("__is_trivially_destructible"), str_lit("__is_destructible"), str_lit("__is_nothrow_destructible"), str_lit("__is_assignable"),
-                          str_lit("__is_pod"), str_lit("__is_trivial"), str_lit("__is_empty"), str_lit("__is_polymorphic"),
-                          str_lit("__is_abstract"), str_lit("__is_aggregate"), str_lit("__is_final"), str_lit("__has_virtual_destructor"),
-                          str_lit("__is_standard_layout"), str_lit("__is_literal_type"), str_lit("__has_unique_object_representations")};
-    bool asks = false;
-    for (const Str& one : traits) asks = asks || str_eq(name, one);
-    if (!asks) return;
+    // (The first eleven take an array of no bound of such a class; the first three of those, a union that is only declared.)
+    const Str traits[] = {str_lit("__is_empty"), str_lit("__is_polymorphic"), str_lit("__is_abstract"), str_lit("__is_constructible"), str_lit("__is_trivially_constructible"),
+                          str_lit("__is_nothrow_constructible"), str_lit("__is_trivially_destructible"), str_lit("__is_destructible"), str_lit("__is_nothrow_destructible"),
+                          str_lit("__is_aggregate"), str_lit("__is_final"), str_lit("__is_trivially_copyable"), str_lit("__is_assignable"), str_lit("__is_pod"),
+                          str_lit("__is_trivial"), str_lit("__has_virtual_destructor"), str_lit("__is_standard_layout"), str_lit("__is_literal_type"),
+                          str_lit("__has_unique_object_representations")};
+    u32 at = 0;
+    while (at < sizeof(traits) / sizeof(traits[0]) && !str_eq(name, traits[at])) ++at;
+    if (at == sizeof(traits) / sizeof(traits[0])) return;
     const QualType type = node_type(t, n.first);
-    if (type != 0 && !is_unresolved(s, type) && never_defined_class(s, type)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteTrait);
+    if (type == 0 || is_unresolved(s, type) || !never_defined_class(s, type)) return;
+    const Type c = canonical_type(s, type);
+    if (at < 11 && c.kind == TypeKind::Array && (c.flags & kTypeIncomplete)) return;
+    if (at < 3 && c.kind == TypeKind::Record && (p->decls.data[c.a].flags & kDeclUnion)) return;
+    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteTrait);
 }
 
 // Whether `arg`, the first argument "T(...)" or "T{...}" is written with, is the braces themselves, "T{a, b}", and not a list among

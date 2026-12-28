@@ -17,3 +17,9 @@ bool b5 = __is_class(I);
 bool b6 = __is_same(I, I);
 template <class T> struct W {};
 bool b7 = __is_empty(W<char>);
+bool b8 = __is_constructible(I[]) && __is_destructible(I[]) && __is_empty(I[]) && __is_final(I[]) && __is_aggregate(I[]);
+bool b9 = __is_trivially_copyable(I[]);                          // error
+bool b10 = __is_standard_layout(I[]);                            // error
+union U;
+bool b11 = __is_empty(U) || __is_polymorphic(U) || __is_abstract(U);
+bool b12 = __is_final(U);                                        // error

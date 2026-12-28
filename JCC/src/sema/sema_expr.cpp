@@ -38273,6 +38273,19 @@ static u32 statement_after(Sema* s, u32 tok, u32 end) {
     return end;
 }
 
+// Whether the tokens [tok, end) name a template's parameter that `env` has no argument for: a member template's own, where only its
+// class is made, or a generic lambda's. What is written with it is not known yet, "C<U::a && !T::b>" where "!T::b" is false either.
+static bool names_parameter_without_argument(Sema* s, Env env, u32 tok, u32 end) {
+    const Parser* p = s->p;
+    for (; tok < end; ++tok) {
+        const u32 ref = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+        if (ref == 0) continue;
+        const DeclKind kind = p->decls.data[ref].kind;
+        if ((kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) && param_without_argument(s, ref, env.inst)) return true;
+    }
+    return false;
+}
+
 // The name at `tok` where it begins a "T::x" or "C<T>::x" whose class in `env` has no x. Returns the last token looked at.
 static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types) {
     const Parser* p = s->p;
@@ -38283,10 +38296,13 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types) {
     // ("C<T>::x" without "typename" is a value, which typing the expression looks for.)
     if (kind == DeclKind::ClassTemplate && tok_is(s, at, Tok::Less) && kw_at(s, tok - 1) == Kw::typename_) at = skip_template_args(s, at);
     else if (kind != DeclKind::TemplateTypeParam && !((kind == DeclKind::Typedef || kind == DeclKind::Class) && decl_is_dependent(s, ref))) return tok;
+    u32 looked_at = tok + 1;
     while (at != 0 && at < end && tok_is(s, at, Tok::ColonColon)) {
         const u32 name = kw_at(s, at + 1) == Kw::template_ ? at + 2 : at + 1;
         const PpToken& member = tok_at(s, name);
         if (member.kind != Tok::Identifier || member.reserved != 0) break;
+        if (names_parameter_without_argument(s, env, looked_at, at)) break;
+        looked_at = at;
         // ("base::base": the constructors, whatever "base" is another name of.)
         if (tok_at(s, at - 1).kind == Tok::Identifier && tok_at(s, at - 1).ident == member.ident) break;
         QualType type = 0;

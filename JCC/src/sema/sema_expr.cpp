@@ -11452,6 +11452,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
                 if (items + k == 0) {
                     if (type != 0) list.type = type;
                     list.list_category = one.category;
+                    list.list_bits = one.bit_width;
                     list.list_quals = type != 0 ? static_cast<u8>(qt_quals(canonical(s, one.type))) : u8{0};
                     list.list_zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
                 } else if (type == 0 || type != list.type) {
@@ -11542,6 +11543,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         if (items++ == 0) {
             if (type != 0) list.type = type;
             list.list_category = one.category;
+            list.list_bits = one.bit_width;
             list.list_quals = type != 0 ? static_cast<u8>(qt_quals(canonical(s, one.type))) : u8{0};
             list.list_zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
             list.list_literal = p->nodes.data[item].kind == NodeKind::Number && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin &&
@@ -11565,6 +11567,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     }
     if (items != 1) {
         list.list_zero = false;
+        list.list_bits = 0;
         list.list_literal = false;
     }
     u32 first = p->nodes.data[node].first;
@@ -24600,10 +24603,10 @@ static int scalar_from(Typer* t, const Expr& from, u32 node, QualType to, bool b
     if (fc.kind != TypeKind::Builtin) return to_bool ? 0 : -1;
     if (from.bit_width != 0 && builtin_is_integer(fc.builtin) && builtin_is_integer(tc.builtin) && !to_bool) {
         // (What a bit-field holds fits in a type of as many bits.)
+        const u32 width = from.bit_width - 1u;
         const u32 bits = builtin_size(tc.builtin) * 8;
         const bool from_signed = builtin_is_signed(fc.builtin);
-        if (builtin_is_signed(tc.builtin) ? from.bit_width < bits || (from_signed && from.bit_width == bits) : !from_signed && from.bit_width <= bits)
-            return 1;
+        if (builtin_is_signed(tc.builtin) ? width < bits || (from_signed && width == bits) : !from_signed && width <= bits) return 1;
     }
     return item_converts_to_number(t, node, from.type, to);
 }

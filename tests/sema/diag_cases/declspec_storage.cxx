@@ -18,3 +18,10 @@ alignas(16) int ok11; alignas(0) int ok12; __declspec(align(64)) int ok13;
 void ok14() { __declspec(dllimport) int a; __declspec(dllimport) int b, c; }  // (a DLL's: extern, though nothing says so)
 void f3() { __declspec(dllimport) int x = 1; }  // error
 void f4() { static __declspec(dllimport) int x; }  // error
+// (Of a class named in the declaration, not of what is declared.)
+class __declspec(dllimport) Far* ok15() { return nullptr; }
+struct Has { static class __declspec(dllimport) Far* p; }; Far* Has::p = nullptr;
+void ok16() { struct __declspec(dllimport) Far2* p = nullptr; (void)p; }
+// (A constexpr member is inline: this only declares it again.)
+struct __declspec(dllimport) Imported { static constexpr int k = 1; static int m; }; constexpr int Imported::k;
+int Imported::m = 1;  // error

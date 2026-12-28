@@ -1,0 +1,8 @@
+// "&T::load" of a member function template named without its arguments is several functions, which nothing here chooses from.
+struct Loads { template <class T> static int load(int); static int one(int); template <class T> int member(T); };
+struct Derived : Loads {};
+template <class T> concept Any = requires { &T::load; };
+template <class T> concept One = requires { &T::one; };
+template <class T> concept Member = requires { &T::member; };
+template <class T> concept Written = requires { &T::template load<int>; };
+int run() { return Any<Derived> + One<Derived> * 2 + Member<Derived> * 4 + Written<Derived> * 8 + Any<Loads> * 16; }

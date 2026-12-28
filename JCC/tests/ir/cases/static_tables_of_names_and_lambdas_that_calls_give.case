@@ -1,0 +1,78 @@
+// Static tables whose pointers constexpr functions give, as Qt's table of a type: a name kept in a class template's static member, and the
+// functions that lambdas convert to. They are constants: a global made earlier at the start of the program reads them whole.
+typedef unsigned long long size_t;
+template <class T, size_t N> struct Array {
+    T e[N];
+    constexpr const T* data() const noexcept { return e; }
+    constexpr const T& at(size_t i) const { return e[i]; }
+    constexpr T& operator[](size_t i) { return e[i]; }
+};
+struct Table {
+    using Make = void (*)(void*);
+    unsigned size;
+    mutable int id;
+    const char* name;
+    Make make;
+    Make end;
+};
+struct Made : Table {
+    constexpr Made(unsigned s, int i, const char* n, Make m, Make e) : Table{s, i, n, m, e} {}
+};
+template <class T> struct Known { enum { Is = 0 }; };
+template <> struct Known<int> { enum { Is = 1 }; static constexpr Array<char, 4> name = {"int"}; };
+template <class T> constexpr auto name_of() {
+    Array<char, sizeof(T) + 1> r{};
+    for (size_t i = 0; i < sizeof(T); ++i) r[i] = static_cast<char>('a' + i);
+    return r;
+}
+template <class S> struct For {
+    static constexpr decltype(name_of<S>()) name = name_of<S>();
+    static constexpr const char* get_name() {
+        if constexpr (bool(Known<S>::Is)) {
+            return Known<S>::name.data();
+        } else {
+            return name.data();
+        }
+    }
+    static constexpr Table::Make get_make() {
+        if constexpr (sizeof(S) > 2) {
+            return [](void* p) { *static_cast<S*>(p) = S{sizeof(S)}; };
+        } else {
+            return nullptr;
+        }
+    }
+};
+constexpr auto ending() { return [](void* p) { *static_cast<int*>(p) = 9; }; }
+template <class T> struct Of {
+    static inline Made table = {sizeof(T), Known<T>::Is, For<T>::get_name(), For<T>::get_make(), ending()};
+};
+template <class T> int early() {
+    const Table& t = Of<T>::table;
+    return t.name != nullptr ? static_cast<int>(t.size) * 1000 + t.name[0] * 10 + (t.make != nullptr ? 2 : 0) + (t.end != nullptr ? 1 : 0) : -1;
+}
+const int first = early<int>();
+const int second = early<short>();
+const int third = early<long long>();
+struct Pair { const char* name; Table::Make make; constexpr Pair(const char* n, Table::Make m) : name(n), make(m) {} };
+Pair here = {"here", [](void* p) { *static_cast<int*>(p) = 5; }};
+Table::Make alone = For<long long>::get_make();
+Table::Make also = ending();
+struct Plain { static constexpr Array<char, 5> name = {"abcd"}; static constexpr const char* third() { return &name.at(2); } };
+const char* inside = Plain::third();
+int run() {
+    int bad = 0;
+    if (first != 4000 + 'i' * 10 + 3) bad |= 1;
+    if (second != 2000 + 'a' * 10 + 1) bad |= 2;
+    if (third != 8000 + 'a' * 10 + 3) bad |= 4;
+    int n = 0;
+    here.make(&n);
+    if (n != 5 || here.name[1] != 'e') bad |= 8;
+    also(&n);
+    if (n != 9) bad |= 16;
+    long long wide = 0;
+    alone(&wide);
+    if (wide != 8) bad |= 32;
+    if (Of<short>::table.make != nullptr || inside[0] != 'c' || inside != Plain::name.data() + 2) bad |= 64;
+    if (Of<int>::table.name != Known<int>::name.data()) bad |= 128;
+    return bad;
+}

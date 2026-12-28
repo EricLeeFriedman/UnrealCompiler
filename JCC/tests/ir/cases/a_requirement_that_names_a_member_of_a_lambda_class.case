@@ -1,0 +1,19 @@
+// "T::name" of a lambda's class T names nothing, so a requirement with it does not hold; and a constructor chosen by one.
+template<class T> struct rr{using type=T;}; template<class T> struct rr<T&>{using type=T;}; template<class T> struct rr<T&&>{using type=T;};
+template<class T> constexpr T&& fwd(typename rr<T>::type& t) noexcept { return static_cast<T&&>(t); }
+struct Str { const char* p; Str(const char* q):p(q){} }; struct SV { const char* p; SV(const char* q):p(q){} };
+template<class T> concept Named = requires (const T&) { Str(T::thread_name); };
+template<class T, class... A> constexpr bool ctible = __is_constructible(T, A...);
+template<class C> struct nt : C { int n;
+ template<class... A> requires (ctible<C, A&&...>) && (Named<C>) nt(A&&... a) noexcept : C(fwd<A>(a)...), n(1) {}
+ template<class... A> requires (ctible<C, A&&...>) && (!Named<C>) nt(Str name, A&&... a) noexcept : C(fwd<A>(a)...), n(2) {}
+#ifndef X
+ nt(SV name, C&& f) noexcept requires (!Named<C>) : C(fwd<C>(f)), n(3) {}
+#endif
+};
+struct K { static constexpr const char* thread_name="k"; K(int){} }; struct M { M(int){} };
+int a1(){ int k=1; auto l=[&]{return k;}; using L=decltype(l); return Named<L>; }
+int a2(){ nt<K> k(4); nt<M> m("x",3); return k.n*10+m.n; }
+int a3(){ int k=5; auto l=[&]{return k;}; nt<decltype(l)> w("x", l); return w.n*10+w(); }
+int a4(){ int k=5; nt w("x", [&]{return k;}); return w.n*10+w(); }
+int run(){ return a1()+a2()*2+a3()*3+a4(); }

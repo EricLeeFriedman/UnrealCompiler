@@ -1,0 +1,48 @@
+// A union that a template conversion function makes a vector of, "template <Vector128 T> operator T()", given to what takes an __m128i, and made
+// from one (RPCS3's v128).
+typedef long long __m128i __attribute__((__vector_size__(16), __aligned__(16)));
+typedef float __m128 __attribute__((__vector_size__(16), __aligned__(16)));
+typedef unsigned long long u64;
+struct alignas(16) u128 { u64 lo, hi; u128() noexcept = default; constexpr u128(u64 a) noexcept : lo(a), hi(0) {} };
+template <typename T> concept Vector128 = (sizeof(T) == 16) && (__is_trivially_copyable(T) && __is_trivially_constructible(T));
+template <typename To, typename From> constexpr To bit(const From& f) noexcept { return __builtin_bit_cast(To, f); }
+union alignas(16) v128 {
+    unsigned char _bytes[16];
+    template <typename T, u64 N, u64 M> struct masked { T m[N]; T& operator[](u64 i) { return m[i ^ M]; } const T& operator[](u64 i) const { return m[i ^ M]; } };
+    template <typename T, u64 N = 16 / sizeof(T)> using normal = masked<T, N, 0>;
+    template <typename T, u64 N = 16 / sizeof(T)> using reversed = masked<T, N, N - 1>;
+    normal<u64> _u64;
+    reversed<u64> u64r;
+    normal<int> _s32;
+    u128 _u;
+    v128() = default;
+    constexpr v128(const v128&) noexcept = default;
+    template <Vector128 T> constexpr v128(const T& rhs) noexcept : v128(bit<v128>(rhs)) {}
+    constexpr v128& operator=(const v128&) noexcept = default;
+    template <Vector128 T> constexpr operator T() const noexcept { return bit<T>(*this); }
+    static v128 from64(u64 a, u64 b = 0) { v128 r; r._u64[0] = a; r._u64[1] = b; return r; }
+    bool operator==(const v128& right) const;
+};
+inline __m128i add64(__m128i a, __m128i b) { return a + b; }
+inline __m128 cast(__m128i a) { return (__m128)a; }
+inline __m128i castsi(__m128 a) { return (__m128i)a; }
+inline int test(__m128i a, __m128i b) { __m128i c = a & b; return c[0] == 0 && c[1] == 0; }
+inline v128 gv_add(const v128& a, const v128& b) { return add64(a, b); }
+inline v128 gv_cast(const v128& a) { return castsi(cast(a)); }
+inline bool gv_testz(const v128& a) { return !!test(a, a); }
+inline v128 gv_native(const v128& a, const v128& b) { return static_cast<__m128i>(a) + static_cast<__m128i>(b); }
+inline v128 gv_lazy(__m128i x) { const __m128i y = gv_add(x, x); return y; }
+inline v128 gv_pick(const v128& a, bool c) { return c ? a : gv_add(a, a); }
+#define gv_shuf(a, c) __builtin_shufflevector((__m128i)(a), (__m128i)(a), c, 1)
+inline v128 gv_shift(const v128& a) { return gv_shuf(a, 1); }
+int run() {
+    v128 a = v128::from64(5, 6), b = v128::from64(7, 8);
+    v128 r = gv_add(a, b);
+    r = gv_cast(r);
+    r = gv_native(r, a);
+    r = gv_lazy(r);
+    r = gv_pick(r, r._u64[0] == 1);
+    r = gv_shift(r);
+    __m128i m = r;
+    return (int)r._u64[0] * 100 + (int)r.u64r[0] + gv_testz(a) + (int)m[1];
+}

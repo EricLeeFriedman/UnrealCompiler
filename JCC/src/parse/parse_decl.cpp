@@ -70,6 +70,27 @@ static u32 tag_behind(Parser* p, u32 name, bool want_enum) {
     return found;
 }
 
+// The definition read so far of the structure or union that `decl`, a declaration of it or a typedef of its type, names. 0 for none.
+static u32 defined_structure(const Parser* p, u32 decl) {
+    for (u32 steps = 0; decl != 0 && steps < 32 && p->decls.data[decl].kind == DeclKind::Typedef; ++steps) decl = p->decls.data[decl].target;
+    if (decl == 0 || p->decls.data[decl].kind != DeclKind::Class) return 0;
+    const Decl& d = p->decls.data[decl];
+    const u32* latest = d.name != 0 ? p->names.find((u64{d.scope} << 32) | d.name) : nullptr;
+    for (u32 at = latest != nullptr ? *latest : decl, steps = 0; at != 0 && steps < 64; at = p->decls.data[at].prev_named, ++steps) {
+        const Decl& one = p->decls.data[at];
+        if (one.kind == DeclKind::Class && (one.flags & kDeclDefinition) && one.own_scope != 0 && (p->scopes.data[one.own_scope].flags & kScopeComplete)) return at;
+    }
+    return 0;
+}
+
+// Whether `name` is one of the processor's vectors of <immintrin.h>, "__m128", "__m256i", "__m512d".
+static bool is_vector_name(const Parser* p, u32 name) {
+    const Str text = name != 0 && name < kNameSpecial ? strtab_get(&p->pp->session->idents, StrId{name}) : Str{};
+    if (text.len < 6 || text.len > 7 || std::memcmp(text.data, "__m", 3) != 0) return false;
+    if (text.len == 7 && text.data[6] != 'i' && text.data[6] != 'd') return false;
+    return std::memcmp(text.data + 3, "128", 3) == 0 || std::memcmp(text.data + 3, "256", 3) == 0 || std::memcmp(text.data + 3, "512", 3) == 0;
+}
+
 // Whether the tokens [a, a_end) and [b, b_end) are the same: the same kinds, names and spellings.
 static bool same_tokens(Parser* p, u32 a, u32 a_end, u32 b, u32 b_end) {
     if (a_end - a != b_end - b) return false;
@@ -1070,6 +1091,11 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         if (!parse_name(p, &n, kNameWantType | kNameTag)) return false;
         named = true;
     }
+    if (p->body_again) {
+        p->body_again = false;
+        n = NameInfo{};
+        named = false;
+    }
     skip_attributes(p);
     bool is_final = false;
     while ((at_word(p, kWord_final_) || at_word(p, kWord_sealed) || at_word(p, kWord_abstract)) &&
@@ -1111,6 +1137,13 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             // "class X;" by itself; "using A = class X;" is the case below.
             declares = !qualified || has_args;
             if (qualified && n.scope != 0) scope = n.scope;
+            // ("union __m128i;" after <emmintrin.h>: a union in Microsoft's header, a typedef of a vector in clang's, which it leaves as it is.)
+            // (C, in a structure, "struct tagINFO;" of one defined before: a member of it with no name, see unnamed_member.)
+            if (p->lang_c && found != 0 && p->scopes.data[p->scope].kind == ScopeKind::Class && defined_structure(p, found) != 0) declares = false;
+            if (declares && found == 0 && !p->lang_c && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef && p->decls.data[n.decl].scope == scope &&
+                is_vector_name(p, n.name)) {
+                declares = false;
+            }
         } else {
             elaborated = true;
             // A function or variable of that name does not stand in the way.
@@ -1981,9 +2014,11 @@ bool at_decl_specifier_keyword(Kw k) {
     }
 }
 
-// Whether `decl` is a typedef of a function type written "typedef R F(args);" or "typedef R (F)(args);": its name is followed by "(".
+// Whether `decl` is a typedef of a function type written "typedef R F(args);" or "typedef R (F)(args);", its name followed by "(", or
+// "using F = R(args);".
 static bool names_function_typedef(const Parser* p, u32 decl) {
     if (decl == 0 || p->decls.data[decl].kind != DeclKind::Typedef) return false;
+    if (decl < p->syntax.count && (p->syntax.data[decl].extra & kSyntaxOfFunction)) return true;
     u32 tok = p->decls.data[decl].tok;
     if (tok == 0 || tok + 1 >= p->toks.count) return false;
     // ("typedef void (F)(int);": the name is in parentheses.)
@@ -2590,6 +2625,7 @@ bool parse_using(Parser* p) {
                 syntax->spec_end = ds.end_tok;
                 syntax->decl_first = d.first_tok;
                 syntax->decl_end = d.end_tok;
+                if (d.of_function) syntax->extra |= kSyntaxOfFunction;
                 if (ds.is_dependent) {
                     p->decls.data[alias].flags |= kDeclDependent;
                     if (d.plain) p->decls.data[alias].target = ds.type_decl;
@@ -2773,6 +2809,7 @@ bool parse_declarator(Parser* p, Declarator* d, u32 flags) {
     d->end_tok = p->pos;
     d->plain = first == 0;
     d->is_function = first == 1 && d->has_name;
+    d->of_function = first == 1;
     return true;
 }
 
@@ -3555,6 +3592,27 @@ static void note_declaring_nothing(Parser* p, const DeclSpec& ds) {
     if (p->declares_nothing_count < 64) p->declares_nothing[p->declares_nothing_count++] = ds.first_tok;
 }
 
+// "INFO;" or "struct tagINFO;" in a structure of C, INFO being a structure defined before (Microsoft's; "MONITORINFO;" of <winuser.h>'s
+// MONITORINFOEXW): a member of that type with no name, whose members are the structure's own. As if its body were written here, "struct { ... };",
+// from the tokens it was read from; the current token stays.
+static bool unnamed_member(Parser* p, u32 type_decl) {
+    const u32 structure = defined_structure(p, type_decl);
+    if (structure == 0) return true;
+    const u32 after = p->pos;
+    p->pos = syntax_of(p, structure)->spec_first;
+    DeclSpec again = {};
+    const ParentSave outer = {p->parent, p->orphans};
+    p->body_again = true;
+    const bool ok = parse_class_specifier(p, &again, outer, false, false);
+    p->body_again = false;
+    p->pos = after;
+    if (!ok || again.tag_decl == 0) return false;
+    Decl* tag = &p->decls.data[again.tag_decl];
+    tag->reserved |= kClassAnonymousMember;
+    if (tag->own_scope != 0) scope_link(p, p->scope, tag->own_scope);
+    return true;
+}
+
 bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
     DeclSpec ds = {};
     if (!parse_decl_specifiers(p, &ds, ctx)) return false;
@@ -3579,6 +3637,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 if (tag->own_scope != 0) scope_link(p, p->scope, tag->own_scope);
             }
         }
+        if (p->lang_c && ctx == DeclCtx::Class && !ds.defines_tag && ds.type_decl != 0 && p->tentative == 0 && !unnamed_member(p, ds.type_decl)) return false;
         bump(p);
         return true;
     }

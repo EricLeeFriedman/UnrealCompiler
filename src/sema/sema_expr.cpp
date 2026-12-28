@@ -18239,6 +18239,26 @@ static void check_declaration_form(Sema* s, u32 decl) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializationInFriend);
         return;
     }
+    if (!p->lang_c && d.kind == DeclKind::Function && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && declarator_is_qualified(s, d) &&
+        !(d.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda)) && (p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclTemplated)) {
+        // "template <class T> void X<T>::f(int = 1) {}": clang-cl refuses it, as the standard does.
+        for (u32 one = d.first_child; one != 0; one = p->decls.data[one].next) {
+            const Decl& param = p->decls.data[one];
+            if (param.kind == DeclKind::Param && param.init != 0 && param.parent == decl) {
+                sema_report(s, param.tok, DiagSeverity::Error, DiagCode::DefaultArgumentAddedOutside);
+                break;
+            }
+        }
+    }
+    if (!p->lang_c && d.kind == DeclKind::Param && d.name != 0 && tok_is(s, d.tok + 1, Tok::LSquare)) {
+        // "int a[][]", "int a[3][]": only the first bound of an array may be left out.
+        for (u32 t = skip_group(s, d.tok + 1, p->toks.count); tok_is(s, t, Tok::LSquare); t = skip_group(s, t, p->toks.count)) {
+            if (tok_is(s, t + 1, Tok::RSquare)) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TypeCannotBe);
+                break;
+            }
+        }
+    }
     if (!p->lang_c && (d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Typedef || d.kind == DeclKind::Param)) {
         // "void (*f)(int = 1);": the parameters of a pointer's or a typedef's function type take no default.
         for (u32 one = d.first_child; one != 0; one = p->decls.data[one].next) {

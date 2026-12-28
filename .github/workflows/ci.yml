@@ -17,6 +17,11 @@ concurrency:
 permissions:
   contents: read
 
+# Every command runs in the compiler's folder. The paths of actions start at the repository.
+defaults:
+  run:
+    working-directory: JCC
+
 jobs:
   changes:
     name: What changed
@@ -38,14 +43,14 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then base="${{ github.event.pull_request.base.sha }}"; else base="${{ github.event.before }}"; fi
           if ! git cat-file -e "$base^{commit}" 2>/dev/null; then echo "build=true" >> "$GITHUB_OUTPUT"; echo "package=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           changed="$(git diff --name-only "$base" HEAD)"
-          if echo "$changed" | grep -qE '^(src/|tests/|tools/lint/|tools/backend/|tools/profile/|build\.py$|\.github/workflows/ci\.yml$)'; then
+          if echo "$changed" | grep -qE '^(JCC/(src/|tests/|tools/lint/|tools/backend/|tools/profile/|build\.py$)|\.github/workflows/ci\.yml$)'; then
             echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "build=false" >> "$GITHUB_OUTPUT"
           fi
           # The package and the engine change: what a project downloads to use Compiler=Jcc.
           # release.yml has the same list, without ci.yml.
-          if echo "$changed" | grep -qE '^(src/|tools/package/|tools/bench/pgo|tools/engine/|tools/msbuild/|build\.py$|LICENSE\.md$|\.github/workflows/(ci|package)\.yml$)'; then
+          if echo "$changed" | grep -qE '^(JCC/(src/|tools/package/|tools/bench/pgo|tools/engine/|tools/msbuild/|build\.py$|LICENSE\.md$)|\.github/workflows/(ci|package)\.yml$)'; then
             echo "package=true" >> "$GITHUB_OUTPUT"
           else
             echo "package=false" >> "$GITHUB_OUTPUT"
@@ -115,7 +120,7 @@ jobs:
       - uses: actions/cache@v4
         id: llvm
         with:
-          path: llvm
+          path: JCC/llvm
           key: llvm-${{ env.LLVM_VERSION }}-win64
       - name: Fetch LLVM ${{ env.LLVM_VERSION }} and its license
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -134,8 +139,8 @@ jobs:
         with:
           name: self-host-logs
           path: |
-            build/selfhost/*/frontend.log
-            build/selfhost/*/obj/*.jcc.ll
+            JCC/build/selfhost/*/frontend.log
+            JCC/build/selfhost/*/obj/*.jcc.ll
 
   # Compiles Unreal Build Tool, as pinned in tools/engine/engine.lock.json, with our engine change
   # (tools/engine/install_jcc.py) applied: the C# it adds is checked nowhere else. The engine fork
@@ -219,7 +224,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/conformance-cache
-          key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+          key: conformance-${{ hashFiles('JCC/tests/conformance/conformance.py') }}
       - name: Build the frontend
         run: python3 build.py --compiler clang++ --config release --out build
       - name: Fetch the suites at their pinned commits
@@ -282,7 +287,7 @@ jobs:
         if: always()
         with:
           name: conformance-results
-          path: "*.json"
+          path: "JCC/*.json"
 
   # The backend's suites (docs/backend-testing.md): each module is compiled to a Windows object by a
   # reference backend and by a candidate, both objects are run by jcc-objrun and must do the same.
@@ -303,11 +308,11 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/conformance-cache
-          key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+          key: conformance-${{ hashFiles('JCC/tests/conformance/conformance.py') }}
       - uses: actions/cache@v4
         id: llvm
         with:
-          path: llvm
+          path: JCC/llvm
           key: llvm-${{ env.LLVM_VERSION }}-linux-clang
       - name: Fetch clang ${{ env.LLVM_VERSION }} from LLVM's release
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -390,7 +395,7 @@ jobs:
         if: always()
         with:
           name: backend-results
-          path: "backend-*.json"
+          path: "JCC/backend-*.json"
 
   # llvm-test-suite's C++ programs, which need a C++ standard library: on Windows, against the
   # runner's own Visual Studio headers and libraries, nothing of them kept in this repository.
@@ -413,7 +418,7 @@ jobs:
       - uses: actions/cache@v4
         id: llvm
         with:
-          path: llvm
+          path: JCC/llvm
           key: llvm-${{ env.LLVM_VERSION }}-win64
       - name: Fetch LLVM ${{ env.LLVM_VERSION }}
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -425,8 +430,8 @@ jobs:
           Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
       - uses: actions/cache@v4
         with:
-          path: conformance-cache
-          key: conformance-win-${{ hashFiles('tests/conformance/conformance.py') }}
+          path: JCC/conformance-cache
+          key: conformance-win-${{ hashFiles('JCC/tests/conformance/conformance.py') }}
       - name: Build jcc.exe
         shell: pwsh
         run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
@@ -444,7 +449,7 @@ jobs:
         if: always()
         with:
           name: conformance-windows-results
-          path: "*.json"
+          path: "JCC/*.json"
 
   conformance-msvc-stl:
     name: MSVC STL tests (${{ matrix.shard }})
@@ -468,7 +473,7 @@ jobs:
       - uses: actions/cache@v4
         id: llvm
         with:
-          path: llvm
+          path: JCC/llvm
           key: llvm-${{ env.LLVM_VERSION }}-win64
       - name: Fetch LLVM ${{ env.LLVM_VERSION }}
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -495,7 +500,7 @@ jobs:
         if: always()
         with:
           name: msvc-stl-results-${{ strategy.job-index }}
-          path: "*.json"
+          path: "JCC/*.json"
 
   # The backend's bisector and fuzz loop (docs/backend-bisect.md). Every recorded module is split in
   # half and must run as it did whole. Then random programs from Csmith and YARPGen, as modules
@@ -515,14 +520,14 @@ jobs:
         id: tools
         with:
           path: ~/fuzz-tools
-          key: fuzz-tools-${{ hashFiles('tools/backend/fuzz.py') }}
+          key: fuzz-tools-${{ hashFiles('JCC/tools/backend/fuzz.py') }}
       - name: Build Csmith and YARPGen at their pinned commits
         if: steps.tools.outputs.cache-hit != 'true'
         run: python3 tools/backend/fuzz.py setup --tools ~/fuzz-tools
       - uses: actions/cache@v4
         id: llvm
         with:
-          path: llvm
+          path: JCC/llvm
           key: llvm-${{ env.LLVM_VERSION }}-linux-clang
       - name: Fetch clang ${{ env.LLVM_VERSION }} from LLVM's release
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -545,8 +550,8 @@ jobs:
         with:
           name: backend-fuzz-failures
           path: |
-            fuzz-work/failures
-            fuzz-work/summary.json
+            JCC/fuzz-work/failures
+            JCC/fuzz-work/summary.json
 
   # Mixed objects (docs/backend-testing.md): every program of the backend's suites again, with a random
   # half of each module's functions compiled by the candidate and the rest by the reference, loaded
@@ -565,11 +570,11 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/conformance-cache
-          key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+          key: conformance-${{ hashFiles('JCC/tests/conformance/conformance.py') }}
       - uses: actions/cache@v4
         id: llvm
         with:
-          path: llvm
+          path: JCC/llvm
           key: llvm-${{ env.LLVM_VERSION }}-linux-clang
       - name: Fetch clang ${{ env.LLVM_VERSION }} from LLVM's release
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -626,7 +631,7 @@ jobs:
         if: always()
         with:
           name: backend-mixed-results
-          path: "backend-*.json"
+          path: "JCC/backend-*.json"
 
   # The interpreter (docs/backend/interp.md): every program of the backend's suites run straight from the
   # backend's IR by jcc-objrun, with no code generated, against LLVM at -O2. It proves that our IR means
@@ -645,11 +650,11 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/conformance-cache
-          key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+          key: conformance-${{ hashFiles('JCC/tests/conformance/conformance.py') }}
       - uses: actions/cache@v4
         id: llvm
         with:
-          path: llvm
+          path: JCC/llvm
           key: llvm-${{ env.LLVM_VERSION }}-linux-clang
       - name: Fetch clang ${{ env.LLVM_VERSION }} from LLVM's release
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -692,7 +697,7 @@ jobs:
         if: always()
         with:
           name: backend-interp-results
-          path: "backend-*.json"
+          path: "JCC/backend-*.json"
 
   # Our own backend (docs/backend/codegen.md): every program of the backend's suites compiled by it, whole
   # and mixed with LLVM's objects, against LLVM at -O2; the encoder against LLVM's disassembler; the data
@@ -710,19 +715,19 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/conformance-cache
-          key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+          key: conformance-${{ hashFiles('JCC/tests/conformance/conformance.py') }}
       - uses: actions/cache@v4
         id: tools
         with:
           path: ~/fuzz-tools
-          key: fuzz-tools-${{ hashFiles('tools/backend/fuzz.py') }}
+          key: fuzz-tools-${{ hashFiles('JCC/tools/backend/fuzz.py') }}
       - name: Build Csmith and YARPGen at their pinned commits
         if: steps.tools.outputs.cache-hit != 'true'
         run: python3 tools/backend/fuzz.py setup --tools ~/fuzz-tools
       - uses: actions/cache@v4
         id: llvm
         with:
-          path: llvm
+          path: JCC/llvm
           key: llvm-${{ env.LLVM_VERSION }}-linux-clang-tools
       - name: Fetch clang ${{ env.LLVM_VERSION }} from LLVM's release
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -818,11 +823,11 @@ jobs:
         with:
           name: backend-ours-results
           path: |
-            backend-*.json
-            fuzz-work/failures
-            fuzz-work/summary.json
-            eh-fuzz-work
-            wide-fuzz-work
+            JCC/backend-*.json
+            JCC/fuzz-work/failures
+            JCC/fuzz-work/summary.json
+            JCC/eh-fuzz-work
+            JCC/wide-fuzz-work
   # Optimized modules (docs/backend/optimizer.md): our code generator on what LLVM's optimizer makes of each
   # module (phis, selects and values that live across blocks, which no frontend writes), and on what ours makes.
   backend-optimized-ir:
@@ -838,19 +843,19 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/conformance-cache
-          key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+          key: conformance-${{ hashFiles('JCC/tests/conformance/conformance.py') }}
       - uses: actions/cache@v4
         id: fuzz-tools
         with:
           path: ~/fuzz-tools
-          key: fuzz-tools-${{ hashFiles('tools/backend/fuzz.py') }}
+          key: fuzz-tools-${{ hashFiles('JCC/tools/backend/fuzz.py') }}
       - name: Build Csmith and YARPGen at their pinned commits
         if: steps.fuzz-tools.outputs.cache-hit != 'true'
         run: python3 tools/backend/fuzz.py setup --tools ~/fuzz-tools
       - uses: actions/cache@v4
         id: llvm
         with:
-          path: llvm
+          path: JCC/llvm
           key: llvm-${{ env.LLVM_VERSION }}-linux-clang
       - name: Fetch clang ${{ env.LLVM_VERSION }} from LLVM's release
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -942,13 +947,13 @@ jobs:
         with:
           name: backend-optimized-ir-results
           path: |
-            *-on-O2.json
-            *-ours-opt.json
-            eh-fuzz-work
-            wide-fuzz-work
-            fuzz-work-opt/failures
-            fuzz-work-opt/summary.json
-            *-opt-O0.json
+            JCC/*-on-O2.json
+            JCC/*-ours-opt.json
+            JCC/eh-fuzz-work
+            JCC/wide-fuzz-work
+            JCC/fuzz-work-opt/failures
+            JCC/fuzz-work-opt/summary.json
+            JCC/*-opt-O0.json
 
   # Our own backend on Windows (docs/backend-testing.md, "On Windows"): the self-build and the C++
   # suites again, each with JCC_BACKEND=ours, so our backend makes the objects and LLVM only those
@@ -972,7 +977,7 @@ jobs:
       - uses: actions/cache@v4
         id: llvm
         with:
-          path: llvm
+          path: JCC/llvm
           key: llvm-${{ env.LLVM_VERSION }}-win64
       - name: Fetch LLVM ${{ env.LLVM_VERSION }} and its license
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -996,9 +1001,9 @@ jobs:
         with:
           name: backend-self-host-logs
           path: |
-            build/selfhost*/*/frontend.log
-            build/selfhost*/differ/**
-            build/selfhost*/*/obj/*.jcc.ll
+            JCC/build/selfhost*/*/frontend.log
+            JCC/build/selfhost*/differ/**
+            JCC/build/selfhost*/*/obj/*.jcc.ll
 
   backend-cxx-windows:
     name: Backend C++ programs (Windows)
@@ -1018,7 +1023,7 @@ jobs:
       - uses: actions/cache@v4
         id: llvm
         with:
-          path: llvm
+          path: JCC/llvm
           key: llvm-${{ env.LLVM_VERSION }}-win64
       - name: Fetch LLVM ${{ env.LLVM_VERSION }}
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -1030,8 +1035,8 @@ jobs:
           Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
       - uses: actions/cache@v4
         with:
-          path: conformance-cache
-          key: conformance-win-${{ hashFiles('tests/conformance/conformance.py') }}
+          path: JCC/conformance-cache
+          key: conformance-win-${{ hashFiles('JCC/tests/conformance/conformance.py') }}
       - name: Build jcc.exe
         shell: pwsh
         run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
@@ -1062,7 +1067,7 @@ jobs:
         if: always()
         with:
           name: backend-cxx-windows-results
-          path: "*.json"
+          path: "JCC/*.json"
 
   backend-c-windows:
     name: Backend C programs (Windows)
@@ -1082,7 +1087,7 @@ jobs:
       - uses: actions/cache@v4
         id: llvm
         with:
-          path: llvm
+          path: JCC/llvm
           key: llvm-${{ env.LLVM_VERSION }}-win64
       - name: Fetch LLVM ${{ env.LLVM_VERSION }}
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -1094,8 +1099,8 @@ jobs:
           Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
       - uses: actions/cache@v4
         with:
-          path: conformance-cache
-          key: conformance-win-${{ hashFiles('tests/conformance/conformance.py') }}
+          path: JCC/conformance-cache
+          key: conformance-win-${{ hashFiles('JCC/tests/conformance/conformance.py') }}
       - name: Build jcc.exe
         shell: pwsh
         run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
@@ -1138,7 +1143,7 @@ jobs:
         if: always()
         with:
           name: backend-c-windows-results
-          path: "*.json"
+          path: "JCC/*.json"
 
   backend-msvc-stl:
     name: Backend MSVC STL tests (${{ matrix.shard }})
@@ -1162,7 +1167,7 @@ jobs:
       - uses: actions/cache@v4
         id: llvm
         with:
-          path: llvm
+          path: JCC/llvm
           key: llvm-${{ env.LLVM_VERSION }}-win64
       - name: Fetch LLVM ${{ env.LLVM_VERSION }}
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -1200,13 +1205,17 @@ jobs:
         if: always()
         with:
           name: backend-msvc-stl-results-${{ strategy.job-index }}
-          path: "*.json"
+          path: "JCC/*.json"
 
   passed:
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'Not run for a draft' || 'CI passed' }}
     needs: [changes, windows, linux, self-host, ubt, package, conformance, backend, conformance-windows, conformance-msvc-stl, backend-fuzz, backend-mixed, backend-interp, backend-ours, backend-optimized-ir, backend-self-host, backend-cxx-windows, backend-c-windows, backend-msvc-stl]
     if: always()
     runs-on: ubuntu-24.04
+    # This job checks nothing out, so there is no JCC folder to run in.
+    defaults:
+      run:
+        working-directory: .
     steps:
       - name: Every job passed or was skipped
         run: |

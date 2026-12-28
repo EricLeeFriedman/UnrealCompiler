@@ -1,0 +1,212 @@
+// Range-based for in constants: over iterators of classes, a begin and an end that are no members, a list, with an initial statement, and with a
+// sentinel of another class. What is_constant_evaluated adds shows which were.
+namespace std {
+template <class E>
+class initializer_list {
+   public:
+    const E* b;
+    const E* e;
+    constexpr initializer_list() : b(nullptr), e(nullptr) {}
+    constexpr const E* begin() const { return b; }
+    constexpr const E* end() const { return e; }
+    constexpr decltype(sizeof 0) size() const { return e - b; }
+};
+}  // namespace std
+extern "C" int printf(const char*, ...);
+constexpr bool ce() { return __builtin_is_constant_evaluated(); }
+struct S {
+    int v;
+    constexpr S(int x) : v(x) {}
+    constexpr S(const S& o) : v(o.v + 1) {}
+    constexpr S(S&& o) : v(o.v + 10) {}
+    constexpr ~S() {}
+};
+// sentinel of another class, by-value elements of a class
+struct End {
+    int n;
+};
+template <class T>
+struct Gen {
+    int i;
+    constexpr T operator*() const { return T(i); }
+    constexpr Gen& operator++() {
+        ++i;
+        return *this;
+    }
+    constexpr bool operator==(End e) const { return i == e.n; }
+};
+template <class T>
+struct GenR {
+    int n;
+    constexpr Gen<T> begin() const { return {0}; }
+    constexpr End end() const { return {n}; }
+};
+constexpr int f1(int n) {
+    int s = ce() ? 1000 : 0;
+    for (S x : GenR<S>{n}) s = s * 3 + x.v;
+    return s;
+}
+constexpr int f2(int n) {
+    int s = ce() ? 1000 : 0;
+    for (const S& x : GenR<S>{n}) {
+        if (x.v == 2) continue;
+        s = s * 3 + x.v;
+    }
+    return s;
+}
+constexpr int f3(int n) {
+    int s = ce() ? 1000 : 0;
+    for (auto&& x : GenR<int>{n}) {
+        x += 1;
+        s = s * 3 + x;
+    }
+    return s;
+}
+// references into an array of objects, written through
+template <class T>
+struct Ptr {
+    T* p;
+    constexpr T& operator*() const { return *p; }
+    constexpr Ptr& operator++() {
+        ++p;
+        return *this;
+    }
+    constexpr friend bool operator!=(const Ptr& a, const Ptr& b) { return a.p != b.p; }
+};
+template <class T, int N>
+struct Arr {
+    T v[N];
+    constexpr auto begin() { return Ptr<T>{v}; }
+    constexpr auto end() { return Ptr<T>{v + N}; }
+    constexpr auto begin() const { return Ptr<const T>{v}; }
+    constexpr auto end() const { return Ptr<const T>{v + N}; }
+};
+constexpr int f4() {
+    Arr<S, 3> a{{1, 2, 3}};
+    for (auto& x : a) x.v *= 2;
+    int s = ce() ? 1000 : 0;
+    for (auto x : a) s = s * 3 + x.v;
+    for (const auto& x : a) s = s * 3 + x.v;
+    return s;
+}
+constexpr int f5() {
+    Arr<int, 3> a{{1, 2, 3}};
+    for (int& x : a) x *= 2;
+    int s = ce() ? 1000 : 0;
+    for (long long x : a) s = s * 3 + (int)x;
+    for (const long& x : a) s = s * 3 + (int)x;
+    for (auto& x : a) {
+        int* p = &x;
+        *p += 1;
+    }
+    for (auto x : a) {
+        ++x;
+        s = s * 3 + x;
+    }
+    return s;
+}
+// free begin and end
+namespace N {
+struct R {
+    int v[3];
+};
+constexpr const int* begin(const R& r) { return r.v; }
+constexpr const int* end(const R& r) { return r.v + 3; }
+struct Q {
+    int v[3];
+};
+constexpr Ptr<const int> begin(const Q& r) { return {r.v}; }
+constexpr Ptr<const int> end(const Q& r) { return {r.v + 3}; }
+}  // namespace N
+constexpr int f6() {
+    int s = ce() ? 1000 : 0;
+    for (int x : N::R{{4, 5, 6}}) s = s * 3 + x;
+    for (int x : N::Q{{4, 5, 6}}) s = s * 3 + x;
+    return s;
+}
+// lists and an initial statement
+constexpr int f7() {
+    int s = ce() ? 1000 : 0;
+    for (int x : {1, 2, 3}) s = s * 3 + x;
+    for (S x : {S(1), S(2)}) s = s * 3 + x.v;
+    for (int k = 7; auto x : {4, 5}) s = s * 3 + x + k;
+    for (auto p : {"ab", "cde"})
+        while (*p) s = s * 3 + *p++;
+    return s % 10007;
+}
+constexpr int f8() {
+    int s = ce() ? 1000 : 0;
+    for (Arr<int, 2> a{{1, 2}}; auto& x : a) {
+        for (int y : a) {
+            if (y == 2) break;
+            s = s * 3 + y;
+        }
+        s = s * 3 + x;
+        if (x == 2) return s;
+    }
+    return -1;
+}
+// nested templates
+template <class R>
+constexpr int sum(const R& r) {
+    int s = ce() ? 1000 : 0;
+    for (const auto& x : r) s += x;
+    return s;
+}
+constexpr int f9() { return sum(Arr<int, 3>{{1, 2, 3}}) + sum(GenR<int>{4}) + sum(GenR<char>{4}); }
+struct Base {
+    int b;
+};
+struct Der : Base {
+    int d;
+};
+constexpr int f10() {
+    Arr<Der, 2> a{{{{1}, 2}, {{3}, 4}}};
+    int s = ce() ? 1000 : 0;
+    for (Base& x : a) {
+        x.b += 5;
+        s = s * 3 + x.b;
+    }
+    for (const Base& x : a) s = s * 3 + x.b;
+    return s;
+}
+struct B1 {
+    int i;
+    constexpr operator bool() const { return i != 0; }
+};
+struct It3 {
+    int i;
+    constexpr int operator*() const { return i; }
+    constexpr void operator++() { ++i; }
+    constexpr B1 operator!=(const It3& o) const { return {i - o.i}; }
+};
+struct R3 {
+    static constexpr It3 begin() { return {1}; }
+    constexpr It3 end() { return {4}; }
+};
+constexpr int f11() {
+    int s = ce() ? 1000 : 0;
+    for (auto x : R3{}) s = s * 3 + x;
+    return s;
+}
+constexpr int f12() {
+    int s = ce() ? 1000 : 0;
+    int a[2][2] = {{1, 2}, {3, 4}};
+    for (auto& r : a)
+        for (int x : r) s = s * 3 + x;
+    for (auto l = [&](int q) { return q + s; }; int x : {1, 2}) s = l(x);
+    return s;
+}
+#define P(e)                 \
+    {                        \
+        constexpr int k = e; \
+        printf("%d ", k);    \
+    }
+template <int N>
+struct Sized {
+    char c[N];
+};
+int run() {
+    printf("%d ", (int)sizeof(Sized<sum(GenR<int>{4})>));
+    P(f1(4)) P(f2(4)) P(f3(3)) P(f4()) P(f5()) P(f6()) P(f7()) P(f8()) P(f9()) P(f10()) P(f11()) P(f12()) return 0;
+}

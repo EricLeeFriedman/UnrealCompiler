@@ -1,0 +1,50 @@
+// Try blocks in constants
+extern "C" int printf(const char*, ...);
+struct S {
+    int v;
+    constexpr S(int x) try : v(x) { v *= 2; } catch (...) {
+    }
+    constexpr ~S() { v = 0; }
+};
+constexpr int a(int x) {
+    try {
+        if (x > 3) return x;
+        x += 10;
+    } catch (int e) {
+        return e;
+    } catch (...) {
+        return -1;
+    }
+    return x;
+}
+constexpr int b(int x) {
+    for (int i = 0; i < 5; ++i) {
+        try {
+            S s(i);
+            if (i == 1) continue;
+            if (s.v > x) break;
+            x += s.v;
+        } catch (...) {
+        }
+    }
+    return x;
+}
+constexpr int c(int x) try { return S(x).v; } catch (...) {
+    return 0;
+}
+constexpr int d(int x) {
+    try {
+        if (x) throw 1;
+    } catch (int e) {
+        return e;
+    }
+    return 5;
+}
+template <int N>
+struct C {
+    static constexpr int v = N;
+};
+int run() {
+    printf("%d %d %d %d %d %d\n", C<a(1)>::v, C<a(5)>::v, C<b(3)>::v, C<c(4)>::v, C<d(0)>::v, C<d(0) + 1>::v);
+    return 0;
+}

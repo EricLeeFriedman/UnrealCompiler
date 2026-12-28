@@ -2132,6 +2132,11 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         fail(p, "an operator function's name cannot be the name of a variable");
         return 0;
     }
+    // ("operator int();" outside a class.)
+    if (kind == DeclKind::Function && (d->flags & kNameIsConversion) && !p->lang_c && p->tentative == 0 && !ds->is_friend && d->redirect_scope == 0 && d->name_tok > 0 &&
+        p->toks.data[d->name_tok - 1].kind != Tok::ColonColon && p->scopes.data[declaring_scope(p, d)].kind == ScopeKind::Namespace) {
+        fail(p, "a conversion function is a member of a class");  // (and read on)
+    }
     // (A data member may have its class's name, in a class that declares no constructor:
     // "struct List { Item List[4]; };". That is not a constructor. Nor is a function with a type
     // written, "void f::f()" of "typedef struct { void f(); } f;".)
@@ -3952,6 +3957,8 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
             case Kw::template_: return parse_template_declaration(p, ctx);
             case Kw::export_:
                 bump(p);
+                // ("export int x;" outside a module: there is nothing to export from. "export module M;" begins one.)
+                if (p->tentative == 0 && !p->lang_c && p->module_unit == 0 && !at_word(p, kWord_module_) && !at_word(p, kWord_import_)) fail(p, "'export' is written only in a module interface unit");  // (and read on)
                 if (at(p, Tok::LBrace) && ctx == DeclCtx::Namespace) {
                     // "export { ... }": the declarations inside, each exported.
                     bump(p);
@@ -3975,6 +3982,7 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
             case Kw::static_assert_: {
                 bump(p);
                 if (!expect(p, Tok::LParen, "expected '(' after static_assert")) return false;
+                if (at(p, Tok::RParen) && p->tentative == 0) fail(p, "static_assert needs a condition");  // (and read on)
                 u32 saved = nest_begin(p);
                 bool ok = parse_expression_list(p, Tok::RParen);
                 nest_end(p, saved);

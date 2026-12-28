@@ -343,6 +343,7 @@ int base_distance(Sema* s, Entity derived, Entity base, u32 depth) {
         p->decls.data[derived.decl].scope == p->decls.data[base.decl].scope && tag_key(s, derived.decl) == tag_key(s, base.decl)) {
         return 0;
     }
+    if (derived.decl == 0) return -1;  // (a lambda's closure: `inst` is its type, and it has no bases)
     if (depth > kMostLevels) return -2;
     u32 def = 0;
     u32 env = 0;
@@ -369,6 +370,11 @@ bool is_floating_builtin(Builtin b) {
 bool is_number(const Type& c) { return c.kind == TypeKind::Builtin && (builtin_is_integer(c.builtin) || is_floating_builtin(c.builtin)); }
 
 Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextual, u32 depth);
+
+// The class of type `type` (`of` its Type), or the lambda's closure, as one that may be a base of a class.
+static Entity as_base(Sema* s, const Type& of, QualType type) {
+    return of.kind == TypeKind::Closure ? Entity{0, canonical(s, type) & ~kQualMask} : Entity{of.a, of.d};
+}
 
 // `Sema::param_needs`: required_params' answer, the parameters needed in the low 14 bits and those declared in the 14 above.
 constexpr u32 kParamNeedsPack = 1u << 28;
@@ -1715,10 +1721,10 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         c.user_at_best = true;
         return c;
     }
-    if (t.kind == TypeKind::Closure) return conv_of(Rank::None);
-    if (t.kind == TypeKind::Record) {
+    if (t.kind == TypeKind::Closure && f.kind != TypeKind::Record) return conv_of(Rank::None);
+    if (t.kind == TypeKind::Record || t.kind == TypeKind::Closure) {
         if (f.kind == TypeKind::Record) {
-            int d = base_distance(s, Entity{f.a, f.d}, Entity{t.a, t.d}, 0);
+            int d = base_distance(s, Entity{f.a, f.d}, as_base(s, t, to), 0);
             if (d == -2) return conv_of(Rank::Unknown);
             if (d > 0) {
                 Conv c = conv_of(Rank::Conversion);
@@ -1726,7 +1732,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
                 return c;
             }
         }
-        if (!user_ok) return conv_of(Rank::None);
+        if (!user_ok || t.kind == TypeKind::Closure) return conv_of(Rank::None);
         if (depth > 4) return conv_of(Rank::Unknown);
         Conv given = {};
         if (f.kind == TypeKind::Record && !contextual && convert_by_giver(s, arg, to, depth, &given)) return given;
@@ -1896,8 +1902,8 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 c.pointee_quals = static_cast<u8>(tq);
                 return c;
             }
-            if (fpt.kind == TypeKind::Record && tpt.kind == TypeKind::Record) {
-                int d = base_distance(s, Entity{fpt.a, fpt.d}, Entity{tpt.a, tpt.d}, 0);
+            if (fpt.kind == TypeKind::Record && (tpt.kind == TypeKind::Record || tpt.kind == TypeKind::Closure)) {
+                int d = base_distance(s, Entity{fpt.a, fpt.d}, as_base(s, tpt, tp), 0);
                 if (d == -2) return conv_of(Rank::Unknown);
                 if (d <= 0 || !adds) return conv_of(Rank::None);
                 Conv c = conv_of(Rank::Conversion);
@@ -2273,8 +2279,8 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
     }
     if ((target & ~kQualMask) == (from & ~kQualMask) || same_array) {
         distance = 0;
-    } else if (tt.kind == TypeKind::Record && ft.kind == TypeKind::Record) {
-        distance = base_distance(s, Entity{ft.a, ft.d}, Entity{tt.a, tt.d}, 0);
+    } else if ((tt.kind == TypeKind::Record || tt.kind == TypeKind::Closure) && ft.kind == TypeKind::Record) {
+        distance = base_distance(s, Entity{ft.a, ft.d}, as_base(s, tt, target), 0);
         if (distance == -2) return conv_of(Rank::Unknown);
     }
     // A reference to a function that may throw binds to one that does not, [dcl.init.ref]/4.

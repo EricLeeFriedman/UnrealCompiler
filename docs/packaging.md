@@ -211,6 +211,9 @@ recorded profile, which makes the compiler itself faster; `tools/bench/pgo.py` d
 midnight Pacific time in winter and shortly after it in summer, and only when something in the package changed since the last
 release. A second run an hour later is a retry, for when GitHub drops the first or it fails.
 
+The 10 newest versions are kept, each as its `jcc-` and `ucc-` release. Publishing one deletes the releases older than
+those; their git tags stay, so an old version can still be built from its commit.
+
 To publish one now, for an urgent fix: on GitHub, Actions > Release > Run workflow, on `main`, or
 
 ```powershell

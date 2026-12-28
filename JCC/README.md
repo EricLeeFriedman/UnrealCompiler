@@ -133,7 +133,7 @@ the machine code of every build back to LLVM ([docs/self-host.md](docs/self-host
 
 ## Working on JCC
 
-`build.py` is the whole build. It needs Python and a C++ compiler: MSVC, clang-cl, clang or gcc.
+`build.py`, in this folder, is the whole build. Run it from here. It needs Python and a C++ compiler: MSVC, clang-cl, clang or gcc.
 
 ```
 python build.py all
@@ -160,7 +160,7 @@ allows sharing it only with other licensees. `tools/engine/fetch-engine.ps1` fet
 
 ## The old name
 
-JCC was called UnrealCompiler until December 2026, and this repository still has that name. The old program and setting names
+JCC was called UnrealCompiler until December 2026, and the repository still has that name. The old program and setting names
 work for a while ([docs/packaging.md](docs/packaging.md#the-old-names)).
 
 ## License

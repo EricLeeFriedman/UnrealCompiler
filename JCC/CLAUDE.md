@@ -1,5 +1,8 @@
 # JCC: instructions for Claude
 
+The compiler is this folder, `JCC`. Run every command from here; the paths below start here, except `.github`, which is at the top of
+the repository.
+
 Read [docs/coding-standards.md](docs/coding-standards.md) before writing C++ here. The rules
 that are easiest to break by habit:
 

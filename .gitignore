@@ -1,0 +1,7 @@
+# What a checkout from before the move to JCC/ still has at the top. Engine source must never be committed
+# (Epic's license), so an old engine/ stays ignored until it is moved to JCC/engine/.
+/engine/
+/build/
+/bench-results/
+/jcc-toolchain/
+__pycache__/

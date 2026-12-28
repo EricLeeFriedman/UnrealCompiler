@@ -18904,49 +18904,65 @@ Val call_expr(Emit* e, u32 node) {
         }
     }
     if (!chosen_found) {
-        // "operator new (n)", "operator delete (p)" and "operator delete (p, size)", and their
-        // array forms, with no declaration in sight that takes these arguments: the
-        // global allocation functions every translation unit has.
-        const u32 first_argument = p->nodes.data[n.first].next;
-        const u32 second_argument = first_argument != 0 ? p->nodes.data[first_argument].next : 0;
-        if (first_argument != 0 && (second_argument == 0 || p->nodes.data[second_argument].next == 0)) {
+        // "operator new (n)", "operator delete (p)" and "operator delete (p, size)", each with a std::align_val_t after these too, and their
+        // array forms, with no declaration in sight that takes these arguments: the global allocation functions every translation unit has.
+        u32 asked[3] = {};
+        u32 asked_count = 0;
+        for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next, ++asked_count) {
+            if (asked_count < 3) asked[asked_count] = arg;
+        }
+        if (asked_count != 0 && asked_count <= 3) {
             u32 target = n.first;
             while (p->nodes.data[target].kind == NodeKind::Paren && p->nodes.data[target].first != 0) target = p->nodes.data[target].first;
             u32 name_tok = p->nodes.data[target].tok;
             if (tok_is(s, name_tok, Tok::ColonColon)) ++name_tok;  // "::operator delete(p)"
-            u32 op = body_implicit_allocation(&e->typer, node) ? operator_function_name(s, name_tok) : 0;
+            const u32 op = body_implicit_allocation(&e->typer, node) ? operator_function_name(s, name_tok) : 0;
             const bool allocates = op == kNameOperatorNew || op == kNameOperatorNewArray;
             const bool frees = op == kNameOperatorDelete || op == kNameOperatorDeleteArray;
-            if ((allocates && second_argument == 0) || frees) {
+            const bool aligned = asked_count > 1 && (allocates || frees) && is_alignment_type(s, body_expr(&e->typer, asked[asked_count - 1]).type);
+            const bool sized = asked_count - (aligned ? 1 : 0) == 2;
+            if ((allocates && !sized && asked_count <= 2) || (frees && asked_count - (aligned ? 1 : 0) <= 2)) {
                 const bool array = op == kNameOperatorNewArray || op == kNameOperatorDeleteArray;
-                Val arg = rvalue(e, first_argument);
-                if (e->why != nullptr) return Val{};
+                // (From the last to the first, as the arguments of every call are.)
+                Str texts[3] = {};
+                for (u32 i = asked_count; i-- > 0;) {
+                    const Val arg = rvalue(e, asked[i]);
+                    if (e->why != nullptr) return Val{};
+                    texts[i] = i == 0 && frees ? arg.text : to_scalar(e, arg, Scalar{kInt, 64, false}, false);
+                    if (e->why != nullptr) return Val{};
+                }
+                ensure_block(e);
                 Val made = {};
                 if (allocates) {
-                    Str bytes = to_scalar(e, arg, Scalar{kInt, 64, false}, false);
-                    if (e->why != nullptr) return Val{};
-                    ensure_block(e);
                     made.text = temp_name(e);
-                    putf(e->out, "  %.*s = call noundef nonnull ptr @\"%s\"(i64 %.*s)\n", S(made.text), array ? "??_U@YAPEAX_K@Z" : "??2@YAPEAX_K@Z", S(bytes));
-                    (array ? e->m->uses_new_array : e->m->uses_new) = true;
+                    if (aligned) {
+                        putf(e->out, "  %.*s = call noundef nonnull ptr @\"%s\"(i64 %.*s, i64 %.*s)\n", S(made.text),
+                             array ? "??_U@YAPEAX_KW4align_val_t@std@@@Z" : "??2@YAPEAX_KW4align_val_t@std@@@Z", S(texts[0]), S(texts[1]));
+                        (array ? e->m->uses_new_array_aligned : e->m->uses_new_aligned) = true;
+                    } else {
+                        putf(e->out, "  %.*s = call noundef nonnull ptr @\"%s\"(i64 %.*s)\n", S(made.text),
+                             array ? "??_U@YAPEAX_K@Z" : "??2@YAPEAX_K@Z", S(texts[0]));
+                        (array ? e->m->uses_new_array : e->m->uses_new) = true;
+                    }
                     made.type = type_pointer(s, type_builtin(s, Builtin::Void));
                     made.scalar = Scalar{kPointer, 64, false};
                     return made;
                 }
-                Str size = {};
-                if (second_argument != 0) {
-                    Val given = rvalue(e, second_argument);
-                    if (e->why != nullptr) return Val{};
-                    size = to_scalar(e, given, Scalar{kInt, 64, false}, false);
-                    if (e->why != nullptr) return Val{};
-                }
-                ensure_block(e);
-                if (second_argument == 0) {
-                    putf(e->out, "  call void @\"%s\"(ptr %.*s)\n", array ? "??_V@YAXPEAX@Z" : "??3@YAXPEAX@Z", S(arg.text));
-                    (array ? e->m->uses_delete_array : e->m->uses_delete_plain) = true;
-                } else {
-                    putf(e->out, "  call void @\"%s\"(ptr %.*s, i64 %.*s)\n", array ? "??_V@YAXPEAX_K@Z" : "??3@YAXPEAX_K@Z", S(arg.text), S(size));
+                if (aligned && sized) {
+                    putf(e->out, "  call void @\"%s\"(ptr %.*s, i64 %.*s, i64 %.*s)\n",
+                         array ? "??_V@YAXPEAX_KW4align_val_t@std@@@Z" : "??3@YAXPEAX_KW4align_val_t@std@@@Z", S(texts[0]), S(texts[1]), S(texts[2]));
+                    (array ? e->m->uses_delete_array_sized_aligned : e->m->uses_delete_aligned) = true;
+                } else if (aligned) {
+                    putf(e->out, "  call void @\"%s\"(ptr %.*s, i64 %.*s)\n",
+                         array ? "??_V@YAXPEAXW4align_val_t@std@@@Z" : "??3@YAXPEAXW4align_val_t@std@@@Z", S(texts[0]), S(texts[1]));
+                    (array ? e->m->uses_delete_array_aligned : e->m->uses_delete_plain_aligned) = true;
+                } else if (sized) {
+                    putf(e->out, "  call void @\"%s\"(ptr %.*s, i64 %.*s)\n", array ? "??_V@YAXPEAX_K@Z" : "??3@YAXPEAX_K@Z", S(texts[0]),
+                         S(texts[1]));
                     (array ? e->m->uses_delete_array_sized : e->m->uses_delete) = true;
+                } else {
+                    putf(e->out, "  call void @\"%s\"(ptr %.*s)\n", array ? "??_V@YAXPEAX@Z" : "??3@YAXPEAX@Z", S(texts[0]));
+                    (array ? e->m->uses_delete_array : e->m->uses_delete_plain) = true;
                 }
                 made.type = type_builtin(s, Builtin::Void);
                 made.scalar = Scalar{kVoid, 0, false};

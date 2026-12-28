@@ -6648,6 +6648,21 @@ static bool declared_static(Sema* s, u32 fn) {
     return s->static_told;
 }
 
+// "this" written in a lambda that captures none, "[] { return this->Health; }".
+static void report_this_word_uncaptured(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (t->lambda_count == 0 || t->cls == 0 || t->in_template || t->body_inst != 0 || t->judging || s->unevaluated != 0 || p->lang_c || in_unevaluated_words(s, n.tok)) return;
+    for (u32 i = t->lambda_count; i > 0; --i) {
+        const u32 lambda = t->lambdas[i - 1];
+        const u32 open = p->nodes.data[lambda].tok;
+        if (!token_in_lambda(s, lambda, n.tok) || capture_mode(s, lambda, 0) != 0) continue;
+        bool captured = false;
+        for (u32 tok = open + 1, end = skip_group(s, open, p->toks.count); tok < end && !captured; ++tok) captured = kw_at(s, tok) == Kw::this_;
+        if (!captured) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ThisNotCaptured);
+    }
+}
+
 static void report_uncalled_member(Typer* t, const Node& n, u32 decl);
 static void report_this_uncaptured(Typer* t, const Node& n, u32 decl) {
     Sema* s = t->s;
@@ -10848,12 +10863,13 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     t->s->addressed_name = outer_addressed;
     t->called_member = outer;
     // ("n()" of a variable that is a number.)
-    if (e.type == 0 && through != 0 && bn.kind == NodeKind::Name && bn.ref != 0 && checked_here(t) && !has_specifier(t->s, bn.ref, Kw::auto_) &&
+    if (e.type == 0 && through != 0 && bn.kind == NodeKind::Name && bn.ref != 0 && checked_here(t) &&
         (p->decls.data[bn.ref].kind == DeclKind::Var || p->decls.data[bn.ref].kind == DeclKind::Param || p->decls.data[bn.ref].kind == DeclKind::Field)) {
         const Expr value = type_expr(t, through, depth + 1);
         if (value.type != 0 && !is_unresolved(t->s, value.type)) {
             const Type c = canonical_type(t->s, value.type);
-            if (certainly_no_function(t->s, c)) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::NotCallable);
+            // (Of an "auto" one only a member pointer is surely none, "auto p = &S::f; p();".)
+            if (certainly_no_function(t->s, c) && (c.kind == TypeKind::MemberPointer || !has_specifier(t->s, bn.ref, Kw::auto_))) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::NotCallable);
         }
     }
     // ("v.x()" of a data member that is a number. Not "v.operator=(...)", which is there though no declaration is.)
@@ -21936,6 +21952,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 }
             }
             if (t->free_function && written_here && t->cls == 0 && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ThisOutsideMember);
+            if (written_here) report_this_word_uncaptured(t, n);
             if (t->cls == 0 || !t->this_known) return unknown();
             QualType cls = t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0);
             // ("void f() volatile" and "void f() __restrict": the object's type is qualified; the pointer is "C *__restrict".)

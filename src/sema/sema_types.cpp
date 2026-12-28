@@ -1412,6 +1412,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ThrownIncomplete: return "a class that is never defined, or a pointer to one, cannot be thrown";
         case DiagCode::ExternOnStaticMember: return "the definition of a static data member takes no storage class";
         case DiagCode::ThreadLocalDiffers: return "one declaration of this variable is thread_local and another is not";
+        case DiagCode::ThisNotCaptured: return "'this' is used in a lambda that does not capture it";
         case DiagCode::DeducedVoid: return "a variable cannot take its type from a value of type void";
         case DiagCode::TypedefTakesClassName: return "a typedef gives the name of a class to another type";
         case DiagCode::MemberIsType: return "a member that is a type cannot be named after '.' or '->'";

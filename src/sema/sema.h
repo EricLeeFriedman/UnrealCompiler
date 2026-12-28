@@ -846,6 +846,7 @@ enum class DiagCode : u16 {
     ThrownIncomplete,
     ExternOnStaticMember,
     ThreadLocalDiffers,
+    ThisNotCaptured,
     TypedefTakesClassName,
     EnumDefinedInType,
     PartialSpecializationFriend,

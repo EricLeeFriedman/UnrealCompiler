@@ -1194,6 +1194,8 @@ struct RangeFor {
 UC_ASSERT_PLAIN_DATA(RangeFor);
 // False if the statement at `node` is not one that is followed.
 bool body_range_for(Typer* t, u32 node, RangeFor* out);
+// The same without a body being generated, for what is evaluated in `env`.
+bool unevaluated_range_for(Sema* s, u32 node, Env env, RangeFor* out);
 
 // __declspec(property(get=..., put=...)): an expression "o.p", "p" or "o.p[i][j]" that names one
 // calls its accessors, the indexes being their first arguments and the value put's last.
@@ -1334,6 +1336,8 @@ struct BindingOf {
 UC_ASSERT_PLAIN_DATA(BindingOf);
 // False if the binding is not one that is followed.
 bool binding_of(Typer* t, u32 binding, BindingOf* out);
+// The same without a body being generated: `node` is an expression where the structured binding is, evaluated in `env`.
+bool unevaluated_binding(Sema* s, u32 binding, u32 node, Env env, BindingOf* out);
 // The class template std::`name`; 0 if there is none.
 u32 std_class_template(Sema* s, Str name);
 // The operator-> of an object of class type `object` ("p->m" calls it for the pointer), or an rvalue

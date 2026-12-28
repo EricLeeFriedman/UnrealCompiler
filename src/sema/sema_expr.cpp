@@ -26211,6 +26211,24 @@ Expr unevaluated_expr(Sema* s, u32 node, Env env, bool* invalid) {
     return e.type == 0 || is_unresolved(s, e.type) ? Expr{} : e;
 }
 
+bool unevaluated_range_for(Sema* s, u32 node, Env env, RangeFor* out) {
+    Typer t = {};
+    if (!unevaluated_typer(s, node, env, &t)) return false;
+    ++s->unevaluated;
+    const bool told = body_range_for(&t, node, out);
+    --s->unevaluated;
+    return told && !t.invalid;
+}
+
+bool unevaluated_binding(Sema* s, u32 binding, u32 node, Env env, BindingOf* out) {
+    Typer t = {};
+    if (!unevaluated_typer(s, node, env, &t)) return false;
+    ++s->unevaluated;
+    const bool told = binding_of(&t, binding, out);
+    --s->unevaluated;
+    return told && !t.invalid;
+}
+
 Expr list_expr(Sema* s, u32 node, Env env) {
     Typer t = {};
     if (!unevaluated_typer(s, node, env, &t)) return Expr{};

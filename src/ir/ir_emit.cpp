@@ -27218,7 +27218,7 @@ static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
             }
             u64 type_at = arena_pos(e->scratch);
             putf(e->scratch, "[%llu x i8] zeroinitializer%c", static_cast<unsigned long long>(size), 0);
-            address = global("rt", index, reinterpret_cast<const char*>(e->scratch->base) + type_at, align);
+            address = global("got", index, reinterpret_cast<const char*>(e->scratch->base) + type_at, align);
             const Val given = bound_object(s, b, object);
             Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &given, 1, record ? address : Str{});
             if (e->why != nullptr) return;

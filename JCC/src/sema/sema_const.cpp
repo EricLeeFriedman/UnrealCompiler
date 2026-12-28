@@ -6981,7 +6981,9 @@ static bool construct_base_from(Eval* e, QualType base_type, const Value* args, 
 // How the arguments of a pack's elements are typed, for a call of up to 16: 0 for one that lvalue_told does not tell.
 struct ToldArgs {
     QualType types[16];
+    QualType classes[16];  // of an object, the class its expression has, else 0
     u8 categories[16];
+    u8 converted[16];  // of an object, what Eval::arg_converted has of it
 };
 UC_ASSERT_PLAIN_DATA(ToldArgs);
 static bool expanded_args(Eval* e, u32 node, Value* args, Expr* typed, u32* argc, u32 cap, u32 depth, Value* places = nullptr, QualType* place_types = nullptr, ToldArgs* told = nullptr);
@@ -9068,6 +9070,14 @@ static bool expanded_args(Eval* e, u32 node, Value* args, Expr* typed, u32* argc
         if (told != nullptr) {
             told->types[*argc] = lvalue.type;
             told->categories[*argc] = lvalue.category;
+            told->classes[*argc] = 0;
+            if (ok && is_record_value(s, args[*argc])) {
+                // (A "Y&" that names an object of a class made from Y is a Y.)
+                Value part = args[*argc];
+                as_expression_names(e, c.first, 0, &part, depth);
+                told->classes[*argc] = part.type;
+                told->converted[*argc] = static_cast<u8>(category_to_convert(e, c.first, args[*argc]) + 1);
+            }
         }
         pack_step_end(e, o);
         if (!ok) return false;
@@ -9930,7 +9940,10 @@ static bool default_argument(Eval* e, u32 param, Env env, QualType type, u32 sit
     if (type == 0) type = decl_type(s, param, env.inst);
     if (taken_as_it_is(s, type, *out)) return true;
     // ("X x = Y(3)": an object of the parameter's class.)
+    const bool around = s->types_default_argument;
+    s->types_default_argument = true;
     *told = static_cast<u8>(category_to_convert(&inner, d.init, *out) + 1);
+    s->types_default_argument = around;
     bool made = false;
     return made_parameter(e, type, *told, out, &made, depth) || fail(e, Why::Call);
 }
@@ -11825,6 +11838,14 @@ static Expr lambda_arg(Eval* e, u32 arg, const Value& v, u32 depth) {
     return x.type != 0 && !invalid ? x : constructor_arg(e, arg, v, depth);
 }
 
+// The type of parameter `index` of the lambda of closure type `ct`; 0 where it is not known before the call, as "auto" is not.
+static QualType closure_param_type(Sema* s, const Type& ct, u32 index) {
+    const Parser* p = s->p;
+    u32 param = ct.kind == TypeKind::Closure ? p->nodes.data[ct.a].ref : 0;
+    for (u32 i = 0; i < index && param != 0; ++i) param = (p->decls.data[param].flags & kDeclPack) ? 0 : p->decls.data[param].next;
+    return param != 0 ? expr_decl_type(s, param, ct.d) : 0;
+}
+
 // A call of a lambda's closure held in `closure`, on the arguments from `first_arg` on (a pack
 // expansion among them gives one for each element).
 static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Value* out, u32 depth) {
@@ -11850,9 +11871,12 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Val
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
             const u32 before = argc;
-            if (!expanded_args(e, arg, args, typed, &argc, 16, depth, places, place_types)) return fail(e, Why::Call);
+            ToldArgs pack = {};
+            if (!expanded_args(e, arg, args, typed, &argc, 16, depth, places, place_types, &pack)) return fail(e, Why::Call);
             for (u32 i = before; i < argc; ++i) {
-                if (is_record_value(e->s, args[i])) told[i] = static_cast<u8>(category_of(typed[i]) + 1);
+                if (pack.classes[i] == 0) continue;
+                told[i] = pack.converted[i];
+                if (!taken_as_it_is(e->s, closure_param_type(e->s, ct, i), args[i])) part_of_base(e->s, pack.classes[i], &args[i]);
             }
             continue;
         }
@@ -11874,9 +11898,7 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Val
         if (generic) typed[argc] = lambda_arg(e, arg, args[argc], depth);
         if (is_record_value(e->s, args[argc])) {
             told[argc] = static_cast<u8>(category_to_convert(e, arg, args[argc]) + 1);
-            u32 given = ct.kind == TypeKind::Closure ? p->nodes.data[ct.a].ref : 0;
-            for (u32 i = 0; i < argc && given != 0; ++i) given = p->decls.data[given].next;
-            if (given != 0 && !taken_as_it_is(e->s, expr_decl_type(e->s, given, ct.d), args[argc])) as_expression_names(e, arg, 0, &args[argc], depth);
+            if (!taken_as_it_is(e->s, closure_param_type(e->s, ct, argc), args[argc])) as_expression_names(e, arg, 0, &args[argc], depth);
         }
         ++argc;
     }
@@ -13087,7 +13109,9 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         // (An object that the parameter is made from: as its expression names it, a base's part maybe.)
         if (arg_nodes[i] == 0 || taken_as_it_is(s, s->type_lists.data[ft.b + i], args[i])) continue;
         if (expanded & (1u << i)) {
-            if (pack_told.types[i] != 0) converted[i] = static_cast<u8>(pack_told.categories[i] + 1);
+            if (pack_told.classes[i] == 0) continue;
+            converted[i] = pack_told.converted[i];
+            part_of_base(s, pack_told.classes[i], &args[i]);
             continue;
         }
         converted[i] = static_cast<u8>(category_to_convert(e, arg_nodes[i], args[i]) + 1);

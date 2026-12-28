@@ -158,6 +158,16 @@ L0:
 
 @"?s5@n3@@3HB" = dso_local constant i32 10107, align 4
 
+@"?r1@n4@@3HB" = dso_local constant i32 2, align 4
+
+@"?r2@n4@@3HB" = dso_local constant i32 2, align 4
+
+@"?r3@n4@@3HB" = dso_local constant i32 3, align 4
+
+@"?r4@n4@@3HB" = dso_local constant i32 2, align 4
+
+@"?r5@n4@@3HB" = dso_local constant i32 2012212, align 4
+
 define dso_local i32 @"?total1@@YAHXZ"() {
 L0:
   %m0 = alloca [8 x i8], align 8
@@ -445,6 +455,58 @@ L4:
   ret i32 %t39
 }
 
+define dso_local i32 @"?total4@@YAHXZ"() {
+L0:
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
+  %v437 = alloca [5 x i32], align 4
+  %v438 = alloca i32, align 4
+  %v439 = alloca i32, align 4
+  call void @llvm.memset.p0.i64(ptr align 4 %v437, i8 0, i64 20, i1 false)
+  %t0 = load i32, ptr @"?r1@n4@@3HB", align 4
+  store i32 %t0, ptr %v437, align 4
+  %t1 = getelementptr inbounds i8, ptr %v437, i64 4
+  %t2 = load i32, ptr @"?r2@n4@@3HB", align 4
+  store i32 %t2, ptr %t1, align 4
+  %t3 = getelementptr inbounds i8, ptr %v437, i64 8
+  %t4 = load i32, ptr @"?r3@n4@@3HB", align 4
+  store i32 %t4, ptr %t3, align 4
+  %t5 = getelementptr inbounds i8, ptr %v437, i64 12
+  %t6 = load i32, ptr @"?r4@n4@@3HB", align 4
+  store i32 %t6, ptr %t5, align 4
+  %t7 = getelementptr inbounds i8, ptr %v437, i64 16
+  %t8 = load i32, ptr @"?r5@n4@@3HB", align 4
+  store i32 %t8, ptr %t7, align 4
+  store i32 0, ptr %v438, align 4
+  store ptr %v437, ptr %m0, align 8
+  %t9 = getelementptr inbounds i8, ptr %v437, i64 20
+  store ptr %t9, ptr %m1, align 8
+  br label %L1
+L1:
+  %t10 = load ptr, ptr %m0, align 8
+  %t11 = load ptr, ptr %m1, align 8
+  %t12 = icmp ne ptr %t10, %t11
+  br i1 %t12, label %L2, label %L4
+L2:
+  %t13 = load ptr, ptr %m0, align 8
+  %t14 = load i32, ptr %t13, align 4
+  store i32 %t14, ptr %v439, align 4
+  %t15 = load i32, ptr %v438, align 4
+  %t16 = mul i32 %t15, 31
+  %t17 = load i32, ptr %v439, align 4
+  %t18 = add i32 %t16, %t17
+  store i32 %t18, ptr %v438, align 4
+  br label %L3
+L3:
+  %t19 = load ptr, ptr %m0, align 8
+  %t20 = getelementptr inbounds i8, ptr %t19, i64 4
+  store ptr %t20, ptr %m0, align 8
+  br label %L1
+L4:
+  %t21 = load i32, ptr %v438, align 4
+  ret i32 %t21
+}
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %t0 = call i32 @"?total1@@YAHXZ"()
@@ -453,8 +515,11 @@ L0:
   %t3 = mul i32 %t2, 7
   %t4 = add i32 %t1, %t3
   %t5 = call i32 @"?total3@@YAHXZ"()
-  %t6 = add i32 %t4, %t5
-  ret i32 %t6
+  %t6 = mul i32 %t5, 7
+  %t7 = add i32 %t4, %t6
+  %t8 = call i32 @"?total4@@YAHXZ"()
+  %t9 = add i32 %t7, %t8
+  ret i32 %t9
 }
 
 define linkonce_odr dso_local ptr @"??0Y@n1@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {

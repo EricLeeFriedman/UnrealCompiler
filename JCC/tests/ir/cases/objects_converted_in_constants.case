@@ -387,4 +387,64 @@ int total3() {
     return (int)h;
 }
 
-int run() { return (int)((unsigned)total1() * 7 + (unsigned)total2() * 7 + (unsigned)total3()); }
+namespace n4 {
+struct Y {
+    int i;
+    constexpr Y(int i) : i(i) {}
+};
+struct X {
+    int i;
+    constexpr X(int i) : i(i + 20) {}
+    constexpr X(const Y& y) : i(y.i * 7) {}
+    constexpr X(Y&& y) : i(y.i + 1) {}
+};
+template <class T>
+constexpr T make(int k) {
+    return T(k);
+}
+constexpr int g(X x = make<Y>(1)) { return x.i; }
+extern const int r1 = g();
+constexpr int h() { return g(); }
+extern const int r2 = h();
+constexpr int h2() {
+    int k = 1;
+    k += g();
+    return k;
+}
+extern const int r3 = h2();
+constexpr int g3(X x = Y{1}) { return x.i; }
+extern const int r4 = g3();
+struct D : Y {
+    constexpr D(int i) : Y(i) {}
+};
+struct X2 {
+    int n;
+    constexpr X2(const Y& y) : n(y.i * 3) {}
+    constexpr X2(const D& y) : n(y.i * 5) {}
+};
+template <class F, class... T>
+constexpr int inv(F f, T&&... t) {
+    return f(static_cast<T&&>(t)...);
+}
+constexpr int both(X2 a, const X2& b) { return a.n * 100 + b.n; }
+template <class... T>
+constexpr int all(T&&... t) {
+    return both(static_cast<T&&>(t)...);
+}
+constexpr int p1() {
+    D d(4);
+    Y& r = d;
+    return all(d, r) * 1000 + inv([](X2 a, X2 b) { return a.n + b.n * 10; }, r, d);
+}
+extern const int r5 = p1();
+
+}  // namespace n4
+
+int total4() {
+    const int all[] = {n4::r1, n4::r2, n4::r3, n4::r4, n4::r5};
+    unsigned h = 0;
+    for (int v : all) h = h * 31 + (unsigned)v;
+    return (int)h;
+}
+
+int run() { return (int)((unsigned)total1() * 7 + (unsigned)total2() * 7 + (unsigned)total3() * 7 + (unsigned)total4()); }

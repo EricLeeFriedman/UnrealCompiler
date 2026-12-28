@@ -27098,8 +27098,8 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     if (tok >= sx->spec_first && tok < sx->decl_end) {
         // (Its parameters' types, in an instance of a template being deduced, "enable_if<
         // (sizeof(return_ptr<C>()->operator()()) > 0)>::type*" in Eigen's has_nullary_operator:
-        // as an initializer outside any function is.)
-        if (env.inst == 0) return false;
+        // as an initializer outside any function is. Or a default argument in a call of the function, whose type is known.)
+        if (env.inst == 0 && !s->types_default_argument) return false;
         t->s = s;
         t->env = env;
         t->function = env.of;

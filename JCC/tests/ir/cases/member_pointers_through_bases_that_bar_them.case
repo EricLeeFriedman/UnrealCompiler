@@ -1,0 +1,74 @@
+// Whether a pointer to a member of a base is made one to a member of the class: not where the base is private, there twice or virtual.
+// And "&T::m" given to a template where m is an enumerator or a type, which has no address.
+struct Base { void m(); int d; };
+struct Public : Base {};
+struct Private : private Base {
+    using Base::d;
+    using Base::m;
+};
+struct Virtual : virtual Base {};
+struct Left : Base {};
+struct Right : Base {};
+struct Twice : Left, Right {};
+
+template <class X, class V> constexpr bool casts = requires(V v) { static_cast<X>(v); };
+template <class X, class V> constexpr bool assigns = requires(V v, X x) { x = v; };
+template <class X, class V> constexpr bool passes = requires(V v, void (*f)(X)) { f(v); };
+template <class X, class V> constexpr bool braces = requires(V v) { X{v}; };
+template <class X, class V> constexpr bool makes = requires(V v) { new X(v); };
+template <class X, class V> constexpr bool compares = requires(V v, X x) { x == v; };
+template <class X, class V> constexpr bool chooses = requires(V v, bool b, X x) { b ? x : v; };
+
+template <class X, class V>
+constexpr int asked() {
+    return casts<X, V> | assigns<X, V> << 1 | passes<X, V> << 2 | braces<X, V> << 3 | makes<X, V> << 4 | compares<X, V> << 5 | chooses<X, V> << 6 |
+           __is_convertible(V, X) << 7 | __is_constructible(X, V) << 8 | __is_assignable(X&, V) << 9;
+}
+template <class C>
+constexpr int both() {
+    return asked<void (C::*)(), void (Base::*)()>() * 3 + asked<int C::*, int Base::*>() * 5;
+}
+
+// The same for what a constructor takes, for the address itself, and for pointers to the classes.
+template <class C> struct Holds { Holds(void (C::*)()); };
+template <class C>
+int holders() {
+    using F = void (Base::*)();
+    int r = passes<Holds<C>, F> | casts<Holds<C>, F> << 1 | braces<Holds<C>, F> << 2 | __is_constructible(Holds<C>, F) << 3;
+    if constexpr (requires { static_cast<void (C::*)()>(&C::m); }) r += 16;
+    if constexpr (requires(int C::*p) { p = &C::d; }) r += 32;
+    if constexpr (requires(void (*f)(void (C::*)())) { f(&C::m); }) r += 64;
+    return r + asked<Base*, C*>() * 128;
+}
+
+// Its own members and friends may.
+struct Inside : private Base {
+    template <class X, class V> static constexpr bool own = requires(V v, X x) { x = v; static_cast<X>(v); };
+};
+template <class T> int inside() { return T::template own<void (T::*)(), void (Base::*)()>; }
+
+template <class T, void (T::*)(int)> struct Takes { using type = int; };
+struct Function { void m(int); };
+struct Enumerator { enum { m }; };
+struct Alias { typedef int m; };
+struct Nested { struct m {}; };
+struct Data { int m; };
+struct Nothing {};
+template <class...> using Void = void;
+template <class T, class = void> struct Partial { static const int value = 1; };
+template <class T> struct Partial<T, decltype((void)(Takes<T, &T::m>*)0)> { static const int value = 2; };
+template <class T, class = void> struct Detected { static const int value = 1; };
+template <class T> struct Detected<T, Void<Takes<T, &T::m>>> { static const int value = 2; };
+template <class T> decltype(void((Takes<T, &T::m>*)0)) given(int);
+template <class T> int given(...);
+template <class T>
+int names() {
+    return Partial<T>::value + Detected<T>::value * 4 + __is_same(decltype(given<T>(0)), int) * 16;
+}
+
+int run() {
+    int r = both<Public>() + both<Private>() * 7 + both<Virtual>() * 11 + both<Twice>() * 13;
+    r = r * 31 + holders<Public>() + holders<Private>() * 3 + holders<Virtual>() * 5;
+    r = r * 31 + inside<Inside>();
+    return r * 31 + names<Function>() + names<Enumerator>() * 2 + names<Alias>() * 3 + names<Nested>() * 5 + names<Data>() * 7 + names<Nothing>() * 11;
+}

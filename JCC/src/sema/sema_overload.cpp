@@ -9497,9 +9497,24 @@ bool base_given(Sema* s, const Expr& value, QualType to, bool direct, Entity* fr
     if (depth > 4 || value.type == 0 || value.is_list || to == 0 || is_unresolved(s, value.type) || is_unresolved(s, to)) return false;
     const Type vc = canonical_type(s, value.type);
     const Type tc = canonical_type(s, to);
-    const Type given = vc.kind == TypeKind::Pointer ? canonical_type(s, vc.a) : vc;
-    if (given.kind != TypeKind::Record || !bases_doubtful(s, Entity{given.a, given.d})) return false;
     const bool refers = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+    const Type member = vc.kind == TypeKind::MemberPointer ? (refers ? canonical_type(s, tc.a) : tc) : Type{};
+    if (member.kind == TypeKind::MemberPointer) {
+        // (A member of the base is one of the derived class: the class of the type converted to is the one whose base is taken.)
+        if (is_unresolved(s, member.b) || is_unresolved(s, vc.b) || canonical(s, member.b) == canonical(s, vc.b)) return false;
+        const Type derived = canonical_type(s, member.b);
+        const Type of = canonical_type(s, vc.b);
+        if (derived.kind != TypeKind::Record || of.kind != TypeKind::Record ||
+            base_distance(s, Entity{derived.a, derived.d}, Entity{of.a, of.d}, 0) <= 0)
+            return false;
+        *from = Entity{derived.a, derived.d};
+        *base = Entity{of.a, of.d};
+        u32 count = 0;
+        bool is_virtual = false;
+        return base_conversion_barred(s, *from, *base) || (base_subobjects(s, *base, *from, &count, &is_virtual) && is_virtual);
+    }
+    const Type given = vc.kind == TypeKind::Pointer ? canonical_type(s, vc.a) : vc;
+    if (vc.kind != TypeKind::MemberPointer && (given.kind != TypeKind::Record || !bases_doubtful(s, Entity{given.a, given.d}))) return false;
     const Type object = refers || (tc.kind == TypeKind::Pointer && vc.kind == TypeKind::Pointer) ? canonical_type(s, tc.a) : tc;
     if (object.kind != TypeKind::Record) return false;
     const bool same = object.a == given.a && object.d == given.d;
@@ -9530,8 +9545,9 @@ static void note_barred_bases(Sema* s, OverloadResult* chosen, QualType cls, con
         // (Most arguments are of no class, or of one whose bases are all told.)
         if (args[i].type == 0 || args[i].is_list || is_unresolved(s, args[i].type)) continue;
         Type given = canonical_type(s, args[i].type);
+        const bool member = given.kind == TypeKind::MemberPointer;
         if (given.kind == TypeKind::Pointer) given = canonical_type(s, given.a);
-        if (given.kind != TypeKind::Record || !bases_doubtful(s, Entity{given.a, given.d})) continue;
+        if (!member && (given.kind != TypeKind::Record || !bases_doubtful(s, Entity{given.a, given.d}))) continue;
         QualType param = copies ? type_reference(s, (canonical(s, cls) & ~kQualMask) | kQualConst, false) : 0;
         if (!copies) {
             const QualType type = decl_type(s, chosen->decl, chosen->inst);
@@ -9541,14 +9557,15 @@ static void note_barred_bases(Sema* s, OverloadResult* chosen, QualType cls, con
         }
         const Type pc = canonical_type(s, param);
         const Type object = pc.kind == TypeKind::Record ? pc : canonical_type(s, pc.a);
-        if (object.kind != TypeKind::Record) continue;
-        const bool own = type_record(s, object.a, object.d) == (canonical(s, cls) & ~kQualMask);
-        if ((copy_init || own) && base_distance(s, Entity{given.a, given.d}, Entity{object.a, object.d}, 0) <= 0) continue;
+        if (!member && object.kind != TypeKind::Record) continue;
+        const bool own = !member && type_record(s, object.a, object.d) == (canonical(s, cls) & ~kQualMask);
+        if (!member && (copy_init || own) && base_distance(s, Entity{given.a, given.d}, Entity{object.a, object.d}, 0) <= 0) continue;
         Entity from = {};
         Entity base = {};
         if (!base_given(s, args[i], param, false, &from, &base)) continue;
         chosen->base_from = from;
         chosen->base_to = base;
+        chosen->base_of_member = member;
     }
 }
 

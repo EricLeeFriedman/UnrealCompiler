@@ -114,6 +114,7 @@ enum : u8 {
     kDirHasVaOpt = 1 << 3,
     kDirBad = 1 << 4,        // malformed: a #define that does not parse, a conditional with no partner
     kDirAfterElse = 1 << 5,  // an #elif or #else after the #else of its conditional
+    kDirHoldsAfterElse = 1 << 6,  // such a line is in a conditional inside this branch, which is told even if it is skipped
 };
 
 // One directive of a file, found when the file is prepared.

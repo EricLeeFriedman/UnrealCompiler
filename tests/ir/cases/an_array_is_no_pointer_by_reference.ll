@@ -27,7 +27,7 @@ L0:
 define dso_local i32 @"?a4@@YAHXZ"() {
 L0:
   %v52 = alloca [1 x i8], align 1
-  %t0 = call i32 @"??$f@$$BY03D@N@@QEAAHAEAY03$$CBD@Z"(ptr %v52, ptr @.str.1)
+  %t0 = call i32 @"??$f@$$BY03D@N@@QEAAHAEAY03$$CBD@Z"(ptr %v52, ptr @.str.0)
   ret i32 %t0
 }
 
@@ -110,6 +110,4 @@ L0:
 $"??$g@$$BY07D@@YAHAEAY07$$CBD@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"abc\00", align 1
-
-@.str.1 = private unnamed_addr constant [4 x i8] c"abc\00", align 1
 

@@ -145,6 +145,43 @@ Slice<Str> cc_args_from_native(Arena* arena, Bytes args) {
 #endif
 }
 
+// A response file's text as UTF-8 without a byte order mark: MSBuild writes them in UTF-16 with one. A surrogate
+// without its other half becomes U+FFFD.
+static Str response_text(Arena* arena, Bytes bytes) {
+    Str text = {reinterpret_cast<const char*>(bytes.data), bytes.size};
+    if (text.len >= 3 && memcmp(text.data, "\xEF\xBB\xBF", 3) == 0) return after(text, 3);
+    if (text.len < 2 || memcmp(text.data, "\xFF\xFE", 2) != 0) return text;
+    const u64 units = bytes.size / 2;
+    char* out = push_array<char>(arena, units * 3);
+    u64 n = 0;
+    auto unit = [&](u64 i) { return static_cast<u32>(bytes.data[2 * i] | bytes.data[2 * i + 1] << 8); };
+    for (u64 i = 1; i < units; ++i) {
+        u32 c = unit(i);
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < units && unit(i + 1) >= 0xDC00 && unit(i + 1) < 0xE000) {
+            c = 0x10000 + ((c - 0xD800) << 10) + (unit(i + 1) - 0xDC00);
+            ++i;
+        } else if (c >= 0xD800 && c < 0xE000) {
+            c = 0xFFFD;
+        }
+        if (c < 0x80) {
+            out[n++] = static_cast<char>(c);
+        } else if (c < 0x800) {
+            out[n++] = static_cast<char>(0xC0 | c >> 6);
+            out[n++] = static_cast<char>(0x80 | (c & 0x3F));
+        } else if (c < 0x10000) {
+            out[n++] = static_cast<char>(0xE0 | c >> 12);
+            out[n++] = static_cast<char>(0x80 | (c >> 6 & 0x3F));
+            out[n++] = static_cast<char>(0x80 | (c & 0x3F));
+        } else {
+            out[n++] = static_cast<char>(0xF0 | c >> 18);
+            out[n++] = static_cast<char>(0x80 | (c >> 12 & 0x3F));
+            out[n++] = static_cast<char>(0x80 | (c >> 6 & 0x3F));
+            out[n++] = static_cast<char>(0x80 | (c & 0x3F));
+        }
+    }
+    return {out, n};
+}
+
 static bool expand_into(Arena* arena, Slice<Str> args, Array<Str>* out, Str* unreadable, u32 depth) {
     for (Str arg : args) {
         if (arg.len < 2 || arg.data[0] != '@') {
@@ -157,9 +194,7 @@ static bool expand_into(Arena* arena, Slice<Str> args, Array<Str>* out, Str* unr
             *unreadable = path;
             return false;
         }
-        Str text = {reinterpret_cast<const char*>(bytes.data), bytes.size};
-        if (text.len >= 3 && memcmp(text.data, "\xEF\xBB\xBF", 3) == 0) text = after(text, 3);
-        if (!expand_into(arena, cc_split(arena, text), out, unreadable, depth + 1)) return false;
+        if (!expand_into(arena, cc_split(arena, response_text(arena, bytes)), out, unreadable, depth + 1)) return false;
     }
     return true;
 }
@@ -211,12 +246,39 @@ static void cc_warning_flag(CcCompile* cc, Str flag) {
     cc->warnings_more = sema_apply_more_warning_flag(cc->warnings_more, flag);
 }
 
+// The object that /Fo<value> names for `source`, as clang-cl reads it: a value that ends in a separator is a
+// folder, where the object has the source's name; a name without an extension gets .obj.
+static Str object_path(Arena* arena, Str value, Str source) {
+    if (value.len == 0) return value;
+    u8 last = static_cast<u8>(value.data[value.len - 1]);
+    if (last == '/' || last == '\\') {
+        u64 name = source.len;
+        while (name && source.data[name - 1] != '/' && source.data[name - 1] != '\\' && source.data[name - 1] != ':') --name;
+        u64 end = source.len;
+        for (u64 i = source.len; i > name + 1; --i) {
+            if (source.data[i - 1] != '.') continue;
+            end = i - 1;
+            break;
+        }
+        Str stem = {source.data + name, end - name};
+        char* out = push_array<char>(arena, value.len + stem.len + 5);
+        memcpy(out, value.data, value.len);
+        memcpy(out + value.len, stem.data, stem.len);
+        memcpy(out + value.len + stem.len, ".obj", 5);
+        return {out, value.len + stem.len + 4};
+    }
+    for (u64 i = value.len; i && value.data[i - 1] != '/' && value.data[i - 1] != '\\'; --i)
+        if (value.data[i - 1] == '.') return value;
+    return join(arena, value, ".obj");
+}
+
 CcCompile cc_read(Arena* arena, Slice<Str> args) {
     CcCompile cc = {};
     cc.warnings = kWarnClangDefault;
     cc.warnings_more = kMoreClangDefault;
     bool compile_only = false;
     bool creates_pch = false;
+    bool uses_pch = false;
     Str pch = {};
     bool as_c = false;    // /TC: every source is C
     bool as_cpp = false;  // /TP: every source is C++
@@ -237,8 +299,13 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
         else if (is(a, "/Gw") || is(a, "-Gw")) cc.data_sections = true;
         else if (is(a, "/Gw-") || is(a, "-Gw-")) cc.data_sections = false;
         else if (starts_with(a, "/Fo") || starts_with(a, "-Fo")) cc.object = after(a, 3);
-        else if (starts_with(a, "/Yc") || starts_with(a, "-Yc")) creates_pch = true;
-        else if (starts_with(a, "/Fp") || starts_with(a, "-Fp")) pch = after(a, 3);
+        else if (starts_with(a, "/Yc") || starts_with(a, "-Yc")) {
+            creates_pch = true;
+            cc.pch_header = after(a, 3);
+        } else if (starts_with(a, "/Yu") || starts_with(a, "-Yu")) {
+            uses_pch = true;
+            if (!creates_pch) cc.pch_header = after(a, 3);
+        } else if (starts_with(a, "/Fp") || starts_with(a, "-Fp")) pch = after(a, 3);
         else if (starts_with(a, "/clang:-MF") || starts_with(a, "-clang:-MF")) cc.depfile = after(a, strlen("/clang:-MF"));
         else if (is(a, "/showIncludes") || is(a, "-showIncludes")) cc.show_includes = true;
         else if (is(a, "/E") || is(a, "-E") || is(a, "/EP") || is(a, "-EP") || is(a, "/P") || is(a, "-P") || is(a, "/Zs") ||
@@ -289,6 +356,11 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
             break;
         }
         if (taken) continue;
+        // (The name of a macro may be an argument of its own, as MSBuild writes it.)
+        if ((is(a, "/D") || is(a, "-D") || is(a, "/U") || is(a, "-U")) && i + 1 < flat.count) {
+            rest.push(join(arena, a, push_str(arena, flat[++i]).data));
+            continue;
+        }
         if ((is(a, "-Xclang") || is(a, "-vctoolsdir") || is(a, "-resource-dir")) && i + 1 < flat.count) {
             rest.push(a);
             rest.push(flat[++i]);
@@ -360,6 +432,8 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     cc.forced_includes = to_slice(forced);
     cc.rest = to_slice(rest);
 
+    if (sources == 1) cc.object = object_path(arena, cc.object, cc.source);
+
     // (The last of /TC and /TP counts, as for clang-cl; with neither, the file's extension.)
     bool c_file = ends_with_nocase(cc.source, ".c");
     cc.lang_c = as_c || (c_file && !as_cpp);
@@ -378,9 +452,10 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     else if (creates_pch && cc.lang_c) cc.not_ours = "creates a precompiled header of C";
     else if (creates_pch && pch.len == 0) cc.not_ours = "creates a precompiled header that /Fp does not name";
     else if (!compile_only) cc.not_ours = "does not stop at an object (/c)";
-    else if (!ends_with_nocase(cc.object, ".obj")) cc.not_ours = "writes no /Fo<file>.obj";
+    else if (!ends_with_nocase(cc.object, ".obj")) cc.not_ours = "names no .obj file with /Fo";
     else if (other) cc.not_ours = other;
     if (creates_pch) cc.pch = pch;
+    else if (uses_pch) cc.pch_used = pch;
     cc.function_sections = function_sections >= 0 ? function_sections != 0 : small_or_fast;
     return cc;
 }
@@ -499,11 +574,14 @@ static bool forced_include(Slice<Str> args, u64* i, Str* value) {
 bool cc_without_our_pchs(Arena* arena, Slice<Str> args, Slice<Str>* out) {
     bool any = false;
     bool creates_pch = false;
+    Str pch = {};
     for (u64 i = 0; i < args.count; ++i) {
         Str value = {};
         if (starts_with(args[i], "/Yc") || starts_with(args[i], "-Yc")) creates_pch = true;
+        else if (starts_with(args[i], "/Fp") || starts_with(args[i], "-Fp")) pch = after(args[i], 3);
         else if (forced_include(args, &i, &value) && !any) any = cc_pch_is_ours(arena, with_pch_suffix(arena, value));
     }
+    any |= !creates_pch && pch.len != 0 && cc_pch_is_ours(arena, pch);
     if (!any) return false;
     Array<Str> list = {};
     list.init(arena, static_cast<u32>(args.count) + 16);

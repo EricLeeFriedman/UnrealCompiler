@@ -228,7 +228,7 @@ L14:
   br label %L2
 L13:
   %t15 = call i32 @"?await_resume@Wait@n@@QEAAHXZ"(ptr %m6)
-  %t16 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t15)
+  %t16 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t15)
   %t17 = call i32 @"??__Ln@@YA?AUWait@0@AEAUBoth@0@@Z"(ptr %v146)
   store i32 %t17, ptr %m7, align 4
   %t18 = call zeroext i1 @"?await_ready@Wait@n@@QEAA_NXZ"(ptr %m7)
@@ -245,7 +245,7 @@ L17:
   br label %L2
 L16:
   %t21 = call i32 @"?await_resume@Wait@n@@QEAAHXZ"(ptr %m7)
-  %t22 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t21)
+  %t22 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t21)
   call void @llvm.memset.p0.i64(ptr align 4 %m8, i8 0, i64 4, i1 false)
   store i32 7, ptr %m8, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m10, ptr align 4 %m8, i64 4, i1 false)
@@ -266,7 +266,7 @@ L20:
   br label %L2
 L19:
   %t28 = call i32 @"?await_resume@Wait@n@@QEAAHXZ"(ptr %m9)
-  %t29 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t28)
+  %t29 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t28)
   call void @llvm.memset.p0.i64(ptr align 8 %m11, i8 0, i64 8, i1 false)
   store ptr %v147, ptr %m11, align 8
   %t30 = call zeroext i1 @"?await_ready@Next@@QEAA_NXZ"(ptr %m11)
@@ -400,7 +400,7 @@ L8:
 L7:
   call void @"?await_resume@suspend_never@std@@QEBAXXZ"(ptr %m3)
   %t4 = load i32, ptr %v149, align 4
-  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t4)
+  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t4)
   call void @"?return_void@promise_type@Number@@QEAAXXZ"(ptr %m1)
   br label %L1
 L1:
@@ -500,7 +500,7 @@ L8:
 L7:
   call void @"?await_resume@suspend_never@std@@QEBAXXZ"(ptr %m1)
   %t4 = load i32, ptr %v151, align 4
-  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.5, i32 %t4)
+  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t4)
   call void @"?return_void@promise_type@?$coroutine_traits@XH@std@@QEAAXXZ"(ptr %m0)
   br label %L1
 L1:
@@ -545,16 +545,16 @@ L1:
   %t1 = xor i1 %t0, true
   br i1 %t1, label %L2, label %L3
 L2:
-  %t2 = call i32 (ptr, ...) @"printf"(ptr @.str.6)
+  %t2 = call i32 (ptr, ...) @"printf"(ptr @.str.3)
   call void @"?resume@?$coroutine_handle@UPromise@@@std@@QEBAXXZ"(ptr %v154)
   br label %L1
 L3:
   %t3 = call i32 @"?g@@YAJH@Z"(i32 1)
   %t4 = call ptr @"?promise@?$coroutine_handle@UPromise@@@std@@QEBAAEAUPromise@@XZ"(ptr %v154)
   %t5 = load i32, ptr %t4, align 4
-  %t6 = call i32 (ptr, ...) @"printf"(ptr @.str.7, i32 %t5, i32 %t3)
+  %t6 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t5, i32 %t3)
   call void @"?v@@YAXH@Z"(i32 2)
-  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.8)
+  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.5)
   call void @"??1Task@@QEAA@XZ"(ptr %v154)
   ret i32 0
 }
@@ -762,7 +762,7 @@ L0:
   %t3 = load ptr, ptr %t2, align 8
   %t4 = call i64 @"?from_promise@?$coroutine_handle@UPromise@@@std@@SA?AU12@AEAUPromise@@@Z"(ptr %t3)
   store i64 %t4, ptr %t1, align 8
-  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.9)
+  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.6)
   %t6 = load ptr, ptr %this.addr, align 8
   ret ptr %t6
 }
@@ -773,7 +773,7 @@ define linkonce_odr dso_local void @"??1Given@Promise@@QEAA@XZ"(ptr %this) comda
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.10)
+  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.7)
   br label %L1
 L1:
   %t1 = load ptr, ptr %this.addr, align 8
@@ -833,7 +833,7 @@ define linkonce_odr dso_local void @"?return_void@promise_type@Number@@QEAAXXZ"(
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.11)
+  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.8)
   ret void
 }
 
@@ -870,7 +870,7 @@ define linkonce_odr dso_local void @"?return_void@promise_type@?$coroutine_trait
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.12)
+  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.9)
   ret void
 }
 
@@ -996,29 +996,23 @@ declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
 
-@.str.1 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
+@.str.1 = private unnamed_addr constant [5 x i8] c"g%d \00", align 1
 
-@.str.2 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
+@.str.2 = private unnamed_addr constant [5 x i8] c"v%d \00", align 1
 
-@.str.3 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
+@.str.3 = private unnamed_addr constant [3 x i8] c"| \00", align 1
 
-@.str.4 = private unnamed_addr constant [5 x i8] c"g%d \00", align 1
+@.str.4 = private unnamed_addr constant [8 x i8] c"%d %ld \00", align 1
 
-@.str.5 = private unnamed_addr constant [5 x i8] c"v%d \00", align 1
+@.str.5 = private unnamed_addr constant [2 x i8] c"\0A\00", align 1
 
-@.str.6 = private unnamed_addr constant [3 x i8] c"| \00", align 1
+@.str.6 = private unnamed_addr constant [6 x i8] c"Task \00", align 1
 
-@.str.7 = private unnamed_addr constant [8 x i8] c"%d %ld \00", align 1
+@.str.7 = private unnamed_addr constant [8 x i8] c"~Given \00", align 1
 
-@.str.8 = private unnamed_addr constant [2 x i8] c"\0A\00", align 1
+@.str.8 = private unnamed_addr constant [6 x i8] c"over \00", align 1
 
-@.str.9 = private unnamed_addr constant [6 x i8] c"Task \00", align 1
-
-@.str.10 = private unnamed_addr constant [8 x i8] c"~Given \00", align 1
-
-@.str.11 = private unnamed_addr constant [6 x i8] c"over \00", align 1
-
-@.str.12 = private unnamed_addr constant [6 x i8] c"void \00", align 1
+@.str.9 = private unnamed_addr constant [6 x i8] c"void \00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

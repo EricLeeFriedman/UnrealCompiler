@@ -174,15 +174,13 @@ L3:
 
 @.str.3 = private unnamed_addr constant [2 x i8] c"y\00", align 1
 
-@.str.4 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
-
 $"?ENSURE_Static@?1???R<lambda_1>@?1???R1?1??Check@Detector@@QEAAHXZ@QEBA@XZ@QEBA@XZ@4UFStaticEnsureRecord@@B" = comdat any
 
 @"?ENSURE_Static@?1???R<lambda_1>@?1???R1?1??Check@Detector@@QEAAHXZ@QEBA@XZ@QEBA@XZ@4UFStaticEnsureRecord@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, [8 x i8] }> <{ ptr @.str.0, ptr @.str.1, ptr @.str.2, [8 x i8] c"\12\00\00\00\00\00\00\00" }>, comdat, align 8
 
 $"?R@?1??Free@@YAHXZ@4UFStaticEnsureRecord@@B" = comdat any
 
-@"?R@?1??Free@@YAHXZ@4UFStaticEnsureRecord@@B" = linkonce_odr dso_local constant <{ [8 x i8], ptr, ptr, [8 x i8] }> <{ [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @.str.3, ptr @.str.4, [8 x i8] c"\16\00\00\00\01\00\00\00" }>, comdat, align 8
+@"?R@?1??Free@@YAHXZ@4UFStaticEnsureRecord@@B" = linkonce_odr dso_local constant <{ [8 x i8], ptr, ptr, [8 x i8] }> <{ [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @.str.3, ptr @.str.2, [8 x i8] c"\16\00\00\00\01\00\00\00" }>, comdat, align 8
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

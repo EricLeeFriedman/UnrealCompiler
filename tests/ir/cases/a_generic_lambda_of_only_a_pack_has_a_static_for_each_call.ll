@@ -198,7 +198,7 @@ L0:
   %t14 = load i32, ptr %v28, align 4
   %t15 = load i32, ptr %v27, align 4
   %t16 = load i32, ptr %v26, align 4
-  %t17 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t16, i32 %t15, i32 %t14, i32 %t13)
+  %t17 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t16, i32 %t15, i32 %t14, i32 %t13)
   %t18 = call i32 @"lambda.11"(ptr @"?w@@3V<lambda_1>@0@A", i32 1, i32 2)
   store i32 %t18, ptr %v26, align 4
   %t19 = call i32 @"lambda.12"(ptr @"?w@@3V<lambda_1>@0@A", i32 1)
@@ -211,15 +211,11 @@ L0:
   %t23 = load i32, ptr %v28, align 4
   %t24 = load i32, ptr %v27, align 4
   %t25 = load i32, ptr %v26, align 4
-  %t26 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t25, i32 %t24, i32 %t23, i32 %t22)
+  %t26 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t25, i32 %t24, i32 %t23, i32 %t22)
   ret i32 0
 }
 
 @.str.0 = private unnamed_addr constant [13 x i8] c"%d %d %d %d\0A\00", align 1
-
-@.str.1 = private unnamed_addr constant [13 x i8] c"%d %d %d %d\0A\00", align 1
-
-@.str.2 = private unnamed_addr constant [13 x i8] c"%d %d %d %d\0A\00", align 1
 
 @"?m@S@@2V<lambda_1>@01@B" = linkonce_odr dso_local constant [1 x i8] zeroinitializer, comdat, align 1
 

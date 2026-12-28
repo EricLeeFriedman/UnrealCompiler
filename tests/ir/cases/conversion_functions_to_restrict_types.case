@@ -1,0 +1,30 @@
+typedef enum : unsigned { A = 1, B = 2, C = 4 } E;
+constexpr E operator|(E l, E r) noexcept { return (E)((unsigned)l | (unsigned)r); }
+constexpr E operator&(E l, E r) noexcept { return (E)((unsigned)l & (unsigned)r); }
+constexpr E operator~(E l) noexcept { return (E)(~(unsigned)l); }
+E& operator|=(E& l, E r) noexcept { l = l | r; return l; }
+struct N {
+    E type;
+    N(E t) : type(t) {}
+    N(unsigned t) : type((E)t) {}
+    operator E& __restrict() noexcept { return type; }
+    operator E const& __restrict() const noexcept { return type; }
+};
+struct D { N m_type; };
+struct P { int* p; operator int* __restrict() const { return p; } };
+bool has(D const* d, E f) { return (d->m_type & f) != 0u; }
+bool all(D const* d) { return (d->m_type & (A | B)) == (A | B); }
+E with(D* d, E f) { f |= d->m_type; return f | d->m_type; }
+void number(D* d, unsigned f) { f |= d->m_type; d->m_type = f; }
+E& add(D* d) { d->m_type |= B; d->m_type = (d->m_type & ~A) | C; return d->m_type; }
+int run() {
+    D d{A};
+    int n = has(&d, A) + has(&d, B) * 2 + all(&d) * 4 + with(&d, C) * 8;
+    number(&d, 2);
+    n = n * 3 + all(&d);
+    add(&d) |= A;
+    int five = 5;
+    P p{&five};
+    *p += 2;
+    return n * 100 + d.m_type * 10 + *p;
+}

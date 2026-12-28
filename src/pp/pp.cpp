@@ -1575,6 +1575,9 @@ void skip_group(Pp* pp, PpContext* c, u32 index) {
             return;
         }
         const Directive& d = directives[next];
+        for (u32 i = index + 1; (directives[index].flags & kDirHoldsAfterElse) && i < next; ++i) {
+            if (directives[i].flags & kDirAfterElse) pp_error(pp, c->loc_base + c->file->tokens[directives[i].hash_tok].loc, "#elif or #else after #else");
+        }
         check_extra_tokens(pp, c, d);
         c->dir = next + 1;
         c->tok = d.end_tok;
@@ -1762,6 +1765,7 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
             return false;
         case Dir::Undef:
             if (d.flags & kDirBad) pp_error(pp, loc, "macro name missing");
+            else if (d.name == kPpName_defined) pp_error(pp, loc, "'defined' cannot be used as a macro name");
             else if (d.name < pp->macro_of.count) pp->macro_of.data[d.name] = 0;
             return false;
         case Dir::Ifdef:

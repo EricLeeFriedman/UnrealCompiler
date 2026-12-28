@@ -913,7 +913,7 @@ L0:
   %t3 = shl i64 1, %t2
   store i64 %t3, ptr %v137, align 8
   store float 0x3FF8000000000000, ptr %v139, align 4
-  store ptr @.str.1, ptr %v140, align 8
+  store ptr @.str.0, ptr %v140, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v141, i8 0, i64 8, i1 false)
   store i32 1, ptr %v141, align 4
   %t4 = getelementptr inbounds i8, ptr %v141, i64 4
@@ -1364,7 +1364,7 @@ L0:
   %t3 = shl i64 1, %t2
   store i64 %t3, ptr %v175, align 8
   store float 0x3FF8000000000000, ptr %v177, align 4
-  store ptr @.str.2, ptr %v178, align 8
+  store ptr @.str.0, ptr %v178, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v179, i8 0, i64 8, i1 false)
   store i32 1, ptr %v179, align 4
   %t4 = getelementptr inbounds i8, ptr %v179, i64 4
@@ -1758,7 +1758,7 @@ L0:
   %t3 = shl i64 1, %t2
   store i64 %t3, ptr %v210, align 8
   store float 0x3FF8000000000000, ptr %v212, align 4
-  store ptr @.str.3, ptr %v213, align 8
+  store ptr @.str.0, ptr %v213, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v214, i8 0, i64 8, i1 false)
   store i32 1, ptr %v214, align 4
   %t4 = getelementptr inbounds i8, ptr %v214, i64 4
@@ -2174,7 +2174,7 @@ L0:
   %t3 = shl i64 1, %t2
   store i64 %t3, ptr %v243, align 8
   store float 0x3FF8000000000000, ptr %v245, align 4
-  store ptr @.str.4, ptr %v246, align 8
+  store ptr @.str.0, ptr %v246, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v247, i8 0, i64 8, i1 false)
   store i32 1, ptr %v247, align 4
   %t4 = getelementptr inbounds i8, ptr %v247, i64 4
@@ -2642,7 +2642,7 @@ L0:
   store i64 %t3, ptr %v289, align 8
   store double 0x4004000000000000, ptr %v290, align 8
   store float 0x3FF8000000000000, ptr %v291, align 4
-  store ptr @.str.5, ptr %v292, align 8
+  store ptr @.str.0, ptr %v292, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v293, i8 0, i64 8, i1 false)
   store i32 1, ptr %v293, align 4
   %t4 = getelementptr inbounds i8, ptr %v293, i64 4
@@ -2881,7 +2881,7 @@ L0:
   %t3 = shl i64 1, %t2
   store i64 %t3, ptr %v335, align 8
   store float 0x3FF8000000000000, ptr %v337, align 4
-  store ptr @.str.6, ptr %v338, align 8
+  store ptr @.str.0, ptr %v338, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v339, i8 0, i64 8, i1 false)
   store i32 1, ptr %v339, align 4
   %t4 = getelementptr inbounds i8, ptr %v339, i64 4
@@ -3067,18 +3067,6 @@ declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 declare dso_local noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64)
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.1 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.2 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.3 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.4 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.5 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.6 = private unnamed_addr constant [2 x i8] c"x\00", align 1
 
 @"static.203.0" = internal global [4 x i8] zeroinitializer, align 4
 

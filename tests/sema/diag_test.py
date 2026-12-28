@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs `jcc-frontend --check` on each tests/sema/diag_cases/*.cpp, *.cxx or *.c (a case that declares a constructor is .cxx: the plain-data lint reads .cpp as our code) and compares the lines it reports
 with the lines the case marks `// error`: every marked line gets one error, no other line does.
-A case with no marked line is valid code (it must get none). A first line "// flags: <options>" gives the frontend those too,
+A case with no marked line is valid code (it must get none). A first line "// flags: <options>" gives the frontend those too (--ir --check-sources: what jcc.exe checks once the module is made),
 and with a "-W" among them the warnings count as well."""
 import os
 import re

@@ -1,0 +1,22 @@
+// The AES builtins that do two blocks at once, which clang's <vaesintrin.h> uses (7-Zip's AesOpt.c), called where the
+// machine has them.
+typedef long long v4di __attribute__((__vector_size__(32)));
+__attribute__((target("vaes"))) static __declspec(noinline) void rounds(v4di* x) {
+  x[0] = __builtin_ia32_aesenc256(x[0], x[1]);
+  x[0] = __builtin_ia32_aesenclast256(x[0], x[1]);
+  x[0] = __builtin_ia32_aesdec256(x[0], x[1]);
+  x[0] = __builtin_ia32_aesdeclast256(x[0], x[1]);
+}
+static bool has_vaes() {
+  unsigned a = 7, b = 0, c = 0, d = 0;
+  __asm__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+  return (c >> 9 & 1) != 0 && (b >> 5 & 1) != 0;
+}
+int run() {
+  v4di x[2] = {{1, 2, 1, 2}, {3, 4, 3, 4}};
+  if (has_vaes()) {
+    rounds(x);
+    if (x[0][0] != x[0][2] || x[0][1] != x[0][3] || x[0][0] == 1) return 1;
+  }
+  return 7;
+}

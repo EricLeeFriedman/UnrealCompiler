@@ -34,7 +34,7 @@ L6:
   %t11 = phi i32 [ 1, %L4 ], [ 0, %L5 ]
   %t12 = sext i32 2 to i64
   %t13 = mul i64 %t12, 2
-  %t14 = getelementptr inbounds i8, ptr @.str.2, i64 %t13
+  %t14 = getelementptr inbounds i8, ptr @.str.1, i64 %t13
   %t15 = load i16, ptr %t14, align 2
   %t16 = zext i16 %t15 to i32
   %t17 = add nsw i32 %t11, %t16
@@ -42,7 +42,7 @@ L6:
   %t19 = mul nsw i32 %t18, 1000
   %t20 = add nsw i32 %t17, %t19
   %t21 = sext i32 1 to i64
-  %t22 = getelementptr inbounds i8, ptr @.str.3, i64 %t21
+  %t22 = getelementptr inbounds i8, ptr @.str.2, i64 %t21
   %t23 = load i8, ptr %t22, align 1
   %t24 = sext i8 %t23 to i32
   %t25 = mul nsw i32 %t24, 10000
@@ -82,7 +82,7 @@ L0:
   %v24 = alloca i32, align 4
   %v25 = alloca ptr, align 8
   store i32 0, ptr %v24, align 4
-  store ptr @.str.4, ptr %v25, align 8
+  store ptr @.str.3, ptr %v25, align 8
   br label %L1
 L1:
   %t0 = load ptr, ptr %v25, align 8
@@ -289,17 +289,15 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @.str.0 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
 
-@.str.1 = private unnamed_addr constant [9 x i8] c"main.cpp\00", align 1
+@.str.1 = private unnamed_addr constant [9 x i16] [i16 71, i16 69, i16 78, i16 95, i16 83, i16 82, i16 71, i16 66, i16 0], align 2
 
-@.str.2 = private unnamed_addr constant [9 x i16] [i16 71, i16 69, i16 78, i16 95, i16 83, i16 82, i16 71, i16 66, i16 0], align 2
+@.str.2 = private unnamed_addr constant [6 x i8] c"hello\00", align 1
 
-@.str.3 = private unnamed_addr constant [6 x i8] c"hello\00", align 1
-
-@.str.4 = private unnamed_addr constant [5 x i8] c"ABCD\00", align 1
+@.str.3 = private unnamed_addr constant [5 x i8] c"ABCD\00", align 1
 
 $"?File@Info@@2QEBDEB" = comdat any
 
-@"?File@Info@@2QEBDEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @.str.1 }>, comdat, align 8
+@"?File@Info@@2QEBDEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @.str.0 }>, comdat, align 8
 
 @"static.73.0" = internal global [4 x i8] zeroinitializer, align 4
 

@@ -293,9 +293,9 @@ define dso_local i32 @"t10"() {
 L0:
   %v36 = alloca [2 x [3 x i8]], align 1
   call void @llvm.memset.p0.i64(ptr align 1 %v36, i8 0, i64 6, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v36, ptr align 1 @.str.4, i64 3, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v36, ptr align 1 @.str.1, i64 3, i1 false)
   %t0 = getelementptr inbounds i8, ptr %v36, i64 3
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t0, ptr align 1 @.str.5, i64 3, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t0, ptr align 1 @.str.2, i64 3, i1 false)
   %t1 = sext i32 10 to i64
   %t2 = mul i64 6, %t1
   %t3 = sext i32 1 to i64
@@ -572,10 +572,6 @@ L30:
 @.str.2 = private unnamed_addr constant [3 x i8] c"cd\00", align 1
 
 @.str.3 = private unnamed_addr constant [3 x i8] c"ef\00", align 1
-
-@.str.4 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.5 = private unnamed_addr constant [3 x i8] c"cd\00", align 1
 
 @"static.24.0" = internal global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\00\00\00\00\00\00\00\00", align 4
 

@@ -85,7 +85,7 @@ L1:
   store i32 %t8, ptr %v101, align 4
   br label %L2
 L2:
-  %t9 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m4, ptr @.str.2)
+  %t9 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m4, ptr @.str.1)
   %t10 = load i64, ptr %m4, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m5, ptr align 8 %v100, i64 8, i1 false)
   %t11 = load i64, ptr %m5, align 8
@@ -107,7 +107,7 @@ L3:
   store i32 %t20, ptr %v101, align 4
   br label %L4
 L4:
-  %t21 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m11, ptr @.str.3)
+  %t21 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m11, ptr @.str.2)
   %t22 = load i64, ptr %m11, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m12, ptr align 8 %v100, i64 8, i1 false)
   %t23 = load i64, ptr %m12, align 8
@@ -129,7 +129,7 @@ L5:
   store i32 %t32, ptr %v101, align 4
   br label %L6
 L6:
-  %t33 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m18, ptr @.str.4)
+  %t33 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m18, ptr @.str.0)
   %t34 = load i64, ptr %m18, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m19, ptr align 8 %v100, i64 8, i1 false)
   %t35 = load i64, ptr %m19, align 8
@@ -151,7 +151,7 @@ L7:
   store i32 %t44, ptr %v101, align 4
   br label %L8
 L8:
-  %t45 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m25, ptr @.str.5)
+  %t45 = call ptr @"??0?$BasicView@D@@QEAA@PEBD@Z"(ptr %m25, ptr @.str.3)
   %t46 = load i64, ptr %m25, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m26, ptr align 8 %v100, i64 8, i1 false)
   %t47 = load i64, ptr %m26, align 8
@@ -348,13 +348,9 @@ $"??8std@@YA_NUstrong_ordering@0@H@Z" = comdat any
 
 @.str.1 = private unnamed_addr constant [4 x i8] c"abd\00", align 1
 
-@.str.2 = private unnamed_addr constant [4 x i8] c"abd\00", align 1
+@.str.2 = private unnamed_addr constant [4 x i8] c"abb\00", align 1
 
-@.str.3 = private unnamed_addr constant [4 x i8] c"abb\00", align 1
-
-@.str.4 = private unnamed_addr constant [4 x i8] c"abc\00", align 1
-
-@.str.5 = private unnamed_addr constant [4 x i8] c"abz\00", align 1
+@.str.3 = private unnamed_addr constant [4 x i8] c"abz\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

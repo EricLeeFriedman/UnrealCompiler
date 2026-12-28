@@ -358,19 +358,7 @@ L0:
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"one\00", align 1
 
-@.str.1 = private unnamed_addr constant [4 x i8] c"one\00", align 1
-
-@.str.2 = private unnamed_addr constant [4 x i8] c"one\00", align 1
-
-@.str.3 = private unnamed_addr constant [4 x i8] c"one\00", align 1
-
-@.str.4 = private unnamed_addr constant [4 x i8] c"two\00", align 1
-
-@.str.5 = private unnamed_addr constant [4 x i8] c"two\00", align 1
-
-@.str.6 = private unnamed_addr constant [4 x i8] c"one\00", align 1
-
-@.str.7 = private unnamed_addr constant [4 x i8] c"one\00", align 1
+@.str.1 = private unnamed_addr constant [4 x i8] c"two\00", align 1
 
 @"?known@@3HB" = internal constant [4 x i8] c"M\00\00\00", align 4
 
@@ -388,17 +376,17 @@ L0:
 
 @"static.110.1" = internal constant <{ ptr, ptr, [8 x i8] }> <{ ptr getelementptr inbounds (i8, ptr @"?constants@@3QBUD@@B", i64 24), ptr getelementptr inbounds (i8, ptr @"?constants@@3QBUD@@B", i64 20), [8 x i8] c"\01\00\00\00\00\00\00\00" }>, align 8
 
-@"?a@n3@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.1 }>, align 8
+@"?a@n3@@3QEBDEB" = internal constant <{ ptr }> <{ ptr @.str.0 }>, align 8
 
 @"?c@n3@@3QEBHEB" = internal constant [8 x i8] c"\00\00\00\00\00\00\00\00", align 8
 
 $"?text@?$Of@D@n3@@2QEBDEB" = comdat any
 
-@"?text@?$Of@D@n3@@2QEBDEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @.str.5 }>, comdat, align 8
+@"?text@?$Of@D@n3@@2QEBDEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @.str.1 }>, comdat, align 8
 
 $"?text@?$Of@H@n3@@2QEBDEB" = comdat any
 
-@"?text@?$Of@H@n3@@2QEBDEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @.str.7 }>, comdat, align 8
+@"?text@?$Of@H@n3@@2QEBDEB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @.str.0 }>, comdat, align 8
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

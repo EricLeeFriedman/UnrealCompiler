@@ -2580,12 +2580,16 @@ void check_logical_constant(BugWalk* w, const Node& n) {
     if (plain || (value.bits != 0 && value.bits != 1)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::LogicalOfConstant);
 }
 
+}  // namespace
+
 // Whether member `field` is a bit-field with no name, not an unnamed union or class.
 bool unnamed_bitfield(Sema* s, u32 field) {
     if (s->p->decls.data[field].name != 0) return false;
     const QualType type = decl_type(s, field, 0);
     return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind != TypeKind::Record;
 }
+
+namespace {
 
 // "B x = {8};" and "B x = {.b = 8};": the constants a list puts into bit-fields.
 static void check_listed_bitfields(BugWalk* w, u32 list, QualType type, u32 depth) {

@@ -1,0 +1,558 @@
+// A member read through a reference to a base class, where the derived class has a member of the same name, in constants.
+namespace n2 {
+struct A {
+    int v;
+    constexpr int f() const { return 1; }
+    constexpr int h() const { return v; }
+};
+struct B : A {
+    int v;
+    constexpr int f() const { return 2; }
+    constexpr int h() const { return v; }
+};
+constexpr int g(const A& a) { return a.v * 1000 + a.f() * 100 + a.h() * 10; }
+constexpr B b{{2}, 3};
+constexpr int r = g(b);
+}  // namespace n2
+namespace n3 {
+struct A {
+    int v;
+    constexpr operator int() const { return 1; }
+    constexpr int operator[](int i) const { return i; }
+    constexpr int operator()(int i) const { return i; }
+    constexpr int operator+(int i) const { return i; }
+    constexpr int operator-() const { return 1; }
+};
+struct B : A {
+    int v;
+    constexpr operator int() const { return 2; }
+    constexpr int operator[](int i) const { return i + 1; }
+    constexpr int operator()(int i) const { return i + 1; }
+    constexpr int operator+(int i) const { return i + 1; }
+    constexpr int operator-() const { return 2; }
+};
+constexpr int g(const A& a) { return a[1] * 10000 + a(1) * 1000 + (a + 1) * 100 + (-a) * 10 + int(a); }
+constexpr B b{{2}, 3};
+constexpr int r = g(b);
+}  // namespace n3
+namespace n4 {
+struct A {
+    int v;
+};
+struct B : A {
+    int v;
+};
+constexpr int g(A a) { return a.v; }
+constexpr B b{{2}, 3};
+constexpr int f() {
+    A a = b;
+    A c(b);
+    A d{b};
+    d = b;
+    return a.v * 1000 + c.v * 100 + d.v * 10 + g(b);
+}
+constexpr int r = f();
+}  // namespace n4
+namespace n6 {
+struct A {
+    int v[2];
+    struct {
+        int q;
+    } i;
+};
+struct B : A {
+    int v[2];
+    struct {
+        int q;
+    } i;
+};
+constexpr int g(const A& a) {
+    int s = 0;
+    for (int x : a.v) s = s * 10 + x;
+    return s * 10 + a.i.q;
+}
+constexpr B b{{{1, 2}, {5}}, {3, 4}, {6}};
+constexpr int r = g(b) * 1000 + b.v[0] * 10 + b.i.q;
+}  // namespace n6
+namespace n7 {
+struct A {
+    int v;
+};
+struct B : A {
+    int v;
+};
+struct C : B {
+    int v;
+};
+constexpr int f() {
+    C c{};
+    c.v = 3;
+    c.B::v = 2;
+    c.A::v = 1;
+    B& b = c;
+    A& a = b;
+    a.v += 5;
+    b.v += 6;
+    return c.A::v * 10000 + c.B::v * 100 + c.v * 10 + a.v;
+}
+constexpr int r = f();
+}  // namespace n7
+namespace n8 {
+struct A {
+    int v = 1;
+};
+struct B : A {
+    int v = 2;
+    constexpr int f() {
+        A& a = *this;
+        return a.v * 10 + v + static_cast<A*>(this)->v * 100;
+    }
+};
+constexpr int r = B().f();
+}  // namespace n8
+namespace n9 {
+struct A {
+    int v = 1;
+    constexpr A& self() { return *this; }
+};
+struct B : A {
+    int v = 2;
+};
+constexpr int f() {
+    B b;
+    return b.self().v * 10 + (true ? static_cast<A&>(b) : static_cast<A&>(b)).v;
+}
+constexpr int r = f();
+}  // namespace n9
+namespace n10 {
+struct A {
+    int v = 1;
+};
+struct B : A {
+    int v = 2;
+};
+struct H {
+    A& a;
+    const A* p;
+};
+constexpr int f() {
+    B b;
+    H h{b, &b};
+    auto& [x] = h.a;
+    return h.a.v * 100 + h.p->v * 10 + x;
+}
+constexpr int r = f();
+}  // namespace n10
+namespace n11 {
+struct A {
+    int v = 1;
+};
+struct B : A {
+    int v = 2;
+};
+constexpr int f() {
+    B b;
+    auto l = [&a = static_cast<A&>(b)] { return a.v; };
+    auto m = [](const A& a) { return a.v; };
+    auto n = [](auto& a) { return a.v; };
+    return l() * 100 + m(b) * 10 + n(b);
+}
+constexpr int r = f();
+}  // namespace n11
+namespace n12 {
+struct A {
+    int v = 1;
+};
+struct B : A {
+    int v = 2;
+};
+constexpr int f() {
+    B b[2];
+    const A* p = &b[1];
+    const A& q = b[1];
+    int A::*m = &A::v;
+    int B::*n = &B::v;
+    return p->v * 1000 + q.v * 100 + b[0].*m * 10 + b[0].*n;
+}
+constexpr int r = f();
+}  // namespace n12
+namespace n13 {
+template <class T>
+struct A {
+    T v = 1;
+};
+struct B : A<int>, A<char> {
+    int v = 2;
+};
+constexpr int f() {
+    B b;
+    A<char>& c = b;
+    c.v = 7;
+    b.A<int>::v = 5;
+    return static_cast<A<int>&>(b).v * 100 + static_cast<A<char>&>(b).v * 10 + b.v;
+}
+constexpr int r = f();
+}  // namespace n13
+namespace n14 {
+struct A {
+    constexpr explicit operator bool() const { return true; }
+    constexpr operator int() const { return 1; }
+};
+struct B : A {
+    constexpr explicit operator bool() const { return false; }
+    constexpr operator int() const { return 2; }
+};
+constexpr int g(const A& a) {
+    int n = a;
+    int s = 0;
+    if (a) s = 1;
+    s = s * 10 + (a ? 1 : 0);
+    s = s * 10 + !a;
+    s = s * 10 + (a + 1);
+    switch (a) {
+        case 1:
+            s = s * 10 + 1;
+            break;
+        case 2:
+            s = s * 10 + 2;
+    }
+    return s * 10 + n;
+}
+constexpr B b;
+constexpr int r = g(b);
+}  // namespace n14
+namespace n15 {
+struct A {
+    int n = 1;
+    constexpr A& operator++() {
+        n += 1;
+        return *this;
+    }
+    constexpr A& operator+=(int i) {
+        n += i;
+        return *this;
+    }
+    constexpr bool operator==(const A& o) const { return n == o.n; }
+    constexpr const int* begin() const { return &n; }
+    constexpr const int* end() const { return &n + 1; }
+    constexpr const A* operator->() const { return this; }
+    constexpr const int& operator*() const { return n; }
+};
+struct B : A {
+    int n = 5;
+    constexpr B& operator++() {
+        n += 10;
+        return *this;
+    }
+    constexpr B& operator+=(int i) {
+        n += 10 * i;
+        return *this;
+    }
+    constexpr bool operator==(const B& o) const { return false; }
+    constexpr const int* begin() const { return &n; }
+    constexpr const int* end() const { return &n + 1; }
+    constexpr const B* operator->() const { return this; }
+    constexpr const int& operator*() const { return n; }
+};
+constexpr int g(A& a) {
+    ++a;
+    a += 2;
+    int s = a == a;
+    for (int x : a) s = s * 10 + x;
+    s = s * 10 + a->n;
+    return s * 10 + *a;
+}
+constexpr int f() {
+    B b;
+    return g(b) * 100 + b.n;
+}
+constexpr int r = f();
+}  // namespace n15
+namespace n16 {
+struct A {
+    int v = 1;
+    constexpr int f() { return v; }
+};
+struct B : A {
+    int v = 2;
+    constexpr int f() { return v; }
+    using P = int (B::*)();
+};
+constexpr int f() {
+    B b;
+    int (A::*p)() = &A::f;
+    int (B::*q)() = &B::f;
+    int A::*m = &A::v;
+    int B::*n = &A::v;
+    A& a = b;
+    return (b.*p)() * 10000 + (b.*q)() * 1000 + b.*m * 100 + b.*n * 10 + a.*m;
+}
+constexpr int r = f();
+}  // namespace n16
+namespace n17 {
+struct A {
+    int x = 1, y = 2;
+};
+struct B : A {};
+struct C {
+    int x = 3;
+};
+struct D : B, C {
+    int y = 4;
+};
+constexpr int f() {
+    D d;
+    C& c = d;
+    B& b = d;
+    A& a = b;
+    auto [p, q] = a;
+    return c.x * 100000 + b.x * 10000 + b.y * 1000 + a.y * 100 + d.y * 10 + p + q;
+}
+constexpr int r = f();
+}  // namespace n17
+namespace n18 {
+struct A {
+    int v = 1;
+    static constexpr int k = 3;
+    enum { e = 5 };
+};
+struct B : A {
+    int v = 2;
+    static constexpr int k = 4;
+    enum { e = 6 };
+};
+constexpr int f(const A& a) { return a.k * 10 + a.e; }
+constexpr B b;
+constexpr int r = f(b);
+}  // namespace n18
+namespace n19 {
+struct A {
+    int v = 1;
+    constexpr operator int() const { return v; }
+};
+struct B : A {
+    int v = 2;
+    constexpr operator int() const { return v; }
+};
+constexpr int h(int i) { return i; }
+constexpr long k(long i, A a) { return i * 10 + a.v; }
+struct S {
+    int n;
+    constexpr S(int n) : n(n) {}
+};
+constexpr int f() {
+    B b;
+    A& a = b;
+    auto c = a;
+    auto& d = static_cast<A&>(b);
+    auto l = [a] { return a.v; };
+    auto m = [&a] { return a.v; };
+    S s(a);
+    S t = S(d);
+    return c.v * 10000000 + d.v * 1000000 + h(a) * 100000 + k(a, a) * 1000 + l() * 100 + m() * 10 + s.n * t.n;
+}
+constexpr int r = f();
+}  // namespace n19
+namespace n20 {
+struct A {
+    int v = 1;
+    constexpr operator int() const { return v; }
+};
+struct B : A {
+    int v = 2;
+    constexpr operator int() const { return v; }
+};
+struct Ag {
+    int x;
+    A a;
+    A& r;
+};
+constexpr int f() {
+    B b;
+    A& a = b;
+    Ag g{a, a, a};
+    int arr[2] = {a, b};
+    int arr2[4] = {1, 2, 3, 4};
+    return g.x * 100000 + g.a.v * 10000 + g.r.v * 1000 + arr[0] * 100 + arr[1] * 10 + arr2[a];
+}
+constexpr int r = f();
+}  // namespace n20
+namespace n21 {
+struct A {
+    int v = 1;
+    constexpr operator int() const { return v; }
+};
+struct B : A {
+    int v = 2;
+    constexpr operator int() const { return v; }
+};
+constexpr int g(const A& a) { return a; }
+constexpr bool k(const A& a) { return a == 1 && a < 2 && (a ? true : false); }
+constexpr A mk(const A& a) { return a; }
+constexpr const A& id(const A& a) { return a; }
+constexpr int f() {
+    B b;
+    return g(b) * 1000 + k(b) * 100 + mk(b).v * 10 + id(b).v;
+}
+constexpr int r = f();
+}  // namespace n21
+namespace n22 {
+struct A {
+    int v = 1;
+};
+struct B : A {
+    int v = 2;
+};
+struct S {
+    int n;
+    constexpr S(const A&) : n(1) {}
+    constexpr S(const B&) : n(2) {}
+};
+constexpr int o(const A&) { return 1; }
+constexpr int o(const B&) { return 2; }
+constexpr int q(S s) { return s.n; }
+constexpr int f() {
+    B b;
+    A& a = b;
+    S s(a);
+    S t{a};
+    S u = a;
+    return s.n * 100000 + t.n * 10000 + u.n * 1000 + o(a) * 100 + q(a) * 10 + S(a).n;
+}
+constexpr int r = f();
+}  // namespace n22
+namespace n23 {
+struct A {
+    int v = 1;
+};
+struct B : A {
+    int v = 2;
+};
+constexpr int operator+(const A&, int) { return 1; }
+constexpr int operator+(const B&, int) { return 2; }
+constexpr int operator-(const A&) { return 1; }
+constexpr int operator-(const B&) { return 2; }
+constexpr bool operator==(const A&, const A&) { return true; }
+constexpr bool operator==(const B&, const B&) { return false; }
+constexpr int f() {
+    B b;
+    A& a = b;
+    return (a + 1) * 100 + (-a) * 10 + (a == a);
+}
+constexpr int r = f();
+}  // namespace n23
+namespace n24 {
+struct A {
+    int v = 1;
+};
+struct B : A {
+    int v = 2;
+};
+struct S {
+    int n;
+    constexpr S(const A&) : n(1) {}
+    constexpr S(const B&) : n(2) {}
+};
+struct M {
+    S s;
+    constexpr M(A& a) : s(a) {}
+};
+struct N : S {
+    constexpr N(A& a) : S(a) {}
+};
+struct D {
+    int n;
+    constexpr D(const A&, int) : n(1) {}
+    constexpr D(const B&, int) : n(2) {}
+    constexpr D(A& a) : D(a, 1) {}
+};
+template <class T>
+constexpr int k(const T&) {
+    return sizeof(T);
+}
+constexpr int f() {
+    B b;
+    A& a = b;
+    return M(a).s.n * 1000 + N(a).n * 100 + D(a).n * 10 + k(a);
+}
+constexpr int r = f();
+}  // namespace n24
+namespace n25 {
+struct A {
+    int v = 1;
+};
+struct B : A {
+    int v = 2;
+};
+template <class T>
+struct W {
+    int n;
+    constexpr W(const T&) : n(sizeof(T)) {}
+};
+constexpr int f() {
+    B b;
+    A& a = b;
+    W w(a);
+    W x{a};
+    auto y = W(a);
+    return w.n * 100 + x.n * 10 + y.n;
+}
+constexpr int r = f();
+}  // namespace n25
+namespace n26 {
+struct A {
+    int v = 1;
+};
+struct B : A {
+    int v = 2;
+};
+struct S {
+    int n;
+    constexpr S(const A&) : n(1) {}
+    constexpr S(const B&) : n(2) {}
+};
+struct T {
+    int n;
+    constexpr T(S s, int k) : n(s.n * k) {}
+};
+struct U {
+    S s;
+    int k;
+};
+constexpr S mk(const A& a) { return a; }
+constexpr int operator%(S s, int k) { return s.n * k; }
+template <class X>
+constexpr int g(X&& x) {
+    S s(static_cast<X&&>(x));
+    return s.n;
+}
+template <class... X>
+constexpr int h(X&&... x) {
+    S s[] = {S(x)...};
+    int r = 0;
+    for (auto& y : s) r = r * 10 + y.n;
+    return r;
+}
+constexpr int f() {
+    B b;
+    A& a = b;
+    T t(a, 3);
+    U u{a, 4};
+    S arr[2] = {a, b};
+    return t.n * 100000 + u.s.n * 10000 + arr[0].n * 1000 + arr[1].n * 100 + mk(b).n * 10 + a % 3;
+}
+constexpr int f2() {
+    B b;
+    A& a = b;
+    return g(a) * 1000 + g(b) * 100 + h(a, b);
+}
+constexpr int r = f(), r2 = f2();
+constexpr int r3 = r2;
+}  // namespace n26
+int run() {
+    static constexpr int all[] = {n2::r,  n3::r,  n4::r,  n6::r,  n7::r,  n8::r,  n9::r,  n10::r, n11::r, n12::r, n13::r, n14::r, n15::r,
+                                  n16::r, n17::r, n18::r, n19::r, n20::r, n21::r, n22::r, n23::r, n24::r, n25::r, n26::r, n26::r3};
+    unsigned s = 0;
+    for (int v : all) s = s * 31 + v;
+    return s % 1000003;
+}

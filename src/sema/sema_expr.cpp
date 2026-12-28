@@ -8557,8 +8557,11 @@ namespace {
 // qualifier of names, "A::B::". `after` is the token past the qualifier.
 static bool qualified_member_class(Typer* t, const Node& n, u32 after, Entity* cls, u32* quals, u8* category, u32 depth) {
     Sema* s = t->s;
-    const u32 start = member_qualifier_start(s, after);
-    if (start >= after - 1 || !(tok_is(s, start - 1, Tok::Arrow) || tok_is(s, start - 1, Tok::Period))) return false;
+    u32 start = member_qualifier_start(s, after);
+    // ("p->template V<T>::k()".)
+    if (start < after - 1 && kw_at(s, start) == Kw::template_) ++start;
+    const u32 before = start >= 2 && kw_at(s, start - 1) == Kw::template_ ? start - 2 : start - 1;
+    if (start >= after - 1 || !(tok_is(s, before, Tok::Arrow) || tok_is(s, before, Tok::Period))) return false;
     if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), cls, quals, category, depth)) return false;
     QualType qualifier = 0;
     bool is_namespace = false;
@@ -8568,7 +8571,10 @@ static bool qualified_member_class(Typer* t, const Node& n, u32 after, Entity* c
         const u32 ident = tok_at(s, start).ident;
         qualifier = s->p->tok_ref.data[start] != 0 ? class_or_base_named(s, *cls, ident) : object_qualifier_named(t, *cls, ident);
     }
-    if (qualifier == 0 && !read_qualifier(s, start, after - 1, t->env, &qualifier, &is_namespace, &qualifier_why)) return false;
+    if (qualifier == 0 && !read_qualifier(s, start, after - 1, t->env, &qualifier, &is_namespace, &qualifier_why)) {
+        // "this->V<T>::k()" in V itself: its own name with arguments, which no base brings in, is the object's class.
+        return start + 2 < after - 1 && tok_is(s, start + 1, Tok::Less) && skip_template_args(s, start + 1) == after - 1 && cls->decl != 0 && s->p->decls.data[cls->decl].name == tok_at(s, start).ident;
+    }
     if (is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return false;
     const Type qc = canonical_type(s, qualifier);
     if (qc.kind != TypeKind::Record) return false;
@@ -8728,12 +8734,15 @@ static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* q
         member_in_unrelated_bases(s, cls.decl, cls.inst, ident)) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
     }
-    // ("d.T" of a member type.)
-    if (found == Found::Yes && name.kind == Tok::Identifier && typed_for_code(t) && (t->body_inst == 0 || !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw))) && !s->p->lang_c && *decl != 0 && *decl < s->p->decls.count &&
+    // ("d.T" of a member type: an error in code, and no valid expression where that is asked.)
+    if (found == Found::Yes && name.kind == Tok::Identifier && !s->p->lang_c && *decl != 0 && *decl < s->p->decls.count &&
         !(n.tok > 0 && tok_is(s, n.tok - 1, Tok::Tilde)) &&               // (not a destructor's name, "d.B::~B()")
         !(cls.decl < s->p->decls.count && s->p->decls.data[*decl].name == s->p->decls.data[cls.decl].name)) {  // (nor MSVC's "a.A::A()")
         const DeclKind kind = s->p->decls.data[*decl].kind;
-        if (kind == DeclKind::Typedef || kind == DeclKind::Class || kind == DeclKind::Enum) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberIsType);
+        if (kind == DeclKind::Typedef || kind == DeclKind::Class || kind == DeclKind::Enum) {
+            t->invalid = true;
+            if (typed_for_code(t) && (t->body_inst == 0 || !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberIsType);
+        }
     }
     // (Where the expression is judged, in a requirement or a substitution: it is not valid.)
     if (found == Found::Yes && name.kind == Tok::Identifier && t->judging && !s->p->lang_c && member_in_unrelated_bases(s, cls.decl, cls.inst, ident)) t->invalid = true;

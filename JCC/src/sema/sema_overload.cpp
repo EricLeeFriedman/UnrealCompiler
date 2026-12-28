@@ -10986,6 +10986,8 @@ static bool conversions_with_template_tied(Sema* s, const Expr& object, QualType
     return tied;
 }
 
+bool closure_is_no_base(Sema* s, const Type& cls, QualType closure) { return base_distance(s, Entity{cls.a, cls.d}, Entity{0, canonical(s, closure) & ~kQualMask}, 0) == -1; }
+
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct) {
     const Type c = canonical_type(s, object.type);
     const u32 quals = qt_quals(canonical(s, object.type));

@@ -80,6 +80,7 @@ u32 enumerator_for_instance(Sema* s, u32 found, u32 inst);
 QualType instance_enum_type(Sema* s, u32 decl, u32 inst);
 QualType enum_number_type(Sema* s, u32 decl, u32 inst);
 bool enum_type_is_fixed(Sema* s, u32 decl, u32 inst);
+bool enum_type_written(const Sema* s, u32 decl);  // "enum E : int"
 bool says_packed(Sema* s, u32 def);
 QualType member_class_type(Sema* s, u32 cls, u32 inst);
 u32 specialized_member_class(Sema* s, u32 cls, u32 inst);
@@ -551,6 +552,7 @@ constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
 u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0, bool* had = nullptr);  // *had: it gave a value
+u8 never_constant_object(Sema* s, u32 node, QualType type, Env env);  // the same of the object of a class that `node` makes
 // The same of the initializer of a constexpr number or (`pointer`) pointer that never_constant_node has no answer to: also one that is out
 // of its array, reads an element of a variable, or is into a variable that lives only while its function runs.
 enum class Answer : u8 { No, Yes, Unknown };
@@ -855,6 +857,7 @@ struct Typer {
     QualType lambda_returns;  //   (a coroutine's promise is found from it, its parameters bound or not)
     bool judging;       // whether what is typed is only being asked if it is valid (expr_valid)
     bool deducing;      // an instance's body is looked at for what it returns: checked once the body itself is typed (typed_for_code)
+    bool where_used;    // the default argument of a parameter or a member's initializer is typed: evaluated where it is used, [expr.const]
     bool in_decltype;   //   and is what a decltype is written with, not what a sizeof or noexcept in it is
     bool called_all_the_same;  // judging the initializer of a variable: a function whose list has too many braces, or a value that narrows, is called (an error at most)
     bool deleted_operator;  // set by operator_expr when the operator function it chose is declared "= delete" and certainly the one meant
@@ -1960,6 +1963,8 @@ bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // (`direct`: "T x(object)" and a condition, which take an explicit function to that type too.)
 bool conversion_templates_tied(Sema* s, const Expr& object, QualType to);
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct);
+// Whether the lambda's closure of type `closure` is certainly no base of class `cls`.
+bool closure_is_no_base(Sema* s, const Type& cls, QualType closure);
 // How many explicit conversion functions of the class of `object` give a reference that a reference `to` binds to directly.
 u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
 // The same of "delete object", which takes whichever pointer the class converts to: it converts to more than one, [conv]/5.

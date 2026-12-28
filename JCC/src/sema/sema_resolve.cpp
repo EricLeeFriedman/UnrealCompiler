@@ -758,7 +758,7 @@ static u32 find_tag_definition(Sema* s, u32 decl) {
 
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written);
 static bool in_instance_of_template(const Sema* s, u32 decl, u32 inst);
-static bool enum_type_written(const Sema* s, u32 decl);
+
 
 // Whether the expression is made of numbers and operators alone, no name: what does not depend on
 // anything, and so is told the same wherever it is.
@@ -2967,7 +2967,7 @@ static bool in_instance_of_template(const Sema* s, u32 decl, u32 inst) {
 }
 
 // Whether the enumeration `decl` is written with a type, or is an "enum class", which has one (int) all the same.
-static bool enum_type_written(const Sema* s, u32 decl) {
+bool enum_type_written(const Sema* s, u32 decl) {
     const DeclSyntax* syntax = syntax_or_null(s, decl);
     return (s->p->decls.data[decl].flags & kDeclScoped) != 0 || (syntax != nullptr && syntax->spec_first != 0);
 }

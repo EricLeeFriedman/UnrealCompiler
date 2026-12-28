@@ -1,0 +1,17 @@
+// "__builtin_mul_overflow" of two numbers of 64 bits, the result in a type of fewer: 2^64 - 1 is not the int -1.
+bool unsigned_to_int(unsigned long long a, unsigned long long b, int* out) { return __builtin_mul_overflow(a, b, out); }
+bool unsigned_to_char(unsigned long long a, unsigned long long b, signed char* out) { return __builtin_mul_overflow(a, b, out); }
+bool unsigned_to_unsigned(unsigned long long a, unsigned long long b, unsigned* out) { return __builtin_mul_overflow(a, b, out); }
+bool signed_to_short(long long a, long long b, short* out) { return __builtin_mul_overflow(a, b, out); }
+bool signed_to_unsigned(long long a, long long b, unsigned* out) { return __builtin_mul_overflow(a, b, out); }
+int run() {
+    int i = 0;
+    signed char c = 0;
+    unsigned u = 0;
+    short s = 0;
+    int told = unsigned_to_int(~0ull, 1, &i) + 2 * unsigned_to_int(0x7fffffff, 1, &i) + 4 * unsigned_to_int(0x80000000ull, 1, &i);
+    told += 8 * unsigned_to_char(~0ull - 100, 1, &c) + 16 * unsigned_to_char(127, 1, &c);
+    told += 32 * unsigned_to_unsigned(~0ull, 1, &u) + 64 * unsigned_to_unsigned(0xffffffffull, 1, &u);
+    told += 128 * signed_to_short(-1, 5, &s) + 256 * signed_to_short(1ll << 40, 1, &s) + 512 * signed_to_unsigned(-1, 1, &u);
+    return told;
+}

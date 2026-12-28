@@ -9164,6 +9164,59 @@ static void report_auto_reference(Typer* t, u32 decl) {
     if (wrong) sema_report(s, s->p->decls.data[decl].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
 }
 
+// What "auto" stands for in the variable's declaration cannot be told from its initializer: "auto* p = 3;", "auto (*f)(int) = &v;", and of
+// braces "auto a = {};", "auto a{};", "auto* p = {&v};" and "decltype(auto) d = {1};" ([dcl.type.auto.deduct]).
+static void report_auto_not_deduced(Typer* t, u32 decl) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (!checked_here(t) || p->lang_c || sx == nullptr || d.kind != DeclKind::Var || (d.flags & kDeclPack)) return;
+    Tok op = Tok::None;
+    Tok ref = Tok::None;
+    u32 quals[8] = {};
+    u32 stars = 0;
+    const bool simple = simple_declarator(s, decl, &op);
+    const bool pointers = pointer_declarator(s, decl, quals, &stars, &ref);
+    const bool by_decltype = sx->spec_end >= sx->spec_first + 4 && kw_at(s, sx->spec_end - 4) == Kw::decltype_ && kw_at(s, sx->spec_end - 2) == Kw::auto_;
+    if (!by_decltype && !has_specifier(s, decl, Kw::auto_)) return;
+    if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::InitList) {
+        const bool list = tok_is(s, p->nodes.data[d.init].tok - 1, Tok::Equal);
+        const bool empty = p->nodes.data[d.init].first == 0;
+        if (((simple || pointers) && empty) || (list && (pointers || (simple && by_decltype)))) {
+            return sema_report(s, p->nodes.data[d.init].tok, DiagSeverity::Error, DiagCode::AutoNotDeduced);
+        }
+        if (list) return;
+    }
+    Tok array_op = Tok::None;
+    const u32 first = sx->decl_first;
+    const bool array = !pointers && paren_array_declarator(s, decl, &array_op);
+    const bool function = !pointers && !array && first + 4 < sx->decl_end && tok_is(s, first, Tok::LParen) && tok_is(s, first + 1, Tok::Star) && d.tok == first + 2 && tok_is(s, first + 3, Tok::RParen) &&
+                          tok_is(s, first + 4, Tok::LParen);
+    if (!pointers && !array && !function) return;
+    const Expr from = auto_source(t, decl, 0);
+    if (from.type == 0 || from.is_list || from.address_set != 0 || is_unresolved(s, from.type)) return;
+    const Type c = canonical_type(s, from.type);
+    QualType level = c.kind == TypeKind::Array ? type_pointer(s, c.a) : c.kind == TypeKind::Function ? type_pointer(s, canonical(s, from.type) & ~kQualMask) : canonical(s, from.type);
+    bool fits = true;
+    if (array && array_op != Tok::Star) {
+        fits = c.kind == TypeKind::Array;
+    } else {
+        for (u32 i = 0; fits && i < (pointers ? stars : 1); ++i) {
+            const Type pointer = canonical_type(s, level);
+            fits = pointer.kind == TypeKind::Pointer;
+            if (fits) level = pointer.a;
+        }
+        const TypeKind to = fits ? canonical_type(s, level).kind : TypeKind::None;
+        if (array) fits = to == TypeKind::Array;
+        if (function) fits = to == TypeKind::Function;
+    }
+    // ("auto*& r = &v;": no reference to what is no object.)
+    const bool bound = ref != Tok::Amp || (quals[stars - 1] & kQualConst) || (from.category == kLvalue && c.kind != TypeKind::Array && c.kind != TypeKind::Function);
+    if (!fits) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoNotDeduced);
+    if (!bound && !(qt_quals(canonical(s, from.type)) & kQualConst)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+}
+
 // "for (C c : list)" and "for (auto c : list)" of a class that cannot be copied: an error, and true.
 static bool report_element_copied(Typer* t, const RangeFor& r, const Expr& element) {
     Sema* s = t->s;
@@ -9248,9 +9301,17 @@ static u32 taken_branch(Typer* t, const Node& n) {
     return taken == 0 ? 0 : taken == 1 ? then : p->nodes.data[then].next;
 }
 
+// How many "*" are before the token `tok`.
+static u32 stars_before(Sema* s, u32 tok) {
+    u32 stars = 0;
+    while (stars + 1 < tok && tok_is(s, tok - 1 - stars, Tok::Star)) ++stars;
+    return stars;
+}
+
 // The "return"s of a body whose type "auto" deduces must all deduce one type ([dcl.spec.auto]/8).
 // *first is what the first one seen does. A value whose type is not known says nothing. (`alone`: of `node` and none after it.)
-static void report_return_types(Sema* s, Typer* t, u32 node, QualType* first, bool alone, u32 depth) {
+// Of "auto* f()", with `stars` for "auto", each must be a pointer.
+static void report_return_types(Sema* s, Typer* t, u32 node, QualType* first, bool alone, u32 depth, u32 stars = 0) {
     const Parser* p = s->p;
     for (; node != 0; node = alone ? 0 : p->nodes.data[node].next) {
         const Node& n = p->nodes.data[node];
@@ -9267,6 +9328,11 @@ static void report_return_types(Sema* s, Typer* t, u32 node, QualType* first, bo
                     made = canonical(s, decayed(s, value)) & ~kQualMask;
                     if (is_unresolved(s, made)) continue;
                 }
+                if (stars != 0) {
+                    for (u32 i = 0; i < stars && made != 0; ++i) made = canonical_type(s, made).kind == TypeKind::Pointer ? canonical(s, canonical_type(s, made).a) : 0;
+                    if (made == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AutoNotDeduced);
+                    continue;
+                }
                 if (*first == 0) *first = made;
                 else if (*first != made) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ReturnTypesDiffer);
                 continue;
@@ -9282,12 +9348,12 @@ static void report_return_types(Sema* s, Typer* t, u32 node, QualType* first, bo
                     Why why = Why::None;
                     if (condition != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && eval_truth_node(s, condition, t->env, &value, &why)) {
                         const u32 then = p->nodes.data[condition].next;
-                        report_return_types(s, t, value.bits != 0 || then == 0 ? then : p->nodes.data[then].next, first, true, depth + 1);
+                        report_return_types(s, t, value.bits != 0 || then == 0 ? then : p->nodes.data[then].next, first, true, depth + 1, stars);
                     }
                     break;
                 }
-                if (n.kind == NodeKind::If && n.op != 0) report_return_types(s, t, taken_branch(t, n), first, true, depth + 1);
-                else report_return_types(s, t, n.first, first, false, depth + 1);
+                if (n.kind == NodeKind::If && n.op != 0) report_return_types(s, t, taken_branch(t, n), first, true, depth + 1, stars);
+                else report_return_types(s, t, n.first, first, false, depth + 1, stars);
                 break;
             default: continue;
         }
@@ -12356,7 +12422,7 @@ void typer_begin(Sema* s, Typer* t, u32 function);
 static bool consteval_runs_alone(Typer* t, u32 node) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (node == 0 || t->in_template || t->lambda_count != 0) return false;
+    if (node == 0 || t->in_template || t->lambda_count != 0 || t->where_used) return false;
     // (In a consteval function, and after "if consteval", the call is evaluated with what calls it.)
     if (t->function != 0) {
         if (has_specifier(s, t->function, Kw::consteval_)) return false;
@@ -12440,28 +12506,40 @@ static bool made_by_consteval(Typer* t, u32 arg, QualType to, bool* bound) {
     return true;
 }
 
+// The class of a parameter of type `param`, or that it refers to.
+static QualType class_of_param(Sema* s, QualType param) {
+    const Type c = canonical_type(s, param);
+    return canonical(s, c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef ? c.a : param) & ~kQualMask;
+}
+
 // A call with an argument that no constant expression gives, of a consteval function, or whose parameter a consteval
 // constructor makes of it, "std::format(text, 1)".
 static void report_consteval_call(Typer* t, u32 node, u32 fn, u32 inst) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (node == 0 || t->in_template || p->nodes.data[p->nodes.data[node].first].next == 0) return;
+    if (node == 0 || t->in_template || (p->nodes.data[p->nodes.data[node].first].next == 0 && !has_specifier(s, fn, Kw::consteval_))) return;
     const QualType type = decl_type(s, fn, inst);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type f = canonical_type(s, type);
     if (f.kind != TypeKind::Function) return;
     const bool whole = has_specifier(s, fn, Kw::consteval_);
     const Env env = {0, t->function};
+    bool reads = false;  // an argument is a variable that is no constant
     u32 at = 0;
     for (u32 arg = p->nodes.data[p->nodes.data[node].first].next; arg != 0; arg = p->nodes.data[arg].next, ++at) {
         const QualType param = at < f.c ? s->type_lists.data[f.b + at] : 0;
         bool bound = param != 0 && taken_unread(s, param);
         if (!whole && (param == 0 || !made_by_consteval(t, arg, param, &bound))) continue;
-        if (consteval_runs_alone(t, node) && never_given_constant(s, arg, bound, env)) {
+        reads = reads || (bound && never_constant_node(s, arg, env) != 0);
+        const bool alone = consteval_runs_alone(t, node);
+        // (Or what a consteval constructor makes of it throws: "std::format("{} {}", 1)".)
+        if (alone && (never_given_constant(s, arg, bound, env) || (!whole && !(bound && never_constant_node(s, arg, env) != 0) && never_constant_object(s, arg, class_of_param(s, param), env) != 0))) {
             sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
             return;
         }
     }
+    // (Or its body throws or overflows, given these. Not looked into where it takes a variable that it may not read.)
+    if (whole && !reads && consteval_runs_alone(t, node) && never_constant_node(s, node, env) != 0) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
 }
 
 // "F v(x);", "F v = x;": the same of a variable made by a consteval constructor.
@@ -12489,7 +12567,8 @@ static void check_consteval_initializer(Sema* s, u32 decl) {
     typer_begin(s, &t, owner);
     bool bound = false;
     if (t.in_template || !made_by_consteval(&t, arg, type, &bound) || !consteval_runs_alone(&t, arg)) return;
-    if (never_given_constant(s, arg, bound, Env{0, t.function})) sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
+    const Env env = {0, t.function};
+    if (never_given_constant(s, arg, bound, env) || (!(bound && never_constant_node(s, arg, env) != 0) && never_constant_object(s, arg, canonical(s, type) & ~kQualMask, env) != 0)) sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
 }
 
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
@@ -17960,6 +18039,14 @@ static bool c_constexpr_inexact(Sema* s, Typer* t, QualType type, u32 init, u32 
     return v.bits > most;
 }
 
+// Whether what works out the value of a constant does what no constant expression does, a throw or an overflow.
+static bool value_never(Sema* s, u32 decl) {
+    Value value = {};
+    Why why = Why::None;
+    decl_value_any(s, decl, 0, &value, &why);
+    return (info_of(s, decl, 0)->reserved & kInfoValueNever) != 0;
+}
+
 // A constexpr variable of a number, an enumeration or a pointer type that is not given a value,
 // "constexpr int i;", or whose initializer is the plain name of another variable that is no
 // constant, "constexpr int j = i;" with "int i;": an error ([dcl.constexpr]/10, [expr.const]).
@@ -18003,6 +18090,9 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     }
     if (home == ScopeKind::Class || variable_is_extern(s, decl) || decl_is_dependent(s, decl)) return;
     QualType type = decl_type(s, decl, 0);
+    if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Auto && d.init != 0 && !p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated) && value_never(s, decl)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+    }
     if (type == 0 || is_unresolved(s, type)) return;
     const Type c = canonical_type(s, type);
     // (A constant that leaks or misuses the heap has no value: only one with none is evaluated again, to say which it was.)
@@ -18016,7 +18106,11 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         const bool made_bare = record && d.init == 0 && !p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated);
         if ((may_misuse || made_bare) && !(record && decl_value_any(s, decl, 0, &kept, &unkept)) && misuses_heap(s, d.init, record ? canonical(s, type) & ~kQualMask : 0, Env{0, decl})) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+            return;
         }
+        // (Or one worked out with a throw or an overflow on the way.)
+        if (p->lang_c || (p->scopes.data[d.scope].flags & kScopeTemplated) || (c.kind != TypeKind::Record && c.kind != TypeKind::Array)) return;
+        if (value_never(s, decl)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
     if (d.init == 0) {
@@ -18033,6 +18127,11 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         return;
     }
     if (!p->lang_c && (!had || c.kind == TypeKind::Pointer) && never_constant_initializer(s, d.init, Env{0, decl}, c.kind == TypeKind::Pointer)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+        return;
+    }
+    // (Or what makes a number of the object it gives: a conversion function.)
+    if (!p->lang_c && value_never(s, decl)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
@@ -18055,6 +18154,29 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     // (A const number may be a constant, "const int n = 3;"; so may a reference or a class: not judged.)
     if ((oc.kind != TypeKind::Pointer && !(oc.kind == TypeKind::Builtin && oc.builtin != Builtin::Void)) || (qt_quals(canonical(s, other_type)) & kQualConst)) return;
     sema_report(s, init.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+}
+
+// Works out the value of a class's constexpr member, for check_never_values. (After the checks of what it is written with, which say more.)
+static void value_constexpr_member(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Var || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization)) || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
+    if (!has_specifier(s, decl, Kw::constexpr_) || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
+    value_never(s, decl);
+}
+
+// The constexpr members of classes and variables of instances whose values are worked out by what no constant expression does, a
+// throw or an overflow. (check_constexpr_variable has said so of the others.)
+static void check_never_values(Sema* s) {
+    const Parser* p = s->p;
+    if (p->lang_c) return;
+    for (u32 i = 0; i < s->never_values.count; ++i) {
+        const Entity var = s->never_values.data[i];
+        const Decl& d = p->decls.data[var.decl];
+        if ((var.inst == 0 && p->scopes.data[d.scope].kind != ScopeKind::Class) || !has_specifier(s, var.decl, Kw::constexpr_)) continue;
+        if (var.inst != 0 && (s->insts.data[var.inst].flags & (kInstDependent | kInstRaw))) continue;
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+    }
 }
 
 // A constexpr variable whose initializer is a call of a function that is not constexpr,
@@ -21560,6 +21682,11 @@ static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& fr
             if (casts_away_qualifiers(s, dc.a, tc.a) >= CastsAway::Adds) return true;
             if ((tp.kind == TypeKind::Builtin && tp.builtin == Builtin::Void) || (fp.kind == TypeKind::Builtin && fp.builtin == Builtin::Void)) return false;
             if (tp.kind == TypeKind::Record && fp.kind == TypeKind::Record) return static_cast_certainly_invalid(s, to, source);
+            if ((tp.kind == TypeKind::Closure && fp.kind == TypeKind::Record) || (tp.kind == TypeKind::Record && fp.kind == TypeKind::Closure)) {
+                // ("static_cast<F*>(this)" in a class that derives from a lambda's closure, and back down.)
+                const bool up = tp.kind == TypeKind::Closure;
+                return closure_is_no_base(s, up ? fp : tp, up ? tc.a : dc.a);
+            }
             return !similar_types(s, tc.a, dc.a);
         }
         // (To a number that is not bool: not from a pointer.)
@@ -21831,9 +21958,10 @@ Expr cast_expr(Typer* t, const Node& n) {
         s->p->nodes.data[value_node].next == 0 && s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack &&
         !is_unresolved(s, type)) {
         const Expr given = type_expr(t, value_node, 1);
-        // (An overloaded function's name has no type of its own here.)
+        // (An overloaded function's name has no type of its own here, nor "&C::m<int>" where other templates have more to deduce.)
         if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind != TypeKind::Function &&
-            (named_cast_not_allowed(s, kw_at(s, n.tok), type, given) || (kw_at(s, n.tok) == Kw::static_cast_ && cast_never_possible(s, type, given, false)))) {
+            (named_cast_not_allowed(s, kw_at(s, n.tok), type, given) || (kw_at(s, n.tok) == Kw::static_cast_ && cast_never_possible(s, type, given, false))) &&
+            (given.address_count == 0 || (c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && c.kind != TypeKind::LValueRef))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
         }
     }
@@ -21853,7 +21981,7 @@ Expr cast_expr(Typer* t, const Node& n) {
     if (n.kind != NodeKind::NamedCast && typed_for_code(t) && value_node != 0 && s->p->nodes.data[value_node].next == 0 &&
         s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack && !is_unresolved(s, type)) {
         const Expr given = type_expr(t, value_node, 1);
-        if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind != TypeKind::Function && cast_never_possible(s, type, given, true)) {
+        if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind != TypeKind::Function && cast_never_possible(s, type, given, true) && (given.address_count == 0 || (c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && c.kind != TypeKind::LValueRef))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
         }
     }
@@ -29525,11 +29653,17 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
             continue;
         }
         u32 inst = t->body_inst != 0 ? t->env.inst : 0;
+        if (inst != 0 && d.init != 0 && !t->judging && has_specifier(s, decl, Kw::constexpr_)) {
+            Value value = {};  // (worked out for check_never_values)
+            Why unknown_value = Why::None;
+            decl_value_any(s, decl, inst, &value, &unknown_value);
+        }
         QualType declared = expr_decl_type(s, decl, inst);
         bool is_auto = declared != 0 && is_unresolved(s, declared) && unresolved_why(s, declared) == Why::Auto;
         QualType type = declared;
         if (is_auto) {
             Tok op = Tok::None;
+            report_auto_not_deduced(t, decl);
             // "auto& x" and "auto&& x" are references, "auto* x" a pointer: no constructor.
             if (simple_declarator(s, decl, &op) && op != Tok::None) {
                 if (d.init != 0) report_auto_reference(t, decl);
@@ -35769,6 +35903,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
     if (k == NodeKind::InitList && (d.kind == DeclKind::Var || d.kind == DeclKind::Field)) {
         Typer nt = {};
         typer_begin(s, &nt, decl);
+        nt.where_used = d.kind == DeclKind::Field;
         QualType nty = decl_type(s, decl, 0);
         if (!nt.in_template && nty != 0 && !is_unresolved(s, nty)) {
             report_invalid_list(s, &nt, nty, d.init, 0);
@@ -35796,6 +35931,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
     if (k == NodeKind::InitList || k == NodeKind::Body) return;
     Typer t = {};
     typer_begin(s, &t, decl);
+    t.where_used = d.kind != DeclKind::Var;
     if (t.in_template) return;
     if (k == NodeKind::ParenInit) {
         // "S s(1, 2);" at namespace scope: the constructor call, as of a variable in a block.
@@ -35831,6 +35967,18 @@ static void check_global_initializer(Sema* s, u32 decl) {
         }
         if (!p->lang_c && canonical_type(s, type).kind == TypeKind::Record) report_object_not_made(&t, decl, type, constructor_for(&t, type, d.init, false, 0));
     }
+}
+
+// report_auto_not_deduced of a variable at namespace scope or a static member; one in a block is judged with its statement.
+static void check_auto_deduced(Sema* s, u32 decl) {
+    const Decl& d = s->p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclPack | kDeclLocal))) return;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    const bool by_decltype = sx != nullptr && sx->spec_end >= sx->spec_first + 4 && kw_at(s, sx->spec_end - 2) == Kw::auto_;
+    if ((s->p->scopes.data[d.scope].flags & kScopeTemplated) || (!by_decltype && !has_specifier(s, decl, Kw::auto_)) || decl_is_dependent(s, decl)) return;
+    Typer t = {};
+    typer_begin(s, &t, decl);
+    if (!t.in_template) report_auto_not_deduced(&t, decl);
 }
 
 // "auto x{1, 2};", which takes one value, and "auto x = {1, 2.0};", a list whose elements must be of one type ([dcl.type.auto.deduct]).
@@ -36653,9 +36801,9 @@ static void check_conditions(Sema* s, Typer* t, u32 node, u32 depth) {
         if (n.kind == NodeKind::DeclStmt) continue;
         switch (n.kind) {
             case NodeKind::If:
-                if (n.op == 1 && !t->in_template && t->body_inst == 0) {
+                if (n.op == 1 && !t->in_template) {
                     const u32 condition = (n.reserved & 1) && n.first != 0 ? p->nodes.data[n.first].next : n.first;
-                    if (condition != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && never_constant_node(s, condition, t->env) == kNeverConstant) {
+                    if (condition != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && never_constant_node(s, condition, t->env) != 0) {
                         sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
                     }
                 }
@@ -36728,14 +36876,15 @@ static void check_returns(Sema* s, u32 decl) {
     if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || p->lang_c) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
     if (d.name == kNameConstructor || d.name == kNameDestructor) return;
-    // ("auto f()" alone: not "auto&", "auto*", "decltype(auto)" or a trailing return type.)
-    bool deduced = d.tok != 0 && kw_at(s, d.tok - 1) == Kw::auto_;
+    // ("auto f()" and "auto* f()" alone: not "auto&", "decltype(auto)" or a trailing return type.)
+    const u32 stars = stars_before(s, d.tok);
+    bool deduced = d.tok != 0 && kw_at(s, d.tok - 1 - stars) == Kw::auto_;
     for (u32 tok = d.tok + 1, limit = p->nodes.data[d.init].tok; deduced && tok < limit; ++tok) deduced = !tok_is(s, tok, Tok::Arrow);
     if (deduced) {
         Typer body = {};
         typer_begin_body(s, &body, decl);
         QualType first = 0;
-        if (!body.in_template) report_return_types(s, &body, d.init, &first, false, 0);
+        if (!body.in_template) report_return_types(s, &body, d.init, &first, false, 0, stars);
         // ("auto f(C& a) { return a; }" copies.)
         if (!body.in_template && first != 0 && !is_unresolved(s, first) && canonical_type(s, first).kind == TypeKind::Record) report_returned_copies(&body, first, d.init, 0);
         return;
@@ -37919,6 +38068,8 @@ static bool holds_initialized_class(const Parser* p, u32 cls) {
     return false;
 }
 
+static bool calls_constexpr(Sema* s, u32 node, u32 depth);
+
 // The condition of `note`, typed by `t` in `owner`. `written_here`: in a file that is checked for all mistakes.
 static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note, u32 owner, bool written_here) {
     const Parser* p = s->p;
@@ -38003,6 +38154,8 @@ void check_instance_assert(Sema* s, u32 index, Env env) {
     s->unsure = false;
     if (eval_truth_node(s, node, env, &v, &why) && v.object == 0 && v.bits == 0 && !s->unsure) {
         sema_report(s, first_token(s->p, node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
+    } else if (calls_constexpr(s, node, 0) && never_constant_node(s, node, env) != 0) {
+        sema_report(s, first_token(s->p, node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
     }
     s->unsure = s->unsure || unsure_before;
 }
@@ -38395,7 +38548,7 @@ static void check_template_numbers(Sema* s, u32 decl) {
                 const QualType type = by_value ? read_type_id(s, px->spec_first, px->spec_end, Env{0, params[i]}) : 0;
                 const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
                 const bool number = c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin));
-                if (number && (never_constant_node(s, *node, Env{0, decl}) == kNeverConstant || reads_runtime_object(s, *node, Env{0, decl}))) {
+                if (number && (never_constant_node(s, *node, Env{0, decl}) != 0 || reads_runtime_object(s, *node, Env{0, decl}))) {
                     sema_report(s, first, DiagSeverity::Error, DiagCode::NotConstantExpression);
                 }
                 ++i;
@@ -38525,7 +38678,7 @@ static void check_constant_operands(Sema* s, u32 decl) {
         bool scoped = d.parent != 0 && (p->decls.data[d.parent].flags & kDeclScoped);
         u8 found = never_constant_node(s, d.init, Env{0, decl});
         if (found == 0 && scoped && reads_runtime_object(s, d.init, Env{0, decl})) found = kNeverConstant;
-        if (found == kNeverConstant || (found != 0 && scoped)) sema_report(s, first_token(p, d.init, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+        if (found == kNeverConstant || (found != 0 && (scoped || enum_type_written(s, d.parent)))) sema_report(s, first_token(p, d.init, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
         else if (found == 0) check_enumerator_type(s, decl);
         return;
     }
@@ -38773,11 +38926,12 @@ static void check_instance_statements(Annotation* a, u32 fn, u32 inst) {
         if (n.kind == NodeKind::MemInit && n.extra == n.tok + 1 && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Field) check_member_value(s, t, n, inst);
     }
     if (f.name == kNameConstructor || f.name == kNameDestructor) return;
-    if (f.tok != 0 && kw_at(s, f.tok - 1) == Kw::auto_) {
+    const u32 stars = stars_before(s, f.tok);
+    if (f.tok != 0 && kw_at(s, f.tok - 1 - stars) == Kw::auto_) {
         bool deduced = true;
         for (u32 tok = f.tok + 1, limit = p->nodes.data[f.init].tok; deduced && tok < limit; ++tok) deduced = !tok_is(s, tok, Tok::Arrow);
         QualType first = 0;
-        if (deduced) report_return_types(s, t, f.init, &first, false, 0);
+        if (deduced) report_return_types(s, t, f.init, &first, false, 0, stars);
         return;
     }
     // (A conversion function's own type does not have what it converts to.)
@@ -39941,6 +40095,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_unexpanded_packs(s, decl);
     for (u32 decl : checked.decls) check_reference_initialized(s, decl);
     for (u32 decl : checked.decls) check_auto_from_list(s, decl);
+    for (u32 decl : checked.decls) check_auto_deduced(s, decl);
     {
         u32 before = 0;
         for (u32 decl : checked.decls) check_auto_declarators(s, decl, &before);
@@ -40103,6 +40258,8 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         check_instance_mistakes(s, body.decl, body.inst);
     }
     check_class_asserts(s, checked.decls);
+    for (u32 decl : checked.decls) value_constexpr_member(s, decl);
+    check_never_values(s);
     check_names_declared(s);  // (last: what a check above says about a name says more)
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }

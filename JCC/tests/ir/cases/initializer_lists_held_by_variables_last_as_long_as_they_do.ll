@@ -50,7 +50,7 @@ L0:
   ret void
 }
 
-@"?arr@@3PAUS@@A" = dso_local global [48 x i8] zeroinitializer, align 8
+@"?arr@@3PAUS@@A" = dso_local global [48 x i8] zeroinitializer, align 16
 
 define internal void @"global.init.2"() {
 L0:
@@ -2205,7 +2205,7 @@ $"??$vt@$02@@3US@@A" = comdat any
 
 @"static.151.1.rt2" = internal global [8 x i8] zeroinitializer, align 4
 
-@"static.174.2" = internal global [32 x i8] zeroinitializer, align 8
+@"static.174.2" = internal global [32 x i8] zeroinitializer, align 16
 
 @"static.174.2.guard" = internal global i32 0, align 4
 
@@ -2249,7 +2249,7 @@ $"??$vt@$02@@3US@@A" = comdat any
 
 @"static.126.8.rt1" = internal global [8 x i8] zeroinitializer, align 4
 
-@"static.128.9" = internal global [48 x i8] zeroinitializer, align 8
+@"static.128.9" = internal global [48 x i8] zeroinitializer, align 16
 
 @"static.128.9.guard" = internal global i32 0, align 4
 

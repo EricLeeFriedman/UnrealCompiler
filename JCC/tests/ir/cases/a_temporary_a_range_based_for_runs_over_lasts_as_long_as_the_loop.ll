@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?live@@3HA" = dso_local global i32 0, align 4
 
-@"?store@@3PAUStr@@A" = dso_local global <{ [8 x i8], ptr, [8 x i8], ptr }> <{ [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.0, [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.1 }>, align 8
+@"?store@@3PAUStr@@A" = dso_local global <{ [8 x i8], ptr, [8 x i8], ptr }> <{ [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.0, [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.1 }>, align 16
 
 @"?cfg@@3UCfg@@A" = dso_local global [1 x i8] zeroinitializer, align 1
 

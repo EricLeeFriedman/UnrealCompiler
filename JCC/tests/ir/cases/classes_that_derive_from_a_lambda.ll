@@ -5762,17 +5762,17 @@ declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
 declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
-@"static.351.0" = internal global [16 x i8] zeroinitializer, align 1
+@"static.351.0" = internal global [16 x i8] zeroinitializer, align 16
 
 @"static.353.1" = internal global [8 x i8] zeroinitializer, align 1
 
-@"static.355.2" = internal global [32 x i8] zeroinitializer, align 1
+@"static.355.2" = internal global [32 x i8] zeroinitializer, align 16
 
 @"static.357.3" = internal global [8 x i8] zeroinitializer, align 1
 
-@"static.359.4" = internal global [16 x i8] zeroinitializer, align 1
+@"static.359.4" = internal global [16 x i8] zeroinitializer, align 16
 
-@"static.361.5" = internal global [88 x i8] zeroinitializer, align 1
+@"static.361.5" = internal global [88 x i8] zeroinitializer, align 16
 
 @"static.363.6" = internal global [3 x i8] zeroinitializer, align 1
 
@@ -5780,21 +5780,21 @@ declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
 @"static.367.8" = internal global [8 x i8] zeroinitializer, align 1
 
-@"static.369.9" = internal global [16 x i8] zeroinitializer, align 1
+@"static.369.9" = internal global [16 x i8] zeroinitializer, align 16
 
 @"static.371.10" = internal global [8 x i8] zeroinitializer, align 1
 
 @"static.373.11" = internal global [2 x i8] zeroinitializer, align 1
 
-@"static.375.12" = internal global [24 x i8] zeroinitializer, align 1
+@"static.375.12" = internal global [24 x i8] zeroinitializer, align 16
 
-@"static.377.13" = internal global [40 x i8] zeroinitializer, align 1
+@"static.377.13" = internal global [40 x i8] zeroinitializer, align 16
 
-@"static.379.14" = internal global [16 x i8] zeroinitializer, align 1
+@"static.379.14" = internal global [16 x i8] zeroinitializer, align 16
 
 @"static.381.15" = internal global [1 x i8] zeroinitializer, align 1
 
-@"static.383.16" = internal global [16 x i8] zeroinitializer, align 1
+@"static.383.16" = internal global [16 x i8] zeroinitializer, align 16
 
 @"static.385.17" = internal global [1 x i8] zeroinitializer, align 1
 
@@ -5804,23 +5804,23 @@ declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
 @"static.391.20" = internal global [1 x i8] zeroinitializer, align 1
 
-@"static.393.21" = internal global [20 x i8] zeroinitializer, align 1
+@"static.393.21" = internal global [20 x i8] zeroinitializer, align 16
 
-@"static.395.22" = internal global [32 x i8] zeroinitializer, align 1
+@"static.395.22" = internal global [32 x i8] zeroinitializer, align 16
 
 @"static.397.23" = internal global [8 x i8] zeroinitializer, align 1
 
 @"static.399.24" = internal global [8 x i8] zeroinitializer, align 1
 
-@"static.401.25" = internal global [40 x i8] zeroinitializer, align 1
+@"static.401.25" = internal global [40 x i8] zeroinitializer, align 16
 
 @"static.403.26" = internal global [1 x i8] zeroinitializer, align 1
 
-@"static.405.27" = internal global [16 x i8] zeroinitializer, align 1
+@"static.405.27" = internal global [16 x i8] zeroinitializer, align 16
 
-@"static.407.28" = internal global [104 x i8] zeroinitializer, align 1
+@"static.407.28" = internal global [104 x i8] zeroinitializer, align 16
 
-@"static.409.29" = internal global [16 x i8] zeroinitializer, align 1
+@"static.409.29" = internal global [16 x i8] zeroinitializer, align 16
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

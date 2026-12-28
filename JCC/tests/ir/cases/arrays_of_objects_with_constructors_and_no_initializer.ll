@@ -14,7 +14,7 @@ L0:
   ret void
 }
 
-@"?Names@@3PAUName@@A" = dso_local global [48 x i8] zeroinitializer, align 8
+@"?Names@@3PAUName@@A" = dso_local global [48 x i8] zeroinitializer, align 16
 
 define internal void @"global.init.1"() {
 L0:
@@ -24,7 +24,7 @@ L0:
   ret void
 }
 
-@"?Points@@3PAUPoint@@A" = internal global [16 x i8] zeroinitializer, align 4
+@"?Points@@3PAUPoint@@A" = internal global [16 x i8] zeroinitializer, align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

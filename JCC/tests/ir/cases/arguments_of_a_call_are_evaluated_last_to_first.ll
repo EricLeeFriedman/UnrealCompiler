@@ -7,7 +7,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?given@Allocated@@2HA" = dso_local global i32 0, align 4
 
-@"?memory@Allocated@@2PADA" = dso_local global [64 x i8] zeroinitializer, align 1
+@"?memory@Allocated@@2PADA" = dso_local global [64 x i8] zeroinitializer, align 16
 
 @"?ended@@3HA" = dso_local global i32 0, align 4
 

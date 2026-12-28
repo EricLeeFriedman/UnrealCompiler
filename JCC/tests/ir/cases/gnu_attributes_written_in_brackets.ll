@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?started@@3HA" = internal global i32 0, align 4
 
-@"?sizes@@3PAHA" = dso_local global [8 x i32] [i32 5, i32 9, i32 16, i32 32, i32 32, i32 6, i32 6, i32 32], align 4
+@"?sizes@@3PAHA" = dso_local global [8 x i32] [i32 5, i32 9, i32 16, i32 32, i32 32, i32 6, i32 6, i32 32], align 16
 
 @"?before@@3HA" = dso_local global i32 0, align 64
 

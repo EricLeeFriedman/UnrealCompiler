@@ -5,13 +5,13 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?NewProp_B@Statics@@2UPB@@B" = dso_local constant [16 x i8] c"\02\00\00\00\00\00\00\00\00\00\00\00\00\00\1E@", align 8
 
-@"?PropPointers@Statics@@2QBQEBUBase@@B" = dso_local constant [2 x ptr] [ptr @"?NewProp_A@Statics@@2UPA@@B", ptr @"?NewProp_B@Statics@@2UPB@@B"], align 8
+@"?PropPointers@Statics@@2QBQEBUBase@@B" = dso_local constant [2 x ptr] [ptr @"?NewProp_A@Statics@@2UPA@@B", ptr @"?NewProp_B@Statics@@2UPB@@B"], align 16
 
 @"?g1@@3HA" = dso_local global i32 3, align 4
 
 @"?g2@@3HA" = dso_local global i32 4, align 4
 
-@"?table@@3PAPEAHA" = dso_local global [3 x ptr] [ptr @"?g1@@3HA", ptr @"?g2@@3HA", ptr null], align 8
+@"?table@@3PAPEAHA" = dso_local global [3 x ptr] [ptr @"?g1@@3HA", ptr @"?g2@@3HA", ptr null], align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

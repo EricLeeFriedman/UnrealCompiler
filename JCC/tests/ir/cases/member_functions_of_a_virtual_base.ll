@@ -152,7 +152,7 @@ L0:
 
 $"??BRoot@@QEBA_NXZ" = comdat any
 
-@"static.47.0" = internal constant [16 x i8] c"\00\00\00\00\08\00\00\00\10\00\00\00\18\00\00\00", align 4
+@"static.47.0" = internal constant [16 x i8] c"\00\00\00\00\08\00\00\00\10\00\00\00\18\00\00\00", align 16
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

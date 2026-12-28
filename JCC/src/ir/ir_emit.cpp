@@ -1309,6 +1309,19 @@ static u32 scalar_size(Scalar sc) {
 // The alignment of a variable or a temporary of `sc`: a vector's is its size, which whoever has its address may count on.
 static u32 variable_align(Scalar sc) { return sc.kind == kVector ? scalar_size(sc) : scalar_align(sc); }
 
+// Where a variable that other object files can name has to be: as it is declared, and an array of 16 bytes or more at a multiple of 16
+// whatever its elements are. clang's x64 code takes that for granted of an array that another object defines, and reads it with
+// instructions that fault anywhere else. (Not one inside a class, and not said of a variable defined elsewhere: MSVC promises only 8 of some.)
+static u32 placed_align(Sema* s, u32 var, u32 inst) {
+    const u32 declared = sema_decl_align(s, var, inst);
+    const QualType type = decl_type(s, var, inst);
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Array) return declared;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    return sema_size_align(s, type, &size, &align, &why) && size >= 16 ? max_of(declared, 16u) : declared;
+}
+
 bool is_reference(Sema* s, QualType type) {
     TypeKind kind = canonical_type(s, type).kind;
     return kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
@@ -8306,7 +8319,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     } else {
         put_static_zero(e->scratch, s, decl_type(s, decl, e->typer.body_inst), size);
     }
-    align = max_of(align, sema_decl_align(s, decl, e->typer.body_inst));  // (or as declared, "alignas(64) static float T[4]")
+    align = max_of(align, placed_align(s, decl, e->typer.body_inst));  // (or as declared, "alignas(64) static float T[4]")
     putf(e->scratch, "%s, align %u\n\n", shared ? ", comdat" : "", align);
     if (new_thread_guard) {
         putf(e->scratch, "%.*s = %s thread_local global i32 0%s, align 4\n\n", S(guard_name), shared ? "linkonce_odr" : "internal", shared ? ", comdat" : "");
@@ -35576,7 +35589,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
             putf(m->out, "@\"%.*s\" = %sglobal ", S(name), linkage);
             put_static_zero(m->out, s, type, size);
-            putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", max_of(align, sema_decl_align(s, var, 0)));
+            putf(m->out, "%s, align %u\n\n", comdat ? ", comdat" : "", max_of(align, placed_align(s, var, 0)));
             m->used.data[index].defined = true;
             return;
         }
@@ -35662,7 +35675,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         return;
     }
     Str section = section_text(s, m->scratch, var, ", ");
-    putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(variable_align(sc), sema_decl_align(s, var, 0)));
+    putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(variable_align(sc), placed_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
 
@@ -36114,7 +36127,7 @@ static void emit_variable_here(Module* m, u32 var) {
         put(m->out, text);
     }
     Str section = section_text(s, m->scratch, var, ", ");
-    putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(variable_align(sc), sema_decl_align(s, var, 0)));
+    putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(variable_align(sc), placed_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
 
@@ -38397,7 +38410,7 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
     for (u32 i = 0; i < temporaries.definitions.count; ++i) e->m->static_definitions.push(temporaries.definitions.data[i]);
     Arena* out = e->m->out;
     if (comdat) putf(out, "$\"%.*s\" = comdat any\n\n", S(name));
-    align = max_of(align, sema_decl_align(e->s, var, inst));  // (as declared, "alignas(16) static const float T[4]")
+    align = max_of(align, placed_align(e->s, var, inst));  // (as declared, "alignas(16) static const float T[4]")
     Str section = section_text(e->s, e->m->scratch, var, ", ");
     putf(out, "@\"%.*s\" = %s%s %.*s%.*s%s, align %u\n\n", S(name), linkage, is_constant ? "constant" : "global", S(value), S(section), comdat ? ", comdat" : "", align);
     return true;
@@ -38759,7 +38772,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         return;
     }
     size += flexible_extra(s, held, d.init);  // (its flexible array's elements, "struct A a = {1, {2, 3}}")
-    align = max_of(align, sema_decl_align(s, var, inst));  // (or as declared, "alignas(16) T x;")
+    align = max_of(align, placed_align(s, var, inst));  // (or as declared, "alignas(16) T x;")
     u64 start = arena_pos(m->out);
     u32 order = m->lambda_order.count;  // (the lambdas' functions written since go with what is taken back)
     Emit emit;  // plain-data-ok: emit_clear zeroes all but the stacks, read only below their counts
@@ -43653,7 +43666,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                 u32 align = 1;
                 if (!sema_size_align(s, type, &size, &align, &value_why) || size == 0) continue;
                 putf(m->out, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = weak_odr dso_local dllexport global [%llu x i8] zeroinitializer, comdat, align %u\n\n", S(name), S(name),
-                     static_cast<unsigned long long>(size), align);
+                     static_cast<unsigned long long>(size), max_of(align, placed_align(s, child, base.inst)));
                 index = note_used(m, name, child, base.inst, false);
                 m->used.data[index].defined = true;
                 continue;
@@ -44017,7 +44030,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                 sema_size_align(s, var_type, &var_size, &var_align, &size_why);
                 putf(out, "[%llu x i8]", static_cast<unsigned long long>(var_size));
             }
-            putf(out, " zeroinitializer%s, align %u\n\n", in_comdat, var_align);
+            putf(out, " zeroinitializer%s, align %u\n\n", in_comdat, max_of(var_align, placed_align(s, used.decl, used.inst)));
             continue;
         }
         {

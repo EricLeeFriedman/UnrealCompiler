@@ -17,17 +17,17 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?cr2@@3VR@@B" = internal constant [8 x i8] c"\01\00\00\00\09\00\00\00", align 4
 
-@"?gx@@3PAUX@@A" = dso_local global [24 x i8] c"\01\00\00\00\1C\00\00\00\02\00\00\00\1D\00\00\00\00\00\00\00\1E\00\00\00", align 4
+@"?gx@@3PAUX@@A" = dso_local global [24 x i8] c"\01\00\00\00\1C\00\00\00\02\00\00\00\1D\00\00\00\00\00\00\00\1E\00\00\00", align 16
 
-@"?cx@@3QBUX@@B" = internal constant [24 x i8] c"\01\00\00\00\1F\00\00\00\02\00\00\00 \00\00\00\00\00\00\00!\00\00\00", align 4
+@"?cx@@3QBUX@@B" = internal constant [24 x i8] c"\01\00\00\00\1F\00\00\00\02\00\00\00 \00\00\00\00\00\00\00!\00\00\00", align 16
 
-@"?crs@@3QBVR@@B" = internal constant [16 x i8] c"\01\00\00\00\09\00\00\00\01\00\00\00\09\00\00\00", align 4
+@"?crs@@3QBVR@@B" = internal constant [16 x i8] c"\01\00\00\00\09\00\00\00\01\00\00\00\09\00\00\00", align 16
 
-@"?crt@@3QBVR@@B" = internal constant [16 x i8] c"\01\00\00\00\09\00\00\00\01\00\00\00\09\00\00\00", align 4
+@"?crt@@3QBVR@@B" = internal constant [16 x i8] c"\01\00\00\00\09\00\00\00\01\00\00\00\09\00\00\00", align 16
 
-@"?grt@@3PAVR@@A" = dso_local global [16 x i8] c"\01\00\00\00\09\00\00\00\01\00\00\00\09\00\00\00", align 4
+@"?grt@@3PAVR@@A" = dso_local global [16 x i8] c"\01\00\00\00\09\00\00\00\01\00\00\00\09\00\00\00", align 16
 
-@"?gx0@@3PAUX@@A" = dso_local global [16 x i8] c"\00\00\00\00)\00\00\00\00\00\00\00)\00\00\00", align 4
+@"?gx0@@3PAUX@@A" = dso_local global [16 x i8] c"\00\00\00\00)\00\00\00\00\00\00\00)\00\00\00", align 16
 
 define internal void @"global.init.0"() {
 L0:
@@ -39,15 +39,15 @@ L0:
   ret void
 }
 
-@"?gx1@@3PAUX@@A" = dso_local global [16 x i8] zeroinitializer, align 4
+@"?gx1@@3PAUX@@A" = dso_local global [16 x i8] zeroinitializer, align 16
 
-@"?b@@3PAUY@@A" = dso_local global [16 x i8] c"\03\00\00\001\00\00\00\03\00\00\002\00\00\00", align 4
+@"?b@@3PAUY@@A" = dso_local global [16 x i8] c"\03\00\00\001\00\00\00\03\00\00\002\00\00\00", align 16
 
-@"?c@@3PAUY@@A" = dso_local global [16 x i8] c"\01\00\00\003\00\00\00\03\00\00\004\00\00\00", align 4
+@"?c@@3PAUY@@A" = dso_local global [16 x i8] c"\01\00\00\003\00\00\00\03\00\00\004\00\00\00", align 16
 
-@"?d@@3PAUY@@A" = dso_local global [32 x i8] c"\01\00\00\005\00\00\00\03\00\00\006\00\00\00\03\00\00\006\00\00\00\03\00\00\006\00\00\00", align 4
+@"?d@@3PAUY@@A" = dso_local global [32 x i8] c"\01\00\00\005\00\00\00\03\00\00\006\00\00\00\03\00\00\006\00\00\00\03\00\00\006\00\00\00", align 16
 
-@"?d1@@3PAUY@@A" = dso_local global [32 x i8] c"\01\00\00\007\00\00\00\03\00\00\007\00\00\00\03\00\00\008\00\00\00\03\00\00\008\00\00\00", align 4
+@"?d1@@3PAUY@@A" = dso_local global [32 x i8] c"\01\00\00\007\00\00\00\03\00\00\007\00\00\00\03\00\00\008\00\00\00\03\00\00\008\00\00\00", align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

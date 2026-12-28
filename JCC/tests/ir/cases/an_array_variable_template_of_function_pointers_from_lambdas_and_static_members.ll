@@ -10,7 +10,7 @@ L0:
   ret i1 true
 }
 
-@"?Plain@@3QBQ6A_NAEBN0@ZB" = internal constant <{ ptr, ptr, ptr }> <{ ptr @"lambda.0.invoke", ptr @"?Less@?$Traits@N@@SA_NAEBN0@Z", ptr @"?Greater@?$Traits@N@@SA_NAEBN0@Z" }>, align 8
+@"?Plain@@3QBQ6A_NAEBN0@ZB" = internal constant <{ ptr, ptr, ptr }> <{ ptr @"lambda.0.invoke", ptr @"?Less@?$Traits@N@@SA_NAEBN0@Z", ptr @"?Greater@?$Traits@N@@SA_NAEBN0@Z" }>, align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -163,5 +163,5 @@ L0:
   ret i1 %t4
 }
 
-@"??$Compare@N@?A0x74C3D617@@3QBQ6A_NAEBN0@ZB" = internal constant <{ ptr, ptr, ptr, ptr }> <{ ptr @"lambda.1.invoke", ptr @"?Less@?$Traits@N@@SA_NAEBN0@Z", ptr @"lambda.2.invoke", ptr @"?Greater@?$Traits@N@@SA_NAEBN0@Z" }>, align 8
+@"??$Compare@N@?A0x74C3D617@@3QBQ6A_NAEBN0@ZB" = internal constant <{ ptr, ptr, ptr, ptr }> <{ ptr @"lambda.1.invoke", ptr @"?Less@?$Traits@N@@SA_NAEBN0@Z", ptr @"lambda.2.invoke", ptr @"?Greater@?$Traits@N@@SA_NAEBN0@Z" }>, align 16
 

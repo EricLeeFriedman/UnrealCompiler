@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?gb@P@U@@3UB@12@A" = internal global [4 x i8] c"\07\00\00\00", align 4
 
-@"?storage@P@U@@3PAEA" = internal global [64 x i8] zeroinitializer, align 1
+@"?storage@P@U@@3PAEA" = internal global [64 x i8] zeroinitializer, align 16
 
 define dso_local ptr @"?Make@T@P@U@@CAAEAV123@XZ"() {
 L0:

@@ -328,7 +328,7 @@ declare dso_local void @_Init_thread_footer(ptr)
 
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
-@"static.528.0" = internal global [100 x i8] zeroinitializer, align 4
+@"static.528.0" = internal global [100 x i8] zeroinitializer, align 16
 
 @"static.528.0.guard" = internal global i32 0, align 4
 

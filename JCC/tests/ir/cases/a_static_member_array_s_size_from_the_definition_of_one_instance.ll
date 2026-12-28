@@ -11,7 +11,7 @@ $"?j@?$S@J@@2PAHA" = comdat any
 
 $"?names@?$S@H@@2PAPEBDA" = comdat any
 
-@"?names@?$S@H@@2PAPEBDA" = weak_odr dso_local global <{ ptr, ptr, ptr }> <{ ptr @.str.0, ptr @.str.1, ptr @.str.2 }>, comdat, align 8
+@"?names@?$S@H@@2PAPEBDA" = weak_odr dso_local global <{ ptr, ptr, ptr }> <{ ptr @.str.0, ptr @.str.1, ptr @.str.2 }>, comdat, align 16
 
 $"?a@?$R@H@@2PAHA" = comdat any
 

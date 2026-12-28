@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?o@@3UO@@A" = dso_local global <{ ptr, ptr, ptr }> <{ ptr @"?$RT1@o@@3UO@@A", ptr @"?$RT4@o@@3UO@@A", ptr @"?$RT7@o@@3UO@@A" }>, align 8
 
-@"?os@@3PAUO@@A" = dso_local global <{ ptr, ptr, ptr, ptr, ptr, ptr }> <{ ptr @"?$RT1@os@@3PAUO@@A", ptr @"?$RT4@os@@3PAUO@@A", ptr @"?$RT7@os@@3PAUO@@A", ptr @"?$RT8@os@@3PAUO@@A", ptr @"?$RT11@os@@3PAUO@@A", ptr @"?$RT14@os@@3PAUO@@A" }>, align 8
+@"?os@@3PAUO@@A" = dso_local global <{ ptr, ptr, ptr, ptr, ptr, ptr }> <{ ptr @"?$RT1@os@@3PAUO@@A", ptr @"?$RT4@os@@3PAUO@@A", ptr @"?$RT7@os@@3PAUO@@A", ptr @"?$RT8@os@@3PAUO@@A", ptr @"?$RT11@os@@3PAUO@@A", ptr @"?$RT14@os@@3PAUO@@A" }>, align 16
 
 @"?$RT1@ro@@3AEBUO@@EB" = internal global <{ ptr, ptr, ptr }> <{ ptr @"?$RT2@ro@@3AEBUO@@EB", ptr @"?$RT5@ro@@3AEBUO@@EB", ptr @"?$RT8@ro@@3AEBUO@@EB" }>, align 8
 

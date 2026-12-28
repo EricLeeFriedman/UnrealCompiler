@@ -1,9 +1,9 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?arr@@3PAPEAUD@@A" = dso_local global [13 x ptr] zeroinitializer, align 8
+@"?arr@@3PAPEAUD@@A" = dso_local global [13 x ptr] zeroinitializer, align 16
 
-@"?carr@@3PAPEBHA" = dso_local global [3 x ptr] zeroinitializer, align 8
+@"?carr@@3PAPEBHA" = dso_local global [3 x ptr] zeroinitializer, align 16
 
 @"?members@@3PAPEQD@@HA" = dso_local global [2 x i32] [i32 -1, i32 -1], align 4
 

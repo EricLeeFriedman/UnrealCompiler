@@ -51,7 +51,7 @@ L0:
   ret void
 }
 
-@"?us@@3PAUU@@A" = dso_local global [48 x i8] zeroinitializer, align 8
+@"?us@@3PAUU@@A" = dso_local global [48 x i8] zeroinitializer, align 16
 
 define internal void @"global.init.2"() {
 L0:

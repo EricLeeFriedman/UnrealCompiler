@@ -7,7 +7,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?so@@3US@@B" = internal constant [16 x i8] c"\FF\FF\FF\FF\FF\FF\FF\FF\FE\FF\FF\FF\00\00\00\00", align 8
 
-@"?arr@@3PA_JA" = dso_local global [2 x i64] [i64 18446744073709551615, i64 2], align 8
+@"?arr@@3PA_JA" = dso_local global [2 x i64] [i64 18446744073709551615, i64 2], align 16
 
 @"?Off@NS@@3_JB" = dso_local constant i64 18446744073709551613, align 8
 

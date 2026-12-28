@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?log@@3HA" = dso_local global i32 7, align 4
 
-@"?room@@3PA_JA" = dso_local global [40 x i64] zeroinitializer, align 8
+@"?room@@3PA_JA" = dso_local global [40 x i64] zeroinitializer, align 16
 
 define dso_local void @"?note@@YAXH@Z"(i32 %a0) {
 L0:

@@ -17,7 +17,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?key@@3W4Key@@A" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?pair@@3UPair@@A", i64 4) }>, align 8
 
-@"?entries@@3PAUEntry@@A" = dso_local global <{ ptr, ptr, ptr, ptr }> <{ ptr getelementptr (i8, ptr @"?pair@@3UPair@@A", i64 4), ptr getelementptr (i8, ptr @"?pair@@3UPair@@A", i64 4), ptr @"?items@@3PAHA", ptr @"?items@@3PAHA" }>, align 8
+@"?entries@@3PAUEntry@@A" = dso_local global <{ ptr, ptr, ptr, ptr }> <{ ptr getelementptr (i8, ptr @"?pair@@3UPair@@A", i64 4), ptr getelementptr (i8, ptr @"?pair@@3UPair@@A", i64 4), ptr @"?items@@3PAHA", ptr @"?items@@3PAHA" }>, align 16
 
 define internal void @"global.init.0"() {
 L0:

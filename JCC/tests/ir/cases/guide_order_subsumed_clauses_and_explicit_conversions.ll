@@ -74,7 +74,7 @@ L0:
 
 $"??$?BH@Wide@@QEBAHXZ" = comdat any
 
-@"static.57.0" = internal global [20 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00", align 4
+@"static.57.0" = internal global [20 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00", align 16
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

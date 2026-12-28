@@ -439,8 +439,9 @@ static u32 template_param_position(const Sema* s, u32 tmpl, u32 ident) {
 // Whether tokens [a, a_end) of template `ta` and [b, b_end) of template `tb` are written alike,
 // a name of a template parameter of each standing for its position: "decltype(Invoke(declval<F>(),
 // declval<void*>()))" is written alike in a declaration and a definition that call the parameter
-// differently. The tokens `skip_a` and `skip_b` (the parameters' own names) are left out.
-static bool same_written(Sema* s, u32 ta, u32 a, u32 a_end, u32 skip_a, u32 tb, u32 b, u32 b_end, u32 skip_b) {
+// differently. The tokens `skip_a` and `skip_b` (the parameters' own names) are left out. (`in_a` and `in_b`: template template
+// parameters of the two, whose own parameters' names are read so too.)
+static bool same_written(Sema* s, u32 ta, u32 a, u32 a_end, u32 skip_a, u32 tb, u32 b, u32 b_end, u32 skip_b, u32 in_a = 0, u32 in_b = 0) {
     for (;;) {
         if (a == skip_a && a < a_end) ++a;
         if (b == skip_b && b < b_end) ++b;
@@ -460,7 +461,10 @@ static bool same_written(Sema* s, u32 ta, u32 a, u32 a_end, u32 skip_a, u32 tb, 
         if (x.kind == Tok::Identifier) {
             u32 px = template_param_position(s, ta, x.ident);
             u32 py = template_param_position(s, tb, y.ident);
-            if (px != py || (px == 0 && x.ident != y.ident)) return false;
+            const u32 own_x = in_a != 0 ? template_param_position(s, in_a, x.ident) : 0;
+            const u32 own_y = in_b != 0 ? template_param_position(s, in_b, y.ident) : 0;
+            if (own_x != own_y) return false;
+            if (own_x == 0 && (px != py || (px == 0 && x.ident != y.ident))) return false;
         } else if (x.ident != y.ident) {
             return false;
         } else if (x.kind == Tok::Number && s->p->pp != nullptr) {
@@ -475,8 +479,8 @@ static bool same_written(Sema* s, u32 ta, u32 a, u32 a_end, u32 skip_a, u32 tb, 
 }
 
 // Whether the lists of template template parameters `a` and `b` are told apart, by the number of their parameters, a kind or a pack, or
-// the types of two values, "template <int> class C" beside "template <class...> class C".
-static bool template_lists_differ(Sema* s, u32 a, u32 b, u32 depth) {
+// the types of two values, "template <int> class C" beside "template <class...> class C". (`ta` and `tb`: the templates they are of.)
+static bool template_lists_differ(Sema* s, u32 ta, u32 a, u32 tb, u32 b, u32 depth) {
     const Parser* p = s->p;
     u32 x = p->decls.data[a].first_child;
     u32 y = p->decls.data[b].first_child;
@@ -487,7 +491,7 @@ static bool template_lists_differ(Sema* s, u32 a, u32 b, u32 depth) {
         const Decl& dx = p->decls.data[x];
         const Decl& dy = p->decls.data[y];
         if (dx.kind != dy.kind || (dx.flags & kDeclPack) != (dy.flags & kDeclPack)) return true;
-        if (dx.kind == DeclKind::TemplateTemplateParam && depth < 8 && template_lists_differ(s, x, y, depth + 1)) return true;
+        if (dx.kind == DeclKind::TemplateTemplateParam && depth < 8 && template_lists_differ(s, ta, x, tb, y, depth + 1)) return true;
         if (dx.kind != DeclKind::TemplateValueParam) continue;
         const DeclSyntax* sx = syntax_or_null(s, x);
         const DeclSyntax* sy = syntax_or_null(s, y);
@@ -496,7 +500,18 @@ static bool template_lists_differ(Sema* s, u32 a, u32 b, u32 depth) {
         if (auto_x != (kw_at(s, sy->spec_first) == Kw::auto_)) return true;
         const QualType tx = auto_x ? 0 : decl_type(s, x, 0);
         const QualType ty = auto_x ? 0 : decl_type(s, y, 0);
-        if (tx != 0 && ty != 0 && !is_unresolved(s, tx) && !is_unresolved(s, ty) && ((canonical(s, tx) ^ canonical(s, ty)) & ~kQualMask) != 0) return true;
+        if (tx == 0 || ty == 0) continue;
+        if (!is_unresolved(s, tx) && !is_unresolved(s, ty)) {
+            if (((canonical(s, tx) ^ canonical(s, ty)) & ~kQualMask) != 0) return true;
+            continue;
+        }
+        // (Types that depend on parameters, "template <T> class C" beside "template <T*> class C": as they are written.)
+        const u32 name_x = dx.name != 0 ? dx.tok : ~0u;
+        const u32 name_y = dy.name != 0 ? dy.tok : ~0u;
+        if (depth == 0 && (!same_written(s, ta, sx->spec_first, sx->spec_end, ~0u, tb, sy->spec_first, sy->spec_end, ~0u, a, b) ||
+                           !same_written(s, ta, sx->decl_first, sx->decl_end, name_x, tb, sy->decl_first, sy->decl_end, name_y, a, b))) {
+            return true;
+        }
     }
 }
 
@@ -517,7 +532,7 @@ bool same_template_params(Sema* s, u32 a, u32 b) {
         const Decl& dx = p->decls.data[x];
         const Decl& dy = p->decls.data[y];
         if (dx.kind != dy.kind || (dx.flags & kDeclPack) != (dy.flags & kDeclPack)) return false;
-        if (dx.kind == DeclKind::TemplateTemplateParam && template_lists_differ(s, x, y, 0)) return false;
+        if (dx.kind == DeclKind::TemplateTemplateParam && template_lists_differ(s, a, x, b, y, 0)) return false;
         u32 args_x = 0;
         u32 args_x_end = 0;
         u32 args_y = 0;

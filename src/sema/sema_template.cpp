@@ -427,6 +427,63 @@ static bool value_does_not_fit(Sema* s, QualType param_type, const TArg& in) {
     return value_bits < 64 && (in.value >> value_bits) != 0;
 }
 
+static u32 auto_part(const Sema* s, u32 param);
+
+// Whether argument `in`, written for template value parameter `param` of type `want`, is certainly none of its values for the kind of its
+// type: a number for a pointer (0 too) or a reference, a pointer for a number, an address of something else, [temp.arg.nontype]/2.
+static bool value_of_another_kind(Sema* s, u32 param, QualType want, const TArg& in) {
+    if (in.kind != ArgKind::Value || in.reserved == kArgParamObject || in.reserved == kArgBraced || (in.type != 0 && is_unresolved(s, in.type))) return false;
+    Type from = in.type != 0 ? canonical_type(s, in.type) : Type{};
+    if (from.kind == TypeKind::LValueRef) from = canonical_type(s, from.a);  // (a pointer variable, as itself)
+    if (in.type == 0) {
+        from.kind = TypeKind::Builtin;
+        from.builtin = Builtin::Int;
+    }
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    if (auto_part(s, param) != 0) {
+        const bool pointer = auto_part(s, param) == 1 && sx->decl_first < sx->decl_end && tok_at(s, sx->decl_first).kind == Tok::Star;
+        return pointer && (from.kind == TypeKind::Builtin || from.kind == TypeKind::Enum || from.kind == TypeKind::MemberPointer || (from.kind == TypeKind::Record && in.reserved == kArgObject));
+    }
+    if (want == 0 || is_unresolved(s, want)) return false;
+    const Type to = canonical_type(s, want);
+    // (The object of a parameter of class type may be given to a reference or, by its address, to a pointer.)
+    const bool to_object = to.kind == TypeKind::LValueRef || (to.kind == TypeKind::Pointer && canonical_type(s, to.a).kind == TypeKind::Record);
+    if (in.reserved == kArgObject && (from.kind != TypeKind::Record || to_object)) return false;
+    if ((from.kind == TypeKind::Record && to.kind != TypeKind::LValueRef) || to.kind == TypeKind::Record) {
+        // (An object of a class may convert, and one be made of another value.)
+        if (from.kind == to.kind || in.type == 0) return false;
+        Expr given = {};
+        given.type = in.type;
+        given.category = in.reserved == kArgVariable ? kLvalue : kPrvalue;
+        return expr_converts(s, given, want) == 0;
+    }
+    const auto floating = [](Builtin b) { return b == Builtin::Float || b == Builtin::Double || b == Builtin::LongDouble; };
+    const bool null = from.kind == TypeKind::Builtin && from.builtin == Builtin::NullPtr;
+    switch (to.kind) {
+        case TypeKind::LValueRef: {
+            const Type of = canonical_type(s, to.a);
+            if (in.reserved == kArgFunction) return of.kind != TypeKind::Function;
+            if (in.reserved != kArgVariable && in.reserved != kArgSubobject) return true;
+            return from.kind != of.kind || (from.kind == TypeKind::Builtin && from.builtin != of.builtin);
+        }
+        case TypeKind::Pointer: {
+            if (null) return false;
+            if (from.kind != TypeKind::Pointer && from.kind != TypeKind::Array && from.kind != TypeKind::Function) return true;
+            const Type of = canonical_type(s, to.a);
+            const Type at = from.kind == TypeKind::Function ? from : canonical_type(s, from.a);
+            return at.kind != of.kind || (at.kind == TypeKind::Builtin && at.builtin != of.builtin);
+        }
+        case TypeKind::MemberPointer: return !null && from.kind != TypeKind::MemberPointer;
+        case TypeKind::Enum: return from.kind != TypeKind::Enum || tag_key(s, from.a) != tag_key(s, to.a);
+        case TypeKind::Builtin:
+            if (to.builtin == Builtin::NullPtr) return !null;
+            if (floating(to.builtin)) return from.kind != TypeKind::Builtin || !floating(from.builtin);
+            if (!builtin_is_integer(to.builtin)) return false;
+            return from.kind == TypeKind::Enum ? expr_is_scoped_enum(s, from) : from.kind != TypeKind::Builtin || !builtin_is_integer(from.builtin);
+        default: return false;
+    }
+}
+
 // The declared type of template value parameter `param`, read with the arguments before it.
 QualType value_param_type(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count) {
     const DeclSyntax* sx = syntax_or_null(s, param);
@@ -1434,12 +1491,69 @@ static bool param_has_default(Sema* s, u32 tmpl, u32 param, u32 index) {
     }
 }
 
+// Whether a value parameter of type `give` certainly takes no value of a parameter of type `want`, a constant of that type whose number is
+// not known: a "short" takes not every "int", and an "int" every "short".
+static bool never_takes_value_of(Sema* s, QualType give, QualType want) {
+    if (give == 0 || want == 0 || is_unresolved(s, give) || is_unresolved(s, want)) return false;
+    give = canonical(s, give) & ~kQualMask;
+    want = canonical(s, want) & ~kQualMask;
+    if (give == want) return false;
+    const Type to = type_of(s, give);
+    Type from = type_of(s, want);
+    const bool to_ref = to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef;
+    const bool from_ref = from.kind == TypeKind::LValueRef || from.kind == TypeKind::RValueRef;
+    if (to_ref) return !from_ref || ((canonical(s, to.a) ^ canonical(s, from.a)) & ~kQualMask) != 0 || (qt_quals(canonical(s, from.a)) & ~qt_quals(canonical(s, to.a))) != 0;
+    if (from_ref) from = type_of(s, canonical(s, from.a));
+    // (A class may convert, or be made of another value.)
+    if (to.kind == TypeKind::Record || from.kind == TypeKind::Record) {
+        Expr given = {};
+        given.type = want;
+        given.category = kPrvalue;
+        return expr_converts(s, given, give) == 0;
+    }
+    if (to.kind == TypeKind::Enum) return from.kind != TypeKind::Enum || from.a != to.a;
+    if (to.kind == TypeKind::Pointer) {
+        if (from.kind != TypeKind::Pointer) return from.kind == TypeKind::Builtin || from.kind == TypeKind::Enum || from.kind == TypeKind::MemberPointer;
+        const Type a = type_of(s, canonical(s, to.a));
+        const Type b = type_of(s, canonical(s, from.a));
+        return a.kind != b.kind || (qt_quals(canonical(s, from.a)) & ~qt_quals(canonical(s, to.a))) != 0 || (a.kind == TypeKind::Builtin && a.builtin != b.builtin);
+    }
+    if (to.kind == TypeKind::MemberPointer) return from.kind != TypeKind::MemberPointer;
+    if (to.kind != TypeKind::Builtin) return false;
+    if (!builtin_is_integer(to.builtin)) return from.kind != TypeKind::Builtin || builtin_is_integer(from.builtin) || (to.builtin == Builtin::NullPtr) != (from.builtin == Builtin::NullPtr);
+    if (from.kind == TypeKind::Enum && !expr_is_scoped_enum(s, from)) {
+        // (As the type its values are of: "int" where none is written.)
+        const QualType under = decl_type(s, from.a, 0);
+        from = under != 0 && !is_unresolved(s, under) ? canonical_type(s, under) : from;
+    }
+    if (from.kind != TypeKind::Builtin) return from.kind == TypeKind::Pointer || from.kind == TypeKind::MemberPointer || (from.kind == TypeKind::Enum && expr_is_scoped_enum(s, from));
+    if (!builtin_is_integer(from.builtin)) return true;
+    if (to.builtin == Builtin::BitInt || to.builtin == Builtin::UBitInt || from.builtin == Builtin::BitInt || from.builtin == Builtin::UBitInt) return false;
+    if (to.builtin == Builtin::Bool || from.builtin == Builtin::Bool) return to.builtin == Builtin::Bool;
+    const bool to_signed = builtin_is_signed(to.builtin);
+    const bool from_signed = builtin_is_signed(from.builtin);
+    const u32 to_bits = builtin_size(to.builtin) * 8 - (to_signed ? 1 : 0);
+    const u32 from_bits = builtin_size(from.builtin) * 8 - (from_signed ? 1 : 0);
+    return (from_signed && !to_signed) || from_bits > to_bits;
+}
+
+// The template that template template parameters are of whose types depend on it, with the arguments so far.
+struct OuterArgs {
+    u32 tmpl;
+    u32 parent;
+    const TArg* bound;
+    u32 count;
+};
+UC_ASSERT_PLAIN_DATA(OuterArgs);
+
 // Whether template `given` is an argument for template template parameter `param`, going by their parameter lists as clang does,
 // [temp.arg.template]/4: a value for a value, a type for a type, and no parameter of `param` left over. `by_pack`, if not null, is set
 // where a pack of `given` takes a parameter that is no pack.
 // `ordering`: two templates are ordered, one written "param<...>" and the other "given<...>" with the arguments `rest` from its
 // argument `first` on, which stand for the defaults of `given`'s parameters there. A pack of `given` then takes a pack alone.
-static bool template_takes(Sema* s, u32 param, u32 given, bool ordering, u32 first, const TArg* rest, u32 rest_count, bool* by_pack) {
+// `outer`, if not null: `given` is written for the parameter in a call, and a type of `param`'s own parameters depends on these
+// arguments in "template <class T, template <T> class C>".
+static bool template_takes(Sema* s, u32 param, u32 given, bool ordering, u32 first, const TArg* rest, u32 rest_count, bool* by_pack, const OuterArgs* outer = nullptr) {
     const Parser* p = s->p;
     u32 wanted[kMaxParams] = {};
     u32 own[kMaxParams] = {};
@@ -1457,6 +1571,11 @@ static bool template_takes(Sema* s, u32 param, u32 given, bool ordering, u32 fir
             return true;
         }
         if (at == own_count || p->decls.data[own[at]].kind != to.kind) return false;
+        if (to.kind == DeclKind::TemplateValueParam && outer != nullptr && auto_part(s, wanted[w]) == 0 && auto_part(s, own[at]) == 0) {
+            QualType want = decl_type_written(s, wanted[w]);
+            if (want != 0 && is_unresolved(s, want)) want = value_param_type(s, outer->tmpl, outer->parent, wanted[w], outer->bound, outer->count);
+            if (never_takes_value_of(s, decl_type_written(s, own[at]), want)) return false;
+        }
         if (!(p->decls.data[own[at]].flags & kDeclPack)) {
             ++at;
         } else if (ordering) {
@@ -1485,11 +1604,11 @@ static bool template_takes(Sema* s, u32 param, u32 given, bool ordering, u32 fir
 
 // Whether template template parameter `param` does not take the template written for it, "g<Box>(x)" of a
 // "template <template <class, class> class C> int g(int)": then the call is of another "g".
-static bool written_template_refused(Sema* s, u32 param, const TArg& written) {
+static bool written_template_refused(Sema* s, u32 param, const TArg& written, const OuterArgs& outer) {
     if (written.kind != ArgKind::Template || written.value == 0) return false;
     const DeclKind kind = s->p->decls.data[static_cast<u32>(written.value)].kind;
     if (kind != DeclKind::ClassTemplate && kind != DeclKind::AliasTemplate) return false;
-    return !template_takes(s, param, static_cast<u32>(written.value), false, 0, nullptr, 0, nullptr);
+    return !template_takes(s, param, static_cast<u32>(written.value), false, 0, nullptr, 0, nullptr, &outer);
 }
 
 }  // namespace
@@ -7048,6 +7167,18 @@ static bool copies_by_value(Sema* s, u32 fn, u32 parent, QualType made) {
     return pc.d == parent && tag_key(s, pc.a) == tag_key(s, s->p->scopes.data[scope].owner);
 }
 
+// Whether template value parameter `param`, of type `type`, certainly does not take the argument written for it: then the call is of
+// another function template. (A variable that is a constant stands for its value, but for a reference.)
+static bool written_value_refused(Sema* s, u32 param, QualType type, const TArg& in) {
+    if (in.kind != ArgKind::Value) return false;
+    if (value_of_another_kind(s, param, type, in)) return true;
+    if (in.reserved == 0) return value_does_not_fit(s, type, in);
+    Value number = {};
+    Why unknown = Why::None;
+    return in.reserved == kArgVariable && !declared_reference(s, param, type) && canonical_type(s, in.type).kind != TypeKind::Pointer &&
+           decl_value(s, static_cast<u32>(in.value), static_cast<u32>(in.value >> 32), &number, &unknown) && number.object == 0 && value_does_not_fit(s, type, arg_of_value(s, number));
+}
+
 static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out);
 
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst) {
@@ -7105,6 +7236,7 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
                 d.slots[i] = written[i];
                 break;
             }
+            const QualType pack_type = pack_kind == DeclKind::TemplateValueParam ? value_param_type(s, tmpl, parent, d.params[i], d.slots, i) : 0;
             for (u32 k = i; k < written_count; ++k) {
                 const bool overloads = written[k].kind == ArgKind::Dependent && written[k].reserved == kArgOverloads && pack_kind == DeclKind::TemplateValueParam;
                 if (written[k].kind != ArgKind::Type && written[k].kind != ArgKind::Value && written[k].kind != ArgKind::Template && !overloads) return -1;
@@ -7113,7 +7245,8 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
                     (pack_kind != DeclKind::TemplateTemplateParam && written[k].kind == ArgKind::Template)) {
                     return 0;
                 }
-                if (pack_kind == DeclKind::TemplateTemplateParam && written_template_refused(s, d.params[i], written[k])) return 0;
+                if (pack_kind == DeclKind::TemplateValueParam && written_value_refused(s, d.params[i], pack_type, written[k])) return 0;
+                if (pack_kind == DeclKind::TemplateTemplateParam && written_template_refused(s, d.params[i], written[k], OuterArgs{tmpl, parent, d.slots, i})) return 0;
             }
             // (The elements first: making a class's object, "total<\"a\", \"bb\">()", adds to targs too.)
             Temp temp = temp_begin(&s->scratch);
@@ -7155,7 +7288,7 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
             (param_kind == DeclKind::TemplateValueParam && written[i].kind == ArgKind::Type) ||
             (param_kind == DeclKind::TemplateTemplateParam && written[i].kind == ArgKind::Value) ||
             (param_kind != DeclKind::TemplateTemplateParam && written[i].kind == ArgKind::Template) ||
-            (param_kind == DeclKind::TemplateTemplateParam && written_template_refused(s, d.params[i], written[i]))) {
+            (param_kind == DeclKind::TemplateTemplateParam && written_template_refused(s, d.params[i], written[i], OuterArgs{tmpl, parent, d.slots, i}))) {
             return 0;
         }
         if (param_kind == DeclKind::TemplateTemplateParam && written[i].kind == ArgKind::Type) {
@@ -7181,13 +7314,7 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
             // A variable: itself for a reference or a pointer, else its value.
             Why why = Why::None;
             const QualType type = value_param_type(s, tmpl, parent, d.params[i], d.slots, i);
-            Value number = {};
-            Why unknown = Why::None;
-            if (written[i].reserved == kArgVariable && !declared_reference(s, d.params[i], type) && canonical_type(s, written[i].type).kind != TypeKind::Pointer &&
-                decl_value(s, static_cast<u32>(written[i].value), static_cast<u32>(written[i].value >> 32), &number, &unknown) && number.object == 0 &&
-                value_does_not_fit(s, type, arg_of_value(s, number))) {
-                return 0;
-            }
+            if (written_value_refused(s, d.params[i], type, written[i])) return 0;
             const bool subobject = written[i].reserved == kArgSubobject;
             if (!(subobject ? subobject_variable_arg(s, tmpl, parent, d.params[i], d.slots, i, type, written[i], &d.slots[i], &why)
                             : variable_arg(s, tmpl, parent, d.params[i], d.slots, i, type, written[i], &d.slots[i], &why))) {
@@ -7196,9 +7323,9 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
             if (d.slots[i].kind == ArgKind::Dependent) return -1;
             continue;
         }
-        if (written[i].kind == ArgKind::Value && written[i].reserved == 0 && param_kind == DeclKind::TemplateValueParam &&
-            value_does_not_fit(s, value_param_type(s, tmpl, parent, d.params[i], d.slots, i), written[i])) {
-            return 0;
+        if (written[i].kind == ArgKind::Value && param_kind == DeclKind::TemplateValueParam) {
+            const QualType type = value_param_type(s, tmpl, parent, d.params[i], d.slots, i);
+            if (written_value_refused(s, d.params[i], type, written[i])) return 0;
         }
         if (written[i].kind == ArgKind::Value && written[i].reserved == kArgFloating && param_kind == DeclKind::TemplateValueParam) {
             const QualType type = value_param_type(s, tmpl, parent, d.params[i], d.slots, i);

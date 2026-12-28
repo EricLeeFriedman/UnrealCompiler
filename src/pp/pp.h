@@ -113,6 +113,7 @@ enum : u8 {
     kDirHasPaste = 1 << 2,   // the body has a ## operator
     kDirHasVaOpt = 1 << 3,
     kDirBad = 1 << 4,        // malformed: a #define that does not parse, a conditional with no partner
+    kDirAfterElse = 1 << 5,  // an #elif or #else after the #else of its conditional
 };
 
 // One directive of a file, found when the file is prepared.

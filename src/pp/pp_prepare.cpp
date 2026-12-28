@@ -295,6 +295,8 @@ void make_directives(PpSession* session, Arena* tables, PpFile* file) {
             case Dir::Elifndef:
             case Dir::Else:
                 if (depth != 0 && depth <= kMaxNesting) {
+                    const Directive& before = directives[open[depth - 1]];
+                    if (before.kind == Dir::Else || (before.flags & kDirAfterElse)) d->flags |= kDirAfterElse;
                     directives[open[depth - 1]].next_branch = index;
                     open[depth - 1] = index;
                 } else {

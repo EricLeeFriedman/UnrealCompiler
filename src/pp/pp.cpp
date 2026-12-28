@@ -1561,6 +1561,7 @@ void check_closed(Pp* pp, PpContext* c, const Directive& d) {
 // that is.
 // -Wextra-tokens: what stands after "#else" or "#endif" on its line.
 void check_extra_tokens(Pp* pp, const PpContext* c, const Directive& d) {
+    if (d.flags & kDirAfterElse) pp_error(pp, c->loc_base + c->file->tokens[d.hash_tok].loc, "#elif or #else after #else");
     if ((d.kind != Dir::Else && d.kind != Dir::Endif) || d.body_tok == d.end_tok) return;
     pp_warn(pp, c->loc_base + c->file->tokens[d.hash_tok].loc, kPpWarnExtraTokens, d.kind == Dir::Else ? "extra tokens at end of #else directive" : "extra tokens at end of #endif directive", Str{}, "");
 }

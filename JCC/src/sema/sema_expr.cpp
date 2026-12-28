@@ -1782,6 +1782,14 @@ bool member_of_local_class(Sema* s, u32 fn) {
     return false;
 }
 
+// The declaration in its class of member function `fn` of no template: for an explicit specialization, "template <> bool C::f(int)", that
+// of the template.
+static u32 declared_in_class(Sema* s, u32 fn) {
+    u32 inst = 0;
+    const u32 of = (s->p->decls.data[fn].flags & kDeclSpecialization) ? specialized_template(s, fn, &inst) : 0;
+    return of != 0 ? of : member_declaration(s, fn, 0);
+}
+
 namespace {
 
 // Where "__FUNCTION__" puts the function the typer is in: the class or namespace it is a member
@@ -1796,8 +1804,10 @@ bool function_name_place(Typer* t, u32* owner, Str* prefix, u32* owner_inst) {
     const Parser* p = s->p;
     const Decl& fn = p->decls.data[t->function];
     *owner_inst = 0;
-    if (fn.kind != DeclKind::Function || (fn.flags & kDeclSpecialization) || t->in_template) return false;
+    if (fn.kind != DeclKind::Function || t->in_template) return false;
     const Scope& scope = p->scopes.data[fn.scope];
+    // (An explicit specialization is told where it is of a member template of a class that is no template's.)
+    if ((fn.flags & kDeclSpecialization) && (scope.kind != ScopeKind::Class || scope.owner == 0 || scope_is_templated(p, fn.scope) || (p->decls.data[scope.owner].flags & (kDeclTemplated | kDeclSpecialization)))) return false;
     bool member = scope.kind == ScopeKind::Class && scope.owner != 0 && !(fn.flags & kDeclFriend);
     if (t->body_inst != 0) {
         const Inst& in = s->insts.data[t->body_inst];
@@ -1828,7 +1838,7 @@ bool function_name_place(Typer* t, u32* owner, Str* prefix, u32* owner_inst) {
     if (*owner != 0 && p->decls.data[*owner].kind == DeclKind::FunctionTemplate) *owner = p->decls.data[*owner].parent;
     *prefix = Str{};
     if (!member) return true;
-    u32 declared = member_declaration(s, t->function, 0);
+    u32 declared = declared_in_class(s, t->function);
     if (is_static_member(s, declared)) {
         *prefix = str_lit("static ");
         return true;
@@ -32134,6 +32144,8 @@ static Str initializer_lambda_name(Typer* t, Arena* arena) {
     for (u32 sc = p->decls.data[t->function].scope; sc > 1; sc = p->scopes.data[sc].parent) {
         u32 owner = p->scopes.data[sc].owner;
         ScopeKind kind = p->scopes.data[sc].kind;
+        // (Of a class defined outside the one it is in, "struct A::B { ... };".)
+        if (kind == ScopeKind::Redirect) continue;
         if ((kind != ScopeKind::Namespace && kind != ScopeKind::Class) || owner == 0 || depth == 32) return Str{};
         const Decl& od = p->decls.data[owner];
         if (od.flags & (kDeclInline | kDeclTemplated)) return Str{};
@@ -32632,9 +32644,9 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
     // (An operator is named "operator[]", "operator()", "operator+".)
     const char* operator_text = d.name >= kNameSpecial ? operator_name_text(d.name) : nullptr;
     const Str allocation = allocation_function_name(d.name);
-    // (An explicit specialization of a namespace's function template is named as a function that is none's: "f(int)".)
-    const bool specialization = (d.flags & kDeclSpecialization) && p->scopes.data[d.scope].kind != ScopeKind::Namespace;
-    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclLambda | kDeclLocal)) || specialization || d.name == 0 ||
+    // (An explicit specialization of a function template is named as a function that is none's: "f(int)". One in a class template's
+    // instance is not told here: that class is a template's, below.)
+    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclLambda | kDeclLocal)) || d.name == 0 ||
         (d.name >= kNameSpecial && operator_text == nullptr && allocation.len == 0 && d.name != kNameConstructor && d.name != kNameDestructor && d.name != kNameConversion)) {
         return Str{};
     }
@@ -32650,8 +32662,9 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
     for (u32 sc = d.scope; sc > 1; sc = p->scopes.data[sc].parent) {
         u32 owner = p->scopes.data[sc].owner;
         ScopeKind kind = p->scopes.data[sc].kind;
-        // (A class in a function: the function, "main()::M::f", past the blocks in it.)
-        if (kind == ScopeKind::Block || is_inline_namespace(p, owner)) continue;
+        // (A class in a function: the function, "main()::M::f", past the blocks in it. And one defined outside the class it is in,
+        // "struct A::B { ... };": A is around that.)
+        if (kind == ScopeKind::Block || kind == ScopeKind::Redirect || is_inline_namespace(p, owner)) continue;
         // (A lambda's body is one too; the lambdas are found by where the class is written.)
         if (kind == ScopeKind::Function && (owner == 0 || p->decls.data[owner].kind != DeclKind::Function || (p->decls.data[owner].flags & kDeclLambda))) continue;
         if ((kind != ScopeKind::Namespace && kind != ScopeKind::Class && kind != ScopeKind::Function) || owner == 0 || depth == 32 ||
@@ -32674,7 +32687,8 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
     };
     // (A member says "static" or "virtual" first; one declared outside its class, "void C::f() {}", is looked up there.)
     bool member = d.scope > 1 && p->scopes.data[d.scope].kind == ScopeKind::Class;
-    u32 declared = member ? member_declaration(s, fn, 0) : fn;
+    // (A member template's explicit specialization: as its template is declared.)
+    const u32 declared = member ? declared_in_class(s, fn) : fn;
     if (declared == 0) return Str{};
     if (member && (has_specifier(s, declared, Kw::static_) || allocation.len != 0)) put(str_lit("static "));
     if (member && says_virtual(s, fn, declared, 0)) put(str_lit("virtual "));
@@ -32849,7 +32863,7 @@ static Str written_pretty_function_text(Sema* s, u32 fn, u32 inst, bool signatur
         // Only the words of a built-in type ("unsigned"): that type as clang names it, with
         // what points to it ("unsigned int *").
         arena_reset_to(arena, start);
-        char printed[64];  // plain-data-ok: filled up to `len`
+        char printed[kPrintedType];  // plain-data-ok: filled up to `len`
         u32 len = sema_print_type_cxx(s, ft.a, printed, sizeof(printed));
         if (len == 0 || len >= kPrintedType) return Str{};
         put(Str{printed, len});
@@ -32982,6 +32996,15 @@ static bool put_instance_params(Sema* s, const u32* chain, u32 depth, Arena* are
     return ok;
 }
 
+// The class that names class `cls` of instance `inst`: a specialization is called by the template's name and the instance's arguments, and
+// so is a class template defined outside where it is declared, "template <class T> struct N::S { ... };".
+static u32 named_class(Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    const u32 tmpl = inst != 0 ? s->insts.data[inst].tmpl : 0;
+    const bool own = (p->decls.data[cls].flags & kDeclSpecialization) || (inst != 0 && s->insts.data[inst].pattern == cls);
+    return own && tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate && p->decls.data[tmpl].target != 0 ? p->decls.data[tmpl].target : cls;
+}
+
 // The implicit default constructor of class `cls`, "ns::S::S()", as std::source_location names it; in instance `inst` of
 // a class template "ns::S<int *>::S() [T = int *]". Empty where it is not composed.
 Str implicit_constructor_text(Sema* s, u32 cls, u32 inst, Arena* arena) {
@@ -32997,7 +33020,7 @@ Str implicit_constructor_text(Sema* s, u32 cls, u32 inst, Arena* arena) {
         if (name == 0 || name >= kNameSpecial) return Str{};
         const u64 from = arena->pos;
         char printed[kPrintedType];  // plain-data-ok: filled up to `len`
-        const u32 len = sema_print_type_cxx(s, type_record(s, tag_key(s, cls), inst), printed, sizeof(printed));
+        const u32 len = sema_print_type_cxx(s, type_record(s, tag_key(s, named_class(s, cls, inst)), inst), printed, sizeof(printed));
         bool good = len != 0 && len < kPrintedType;
         for (u32 k = 0; k < len && good; ++k) good = printed[k] != '?' && printed[k] != '`';
         if (!good) return Str{};
@@ -33019,10 +33042,14 @@ Str implicit_constructor_text(Sema* s, u32 cls, u32 inst, Arena* arena) {
         // (A template's, a local or an unnamed class's name is not composed.)
         if (depth == 32 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclInline)) || (d.name >= kNameSpecial && d.name != kNameAnonNamespace) || (depth == 0 && (d.name == 0 || d.name >= kNameSpecial))) return Str{};
         chain[depth++] = decl;
-        if (d.scope <= 1) break;
-        const Scope& around = p->scopes.data[d.scope];
-        if (around.kind != ScopeKind::Namespace && around.kind != ScopeKind::Class) return Str{};
-        decl = around.owner;
+        // (Around a class's own scope is the class it is in, where it is defined outside that too: "struct A::B { ... };".)
+        const u32 outside = d.own_scope != 0 ? p->scopes.data[d.own_scope].parent : d.scope;
+        if (outside <= 1) break;
+        const Scope* around = &p->scopes.data[outside];
+        while (around->kind == ScopeKind::Redirect) around = &p->scopes.data[around->parent];
+        if (around->kind == ScopeKind::Namespace && around->owner == 0) break;
+        if (around->kind != ScopeKind::Namespace && around->kind != ScopeKind::Class) return Str{};
+        decl = around->owner;
         if (decl == 0) return Str{};
     }
     if (depth == 0) return Str{};
@@ -33139,12 +33166,7 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature
         const u32 owner = p->scopes.data[d.scope].owner;
         const bool member_template = p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::FunctionTemplate;
         const u32 class_inst = member_template ? s->insts.data[inst].parent : inst;
-        // (A member written in a specialization is called by the template's name and the instance's arguments.)
-        u32 named = owner;
-        const u32 tmpl = class_inst != 0 ? s->insts.data[class_inst].tmpl : 0;
-        if ((p->decls.data[owner].flags & kDeclSpecialization) && tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate && p->decls.data[tmpl].target != 0) {
-            named = p->decls.data[tmpl].target;
-        }
+        const u32 named = named_class(s, owner, class_inst);
         s->printing_function_class = true;
         put_type(type_record(s, tag_key(s, named), class_inst));
         s->printing_function_class = false;
@@ -33427,11 +33449,11 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
     auto put_scopes = [&](u32 sc) -> bool {
         u32 chain[32] = {};
         u32 depth = 0;
-        while (sc > 1 && (p->scopes.data[sc].kind == ScopeKind::TemplateParams || p->scopes.data[sc].kind == ScopeKind::Redirect)) sc = p->scopes.data[sc].parent;
         for (; sc > 1; sc = p->scopes.data[sc].parent) {
             const ScopeKind kind = p->scopes.data[sc].kind;
             const u32 owner = p->scopes.data[sc].owner;
-            if (is_inline_namespace(p, owner)) continue;
+            // (A template's head, and a class defined outside the one it is in, "struct A::B { ... };".)
+            if ((kind == ScopeKind::TemplateParams && depth == 0) || kind == ScopeKind::Redirect || is_inline_namespace(p, owner)) continue;
             if ((kind != ScopeKind::Namespace && kind != ScopeKind::Class) || owner == 0 || depth == 32 || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) ||
                 (kind == ScopeKind::Class && (p->decls.data[owner].name == 0 || p->decls.data[owner].name >= kNameSpecial))) {
                 return false;
@@ -33464,16 +33486,15 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
         const char* operator_text = d.name >= kNameSpecial ? operator_name_text(d.name) : nullptr;
         const bool structor = d.name == kNameConstructor || d.name == kNameDestructor;
         const bool conversion = d.name == kNameConversion;
-        if (d.name == 0 || (d.name >= kNameSpecial && operator_text == nullptr && !structor && !conversion) || (d.flags & (kDeclSpecialization | kDeclLambda | kDeclLocal))) {
+        if (d.name == 0 || (d.name >= kNameSpecial && operator_text == nullptr && !structor && !conversion) || (d.flags & (kDeclLambda | kDeclLocal))) {
             arena_reset_to(arena, start);
             return Str{};
         }
         if (class_count != 0) {
             // (The class as its instance is written, "ns::S<int *>".)
             const u32 owner = p->scopes.data[d.scope].kind == ScopeKind::Class ? p->scopes.data[d.scope].owner : 0;
-            const u32 tmpl = s->insts.data[classes[0]].tmpl;
             if (owner == 0) return Str{};
-            const u32 named = (p->decls.data[owner].flags & kDeclSpecialization) && p->decls.data[tmpl].target != 0 ? p->decls.data[tmpl].target : owner;
+            const u32 named = named_class(s, owner, classes[0]);
             s->printing_function_class = true;
             put_type(type_record(s, tag_key(s, named), classes[0]));
             s->printing_function_class = false;
@@ -33730,7 +33751,13 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     // "static " or "virtual ", the scopes outermost first, then the name.
     u32 chain[32] = {};
     u32 count = 0;
-    for (u32 parent = owner; qualified && parent != 0 && count < 32; parent = p->decls.data[parent].parent) {
+    // (Around a class defined outside the one it is in, "struct A::B { ... };", is A.)
+    const auto around = [&](u32 decl) {
+        const Decl& d = p->decls.data[decl];
+        const u32 outside = d.kind == DeclKind::Class && d.own_scope != 0 ? p->scopes.data[d.own_scope].parent : 0;
+        return outside != 0 && p->scopes.data[outside].kind == ScopeKind::Redirect ? p->scopes.data[p->scopes.data[outside].parent].owner : d.parent;
+    };
+    for (u32 parent = owner; qualified && parent != 0 && count < 32; parent = around(parent)) {
         const Decl& d = p->decls.data[parent];
         if (d.kind == DeclKind::Namespace && d.parent == 0 && d.name == 0) break;
         chain[count++] = d.kind == DeclKind::Namespace && d.name == kNameAnonNamespace ? 0 : d.name;

@@ -8227,6 +8227,14 @@ Val function_address(Emit* e, u32 decl, u32 fn_inst, QualType fn_type) {
     return made;
 }
 
+// Whether `value` is a pointer to a member function, "a.IsType" of a "static constexpr bool (C::*IsType)() const = &C::IsObject;": what the
+// evaluator holds is no constant_of, and the variable's initializer gives it.
+static bool names_member_function(Sema* s, const Value& value) {
+    if (value.bits == 0 || value.type == 0 || is_unresolved(s, value.type)) return false;
+    const Type c = canonical_type(s, value.type);
+    return c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind == TypeKind::Function;
+}
+
 // The constant `value` the evaluator worked out, of `type`: a number, or the address of a
 // function ("constexpr Fn P = &F;", "Holder::P").
 Val constant_of(Emit* e, QualType type, const Value& value) {
@@ -9926,7 +9934,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // (Not a pointer to an object, "inline static const TCHAR* const Flag = TEXT("X");" or
             // "= &G": the evaluator holds such an address in its cells, which is no number, and
             // the variable the program keeps holds it.)
-            if (sc.kind != kNone && (qt_quals(canonical(s, declared)) & kQualConst) && scalar_node(s, node, e->typer.env, &value, &why) && value.object == 0) {
+            if (sc.kind != kNone && (qt_quals(canonical(s, declared)) & kQualConst) && scalar_node(s, node, e->typer.env, &value, &why) && value.object == 0 && !names_member_function(s, value)) {
                 return constant_of(e, typed.type, value);
             }
             if (!made_at_start(e, decl, 0, declared)) return fail(e, "a static inline member that is not made when the program starts");
@@ -10026,7 +10034,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 v.scalar = sc;
                 return v;
             }
-            if (sc.kind != kNone && scalar_node(s, node, e->typer.env, &value, &why) && value.object == 0) return constant_of(e, typed.type, value);
+            if (sc.kind != kNone && scalar_node(s, node, e->typer.env, &value, &why) && value.object == 0 && !names_member_function(s, value)) return constant_of(e, typed.type, value);
             // (A static member named through an object the evaluator does not follow, "Shader->ThreadGroupSizeX"
             // by an operator->: the member's own value. The object is still computed, by the caller.)
             value = Value{};

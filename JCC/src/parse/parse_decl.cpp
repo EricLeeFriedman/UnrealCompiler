@@ -845,14 +845,16 @@ bool skip_function_body(Parser* p) {
     if (eat(p, Tok::Colon)) {
         for (;;) {
             // The member or base: its template arguments may hold parentheses.
-            if (at_kw(p, Kw::decltype_)) {
+            const bool of_decltype = at_kw(p, Kw::decltype_);
+            if (of_decltype) {
                 bump(p);
                 if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected '(' after decltype");
-            } else {
-                eat_kw(p, Kw::typename_);
+            }
+            if (!of_decltype || eat(p, Tok::ColonColon)) {
+                if (!of_decltype) eat_kw(p, Kw::typename_);
                 Mark mark = look_begin(p);
                 NameInfo n = {};
-                if (!parse_name(p, &n, kNameWantType)) {
+                if (!parse_name(p, &n, of_decltype ? kNameAfterDependent | kNameWantType : kNameWantType)) {
                     look_end(p, mark);
                     return fail(p, "expected a member initializer");
                 }

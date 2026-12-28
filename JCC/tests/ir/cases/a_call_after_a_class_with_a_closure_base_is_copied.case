@@ -1,0 +1,23 @@
+// After an object with a lambda's closure as its base is copied, a call's result still initializes a parameter, a variable or a
+// member in place: it is made once and ended once.
+int made, ended;
+template <class A> struct S : A { S(A a) : A(a) { ++made; } S(const S& o) : A(o) { ++made; } ~S() { ++ended; } };
+template <class A> struct P : A { P(A a) : A(a) { ++made; } ~P() { ++ended; } };
+template <class T> T give(const T& t) { return t; }
+template <class T> int take(T t) { return t(2); }
+template <template <class> class C, class A> int use(A a) {
+  C<A> s(a);
+  C<A> s2(s);
+  int sum = take(give(s));
+  C<A> s3 = s2;
+  C<A> s4 = give(s3);
+  C<A> two[2] = {s, give(s4)};
+  return sum * 10 + two[1](1);
+}
+int run() {
+  int k = 3;
+  auto b = [k](int x) { return x + k; };
+  auto c = [&k](int x) { return x * k; };
+  int sum = use<S>(b) + use<S>(c) * 3 + use<P>(b) * 5 + use<P>(c) * 7;
+  return sum * 10000 + made * 100 + ended;
+}

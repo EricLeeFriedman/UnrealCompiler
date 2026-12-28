@@ -5377,6 +5377,23 @@ bool part_refuses_special(Sema* s, QualType type, u32 what, u32 source_quals) {
     return what == 4 || (trait_value(s, Trait::IsAbstract, one, 1, &abstract, &why) && abstract.bits == 0);
 }
 
+// Whether a lambda's closure has the special member `kind`, a trivial one with `trivial` (not asked of the destructor).
+bool closure_has_special(Sema* s, QualType closure, u32 kind, bool trivial) {
+    const QualType self = canonical(s, closure) & ~kQualMask;
+    const bool assign = kind == kSpecialCopyAssign || kind == kSpecialMoveAssign;
+    const bool moves = kind == kSpecialMove || kind == kSpecialMoveAssign;
+    QualType types[2] = {assign ? type_reference(s, self, false) : self, 0};
+    u32 count = 1;
+    if (assign || kind == kSpecialCopy || kind == kSpecialMove) types[count++] = type_reference(s, moves ? self : self | kQualConst, moves);
+    Trait trait = assign    ? (trivial ? Trait::IsTriviallyAssignable : Trait::IsAssignable)
+                  : trivial ? Trait::IsTriviallyConstructible
+                            : Trait::IsConstructible;
+    if (kind == kSpecialDestructor) trait = Trait::IsDestructible;
+    Value v = {};
+    Why why = Why::None;
+    return trait_value(s, trait, types, count, &v, &why) && v.bits != 0;
+}
+
 // Whether a member of a union of class type `type` is moved (assigned, with `assign`) by something that is not trivial, which leaves the
 // union none of its own.
 static bool variant_not_trivially_moved(Sema* s, QualType type, bool assign) {

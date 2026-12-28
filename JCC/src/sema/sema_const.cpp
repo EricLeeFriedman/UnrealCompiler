@@ -3785,10 +3785,55 @@ static bool object_begins_at(Sema* s, QualType t, u64 offset, QualType element, 
     return false;
 }
 
+// The class `block` (0: not known) is, or its elements are of, through arrays of arrays; 0 if there is no class.
+static QualType class_of_objects(Sema* s, QualType block) {
+    if (block == 0 || is_unresolved(s, block)) return 0;
+    for (u32 depth = 0; depth < 16 && canonical_type(s, block).kind == TypeKind::Array; ++depth) {
+        block = canonical_type(s, block).a;
+        if (is_unresolved(s, block)) return 0;
+    }
+    return canonical_type(s, block).kind == TypeKind::Record ? canonical(s, block) & ~kQualMask : 0;
+}
+
+// The class of the object at `slot` of one of type `block` (0: not known) that a pointer to class `element` can be made of: `element`, or one
+// that has it as a base. The outermost, as a member that is first is where its object is; 0 if there is none. What the name of an array
+// points to: its value has no type of its own ("const Second* p = all[1].parts;").
+static QualType class_at_slot(Sema* s, QualType block, u64 slot, QualType element, u32 depth) {
+    if (block == 0 || depth > 16 || is_unresolved(s, block)) return 0;
+    const Type c = canonical_type(s, block);
+    if (c.kind == TypeKind::Array) {
+        const u32 each = slot_count(s, c.a, 0);
+        return each != 0 ? class_at_slot(s, c.a, slot % each, element, depth + 1) : 0;
+    }
+    if (c.kind != TypeKind::Record) return 0;
+    const QualType own = canonical(s, block) & ~kQualMask;
+    u32 at = 0;
+    if (slot == 0 && (own == element || base_slot_of(s, own, element, &at, 0))) return own;
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr || layout->vbase_count != 0 || (layout->flags & kLayoutUnion) != 0) return 0;
+    for (u32 i = 0; i < layout->base_count + layout->field_count; ++i) {
+        const bool is_base = i < layout->base_count;
+        const BasePlace b = is_base ? s->bases.data[layout->first_base + i] : BasePlace{};
+        const QualType part = is_base ? type_record(s, b.decl, b.inst) : member_type(s, layout, s->field_decls.data[layout->first_field + i - layout->base_count]);
+        const u32 length = slot_count(s, part, 0);
+        if (length == 0) return 0;
+        if (slot < length) return class_at_slot(s, part, slot, element, depth + 1);
+        slot -= length;
+    }
+    return 0;
+}
+
 // Pointer `v`, whose `type` is of a pointer to one class, as one to class `element`, a base of that or derived from it: its place
 // moves to that part of the same object, or to the object the part is of. As it is for any other. False if the class has several
 // such parts.
 static bool move_to_class(Sema* s, QualType element, Value* v) {
+    if (v->type == 0 && (v->object & kValuePersist)) {
+        // (An array's name, or a number of elements past it.)
+        const QualType first = class_at_slot(s, s->const_cells.data[(v->object & ~kValuePersist) - 1].type, v->bits, element, 0);
+        if (first == 0 || first == element) return true;
+        v->type = type_pointer(s, first);
+    }
     if (v->type == 0 || is_unresolved(s, v->type) || canonical_type(s, v->type).kind != TypeKind::Pointer) return true;
     const QualType from = canonical(s, canonical_type(s, v->type).a) & ~kQualMask;
     if (from == element || is_unresolved(s, from) || canonical_type(s, from).kind != TypeKind::Record) return true;
@@ -3809,12 +3854,14 @@ static bool move_to_class(Sema* s, QualType element, Value* v) {
 // Whether pointer `v`, converted to `to` (or bound to a reference to it), becomes a pointer to void, which no longer tells of what
 // class the object it points to was meant. (One into a variable whose contents are not known has moved already: opaque_as.)
 static bool loses_class(Sema* s, QualType to, const Value& v) {
-    if (v.object == 0 || to == 0 || v.type == 0 || is_unresolved(s, to) || is_record_value(s, v) || is_closure_value(s, v) || opaque_variable_block(s, v.object) || is_unresolved(s, v.type)) return false;
+    if (v.object == 0 || to == 0 || is_unresolved(s, to) || is_record_value(s, v) || is_closure_value(s, v) || opaque_variable_block(s, v.object)) return false;
+    // (An array's name has no type of its own: class_at_slot.)
+    if (v.type == 0 ? !(v.object & kValuePersist) || class_of_objects(s, s->const_cells.data[(v.object & ~kValuePersist) - 1].type) == 0 : is_unresolved(s, v.type)) return false;
     Type c = canonical_type(s, to);
     if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && !is_unresolved(s, c.a)) c = canonical_type(s, c.a);
     if (c.kind != TypeKind::Pointer || is_unresolved(s, c.a)) return false;
     const Type pointee = canonical_type(s, c.a);
-    return pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void && canonical_type(s, v.type).kind == TypeKind::Pointer;
+    return pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void && (v.type == 0 || canonical_type(s, v.type).kind == TypeKind::Pointer);
 }
 
 // Pointer `v`, the value of the expression `node`, as it is where it is converted to `to`: a pointer keeps the place and the type it
@@ -10814,6 +10861,12 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
         QualType held = rc.kind == TypeKind::LValueRef || rc.kind == TypeKind::RValueRef ? rc.a : ft.a;
         TypeKind kind = !is_unresolved(s, held) ? canonical_type(s, held).kind : TypeKind::None;
         if (kind == TypeKind::Array || kind == TypeKind::Pointer) result.type = canonical(s, held) & ~kQualMask;
+        if (kind == TypeKind::Pointer && !is_unresolved(s, canonical_type(s, held).a) && canonical_type(s, canonical_type(s, held).a).kind == TypeKind::Record) {
+            // (An array's name returned as a pointer to a base of its elements' class: the place it keeps is the element's.)
+            const QualType block = (result.object & kValuePersist) ? s->const_cells.data[(result.object & ~kValuePersist) - 1].type : cells->data[result.object - 1].type;
+            const QualType first = class_at_slot(s, block, result.bits, canonical(s, canonical_type(s, held).a) & ~kQualMask, 0);
+            if (first != 0) result.type = type_pointer(s, first);
+        }
     }
     if (result.object != 0) result = opaque_as(s, ft.a, result);
     *out = result;
@@ -18768,6 +18821,23 @@ bool sink_string(Sema* s, PointerSink* sink, const Value& v, u64 offset) {
     return true;
 }
 
+// Adds to *bytes, where an object of type `from` is, where the base of it is that `to` points at, if that is a pointer to another class.
+// False if that class is no such base, or a virtual one.
+static bool base_place_added(Sema* s, QualType from, QualType to, u64* bytes) {
+    const Type target = canonical_type(s, to);
+    if (target.kind != TypeKind::Pointer || is_unresolved(s, target.a) || is_unresolved(s, from)) return true;
+    const QualType from_class = canonical(s, from) & ~kQualMask;
+    const QualType to_class = canonical(s, target.a) & ~kQualMask;
+    if (from_class == to_class || canonical_type(s, from_class).kind != TypeKind::Record || canonical_type(s, to_class).kind != TypeKind::Record) return true;
+    Why why = Why::None;
+    const RecordLayout* derived = sema_type_layout(s, from_class, &why);
+    const RecordLayout* base = sema_type_layout(s, to_class, &why);
+    u64 at = 0;
+    if (derived == nullptr || base == nullptr || !plain_base_offset(s, derived, base, &at, 0)) return false;
+    *bytes += at;
+    return true;
+}
+
 // A pointer `v` into the storage of an array variable (persist_variable_block), at an element:
 // put in `sink` at `offset` as that variable's address and the element's byte offset. False if
 // it is no such pointer.
@@ -18782,20 +18852,11 @@ bool sink_variable(Sema* s, PointerSink* sink, const Value& v, QualType to, u64 
         // (Another variable's address, or a member's in it, `bits` bytes on: variable_address.
         // Given to a pointer to a base of the class it points at, that base's.)
         u64 bytes = v.bits;
-        Why why = Why::None;
         if (v.bits >= kLostPlace) return false;
         // (An array named whole, opaque_array_name: its first element.)
         bool whole = v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Array;
         if (v.type == 0 || is_unresolved(s, v.type) || (canonical_type(s, v.type).kind != TypeKind::Pointer && !whole) || canonical_type(s, to).kind != TypeKind::Pointer) return false;
-        QualType from_class = canonical(s, canonical_type(s, v.type).a) & ~kQualMask;
-        QualType to_class = canonical(s, canonical_type(s, to).a) & ~kQualMask;
-        if (from_class != to_class && canonical_type(s, from_class).kind == TypeKind::Record && canonical_type(s, to_class).kind == TypeKind::Record) {
-            const RecordLayout* derived = sema_type_layout(s, from_class, &why);
-            const RecordLayout* to_layout = sema_type_layout(s, to_class, &why);
-            u64 base_at = 0;
-            if (derived == nullptr || to_layout == nullptr || !plain_base_offset(s, derived, to_layout, &base_at, 0)) return false;
-            bytes += base_at;
-        }
+        if (!base_place_added(s, canonical_type(s, v.type).a, to, &bytes)) return false;
         ConstString& made = sink->strings[sink->count++];
         made = {};
         made.at = offset;
@@ -18816,6 +18877,16 @@ bool sink_variable(Sema* s, PointerSink* sink, const Value& v, QualType to, u64 
                                !byte_at_slot(s, array.a, v.bits % each, canonical(s, canonical_type(s, v.type).a) & ~kQualMask, &inside, 0))) {
         return false;
     }
+    // (Given to a pointer to a base of the class it points at: that base's place. The value itself stays at the derived object. An array
+    // named whole points at its first element.)
+    const bool typed = v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Pointer;
+    QualType from = typed ? canonical_type(s, v.type).a : class_of_objects(s, head.type);
+    const Type target = canonical_type(s, to);
+    if (!typed && from != 0 && target.kind == TypeKind::Pointer && !is_unresolved(s, target.a) && canonical_type(s, target.a).kind == TypeKind::Record) {
+        from = class_at_slot(s, head.type, v.bits, canonical(s, target.a) & ~kQualMask, 0);
+        if (from == 0) return false;
+    }
+    if (from != 0 && !base_place_added(s, from, to, &inside)) return false;
     ConstString& made = sink->strings[sink->count++];
     made = {};
     made.at = offset;

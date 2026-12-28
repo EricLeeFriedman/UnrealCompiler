@@ -71,7 +71,7 @@ class Test:
             self.failures += 1
             print("  FAILED: " + what, flush=True)
 
-    def compile(self, folder, source, *flags, backend=None, **env):
+    def compile(self, folder, source, *flags, backend=None, before=None, **env):
         """(exit code, stderr, the object or None, the log's lines as lists of fields)"""
         work = self.root / folder
         work.mkdir(exist_ok=True)
@@ -91,7 +91,7 @@ class Test:
         e.update(env)
         flags = list(flags) or ["/Ox"]
         r = subprocess.run([str(self.shim), *(f for f in flags if f.startswith("--")), "/nologo", "/c", "/std:c++20", "unit.cpp", "/Founit.obj",
-                            *(f for f in flags if not f.startswith("--"))], cwd=str(work), env=e, capture_output=True, timeout=120)
+                            *(f for f in flags if not f.startswith("--"))], cwd=str(work), env=e, capture_output=True, timeout=120, preexec_fn=before)
         obj = work / "unit.obj"
         lines = self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
         self.stdout = r.stdout.decode(errors="replace")
@@ -283,6 +283,17 @@ class Test:
         self.check((self.root / "debug" / "unit.obj.jcc.ll").read_bytes() == module and b"!DICompileUnit" in module, "LLVM gets the module with it")
         self.configure()
 
+        # (A sanitizer needs more memory than that for itself.)
+        if sys.platform.startswith("linux") and not self.args.sanitized:
+            print("- no memory", flush=True)
+            import resource
+            little = lambda: resource.setrlimit(resource.RLIMIT_DATA, (8 << 20, 8 << 20))
+            code, err, obj, log = self.compile("memory", GOOD, backend="ours", before=little)
+            self.check(code == 1 and obj is None, "it is an error, and no other compiler is asked: %d %r" % (code, err))
+            self.check("out of memory (the system has none left to give): " in err and "unit.cpp: error: the compile ran out of memory" in err,
+                       "which says what ran out, and in which file: %r" % err)
+            self.check([l[0] for l in log] == ["error"] and log[0][3] == "the compile ran out of memory", "in the log too: %s" % log)
+
         print("- the phase record", flush=True)
         self.compile("profile", GOOD, backend="ours", JCC_PROFILE="1")
         self.compile("profile", REFUSED, backend="ours", JCC_PROFILE="1")
@@ -297,6 +308,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ("shim", "compiler", "objrun"):
         parser.add_argument("--" + name, required=True, type=lambda p: str(Path(p).resolve()))
+    parser.add_argument("--sanitized", action="store_true", help="the programs have a sanitizer in them")
     args = parser.parse_args()
     root = Path(tempfile.mkdtemp(prefix="jcc-backend-switch-")).resolve()
     test = Test(args, root)

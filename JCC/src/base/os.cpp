@@ -176,6 +176,11 @@ void os_abort() {
     for (;;) {}
 }
 
+void os_end(int exit_code) {
+    TerminateProcess(GetCurrentProcess(), static_cast<UINT>(exit_code));
+    for (;;) {}
+}
+
 #else  // POSIX
 
 u64 os_page_size() {
@@ -293,6 +298,8 @@ u64 os_program_stamp() {
 }
 
 void os_abort() { std::abort(); }
+
+void os_end(int exit_code) { _exit(exit_code); }
 
 #endif
 

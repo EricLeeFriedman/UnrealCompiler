@@ -1,0 +1,14 @@
+-O0 6 lines
+4,5c4,5
+< 3: +1 m201 +0 throw -0 -201 -1 live 0
+< 4: +1 m201 +0 +0 throw -0 -0 -201 -1 live 0
+---
+> 3: +1 m201 +0 throw -1 live 2
+> 4: +1 m201 +0 +0 throw -0 -1 live 2
+-O2 6 lines
+4,5c4,5
+< 3: +1 m201 +0 throw -0 -201 -1 live 0
+< 4: +1 m201 +0 +0 throw -0 -0 -201 -1 live 0
+---
+> 3: +1 m201 +0 throw -1 live 2
+> 4: +1 m201 +0 +0 throw -0 -1 live 2

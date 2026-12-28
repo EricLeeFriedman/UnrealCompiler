@@ -10482,6 +10482,7 @@ Expr builtin_call(Sema* s, u32 tok) {
 // "__builtin_shufflevector(a, b, i...)" gives as many of a's elements as there are indices.
 QualType node_type(Typer* t, u32 type_node);
 static void report_trait_of_incomplete(Typer* t, const Node& n);
+static void report_typeid_of_incomplete(Typer* t, const Node& n, QualType of);
 
 // The compiler's own atomic operations on what a pointer points to, a whole number or a
 // pointer: "__atomic_fetch_add(p, v, order)" and its kind and "__atomic_exchange_n" give what
@@ -18527,12 +18528,17 @@ static void check_incomplete_object(Sema* s, u32 decl) {
     if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || (d.kind == DeclKind::Var && home.kind == ScopeKind::Class && !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_))) return;
     if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_))) return;
     if (decl_is_dependent(s, decl)) return;
-    // ("auto x = f();" of a function that returns nothing.)
-    if (d.kind == DeclKind::Var && d.init != 0 && !p->lang_c && p->nodes.data[d.init].kind == NodeKind::Call && has_specifier(s, decl, Kw::auto_)) {
+    // ("auto x = f();", "auto x(f());" and "auto x{f()};" of a function that returns nothing.)
+    u32 value = d.init;
+    if (value != 0 && (p->nodes.data[value].kind == NodeKind::ParenInit || p->nodes.data[value].kind == NodeKind::InitList) && p->nodes.data[value].first != 0 &&
+        p->nodes.data[p->nodes.data[value].first].next == 0) {
+        value = p->nodes.data[value].first;
+    }
+    if (d.kind == DeclKind::Var && value != 0 && !p->lang_c && p->nodes.data[value].kind == NodeKind::Call && has_specifier(s, decl, Kw::auto_)) {
         Typer t = {};
         typer_begin(s, &t, decl);
         t.judging = true;  // (what a "using namespace" of the block brings in is not found from here: no error for that)
-        const Expr made = type_expr(&t, d.init, 0);
+        const Expr made = type_expr(&t, value, 0);
         const Type m = made.type != 0 && !is_unresolved(s, made.type) ? canonical_type(s, made.type) : Type{};
         if (!t.in_template && m.kind == TypeKind::Builtin && m.builtin == Builtin::Void) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeducedVoid);
@@ -18995,7 +19001,8 @@ static void check_defined_member(Sema* s, Arena* arena, u32 decl, Slice<u32> che
 static bool is_other_kind(const Decl& a, const Decl& b) {
     const auto names_a_thing = [](DeclKind k) { return k == DeclKind::Var || k == DeclKind::Function || k == DeclKind::Typedef || k == DeclKind::Class || k == DeclKind::Enum; };
     if (a.kind == DeclKind::Namespace || a.kind == DeclKind::NamespaceAlias) return names_a_thing(b.kind);
-    if (a.kind == DeclKind::Var) return b.kind == DeclKind::Function;
+    if (a.kind == DeclKind::Var) return b.kind == DeclKind::Function || b.kind == DeclKind::Typedef;
+    if (a.kind == DeclKind::Function) return b.kind == DeclKind::Typedef;
     if (a.kind == DeclKind::Class && b.kind == DeclKind::Enum) return true;
     if (a.kind == DeclKind::Class && b.kind == DeclKind::Class) return ((a.flags ^ b.flags) & kDeclUnion) != 0;
     if (a.kind == DeclKind::Enum && b.kind == DeclKind::Enum) return ((a.flags ^ b.flags) & kDeclScoped) != 0;
@@ -19728,7 +19735,7 @@ static void check_redefinition(Sema* s, u32 decl) {
     if (is_function && (d.name >= kNameSpecial || (p->lang_c && (has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::extern_))))) return;
     if (is_function) {
         const DeclSyntax* x = syntax_or_null(s, decl);
-        if (x == nullptr || (x->extra & (kSyntaxDefaulted | kSyntaxDeleted)) || declared_with_attributes(s, decl) || has_trailing_requires(s, decl)) return;
+        if (x == nullptr || (x->extra & (kSyntaxDefaulted | kSyntaxDeleted)) || declared_with_attribute_list(s, decl) || has_trailing_requires(s, decl)) return;
     }
     for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
         const Decl& o = p->decls.data[before];
@@ -19742,7 +19749,7 @@ static void check_redefinition(Sema* s, u32 decl) {
             return;
         }
         const DeclSyntax* ox = syntax_or_null(s, before);
-        if (ox == nullptr || (ox->extra & kSyntaxDefaulted) || declared_with_attributes(s, before) || has_trailing_requires(s, before)) continue;
+        if (ox == nullptr || (ox->extra & kSyntaxDefaulted) || declared_with_attribute_list(s, before) || has_trailing_requires(s, before)) continue;
         if (p->lang_c && (has_specifier(s, before, Kw::inline_) || has_specifier(s, before, Kw::extern_))) continue;
         QualType mine = decl_type(s, decl, 0);
         QualType theirs = decl_type(s, before, 0);
@@ -21411,6 +21418,15 @@ QualType node_type(Typer* t, u32 type_node) {
         return 0;
     }
     return type;
+}
+
+// "typeid(I)" of a class that is only declared, or of a reference to one: what describes it is made of its definition.
+static void report_typeid_of_incomplete(Typer* t, const Node& n, QualType of) {
+    Sema* s = t->s;
+    if (t->in_template || !typed_for_code(t) || is_unresolved(s, of)) return;
+    const Type c = canonical_type(s, of);
+    const QualType named = c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef ? c.a : of;
+    if (!is_unresolved(s, named) && canonical_type(s, named).kind == TypeKind::Record && never_defined_class(s, named)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteTypeid);
 }
 
 // "__is_constructible(I)" of a class that is only declared: these ask what the class holds, so it must be defined.
@@ -23326,11 +23342,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (p->nodes.data[n.first].kind == NodeKind::Type) {
                     QualType of = node_type(t, n.first);
                     if (of == 0) return unknown();
+                    report_typeid_of_incomplete(t, n, of);
                 } else {
                     // "typeid(e)": the object's own type where e is a glvalue of a polymorphic
                     // class, which the generator asks at run time; e's type otherwise.
                     Expr operand = type_expr(t, n.first, depth + 1);
                     if (operand.type == 0 || is_unresolved(s, operand.type)) return unknown();
+                    report_typeid_of_incomplete(t, n, operand.type);
                 }
                 StrId info_name = {};
                 if (!strtab_find(&p->pp->session->idents, str_lit("type_info"), &info_name)) return unknown();

@@ -18,3 +18,17 @@ struct Around { struct In { void f(); }; };
 template <> void Around::In::f() {} // error
 template <class T> struct W { static int v; };
 template <> int W<int>::v = 1;
+struct K {
+    K();
+    ~K();
+    operator int();
+};
+template <> K::K() {} // error
+template <> K::~K() {} // error
+template <> K::operator int() { return 1; } // error
+struct L {
+    template <class T> L(T);
+    template <class T> operator T();
+};
+template <> L::L(int) {}
+template <> L::operator int() { return 1; }

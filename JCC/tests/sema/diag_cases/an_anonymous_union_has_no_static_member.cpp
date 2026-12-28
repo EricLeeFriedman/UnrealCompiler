@@ -18,3 +18,7 @@ struct Holds {
     } member;
     struct Inner { static int fine_too; };
 };
+struct {
+    struct Deep { static int no; } d; // error
+} holder;
+struct Fine { struct Deeper { struct Deepest { static int yes; }; }; };

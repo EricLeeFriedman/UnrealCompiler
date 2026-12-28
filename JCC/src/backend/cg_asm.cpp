@@ -9,6 +9,7 @@
 // the assembly changed are restored, and the outputs go where the values and pointers want them.
 #include "backend/asm_text.h"
 #include "backend/cg.h"
+#include "backend/metadata.h"
 
 #include <bit>
 
@@ -70,24 +71,6 @@ bool split_text(Str text, Str* flags, Str* body, Str* constraints) {
     *body = Str{text.data + at[0] + 1, at[1] - at[0] - 1};
     *constraints = Str{text.data + at[2] + 1, at[3] - at[2] - 1};
     return true;
-}
-
-// The text of a string of LLVM's: "\0A" is a new line.
-Str unescaped(Arena* arena, Str s) {
-    char* out = push_array<char>(arena, s.len + 1);
-    u64 n = 0;
-    auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
-    for (u64 k = 0; k < s.len; k++) {
-        char c = s.data[k];
-        if (c == '\\' && s.len - k > 2 && digit(s.data[k + 1]) >= 0 && digit(s.data[k + 2]) >= 0) {
-            c = static_cast<char>(digit(s.data[k + 1]) * 16 + digit(s.data[k + 2]));
-            k += 2;
-        } else if (c == '\\' && s.len - k > 1 && s.data[k + 1] == '\\') {
-            k++;
-        }
-        out[n++] = c;
-    }
-    return Str{out, n};
 }
 
 // The letters of a constraint after "=", "&" and "*".
@@ -502,7 +485,7 @@ void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, con
         }
     }
     AsmText in = {};
-    in.text = unescaped(c->scratch, plan.body);
+    in.text = md_string(c->scratch, plan.body);
     in.intel = plan.intel;
     in.operands = Slice<const AsmOperand>{operands, plan.count};
     in.scratch = c->scratch;

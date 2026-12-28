@@ -8,7 +8,6 @@ namespace {
 
 bool is_digit(char c) { return c >= '0' && c <= '9'; }
 bool is_word(char c) { return is_digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
-int hex_value(char c) { return is_digit(c) ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
 
 // Where the kind's name starts: after "!4 = distinct !".
 u64 kind_at(Str line) {
@@ -103,16 +102,7 @@ Str md_string(Arena* arena, Str value) {
     if (!value.len || !memchr(value.data, '\\', value.len)) return value;
     char* text = push_array<char>(arena, value.len);
     u64 len = 0;
-    for (u64 i = 0; i < value.len; i++) {
-        char c = value.data[i];
-        if (c == '\\' && i + 2 < value.len && hex_value(value.data[i + 1]) >= 0 && hex_value(value.data[i + 2]) >= 0) {
-            c = static_cast<char>(hex_value(value.data[i + 1]) * 16 + hex_value(value.data[i + 2]));
-            i += 2;
-        } else if (c == '\\' && i + 1 < value.len && value.data[i + 1] == '\\') {
-            i++;
-        }
-        text[len++] = c;
-    }
+    for (u64 i = 0; i < value.len;) text[len++] = string_byte(value, &i);
     return Str{text, len};
 }
 

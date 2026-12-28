@@ -492,7 +492,7 @@ void check_member_again(Sema* s, u32 decl) {
                                                     (d.kind == DeclKind::Function && is_data_or_type(other.kind));
             if (!clash || (d.kind == DeclKind::Field && other.kind == DeclKind::Field && is_placeholder_name(s, d.name))) continue;
             // (At the second of the two: for a member of an unnamed union, the class's own may come after it.)
-            sema_report(s, x > decl ? other.tok : d.tok, DiagSeverity::Error, DiagCode::MemberRedeclared);
+            sema_report_more(s, x > decl ? other.tok : d.tok, DiagSeverity::Error, DiagCode::MemberRedeclared, x > decl ? d.tok : other.tok, Str{});
             return;
         }
         // (A member of an unnamed union or struct is one of the class around it too.)
@@ -536,7 +536,7 @@ void check_member_template_again(Sema* s, u32 decl) {
         if (other.kind != DeclKind::FunctionTemplate || other.scope != d.scope || other.parent != d.parent || other.target == 0 || passed_over(other)) continue;
         if (params_written(s, other.target) != count || is_static_member(s, other.target) != is_static_member(s, d.target)) continue;
         if (!function_template_written_again(s, decl, x)) continue;
-        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberRedeclared);
+        sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::MemberRedeclared, other.tok, Str{});
         return;
     }
 }
@@ -925,7 +925,7 @@ static void check_member_defined_again(Sema* s, u32 decl) {
         const Decl& o = p->decls.data[x];
         if (x >= decl || o.kind != d.kind || (o.flags & kDeclSpecialization) || (function && (!has_body(p, o) || told_apart_otherwise(s, x)))) continue;
         if (plain ? function && !one_function_type(s, decl, x) : !class_template_member_redefined(s, decl, x)) continue;
-        return sema_report(s, d.tok, DiagSeverity::Error, function ? DiagCode::FunctionRedefined : DiagCode::VariableRedefined);
+        return sema_report_more(s, d.tok, DiagSeverity::Error, function ? DiagCode::FunctionRedefined : DiagCode::VariableRedefined, o.tok, Str{});
     }
 }
 
@@ -937,7 +937,7 @@ static void check_friend_defined_again(Sema* s, u32 decl) {
     for (u32 x = d.prev_named, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& o = p->decls.data[x];
         if (o.scope != d.scope || o.kind != d.kind || !((d.flags | o.flags) & kDeclFriend) || !has_body(p, o) || told_apart_otherwise(s, x) || !outside_templates(s, x)) continue;
-        if (one_function_type(s, decl, x)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined);
+        if (one_function_type(s, decl, x)) return sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined, o.tok, Str{});
     }
 }
 
@@ -982,7 +982,7 @@ static void check_variable_template_again(Sema* s, u32 decl) {
     if (p->scopes.data[d.scope].kind != ScopeKind::Namespace || !defines(d)) return;
     for (u32 x = d.prev_named, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& o = p->decls.data[x];
-        if (o.scope == d.scope && o.kind == d.kind && defines(o)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableRedefined);
+        if (o.scope == d.scope && o.kind == d.kind && defines(o)) return sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::VariableRedefined, o.tok, Str{});
     }
 }
 

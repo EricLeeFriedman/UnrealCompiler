@@ -1,4 +1,4 @@
-// Writes the warnings of a compile for its user (sema_messages.h).
+// Writes the errors and warnings of a compile for its user (sema_messages.h).
 #include "sema/sema_messages.h"
 
 #include <cstdio>
@@ -16,7 +16,8 @@ constexpr u32 kMaxSourceWidth = 160;  // of a line shown: a longer one is cut to
 struct Writer {
     Array<char> text;
     const MessageOptions* options;
-    Sema* s;
+    const Parser* p;
+    bool whole_chains;  // each message has all of its #includes, also those the one before has
     u32 last_include;  // the #include whose chain was written last
 };
 UC_ASSERT_PLAIN_DATA(Writer);
@@ -83,7 +84,7 @@ void put_file(Writer* w, Str file) {
 
 // "In file included from A.cpp:3:", the innermost #include first, unless it was written for the message before.
 void put_include_chain(Writer* w, u32 loc) {
-    Pp* pp = w->s->p->pp;
+    Pp* pp = w->p->pp;
     u32 at = pp_included_at(pp, loc);
     if (at == w->last_include) return;
     w->last_include = at;
@@ -112,7 +113,7 @@ u32 character_width(const char* text, u64 left, u32 column, u32* bytes) {
 
 // The line of the source that `loc` is in, and under it a mark below the `length` bytes there.
 void put_source(Writer* w, u32 loc, u32 line, u32 length) {
-    Pp* pp = w->s->p->pp;
+    Pp* pp = w->p->pp;
     const Str text = pp_line_text(pp, loc);
     u32 column = 0;
     if (text.len == 0 || !pp_column(pp, loc, &column)) return;
@@ -158,7 +159,7 @@ enum class Kind : u8 { Warning, Error, Note };
 
 // "file(line,column): warning: ", up to where the text goes.
 void put_head(Writer* w, u32 loc, Kind kind) {
-    Pp* pp = w->s->p->pp;
+    Pp* pp = w->p->pp;
     Str file = str_lit("<unknown>");
     u32 line = 0;
     u32 column = 0;
@@ -192,7 +193,7 @@ void put_tail(Writer* w, u32 loc, u32 length, Str flag, bool by_werror) {
     w->text.push('\n');
     Str file = {};
     u32 line = 0;
-    if (!w->options->no_source && pp_presumed(w->s->p->pp, loc, &file, &line)) put_source(w, loc, line, length);
+    if (!w->options->no_source && pp_presumed(w->p->pp, loc, &file, &line)) put_source(w, loc, line, length);
 }
 
 // Where the message about token `tok` points: at the token, or for one that a macro's body writes at the macro's use.
@@ -201,8 +202,7 @@ struct Place {
     u32 length;
 };
 
-Place place_of(Sema* s, u32 tok) {
-    const Parser* p = s->p;
+Place place_of(const Parser* p, u32 tok) {
     Place place = {parse_token_error_loc(p, tok), 0};
     const PpToken& t = p->toks.data[tok];
     if (place.loc == t.loc) {
@@ -242,6 +242,37 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::InfiniteRecursion: return "every way through '%' calls it again";
         case DiagCode::ArrayIndexPast: return "the index is past the end of the array '%'";
         case DiagCode::ArrayIndexBefore: return "the index is before the beginning of the array '%'";
+        case DiagCode::UndeclaredIdentifier: return "'%' is not declared";
+        case DiagCode::UnknownTypeName: return "there is no type named '%'";
+        case DiagCode::NoMember: return "there is no member named '%'";
+        case DiagCode::NoMatchingFunction: return "no function '%' can take these arguments";
+        case DiagCode::AmbiguousCall: return "more than one function '%' fits these arguments equally well";
+        case DiagCode::DeletedFunction: return "'%' needs a function that is deleted";
+        case DiagCode::MemberNotAccessible: return "'%' is private or protected and not accessible here";
+        case DiagCode::ConstexprNotConstant: return "the constexpr variable '%' is not given a constant value";
+        case DiagCode::ConstWithoutValue: return "the const variable '%' is declared without a value";
+        case DiagCode::MemberInTwoBases: return "a member named '%' is in two base classes of the object's class";
+        case DiagCode::DefinesNoMember: return "'%' is defined here, but its class or namespace does not declare it so";
+        case DiagCode::FunctionRedefined: return "the function '%' is defined twice with the same type";
+        case DiagCode::VariableRedefined: return "the variable '%' is defined twice";
+        case DiagCode::LocalRedefined: return "'%' is declared twice in one block";
+        case DiagCode::ClassRedefined: return "'%' is defined twice in one scope";
+        case DiagCode::EnumeratorRedefined: return "the enumerator '%' is declared twice in one scope";
+        case DiagCode::FunctionConflicting: return "the function '%' is declared again with a different type";
+        case DiagCode::VariableConflicting: return "the variable '%' is declared again with a different type";
+        case DiagCode::TypedefConflicting: return "the typedef '%' is declared again as another type";
+        case DiagCode::MemberRedeclared: return "a member '%', or a function with these parameters, is already declared in the class";
+        case DiagCode::MemberInitializerName: return "'%' is no member or base class that can be initialized here";
+        case DiagCode::MemberWithoutObject: return "the member function '%' is not static and is called without an object";
+        case DiagCode::FieldWithoutObject: return "the member '%' is not static and is named where there is no object";
+        case DiagCode::MemberNotCalled: return "the member function '%' is named and not called";
+        case DiagCode::NotCaptured: return "'%' is used in a lambda that does not capture it";
+        case DiagCode::UndeclaredLabel: return "there is no label '%' in the function";
+        case DiagCode::LabelRedefined: return "a label '%' is already in the function";
+        case DiagCode::TemplateArgumentsNeeded: return "the class template '%' is named without its template arguments, where nothing deduces them";
+        case DiagCode::NoDeductionGuide: return "nothing says what the template arguments of '%' are: no constructor or deduction guide fits";
+        case DiagCode::ReferenceWithoutInitializer: return "the reference '%' is declared without an initializer";
+        case DiagCode::AutoWithoutInitializer: return "'%' is declared 'auto' and has no initializer to deduce its type from";
         default: return nullptr;
     }
 }
@@ -252,19 +283,42 @@ const char* note_text(DiagCode code) {
         case DiagCode::MismatchedNewDelete: return "it is made here";
         case DiagCode::OverloadedVirtual: return "the hidden function is declared here";
         case DiagCode::ShadowedLocal: case DiagCode::ShadowedMember: case DiagCode::ShadowedGlobal: return "the hidden one is declared here";
+        case DiagCode::FunctionRedefined: case DiagCode::VariableRedefined: case DiagCode::LocalRedefined: case DiagCode::ClassRedefined:
+        case DiagCode::EnumeratorRedefined: case DiagCode::FunctionConflicting: case DiagCode::VariableConflicting:
+        case DiagCode::TypedefConflicting: case DiagCode::MemberRedeclared: return "the first one is here";
         default: return "it is declared here";
     }
 }
 
+// The message that "static_assert(condition, "message")" gives, its escapes as they are written there. `at` is the condition's first token.
+void put_assert_message(Writer* w, u32 at) {
+    const Array<PpToken>& toks = w->p->toks;
+    u32 end = at;
+    for (u32 depth = 0; end < toks.count && toks.data[end].kind != Tok::Semi; ++end) {
+        const Tok kind = toks.data[end].kind;
+        if (kind == Tok::LParen) ++depth;
+        if (kind == Tok::RParen && depth-- == 0) break;
+    }
+    u32 first = end;
+    while (first > at && toks.data[first - 1].kind == Tok::StringLiteral) --first;
+    if (first == end || first <= at || toks.data[first - 1].kind != Tok::Comma) return;
+    put(w, str_lit(": "));
+    for (u32 i = first; i < end; ++i) {
+        const Str text = pp_spelling(w->p->pp, w->text.arena, toks.data[i]);
+        const bool plain = text.len >= 2 && text.data[0] == '"' && text.data[text.len - 1] == '"';
+        put(w, plain ? Str{text.data + 1, text.len - 2} : text);
+    }
+}
+
 void put_text(Writer* w, const SemaDiag& diag) {
-    Sema* s = w->s;
     const DiagCode code = static_cast<DiagCode>(diag.code);
-    const PpToken& tok = s->p->toks.data[diag.tok];
+    const PpToken& tok = w->p->toks.data[diag.tok];
     const char* named = tok.kind == Tok::Identifier ? text_with_name(code) : nullptr;
     for (const char* c = named != nullptr ? named : sema_diag_text(code); *c != 0; ++c) {
-        if (named != nullptr && *c == '%') put(w, strtab_get(&s->p->pp->session->idents, StrId{tok.ident}));
+        if (named != nullptr && *c == '%') put(w, strtab_get(&w->p->pp->session->idents, StrId{tok.ident}));
         else w->text.push(*c);
     }
+    if (code == DiagCode::StaticAssertFailed) put_assert_message(w, diag.tok);
     if (diag.detail.len == 0) return;
     put(w, str_lit(": "));
     // (One line, whatever a deprecation's text holds.)
@@ -328,61 +382,128 @@ u32 sema_warnings_as_errors(const Sema* s, const WarningsAsErrors& given) {
     return errors;
 }
 
+namespace {
+
+// The start of a message at `loc`: the #includes that lead there, and its head.
+void begin_message(Writer* w, u32 loc, Kind kind) {
+    if (w->whole_chains) w->last_include = 0;
+    put_include_chain(w, loc);
+    put_head(w, loc, kind);
+}
+
+void write_pp_error(Writer* w, const PpDiag& diag) {
+    begin_message(w, diag.loc, Kind::Error);
+    put(w, diag.message);
+    put_tail(w, diag.loc, 1, Str{}, false);
+}
+
+void write_pp_warning(Writer* w, u32 index) {
+    const PpDiag& diag = w->p->pp->warnings.data[index];
+    const bool error = pp_warning_is_error(w->p->pp, index, w->options->as_errors);
+    begin_message(w, diag.loc, error ? Kind::Error : Kind::Warning);
+    put(w, diag.message);
+    put_tail(w, diag.loc, diag.length, pp_warning_name(diag.warning), error);
+    if (diag.note != 0) {
+        put_head(w, diag.note, Kind::Note);
+        put(w, str_lit("it was defined here before"));
+        put_tail(w, diag.note, diag.length, Str{}, false);
+    }
+}
+
+// (Where in the macro a message's token is, for one a macro writes.)
+void put_macro_note(Writer* w, u32 tok_index, const Place& place) {
+    const PpToken& tok = w->p->toks.data[tok_index];
+    if (place.loc == tok.loc || tok.loc >= kPpScratchBase) return;
+    put_head(w, tok.loc, Kind::Note);
+    put(w, str_lit("it is written by a macro here"));
+    put_tail(w, tok.loc, tok.length, Str{}, false);
+}
+
+void write_parse_error(Writer* w, const ParseDiag& diag) {
+    Place place = place_of(w->p, diag.tok);
+    // (What is missing after something is told at the end of that, not at what comes next, lines below perhaps.)
+    if (strncmp(diag.message, "expected ';' after", 18) == 0 && diag.tok != 0) {
+        const PpToken& before = w->p->toks.data[diag.tok - 1];
+        const Place use = place_of(w->p, diag.tok - 1);
+        if (use.loc == before.loc) {
+            place = {before.loc + before.length, 1};
+            begin_message(w, place.loc, Kind::Error);
+            put(w, str_from_cstr(diag.message));
+            return put_tail(w, place.loc, place.length, Str{}, false);
+        }
+    }
+    begin_message(w, place.loc, Kind::Error);
+    put(w, str_from_cstr(diag.message));
+    put_tail(w, place.loc, place.length, Str{}, false);
+    put_macro_note(w, diag.tok, place);
+}
+
+void write_sema_message(Writer* w, const SemaDiag& diag) {
+    const DiagCode code = static_cast<DiagCode>(diag.code);
+    const bool is_error = diag.severity == static_cast<u8>(DiagSeverity::Error);
+    const bool as_error = !is_error && sema_warning_is_error(w->options->as_errors, sema_warning_bit(code), sema_more_warning_bit(code));
+    const Place place = place_of(w->p, diag.tok);
+    begin_message(w, place.loc, is_error || as_error ? Kind::Error : Kind::Warning);
+    put_text(w, diag);
+    put_tail(w, place.loc, place.length, is_error ? Str{} : sema_warning_name(code), as_error);
+    put_macro_note(w, diag.tok, place);
+    if (diag.note != 0) {
+        const Place second = place_of(w->p, diag.note);
+        put_head(w, second.loc, Kind::Note);
+        put(w, str_from_cstr(note_text(code)));
+        put_tail(w, second.loc, second.length, Str{}, false);
+    }
+}
+
+// What `s` found, in the order of the code, whichever check found it: the warnings, and with `errors` the errors.
+void write_sema_messages(Writer* w, Sema* s, bool errors) {
+    u32* order = push_array<u32>(&s->scratch, s->diags.count);
+    u32 count = 0;
+    for (u32 i = 0; i < s->diags.count; ++i) {
+        const SemaDiag& diag = s->diags.data[i];
+        if (diag.severity == static_cast<u8>(DiagSeverity::Error) ? !errors : !is_on(s, diag)) continue;
+        u32 at = count++;
+        for (; at != 0 && s->diags.data[order[at - 1]].tok > diag.tok; --at) order[at] = order[at - 1];
+        order[at] = i;
+    }
+    for (u32 i = 0; i < count; ++i) write_sema_message(w, s->diags.data[order[i]]);
+}
+
+// The options with what the file's own pragmas make errors: in the whole file, not from the pragma on.
+MessageOptions with_pragmas(const Parser* p, const MessageOptions& given) {
+    MessageOptions options = given;
+    options.as_errors.errors |= p->diag_error;
+    options.as_errors.errors_more |= p->diag_error_more;
+    return options;
+}
+
+}  // namespace
+
 Str sema_write_warnings(Sema* s, Arena* arena, const MessageOptions& options) {
-    const Parser* p = s->p;
-    Pp* pp = p->pp;
+    const Pp* pp = s->p->pp;
     if (pp->warnings.count == 0 && s->diags.count == 0) return Str{};
     Writer w = {};
     w.text.init(arena, 4096);
     w.options = &options;
-    w.s = s;
-    for (u32 i = 0; i < pp->warnings.count; ++i) {
-        const PpDiag& diag = pp->warnings.data[i];
-        const bool error = pp_warning_is_error(pp, i, options.as_errors);
-        put_include_chain(&w, diag.loc);
-        put_head(&w, diag.loc, error ? Kind::Error : Kind::Warning);
-        put(&w, diag.message);
-        put_tail(&w, diag.loc, diag.length, pp_warning_name(diag.warning), error);
-        if (diag.note != 0) {
-            put_head(&w, diag.note, Kind::Note);
-            put(&w, str_lit("it was defined here before"));
-            put_tail(&w, diag.note, diag.length, Str{}, false);
-        }
-    }
-    // In the order of the code, whichever check found them.
-    u32* order = push_array<u32>(&s->scratch, s->diags.count);
-    u32 count = 0;
-    for (u32 i = 0; i < s->diags.count; ++i) {
-        if (!is_on(s, s->diags.data[i])) continue;
-        u32 at = count++;
-        for (; at != 0 && s->diags.data[order[at - 1]].tok > s->diags.data[i].tok; --at) order[at] = order[at - 1];
-        order[at] = i;
-    }
-    for (u32 i = 0; i < count; ++i) {
-        const SemaDiag& diag = s->diags.data[order[i]];
-        const DiagCode code = static_cast<DiagCode>(diag.code);
-        const bool error = sema_warning_is_error(options.as_errors, sema_warning_bit(code), sema_more_warning_bit(code));
-        const Place place = place_of(s, diag.tok);
-        put_include_chain(&w, place.loc);
-        put_head(&w, place.loc, error ? Kind::Error : Kind::Warning);
-        put_text(&w, diag);
-        put_tail(&w, place.loc, place.length, sema_warning_name(code), error);
-        // (Where in the macro it is.)
-        const PpToken& tok = p->toks.data[diag.tok];
-        if (place.loc != tok.loc && tok.loc < kPpScratchBase) {
-            put_head(&w, tok.loc, Kind::Note);
-            put(&w, str_lit("it is written by a macro here"));
-            put_tail(&w, tok.loc, tok.length, Str{}, false);
-        }
-        if (diag.note != 0) {
-            const Place second = place_of(s, diag.note);
-            put_head(&w, second.loc, Kind::Note);
-            put(&w, str_from_cstr(note_text(code)));
-            put_tail(&w, second.loc, second.length, Str{}, false);
-        }
-    }
+    w.p = s->p;
+    for (u32 i = 0; i < pp->warnings.count; ++i) write_pp_warning(&w, i);
+    write_sema_messages(&w, s, false);
     if (pp->warning_count > pp->warnings.count || s->diags.count - s->error_count >= kMaxDiags)
         put(&w, str_lit("note: there may be more warnings than are shown for this file\n"));
+    return Str{w.text.data, w.text.count};
+}
+
+Str sema_write_messages(const Parser* p, Sema* s, Arena* arena, const MessageOptions& given) {
+    const MessageOptions options = with_pragmas(p, given);
+    Writer w = {};
+    w.text.init(arena, 4096);
+    w.options = &options;
+    w.p = p;
+    w.whole_chains = true;
+    for (const PpDiag& diag : p->pp->diags) write_pp_error(&w, diag);
+    for (u32 i = 0; i < p->pp->warnings.count; ++i) write_pp_warning(&w, i);
+    for (const ParseDiag& diag : p->diags) write_parse_error(&w, diag);
+    if (s != nullptr) write_sema_messages(&w, s, true);
     return Str{w.text.data, w.text.count};
 }
 

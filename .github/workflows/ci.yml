@@ -506,19 +506,11 @@ jobs:
         run: |
           python tests/conformance/conformance.py run gxx-run --cache conformance-cache --jcc-frontend build\bin\jcc-frontend.exe --clang "$PWD\llvm\bin\clang.exe" --out gxx-run.json
           python tests/conformance/conformance.py check gxx-run.json
-      # (Temporary, until the g++.dg baseline is recorded: its passing tests, as annotations of under 4 KB.)
-      - name: What passes
+      - name: What does not pass, and why
         if: always()
-        shell: bash
         run: |
-          python - <<'END'
-          import json
-          tests = json.load(open("gxx-run.json"))["tests"]
-          linux = set(open("tests/conformance/baseline/gxx-run.txt").read().split())
-          here = [t for t, r in sorted(tests.items()) if r["status"] == "pass" and t not in linux]
-          for k in range(0, len(here), 90):
-              print(f"::notice title=gxx-run passes here only {k // 90}::" + " ".join(here[k:k + 90]))
-          END
+          python tests/conformance/conformance.py show torture.json
+          python tests/conformance/conformance.py show gxx-run.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

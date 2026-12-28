@@ -217,6 +217,7 @@ bool pp_is_c23(const PpOptions& options);
 // Whether the translation unit is C++17 or earlier: C++, and the "#define _MSVC_LANG" of its predefines gives less than 202002. (Not
 // __cplusplus, which is 199711 in every C++ unless /Zc:__cplusplus is given. With neither it is C++20.)
 bool pp_before_cxx20(const PpOptions& options);
+bool pp_is_cxx23(const PpOptions& options);  // C++23 or later
 bool pp_is_cxx26(const PpOptions& options);
 
 enum : u8 { kPpUndefAsAsked, kPpUndefIgnored, kPpUndefWarning, kPpUndefError };  // (the first: by PpOptions::warnings)

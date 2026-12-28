@@ -1,0 +1,48 @@
+// "&V" of a parameter that is an object is one address in every template given an equal one. It may hold addresses and virtual functions.
+using FP = int (*)(int);
+int fn(int x) { return x + 1; }
+struct T4 {
+    int m2;
+    short k;
+};
+template <T4 V>
+const T4* b() {
+    return &V;
+}
+template <T4 V>
+const T4* c() {
+    return &V;
+}
+template <const T4& V>
+const T4* r() {
+    return &V;
+}
+template <T4 V>
+const T4* f() {
+    return r<V>();
+}
+template <auto V>
+const auto* g() {
+    return &V;
+}
+struct T1 {
+    FP m2 = nullptr;
+    short k = 1;
+    constexpr T1() {}
+    constexpr T1(FP f, short g) : m2(f), k(g) {}
+    constexpr virtual int vf() const { return 3 + k; }
+};
+struct T5 {
+    FP m2;
+    const char* const* names;
+    int* p;
+};
+int three[3] = {1, 2, 3};
+const char* names[] = {"a", "bc"};
+int run() {
+    int r = (b<T4{1, 2}>() == c<T4{1, 2}>()) + 2 * (b<T4{1, 2}>() == f<T4{1, 2}>()) + 4 * (g<T4{1, 2}>() == f<T4{1, 2}>()) +
+            8 * (b<T4{1, 3}>() == c<T4{1, 2}>());
+    r = r * 10 + g<T1{fn, 2}>()->vf() + g<T1{}>()->vf();
+    r = r * 100 + g<T1{fn, 2}>()->m2(4) + (g<T1{}>()->m2 == nullptr);
+    return r * 100 + g<T5{fn, names, &three[1]}>()->m2(2) + g<T5{fn, names, &three[1]}>()->names[1][1] + *g<T5{fn, names, &three[1]}>()->p;
+}

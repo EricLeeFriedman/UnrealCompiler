@@ -1,0 +1,59 @@
+// Members and elements that a list leaves out, of classes with virtual functions: their tables are there from the start, not once the program runs.
+struct T {
+    short k;
+    constexpr virtual int vf() const { return 3; }
+};
+struct Z {
+    T t[2];
+    int n;
+};
+struct Z1 {
+    T t;
+    int n;
+};
+template <auto V>
+int d_() {
+    return 1;
+}
+constexpr Z z{};
+constexpr Z zb{{T{}}, 3};
+constexpr Z zc{{T{}, T{}}, 3};
+constexpr Z1 z1{T{}, 3};
+constexpr Z1 z2{};
+int u0() { return d_<z>(); }
+int u1() { return d_<zb>(); }
+int u2() { return d_<zc>(); }
+int u3() { return d_<z1>(); }
+int u4() { return d_<z2>(); }
+int u5() { return z.t[1].k + zb.t[1].k; }
+static_assert(zc.n == 3);
+static_assert(z.t[1].k == 0);
+static_assert(zb.t[1].k == 0);
+constexpr Z zd{{{}, {}}, 3};
+Z ze{};
+const Z zf{{{}}, 1};
+struct G {
+    int n;
+    T t;
+    T m[2];
+};
+G gg1{4};
+constexpr G gg2{4};
+struct B1 : G {
+    int q;
+};
+B1 b1{};
+constexpr B1 b2{{1}, 2};
+struct Vb {
+    virtual ~Vb() {}
+    int q = 4;
+};
+struct Vc {
+    Vb b[2];
+    int z;
+};
+Vc vc{};
+int run() {
+    return zd.t[1].vf() + ze.t[1].vf() * 2 + zf.t[1].vf() + (&gg1.m[1])->vf() + (&gg2.t)->vf() + (&b1.m[1])->vf() + (&b2.t)->vf() + b2.q + vc.b[1].q +
+           u0() + u5();
+}

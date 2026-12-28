@@ -1,0 +1,33 @@
+// Two classes that inherit the constructor that takes the list: the conversions are by one function, so the reference decides.
+namespace std {
+template <class E>
+struct initializer_list {
+    const E* first;
+    const E* last;
+    unsigned long long size() const { return last - first; }
+};
+}  // namespace std
+struct C1;
+struct C0 {
+    int v = 6;
+    C0() {}
+    C0(const C0& o) : v(o.v) {}
+    C0(std::initializer_list<int> l) : v(static_cast<int>(l.size()) * 7) {}
+};
+struct C1 : C0 {
+    using C0::C0;
+    C1() {}
+    C1(const C1& o) : C0(o) {}
+    C1(int a) {}
+};
+struct C2 : C0 {
+    using C0::C0;
+};
+struct C3 : C1 {
+    using C1::C1;
+};
+int w(C2&& c) { return c.v; }
+int w(const C1& c) { return -c.v; }
+int a(C3&& c) { return c.v + 1; }
+int a(const C2& c) { return -c.v; }
+int run() { return w({1, 2, 3}) * 1000 + w({1}) * 100 + a({1, 2}); }

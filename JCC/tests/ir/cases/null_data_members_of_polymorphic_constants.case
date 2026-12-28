@@ -1,0 +1,61 @@
+// Objects in static storage of classes with a table of virtual functions, or members with values of their own, beside a null pointer to a data
+// member, whose bytes are not zero.
+struct T {
+    char c;
+    int k;
+};
+struct A {
+    int T::*m;
+    double d;
+    constexpr virtual int f() const { return 8 + (m == nullptr); }
+};
+struct B : A {
+    unsigned x;
+    constexpr int f() const override { return 20 + (int)x; }
+};
+struct M {
+    A a;
+};
+struct X {
+    int q;
+    A a;
+    int z;
+};
+struct W {
+    A a[2];
+    int n;
+};
+struct V {
+    int T::*m;
+    int n = 5;
+};
+struct Y {
+    V v;
+    int k;
+};
+constexpr B g1[3] = {B{}, B{}};
+constexpr A g2[3] = {A{}};
+A g3[2] = {};
+M g4[3] = {M{}};
+X g5[2] = {{1}};
+W g6 = {{}, 3};
+W g7 = {{A{}}, 4};
+const W g8 = {};
+V g9[3] = {V{}};
+Y h1[2] = {{{}, 6}};
+Y h2 = {};
+int one(const A& a) { return a.f(); }
+int two(const V& v) { return v.n * 2 + (v.m == nullptr); }
+int run() {
+    int h = 0;
+    for (const B& b : g1) h = h * 3 + one(b);
+    for (const A& a : g2) h = h * 3 + one(a);
+    for (const A& a : g3) h = h * 3 + one(a);
+    for (const M& m : g4) h = h * 3 + one(m.a);
+    for (const X& x : g5) h = h * 3 + one(x.a) + x.q + x.z;
+    const W* all[] = {&g6, &g7, &g8};
+    for (const W* w : all) h = h * 3 + one(w->a[0]) * 2 + one(w->a[1]) + w->n;
+    for (const V& v : g9) h = h * 3 + two(v);
+    for (const Y& y : h1) h = h * 3 + two(y.v) + y.k;
+    return h * 3 + two(h2.v);
+}

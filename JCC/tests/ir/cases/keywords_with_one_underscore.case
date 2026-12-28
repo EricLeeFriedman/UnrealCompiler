@@ -1,0 +1,26 @@
+// Microsoft's keywords by their older names: "_try" is "__try", "_alignof" is "__alignof".
+_forceinline int twice(int x) { return x * 2; }
+struct _multiple_inheritance Later;
+int Later::*member;
+struct Later {
+    int a, b;
+};
+int left(int* p) {
+    int r = 0;
+    _try {
+        r = 1;
+        if (p == nullptr) _leave;
+        r = *p;
+    }
+    _finally { r += 100; }
+    return r;
+}
+int sum(const int* _restrict a, int* b, int* _ptr64 c) { return *a + *b + *c; }
+int run() {
+    int five = 5;
+    _unaligned int* any = &five;
+    int _w64 six = 6;
+    member = &Later::b;
+    Later l = {1, 2};
+    return left(any) * 1000 + left(nullptr) + twice(3) + sum(&five, &six, &five) + int(_alignof(double)) + l.*member;
+}

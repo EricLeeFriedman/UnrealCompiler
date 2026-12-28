@@ -1,0 +1,177 @@
+// Each class tells which arguments its own guides, those of its constructors and the written ones gave it.
+template <class T>
+struct Is {
+    static constexpr int v = 9;
+};
+template <>
+struct Is<int> {
+    static constexpr int v = 1;
+};
+template <>
+struct Is<const int> {
+    static constexpr int v = 2;
+};
+template <>
+struct Is<bool> {
+    static constexpr int v = 3;
+};
+template <>
+struct Is<const int*> {
+    static constexpr int v = 4;
+};
+template <>
+struct Is<int[3]> {
+    static constexpr int v = 5;
+};
+template <>
+struct Is<char> {
+    static constexpr int v = 6;
+};
+template <class T>
+concept Small = sizeof(T) <= 4;
+template <class T>
+concept Smaller = Small<T> && sizeof(T) <= 2;
+
+// An array's bound of another type is not deduced: neither is the more specialized, and the written one is taken.
+template <class T, int N>
+struct Bound {
+    Bound(const T (&)[N]) {}
+    int id() { return Is<T>::v * 10 + N; }
+};
+template <class T, unsigned long long M>
+Bound(const T (&)[M]) -> Bound<const T, M>;
+// The more constrained, a constructor's or a written one, where the parameters are alike.
+template <class T, class U>
+struct Clause {
+    Clause(T, U)
+        requires Small<T>
+    {}
+    int id() { return Is<T>::v * 10 + Is<U>::v; }
+};
+template <class T, class U>
+Clause(T, U) -> Clause<U, T>;
+template <class T, class U>
+    requires Small<T>
+struct Head {
+    Head(T, U) {}
+    int id() { return Is<T>::v * 10 + Is<U>::v; }
+};
+template <class T, class U>
+Head(T, U) -> Head<U, T>;
+template <class T, class U>
+struct Both {
+    Both(T, U)
+        requires Small<T>
+    {}
+    Both(U, T, int = 0) {}
+    int id() { return Is<T>::v * 10 + Is<U>::v; }
+};
+template <class T, class U>
+    requires Smaller<T>
+Both(T, U) -> Both<U, T>;
+template <class T, class U>
+struct Same {
+    Same(T, U)
+        requires Small<T>
+    {}
+    Same(U, T, int = 0) {}
+    int id() { return Is<T>::v * 10 + Is<U>::v; }
+};
+template <class T, class U>
+    requires Small<T>
+Same(T, U) -> Same<U, T>;
+// A pack is worse than no parameter, and as good as one with a default argument.
+template <class T, class... U>
+struct Pack {
+    Pack(T) {}
+    int id() { return Is<T>::v * 10 + sizeof...(U); }
+};
+template <class V, class... X>
+Pack(const V&, X...) -> Pack<X..., V, char>;
+template <class T, class... U>
+struct Default {
+    Default(T, int = 4) {}
+    int id() { return Is<T>::v * 10 + sizeof...(U); }
+};
+template <class V, class... X>
+Default(const V&, X...) -> Default<X..., V, char>;
+// No template before one, how the arguments bind before either, and a copy.
+template <class T>
+struct Plain {
+    Plain(T) {}
+    int id() { return Is<T>::v; }
+};
+Plain(int) -> Plain<char>;
+template <class T>
+struct Binds {
+    Binds(const T&) {}
+    Binds(T&&, int = 0) {}
+    int id() { return Is<T>::v; }
+};
+template <class T>
+Binds(const T&) -> Binds<char>;
+template <class T>
+struct Copy {
+    Copy() {}
+    Copy(T) {}
+    int id() { return Is<T>::v; }
+};
+// A constructor that takes the class itself after another argument takes no number, nor another class.
+struct Tag {};
+struct Other {};
+template <class... T>
+struct Tuple {
+    int first;
+    Tuple(Tag, const T&...) : first(1) {}
+    template <class A>
+    Tuple(Tag, const A&, const T&...) : first(2) {}
+    template <class A>
+    Tuple(Tag, const A&, Tuple&& t) : first(t.first + 3) {}
+    int id() { return first * 10 + sizeof...(T); }
+};
+template <>
+struct Tuple<> {
+    Tuple() {}
+    template <class A>
+    Tuple(Tag, const A&) {}
+    int id() { return 7; }
+};
+template <class A, class... T>
+Tuple(Tag, A, T...) -> Tuple<T...>;
+
+// One that takes another template's specialization for the class itself.
+template <class T>
+struct Holds {
+    int held;
+};
+template <class A, class B>
+struct Context {
+    A first;
+    int second;
+    Context(A a, Holds<Context> h) : first(a), second(h.held) {}
+    int id() { return Is<A>::v * 10 + Is<B>::v + second; }
+};
+
+const int numbers[3] = {1, 2, 3};
+int run() {
+    int i = 1;
+    int sum = Bound(numbers).id();
+    sum = sum * 3 + Bound({1, 2}).id();
+    sum = sum * 3 + Clause(true, 1).id();
+    sum = sum * 3 + Head(true, 1).id();
+    sum = sum * 3 + Both(true, 1).id();
+    sum = sum * 3 + Same(true, 1).id();
+    sum = sum * 3 + Pack(i).id();
+    sum = sum * 3 + Default(i).id();
+    sum = sum * 3 + Plain(i).id();
+    sum = sum * 3 + Plain(true).id();
+    sum = sum * 3 + Binds(i).id();
+    sum = sum * 3 + Binds(5).id();
+    sum = sum * 3 + Copy{Copy<char>()}.id();
+    sum = sum * 3 + Copy{'a'}.id();
+    sum = sum * 3 + Tuple(Tag(), 'a', 42).id();
+    sum = sum * 3 + Tuple(Tag(), 'a', Other(), i).id();
+    sum = sum * 3 + Tuple(Tag(), 'a', Tuple(Tag(), 'a', 42)).id();
+    sum = sum * 3 + Context('a', Holds<Context<char, int>>{4}).id();
+    return sum;
+}

@@ -90,7 +90,7 @@ $"??$address_of_pointer@$1??__N2Uwrapper@@H0CK@@@@@YAPEBUwrapper@@XZ" = comdat a
 
 $"??__N2Uwrapper@@H0CK@@@" = comdat any
 
-@"??__N2Uwrapper@@H0CK@@@" = linkonce_odr dso_local constant [4 x i8] c"\2A\00\00\00", comdat, align 4
+@"??__N2Uwrapper@@H0CK@@@" = linkonce_odr dso_local constant [4 x i8] c"*\00\00\00", comdat, align 4
 
 $"??__N2Upair_of@@H00H01@@" = comdat any
 

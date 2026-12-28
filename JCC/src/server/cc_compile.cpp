@@ -701,6 +701,27 @@ static void leave_to_llvm(CcBackendReport* report) {
     snprintf(report->why, sizeof(report->why), "a Shipping or Test build");
 }
 
+static MessageOptions message_options(const CcCompile& cc, Str cwd) {
+    MessageOptions messages = {};
+    messages.as_errors = cc.as_errors;
+    messages.cwd = cwd;
+    messages.absolute_paths = cc.absolute_paths;
+    messages.no_source = cc.no_source_line;
+    messages.no_column = cc.no_column;
+    messages.no_flag = cc.no_flag_names;
+    messages.color = cc.color;
+    return messages;
+}
+
+// Ends a compile with errors: they are left beside the object for the shim (kCcMessagesSuffix). `sema` is null for a file
+// whose syntax is wrong. (A worker leaves none: the command is run again by itself.)
+static i32 leave_errors(Arena* arena, const CcSettings& settings, const CcCompile& cc, Str cwd, const Parser* parser, Sema* sema) {
+    if (settings.worker) return kCcErrors;
+    const Str text = sema_write_messages(parser, sema, arena, message_options(cc, cwd));
+    os_write_file(os_of(arena, concat(arena, cc.object, str_from_cstr(kCcMessagesSuffix))), bytes_of(text));
+    return kCcErrors;
+}
+
 static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcProfile* prof, CcBackendReport* report) {
     u64 started = prof->started_ns;
     u64 mark = started;
@@ -915,7 +936,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             parse_token_place(parser, parser->diags.data[i].tok, &file, &line);
             errf("jcc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, parser->diags.data[i].message);
         }
-        return kCcErrors;
+        return leave_errors(arena, settings, cc, options.cwd, parser, nullptr);
     }
     u64 parsed_at = mark;
     SemaOptions sema_options = {};
@@ -968,6 +989,11 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
         }
         // (With keep_ir, the module is left for a look at what is missing.)
         if (settings.keep_ir) os_write_file(os_of(arena, concat(arena, cc.object, str_lit(".jcc.ll"))), bytes_of(module));
+        // (What was left out may be wrong code: then the errors are what the user is told.)
+        if (!str_eq(check, str_lit("off"))) {
+            sema_check(sema, scratch);
+            if (sema->error_count != 0) return leave_errors(arena, settings, cc, options.cwd, parser, sema);
+        }
         return kCcIncomplete;
     }
     // Sema's checks, which generating code does not run. A file with an error goes to clang-cl, which gives it in
@@ -990,17 +1016,8 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             errf("jcc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(diag.code)));
         }
         prof->sema_ir_ns += checked_ns;
-        if (sema->error_count != 0) return kCcErrors;
-        if (sema_warnings_as_errors(sema, cc.as_errors) != 0) return kCcErrors;
-        MessageOptions messages = {};
-        messages.as_errors = cc.as_errors;
-        messages.cwd = options.cwd;
-        messages.absolute_paths = cc.absolute_paths;
-        messages.no_source = cc.no_source_line;
-        messages.no_column = cc.no_column;
-        messages.no_flag = cc.no_flag_names;
-        messages.color = cc.color;
-        warnings_text = sema_write_warnings(sema, arena, messages);
+        if (sema->error_count != 0 || sema_warnings_as_errors(sema, cc.as_errors) != 0) return leave_errors(arena, settings, cc, options.cwd, parser, sema);
+        warnings_text = sema_write_warnings(sema, arena, message_options(cc, options.cwd));
     }
     u64 emitted = mark;
 

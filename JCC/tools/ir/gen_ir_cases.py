@@ -168,8 +168,8 @@ def main_file_of(name):
 
 
 def predefines_of(name):
-    """The predefined macros our compiler is given for the case `name`: the one it knows C++17 by."""
-    return "#define _MSVC_LANG 201703L\n" if name.endswith("_in_cpp17") else ""
+    """The predefined macros our compiler is given for the case `name`: the one it knows C++17 or C++23 by."""
+    return "#define _MSVC_LANG 201703L\n" if name.endswith("_in_cpp17") else "#define _MSVC_LANG 202302L\n" if name.endswith("_in_cpp23") else ""
 
 
 def language(source):

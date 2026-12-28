@@ -55,7 +55,7 @@ $"??$h@$MH04@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$g@$2UFDecl@@H05@@@YAHXZ"() comdat {
 L0:
-  %t0 = load i32, ptr @.str.0, align 4
+  %t0 = load i32, ptr @"??__N2UFDecl@@H05@@", align 4
   ret i32 %t0
 }
 
@@ -64,7 +64,7 @@ $"??$g@$2UFDecl@@H05@@@YAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"??$g2@$2UFDecl@@H08@@@YAHXZ"() comdat {
 L0:
   %v26 = alloca i32, align 4
-  %t0 = load i32, ptr @.str.1, align 4
+  %t0 = load i32, ptr @"??__N2UFDecl@@H08@@", align 4
   store i32 %t0, ptr %v26, align 4
   %t1 = load i32, ptr %v26, align 4
   ret i32 %t1
@@ -74,7 +74,7 @@ $"??$g2@$2UFDecl@@H08@@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?get@?$S@$2UFDecl@@H08@@@SAHXZ"() comdat {
 L0:
-  %t0 = load i32, ptr @.str.2, align 4
+  %t0 = load i32, ptr @"??__N2UFDecl@@H08@@", align 4
   ret i32 %t0
 }
 
@@ -83,7 +83,7 @@ $"?get@?$S@$2UFDecl@@H08@@@SAHXZ" = comdat any
 define linkonce_odr dso_local i32 @"??$h@$2UFDecl@@H05@@@YA?AUFDecl@@XZ"() comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 @.str.3, i64 4, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 @"??__N2UFDecl@@H05@@", i64 4, i1 false)
   %t0 = load i32, ptr %m0, align 4
   ret i32 %t0
 }
@@ -111,13 +111,13 @@ L0:
 
 $"??$Get@UFP@@@FError@@QEBAPEBUFP@@XZ" = comdat any
 
-@.str.0 = private unnamed_addr constant [4 x i8] c"\06\00\00\00", align 4
+$"??__N2UFDecl@@H05@@" = comdat any
 
-@.str.1 = private unnamed_addr constant [4 x i8] c"\09\00\00\00", align 4
+@"??__N2UFDecl@@H05@@" = linkonce_odr dso_local constant [4 x i8] c"\06\00\00\00", comdat, align 4
 
-@.str.2 = private unnamed_addr constant [4 x i8] c"\09\00\00\00", align 4
+$"??__N2UFDecl@@H08@@" = comdat any
 
-@.str.3 = private unnamed_addr constant [4 x i8] c"\06\00\00\00", align 4
+@"??__N2UFDecl@@H08@@" = linkonce_odr dso_local constant [4 x i8] c"\09\00\00\00", comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

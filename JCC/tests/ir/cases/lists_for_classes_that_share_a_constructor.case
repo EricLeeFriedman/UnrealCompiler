@@ -1,0 +1,80 @@
+// A list in braces for parameters of two classes, one of which inherits the constructor of the other: both conversions are by the one constructor,
+// and the rvalue reference is better.
+namespace n0 {
+struct C0 {
+    int v;
+    C0(int a, int b = 5) : v(a * 10 + b) {}
+};
+struct C1 : C0 {
+    using C0::C0;
+};
+int q(long) { return 1; }
+int q(const C1&) { return 2; }
+int q(const C0&) { return 3; }
+int q(C0&&) { return 4; }
+int run() { return q({1, 2}); }
+}  // namespace n0
+namespace n1 {
+struct C0 {
+    int v;
+    C0(int a, int b = 5) : v(a * 10 + b) {}
+};
+struct C1 : C0 {
+    using C0::C0;
+};
+int q(const C1&) { return 2; }
+int q(C0&&) { return 3; }
+int run() { return q({1, 2}); }
+}  // namespace n1
+namespace n2 {
+struct C0 {
+    int v;
+    C0(int a, int b = 5) : v(a) {}
+    C0(double, double) : v(2) {}
+};
+struct C1 : C0 {
+    using C0::C0;
+    C1(int, double) : C0(1) {}
+};
+struct C2 : C1 {
+    using C1::C1;
+};
+int q(const C1&) { return 2; }
+int q(C0&&) { return 3; }
+int w(const C2&) { return 5; }
+int w(C0&&) { return 6; }
+int u(const C1&) { return 7; }
+int u(C2&&) { return 8; }
+int run() { return q({1, 2}) * 100 + w({1.5, 2.5}) * 10 + u({1, 2.5}); }
+}  // namespace n2
+namespace n3 {
+struct C0 {
+    int v;
+    C0(int a, int b = 5) : v(a) {}
+};
+struct C1 : C0 {
+    using C0::C0;
+};
+int q(const C1&) { return 2; }
+int q(C0&&) { return 3; }
+int run() { return q({1}); }
+}  // namespace n3
+namespace n4 {
+template <class T>
+struct C0 {
+    int v;
+    C0(T a, int b = 5) : v(a) {}
+};
+struct C1 : C0<int> {
+    using C0::C0;
+};
+int q(const C1&) { return 2; }
+int q(C0<int>&&) { return 3; }
+int run() { return q({1, 2}); }
+}  // namespace n4
+int run() {
+    int all[] = {n0::run(), n1::run(), n2::run(), n3::run(), n4::run()};
+    unsigned h = 0;
+    for (int v : all) h = h * 31 + (unsigned)v;
+    return (int)h;
+}

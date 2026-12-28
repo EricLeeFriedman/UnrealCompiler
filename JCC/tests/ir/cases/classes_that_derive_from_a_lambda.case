@@ -1,0 +1,661 @@
+// Classes that derive from a lambda: conversions to it, copies of it, whether it is empty and where it is.
+namespace conversions {
+template <class A>
+struct P : A {
+    int y;
+    P(A a) : A(a), y(9) {}
+    A& first() { return *this; }
+    const A& cf() const { return *this; }
+    A copy() const { return *this; }
+    A* ptr() { return this; }
+    A&& mv() { return static_cast<A&&>(*this); }
+};
+struct Pad {
+    long long q;
+};
+template <class A>
+struct Q : Pad, P<A> {
+    Q(A a) : P<A>(a) { q = 3; }
+    A& second() { return *this; }
+};
+template <class T>
+T* addr(T& t) {
+    return &t;
+}
+template <class A>
+int call(const A& a, int v) {
+    return a(v);
+}
+template <class A>
+int each(A a) {
+    P<A> p(a);
+    int r = p.first()(1);
+    r = r * 3 + p.cf()(2);
+    r = r * 3 + p.copy()(3);
+    r = r * 3 + (*p.ptr())(4);
+    r = r * 3 + p.mv()(5);
+    Q<A> q(a);
+    r = r * 3 + q.second()(6);
+    r = r * 3 + q.first()(7);
+    r = r * 3 + call<A>(q, 8);
+    A& ra = p;
+    const A& rb = q;
+    A* pa = &p;
+    const A* pb = &q;
+    r = r * 3 + ra(1) + rb(2) * 5 + (*pa)(3) * 7 + (*pb)(4) * 11;
+    r = r * 3 + static_cast<A&>(q)(9);
+    r += (char*)&ra - (char*)&p;
+    r = r * 3 + (int)((char*)pb - (char*)&q);
+    r += (int)sizeof(p) * 100 + (int)sizeof(q) * 1000;
+    P<A>& back = static_cast<P<A>&>(ra);
+    r = r * 3 + back.y;
+    A c = p;
+    r += c(3);
+    return r;
+}
+int run() {
+    int k = 7;
+    long long w = 5;
+    int r = each([](int a) { return a + 1; });
+    r = r * 31 + each([k](int a) { return a + k; });
+    r = r * 31 + each([k, w](int a) { return a * k + (int)w; });
+    r = r * 31 + each([&k](int a) { return a - k; });
+    return r & 0xffffff;
+}
+}  // namespace conversions
+namespace copies {
+int copies, moves, ends;
+struct O {
+    int v;
+    O(int a) : v(a) {}
+    O(const O& o) : v(o.v) { ++copies; }
+    O(O&& o) : v(o.v) {
+        o.v = -1;
+        ++moves;
+    }
+    ~O() { ++ends; }
+};
+struct Pad {
+    long long q;
+    Pad() : q(4) {}
+};
+template <class A>
+struct P : A {
+    int y;
+    P(A a) : A(static_cast<A&&>(a)), y(9) {}
+    A copy() const { return *this; }
+    A take() { return static_cast<P&&>(*this); }
+};
+template <class A>
+struct Q : Pad, A {
+    Q(const A& a) : A(a) {}
+};
+template <class A>
+P<A> make(const A& a) {
+    return P<A>(a);
+}
+template <class A>
+int byval(A a, int x) {
+    return a(x);
+}
+template <class A>
+struct Hold {
+    A a;
+    Hold(const P<A>& p) : a(p) {}
+    Hold(const Q<A>& p, int) : a(p) {}
+};
+template <class A>
+struct Agg {
+    A a;
+    int z;
+};
+int snap() { return copies * 100 + moves * 10 + ends; }
+template <class A>
+int each(A a) {
+    int r = 0;
+    P<A> p(a);
+    Q<A> q(a);
+    {
+        A c = p;
+        r = r * 7 + c(1);
+    }
+    r = r * 7 + snap();
+    {
+        A c = q;
+        r = r * 7 + c(1);
+    }
+    r = r * 7 + snap();
+    {
+        A c(make(a));
+        r = r * 7 + c(2);
+    }
+    r = r * 7 + snap();
+    {
+        A c = p.copy();
+        r = r * 7 + c(3);
+    }
+    r = r * 7 + snap();
+    r = r * 7 + byval<A>(p, 4);
+    r = r * 7 + snap();
+    r = r * 7 + byval<A>(q, 4);
+    r = r * 7 + snap();
+    r = r * 7 + byval<A>(make(a), 4);
+    r = r * 7 + snap();
+    r = r * 7 + byval<A>(static_cast<Q<A>&&>(q), 4);
+    r = r * 7 + snap();
+    {
+        Hold<A> h(p);
+        r = r * 7 + h.a(5);
+    }
+    r = r * 7 + snap();
+    {
+        Hold<A> h(Q<A>(a), 1);
+        r = r * 7 + h.a(5);
+    }
+    r = r * 7 + snap();
+    {
+        Agg<A> h{p, 3};
+        r = r * 7 + h.a(5) + h.z;
+    }
+    r = r * 7 + snap();
+    {
+        P<A> ps[2] = {p, p};
+        for (A x : ps) r = r * 7 + x(6);
+    }
+    r = r * 7 + snap();
+    { r = r * 7 + static_cast<A>(p)(7) + ((A)p)(8) + A(p)(9); }
+    r = r * 7 + snap();
+    {
+        const A& c = make(a);
+        A&& d = make(a);
+        r = r * 7 + c(7) + d(8);
+    }
+    r = r * 7 + snap();
+    {
+        A* x = new A(p);
+        r = r * 7 + (*x)(2);
+        delete x;
+    }
+    r = r * 7 + snap();
+    {
+        bool b = r & 1;
+        A c = b ? static_cast<A&>(p) : static_cast<A&>(q);
+        r = r * 7 + c(1);
+    }
+    r = r * 7 + snap();
+    {
+        auto l = [c = static_cast<const A&>(p)](int v) { return c(v); };
+        r = r * 7 + l(3);
+    }
+    r = r * 7 + snap();
+    {
+        A c = p.take();
+        r = r * 7 + c(3);
+    }
+    r = r * 7 + snap();
+    return r;
+}
+int run() {
+    O o(5);
+    int k = 7;
+    int r = each([](int a) { return a + 1; });
+    r = r * 31 + each([o](int a) { return a + o.v; });
+    r = r * 31 + snap();
+    r = r * 31 + each([o, k, &r](int a) { return a * k + o.v; });
+    r = r * 31 + snap();
+    r = r * 31 + each([k](int a) { return a * k; });
+    return r & 0xffffff;
+}
+}  // namespace copies
+namespace empty {
+template <class A, class B, bool = __is_empty(A) && !__is_final(A)>
+struct CP : A {
+    B b;
+    CP(A a, B x) : A(a), b(x) {}
+};
+template <class A, class B>
+struct CP<A, B, false> {
+    A a;
+    B b;
+    CP(A q, B x) : a(q), b(x) {}
+};
+template <class A>
+int size(A a) {
+    CP<A, int> c(a, 3);
+    return (int)sizeof(c) * 2 + __is_empty(A) + (int)sizeof(A) * 100;
+}
+struct Empty {};
+int run() {
+    int k = 1;
+    (void)k;
+    Empty e;
+    int r = 0;
+    volatile int out[16];
+    int* o = (int*)out;
+    o[0] = size([&](int a) { return a + 1; });
+    o[1] = size([=](int a) { return a + 1; });
+    o[2] = size([&](int a) { return a + k; });
+    o[3] = size([=](int a) { return a + k; });
+    r = r * 31 + size([e](int a) { return a; });
+    r = r * 31 + size([&e](int a) { return a; });
+    r = r * 31 + size([](auto a) { return a; });
+    r = r * 31 + size([&](auto a) { return a + 1; });
+    r = r * 31 + size([&](auto a) { return a + k; });
+    auto l = [&](int a) { return a; };
+    r = r * 31 + __is_empty(decltype(l)) * 5 + __is_empty(decltype(l)[1]);
+    r = r * 31 + __is_empty(const decltype(l));
+    return r & 0xffffff;
+}
+}  // namespace empty
+namespace layout {
+using L0 = decltype([](int v) { return v * 3; });
+using L1 = decltype([](int v) { return v + 5; });
+struct E0 {};
+struct E1 {};
+struct F0 {
+    char c = 1;
+};
+struct G0 : L0 {};
+struct G1 : E0 {
+    int z = 2;
+};
+template <class A>
+int at(void* o, A& a) {
+    return (int)((char*)&a - (char*)o);
+}
+struct alignas(8) S0 : G1, G0 {
+    short m0[2];
+};
+struct alignas(8) S1 : F0, G0 {};
+struct alignas(8) S2 : L1, G0 {
+    [[msvc::no_unique_address]] S0 m0;
+    [[msvc::no_unique_address]] E0 m1;
+    long long m2;
+};
+struct alignas(8) S3 : L0, L1, E0 {
+    [[msvc::no_unique_address]] F0 m0;
+    G0 m1;
+};
+struct alignas(8) S4 : G0 {
+    G0 m0;
+    [[msvc::no_unique_address]] G1 m1;
+    L0 m2;
+    [[msvc::no_unique_address]] E1 m3;
+};
+struct alignas(8) S5 : E1, L0 {
+    S2 m0[2];
+    [[msvc::no_unique_address]] S1 m1;
+    [[msvc::no_unique_address]] F0 m2;
+    F0 m3;
+};
+struct S6 : E1, F0, L1 {
+    L1 m0[2];
+    [[msvc::no_unique_address]] E0 m1;
+};
+struct S7 : F0 {
+    G1 m0;
+    [[msvc::no_unique_address]] E0 m1;
+    [[msvc::no_unique_address]] F0 m2;
+};
+struct alignas(8) S8 : F0, L1 {
+    [[msvc::no_unique_address]] E1 m0;
+    [[msvc::no_unique_address]] G1 m1;
+};
+struct alignas(8) S9 : G0 {
+    [[msvc::no_unique_address]] L0 m0;
+    long long m1;
+    long long m2;
+};
+struct alignas(8) S10 : F0 {
+    L0 m0;
+};
+struct S11 : F0, L1, L0 {};
+struct S12 : G0, F0 {
+    long long m0;
+    L1 m1;
+    G0 m2[2];
+    [[msvc::no_unique_address]] L0 m3;
+};
+struct alignas(8) S13 : F0, G1 {
+    E0 m0;
+    [[msvc::no_unique_address]] S9 m1;
+    [[msvc::no_unique_address]] S11 m2;
+    [[msvc::no_unique_address]] F0 m3;
+};
+struct S14 : G0, F0, G1 {
+    int m0;
+    E1 m1;
+    [[msvc::no_unique_address]] F0 m2;
+    short m3;
+};
+struct S15 {};
+struct S16 : F0, L1 {
+    [[msvc::no_unique_address]] G1 m0;
+    int m1;
+    short m2;
+};
+struct S17 : E0 {};
+struct S18 : G1, L0 {
+    [[msvc::no_unique_address]] G0 m0;
+    [[msvc::no_unique_address]] L1 m1;
+    short m2;
+};
+struct alignas(8) S19 : L1, G1 {};
+struct S20 {};
+struct S21 : L0, E1 {
+    [[msvc::no_unique_address]] S18 m0;
+    char m1[2];
+    S17 m2[2];
+    G1 m3;
+};
+struct alignas(8) S22 : E1, G1, F0, L1 {
+    long long m0;
+    L1 m1;
+    S20 m2[2];
+};
+struct alignas(8) S23 : F0 {
+    char m0;
+};
+struct alignas(8) S24 : G1, G0, L1 {
+    [[msvc::no_unique_address]] L0 m0;
+    [[msvc::no_unique_address]] G0 m1;
+    [[msvc::no_unique_address]] L1 m2;
+};
+struct alignas(8) S25 : E0 {
+    [[msvc::no_unique_address]] G1 m0;
+    long long m1[2];
+    S24 m2;
+    char m3[2];
+};
+struct S26 : G0 {
+    [[msvc::no_unique_address]] G0 m0;
+};
+struct alignas(8) S27 {
+    L0 m0;
+    int m1;
+    [[msvc::no_unique_address]] E1 m2;
+    short m3;
+};
+struct S28 : L1 {
+    G0 m0[2];
+    S24 m1[2];
+    S25 m2[2];
+};
+struct S29 : G0, F0 {
+    long long m0;
+};
+int run() {
+    int h = 7;
+    {
+        static char raw[sizeof(S0)];
+        S0* p = (S0*)raw;
+        h = h * 31 + (int)sizeof(S0) * 3 + (int)alignof(S0) + __is_empty(S0);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, (G1&)*p);
+        h = h * 31 + at(p, (G0&)*p);
+    }
+    {
+        static char raw[sizeof(S1)];
+        S1* p = (S1*)raw;
+        h = h * 31 + (int)sizeof(S1) * 3 + (int)alignof(S1) + __is_empty(S1);
+        h = h * 31 + at(p, (F0&)*p);
+        h = h * 31 + at(p, (G0&)*p);
+    }
+    {
+        static char raw[sizeof(S2)];
+        S2* p = (S2*)raw;
+        h = h * 31 + (int)sizeof(S2) * 3 + (int)alignof(S2) + __is_empty(S2);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, (L1&)*p);
+        h = h * 31 + at(p, (G0&)*p);
+    }
+    {
+        static char raw[sizeof(S3)];
+        S3* p = (S3*)raw;
+        h = h * 31 + (int)sizeof(S3) * 3 + (int)alignof(S3) + __is_empty(S3);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, (L0&)*p);
+        h = h * 31 + at(p, (L1&)*p);
+        h = h * 31 + at(p, (E0&)*p);
+    }
+    {
+        static char raw[sizeof(S4)];
+        S4* p = (S4*)raw;
+        h = h * 31 + (int)sizeof(S4) * 3 + (int)alignof(S4) + __is_empty(S4);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, p->m3);
+        h = h * 31 + at(p, (G0&)*p);
+    }
+    {
+        static char raw[sizeof(S5)];
+        S5* p = (S5*)raw;
+        h = h * 31 + (int)sizeof(S5) * 3 + (int)alignof(S5) + __is_empty(S5);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, p->m3);
+        h = h * 31 + at(p, (E1&)*p);
+        h = h * 31 + at(p, (L0&)*p);
+    }
+    {
+        static char raw[sizeof(S6)];
+        S6* p = (S6*)raw;
+        h = h * 31 + (int)sizeof(S6) * 3 + (int)alignof(S6) + __is_empty(S6);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, (E1&)*p);
+        h = h * 31 + at(p, (F0&)*p);
+        h = h * 31 + at(p, (L1&)*p);
+    }
+    {
+        static char raw[sizeof(S7)];
+        S7* p = (S7*)raw;
+        h = h * 31 + (int)sizeof(S7) * 3 + (int)alignof(S7) + __is_empty(S7);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, (F0&)*p);
+    }
+    {
+        static char raw[sizeof(S8)];
+        S8* p = (S8*)raw;
+        h = h * 31 + (int)sizeof(S8) * 3 + (int)alignof(S8) + __is_empty(S8);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, (F0&)*p);
+        h = h * 31 + at(p, (L1&)*p);
+    }
+    {
+        static char raw[sizeof(S9)];
+        S9* p = (S9*)raw;
+        h = h * 31 + (int)sizeof(S9) * 3 + (int)alignof(S9) + __is_empty(S9);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, (G0&)*p);
+    }
+    {
+        static char raw[sizeof(S10)];
+        S10* p = (S10*)raw;
+        h = h * 31 + (int)sizeof(S10) * 3 + (int)alignof(S10) + __is_empty(S10);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, (F0&)*p);
+    }
+    {
+        static char raw[sizeof(S11)];
+        S11* p = (S11*)raw;
+        h = h * 31 + (int)sizeof(S11) * 3 + (int)alignof(S11) + __is_empty(S11);
+        h = h * 31 + at(p, (F0&)*p);
+        h = h * 31 + at(p, (L1&)*p);
+        h = h * 31 + at(p, (L0&)*p);
+    }
+    {
+        static char raw[sizeof(S12)];
+        S12* p = (S12*)raw;
+        h = h * 31 + (int)sizeof(S12) * 3 + (int)alignof(S12) + __is_empty(S12);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, p->m3);
+        h = h * 31 + at(p, (G0&)*p);
+        h = h * 31 + at(p, (F0&)*p);
+    }
+    {
+        static char raw[sizeof(S13)];
+        S13* p = (S13*)raw;
+        h = h * 31 + (int)sizeof(S13) * 3 + (int)alignof(S13) + __is_empty(S13);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, p->m3);
+        h = h * 31 + at(p, (F0&)*p);
+        h = h * 31 + at(p, (G1&)*p);
+    }
+    {
+        static char raw[sizeof(S14)];
+        S14* p = (S14*)raw;
+        h = h * 31 + (int)sizeof(S14) * 3 + (int)alignof(S14) + __is_empty(S14);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, p->m3);
+        h = h * 31 + at(p, (G0&)*p);
+        h = h * 31 + at(p, (F0&)*p);
+        h = h * 31 + at(p, (G1&)*p);
+    }
+    {
+        static char raw[sizeof(S15)];
+        S15* p = (S15*)raw;
+        h = h * 31 + (int)sizeof(S15) * 3 + (int)alignof(S15) + __is_empty(S15);
+    }
+    {
+        static char raw[sizeof(S16)];
+        S16* p = (S16*)raw;
+        h = h * 31 + (int)sizeof(S16) * 3 + (int)alignof(S16) + __is_empty(S16);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, (F0&)*p);
+        h = h * 31 + at(p, (L1&)*p);
+    }
+    {
+        static char raw[sizeof(S17)];
+        S17* p = (S17*)raw;
+        h = h * 31 + (int)sizeof(S17) * 3 + (int)alignof(S17) + __is_empty(S17);
+        h = h * 31 + at(p, (E0&)*p);
+    }
+    {
+        static char raw[sizeof(S18)];
+        S18* p = (S18*)raw;
+        h = h * 31 + (int)sizeof(S18) * 3 + (int)alignof(S18) + __is_empty(S18);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, (G1&)*p);
+        h = h * 31 + at(p, (L0&)*p);
+    }
+    {
+        static char raw[sizeof(S19)];
+        S19* p = (S19*)raw;
+        h = h * 31 + (int)sizeof(S19) * 3 + (int)alignof(S19) + __is_empty(S19);
+        h = h * 31 + at(p, (L1&)*p);
+        h = h * 31 + at(p, (G1&)*p);
+    }
+    {
+        static char raw[sizeof(S20)];
+        S20* p = (S20*)raw;
+        h = h * 31 + (int)sizeof(S20) * 3 + (int)alignof(S20) + __is_empty(S20);
+    }
+    {
+        static char raw[sizeof(S21)];
+        S21* p = (S21*)raw;
+        h = h * 31 + (int)sizeof(S21) * 3 + (int)alignof(S21) + __is_empty(S21);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, p->m3);
+        h = h * 31 + at(p, (L0&)*p);
+        h = h * 31 + at(p, (E1&)*p);
+    }
+    {
+        static char raw[sizeof(S22)];
+        S22* p = (S22*)raw;
+        h = h * 31 + (int)sizeof(S22) * 3 + (int)alignof(S22) + __is_empty(S22);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, (E1&)*p);
+        h = h * 31 + at(p, (G1&)*p);
+        h = h * 31 + at(p, (F0&)*p);
+        h = h * 31 + at(p, (L1&)*p);
+    }
+    {
+        static char raw[sizeof(S23)];
+        S23* p = (S23*)raw;
+        h = h * 31 + (int)sizeof(S23) * 3 + (int)alignof(S23) + __is_empty(S23);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, (F0&)*p);
+    }
+    {
+        static char raw[sizeof(S24)];
+        S24* p = (S24*)raw;
+        h = h * 31 + (int)sizeof(S24) * 3 + (int)alignof(S24) + __is_empty(S24);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, (G1&)*p);
+        h = h * 31 + at(p, (G0&)*p);
+        h = h * 31 + at(p, (L1&)*p);
+    }
+    {
+        static char raw[sizeof(S25)];
+        S25* p = (S25*)raw;
+        h = h * 31 + (int)sizeof(S25) * 3 + (int)alignof(S25) + __is_empty(S25);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, p->m3);
+        h = h * 31 + at(p, (E0&)*p);
+    }
+    {
+        static char raw[sizeof(S26)];
+        S26* p = (S26*)raw;
+        h = h * 31 + (int)sizeof(S26) * 3 + (int)alignof(S26) + __is_empty(S26);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, (G0&)*p);
+    }
+    {
+        static char raw[sizeof(S27)];
+        S27* p = (S27*)raw;
+        h = h * 31 + (int)sizeof(S27) * 3 + (int)alignof(S27) + __is_empty(S27);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, p->m3);
+    }
+    {
+        static char raw[sizeof(S28)];
+        S28* p = (S28*)raw;
+        h = h * 31 + (int)sizeof(S28) * 3 + (int)alignof(S28) + __is_empty(S28);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, p->m1);
+        h = h * 31 + at(p, p->m2);
+        h = h * 31 + at(p, (L1&)*p);
+    }
+    {
+        static char raw[sizeof(S29)];
+        S29* p = (S29*)raw;
+        h = h * 31 + (int)sizeof(S29) * 3 + (int)alignof(S29) + __is_empty(S29);
+        h = h * 31 + at(p, p->m0);
+        h = h * 31 + at(p, (G0&)*p);
+        h = h * 31 + at(p, (F0&)*p);
+    }
+    return h & 0xffffff;
+}
+}  // namespace layout
+int run() { return (((conversions::run() * 31 + copies::run()) * 31 + empty::run()) * 31 + layout::run()) & 0xffffff; }

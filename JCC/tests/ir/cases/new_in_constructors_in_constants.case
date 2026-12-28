@@ -1,0 +1,30 @@
+// "new" in constructors and operators that constants are made by, which have no name of their own, and with a place given.
+inline void* operator new(decltype(sizeof(0)), void* p, int) noexcept { return p; }
+struct S {
+    int a;
+    union {
+        char c;
+        int b;
+    };
+    constexpr S(int k) : a(k), c(0) { ::new ((void*)&b, 1) int(k * 2); }
+};
+struct T {
+    int k;
+    constexpr T() : k(0) {
+        int* p = new int(4);
+        k = *p;
+        delete p;
+    }
+    constexpr int operator()() const {
+        int* q = new int(k);
+        int r = *q;
+        delete q;
+        return r + 1;
+    }
+};
+constexpr T t;
+S s(4);
+int run() {
+    constexpr int x = t();
+    return s.b * 10 + s.a + x * 100 + t.k * 1000;
+}

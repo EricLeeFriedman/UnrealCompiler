@@ -1,0 +1,66 @@
+// C++23: every temporary of a range-based for's range lives as long as the loop, made or not and whichever way it ends, a list's after its elements;
+// and size_t literals.
+namespace std {
+template <class E>
+struct initializer_list {
+    const E* b;
+    const E* e;
+    const E* begin() const { return b; }
+    const E* end() const { return e; }
+};
+}  // namespace std
+unsigned h;
+int n;
+struct T {
+    int v;
+    T(int x) : v(x) {
+        ++n;
+        h = h * 31 + v;
+    }
+    T(const T& o) : v(o.v) {
+        ++n;
+        h = h * 31 + v + 100;
+    }
+    ~T() {
+        --n;
+        h = h * 31 + v + 200;
+        v = 500;
+    }
+    operator int() const { return v; }
+};
+struct Range {
+    T a[2];
+    const T* begin() const { return a; }
+    const T* end() const { return a + 2; }
+};
+struct Hold {
+    Range r;
+    T t;
+    const Range& get() const { return r; }
+    const Range* ptr() const { return &r; }
+};
+Hold make(int k, const T& = T(9)) { return {{{k, k + 1}}, k}; }
+const Range& pass(const Range& r, const T&) { return r; }
+int loops() {
+    int r = 0;
+    Range g{{1, 2}};
+    for (const T& x : make(1).get()) r = r * 10 + x;
+    for (const T& x : pass(make(1).get(), T(5))) {
+        if (x == 2) break;
+        r = r * 10 + x;
+    }
+    for (int k = 0; k < 3; ++k)
+        for (T x : k == 1 ? make(1).get() : pass(g, T(6))) r = r * 10 + x;
+    for (const T& x : *make(3).ptr()) r = r * 10 + x;
+    for (T x = 4; int y : (make(x), g)) r += y + x;
+    for (const T& x : {T(make(1).t), T(3), make(4, T(5)).t}) r = r * 10 + x;
+    for (const T& x : make(7).get()) return r * 10 + x;
+    return 0;
+}
+int run() {
+    int r = loops();
+    auto a = 5uz;
+    auto b = 3Z;
+    return r * 31 + (int)h * 7 + n + (int)(a - b) +
+           (sizeof(a) == 8 && __is_same(decltype(b), long long) && __is_same(decltype(7zu), unsigned long long));
+}

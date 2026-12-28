@@ -24,7 +24,7 @@ new engine version.
    Shipping, and for a module ours does not compile, LLVM's clang-cl does (`toolchain\llvm\bin\clang-cl.exe`, run as
    clang with `--driver-mode=gcc`). Whatever ours cannot
    finish (a file it does not handle yet), and any file it finds an error in, goes to that LLVM clang-cl, so a build
-   always completes. Precompiled headers are ours too ([build-scheduler.md](build-scheduler.md#precompiled-headers-on-the-frontend-route)). Every compile adds a line to `frontend.log`.
+   always completes. An error both find is told in our words. Precompiled headers are ours too ([build-scheduler.md](build-scheduler.md#precompiled-headers-on-the-frontend-route)). Every compile adds a line to `frontend.log`.
 4. **The build scheduler** (optional): a small UBT executor, `JccBuildExecutor.cs`, hands the
    build's actions to `jcc-build`, which schedules them ([build-scheduler.md](build-scheduler.md)).
    It runs every action as UBT wrote it, so it works with any compiler, ours included.

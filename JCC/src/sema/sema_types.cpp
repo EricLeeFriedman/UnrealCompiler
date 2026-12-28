@@ -850,6 +850,50 @@ void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u3
     s->error_count += severity == DiagSeverity::Error;
 }
 
+static bool is_word_byte(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
+
+// The length of the "struct ", "class ", "union " or "enum " that `text` starts with, or 0.
+static u64 tag_word(Str text) {
+    static const char* const kWords[] = {"struct ", "class ", "union ", "enum "};
+    for (const char* word : kWords) {
+        const Str tag = str_from_cstr(word);
+        if (text.len >= tag.len && memcmp(text.data, tag.data, tag.len) == 0) return tag.len;
+    }
+    return 0;
+}
+
+void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType second) {
+    if (s->report_muted != 0 || s->warnings_only != 0) return;
+    char text[512];  // plain-data-ok: filled up to `length`
+    u32 length = 0;
+    const auto add = [&](Str part) {
+        for (u64 i = 0; i < part.len && length < sizeof(text); ++i) text[length++] = part.data[i];
+    };
+    const QualType types[] = {first, second};
+    for (u32 i = 0; i < 2; ++i) {
+        if (types[i] == 0) continue;
+        const u64 start = arena_pos(&s->arena);
+        sema_print_type(s, types[i], &s->arena);
+        char* made = reinterpret_cast<char*>(s->arena.base) + start;
+        Str name = {made, 0};
+        // ("struct A" is told as "A".)
+        const Str left = {made, arena_pos(&s->arena) - start};
+        for (u64 at = 0; at < left.len;) {
+            const bool word_starts = at == 0 || !is_word_byte(left.data[at - 1]);
+            const u64 tag = word_starts ? tag_word(Str{left.data + at, left.len - at}) : 0;
+            at += tag;
+            if (tag == 0) made[name.len++] = made[at++];
+        }
+        // (Of a very long name the start.)
+        const u64 shown = name.len < 200 ? name.len : 200;
+        if (length != 0) add(code == DiagCode::InvalidOperands ? str_lit(" and ") : str_lit(" to "));
+        add(str_lit("'"));
+        add({name.data, shown});
+        add(shown < name.len ? str_lit("...'") : str_lit("'"));
+    }
+    sema_report_more(s, tok, DiagSeverity::Error, code, 0, Str{text, length});
+}
+
 void instance_too_deep(Sema* s, u32 decl) {
     if (s->instances_too_deep) return;
     // (An error in code that is only judged too, as in clang: what it would be is not known.)
@@ -1395,6 +1439,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AttributeArgumentCount: return "this attribute does not take that number of arguments";
         case DiagCode::ListForEllipsis: return "a list in braces cannot be passed to \"...\"";
         case DiagCode::OverloadedNameForEllipsis: return "the name of an overloaded function passed to \"...\" does not say which one";
+        case DiagCode::AutoNotDeduced: return "what \"auto\" stands for cannot be told from this initializer";
         case DiagCode::NewAutoList: return "\"new auto\" takes no list in braces";
         case DiagCode::EnumNotDefinedHere: return "an enumeration with no name is declared here and not defined before";
         case DiagCode::TemplateTemplateWithoutParams: return "a template template parameter needs parameters of its own";
@@ -1593,9 +1638,11 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->static_closures.init(&s->arena, 1 << 8);
     s->static_templates.init(&s->arena, 1 << 8);
     s->branch_values.init(&s->arena);
+    s->branches_run.init(&s->arena);
     s->moves_fine.init(&s->arena);
     s->virtual_asked.init(&s->arena, 16);
     s->looked_into.init(&s->arena, 64);
+    s->never_values.init(&s->arena, 4);
     s->body_insts.init(&s->arena, 64);
     s->body_inst_index.init(&s->arena, 1 << 8);
     s->body_inst_next.init(&s->arena, 64);

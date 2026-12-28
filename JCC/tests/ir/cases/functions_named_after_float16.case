@@ -1,0 +1,17 @@
+// Functions and templates named after _Float16, which clang spells as the struct "__clang::_Float16".
+int one(_Float16 a) { return (int)a; }
+int two(_Float16* p, _Float16 a, _Float16 b) { return (int)(*p + a * b); }
+template <class T>
+struct Holds {
+    T v;
+    int add(T a, T* b) { return (int)(v + a + *b); }
+};
+template <class T>
+int any(T a) {
+    return (int)a * 2;
+}
+int run() {
+    _Float16 x = 3;
+    Holds<_Float16> h{x};
+    return one(x) + two(&x, x, x) * 10 + h.add(x, &x) * 100 + any(x) * 1000;
+}

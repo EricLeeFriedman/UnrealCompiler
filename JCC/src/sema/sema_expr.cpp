@@ -1709,9 +1709,9 @@ static Str own_function_name(Sema* s, u32 function, Arena* arena, u32 inst = 0) 
         // ("operator const char *": by the type it converts to.)
         const QualType converted = conversion_target(s, function, inst);
         if (converted == 0 || is_unresolved(s, converted)) return Str{};
-        char printed[512];  // plain-data-ok: filled up to `len`
+        char printed[kPrintedType];  // plain-data-ok: filled up to `len`
         const u32 len = sema_print_converted_to(s, canonical(s, converted), printed, sizeof(printed));
-        if (len == 0 || len >= sizeof(printed)) return Str{};
+        if (len == 0 || len >= kPrintedType) return Str{};
         for (u32 i = 0; i < len; ++i) {
             if (printed[i] == '?' || printed[i] == '`') return Str{};
         }
@@ -32062,9 +32062,9 @@ static Str initializer_lambda_name(Typer* t, Arena* arena) {
             if (!ok) break;
             const Type ct = canonical_type(s, type);
             if (ct.kind == TypeKind::Array) type = type_pointer(s, ct.a);  // (as the parameter is adjusted)
-            char printed[512];  // plain-data-ok: filled up to `len`
+            char printed[kPrintedType];  // plain-data-ok: filled up to `len`
             u32 len = sema_print_type_cxx(s, type, printed, sizeof(printed));
-            ok = len != 0 && len < sizeof(printed);
+            ok = len != 0 && len < kPrintedType;
             if (count != 0) put(str_lit(", "));
             if (ok) put(Str{printed, len});
         }
@@ -32144,12 +32144,12 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena) {
             const Type c = canonical_type(s, type);
             if (c.kind == TypeKind::Array) type = type_pointer(s, c.a);  // (as the parameter is adjusted)
             if (i != 0) put_text(str_lit(", "));
-            char raw[512] = {};
+            char raw[kPrintedType];  // plain-data-ok: filled up to `raw_len`
             u32 raw_len = sema_print_type_to(s, type, raw, sizeof(raw));
             if (raw_len == 0 || raw_len >= sizeof(raw)) return false;
             // (C's spelling "_Bool", where a name has C++'s.)
             Str printed = Str{raw, raw_len};
-            char text[512] = {};
+            char text[kPrintedType];  // plain-data-ok: filled up to `len`
             u64 len = 0;
             for (u64 k = 0; k < printed.len && len < sizeof(text); ++k) {
                 bool word_start = k == 0 || !(printed.data[k - 1] == '_' || (printed.data[k - 1] >= 'a' && printed.data[k - 1] <= 'z') || (printed.data[k - 1] >= 'A' && printed.data[k - 1] <= 'Z') ||
@@ -32226,9 +32226,9 @@ static u32 written_parameters(Sema* s, QualType whole, const Type& of) {
 // A type beside a local class's member, as clang prints it. With `tagged`, as __FUNCTION__ has a parameter of an enclosing
 // template's function that is written as the template's parameter: "struct S *".
 static bool put_local_type(Sema* s, QualType t, bool named, bool tagged, Arena* arena) {
-    char printed[512];  // plain-data-ok: filled up to `len`
+    char printed[kPrintedType];  // plain-data-ok: filled up to `len`
     const u32 len = (tagged ? sema_print_type_tagged : named ? sema_print_converted_to : sema_print_type_cxx)(s, t, printed, sizeof(printed));
-    if (len == 0 || len >= sizeof(printed)) return false;
+    if (len == 0 || len >= kPrintedType) return false;
     for (u32 c = 0; c < len; ++c) {
         if (printed[c] == '?' || printed[c] == '`') return false;
     }
@@ -32567,9 +32567,9 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
     auto put = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
     bool ok = true;
     auto put_type = [&](QualType t, bool named = false) {
-        char printed[512];  // plain-data-ok: filled up to `len`
+        char printed[kPrintedType];  // plain-data-ok: filled up to `len`
         u32 len = is_unresolved(s, t) && !(deduced && t == ft.a) ? 0 : (named ? sema_print_converted_to : sema_print_type_cxx)(s, t, printed, sizeof(printed));
-        bool good = len != 0 && len < sizeof(printed);
+        bool good = len != 0 && len < kPrintedType;
         for (u32 c = 0; c < len && good; ++c) good = printed[c] != '?' && printed[c] != '`';
         if (good) put(Str{printed, len});
         ok = ok && good;
@@ -32753,7 +32753,7 @@ static Str written_pretty_function_text(Sema* s, u32 fn, u32 inst, bool signatur
         arena_reset_to(arena, start);
         char printed[64];  // plain-data-ok: filled up to `len`
         u32 len = sema_print_type_cxx(s, ft.a, printed, sizeof(printed));
-        if (len == 0 || len >= sizeof(printed)) return Str{};
+        if (len == 0 || len >= kPrintedType) return Str{};
         put(Str{printed, len});
         if (op_count == 0) put(str_lit(" "));
     } else {
@@ -32790,9 +32790,9 @@ static Str written_pretty_function_text(Sema* s, u32 fn, u32 inst, bool signatur
         first_printed = false;
         put(ident_text(s, p->decls.data[params[i]].name));
         put(str_lit(" = "));
-        char printed[512];  // plain-data-ok: filled up to `len`
+        char printed[kPrintedType];  // plain-data-ok: filled up to `len`
         u32 len = sema_print_type_cxx(s, canonical(s, s->targs.data[in.first_bind + i].type), printed, sizeof(printed));
-        bool ok = len != 0 && len < sizeof(printed);
+        bool ok = len != 0 && len < kPrintedType;
         for (u32 c = 0; c < len && ok; ++c) ok = printed[c] != '?' && printed[c] != '`';
         if (ok) put(Str{printed, len});
         if (!ok) {
@@ -32865,7 +32865,7 @@ static bool put_instance_params(Sema* s, const u32* chain, u32 depth, Arena* are
             any = true;
             put(ident_text(s, pd.name));
             put(str_lit(" = "));
-            char printed[512];  // plain-data-ok: filled up to `len`
+            char printed[kPrintedType];  // plain-data-ok: filled up to `len`
             TArg arg = s->targs.data[first_arg + i];
             // (A type is written as it is, not as the argument was: "V = A<2U>" for "k<A<2u>>()".)
             if (arg.kind == ArgKind::Type) arg.type = canonical(s, arg.type);
@@ -32875,7 +32875,7 @@ static bool put_instance_params(Sema* s, const u32* chain, u32 depth, Arena* are
                 if (own != 0 && !is_unresolved(s, own)) arg.type = own;
             }
             const u32 len = sema_print_template_argument_cxx(s, arg, !of_class || deduced_value_param(s, params[i]), printed, sizeof(printed));
-            ok = len != 0 && len < 512;
+            ok = len != 0 && len < kPrintedType;
             for (u32 k = 0; k < len && ok; ++k) ok = printed[k] != '?' && printed[k] != '`';
             if (ok) put(Str{printed, len});
         }
@@ -32898,9 +32898,9 @@ Str implicit_constructor_text(Sema* s, u32 cls, u32 inst, Arena* arena) {
         const u32 name = p->decls.data[cls].name;
         if (name == 0 || name >= kNameSpecial) return Str{};
         const u64 from = arena->pos;
-        char printed[512];  // plain-data-ok: filled up to `len`
+        char printed[kPrintedType];  // plain-data-ok: filled up to `len`
         const u32 len = sema_print_type_cxx(s, type_record(s, tag_key(s, cls), inst), printed, sizeof(printed));
-        bool good = len != 0 && len < 512;
+        bool good = len != 0 && len < kPrintedType;
         for (u32 k = 0; k < len && good; ++k) good = printed[k] != '?' && printed[k] != '`';
         if (!good) return Str{};
         auto add = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
@@ -32977,13 +32977,13 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature
     auto put = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
     bool ok = true;
     auto put_printed = [&](const char* printed, u32 len) {
-        bool good = len != 0 && len < 512;
+        bool good = len != 0 && len < kPrintedType;
         for (u32 c = 0; c < len && good; ++c) good = printed[c] != '?' && printed[c] != '`';
         if (good) put(Str{printed, len});
         ok = ok && good;
     };
     auto put_type = [&](QualType t, bool named = false) {
-        char printed[512];  // plain-data-ok: filled up to `len`
+        char printed[kPrintedType];  // plain-data-ok: filled up to `len`
         put_printed(printed, (named ? sema_print_converted_to : sema_print_type_cxx)(s, t, printed, sizeof(printed)));
     };
     // (In a member or a friend of a class template, the class's name alone, "S &", is written with its parameters, "S<T, N> &".)
@@ -33300,9 +33300,9 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
     auto put = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
     bool ok = true;
     auto put_type = [&](QualType type) {
-        char printed[512];  // plain-data-ok: filled up to `len`
+        char printed[kPrintedType];  // plain-data-ok: filled up to `len`
         const u32 len = type == 0 || is_unresolved(s, type) ? 0 : sema_print_type_cxx(s, type, printed, sizeof(printed));
-        bool good = len != 0 && len < sizeof(printed);
+        bool good = len != 0 && len < kPrintedType;
         for (u32 c = 0; c < len && good; ++c) good = printed[c] != '?' && printed[c] != '`';
         if (good) put(Str{printed, len});
         ok = ok && good;
@@ -33348,11 +33348,13 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
         return true;
     };
     // The instances of class templates the function is a member of, the innermost first: their arguments are listed with
-    // the lambda's own.
+    // the lambda's own. (Not the arguments of a member function template itself.)
     u32 classes[8] = {};
     u32 class_count = 0;
     if (in_function) {
-        for (u32 at = inst; at != 0; at = s->insts.data[at].parent) {
+        const u32 own = inst != 0 ? s->insts.data[inst].tmpl : 0;
+        const bool of_template = own != 0 && p->decls.data[own].kind == DeclKind::FunctionTemplate;
+        for (u32 at = of_template ? s->insts.data[inst].parent : inst; at != 0; at = s->insts.data[at].parent) {
             const u32 tmpl = s->insts.data[at].tmpl;
             if (class_count == 8 || (s->insts.data[at].flags & (kInstDependent | kInstRaw)) || tmpl == 0) return Str{};
             if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate) break;
@@ -33371,11 +33373,11 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
         if (class_count != 0) {
             // (The class as its instance is written, "ns::S<int *>".)
             const u32 owner = p->scopes.data[d.scope].kind == ScopeKind::Class ? p->scopes.data[d.scope].owner : 0;
-            const u32 tmpl = s->insts.data[inst].tmpl;
-            if (owner == 0 || tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate) return Str{};
+            const u32 tmpl = s->insts.data[classes[0]].tmpl;
+            if (owner == 0) return Str{};
             const u32 named = (p->decls.data[owner].flags & kDeclSpecialization) && p->decls.data[tmpl].target != 0 ? p->decls.data[tmpl].target : owner;
             s->printing_function_class = true;
-            put_type(type_record(s, tag_key(s, named), inst));
+            put_type(type_record(s, tag_key(s, named), classes[0]));
             s->printing_function_class = false;
             put(str_lit("::"));
         } else {
@@ -33400,10 +33402,15 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
         const QualType type = decl_type(s, fn, inst);
         const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
         ok = ok && ft.kind == TypeKind::Function && !(ft.flags & kTypeVariadic);
+        // (A parameter that depends on no template as it is written, by an alias's name too.)
+        const QualType as_written = ok ? decl_type_written(s, fn) : 0;
+        const Type wt = as_written != 0 ? type_of(s, as_written) : Type{};
+        const bool aliases = wt.kind == TypeKind::Function && wt.c == ft.c;
         put(str_lit("("));
         for (u32 i = 0; ok && i < ft.c; ++i) {
             if (i != 0) put(str_lit(", "));
-            put_type(canonical(s, s->type_lists.data[ft.b + i]));
+            const QualType written = aliases ? s->type_lists.data[wt.b + i] : 0;
+            put_type(written != 0 && !is_unresolved(s, written) ? written : canonical(s, s->type_lists.data[ft.b + i]));
         }
         put(str_lit(")::"));
     } else if (fn != 0) {
@@ -33417,7 +33424,18 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
         u32 count = 0;
         for (u32 c = ln.ref; ok && c != 0 && count < ln.op; c = p->decls.data[c].next, ++count) {
             if (count != 0) put(str_lit(", "));
-            put_type(decl_type(s, c, inst));
+            // (One with "auto" as what it is in this call.)
+            QualType type = 0;
+            for (u32 k = 0; k < t->auto_count; ++k) {
+                if (t->auto_params[k] == c) type = canonical(s, t->auto_types[k]);
+            }
+            const QualType written = type == 0 ? decl_type_written(s, c) : 0;
+            if (written != 0 && !is_unresolved(s, written)) {
+                put_type(written);
+                continue;
+            }
+            if (type == 0) type = decl_type(s, c, inst);
+            put_type(type != 0 ? canonical(s, type) : 0);
         }
         ok = ok && count == ln.op;
         put(str_lit(")::"));
@@ -33426,7 +33444,10 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
     put(str_lit("(anonymous class)::operator()("));
     u32 own[8] = {};
     const u32 own_count = lambda_template_params(s, t->lambdas[t->lambda_count - 1], own, 8);
-    // The parameters as written, and for those with "auto" what it stands for in this call.
+    // The parameters as written, and for those with "auto" what it stands for in this call. (In a template's instance the
+    // others of a generic lambda, or of one inside it, are written with the template's arguments, "B<double, 3>" of "B<T, d>".)
+    bool replaced = own_count != 0;
+    for (u32 i = 0; i < t->lambda_count && !replaced; ++i) replaced = lambda_generic(s, t->lambdas[i], inst) != 0;
     u32 autos[8] = {};
     u32 stars[8] = {};
     u32 refs[8] = {};
@@ -33454,11 +33475,15 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
                 if (put_written_parameter(s, c, arena)) continue;
                 arena->pos = before;
             }
-            // (One naming the class template's parameters or the lambda's own is written with their names, "T (&)[N]".)
-            if (written != 0 && (class_count != 0 || (own_count != 0 && inst == 0) || !is_unresolved(s, written))) {
-                char printed[512];  // plain-data-ok: filled up to `len`
+            const QualType in_class = replaced && !names_own && written != 0 && is_unresolved(s, written) ? decl_type(s, c, inst) : 0;
+            // (One naming a template's parameters or the lambda's own is written with their names, "T (&)[N]".)
+            if (in_class != 0 && !is_unresolved(s, in_class)) {
+                put_type(canonical(s, in_class));
+                if (pack) put(str_lit("..."));
+            } else if (written != 0) {
+                char printed[kPrintedType];  // plain-data-ok: filled up to `len`
                 const u32 len = sema_print_type_cxx(s, written, printed, sizeof(printed));
-                bool good = len != 0 && len < sizeof(printed);
+                bool good = len != 0 && len < kPrintedType;
                 for (u32 k = 0; k < len && good; ++k) good = printed[k] != '?' && printed[k] != '`';
                 if (good) {
                     put(Str{printed, len});
@@ -33504,9 +33529,9 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
         any = true;
         put(ident_text(s, param.name));
         put(str_lit(" = "));
-        char printed[512];  // plain-data-ok: filled up to `len`
+        char printed[kPrintedType];  // plain-data-ok: filled up to `len`
         const u32 len = sema_print_template_argument_cxx(s, arg, true, printed, sizeof(printed));
-        ok = len != 0 && len < sizeof(printed);
+        ok = len != 0 && len < kPrintedType;
         for (u32 k = 0; k < len && ok; ++k) ok = printed[k] != '?' && printed[k] != '`';
         if (ok) put(Str{printed, len});
     }

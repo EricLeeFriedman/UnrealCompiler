@@ -1618,6 +1618,8 @@ bool parse_primary(Parser* p) {
         default: break;
     }
     if (is_builtin_type_keyword(kw_of(t))) {
+        // ("int x = int;": C has no "int(1)".)
+        if (p->lang_c && p->tentative == 0) fail(p, "expected an expression");  // (and read on)
         bool bit_precise = false;
         for (u32 q = p->pos; q < p->toks.count && is_builtin_type_keyword(kw_of(p->toks.data[q])); ++q) bit_precise = bit_precise || kw_of(p->toks.data[q]) == Kw::bitint;
         if (bit_precise) {

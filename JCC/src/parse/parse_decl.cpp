@@ -1661,7 +1661,8 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
             if (param != 0) p->decls.data[param].init = p->node;
         }
         if (at(p, Tok::Ellipsis)) {
-            // "int..." without a comma: a C variadic function.
+            // "int..." without a comma: a C variadic function, which C does not allow.
+            if (p->lang_c && p->tentative == 0) fail(p, "a comma is wanted before \"...\"");  // (and read on)
             bump(p);
             break;
         }

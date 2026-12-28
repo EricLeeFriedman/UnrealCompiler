@@ -1172,6 +1172,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::CMemberFunction: return "C has no member functions";
         case DiagCode::CArrayOfFunctions: return "there is no array of functions";
         case DiagCode::CBlockExternInitialized: return "a block's \"extern\" declaration cannot have a value";
+        case DiagCode::CArrayWithoutLength: return "an array in a block needs a length or an initializer";
+        case DiagCode::CRestrictNotPointer: return "\"restrict\" is only for a pointer to an object";
         case DiagCode::CNotStaticAfterStatic: return "an object declared \"static\" is declared again without it";
         case DiagCode::NoLiteralOperator: return "no literal operator with this suffix can take this literal";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";

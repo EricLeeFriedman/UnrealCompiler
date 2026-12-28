@@ -8581,6 +8581,21 @@ static bool c_types_differ(Sema* s, QualType a, QualType b, u32 depth) {
     return false;
 }
 
+// An object's name, or an arithmetic of it: no constant.
+static bool holds_object(const Parser* p, u32 node) {
+    for (u32 depth = 0; depth < 32 && node != 0; ++depth) {
+        const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::Name) {
+            const u32 named = p->tok_ref.data[n.tok];
+            return named != 0 && (p->decls.data[named].kind == DeclKind::Var || p->decls.data[named].kind == DeclKind::Param);
+        }
+        const Tok op = static_cast<Tok>(n.op);
+        if (n.kind != NodeKind::Paren && !(n.kind == NodeKind::Binary && (op == Tok::Plus || op == Tok::Minus || op == Tok::Star))) return false;
+        node = n.first;
+    }
+    return false;
+}
+
 static bool c_never_converts(Typer* t, QualType type, u32 value_node) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -8619,8 +8634,12 @@ static bool c_never_converts(Typer* t, QualType type, u32 value_node) {
             const DeclSyntax* x = syntax_or_null(s, callee);
             if (x == nullptr || (x->extra & 0xff) != kSyntaxImplicitC) return true;
         }
-        const u32 named = n.kind == NodeKind::Name ? p->tok_ref.data[n.tok] : 0;
-        if (named != 0 && (p->decls.data[named].kind == DeclKind::Var || p->decls.data[named].kind == DeclKind::Param)) return true;
+        // (An object's value or a "sizeof" is no null pointer constant; a character and arithmetic only where they are known not to be zero.)
+        if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Member || n.kind == NodeKind::Subscript || holds_object(p, inner)) return true;
+        Value v = {};
+        Why why = Why::None;
+        if (n.kind == NodeKind::Char) return character_value(s, n.tok, &v) && v.bits != 0;
+        if ((n.kind == NodeKind::Binary || n.kind == NodeKind::Name) && number_expression(s, inner) && eval_number_node(s, inner, t->env, &v, &why) && v.object == 0 && v.bits != 0) return true;
     }
     if (int_conversions && (from.kind == TypeKind::Pointer || from.kind == TypeKind::Array || from.kind == TypeKind::Function) &&
         (to.kind == TypeKind::Enum || (to.kind == TypeKind::Builtin && to.builtin != Builtin::Bool && builtin_is_integer(to.builtin)))) return true;
@@ -19918,6 +19937,8 @@ static void check_redefinition(Sema* s, u32 decl) {
                     const Type& fb = canonical_type(s, theirs);
                     if (fa.a == 0 || fb.a == 0 || is_unresolved(s, fa.a) || is_unresolved(s, fb.a)) continue;
                     bool conflict = variable_types_conflict(s, canonical(s, fa.a) & ~kQualMask, canonical(s, fb.a) & ~kQualMask, true, 0);
+                    // ("void f(int); void f() {}": a C definition with "()" has no parameters.)
+                    if (p->lang_c && fb.c != 0 && !(fb.flags & kTypeNoProto) && tok_is(s, d.tok + 1, Tok::LParen) && tok_is(s, d.tok + 2, Tok::RParen) && tok_is(s, d.tok + 3, Tok::LBrace)) conflict = true;
                     if (!conflict && !((fa.flags | fb.flags) & kTypeNoProto)) {
                         if ((fa.flags ^ fb.flags) & kTypeVariadic) conflict = true;
                         else if (fa.c != fb.c) conflict = true;
@@ -30194,9 +30215,9 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
             }
             type = decl_expr(t, decl, inst, 0).type;
         }
-        if (d.init != 0 && !t->in_template && !t->judging && t->body_inst == 0 && !p->lang_c) report_variable_array_initialized(s, decl);
+        if (d.init != 0 && !t->in_template && !t->judging && t->body_inst == 0) report_variable_array_initialized(s, decl);
         // ("static int a[n];": only an array of the block's own may have a length known at run time.)
-        if (!t->in_template && !t->judging && t->body_inst == 0 && !p->lang_c && type != 0 && !is_unresolved(s, type) && has_specifier(s, decl, Kw::static_) && !decl_is_dependent(s, decl)) {
+        if (!t->in_template && !t->judging && t->body_inst == 0 && type != 0 && !is_unresolved(s, type) && has_specifier(s, decl, Kw::static_) && !decl_is_dependent(s, decl)) {
             const Type c = canonical_type(s, type);
             if (c.kind == TypeKind::Array && (c.flags & kTypeVariable) && never_constant_node(s, c.b, Env{0, decl}) == kNeverConstant) {
                 sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableArrayStatic);
@@ -39440,6 +39461,18 @@ static void check_c_negative_bound(Sema* s, u32 decl) {
     }
 }
 
+// Whether a C array's length is one known only at run time.
+static bool c_variable_bound(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    if (!tok_is(s, p->decls.data[decl].tok + 1, Tok::LSquare)) return false;
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return (c.flags & kTypeVariable) && c_reads_or_calls(s, c.b, 0) != 0;
+    const u32* bound = c.kind == TypeKind::Unresolved && c.b != 0 && tok_is(s, c.b, Tok::LSquare) ? p->bounds.find(c.b) : nullptr;
+    return bound != nullptr && c_reads_or_calls(s, *bound, 0) != 0;
+}
+
 // What C does not let be declared: a member function, an array of functions, a block's "extern" with a value, and a
 // "static" object declared again without it.
 static void check_c_declaration(Sema* s, u32 decl) {
@@ -39447,6 +39480,15 @@ static void check_c_declaration(Sema* s, u32 decl) {
     const Decl& d = p->decls.data[decl];
     if (!p->lang_c || d.name == 0) return;
     const ScopeKind home = p->scopes.data[d.scope].kind;
+    if ((d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param) && d.tok != 0 && kw_at(s, d.tok - 1) == Kw::restrict_) {
+        // ("int restrict x;", "void (*restrict f)(void);": only a pointer to an object.)
+        const QualType type = decl_type(s, decl, 0);
+        if (type != 0 && !is_unresolved(s, type)) {
+            const Type c = canonical_type(s, type);
+            const bool to_function = c.kind == TypeKind::Pointer && c.a != 0 && canonical_type(s, c.a).kind == TypeKind::Function;
+            if (to_function || (c.kind != TypeKind::Pointer && c.kind != TypeKind::Array)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CRestrictNotPointer);
+        }
+    }
     if (d.kind == DeclKind::Function && home == ScopeKind::Class) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CMemberFunction);
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field) return;
     if (tok_is(s, d.tok + 1, Tok::LSquare)) {
@@ -39454,7 +39496,18 @@ static void check_c_declaration(Sema* s, u32 decl) {
         while (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
         if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CArrayOfFunctions);
     }
+    // (A member's length is a constant, a static object's in a block too, and an array of a variable one takes no value but "{}".)
+    const bool given = d.init != 0 && !(p->nodes.data[d.init].kind == NodeKind::InitList && p->nodes.data[d.init].first == 0);
+    if ((d.kind == DeclKind::Field || (d.kind == DeclKind::Var && home != ScopeKind::Namespace && (given || has_specifier(s, decl, Kw::static_)))) && c_variable_bound(s, decl)) {
+        return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
+    }
+    if (d.kind == DeclKind::Field) return;
     if (d.kind != DeclKind::Var) return;
+    if (home != ScopeKind::Namespace && d.init == 0 && tok_is(s, d.tok + 1, Tok::LSquare) && !has_specifier(s, decl, Kw::extern_)) {
+        // ("int a[];" in a block.)
+        const QualType type = decl_type(s, decl, 0);
+        if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array && (canonical_type(s, type).flags & kTypeIncomplete)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CArrayWithoutLength);
+    }
     if (home != ScopeKind::Namespace) {
         if (d.init != 0 && has_specifier(s, decl, Kw::extern_)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CBlockExternInitialized);
         return;

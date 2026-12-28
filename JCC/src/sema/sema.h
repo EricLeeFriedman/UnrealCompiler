@@ -565,6 +565,8 @@ enum class DiagCode : u16 {
     CArrayOfFunctions,
     CBlockExternInitialized,
     CNotStaticAfterStatic,
+    CArrayWithoutLength,
+    CRestrictNotPointer,
     AmbiguousCall,
     ResultNotDeducedYet,
     NoFinalOverrider,

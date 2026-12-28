@@ -18,3 +18,17 @@ int k = 10f;                             // error
 float l = 10.f + 1e3f;
 #pragma clang diagnostic ignored "-Wint-conversion"
 int *m = 5;
+#pragma clang diagnostic error "-Wint-conversion"
+struct S { int member; };
+enum E { Zero };
+int *n0 = Zero;
+int *n1 = sizeof(int) - sizeof(int);
+int *n2 = (char)0;
+char *n5 = '\0';
+int *n3 = 'a';                           // error
+int *n4 = 1 + 1;                         // error
+void g2(struct S s, int *p, int v) {
+    p = s.member;                        // error
+    p = v * 2;                           // error
+    p = sizeof(int);                     // error
+}

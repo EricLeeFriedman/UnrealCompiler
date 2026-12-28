@@ -17310,7 +17310,13 @@ static bool default_leaves_uninitialized(Sema* s, u32 cls, u32 depth);
 static bool type_left_uninitialized(Sema* s, QualType type, u32 depth) {
     if (type == 0 || is_unresolved(s, type) || depth > 8) return false;
     const Type c = canonical_type(s, type);
-    if (c.kind == TypeKind::Array) return type_left_uninitialized(s, c.a, depth + 1);
+    if (c.kind == TypeKind::Array) {
+        // (One of no elements, "char a[0];", has nothing to give a value to.)
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        return sema_size_align(s, type, &size, &align, &why) && size != 0 && type_left_uninitialized(s, c.a, depth + 1);
+    }
     if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) return true;
     return c.kind == TypeKind::Record && c.d == 0 && default_leaves_uninitialized(s, c.a, depth + 1);
 }

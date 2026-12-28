@@ -20,3 +20,5 @@ namespace n17 { struct S { int a; constexpr S(int v = 0) : a(v) {} }; constexpr 
 namespace n18 { struct Foo { int a; }; constexpr Foo f{}; constexpr Foo g = {}; }
 namespace n19 { template<class T> struct W { T v; constexpr W() : v() {} }; constexpr W<int> w; }
 namespace n20 { template<class T> struct W { T v{}; }; struct O { W<int> w; constexpr O() {} }; constexpr O o; }
+// (Also an array of no elements.)
+namespace n99 { struct Y { char a[0]; constexpr Y() {} }; constexpr Y y; }

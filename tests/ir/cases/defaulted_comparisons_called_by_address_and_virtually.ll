@@ -88,10 +88,8 @@ L0:
   store ptr %a0, ptr %v16, align 8
   %t0 = load ptr, ptr %v16, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = load i32, ptr %t0, align 4
-  %t4 = icmp eq i32 %t2, %t3
-  br i1 %t4, label %L2, label %L1
+  %t2 = call zeroext i1 @"??8A@@QEBA_NAEBU0@@Z"(ptr %t1, ptr %t0)
+  br i1 %t2, label %L2, label %L1
 L2:
   ret i1 false
 L1:

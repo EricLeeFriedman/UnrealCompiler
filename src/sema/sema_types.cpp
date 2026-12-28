@@ -730,6 +730,7 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::InlineReopened: return kMoreInlineReopened;
         case DiagCode::ExternInitialized: return kMoreExternInitializer;
         case DiagCode::VariableNamedMain: case DiagCode::BoolFromMain: return kMoreMain;
+        case DiagCode::MainReturnType: return kMoreMainReturnType;
         case DiagCode::UnevaluatedEffect: return kMoreUnevaluated;
         case DiagCode::ReservedLiteralSuffix: return kMoreUserLiteral;
         case DiagCode::WritableString: return kMoreWritableStrings;
@@ -1194,6 +1195,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UnqualifiedFriend: return "this friend is of a namespace outside, which its name should say";
         case DiagCode::InlineReopened: return "this namespace was declared inline and is opened again without \"inline\"";
         case DiagCode::ExternInitialized: return "an \"extern\" variable has an initializer";
+        case DiagCode::MainReturnType: return "main returns something other than int";
         case DiagCode::VariableNamedMain: return "a variable named \"main\" that other files can see has undefined behavior";
         case DiagCode::BoolFromMain: return "a truth value is returned from \"main\"";
         case DiagCode::WritableString: return "a string literal is given to a pointer to characters that are not const";

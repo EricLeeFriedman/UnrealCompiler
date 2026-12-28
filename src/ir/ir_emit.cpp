@@ -4349,6 +4349,8 @@ static bool constant_evaluated_test(Sema* s, u32 node, bool* negated) {
 
 static void compare_members(Emit* e, const RecordLayout& layout, Str self, Str other, u32 unequal);
 
+constexpr Tok kRelations[4] = {Tok::Less, Tok::Greater, Tok::LessEqual, Tok::GreaterEqual};
+
 // Which function "= default" gives a body that is generated as written out: 1 for an
 // operator== ("bool operator==(const X&) const = default;", the bases then the members compared
 // in order), 2 for a copy or move assignment (the bases and members assigned in order); 0 for
@@ -4357,15 +4359,20 @@ u32 defaulted_special(Sema* s, u32 fn) {
     const Decl& d = s->p->decls.data[fn];
     if (d.kind != DeclKind::Function || (d.init != 0 && s->p->nodes.data[d.init].kind == NodeKind::Body)) return 0;
     bool equality = d.name == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual);
-    // (A defaulted operator!= is "!(a == b)": the members compared as the defaulted == compares them.)
+    // (3: an operator!=, "!(a == b)".)
     bool inequality = d.name == kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual);
     bool assignment = d.name == kNameOperatorTok + static_cast<u32>(Tok::Equal) && s->p->scopes.data[d.scope].kind == ScopeKind::Class;
     // (4: an operator<=>, the members compared in order until two differ.)
     bool ordering = d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship);
-    if (!equality && !inequality && !assignment && !ordering) return 0;
+    // (5 to 8: an operator<, >, <= or >=, "(a <=> b) < 0".)
+    u32 relation = 0;
+    for (u32 i = 0; i < 4; ++i) {
+        if (d.name == kNameOperatorTok + static_cast<u32>(kRelations[i])) relation = 5 + i;
+    }
+    if (!equality && !inequality && !assignment && !ordering && relation == 0) return 0;
     const DeclSyntax* fx = syntax_or_null(s, fn);
     if (fx == nullptr || !(fx->extra & kSyntaxDefaulted) || (fx->extra & kSyntaxDeleted)) return 0;
-    return equality ? 1 : inequality ? 3 : ordering ? 4 : 2;
+    return equality ? 1 : inequality ? 3 : ordering ? 4 : relation != 0 ? relation : 2;
 }
 
 static bool declared_inline(Sema* s, u32 decl);
@@ -7997,7 +8004,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     const bool ends = needs_destruction(s, type, 0) && !has_specifier(s, decl, Kw::constexpr_);
     bool destroyed = !ok && ends;
     u64 flexible = flexible_extra(s, type, d.init);
-    if (Str bound = {}; reference && !per_thread && has_specifier(s, decl, Kw::constexpr_) && constant_pointer(e, decl, e->inst, canonical(s, declared_type(e, decl)), &bound)) {
+    if (Str bound = {}; reference && constant_pointer(e, decl, e->inst, canonical(s, declared_type(e, decl)), &bound)) {
         ok = true;
         is_constant = true;
         const u64 text_at = arena_pos(e->scratch);
@@ -18790,6 +18797,77 @@ Val call_expr(Emit* e, u32 node) {
     return emit_call(e, node, callee, callee_inst, object, arrow, args, argc, false);
 }
 
+// "a == b", or "a != b" (`unequal`), of the objects of class `cls` at `a` and `b`, by the operator== that its defaulted operator<=> gives it.
+static Val given_equality(Emit* e, QualType cls, Str a, Str b, bool unequal) {
+    Sema* s = e->s;
+    const RecordLayout* found = plain_layout(s, cls);
+    if (found == nullptr || (found->flags & kLayoutUnion)) return fail(e, "an operator== given beside a defaulted operator<=> of a class of this kind");
+    const RecordLayout layout = *found;
+    ensure_block(e);
+    Str slot = temp_slot(e, 1, 1);
+    u32 differ = e->labels++;
+    u32 done = e->labels++;
+    compare_members(e, layout, a, b, differ);
+    if (e->why != nullptr) return Val{};
+    ensure_block(e);
+    putf(e->out, "  store i8 1, ptr %.*s, align 1\n  br label %%L%u\n", S(slot), done);
+    begin_block(e, differ);
+    putf(e->out, "  store i8 0, ptr %.*s, align 1\n  br label %%L%u\n", S(slot), done);
+    begin_block(e, done);
+    Str byte = temp_name(e);
+    putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n", S(byte), S(slot));
+    Val made = {};
+    made.type = type_builtin(s, Builtin::Bool);
+    made.scalar = scalar_of(s, made.type);
+    made.text = temp_name(e);
+    putf(e->out, "  %.*s = icmp %s i8 %.*s, 0\n", S(made.text), unequal ? "eq" : "ne", S(byte));
+    return made;
+}
+
+// Whether `type` is one of the standard library's comparison categories, which hold one signed byte: -1 less, 0 equivalent, 1 greater, and
+// another value for unordered.
+static bool is_std_ordering(Sema* s, QualType type) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record || c.d != 0) return false;
+    const Decl& cd = p->decls.data[c.a];
+    const Str name = cd.name != 0 && cd.name < kNameSpecial ? ident_text(s, cd.name) : Str{};
+    const Decl* ns = cd.parent != 0 ? &p->decls.data[cd.parent] : nullptr;
+    if (ns == nullptr || ns->kind != DeclKind::Namespace || ns->name == 0 || ns->name >= kNameSpecial || !str_eq(ident_text(s, ns->name), str_lit("std"))) return false;
+    return str_eq(name, str_lit("strong_ordering")) || str_eq(name, str_lit("weak_ordering")) || str_eq(name, str_lit("partial_ordering"));
+}
+
+// "order < 0" (`relation`: "<", ">", "<=" or ">="), what a comparison by operator<=> means, whose answer `order` is of type `result`.
+static Val order_against_zero(Emit* e, Tok relation, QualType result, const Val& order) {
+    Sema* s = e->s;
+    const Scalar rs = scalar_of(s, result);
+    const bool ordering = is_std_ordering(s, result);
+    if (!ordering && rs.kind != kInt) return fail(e, "an operator<=> that gives this type");
+    ensure_block(e);
+    Val made = {};
+    made.type = type_builtin(s, Builtin::Bool);
+    made.scalar = scalar_of(s, made.type);
+    made.text = temp_name(e);
+    if (!ordering) {
+        const char* cond = relation == Tok::Less ? "slt" : relation == Tok::Greater ? "sgt" : relation == Tok::LessEqual ? "sle" : "sge";
+        if (!rs.is_signed) cond = relation == Tok::Less ? "ult" : relation == Tok::Greater ? "ugt" : relation == Tok::LessEqual ? "ule" : "uge";
+        putf(e->out, "  %.*s = icmp %s %s %.*s, 0\n", S(made.text), cond, reg_type(rs), S(order.text));
+        return made;
+    }
+    if (order.scalar.kind != kNone) return fail(e, "an ordering given in registers");
+    Str byte = temp_name(e);
+    putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n", S(byte), S(order.text));
+    if (relation == Tok::Less || relation == Tok::Greater) {
+        putf(e->out, "  %.*s = icmp eq i8 %.*s, %d\n", S(made.text), S(byte), relation == Tok::Less ? -1 : 1);
+    } else {
+        // ("<=": less or equivalent, -1 or 0; ">=": equivalent or greater, 0 or 1.)
+        Str shifted = temp_name(e);
+        putf(e->out, "  %.*s = add i8 %.*s, %d\n", S(shifted), S(byte), relation == Tok::LessEqual ? 1 : 0);
+        putf(e->out, "  %.*s = icmp ult i8 %.*s, 2\n", S(made.text), S(shifted));
+    }
+    return made;
+}
+
 // An operator the program overloads, at `node`: a call of its function with the operands. A
 // member's first operand is the object it is called on.
 Val operator_call(Emit* e, u32 node) {
@@ -18863,28 +18941,7 @@ Val operator_call(Emit* e, u32 node) {
             places[i] = reference_to(e, sides[i], cls | kQualConst);
         }
         if (e->why != nullptr) return Val{};
-        const RecordLayout* found = plain_layout(s, cls);
-        if (found == nullptr || (found->flags & (kLayoutUnion | kLayoutVbptr)) || found->vbase_count != 0) return fail(e, "an operator== given beside a defaulted operator<=> of a class of this kind");
-        const RecordLayout layout = *found;
-        ensure_block(e);
-        Str slot = temp_slot(e, 1, 1);
-        u32 unequal = e->labels++;
-        u32 done = e->labels++;
-        compare_members(e, layout, places[0], places[1], unequal);
-        if (e->why != nullptr) return Val{};
-        ensure_block(e);
-        putf(e->out, "  store i8 1, ptr %.*s, align 1\n  br label %%L%u\n", S(slot), done);
-        begin_block(e, unequal);
-        putf(e->out, "  store i8 0, ptr %.*s, align 1\n  br label %%L%u\n", S(slot), done);
-        begin_block(e, done);
-        Str byte = temp_name(e);
-        putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n", S(byte), S(slot));
-        Val made = {};
-        made.type = type_builtin(s, Builtin::Bool);
-        made.scalar = scalar_of(s, made.type);
-        made.text = temp_name(e);
-        putf(e->out, "  %.*s = icmp %s i8 %.*s, 0\n", S(made.text), relation == Tok::EqualEqual ? "ne" : "eq", S(byte));
-        return made;
+        return given_equality(e, cls, places[0], places[1], relation == Tok::ExclaimEqual);
     }
     if (three_way) {
         // (Taking b first, "0 < (b <=> a)": the relation turned around.)
@@ -18898,45 +18955,10 @@ Val operator_call(Emit* e, u32 node) {
         const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
         if (ft.kind != TypeKind::Function) return fail(e, "an operator<=> of a type not known");
         QualType result = canonical(s, ft.a) & ~kQualMask;
-        const Type rc = type_of(s, result);
-        // std::strong_ordering, weak_ordering and partial_ordering hold one signed byte first:
-        // -1 less, 0 equivalent, 1 greater (and another value for unordered).
-        bool ordering = false;
-        if (rc.kind == TypeKind::Record && rc.d == 0) {
-            const Decl& cd = p->decls.data[rc.a];
-            Str name = cd.name != 0 && cd.name < kNameSpecial ? ident_text(s, cd.name) : Str{};
-            const Decl* ns = cd.parent != 0 ? &p->decls.data[cd.parent] : nullptr;
-            bool in_std = ns != nullptr && ns->kind == DeclKind::Namespace && ns->name != 0 && ns->name < kNameSpecial && str_eq(ident_text(s, ns->name), str_lit("std"));
-            ordering = in_std && (str_eq(name, str_lit("strong_ordering")) || str_eq(name, str_lit("weak_ordering")) || str_eq(name, str_lit("partial_ordering")));
-        }
-        Scalar rs = scalar_of(s, result);
-        if (!ordering && rs.kind != kInt) return fail(e, "an operator<=> that gives this type");
         bool member = home_scope(p, callee).kind == ScopeKind::Class && !has_specifier(s, member_declaration(s, callee, callee_inst), Kw::static_);
         Val order = member ? emit_call(e, node, callee, callee_inst, operands[0], false, operands + 1, 1, false) : emit_call(e, node, callee, callee_inst, 0, false, operands, 2, false);
         if (e->why != nullptr) return Val{};
-        ensure_block(e);
-        Val made = {};
-        made.type = type_builtin(s, Builtin::Bool);
-        made.scalar = scalar_of(s, made.type);
-        made.text = temp_name(e);
-        if (!ordering) {
-            const char* cond = relation == Tok::Less ? "slt" : relation == Tok::Greater ? "sgt" : relation == Tok::LessEqual ? "sle" : "sge";
-            if (!rs.is_signed) cond = relation == Tok::Less ? "ult" : relation == Tok::Greater ? "ugt" : relation == Tok::LessEqual ? "ule" : "uge";
-            putf(e->out, "  %.*s = icmp %s %s %.*s, 0\n", S(made.text), cond, reg_type(rs), S(order.text));
-            return made;
-        }
-        if (order.scalar.kind != kNone) return fail(e, "an ordering given in registers");
-        Str byte = temp_name(e);
-        putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n", S(byte), S(order.text));
-        if (relation == Tok::Less || relation == Tok::Greater) {
-            putf(e->out, "  %.*s = icmp eq i8 %.*s, %d\n", S(made.text), S(byte), relation == Tok::Less ? -1 : 1);
-        } else {
-            // ("<=": less or equivalent, -1 or 0; ">=": equivalent or greater, 0 or 1.)
-            Str shifted = temp_name(e);
-            putf(e->out, "  %.*s = add i8 %.*s, %d\n", S(shifted), S(byte), relation == Tok::LessEqual ? 1 : 0);
-            putf(e->out, "  %.*s = icmp ult i8 %.*s, 2\n", S(made.text), S(shifted));
-        }
-        return made;
+        return order_against_zero(e, relation, result, order);
     }
     bool one = n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix;
     if (one) operands[1] = 0;
@@ -27820,12 +27842,25 @@ void range_for_statement(Emit* e, u32 node) {
             operands[1] = it;
         }
         const QualType differ_type = decl_type(s, rf.differ_fn, rf.differ_inst);
-        const QualType returned = differ_type != 0 && canonical_type(s, differ_type).kind == TypeKind::Function ? canonical_type(s, differ_type).a : 0;
+        QualType returned = differ_type != 0 && canonical_type(s, differ_type).kind == TypeKind::Function ? canonical_type(s, differ_type).a : 0;
+        if (rf.differ_given) returned = type_builtin(s, Builtin::Bool);
         if (returned == 0 || is_unresolved(s, returned)) {
             fail(e, "a range-based for whose != has no type");
             return;
         }
-        Val differs = call_given(e, node, rf.differ_fn, rf.differ_inst, returned, operands, 2, Str{});
+        Val differs = {};
+        if (rf.differ_given) {
+            const QualType cls = given_equality_class(s, operands[0].type);
+            if (cls == 0 || cls != given_equality_class(s, operands[1].type)) {
+                fail(e, "a range-based for whose != is given to a class of this kind");
+                return;
+            }
+            Str left = reference_to(e, operands[0], cls | kQualConst);
+            Str right = reference_to(e, operands[1], cls | kQualConst);
+            if (e->why == nullptr) differs = given_equality(e, cls, left, right, false);
+        } else {
+            differs = call_given(e, node, rf.differ_fn, rf.differ_inst, returned, operands, 2, Str{});
+        }
         if (e->why != nullptr) return;
         // (It may return a number, a pointer or an object that converts to bool, as any condition may.)
         if (differs.scalar.kind == kNone && canonical_type(s, differs.type).kind == TypeKind::Record) {
@@ -33408,6 +33443,91 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     return ok;
 }
 
+static bool offset_of_base(Sema* s, QualType type, QualType base, u32 depth, u64* offset);
+
+// "a == b" or "a < b" (`op`) of the objects of class `type` at `a` and `b`, parts of the class whose defaulted comparison is generated: the
+// bool it gives, by operator `by_operator`, `op` or "<=>". Or *given: the class, `type` or a base of it, whose defaulted operator<=> gives it the operator== that is meant.
+static Str class_compares(Emit* e, Tok op, QualType type, Str a, Str b, QualType* given, Tok by_operator) {
+    Sema* s = e->s;
+    u32 by = 0;
+    u32 by_inst = 0;
+    QualType gives = 0;
+    if (part_compares(s, e->fn, e->inst, by_operator, type, &gives, &by, &by_inst) != 1 || by == 0) {
+        fail(e, "a defaulted comparison of a member with no operator chosen");
+        return Str{};
+    }
+    const u32 name = s->p->decls.data[by].name;
+    if (op == Tok::EqualEqual && name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship)) {
+        *given = given_equality_class(s, type);
+        if (*given == 0) fail(e, "a defaulted comparison of a member with no operator chosen");
+        return Str{};
+    }
+    const bool three_way = name != kNameOperatorTok + static_cast<u32>(op);
+    const QualType fn_type = expr_decl_type(s, by, by_inst);
+    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+    if (ft.kind != TypeKind::Function || ft.a == 0 || is_unresolved(s, ft.a)) {
+        fail(e, "a defaulted comparison by an operator of a type not known");
+        return Str{};
+    }
+    Val sides[2] = {};
+    sides[0].text = a;
+    sides[1].text = b;
+    for (Val& side : sides) {
+        side.type = canonical(s, type) | kQualConst;
+        side.is_lvalue = true;
+    }
+    // (What the operator returns, a class that converts to bool too: "boolish operator==" of
+    // a member, its conversion function deciding.)
+    Val answer = call_given(e, 0, by, by_inst, ft.a, sides, 2, Str{});
+    if (e->why != nullptr) return Str{};
+    if (three_way) {
+        answer = order_against_zero(e, op, canonical(s, ft.a) & ~kQualMask, answer);
+    } else if (answer.is_lvalue && answer.scalar.kind == kNone && canonical_type(s, answer.type).kind == TypeKind::Record) {
+        answer = through_conversion(e, answer, true, true);
+    } else if (answer.is_lvalue) {
+        answer = load(e, answer);
+    }
+    if (e->why != nullptr) return Str{};
+    const Str made = to_scalar(e, answer, Scalar{kBool, 8, false}, false);
+    flush_temps(e);
+    return made;
+}
+
+// Compares the objects of class `type` at `a` and `b` as the operator== does that the defaulted operator<=> of `given`, `type` or a base of
+// it, gives: goes to block `unequal` if they differ, else on.
+static void compare_given(Emit* e, QualType type, QualType given, Str a, Str b, u32 unequal) {
+    Sema* s = e->s;
+    u64 offset = 0;
+    const RecordLayout* found = plain_layout(s, given);
+    if (found == nullptr || (found->flags & kLayoutUnion) || !offset_of_base(s, type, given, 0, &offset)) {
+        fail(e, "an operator== given beside a defaulted operator<=> of a class of this kind");
+        return;
+    }
+    const RecordLayout layout = *found;  // (a copy: what is asked below may move them)
+    Str left = offset_address(e, a, offset);
+    Str right = offset_address(e, b, offset);
+    compare_members(e, layout, left, right, unequal);
+}
+
+// Where the base `base` is in an object of class `type`, no virtual one: false if it is none.
+static bool offset_of_base(Sema* s, QualType type, QualType base, u32 depth, u64* offset) {
+    if ((canonical(s, type) & ~kQualMask) == (canonical(s, base) & ~kQualMask)) return true;
+    const RecordLayout* found = depth < 16 ? plain_layout(s, canonical(s, type) & ~kQualMask) : nullptr;
+    if (found == nullptr) return false;
+    const u32 first = found->first_base;
+    const u32 count = found->base_count;
+    for (u32 i = 0; i < count; ++i) {
+        const BasePlace at = s->bases.data[first + i];
+        Why why = Why::None;
+        const RecordLayout* bl = layout_of(s, at.decl, at.inst, &why);
+        u64 inner = 0;
+        if (bl == nullptr || !offset_of_base(s, layout_type(s, bl), base, depth + 1, &inner)) continue;
+        *offset = at.offset + inner;
+        return true;
+    }
+    return false;
+}
+
 // Compares the objects of type `type` at `a` and `b` for a defaulted operator==, as "a == b"
 // would: a class by the operator== chosen for it, an array element by element, a number or a
 // pointer by its value. Goes to block `unequal` if they differ, else on. A bit-field is `bit_width`
@@ -33438,35 +33558,14 @@ static void compare_for_equality(Emit* e, QualType type, Str a, Str b, u32 unequ
     }
     Str same = {};
     if (c.kind == TypeKind::Record) {
-        Expr operands[2] = {};
-        for (u32 i = 0; i < 2; ++i) {
-            operands[i].type = canonical(s, type) | kQualConst;
-            operands[i].category = kLvalue;
-        }
-        OverloadResult chosen = resolve_operator(s, e->fn, kNameOperatorTok + static_cast<u32>(Tok::EqualEqual), operands, 2, true);
-        if (chosen.kind != Overload::Chosen || chosen.decl == 0) {
-            fail(e, "a defaulted operator== of a member with no operator== chosen");
+        QualType given = 0;
+        same = class_compares(e, Tok::EqualEqual, type, a, b, &given, Tok::EqualEqual);
+        if (e->why != nullptr) return;
+        if (given != 0) {
+            // (The operator== that its operator<=>, or a base's, gives it: the members one by one.)
+            compare_given(e, type, given, a, b, unequal);
             return;
         }
-        Val given[2] = {};
-        for (u32 i = 0; i < 2; ++i) {
-            given[i].text = i == 0 ? a : b;
-            given[i].type = operands[i].type;
-            given[i].is_lvalue = true;
-        }
-        // (What the operator returns, a class that converts to bool too: "boolish operator==" of
-        // a member, its conversion function deciding.)
-        QualType returned = chosen.value.type != 0 ? chosen.value.type : type_builtin(s, Builtin::Bool);
-        Val answer = call_given(e, 0, chosen.decl, chosen.inst, returned, given, 2, Str{});
-        if (e->why != nullptr) return;
-        if (answer.is_lvalue && answer.scalar.kind == kNone && canonical_type(s, answer.type).kind == TypeKind::Record) {
-            answer = through_conversion(e, answer, true, true);
-        } else if (answer.is_lvalue) {
-            answer = load(e, answer);
-        }
-        if (e->why != nullptr) return;
-        same = to_scalar(e, answer, Scalar{kBool, 8, false}, false);
-        flush_temps(e);
     } else {
         Scalar sc = scalar_of(s, type);
         if (sc.kind != kInt && sc.kind != kBool && sc.kind != kPointer && sc.kind != kFloat) {
@@ -33504,65 +33603,116 @@ static void compare_for_equality(Emit* e, QualType type, Str a, Str b, u32 unequ
     begin_block(e, next);
 }
 
+// What a defaulted comparison compares of a class's objects, one after the other: a base or a member.
+struct ComparedPart {
+    QualType type;
+    u64 bits;  // where it is in the object
+    u8 width;  // of a bit-field: its bits, else 0
+    bool is_virtual;  // a virtual base, whose place the object says
+};
+UC_ASSERT_PLAIN_DATA(ComparedPart);
+
+// The bases of the class laid out as `layout`, `at` bytes into the object, as written, then its members, those of an unnamed struct in its place.
+static void compared_parts(Emit* e, const RecordLayout& layout, u64 at, Array<ComparedPart>* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Why why = Why::None;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (depth > 16 || (layout.flags & kLayoutUnion) || !class_pattern(s, layout.decl, layout.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) {
+        if ((layout.flags & kLayoutUnion) && layout.field_count == 0) return;  // (a union with no members compares as an empty class does)
+        fail(e, "a defaulted comparison of a class of this kind");
+        return;
+    }
+    u32 plain = 0;
+    for (u32 i = 0; i < count; ++i) {
+        ComparedPart part = {};
+        part.is_virtual = bases[i].is_virtual != 0;
+        const BasePlace base = part.is_virtual || plain >= layout.base_count ? BasePlace{} : s->bases.data[layout.first_base + plain++];
+        const RecordLayout* bl = part.is_virtual ? layout_of(s, bases[i].decl, bases[i].inst, &why) : base.decl != 0 ? layout_of(s, base.decl, base.inst, &why) : nullptr;
+        if (bl == nullptr) {
+            fail(e, "a defaulted comparison of a class whose base is not known");
+            return;
+        }
+        part.type = layout_type(s, bl);
+        part.bits = (at + base.offset) * 8;
+        out->push(part);
+    }
+    for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        const u64 bits = s->field_offsets.data[layout.first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) {
+            const RecordLayout* inner = layout_of(s, field, layout.inst, &why);
+            if (inner == nullptr || (inner->flags & kLayoutUnion)) {
+                fail(e, "a defaulted comparison of a class with an unnamed union");
+                return;
+            }
+            const RecordLayout own = *inner;  // (a copy: what is asked below may move them)
+            compared_parts(e, own, at + bits / 8, out, depth + 1);
+            continue;
+        }
+        bool bit_field = false;
+        const u32 width = field_bit_width(s, field, layout.inst, &bit_field);
+        if (bit_field && p->decls.data[field].name == 0) continue;  // ("int : 0;" and "int : 3;" are padding, not members)
+        ComparedPart part = {};
+        part.type = decl_type(s, field, layout.inst);
+        part.bits = at * 8 + bits;
+        part.width = bit_field ? static_cast<u8>(width) : u8{0};
+        // (A bit-field: its bits alone, from the byte the first is in.)
+        const bool placed = bit_field ? width != 0 && (bits % 8) + width <= 64 : bits % 8 == 0;
+        if (!placed || part.type == 0 || is_unresolved(s, part.type) || is_reference(s, part.type)) {
+            fail(e, "a defaulted comparison of a member of this kind");
+            return;
+        }
+        out->push(part);
+    }
+}
+
+// Where `part` of the object of the class laid out as `layout` at `object` starts, its first byte.
+static Str part_address(Emit* e, const RecordLayout& layout, const ComparedPart& part, Str object) {
+    if (!part.is_virtual) return offset_address(e, object, part.bits / 8);
+    Val whole = {};
+    whole.text = object;
+    whole.type = layout_type(e->s, &layout) | kQualConst;
+    whole.is_lvalue = true;
+    return reference_to(e, whole, part.type | kQualConst);
+}
+
 // Compares the bases and then the members of the objects of the class laid out as `layout` at
 // `self` and `other`, as a defaulted operator== does: goes to block `unequal` at the first that
 // differs, else on.
 static void compare_members(Emit* e, const RecordLayout& layout, Str self, Str other, u32 unequal) {
-    Sema* s = e->s;
-    const Parser* p = s->p;
-    for (u32 i = 0; i < layout.base_count && e->why == nullptr; ++i) {
-        const BasePlace base = s->bases.data[layout.first_base + i];
-        Why why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        if (bl == nullptr) {
-            fail(e, "a defaulted operator== of a class whose base is not known");
-            return;
-        }
-        Str left = offset_address(e, self, base.offset);
-        Str right = offset_address(e, other, base.offset);
-        compare_for_equality(e, layout_type(s, bl), left, right, unequal, 0, 0, 0);
-    }
-    for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
-        u32 field = s->field_decls.data[layout.first_field + i];
-        if (p->decls.data[field].kind != DeclKind::Field) {
-            fail(e, "a defaulted operator== of a class with an unnamed member");
-            return;
-        }
-        bool bit_field = false;
-        u32 width = field_bit_width(s, field, layout.inst, &bit_field);
-        if (bit_field && p->decls.data[field].name == 0) continue;  // ("int : 0;" and "int : 3;" are padding, not members)
-        u64 bits = s->field_offsets.data[layout.first_field + i];
-        QualType field_type = decl_type(s, field, layout.inst);
-        // (A bit-field: its bits alone, from the byte the first is in.)
-        bool placed = bit_field ? width != 0 && (bits % 8) + width <= 64 : bits % 8 == 0;
-        if (!placed || field_type == 0 || is_unresolved(s, field_type) || is_reference(s, field_type)) {
-            fail(e, "a defaulted operator== of a member of this kind");
-            return;
-        }
-        Str left = offset_address(e, self, bits / 8);
-        Str right = offset_address(e, other, bits / 8);
-        u8 shift = bit_field ? static_cast<u8>(bits % 8) : 0;
-        compare_for_equality(e, field_type, left, right, unequal, 0, bit_field ? static_cast<u8>(width) : 0, shift);
+    Array<ComparedPart> parts = {};
+    parts.init(e->scratch, 16);
+    compared_parts(e, layout, 0, &parts, 0);
+    for (u32 i = 0; i < parts.count && e->why == nullptr; ++i) {
+        const ComparedPart part = parts.data[i];
+        Str left = part_address(e, layout, part, self);
+        Str right = part_address(e, layout, part, other);
+        compare_for_equality(e, part.type, left, right, unequal, 0, part.width, part.width != 0 ? static_cast<u8>(part.bits % 8) : u8{0});
     }
 }
 
-// The body of a defaulted operator<=> of a class with no virtual base whose members are
+// The body of a defaulted operator<=> of a class whose members are
 // numbers, enums, pointers, classes and arrays of those (as semantic analysis gives it a comparison category, one signed
 // byte): the members compared in order, the first two that differ deciding: -1 less, 1 greater,
 // and for floating numbers neither -128, unordered as Microsoft's library has it; 0 if all are
 // equal. Members of a class by its operator<=>, whose result's byte, where not 0, is the answer.
 static void order_members(Emit* e, const RecordLayout& layout, Str self, Str other) {
     Sema* s = e->s;
-    const Parser* p = s->p;
     Passing pass = vectorcall_result(s, e->vectorcall, e->result, e->this_class != 0, result_passing(s, e->result, e->this_class != 0));
     u64 size = 0;
     u32 align = 0;
     Why size_why = Why::None;
-    if (layout.vbase_count != 0 || canonical_type(s, e->result).kind != TypeKind::Record || !sema_size_align(s, e->result, &size, &align, &size_why) || size != 1 ||
+    if (canonical_type(s, e->result).kind != TypeKind::Record || !sema_size_align(s, e->result, &size, &align, &size_why) || size != 1 ||
         (pass.how != kPassAddress && pass.how != kPassCoerced)) {
         fail(e, "a defaulted operator<=> of a class of this kind");
         return;
     }
+    const QualType category = std_ordering(s, str_lit("partial_ordering"));
+    const bool partial = category != 0 && (canonical(s, category) & ~kQualMask) == (canonical(s, e->result) & ~kQualMask);
     u32 outcome[3] = {e->labels++, e->labels++, e->labels++};  // less, greater, unordered
     const int values[3] = {-1, 1, -128};
     // (Of members of a class, compared by its own operator<=>: the byte that gives, where it is
@@ -33570,31 +33720,14 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
     u32 decided = 0;
     Str decided_value = {};
     bool any_decided = false;
-    for (u32 i = 0; i < layout.base_count + layout.field_count && e->why == nullptr; ++i) {
-        // (The bases in order, then the members.)
-        bool bit_field = false;
-        u64 bits = 0;
-        QualType field_type = 0;
-        if (i < layout.base_count) {
-            const BasePlace base = s->bases.data[layout.first_base + i];
-            Why why = Why::None;
-            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-            if (bl == nullptr) {
-                fail(e, "a defaulted operator<=> of a class whose base is not known");
-                return;
-            }
-            bits = static_cast<u64>(base.offset) * 8;
-            field_type = layout_type(s, bl);
-        } else {
-            u32 field = s->field_decls.data[layout.first_field + i - layout.base_count];
-            if (p->decls.data[field].kind != DeclKind::Field) {
-                fail(e, "a defaulted operator<=> of a class with an unnamed member");
-                return;
-            }
-            field_bit_width(s, field, layout.inst, &bit_field);
-            bits = s->field_offsets.data[layout.first_field + i - layout.base_count];
-            field_type = decl_type(s, field, layout.inst);
-        }
+    Array<ComparedPart> parts = {};
+    parts.init(e->scratch, 16);
+    compared_parts(e, layout, 0, &parts, 0);
+    for (u32 i = 0; i < parts.count && e->why == nullptr; ++i) {
+        const ComparedPart part = parts.data[i];
+        const u32 width = part.width;
+        const bool bit_field = width != 0;
+        QualType field_type = part.type;
         // (An array: element by element.)
         u64 elements = 1;
         Type ft = field_type != 0 && !is_unresolved(s, field_type) ? canonical_type(s, field_type) : Type{};
@@ -33605,7 +33738,7 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
         }
         Scalar sc = field_type != 0 && !is_unresolved(s, field_type) ? scalar_of(s, field_type) : Scalar{};
         bool by_class = ft.kind == TypeKind::Record;
-        if (bit_field || bits % 8 != 0 || elements > 256 || (!by_class && sc.kind != kInt && sc.kind != kBool && sc.kind != kPointer && sc.kind != kFloat)) {
+        if (elements > 256 || (!by_class && sc.kind != kInt && sc.kind != kBool && sc.kind != kPointer && sc.kind != kFloat)) {
             fail(e, "a defaulted operator<=> of a member of this kind");
             return;
         }
@@ -33613,22 +33746,38 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
         u64 field_size = 0;
         Why why = Why::None;
         if (!sema_size_align(s, field_type, &field_size, &field_align, &why)) field_align = 1;
+        const Str in_left = part.is_virtual ? part_address(e, layout, part, self) : self;
+        const Str in_right = part.is_virtual ? part_address(e, layout, part, other) : other;
         for (u64 k = 0; k < elements && e->why == nullptr; ++k) {
             ensure_block(e);
-            Str left = offset_address(e, self, bits / 8 + k * field_size);
-            Str right = offset_address(e, other, bits / 8 + k * field_size);
+            Str left = offset_address(e, in_left, part.bits / 8 + k * field_size);
+            Str right = offset_address(e, in_right, part.bits / 8 + k * field_size);
             if (by_class) {
-                Expr operands[2] = {};
-                for (Expr& operand : operands) {
-                    operand.type = (canonical(s, field_type) & ~kQualMask) | kQualConst;
-                    operand.category = kLvalue;
+                u32 by = 0;
+                u32 by_inst = 0;
+                QualType gives = 0;
+                const int usable = part_compares(s, e->fn, e->inst, Tok::Spaceship, field_type, &gives, &by, &by_inst);
+                if (usable == 0) {
+                    // (Made of its "==" and its "<", for a category that is declared.)
+                    const auto decide = [&](Tok op, Str x, Str y, u32 to) {
+                        QualType by_parts = 0;
+                        Str holds = class_compares(e, op, field_type, x, y, &by_parts, op);
+                        if (by_parts != 0) fail(e, "a defaulted operator<=> of a member with no operator<=> chosen");
+                        if (e->why != nullptr) return;
+                        const u32 next = e->labels++;
+                        branch_if(e, holds, to, next);
+                        begin_block(e, next);
+                    };
+                    const u32 equal = e->labels++;
+                    decide(Tok::EqualEqual, left, right, equal);
+                    decide(Tok::Less, left, right, outcome[0]);
+                    if (partial) decide(Tok::Less, right, left, outcome[1]);
+                    if (e->why != nullptr) return;
+                    branch(e, outcome[partial ? 2 : 1]);
+                    begin_block(e, equal);
+                    continue;
                 }
-                OverloadResult chosen = resolve_operator(s, e->fn, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), operands, 2, false);
-                u64 got_size = 0;
-                u32 got_align = 0;
-                Why got_why = Why::None;
-                if (chosen.kind != Overload::Chosen || chosen.decl == 0 || chosen.value.type == 0 || canonical_type(s, chosen.value.type).kind != TypeKind::Record ||
-                    !sema_size_align(s, chosen.value.type, &got_size, &got_align, &got_why) || got_size != 1) {
+                if (usable != 1 || by == 0 || !is_std_ordering(s, gives)) {
                     fail(e, "a defaulted operator<=> of a member with no operator<=> chosen");
                     return;
                 }
@@ -33636,12 +33785,12 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
                 given[0].text = left;
                 given[1].text = right;
                 for (Val& v : given) {
-                    v.type = operands[0].type;
+                    v.type = canonical(s, field_type) | kQualConst;
                     v.is_lvalue = true;
                 }
                 Str into = temp_slot(e, 1, 1);
                 if (e->why != nullptr) return;
-                call_given(e, 0, chosen.decl, chosen.inst, canonical(s, chosen.value.type) & ~kQualMask, given, 2, into);
+                call_given(e, 0, by, by_inst, canonical(s, gives) & ~kQualMask, given, 2, into);
                 if (e->why != nullptr) return;
                 flush_temps(e);
                 ensure_block(e);
@@ -33664,8 +33813,25 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
             }
             Str a = temp_name(e);
             Str b = temp_name(e);
-            putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(a), reg_type(sc), S(left), field_align);
-            putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(b), reg_type(sc), S(right), field_align);
+            if (bit_field) {
+                Val at = {};
+                at.type = field_type & ~kQualMask;
+                at.scalar = sc;
+                at.is_lvalue = true;
+                at.bit_width = static_cast<u8>(width);
+                at.bit_shift = static_cast<u8>(part.bits % 8);
+                at.text = left;
+                const Val x = load(e, at);
+                at.text = right;
+                const Val y = load(e, at);
+                a = to_scalar(e, x, sc, false);
+                b = to_scalar(e, y, sc, false);
+                if (e->why != nullptr) return;
+                ensure_block(e);
+            } else {
+                putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(a), reg_type(sc), S(left), field_align);
+                putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(b), reg_type(sc), S(right), field_align);
+            }
             const char* less = sc.kind == kFloat ? "fcmp olt" : sc.kind == kInt && sc.is_signed ? "icmp slt" : "icmp ult";
             const char* greater = sc.kind == kFloat ? "fcmp ogt" : sc.kind == kInt && sc.is_signed ? "icmp sgt" : "icmp ugt";
             Str is_less = temp_name(e);
@@ -33755,7 +33921,7 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
     // bases it names, where each object's vbtable says they are, and a union's bytes.)
     // (A union with no members compares as an empty class does.)
     const bool empty_union = found != nullptr && (found->flags & kLayoutUnion) && found->field_count == 0;
-    if (found == nullptr || (special != 2 && (((found->flags & (kLayoutUnion | kLayoutVbptr)) && !empty_union) || found->vbase_count != 0))) {
+    if (found == nullptr || (special != 2 && (found->flags & kLayoutUnion) && !empty_union)) {
         fail(e, "a defaulted operator of a class of this kind");
         return;
     }
@@ -33788,11 +33954,24 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
         return;
     }
     if (scalar_of(s, e->result).kind != kBool) {
-        fail(e, "a defaulted operator== that does not return bool");
+        fail(e, "a defaulted comparison that does not return bool");
+        return;
+    }
+    if (special >= 5) {
+        QualType given = 0;
+        Str holds = class_compares(e, kRelations[special - 5], cls, self, other, &given, Tok::Spaceship);
+        if (e->why != nullptr) return;
+        ensure_block(e);
+        putf(e->out, "  ret i1 %.*s\n", S(holds));
+        e->terminated = true;
         return;
     }
     u32 unequal = e->labels++;
-    compare_members(e, layout, self, other, unequal);
+    if (special == 3) {
+        compare_for_equality(e, cls, self, other, unequal, 0, 0, 0);
+    } else {
+        compare_members(e, layout, self, other, unequal);
+    }
     if (e->why != nullptr) return;
     ensure_block(e);
     putf(e->out, "  ret i1 %s\n", special == 3 ? "false" : "true");
@@ -37896,7 +38075,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         }
         Str constant = {};
         u64 constant_at = 0;
-        if (bound.len == 0 && e->why == nullptr && binds && !per_thread && !in_virtual_base(s, from, referred) && constant_lvalue(e, single, &constant, &constant_at, 0)) {
+        if (bound.len == 0 && e->why == nullptr && binds && !in_virtual_base(s, from, referred) && constant_lvalue(e, single, &constant, &constant_at, 0)) {
             // (An object, a member or an element at a constant place, "B2& r = d;", "int& r =
             // table[2].n;": its address.)
             bound = constant_address(e, constant, constant_at + offset);
@@ -37904,7 +38083,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         }
         if (bound.len != 0 || e->why != nullptr) {
             // (Bound above, or failed.)
-        } else if (Str address = {}; binds && !per_thread && !in_virtual_base(s, from, referred) && constant_pointer(e, var, inst, held, &address)) {
+        } else if (Str address = {}; binds && !in_virtual_base(s, from, referred) && constant_pointer(e, var, inst, held, &address)) {
             // (What a constexpr function returns, "int& r = pick(2);".)
             bound = address;
             bound_constant = true;

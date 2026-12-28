@@ -1,0 +1,71 @@
+name: Package
+
+# Builds the package a project puts in ThirdParty (tools/package/make_package.py) with LLVM 20.1.8
+# from LLVM's own release, and keeps it as the run's artifact, JCC-Win64. ci.yml calls this for
+# pull requests and main, and release.yml for the release it publishes.
+on:
+  workflow_call:
+    outputs:
+      version:
+        description: The package's version, <commit date>-<short hash>
+        value: ${{ jobs.package.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.make.outputs.version }}
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      - uses: actions/cache@v4
+        id: llvm
+        with:
+          path: llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM ${{ env.LLVM_VERSION }} and its license
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)"
+          Invoke-WebRequest "$base/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
+          Get-ChildItem llvm/bin/clang-cl.exe, llvm/bin/lld-link.exe, llvm/lib/clang
+      # clang-cl with link-time optimization: our frontend takes about 10% less time than when cl
+      # builds it. And from a profile recorded here, on the repository's own files (tools/bench/pgo.py):
+      # about 7% less again. No other job builds it so, so its tests run here.
+      - name: Build from a recorded profile
+        run: python tools/bench/pgo.py --compiler "$PWD\llvm\bin\clang-cl.exe" --build-dir build/package
+      - name: Test
+        run: python build.py test --out build/package
+      - name: Make the package
+        id: make
+        shell: pwsh
+        run: |
+          $version = "$(git log -1 --format=%cd --date=format:%Y-%m-%d)-$(git rev-parse --short HEAD)"
+          python tools/package/make_package.py --build-dir build/package --llvm llvm --llvm-license llvm/LICENSE.TXT --version $version --zip dist/JCC-Win64.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The same programs under the names from before the rename (docs/packaging.md#the-old-names).
+          python tools/package/make_package.py --old-names --build-dir build/package --llvm llvm --llvm-license llvm/LICENSE.TXT --version $version --zip dist/UnrealCompiler-Win64.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JCC-Win64
+          path: |
+            dist/JCC-Win64.zip
+            dist/UnrealCompiler-Win64.zip

@@ -9048,6 +9048,59 @@ static void report_auto_reference(Typer* t, u32 decl) {
     if (wrong) sema_report(s, s->p->decls.data[decl].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
 }
 
+// What "auto" stands for in the variable's declaration cannot be told from its initializer: "auto* p = 3;", "auto (*f)(int) = &v;", and of
+// braces "auto a = {};", "auto a{};", "auto* p = {&v};" and "decltype(auto) d = {1};" ([dcl.type.auto.deduct]).
+static void report_auto_not_deduced(Typer* t, u32 decl) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (!checked_here(t) || p->lang_c || sx == nullptr || d.kind != DeclKind::Var || (d.flags & kDeclPack)) return;
+    Tok op = Tok::None;
+    Tok ref = Tok::None;
+    u32 quals[8] = {};
+    u32 stars = 0;
+    const bool simple = simple_declarator(s, decl, &op);
+    const bool pointers = pointer_declarator(s, decl, quals, &stars, &ref);
+    const bool by_decltype = sx->spec_end >= sx->spec_first + 4 && kw_at(s, sx->spec_end - 4) == Kw::decltype_ && kw_at(s, sx->spec_end - 2) == Kw::auto_;
+    if (!by_decltype && !has_specifier(s, decl, Kw::auto_)) return;
+    if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::InitList) {
+        const bool list = tok_is(s, p->nodes.data[d.init].tok - 1, Tok::Equal);
+        const bool empty = p->nodes.data[d.init].first == 0;
+        if (((simple || pointers) && empty) || (list && (pointers || (simple && by_decltype)))) {
+            return sema_report(s, p->nodes.data[d.init].tok, DiagSeverity::Error, DiagCode::AutoNotDeduced);
+        }
+        if (list) return;
+    }
+    Tok array_op = Tok::None;
+    const u32 first = sx->decl_first;
+    const bool array = !pointers && paren_array_declarator(s, decl, &array_op);
+    const bool function = !pointers && !array && first + 4 < sx->decl_end && tok_is(s, first, Tok::LParen) && tok_is(s, first + 1, Tok::Star) && d.tok == first + 2 && tok_is(s, first + 3, Tok::RParen) &&
+                          tok_is(s, first + 4, Tok::LParen);
+    if (!pointers && !array && !function) return;
+    const Expr from = auto_source(t, decl, 0);
+    if (from.type == 0 || from.is_list || from.address_set != 0 || is_unresolved(s, from.type)) return;
+    const Type c = canonical_type(s, from.type);
+    QualType level = c.kind == TypeKind::Array ? type_pointer(s, c.a) : c.kind == TypeKind::Function ? type_pointer(s, canonical(s, from.type) & ~kQualMask) : canonical(s, from.type);
+    bool fits = true;
+    if (array && array_op != Tok::Star) {
+        fits = c.kind == TypeKind::Array;
+    } else {
+        for (u32 i = 0; fits && i < (pointers ? stars : 1); ++i) {
+            const Type pointer = canonical_type(s, level);
+            fits = pointer.kind == TypeKind::Pointer;
+            if (fits) level = pointer.a;
+        }
+        const TypeKind to = fits ? canonical_type(s, level).kind : TypeKind::None;
+        if (array) fits = to == TypeKind::Array;
+        if (function) fits = to == TypeKind::Function;
+    }
+    // ("auto*& r = &v;": no reference to what is no object.)
+    const bool bound = ref != Tok::Amp || (quals[stars - 1] & kQualConst) || (from.category == kLvalue && c.kind != TypeKind::Array && c.kind != TypeKind::Function);
+    if (!fits) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoNotDeduced);
+    if (!bound && !(qt_quals(canonical(s, from.type)) & kQualConst)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+}
+
 // "for (C c : list)" and "for (auto c : list)" of a class that cannot be copied: an error, and true.
 static bool report_element_copied(Typer* t, const RangeFor& r, const Expr& element) {
     Sema* s = t->s;
@@ -9132,9 +9185,17 @@ static u32 taken_branch(Typer* t, const Node& n) {
     return taken == 0 ? 0 : taken == 1 ? then : p->nodes.data[then].next;
 }
 
+// How many "*" are before the token `tok`.
+static u32 stars_before(Sema* s, u32 tok) {
+    u32 stars = 0;
+    while (stars + 1 < tok && tok_is(s, tok - 1 - stars, Tok::Star)) ++stars;
+    return stars;
+}
+
 // The "return"s of a body whose type "auto" deduces must all deduce one type ([dcl.spec.auto]/8).
 // *first is what the first one seen does. A value whose type is not known says nothing. (`alone`: of `node` and none after it.)
-static void report_return_types(Sema* s, Typer* t, u32 node, QualType* first, bool alone, u32 depth) {
+// Of "auto* f()", with `stars` for "auto", each must be a pointer.
+static void report_return_types(Sema* s, Typer* t, u32 node, QualType* first, bool alone, u32 depth, u32 stars = 0) {
     const Parser* p = s->p;
     for (; node != 0; node = alone ? 0 : p->nodes.data[node].next) {
         const Node& n = p->nodes.data[node];
@@ -9151,6 +9212,11 @@ static void report_return_types(Sema* s, Typer* t, u32 node, QualType* first, bo
                     made = canonical(s, decayed(s, value)) & ~kQualMask;
                     if (is_unresolved(s, made)) continue;
                 }
+                if (stars != 0) {
+                    for (u32 i = 0; i < stars && made != 0; ++i) made = canonical_type(s, made).kind == TypeKind::Pointer ? canonical(s, canonical_type(s, made).a) : 0;
+                    if (made == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AutoNotDeduced);
+                    continue;
+                }
                 if (*first == 0) *first = made;
                 else if (*first != made) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ReturnTypesDiffer);
                 continue;
@@ -9166,12 +9232,12 @@ static void report_return_types(Sema* s, Typer* t, u32 node, QualType* first, bo
                     Why why = Why::None;
                     if (condition != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && eval_truth_node(s, condition, t->env, &value, &why)) {
                         const u32 then = p->nodes.data[condition].next;
-                        report_return_types(s, t, value.bits != 0 || then == 0 ? then : p->nodes.data[then].next, first, true, depth + 1);
+                        report_return_types(s, t, value.bits != 0 || then == 0 ? then : p->nodes.data[then].next, first, true, depth + 1, stars);
                     }
                     break;
                 }
-                if (n.kind == NodeKind::If && n.op != 0) report_return_types(s, t, taken_branch(t, n), first, true, depth + 1);
-                else report_return_types(s, t, n.first, first, false, depth + 1);
+                if (n.kind == NodeKind::If && n.op != 0) report_return_types(s, t, taken_branch(t, n), first, true, depth + 1, stars);
+                else report_return_types(s, t, n.first, first, false, depth + 1, stars);
                 break;
             default: continue;
         }
@@ -29098,6 +29164,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         QualType type = declared;
         if (is_auto) {
             Tok op = Tok::None;
+            report_auto_not_deduced(t, decl);
             // "auto& x" and "auto&& x" are references, "auto* x" a pointer: no constructor.
             if (simple_declarator(s, decl, &op) && op != Tok::None) {
                 if (d.init != 0) report_auto_reference(t, decl);
@@ -35295,6 +35362,18 @@ static void check_global_initializer(Sema* s, u32 decl) {
     }
 }
 
+// report_auto_not_deduced of a variable at namespace scope or a static member; one in a block is judged with its statement.
+static void check_auto_deduced(Sema* s, u32 decl) {
+    const Decl& d = s->p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclPack | kDeclLocal))) return;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    const bool by_decltype = sx != nullptr && sx->spec_end >= sx->spec_first + 4 && kw_at(s, sx->spec_end - 2) == Kw::auto_;
+    if ((s->p->scopes.data[d.scope].flags & kScopeTemplated) || (!by_decltype && !has_specifier(s, decl, Kw::auto_)) || decl_is_dependent(s, decl)) return;
+    Typer t = {};
+    typer_begin(s, &t, decl);
+    if (!t.in_template) report_auto_not_deduced(&t, decl);
+}
+
 // "auto x{1, 2};", which takes one value, and "auto x = {1, 2.0};", a list whose elements must be of one type ([dcl.type.auto.deduct]).
 static void check_auto_from_list(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -36183,14 +36262,15 @@ static void check_returns(Sema* s, u32 decl) {
     if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || p->lang_c) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
     if (d.name == kNameConstructor || d.name == kNameDestructor) return;
-    // ("auto f()" alone: not "auto&", "auto*", "decltype(auto)" or a trailing return type.)
-    bool deduced = d.tok != 0 && kw_at(s, d.tok - 1) == Kw::auto_;
+    // ("auto f()" and "auto* f()" alone: not "auto&", "decltype(auto)" or a trailing return type.)
+    const u32 stars = stars_before(s, d.tok);
+    bool deduced = d.tok != 0 && kw_at(s, d.tok - 1 - stars) == Kw::auto_;
     for (u32 tok = d.tok + 1, limit = p->nodes.data[d.init].tok; deduced && tok < limit; ++tok) deduced = !tok_is(s, tok, Tok::Arrow);
     if (deduced) {
         Typer body = {};
         typer_begin_body(s, &body, decl);
         QualType first = 0;
-        if (!body.in_template) report_return_types(s, &body, d.init, &first, false, 0);
+        if (!body.in_template) report_return_types(s, &body, d.init, &first, false, 0, stars);
         // ("auto f(C& a) { return a; }" copies.)
         if (!body.in_template && first != 0 && !is_unresolved(s, first) && canonical_type(s, first).kind == TypeKind::Record) report_returned_copies(&body, first, d.init, 0);
         return;
@@ -38181,11 +38261,12 @@ static void check_instance_statements(Annotation* a, u32 fn, u32 inst) {
         if (n.kind == NodeKind::MemInit && n.extra == n.tok + 1 && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Field) check_member_value(s, t, n, inst);
     }
     if (f.name == kNameConstructor || f.name == kNameDestructor) return;
-    if (f.tok != 0 && kw_at(s, f.tok - 1) == Kw::auto_) {
+    const u32 stars = stars_before(s, f.tok);
+    if (f.tok != 0 && kw_at(s, f.tok - 1 - stars) == Kw::auto_) {
         bool deduced = true;
         for (u32 tok = f.tok + 1, limit = p->nodes.data[f.init].tok; deduced && tok < limit; ++tok) deduced = !tok_is(s, tok, Tok::Arrow);
         QualType first = 0;
-        if (deduced) report_return_types(s, t, f.init, &first, false, 0);
+        if (deduced) report_return_types(s, t, f.init, &first, false, 0, stars);
         return;
     }
     // (A conversion function's own type does not have what it converts to.)
@@ -39316,6 +39397,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_unexpanded_packs(s, decl);
     for (u32 decl : checked.decls) check_reference_initialized(s, decl);
     for (u32 decl : checked.decls) check_auto_from_list(s, decl);
+    for (u32 decl : checked.decls) check_auto_deduced(s, decl);
     {
         u32 before = 0;
         for (u32 decl : checked.decls) check_auto_declarators(s, decl, &before);

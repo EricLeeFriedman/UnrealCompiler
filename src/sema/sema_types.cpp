@@ -1381,6 +1381,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AttributeArgumentCount: return "this attribute does not take that number of arguments";
         case DiagCode::ListForEllipsis: return "a list in braces cannot be passed to \"...\"";
         case DiagCode::OverloadedNameForEllipsis: return "the name of an overloaded function passed to \"...\" does not say which one";
+        case DiagCode::AutoNotDeduced: return "what \"auto\" stands for cannot be told from this initializer";
         case DiagCode::NewAutoList: return "\"new auto\" takes no list in braces";
         case DiagCode::EnumNotDefinedHere: return "an enumeration with no name is declared here and not defined before";
         case DiagCode::TemplateTemplateWithoutParams: return "a template template parameter needs parameters of its own";

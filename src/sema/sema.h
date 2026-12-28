@@ -852,6 +852,7 @@ enum class DiagCode : u16 {
     LeaveOutsideTry,
     TypeDefinedInAlias,
     NewAutoList,
+    AutoNotDeduced,
     EnumNotDefinedHere,
     TemplateTemplateWithoutParams,
     SpecializationInFriend,

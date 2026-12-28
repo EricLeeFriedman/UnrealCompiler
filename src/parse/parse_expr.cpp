@@ -982,6 +982,8 @@ bool parse_new(Parser* p) {
             node_add(p, made, d.first_bound);
         }
     }
+    if (ok && !typed && p->tentative == 0 && p->pos >= 2 && p->toks.data[p->pos - 1].kind == Tok::RSquare && p->toks.data[p->pos - 2].kind == Tok::LSquare && !at(p, Tok::LParen) && !at(p, Tok::LBrace))
+        fail(p, "an array made by 'new' needs a size or an initializer");  // (and read on)
     if (ok) {
         if (at(p, Tok::LParen)) {
             u32 init = node_new(p, NodeKind::ParenInit, p->pos);
@@ -1029,11 +1031,63 @@ bool parse_builtin_operands(Parser* p, NodeKind kind, const char* shape) {
     return ok && expect(p, Tok::RParen, "expected ')'");
 }
 
+static bool is_digit_of(char c, u32 base) {
+    if (base == 16) return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    return c >= '0' && c < '0' + static_cast<i32>(base);
+}
+
+// What is wrong with a number as it is spelled, "08" or "1abc"; null if nothing is. A suffix is one of C++'s, of its
+// library's literals, of MSVC's or GNU's, or a program's own, which starts with "_".
+static const char* wrong_number(Str text) {
+    u64 i = 0;
+    u32 base = 10;
+    if (text.len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X')) base = 16, i = 2;
+    else if (text.len > 1 && text.data[0] == '0' && (text.data[1] == 'b' || text.data[1] == 'B')) base = 2, i = 2;
+    bool floating = false;
+    bool eight = false;  // a digit that an octal number does not have
+    for (; i < text.len && (is_digit_of(text.data[i], base == 2 ? 10 : base) || text.data[i] == '\'' || text.data[i] == '.'); ++i) {
+        floating = floating || text.data[i] == '.';
+        eight = eight || text.data[i] == '8' || text.data[i] == '9';
+        if (base == 2 && text.data[i] >= '2' && text.data[i] <= '9') return "invalid digit in a binary number";
+    }
+    const char exponent = base == 16 ? 'p' : 'e';
+    if (base != 2 && i < text.len && (text.data[i] | 0x20) == exponent) {
+        u64 at = i + 1;
+        if (at < text.len && (text.data[at] == '+' || text.data[at] == '-')) ++at;
+        if (at >= text.len || !is_digit_of(text.data[at], 10)) return "an exponent has no digits";
+        floating = true;
+        for (i = at; i < text.len && (is_digit_of(text.data[i], 10) || text.data[i] == '\''); ++i) {}
+    }
+    if (base == 10 && !floating && eight && text.data[0] == '0') return "a number that starts with 0 is octal, which has no digit 8 or 9";
+    if (i >= text.len || text.data[i] == '_') return nullptr;
+    char low[8] = {};
+    const u64 length = text.len - i;
+    if (length >= sizeof(low)) return "invalid suffix on a number";
+    for (u64 k = 0; k < length; ++k) low[k] = static_cast<char>(text.data[i + k] | 0x20);
+    static const char* const kSuffixes[] = {"",   "u",    "l",    "ll",  "ul",  "lu",  "ull", "llu", "z",  "uz",  "zu", "i8", "i16",  "i32",  "i64", "ui8", "ui16", "ui32",
+                                            "ui64", "f",  "f16",  "f32",  "f64", "f128", "bf16", "h",  "min", "s",  "ms", "us",  "ns",   "y",    "d",   "wb",  "uwb",  "wbu",
+                                            "q",    "w",  "k",    "r",    "hk",  "lk",   "uk",   "uhk", "ulk", "hr", "lr", "ur",  "uhr",  "ulr"};
+    const auto known = [&](Str one) {
+        for (const char* suffix : kSuffixes)
+            if (str_eq(one, {suffix, __builtin_strlen(suffix)})) return true;
+        return false;
+    };
+    if (known({low, length})) return nullptr;
+    // (GNU's imaginary numbers: an "i" or "j" before or after the rest, "1.0fi", "2ill".)
+    if ((low[0] == 'i' || low[0] == 'j') && known({low + 1, length - 1})) return nullptr;
+    if ((low[length - 1] == 'i' || low[length - 1] == 'j') && known({low, length - 1})) return nullptr;
+    return "invalid suffix on a number";
+}
+
 bool parse_primary(Parser* p) {
     const PpToken& t = cur(p);
     switch (t.kind) {
         case Tok::Number:
             p->node = node_new(p, NodeKind::Number, p->pos);
+            if (p->tentative == 0) {
+                const char* wrong = wrong_number(pp_spelling(p->pp, &p->arena, t));
+                if (wrong != nullptr) fail(p, wrong);  // (and read on)
+            }
             bump(p);
             return true;
         case Tok::CharConstant:
@@ -1782,14 +1836,20 @@ bool parse_lambda(Parser* p) {
     bool ok = true;
     u32 named[32] = {};  // the init-captures' variables, named after the last capture
     u32 named_count = 0;
+    u32 captures = 0;  // the captures written, a default too
     while (ok && !at(p, Tok::RSquare)) {
+        ++captures;
         if (at(p, Tok::Amp) || at(p, Tok::Equal)) {
             // A default, or a capture by reference.
+            const bool by_value = at(p, Tok::Equal);
             bump(p);
             if (at(p, Tok::Comma) || at(p, Tok::RSquare)) {
-                eat(p, Tok::Comma);
+                if (captures != 1) ok = fail(p, "a lambda's capture default comes before its other captures");
+                if (ok && eat(p, Tok::Comma) && at(p, Tok::RSquare)) ok = fail(p, "expected a lambda capture");
                 continue;
             }
+            if (by_value) ok = fail(p, "expected a lambda capture");
+            if (!ok) break;
         }
         if (at(p, Tok::Star)) bump(p);  // *this
         bool pack = eat(p, Tok::Ellipsis);  // ("[...xs = args]": an init-capture pack)
@@ -1887,9 +1947,17 @@ bool parse_lambda(Parser* p) {
         }
     }
     // What may follow the parameters, in any order we find it.
+    const bool parenthesized = d.proto_scope != 0 || (made != 0 && p->nodes.data[made].ref != 0);
+    u32 written = 0;  // bit 0 "mutable", 1 "constexpr" or "consteval", 2 "static"
     while (ok) {
         if (skip_attributes(p)) continue;
         if (at_kw(p, Kw::mutable_) || at_kw(p, Kw::constexpr_) || at_kw(p, Kw::consteval_) || at_kw(p, Kw::static_)) {
+            const u32 bit = at_kw(p, Kw::mutable_) ? 1u : at_kw(p, Kw::static_) ? 4u : 2u;
+            if (written & bit) ok = fail(p, "a lambda has this specifier already");
+            else if ((written | bit) == (written | 5u) && (written & 5u)) ok = fail(p, "a lambda cannot be both 'mutable' and 'static'");
+            else if (bit == 4 && captures != 0) ok = fail(p, "a 'static' lambda cannot capture anything");
+            if (!ok) break;
+            written |= bit;
             bump(p);
         } else if (at_kw(p, Kw::noexcept_)) {
             // ("noexcept(noexcept(*It))": its condition, which may name the parameters, is kept
@@ -1916,7 +1984,7 @@ bool parse_lambda(Parser* p) {
             if (d.proto_scope != 0) p->scope = d.proto_scope;
             ok = parse_type_id(p, DeclCtx::TypeOnly);
             p->scope = saved_scope;
-        } else if (at_kw(p, Kw::requires_)) {
+        } else if (at_kw(p, Kw::requires_) && parenthesized) {
             // (It may name the parameters, "[](auto& a) requires requires { a.f(); } {...}".)
             u32 saved_scope = p->scope;
             if (d.proto_scope != 0) p->scope = d.proto_scope;

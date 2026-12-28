@@ -1,0 +1,7 @@
+struct FPoint { int x; int y; };
+struct FOwner { FOwner(); ~FOwner(); int n; };
+FOwner::FOwner() : n(6) {}
+FOwner::~FOwner() {}
+int GLimit = 7, GStep = 1, GOf = 40;
+FPoint GPoint = {4, 5};
+FOwner GOwner;

@@ -3131,7 +3131,7 @@ bool variable_is_extern(Sema* s, u32 var) {
     }
     // ("__declspec(dllimport) int n;" declares, as cl has it: the variable is the DLL's.)
     const Decl& named = p->decls.data[var];
-    if (named.init == 0 && p->scopes.data[named.scope].kind == ScopeKind::Namespace && sema_declspec(s, var, str_lit("dllimport"))) return true;
+    if (named.init == 0 && p->scopes.data[named.scope].kind != ScopeKind::Class && sema_declspec(s, var, str_lit("dllimport"))) return true;
     return false;
 }
 

@@ -57,6 +57,7 @@ FIRST_TYPE = 0x1000
 LF_VTSHAPE, LF_POINTER, LF_STRUCTURE, LF_BUILDINFO, LF_STRING_ID = 0x000A, 0x1002, 0x1505, 0x1603, 0x1605
 FRAME_REGISTERS = 0xF << 14
 HAS_FRAME_POINTER = 1
+NO_INLINE = 0x40  # (compare_objects.py gives a coroutine "noinline" on LLVM's side)
 
 
 class Function:
@@ -515,7 +516,7 @@ def compare(ours, theirs, text=""):
         a, b = ours.functions[symbol], theirs.functions[symbol]
         split = coroutine(symbol, theirs.functions)
         for what, x, y in (("kind", a.kind, b.kind), ("name", a.name, b.name), ("section", split or a.section, split or b.section),
-                           ("flags", a.flags & ~HAS_FRAME_POINTER, b.flags & ~HAS_FRAME_POINTER),
+                           ("flags", a.flags & ~HAS_FRAME_POINTER, b.flags & ~(HAS_FRAME_POINTER | (NO_INLINE if split else 0))),
                            ("frame", (a.frame or 0) & ~FRAME_REGISTERS, (b.frame or 0) & ~FRAME_REGISTERS),
                            # (Without a prologue it may start on its first statement's line.)
                            ("first line", a.lines[:1], b.lines[:1] if (a.frame or 0) & FRAME_REGISTERS else a.lines[:1])):

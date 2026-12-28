@@ -1037,7 +1037,9 @@ static void note_extra_qualification(Parser* p, u32 qualifier, u32 name_tok) {
     for (u32 i = 0; i < p->extra_qualified_count; ++i) {
         if (p->extra_qualified[i] == name_tok) return;
     }
-    if (p->extra_qualified_count < 64) p->extra_qualified[p->extra_qualified_count++] = name_tok;
+    if (p->extra_qualified_count >= 64) return;
+    if (kind == ScopeKind::Namespace) p->extra_qualified_in_namespace |= u64{1} << p->extra_qualified_count;
+    p->extra_qualified[p->extra_qualified_count++] = name_tok;
 }
 
 // In C a struct, union or enum declared inside a struct, and an enumerator, belong to the scope

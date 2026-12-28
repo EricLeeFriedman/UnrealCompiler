@@ -1174,9 +1174,9 @@ bool first_object(Sema* s, Entity cls, u32* def, u32* env, bool* polymorphic);
 bool class_deletes_without_virtual_destructor(Sema* s, u32 decl, u32 inst);
 // Whether the class has a vtable; false where that cannot be told.
 bool class_is_dynamic(Sema* s, u32 decl, u32 inst);
-// Whether function `method` of class definition `cls` hides a virtual function of a base: one of its name that no function of
-// the class overrides. False where that cannot be told.
-bool hides_virtual(Sema* s, u32 cls, u32 method);
+// The virtual function of a base that function `method` of class definition `cls` hides: one of its name that no function of
+// the class overrides. 0 where there is none, or that cannot be told.
+u32 hides_virtual(Sema* s, u32 cls, u32 method);
 
 // A range-based for, "for (T x : r) body", as the statements it stands for:
 //   auto&& range = r; auto it = begin; auto end = end;

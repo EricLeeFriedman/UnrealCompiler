@@ -16836,6 +16836,63 @@ static void report_designator_order(Sema* s, const RecordLayout& layout, u32 fir
 
 static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 depth);
 
+// C's "{ .b = 1 }" of a member the struct does not have, and "{ [5] = 1 }" outside the array.
+static void check_c_designator(Sema* s, Typer* t, QualType type, u32 item, u32 depth);
+
+static void check_c_designators(Sema* s, Typer* t, QualType type, u32 list, u32 depth) {
+    const Parser* p = s->p;
+    if (type == 0 || depth > 16 || is_unresolved(s, type)) return;
+    const Type c = canonical_type(s, type);
+    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {
+        if (p->nodes.data[item].kind == NodeKind::Designator) check_c_designator(s, t, type, item, depth);
+        else if (p->nodes.data[item].kind == NodeKind::InitList && c.kind == TypeKind::Array) check_c_designators(s, t, c.a, item, depth + 1);
+    }
+}
+
+static void check_c_designator(Sema* s, Typer* t, QualType type, u32 item, u32 depth) {
+    const Parser* p = s->p;
+    if (type == 0 || depth > 16 || is_unresolved(s, type)) return;
+    const Type c = canonical_type(s, type);
+    const Node& n = p->nodes.data[item];
+    QualType part = 0;
+    u32 value = n.last;
+    if (tok_at(s, n.tok).kind == Tok::Identifier) {
+        if (c.kind != TypeKind::Record || c.a == 0 || p->decls.data[c.a].first_child == 0) return;
+        const u32 name = tok_at(s, n.tok).ident;
+        for (u32 field = p->decls.data[c.a].first_child; field != 0; field = p->decls.data[field].next) {
+            if (p->decls.data[field].kind != DeclKind::Field || !holds_name(s, field, name, 0)) continue;
+            // (One of a member without a name is not gone into.)
+            if (p->decls.data[field].name != name) return;
+            part = decl_type(s, field, 0);
+            break;
+        }
+        if (part == 0) {
+            // (What a member without a name holds is not always found: with one, only a name that no struct has is certain.)
+            bool unnamed = false;
+            for (u32 field = p->decls.data[c.a].first_child; field != 0; field = p->decls.data[field].next) unnamed = unnamed || p->decls.data[field].name == 0;
+            for (u32 other = 1; unnamed && other < p->decls.count; ++other) {
+                if (p->decls.data[other].name == name && p->decls.data[other].kind == DeclKind::Field) return;
+            }
+            return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
+        }
+    } else if (tok_is(s, n.tok, Tok::LSquare)) {
+        // (A range "[1 ... 3]" has a third child, and is let be.)
+        if (c.kind != TypeKind::Array || n.first == 0 || n.first == n.last || p->nodes.data[n.first].next != n.last) return;
+        Value v = {};
+        Why why = Why::None;
+        if (number_expression(s, n.first) && eval_number_node(s, n.first, t->env, &v, &why) && v.object == 0) {
+            const bool sized = !(c.flags & (kTypeVariable | kTypeIncomplete));
+            if ((!v.is_unsigned && value_signed(v) < 0) || (sized && c.b != 0 && v.bits >= c.b)) return sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::ArrayIndexPast);
+        }
+        part = c.a;
+    } else {
+        return;
+    }
+    if (value == 0) return;
+    if (p->nodes.data[value].kind == NodeKind::InitList) check_c_designators(s, t, part, value, depth + 1);
+    else if (p->nodes.data[value].kind == NodeKind::Designator) check_c_designator(s, t, part, value, depth + 1);
+}
+
 // "int& r = {5};", "Agg& r = {1, 2};": a reference to what is not const is bound to the one object in the braces, of its class or of one
 // derived from it. Of anything else they make a temporary, which it cannot be bound to ([dcl.init.list]/3.10).
 static void report_list_for_reference(Typer* t, QualType referred, u32 list) {
@@ -17653,7 +17710,8 @@ static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32
 // what it is for, or a conversion that narrows ([dcl.init.list]).
 static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 depth) {
     const Parser* p = s->p;
-    if (list == 0 || depth > 16 || p->nodes.data[list].kind != NodeKind::InitList || p->lang_c || t->in_template || t->judging || s->unevaluated != 0) return;
+    if (list == 0 || depth > 16 || p->nodes.data[list].kind != NodeKind::InitList || t->in_template || t->judging || s->unevaluated != 0) return;
+    if (p->lang_c) return check_c_designators(s, t, type, list, depth);
     const u32 first = p->nodes.data[list].first;
     type = made_for(s, type);
     if (first == 0) {
@@ -20201,6 +20259,8 @@ static bool reference_is_told_of(Sema* s, u32 decl, u32 inst) {
     Typer typer = {};
     if (inst == 0) body_begin_variable(s, &typer, decl);
     else body_begin_variable_inst(s, &typer, decl, inst);
+    // (What a "using namespace" of a block around it brings in is not found from here: no error for that.)
+    for (u32 up = p->decls.data[decl].parent; up != 0 && !typer.judging; up = p->decls.data[up].parent) typer.judging = block_directives_open(s, up, p->decls.data[decl].tok);
     const Expr e = body_expr(&typer, init);
     if (e.type == 0 || is_unresolved(s, e.type)) return false;
     if (e.category != kPrvalue || canonical_type(s, e.type).kind != TypeKind::Record) return true;
@@ -39275,6 +39335,47 @@ static u32 c_reads_or_calls(Sema* s, u32 node, u32 depth) {
     }
 }
 
+// "int a[-1];" in C.
+static void check_c_negative_bound(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    if (!tok_is(s, p->decls.data[decl].tok + 1, Tok::LSquare)) return;
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0) return;
+    const Type c = canonical_type(s, type);
+    const u32* bound = c.kind == TypeKind::Unresolved && c.b != 0 && tok_is(s, c.b, Tok::LSquare) ? p->bounds.find(c.b) : nullptr;
+    Value v = {};
+    Why why = Why::None;
+    if (bound != nullptr && number_expression(s, *bound) && eval_number_node(s, *bound, Env{0, decl}, &v, &why) && v.object == 0 && !v.is_unsigned && value_signed(v) < 0) {
+        sema_report(s, c.b, DiagSeverity::Error, DiagCode::NegativeArraySize);
+    }
+}
+
+// What C does not let be declared: a member function, an array of functions, a block's "extern" with a value, and a
+// "static" object declared again without it.
+static void check_c_declaration(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!p->lang_c || d.name == 0) return;
+    const ScopeKind home = p->scopes.data[d.scope].kind;
+    if (d.kind == DeclKind::Function && home == ScopeKind::Class) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CMemberFunction);
+    if (d.kind != DeclKind::Var && d.kind != DeclKind::Field) return;
+    if (tok_is(s, d.tok + 1, Tok::LSquare)) {
+        QualType type = decl_type(s, decl, 0);
+        while (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
+        if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CArrayOfFunctions);
+    }
+    if (d.kind != DeclKind::Var) return;
+    if (home != ScopeKind::Namespace) {
+        if (d.init != 0 && has_specifier(s, decl, Kw::extern_)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CBlockExternInitialized);
+        return;
+    }
+    if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_)) return;
+    for (u32 one = d.prev_named, steps = 0; one != 0 && steps < 64; one = p->decls.data[one].prev_named, ++steps) {
+        const Decl& o = p->decls.data[one];
+        if (o.scope == d.scope && o.kind == DeclKind::Var && has_specifier(s, one, Kw::static_)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CNotStaticAfterStatic);
+    }
+}
+
 // Of a variable of C that lives as long as the program: its initializer is a constant, and at file scope it is defined once
 // and its array bound is a constant that is not negative.
 static void check_c_static_variable(Sema* s, u32 decl) {
@@ -39282,7 +39383,10 @@ static void check_c_static_variable(Sema* s, u32 decl) {
     const Decl& d = p->decls.data[decl];
     if (!p->lang_c || d.kind != DeclKind::Var) return;
     const bool file = p->scopes.data[d.scope].kind == ScopeKind::Namespace;
-    if (!file && !has_specifier(s, decl, Kw::static_)) return;
+    if (!file && !has_specifier(s, decl, Kw::static_)) {
+        check_c_negative_bound(s, decl);
+        return;
+    }
     if (const u32 found = d.init != 0 ? c_reads_or_calls(s, d.init, 0) : 0) sema_report(s, p->nodes.data[found].tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
     if (!file) return;
     if (d.init != 0) {
@@ -39300,12 +39404,7 @@ static void check_c_static_variable(Sema* s, u32 decl) {
     if (type == 0) return;
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array && (c.flags & kTypeVariable) && c_reads_or_calls(s, c.b, 0)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
-    const u32* bound = c.kind == TypeKind::Unresolved && c.b != 0 && tok_is(s, c.b, Tok::LSquare) ? p->bounds.find(c.b) : nullptr;
-    Value v = {};
-    Why why = Why::None;
-    if (bound != nullptr && number_expression(s, *bound) && eval_number_node(s, *bound, Env{0, decl}, &v, &why) && v.object == 0 && !v.is_unsigned && value_signed(v) < 0) {
-        sema_report(s, c.b, DiagSeverity::Error, DiagCode::NegativeArraySize);
-    }
+    check_c_negative_bound(s, decl);
 }
 
 // The bound of an array that may not have a variable length (at namespace or class scope, or of static storage) and an enumerator's
@@ -40732,6 +40831,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_constant_operands(s, decl);
     for (u32 decl : checked.decls) check_consteval_initializer(s, decl);
     for (u32 decl : checked.decls) check_c_static_variable(s, decl);
+    for (u32 decl : checked.decls) check_c_declaration(s, decl);
     for (u32 decl : checked.decls) check_unknown_type(s, decl);
     for (u32 decl : checked.decls) check_written_types_in_scope(s, decl);
     for (u32 decl : checked.decls) check_union_initializers(s, decl);

@@ -1169,6 +1169,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::CastNotAllowed: return "this cast is not allowed between these types";
         case DiagCode::UndeclaredIdentifier: return "a name that is not declared";
         case DiagCode::UnknownTypeName: return "a type name that is not declared";
+        case DiagCode::CMemberFunction: return "C has no member functions";
+        case DiagCode::CArrayOfFunctions: return "there is no array of functions";
+        case DiagCode::CBlockExternInitialized: return "a block's \"extern\" declaration cannot have a value";
+        case DiagCode::CNotStaticAfterStatic: return "an object declared \"static\" is declared again without it";
         case DiagCode::NoLiteralOperator: return "no literal operator with this suffix can take this literal";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";

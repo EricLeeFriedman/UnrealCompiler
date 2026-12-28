@@ -30197,7 +30197,7 @@ static QualType defaulted_ordering(Sema* s, u32 fn, u32 inst) {
     return std_ordering(s, category == 2 ? str_lit("partial_ordering") : category == 1 ? str_lit("weak_ordering") : str_lit("strong_ordering"));
 }
 
-// Whether no other function or template of its name is declared beside function `fn`, or the template it is of.
+// Whether function `fn` is written with a "requires" before its body.
 static bool written_constrained(Sema* s, u32 fn) {
     const Parser* p = s->p;
     const DeclSyntax* sx = syntax_or_null(s, fn);
@@ -30207,6 +30207,7 @@ static bool written_constrained(Sema* s, u32 fn) {
     return false;
 }
 
+// Whether no other function or template of its name is declared beside function `fn`, or the template it is of.
 static bool alone_of_its_name(Sema* s, u32 fn) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
@@ -30222,9 +30223,7 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
     // Kept, beside what lambdas return: worked out once, and 0 while it is being worked out
     // (a function that calls itself before its first return).
     u64 key = hash_u64((u64{inst} << 32) | fn) ^ 0xD1B54A32D192ED03ull;
-    if (const QualType* known = s->closure_results.find(key)) {
-        return *known;
-    }
+    if (const QualType* known = s->closure_results.find(key)) return *known;
     // (The same function in an instance with the same arguments, being worked out further out:
     // "const auto& Get() const& { return const_cast<T&>(*this).Get<N>(); }", whose call
     // deduction looks at again. Not known here, and not kept.)

@@ -1854,7 +1854,7 @@ bool function_name_place(Typer* t, u32* owner, Str* prefix, u32* owner_inst) {
     if (!is_virtual) {
         // (Or virtual without saying so: it overrides a virtual function of a base.)
         bool unknown = false;
-        is_virtual = (function_facts(s, declared, 0, &unknown) & kFactVirtual) != 0;
+        is_virtual = (function_facts(s, declared, *owner_inst, &unknown) & kFactVirtual) != 0;  // (of the instance, whose bases may be its arguments)
         if (!is_virtual && unknown) return false;
     }
     if (is_virtual) *prefix = str_lit("virtual ");
@@ -32048,12 +32048,8 @@ static u32 written_parameters(Sema* s, QualType whole, const Type& of) {
 // A type beside a local class's member, as clang prints it. With `tagged`, as __FUNCTION__ has a parameter of an enclosing
 // template's function that is written as the template's parameter: "struct S *".
 static bool put_local_type(Sema* s, QualType t, bool named, bool tagged, Arena* arena) {
-    if (tagged) {
-        const u64 from = arena->pos;
-        return cl_type_text(s, t, arena).len != 0 && arena->pos != from;
-    }
     char printed[512];  // plain-data-ok: filled up to `len`
-    const u32 len = (named ? sema_print_converted_to : sema_print_type_cxx)(s, t, printed, sizeof(printed));
+    const u32 len = (tagged ? sema_print_type_tagged : named ? sema_print_converted_to : sema_print_type_cxx)(s, t, printed, sizeof(printed));
     if (len == 0 || len >= sizeof(printed)) return false;
     for (u32 c = 0; c < len; ++c) {
         if (printed[c] == '?' || printed[c] == '`') return false;
@@ -32169,7 +32165,7 @@ static bool put_local_scopes(Sema* s, u32 fn, u32 inst, FunctionText style, Aren
         if (owner == 0 || depth == 32) return false;
         chain[depth++] = owner;
         // (A class template's instance is printed with the scopes around it.)
-        if (kind == ScopeKind::Class && inst != 0 && (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) && inst_of_pattern(s, owner, inst) != 0) break;
+        if (kind == ScopeKind::Class && (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) && inst_of_pattern(s, owner, inst) != 0) break;
     }
     for (u32 i = depth; i-- > 0;) {
         const Decl& d = p->decls.data[chain[i]];
@@ -32182,17 +32178,21 @@ static bool put_local_scopes(Sema* s, u32 fn, u32 inst, FunctionText style, Aren
         if (d.kind == DeclKind::Namespace) {
             put_text(arena, d.name == 0 || d.name == kNameAnonNamespace ? str_lit("(anonymous namespace)") : ident_text(s, d.name));
         } else {
-            const u32 spec = inst != 0 && (d.flags & (kDeclTemplated | kDeclSpecialization)) ? inst_of_pattern(s, chain[i], inst) : 0;
+            const u32 spec = (d.flags & (kDeclTemplated | kDeclSpecialization)) ? inst_of_pattern(s, chain[i], inst) : 0;
             const u32 tmpl = spec != 0 ? s->insts.data[spec].tmpl : 0;
             if (tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate) {
+                const u32 named = p->decls.data[tmpl].target != 0 ? p->decls.data[tmpl].target : chain[i];
+                const u64 from = arena->pos;
+                s->printing_function_class = true;
+                const bool good = put_local_type(s, type_record(s, tag_key(s, named), spec), false, style == FunctionText::Name, arena);
+                s->printing_function_class = false;
+                if (!good) return false;
+                // (__FUNCTION__ has the arguments' "struct" and not the class's own.)
                 if (style == FunctionText::Name) {
-                    if (cl_class_text(s, spec, arena).len == 0) return false;
-                } else {
-                    const u32 named = (d.flags & kDeclSpecialization) && p->decls.data[tmpl].target != 0 ? p->decls.data[tmpl].target : chain[i];
-                    s->printing_function_class = true;
-                    const bool good = put_local_type(s, type_record(s, tag_key(s, named), spec), false, false, arena);
-                    s->printing_function_class = false;
-                    if (!good) return false;
+                    u64 skip = 0;
+                    while (from + skip < arena->pos && arena->base[from + skip] != ' ') ++skip;
+                    std::memmove(arena->base + from, arena->base + from + skip + 1, arena->pos - from - skip - 1);
+                    arena->pos -= skip + 1;
                 }
             } else {
                 if (d.name == 0 || d.name >= kNameSpecial) return false;
@@ -32204,12 +32204,33 @@ static bool put_local_scopes(Sema* s, u32 fn, u32 inst, FunctionText style, Aren
     return true;
 }
 
+// Whether clang says "virtual" of member function `fn`, declared in its class as `declared`: it is so, saying it or
+// overriding what is. In a class template's instance that is asked of the instance, whose bases may be its arguments.
+static bool says_virtual(Sema* s, u32 fn, u32 declared, u32 inst) {
+    const Parser* p = s->p;
+    if (has_specifier(s, declared, Kw::virtual_)) return true;
+    const Decl& d = p->decls.data[fn];
+    if (d.name == kNameConstructor || has_specifier(s, declared, Kw::static_) || allocation_function_name(d.name).len != 0) return false;
+    const DeclSyntax* sx = syntax_or_null(s, declared);
+    if (sx != nullptr && (sx->extra & (kSyntaxVirtual | kSyntaxOverride | kSyntaxFinal))) return true;
+    // (Defined outside its class, the function's parent is not the class. A class that is no template itself, local or
+    // nested in one, is asked of the instance around it.)
+    const u32 cls = p->scopes.data[d.scope].owner;
+    u32 of = inst != 0 ? inst_of_pattern(s, cls, inst) : 0;
+    if (inst != 0 && of == 0) {
+        if (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) return false;
+        of = s->insts.data[inst].pattern == fn ? s->insts.data[inst].parent : inst;
+    }
+    bool unknown = false;
+    return (function_facts(s, declared, of, &unknown) & kFactVirtual) != 0;
+}
+
 // The return type, "static", parameters and so on around the name, as clang has them: a template's function has its own as
 // written ("T"), with its class templates' arguments after, "[T = S]".
 Str local_member_function_text(Sema* s, u32 fn, u32 inst, FunctionText style, Arena* arena) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
-    if (d.kind != DeclKind::Function || d.name == 0 || (d.flags & (kDeclSpecialization | kDeclLambda))) return Str{};
+    if (d.kind != DeclKind::Function || d.name == 0 || (d.flags & kDeclLambda) || ((d.flags & kDeclSpecialization) && style != FunctionText::Name)) return Str{};
     const bool structor = d.name == kNameConstructor || d.name == kNameDestructor;
     const bool conversion = d.name == kNameConversion;
     const QualType type = inst != 0 ? decl_type_written(s, fn) : decl_type(s, fn, 0);
@@ -32220,7 +32241,8 @@ Str local_member_function_text(Sema* s, u32 fn, u32 inst, FunctionText style, Ar
         if (type_of(s, type).kind == TypeKind::Function) ft.a = type_of(s, type).a;
     }
     if (ft.kind != TypeKind::Function || (ft.flags & kTypeVolatile)) return Str{};
-    const u32 declared = member_declaration(s, fn, inst);
+    const bool member = d.scope > 1 && p->scopes.data[d.scope].kind == ScopeKind::Class;
+    const u32 declared = member ? member_declaration(s, fn, inst) : fn;
     if (declared == 0) return Str{};
     // (A result written "auto" is named as written: not here.)
     if (inst == 0 && style != FunctionText::Name && !structor && !conversion) {
@@ -32231,8 +32253,10 @@ Str local_member_function_text(Sema* s, u32 fn, u32 inst, FunctionText style, Ar
     const u64 start = arena->pos;
     auto put = [&](Str text) { put_text(arena, text); };
     auto put_type = [&](QualType t) { return put_local_type(s, t, false, false, arena); };
-    if (has_specifier(s, declared, Kw::static_) || allocation_function_name(d.name).len != 0) put(str_lit("static "));
-    if (has_specifier(s, declared, Kw::virtual_)) put(str_lit("virtual "));
+    const bool is_static = member && (has_specifier(s, declared, Kw::static_) || allocation_function_name(d.name).len != 0);
+    const bool is_virtual = member && !is_static && says_virtual(s, fn, declared, inst);
+    if (is_static) put(str_lit("static "));
+    if (is_virtual) put(str_lit("virtual "));
     bool ok = true;
     if (style != FunctionText::Name) {
         bool other = false;
@@ -32377,7 +32401,7 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
     u32 declared = member ? member_declaration(s, fn, 0) : fn;
     if (declared == 0) return Str{};
     if (member && (has_specifier(s, declared, Kw::static_) || allocation.len != 0)) put(str_lit("static "));
-    if (member && has_specifier(s, declared, Kw::virtual_)) put(str_lit("virtual "));
+    if (member && says_virtual(s, fn, declared, 0)) put(str_lit("virtual "));
     // (A conversion function's result is what it converts to, which its type does not have.)
     const bool conversion = d.name == kNameConversion;
     bool other = false;
@@ -32800,7 +32824,7 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature
         if (p->scopes.data[sc].kind == ScopeKind::Function || p->scopes.data[sc].kind == ScopeKind::Block) return Str{};
     }
     if (member && has_specifier(s, declared, Kw::static_)) put(str_lit("static "));
-    if (member && has_specifier(s, declared, Kw::virtual_)) put(str_lit("virtual "));
+    if (member && says_virtual(s, fn, declared, inst)) put(str_lit("virtual "));
     // The result type, with what is written after the name: "int (*f(char) [T = int])(int)".
     char after[256];  // plain-data-ok: filled up to `after_len`
     u32 after_len = 0;

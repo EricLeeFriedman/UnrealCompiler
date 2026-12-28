@@ -1,5 +1,0 @@
-// cl.exe's spellings differ from clang's, so run() only asks that there is one; the strings
-// themselves are in the module beside this case.
-namespace { struct C { int m() { return !__FUNCTION__[0]; } }; int Test() { return !__FUNCTION__[0] * 10 + !__func__[0]; } namespace In { int T2() { return !__FUNCTION__[0]; } } }
-namespace N { namespace { int T3() { return !__FUNCTION__[0]; } } }
-int run() { C c; return Test() + c.m() * 1000 + In::T2() * 10000 + N::T3(); }

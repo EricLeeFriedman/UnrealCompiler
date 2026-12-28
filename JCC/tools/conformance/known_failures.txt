@@ -3,8 +3,13 @@
 binding             u[02] gives .*\b70\d\.                                 # "static auto [x] = ...": get() called at run time where clang has a constant
 constdata           a call of a function with no mangled name yet        # a class template argument with a null function pointer
 constdata           a call of a function template whose arguments are not deduced  # ... with a function pointer made from a lambda
+constdata           touching a null pointer                                # last elements of a constant array of a class with a virtual function get no vtable pointer
+constdata           object parameter whose value is not known             # a class template argument with a class array in it
 conv                fits these arguments equally well                    # f({1, 2}) of classes that inherit one constructor from a list
+conv                a call no candidate is the best for by the rules followed  # which overload
 coro                clang refuses our module: .*exit code 139            # LLVM's optimizer crashes on a valid module (correlated-propagation)
 ctad                .                                                    # deducing class template arguments
+life2               u[02] gives                                          # static const T& r = (temporary) ? a : b: the temporary is not destroyed
 overset             .                                                    # overload sets as arguments: several rare ones
 template_template   u[02] gives                                          # template template parameters: another overload chosen
+template_template   a call no candidate is the best for by the rules followed  # which overload

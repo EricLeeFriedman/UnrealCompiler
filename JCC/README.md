@@ -117,7 +117,8 @@ the machine code of every build back to LLVM ([docs/self-host.md](docs/self-host
 
 ## What is tested
 
-- **C and C++:** the GCC torture tests, llvm-test-suite, clang's own tests, and the MSVC STL's tests built and run on Windows.
+- **C and C++:** GCC's tests, llvm-test-suite, clang's own tests, libc++'s, and the MSVC STL's tests built and run on Windows.
+  Every night, random C++ programs are also compiled and run beside clang.
   [docs/conformance.md](docs/conformance.md) has the results of each suite.
 - **CMake builds:** random build files and random edits, run with Ninja and with `jcc-ninja`, comparing the commands that ran and the
   files they left.

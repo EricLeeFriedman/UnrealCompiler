@@ -18,7 +18,8 @@ until the time is up; with --seconds 0 it does one round. `check` compares the c
 
 A case fails when we report an error, crash, leave a function not generated, write a module clang's back end refuses, or
 make a program that behaves differently at -O0 or -O2. One clang refuses, or whose own two builds differ from each
-other, is not counted. A failing case is written to --out as <generator>-<seed>-<name>.txt, which `check` takes.
+other, is not counted. A failing case is written to --out as <generator>-<seed>-<name>.txt, which `check` takes. To make one from the log of the
+nightly run again: `run --seed <seed> --count 40 <generator>`.
 Exits 1 if any case failed, or if a generator failed or gave no case that counts. known_failures.txt lists failures that
 are being worked on (a generator and a regular expression for the reason): `run` counts those apart and does not print
 them, and names the lines that matched nothing. --all ignores the list.
@@ -47,8 +48,9 @@ CXX = [TARGET, "-std=c++20", "-mavx2", "-fexceptions", "-fcxx-exceptions", "-fsi
 MAIN = '\nextern "C" int printf(const char*, ...);\nint main() { int r = run(); printf("\\nrun() gave %d\\n", r); return 0; }\n'
 TIMEOUT = 60
 
-# Exit codes of a program that broke (SIGILL, SIGBUS, SIGFPE, SIGSEGV). One that calls abort or terminate is a result.
-CRASHES = (-4, -7, -8, -11)
+# Exit codes of a program that broke (SIGILL, SIGBUS, SIGFPE, SIGSEGV), and of jcc-objrun when it cannot load one
+# (OBJRUN_REFUSED). One that calls abort or terminate is a result.
+CRASHES = (-4, -7, -8, -11, 120)
 
 # Which file's object comes from whom ("c" clang, "u" ours) and at which optimization level.
 ONE_FILE = [("u0",), ("u2",)]

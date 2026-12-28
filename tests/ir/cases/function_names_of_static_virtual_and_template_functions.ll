@@ -82,28 +82,25 @@ L0:
   %t27 = call i32 @"?length@@YAHPEBD@Z"(ptr %t26)
   %t28 = mul nsw i32 %t27, 13
   %t29 = add nsw i32 %t25, %t28
-  %t30 = load ptr, ptr %v62, align 8
-  %t31 = getelementptr inbounds ptr, ptr %t30, i64 0
-  %t32 = load ptr, ptr %t31, align 8
-  %t33 = call ptr %t32(ptr %v62)
-  %t34 = call i32 @"?length@@YAHPEBD@Z"(ptr %t33)
-  %t35 = mul nsw i32 %t34, 17
-  %t36 = add nsw i32 %t29, %t35
+  %t30 = call ptr @"?who@Implicit@N@@UEAAPEBDXZ"(ptr %v62)
+  %t31 = call i32 @"?length@@YAHPEBD@Z"(ptr %t30)
+  %t32 = mul nsw i32 %t31, 17
+  %t33 = add nsw i32 %t29, %t32
   store i32 1, ptr %m0, align 4
-  %t37 = call ptr @"??$named@H@@YAPEBDAEBH@Z"(ptr %m0)
-  %t38 = call i32 @"?length@@YAHPEBD@Z"(ptr %t37)
-  %t39 = mul nsw i32 %t38, 19
-  %t40 = add nsw i32 %t36, %t39
+  %t34 = call ptr @"??$named@H@@YAPEBDAEBH@Z"(ptr %m0)
+  %t35 = call i32 @"?length@@YAHPEBD@Z"(ptr %t34)
+  %t36 = mul nsw i32 %t35, 19
+  %t37 = add nsw i32 %t33, %t36
   store i32 2, ptr %m1, align 4
-  %t41 = call i32 @"??$logged@H@@YAHAEBH@Z"(ptr %m1)
-  %t42 = mul nsw i32 %t41, 23
+  %t38 = call i32 @"??$logged@H@@YAHAEBH@Z"(ptr %m1)
+  %t39 = mul nsw i32 %t38, 23
+  %t40 = add nsw i32 %t37, %t39
+  %t41 = call i32 @"?converted@@YAHXZ"()
+  %t42 = mul nsw i32 %t41, 29
   %t43 = add nsw i32 %t40, %t42
-  %t44 = call i32 @"?converted@@YAHXZ"()
-  %t45 = mul nsw i32 %t44, 29
-  %t46 = add nsw i32 %t43, %t45
   call void @"??1Base@N@@UEAA@XZ"(ptr %v62)
   call void @"??1Base@N@@UEAA@XZ"(ptr %v61)
-  ret i32 %t46
+  ret i32 %t43
 }
 
 define linkonce_odr dso_local ptr @"??2Conv@v1@@SAPEAX_K@Z"(i64 %a0) comdat {
@@ -189,11 +186,20 @@ L0:
 
 $"??$tmpl@N@S@N@@SAPEBDN@Z" = comdat any
 
+define linkonce_odr dso_local ptr @"?who@Implicit@N@@UEAAPEBDXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret ptr @.str.8
+}
+
+$"?who@Implicit@N@@UEAAPEBDXZ" = comdat any
+
 define linkonce_odr dso_local ptr @"??$named@H@@YAPEBDAEBH@Z"(ptr %a0) comdat {
 L0:
   %v51 = alloca ptr, align 8
   store ptr %a0, ptr %v51, align 8
-  ret ptr @.str.8
+  ret ptr @.str.9
 }
 
 $"??$named@H@@YAPEBDAEBH@Z" = comdat any
@@ -204,7 +210,7 @@ L0:
   store ptr %a0, ptr %v55, align 8
   %t0 = load ptr, ptr %v55, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = call i32 @"??$take@H@@YAHPEBDH@Z"(ptr @.str.9, i32 %t1)
+  %t2 = call i32 @"??$take@H@@YAHPEBDH@Z"(ptr @.str.10, i32 %t1)
   %t3 = trunc i64 7 to i32
   %t4 = add nsw i32 %t2, %t3
   ret i32 %t4
@@ -300,7 +306,7 @@ define linkonce_odr dso_local ptr @"?who@Base@N@@UEAAPEBDXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.10
+  ret ptr @.str.11
 }
 
 $"?who@Base@N@@UEAAPEBDXZ" = comdat any
@@ -309,19 +315,10 @@ define linkonce_odr dso_local ptr @"?who@S@N@@UEAAPEBDXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.11
-}
-
-$"?who@S@N@@UEAAPEBDXZ" = comdat any
-
-define linkonce_odr dso_local ptr @"?who@Implicit@N@@UEAAPEBDXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
   ret ptr @.str.12
 }
 
-$"?who@Implicit@N@@UEAAPEBDXZ" = comdat any
+$"?who@S@N@@UEAAPEBDXZ" = comdat any
 
 declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
@@ -341,15 +338,15 @@ declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
 @.str.7 = private unnamed_addr constant [11 x i8] c"N::S::tmpl\00", align 1
 
-@.str.8 = private unnamed_addr constant [6 x i8] c"named\00", align 1
+@.str.8 = private unnamed_addr constant [17 x i8] c"N::Implicit::who\00", align 1
 
-@.str.9 = private unnamed_addr constant [7 x i8] c"logged\00", align 1
+@.str.9 = private unnamed_addr constant [6 x i8] c"named\00", align 1
 
-@.str.10 = private unnamed_addr constant [13 x i8] c"N::Base::who\00", align 1
+@.str.10 = private unnamed_addr constant [7 x i8] c"logged\00", align 1
 
-@.str.11 = private unnamed_addr constant [10 x i8] c"N::S::who\00", align 1
+@.str.11 = private unnamed_addr constant [13 x i8] c"N::Base::who\00", align 1
 
-@.str.12 = private unnamed_addr constant [17 x i8] c"N::Implicit::who\00", align 1
+@.str.12 = private unnamed_addr constant [10 x i8] c"N::S::who\00", align 1
 
 $"?c@?1???2Conv@v1@@SAPEAX_K@Z@4U12@A" = comdat any
 

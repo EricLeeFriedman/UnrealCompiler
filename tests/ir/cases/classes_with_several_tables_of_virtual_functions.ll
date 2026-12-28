@@ -100,26 +100,32 @@ L2:
   %t49 = select i1 %t47, ptr null, ptr %t48
   %t50 = call i32 @"?through_b@@YAHPEAUB@@@Z"(ptr %t49)
   %t51 = mul nsw i32 %t50, 10000
-  %t52 = load ptr, ptr %v40, align 8
-  %t53 = getelementptr inbounds ptr, ptr %t52, i64 1
-  %t54 = load ptr, ptr %t53, align 8
-  %t55 = call i32 %t54(ptr %v40)
-  %t56 = mul nsw i32 %t55, 1000000
-  %t57 = add nsw i32 %t51, %t56
-  %t58 = getelementptr inbounds i8, ptr %v40, i64 16
-  %t59 = call i32 @"?fb@C@@UEAAHXZ"(ptr %t58)
-  %t60 = mul nsw i32 %t59, 10000000
-  %t61 = add nsw i32 %t57, %t60
-  %t62 = load i32, ptr %v39, align 4
-  %t63 = add nsw i32 %t62, %t61
-  store i32 %t63, ptr %v39, align 4
-  %t64 = load i32, ptr %v39, align 4
-  %t65 = load i32, ptr @"?g_dead@@3HA", align 4
-  %t66 = mul nsw i32 %t65, 100000000
-  %t67 = add nsw i32 %t64, %t66
+  %t52 = call i32 @"?fa@D@@UEAAHXZ"(ptr %v40)
+  %t53 = mul nsw i32 %t52, 1000000
+  %t54 = add nsw i32 %t51, %t53
+  %t55 = getelementptr inbounds i8, ptr %v40, i64 16
+  %t56 = call i32 @"?fb@C@@UEAAHXZ"(ptr %t55)
+  %t57 = mul nsw i32 %t56, 10000000
+  %t58 = add nsw i32 %t54, %t57
+  %t59 = load i32, ptr %v39, align 4
+  %t60 = add nsw i32 %t59, %t58
+  store i32 %t60, ptr %v39, align 4
+  %t61 = load i32, ptr %v39, align 4
+  %t62 = load i32, ptr @"?g_dead@@3HA", align 4
+  %t63 = mul nsw i32 %t62, 100000000
+  %t64 = add nsw i32 %t61, %t63
   call void @"??1C@@UEAA@XZ"(ptr %v40)
-  ret i32 %t67
+  ret i32 %t64
 }
+
+define linkonce_odr dso_local i32 @"?fa@D@@UEAAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret i32 9
+}
+
+$"?fa@D@@UEAAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?fb@C@@UEAAHXZ"(ptr %this) comdat {
 L0:
@@ -324,15 +330,6 @@ L0:
 }
 
 $"?fc@C@@UEAAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?fa@D@@UEAAHXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  ret i32 9
-}
-
-$"?fa@D@@UEAAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?g@D@@UEAAHXZ"(ptr %this) comdat {
 L0:

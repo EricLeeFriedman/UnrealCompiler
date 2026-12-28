@@ -26,17 +26,14 @@ L0:
   %t12 = load i32, ptr %t11, align 4
   %t13 = mul i32 %t12, 7
   %t14 = add i32 %t10, %t13
-  %t15 = load ptr, ptr %v97, align 8
-  %t16 = getelementptr inbounds ptr, ptr %t15, i64 1
-  %t17 = load ptr, ptr %t16, align 8
-  %t18 = call i64 %t17(ptr %v97)
-  %t19 = trunc i64 %t18 to i32
-  %t20 = add i32 %t14, %t19
+  %t15 = call i64 @"?size@?$IB@$0IAAAAABM@@@UEBA_KXZ"(ptr %v97)
+  %t16 = trunc i64 %t15 to i32
+  %t17 = add i32 %t14, %t16
   call void @"??1Base@@UEAA@XZ"(ptr %v97)
-  %t21 = getelementptr inbounds i8, ptr %v97, i64 8
+  %t18 = getelementptr inbounds i8, ptr %v97, i64 8
   call void @"??1Base@@UEAA@XZ"(ptr %v96)
-  %t22 = getelementptr inbounds i8, ptr %v96, i64 8
-  ret i32 %t20
+  %t19 = getelementptr inbounds i8, ptr %v96, i64 8
+  ret i32 %t17
 }
 
 define linkonce_odr dso_local ptr @"??0?$Cmd@$0N@@@QEAA@UStr@@I@Z"(ptr %this, i32 %a0, i32 %a1) comdat {
@@ -120,6 +117,19 @@ L0:
 }
 
 $"??0?$Cmd@$0IAAAAABM@@@QEAA@UStr@@@Z" = comdat any
+
+define linkonce_odr dso_local i64 @"?size@?$IB@$0IAAAAABM@@@UEBA_KXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 12
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = zext i32 %t2 to i64
+  ret i64 %t3
+}
+
+$"?size@?$IB@$0IAAAAABM@@@UEBA_KXZ" = comdat any
 
 define linkonce_odr dso_local void @"??1Base@@UEAA@XZ"(ptr %this) comdat {
 L0:
@@ -336,19 +346,6 @@ L0:
 }
 
 $"?size@?$IB@$0N@@@UEBA_KXZ" = comdat any
-
-define linkonce_odr dso_local i64 @"?size@?$IB@$0IAAAAABM@@@UEBA_KXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 12
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = zext i32 %t2 to i64
-  ret i64 %t3
-}
-
-$"?size@?$IB@$0IAAAAABM@@@UEBA_KXZ" = comdat any
 
 declare dso_local void @_purecall()
 

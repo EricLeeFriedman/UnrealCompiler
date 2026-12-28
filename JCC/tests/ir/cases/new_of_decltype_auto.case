@@ -1,0 +1,10 @@
+// "new (p) decltype(auto)(f())" makes what f returns.
+inline void* operator new(unsigned long long, void* p) noexcept { return p; }
+struct A { int v; ~A(){} }; A mk(){ return {5}; } int& rf(int&x){return x;}
+template<class C> struct T1 : C { alignas(8) char d[8]; void go(){ new (d) decltype(auto)(C::operator()()); } int g2(){ return *(new (d) auto(C::operator()())); } };
+int a1(){ alignas(8) char b[8]; new (b) decltype(auto)(mk()); return ((A*)b)->v; }
+int a2(){ int k=3; auto l=[&]{return k==3;}; T1<decltype(l)> t{l}; t.go(); return t.d[0]; }
+int a3(){ int k=3; auto l=[&]{return k==3;}; T1<decltype(l)> t{l};  return t.g2(); }
+int a4(){ int k=3; int* p=new decltype(auto)(k); int r=*p; return r; }
+int a5(){ int k=3; auto l=[&]()->unsigned{return k;}; T1<decltype(l)> t{l}; t.go(); return t.d[0]; }
+int run(){ return a1()+a2()*10+a3()*100+a5()*1000; }

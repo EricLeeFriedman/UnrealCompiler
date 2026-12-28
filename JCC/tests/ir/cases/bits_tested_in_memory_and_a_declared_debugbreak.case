@@ -1,0 +1,30 @@
+// "_bittest", "_interlockedbittestandset" and their kind, and "__debugbreak", where the program declares them itself: instructions, as no
+// library has them.
+extern "C" {
+unsigned char _bittest(const long*, long);
+unsigned char _bittestandset(long*, long);
+unsigned char _bittestandreset(long*, long);
+unsigned char _bittestandcomplement64(long long*, long long);
+unsigned char _interlockedbittestandset(volatile long*, long);
+unsigned char _interlockedbittestandreset(volatile long*, long);
+unsigned char _interlockedbittestandset64(volatile long long*, long long);
+void __debugbreak(void);
+}
+static unsigned words[4] = {1, 2, 0, 0x80000000u};
+static long long wide[2];
+template <class T> bool set(T* p, unsigned bit) { return _interlockedbittestandset(reinterpret_cast<volatile long*>(p), bit) != 0; }
+int run() {
+    int r = 0;
+    const long* p = reinterpret_cast<const long*>(words);
+    for (long bit = 0; bit < 128; bit += 3) r = r * 2 % 100003 + _bittest(p, bit);
+    r = r * 2 + _bittest(p + 3, -63);  // (the bit 1 of words[1])
+    r = r * 2 + set(words, 40);
+    r = r * 2 + set(words, 40);
+    r = r * 2 + _interlockedbittestandreset(reinterpret_cast<volatile long*>(words), 33);
+    r = r * 2 + _bittestandset(reinterpret_cast<long*>(words), 69);
+    r = r * 2 + _bittestandreset(reinterpret_cast<long*>(words), 127);
+    r = r * 2 + _bittestandcomplement64(wide, 77);
+    r = r * 2 + _interlockedbittestandset64(wide, 77);
+    if (r == -1) __debugbreak();
+    return r + static_cast<int>(words[0] + words[1] * 3 + words[2] * 5 + words[3]) + static_cast<int>(wide[1]);
+}

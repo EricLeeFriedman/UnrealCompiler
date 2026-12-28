@@ -1,0 +1,32 @@
+// Two operator templates that take the enumeration on the left or on the right, constrained so that of two
+// enumerations only the first applies (RPCS3's bs_t, the sets of bits of an enumeration).
+template <typename T>
+struct Bits {
+    using Under = __underlying_type(T);
+    Under data;
+    constexpr Bits() : data(0) {}
+    constexpr Bits(T bit) : data(static_cast<Under>(1u << static_cast<Under>(bit))) {}
+    constexpr explicit Bits(int, Under given) : data(given) {}
+    explicit constexpr operator Under() const { return data; }
+    friend constexpr Bits operator+(Bits l, Bits r) { return Bits(0, l.data | r.data); }
+};
+template <typename T>
+concept Listed = __is_enum(T) && requires { T::end_of_list; };
+template <Listed T, typename U>
+    requires(__is_constructible(Bits<T>, U))
+constexpr Bits<T> operator+(T l, const U& r) {
+    return Bits<T>(l) + Bits<T>(r);
+}
+template <typename U, Listed T>
+    requires(__is_constructible(Bits<T>, U) && !__is_enum(U))
+constexpr Bits<T> operator+(const U& l, T r) {
+    return Bits<T>(l) + Bits<T>(r) + Bits<T>(0, 64);
+}
+enum class Flag : unsigned { a, b, c, end_of_list };
+enum class Other : unsigned { x };
+int run() {
+    int r = static_cast<int>(static_cast<unsigned>(Flag::a + Flag::b));
+    r = r * 100 + static_cast<int>(static_cast<unsigned>(Flag::a + Flag::b + Flag::c));
+    r = r * 100 + static_cast<int>(static_cast<unsigned>(Flag::c + Bits<Flag>()));
+    return r * 100 + static_cast<int>(static_cast<unsigned>(Bits<Flag>(Flag::b) + Flag::c));
+}

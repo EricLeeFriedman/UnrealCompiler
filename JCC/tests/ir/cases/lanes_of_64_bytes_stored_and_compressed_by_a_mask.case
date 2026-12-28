@@ -1,0 +1,40 @@
+// The functions of the compiler for AVX-512 that store and pack the lanes a mask has, that look bytes up, and that ask whether two
+// masks have no bit or every bit (RPCS3's upload of an index buffer).
+typedef long long q8 __attribute__((__vector_size__(64)));
+typedef int d16 __attribute__((__vector_size__(64)));
+typedef short w32 __attribute__((__vector_size__(64)));
+typedef char b64 __attribute__((__vector_size__(64)));
+typedef long long q4 __attribute__((__vector_size__(32)));
+typedef long long q2 __attribute__((__vector_size__(16)));
+typedef int d8 __attribute__((__vector_size__(32)));
+typedef int d4 __attribute__((__vector_size__(16)));
+#define WIDE __attribute__((__target__("avx512f,avx512bw,avx512dq,avx512vbmi2")))
+WIDE __attribute__((noinline)) int pack(void* to, const long long* p, unsigned mask) {
+    q8 zero = {};
+    q8 a = __builtin_ia32_loaddqudi512_mask(p, zero, (unsigned char)-1);
+    a = (q8)__builtin_ia32_pshufb512((b64)a, (b64)zero);
+    d16 d = __builtin_ia32_compresssi512_mask((d16)a, (d16)zero, (unsigned short)mask);
+    w32 w = __builtin_ia32_compresshi512_mask((w32)a, (w32)d, mask);
+    q8 q = __builtin_ia32_compressdi512_mask(a, zero, (unsigned char)mask);
+    b64 b = __builtin_ia32_compressqi512_mask((b64)q, (b64)w, mask);
+    __builtin_ia32_storedqusi512_mask((int*)to, d, (unsigned short)mask);
+    __builtin_ia32_storedquhi512_mask((w32*)to, w, mask);
+    __builtin_ia32_storedqudi512_mask((long long*)to, q, (unsigned char)mask);
+    __builtin_ia32_storedquqi512_mask((b64*)to, b, mask);
+    q4 half = __builtin_ia32_extracti64x4_mask(q, 1, (q4){}, (unsigned char)-1);
+    d4 quarter = __builtin_ia32_extracti32x4_mask(d, 3, (d4){}, (unsigned char)mask);
+    half += (q4)__builtin_ia32_extracti32x8_mask(d, 0, (d8)half, (unsigned char)mask);
+    quarter += (d4)__builtin_ia32_extracti64x2_512_mask(q, 2, (q2)quarter, (unsigned char)-1);
+    *(d8*)to = (d8)half;
+    *(d4*)to += quarter;
+    int r = __builtin_ia32_kortestzqi((unsigned char)mask, (unsigned char)(mask >> 8));
+    r = r * 2 + __builtin_ia32_kortestchi((unsigned short)mask, (unsigned short)~mask);
+    r = r * 2 + __builtin_ia32_kortestzsi(mask, 0);
+    return r * 2 + __builtin_ia32_kortestcdi(mask, ~0ull);
+}
+int run() {
+    static long long data[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    // (Not every processor the tests run on has these instructions.)
+    if (data[0] == 9) return pack(data, data, 0x5a);
+    return (int)data[7];
+}

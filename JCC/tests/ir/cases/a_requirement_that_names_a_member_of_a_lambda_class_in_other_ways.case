@@ -1,0 +1,22 @@
+// The same in a cast, a call and an address.
+struct Str { const char* p; Str(const char* q):p(q){} };
+template<class T> concept N1 = requires (const T&) { Str(T::thread_name); };
+template<class T> concept N2 = requires { T::thread_name; };
+template<class T> concept N3 = requires { typename T::thread_name; };
+template<class T> concept N4 = requires (T t) { t.thread_name; };
+template<class T> concept N5 = requires { &T::operator(); };
+template<class T> concept N6 = requires { (int)T::thread_name; };
+template<class T> concept N7 = requires { T::thread_name(1); };
+template<class T> concept N8 = requires { &T::thread_name; };
+template<class T> concept N9 = requires { Str(&T::thread_name); };
+template<class T> concept N0 = requires { T::operator()(1); };
+int a1(){ int k=1; auto l=[&]{return k;}; using L=decltype(l); return N1<L>; }
+int a2(){ int k=1; auto l=[&]{return k;}; using L=decltype(l); return N2<L>; }
+int a3(){ int k=1; auto l=[&]{return k;}; using L=decltype(l); return N3<L>; }
+int a4(){ int k=1; auto l=[&]{return k;}; using L=decltype(l); return N4<L>; }
+int a5(){ int k=1; auto l=[&]{return k;}; using L=decltype(l); return N5<L>; }
+int a6(){ int k=1; auto l=[&]{return k;}; using L=decltype(l); return N6<L>; }
+int a7(){ int k=1; auto l=[&]{return k;}; using L=decltype(l); return N7<L>; }
+int a8(){ int k=1; auto l=[&]{return k;}; using L=decltype(l); return N8<L>; }
+int a9(){ int k=1; auto l=[&]{return k;}; using L=decltype(l); return N9<L>; }
+int run(){ return a1()+a2()*2+a3()*4+a4()*8+a5()*16+a6()*32+a7()*64+a8()*128+a9()*256; }

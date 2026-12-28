@@ -1,0 +1,24 @@
+// "arr<char, g_cfg.players.size()>": a constant function run on a member of a variable that is no constant, which reads nothing of it.
+template <class T, int N> struct arr { T v[N]; constexpr int size() const { return N; } int bad() const { return v[0]; } };
+struct cfg { arr<int, 2> players; arr<int,3>* ptr; };
+cfg g_cfg; arr<int,5> g_arr;
+struct mem { arr<char, g_cfg.players.size()> data{}; int tail; };
+struct mem2 { arr<char, g_arr.size()> data{}; int tail; };
+int f(mem& m) { return m.tail; }
+int g(mem2& m) { return m.tail; }
+constexpr int k = g_cfg.players.size();
+constexpr int k2 = g_arr.size();
+int z(){ return k*10+k2; }
+template<int N> int tt(){return N;}
+int h(){ return tt<g_cfg.players.size()>() + tt<g_arr.size()>(); }
+struct two { constexpr int w() { return 1; } constexpr int w() const { return 2; } int v; constexpr int rd() const { return v; } };
+struct hold { two a; const two b{}; two arr2[3]; struct { two in; } n; };
+extern hold gh;
+static_assert(gh.a.w()*10 + gh.b.w() == 12 && gh.n.in.w() == 1);
+int zz() { return tt<gh.a.w()*10 + gh.b.w()>() ; }
+hold gh{};
+int run() {
+    mem m{}; m.tail = 3;
+    mem2 m2{}; m2.tail = 4;
+    return f(m) + g(m2) * 10 + z() * 100 + h() * 10000 + zz() * 100000 + static_cast<int>(sizeof(mem) + sizeof(mem2)) * 10000000;
+}

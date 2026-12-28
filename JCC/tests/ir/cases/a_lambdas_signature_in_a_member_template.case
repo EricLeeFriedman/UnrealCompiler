@@ -1,0 +1,36 @@
+// __FUNCSIG__ in a lambda of a member template of a class template, and in one inside a generic lambda there.
+int same(const char* a, const char* b) {
+    while (*a != 0 && *a == *b) ++a, ++b;
+    return *a == *b;
+}
+int length(const char* a) {
+    int n = 0;
+    while (a[n] != 0) ++n;
+    return n;
+}
+template <class T> struct Region {
+    T* at;
+};
+struct Surface {};
+struct Traits {
+    using surface = Surface;
+};
+template <class Tr> struct Cache {
+    using surface = typename Tr::surface;
+    template <bool Deep, class C> int split(C command, unsigned a) {
+        auto one = [&](Region<surface>& r, int n) { return __FUNCSIG__; };
+        auto two = [&](auto x) {
+            auto inner = [&](surface* z) { return __FUNCSIG__; };
+            return inner(nullptr);
+        };
+        Region<surface> r{};
+        return length(one(r, 1)) * 1000 + length(two(a));
+    }
+    template <int N> static const char* name() {
+        return [] { return __FUNCSIG__; }();
+    }
+};
+int run() {
+    Cache<Traits> cache;
+    return cache.split<true>(2.0, 1u) + same(Cache<Traits>::name<3>(), "auto __cdecl Cache<Traits>::name(void)::(anonymous class)::operator()(void) const [Tr = Traits]") * 1000000;
+}

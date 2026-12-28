@@ -1,0 +1,23 @@
+// "__FUNCSIG__" in a member template that the program specializes itself: named as clang has it, without the arguments, and "static"
+// where the template is.
+struct info { mutable int m; template <class T> T get() const; template<class T> const char* a() const; };
+template <> int info::get() const { static const char*k=__FUNCSIG__; return k[0]; }
+template <> const char* info::a<int>() const { return __FUNCSIG__; }
+template<class T> const char* fr(T); template<> const char* fr(int){ return __FUNCSIG__; }
+struct sinfo { template <class T,int N> static T s(T); template<class T> struct in { const char* z(); }; };
+template <> const char* sinfo::s<const char*,3>(const char*) { return __FUNCSIG__; }
+template <> const char* sinfo::in<int>::z() { return __FUNCSIG__; }
+template<class T> struct ct { template<class U> const char* m(U); const char* n(T); };
+template<> template<> const char* ct<int>::m(int) { return __FUNCSIG__; }
+template<> const char* ct<int>::n(int) { return __FUNCSIG__; }
+template<class T> struct cs { template<class U> static const char* m(U); template<class U> const char* k(U,T) const; };
+template<> template<> const char* cs<int>::m(int) { return __FUNCSIG__; }
+template<> template<> const char* cs<int*>::k(char,int*) const { return __FUNCSIG__; }
+static int sum(const char* s) { int n = 0; while (*s) n = n * 31 + *s++; return n; }
+int run() {
+    info i{};
+    sinfo::in<int> in;
+    ct<int> c;
+    cs<int*> k;
+    return i.get<int>() + sum(i.a<int>()) + sum(fr(1)) + sum(sinfo::s<const char*, 3>("")) + sum(in.z()) + sum(c.m(1)) + sum(c.n(1)) + sum(cs<int>::m(1)) + sum(k.k('a', nullptr));
+}

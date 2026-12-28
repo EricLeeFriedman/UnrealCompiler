@@ -1689,6 +1689,13 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
                     const Type made = type_of(s, canonical(s, fn));
                     fn = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeVectorcall));
                 }
+                if (type_of(s, canonical(s, t.a)).flags & kTypeNoexcept) {
+                    // (To one that does not throw: only from a lambda that says so.)
+                    const int says = lambda_noexcept(s, f.a);
+                    if (says <= 0) return conv_of(says == 0 ? Rank::None : Rank::Unknown);
+                    const Type made = type_of(s, canonical(s, fn));
+                    fn = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeNoexcept));
+                }
                 if (canonical(s, fn) == canonical(s, t.a)) {
                     Conv c = conv_of(Rank::User);
                     // (The pointer of the lambda's own calling convention first, as clang has it.)
@@ -3715,6 +3722,8 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 return c;
             }
         }
+        // (A class only declared is made of no list: QVariant's "QVariant(QUuid)" where no header defines QUuid.)
+        if (never_defined_class(s, target)) return conv_of(Rank::None);
         if (arg.list_count != 0 && arg.designated == 0 && arg.list_items == 0 && class_is_aggregate(s, target & ~kQualMask) && !class_not_aggregate(s, target & ~kQualMask)) {
             Conv c = convert_to_aggregate(s, arg, target);
             if (c.rank == Rank::None) return c;
@@ -10278,6 +10287,14 @@ bool class_converts_to_no_number(Sema* s, QualType cls) {
     return scalar_conversion(s, cls, false, kConvertNumbers, &fn, &inst) == 0;
 }
 
+bool class_converts_by_templates_only(Sema* s, QualType cls) {
+    ConversionChoice list[kMostConversions] = {};
+    u32 count = 0;
+    bool templates = false;
+    const Type c = canonical_type(s, cls);
+    return c.kind == TypeKind::Record && gather_conversions(s, c, 0, false, list, &count, &templates) && templates && count == 0;
+}
+
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst) {
     u32 fn = 0;
     return scalar_conversion(s, cls, false, kConvertPointers, &fn, inst) == 1 ? fn : 0;
@@ -11501,7 +11518,9 @@ u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too,
             return 0;
         }
         // (Its copy constructor, by a conversion function to it: that one is looked for below.)
-        if (made.kind == Overload::Chosen && !made.tied && made.implicit == kImplicitNone && made.worst != 3) maker = made.decl;
+        // (Nor does a constructor make anything where a reference is bound to what a conversion function refers to: "T&" of a T that is not copied.)
+        const bool bound = refers && oc.kind == TypeKind::Record && reference_from_temporary(s, value, to, explicit_too) == 0;
+        if (made.kind == Overload::Chosen && !made.tied && made.implicit == kImplicitNone && made.worst != 3 && !bound) maker = made.decl;
     }
     if (maker == 0) {
         if (oc.kind != TypeKind::Record) return 0;

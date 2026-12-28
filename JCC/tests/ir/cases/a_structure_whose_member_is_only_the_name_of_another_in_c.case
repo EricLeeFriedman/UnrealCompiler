@@ -1,0 +1,18 @@
+// A structure's members reached through one it has without a name, by its type's name alone, "INFO;" (Microsoft's; MONITORINFOEXW in C).
+typedef struct tagINFO { unsigned long cbSize; int two; } INFO;
+typedef struct tagINFOEX { INFO; int own; } INFOEX;
+typedef union tagBOTH { INFO; long long whole; } BOTH;
+struct tagPLAIN { int before; struct tagINFO; int after; };
+static int get(const INFOEX* p) { return p->two + (int)p->cbSize; }
+int run(void) {
+    INFOEX info;
+    BOTH both;
+    struct tagPLAIN plain = {1};
+    info.cbSize = sizeof(info);
+    info.two = 5;
+    info.own = 7;
+    both.whole = 0x300000004ll;
+    plain.two = 9;
+    plain.after = 3;
+    return get(&info) * 1000 + info.own * 100 + both.two * 10 + (int)both.cbSize + plain.two + plain.before + plain.after + (int)sizeof(plain);
+}

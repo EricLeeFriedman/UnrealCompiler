@@ -111,7 +111,7 @@ void* arena_push_slow(Arena* arena, u64 size, u64 align) {
         u64 target = end + (arena->commit_chunk - 1);
         target -= target % arena->commit_chunk;
         u64 grow = target - arena->committed;
-        if (!os_commit_waiting(arena->base + arena->committed, grow)) return nullptr;
+        if (!os_commit(arena->base + arena->committed, grow)) return nullptr;
         UC_ASAN_POISON(arena->base + arena->committed, grow);
         arena->committed = target;
     }

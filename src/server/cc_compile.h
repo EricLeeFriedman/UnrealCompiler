@@ -21,7 +21,8 @@
 //
 // Anything short of a complete object (an error, a function or initializer not generated, LLVM
 // refusing the module, a crash, the time limit) ends the process with a non-zero code, and the
-// shim then hands the compile to clang-cl as it would without the route. A C file or anything
+// shim then hands the compile to clang-cl as it would without the route, unless it ran out of memory
+// (kNoMemoryExitCode, base/arena.h), which is an error. A C file or anything
 // else cc_read turns down goes to clang-cl too.
 //
 // A compile that creates a precompiled header (/Yc, /Fp<file>.pch) is ours as well. Its object

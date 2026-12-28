@@ -349,8 +349,7 @@ It has one now, set later than UBT's: while 90% of physical memory is in use, no
 starts unless none is running, and held workers look again four times a second.
 Windows also refuses memory once it has promised programs all that physical memory and page file can hold, which can
 happen while physical memory looks free. So when 90% of that is promised, that share counts as the memory in use.
-A compile that is refused memory all the same waits for up to 60 seconds for other processes to end, and if there is still none,
-clang-cl compiles the file ([memory.md](memory.md)).
+A compile that is refused memory all the same is an error ([memory.md](memory.md)).
 `--memory-limit <percent>` moves the line and 100 removes it. The summary says how often it
 held actions back. A fifth run of the same build with the brake at its default and the order
 taken from the earlier runs' times (`--history`) took 4,486 s and the brake never held an action

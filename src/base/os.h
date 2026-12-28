@@ -54,13 +54,6 @@ u64 os_program_stamp();
 // inside one reservation. Returns false if the OS is out of memory (commit limit).
 bool os_commit(void* p, u64 size);
 
-// As os_commit, but where the system has no memory to give it asks again until it has, for as long as is left of
-// the time os_wait_for_memory allowed: beside other compiles, memory is there again as soon as one of them ends.
-bool os_commit_waiting(void* p, u64 size);
-
-// How long the process may wait for memory, all its waits together. 0, as at the start: not at all.
-void os_wait_for_memory(u32 ms);
-
 // Gives the memory behind [p, p+size) back to the OS; the range stays reserved and must be
 // committed again before use (it then reads as zero).
 void os_decommit(void* p, u64 size);

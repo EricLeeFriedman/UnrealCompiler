@@ -536,7 +536,8 @@ def tests(bin_dir, info, out):
     t["jcc_args"] = ([b("jcc_args_test")], {})
     t["jcc_end_to_end"] = ([py, str(REPO / "tests/server/end_to_end_test.py"), "--shim", b("jcc-shim"), "--compiler", b("jcc_fake_compiler")], {})
     t["jcc_backend_switch"] = ([py, str(REPO / "tests/server/backend_switch_test.py"), "--shim", b("jcc-shim"),
-                                "--compiler", b("jcc_fake_compiler"), "--objrun", b("jcc-objrun")], {})
+                                "--compiler", b("jcc_fake_compiler"), "--objrun", b("jcc-objrun"),
+                                *(["--sanitized"] if info["sanitize"] else [])], {})
     t["jcc_passthrough_check"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/ubt"), "-v"],
                                   {"env": {"JCC_TEST_SHIM": b("jcc-shim"),
                                            "JCC_TEST_COMPILER": b("jcc_fake_compiler"),

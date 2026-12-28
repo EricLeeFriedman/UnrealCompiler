@@ -50,7 +50,6 @@
 #include "base/hash.h"
 #include "base/array.h"
 #include "base/heap_guard.h"
-#include "base/os.h"
 #include "server/args.h"
 #include "server/cc_compile.h"
 #include "server/cc_share.h"
@@ -63,8 +62,6 @@
 
 namespace uc::jcc {
 
-// How long a compile waits, all in all, for memory the system does not have. Others that run beside it end in that time.
-static const u32 kMemoryWaitMs = 60000;
 static const i32 kShimFailure = 125;  // our own failures, distinct from compiler exit codes
 
 static bool env_flag(Arena* arena, const char* name) {
@@ -355,7 +352,6 @@ static int frontend_child(Shim* shim, int argc, char** argv) {
     shim->stage = stage_flag(argc, argv, 2);
     u64 skip = shim->stage != 0 ? 2 : 1;
     if (args.count < skip) return kCcNotOurs;
-    os_wait_for_memory(kMemoryWaitMs);
 #ifndef _WIN32
     // The preprocessor lists directories with opendir there, and the C library allocates the DIR.
     heap_allow_begin("opendir in the frontend's directory listing (POSIX)");
@@ -401,7 +397,6 @@ static int worker_main(Shim* shim) {
     if (!shim->config.frontend || env_off(arena, "JCC_FRONTEND") || shim->uba) return kShimFailure;
     CcSettings settings = frontend_settings(shim);
     settings.worker = true;
-    os_wait_for_memory(kMemoryWaitMs);
 #ifndef _WIN32
     heap_allow_begin("opendir in the frontend's directory listing (POSIX)");
 #endif
@@ -538,6 +533,14 @@ static void try_frontend(Shim* shim) {
     // (clang-cl makes the object now, in the first half of a split compile too: the second must
     // not find a module of an earlier build to compile over it.)
     if (shim->stage == kCcStageIr) forget_module(arena, object);
+    // An error of the file's, as any other: another compiler is not asked.
+    if (r.spawned && !r.timed_out && r.exit_code == kNoMemoryExitCode) {
+        why = cc_exit_reason(r.exit_code);
+        frontend_log(shim, "error", took, source, object, why);
+        profile_route(shim, object, false, why, took, r.exit_code);
+        errf("%s: error: %s (the line above says of what kind, and how much it had)\n", source.data, why);
+        os_exit(1);
+    }
     if (shim->backend == kCcBackendOursOnly && r.spawned && (r.timed_out || r.exit_code == kCcBackendRefused || cc_exit_crashed(r.exit_code))) {
         if (r.timed_out || r.exit_code != kCcBackendRefused) {
             why = r.timed_out ? "the frontend ran out of time" : cc_exit_reason(r.exit_code);

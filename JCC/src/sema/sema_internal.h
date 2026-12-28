@@ -2001,8 +2001,9 @@ bool class_has_no_conversions(Sema* s, const Type& c);  // certainly no conversi
 bool class_conversion_several_integers(Sema* s, const Expr& object);
 // Whether the class of `object` has certainly no conversion function to the enumeration `to`.
 bool class_gives_no(Sema* s, const Expr& object, QualType to);
-// Whether no implicit conversion function of its class gives `object` as a number or an enumeration, and all of them are known.
-bool class_gives_no_number(Sema* s, const Expr& object);
+// Whether no implicit conversion function of its class gives `object` as what has a type in common with `other`, a number, an enumeration
+// or a pointer, for "c ? a : b", and all of them are known.
+bool class_shares_no_type(Sema* s, const Expr& object, const Type& other);
 // Whether the field `decl` is a "__declspec(property(...))".
 bool field_is_property(Sema* s, u32 decl);
 // Whether "T x = object;" of a class T is ambiguous: a constructor of T and a conversion function of the object's class make it, and

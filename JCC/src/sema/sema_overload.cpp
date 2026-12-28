@@ -140,6 +140,7 @@ void note_user_function(Conv* c, u32 fn, const Conv& after) {
     if (fn == 0 || fn == ~0u) return;
     c->user_fn = fn;
     c->second_rank = after.rank;
+    c->promotes_to_underlying = after.promotes_to_underlying;
     c->second_qualifies = after.qualifies;
     c->second_to_bool = after.to_bool;
     c->second_depth = after.depth;
@@ -191,6 +192,7 @@ int compare_conv(const Conv& a, const Conv& b) {
         // (One conversion function for both: the conversion after it, "operator void*()" to a
         // void* before to a const void*.)
         if (a.second_rank != b.second_rank) return a.second_rank < b.second_rank ? -1 : 1;
+        if (a.second_rank == Rank::Promotion && a.promotes_to_underlying != b.promotes_to_underlying) return a.promotes_to_underlying ? -1 : 1;
         if (a.second_to_bool != b.second_to_bool) return a.second_to_bool ? 1 : -1;
         // (To the nearer of two bases, "operator T*()" of a TObjectPtr<T> to a
         // UInteractiveToolPropertySet* before a UObject*; and to a base before void*.)
@@ -1791,6 +1793,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
         if (made.rank == Rank::User && pick_fn != 0 && pick_fn != ~0u) {
             made.user_fn = pick_fn;
             made.second_rank = pick.rank;
+            made.promotes_to_underlying = pick.promotes_to_underlying;
             made.second_qualifies = pick.qualifies;
             made.second_to_bool = pick.to_bool;
             made.second_depth = pick.depth;
@@ -2539,7 +2542,9 @@ static bool list_may_make(Sema* s, QualType target, u32 n, u32 lists, bool all_l
         bool pack = false;
         u32 needed = required_params(s, fn, &count, &pack);
         // ("Va(int, ...)": any number of them.)
-        const QualType written = needed <= n && n > count && !pack ? decl_type(s, fn, env) : 0;
+        const QualType written = needed > n || n <= count || pack ? 0
+                                 : d.kind == DeclKind::Function   ? decl_type(s, fn, env)
+                                                                  : decl_type_written(s, fn);
         if (written != 0 && (type_of(s, type_of(s, written).canonical).flags & kTypeVariadic)) return true;
         if (needed <= n && (n <= count || pack)) {
             if (all_lists && !pack && d.kind == DeclKind::FunctionTemplate) {
@@ -3899,7 +3904,9 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                             ++params;
                             if (s->p->decls.data[c].flags & kDeclPack) pack = true;
                         }
-                        if (pack || params >= arg.list_count) other = true;
+                        const QualType written = !pack && params < arg.list_count ? decl_type_written(s, fn) : 0;
+                        const bool any_number = written != 0 && (type_of(s, type_of(s, written).canonical).flags & kTypeVariadic) != 0;
+                        if (pack || any_number || params >= arg.list_count) other = true;
                         continue;
                     }
                     QualType ct = decl_type(s, x, env);
@@ -8495,12 +8502,13 @@ static OverloadResult list_template_constructor(Sema* s, QualType cls, const Exp
     list.list_category = args[0].category;
     bool uniform = true;
     for (u32 i = 0; i < argc; ++i) {
-        if (args[i].is_list || (args[i].is_null && argc > 8) || args[i].address_set != 0 || args[i].bit_width != 0) return out;
+        if (args[i].is_list || (args[i].is_null && argc > 8) || args[i].address_set != 0) return out;
         if (args[i].is_null && argc > 1) list.list_nulls |= u64{1} << i;
         uniform = uniform && (canonical(s, args[i].type) & ~kQualMask) == list.type;
     }
     list.list_uniform = uniform && canonical_type(s, list.type).builtin != Builtin::Void;
     list.list_zero = argc == 1 && args[0].is_null && canonical_type(s, list.type).builtin != Builtin::NullPtr;
+    list.list_bits = argc == 1 ? args[0].bit_width : u8{0};
     // (Each one's type for no more than 8, as list_argument records them: "Out = {X, Y, Z, ...}"
     // of nine numbers is given whole too.)
     if (argc >= 2 && argc <= 8) {
@@ -8990,6 +8998,11 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             out.inst = list_env;
             out.list_element = list_element;
             return out;
+        }
+        if (template_lists && list_constructors != 0 && argc != 0) {
+            // (A template from a "std::initializer_list<U>" beside one from a "std::initializer_list<long long>": the better for the list.)
+            const OverloadResult whole = list_template_constructor(s, cls, args, argc, copy_init);
+            if (whole.kind == Overload::Chosen) return whole;
         }
         if (takes_list && argc != 0 && (list_any_alone != 0 || template_lists)) {
             // (Where every constructor from a list takes more than it, "RView(std::initializer_list<u64>,
@@ -11313,15 +11326,25 @@ bool class_gives_no(Sema* s, const Expr& object, QualType to) {
     return true;
 }
 
-bool class_gives_no_number(Sema* s, const Expr& object) {
+bool class_shares_no_type(Sema* s, const Expr& object, const Type& other) {
     const Type c = canonical_type(s, object.type);
     ConversionFound found[kConversionsKept] = {};
     u32 count = 0;
     if (c.kind != TypeKind::Record || !all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) return false;
+    const auto scoped = [&](const Type& t) { return t.kind == TypeKind::Enum && expr_is_scoped_enum(s, t); };
+    const auto null = [](const Type& t) { return t.kind == TypeKind::Builtin && t.builtin == Builtin::NullPtr; };
+    const auto numeric = [&](const Type& t) { return (t.kind == TypeKind::Builtin && !null(t)) || (t.kind == TypeKind::Enum && !scoped(t)); };
     for (u32 i = 0; i < count; ++i) {
         if (found[i].is_explicit || !takes_object(found[i], qt_quals(canonical(s, object.type)), object.category)) continue;
-        const TypeKind given = canonical_type(s, expr_of_declared(s, found[i].target, false).type).kind;
-        if (given != TypeKind::Pointer && given != TypeKind::MemberPointer && given != TypeKind::Record && given != TypeKind::Array && given != TypeKind::Function) return false;
+        const QualType target = expr_of_declared(s, found[i].target, false).type;
+        if (is_unresolved(s, target)) return false;
+        const Type given = canonical_type(s, target);
+        if (given.kind == TypeKind::Record) continue;
+        if (scoped(given) && !scoped(other)) continue;
+        if ((given.kind == TypeKind::MemberPointer && other.kind == TypeKind::Pointer) ||
+            (given.kind == TypeKind::Pointer && other.kind == TypeKind::MemberPointer))
+            continue;
+        if (scoped(other) ? scoped(given) && given.a == other.a && given.d == other.d : numeric(given) == numeric(other)) return false;
     }
     return true;
 }
@@ -11486,10 +11509,10 @@ BuiltInChoice built_in_choice(Sema* s, Tok op, const Expr* operands, u32 count) 
             }
         }
     }
-    // (Two pointers are compared as "const T*" too where one is to T and another to something const: "const void*" for a "void*" and what
-    // a class gives as a "const int*".)
+    // (Two pointers are compared, subtracted and chosen from as "const T*" too where one is to T and another to something const: "const void*" for a
+    // "void*" and what a class gives as a "const int*".)
     u32 pointee_quals = 0;
-    for (u32 i = kBuiltInNumbers; i < held.count && compares; ++i) {
+    for (u32 i = kBuiltInNumbers; i < held.count && alike; ++i) {
         const Type c = type_of(s, held.types[i]);
         if (c.kind == TypeKind::Pointer) pointee_quals |= qt_quals(canonical(s, c.a));
     }

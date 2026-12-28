@@ -17527,10 +17527,13 @@ static void check_decl_attributes(Sema* s, u32 decl) {
             const Scope& scope = p->scopes.data[d.scope];
             // (In a template the types are not to be compared: only where one declaration bears the name can it be told.)
             const bool by_name = specialization || (d.flags & kDeclTemplated) || (scope.kind == ScopeKind::Class && scope.owner != 0 && (p->decls.data[scope.owner].flags & kDeclTemplated));
-            const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+            // (One declared in a block is the namespace's function of that name.)
+            u32 home = d.scope;
+            for (u32 steps = 0; home != 0 && steps < 64 && (p->scopes.data[home].kind == ScopeKind::Block || p->scopes.data[home].kind == ScopeKind::Function); ++steps) home = p->scopes.data[home].parent;
+            const u32* latest = p->names.find((u64{home} << 32) | d.name);
             for (u32 e = latest != nullptr ? *latest : 0, steps = 0; e != 0 && steps < 256; e = p->decls.data[e].prev_named, ++steps) {
                 const Decl& other = p->decls.data[e];
-                if (e >= decl || other.scope != d.scope || (other.flags & kDeclSpecialization)) continue;
+                if (e >= decl || other.scope != home || (other.flags & kDeclSpecialization)) continue;
                 if (other.kind == DeclKind::FunctionTemplate) {
                     // (For a template, itself; for a specialization, the only one of the name.)
                     const bool is_template = p->decls.data[d.parent].kind == DeclKind::FunctionTemplate;
@@ -17554,6 +17557,15 @@ static void check_decl_attributes(Sema* s, u32 decl) {
             }
             if (by_name && named != 1) original = 0;
             if (original != 0 && !(standard_attributes_of(s, original) & kSaysNoreturn)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoreturnNotFirst);
+        }
+    }
+    // ("[[x]] friend void f();": only a friend that is defined may begin with one.)
+    if (d.kind == DeclKind::Function && (d.flags & kDeclFriend) && d.init == 0 && !(syntax_extra(s, decl) & (kSyntaxDefaulted | kSyntaxDeleted))) {
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        for (u32 t = x != nullptr ? leading_attributes(s, x->spec_first) : d.tok; t < d.tok; ++t) {
+            if (kw_at(s, t) != Kw::friend_) continue;
+            if (t > 1 && tok_is(s, t - 1, Tok::RSquare) && tok_is(s, t - 2, Tok::RSquare)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AttributeBeforeFriend);
+            break;
         }
     }
     if (d.kind == DeclKind::Enum) {

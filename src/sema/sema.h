@@ -820,6 +820,7 @@ enum class DiagCode : u16 {
     FallthroughOnDeclaration,
     AlignasTooSmall,
     AlignasCannotBeWritten,
+    AttributeBeforeFriend,
     FallthroughNotBeforeCase,
     DllImportDefinition,
     DllLocalClass,

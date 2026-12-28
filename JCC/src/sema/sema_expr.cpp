@@ -9260,7 +9260,8 @@ static void report_auto_reference(Typer* t, u32 decl) {
     if (!simple_declarator(s, decl, &op) || (op != Tok::Amp && op != Tok::AmpAmp)) return;
     const bool to_const = has_specifier(s, decl, Kw::const_);
     const bool to_volatile = has_specifier(s, decl, Kw::volatile_);
-    if (op == Tok::AmpAmp ? !to_const && !to_volatile : to_const && !to_volatile) return;
+    if (op == Tok::Amp && to_const && !to_volatile) return;
+    const bool forwards = op == Tok::AmpAmp && !to_const && !to_volatile;  // (it binds everything but a bit-field that is not const)
     const Expr from = auto_source(t, decl, 0);
     if (from.type == 0 || from.is_list || from.address_set != 0 || is_unresolved(s, from.type)) return;
     const Type c = canonical_type(s, from.type);
@@ -9270,7 +9271,9 @@ static void report_auto_reference(Typer* t, u32 decl) {
     const u32 quals = value ? 0 : qt_quals(canonical(s, from.type));
     const bool taken = to_const || (quals & kQualConst) != 0;
     const bool only_const = taken && !to_volatile && (quals & kQualVolatile) == 0;
-    const bool wrong = op == Tok::AmpAmp ? from.category == kLvalue : (from.category != kLvalue || from.bit_width != 0) && !only_const;
+    const bool wrong = forwards            ? from.category == kLvalue && from.bit_width != 0 && (quals & kQualConst) == 0
+                       : op == Tok::AmpAmp ? from.category == kLvalue
+                                           : (from.category != kLvalue || from.bit_width != 0) && !only_const;
     if (wrong) sema_report(s, s->p->decls.data[decl].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
 }
 

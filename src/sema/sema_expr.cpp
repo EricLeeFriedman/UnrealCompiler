@@ -19629,6 +19629,7 @@ static bool reference_is_told_of(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
     const u32 init = p->decls.data[decl].init;
     if (init == 0) return false;
+    if (p->nodes.data[init].kind == NodeKind::Name) return true;  // (a member named in its class's function too)
     Typer typer = {};
     if (inst == 0) body_begin_variable(s, &typer, decl);
     else body_begin_variable_inst(s, &typer, decl, inst);

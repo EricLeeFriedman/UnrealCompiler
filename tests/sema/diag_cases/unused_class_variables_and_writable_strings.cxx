@@ -65,3 +65,6 @@ template <class T> void dependent(T t) {
     T c;  // error
 }
 void use_dependent() { dependent(1); }
+struct KeptElsewhere { KeptElsewhere(); ~KeptElsewhere(); };
+typedef KeptElsewhere KeptAlias;
+struct HoldsKept { KeptAlias kept; void look() const { const KeptAlias& same = kept; } };  // error

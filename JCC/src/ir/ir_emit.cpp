@@ -16547,9 +16547,15 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                 Str changed = temp_name(e);
                 v.text = temp_name(e);
                 const char* ty = reg_type(sc);
-                // (Cut to a signed type and widened as one, a number too large for it is another; an unsigned one's sign is lost so too.)
+                // (Cut and widened again, a number that does not fit is another.)
                 putf(e->out, "  %.*s = trunc i64 %.*s to %s\n  %.*s = %s %s %.*s to i64\n", S(cut), S(exact), ty, S(back), sc.is_signed ? "sext" : "zext", ty, S(cut));
-                putf(e->out, "  %.*s = icmp ne i64 %.*s, %.*s\n  %.*s = or i1 %.*s, %.*s\n", S(changed), S(back), S(exact), S(v.text), S(over), S(changed));
+                if (sc.is_signed && !given[0].is_signed) {
+                    // (But 2^64 - 1 is not, cut to a signed type: it is -1 there.)
+                    putf(e->out, "  %.*s = icmp ugt i64 %.*s, %llu\n", S(changed), S(exact), static_cast<unsigned long long>((u64{1} << (sc.bits - 1)) - 1));
+                } else {
+                    putf(e->out, "  %.*s = icmp ne i64 %.*s, %.*s\n", S(changed), S(back), S(exact));
+                }
+                putf(e->out, "  %.*s = or i1 %.*s, %.*s\n", S(v.text), S(over), S(changed));
                 putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(cut), S(out.text), scalar_align(sc));
                 return v;
             }

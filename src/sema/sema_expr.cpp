@@ -36356,6 +36356,53 @@ static void check_made_names_once(Sema* s, const HashMap<u32, u32>& names, const
     for (u32 at = *head; at != 0; at = kept.data[at - 1].next) check_qualified_name(s, Env{inst, cls}, kept.data[at - 1].tok);
 }
 
+// Whether the constructor `ctor` gives member `field` a value of its own, or leaves that to another constructor of class `cls`.
+// Also where its body is not to be seen.
+static bool says_member(Sema* s, u32 ctor, u32 inst, u32 cls, u32 field) {
+    const Parser* p = s->p;
+    const u32 definition = function_definition(s, ctor, inst);
+    const u32 body = definition != 0 ? p->decls.data[definition].init : 0;
+    if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) {
+        const DeclSyntax* sx = syntax_or_null(s, ctor);
+        return sx == nullptr || !(sx->extra & kSyntaxDeleted);
+    }
+    for (u32 child = p->nodes.data[body].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& n = p->nodes.data[child];
+        if (n.kind == NodeKind::MemInit && n.ref != 0 && (n.ref == field || tag_key(s, n.ref) == tag_key(s, cls))) return true;
+    }
+    return false;
+}
+
+// "T x = T::nothing;" among the members of the class of variable `var`, which no constructor that could make the variable says a
+// value for: the one that does uses this one, and what it names must be there.
+static void check_field_inits(Sema* s, u32 var, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    if (p->decls.data[cls].flags & kDeclUnion) return;
+    u32 constructors = 0;
+    for (u32 d = p->decls.data[cls].first_child; d != 0; d = p->decls.data[d].next) {
+        constructors += p->decls.data[d].name == kNameConstructor && (p->decls.data[d].kind == DeclKind::Function || p->decls.data[d].kind == DeclKind::FunctionTemplate);
+    }
+    // (A class without one may be given its members' values in braces.)
+    if (constructors == 0 && p->decls.data[var].init != 0) return;
+    for (u32 d = p->decls.data[cls].first_child; d != 0; d = p->decls.data[d].next) {
+        const Decl& field = p->decls.data[d];
+        if (field.kind != DeclKind::Field || field.init == 0) continue;
+        bool said = false;
+        for (u32 c = p->decls.data[cls].first_child; c != 0 && !said; c = p->decls.data[c].next) {
+            const Decl& ctor = p->decls.data[c];
+            if (ctor.name == kNameConstructor && (ctor.kind == DeclKind::Function || ctor.kind == DeclKind::FunctionTemplate)) said = says_member(s, c, inst, cls, d);
+        }
+        const DeclSyntax* sx = said ? nullptr : syntax_or_null(s, d);
+        if (sx == nullptr) continue;
+        u32 end = sx->spec_first;
+        for (; end < p->toks.count && !tok_is(s, end, Tok::Semi); ++end) {
+            const Tok kind = tok_at(s, end).kind;
+            if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) end = skip_group(s, end, p->toks.count) - 1;
+        }
+        check_qualified_names(s, Env{inst, cls}, first_token(p, field.init, 0), end);
+    }
+}
+
 // The static_asserts among the members of the class template instances the program needs whole, and their members that say "override": those laid out. (Not every one
 // whose definition was chosen: a class named as an argument is asked about too.)
 static void check_class_asserts(Sema* s, Slice<u32> checked) {
@@ -36451,7 +36498,6 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
     }
     // (And the classes of variables: one that could not be laid out for such a name is not among those.)
     for (u32 decl : checked) {
-        if (kept.count == 0) break;
         if (p->decls.data[decl].kind != DeclKind::Var || decl_is_dependent(s, decl) || only_declares_variable(s, decl)) continue;
         const QualType type = decl_type(s, decl, 0);
         if (type == 0 || is_unresolved(s, type)) continue;
@@ -36462,6 +36508,8 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         Why why = Why::None;
         if (c.kind != TypeKind::Record || c.d == 0 || (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)) || !class_defined(s, c.a, c.d) || !class_pattern(s, c.a, c.d, &def, &env, &why)) continue;
         check_made_names_once(s, names, kept, &made, def, env);
+        // ("W<S> w;" and "W<S> w(1);", not "= make()", which may construct nothing here.)
+        if (canonical_type(s, type).kind == TypeKind::Record && !tok_is(s, p->decls.data[decl].tok + 1, Tok::Equal)) check_field_inits(s, decl, def, env);
     }
     arena_reset_to(&s->scratch, mark);
 }

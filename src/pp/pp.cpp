@@ -2360,4 +2360,9 @@ bool pp_before_cxx20(const PpOptions& options) {
     return language != 0 && language < 202002;
 }
 
+bool pp_is_cxx26(const PpOptions& options) {
+    if (options.lang_c) return false;
+    return predefined_number(options, str_lit("#define _MSVC_LANG ")) >= 202400 || predefined_number(options, str_lit("#define __cplusplus ")) >= 202400;
+}
+
 }  // namespace uc

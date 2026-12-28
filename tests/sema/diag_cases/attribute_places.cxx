@@ -56,3 +56,38 @@ void a_name(int fallthrough) {
     if (fallthrough) ;
     __attribute__((fallthrough)); // error
 }
+
+namespace N { void away(); }
+[[noreturn]] void N::away() { for (;;) {} } // error
+template<class T> void late();
+template<class T> [[noreturn]] void late() { for (;;) {} } // error
+struct Befriends { friend void befriended(); };
+[[noreturn]] void befriended(); // error
+enum [[noreturn]] En0 { en0 }; // error
+enum alignas(8) En1 { en1 }; // error
+void aligned_parameter(alignas(16) int x); // error
+struct Bits { alignas(8) int x : 3; }; // error
+void after_fallthrough(int i) {
+    switch (i) {
+        case 1: [[fallthrough]]; // error
+            i++;
+        case 2: [[fallthrough]];
+        case 3: { [[fallthrough]]; }
+        default: break;
+    }
+}
+auto in_lambda = [] { [[fallthrough]]; }; // error
+struct Overloads { void o(int); [[noreturn]] void o(long); };
+[[noreturn]] void Overloads::o(long) { for (;;) {} }
+[[noreturn]] void Overloads::o(int) { for (;;) {} } // error
+struct Mixed { template <class T> [[noreturn]] void o(T); void o(int); };
+template <class T> [[noreturn]] void Mixed::o(T) { for (;;) {} }
+template <class T> struct Of { void m(); [[noreturn]] void n(); };
+template <class T> [[noreturn]] void Of<T>::n() { for (;;) {} }
+template <> [[noreturn]] void Of<int>::m() { for (;;) {} }
+template <class T> void one(T);
+template <class T> [[noreturn]] void one(T); // error
+template <class T> void special(T);
+template <> [[noreturn]] void special(int); // error
+template <class T> void two(T*);
+template <class T> [[noreturn]] void two(T);

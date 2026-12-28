@@ -3330,6 +3330,8 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             // function is chosen, and the call is then an error.)
             Expr element = list_element(s, arg);
             element.is_null = arg.list_zero;
+            // (A bit-field is promoted by its width; a reference that could change it is judged as beside any object, and is an error once chosen.)
+            if (tc.kind != TypeKind::LValueRef || (target_quals & kQualConst) != 0) element.bit_width = arg.list_bits;
             return convert(s, element, to, false, false, 0);
         }
         if (arg.list_count == 1 && arg.list_nested == 0 && arg.designated == 0 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record &&
@@ -3483,6 +3485,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 Expr element = expr_of_declared(s, arg.type, false);
                 element.is_string = arg.list_strings != 0;
                 element.is_null = arg.list_count == 1 && arg.list_zero;
+                element.bit_width = arg.list_bits;
                 Conv c = convert(s, element, canonical(s, at.a) & ~kQualMask, false, false, 0);
                 if (c.rank != Rank::Unknown && c.rank != Rank::None) {
                     c.is_ref = is_ref;
@@ -3577,6 +3580,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 Expr one = expr_of_declared(s, held, false);
                 one.category = kLvalue;
                 one.is_null = arg.list_count == 1 ? arg.list_zero : arg.list_elems != 0 && ((arg.list_nulls >> i) & 1u) != 0;
+                one.bit_width = arg.list_bits;
                 one.is_string = list_string(arg, i);
                 Conv c = convert(s, one, element, true, false, 0);
                 if (c.rank == Rank::None) return conv_of(Rank::None);
@@ -3745,6 +3749,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 Expr one = is_empty ? empty_list(s) : expr_of_declared(s, held, false);
                 if (!each) one.category = arg.list_category;
                 one.is_null = each ? ((arg.list_nulls >> i) & 1u) != 0 : arg.list_zero;
+                one.bit_width = arg.list_bits;
                 one.is_string = !is_empty && list_string(arg, i);
                 Conv c = is_empty ? convert_argument(s, one, element_arg.type) : convert(s, one, element_arg.type, true, false, 0);
                 if (c.rank == Rank::None) return c;
@@ -9497,9 +9502,24 @@ bool base_given(Sema* s, const Expr& value, QualType to, bool direct, Entity* fr
     if (depth > 4 || value.type == 0 || value.is_list || to == 0 || is_unresolved(s, value.type) || is_unresolved(s, to)) return false;
     const Type vc = canonical_type(s, value.type);
     const Type tc = canonical_type(s, to);
-    const Type given = vc.kind == TypeKind::Pointer ? canonical_type(s, vc.a) : vc;
-    if (given.kind != TypeKind::Record || !bases_doubtful(s, Entity{given.a, given.d})) return false;
     const bool refers = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+    const Type member = vc.kind == TypeKind::MemberPointer ? (refers ? canonical_type(s, tc.a) : tc) : Type{};
+    if (member.kind == TypeKind::MemberPointer) {
+        // (A member of the base is one of the derived class: the class of the type converted to is the one whose base is taken.)
+        if (is_unresolved(s, member.b) || is_unresolved(s, vc.b) || canonical(s, member.b) == canonical(s, vc.b)) return false;
+        const Type derived = canonical_type(s, member.b);
+        const Type of = canonical_type(s, vc.b);
+        if (derived.kind != TypeKind::Record || of.kind != TypeKind::Record ||
+            base_distance(s, Entity{derived.a, derived.d}, Entity{of.a, of.d}, 0) <= 0)
+            return false;
+        *from = Entity{derived.a, derived.d};
+        *base = Entity{of.a, of.d};
+        u32 count = 0;
+        bool is_virtual = false;
+        return base_conversion_barred(s, *from, *base) || (base_subobjects(s, *base, *from, &count, &is_virtual) && is_virtual);
+    }
+    const Type given = vc.kind == TypeKind::Pointer ? canonical_type(s, vc.a) : vc;
+    if (vc.kind != TypeKind::MemberPointer && (given.kind != TypeKind::Record || !bases_doubtful(s, Entity{given.a, given.d}))) return false;
     const Type object = refers || (tc.kind == TypeKind::Pointer && vc.kind == TypeKind::Pointer) ? canonical_type(s, tc.a) : tc;
     if (object.kind != TypeKind::Record) return false;
     const bool same = object.a == given.a && object.d == given.d;
@@ -9530,8 +9550,9 @@ static void note_barred_bases(Sema* s, OverloadResult* chosen, QualType cls, con
         // (Most arguments are of no class, or of one whose bases are all told.)
         if (args[i].type == 0 || args[i].is_list || is_unresolved(s, args[i].type)) continue;
         Type given = canonical_type(s, args[i].type);
+        const bool member = given.kind == TypeKind::MemberPointer;
         if (given.kind == TypeKind::Pointer) given = canonical_type(s, given.a);
-        if (given.kind != TypeKind::Record || !bases_doubtful(s, Entity{given.a, given.d})) continue;
+        if (!member && (given.kind != TypeKind::Record || !bases_doubtful(s, Entity{given.a, given.d}))) continue;
         QualType param = copies ? type_reference(s, (canonical(s, cls) & ~kQualMask) | kQualConst, false) : 0;
         if (!copies) {
             const QualType type = decl_type(s, chosen->decl, chosen->inst);
@@ -9541,14 +9562,15 @@ static void note_barred_bases(Sema* s, OverloadResult* chosen, QualType cls, con
         }
         const Type pc = canonical_type(s, param);
         const Type object = pc.kind == TypeKind::Record ? pc : canonical_type(s, pc.a);
-        if (object.kind != TypeKind::Record) continue;
-        const bool own = type_record(s, object.a, object.d) == (canonical(s, cls) & ~kQualMask);
-        if ((copy_init || own) && base_distance(s, Entity{given.a, given.d}, Entity{object.a, object.d}, 0) <= 0) continue;
+        if (!member && object.kind != TypeKind::Record) continue;
+        const bool own = !member && type_record(s, object.a, object.d) == (canonical(s, cls) & ~kQualMask);
+        if (!member && (copy_init || own) && base_distance(s, Entity{given.a, given.d}, Entity{object.a, object.d}, 0) <= 0) continue;
         Entity from = {};
         Entity base = {};
         if (!base_given(s, args[i], param, false, &from, &base)) continue;
         chosen->base_from = from;
         chosen->base_to = base;
+        chosen->base_of_member = member;
     }
 }
 

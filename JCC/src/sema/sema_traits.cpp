@@ -2514,8 +2514,12 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
                 Entity seen[32] = {};
                 u32 seen_count = 0;
                 if (!base_subobjects(s, Entity{derived.a, derived.d}, Entity{base.a, base.d}, 0, &count, &hidden, seen, &seen_count, false)) return Answer::Unknown;
-                if (seen_count != 0) return Answer::Unknown;
-                return answer(count == 1 && !hidden);
+                // (A virtual base on the way to it, or elsewhere in the class.)
+                u32 paths = 0;
+                bool is_virtual = false;
+                if (seen_count != 0 && !base_subobjects(s, Entity{base.a, base.d}, Entity{derived.a, derived.d}, &paths, &is_virtual))
+                    return Answer::Unknown;
+                return answer(count == 1 && !hidden && !is_virtual);
             }
         case TypeKind::Closure: {
             // A lambda's closure to a pointer to a function, by the conversion a lambda that
@@ -7796,7 +7800,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             typed = values[i - 1].type != 0 && !is_unresolved(s, values[i - 1].type);
             Type given = typed ? canonical_type(s, values[i - 1].type) : Type{};
             if (given.kind == TypeKind::Pointer) given = canonical_type(s, given.a);
-            doubtful = doubtful || (given.kind == TypeKind::Record && (bases_doubtful(s, Entity{given.a, given.d}) || declares_conversion(s, given)));
+            doubtful = doubtful || given.kind == TypeKind::MemberPointer ||
+                       (given.kind == TypeKind::Record && (bases_doubtful(s, Entity{given.a, given.d}) || declares_conversion(s, given)));
         }
         if (typed && doubtful) {
             const OverloadResult r = constructors_for(s, t0 & ~kQualMask, values, count - 1, false, false, true);

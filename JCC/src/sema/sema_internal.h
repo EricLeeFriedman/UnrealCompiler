@@ -1630,6 +1630,7 @@ struct OverloadResult {
     QualType hidden_from;  // the type of that argument
     Entity base_from;  // Chosen, by constructors_for: a class that some argument is converted from to its base `base_to`, which is
     Entity base_to;    // private or protected in it, or in it more than once (decl 0: none)
+    bool base_of_member;    // ... and it is a pointer to a member of `base_to` that is converted, which may also be a virtual base
     QualType list_element;  // Chosen, by resolve_constructor for braces: not 0 if it is the constructor
                             // that takes a std::initializer_list of this type, which the arguments fill
     bool surely_none;  // by resolve_constructor, kind not Chosen: a class that declares constructors, all seen, none

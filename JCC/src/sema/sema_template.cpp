@@ -9638,6 +9638,20 @@ static bool member_refused_as_arg(Sema* s, const Node& n, bool address, Env env)
     return hidden || on_object;
 }
 
+// Whether `node` is "&T::m" where m is an enumerator or a type: nothing that has an address.
+static bool address_of_no_object(Sema* s, u32 node, Env env) {
+    const Parser* p = s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    if (p->nodes.data[node].kind != NodeKind::Unary || static_cast<Tok>(p->nodes.data[node].op) != Tok::Amp) return false;
+    node = p->nodes.data[node].first;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    u32 named = 0;
+    u32 named_inst = 0;
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Name || !resolve_name_node(s, node, env, &named, &named_inst) || named == 0) return false;
+    const DeclKind kind = p->decls.data[named].kind;
+    return kind == DeclKind::Enumerator || kind == DeclKind::Typedef || kind == DeclKind::Class || kind == DeclKind::Enum;
+}
+
 // One argument written in tokens [first, end).
 bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
     const Parser* p = s->p;
@@ -9846,6 +9860,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 return true;
             }
         }
+        if (env.inst != 0 && w != Why::Dependent && address_of_no_object(s, *node, env)) w = Why::Substitution;
         // (A call of a function that is not constexpr, "e<d(T{}, T{})>", or a variable that is no
         // constant: where a template's arguments are substituted, they do not fit.)
         if (env.inst != 0 && w != Why::Dependent && (calls_runtime_function(s, *node, env) || never_constant_node(s, *node, env) == kNeverConstant)) w = Why::Substitution;

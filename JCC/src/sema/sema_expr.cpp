@@ -338,6 +338,14 @@ static bool base_barred(Typer* t, Entity from, Entity base) {
     return base_hidden(t, canonical_type(t->s, type_record(t->s, from.decl, from.inst)), canonical_type(t->s, type_record(t->s, base.decl, base.inst)));
 }
 
+// Whether class `base` is a virtual base of `derived`, or a base of one: a pointer to a member of `base` is made none to one of `derived`,
+// [conv.mem]/2.
+static bool derives_virtually(Sema* s, Entity derived, Entity base) {
+    u32 count = 0;
+    bool is_virtual = false;
+    return base_subobjects(s, base, derived, &count, &is_virtual) && count != 0 && is_virtual;
+}
+
 // Whether `x` and `y` are pointers to a class and to a base of it that it may not be taken for here, or a class and such a base themselves.
 static bool pointers_across_hidden(Typer* t, QualType x, QualType y) {
     Sema* s = t->s;
@@ -347,6 +355,13 @@ static bool pointers_across_hidden(Typer* t, QualType x, QualType y) {
     if (a.kind == TypeKind::Pointer && b.kind == TypeKind::Pointer) {
         a = canonical_type(s, a.a);
         b = canonical_type(s, b.a);
+    } else if (a.kind == TypeKind::MemberPointer && b.kind == TypeKind::MemberPointer) {
+        // (Of members of them: nor of a virtual base.)
+        a = canonical_type(s, a.b);
+        b = canonical_type(s, b.b);
+        if (a.kind == TypeKind::Record && b.kind == TypeKind::Record &&
+            (derives_virtually(s, Entity{a.a, a.d}, Entity{b.a, b.d}) || derives_virtually(s, Entity{b.a, b.d}, Entity{a.a, a.d})))
+            return true;
     }
     return a.kind == TypeKind::Record && b.kind == TypeKind::Record && (base_barred(t, Entity{a.a, a.d}, Entity{b.a, b.d}) || base_barred(t, Entity{b.a, b.d}, Entity{a.a, a.d}));
 }
@@ -355,7 +370,8 @@ static bool pointers_across_hidden(Typer* t, QualType x, QualType y) {
 static bool takes_barred_base(Typer* t, const Expr& value, QualType to, bool direct) {
     Entity from = {};
     Entity base = {};
-    return base_given(t->s, value, to, direct, &from, &base) && base_barred(t, from, base);
+    if (!base_given(t->s, value, to, direct, &from, &base)) return false;
+    return base_barred(t, from, base) || (canonical_type(t->s, value.type).kind == TypeKind::MemberPointer && derives_virtually(t->s, from, base));
 }
 
 // The same of a cast of an object of a class to what is none, which an explicit conversion function makes too.
@@ -379,7 +395,8 @@ static bool argument_hidden(Typer* t, const OverloadResult& r) {
 // converts one of its arguments.
 static bool constructor_barred(Typer* t, const OverloadResult& r) {
     if (r.kind != Overload::Chosen) return false;
-    if (r.base_from.decl != 0 && base_barred(t, r.base_from, r.base_to)) return true;
+    if (r.base_from.decl != 0 && (base_barred(t, r.base_from, r.base_to) || (r.base_of_member && derives_virtually(t->s, r.base_from, r.base_to))))
+        return true;
     if (constructor_usable(t->s, r) == 0) return true;
     if (made_by_conversion(t->s, r)) return member_access_denied(t, r.converter, 0);
     return (r.decl != 0 && r.implicit == kImplicitNone && member_access_denied(t, r.decl, 0)) || argument_hidden(t, r);
@@ -11420,6 +11437,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
                 if (items + k == 0) {
                     if (type != 0) list.type = type;
                     list.list_category = one.category;
+                    list.list_bits = one.bit_width;
                     list.list_quals = type != 0 ? static_cast<u8>(qt_quals(canonical(s, one.type))) : u8{0};
                     list.list_zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
                 } else if (type == 0 || type != list.type) {
@@ -11510,6 +11528,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         if (items++ == 0) {
             if (type != 0) list.type = type;
             list.list_category = one.category;
+            list.list_bits = one.bit_width;
             list.list_quals = type != 0 ? static_cast<u8>(qt_quals(canonical(s, one.type))) : u8{0};
             list.list_zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
             list.list_literal = p->nodes.data[item].kind == NodeKind::Number && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin &&
@@ -11533,6 +11552,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     }
     if (items != 1) {
         list.list_zero = false;
+        list.list_bits = 0;
         list.list_literal = false;
     }
     u32 first = p->nodes.data[node].first;
@@ -24528,7 +24548,7 @@ static int scalar_from(Typer* t, const Expr& from, u32 node, QualType to, bool b
     }
     const bool to_bool = tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Bool;
     if (to_bool && fc.kind == TypeKind::Builtin && fc.builtin == Builtin::NullPtr) return direct ? 1 : 0;
-    if (tc.kind == TypeKind::Pointer && takes_barred_base(t, from, to, direct)) return 0;
+    if ((tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer) && takes_barred_base(t, from, to, direct)) return 0;
     const int converts = expr_converts(s, from, to);
     if (converts <= 0 || !braces || tc.kind != TypeKind::Builtin || tc.builtin == Builtin::NullPtr) return converts;
     if (fc.kind == TypeKind::Enum) {
@@ -24542,10 +24562,10 @@ static int scalar_from(Typer* t, const Expr& from, u32 node, QualType to, bool b
     if (fc.kind != TypeKind::Builtin) return to_bool ? 0 : -1;
     if (from.bit_width != 0 && builtin_is_integer(fc.builtin) && builtin_is_integer(tc.builtin) && !to_bool) {
         // (What a bit-field holds fits in a type of as many bits.)
+        const u32 width = from.bit_width - 1u;
         const u32 bits = builtin_size(tc.builtin) * 8;
         const bool from_signed = builtin_is_signed(fc.builtin);
-        if (builtin_is_signed(tc.builtin) ? from.bit_width < bits || (from_signed && from.bit_width == bits) : !from_signed && from.bit_width <= bits)
-            return 1;
+        if (builtin_is_signed(tc.builtin) ? width < bits || (from_signed && width == bits) : !from_signed && width <= bits) return 1;
     }
     return item_converts_to_number(t, node, from.type, to);
 }
@@ -25762,6 +25782,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 }
                 if (target.kind == TypeKind::Record || left.category != kLvalue || (canonical(s, left.type) & kQualConst)) return -1;
                 if (value.type == 0) return -1;
+                if ((target.kind == TypeKind::Pointer || target.kind == TypeKind::MemberPointer) && takes_barred_base(t, value, left.type, false))
+                    return 0;
                 if (target.kind == TypeKind::Builtin && !is_unresolved(s, value.type) && converts_by_several(s, value, canonical(s, left.type) & ~kQualMask)) return 0;
                 return expr_converts(s, value, canonical(s, left.type) & ~kQualMask);
             }
@@ -26410,7 +26432,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     const TypeKind kind = canonical_type(s, target).kind;
                     const int all = expr_valid(t, operand, depth + 1);
                     if (all <= 0) return all;
-                    if (kind == TypeKind::Pointer && p->nodes.data[item].kind != NodeKind::InitList && takes_barred_base(t, type_expr(t, item, 0), target, false)) return 0;
+                    if ((kind == TypeKind::Pointer || kind == TypeKind::MemberPointer) && p->nodes.data[item].kind != NodeKind::InitList &&
+                        takes_barred_base(t, type_expr(t, item, 0), target, false))
+                        return 0;
                     if (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer || kind == TypeKind::MemberPointer || kind == TypeKind::Array) {
                         if (const int made = object_made(t, target, Form::Braces, item, depth); made >= 0) return made;
                     }

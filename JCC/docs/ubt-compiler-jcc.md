@@ -84,8 +84,8 @@ file that sets it.
 
 CI's "UBT with Compiler=Jcc" job applies the change to the pinned engine's UBT
 (`tools/engine/engine.lock.json`) and compiles it, on every change to `tools/engine/`. It needs the
-repository secret `UE_FORK_TOKEN`, a token that can read the engine fork; without it the job warns
-and passes. When moving to a new engine version, update the lock file first and let that job
+repository secret `UE_FORK_TOKEN`, a token that can read the engine fork; without it the job is
+skipped. When moving to a new engine version, update the lock file first and let that job
 show what no longer applies or compiles. On a machine:
 
 After applying and rebuilding UBT:

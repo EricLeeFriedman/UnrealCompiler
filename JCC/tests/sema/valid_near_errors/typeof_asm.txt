@@ -1,0 +1,31 @@
+//--- typeof in declarations and casts
+int v; int f(int); double d; __typeof__(int) a = 1; __typeof__(v) b = 2; __typeof__(d) e; __typeof__(f(1)) g; __typeof__(f)(1) h; __typeof__(v)* p = &v; const __typeof__(v) c = 1; __typeof__(const int*) q; int k = __typeof__(int)(3.5); auto m = __typeof__(double)(1) + 1; int arr[3]; __typeof__(arr)[1] w; struct S { int x; } s, *sp = &s; __typeof__(s).x x1; __typeof__(sp)->x x2; __typeof__(v) const y = 1; 
+//--- typeof in functions, templates and conditions
+int v; template <class T> T g(T t) { __typeof__(t) a = t; __typeof__(T) b(t); __typeof__(T)* p = &a; return __typeof__(T)(a) + b; } int z = g(1); void f(int n) { __typeof__(int) (y) = 1; __typeof__(int) *q = &y; __typeof__(int)(3); for (__typeof__(n) i = 0; i < n; ++i) {} sizeof(__typeof__(n)); sizeof(__typeof__(int)(n)); (__typeof__(n))3.5; static_cast<__typeof__(n)>(1); new __typeof__(n); __typeof__(n + 1) r = __typeof__(int)(1), t = 2; if (__typeof__(n) u = n) {} __typeof__(n) fn(int); }
+//--- decltype member pointers in many places
+struct S { int a; int f(int) { return 1; } int g() const; } s; int decltype(s)::*p = &S::a; int (decltype(s)::*q)(int) = &S::f; int (decltype(s)::*r)() const = &decltype(s)::g; void t(int decltype(s)::*, int (decltype(s)::*)(int)); using U = int (decltype(s)::*)(int); typedef int decltype(s)::*V; template <class T> int w(T x, int decltype(x)::*m) { return x.*m; } int z = w(s, &S::a); unsigned long decltype(S{})::*n; int decltype(s)::*const o = nullptr; int decltype(s)::* arr[2]; auto l = [](int (decltype(s)::*f)(int)) { return (s.*f)(1); }; int k = l(&S::f); void h() { int decltype(s)::*b = p; int (decltype(s)::*c)(int) = q; s.*b = 1; sizeof(int decltype(s)::*); (int decltype(s)::*)nullptr; const int decltype(s)::*e = b; auto decltype(s)::*g = &S::a; }
+//--- decltype after specifiers, not a member pointer
+int v; const decltype(v) a = 1; decltype(v) const b = 1; static decltype(v) c; decltype(v)* d; decltype(v)& e = v; decltype(auto) f = (v); extern "C" decltype(v) g; inline decltype(v) h() { return 1; } int (*i)(decltype(v)); int j(decltype(v)); int k(decltype(v) x); struct S { decltype(v) m; operator decltype(v)(); decltype(v) n(); }; void t() { decltype(v)(1); decltype(v) (x) = 1; decltype(v){}; decltype(v) y(1); (decltype(v))2; } template <class T> decltype(T()) u(T); template <class T, decltype(T()) N> struct Q {}; Q<int, 1> q;
+//--- friends and definitions named by decltype
+struct S { void f(); static int s; }; S x; struct T { friend void decltype(x)::f(); int p; }; 
+//--- unnamed classes and members of unnamed unions
+struct { int a; struct { int b; int c; }; union { int d; float e; }; struct { int g; } n; } x; int decltype(x)::*p = &decltype(x)::a; int decltype(x)::*q = &decltype(x)::c; int decltype(x)::*r = &decltype(x)::d; float decltype(x)::*t = &decltype(x)::e; int decltype(x.n)::*u = &decltype(x.n)::g; int v() { return x.*p + x.*q + x.n.*u; } struct N { union { int a; struct { int b; } s; }; }; int N::*w = &N::a; int decltype(N::s)::*y = &decltype(N::s)::b;
+//--- star bounds
+void f(int[*]); void g(int[*][3]); template <class T> void h(T); int x[2 * 3]; constexpr int n = 2; const int* pn = &n; constexpr const int* pc = &n; int y[*pc];
+//--- c star bounds and typeof
+int v; void f(int[*]); void g(int a[const *], int b[static 3]); void h(int n, int a[n][*]); __typeof__(v) (a) = 1; __typeof__(v) (*b)[2]; __typeof__(v) (*c)(int); __typeof__(int) (d); void t(int n) { __typeof__(n) (x) = 1; __typeof__(n) (*p) = &x; int z[n]; __typeof__(v) (*q)(void) = 0; }
+//--- launder and names near new keywords
+int a[3]; int* p = __builtin_launder(a); int builtin_available; struct S { int asm_; int f() { return __builtin_launder(this)->asm_; } };
+//--- asm forms
+void f() { __asm nop
+ __asm { nop } __asm { mov eax, 1 ; a } comment
+ } __asm int 3 __asm nop
+ __asm { nop
+ nop ; it's { a
+ } { __asm nop } if (true) { __asm int 3 } int x = 1; asm("nop"); asm volatile("nop"); __asm__ __volatile__("nop" ::: "memory"); }
+//--- asm in skipped bodies
+struct S { void f() { __asm { nop ; a
+ } } void g() { h; } int h; }; template <class T> void t() { __asm { nop ; ( [ {
+ nop } __asm nop ; ) }
+ } auto l = [] { __asm int 3 ; }}
+ }; inline int k() { asm("" : : ); return 1; } void u() { l(); t<int>(); register int r asm("eax"); }

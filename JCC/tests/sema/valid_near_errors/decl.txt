@@ -1,0 +1,60 @@
+//--- typedef repeated and struct with the name of a typedef
+typedef int T; typedef int T; typedef struct S { int a; } S; typedef struct S S; struct S s; using U = int; using U = int; typedef struct { int z; } Anon; typedef struct Fwd* PFwd; struct Fwd { PFwd p; };
+//--- function and variable hiding a class
+struct stat { int a; }; int stat(const char*, struct stat*); struct stat st; int r = stat("", &st); struct S {}; int S; struct S s2; enum E { e1 }; void E(); enum E ev;
+//--- redeclared functions
+int f(int); int f(const int); int f(int x); extern int f(int); int f(int a) { return a; } int g(int[]); int g(int*); int g(int[3]); int h(int()); int h(int (*)()); void k(int, int = 1); void k(int a, int b); inline int m(); int m() { return 1; } static int n(); int n() { return 1; } void o(int) noexcept; void o(int) noexcept {}
+//--- overloads that differ
+void f(int); void f(long); void f(unsigned); void f(int*); void f(const int*); void f(int&, int); void f(const int&, int); void f(int&&, int); struct S { void g(); void g() const; void g() volatile; void h() &; void h() &&; void h() const&; static void k(); static void k(int); operator int(); operator long(); }; template <class T> void f(T); template <class T> void f(T*); template <int N> void f(); template <class T> void f();
+//--- extern C
+extern "C" int a(int); extern "C" { int a(int); int b(double); static int c(); } int a(int x) { return x; } namespace N { extern "C" int a(int); } extern "C" int d; extern "C" int d; int e(int); extern "C" { typedef int (*cb)(int); int e2(cb); } extern "C" int f1(int); int f1(double);
+//--- variables declared again
+extern int a; extern int a; int a; extern int a; extern const int b; const int b = 1; const int c = 1; extern int d[]; int d[3]; extern int d[3]; struct S { static int s; static const int t = 1; static constexpr int u = 2; static inline int v = 3; }; int S::s; const int S::t; constexpr int S::u; namespace N { extern int x; } int N::x = 1; template <class T> extern T vt; template <class T> T vt = T();
+//--- scopes with the same names
+int x; void f(int x) { { int x; { extern int x; } } for (int x = 0;;) { int y; { int x; } break; } if (int y = 1) { { int y; } } struct x {}; } void g() { int f; f = 1; ::f(1); } struct S { int S2; struct T { int S2; }; void x(); }; namespace A { int v; } namespace B { int v; } using namespace A; int w = A::v + B::v;
+//--- block names in catch, for range and lambda
+void f() { try { int e; } catch (int e) { { int e; } } catch (...) {} int a[2]; for (int a : a) { int b; { int a; } } auto l = [](int f) { { int f; } }; } 
+//--- using declarations and directives
+namespace A { void f(int); struct S {}; int v; template <class T> struct V {}; enum E { e }; } namespace B { using A::f; using A::f; void f(double); using A::S; using A::S; typedef A::S S; using A::v; } using namespace A; using namespace B; S s; void g() { using A::f; using B::f; f(1); f(1.0); v = 1; V<int> x; E y = e; } namespace C = A; namespace C = A; C::S s3;
+//--- base members through using
+struct A { void f(int); int v; A(int); typedef int T; }; struct B { void f(char); }; struct C : A, B { using A::A; using A::f; using B::f; using A::v; void f(int); T t; }; void g(C& c) { c.f(1); c.f('a'); c.v = 1; } struct D : private A { using A::f; A::T z; using A::A; }; void h(D& d) { d.f(1); }
+//--- diamond of virtual bases and hidden members
+struct V { int a; void f(); static int s; enum { k }; }; struct A : virtual V {}; struct B : virtual V { int b; }; struct C : A, B { int g() { f(); return a + b; } }; struct X : V {}; struct Y : V {}; struct Z : X, Y { int g() { return X::a + Y::a + s + k; } int a; int h() { return a; } };
+//--- qualified definition of members of every kind
+struct S { S(); ~S(); S(int); int f() const; static int g(); operator int() const; S& operator=(int); struct T; enum class E; template <class U> void t(U); template <class U> struct N; static int v; friend void fr(); }; S::S() {} S::~S() {} S::S(int) {} int S::f() const { return g(); } int S::g() { return v; } S::operator int() const { return 1; } S& S::operator=(int) { return *this; } struct S::T { int a; }; enum class S::E { a }; template <class U> void S::t(U) {} template <class U> struct S::N {}; int S::v = 1; void fr() {}
+//--- members of class templates defined outside
+template <class T, int N> struct S { void f(T); static T v; template <class U> void g(U, T); struct I { void h(); }; using R = T; R k(); auto m() -> R; S(); friend void fr(S) {} bool operator==(const S&) const = default; }; template <class T, int N> void S<T, N>::f(T) {} template <class A, int B> A S<A, B>::v; template <class T, int N> template <class U> void S<T, N>::g(U, T) {} template <class T, int N> void S<T, N>::I::h() {} template <class T, int N> typename S<T, N>::R S<T, N>::k() { return v; } template <class T, int N> auto S<T, N>::m() -> R { return v; } template <class T, int N> S<T, N>::S() {} template <> void S<int, 1>::f(int) {} S<int, 2> s;
+//--- default arguments
+void f(int a, int b = 1); void f(int a = 2, int b); void g() { f(); f(1); } struct S { void h(int x = later); static int later; void k(S* s = nullptr); S(int = 1, int = 2); }; S s; template <class T> void t(T x = T(), int = sizeof(T)); void u() { t<int>(); void f(int, int = 5); f(1); } template <class T> struct Q { void m(T a = T::none); }; Q<int>* q;
+//--- deleted functions not called
+struct S { S(const S&) = delete; S& operator=(const S&) = delete; S(S&&) {} S() {} S& operator=(S&&) { return *this; } void f(int); void f(double) = delete; static void* operator new(unsigned long long) = delete; }; S mk() { S s; return s; } void g(S& s) { s.f(1); s = S(); S t(static_cast<S&&>(s)); } void h(int); void h(long) = delete; void k() { h(1); }
+//--- implicitly deleted members never used
+struct R { int& r; const int c; }; struct N { N(const N&) = delete; N() {} }; struct H { N n; H() {} }; void f(R* a, H* b, H& c) { H h; H* p = &h; } struct T { ~T() = delete; }; T* t; struct U { T* p; }; U u; struct V { union { N n; int i; }; V() : i(0) {} ~V() {} }; void g() { V v; } T& rt = *new T;
+//--- access allowed
+class A { int p; protected: int q; static int s; public: friend class F; class In { int f(A& a) { return a.p; } }; void g(A& o) { o.p = 1; } struct Pub {}; }; class F { int h(A& a) { return a.p + a.q; } struct G { int k(A& a) { return a.p; } }; }; class D : public A { void m(D& d) { q = 1; d.q = 2; this->q = 3; A::q = 4; s = 5; A::s = 6; } int D::* n() { return &D::q; } }; class B : A { friend void z(B&); using A::Pub; }; void z(B& b) { typename B::Pub q; }
+//--- attributes and declspecs in odd places
+[[nodiscard]] int f(); [[deprecated("x")]] void g(); struct [[nodiscard]] S { [[no_unique_address]] int a; int b [[maybe_unused]]; }; __declspec(noinline) void h(); void __declspec(noinline) k(); __forceinline int m() { return 1; } __declspec(align(16)) struct T { int a; }; struct __declspec(align(8)) U {}; void __stdcall n(int); void (__cdecl *pp)(int); int __cdecl o(); typedef void(__stdcall* CB)(int); class __declspec(novtable) W { virtual void x() = 0; }; [[msvc::forceinline]] void q(); __declspec(selectany) int sel = 1; void r([[maybe_unused]] int a) { [[likely]] if (a) {} switch (a) { case 1: [[fallthrough]]; case 2:; } }
+//--- Microsoft extensions clang-cl accepts
+struct S { typedef int T; int S::f(); enum E { a, }; }; int S::f() { return 1; } __int64 a; unsigned __int8 b; __interface I { void f(); }; int g(...); void h() { __try { } __finally { } } struct X { __declspec(property(get = Get)) int P; int Get(); }; int k(X x) { return x.P; } __pragma(warning(disable : 4000)) typedef int* __ptr64 PP; int __w64 w; struct Fl { int n; int d[]; }; struct An { struct { int q; }; union { int r; }; }; int m(An a) { return a.q + a.r; } enum Fw; void z(Fw*); 
+//--- Microsoft lookup into dependent bases and static as extern
+template <class T> struct B { void f(); int m; }; template <class T> struct D : B<T> { void g() { f(); m = 1; } }; extern int e; void h() { D<int> d; }
+//--- labels, goto and switch
+int f(int x) { if (x) goto end; { int a; } switch (x) { case 1: { int y = 1; break; } case 2: case 3: return 1; default: break; } lab: x++; if (x < 5) goto lab; end: return x; } void g() { __label__ q; goto q; q:; } void h(int n) { switch (n) { int z; case 1: z = 1; } for (;;) { if (n) continue; break; } }
+//--- operators declared at each place
+struct S { S operator+(S) const; friend S operator-(S, S); S operator-() const; S& operator++(); S operator++(int); bool operator<(const S&) const; int operator[](int); S* operator&(); void operator,(int); void* operator new(unsigned long long, void*); operator bool() const; }; S operator*(S, int); S operator*(int, S); int operator""_x(unsigned long long); enum E { a }; E operator|(E, E); E& operator++(E&); void f(S s, E e) { s + s; s - s; -s; ++s; s++; s < s; s[1]; &s; s, 1; s * 2; 2 * s; 5_x; e = e | a; ++e; } 
+//--- spaceship and rewritten comparisons
+struct S { int a; bool operator==(const S&) const = default; }; struct T { int v; bool operator==(int x) const { return v == x; } }; bool f(S a, S b, T t) { return a == b && a != b && t == 1 && 1 == t && t != 2; }
+//--- macros that build declarations
+#define DECL(n) struct n; struct n { int a; }; extern n g_##n; n g_##n
+#define FLAGS(E) inline E operator|(E a, E b) { return (E)((int)a | (int)b); } inline E& operator|=(E& a, E b) { return a = a | b; }
+#define EMPTY
+#define STMT(x) do { x; } while (0)
+DECL(A); DECL(B); enum class K { a, b }; FLAGS(K) EMPTY; ;; void f() { K k = K::a; k |= K::b; STMT(int z = 1); STMT(); STMT(return); if (1) STMT(k = K::a); else {} ; }
+//--- c names in their own spaces
+struct x { int x; }; enum y { z }; int x; int y; typedef int T; void f(void) { int T = 1; T = 2; x: goto x; struct T { int T; } t; t.T = 1; } int g(int g) { return g; }
+//--- c implicit things
+int f(); void g(void) { f(1); f(1, 2); int a[] = {1}; int n = 3; int v[n]; for (int i = 0; i < n; i++) v[i] = i; } int h(int a[static 2], int b[*]); enum { A = 1, B }; int s = sizeof(struct Q { int a; }); struct Q q; _Static_assert(B == 2, ""); void k(int n, int a[n]) {} int m(void) { return ({ int z = 1; z; }); }
+//--- class name before its own member
+struct S { S::S(int); int S::f(); static int S::g(); void S::h() {} }; int S::f() { return 1; } int S::g() { return 2; } template <class T> struct V { T V<T>::get(); T V::two(); }; template <class T> T V<T>::get() { return T(); } int k(S s) { return s.f() + S::g(); }
+//--- equal signatures through forward declarations and aliases
+struct X; using Y = X; namespace n { enum E : int; } void f(Y*); void f(struct X*); void g(n::E); namespace n { enum E : int { a }; void h(E); } void n::h(n::E) {} void g(n::E e) { n::h(e); }

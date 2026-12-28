@@ -32849,7 +32849,7 @@ static Str written_pretty_function_text(Sema* s, u32 fn, u32 inst, bool signatur
         // Only the words of a built-in type ("unsigned"): that type as clang names it, with
         // what points to it ("unsigned int *").
         arena_reset_to(arena, start);
-        char printed[64];  // plain-data-ok: filled up to `len`
+        char printed[kPrintedType];  // plain-data-ok: filled up to `len`
         u32 len = sema_print_type_cxx(s, ft.a, printed, sizeof(printed));
         if (len == 0 || len >= kPrintedType) return Str{};
         put(Str{printed, len});

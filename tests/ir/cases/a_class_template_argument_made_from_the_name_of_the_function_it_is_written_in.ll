@@ -30,7 +30,7 @@ define linkonce_odr dso_local ptr @"?get@?$B@$2U?$A@$05@@3D0HA@@0GM@@0GB@@0GJ@@0
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.0
+  ret ptr @"??__N2U?$A@$05@@3D0HA@@0GM@@0GB@@0GJ@@0GO@@0A@@0A@@@@@"
 }
 
 $"?get@?$B@$2U?$A@$05@@3D0HA@@0GM@@0GB@@0GJ@@0GO@@0A@@0A@@@@@@QEAAPEBDXZ" = comdat any
@@ -94,7 +94,7 @@ define linkonce_odr dso_local ptr @"?get@?$B@$2U?$A@$0BP@@@3D0GD@@0GP@@0GO@@0HD@
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.1
+  ret ptr @"??__N2U?$A@$0BP@@@3D0GD@@0GP@@0GO@@0HD@@0HE@@0CA@@0GD@@0GI@@0GB@@0HC@@0CA@@0CK@@0HA@@0HC@@0GF@@0HE@@0HE@@0HJ@@0CI@@0CJ@@0CA@@0FL@@0FE@@0CA@@0DN@@0CA@@0GJ@@0GO@@0HE@@0FN@@0A@@0A@@@@@"
 }
 
 $"?get@?$B@$2U?$A@$0BP@@@3D0GD@@0GP@@0GO@@0HD@@0HE@@0CA@@0GD@@0GI@@0GB@@0HC@@0CA@@0CK@@0HA@@0HC@@0GF@@0HE@@0HE@@0HJ@@0CI@@0CJ@@0CA@@0FL@@0FE@@0CA@@0DN@@0CA@@0GJ@@0GO@@0HE@@0FN@@0A@@0A@@@@@@QEAAPEBDXZ" = comdat any
@@ -103,7 +103,7 @@ define linkonce_odr dso_local ptr @"?get@?$B@$2U?$A@$0CA@@@3D0GD@@0GP@@0GO@@0HD@
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.2
+  ret ptr @"??__N2U?$A@$0CA@@@3D0GD@@0GP@@0GO@@0HD@@0HE@@0CA@@0GD@@0GI@@0GB@@0HC@@0CA@@0CK@@0HA@@0HC@@0GF@@0HE@@0HE@@0HJ@@0CI@@0CJ@@0CA@@0FL@@0FE@@0CA@@0DN@@0CA@@0GD@@0GI@@0GB@@0HC@@0FN@@0A@@0A@@@@@"
 }
 
 $"?get@?$B@$2U?$A@$0CA@@@3D0GD@@0GP@@0GO@@0HD@@0HE@@0CA@@0GD@@0GI@@0GB@@0HC@@0CA@@0CK@@0HA@@0HC@@0GF@@0HE@@0HE@@0HJ@@0CI@@0CJ@@0CA@@0FL@@0FE@@0CA@@0DN@@0CA@@0GD@@0GI@@0GB@@0HC@@0FN@@0A@@0A@@@@@@QEAAPEBDXZ" = comdat any
@@ -112,16 +112,24 @@ define linkonce_odr dso_local ptr @"?get@?$B@$2U?$A@$02@@3D0GB@@0GC@@0A@@0A@@@@@
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.3
+  ret ptr @"??__N2U?$A@$02@@3D0GB@@0GC@@0A@@0A@@@@@"
 }
 
 $"?get@?$B@$2U?$A@$02@@3D0GB@@0GC@@0A@@0A@@@@@@QEAAPEBDXZ" = comdat any
 
-@.str.0 = private unnamed_addr constant [7 x i8] c"plain\00\00", align 1
+$"??__N2U?$A@$05@@3D0HA@@0GM@@0GB@@0GJ@@0GO@@0A@@0A@@@@@" = comdat any
 
-@.str.1 = private unnamed_addr constant [32 x i8] c"const char *pretty() [T = int]\00\00", align 1
+@"??__N2U?$A@$05@@3D0HA@@0GM@@0GB@@0GJ@@0GO@@0A@@0A@@@@@" = linkonce_odr dso_local constant [7 x i8] c"plain\00\00", comdat, align 1
 
-@.str.2 = private unnamed_addr constant [33 x i8] c"const char *pretty() [T = char]\00\00", align 1
+$"??__N2U?$A@$0BP@@@3D0GD@@0GP@@0GO@@0HD@@0HE@@0CA@@0GD@@0GI@@0GB@@0HC@@0CA@@0CK@@0HA@@0HC@@0GF@@0HE@@0HE@@0HJ@@0CI@@0CJ@@0CA@@0FL@@0FE@@0CA@@0DN@@0CA@@0GJ@@0GO@@0HE@@0FN@@0A@@0A@@@@@" = comdat any
 
-@.str.3 = private unnamed_addr constant [4 x i8] c"ab\00\00", align 1
+@"??__N2U?$A@$0BP@@@3D0GD@@0GP@@0GO@@0HD@@0HE@@0CA@@0GD@@0GI@@0GB@@0HC@@0CA@@0CK@@0HA@@0HC@@0GF@@0HE@@0HE@@0HJ@@0CI@@0CJ@@0CA@@0FL@@0FE@@0CA@@0DN@@0CA@@0GJ@@0GO@@0HE@@0FN@@0A@@0A@@@@@" = linkonce_odr dso_local constant [32 x i8] c"const char *pretty() [T = int]\00\00", comdat, align 1
+
+$"??__N2U?$A@$0CA@@@3D0GD@@0GP@@0GO@@0HD@@0HE@@0CA@@0GD@@0GI@@0GB@@0HC@@0CA@@0CK@@0HA@@0HC@@0GF@@0HE@@0HE@@0HJ@@0CI@@0CJ@@0CA@@0FL@@0FE@@0CA@@0DN@@0CA@@0GD@@0GI@@0GB@@0HC@@0FN@@0A@@0A@@@@@" = comdat any
+
+@"??__N2U?$A@$0CA@@@3D0GD@@0GP@@0GO@@0HD@@0HE@@0CA@@0GD@@0GI@@0GB@@0HC@@0CA@@0CK@@0HA@@0HC@@0GF@@0HE@@0HE@@0HJ@@0CI@@0CJ@@0CA@@0FL@@0FE@@0CA@@0DN@@0CA@@0GD@@0GI@@0GB@@0HC@@0FN@@0A@@0A@@@@@" = linkonce_odr dso_local constant [33 x i8] c"const char *pretty() [T = char]\00\00", comdat, align 1
+
+$"??__N2U?$A@$02@@3D0GB@@0GC@@0A@@0A@@@@@" = comdat any
+
+@"??__N2U?$A@$02@@3D0GB@@0GC@@0A@@0A@@@@@" = linkonce_odr dso_local constant [4 x i8] c"ab\00\00", comdat, align 1
 

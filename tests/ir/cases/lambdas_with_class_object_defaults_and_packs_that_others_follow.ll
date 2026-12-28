@@ -3,13 +3,13 @@ target triple = "x86_64-pc-windows-msvc"
 
 define internal i32 @"lambda.4"(ptr %closure) {
 L0:
-  %t0 = load i32, ptr @.str.0, align 4
+  %t0 = load i32, ptr @"??__N2UPt@@H05F00@@", align 4
   ret i32 %t0
 }
 
 define internal i32 @"lambda.5"(ptr %closure) {
 L0:
-  %t0 = load i32, ptr @.str.1, align 4
+  %t0 = load i32, ptr @"??__N2UPt@@H02F00@@", align 4
   ret i32 %t0
 }
 
@@ -216,9 +216,9 @@ L0:
 
 define internal i32 @"lambda.17"(ptr %closure) {
 L0:
-  %t0 = load i32, ptr @.str.2, align 4
+  %t0 = load i32, ptr @"??__N2UPt@@H05F00@@", align 4
   %t1 = mul nsw i32 %t0, 10
-  %t2 = getelementptr inbounds i8, ptr @.str.3, i64 4
+  %t2 = getelementptr inbounds i8, ptr @"??__N2UPt@@H05F00@@", i64 4
   %t3 = load i16, ptr %t2, align 2
   %t4 = sext i16 %t3 to i32
   %t5 = add nsw i32 %t1, %t4
@@ -238,13 +238,13 @@ L0:
 
 $"?f@?$W@_J@@QEAAHXZ" = comdat any
 
-@.str.0 = private unnamed_addr constant [8 x i8] c"\06\00\00\00\01\00\00\00", align 4
+$"??__N2UPt@@H05F00@@" = comdat any
 
-@.str.1 = private unnamed_addr constant [8 x i8] c"\03\00\00\00\01\00\00\00", align 4
+@"??__N2UPt@@H05F00@@" = linkonce_odr dso_local constant [8 x i8] c"\06\00\00\00\01\00\00\00", comdat, align 4
 
-@.str.2 = private unnamed_addr constant [8 x i8] c"\06\00\00\00\01\00\00\00", align 4
+$"??__N2UPt@@H02F00@@" = comdat any
 
-@.str.3 = private unnamed_addr constant [8 x i8] c"\06\00\00\00\01\00\00\00", align 4
+@"??__N2UPt@@H02F00@@" = linkonce_odr dso_local constant [8 x i8] c"\03\00\00\00\01\00\00\00", comdat, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

@@ -517,6 +517,8 @@ struct ConstString {
     QualType member;  // of a `function` that is a member: the type of the pointer to it
 };
 UC_ASSERT_PLAIN_DATA(ConstString);
+// The bytes of an object (constant_object_bytes) that may hold addresses: each is put in `strings` (room for `cap`, characters copied to `keep`) with where it goes.
+bool constant_object_image(Sema* s, const Value& object, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
 // A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's
 // address (or an element's or a member's in it): that address, in *out. False if it is not one.
 bool constant_pointer_address(Sema* s, const Value& v, QualType to, ConstString* out);

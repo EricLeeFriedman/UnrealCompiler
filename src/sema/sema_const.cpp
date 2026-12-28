@@ -8312,7 +8312,9 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
         Why why = Why::None;
         const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
         if (layout == nullptr) return fail(e, Why::Call);
-        if ((layout->flags & kLayoutUserCtor) && !aggregate_declaring_constructors(s, type)) {
+        // (One with virtual functions is no aggregate: from nothing or "{}" its implicit constructor makes it, whose tables it has.)
+        const bool made = (layout->flags & kLayoutPolymorphic) != 0 && (*item == 0 || p->nodes.data[*item].kind == NodeKind::InitList);
+        if (made || ((layout->flags & kLayoutUserCtor) && !aggregate_declaring_constructors(s, type))) {
             // A member (or element) of a class with constructors: made by one, from its
             // initializer, or by its default constructor where the list leaves it out ("{7}" of
             // "struct { int A; FReg R; }"), which must be constexpr.
@@ -18007,6 +18009,12 @@ bool constant_pointer_address(Sema* s, const Value& v, QualType to, ConstString*
 }
 
 bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size) {
+    u32 count = 0;
+    return constant_object_image(s, object, out, size, nullptr, nullptr, 0, &count);
+}
+
+bool constant_object_image(Sema* s, const Value& object, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count) {
+    *count = 0;
     if (!(object.object & kValuePersist) || object.type == 0 || is_unresolved(s, object.type)) return false;
     u32 base = (object.object & ~kValuePersist) - 1;
     if (base >= s->const_cells.count) return false;
@@ -18014,7 +18022,10 @@ bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size) {
     const Value* slots = s->const_cells.data + base + 1;
     u32 at = static_cast<u32>(object.bits);
     std::memset(out, 0, size);
-    return write_object(s, object.type, slots, length, &at, out, size, 0, 0, nullptr);
+    PointerSink sink = {nullptr, keep, strings, cap, 0};
+    const bool ok = write_object(s, object.type, slots, length, &at, out, size, 0, 0, keep != nullptr ? &sink : nullptr);
+    *count = sink.count;
+    return ok;
 }
 
 bool constant_function_address(const Sema* s, const Value& v) { return function_address_value(s, v); }

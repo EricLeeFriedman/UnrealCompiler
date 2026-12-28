@@ -52,7 +52,7 @@ define linkonce_odr dso_local ptr @"??$Get@$2UDeclaration@@H06@@Error@@QEBAPEBUP
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = load i32, ptr @.str.0, align 4
+  %t0 = load i32, ptr @"??__N2UDeclaration@@H06@@", align 4
   %t1 = icmp eq i32 %t0, 7
   br i1 %t1, label %L1, label %L2
 L1:
@@ -72,7 +72,7 @@ define linkonce_odr dso_local ptr @"??$Get@$2UDeclaration@@H08@@Error@@QEBAPEBUP
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = load i32, ptr @.str.1, align 4
+  %t0 = load i32, ptr @"??__N2UDeclaration@@H08@@", align 4
   %t1 = icmp eq i32 %t0, 7
   br i1 %t1, label %L1, label %L2
 L1:
@@ -92,17 +92,19 @@ define linkonce_odr dso_local i32 @"??$CodeOf@$2UDeclaration@@H08@@Error@@QEBAHX
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = load i32, ptr @.str.2, align 4
+  %t0 = load i32, ptr @"??__N2UDeclaration@@H08@@", align 4
   ret i32 %t0
 }
 
 $"??$CodeOf@$2UDeclaration@@H08@@Error@@QEBAHXZ" = comdat any
 
-@.str.0 = private unnamed_addr constant [4 x i8] c"\07\00\00\00", align 4
+$"??__N2UDeclaration@@H06@@" = comdat any
 
-@.str.1 = private unnamed_addr constant [4 x i8] c"\09\00\00\00", align 4
+@"??__N2UDeclaration@@H06@@" = linkonce_odr dso_local constant [4 x i8] c"\07\00\00\00", comdat, align 4
 
-@.str.2 = private unnamed_addr constant [4 x i8] c"\09\00\00\00", align 4
+$"??__N2UDeclaration@@H08@@" = comdat any
+
+@"??__N2UDeclaration@@H08@@" = linkonce_odr dso_local constant [4 x i8] c"\09\00\00\00", comdat, align 4
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

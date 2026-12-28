@@ -6987,6 +6987,8 @@ Val constant_object(Emit* e, u32 node, QualType type) {
     return v;
 }
 
+static Str object_value_text(Emit* e, const Value& object, u64 size);
+
 // The template parameter object `arg` is, of class `type`, as the module's own constant with the name MSVC gives it
 // ("??__N" and its value), one for every translation unit that uses it: the object's address is the same in all.
 // `node` is the name of the parameter, whose value is the object.
@@ -6999,8 +7001,8 @@ Val parameter_object_global(Emit* e, u32 node, QualType type, const TArg& arg) {
     u32 align = 0;
     if (!eval_node(s, node, e->typer.env, &known, &why) || !(known.object & kValuePersist) || known.type == 0) return Val{};
     if ((canonical(s, known.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask) || !sema_size_align(s, type, &size, &align, &why) || size == 0 || size > (1u << 20)) return Val{};
-    u8* bytes = static_cast<u8*>(arena_push(e->scratch, size, 1));
-    if (!constant_object_bytes(s, known, bytes, size)) return Val{};
+    const Str value = object_value_text(e, known, size);
+    if (value.len == 0) return Val{};
     u64 name_at = arena_pos(e->scratch);
     if (!sema_mangle_parameter_object(s, arg, e->scratch)) return Val{};
     Str name = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
@@ -7008,9 +7010,7 @@ Val parameter_object_global(Emit* e, u32 node, QualType type, const TArg& arg) {
     if (!m->used.data[index].defined) {
         m->used.data[index].defined = true;
         u64 at = arena_pos(m->scratch);
-        putf(m->scratch, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local constant [%u x i8] c\"", S(name), S(name), static_cast<u32>(size));
-        for (u64 i = 0; i < size; ++i) putf(m->scratch, "\\%02X", bytes[i]);
-        putf(m->scratch, "\", comdat, align %u\n\n", align);
+        putf(m->scratch, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local constant %.*s, comdat, align %u\n\n", S(name), S(name), S(value), align);
         m->static_definitions.push(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
     }
     char* text = static_cast<char*>(arena_push(e->scratch, name.len + 4, 1));
@@ -9348,11 +9348,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     }
     if (d.kind == DeclKind::TemplateValueParam && typed.type != 0 && canonical_type(s, typed.type).kind == TypeKind::Record) {
         // An object of a class, "template <TStaticArray A>": a constant with its bytes.
-        // (One that is the template parameter object of a reference parameter has the name MSVC gives it.)
+        // (With the name MSVC gives the template parameter object: "&A" is one address wherever the argument is the same.)
         TArg bound = {};
-        Val object = find_binding(s, e->typer.env.inst, decl, &bound) && bound.kind == ArgKind::Value && bound.reserved == kArgParamObject
-                         ? parameter_object_global(e, node, typed.type, bound)
-                         : constant_object(e, node, typed.type);
+        const bool named = find_binding(s, e->typer.env.inst, decl, &bound) && bound.kind == ArgKind::Value && (bound.reserved == kArgParamObject || bound.reserved == kArgObject);
+        bound.reserved = kArgParamObject;
+        Val object = named ? parameter_object_global(e, node, typed.type, bound) : Val{};
+        if (object.text.len == 0 && e->why == nullptr) object = constant_object(e, node, typed.type);
         if (object.text.len != 0 || e->why != nullptr) return object;
         return fail(e, "a template's object parameter whose value is not known");
     }
@@ -37718,6 +37719,21 @@ static bool image_default(Emit* e, ConstImage* image, QualType type, u64 offset,
     const bool made = image_record(e, image, type, 0, offset, depth);
     image->default_made = before;
     return made;
+}
+
+// The constant `object` is (of `size` bytes, held by the evaluator), as LLVM's type and value in e->scratch. Empty if a part of it is
+// not known here.
+static Str object_value_text(Emit* e, const Value& object, u64 size) {
+    ConstImage image = {};
+    image.size = size;
+    image.bytes = push_array<u8>(e->scratch, size);
+    image.address_at.init(e->scratch, 16);
+    image.address_of.init(e->scratch, 16);
+    const u32 cap = static_cast<u32>(size / 8 + 1);
+    ConstString* addresses = push_array_zero<ConstString>(e->scratch, cap);
+    u32 count = 0;
+    if (!constant_object_image(e->s, object, image.bytes, size, e->scratch, addresses, cap, &count) || !image_sunk(e, &image, addresses, count, 0)) return Str{};
+    return image_text(e, &image);
 }
 
 // The constant an object of `type` (`size` bytes) is that variable `var`'s initializer makes,

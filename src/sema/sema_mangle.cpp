@@ -942,7 +942,7 @@ static bool put_union_value(Mangler* m, QualType type, const RecordLayout& layou
     if (d.kind != DeclKind::Field || d.name == 0) return false;
     const QualType held = canonical(s, decl_type(s, field, layout.inst)) & ~kQualMask;
     const TypeKind kind = canonical_type(s, held).kind;
-    if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return false;
+    if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer && kind != TypeKind::Array && kind != TypeKind::Record) return false;
     put(m, '7');
     if (!put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
     put_name(m, ident_text(s, d.name));
@@ -950,6 +950,59 @@ static bool put_union_value(Mangler* m, QualType type, const RecordLayout& layou
     *at = told + 1;
     put(m, '@');
     return true;
+}
+
+// A step into a variable on the way to a part of it: an element of an array, or a member or base by its name.
+struct PlaceStep {
+    u64 index;
+    u32 name;  // 0: an element
+    u32 pad;
+};
+UC_ASSERT_PLAIN_DATA(PlaceStep);
+enum : u32 { kMaxPlaceSteps = 16 };
+
+// The steps from an object of `type` to the one of type `to` at `offset` in it, put in `steps` from *count on. False if there is
+// none, or a base on the way is an instance of a class template (whose name is not followed here).
+static bool place_steps(Sema* s, QualType type, u64 offset, QualType to, PlaceStep* steps, u32* count) {
+    if (offset == 0 && ((canonical(s, type) ^ to) & ~kQualMask) == 0) return true;
+    const u32 at = *count;
+    if (at == kMaxPlaceSteps) return false;
+    const Type c = canonical_type(s, type);
+    Why why = Why::None;
+    u64 bytes = 0;
+    u32 align = 0;
+    if (c.kind == TypeKind::Array) {
+        if ((c.flags & kTypeIncomplete) || !sema_size_align(s, c.a, &bytes, &align, &why) || bytes == 0 || offset / bytes > c.b) return false;
+        // (The place past the last element is one too, "a + 3".)
+        steps[at] = {offset / bytes, 0, 0};
+        *count = at + 1;
+        if (offset / bytes < c.b ? place_steps(s, c.a, offset % bytes, to, steps, count) : offset % bytes == 0 && ((canonical(s, c.a) ^ to) & ~kQualMask) == 0) return true;
+        *count = at;
+        return false;
+    }
+    const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
+    if (layout == nullptr || layout->vbase_count != 0) return false;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace b = s->bases.data[layout->first_base + i];
+        const QualType base = type_record(s, b.decl, b.inst);
+        if (b.inst != 0 || offset < b.offset || !sema_size_align(s, base, &bytes, &align, &why) || offset - b.offset >= bytes) continue;
+        steps[at] = {0, s->p->decls.data[b.decl].name, 0};
+        *count = at + 1;
+        if (steps[at].name != 0 && place_steps(s, base, offset - b.offset, to, steps, count)) return true;
+    }
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        const u32 field = s->field_decls.data[layout->first_field + i];
+        const u64 bit = s->field_offsets.data[layout->first_field + i];
+        const QualType held = decl_type(s, field, layout->inst);
+        if (held == 0 || is_unresolved(s, held) || bit % 8 != 0 || offset < bit / 8 || !sema_size_align(s, held, &bytes, &align, &why) || offset - bit / 8 > bytes) continue;
+        // (An unnamed struct or union's members are named as the class's own.)
+        const u32 name = s->p->decls.data[field].name;
+        steps[at] = {0, name, 0};
+        *count = name != 0 ? at + 1 : at;
+        if (place_steps(s, held, offset - bit / 8, to, steps, count)) return true;
+    }
+    *count = at;
+    return false;
 }
 
 // One template argument: a type as it is, with "$$C" and its qualifiers before one that has
@@ -995,8 +1048,8 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
         case TypeKind::LValueRef:
         case TypeKind::RValueRef:
         case TypeKind::Pointer: {
-            // A null one, "PEBD0A@", a variable's address, "PEAHE?n@@3HA", an element's of an array, "PEAH5CE?a@@3PAHA02@@", or a function's,
-            // "P6AXXZE?f@@YAXXZ". A reference is what it is bound to. (Of members it is not written here.)
+            // A null one, "PEBD0A@", a variable's address, "PEAHE?n@@3HA", an element's of an array, "PEAH5CE?a@@3PAHA02@@", a member's,
+            // "PEAH56E?s@@3US@@Ab@@@", or a function's, "P6AXXZE?f@@YAXXZ". A reference is what it is bound to.
             if (*at >= length) return false;
             const Value v = slots[(*at)++];
             if (with_type && !put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
@@ -1004,23 +1057,31 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
             const u32 var = constant_pointer_address(s, v, c.kind == TypeKind::Pointer ? type : type_pointer(s, c.a), &place) ? place.variable : 0;
             const u64 offset = place.element * place.unit;
             const QualType var_type = var != 0 ? decl_type(s, var, 0) : 0;
-            const Type to = canonical_type(s, c.a);
-            const Type of = var_type != 0 ? canonical_type(s, var_type) : Type{};
-            const bool untyped = to.kind == TypeKind::Builtin && to.builtin == Builtin::Void && of.kind != TypeKind::Array && of.kind != TypeKind::Record;
-            if (offset == 0 && var_type != 0 && (untyped || ((canonical(s, var_type) ^ canonical(s, c.a)) & ~kQualMask) == 0)) {
+            const QualType to = canonical(s, c.a) & ~kQualMask;
+            const Type part = canonical_type(s, to);
+            const TypeKind of = var_type != 0 ? canonical_type(s, var_type).kind : TypeKind::None;
+            const bool untyped = part.kind == TypeKind::Builtin && part.builtin == Builtin::Void && of != TypeKind::Array && of != TypeKind::Record;
+            if (offset == 0 && var_type != 0 && (untyped || ((canonical(s, var_type) ^ to) & ~kQualMask) == 0)) {
                 put(m, 'E');
                 return put_variable_name(m, var, 0);
             }
-            if (of.kind == TypeKind::Array && ((canonical(s, of.a) ^ canonical(s, c.a)) & ~kQualMask) == 0) {
-                u64 bytes = 0;
-                u32 align = 0;
-                Why why = Why::None;
-                if (!sema_size_align(s, of.a, &bytes, &align, &why) || bytes == 0 || offset % bytes != 0) return false;
-                put(m, str_lit("5CE"));
+            PlaceStep steps[kMaxPlaceSteps] = {};
+            u32 count = 0;
+            if (var_type != 0 && place_steps(s, var_type, offset, to, steps, &count)) {
+                if (c.kind == TypeKind::Pointer) put(m, '5');
+                for (u32 i = count; i > 0; --i) put(m, steps[i - 1].name != 0 ? '6' : 'C');
+                put(m, 'E');
                 if (!put_variable_name(m, var, 0)) return false;
-                put(m, '0');
-                put_number(m, static_cast<i64>(offset / bytes));
-                put(m, str_lit("@@"));
+                for (u32 i = 0; i < count; ++i) {
+                    if (steps[i].name != 0) {
+                        put_name(m, ident_text(s, steps[i].name));
+                    } else {
+                        put(m, '0');
+                        put_number(m, static_cast<i64>(steps[i].index));
+                    }
+                    put(m, '@');
+                }
+                if (c.kind == TypeKind::Pointer) put(m, '@');
                 return true;
             }
             if (constant_function_address(s, v)) {

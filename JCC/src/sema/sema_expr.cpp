@@ -6764,7 +6764,7 @@ static void report_uncaptured_operands(Typer* t, u32 node, u32 depth) {
 // "__attribute__((name))", "__declspec(name)". Not one inside parentheses or braces: a parameter's is the
 // parameter's and a member's of a class defined there the member's.
 // `own`: the name of the declaration asked about, 0 to take any. "int f [[nodiscard]](), g();" marks "f" alone.
-static bool attribute_names(Sema* s, u32 first, u32 end, Str name, Str other, u32 own = 0) {
+static bool attribute_names(Sema* s, u32 first, u32 end, Str name, Str other, u32 own = 0, u32* where = nullptr) {
     const Parser* p = s->p;
     if (end > p->toks.count) end = p->toks.count;
     u32 nested = 0;  // parentheses and braces around the token, outside attributes
@@ -6793,22 +6793,28 @@ static bool attribute_names(Sema* s, u32 first, u32 end, Str name, Str other, u3
             if (nested != 0 || anothers || tok_at(s, t).kind != Tok::Identifier) continue;
             if (!tok_is(s, t - 1, Tok::LParen) && !tok_is(s, t - 1, Tok::LSquare) && !tok_is(s, t - 1, Tok::Comma) && !tok_is(s, t - 1, Tok::ColonColon)) continue;
             Str text = ident_text(s, tok_at(s, t).ident);
-            if (str_eq(text, name) || str_eq(text, other)) return true;
+            if (str_eq(text, name) || str_eq(text, other)) {
+                if (where != nullptr) *where = t;
+                return true;
+            }
         }
     }
     return false;
 }
 
 // Whether `decl`, or an earlier declaration of the same name in its scope, is written with a
-// "deprecated" attribute: "[[deprecated]]", "__attribute__((deprecated))" or "__declspec(deprecated)".
-static bool decl_is_deprecated(Sema* s, u32 decl) {
+// "deprecated" attribute: "[[deprecated]]", "__attribute__((deprecated))" or "__declspec(deprecated)". `where`: given the attribute's token.
+static bool decl_is_deprecated(Sema* s, u32 decl, u32* where = nullptr) {
     const Parser* p = s->p;
     if (p->decls.data[decl].kind == DeclKind::Enumerator) {
         // "A [[deprecated]]" and "A __attribute__((deprecated))": the attribute follows the name, before any value.
         u32 after = p->decls.data[decl].tok + 1;
         if (!(kw_at(s, after) == Kw::attribute || (tok_is(s, after, Tok::LSquare) && tok_is(s, after + 1, Tok::LSquare)))) return false;
         for (u32 t = after; t < after + 8 && t < p->toks.count; ++t) {
-            if (tok_at(s, t).kind == Tok::Identifier && (str_eq(ident_text(s, tok_at(s, t).ident), str_lit("deprecated")) || str_eq(ident_text(s, tok_at(s, t).ident), str_lit("__deprecated__")))) return true;
+            if (tok_at(s, t).kind == Tok::Identifier && (str_eq(ident_text(s, tok_at(s, t).ident), str_lit("deprecated")) || str_eq(ident_text(s, tok_at(s, t).ident), str_lit("__deprecated__")))) {
+                if (where != nullptr) *where = t;
+                return true;
+            }
         }
         return false;
     }
@@ -6817,9 +6823,45 @@ static bool decl_is_deprecated(Sema* s, u32 decl) {
         if (x == nullptr) continue;
         // (The declarations of one name before a function's include its other overloads: only one of its type is it again.)
         if (d != decl && p->decls.data[d].kind == DeclKind::Function && canonical(s, decl_type(s, d, 0)) != canonical(s, decl_type(s, decl, 0))) continue;
-        if (attribute_names(s, x->spec_first, x->decl_end, str_lit("deprecated"), str_lit("__deprecated__"), p->decls.data[d].tok)) return true;
+        if (attribute_names(s, x->spec_first, x->decl_end, str_lit("deprecated"), str_lit("__deprecated__"), p->decls.data[d].tok, where)) return true;
     }
     return false;
+}
+
+// The warning `code` at `tok`, ending in the names of the types it is about; `second` may be 0.
+static void report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType second) {
+    char text[600];  // plain-data-ok: filled below
+    u32 length = 0;
+    for (u32 i = 0; i < 2; ++i) {
+        const QualType type = i == 0 ? first : second;
+        if (type == 0 || is_unresolved(s, type)) continue;
+        const Str before = length != 0 ? str_lit(" and '") : str_lit("'");
+        memcpy(text + length, before.data, before.len);
+        length += static_cast<u32>(before.len);
+        length += sema_print_type_cxx(s, type, text + length, 256);
+        text[length++] = '\'';
+    }
+    sema_report_more(s, tok, DiagSeverity::Warning, code, 0, Str{text, length});
+}
+
+// -Wdeprecated-declarations at `tok`, a use of `decl`, with what its attribute says to use instead.
+static void report_deprecated(Sema* s, u32 tok, u32 decl) {
+    const Parser* p = s->p;
+    u32 where = 0;
+    char said[512];  // plain-data-ok: filled below
+    u32 length = 0;
+    if (decl_is_deprecated(s, decl, &where) && tok_is(s, where + 1, Tok::LParen)) {
+        const u64 mark = s->arena.pos;
+        for (u32 t = where + 2; tok_is(s, t, Tok::StringLiteral); ++t) {
+            const Str part = pp_spelling(p->pp, &s->arena, p->toks.data[t]);
+            for (u64 k = 1; k + 1 < part.len && length < sizeof(said); ++k) {
+                if (part.data[k] == '\\' && k + 2 < part.len) ++k;
+                said[length++] = part.data[k];
+            }
+        }
+        s->arena.pos = mark;
+    }
+    sema_report_more(s, tok, DiagSeverity::Warning, DiagCode::DeprecatedDeclaration, where, Str{said, length});
 }
 
 // "struct T { ... } __attribute__((deprecated));": the attribute after the class's body.
@@ -6863,7 +6905,7 @@ static void report_deprecated_use(Typer* t, u32 tok, u32 decl) {
     if (!decl_is_deprecated(s, decl)) return;
     if (t->function != 0 && in_deprecated(s, t->function)) return;
     if (parse_warnings_off_at(s->p, tok) & kWarnDeprecatedDeclarations) return;
-    sema_report(s, tok, DiagSeverity::Warning, DiagCode::DeprecatedDeclaration);
+    report_deprecated(s, tok, decl);
 }
 
 
@@ -6925,7 +6967,7 @@ static void report_class_written(Sema* s, u32 decl, u32 cls, u32 first, u32 end,
     for (u32 t = first; t < end && t < p->toks.count && !(alias && tok_is(s, t, Tok::Semi)); ++t) {
         if (tok_at(s, t).kind != Tok::Identifier || tok_at(s, t).ident != p->decls.data[cls].name || tok_is(s, t + 1, Tok::ColonColon)) continue;
         if ((parse_warnings_off_at(p, t) & kWarnDeprecatedDeclarations) || written_in_deprecated(s, decl)) return;
-        sema_report(s, t, DiagSeverity::Warning, DiagCode::DeprecatedDeclaration);
+        report_deprecated(s, t, cls);
         if (!every) return;
     }
 }
@@ -10864,7 +10906,7 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
             case 'p': ok = a.kind == TypeKind::Pointer || a.kind == TypeKind::Array || a.kind == TypeKind::Function || (a.kind == TypeKind::Builtin && a.builtin == Builtin::NullPtr); break;
             default: break;
         }
-        if (!ok) sema_report(s, p->nodes.data[arg_nodes[v.arg]].tok, DiagSeverity::Warning, DiagCode::FormatArgumentType);
+        if (!ok) report_types(s, p->nodes.data[arg_nodes[v.arg]].tok, DiagCode::FormatArgumentType, at, 0);
     }
 }
 
@@ -15516,7 +15558,7 @@ static void check_sign_compare(Typer* t, const Node& n, const Expr* operands) {
         Why why = Why::None;
         if (eval_node(s, signed_node, t->env, &v, &why) && !v.is_unsigned && value_signed(v) == -1) return;
     }
-    sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SignCompare);
+    report_types(s, n.tok, DiagCode::SignCompare, operands[0].type, operands[1].type);
 }
 
 // A number beside a class that is a null pointer constant by its value, "x + int()", "x += zero", for an operator that takes a pointer. The
@@ -19481,7 +19523,6 @@ static void check_deprecated_copy(Sema* s, u32 decl) {
     }
 }
 
-static bool attribute_names(Sema* s, u32 first, u32 end, Str name, Str other, u32 own);
 
 // Whether "maybe_unused" or "unused" is written in front of the declaration whose specifiers begin at `first`,
 // "[[maybe_unused]] int x;": back to the statement's beginning, or a parameter's.
@@ -19810,7 +19851,7 @@ static void check_shadowed_declaration(Sema* s, u32 decl) {
             } else {
                 if (past_lambda || past_class || (o.kind != DeclKind::Var && o.kind != DeclKind::Param && o.kind != DeclKind::Binding) || o.tok > d.tok) continue;
             }
-            sema_report(s, d.tok, DiagSeverity::Warning, code);
+            sema_report_more(s, d.tok, DiagSeverity::Warning, code, o.tok, Str{});
             return;
         }
         if (around.kind == ScopeKind::Namespace) return;  // (clang says nothing of one further out)
@@ -39383,13 +39424,15 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     check_declared(s);
     check_trait_operands(s);
     // (After the errors, so that none of these is added to one.)
-    if (s->options.warnings_more & kMoreExtraQualification) {
+    if (s->options.warnings_more & (kMoreExtraQualification | kMoreNamespaceQualification)) {
         for (u32 k = 0; k < p->extra_qualified_count; ++k) {
             const u32 name = p->extra_qualified[k];
             // ("friend void C::g();" in C is let be.)
             bool friends = false;
             for (u32 tok = name; tok != 0 && !friends && !tok_is(s, tok - 1, Tok::Semi) && !tok_is(s, tok - 1, Tok::LBrace) && !tok_is(s, tok - 1, Tok::RBrace); --tok) friends = kw_at(s, tok - 1) == Kw::friend_;
-            if (!friends && !error_near(s, name)) sema_report(s, name, DiagSeverity::Warning, DiagCode::ExtraQualification);
+            const bool in_namespace = (p->extra_qualified_in_namespace >> k) & 1;
+            if (!(s->options.warnings_more & (in_namespace ? kMoreNamespaceQualification : kMoreExtraQualification))) continue;
+            if (!friends && !error_near(s, name)) sema_report(s, name, DiagSeverity::Warning, in_namespace ? DiagCode::ExtraNamespaceQualification : DiagCode::ExtraQualification);
         }
     }
     if (s->options.warnings_more & kMoreMissingDeclarations) {

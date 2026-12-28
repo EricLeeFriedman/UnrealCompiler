@@ -7655,7 +7655,8 @@ bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32
                 if (d.kind == DeclKind::FunctionTemplate) {
                     // "a.operator int()" of "template <class T> operator T()": its instance for it.
                     u32 made = 0;
-                    if (d.target != 0 && deduce_conversion(s, x, pattern_env, target, &made) == 1) {
+                    const int gives = d.target != 0 ? deduce_conversion(s, x, pattern_env, target, &made) : -1;
+                    if (gives == 1) {
                         if (best == 0 || conversion_template_order(s, x, pattern_env, best, best_env) < 0) {
                             best = x;
                             best_env = pattern_env;
@@ -7663,7 +7664,7 @@ bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32
                         }
                         continue;
                     }
-                    all_told = false;
+                    if (gives != 0) all_told = false;
                     continue;
                 }
                 if (d.flags & kDeclTemplated) {
@@ -8806,6 +8807,8 @@ static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* q
         bool none = false;
         if (conversion_written(s, t->env, n.tok, cls, decl, inst, &none)) return true;
         const bool instance_known = t->body_inst == 0 || !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw));
+        // ("requires { r.operator T(); }" of a class that has no such function: not met.)
+        if (none && class_defined(s, cls.decl, cls.inst) && (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)))) t->invalid = true;
         if (none && instance_known && !t->in_template && !t->judging && s->unevaluated == 0 && class_defined(s, cls.decl, cls.inst) &&
             (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) && (s->pack_subs.count != 0 || !in_pack_expansion(s, n.tok))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
@@ -26454,15 +26457,15 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
         case NodeKind::Call: {
             u32 fn = 0;
             u32 inst = 0;
+            QualType fn_type = 0;
             // (Through a pointer to a function or a member function, "(Obj.*Pmf)(Args...)": it may throw
             // unless that function's type is noexcept.)
             const u64* through = s->callees.find(node_key(t, node));
-            if (through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) != 0) {
-                QualType called = QualType{static_cast<u32>(*through) << 4};
-                if (is_unresolved(s, called)) return -1;
-                if (!(canonical_type(s, called).flags & kTypeNoexcept)) return 1;
-                for (u32 a = n.first; a != 0; a = p->nodes.data[a].next) child(a);
-                return result;
+            const bool by_pointer = through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) != 0;
+            if (by_pointer) {
+                fn_type = QualType{static_cast<u32>(*through) << 4};
+                if (is_unresolved(s, fn_type)) return -1;
+                if (!(canonical_type(s, fn_type).flags & kTypeNoexcept)) return 1;
             }
             if (t->function != 0 && p->decls.data[t->function].kind == DeclKind::Function && through != nullptr && static_cast<u32>(*through >> 32) == 0xFFFFFFFCu && static_cast<u32>(*through) == 0 && n.first != 0 &&
                 p->nodes.data[n.first].kind == NodeKind::Member && p->nodes.data[n.first].first != 0) {
@@ -26488,8 +26491,8 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 child(dtor.first);
                 return result;
             }
-            int found = callee_of(&fn, &inst);
-            if (found != 1) {
+            const int found = by_pointer ? 0 : callee_of(&fn, &inst);
+            if (found != 1 && !by_pointer) {
                 // (An object of a class with no operator(), called through its conversion to a
                 // pointer to a function, [over.call.object]: it may throw unless that function's
                 // type is noexcept, and the conversion.)
@@ -26521,8 +26524,9 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 }
                 return -1;
             }
-            QualType fn_type = 0;
-            if (inst == ~0u) {
+            if (by_pointer) {
+                // (Its type has said.)
+            } else if (inst == ~0u) {
                 // (Its parameters' types for this call too, which say what making each from its
                 // argument does: none for a reference.)
                 QualType closure = static_cast<QualType>(static_cast<u32>(*s->callees.find(node_key(t, node))) << 4);
@@ -26575,6 +26579,16 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                             return true;
                         }
                         if (r < 0) return false;
+                        child(arg);
+                        return true;
+                    }
+                    if (pc.kind == TypeKind::Record && !given_class && !given.is_list) {
+                        // (An object made from a number or a pointer: by the one constructor that takes it.)
+                        const OverloadResult made = resolve_constructor(s, canonical(s, by_reference ? canonical_type(s, param).a : param) & ~kQualMask, &given, 1, true, false);
+                        if (made.kind != Overload::Chosen || made.decl == 0 || made.implicit != 0) return false;
+                        const int r = function_throws(s, made.decl, made.inst, depth);
+                        if (r < 0) return false;
+                        if (r == 1) result = 1;
                         child(arg);
                         return true;
                     }
@@ -26673,7 +26687,16 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             // The callee: an object or a pointer, evaluated too.
             const Node& callee = p->nodes.data[n.first];
             if (callee.kind == NodeKind::Member) child(callee.first);
-            if (callee.kind != NodeKind::Name && callee.kind != NodeKind::Member) child(n.first);
+            if (callee.kind != NodeKind::Name && callee.kind != NodeKind::Member) {
+                // (A member function "o.*m" gives has a type only where it is called: said here as call_expr says it.)
+                u32 written = n.first;
+                while (p->nodes.data[written].kind == NodeKind::Paren && p->nodes.data[written].first != 0) written = p->nodes.data[written].first;
+                const Node& of = p->nodes.data[written];
+                const u32 outer = t->called_member;
+                if (of.kind == NodeKind::Binary && (static_cast<Tok>(of.op) == Tok::PeriodStar || static_cast<Tok>(of.op) == Tok::ArrowStar)) t->called_member = of.first;
+                child(n.first);
+                t->called_member = outer;
+            }
             return result;
         }
         default:

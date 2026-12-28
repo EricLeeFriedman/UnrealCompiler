@@ -1,0 +1,35 @@
+// "r.operator T()" in a requires-expression, of a class that has no conversion function to T, is not met: no error, and the
+// overload with the requirement is not taken.
+template <class T, class R>
+concept GivesBy = requires(R& r) { r.operator T(); };
+struct Number {
+    operator int() const { return 3; }
+};
+struct Any {
+    template <class T>
+        requires(sizeof(T) == 8)
+    operator T() const {
+        return T(8);
+    }
+};
+struct None {};
+template <class T>
+struct View {
+    int how;
+    View(const char*) : how(1) {}
+    template <class R>
+        requires(!GivesBy<View, R>)
+    explicit View(R&&) : how(2) {}
+};
+struct Own {
+    operator View<int>() const { return View<int>("x"); }
+};
+
+int run() {
+    None none;
+    Own own;
+    View<int> made(none);
+    View<int> given = own;
+    return (GivesBy<int, Number> ? 1 : 0) + (GivesBy<long, Number> ? 10 : 0) + (GivesBy<long long, Any> ? 100 : 0) + (GivesBy<int, Any> ? 1000 : 0) +
+           (GivesBy<int, None> ? 10000 : 0) + made.how * 100000 + given.how * 1000000;
+}

@@ -283,11 +283,11 @@ L0:
   %m1 = alloca [12 x i8], align 4
   %m2 = alloca [16 x i8], align 8
   %v102 = alloca [36 x i8], align 4
-  %t0 = call ptr @"??0Str@ll@@QEAA@PEBDH@Z"(ptr %m1, ptr @.str.2, i32 1)
+  %t0 = call ptr @"??0Str@ll@@QEAA@PEBDH@Z"(ptr %m1, ptr @.str.0, i32 1)
   %t1 = getelementptr inbounds i8, ptr %m1, i64 4
-  %t2 = call ptr @"??0Str@ll@@QEAA@PEBDH@Z"(ptr %t1, ptr @.str.3, i32 2)
+  %t2 = call ptr @"??0Str@ll@@QEAA@PEBDH@Z"(ptr %t1, ptr @.str.1, i32 2)
   %t3 = getelementptr inbounds i8, ptr %m1, i64 8
-  %t4 = call ptr @"??0Str@ll@@QEAA@PEBD@Z"(ptr %t3, ptr @.str.4)
+  %t4 = call ptr @"??0Str@ll@@QEAA@PEBD@Z"(ptr %t3, ptr @.str.2)
   store ptr %m1, ptr %m0, align 8
   %t5 = getelementptr inbounds i8, ptr %m0, i64 8
   store i64 3, ptr %t5, align 8
@@ -314,11 +314,11 @@ L0:
   %m5 = alloca [4 x i8], align 4
   %m6 = alloca [16 x i8], align 8
   %v104 = alloca [68 x i8], align 4
-  %t0 = call ptr @"??0Str@ll@@QEAA@PEBD@Z"(ptr %m2, ptr @.str.5)
+  %t0 = call ptr @"??0Str@ll@@QEAA@PEBD@Z"(ptr %m2, ptr @.str.0)
   store i32 1, ptr %m3, align 4
   %t1 = call ptr @"??0?$Pair@UStr@ll@@H@ll@@QEAA@AEBUStr@1@AEBH@Z"(ptr %m1, ptr %m2, ptr %m3)
   %t2 = getelementptr inbounds i8, ptr %m1, i64 8
-  %t3 = call ptr @"??0Str@ll@@QEAA@PEBD@Z"(ptr %m4, ptr @.str.6)
+  %t3 = call ptr @"??0Str@ll@@QEAA@PEBD@Z"(ptr %m4, ptr @.str.1)
   store i32 2, ptr %m5, align 4
   %t4 = call ptr @"??0?$Pair@UStr@ll@@H@ll@@QEAA@AEBUStr@1@AEBH@Z"(ptr %t2, ptr %m4, ptr %m5)
   store ptr %m1, ptr %m0, align 8
@@ -1945,7 +1945,7 @@ L0:
   %v325 = alloca [72 x i8], align 8
   %v326 = alloca [200 x i8], align 8
   %t0 = call ptr @"??0?$Vec@PEAU?$Pair@HU?$Lst@US@lp@@@lp@@@lp@@@lp@@QEAA@XZ"(ptr %v325)
-  %t1 = call ptr @"??0Str@lp@@QEAA@PEBD@Z"(ptr %m2, ptr @.str.7)
+  %t1 = call ptr @"??0Str@lp@@QEAA@PEBD@Z"(ptr %m2, ptr @.str.3)
   store i32 1, ptr %m4, align 4
   %t2 = getelementptr inbounds i8, ptr %m4, i64 4
   store i32 2, ptr %t2, align 4
@@ -1954,7 +1954,7 @@ L0:
   store i64 2, ptr %t3, align 8
   %t4 = call ptr @"??0?$Pair@UStr@lp@@V?$initializer_list@H@std@@@lp@@QEAA@AEBUStr@1@AEBV?$initializer_list@H@std@@@Z"(ptr %m1, ptr %m2, ptr %m3)
   %t5 = getelementptr inbounds i8, ptr %m1, i64 24
-  %t6 = call ptr @"??0Str@lp@@QEAA@PEBDH@Z"(ptr %m5, ptr @.str.8, i32 1)
+  %t6 = call ptr @"??0Str@lp@@QEAA@PEBDH@Z"(ptr %m5, ptr @.str.4, i32 1)
   store i32 3, ptr %m7, align 4
   store ptr %m7, ptr %m6, align 8
   %t7 = getelementptr inbounds i8, ptr %m6, i64 8
@@ -2023,9 +2023,9 @@ L0:
   %t8 = load i32, ptr %m4, align 4
   %t9 = mul nsw i32 %t8, 100
   %t10 = add nsw i32 %t4, %t9
-  store ptr @.str.9, ptr %m10, align 8
+  store ptr @.str.3, ptr %m10, align 8
   %t11 = getelementptr inbounds i8, ptr %m10, i64 8
-  store ptr @.str.10, ptr %t11, align 8
+  store ptr @.str.4, ptr %t11, align 8
   store ptr %m10, ptr %m9, align 8
   %t12 = getelementptr inbounds i8, ptr %m9, i64 8
   store i64 2, ptr %t12, align 8
@@ -2050,15 +2050,15 @@ L0:
   %m5 = alloca [16 x i8], align 8
   %v445 = alloca [4 x i8], align 4
   %v446 = alloca [4 x i8], align 4
-  store ptr @.str.11, ptr %m1, align 8
+  store ptr @.str.3, ptr %m1, align 8
   %t0 = getelementptr inbounds i8, ptr %m1, i64 8
-  store ptr @.str.12, ptr %t0, align 8
+  store ptr @.str.4, ptr %t0, align 8
   store ptr %m1, ptr %m0, align 8
   %t1 = getelementptr inbounds i8, ptr %m0, i64 8
   store i64 2, ptr %t1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m2, ptr align 8 %m0, i64 16, i1 false)
   %t2 = call ptr @"??0M2@lq@@QEAA@V?$initializer_list@PEBD@std@@@Z"(ptr %v445, ptr %m2)
-  store ptr @.str.13, ptr %m4, align 8
+  store ptr @.str.3, ptr %m4, align 8
   store ptr %m4, ptr %m3, align 8
   %t3 = getelementptr inbounds i8, ptr %m3, i64 8
   store i64 1, ptr %t3, align 8
@@ -2082,9 +2082,9 @@ L0:
   %v448 = alloca [4 x i8], align 4
   %v449 = alloca [4 x i8], align 4
   %v450 = alloca [4 x i8], align 4
-  %t0 = call ptr @"??0Str@lq@@QEAA@PEBD@Z"(ptr %m1, ptr @.str.14)
+  %t0 = call ptr @"??0Str@lq@@QEAA@PEBD@Z"(ptr %m1, ptr @.str.3)
   %t1 = getelementptr inbounds i8, ptr %m1, i64 4
-  %t2 = call ptr @"??0Str@lq@@QEAA@PEBD@Z"(ptr %t1, ptr @.str.15)
+  %t2 = call ptr @"??0Str@lq@@QEAA@PEBD@Z"(ptr %t1, ptr @.str.4)
   store ptr %m1, ptr %m0, align 8
   %t3 = getelementptr inbounds i8, ptr %m0, i64 8
   store i64 2, ptr %t3, align 8
@@ -2201,7 +2201,7 @@ L0:
   %t9 = call i32 @"?fm@lq@@YAHUM1@1@@Z"(i32 %t8)
   %t10 = mul nsw i32 %t9, 10
   %t11 = add nsw i32 %t5, %t10
-  store ptr @.str.16, ptr %m10, align 8
+  store ptr @.str.2, ptr %m10, align 8
   store ptr %m10, ptr %m9, align 8
   %t12 = getelementptr inbounds i8, ptr %m9, i64 8
   store i64 1, ptr %t12, align 8
@@ -4953,35 +4953,11 @@ declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
 @.str.1 = private unnamed_addr constant [3 x i8] c"cd\00", align 1
 
-@.str.2 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
+@.str.2 = private unnamed_addr constant [2 x i8] c"x\00", align 1
 
-@.str.3 = private unnamed_addr constant [3 x i8] c"cd\00", align 1
+@.str.3 = private unnamed_addr constant [2 x i8] c"a\00", align 1
 
-@.str.4 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.5 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.6 = private unnamed_addr constant [3 x i8] c"cd\00", align 1
-
-@.str.7 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.8 = private unnamed_addr constant [2 x i8] c"b\00", align 1
-
-@.str.9 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.10 = private unnamed_addr constant [2 x i8] c"b\00", align 1
-
-@.str.11 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.12 = private unnamed_addr constant [2 x i8] c"b\00", align 1
-
-@.str.13 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.14 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.15 = private unnamed_addr constant [2 x i8] c"b\00", align 1
-
-@.str.16 = private unnamed_addr constant [2 x i8] c"x\00", align 1
+@.str.4 = private unnamed_addr constant [2 x i8] c"b\00", align 1
 
 @"static.315.0" = internal global [8 x i8] zeroinitializer, align 4
 

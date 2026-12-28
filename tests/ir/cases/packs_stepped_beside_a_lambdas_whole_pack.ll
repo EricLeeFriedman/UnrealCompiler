@@ -261,7 +261,7 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v50, ptr align 1 %m0, i64 1, i1 false)
   call void @"lambda.7"(ptr %v50, ptr sret([12 x i8]) align 4 %m1, i32 1, i32 2, i32 3)
   %t0 = call i32 @"lambda.9"(ptr %m1, i32 4, i32 5)
-  %t1 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t0)
+  %t1 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t0)
   ret i32 0
 }
 
@@ -350,7 +350,7 @@ L0:
   %v59 = alloca [1 x i8], align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v59, ptr align 1 %m0, i64 1, i1 false)
   %t0 = call i32 @"lambda.11"(ptr %v59, i32 1, i32 2)
-  %t1 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t0)
+  %t1 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t0)
   ret i32 0
 }
 
@@ -604,7 +604,7 @@ L0:
   %v67 = alloca [1 x i8], align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v67, ptr align 1 %m0, i64 1, i1 false)
   %t0 = call i32 @"lambda.13"(ptr %v67, i32 1, i32 2, i32 3)
-  %t1 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t0)
+  %t1 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t0)
   ret i32 0
 }
 
@@ -668,7 +668,7 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v75, ptr align 1 %m0, i64 1, i1 false)
   call void @"lambda.21"(ptr %v75, ptr sret([12 x i8]) align 4 %m1, i32 1, i32 2, i32 3)
   %t0 = call i32 @"lambda.23"(ptr %m1, i32 4)
-  %t1 = call i32 (ptr, ...) @"printf"(ptr @.str.5, i32 %t0)
+  %t1 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t0)
   ret i32 0
 }
 
@@ -677,7 +677,7 @@ L0:
   %t0 = call i32 @"??$g@$$V@c2_case@@YAHXZ"()
   %t1 = call i32 @"??$g@H@c2_case@@YAHH@Z"(i32 1)
   %t2 = add nsw i32 %t0, %t1
-  %t3 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 %t2)
+  %t3 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t2)
   ret i32 0
 }
 
@@ -823,7 +823,7 @@ L0:
   %v89 = alloca [1 x i8], align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v89, ptr align 1 %m0, i64 1, i1 false)
   %t0 = call i32 @"lambda.25"(ptr %v89, i32 1, i32 2, i32 3)
-  %t1 = call i32 (ptr, ...) @"printf"(ptr @.str.7, i32 %t0)
+  %t1 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t0)
   ret i32 0
 }
 
@@ -1157,18 +1157,6 @@ L0:
 @.str.0 = private unnamed_addr constant [7 x i8] c"%d %d\0A\00", align 1
 
 @.str.1 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.2 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.3 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.4 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.5 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.6 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.7 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

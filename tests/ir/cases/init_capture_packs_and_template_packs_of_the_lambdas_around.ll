@@ -6,15 +6,15 @@ L0:
   %t0 = call i32 @"?run0@n0@@YAHXZ"()
   %t1 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t0)
   %t2 = call i32 @"?run1@n1@@YAHXZ"()
-  %t3 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t2)
+  %t3 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t2)
   %t4 = call i32 @"?run2@n2@@YAHXZ"()
-  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t4)
+  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t4)
   %t6 = call i32 @"?run3@n3@@YAHXZ"()
-  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t6)
+  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t6)
   %t8 = call i32 @"?run4@n4@@YAHXZ"()
-  %t9 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t8)
+  %t9 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t8)
   %t10 = call i32 @"?run5@n5@@YAHXZ"()
-  %t11 = call i32 (ptr, ...) @"printf"(ptr @.str.5, i32 %t10)
+  %t11 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t10)
   ret i32 0
 }
 
@@ -989,16 +989,6 @@ L0:
 }
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.1 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.2 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.3 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.4 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.5 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

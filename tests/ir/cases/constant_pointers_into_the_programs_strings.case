@@ -1,0 +1,19 @@
+// A pointer into a string literal that a function finds while compiling points into the one the program has: the same characters are
+// one object, whichever way they are come by.
+struct View { const char* p; int n; constexpr View(const char* a, int b) : p(a), n(b) {} constexpr const char* end() const { return p + n; } };
+constexpr const char* find(const char* s, char c) { while (*s != c) ++s; return s; }
+constexpr int len(const char* s) { int n = 0; while (s[n]) ++n; return n; }
+template <class T> int t1() { constexpr const char* f = __FUNCSIG__; constexpr const char* b = find(f, '='); constexpr const char* e = f + len(f); return int(e - b); }
+int t2() { constexpr const char* f = "hello=x"; constexpr const char* b = find(f, '='); return int(b - f); }
+int t3() { constexpr const char* f = "hello=x"; constexpr View v(f, 7); return int(v.p - f) * 10 + int(v.end() - find(f, '=')); }
+int t4() { constexpr const char* f = "hello=x"; constexpr View v = View(find(f, '='), 2); constexpr View w(f, 3); return int(v.p - w.p); }
+constexpr const char* gs = "global=1"; constexpr const char* ge = find(gs, '='); constexpr View gv(gs, 8); constexpr View gw(find(gs, '='), 1);
+int t5() { constexpr const char* b = find(gs, '='); return int(b - gs) * 100 + int(ge - gs) * 10 + int(gv.p - gs); }
+int t6() { return int(gw.p - gv.p); }
+int t7() { static constexpr const char* f = "static=1"; static constexpr const char* b = find(f, '='); static constexpr View v(f, 1); return int(b - f) * 10 + int(v.p - f); }
+int t8() { const char* f = gs; constexpr const char* arr[] = {find(gs, 'o'), find(gs, 'b')}; return int(arr[1] - arr[0]) * 100 + int(arr[0] - f); }
+struct M { static constexpr const char* s = "member=2"; static constexpr const char* m = find(s, '='); static constexpr View v{s, 3}; }; int t9() { constexpr const char* q = find(M::s, '2'); return int(q - M::s) * 100 + int(M::m - M::s) * 10 + int(M::v.p - M::s); }
+int t10() { constexpr const wchar_t* f = L"wide=1"; constexpr const wchar_t* b = [](const wchar_t* p) { while (*p != L'=') ++p; return p; }(f); return int(b - f); }
+int run() {
+    return t1<int>() == 6 && t2() == 5 && t3() == 2 && t4() == 5 && t5() == 660 && t6() == 6 && t7() == 60 && t8() == 102 && t9() == 760 && t10() == 4 ? 7 : 0;
+}

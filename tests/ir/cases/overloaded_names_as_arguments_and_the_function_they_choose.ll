@@ -610,7 +610,7 @@ L0:
 
 define internal i32 @"?t4@n2@@YAHXZ"() {
 L0:
-  %t0 = call i32 @"?m@n2@@YAHPEBD@Z"(ptr @.str.1)
+  %t0 = call i32 @"?m@n2@@YAHPEBD@Z"(ptr @.str.0)
   %t1 = mul nsw i32 %t0, 10
   %t2 = call i32 @"??$m@$$BY03D@n2@@YAHAEAY03$$CBD@Z"(ptr @"?ca@n2@@3PADA")
   %t3 = add nsw i32 %t1, %t2
@@ -728,8 +728,6 @@ L0:
 $"??$m@$$BY03D@n2@@YAHAEAY03$$CBD@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"abc\00", align 1
-
-@.str.1 = private unnamed_addr constant [4 x i8] c"abc\00", align 1
 
 define internal void @"lambda.0.invoke"(i32 %a0) {
 L0:

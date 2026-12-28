@@ -5029,6 +5029,43 @@ static Normalized normalized_begin(Sema* s) {
     return out;
 }
 
+// Whether atom `at` of `from` is "(P || ...)" or "(... || P)": where the tokens of P are among its own. (One of "&&" is taken apart
+// as a conjunction is.)
+static bool repeated_by_fold(Sema* s, const Normalized* from, u32 at, u32* begin, u32* end) {
+    const u32* toks = from->toks + from->starts[at];
+    const u32 n = from->counts[at];
+    if (n < 3) return false;
+    const bool right = tok_is(s, toks[n - 1], Tok::Ellipsis) && tok_is(s, toks[n - 2], Tok::PipePipe);
+    const bool left = tok_is(s, toks[0], Tok::Ellipsis) && tok_is(s, toks[1], Tok::PipePipe);
+    *begin = left ? 2 : 0;
+    *end = right ? n - 2 : n;
+    if (right == left) return false;
+    Temp temp = temp_begin(&s->scratch);
+    const u32* levels = bracket_levels(s, toks, n);
+    bool alone = levels != nullptr;
+    for (u32 i = *begin; i < *end && alone; ++i) alone = levels[i] != 0 || !tok_is(s, toks[i], Tok::PipePipe);
+    temp_end(temp);
+    return alone;
+}
+
+static int subsumes(Sema* s, const Normalized* a, const Normalized* b, u32* steps);
+
+// Whether atom `j` of `a` and atom `i` of `b` are folds by "||" and what the first repeats subsumes what the second does, as it is from
+// C++26 on. -1 if that is not told.
+static int fold_subsumes(Sema* s, const Normalized* a, u32 j, const Normalized* b, u32 i, u32* steps) {
+    u32 begins[2] = {};
+    u32 ends[2] = {};
+    if (!repeated_by_fold(s, a, j, &begins[0], &ends[0]) || !repeated_by_fold(s, b, i, &begins[1], &ends[1])) return 0;
+    Temp temp = temp_begin(&s->scratch);
+    Normalized x = normalized_begin(s);
+    Normalized y = normalized_begin(s);
+    append_normalized(s, a, j, begins[0], ends[0], &x);
+    append_normalized(s, b, i, begins[1], ends[1], &y);
+    const int one = x.failed || y.failed ? -1 : subsumes(s, &x, &y, steps);
+    temp_end(temp);
+    return one;
+}
+
 // Whether the constraint `a` subsumes `b`, [temp.constr.order]: whichever operand holds of each disjunction in `a`, every atom of `b` is
 // one of `a`'s, or is a disjunction with an operand of which that is so. -1 if that takes more than `*steps`, or a part is not read.
 static int subsumes(Sema* s, const Normalized* a, const Normalized* b, u32* steps) {
@@ -5053,7 +5090,10 @@ static int subsumes(Sema* s, const Normalized* a, const Normalized* b, u32* step
     for (u32 i = 0; i < b->count; ++i) {
         const u32 operands = disjunction_operands(s, b, i, begins, ends, kMostOperands);
         int found = 0;
-        for (u32 j = 0; j < a->count && operands == 0 && found == 0; ++j) found = same_atom(s, a, j, b, i) ? 1 : 0;
+        for (u32 j = 0; j < a->count && operands == 0 && found == 0; ++j) {
+            found = same_atom(s, a, j, b, i) ? 1 : 0;
+            if (found == 0 && s->p->cxx26) found = fold_subsumes(s, a, j, b, i, steps);
+        }
         for (u32 o = 0; o < operands && found != 1; ++o) {
             Temp temp = temp_begin(&s->scratch);
             Normalized operand = normalized_begin(s);
@@ -5374,7 +5414,8 @@ static bool has_own_atom(Sema* s, const Normalized* a, const Normalized* b, cons
     return false;
 }
 
-// Whether two constrained function templates of like parameters have constraints of which neither side's imply the other's, for certain.
+// Whether two constrained function templates of like parameters have constraints that certainly make neither the more constrained: neither
+// side's imply the other's, or both do.
 static bool function_constraints_apart(Sema* s, u32 a_fn, const Deduction* a_own, u32 b_fn, const Deduction* b_own) {
     const Parser* p = s->p;
     if (a_own->count != b_own->count) return false;
@@ -5396,7 +5437,9 @@ static bool function_constraints_apart(Sema* s, u32 a_fn, const Deduction* a_own
     bool apart = !a.failed && !b.failed && has_own_atom(s, &a, &b, stand, a_own->count) && has_own_atom(s, &b, &a, stand, a_own->count);
     if (!apart && atoms_are_told(s, &a, 0) && atoms_are_told(s, &b, 0)) {
         u32 steps = 256;
-        apart = subsumes(s, &a, &b, &steps) == 0 && subsumes(s, &b, &a, &steps) == 0;
+        // (Or each implies the other, the same constraint written for both.)
+        const int over = subsumes(s, &a, &b, &steps);
+        apart = over >= 0 && subsumes(s, &b, &a, &steps) == over;
     }
     temp_end(temp);
     return apart;
@@ -6280,7 +6323,9 @@ static bool parameters_name(Sema* s, Deduction* d, u32 at, const Type& ft, u32 a
         d->slots[k].kind = k == at ? ArgKind::None : kind == DeclKind::TemplateTypeParam ? ArgKind::Type : ArgKind::Value;
     }
     for (u32 k = 0; k < argc && k < ft.c; ++k) {
-        if (names_undeduced(d, s->type_lists.data[ft.b + k], 0)) return true;
+        // (A pack by its pattern, "T&&...".)
+        const Type of = canonical_type(s, s->type_lists.data[ft.b + k]);
+        if (names_undeduced(d, of.kind == TypeKind::PackExpansion ? of.a : s->type_lists.data[ft.b + k], 0)) return true;
     }
     return false;
 }
@@ -6336,10 +6381,22 @@ bool names_own_parameters_alone(Sema* s, u32 tmpl, u32 argc) {
     const u32 fn = s->p->decls.data[tmpl].target;
     const QualType written = fn != 0 ? decl_type_written(s, fn) : 0;
     const Type ft = written != 0 ? canonical_type(s, written) : Type{};
-    if (ft.kind != TypeKind::Function || ft.c < argc) return false;
+    // (A pack takes the arguments from its place on.)
+    if (ft.kind != TypeKind::Function || (ft.c < argc && !function_ends_in_pack(s, tmpl))) return false;
     Deduction d = {};
     deduction_begin(s, &d, tmpl);
-    return !parameters_name(s, &d, d.count, ft, argc);
+    return !parameters_name(s, &d, d.count, ft, min_of(argc, ft.c));
+}
+
+// Whether function template `tmpl`'s function has a parameter pack among its parameters.
+bool function_ends_in_pack(Sema* s, u32 tmpl) {
+    const Parser* p = s->p;
+    u32 fn = tmpl != 0 ? p->decls.data[tmpl].target : 0;
+    if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return false;
+    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Param && (p->decls.data[c].flags & kDeclPack)) return true;
+    }
+    return false;
 }
 
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
@@ -6348,6 +6405,11 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     u32 b_fn = p->decls.data[b].target;
     if (a == b || a_fn == 0 || b_fn == 0 || function_template_again(s, a, b)) return false;
     const u32 fns[2] = {a_fn, b_fn};
+    if (function_ends_in_pack(s, a) && function_ends_in_pack(s, b)) {
+        // (A pack takes the arguments from its place on: "f(T...)" beside "f(U...)" given three.)
+        const u32 a_count = canonical_type(s, decl_type_written(s, a_fn)).c;
+        if (a_count == canonical_type(s, decl_type_written(s, b_fn)).c) argc = min_of(argc, a_count);
+    }
     const bool from_b = deducible_from(s, a, b, argc);
     const bool from_a = deducible_from(s, b, a, argc);
     // (Each deducible from the other, or neither: "f(T*, U)" and "f(T, U*)". Neither is only told where every
@@ -6969,6 +7031,11 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
             for (u32 k = i; k < written_count; ++k) {
                 const bool overloads = written[k].kind == ArgKind::Dependent && written[k].reserved == kArgOverloads && pack_kind == DeclKind::TemplateValueParam;
                 if (written[k].kind != ArgKind::Type && written[k].kind != ArgKind::Value && written[k].kind != ArgKind::Template && !overloads) return -1;
+                // (A value for a pack of types, "g<7>(x)" of "template <class... T> int g(T...)", or a type for one of values: not this template.)
+                if ((pack_kind != DeclKind::TemplateValueParam && written[k].kind == ArgKind::Value) || (pack_kind == DeclKind::TemplateValueParam && written[k].kind == ArgKind::Type) ||
+                    (pack_kind != DeclKind::TemplateTemplateParam && written[k].kind == ArgKind::Template)) {
+                    return 0;
+                }
             }
             // (The elements first: making a class's object, "total<\"a\", \"bb\">()", adds to targs too.)
             Temp temp = temp_begin(&s->scratch);

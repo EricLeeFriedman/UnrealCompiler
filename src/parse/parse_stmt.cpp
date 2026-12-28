@@ -26,6 +26,12 @@ bool parse_declaration_statement(Parser* p) {
 
 // After "(" of if, switch or while: [init-statement] condition, up to the ")". Both become
 // children of `parent`; *has_init says whether there was an init-statement.
+// An alias, or "using enum", may stand in an init-statement; "using N::x;" may not. (Reads on.)
+static void refuse_using_declaration(Parser* p) {
+    if (at_kw(p, Kw::using_) && kw_of(peek(p)) != Kw::enum_ && p->tentative == 0 && p->pos + 2 < p->toks.count && p->toks.data[p->pos + 2].kind != Tok::Equal && p->toks.data[p->pos + 2].kind != Tok::LSquare)
+        fail(p, "expected '=': only a declaration of an alias can stand here");
+}
+
 bool parse_condition(Parser* p, bool allow_init, u32 parent, bool* has_init) {
     for (u32 part = 0; part < 2; ++part) {
         if (allow_init && part == 0 && at(p, Tok::Semi)) {
@@ -38,6 +44,7 @@ bool parse_condition(Parser* p, bool allow_init, u32 parent, bool* has_init) {
         if (at_kw(p, Kw::using_) || (allow_init && part == 0 && at_kw(p, Kw::enum_))) {
             // An alias declaration as the init-statement, or an enumeration's ("if (enum { N = 4 };
             // n < N)"); it takes its own ";".
+            refuse_using_declaration(p);
             if (!parse_declaration_statement(p)) return false;
             node_add(p, parent, p->node);
             *has_init = true;
@@ -106,6 +113,7 @@ bool parse_for(Parser* p) {
             continue;
         }
         if (at_kw(p, Kw::using_)) {
+            refuse_using_declaration(p);
             ok = parse_declaration_statement(p);
             parts[part] = p->node;
         } else if (starts_declaration(p) && !(part == 1 && starts_cast_before_semi(p))) {

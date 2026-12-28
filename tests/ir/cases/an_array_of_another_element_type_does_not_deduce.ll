@@ -25,7 +25,7 @@ L0:
   %t10 = call i32 (...) @"?f@@YAHZZ"(ptr @.str.2)
   %t11 = mul nsw i32 %t10, 100
   %t12 = add nsw i32 %t9, %t11
-  %t13 = call i32 @"??$f@$03@@YAHAEAY03$$CB_Q@Z"(ptr @.str.3)
+  %t13 = call i32 @"??$f@$03@@YAHAEAY03$$CB_Q@Z"(ptr @.str.2)
   %t14 = mul nsw i32 %t13, 1000
   %t15 = add nsw i32 %t12, %t14
   ret i32 %t15
@@ -99,6 +99,4 @@ $"??$f@$03@@YAHAEAY03$$CB_Q@Z" = comdat any
 @.str.1 = private unnamed_addr constant [3 x i8] c"%d\00", align 1
 
 @.str.2 = private unnamed_addr constant [4 x i8] c"abc\00", align 1
-
-@.str.3 = private unnamed_addr constant [4 x i8] c"abc\00", align 1
 

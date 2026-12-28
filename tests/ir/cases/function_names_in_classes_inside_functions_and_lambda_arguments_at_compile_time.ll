@@ -84,7 +84,7 @@ L0:
   %t27 = trunc i64 4 to i32
   %t28 = mul nsw i32 %t27, 7
   %t29 = add nsw i32 %t26, %t28
-  %t30 = call i32 @"?f@M@?1??run@@YAHXZ@QEAAHPEBD@Z"(ptr %v46, ptr @.str.1)
+  %t30 = call i32 @"?f@M@?1??run@@YAHXZ@QEAAHPEBD@Z"(ptr %v46, ptr @.str.0)
   %t31 = mul nsw i32 %t30, 11
   %t32 = add nsw i32 %t29, %t31
   %t33 = load ptr, ptr %m3, align 8
@@ -148,7 +148,7 @@ L0:
   %t0 = load ptr, ptr %v44, align 8
   %t1 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t0)
   %t2 = mul nsw i32 %t1, 3
-  %t3 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.2)
+  %t3 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.1)
   %t4 = add nsw i32 %t2, %t3
   %t5 = trunc i64 2 to i32
   %t6 = add nsw i32 %t4, %t5
@@ -159,9 +159,7 @@ $"?f@M@?1??run@@YAHXZ@QEAAHPEBD@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"run\00", align 1
 
-@.str.1 = private unnamed_addr constant [4 x i8] c"run\00", align 1
-
-@.str.2 = private unnamed_addr constant [2 x i8] c"f\00", align 1
+@.str.1 = private unnamed_addr constant [2 x i8] c"f\00", align 1
 
 declare ptr @llvm.stacksave.p0()
 

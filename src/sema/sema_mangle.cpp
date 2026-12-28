@@ -2826,9 +2826,16 @@ bool mangle_function(Mangler* m, u32 fn) {
 // Whether `tok` .. `end` hold "__declspec(<word>)".
 // `attribute_only`: the GNU spelling alone, as after a declarator, where no __declspec of the
 // declaration's is written.
-static bool declspec_in(Sema* s, u32 tok, u32 end, Str word, bool attribute_only = false) {
+// (`of_object`: the specifiers are a variable's or a function's, which has nothing of what a class named among them says,
+// "class __declspec(dllimport) Bar* q;".)
+static bool declspec_in(Sema* s, u32 tok, u32 end, Str word, bool attribute_only = false, bool of_object = false) {
     bool braced = false;
     for (; tok + 1 < end; ++tok) {
+        const Kw key = of_object && !braced ? kw_at(s, tok) : Kw::none;
+        if (key == Kw::class_ || key == Kw::struct_ || key == Kw::union_ || key == Kw::enum_) {
+            while (tok + 2 < end && (kw_at(s, tok + 1) == Kw::declspec || kw_at(s, tok + 1) == Kw::attribute) && tok_is(s, tok + 2, Tok::LParen)) tok = skip_group(s, tok + 2, end) - 1;
+            continue;
+        }
         // (GNU's "__attribute__((dllexport))" and "((selectany))" say the same. Not one inside
         // braces, a member's or a body's; and after a declarator nothing is looked for past them.)
         braced = braced || tok_is(s, tok, Tok::LBrace);
@@ -3082,7 +3089,8 @@ bool sema_declspec(Sema* s, u32 decl, Str word) {
     u32 count = sema_redeclarations(s, decl, all, 16);
     for (u32 i = 0; i < count; ++i) {
         const DeclSyntax* sx = syntax_or_null(s, all[i]);
-        if (sx != nullptr && (declspec_in(s, sx->spec_first, sx->spec_end, word) || declspec_in(s, sx->decl_first, sx->decl_end, word, true))) return true;
+        const bool of_object = p->decls.data[all[i]].kind != DeclKind::Class;
+        if (sx != nullptr && (declspec_in(s, sx->spec_first, sx->spec_end, word, false, of_object) || declspec_in(s, sx->decl_first, sx->decl_end, word, true))) return true;
     }
     // A member of a class that says it: "class __declspec(dllexport) A". (Not a member
     // template's explicit specialization, which clang-cl exports only where it says so.)
@@ -3104,7 +3112,7 @@ bool sema_declspec_own(Sema* s, u32 decl, Str word) {
     u32 count = sema_redeclarations(s, decl, all, 16);
     for (u32 i = 0; i < count; ++i) {
         const DeclSyntax* sx = syntax_or_null(s, all[i]);
-        if (sx != nullptr && declspec_in(s, sx->spec_first, sx->spec_end, word)) return true;
+        if (sx != nullptr && declspec_in(s, sx->spec_first, sx->spec_end, word, false, s->p->decls.data[all[i]].kind != DeclKind::Class)) return true;
     }
     return false;
 }
@@ -3145,7 +3153,7 @@ bool variable_is_extern(Sema* s, u32 var) {
     }
     // ("__declspec(dllimport) int n;" declares, as cl has it: the variable is the DLL's.)
     const Decl& named = p->decls.data[var];
-    if (named.init == 0 && p->scopes.data[named.scope].kind == ScopeKind::Namespace && sema_declspec(s, var, str_lit("dllimport"))) return true;
+    if (named.init == 0 && p->scopes.data[named.scope].kind != ScopeKind::Class && sema_declspec(s, var, str_lit("dllimport"))) return true;
     return false;
 }
 

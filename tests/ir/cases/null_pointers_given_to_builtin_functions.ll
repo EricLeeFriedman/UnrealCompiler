@@ -45,7 +45,7 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr %t0, ptr @.str.1, i64 %t1, i1 false)
   %t2 = sext i32 3 to i64
   %t3 = call ptr @"??BAsPointer@@QEAAPEADXZ"(ptr %v19)
-  %t4 = call i32 @memcmp(ptr %t3, ptr @.str.2, i64 %t2)
+  %t4 = call i32 @memcmp(ptr %t3, ptr @.str.1, i64 %t2)
   %t5 = mul nsw i32 %t4, 100
   %t6 = call ptr @"??BAsPointer@@QEAAPEADXZ"(ptr %v19)
   %t7 = call i64 @strlen(ptr %t6)
@@ -107,8 +107,6 @@ declare i32 @memcmp(ptr, ptr, i64)
 @.str.0 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
 
 @.str.1 = private unnamed_addr constant [3 x i8] c"xy\00", align 1
-
-@.str.2 = private unnamed_addr constant [3 x i8] c"xy\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

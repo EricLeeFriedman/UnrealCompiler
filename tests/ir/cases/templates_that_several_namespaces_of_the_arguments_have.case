@@ -1,0 +1,49 @@
+// Function templates that several namespaces of the arguments have, and friends defined in class templates found through a template
+// argument, a base or a class that a nested class is a member of: which is the more specialized or more constrained, and where none is.
+template <class T> T& ref() { static T t[2] = {}; return t[0]; }
+template <class T> concept Big = sizeof(T) > 2;
+#define KK(n, ...) template <class T> concept K##n = requires { __VA_ARGS__; };
+namespace a { struct A { int x; };
+template <class... T> int h(T...) { return 1; } template <class T, class... U> int h1(T, U...) { return 1; } template <class T, class... U> int h2(T*, U...) { return 1; } template <class T, class... U> int h3(T, U*...) { return 1; } template <class... U> int h4(U&&...) { return 1; }
+template <class... U> int h5(U...) { return 1; } template <class T, class... U> int h6(T, U*...) { return 1; } template <class... U> int h7(const U&...) { return 1; } template <class T, class U, class... V> int h8(T, U, V...) { return 1; } }
+namespace b { struct B : a::A {};
+template <class... T> int h(T...) { return 2; } template <class T, class... U> int h1(T, U...) { return 2; } template <class T, class... U> int h2(T, U...) { return 2; } template <class T, class... U> int h3(T, U...) { return 2; } template <class... U> int h4(U&&...) { return 2; }
+template <class T, class... U> int h5(T, U...) { return 2; } template <class T, class... U> int h6(T*, U...) { return 2; } template <class... U> int h7(U&...) { return 2; } template <class T, class... V> int h8(T, V...) { return 2; } }
+#define H(n) KK(n##0, h##n(&ref<T>())) KK(n##1, h##n(&ref<T>(), &ref<T>())) KK(n##2, h##n(&ref<T>(), (T*)0, (T*)0)) KK(n##3, h##n(ref<T>(), ref<T>(), (T*)0))
+H(1) H(2) H(3) H(4) H(5) H(6) H(7) H(8)
+namespace p { template <class Q> struct C1 { int v; template <class T> friend int g(T) { return 3; } template <class T> friend int g1(T) { return 3; } template <class T> friend int g2(T*, T) { return 3; }
+ template <class T> friend int g3(T, C1) { return 3; } template <class T> friend int g4(T, T) { return 3; } template <class... T> friend int g5(T...) { return 3; } }; }
+namespace q { struct C7 : p::C1<int> {}; template <class Q> struct C8 { int v; template <Big T> friend int g(T) { return 20; } template <class T> friend int g1(T) { return 20; } template <class T, class U> friend int g2(T, U) { return 20; }
+  template <class T, class U> friend int g3(T, U) { return 20; }  template <class T, class U> friend int g4(T, U) { return 20; } template <class T> friend int g5(T) { return 20; } }; }
+KK(905, g(ref<T>())) KK(906, g1(ref<T>())) KK(907, g2(&ref<T>(), ref<T>())) KK(908, g3(ref<T>(), ref<p::C1<int>>())) KK(909, g4(ref<T>(), ref<T>())) KK(910, g5(ref<T>()))
+namespace r { template <class Q> struct C2 { int v; template <class T, class U> friend int k(T, U) { return 5; } struct I { int w; }; }; struct D : C2<int>::I { }; }
+KK(807, k(ref<T>(), (int (*)(r::C2<int>::I))nullptr)) KK(808, k(ref<T>(), 1)) KK(809, k(ref<T>(), (r::C2<int>::I (*)())nullptr)) KK(810, k(ref<T>(), (int r::C2<int>::I::*)nullptr)) KK(811, k(ref<T>(), (r::C2<int>::I**)nullptr))
+// (Two constrained alike, and packs that a friend of a class template's instance has.)
+template <class Q> struct Id { typedef Q type; struct In { typedef Q type; using P = Q*; }; template <class U> struct R { typedef U type; }; };
+namespace s1 { template <class Q> struct S6 { struct I { int w; template <Big T> friend int alike(T) { return 20; } }; }; struct S10 : S6<int>::I {}; }
+template <Big T> inline int alike(T) { return 25; }
+namespace s2 { struct S3 { int a; template <class... T> friend int packs(T...) { return 8; } }; template <class... T> int packs2(T...) { return 1; } }
+namespace s3 { template <class Q> struct S7 { int a; template <class... T> friend int packs(T...) { return 18; } template <class... T> friend int packs2(T...) { return 1; } }; struct S8 : s2::S3, S7<int> {}; }
+KK(701, alike(&ref<T>())) KK(702, alike(ref<T>())) KK(703, packs(ref<T>())) KK(704, packs(1, ref<T>())) KK(705, packs2(1, ref<T>()))
+// (A call in a template whose argument depends on nothing, "X<A>::type", takes no function declared after it.)
+namespace s4 { struct D { int x; }; template <class T> int l(T*) { return 1; } }
+template <class T> int u1() { return l((const Id<s4::D*>::type&)ref<Id<s4::D*>::type>()); }
+template <class T> int u2() { return l(ref<Id<s4::D>::In::P>()); }
+template <class T> int u3() { return l(ref<typename Id<T>::type>()); }
+template <class T> int u4() { return l(ref<Id<int>::R<s4::D*>::type>()); }
+namespace s4 { int l(D*) { return 2; } }
+int run() {
+    unsigned total = 0;
+#define R(...) total = total * 3 + unsigned(__VA_ARGS__)
+#define P(n) R(K##n##0<b::B>); R(K##n##1<b::B>); R(K##n##2<b::B>); R(K##n##3<b::B>);
+    P(1) P(2) P(3) P(4) P(5) P(6) P(7) P(8)
+    b::B x;
+    const b::B y{};
+    R(h2(&x, 1, 2)); R(h3(x, &x, &x)); R(h5(x, 1, 2)); R(h7(y, x)); R(h8(x, 1, 2)); R(h7(x, x));
+    typedef q::C8<q::C7> C;
+    R(K905<C>); R(K906<C>); R(K907<C>); R(K908<C>); R(K909<C>); R(K910<C>);
+    R(g(ref<C>())); R(g2(&ref<C>(), ref<C>())); R(g3(ref<C>(), p::C1<int>{})); R(g4(ref<C>(), ref<C>())); R(g5(ref<C>()));
+    R(K807<int>); R(K807<r::D>); R(K807<r::C2<int>::I>); R(K808<r::D>); R(K808<r::C2<int>::I>); R(K809<int>); R(K810<int>); R(K811<int>);
+    R(K701<s1::S10>); R(K702<s1::S10>); R(K703<s3::S8>); R(K704<s3::S8>); R(K705<s3::S8>); R(u1<int>()); R(u2<int>()); R(u3<s4::D*>()); R(u4<int>());
+    return int(total);
+}

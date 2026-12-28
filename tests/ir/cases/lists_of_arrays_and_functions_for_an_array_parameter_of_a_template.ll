@@ -88,9 +88,9 @@ define internal i32 @"?t3@n0@@YAHXZ"() {
 L0:
   %m0 = alloca [16 x i8], align 8
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 16, i1 false)
-  store ptr @.str.2, ptr %m0, align 8
+  store ptr @.str.0, ptr %m0, align 8
   %t0 = getelementptr inbounds i8, ptr %m0, i64 8
-  store ptr @.str.3, ptr %t0, align 8
+  store ptr @.str.2, ptr %t0, align 8
   %t1 = call i32 @"??$ag@PEBD$01@n0@@YAHAEAY01QEBD@Z"(ptr %m0)
   ret i32 %t1
 }
@@ -181,9 +181,7 @@ $"??$ag@P6AHH@Z$00@n0@@YAHAEAY00Q6AHH@Z@Z" = comdat any
 
 @.str.1 = private unnamed_addr constant [3 x i8] c"cd\00", align 1
 
-@.str.2 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
-@.str.3 = private unnamed_addr constant [4 x i8] c"cde\00", align 1
+@.str.2 = private unnamed_addr constant [4 x i8] c"cde\00", align 1
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

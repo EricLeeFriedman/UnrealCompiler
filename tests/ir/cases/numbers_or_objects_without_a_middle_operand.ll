@@ -152,7 +152,7 @@ L13:
   %t30 = phi i1 [ false, %L11 ], [ %t29, %L12 ]
   br i1 %t30, label %L14, label %L15
 L14:
-  %t31 = call ptr @"??0Named@@QEAA@PEBDH@Z"(ptr %m5, ptr @.str.2, i32 3)
+  %t31 = call ptr @"??0Named@@QEAA@PEBDH@Z"(ptr %m5, ptr @.str.0, i32 3)
   %t32 = load i64, ptr %m5, align 8
   call void @"?named@@YA?AUNamed@@PEBDU1@@Z"(ptr sret([8 x i8]) align 8 %m6, ptr null, i64 %t32)
   %t33 = load ptr, ptr %m6, align 8
@@ -246,8 +246,6 @@ $"??1Weight@@QEAA@XZ" = comdat any
 @.str.0 = private unnamed_addr constant [2 x i8] c"y\00", align 1
 
 @.str.1 = private unnamed_addr constant [2 x i8] c"x\00", align 1
-
-@.str.2 = private unnamed_addr constant [2 x i8] c"y\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

@@ -68,21 +68,11 @@ L0:
 
 @"?p@n4@@3QEAHEA" = internal constant <{ ptr }> <{ ptr getelementptr (i8, ptr @"?s@n4@@3US@1@A", i64 4) }>, align 8
 
-define internal void @"global.init.5"() {
-L0:
-  %t0 = load ptr, ptr @"?p@n4@@3QEAHEA", align 8
-  %t1 = sext i32 0 to i64
-  %t2 = mul i64 %t1, 4
-  %t3 = getelementptr inbounds i8, ptr %t0, i64 %t2
-  store ptr %t3, ptr @"?e@n4@@3QEAHEA", align 8
-  ret void
-}
-
-@"?e@n4@@3QEAHEA" = internal global [8 x i8] zeroinitializer, align 8
+@"?e@n4@@3QEAHEA" = internal constant <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @"?s@n4@@3US@1@A", i64 4) }>, align 8
 
 @"?pp@n4@@3PEBQEBHEB" = dso_local global ptr null, align 8
 
-define internal void @"global.init.6"() {
+define internal void @"global.init.5"() {
 L0:
   %t0 = sitofp i32 2 to double
   %t1 = call double @"?ext@n5@@YANN@Z"(double %t0)
@@ -92,7 +82,7 @@ L0:
 
 @"?k@n5@@3NB" = internal global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.7"() {
+define internal void @"global.init.6"() {
 L0:
   %t0 = call i32 @"?g@n6@@YA?AW4E@1@XZ"()
   store i32 %t0, ptr @"?e@n6@@3W4E@1@B", align 4
@@ -101,7 +91,7 @@ L0:
 
 @"?e@n6@@3W4E@1@B" = internal global [4 x i8] zeroinitializer, align 4
 
-define internal void @"global.init.8"() {
+define internal void @"global.init.7"() {
 L0:
   %t0 = call i32 @"?g@n6@@YA?AW4E@1@XZ"()
   %t1 = icmp eq i32 %t0, 1
@@ -118,7 +108,7 @@ L0:
 
 @"?calls@n7@@3HA" = dso_local global i32 0, align 4
 
-define internal void @"global.init.9"() {
+define internal void @"global.init.8"() {
 L0:
   %t0 = call double @"?now@n7@@YANXZ"()
   store double %t0, ptr @"?x@n7@@3NB", align 8
@@ -127,7 +117,7 @@ L0:
 
 @"?x@n7@@3NB" = internal global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.10"() {
+define internal void @"global.init.9"() {
 L0:
   %t0 = call double @"?now@n7@@YANXZ"()
   %t1 = fptrunc double %t0 to float
@@ -139,7 +129,7 @@ L0:
 
 @"?calls@n8@@3HA" = dso_local global i32 0, align 4
 
-define internal void @"global.init.11"() {
+define internal void @"global.init.10"() {
 L0:
   %t0 = call double @"?now@n8@@YANXZ"()
   store double %t0, ptr @"?s@T@n8@@2NB", align 8
@@ -148,7 +138,7 @@ L0:
 
 @"?s@T@n8@@2NB" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.12"() {
+define internal void @"global.init.11"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"?q@n8@@3QBNB", i8 0, i64 16, i1 false)
   %t0 = call double @"?now@n8@@YANXZ"()
@@ -161,7 +151,7 @@ L0:
 
 @"?q@n8@@3QBNB" = internal global [16 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.13"() {
+define internal void @"global.init.12"() {
 L0:
   %t0 = call double @"?now@n8@@YANXZ"()
   %t1 = fptrunc double %t0 to float
@@ -173,7 +163,7 @@ L0:
 
 @"?c@n9@@3HA" = dso_local global i32 0, align 4
 
-define internal void @"global.init.14"() {
+define internal void @"global.init.13"() {
 L0:
   %t0 = call i32 @"?f@n9@@YAHXZ"()
   store i32 %t0, ptr @"?a@n9@@3HB", align 4
@@ -182,7 +172,7 @@ L0:
 
 @"?a@n9@@3HB" = internal global [4 x i8] zeroinitializer, align 4
 
-define internal void @"global.init.15"() {
+define internal void @"global.init.14"() {
 L0:
   %t0 = call i32 @"?f@n9@@YAHXZ"()
   store i32 %t0, ptr @"?b@n9@@3HB", align 4
@@ -191,7 +181,7 @@ L0:
 
 @"?b@n9@@3HB" = internal global [4 x i8] zeroinitializer, align 4
 
-define internal void @"global.init.16"() {
+define internal void @"global.init.15"() {
 L0:
   %t0 = call double @"?g@n9@@YANXZ"()
   store double %t0, ptr @"?d@n9@@3NB", align 8
@@ -200,7 +190,7 @@ L0:
 
 @"?d@n9@@3NB" = internal global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.17"() {
+define internal void @"global.init.16"() {
 L0:
   %t0 = call double @"?g@n9@@YANXZ"()
   store double %t0, ptr @"?e@n9@@3NB", align 8
@@ -213,7 +203,7 @@ L0:
 
 @"?c@n10@@3HA" = dso_local global i32 0, align 4
 
-define internal void @"global.init.18"() {
+define internal void @"global.init.17"() {
 L0:
   %t0 = load i32, ptr @"?c@n10@@3HA", align 4
   %t1 = mul nsw i32 %t0, 100
@@ -223,7 +213,7 @@ L0:
 
 @"?x1@n10@@3HA" = dso_local global [4 x i8] zeroinitializer, align 4
 
-define internal void @"global.init.19"() {
+define internal void @"global.init.18"() {
 L0:
   %t0 = call double @"?g@n10@@YANXZ"()
   store double %t0, ptr @"?d@n10@@3NB", align 8
@@ -232,7 +222,7 @@ L0:
 
 @"?d@n10@@3NB" = internal global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.20"() {
+define internal void @"global.init.19"() {
 L0:
   %t0 = load i32, ptr @"?c@n10@@3HA", align 4
   %t1 = mul nsw i32 %t0, 10
@@ -244,7 +234,7 @@ L0:
 
 @"?c@n11@@3HA" = dso_local global i32 0, align 4
 
-define internal void @"global.init.21"() {
+define internal void @"global.init.20"() {
 L0:
   %t0 = call double @"?g@n11@@YANXZ"()
   store double %t0, ptr @"?d@N@n11@@3NB", align 8
@@ -253,7 +243,7 @@ L0:
 
 @"?d@N@n11@@3NB" = internal global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.22"() {
+define internal void @"global.init.21"() {
 L0:
   %t0 = call double @"?g@n11@@YANXZ"()
   store double %t0, ptr @"?e@?A0x74C3D617@N@n11@@3NB", align 8
@@ -262,7 +252,7 @@ L0:
 
 @"?e@?A0x74C3D617@N@n11@@3NB" = internal global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.23"() {
+define internal void @"global.init.22"() {
 L0:
   %t0 = call double @"?sq@n12@@YANN@Z"(double 0x4008000000000000)
   store double %t0, ptr @"?a@n12@@3NB", align 8
@@ -271,7 +261,7 @@ L0:
 
 @"?a@n12@@3NB" = internal global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.24"() {
+define internal void @"global.init.23"() {
 L0:
   %t0 = load double, ptr @"?a@n12@@3NB", align 8
   %t1 = fdiv double 0x3FF0000000000000, %t0
@@ -281,7 +271,7 @@ L0:
 
 @"?b@n12@@3NB" = internal global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.25"() {
+define internal void @"global.init.24"() {
 L0:
   call void @llvm.memset.p0.i64(ptr align 4 @"?t@n12@@3QBMB", i8 0, i64 8, i1 false)
   %t0 = load double, ptr @"?a@n12@@3NB", align 8
@@ -295,7 +285,7 @@ L0:
 
 @"?t@n12@@3QBMB" = internal global [8 x i8] zeroinitializer, align 4
 
-define internal void @"global.init.26"() {
+define internal void @"global.init.25"() {
 L0:
   %t0 = sext i32 1 to i64
   %t1 = mul i64 %t0, 4
@@ -312,7 +302,7 @@ L0:
 
 @"?c@n13@@3HA" = dso_local global i32 0, align 4
 
-define internal void @"global.init.27"() {
+define internal void @"global.init.26"() {
 L0:
   %t0 = call double @"?g@n13@@YANXZ"()
   store double %t0, ptr @"?d@n13@@3NB", align 8
@@ -325,7 +315,7 @@ L0:
 
 @"?t2@n14@@3UT@1@A" = dso_local global <{ [8 x i8], ptr }> <{ [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"?t1@n14@@3UT@1@A" }>, align 8
 
-define internal void @"global.init.28"() {
+define internal void @"global.init.27"() {
 L0:
   %t0 = getelementptr inbounds i8, ptr @"?t2@n14@@3UT@1@A", i64 8
   %t1 = load ptr, ptr %t0, align 8
@@ -335,7 +325,7 @@ L0:
 
 @"?second@n14@@3QEAUT@1@EA" = internal global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.29"() {
+define internal void @"global.init.28"() {
 L0:
   %t0 = getelementptr inbounds i8, ptr @"?t2@n14@@3UT@1@A", i64 8
   %t1 = load ptr, ptr %t0, align 8
@@ -355,7 +345,7 @@ L0:
 
 @"?vp@n14@@3QEAXEA" = internal constant <{ ptr }> <{ ptr @"?arr@n14@@3PAHA" }>, align 8
 
-define internal void @"global.init.30"() {
+define internal void @"global.init.29"() {
 L0:
   %t0 = load ptr, ptr @"?vp@n14@@3QEAXEA", align 8
   store ptr %t0, ptr @"?fromv@n14@@3QEAHEA", align 8
@@ -366,7 +356,7 @@ L0:
 
 @"?c@n15@@3HA" = dso_local global i32 0, align 4
 
-define internal void @"global.init.31"() {
+define internal void @"global.init.30"() {
 L0:
   %t0 = call double @"?g@n15@@YANXZ"()
   store double %t0, ptr @"?d@n15@@3NB", align 8
@@ -383,7 +373,7 @@ L0:
 
 @"?n@Reg@n17@@2HA" = dso_local global i32 0, align 4
 
-define internal void @"global.init.32"() {
+define internal void @"global.init.31"() {
 L0:
   %t0 = call ptr @"??0Reg@n17@@QEAA@XZ"(ptr @"?a@n17@@3UReg@1@B")
   ret void
@@ -391,7 +381,7 @@ L0:
 
 @"?a@n17@@3UReg@1@B" = internal global [4 x i8] zeroinitializer, align 4
 
-define internal void @"global.init.33"() {
+define internal void @"global.init.32"() {
 L0:
   %t0 = load i32, ptr @"?a@n17@@3UReg@1@B", align 4
   store i32 %t0, ptr @"?ida@n17@@3HB", align 4
@@ -400,7 +390,7 @@ L0:
 
 @"?ida@n17@@3HB" = internal global [4 x i8] zeroinitializer, align 4
 
-define internal void @"global.init.34"() {
+define internal void @"global.init.33"() {
 L0:
   %t0 = call ptr @"??0Reg@n17@@QEAA@XZ"(ptr @"?b@n17@@3UReg@1@B")
   ret void
@@ -408,7 +398,7 @@ L0:
 
 @"?b@n17@@3UReg@1@B" = internal global [4 x i8] zeroinitializer, align 4
 
-define internal void @"global.init.35"() {
+define internal void @"global.init.34"() {
 L0:
   %t0 = load i32, ptr @"?b@n17@@3UReg@1@B", align 4
   %t1 = sitofp i32 %t0 to float
@@ -418,7 +408,7 @@ L0:
 
 @"?idb@n17@@3MB" = internal global [4 x i8] zeroinitializer, align 4
 
-define internal void @"global.init.36"() {
+define internal void @"global.init.35"() {
 L0:
   %t0 = call noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64 4)
   %t1 = load i32, ptr @"?ida@n17@@3HB", align 4
@@ -1158,7 +1148,6 @@ L0:
   call void @"global.init.33"()
   call void @"global.init.34"()
   call void @"global.init.35"()
-  call void @"global.init.36"()
   ret void
 }
 

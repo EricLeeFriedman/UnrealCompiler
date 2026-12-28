@@ -7,7 +7,7 @@ L0:
   %v16 = alloca [4 x i32], align 4
   %t0 = call ptr @"memset"(ptr %v16, i32 0, i64 16)
   %t1 = call ptr @"strcpy"(ptr %v15, ptr @.str.0)
-  %t2 = call i32 @"strcmp"(ptr %v15, ptr @.str.1)
+  %t2 = call i32 @"strcmp"(ptr %v15, ptr @.str.0)
   %t3 = icmp ne i32 %t2, 0
   br i1 %t3, label %L1, label %L2
 L1:
@@ -40,8 +40,6 @@ L2:
 declare i64 @strlen(ptr)
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"abc\00", align 1
-
-@.str.1 = private unnamed_addr constant [4 x i8] c"abc\00", align 1
 
 declare dso_local ptr @"memset"(ptr, i32, i64)
 

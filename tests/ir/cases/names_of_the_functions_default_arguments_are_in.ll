@@ -45,7 +45,7 @@ L0:
 
 define internal ptr @"lambda.1"(ptr %closure) {
 L0:
-  ret ptr @.str.2
+  ret ptr @.str.1
 }
 
 define internal ptr @"lambda.2"(ptr %closure, i32 %a0, ptr %a1) {
@@ -76,7 +76,7 @@ L0:
   store ptr %r0, ptr %v35, align 8
   %t0 = load ptr, ptr %v35, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = call ptr @"?name@@YAPEBDPEBD@Z"(ptr @.str.5)
+  %t2 = call ptr @"?name@@YAPEBDPEBD@Z"(ptr @.str.1)
   %t3 = call i32 @"?text@@YAIPEBD@Z"(ptr %t2)
   %t4 = add i32 %t1, %t3
   ret i32 %t4
@@ -132,7 +132,7 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v30, ptr align 1 %m1, i64 1, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v31, ptr align 1 %m2, i64 1, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v34, ptr align 1 %m3, i64 1, i1 false)
-  %t2 = call ptr @"?name@@YAPEBDPEBD@Z"(ptr @.str.3)
+  %t2 = call ptr @"?name@@YAPEBDPEBD@Z"(ptr @.str.0)
   store ptr %t2, ptr %m4, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v36, ptr align 8 %m4, i64 8, i1 false)
   %t3 = load i32, ptr %v28, align 4
@@ -149,7 +149,7 @@ L0:
   store i32 %t12, ptr %v28, align 4
   %t13 = load i32, ptr %v28, align 4
   %t14 = mul i32 %t13, 31
-  %t15 = call ptr @"lambda.2"(ptr %v31, i32 1, ptr @.str.4)
+  %t15 = call ptr @"lambda.2"(ptr %v31, i32 1, ptr @.str.0)
   %t16 = call i32 @"?text@@YAIPEBD@Z"(ptr %t15)
   %t17 = add i32 %t14, %t16
   store i32 %t17, ptr %v28, align 4
@@ -201,7 +201,7 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  store ptr @.str.6, ptr %t1, align 8
+  store ptr @.str.2, ptr %t1, align 8
   %t2 = load ptr, ptr %this.addr, align 8
   ret ptr %t2
 }
@@ -220,7 +220,7 @@ $"??$called@V<lambda_6>@?1??run@@YAHXZ@@@YAPEBDV<lambda_6>@?1??run@@YAHXZ@@Z" = 
 
 define linkonce_odr dso_local ptr @"?f@L@?1???R<lambda_7>@?1??run@@YAHXZ@QEBA@XZ@SAPEBDXZ"() comdat {
 L0:
-  %t0 = call ptr @"?name@@YAPEBDPEBD@Z"(ptr @.str.7)
+  %t0 = call ptr @"?name@@YAPEBDPEBD@Z"(ptr @.str.3)
   ret ptr %t0
 }
 
@@ -240,7 +240,7 @@ define linkonce_odr dso_local i32 @"??BQ@@QEAAIXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = call ptr @"?name@@YAPEBDPEBD@Z"(ptr @.str.8)
+  %t0 = call ptr @"?name@@YAPEBDPEBD@Z"(ptr @.str.4)
   %t1 = call i32 @"?text@@YAIPEBD@Z"(ptr %t0)
   %t2 = load ptr, ptr %this.addr, align 8
   %t3 = load ptr, ptr %t2, align 8
@@ -259,7 +259,7 @@ L0:
   store i32 %a0, ptr %v24, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = call ptr @"?name@@YAPEBDPEBD@Z"(ptr @.str.9)
+  %t2 = call ptr @"?name@@YAPEBDPEBD@Z"(ptr @.str.2)
   store ptr %t2, ptr %t1, align 8
   %t3 = load ptr, ptr %this.addr, align 8
   ret ptr %t3
@@ -271,21 +271,11 @@ $"??0Q@@QEAA@H@Z" = comdat any
 
 @.str.1 = private unnamed_addr constant [11 x i8] c"operator()\00", align 1
 
-@.str.2 = private unnamed_addr constant [11 x i8] c"operator()\00", align 1
+@.str.2 = private unnamed_addr constant [2 x i8] c"Q\00", align 1
 
-@.str.3 = private unnamed_addr constant [4 x i8] c"run\00", align 1
+@.str.3 = private unnamed_addr constant [2 x i8] c"f\00", align 1
 
-@.str.4 = private unnamed_addr constant [4 x i8] c"run\00", align 1
-
-@.str.5 = private unnamed_addr constant [11 x i8] c"operator()\00", align 1
-
-@.str.6 = private unnamed_addr constant [2 x i8] c"Q\00", align 1
-
-@.str.7 = private unnamed_addr constant [2 x i8] c"f\00", align 1
-
-@.str.8 = private unnamed_addr constant [22 x i8] c"operator unsigned int\00", align 1
-
-@.str.9 = private unnamed_addr constant [2 x i8] c"Q\00", align 1
+@.str.4 = private unnamed_addr constant [22 x i8] c"operator unsigned int\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

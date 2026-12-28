@@ -1,0 +1,46 @@
+// Of two conversions to a base, by value, by reference, of pointers, of pointers to members and after a conversion function, the one to the
+// class derived from the other is the better, [over.ics.rank]/4.4: not the one fewer classes up. Two classes that are not derived from
+// each other are neither better.
+template <class T> T& ref() { static T t[2] = {}; return t[0]; }
+struct P1 { int a; }; struct P2 { int b; }; struct Q : P2 { int c; }; struct D : P1, Q { int d; }; struct E : D {};
+struct Conv { operator D&() const { return ref<D>(); } operator D*() const { return &ref<D>(); } };
+int f(P1) { return 1; } int f(P2) { return 2; }
+int g(const P1&) { return 1; } int g(P2&&) { return 2; }
+int h(P1*) { return 1; } int h(const P2*) { return 2; }
+int k(int D::*) { return 1; } int k(int E::*) { return 2; }
+int m(int Q::*) { return 1; } int m(int E::*) { return 2; }
+struct R1 : Q {}; struct R2 : R1 {}; struct R3 : Q {}; int n(int R2::*) { return 1; } int n(int R3::*) { return 2; }
+int o(P1&) { return 1; } int o(Q&) { return 2; } int o(P2&) { return 3; } int o2(Q&) { return 2; } int o2(P2&) { return 3; }
+int two(P1&, int) { return 1; } int two(P2&, long) { return 2; }
+int tw(P1&, long) { return 1; } int tw(P2&, int) { return 2; }
+struct S { int z(P1&) { return 1; } int z(P2&) { return 2; } int y(Q&) { return 1; } int y(P2&) { return 2; } };
+template <class T> int t(T, P1&) { return 1; } template <class T> int t(T*, P2&) { return 2; }
+struct F1 { friend int operator+(const F1&, int) { return 1; } }; struct F0 { friend int operator+(const F0&, int) { return 2; } }; struct F2 : F0 {}; struct F : F1, F2 {};
+#define KK(n, ...) template <class T> concept K##n = requires { __VA_ARGS__; };
+KK(1, f(ref<T>())) KK(2, g(T())) KK(3, h(&ref<T>())) KK(4, k(&T::b)) KK(5, m(&T::b)) KK(6, n(&T::b)) KK(7, o(ref<T>())) KK(8, two(ref<T>(), 1)) KK(9, ref<S>().z(ref<T>())) KK(10, t((char*)0, ref<T>()))
+KK(11, ref<T>() + 1)
+namespace twice {
+struct A { int a; }; struct B : A { int b; }; struct C : A, B { int d; };
+int f(A) { return 1; } int f(B) { return 2; }
+int g(const A&) { return 1; } int g(const B&) { return 2; }
+int h(A*) { return 1; } int h(B*) { return 2; } int h(void*) { return 3; }
+}
+namespace std { template <class E> struct initializer_list { const E* first; decltype(sizeof(0)) count; }; }
+namespace lists {
+int f(std::initializer_list<P1>) { return 1; } int f(std::initializer_list<P2>) { return 2; }
+int g(std::initializer_list<Q>) { return 1; } int g(std::initializer_list<P2>) { return 2; }
+int h(const P1 (&)[2]) { return 1; } int h(const P2 (&)[2]) { return 2; }
+int k(const twice::A (&)[2]) { return 1; } int k(const twice::B (&)[2]) { return 2; }
+int m(std::initializer_list<const P1*>) { return 1; } int m(std::initializer_list<const P2*>) { return 2; }
+}
+KK(12, lists::f({ref<T>(), ref<T>()})) KK(13, lists::g({ref<T>(), ref<T>()})) KK(14, lists::h({ref<T>(), ref<T>()})) KK(15, lists::m({&ref<T>()}))
+#define R(...) total = total * 3 + unsigned(__VA_ARGS__)
+int run() {
+    unsigned total = 0;
+    R(K1<D>); R(K2<D>); R(K3<D>); R(K4<P2>); R(K5<P2>); R(K6<Q>); R(K7<D>); R(K8<D>); R(K9<D>); R(K10<D>); R(K11<F>);
+    R(K1<Conv>); R(K3<Conv>); R(K7<Conv>); R(K8<Conv>); R(K9<Conv>);
+    R(k(&P2::b)); R(o2(ref<D>())); R(o2(Conv())); R(two(ref<D>(), 1)); R(tw(ref<D>(), 1)); R(ref<S>().y(ref<D>()));
+    R(twice::f(ref<twice::C>())); R(twice::g(ref<twice::C>())); R(twice::h(&ref<twice::C>()));
+    R(K12<D>); R(K13<D>); R(K14<D>); R(K15<D>); R(lists::g({ref<D>(), ref<E>()})); R(lists::k({ref<twice::B>(), ref<twice::B>()}));
+    return int(total);
+}

@@ -126,7 +126,8 @@ project. Checks: the host is Windows, `jcc-package.txt` has a known format, and 
 ## The engine change
 
 UBT has no extension point for compilers or executors, so this edits it. `install_jcc.py` adds
-eighteen lines, each ending `// JCC: jcc`, to nine files, and copies two C# files to
+eighteen lines, each ending `// JCC: jcc`, to nine files, one more to the editor's own list of compilers
+(`WindowsTargetSettings.h`; without it the editor logs an error for the project's `Compiler=Jcc`, which fails a cook), and copies two C# files to
 `Engine\Restricted\JCC\Source\Programs\UnrealBuildTool\`, which UBT's project
 compiles with its own sources. [ubt-compiler-jcc.md](ubt-compiler-jcc.md) lists every edit and
 how to carry it to a new engine version. `install-jcc.ps1 -Check` says whether everything is in
@@ -169,7 +170,8 @@ Moving from the old names, once per engine:
 1. Put the `JCC` folder from `JCC-Win64.zip` in the ThirdParty folder that has `UnrealCompiler`.
 2. Run `JCC\Engine\install-jcc.ps1 -Project <path to .uproject>`. It takes the old engine change out, adds the
    new one, and turns the project's `Compiler=Ucc` into `Compiler=Jcc`. Under source control, open the
-   nine UBT files and the project's `DefaultEngine.ini` first. A `Compiler` setting in a
+   nine UBT files, `Engine/Source/Developer/Windows/WindowsTargetPlatformSettings/Classes/WindowsTargetSettings.h`
+   and the project's `DefaultEngine.ini` first. A `Compiler` setting in a
    `BuildConfiguration.xml`, or `-Compiler=Ucc` in a build script, is yours to change.
    It also deletes the old change's two C# files in `Engine\Restricted\UnrealCompiler`. If they are in
    the depot, submit their deletion with the rest: UBT does not compile on a machine that still has them

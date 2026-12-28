@@ -7,7 +7,8 @@
 .DESCRIPTION
     Runs install_jcc.py (beside this script) with the engine's own Python, which:
       - copies JccPackage.cs and JccBuildExecutor.cs to Engine\Restricted\JCC\,
-      - adds eighteen marked lines to nine UBT files (docs/ubt-compiler-jcc.md lists them),
+      - adds eighteen marked lines to nine UBT files and one to the editor's list of compilers
+        (docs/ubt-compiler-jcc.md lists them),
       - with -Project, sets Compiler=Jcc in the project's Config\DefaultEngine.ini (check it in, and
         every machine, UGS and Horde build with Jcc),
     and then runs Engine\Build\BatchFiles\BuildUBT.bat. Distributed builds through Horde need

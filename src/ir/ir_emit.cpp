@@ -8017,7 +8017,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     const bool ends = needs_destruction(s, type, 0) && !has_specifier(s, decl, Kw::constexpr_);
     bool destroyed = !ok && ends;
     u64 flexible = flexible_extra(s, type, d.init);
-    if (Str bound = {}; reference && !per_thread && has_specifier(s, decl, Kw::constexpr_) && constant_pointer(e, decl, e->inst, canonical(s, declared_type(e, decl)), &bound)) {
+    if (Str bound = {}; reference && constant_pointer(e, decl, e->inst, canonical(s, declared_type(e, decl)), &bound)) {
         ok = true;
         is_constant = true;
         const u64 text_at = arena_pos(e->scratch);
@@ -38195,7 +38195,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         }
         Str constant = {};
         u64 constant_at = 0;
-        if (bound.len == 0 && e->why == nullptr && binds && !per_thread && !in_virtual_base(s, from, referred) && constant_lvalue(e, single, &constant, &constant_at, 0)) {
+        if (bound.len == 0 && e->why == nullptr && binds && !in_virtual_base(s, from, referred) && constant_lvalue(e, single, &constant, &constant_at, 0)) {
             // (An object, a member or an element at a constant place, "B2& r = d;", "int& r =
             // table[2].n;": its address.)
             bound = constant_address(e, constant, constant_at + offset);
@@ -38203,7 +38203,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         }
         if (bound.len != 0 || e->why != nullptr) {
             // (Bound above, or failed.)
-        } else if (Str address = {}; binds && !per_thread && !in_virtual_base(s, from, referred) && constant_pointer(e, var, inst, held, &address)) {
+        } else if (Str address = {}; binds && !in_virtual_base(s, from, referred) && constant_pointer(e, var, inst, held, &address)) {
             // (What a constexpr function returns, "int& r = pick(2);".)
             bound = address;
             bound_constant = true;

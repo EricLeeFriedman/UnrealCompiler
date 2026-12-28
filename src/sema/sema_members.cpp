@@ -729,6 +729,8 @@ static bool is_bare_template_name(Sema* s, u32 t, u32 scope, bool qualifier = fa
     const PpToken& word = tok_at(s, t);
     if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, t + 1, Tok::Less) || tok_is(s, t + 1, Tok::ColonColon) != qualifier) return false;
     u32 named = p->tok_ref.data[t];
+    // ("C::iterator" of a type parameter C: not the "iterator" that the scopes around declare.)
+    if (named == 0 && t > 0 && tok_is(s, t - 1, Tok::ColonColon)) return false;
     // (A base's name is not looked up by the parser: the first scope around that declares it tells.)
     for (u32 in = scope; named == 0; in = p->scopes.data[in].parent) {
         const u32* at = p->names.find((u64{in} << 32) | word.ident);

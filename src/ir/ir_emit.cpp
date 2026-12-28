@@ -6476,21 +6476,66 @@ QualType declared_type(Emit* e, u32 decl) {
     return type;
 }
 
-// Whether the number at `node` is worked out with a call: of a function, or of a constructor.
-static bool calls_something(const Parser* p, u32 node, u32 depth) {
+// The value of constant local `decl`, a number whose initializer is `init`; of an object of a class, what its conversion function gives.
+static bool local_number(Emit* e, u32 decl, u32 init, bool floats, Value* out) {
+    Sema* s = e->s;
+    Why why = Why::None;
+    const NodeKind form = s->p->nodes.data[init].kind;
+    const u32 only = (form == NodeKind::InitList || form == NodeKind::ParenInit) && s->p->nodes.data[init].first != 0 ? s->p->nodes.data[init].first : init;
+    const QualType given = body_expr(&e->typer, only).type;
+    if (given != 0 && !is_unresolved(s, given) && canonical_type(s, given).kind == TypeKind::Record) return decl_value_any(s, decl, e->inst, out, &why);
+    return floats ? eval_arg_node(s, init, e->typer.env, out, &why) : scalar_node(s, init, e->typer.env, out, &why);
+}
+
+// Whether the literal at token `tok` has a suffix of the program's own, "5_km", so that it is a call.
+static bool literal_calls(Sema* s, u32 tok) {
+    const Temp temp = temp_begin(&s->scratch);
+    const Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok));
+    bool found = false;
+    for (u64 at = text.len; at != 0 && !found && text.data[at - 1] != '"' && text.data[at - 1] != '\''; --at) found = text.data[at - 1] == '_';
+    temp_end(temp);
+    return found;
+}
+
+// Whether the number at `node` is worked out with a call: of a function, of a constructor, or of an operator or a conversion function
+// of the class (or of a type not known here) that something named in it has.
+static bool calls_something(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
     if (node == 0 || depth > 16) return false;
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
         case NodeKind::Call: case NodeKind::Construct: return true;
+        case NodeKind::Number: case NodeKind::Char: case NodeKind::String: return literal_calls(s, n.tok);
+        case NodeKind::Name: {
+            const DeclKind kind = n.ref != 0 ? p->decls.data[n.ref].kind : DeclKind::None;
+            // (An operand: of an enumeration's own operator, maybe, or a variable template's or a class's member that is an object.)
+            if (kind == DeclKind::Enumerator || kind == DeclKind::VarTemplate || kind == DeclKind::None) return depth != 0;
+            if (kind != DeclKind::Var && kind != DeclKind::Param) return false;
+            QualType type = decl_type(s, n.ref, 0);
+            if (type == 0 || is_unresolved(s, type)) return true;
+            Type c = canonical_type(s, type);
+            if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
+            while (c.kind == TypeKind::Array && !is_unresolved(s, c.a)) c = canonical_type(s, c.a);
+            return c.kind == TypeKind::Record || (c.kind == TypeKind::Enum && depth != 0);
+        }
         case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Binary: case NodeKind::Conditional: case NodeKind::Member:
         case NodeKind::InitList: case NodeKind::ParenInit: case NodeKind::Designator: case NodeKind::Subscript:
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-                if (calls_something(p, child, depth + 1)) return true;
+                if (calls_something(s, child, depth + 1)) return true;
             }
             return false;
-        case NodeKind::CStyleCast: case NodeKind::NamedCast: return calls_something(p, n.last, depth + 1);
+        case NodeKind::CStyleCast: case NodeKind::NamedCast: return calls_something(s, n.last, depth + 1);
         default: return false;
     }
+}
+
+// Whether the initializer `init` is an object of a class, "T::kWidth" too, which a number is made of by a conversion function.
+static bool names_object(Emit* e, u32 init) {
+    const Parser* p = e->s->p;
+    const NodeKind form = p->nodes.data[init].kind;
+    if ((form == NodeKind::InitList || form == NodeKind::ParenInit) && p->nodes.data[init].first != 0) init = p->nodes.data[init].first;
+    const QualType type = body_expr(&e->typer, init).type;
+    return type != 0 && !is_unresolved(e->s, type) && canonical_type(e->s, type).kind == TypeKind::Record;
 }
 
 // The value of a constant expression, as a constant of the node's type.
@@ -25867,7 +25912,7 @@ static bool holds_lambda(const Parser* p, u32 node, u32 depth);
 // a reference is bound to, or the variable or the function that a pointer points to (empty for a string or null).
 static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* address) {
     const TypeKind kind = canonical_type(e->s, type).kind;
-    if (e->s->p->lang_c || (kind != TypeKind::LValueRef && kind != TypeKind::Pointer) || !calls_something(e->s->p, e->s->p->decls.data[var].init, 0)) return false;
+    if (e->s->p->lang_c || (kind != TypeKind::LValueRef && kind != TypeKind::Pointer) || !calls_something(e->s, e->s->p->decls.data[var].init, 0)) return false;
     Str text = {};
     const char* why = e->why;
     const bool made = constant_value_text(e, true, canonical(e->s, type) & ~kQualMask, var, inst, 8, true, &text, nullptr);
@@ -25901,7 +25946,7 @@ static bool constant_local(Emit* e, u32 decl, QualType type) {
     while (canonical_type(s, element).kind == TypeKind::Array) element = canonical(s, canonical_type(s, element).a) & ~kQualMask;
     const RecordLayout* layout = canonical_type(s, element).kind == TypeKind::Record ? plain_layout(s, element) : nullptr;
     // (A class's own code may ask as well: its constructor, or a member's initializer of an aggregate. An empty one has nothing to copy.)
-    if (layout != nullptr ? (layout->flags & kLayoutEmpty) != 0 : !calls_something(p, init, 0)) return false;
+    if (layout != nullptr ? (layout->flags & kLayoutEmpty) != 0 : !calls_something(s, init, 0)) return false;
     if (holds_lambda(p, init, 0)) return false;
     u64 size = 0;
     u32 align = 0;
@@ -26631,7 +26676,6 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         // its initializer is a constant expression, "const int b = square(4);": evaluated as
         // one, where std::is_constant_evaluated() is true, [expr.const], [basic.start.static].
         Value known = {};
-        Why known_why = Why::None;
         u32 quals = qt_quals(canonical(s, type));
         bool const_number = (quals & kQualConst) != 0 && (quals & kQualVolatile) == 0 && (sc.kind == kInt || sc.kind == kBool) && canonical_type(s, type).kind != TypeKind::Pointer;
         // (Typed first as the body types it: the evaluation would otherwise be first to make the
@@ -26640,8 +26684,8 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         const bool fixed = has_specifier(s, decl, Kw::constexpr_);
         const bool number = sc.kind == kInt || sc.kind == kBool;
         const bool floats = fixed && sc.kind == kFloat && floating_type(s, type);
-        if (((number && (fixed || const_number)) || floats) && calls_something(p, init, 0) && body_expr(&e->typer, init).type != 0 &&
-            (floats ? eval_arg_node(s, init, e->typer.env, &known, &known_why) : scalar_node(s, init, e->typer.env, &known, &known_why)) && known.object == 0 &&
+        if (((number && (fixed || const_number)) || floats) && (calls_something(s, init, 0) || names_object(e, init)) && body_expr(&e->typer, init).type != 0 &&
+            local_number(e, decl, init, floats, &known) && known.object == 0 &&
             (known.type == 0 || floating_type(s, known.type) == floats)) {
             Val made = {};
             if (floats) {
@@ -36059,6 +36103,32 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
         return true;
     }
     if (p->nodes.data[node].kind == NodeKind::Nullptr) return true;
+    if (const QualType given = sc.kind == kInt || sc.kind == kBool || sc.kind == kFloat || sc.kind == kPointer ? body_expr(&e->typer, node).type : 0;
+        given != 0 && !is_unresolved(s, given) && canonical_type(s, given).kind == TypeKind::Record) {
+        // (An object of a class: what its conversion function gives.)
+        Value value = {};
+        if (sc.bits > 64 || !eval_object_as(s, node, e->typer.env, type, &value)) return false;
+        if (sc.kind == kPointer) {
+            ConstString address = {};
+            if (value.object == 0) return value.bits == 0;
+            return constant_pointer_address(s, value, type, &address) && image_sunk(e, image, &address, 1, offset);
+        }
+        if (value.object != 0) return false;
+        u64 bits = value.bits;
+        if (sc.kind == kFloat) {
+            double d = 0;
+            std::memcpy(&d, &value.bits, sizeof(d));
+            const float f = static_cast<float>(d);
+            u32 low = 0;
+            std::memcpy(&low, &f, sizeof(low));
+            if (bytes != 4 && bytes != 8) return false;
+            if (bytes == 4) bits = low;
+        } else {
+            bits = constant_bits(value, sc);
+        }
+        for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = static_cast<u8>(bits >> (8 * i));
+        return true;
+    }
     if (sc.kind == kComplex) {
         // A complex number: each part's bytes. (Of integer parts too, "100 + 200i", GNU's.)
         double parts[2] = {};

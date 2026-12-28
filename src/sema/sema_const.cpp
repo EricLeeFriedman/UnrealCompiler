@@ -1022,6 +1022,12 @@ bool function_address_value(const Sema* s, const Value& v) {
     return c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Function;
 }
 
+// Whether `v` is a pointer to a member function that is not null, with the function and its instance as function_address_value has them.
+static bool member_function_value(const Sema* s, const Value& v) {
+    if (v.object != 0 || v.bits == 0 || v.type == 0 || is_unresolved(s, v.type)) return false;
+    const Type& c = canonical_type(s, v.type);
+    return c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind == TypeKind::Function;
+}
 
 // Pointer `v` to a variable whose contents are not known, whose bits count bytes (opaque_variable_block), as one of type `t`: moved to where the
 // base is, or back to the derived class. What the program's type says is all that says where it points once it is a "void*".
@@ -2122,6 +2128,23 @@ static bool placeholder_object(Eval* e, u32 decl, Value* out, u32 depth) {
     return true;
 }
 
+// The lambda that initializes variable `var`, "auto Twice = [](int x) { return x * 2; };", as a value, if it captures nothing: whatever
+// the variable is, nothing of it is read. False if it is initialized by anything else.
+static bool lambda_of_variable(Sema* s, u32 var, u32 inst, Value* out) {
+    const Parser* p = s->p;
+    u32 init = p->decls.data[var].init;
+    while (init != 0 && (p->nodes.data[init].kind == NodeKind::Paren ||
+                         ((p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::ParenInit) && p->nodes.data[init].first == p->nodes.data[init].last))) {
+        init = p->nodes.data[init].first;
+    }
+    if (init == 0 || p->nodes.data[init].kind != NodeKind::Lambda) return false;
+    const u32 captures = p->nodes.data[init].tok;
+    if (!tok_is(s, captures, Tok::LSquare) || !tok_is(s, captures + 1, Tok::RSquare)) return false;
+    *out = make_value(0, 64, true);
+    out->type = type_closure(s, init, inst);
+    return out->type != 0;
+}
+
 // An id-expression: an enumerator, a constant variable, a template value parameter, or a
 // variable template's specialization.
 bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
@@ -2175,12 +2198,18 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                     continue;
                 }
                 *out = value_of_arg(s, arg);
+                if (e->cells != nullptr && arg.reserved == kArgFunction && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::MemberPointer) {
+                    out->type = canonical(s, arg.type) & ~kQualMask;  // (as function_value gives one)
+                }
                 return true;
             }
             case DeclKind::Enumerator:
             case DeclKind::Var: {
                 Why why = Why::None;
-                if (decl_value_any(s, decl, inst, out, &why)) return true;
+                if (decl_value_any(s, decl, inst, out, &why)) {
+                    // (A pointer to a member function only among an evaluation's objects, as function_value has it.)
+                    return e->cells != nullptr || !member_function_value(s, *out) || fail(e, Why::Constant);
+                }
                 // (A constexpr local of a class, "constexpr auto Idx = std::integral_constant<size_t,
                 // I>();": the object its initializer makes, where objects can be made.)
                 if (d.kind == DeclKind::Var && d.init != 0 && e->cells != nullptr && p->scopes.data[d.scope].kind != ScopeKind::Namespace &&
@@ -2197,6 +2226,7 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                     out->type = type_pointer(s, canonical(s, canonical_type(s, whole).a));
                     return true;
                 }
+                if (d.kind == DeclKind::Var && e->cells != nullptr && lambda_of_variable(s, decl, inst, out)) return true;
                 return fail(e, why == Why::None ? Why::Constant : why);
             }
             case DeclKind::UsingDecl: {
@@ -2227,8 +2257,18 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                 bool ok = read_template_args(s, less, e->env, &args, &why) &&
                           variable_template_value(s, template_key(s, decl), inst, args.data, args.count, out, &why);
                 temp_end(temp);
-                if (!ok) return fail(e, why == Why::None ? Why::Constant : why);
-                return true;
+                if (ok) return true;
+                // (A lambda, "constexpr auto Twice = [](T x) { return x * 2; };", is no number: it is read from the initializer.)
+                temp = temp_begin(&s->scratch);
+                args = {};
+                args.init(&s->scratch, 8);
+                u32 pattern = 0;
+                u32 made = 0;
+                Why other = Why::None;
+                ok = e->cells != nullptr && read_template_args(s, less, e->env, &args, &other) &&
+                     variable_template_instance(s, template_key(s, decl), inst, args.data, args.count, &pattern, &made, &other) && lambda_of_variable(s, pattern, made, out);
+                temp_end(temp);
+                return ok || fail(e, why == Why::None ? Why::Constant : why);
             }
             default: return fail(e, Why::Constant);
         }
@@ -3127,6 +3167,12 @@ static QualType innermost_element(Sema* s, QualType element_type) {
     return element_type;
 }
 
+// Whether an array of `element` (or of arrays of it) holds objects of classes, pointers or pointers to members.
+static bool holds_objects_or_pointers(Sema* s, QualType element) {
+    const TypeKind kind = canonical_type(s, innermost_element(s, element)).kind;
+    return kind == TypeKind::Record || kind == TypeKind::Pointer || kind == TypeKind::MemberPointer;
+}
+
 // The elements of an array of `element_type` from braces `in`, into e's cells one after another:
 // numbers as array_elements has them, or rows that are arrays of numbers themselves, each in
 // braces of its own and as many numbers as its bound (the rest zero). *length is how many rows.
@@ -3189,6 +3235,55 @@ static bool all_deleted(Eval* e, const Value& v) {
     return end_objects(e, 0, false, 0) && e->cells->allocated == 0 && !e->cells->spoiled;
 }
 
+// Puts what closure `v` captured, and the objects and closures among it, with the constants' objects: "constexpr auto add5 = adder(5);".
+static bool persist_closure(Eval* e, Value* v, u32 depth) {
+    Sema* s = e->s;
+    if (v->object == 0 || (v->object & kValuePersist)) return true;
+    const bool closure = is_closure_value(s, *v);
+    u64 have = 0;
+    const Value* slots = block_slots(e, v->object, &have);
+    const u64 first = closure ? 0 : v->bits;
+    const u64 length = closure ? have : slot_count(s, v->type, 0);
+    if ((!closure && !is_record_value(s, *v)) || slots == nullptr || length == 0 || first + length > have || depth > 8) return false;
+    const Temp temp = temp_begin(&s->scratch);
+    Value* own = push_array<Value>(&s->scratch, length);
+    bool ok = true;
+    for (u64 i = 0; i < length && ok; ++i) {
+        own[i] = slots[first + i];
+        ok = persist_closure(e, &own[i], depth + 1);
+    }
+    const u32 at = ok ? persist_block(s, canonical(s, v->type) & ~kQualMask, own, static_cast<u32>(length)) : 0;
+    temp_end(temp);
+    if (at == 0) return false;
+    v->object = at;
+    v->bits = 0;
+    return true;
+}
+
+// keep_result of a lambda's closure that holds what it captured, "return [=](int b) { return a + b; };". False where it captured a
+// variable of the call by reference, or a pointer to one.
+static bool keep_closure(Eval* e, Value* v, u32 keep) {
+    Cells* cells = e->cells;
+    u64 length = 0;
+    const Value* slots = block_slots(e, v->object, &length);
+    if (slots == nullptr) return false;
+    bool alone = true;  // nothing it holds is another block of the call's
+    for (u64 i = 0; i < length; ++i) {
+        const Value& held = slots[i];
+        if (held.width == kWidthPlace || held.width == kWidthUnknownPlace) return false;
+        if (held.object == 0 || (held.object & kValuePersist) || held.object - 1 < keep || points_to_outer_box(e, held)) continue;
+        if (!is_record_value(e->s, held) && !is_closure_value(e->s, held)) return false;
+        alone = false;
+    }
+    if (!alone) return true;  // (Where it is, with the objects it captured: until the caller's end.)
+    const Value head = slots[-1];
+    cells->data[keep] = head;
+    for (u64 i = 0; i < length; ++i) cells->data[keep + 1 + i] = slots[i];  // (down)
+    cells_cut(cells, keep + 1 + static_cast<u32>(length));
+    v->object = keep + 1;
+    return true;
+}
+
 // An object made by a call that is ending, or by the outermost evaluation, as one that outlives
 // it: moved down to `keep`, the first cell the call made, or into Sema::const_cells if `keep`
 // is ~0u. A pointer into older cells, or into const_cells, stays as it is. The call's cells
@@ -3201,6 +3296,7 @@ bool keep_result(Eval* e, Value* v, u32 keep) {
         return true;
     }
     if (v->object == 0 || (v->object & kValuePersist)) return true;
+    if (is_closure_value(s, *v)) return keep != ~0u ? keep_closure(e, v, keep) : !e->cells->spoiled && persist_closure(e, v, 0);
     if (!is_record_value(s, *v)) return false;  // a pointer into the call's own arrays: gone
     u32 length = slot_count(s, v->type, 0);
     u64 have = 0;
@@ -9237,6 +9333,24 @@ static QualType lambda_param_type(Sema* s, u32 param, u32 inst, u32 index) {
     return decl_type_fresh(s, param, inst);
 }
 
+// The default argument of parameter `param`, read in `env`, its function's own instance. `type`: the parameter's, or 0 to find it. `site`:
+// where the call begins, for one that is in no other call.
+static bool default_argument(Eval* e, u32 param, Env env, QualType type, u32 site, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Decl& d = s->p->decls.data[param];
+    Eval inner = {s, env, Why::None, nullptr, e->calls, e->cells, Value{}};
+    inner.in_default_argument = true;
+    inner.call_site = site_of(e) != 0 ? site_of(e) : site;
+    const Node given = s->p->nodes.data[d.init];
+    const bool empty = given.kind == NodeKind::InitList && given.first == 0;
+    if (empty && type == 0) type = decl_type(s, param, env.inst);
+    if (empty && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record && e->cells != nullptr) {
+        // "_Pj _Proj = {}" of a class: the object made of nothing, as "T{}" is.
+        return construct(e, canonical(s, type) & ~kQualMask, nullptr, nullptr, 0, out, depth + 1) || fail(e, Why::Call);
+    }
+    return eval(&inner, d.init, out, depth + 1) || fail(e, inner.why == Why::None ? Why::Call : inner.why);
+}
+
 // "f(args)" where f is a local variable holding a lambda's closure: the lambda's body run on the
 // arguments. What it captured by name (`captured`, lambda_value's block, or 0) is put back; what
 // else the body reads from around it must be constant. `typed`: the arguments as expressions, of a generic
@@ -9248,7 +9362,10 @@ bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, con
     const Node ln = p->nodes.data[ct.a];
     if (ln.kind != NodeKind::Lambda || e->calls >= 32 || e->cells == nullptr) return fail(e, Why::Call);
     const u32 pack = lambda_pack_param(s, ct.a);
-    if (pack == 0 ? argc != ln.op : argc + 1 < ln.op || ln.op == 0) return fail(e, Why::Call);
+    if (pack == 0 ? argc > ln.op : argc + 1 < ln.op || ln.op == 0) return fail(e, Why::Call);
+    for (u32 param = ln.ref, i = 0; pack == 0 && param != 0 && i < ln.op; param = p->decls.data[param].next, ++i) {
+        if (i >= argc && p->decls.data[param].init == 0) return fail(e, Why::Call);
+    }
     u32 body = 0;
     for (u32 child = ln.first; child != 0; child = p->nodes.data[child].next) body = child;
     if (body == 0) return fail(e, Why::Call);
@@ -9284,6 +9401,19 @@ bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, con
         for (u32 k = 0; k < each && frame.count < frame.cap; ++k) {
             types[frame.count] = lambda_param_type(s, param, ct.d, k);
             frame.decls[frame.count] = param;
+            if (taken >= argc) {
+                // (Not given: its default argument.)
+                Value given = {};
+                if (!default_argument(e, param, Env{ct.d, p->decls.data[param].parent}, types[frame.count], 0, &given, depth)) {
+                    pack_end(s, bound + restored);
+                    temp_end(temp);
+                    return fail(e, Why::Call);
+                }
+                frame.values[frame.count] = as_number_of(s, types[frame.count], as_param(s, param, ct.d, given));
+                if (holds_own_value(s, types[frame.count])) frame.own[frame.count] = param;
+                ++frame.count;
+                continue;
+            }
             frame.values[frame.count] = as_number_of(s, types[frame.count], as_param(s, param, ct.d, args[taken]));
             if (holds_own_value(s, types[frame.count])) frame.own[frame.count] = param;
             if (places[taken].width >= kWidthPlace && places[taken].width != kWidthNamedObject && binds_directly(s, types[frame.count], place_types[taken])) {
@@ -9309,7 +9439,7 @@ bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, con
     inner.closure = closure;
     inner.closure_function = function;
     bool owned = placed;
-    for (u32 i = captures; owned && i < frame.count; ++i) owned = own_parameter(&inner, types[i], &frame.values[i], category_given(places[i - captures]), depth + 1);
+    for (u32 i = captures; owned && i < frame.count; ++i) owned = own_parameter(&inner, types[i], &frame.values[i], i - captures < argc ? category_given(places[i - captures]) : u8{kPrvalue}, depth + 1);
     if (!owned) {
         cells_cut(cells, cells_before);
         pack_end(s, bound + restored);
@@ -9361,7 +9491,9 @@ QualType callee_closure(Eval* e, const Node& callee, u32* captured) {
                          ((p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::ParenInit) && p->nodes.data[init].first == p->nodes.data[init].last))) {
         init = p->nodes.data[init].first;
     }
-    return init != 0 && p->nodes.data[init].kind == NodeKind::Lambda ? type_closure(s, init, e->env.inst) : 0;
+    // (A lambda of a namespace is of no instance, whichever names it.)
+    const bool in_namespace = p->scopes.data[p->decls.data[callee.ref].scope].kind == ScopeKind::Namespace;
+    return init != 0 && p->nodes.data[init].kind == NodeKind::Lambda ? type_closure(s, init, in_namespace ? 0 : e->env.inst) : 0;
 }
 
 // f(args): the one constexpr function of that name that takes that many arguments, run on the
@@ -11032,6 +11164,26 @@ static int object_operator_call(Eval* e, const Eval& probe, bool known, const Va
     return -1;
 }
 
+// Whether `decl`, what a callee names, is a variable or a data member and no function.
+static bool names_variable(Sema* s, u32 decl) {
+    const DeclKind kind = s->p->decls.data[value_decl(s, decl)].kind;
+    return kind == DeclKind::Var || kind == DeclKind::VarTemplate || kind == DeclKind::Field;
+}
+
+// A call of what the variable or the data member at `callee_node` holds: a lambda (1 done, 0 failed), or a pointer to a function
+// (*by_address) or an object of a class, the function in *found and *inst then and -1.
+static int call_value(Eval* e, u32 callee_node, u32 first_arg, Value** wanted, u32* found, u32* inst, Value* this_value, bool* by_address, Value* out, u32 depth) {
+    Value held = {};
+    if (!eval(e, callee_node, &held, depth + 1)) return 0;
+    if (function_address_value(e->s, held)) {
+        *found = static_cast<u32>(held.bits);
+        *inst = static_cast<u32>(held.bits >> 32);
+        *by_address = *found != 0 && *found < e->s->p->decls.count && e->s->p->decls.data[*found].kind == DeclKind::Function;
+        return *by_address ? -1 : fail(e, Why::Call);
+    }
+    return object_operator_call(e, *e, true, held, callee_node, first_arg, u32{kNameOperatorCall}, found, inst, this_value, wanted, out, depth);
+}
+
 // The type of argument `node`, a string literal or a pointer, as a converting constructor takes it:
 // the literal's array (an lvalue), else what the expression's type holds. Type 0 if not known.
 static Expr pointer_arg_expr(Eval* e, u32 node, u32 depth) {
@@ -11130,7 +11282,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     // (A function called through a pointer or a reference to it, "f(x)" of a parameter "F&& f"
     // given "sq", or "static_cast<F&&>(f)(x)" in std::invoke: the function its value is.)
     bool by_address = false;
-    const DeclKind named_kind = callee.kind == NodeKind::Name && callee.ref != 0 ? p->decls.data[callee.ref].kind : DeclKind::None;
+    const DeclKind named_kind = callee.kind == NodeKind::Name && callee.ref != 0 ? p->decls.data[callee_var != 0 ? callee_var : callee.ref].kind : DeclKind::None;
     Eval read = *e;
     bool known = false;
     Value callee_value = {};
@@ -11142,7 +11294,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         by_address = found != 0 && found < p->decls.count && p->decls.data[found].kind == DeclKind::Function;
         if (!by_address) return fail(e, Why::Call);
         object_call = false;
-    } else if (object_call || named_kind == DeclKind::Var || named_kind == DeclKind::Param || named_kind == DeclKind::TemplateValueParam) {
+    } else if (object_call || named_kind == DeclKind::Var || named_kind == DeclKind::Param || named_kind == DeclKind::TemplateValueParam || named_kind == DeclKind::VarTemplate) {
         known = eval(&read, callee_node, &callee_value, depth + 1);
         if (known && function_address_value(s, callee_value)) {
             found = static_cast<u32>(callee_value.bits);
@@ -11150,6 +11302,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             by_address = found != 0 && found < p->decls.count && p->decls.data[found].kind == DeclKind::Function;
             object_call = object_call && !by_address;
         }
+        // (A lambda, also one that a function gave, "constexpr auto add5 = adder(5);"; or what a variable template's instance holds.)
+        if (known && (is_closure_value(s, callee_value) || is_record_value(s, callee_value))) object_call = true;
     }
     if (object_call) {
         int done = object_operator_call(e, read, known, callee_value, callee_node, first_arg, subscript ? u32{kNameOperatorSubscript} : u32{kNameOperatorCall}, &found, &inst, &this_value, wanted, out, depth);
@@ -11224,7 +11378,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         // (Not one given template arguments, "f.template operator()<T>(x)": they are not read here.)
         const u32 symbols = member_name == kNameOperatorCall || member_name == kNameOperatorSubscript ? 2 : 1;
         if (member_name >= kNameSpecial && !tok_is(s, callee.tok + 1 + symbols, Tok::LParen)) return fail(e, Why::Call);
-        if (callee.first == 0 || member_name == 0 || (callee.tok > 0 && tok_is(s, callee.tok - 1, Tok::ColonColon))) return fail(e, Why::Call);
+        if (callee.first == 0 || member_name == 0) return fail(e, Why::Call);
         // An object that is no variable, "S{p, n}.f()" or "g().f()": made here, then its
         // function run on it.
         Value made = {};
@@ -11269,12 +11423,25 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         }
         if (oc.kind != TypeKind::Record && object.kind == NodeKind::Name && !arrow) oc = held_class(e, callee.first, depth);
         Why why = Why::None;
+        // ("x.Base::f()": looked for in that class, and run on that part of the object.)
+        QualType qualifier = 0;
+        if (tok_is(s, callee.tok - 1, Tok::ColonColon)) {
+            qualifier = oc.kind == TypeKind::Record ? named_class(e, callee, type_record(s, oc.a, oc.d)) : 0;
+            if (qualifier == 0) return fail(e, Why::Call);
+            oc = canonical_type(s, qualifier);
+        }
         if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, member_name, &found, &inst, &why, 0) != Found::Yes) return fail(e, Why::Call);
         // The object, where it is one held here (a constant's, or a local's): what the
         // function's body reads of "this".
         Eval probe = *e;
         Value object_value = {};
-        if (object.kind != NodeKind::Name || arrow) {
+        if (names_variable(s, found)) {
+            // ("x.Twice(3)" of a member that is a lambda, an object of a class or a pointer to a function.)
+            const int called = call_value(e, callee_node, first_arg, wanted, &found, &inst, &this_value, &by_address, out, depth);
+            if (called >= 0) return called == 1;
+            object_call = !by_address;
+            qualifier = 0;
+        } else if (object.kind != NodeKind::Name || arrow) {
             this_value = made;
         } else if (eval(&probe, callee.first, &object_value, depth + 1) && is_record_value(s, object_value)) {
             this_value = object_value;
@@ -11285,6 +11452,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             this_value = object_value;
             this_value.type = canonical(s, object_type) & ~kQualMask;
         }
+        part_of_base(s, qualifier, &this_value);
     } else {
         if (int done = base_assign_call(e, callee, first_arg, out, depth); done >= 0) return done == 1;
         Why saved = e->why;
@@ -11295,11 +11463,13 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             // (A name ordinary lookup does not find, found in the arguments' namespaces,
             // "to_bool(IsCommon)" of an enumeration in another namespace: the function the
             // call's typing chose.)
-            if ((callee.extra == 0 || callee.extra == callee.tok) && call_node != 0 && operator_function(s, call_node, e->env, &found_by_arguments, &found_inst, nullptr)) {
+            // (Or an operator function called by its name, "ns::operator*(a, 2)", which is not looked for here.)
+            if ((callee.extra == 0 || callee.extra == callee.tok || kw_at(s, callee.tok) == Kw::operator_) && call_node != 0 && operator_function(s, call_node, e->env, &found_by_arguments, &found_inst, nullptr)) {
                 e->why = saved;
                 e->never = never;
                 found = found_by_arguments;
                 inst = found_inst;
+                typed_choice = found;
             } else {
                 // Which function is meant is not known: that is a call this stage cannot make.
                 if (e->why == Why::Constant) e->why = saved == Why::None ? Why::Call : saved;
@@ -11317,8 +11487,14 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             found = chosen;
             inst = chosen_inst;
         }
+        if (found != 0 && callee_var == 0 && names_variable(s, found)) {
+            // ("T::Twice(3)" of a static member that is a lambda.)
+            const int called = call_value(e, callee_node, first_arg, wanted, &found, &inst, &this_value, &by_address, out, depth);
+            if (called >= 0) return called == 1;
+            object_call = !by_address;
+        }
         // ("f()" naming a member function, in another of the same object's: that object.)
-        if (found != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && is_record_value(s, e->this_value)) {
+        if (found != 0 && !object_call && !by_address && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && is_record_value(s, e->this_value)) {
             this_value = e->this_value;
             part_of_base(s, named_class(e, callee, this_value.type), &this_value);
             // (Its object is that function's, const in a const member function.)
@@ -11969,6 +12145,19 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     }
     temp_end(args_temp);
     undecided = undecided && candidates > 1;
+    if (chosen == 0 && !by_address && call_node != 0) {
+        // (One that is not among those looked at, of a base that a using-declaration names, or found by its arguments alone: as the call was typed.)
+        u32 fn = 0;
+        u32 fn_inst = 0;
+        if (operator_function(s, call_node, e->env, &fn, &fn_inst, nullptr) && p->decls.data[fn].scope != scope) {
+            const u32 defined = definition_of(s, fn, fn_inst);
+            chosen = defined != 0 ? defined : fn;
+            body_inst = fn_inst;
+            fn_type = decl_type(s, chosen, fn_inst);
+            ambiguous = fn_type == 0 || is_unresolved(s, fn_type) || canonical_type(s, fn_type).kind != TypeKind::Function;
+            unweighed = true;
+        }
+    }
     if ((converts || zero_to_pointer || unweighed || undecided || take_count > 1) && !by_address) {
         u32 fn = 0;
         u32 fn_inst = 0;
@@ -11977,6 +12166,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             if (defined != 0) fn = defined;
             bool taken = unweighed || undecided;
             for (u32 i = 0; i < take_count; ++i) taken = taken || takes[i] == fn;
+            // (One that a using-declaration brings in is not among those looked at.)
+            taken = taken || p->decls.data[fn].scope != scope;
             if (!taken) return fail(e, Why::Call);
             if (fn != chosen || ambiguous) {
                 chosen = fn;
@@ -12005,17 +12196,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         // (A parameter pack given nothing, "invoke(f, x)" of "invoke(F&&, T1&&, T2&&...)": empty.)
         if (p->decls.data[c].flags & kDeclPack) continue;
         if (argc >= 16 || p->decls.data[c].init == 0) return fail(e, Why::Call);
-        Eval inner = {s, Env{body_inst, chosen}, Why::None, nullptr, e->calls, e->cells, Value{}};
-        inner.in_default_argument = true;
-        inner.call_site = site_of(e) != 0 ? site_of(e) : call_begins(p, n.first);
-        const Node given = p->nodes.data[p->decls.data[c].init];
-        QualType param_type = given.kind == NodeKind::InitList && given.first == 0 ? decl_type(s, c, body_inst) : 0;
-        if (param_type != 0 && !is_unresolved(s, param_type) && canonical_type(s, param_type).kind == TypeKind::Record && e->cells != nullptr) {
-            // "_Pj _Proj = {}" of a class: the object made of nothing, as "T{}" is.
-            if (!construct(e, canonical(s, param_type) & ~kQualMask, nullptr, nullptr, 0, &args[argc], depth + 1)) return fail(e, Why::Call);
-        } else if (!eval(&inner, p->decls.data[c].init, &args[argc], depth + 1)) {
-            return fail(e, inner.why == Why::None ? Why::Call : inner.why);
-        }
+        if (!default_argument(e, c, Env{body_inst, chosen}, 0, call_begins(p, n.first), &args[argc], depth)) return false;
         arg_nodes[argc] = 0;
         ++argc;
     }
@@ -12121,7 +12302,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     }
     e->arg_places = any_place ? places : nullptr;
     e->returned_place = wanted;
-    e->by_name = !object_call && callee.kind == NodeKind::Name && callee.extra != 0 && callee.extra != callee.tok;
+    e->by_name = !object_call && !by_address && ((callee.kind == NodeKind::Name && callee.extra != 0 && callee.extra != callee.tok) || (callee.kind == NodeKind::Member && tok_is(s, callee.tok - 1, Tok::ColonColon)));
     const bool ran = run_function(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
     e->arg_places = nullptr;
     e->returned_place = nullptr;
@@ -12531,7 +12712,8 @@ static bool subscript_call(Eval* e, const Node& n, Value* out, u32 depth) {
     // (An object a call gives, "Get<T>()[i]": made here, its class what it is.)
     Value made = {};
     NodeKind base_kind = p->nodes.data[n.first].kind;
-    if (bc.kind != TypeKind::Record && base_kind == NodeKind::Call) {
+    const bool instance = base_kind == NodeKind::Name && base_type == 0 && p->nodes.data[n.first].ref != 0 && p->decls.data[p->nodes.data[n.first].ref].kind == DeclKind::VarTemplate;
+    if (bc.kind != TypeKind::Record && (base_kind == NodeKind::Call || instance)) {
         Eval probe = *e;
         if (!eval(&probe, n.first, &made, depth + 1) || !is_record_value(s, made)) return false;
         bc = canonical_type(s, made.type);
@@ -12757,9 +12939,13 @@ static bool makes_object(Sema* s, u32 node, Env env) {
         // (A constant of a class, of a namespace or a static member, read into cells: "less ==
         // less" of std::strong_ordering's. Not a local, whose type is not asked for here.)
         if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::Var && !(s->p->decls.data[n.ref].flags & (kDeclTemplated | kDeclLocal))) {
-            QualType type = decl_type(s, n.ref, 0);
-            return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record;
+            const QualType type = decl_type(s, n.ref, 0);
+            return type != 0 && (is_unresolved(s, type) || canonical_type(s, canonical_type(s, type).kind == TypeKind::Array ? innermost_element(s, type) : type).kind == TypeKind::Record);
         }
+        // (Of a variable template, or a member of an instance.)
+        if (n.kind == NodeKind::Name && (n.ref == 0 ? n.extra != 0 && n.extra != n.tok : s->p->decls.data[n.ref].kind == DeclKind::VarTemplate)) return true;
+        // (One of a function or a template that is constexpr: maybe of a class.)
+        if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::Var && has_specifier(s, n.ref, Kw::constexpr_)) return true;
         // (A template parameter of a class type, "v == w": the object it is, read into cells.)
         TArg arg = {};
         if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::TemplateValueParam && find_binding(s, env.inst, n.ref, &arg) &&
@@ -14114,7 +14300,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             if (oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, name.ident, &found, &found_inst, &why, 0) != Found::Yes) return eval_member_of(e, node, out, depth);
             const Decl& fd = s->p->decls.data[found];
             if (fd.kind != DeclKind::Enumerator && fd.kind != DeclKind::Var) return eval_field(e, node, found, found_inst, out, depth);
-            if (!decl_value_any(s, found, found_inst, out, &why)) return fail(e, why == Why::None ? Why::Constant : why);
+            if (!decl_value_any(s, found, found_inst, out, &why) && !(e->cells != nullptr && fd.kind == DeclKind::Var && lambda_of_variable(s, found, found_inst, out))) return fail(e, why == Why::None ? Why::Constant : why);
             return true;
         }
         case NodeKind::Assign: {
@@ -14251,6 +14437,10 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 return ok;
             }
             if (static_cast<Tok>(n.op) == Tok::Star) {
+                if (function_address_value(s, v)) {
+                    *out = v;  // ("(*table[1])(5)": the function, which is a pointer to it again)
+                    return true;
+                }
                 to_contents(s, &v);
                 QualType element = 0;
                 const u64 stride = v.object != 0 && !is_record_value(s, v) ? pointed_stride(e, n.first, &element, nullptr, true, depth) : 0;
@@ -15091,7 +15281,7 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
                 out->type = info->value_type;
             } else if (data_member_value(s, as_address)) {
                 *out = as_address;  // (an offset, 0 too, or null: see data_member_value)
-            } else if (function_address_value(s, as_address)) {
+            } else if (function_address_value(s, as_address) || member_function_value(s, as_address)) {
                 *out = as_address;  // (a function's address: see function_address_value)
             } else if (info->value_type != 0) {
                 Value typed = convert_to(s, *out, info->value_type, &ok);
@@ -15266,8 +15456,8 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
                 }
                 reason = ok ? Why::None : e.why == Why::None ? Why::Constant : e.why;
             } else if (kind == TypeKind::Array && (init == 0 || in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && !(array.flags & kTypeIncomplete) && !is_unresolved(s, array.a) &&
-                       canonical_type(s, innermost_element(s, array.a)).kind == TypeKind::Record) {
-                // An array of objects, "static inline constexpr FRigVMCompiledInFunctionArgument
+                       holds_objects_or_pointers(s, array.a)) {
+                // An array of objects or of pointers, "static inline constexpr FRigVMCompiledInFunctionArgument
                 // RigVMFunctionParameters_Execute[] = { { .Name = TEXT("Item"), ... }, ... };": its
                 // elements made in cells of their own, and kept as its own storage, which a pointer
                 // into is its address ("MakeArrayView(RigVMFunctionParameters_Execute)").
@@ -15299,6 +15489,13 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
                 const bool direct = direct_initialized(s, init);
                 if ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && in.first != 0 && in.first == in.last) init = in.first;
                 Eval e = {s, Env{inst, decl}, Why::None, nullptr, 0};
+                const Temp member_temp = temp_begin(&s->scratch);
+                Cells member_cells = {};
+                if (kind == TypeKind::MemberPointer) {
+                    // (A pointer to a member function is a value where there are objects to call it on.)
+                    cells_make(&member_cells, &s->scratch, eval_cells(s));
+                    e.cells = &member_cells;
+                }
                 // ("const FP p = &N::f;" of several functions: the one of the variable's type.)
                 const Type held = kind == TypeKind::Pointer ? canonical_type(s, type) : Type{};
                 TArg function = {};
@@ -15336,6 +15533,8 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
                         if (at != 0) v.object = at;
                     }
                 }
+                if (kind == TypeKind::MemberPointer) ok = ok && !member_cells.spoiled;
+                temp_end(member_temp);
                 reason = e.why;
             }
             if (!per_call) packs_aside_end(s, aside);
@@ -15358,6 +15557,9 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
                         Builtin b = v.width == 32 ? (v.is_unsigned ? Builtin::UInt : Builtin::Int) : (v.is_unsigned ? Builtin::ULongLong : Builtin::LongLong);
                         result_type = type_builtin(s, b);
                     }
+                } else if (member_function_value(s, v)) {
+                    result = v;  // (of the class the function is a member of, maybe a base of the one the variable says)
+                    result_type = v.type;
                 } else {
                     result = convert_to(s, v, type, &ok);
                     result_type = type_of(s, type).canonical;
@@ -15693,6 +15895,26 @@ bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why) {
     if (convert_operand(&e, node, nullptr, Tok::None, out, 0) && !own_kind(s, *out) && out->object == 0) return true;
     *why = e.why == Why::None ? Why::Constant : e.why;
     return false;
+}
+
+bool eval_object_as(Sema* s, u32 node, Env env, QualType type, Value* out) {
+    Eval e = {s, env, Why::None, nullptr, 0};
+    const Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    cells_make(&own, &s->scratch, eval_cells(s));
+    e.cells = &own;
+    Value object = {};
+    const QualType to = canonical(s, type) & ~kQualMask;
+    bool ok = eval(&e, node, &object, 1) && is_record_value(s, object);
+    if (ok) {
+        u32 inst = 0;
+        u32 direct_inst = 0;
+        const u32 function = conversion_function(&e, object, node, to, false, &inst);
+        ok = function != 0 && conversion_function(&e, object, node, to, true, &direct_inst) == function && inst == direct_inst;
+    }
+    ok = ok && scalar_value(&e, object, node, to, false, out, 1) && !is_record_value(s, *out) && !is_closure_value(s, *out) && keep_result(&e, out, ~0u);
+    temp_end(temp);
+    return ok;
 }
 
 // "&C::operator+", "&C::operator int": the member function of class C the name is of.

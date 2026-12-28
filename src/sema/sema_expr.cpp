@@ -25847,6 +25847,12 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
 
 static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t);
 
+// Whether token `tok`, a lambda's parameter, is in variable `var`'s initializer: after its name, and before what is declared next.
+static bool in_initializer(const Parser* p, u32 var, u32 tok) {
+    const u32 next = p->decls.data[var].next;
+    return tok > p->decls.data[var].tok && (next == 0 || tok < p->decls.data[next].tok);
+}
+
 // A typer of its own for an expression in function `fn`, as the call being read has it: in a
 // lambda with "auto" parameters or a pack of them (bind_auto_subs), and in an expansion of a
 // template's pack. For decltype's operand and noexcept's.
@@ -25867,7 +25873,9 @@ static void bind_call_types(Typer* typer, u32 fn) {
             // (A parameter of a lambda written in the function.)
             u32 owner = p->decls.data[sub.param].parent;
             for (u32 steps = 0; owner != 0 && owner != fn && steps < 64; ++steps) owner = p->decls.data[owner].parent;
-            if (owner != fn) continue;
+            // (Or in the initializer of a variable of a namespace, which is nothing's parent.)
+            const bool of_variable = owner == 0 && fn != 0 && p->decls.data[fn].kind == DeclKind::Var && in_initializer(p, fn, p->decls.data[sub.param].tok);
+            if (owner != fn && !of_variable) continue;
             // (Bound again above, by a call of the same lambda of another instance, "wrap(wrap(f, 1), 1)()": the newest.)
             bool bound_again = false;
             for (u32 j = i + 1; j < s->pack_subs.count && !bound_again; ++j) bound_again = s->pack_subs.data[j].param == sub.param && s->pack_subs.data[j].arg.kind == sub.arg.kind;
@@ -26040,6 +26048,8 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         // (An expression in the body of a lambda in such an initializer, of a variable its capture list declares,
         // "auto y = [q = 5]() { return q + 1; }();": typed in that lambda, as its body is.)
         if (typed_in_its_lambda(s, node, 0)) t->lambda_count = lambdas_within(s, env.of, p->nodes.data[node].tok, t->lambdas);
+        // (In one with "auto" parameters being run: as below.)
+        if (of.kind == DeclKind::Var) bind_call_types(t, env.of);
         return true;
     }
     // (In the function's own declaration the typer cannot begin: it reads the function's type.)
@@ -26170,7 +26180,15 @@ void note_lambda_site(Sema* s, u32 node, Env env) {
     bool invalid = false;
     if (fn == 0) unevaluated_expr(s, node, env, &invalid);
     if (env.of == 0 || s->lambda_functions.find(node) != nullptr) return;
-    s->lambda_functions.put(node, fn != 0 ? fn : env.of);
+    // (Inside other lambdas of a variable of a namespace, "auto add = [](auto a) { return [=](auto b) { return a + b; }; };": in those.)
+    u32 around[kMaxLambdaDepth] = {};
+    const u32 count = fn == 0 ? lambdas_around(s, tok, around) : 0;
+    u64 inside = 0;
+    for (u32 i = 0; i < count; ++i) {
+        if (s->lambda_functions.find(around[i]) == nullptr) s->lambda_functions.put(around[i], env.of | (inside << 32));
+        inside = around[i];
+    }
+    s->lambda_functions.put(node, (fn != 0 ? fn : env.of) | (inside << 32));
     s->argument_lambdas.put(node, kLambdaWrittenThere);
 }
 

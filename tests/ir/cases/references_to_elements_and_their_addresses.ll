@@ -60,28 +60,9 @@ L0:
 
 @"?cv@@3AEDHED" = dso_local constant ptr getelementptr (i8, ptr @"?table@@3PAUE@@A", i64 12), align 8
 
+@"?cond@@3AEAHEA" = dso_local constant ptr @"?table@@3PAUE@@A", align 8
+
 define internal void @"global.init.3"() {
-L0:
-  br i1 true, label %L1, label %L2
-L1:
-  %t0 = sext i32 0 to i64
-  %t1 = mul i64 %t0, 12
-  %t2 = getelementptr inbounds i8, ptr @"?table@@3PAUE@@A", i64 %t1
-  br label %L3
-L2:
-  %t3 = sext i32 1 to i64
-  %t4 = mul i64 %t3, 12
-  %t5 = getelementptr inbounds i8, ptr @"?table@@3PAUE@@A", i64 %t4
-  br label %L3
-L3:
-  %t6 = phi ptr [ %t2, %L1 ], [ %t5, %L2 ]
-  store ptr %t6, ptr @"?cond@@3AEAHEA", align 8
-  ret void
-}
-
-@"?cond@@3AEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.4"() {
 L0:
   %t0 = sext i32 0 to i64
   %t1 = mul i64 %t0, 12
@@ -95,20 +76,11 @@ L0:
 
 @"?comma@@3AEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.5"() {
-L0:
-  %t0 = sext i32 1 to i64
-  %t1 = mul i64 %t0, 12
-  %t2 = getelementptr inbounds i8, ptr @"?table@@3PAUE@@A", i64 %t1
-  store ptr %t2, ptr @"?deref@@3AEAHEA", align 8
-  ret void
-}
-
-@"?deref@@3AEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?deref@@3AEAHEA" = dso_local constant ptr getelementptr inbounds (i8, ptr @"?table@@3PAUE@@A", i64 12), align 8
 
 @"?pt@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?table@@3PAUE@@A", i64 12) }>, align 8
 
-define internal void @"global.init.6"() {
+define internal void @"global.init.4"() {
 L0:
   %t0 = load ptr, ptr @"?pt@@3PEAHEA", align 8
   store ptr %t0, ptr @"?dp@@3AEAHEA", align 8
@@ -117,7 +89,7 @@ L0:
 
 @"?dp@@3AEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.7"() {
+define internal void @"global.init.5"() {
 L0:
   %t0 = load ptr, ptr @"?pt@@3PEAHEA", align 8
   %t1 = sext i32 1 to i64
@@ -289,8 +261,6 @@ L0:
   call void @"global.init.3"()
   call void @"global.init.4"()
   call void @"global.init.5"()
-  call void @"global.init.6"()
-  call void @"global.init.7"()
   ret void
 }
 

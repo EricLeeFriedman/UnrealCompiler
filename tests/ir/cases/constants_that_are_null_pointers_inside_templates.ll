@@ -169,10 +169,9 @@ L0:
   %v50 = alloca i32, align 4
   %v51 = alloca i32, align 4
   store i32 0, ptr %v50, align 4
-  %t0 = load i32, ptr %v50, align 4
-  store i32 %t0, ptr %v51, align 4
-  %t1 = trunc i64 1 to i32
-  ret i32 %t1
+  store i32 0, ptr %v51, align 4
+  %t0 = trunc i64 1 to i32
+  ret i32 %t0
 }
 
 $"??$f5@H$0A@$0A@@@YAHXZ" = comdat any

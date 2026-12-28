@@ -567,6 +567,9 @@ u32 init_capture_source(const Parser* p, u32 decl);
 // The same, of a variable or parameter of a class with one constexpr conversion function to a
 // number: what that function gives.
 bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why);
+// The number or the pointer of type `type` that the object of a class at `node` is converted to, "int n = Width{4};" by its conversion
+// function: false if that is no constant, `node` is no object of a class, or "int n(Width{4});" would call another one, an explicit one.
+bool eval_object_as(Sema* s, u32 node, Env env, QualType type, Value* out);
 u32 operator_function_name(Sema* s, u32 tok);
 bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out);
 // "noexcept(e)": 1 if evaluating `operand` certainly throws nothing, 0 if it may throw, -1 if

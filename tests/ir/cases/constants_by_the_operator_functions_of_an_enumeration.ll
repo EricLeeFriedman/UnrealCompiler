@@ -146,10 +146,9 @@ L0:
 define internal i32 @"?t3@n0@@YAHXZ"() {
 L0:
   %v34 = alloca i32, align 4
-  %t0 = call i32 @"??Un0@@YA?AW4VC@0@W410@0@Z"(i32 1, i32 4)
-  store i32 %t0, ptr %v34, align 4
-  %t1 = load i32, ptr %v34, align 4
-  ret i32 %t1
+  store i32 77, ptr %v34, align 4
+  %t0 = load i32, ptr %v34, align 4
+  ret i32 %t0
 }
 
 define internal i32 @"?t4@n0@@YAHXZ"() {
@@ -336,17 +335,6 @@ L0:
 }
 
 $"??$g@$0EN@@n0@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??Un0@@YA?AW4VC@0@W410@0@Z"(i32 %a0, i32 %a1) comdat {
-L0:
-  %v17 = alloca i32, align 4
-  %v18 = alloca i32, align 4
-  store i32 %a0, ptr %v17, align 4
-  store i32 %a1, ptr %v18, align 4
-  ret i32 77
-}
-
-$"??Un0@@YA?AW4VC@0@W410@0@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$q@$00@n0@@YAHXZ"() comdat {
 L0:

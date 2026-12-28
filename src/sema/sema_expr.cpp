@@ -8565,7 +8565,7 @@ static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* q
         if (conversion_written(s, t->env, n.tok, cls, decl, inst, &none)) return true;
         const bool instance_known = t->body_inst == 0 || !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw));
         if (none && instance_known && !t->in_template && !t->judging && s->unevaluated == 0 && class_defined(s, cls.decl, cls.inst) &&
-            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) && !in_pack_expansion(s, n.tok)) {
+            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) && (s->pack_subs.count != 0 || !in_pack_expansion(s, n.tok))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
         }
         return false;
@@ -8623,7 +8623,7 @@ static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* q
         // (In an instance of a template: where the class is known whole, not a placeholder of arguments not known.)
         bool in_instance = t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
                            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)));
-        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && class_defined(s, cls.decl, cls.inst) && !in_pack_expansion(s, n.tok))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
+        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && class_defined(s, cls.decl, cls.inst) && (t->pack_at != 0 || !in_pack_expansion(s, n.tok)))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
         }
     }
@@ -30198,6 +30198,15 @@ static QualType defaulted_ordering(Sema* s, u32 fn, u32 inst) {
 }
 
 // Whether no other function or template of its name is declared beside function `fn`, or the template it is of.
+static bool written_constrained(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    for (u32 tok = sx != nullptr ? sx->spec_first : p->decls.data[fn].tok; tok < p->toks.count && !tok_is(s, tok, Tok::LBrace) && !tok_is(s, tok, Tok::Semi); ++tok) {
+        if (kw_at(s, tok) == Kw::requires_) return true;
+    }
+    return false;
+}
+
 static bool alone_of_its_name(Sema* s, u32 fn) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
@@ -30213,7 +30222,9 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
     // Kept, beside what lambdas return: worked out once, and 0 while it is being worked out
     // (a function that calls itself before its first return).
     u64 key = hash_u64((u64{inst} << 32) | fn) ^ 0xD1B54A32D192ED03ull;
-    if (const QualType* known = s->closure_results.find(key)) return *known;
+    if (const QualType* known = s->closure_results.find(key)) {
+        return *known;
+    }
     // (The same function in an instance with the same arguments, being worked out further out:
     // "const auto& Get() const& { return const_cast<T&>(*this).Get<N>(); }", whose call
     // deduction looks at again. Not known here, and not kept.)
@@ -30243,8 +30254,20 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
     if ((result == 0 || is_unresolved(s, result)) && cut_short(s, cuts)) s->closure_results.remove(key);
     else s->closure_results.put(key, result);
     // (A template's one function of its name whose "return" could not be typed is still the one a call means: its body is looked
-    // into, to say what is wrong there.)
-    if ((result == 0 || is_unresolved(s, result)) && inst != 0 && alone_of_its_name(s, fn)) want_body(s, fn, inst);
+    // into, to say what is wrong there. Wherever it is asked, "decltype", "requires" or another body's deduction: a return
+    // type is deduced from the body, and what is wrong in it is an error there too.)
+    if ((result == 0 || is_unresolved(s, result)) && inst != 0 && alone_of_its_name(s, fn)) {
+        const u32 asked = s->returns_asked;
+        const u32 unevaluated = s->unevaluated;
+        // (Not for a constrained one: it may be no candidate at all here, which is not asked of it first.)
+        if (!written_constrained(s, fn)) {
+            s->returns_asked = 0;
+            s->unevaluated = 0;
+        }
+        want_body(s, fn, inst);
+        s->returns_asked = asked;
+        s->unevaluated = unevaluated;
+    }
     return result;
 }
 
@@ -36142,11 +36165,62 @@ static bool holds_assert(Sema* s, const HashMap<u32, u32>& first, Entity cls, u3
     return false;
 }
 
+static u32 check_qualified_name(Sema* s, Env env, u32 tok);
+
+// Each "T::x" among the tokens [tok, end) that is read with the class they are in.
+static void check_qualified_names(Sema* s, Env env, u32 tok, u32 end) {
+    for (; tok < end; ++tok) {
+        const PpToken& word = tok_at(s, tok);
+        if (word.kind != Tok::Identifier) continue;
+        if (word.reserved != 0) {
+            if (kw_at(s, tok) == Kw::requires_) break;
+            continue;
+        }
+        tok = check_qualified_name(s, env, tok);
+    }
+}
+
+// Whether member `d` of a class template is one whose value is made with its class: an enumeration, or a static const data
+// member. (A "static constexpr" one's initializer waits until it is used.)
+static bool value_made_with_class(Sema* s, u32 d) {
+    const Decl& m = s->p->decls.data[d];
+    if (m.kind == DeclKind::Enum) return true;
+    return m.kind == DeclKind::Var && m.init != 0 && has_specifier(s, d, Kw::static_) && has_specifier(s, d, Kw::const_) && !has_specifier(s, d, Kw::constexpr_);
+}
+
+// "enum { v = T::nothing };" among the members of instance `env`'s class.
+static void check_member_values_made(Sema* s, u32 decl, Env env) {
+    const Parser* p = s->p;
+    for (u32 d = p->decls.data[decl].first_child; d != 0; d = p->decls.data[d].next) {
+        if (!value_made_with_class(s, d)) continue;
+        u32 tok = 0;
+        u32 end = 0;
+        if (p->decls.data[d].kind == DeclKind::Enum) {
+            // (A scoped enumeration's definition waits until it is used.)
+            tok = p->decls.data[d].tok;
+            bool scoped = false;
+            for (; tok < p->toks.count && !tok_is(s, tok, Tok::LBrace) && !tok_is(s, tok, Tok::Semi); ++tok) scoped = scoped || kw_at(s, tok) == Kw::class_ || kw_at(s, tok) == Kw::struct_;
+            if (scoped || !tok_is(s, tok, Tok::LBrace) || kw_at(s, p->decls.data[d].tok - 1) == Kw::class_ || kw_at(s, p->decls.data[d].tok - 1) == Kw::struct_) continue;
+            end = skip_group(s, tok, p->toks.count);
+        } else {
+            const DeclSyntax* sx = syntax_or_null(s, d);
+            if (sx == nullptr) continue;
+            tok = sx->spec_first;
+            for (end = tok; end < p->toks.count && !tok_is(s, end, Tok::Semi); ++end) {
+                const Tok kind = tok_at(s, end).kind;
+                if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) end = skip_group(s, end, p->toks.count) - 1;
+            }
+
+        }
+        check_qualified_names(s, env, tok, end);
+    }
+}
+
 // The static_asserts among the members of the class template instances the program needs whole, and their members that say "override": those laid out. (Not every one
 // whose definition was chosen: a class named as an argument is asked about too.)
 static void check_class_asserts(Sema* s, Slice<u32> checked) {
     const Parser* p = s->p;
-    if (p->lang_c || (p->static_asserts.count == 0 && s->virtual_asked.count == 0)) return;
+    if (p->lang_c) return;
     const u64 mark = s->scratch.pos;
     // For each class, its first static_assert's index + 1; and for each static_assert the next of its class, + 1.
     HashMap<u32, u32> first = {};
@@ -36159,6 +36233,17 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         u32* head = first.find_or_add(scope.owner, 0, &added);
         next[i] = *head;
         *head = i + 1;
+    }
+    // The classes of templates with a member whose value is made with them, beside those (with no static_assert: 0).
+    HashMap<u32, u32> valued = {};
+    valued.init(&s->scratch);
+    for (u32 d = 1; d < p->decls.count; ++d) {
+        const Decl& m = p->decls.data[d];
+        const Scope& scope = p->scopes.data[m.scope];
+        if ((m.kind != DeclKind::Enum && m.kind != DeclKind::Var) || scope.kind != ScopeKind::Class || scope.owner == 0 || !scope_is_templated(p, m.scope) || !value_made_with_class(s, d)) continue;
+        bool added = false;
+        valued.find_or_add(scope.owner, 0, &added);
+        first.find_or_add(scope.owner, 0, &added);
     }
     // The same of the members in Sema::virtual_asked.
     HashMap<u32, u32> asked = {};
@@ -36197,7 +36282,15 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         const u32* member = asked.find(laid.decl);
         for (u32 at = member != nullptr ? *member : 0; at != 0; at = next_asked[at - 1]) check_instance_override(s, s->virtual_asked.data[at - 1], laid.inst);
         const u32* head = first.find(laid.decl);
-        for (u32 at = head != nullptr ? *head : 0; at != 0; at = next[at - 1]) check_instance_assert(s, at - 1, Env{laid.inst, laid.decl});
+        for (u32 at = head != nullptr ? *head : 0; at != 0; at = next[at - 1]) {
+            check_instance_assert(s, at - 1, Env{laid.inst, laid.decl});
+            // (A condition naming what the class has not: nothing was evaluated, and nothing said.)
+            const u32 start = first_token(p, p->static_asserts.data[at - 1].node, 0);
+            u32 open = start;
+            while (open > 0 && !tok_is(s, open, Tok::LParen)) --open;
+            if (tok_is(s, open, Tok::LParen)) check_qualified_names(s, Env{laid.inst, laid.decl}, start, skip_group(s, open, p->toks.count));
+        }
+        if (valued.find(laid.decl) != nullptr) check_member_values_made(s, laid.decl, Env{laid.inst, laid.decl});
     }
     arena_reset_to(&s->scratch, mark);
 }
@@ -36477,6 +36570,49 @@ static u32 statement_after(Sema* s, u32 tok, u32 end) {
     return end;
 }
 
+// The name at `tok` where it begins a "T::x" or "C<T>::x" whose class in `env` has no x. Returns the last token looked at.
+static u32 check_qualified_name(Sema* s, Env env, u32 tok) {
+    const Parser* p = s->p;
+    const u32 end = p->toks.count;
+    const u32 ref = p->tok_ref.data[tok];
+    const DeclKind kind = ref != 0 ? p->decls.data[ref].kind : DeclKind::None;
+    u32 at = tok + 1;
+    // ("C<T>::x" without "typename" is a value, which typing the expression looks for.)
+    if (kind == DeclKind::ClassTemplate && tok_is(s, at, Tok::Less) && kw_at(s, tok - 1) == Kw::typename_) at = skip_template_args(s, at);
+    else if (kind != DeclKind::TemplateTypeParam && !((kind == DeclKind::Typedef || kind == DeclKind::Class) && decl_is_dependent(s, ref))) return tok;
+    while (at != 0 && at < end && tok_is(s, at, Tok::ColonColon)) {
+        const u32 name = kw_at(s, at + 1) == Kw::template_ ? at + 2 : at + 1;
+        const PpToken& member = tok_at(s, name);
+        if (member.kind != Tok::Identifier || member.reserved != 0) break;
+        // ("base::base": the constructors, whatever "base" is another name of.)
+        if (tok_at(s, at - 1).kind == Tok::Identifier && tok_at(s, at - 1).ident == member.ident) break;
+        QualType type = 0;
+        bool is_namespace = false;
+        Why why = Why::None;
+        if (!read_qualifier(s, tok, at, env, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) break;
+        const Type c = canonical_type(s, type);
+        if (c.kind != TypeKind::Record || (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) || p->decls.data[c.a].name == member.ident) break;
+        if (never_defined_class(s, type)) {
+            sema_report(s, name, DiagSeverity::Error, DiagCode::IncompleteType);
+            break;
+        }
+        if (!class_defined(s, c.a, c.d)) break;
+        u32 found = 0;
+        u32 found_inst = 0;
+        const Found has = lookup_in_class(s, c.a, c.d, member.ident, &found, &found_inst, &why, 0);
+        if (has == Found::No && !may_have_using_enum(s, Entity{c.a, c.d}, 0) && !in_pack_expansion(s, name)) sema_report(s, name, DiagSeverity::Error, DiagCode::NoMember);
+        if (has != Found::Yes) break;
+        at = name + 1;
+        const DeclKind found_kind = p->decls.data[found].kind;
+        // ("typename T::a" of what is no type.)
+        if (kw_at(s, tok - 1) == Kw::typename_ && !tok_is(s, at, Tok::ColonColon) && (found_kind == DeclKind::Field || found_kind == DeclKind::Function || found_kind == DeclKind::Var || found_kind == DeclKind::Enumerator)) {
+            sema_report(s, name, DiagSeverity::Error, DiagCode::UnknownTypeName);
+        }
+        if (tok_is(s, at, Tok::Less) && (found_kind == DeclKind::ClassTemplate || found_kind == DeclKind::AliasTemplate)) at = skip_template_args(s, at);
+    }
+    return tok;
+}
+
 // "T::x" and "typename C<T>::x" in the body at `body` of a template's instance, where the class that T is has no x: an error, whatever is
 // done with the name. Not where the class is not told, nor in what an "if constexpr" may leave out.
 static void check_instance_names(Sema* s, Typer* t, u32 body) {
@@ -36496,46 +36632,53 @@ static void check_instance_names(Sema* s, Typer* t, u32 body) {
             continue;
         }
         if ((!tok_is(s, tok + 1, Tok::ColonColon) && !tok_is(s, tok + 1, Tok::Less)) || tok_is(s, tok - 1, Tok::ColonColon) || tok_is(s, tok - 1, Tok::Period) || tok_is(s, tok - 1, Tok::Arrow) || kw_at(s, tok - 1) == Kw::template_) continue;
-        const u32 ref = p->tok_ref.data[tok];
-        const DeclKind kind = ref != 0 ? p->decls.data[ref].kind : DeclKind::None;
-        u32 at = tok + 1;
-        // ("C<T>::x" without "typename" is a value, which typing the expression looks for.)
-        if (kind == DeclKind::ClassTemplate && tok_is(s, at, Tok::Less) && kw_at(s, tok - 1) == Kw::typename_) at = skip_template_args(s, at);
-        else if (kind != DeclKind::TemplateTypeParam && !((kind == DeclKind::Typedef || kind == DeclKind::Class) && decl_is_dependent(s, ref))) continue;
-        while (at != 0 && at < end && tok_is(s, at, Tok::ColonColon)) {
-            const u32 name = kw_at(s, at + 1) == Kw::template_ ? at + 2 : at + 1;
-            const PpToken& member = tok_at(s, name);
-            if (member.kind != Tok::Identifier || member.reserved != 0) break;
-            // ("base::base": the constructors, whatever "base" is another name of.)
-            if (tok_at(s, at - 1).kind == Tok::Identifier && tok_at(s, at - 1).ident == member.ident) break;
-            QualType type = 0;
-            bool is_namespace = false;
-            Why why = Why::None;
-            if (!read_qualifier(s, tok, at, t->env, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) break;
-            const Type c = canonical_type(s, type);
-            if (c.kind != TypeKind::Record || (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) || p->decls.data[c.a].name == member.ident) break;
-            if (never_defined_class(s, type)) {
-                sema_report(s, name, DiagSeverity::Error, DiagCode::IncompleteType);
-                break;
-            }
-            if (!class_defined(s, c.a, c.d)) break;
-            u32 found = 0;
-            u32 found_inst = 0;
-            const Found has = lookup_in_class(s, c.a, c.d, member.ident, &found, &found_inst, &why, 0);
-            if (has == Found::No && !may_have_using_enum(s, Entity{c.a, c.d}, 0) && !in_pack_expansion(s, name)) sema_report(s, name, DiagSeverity::Error, DiagCode::NoMember);
-            if (has != Found::Yes) break;
-            at = name + 1;
-            const DeclKind found_kind = p->decls.data[found].kind;
-            // ("typename T::a" of what is no type.)
-            if (kw_at(s, tok - 1) == Kw::typename_ && !tok_is(s, at, Tok::ColonColon) && (found_kind == DeclKind::Field || found_kind == DeclKind::Function || found_kind == DeclKind::Var || found_kind == DeclKind::Enumerator)) {
-                sema_report(s, name, DiagSeverity::Error, DiagCode::UnknownTypeName);
-            }
-            if (tok_is(s, at, Tok::Less) && (found_kind == DeclKind::ClassTemplate || found_kind == DeclKind::AliasTemplate)) at = skip_template_args(s, at);
-        }
+        tok = check_qualified_name(s, t->env, tok);
     }
 }
 
 static void check_member_value(Sema* s, Typer* t, const Node& n, u32 inst);
+
+// Types each fold and each element of each expansion under `node`, its siblings too where `siblings`: what is wrong
+// for one element of a pack is said where the element is typed. Of an "if constexpr", only the branch taken.
+static void type_expansions(Typer* t, u32 node, bool siblings, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    for (; node != 0 && depth < 100; node = siblings ? p->nodes.data[node].next : 0) {
+        const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::Lambda || n.kind == NodeKind::Type || n.kind == NodeKind::Requires) continue;
+        if (n.kind == NodeKind::DeclStmt) {
+            if (n.op == 1) continue;
+            for (u32 d = n.ref; d < n.extra && d < p->decls.count; ++d) {
+                if (p->decls.data[d].kind == DeclKind::Var) type_expansions(t, p->decls.data[d].init, false, depth + 1);
+            }
+            continue;
+        }
+        if (n.kind == NodeKind::If && n.op == 1) {
+            u32 condition = n.first;
+            if ((n.reserved & 1) && condition != 0) condition = p->nodes.data[condition].next;
+            Value value = {};
+            Why why = Why::None;
+            if (condition == 0 || p->nodes.data[condition].kind == NodeKind::DeclStmt || !eval_truth_node(s, condition, t->env, &value, &why)) continue;
+            u32 taken = p->nodes.data[condition].next;
+            if (value.bits == 0 && taken != 0) taken = p->nodes.data[taken].next;
+            type_expansions(t, taken, false, depth + 1);
+            continue;
+        }
+        if (n.kind == NodeKind::Fold) {
+            type_expr(t, node, 0);
+        } else if (n.kind == NodeKind::Pack) {
+            PackUse use = {};
+            if (!body_pack_use(t, node, &use)) continue;
+            for (u32 i = 0; i < use.count && i < 64; ++i) {
+                u32 before = body_pack_begin(t, use, i);
+                type_expr(t, n.first, 0);
+                body_pack_end(t, use, before);
+            }
+        } else {
+            type_expansions(t, n.first, true, depth + 1);
+        }
+    }
+}
 
 // The conditions and the returned values of the body of instance `inst` of function `fn`: as check_function_conditions and check_returns
 // judge those of a function that is no template.
@@ -36550,6 +36693,10 @@ static void check_instance_statements(Annotation* a, u32 fn, u32 inst) {
     t->lambda_count = 0;
     check_conditions(s, t, f.init, 0);
     check_instance_names(s, t, f.init);
+    // (Only a function with a pack has expansions of one.)
+    bool packs = false;
+    for (u32 c = f.first_child; c != 0 && !packs; c = p->decls.data[c].next) packs = p->decls.data[c].kind == DeclKind::Param && (p->decls.data[c].flags & kDeclPack);
+    if (packs) type_expansions(t, p->nodes.data[f.init].first, true, 0);
     const Type type = canonical_type(s, decl_type(s, fn, inst));
     for (u32 child = f.name == kNameConstructor ? p->nodes.data[f.init].first : 0; child != 0; child = p->nodes.data[child].next) {
         const Node& n = p->nodes.data[child];

@@ -2627,13 +2627,40 @@ Str offset_address(Emit* e, Str address, u64 offset);
 Str virtual_base_part(Emit* e, Str address, QualType from, QualType to);
 bool in_virtual_base(Sema* s, QualType from, QualType to);
 
+// Whether `type` is a class's, a lambda's closure among them.
+static bool is_class_object(Sema* s, QualType type) {
+    const TypeKind kind = canonical_type(s, type).kind;
+    return kind == TypeKind::Record || kind == TypeKind::Closure;
+}
+
+// Where the base that is the closure of type `closure` is in an object of class `type`, itself or in one of its bases. (*offset is added
+// to.) False if it is no base, or in a virtual one.
+static bool closure_base_offset(Sema* s, QualType type, QualType closure, u32 depth, u64* offset) {
+    const RecordLayout* layout = depth <= 64 ? plain_layout(s, type) : nullptr;
+    if (layout == nullptr) return false;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        if (base.is_virtual) continue;
+        if (base.decl != 0 ? !closure_base_offset(s, type_record(s, base.decl, base.inst), closure, depth + 1, offset) : base.inst != closure) continue;
+        *offset += base.offset;
+        return true;
+    }
+    return false;
+}
+
 // Where, in an object of class `from`, the part that is its base `to` begins; or for a base
 // `from` of `to`, the same number with *down set. False if neither is a base of the other.
 bool class_offset(Sema* s, QualType from, QualType to, u64* offset, bool* down) {
+    *down = false;
+    if (const bool above = canonical_type(s, from).kind == TypeKind::Closure; above || canonical_type(s, to).kind == TypeKind::Closure) {
+        // (A lambda's closure has no layout of its own here, and no bases: at most one of the two is one.)
+        *offset = 0;
+        *down = above;
+        return from != to && closure_base_offset(s, canonical(s, above ? to : from) & ~kQualMask, canonical(s, above ? from : to) & ~kQualMask, 0, offset);
+    }
     Why why = Why::None;
     const RecordLayout* a = sema_type_layout(s, from, &why);
     const RecordLayout* b = sema_type_layout(s, to, &why);
-    *down = false;
     if (a == nullptr || b == nullptr) return false;
     // (A virtual base that another base has a part of too: the virtual one, whose place the object's vbtable says.)
     if (a->vbase_count != 0 && in_virtual_base(s, from, to)) return false;
@@ -2967,7 +2994,7 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
         // (and back, for a cast that says so); a null pointer stays null.
         QualType from_class = canonical(s, canonical_type(s, v.type).a) & ~kQualMask;
         QualType to_class = canonical(s, canonical_type(s, to).a) & ~kQualMask;
-        bool classes = canonical_type(s, from_class).kind == TypeKind::Record && canonical_type(s, to_class).kind == TypeKind::Record;
+        bool classes = is_class_object(s, from_class) && is_class_object(s, to_class);
         u64 offset = 0;
         bool down = false;
         if (classes && from_class != to_class && class_offset(s, from_class, to_class, &offset, &down) && offset != 0) {
@@ -3016,6 +3043,16 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
 static void element_made_into(Emit* e, u32 node, QualType element_type, Val* element, bool scalar_value, bool by_constructor, QualType to_class, Str into);
 Val call_given(Emit* e, u32 node, u32 fn, u32 inst, QualType type, const Val* operands, u32 count, Str into);
 
+// Whether an object of type `given` is copied as the closure of type `closure`: one of it, or of a class that derives from it.
+static bool is_closure_given(Sema* s, QualType given, QualType closure) {
+    const QualType from = given != 0 && !is_unresolved(s, given) ? canonical(s, given) & ~kQualMask : 0;
+    const QualType to = canonical(s, closure) & ~kQualMask;
+    u64 offset = 0;
+    return from == to || (from != 0 && canonical_type(s, from).kind == TypeKind::Record && closure_base_offset(s, from, to, 0, &offset));
+}
+
+static Val closure_part(Emit* e, Val made, QualType closure);
+
 // The type of the object `v`, as a reference to an rvalue where it is one ("D&&").
 static QualType object_type(Sema* s, const Val& v) {
     const QualType type = canonical(s, v.type);
@@ -3041,6 +3078,12 @@ Val given_converted(Emit* e, Val given, QualType to) {
     QualType from = given.type != 0 ? canonical(s, given.type) & ~kQualMask : 0;
     QualType wanted = canonical(s, to) & ~kQualMask;
     if (from == 0 || canonical_type(s, from).kind != TypeKind::Record || canonical_type(s, wanted).kind == TypeKind::Record || !given.is_lvalue) return given;
+    if (u64 offset = 0; canonical_type(s, wanted).kind == TypeKind::Closure && closure_base_offset(s, from, wanted, 0, &offset)) {
+        // (To the lambda's closure its class derives from: that part of it.)
+        given.text = offset_address(e, given.text, offset);
+        given.type = wanted | (canonical(s, given.type) & kQualMask);
+        return given;
+    }
     u32 converter_inst = 0;
     u32 converter = class_conversion_to(s, object_type(s, given), wanted, &converter_inst, false);
     const Type array = canonical_type(s, wanted);
@@ -7379,13 +7422,24 @@ bool inline_member_value(Sema* s, u32 decl, u32 inst, u64* bits) {
     return true;
 }
 
+// Whether variable `var` of type `type` is the closure of a lambda that captures nothing, made by default: "L l;" and "L l{};" with
+// "using L = decltype([] { ... });".
+static bool closure_by_default(Sema* s, u32 var, QualType type) {
+    const Type c = canonical_type(s, type);
+    const u32 init = s->p->decls.data[var].init;
+    return c.kind == TypeKind::Closure && lambda_captures_nothing(s, c.a) && (init == 0 || (s->p->nodes.data[init].kind == NodeKind::InitList && s->p->nodes.data[init].first == 0));
+}
+
 // Whether `decl` is a static member declared "static inline" in its class with no initializer,
-// an array of numbers or pointers: zero, "inline static uint32 LocationTypeChangemasks[3];".
+// a closure of a lambda that captures nothing, or an array of numbers or pointers: zero, "inline static uint32 LocationTypeChangemasks[3];".
 static bool inline_zero_array_member(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::Var || d.init != 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || !has_specifier(s, decl, Kw::inline_)) return false;
+    if (d.kind != DeclKind::Var || p->scopes.data[d.scope].kind != ScopeKind::Class || (d.init != 0 && p->nodes.data[d.init].kind != NodeKind::InitList)) return false;
+    if (!has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_)) return false;
     QualType type = decl_type(s, decl, inst);
+    if (type != 0 && !is_unresolved(s, type) && closure_by_default(s, decl, type)) return true;
+    if (d.init != 0 || !has_specifier(s, decl, Kw::inline_)) return false;
     if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Array) return false;
     for (u32 steps = 0; steps < 8 && canonical_type(s, type).kind == TypeKind::Array; ++steps) type = canonical(s, canonical_type(s, type).a);
     Scalar sc = scalar_of(s, type);
@@ -7410,6 +7464,7 @@ bool zero_object(Sema* s, QualType type, u32 depth) {
         q = canonical(s, c.a) & ~kQualMask;
         c = canonical_type(s, q);
     }
+    if (c.kind == TypeKind::Closure) return lambda_captures_nothing(s, c.a);
     if (c.kind != TypeKind::Record) {
         // (A pointer to a data member is null as -1, not as zero, in most classes.)
         if (c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind != TypeKind::Function && data_member_null(s, q) != 0) return false;
@@ -14085,11 +14140,12 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     // another closure copied into it.
                     closure_into(e, arg, copy, param & ~kQualMask);
                 } else if (given_here != nullptr && closure_with_objects(e->m, s, param) != nullptr) {
-                    if (!given_here[at].is_lvalue || canonical(s, given_here[at].type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument that is another lambda's closure");
-                    copy_closure(e, copy, given_here[at].text, param & ~kQualMask);
+                    const Val from = closure_part(e, given_here[at], param);
+                    if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument that is another lambda's closure");
+                    copy_closure(e, copy, from.text, param & ~kQualMask);
                 } else if (canonical_type(s, param).kind == TypeKind::Closure) {
                     // A closure: its bytes.
-                    Val from = given_here != nullptr ? given_here[at] : expr(e, arg);
+                    Val from = closure_part(e, given_here != nullptr ? given_here[at] : expr(e, arg), param);
                     if (e->why != nullptr) return Val{};
                     if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument that is another lambda's closure");
                     ensure_block(e);
@@ -17769,7 +17825,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         const bool counted = bound == 0 && (bare || (named != 0 && (array.flags & kTypeIncomplete)));
         if (bound != 0 || named != 0 || counted) return new_array(e, node, NewParts{typed.type, made, placement, bound, counted ? 0 : array.b, init, counted, global}, check);
     }
-    if (canonical_type(s, made).kind == TypeKind::Closure && init != 0) {
+    if (canonical_type(s, made).kind == TypeKind::Closure) {
         // A lambda's closure, "new (Storage) TCallable(Forward<F>(F))": the memory, then the
         // closure made in it as a member of that type would be.
         u32 bytes = 0;
@@ -19662,7 +19718,14 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
         if (base.decl == 0) {
             // A lambda's closure, "TOverloaded{[](int) {...}, [](float) {...}}": made from its
             // item, the lambda or a closure of its type.
-            if (first_item == 0 || p->nodes.data[first_item].kind == NodeKind::Designator) {
+            const bool left_out = first_item == 0 || p->nodes.data[first_item].kind == NodeKind::Designator;
+            if (lambda_captures_nothing(s, canonical_type(s, base.inst).a) &&
+                (left_out || (p->nodes.data[first_item].kind == NodeKind::InitList && p->nodes.data[first_item].first == 0))) {
+                // ("M m{}" and "M m{{}, 2}": made by default, it has no bytes to set.)
+                if (!left_out) first_item = p->nodes.data[first_item].next;
+                continue;
+            }
+            if (left_out) {
                 fail(e, "a list of initializers that leaves out a lambda base");
                 return 0;
             }
@@ -19945,10 +20008,31 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
     return written;
 }
 
-// The closure `node` is, where it is to be kept at `to`. One that holds objects and is written
+// The closure of type `closure` that the value `made` is, or has as a base of its class: that part of it. Else `made` as it is.
+static Val closure_part(Emit* e, Val made, QualType closure) {
+    Sema* s = e->s;
+    u64 offset = 0;
+    if (e->why != nullptr || !made.is_lvalue || made.type == 0 || canonical_type(s, made.type).kind != TypeKind::Record ||
+        !closure_base_offset(s, canonical(s, made.type) & ~kQualMask, canonical(s, closure) & ~kQualMask, 0, &offset)) {
+        return made;
+    }
+    if (offset != 0) {
+        made.text = offset_address(e, made.text, offset);
+    } else {
+        // (An address of its own: a temporary of the class is not one of the closure, whose objects the copy could take over.)
+        ensure_block(e);
+        const Str at = temp_name(e);
+        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 0\n", S(at), S(made.text));
+        made.text = at;
+    }
+    made.type = (closure & ~kQualMask) | (canonical(s, made.type) & kQualMask);
+    return made;
+}
+
+// The closure of type `closure` that `node` is, where it is to be kept at `to`. One that holds objects and is written
 // here or returned by a call is made there ([dcl.init.general]/16.6.1), as clang makes it: an
 // object may know its own address. The value's address says whether it was.
-static Val closure_made(Emit* e, u32 node, Str to) {
+static Val closure_made(Emit* e, u32 node, Str to, QualType closure) {
     const Parser* p = e->s->p;
     for (;;) {
         const Node& n = p->nodes.data[node];
@@ -19976,7 +20060,7 @@ static Val closure_made(Emit* e, u32 node, Str to) {
     }
     Val made = expr(e, node);
     e->into = Str{};
-    return made;
+    return closure_part(e, made, closure);
 }
 
 // "L(l)", "(L)l" and "static_cast<L>(l)" of the closure `source`: another of its type, copied,
@@ -20010,12 +20094,15 @@ void closure_into(Emit* e, u32 init, Str address, QualType type, bool part) {
         const Node& in = p->nodes.data[init];
         if ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit || in.kind == NodeKind::MemInit) && in.first == in.last) init = in.first;
     }
+    if ((init == 0 || (p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first == 0)) && lambda_captures_nothing(s, canonical_type(s, type).a)) {
+        return;  // ("M m{{}, 3};" with "decltype([] { ... }) l;" first: made by default, it has no bytes to set)
+    }
     if (init == 0) {
         fail(e, "a member that is a lambda's closure with no lambda");
         return;
     }
     Expr typed = body_expr(&e->typer, init);
-    Val from = closure_made(e, init, part ? Str{} : address);
+    Val from = closure_made(e, init, part ? Str{} : address, type);
     if (e->why != nullptr) return;
     if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
         fail(e, "a member that is a lambda's closure made from something else");
@@ -20557,6 +20644,8 @@ void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualTyp
             return;
         }
         array_into(e, fd.init, address, field_type);
+    } else if (kind == TypeKind::Closure) {
+        closure_into(e, fd.init, address, field_type);
     } else {
         u32 init = fd.init;
         const Node& in = p->nodes.data[init];
@@ -22197,7 +22286,7 @@ Val cast_expr(Emit* e, u32 node) {
             return rvalue_for(e, operand_node, typed.type);
         }
         if (operand.type != 0 && typed.category == kPrvalue && canonical_type(s, typed.type).kind == TypeKind::Closure &&
-            canonical(s, operand.type & ~kQualMask) == canonical(s, typed.type & ~kQualMask)) {
+            is_closure_given(s, operand.type, typed.type)) {
             return closure_copied(e, operand_node, typed.type & ~kQualMask);
         }
     }
@@ -22343,7 +22432,18 @@ Val cast_expr(Emit* e, u32 node) {
             store(e, value, v.text);
             v.bit_width = 0;  // (whether or not the operand is a bit-field)
         } else if (from != to) {
-            if (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, to).kind == TypeKind::Record) {
+            u64 closure_at = 0;
+            bool to_derived = false;
+            if ((canonical_type(s, from).kind == TypeKind::Closure || canonical_type(s, to).kind == TypeKind::Closure) &&
+                !(n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::reinterpret_cast_) && class_offset(s, from, to, &closure_at, &to_derived)) {
+                // (A lambda's closure that the class derives from, and back.)
+                bool write = false;
+                v.text = constant_address(e, object.text, closure_at, to_derived, &write);
+                if (write) {
+                    ensure_block(e);
+                    putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %s%llu\n", S(v.text), S(object.text), to_derived ? "-" : "", static_cast<unsigned long long>(closure_at));
+                }
+            } else if (canonical_type(s, from).kind == TypeKind::Record && canonical_type(s, to).kind == TypeKind::Record) {
                 Why why = Why::None;
                 const RecordLayout* layout = sema_type_layout(s, from, &why);
                 const RecordLayout* base = sema_type_layout(s, to, &why);
@@ -23796,7 +23896,7 @@ static Val expr_here(Emit* e, u32 node) {
                 const QualType closure = typed.type & ~kQualMask;
                 const Node& list = p->nodes.data[given_first];
                 const u32 source = list.kind == NodeKind::InitList && list.first == list.last ? list.first : given_first;
-                if (canonical(s, body_expr(&e->typer, source).type & ~kQualMask) == canonical(s, closure)) return closure_copied(e, source, closure);
+                if (is_closure_given(s, body_expr(&e->typer, source).type, closure)) return closure_copied(e, source, closure);
             }
             if (canonical_type(s, typed.type).kind == TypeKind::Closure && given_first == 0) {
                 // "L()" of a closure that captures nothing, "using L = decltype([] { ... });": an
@@ -26259,7 +26359,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         char* slot_text = static_cast<char*>(arena_push(e->scratch, 16, 1));
         int slot_len = std::snprintf(slot_text, 16, "%%v%u", decl);
         Str slot = Str{slot_text, static_cast<u64>(slot_len)};
-        Val made = closure_made(e, init, slot);
+        Val made = closure_made(e, init, slot, type);
         if (e->why != nullptr) return;
         if (!made.is_lvalue || canonical(s, made.type & ~kQualMask) != canonical(s, type & ~kQualMask)) {
             fail(e, "a variable of a lambda's type made from something else");
@@ -26281,7 +26381,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
                 // Another closure, "auto l2 = l;" or "auto l3 = MoveTemp(l);": copied, or moved
                 // from an xvalue, capture by capture.
                 const Expr other = body_expr(&e->typer, init);
-                e->moving = other.category == kXvalue && !is_const_closure(s, other.type);
+                e->moving = other.category != kLvalue && !is_const_closure(s, other.type);
                 copy_closure(e, slot, made.text, type & ~kQualMask);
                 e->moving = false;
                 if (e->why != nullptr) return;
@@ -28071,6 +28171,7 @@ void range_for_statement(Emit* e, u32 node) {
             push_clean(e, slot, held & ~kQualMask);
         } else if (canonical_type(s, held).kind == TypeKind::Closure) {
             // ("for (F g : fs)": the closure copied, or moved from where "*it" gives an xvalue.)
+            element = closure_part(e, element, held);
             if (!element.is_lvalue || canonical(s, element.type & ~kQualMask) != canonical(s, held & ~kQualMask)) {
                 fail(e, "a range-based for's variable of a lambda's type made from something else");
                 return;
@@ -29104,7 +29205,7 @@ void statement_inner(Emit* e, u32 node) {
                     return;
                 }
                 Str into = pass.how == kPassAddress ? str_lit("%ret") : temp_slot(e, pass.size, pass.align);
-                Val from = closure_made(e, n.first, into);
+                Val from = closure_made(e, n.first, into, e->result);
                 if (e->why != nullptr) return;
                 if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, e->result & ~kQualMask)) {
                     fail(e, "a closure returned from another lambda's");
@@ -29119,7 +29220,7 @@ void statement_inner(Emit* e, u32 node) {
                     // (Made where the result is.)
                 } else if (closure_with_objects(e->m, s, e->result) != nullptr && !temporary) {
                     const Expr returned = body_expr(&e->typer, n.first);
-                    e->moving = !is_const_closure(s, returned.type) && (returned.category == kXvalue || moved_when_returned(&e->typer, n.first, returned, 0));
+                    e->moving = !is_const_closure(s, returned.type) && (returned.category != kLvalue || moved_when_returned(&e->typer, n.first, returned, 0));
                     copy_closure(e, into, from.text, e->result & ~kQualMask);
                     e->moving = false;
                     if (e->why != nullptr) return;
@@ -32236,10 +32337,12 @@ i32 lambda_info(Emit* e, u32 lambda) {
         if (align > info.align) info.align = align;
     }
     info.size = (info.size + info.align - 1) / info.align * info.align;
-    if (info.size == 0) info.size = 1;
+    const bool nothing = info.size == 0;
+    if (nothing) info.size = 1;
     // (Known to semantic analysis now: a class with a member of the closure's type is laid out.)
     s->closure_sizes.put(closure_key(lambda, info.inst, info.bind),
-                         u64{info.size} | (u64{info.align} << 32) | (u64{required} << kClosureRequiredShift) | (info.has_objects ? kClosureHasObjects : 0) | (info.ends_objects ? kClosureEndsObjects : 0));
+                         u64{info.size} | (u64{info.align} << 32) | (u64{required} << kClosureRequiredShift) | (info.has_objects ? kClosureHasObjects : 0) | (info.ends_objects ? kClosureEndsObjects : 0) |
+                             (nothing ? kClosureHoldsNothing : 0));
     for (u32 i = 0; i < info.capture_count; ++i) {
         if (m->captures.data[info.first_capture + i].element == 0) continue;
         // (An init-capture pack's elements are named by the pack it declares.)
@@ -32340,6 +32443,11 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align) {
     if (c.kind == TypeKind::Closure && c.d != 0 && c.d != e->typer.body_inst && e->s->insts.data[c.d].tmpl != 0 &&
         e->s->p->decls.data[e->s->insts.data[c.d].tmpl].kind == DeclKind::AliasTemplate) {
         in_alias_template = true;
+    }
+    // (Or a class template's instance's own, "using L = decltype([](T) {...});" or a member's type.)
+    if (const u64* site = c.kind == TypeKind::Closure && c.d != 0 && c.d != e->typer.body_inst ? e->s->lambda_functions.find(c.a) : nullptr; site != nullptr && (*site >> 32) == 0) {
+        const Decl& sd = e->s->p->decls.data[static_cast<u32>(*site)];
+        in_alias_template = in_alias_template || sd.kind == DeclKind::Typedef || (sd.kind != DeclKind::Function && e->s->p->nodes.data[c.a].tok < sd.tok);
     }
     // (Or one that is a template argument, or in a parameter's default, "class T = decltype([] { ... })".)
     const u64* argument = c.kind == TypeKind::Closure ? e->s->argument_lambdas.find(c.a) : nullptr;
@@ -32854,13 +32962,19 @@ i32 namespace_lambda(Emit* e, const Type& c) {
     // closure is that instance's, `c.d`.)
     bool of_alias_template = vd.kind == DeclKind::Typedef && (vd.flags & kDeclTemplated) && c.d != 0 && p->scopes.data[vd.scope].kind == ScopeKind::Namespace;
     if (of_alias_template) in_type = true;
+    // (Or in a class: "using L = decltype([] { ... });" there, or a member's type, "decltype([] { ... }) l;".)
+    const bool in_member_type = p->scopes.data[vd.scope].kind == ScopeKind::Class && (vd.kind == DeclKind::Typedef || vd.kind == DeclKind::Field);
+    if (in_member_type) in_type = true;
+    // (Or a variable's: "decltype([] { ... }) l;".)
+    const bool in_variable_type = vd.kind == DeclKind::Var && p->nodes.data[c.a].tok < vd.tok;
+    if (in_variable_type) in_type = true;
     // (Or a template argument, "B<[] { return 4; }>", a parameter's default, or what a function's variable given as one holds.)
     const bool in_argument = s->argument_lambdas.find(c.a) != nullptr;
     if (in_argument) in_type = true;
     if (!in_type && (vd.kind != DeclKind::Var || vd.init != c.a || (p->scopes.data[vd.scope].kind != ScopeKind::Namespace && !in_class))) return -1;
     // (Or a variable template's specialization, "template <int X> constexpr auto F = [](auto& x) {...};".)
     bool of_variable_template = c.d != 0 && s->insts.data[c.d].tmpl != 0 && p->decls.data[s->insts.data[c.d].tmpl].kind == DeclKind::VarTemplate;
-    if (c.d != 0 && !in_class && !of_variable_template && !of_alias_template && !in_argument) return -1;
+    if (c.d != 0 && !in_class && !of_variable_template && !of_alias_template && !in_member_type && !in_argument) return -1;
     i32 known = -1;
     for (u32 i = 0; i < e->m->lambdas.count && known < 0; ++i) {
         if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == c.d) known = static_cast<i32>(i);
@@ -32996,21 +33110,6 @@ static bool default_reads_alike(const Parser* p, u32 node) {
             }
             default: return false;
         }
-    }
-    return false;
-}
-
-// Where the base that is the closure of type `closure` is in an object of class `type`, itself or in one of its bases. (*offset is added
-// to.) False if it is no base, or in a virtual one.
-static bool closure_base_offset(Sema* s, QualType type, QualType closure, u32 depth, u64* offset) {
-    const RecordLayout* layout = depth <= 64 ? plain_layout(s, type) : nullptr;
-    if (layout == nullptr) return false;
-    for (u32 i = 0; i < layout->base_count; ++i) {
-        const BasePlace base = s->bases.data[layout->first_base + i];
-        if (base.is_virtual) continue;
-        if (base.decl != 0 ? !closure_base_offset(s, type_record(s, base.decl, base.inst), closure, depth + 1, offset) : base.inst != closure) continue;
-        *offset += base.offset;
-        return true;
     }
     return false;
 }
@@ -35252,7 +35351,8 @@ static void emit_variable_here(Module* m, u32 var) {
     // DECLSPEC_SELECTANY DEVPKEY_Device_Driver = {...}" of <devpropdef.h> under INITGUID.)
     // (A closure that holds captures too, "constexpr auto F = [N = 0]() mutable {...};": made as an object.)
     // (Or what a call returns, "auto F = make(3);".)
-    bool holds_captures = canonical_type(s, type).kind == TypeKind::Closure && d.init != 0 &&
+    const bool by_default = closure_by_default(s, var, type);
+    bool holds_captures = canonical_type(s, type).kind == TypeKind::Closure && d.init != 0 && !by_default &&
                           !(d.init == canonical_type(s, type).a && tok_is(s, p->nodes.data[d.init].tok + 1, Tok::RSquare));
     bool made_at_start = (canonical_type(s, type).kind == TypeKind::Record || holds_captures) && (!says_extern(s, var) || d.init != 0) &&
                          (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member);
@@ -35261,8 +35361,12 @@ static void emit_variable_here(Module* m, u32 var) {
         return;
     }
     bool in_class = p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner;
-    if (canonical_type(s, type).kind == TypeKind::Closure && d.init != 0 && d.init == canonical_type(s, type).a &&
-        (p->scopes.data[d.scope].kind == ScopeKind::Namespace || in_class) && tok_is(s, p->nodes.data[d.init].tok + 1, Tok::RSquare)) {
+    // (One declared in its class is defined where it is used, if it is inline: "static inline L l;".)
+    const bool defined_by_default = by_default && (!in_class || has_specifier(s, var, Kw::constexpr_)) && (d.init != 0 || !says_extern(s, var)) &&
+                                    !has_specifier(s, var, Kw::thread_local_);
+    if (defined_by_default ||
+        (canonical_type(s, type).kind == TypeKind::Closure && d.init != 0 && d.init == canonical_type(s, type).a &&
+         (p->scopes.data[d.scope].kind == ScopeKind::Namespace || in_class) && tok_is(s, p->nodes.data[d.init].tok + 1, Tok::RSquare))) {
         // "auto F = [](...) { ... };": the closure of a lambda that captures nothing, which has
         // no bytes to set. (Or a static member's, "constexpr static auto F = [](...) {...};" in
         // its class, defined where it is used.)
@@ -37972,7 +38076,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     Why why = Why::None;
     QualType held = canonical(s, type) & ~kQualMask;
     const Type closure = canonical_type(s, held);
-    if (closure.kind == TypeKind::Closure && d.init != 0 && d.init == closure.a && tok_is(s, p->nodes.data[d.init].tok + 1, Tok::RSquare)) {
+    if ((closure_by_default(s, var, held) && !per_thread) ||
+        (closure.kind == TypeKind::Closure && d.init != 0 && d.init == closure.a && tok_is(s, p->nodes.data[d.init].tok + 1, Tok::RSquare))) {
         // The closure of a lambda that captures nothing, "static constexpr auto F = [](...)
         // {...};" in a class template: no bytes to set, as emit_variable_here has it for one
         // that is not an instance's.

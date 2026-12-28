@@ -1785,8 +1785,7 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
         // A lambda's closure: a class with a public destructor that does not throw (its captures
         // are copies the lambda made, which it can destroy), no virtual members and no bases. It
         // is trivial where every object it holds a copy of is, and one that captures nothing as
-        // "struct {}" is. (None is taken as empty: _Compressed_pair derives from an empty one, and a
-        // reference to a closure that is a base is not made yet.)
+        // "struct {}" is.
         const u32 facts = closure_facts(s, type_closure(s, c.a, c.d, c.b), 0);
         const Answer trivial_dtor = (facts & kClassNonTrivialDtor) ? Answer::No : (facts & kClassUnknown) ? Answer::Unknown : Answer::Yes;
         const Answer trivial = (facts & (kClassNonTrivialCopy | kClassNonTrivialMove)) ? Answer::No : trivial_dtor;
@@ -1794,6 +1793,14 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
         switch (trait) {
             case Trait::IsPolymorphic: case Trait::IsAbstract: case Trait::HasVirtualDestructor: case Trait::IsFinal: return Answer::No;
             case Trait::IsDestructible: case Trait::IsNothrowDestructible: return answer(!unbounded);
+            case Trait::IsEmpty: {
+                // (What "[&]" and "[=]" capture is known with the closure's size.)
+                u64 size = 0;
+                u32 align = 0;
+                if (whole.kind == TypeKind::Array) return Answer::No;
+                if (lambda_captures_nothing(s, c.a)) return Answer::Yes;
+                return sema_size_align(s, type_closure(s, c.a, c.d, c.b), &size, &align, why) ? answer(closure_is_empty(s, type_closure(s, c.a, c.d, c.b))) : Answer::Unknown;
+            }
             case Trait::IsTriviallyDestructible: case Trait::HasTrivialDestructor: return unbounded ? Answer::No : trivial_dtor;
             case Trait::IsTriviallyCopyable: return trivial;
             case Trait::HasTrivialCopy: return (facts & kClassNonTrivialCopy) ? Answer::No : (facts & kClassUnknown) ? Answer::Unknown : Answer::Yes;

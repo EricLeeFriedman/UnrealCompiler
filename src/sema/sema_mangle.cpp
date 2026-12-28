@@ -2353,8 +2353,12 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             u32 function = static_cast<u32>(*fn & 0xFFFFFFFFu);
             const Decl& fd = p->decls.data[function];
             u32 in_decltype = 0;
-            if (const u64* argument = s->argument_lambdas.find(c.a); argument != nullptr && *argument == kLambdaWrittenThere) {
-                // (A template argument, "B<[] { return 4; }>", or the default of a parameter: a name by where it is, this file's alone.)
+            // (In the type of a member or a variable, "decltype([] { ... }) l;", or in a class's "using L = decltype([] { ... });".)
+            const bool in_type = ((fd.kind == DeclKind::Typedef && p->scopes.data[fd.scope].kind == ScopeKind::Class) ||
+                                  ((fd.kind == DeclKind::Field || fd.kind == DeclKind::Var) && p->nodes.data[c.a].tok < fd.tok)) &&
+                                 decltype_lambda_ordinal(s, c.a, &in_decltype);
+            if (const u64* argument = s->argument_lambdas.find(c.a); in_type || (argument != nullptr && *argument == kLambdaWrittenThere)) {
+                // (Or a template argument, "B<[] { return 4; }>", or the default of a parameter: a name by where it is, this file's alone.)
                 char text[40] = {};
                 const u32 at = p->nodes.data[c.a].tok;
                 const int len = c.d != 0 ? std::snprintf(text, sizeof(text), "<lambda_%u_arg_%u>", at, c.d) : std::snprintf(text, sizeof(text), "<lambda_%u_arg>", at);

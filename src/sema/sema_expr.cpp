@@ -21995,6 +21995,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     !(site_scope.flags & kScopeTemplated) && t->body_inst == 0) {
                     function = t->function;
                 }
+                // (Or in a class, or in an instance of a class template: that instance's.)
+                if (function == 0 && inside == 0 && site.kind == DeclKind::Typedef && !(site.flags & kDeclLocal) && (t->body_inst == 0 ? static_member : instance_member)) function = t->function;
                 if (function == 0 && inside == 0 && site.kind == DeclKind::Typedef && site_scope.kind == ScopeKind::Namespace && !(site.flags & kDeclLocal) &&
                     (site.flags & kDeclTemplated) && !(site_scope.flags & kScopeTemplated)) {
                     // (Or an alias template's, "template <class T> using L = decltype([] { ... });": each

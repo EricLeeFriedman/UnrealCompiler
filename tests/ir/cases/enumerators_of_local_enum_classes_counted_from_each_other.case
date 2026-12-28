@@ -1,0 +1,32 @@
+constexpr int kind(int) { return 1; }
+constexpr int kind(unsigned char) { return 2; }
+template <class T>
+constexpr int kind(T) {
+    return 3;
+}
+template <class T>
+int g() {
+    enum class E : T { A = 3, B, C = B + 1, D = C | 8, S = sizeof(A), K = kind(B) };
+    return (int)E::C * 1000 + (int)E::D * 100 + (int)E::S * 10 + (int)E::K;
+}
+struct M {
+    int f() {
+        enum class V : unsigned char { Initial, Last, Current = Last - 1, N = ~Last & 15, Q = Last ? 5 : 6, R = kind(Last), S = Last };
+        enum U { X = 4, Y = X * 2, Z = sizeof(X), W = kind(X) };
+        enum class I { P = 7, O = P << 2, L = P == 7 };
+        auto l = [] {
+            enum class J : short { A = 9, B = A - 1, C = sizeof(B) };
+            return (int)J::B * 10 + (int)J::C;
+        };
+        struct N {
+            enum class H : char { A = 5, B = A % 3 };
+            int h() { return (int)H::B; }
+        };
+        return (int)V::Current + (int)V::N * 2 + (int)V::Q * 3 + (int)V::R * 5 + (int)V::S * 7 + Y * 11 + Z * 13 + W * 17 + (int)I::O * 19 +
+               (int)I::L * 23 + l() * 29 + N{}.h() * 31;
+    }
+};
+int run() {
+    M m;
+    return m.f() + g<unsigned char>() + g<int>();
+}

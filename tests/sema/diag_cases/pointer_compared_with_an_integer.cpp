@@ -5,6 +5,6 @@ void f(int i, int* p, char c) {
     (void)(p == 0);
     (void)(0 != p);
     (void)(p == nullptr);
-    (void)(p <= 0L);
+    (void)(p <= 0L); // error
     (void)(p == c); // error
 }

@@ -2166,6 +2166,8 @@ u32 read_pointer_quals(Reader* r) {
     return quals;
 }
 
+}  // namespace
+
 // A parameter's type as the function type has it: arrays and functions become pointers. Its
 // top-level qualifiers stay, as clang prints them; the canonical function type drops them.
 QualType adjust_parameter(Sema* s, QualType t) {
@@ -2179,6 +2181,8 @@ QualType adjust_parameter(Sema* s, QualType t) {
     if (c.kind == TypeKind::Function) return type_pointer(s, t & ~kQualMask);
     return t;
 }
+
+namespace {
 
 static bool is_plain_void(Sema* s, QualType type) {
     if (type == 0 || is_unresolved(s, type) || qt_quals(canonical(s, type)) != 0) return false;

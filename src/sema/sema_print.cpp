@@ -78,6 +78,8 @@ void put_debug_unnamed(Sema* s, Buf* out, u32 decl, u32 inst);
 // argument, a default's too, "," between them, and numbers for enumerators and "true".
 const u8 kPrintDebug = 3;
 
+}  // namespace
+
 // The instance, among `inst` and those around it, that class definition `cls` is the pattern
 // of; for an explicit specialization, its own instance.
 u32 inst_of_pattern(Sema* s, u32 cls, u32 inst) {
@@ -87,6 +89,8 @@ u32 inst_of_pattern(Sema* s, u32 cls, u32 inst) {
     if (is_explicit_specialization(s, cls)) return specialization_inst(s, cls);
     return 0;
 }
+
+namespace {
 
 struct NamePart {
     u32 decl;
@@ -1724,6 +1728,37 @@ void sema_print_type(Sema* s, QualType t, Arena* out) {
     temp_end(temp);
 }
 
+// What was written into `out`, on `arena`: nothing else is left there, so a caller can join texts.
+static Str pushed_text(const Buf& out, bool ok, Arena* arena) {
+    if (!ok || out.len >= out.cap) return Str{};
+    char* at = static_cast<char*>(arena_push(arena, out.len, 1));
+    std::memcpy(at, out.data, out.len);
+    return Str{at, out.len};
+}
+
+Str cl_class_text(Sema* s, u32 spec, Arena* arena) {
+    char text[1024];  // plain-data-ok: filled up to `out.len`
+    Buf out = {};
+    out.data = text;
+    out.cap = sizeof(text);
+    // (Its own working text on the scratch arena goes first: `arena` may be that one.)
+    Temp temp = temp_begin(&s->scratch);
+    const bool ok = cl_scoped_name(s, &out, s->p->decls.data[s->insts.data[spec].tmpl].target, spec, 0);
+    temp_end(temp);
+    return pushed_text(out, ok, arena);
+}
+
+Str cl_type_text(Sema* s, QualType type, Arena* arena) {
+    char text[1024];  // plain-data-ok: filled up to `out.len`
+    Buf out = {};
+    out.data = text;
+    out.cap = sizeof(text);
+    Temp temp = temp_begin(&s->scratch);
+    const bool ok = cl_type(s, &out, type, Str{}, false, 0);
+    temp_end(temp);
+    return pushed_text(out, ok, arena);
+}
+
 // __FUNCTION__ in function `fn` of instance `inst` (0: no template's), as cl.exe writes it.
 // Empty for a function this does not follow: a lambda's, one declared in a function, a member of
 // a class template's partial specialization.
@@ -1731,7 +1766,9 @@ Str cl_function_full_name(Sema* s, u32 fn, u32 inst, Arena* arena) {
     const Parser* p = s->p;
     if (fn == 0) return Str{};
     const Decl& d = p->decls.data[fn];
-    if (d.kind != DeclKind::Function || d.name == 0 || (d.flags & (kDeclLambda | kDeclLocal))) return Str{};
+    if (d.kind != DeclKind::Function || d.name == 0 || (d.flags & kDeclLambda)) return Str{};
+    if (member_of_local_class(s, fn)) return local_member_function_text(s, fn, inst, FunctionText::Name, arena);
+    if (d.flags & kDeclLocal) return Str{};
     QualType type = decl_type(s, fn, inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     if (ft.kind != TypeKind::Function) return Str{};

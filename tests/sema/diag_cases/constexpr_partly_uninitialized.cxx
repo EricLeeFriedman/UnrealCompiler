@@ -26,3 +26,32 @@ namespace n99 { struct Y { char a[0]; constexpr Y() {} }; constexpr Y y; }
 namespace n21 { struct Q { int a; typedef Q Self; constexpr Q(int x) : a(x) {} constexpr Q() : Self(1) {} }; constexpr Q q; struct R { int a; constexpr R(int x) : a(x) {} constexpr R() : n21::R(1) {} }; constexpr R r; }
 namespace n22 { struct B { int b; constexpr B(int x) : b(x) {} }; struct D : B { int a; constexpr D() : B(1) {} }; constexpr D d; } // error
 namespace n23 { struct A { int : 3; int a; constexpr A() {} }; constexpr A a; } // error
+
+// Arrays, "T()", "{}", static members, constinit and instances of class templates.
+struct Left { int x; constexpr Left() {} };
+struct Set { int x; constexpr Set() : x(1) {} };
+struct Plain { int x; };
+struct Holds { Left l; };
+template<class T> struct Kept { T x; constexpr Kept() {} };
+template<class T> struct Given { T x; constexpr Given() : x() {} };
+
+constexpr Left a1[2];                  // error
+constexpr Left a2[2] = {};             // error
+constexpr Left a3 = Left();            // error
+constexpr Left a4{};                   // error
+constexpr Holds a5{};                  // error
+constinit Left a6;                     // error
+constinit Plain a7;                    // error
+constexpr Kept<int> a8;                // error
+struct Outer { static constexpr Left s{}; };  // error
+
+constexpr Set b1[2];
+constexpr Set b2 = Set();
+constexpr Plain b3{};
+constexpr Plain b4 = Plain();
+constexpr Plain b5[2] = {};
+constinit Plain b6{};
+constinit Plain b7 = Plain();
+constinit Set b8[3];
+constexpr Given<int> b9;
+constexpr Kept<Set> b10;

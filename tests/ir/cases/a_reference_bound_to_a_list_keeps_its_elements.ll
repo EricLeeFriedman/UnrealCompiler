@@ -13,11 +13,12 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [16 x i8], align 8
   %m1 = alloca [8 x i8], align 4
-  %m2 = alloca [4 x i8], align 4
-  %m3 = alloca [16 x i8], align 8
-  %m4 = alloca [4 x i8], align 4
-  %m5 = alloca [16 x i8], align 8
-  %m6 = alloca [4 x i8], align 4
+  %m2 = alloca [16 x i8], align 8
+  %m3 = alloca [4 x i8], align 4
+  %m4 = alloca [16 x i8], align 8
+  %m5 = alloca [4 x i8], align 4
+  %m6 = alloca [16 x i8], align 8
+  %m7 = alloca [4 x i8], align 4
   %v33 = alloca ptr, align 8
   %v34 = alloca ptr, align 8
   %v35 = alloca ptr, align 8
@@ -32,26 +33,30 @@ L0:
   %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.1)
   call void @"??1G@@QEAA@XZ"(ptr %t1)
   call void @"??1G@@QEAA@XZ"(ptr %m1)
-  %t6 = call ptr @"??0G@@QEAA@H@Z"(ptr %m2, i32 3)
+  %t6 = call ptr @"??0G@@QEAA@H@Z"(ptr %m3, i32 3)
+  store ptr %m3, ptr %m2, align 8
+  %t7 = getelementptr inbounds i8, ptr %m2, i64 8
+  %t8 = getelementptr inbounds i8, ptr %m3, i64 4
+  store ptr %t8, ptr %t7, align 8
   store ptr %m2, ptr %v34, align 8
-  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.2)
-  call void @"??1G@@QEAA@XZ"(ptr %m2)
-  %t8 = call ptr @"??0G@@QEAA@H@Z"(ptr %m4, i32 4)
-  store ptr %m4, ptr %m3, align 8
-  %t9 = getelementptr inbounds i8, ptr %m3, i64 8
-  %t10 = getelementptr inbounds i8, ptr %m4, i64 4
-  store ptr %t10, ptr %t9, align 8
-  store ptr %m3, ptr %v35, align 8
-  %t11 = call i32 (ptr, ...) @"printf"(ptr @.str.3)
-  call void @"??1G@@QEAA@XZ"(ptr %m4)
-  %t12 = call ptr @"??0G@@QEAA@H@Z"(ptr %m6, i32 6)
-  store ptr %m6, ptr %m5, align 8
-  %t13 = getelementptr inbounds i8, ptr %m5, i64 8
-  %t14 = getelementptr inbounds i8, ptr %m6, i64 4
-  store ptr %t14, ptr %t13, align 8
-  call void @"?take@@YAXAEBU?$initializer_list@UG@@@std@@@Z"(ptr %m5)
-  call void @"??1G@@QEAA@XZ"(ptr %m6)
-  %t15 = call i32 (ptr, ...) @"printf"(ptr @.str.4)
+  %t9 = call i32 (ptr, ...) @"printf"(ptr @.str.2)
+  call void @"??1G@@QEAA@XZ"(ptr %m3)
+  %t10 = call ptr @"??0G@@QEAA@H@Z"(ptr %m5, i32 4)
+  store ptr %m5, ptr %m4, align 8
+  %t11 = getelementptr inbounds i8, ptr %m4, i64 8
+  %t12 = getelementptr inbounds i8, ptr %m5, i64 4
+  store ptr %t12, ptr %t11, align 8
+  store ptr %m4, ptr %v35, align 8
+  %t13 = call i32 (ptr, ...) @"printf"(ptr @.str.3)
+  call void @"??1G@@QEAA@XZ"(ptr %m5)
+  %t14 = call ptr @"??0G@@QEAA@H@Z"(ptr %m7, i32 6)
+  store ptr %m7, ptr %m6, align 8
+  %t15 = getelementptr inbounds i8, ptr %m6, i64 8
+  %t16 = getelementptr inbounds i8, ptr %m7, i64 4
+  store ptr %t16, ptr %t15, align 8
+  call void @"?take@@YAXAEBU?$initializer_list@UG@@@std@@@Z"(ptr %m6)
+  call void @"??1G@@QEAA@XZ"(ptr %m7)
+  %t17 = call i32 (ptr, ...) @"printf"(ptr @.str.4)
   ret i32 0
 }
 

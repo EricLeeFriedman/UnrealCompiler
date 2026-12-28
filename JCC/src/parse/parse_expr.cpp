@@ -99,6 +99,7 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
     // A conversion function: operator type.
     DeclSpec ds = {};
     if (!parse_decl_specifiers(p, &ds, DeclCtx::Conversion) || !ds.has_type) return fail(p, "expected an operator");
+    if (ds.is_constexpr && p->tentative == 0) fail(p, "a type name cannot be 'constexpr'");  // (and read on)
     Declarator d = {};
     if (!parse_declarator(p, &d, kDeclaratorAbstract | kDeclaratorConversion)) return false;
     give(p, &ds.orphans);
@@ -974,6 +975,7 @@ bool parse_new(Parser* p) {
         DeclSpec ds = {};
         ok = parse_decl_specifiers(p, &ds, DeclCtx::TypeOnly);
         if (ok && !ds.has_type) ok = fail(p, "expected a type after new");
+        if (ok && ds.is_constexpr && p->tentative == 0) fail(p, "a type name cannot be 'constexpr'");  // (and read on)
         Declarator d = {};
         if (ok) ok = parse_declarator(p, &d, kDeclaratorAbstract | kDeclaratorNew);
         give(p, &ds.orphans);

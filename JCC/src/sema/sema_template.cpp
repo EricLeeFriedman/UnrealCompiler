@@ -6653,7 +6653,12 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
             if (tok_at(s, x->spec_first + k).kind != Tok::Identifier || tok_at(s, x->spec_first + k).ident != tok_at(s, y->spec_first + k).ident) return false;
         }
     }
-    if (value_type_may_order(s, &da, a_fn, argc) || value_type_may_order(s, &db, b_fn, argc)) return false;
+    // (Unless the parameters are the same ones: "template <auto... V> f(const C<V...>&)" beside "f(const C<V...>&, int = 0)".)
+    const Type at = canonical_type(s, decl_type_written(s, a_fn));
+    const Type bt = canonical_type(s, decl_type_written(s, b_fn));
+    bool same = from_a && from_b && argc <= at.c && argc <= bt.c && same_template_params(s, a, b);
+    for (u32 i = 0; i < argc && same; ++i) same = same_by_position(s, canonical(s, s->type_lists.data[at.b + i]), canonical(s, s->type_lists.data[bt.b + i]), da, db, 0);
+    if (!same && (value_type_may_order(s, &da, a_fn, argc) || value_type_may_order(s, &db, b_fn, argc))) return false;
     if (!(from_a && from_b) || constraints_not_compared(s, a_fn, &da, b_fn, &db)) return true;
     if (constrained) return function_constraints_apart(s, a_fn, &da, b_fn, &db);
     // Neither constrained, or each by a requires-clause with a part of its own, which the

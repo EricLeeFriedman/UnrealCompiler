@@ -337,6 +337,7 @@ CXX/temp/temp.spec/temp.explicit/p6.cpp
 FixIt/fixit-cxx-init-order.cpp
 FixIt/fixit-nullability-declspec.cpp
 FixIt/fixit-static-assert.cpp
+FixIt/fixit-unrecoverable.c
 FixIt/fixit-unrecoverable.cpp
 FixIt/fixit-vexing-parse-cxx0x.cpp
 FixIt/format-darwin-enum-class.cpp

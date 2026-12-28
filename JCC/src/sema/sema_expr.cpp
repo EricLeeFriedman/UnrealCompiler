@@ -37349,6 +37349,11 @@ static void check_unknown_type(Sema* s, u32 decl) {
     }
     Str text = ident_text(s, type.ident);
     if (text.len == 0 || text.data[0] == '_' || (!p->lang_c && sema_name_is_declared(s, type.ident) && !only_out_of_reach(s, type.ident, d.scope))) return;
+    // (Nor one whose own declaration, before it, could not be read: that error is told.)
+    for (u32 i = 1; p->diags.count != 0 && i < name; ++i) {
+        const Kw before = kw_at(s, i - 1);
+        if (tok_at(s, i).kind == Tok::Identifier && tok_at(s, i).ident == type.ident && (before == Kw::struct_ || before == Kw::class_ || before == Kw::union_ || before == Kw::enum_ || before == Kw::using_)) return;
+    }
     sema_report(s, name, DiagSeverity::Error, DiagCode::UnknownTypeName);
 }
 

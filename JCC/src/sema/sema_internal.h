@@ -2060,6 +2060,8 @@ inline bool lambda_captures_nothing(const Sema* s, u32 lambda) { return tok_is(s
 u32 skip_group(const Sema* s, u32 tok, u32 end);
 // At a template argument list's "<": the token after it, from what the parser recorded, or 0.
 u32 skip_template_args(const Sema* s, u32 tok);
+// Whether instance `inst` (or 0) has no argument for template parameter `param`: one of a template inside those it is an instance of.
+bool param_without_argument(Sema* s, u32 param, u32 inst);
 // At a template argument list's "<": the token after its last argument, or 0.
 u32 template_args_end(const Sema* s, u32 tok);
 // Whether a declaration is written with the specifier `kw` ("static", "constexpr", "mutable").

@@ -1,0 +1,85 @@
+name: Release
+
+# Publishes the package of main as a GitHub Release, the download docs/use-compiler-jcc.md points
+# to: once a day, and only when something in the package changed since the last release. To publish
+# one now, run this workflow by hand (docs/packaging.md#releases).
+#
+# The times are 11:23 PM and 12:23 AM Pacific in winter, an hour later in summer: projects that
+# update themselves at 2 AM Pacific get the day's release. GitHub sometimes starts a scheduled run
+# late or drops it, so the second time is a retry. It does nothing when the first one published.
+on:
+  schedule:
+    - cron: "23 7 * * *"
+    - cron: "23 8 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Is there a new package?
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          publish() { echo "$2"; echo "publish=$1" >> "$GITHUB_OUTPUT"; exit 0; }
+          # A lightweight tag's date is its commit's, so this is the newest commit of main released.
+          last="$(git tag --list 'jcc-*' --merged HEAD --sort=-creatordate | head -1)"
+          if [ -z "$last" ]; then publish true "There is no release yet."; fi
+          # The same list as "package" in ci.yml, without ci.yml.
+          if ! git diff --name-only "$last" HEAD | grep -E '^(src/|tools/package/|tools/bench/pgo|tools/engine/|tools/msbuild/|build\.py$|LICENSE\.md$|\.github/workflows/package\.yml$)'; then
+            publish false "Nothing in the package changed since $last."
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            published="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$last" --jq .published_at)"
+            if [ $(( $(date +%s) - $(date -d "$published" +%s) )) -lt 10800 ]; then
+              publish false "$last was published less than 3 hours ago."
+            fi
+          fi
+          publish true "The package changed since $last."
+
+  package:
+    name: Package
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    uses: ./.github/workflows/package.yml
+
+  publish:
+    name: Publish
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: JCC-Win64
+          path: dist
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          # First under its old tag name: updaters from before the rename look for the newest ucc-... tag.
+          # The jcc-... release comes last, because its tag is what marks this package as released.
+          # (After a run that failed between the two, the first one is there already.)
+          if ! gh api "repos/$GH_REPO/git/ref/tags/ucc-$VERSION" --silent 2>/dev/null; then
+            gh release create "ucc-$VERSION" dist/UnrealCompiler-Win64.zip --latest=false --target "$GITHUB_SHA" --title "UnrealCompiler ucc-$VERSION" \
+              --notes "The package of jcc-$VERSION under its old names, for engines that build with Compiler=Ucc. See docs/packaging.md, 'The old names'."
+          fi
+          gh release create "jcc-$VERSION" dist/JCC-Win64.zip dist/UnrealCompiler-Win64.zip --latest --target "$GITHUB_SHA" --title "JCC jcc-$VERSION" \
+            --notes "JCC package jcc-$VERSION for Unreal Engine 5.8 on Win64, with LLVM 20.1.8. Unzip into <project>\\ThirdParty, then follow docs/use-compiler-jcc.md. UnrealCompiler-Win64.zip is the same package under its old names, for engines that build with Compiler=Ucc."

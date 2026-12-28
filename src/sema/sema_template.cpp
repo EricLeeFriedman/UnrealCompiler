@@ -6145,6 +6145,14 @@ bool class_template_member_redefined(Sema* s, u32 a, u32 b) {
     return certainly_written_alike(s, a, b, of[0], of[1]);
 }
 
+// Whether a definition outside a class template, "template <class T> void A<T>::f() {}", is of the template's own member, with no
+// condition of its own.
+bool defines_primary_member(Sema* s, u32 decl) {
+    u32 first = 0;
+    u32 end = 0;
+    return qualifier_args(s, decl, &first, &end) && qualifier_is_primary(s, decl) && leading_requires(s, decl) == 0 && trailing_requires(s, decl) == 0;
+}
+
 // Whether two function templates are the same one declared twice, so that defining both is a
 // redefinition: function_template_again, and the parameter and return types are the same with
 // the template parameters in the same places (not "f(T, U)" and "f(U, T)"). Only the plain
@@ -9361,7 +9369,7 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
                 // (Functions of several types by one name: kept, for the parameter given them.)
                 const u32* named = s->p->targ_nodes.find(first);
                 TArg set = {};
-                if (named != nullptr && *named != 0 && overloads_arg(s, *named, env, &set)) one = set;
+                if (named != nullptr && *named != 0 && overloads_arg(s, *named, env, one.kind == ArgKind::Value, &set)) one = set;
             }
             if (one.kind == ArgKind::Dependent && out->count > first_out && out->data[out->count - 1].kind == ArgKind::Type) {
                 // ("template <typename T, T> struct Helper;" given "Helper<void (C::*)(int), &C::f>":
@@ -10971,6 +10979,177 @@ void check_instantiation_defined(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InstantiationUndefined);
 }
 
+// An explicit specialization or instantiation of a template by its name alone, "template<> struct A<int>" or
+// "template void f(int);", in a namespace that is not the template's: an error. (Other specializations of classes elsewhere are a warning of MSVC's mode.)
+void check_specialized_where_declared(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!(d.flags & kDeclSpecialization) || d.scope == 0 || d.tok == 0 || d.name == 0 || p->scopes.data[d.scope].kind != ScopeKind::Namespace) return;
+    const bool qualified = tok_is(s, d.tok - 1, Tok::ColonColon);
+    const bool instantiation = (d.reserved & kClassInstantiation) != 0;
+    // (The namespaces an inline one's names are declared in too.)
+    const auto seen_from = [p](u32 scope, u32 outer) {
+        for (u32 steps = 0; scope != 0 && steps < 64; ++steps) {
+            if (scope == outer) return true;
+            const Scope& at = p->scopes.data[scope];
+            if (!(at.owner != 0 && (p->decls.data[at.owner].flags & kDeclInline))) return false;
+            scope = at.parent;
+        }
+        return false;
+    };
+    if (d.kind == DeclKind::Function) {
+        // (Its template is one of the functions of the name declared here, or in an inline namespace here.)
+        if (qualified || d.name >= kNameSpecial) return;
+        u32 homes[16] = {};
+        const u32 home_count = with_inline_namespaces(p, d.scope, homes, 16);
+        for (u32 i = 0; i < home_count; ++i) {
+            const u32* latest = p->names.find((u64{homes[i]} << 32) | d.name);
+            for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+                if (p->decls.data[x].kind == DeclKind::FunctionTemplate) return;
+            }
+        }
+        // (Rare: a template that is elsewhere, or no function template at all.)
+        const u32 count = p->decls.count;
+        bool templates = false;
+        for (u32 x = 1; x < count && x < decl; ++x) {
+            const Decl& e = p->decls.data[x];
+            if (e.name != d.name || e.kind != DeclKind::FunctionTemplate) continue;
+            if (seen_from(e.scope, d.scope)) return;
+            templates = true;
+        }
+        if (templates) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializedElsewhere);
+        return;
+    }
+    if (d.kind != DeclKind::Class && d.kind != DeclKind::ClassTemplate) return;
+    if (d.target == 0 || p->decls.data[d.target].kind != DeclKind::ClassTemplate) return;
+    const u32 home = p->decls.data[d.target].scope;
+    if (p->scopes.data[home].kind != ScopeKind::Namespace) return;
+    // (A specialization of a template of a named namespace is taken anywhere, a Microsoft extension: only a global one's is not.)
+    // (A qualified instantiation from elsewhere is not told: its scope here is the template's.)
+    if (qualified || (!instantiation && p->scopes.data[home].parent != 0)) return;
+    if (!seen_from(home, d.scope)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializedElsewhere);
+    }
+}
+
+// The template headers written before the declaration whose name is at `name`: how many, the parameters of the first, and
+// whether an empty "template<>" comes after one with parameters.
+struct Headers {
+    u32 count;
+    u32 first_params;
+    bool empty_after;
+};
+
+static Headers headers_before(Sema* s, u32 name) {
+    u32 start = name;
+    for (u32 walked = 0; start > 1 && walked < 512; --start, ++walked) {
+        if (tok_is(s, start - 1, Tok::Semi) || tok_is(s, start - 1, Tok::LBrace) || tok_is(s, start - 1, Tok::RBrace)) break;
+    }
+    Headers out = {};
+    bool parameters = false;
+    for (u32 tok = start; tok + 2 < name && kw_at(s, tok) == Kw::template_ && tok_is(s, tok + 1, Tok::Less);) {
+        u32 after = 0;
+        for (u32 at = tok + 1, depth = 0; at < name && after == 0; ++at) {
+            if (tok_is(s, at, Tok::LParen)) at = skip_group(s, at, name) - 1;
+            else if (tok_is(s, at, Tok::Less)) ++depth;
+            else if (tok_is(s, at, Tok::Greater) && --depth == 0) after = at + 1;
+            else if (tok_is(s, at, Tok::GreaterGreater) && (depth -= 2) == 0) after = at + 1;
+        }
+        if (after == 0) break;
+        const bool empty = after == tok + 3;
+        if (out.count == 0 && !empty) {
+            out.first_params = 1;
+            u32 depth = 0;
+            for (u32 at = tok + 2; at + 1 < after; ++at) {
+                if (tok_is(s, at, Tok::Less)) ++depth;
+                else if (tok_is(s, at, Tok::Greater) && depth != 0) --depth;
+                else if (tok_is(s, at, Tok::GreaterGreater) && depth > 1) depth -= 2;
+                else if (tok_is(s, at, Tok::LParen)) at = skip_group(s, at, after) - 1;
+                else if (depth == 0 && tok_is(s, at, Tok::Comma)) ++out.first_params;
+            }
+        }
+        out.empty_after = out.empty_after || (empty && parameters);
+        parameters = parameters || !empty;
+        ++out.count;
+        tok = after;
+    }
+    return out;
+}
+
+// "template <class T> struct A<T*> {}; template <class U> struct A<U*> {};": a partial specialization defined twice.
+static void check_partial_defined_again(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!(d.flags & kDeclDefinition) || d.target == 0 || !tok_is(s, d.tok + 1, Tok::Less) || leading_requires(s, decl) != 0) return;
+    const u32 end = skip_template_args(s, d.tok + 1);
+    const u32 home = template_home_scope(p, decl);
+    Deduction mine = {};
+    Deduction theirs = {};
+    deduction_begin(s, &mine, decl);
+    if (end <= d.tok + 3 || mine.count == 0 || p->scopes.data[home].kind != ScopeKind::Namespace) return;
+    // (Of "class" parameters alone: the types of others tell specializations apart.)
+    const auto plain = [&](u32 param) { return p->decls.data[param].kind == DeclKind::TemplateTypeParam && param_constraint_word(s, param) == 0; };
+    for (u32 i = 0; i < mine.count; ++i) {
+        if (!plain(mine.params[i])) return;
+    }
+    // (Filed with the explicit specializations of its template, which have no parameters of their own.)
+    const u32* last = s->spec_last.find(d.target);
+    const u32 first = last != nullptr ? *last : 0;
+    s->spec_last.put(d.target, decl);
+    if (first != 0) s->spec_prev.put(decl, first);
+    for (u32 x = first, steps = 0; x != 0 && steps < 256; ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (template_home_scope(p, x) == home && tok_is(s, o.tok + 1, Tok::Less) && leading_requires(s, x) == 0) {
+            deduction_begin(s, &theirs, x);
+            bool same = theirs.count == mine.count;
+            for (u32 i = 0; i < theirs.count && same; ++i) {
+                same = plain(theirs.params[i]);
+                // (One name at two places: "template <class T, class U> struct A<T*, U>" and "template <class U, class T> struct A<T*, U>" are two.)
+                for (u32 k = 0; k < mine.count && same; ++k) same = k == i || p->decls.data[mine.params[k]].name != p->decls.data[theirs.params[i]].name || p->decls.data[mine.params[k]].name == 0;
+            }
+            if (same && clauses_alike(s, d.tok + 2, end - 1, mine, o.tok + 2, skip_template_args(s, o.tok + 1) - 1, theirs)) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
+                return;
+            }
+        }
+        const u32* prev = s->spec_prev.find(x);
+        x = prev != nullptr ? *prev : 0;
+    }
+}
+
+// "template<> void A<int>::f() {}" where "A<int>" is a class the program wrote out, whose members are no specializations;
+// "template<class T> template<> void A<T>::f()", nothing specialized inside what is not; and a member of a partial
+// specialization defined under another number of parameters than it has.
+static void check_member_headers(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Function && d.kind != DeclKind::Var) || d.tok < 4 || !tok_is(s, d.tok - 1, Tok::ColonColon)) return;
+    const Headers h = headers_before(s, d.tok);
+    if (h.empty_after) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberTemplateHeaders);
+    const Scope& home = p->scopes.data[d.scope];
+    if (home.kind != ScopeKind::Class || home.owner == 0 || h.count != 1) return;
+    const Decl& owner = p->decls.data[home.owner];
+    if (owner.kind != DeclKind::Class) return;
+    if (h.first_params == 0) {
+        // ("template<> struct A<int> { void f(); };" is written out: "void A<int>::f() {}" defines its member. But a member
+        // template of it has specializations: "template<> void A<int>::g<char>() {}".)
+        if (tok_is(s, d.tok + 1, Tok::Less)) return;
+        for (u32 x = owner.first_child; x != 0; x = p->decls.data[x].next) {
+            const Decl& e = p->decls.data[x];
+            if (e.name == d.name && (e.kind == DeclKind::FunctionTemplate || e.kind == DeclKind::VarTemplate)) return;
+        }
+        if ((owner.flags & kDeclSpecialization) && !(owner.reserved & kClassInstantiation) && headers_before(s, owner.tok).first_params == 0 &&
+            headers_before(s, owner.tok).count == 1) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberTemplateHeaders);
+        }
+        return;
+    }
+    if (owner.flags & kDeclSpecialization) {
+        const Headers theirs = headers_before(s, owner.tok);
+        if (theirs.count == 1 && theirs.first_params != 0 && theirs.first_params != h.first_params) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberTemplateHeaders);
+    }
+}
+
 }  // namespace
 
 void check_template_declaration(Sema* s, u32 decl) {
@@ -10979,6 +11158,8 @@ void check_template_declaration(Sema* s, u32 decl) {
     if (p->lang_c || d.scope == 0 || (d.flags & (kDeclHidden | kDeclLambda)) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
     if (d.kind == DeclKind::Function) check_defaulted_operator(s, decl);
     if (d.flags & kDeclFriend) return;
+    check_specialized_where_declared(s, decl);
+    check_member_headers(s, decl);
     const Scope& home = p->scopes.data[d.scope];
     const u32 owner = home.kind == ScopeKind::Class ? home.owner : 0;
     // ("enum { e }; int e;": a member and an enumerator of one name.)
@@ -11025,6 +11206,7 @@ void check_template_declaration(Sema* s, u32 decl) {
         }
         check_partial_parameters(s, decl);
         check_partial_arguments(s, decl);
+        check_partial_defined_again(s, decl);
         return;
     }
     if (d.kind == DeclKind::Concept) {

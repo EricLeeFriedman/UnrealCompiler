@@ -59,6 +59,21 @@ memory_tagging modules nullability nullability_on_arrays objc_arc overloadable_u
 pragma_clang_attribute_namespaces ptrauth_intrinsics statement_attributes_with_gnu_syntax swiftcc thread_sanitizer tls
 undefined_behavior_sanitizer underlying_type
 """.split()
+# Answers for what we implement or may safely pass over, where the clang asked says 0 or is not asked (a compile of the engine asks
+# none of these): clang 20.1.8's answers for the same target.
+IMPLEMENTED = {
+    "__has_attribute": {n: 1 for n in "__const counted_by dllexport error warning tls_model nonblocking no_sanitize_address no_sanitize_memory "
+                        "no_sanitize_thread lockable scoped_lockable exclusive_lock_function exclusive_trylock_function shared_lock_function "
+                        "shared_trylock_function unlock_function".split()},
+    "__has_builtin": {n: 1 for n in "__builtin_FILE_NAME __builtin_FUNCSIG __builtin_verbose_trap __builtin_ia32_emms "
+                      "__reference_converts_from_temporary".split()},
+    "__has_feature": {n: 1 for n in "attribute_availability_app_extension attribute_availability_in_templates attribute_availability_swift "
+                      "attribute_availability_with_message attribute_availability_with_replacement attribute_availability_with_strict "
+                      "attribute_availability_with_version_underscores attribute_deprecated_with_replacement attribute_unused_on_fields "
+                      "cxx_constexpr_string_builtins is_constructible nullability_on_classes".split()},
+    "__has_c_attribute": {"_Noreturn": 202202, "fallthrough": 201910, "gnu::transparent_union": 1, "maybe_unused": 202106, "nodiscard": 202003,
+                          "noreturn": 202202, "deprecated": 201904},
+}
 VALID_NAME = re.compile(r"^(\"-W[\w+=#.-]*\"|[A-Za-z_]\w*(::[A-Za-z_]\w*)?)$")
 SOURCE_EXTENSIONS = (".h", ".hpp", ".hxx", ".inl", ".inc", ".c", ".cc", ".cpp", ".cxx", ".def", "")
 
@@ -119,6 +134,7 @@ def main():
         for name in re.findall(r'\{"(__[a-z_0-9]+)", Trait::', f.read()):
             asked.add(("__has_builtin", name))
     asked.update((builtin, name) for builtin in ("__has_feature", "__has_extension") for name in FEATURES)
+    asked.update((builtin, name) for builtin, answers in IMPLEMENTED.items() for name in answers)
     asked = sorted((b, n) for b, n in asked if b in BUILTINS and well_formed(b, n))
 
     capture = json.load(open(os.path.join(args.quick_cache, "capture.json"), encoding="utf-8"))
@@ -141,6 +157,7 @@ def main():
     # Builtins we implement that the clang asked has not got yet (it is older): the answer a newer one gives.
     for name in ("__builtin_is_implicit_lifetime", "__builtin_is_virtual_base_of"):
         values[("__has_builtin", name)] = 1
+    values.update(((builtin, name), value) for builtin, answers in IMPLEMENTED.items() for name, value in answers.items())
     missing = [a for a in asked if a not in values]
     if missing:
         print(f"clang gave no number for {len(missing)} names, for example {missing[:5]}; they are left out")

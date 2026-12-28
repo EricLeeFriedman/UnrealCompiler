@@ -1,0 +1,21 @@
+// Each "__builtin_LINE()" is of the "#line" above it, not of the file's last: it is worked out after the whole file is read.
+#line 400
+int first() { return __builtin_LINE(); }
+#line 500
+int second(int at = __builtin_LINE()) { return at; }
+struct B {
+#line 600
+    int line = __builtin_LINE();
+#line 700
+    B() = default;
+};
+#line 800 "other.h"
+constexpr int third = __builtin_LINE();
+#line 900
+int run() {
+    B b;
+    int calls = second();
+    static_assert(third == 800);
+    static_assert(__alignof(int B::*) == 8 && alignof(int B::*) == 4);
+    return first() == 400 && calls == 902 && b.line == 700 && third == 800;
+}

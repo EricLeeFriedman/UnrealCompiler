@@ -339,6 +339,13 @@ struct OutsideName {
 };
 UC_ASSERT_PLAIN_DATA(OutsideName);
 
+// An unqualified name in an expression that lookup from `scope` found nothing for.
+struct UnfoundName {
+    u32 tok;
+    u32 scope;
+};
+UC_ASSERT_PLAIN_DATA(UnfoundName);
+
 struct ParseStats {
     u64 tokens;
     u64 declarations;
@@ -567,6 +574,7 @@ struct Parser {
     Array<u32> virtual_names;       // the names of functions written "virtual", each as often as it is
     Array<u32> typedefs;            // every declaration that is a Typedef or an AliasTemplate, in order
     Array<OutsideName> outside_names;
+    Array<UnfoundName> unfound_names;  // (not one that a base which depends on a template's parameters may have; may hold one twice)
     u32 lookup_unseen;              // the innermost class with kScopeUnseenMember the last unqualified lookup left without finding the name
     Array<u32> guesses;             // the first tokens a guess was made at, for looking into them
     // For semantic analysis:
@@ -647,6 +655,8 @@ struct Parser {
     u32 declares_nothing_count;
     u32 unqualified_friends[64];  // "friend class B;" of a B outside the innermost namespace: the names
     u32 unqualified_friend_count;
+    u32 reopened_inline_namespaces[64];  // "namespace N {}" of an N that is inline, written without "inline": the names
+    u32 reopened_inline_namespace_count;
     u32 exported_declarations[64];  // "extern template struct __declspec(dllexport) A<int>;": the "extern"s
     u32 exported_declaration_count;
     u32 has_reference_parameters;  // ... a template parameter that is a reference, "template <const int& R>"
@@ -737,6 +747,9 @@ void parse_token_use(Parser* p, u32 tok, Str* file, u32* line);
 // Where token `tok` is written; for one of a macro's expansion where the use of the macro ends, which is where __LINE__ and
 // __builtin_LINE() have it.
 u32 parse_token_use_end(const Parser* p, u32 tok);
+// Whether the name `at`, looked up again when the whole file is read, is declared nowhere it is looked for, or only further on in a
+// namespace; and is not maybe in a base that is not known.
+bool parse_name_still_unfound(Parser* p, const UnfoundName& at);
 // Whether the token of a macro's expansion is written among the arguments of the macro's use.
 bool parse_token_is_argument(const Parser* p, u32 tok);
 Str parse_token_use_file(const Parser* p, u32 tok, u32* near);

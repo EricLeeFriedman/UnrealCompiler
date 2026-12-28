@@ -558,6 +558,18 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             }
             if (decl != 0 && p->decls.data[decl].kind == DeclKind::UsingDecl && !at(p, Tok::ColonColon) && !(mode & (kNameDeclarator | kNameTag | kNameNamespace))) {
                 decl = hiding_value(p, decl);
+                // (Of a variable template, the template itself: only its specializations are used.)
+                u32 of = decl;
+                for (u32 through = 0; through < 32 && of != 0 && p->decls.data[of].kind == DeclKind::UsingDecl && p->scopes.data[p->decls.data[of].scope].kind != ScopeKind::Class; ++through) of = p->decls.data[of].target;
+                if (of != 0 && p->decls.data[of].kind == DeclKind::VarTemplate) decl = of;
+            }
+            if (decl != 0 && p->decls.data[decl].kind == DeclKind::Function && (p->decls.data[decl].flags & kDeclSpecialization) && !(mode & (kNameDeclarator | kNameTag | kNameNamespace))) {
+                // (A specialization is found by its template, "&N::f" after "template <> int f(short);": what else goes by the name.)
+                u32 general = p->decls.data[decl].prev_named;
+                for (u32 steps = 0; steps < 4096 && general != 0; general = p->decls.data[general].prev_named, ++steps) {
+                    if (p->decls.data[general].scope == p->decls.data[decl].scope && !(p->decls.data[general].flags & kDeclSpecialization)) break;
+                }
+                if (general != 0 && (p->decls.data[general].kind == DeclKind::Function || p->decls.data[general].kind == DeclKind::FunctionTemplate)) decl = general;
             }
             // Also while looking ahead: a reading that is kept with look_keep is not parsed again.
             p->tok_ref.data[out->name_tok] = decl;
@@ -1156,6 +1168,9 @@ bool parse_primary(Parser* p) {
                 return true;
             }
             u32 made = node_new(p, NodeKind::Name, n.name_tok);
+            if (n.decl == 0 && n.kind == NameKind::Unknown && n.name_tok == first && p->tentative == 0 && !p->lang_c && p->toks.data[first].kind == Tok::Identifier && p->toks.data[first].reserved == 0) {
+                p->unfound_names.push(UnfoundName{first, p->scope});
+            }
             if (made != 0) {
                 p->nodes.data[made].ref = n.decl;
                 p->nodes.data[made].extra = first;

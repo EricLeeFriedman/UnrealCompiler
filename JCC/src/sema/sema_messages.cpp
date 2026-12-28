@@ -520,6 +520,9 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::SignCompare: return str_lit("sign-compare");
         case DiagCode::FallsOffEnd: return str_lit("return-type");
         case DiagCode::AssignmentAsCondition: case DiagCode::ComparisonChain: case DiagCode::BitwiseBesideComparison: return str_lit("parentheses");
+        case DiagCode::UnqualifiedStdCast: return str_lit("unqualified-std-cast-call");
+        case DiagCode::SwitchMissesValue: case DiagCode::SwitchValueNotListed: return str_lit("switch");
+        case DiagCode::MissingOverride: return str_lit("inconsistent-missing-override");
         case DiagCode::DanglingElse: return str_lit("dangling-else");
         case DiagCode::ReorderCtor: return str_lit("reorder-ctor");
         case DiagCode::DeleteNonVirtualDtor: return str_lit("delete-non-abstract-non-virtual-dtor");

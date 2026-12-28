@@ -341,6 +341,17 @@ static void check_override_without_base(Sema* s, u32 fn, const DeclSyntax& x) {
     else s->virtual_asked.push(fn);
 }
 
+// Whether a member function of class `cls` is marked "override".
+static bool another_says_override(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind != DeclKind::Function) continue;
+        const DeclSyntax* x = syntax_or_null(s, child);
+        if (x != nullptr && (x->extra & kSyntaxOverride)) return true;
+    }
+    return false;
+}
+
 // "= 0", "override" and "final" are for a virtual function, one that says so or that overrides one.
 void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
     const Parser* p = s->p;
@@ -395,8 +406,13 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
                 (p->decls.data[mc.a].flags & kDeclDefinition) && !derives_from(s, mc, tc)) code = DiagCode::OverridesOtherReturn;
         }
     }
+    const bool overrides = overridden.count != 0 && !unknown;
     temp_end(temp);
-    if (code != DiagCode::None) sema_report(s, d.tok, DiagSeverity::Error, code);
+    if (code != DiagCode::None) return sema_report(s, d.tok, DiagSeverity::Error, code);
+    // (A destructor is under a warning of its own, which is off.)
+    if (overrides && (s->options.warnings_more & kMoreMissingOverride) && d.name != kNameDestructor && !(x.extra & (kSyntaxOverride | kSyntaxFinal)) && another_says_override(s, d.parent)) {
+        sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::MissingOverride);
+    }
 }
 
 // ---- members ----

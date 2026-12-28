@@ -1,0 +1,25 @@
+// A call that two templates take equally well is not possible in "requires", whatever types their value parameters have.
+template <int V> struct Int { };
+template <auto V> struct Auto { };
+template <auto... V> struct Autos { };
+template <class T, class I> T made(I) { return T(); }
+template <template <auto> class C, auto A> constexpr int f(C<A>) { return 1; }
+template <template <int...> class C, int... A> constexpr int f(const C<A...>&, int = 0) { return 2; }
+template <int A> constexpr int g(Int<A>) { return 1; }
+template <auto A> constexpr int g(const Int<A>&) { return 2; }
+template <template <auto> class C, auto A> constexpr int h(C<A>) { return 1; }
+template <template <auto> class C, auto A> constexpr int h(const C<A>&) { return 2; }
+template <template <int...> class C, int... A> constexpr int k(C<A...>) { return 1; }
+template <template <int> class C, int A> constexpr int k(const C<A>&, long = 0) { return 2; }
+template <template <auto...> class C, auto... A> constexpr int m(C<A...>) { return 1; }
+template <template <auto> class C, auto A> constexpr int m(C<A>) { return 2; }
+template <class T> int all(int i) {
+  int sum = 0;
+  if constexpr (requires { f(made<T>(i)); }) sum = sum * 5 + f(made<T>(i)); else sum = sum * 5 + 4;
+  if constexpr (requires { g(made<T>(i)); }) sum = sum * 5 + g(made<T>(i)); else sum = sum * 5 + 4;
+  if constexpr (requires { h(made<T>(i)); }) sum = sum * 5 + h(made<T>(i)); else sum = sum * 5 + 4;
+  if constexpr (requires { k(made<T>(i)); }) sum = sum * 5 + k(made<T>(i)); else sum = sum * 5 + 4;
+  if constexpr (requires { m(made<T>(i)); }) sum = sum * 5 + m(made<T>(i)); else sum = sum * 5 + 4;
+  return sum;
+}
+int run() { return all<Int<7>>(0) + all<Auto<7>>(0) * 7 + all<Autos<7>>(0) * 49 + all<Auto<'a'>>(0) * 343; }

@@ -42,6 +42,7 @@ linked and run: exit status 0 passes. Off Windows the module is retargeted to th
 `tools/ir/gen_ir_cases.py` does. The same program compiled by clang for the same target, with the
 same headers, linked and run the same way, is the reference: a test whose reference fails is not
 counted (a GCC extension clang rejects, such as nested functions, or a test that needs Linux).
+A torture test in `builtins/` is a program of three files (`x.c`, `x-lib.c` and `lib/main.c`).
 A torture test passes when it exits 0; a `SingleSource` program passes when its exit status and
 output are the reference's. The benchmarks are optimised (`-O2`), ours and the reference alike,
 so they finish in time. Folders for other targets (AArch64, PowerPC, ...) and Objective-C are
@@ -92,7 +93,7 @@ is then the suite `<suite>.backend-ours`, with a baseline of its own:
 each compiled by `jcc-frontend --check` against libc++'s headers (`tests/conformance/libcxx` holds the
 `__config_site` and assertion handler cmake would write): it passes when we report no error. The test's
 `REQUIRES`, `UNSUPPORTED` and `ADDITIONAL_COMPILE_FLAGS` lines pick the newest standard it allows (one needing
-a feature the runner does not model is not counted; the experimental library is on, as libc++'s lit configuration has it). The machine is read as Linux, with its C library's
+a feature the runner does not model is not counted; locales and `long_tests` are taken as there, as a test is only compiled; the experimental library is on, as libc++'s lit configuration has it). The machine is read as Linux, with its C library's
 headers and clang's own, because libc++ is the library for that target. The data model and the ABI stay Windows's
 (a long of 4 bytes), and 82 tests that cannot hold with those headers (clang refuses them at the same lines) are not
 counted: `LIBCXX_NOT_COUNTED_LIKE` in `conformance.py` says why for each. Not run: the `.verify.cpp`,
@@ -110,9 +111,10 @@ tests (the torture folder included): compiled by `jcc-frontend --ir`, linked and
 `gxx-accept` takes the compile tests with no `dg-error` line, as valid code: no error from `--ir` or `--check`, and
 every function generated. A test that names no `-std` is compiled as C++17, or as C++20, C++23 or C++26 in the
 `cpp2a`, `cpp23` and `cpp26` folders, as GCC's own runner does. clang compiles each test first, for the same target and the small sysroot: one it
-rejects or fails to run (a GNU-only extension, a C++ library header the sysroot lacks) is not counted. Also not
-counted: a test with a target selector, an option other than `-std`, `-O`, `-g` and warning flags, a second
-source file, or a check of the assembly, and the folders for sanitizers, OpenMP, plugins and modules.
+rejects or fails to run (a GNU-only extension, a C++ library header the sysroot's `include` and `include_cxx` lack) is not counted. Not
+looked at: a test's other options, its conditions on the target and its checks of the assembly (both compilers
+go without them, and clang says whether what is left is a program). Not counted: a test with a second source file, and
+the folders for sanitizers, OpenMP, plugins and modules.
 
 **Valid code** (`clang-accept`). clang's tests that say `expected-no-diagnostics`, each RUN line
 as a job with `--ir`: no error, and every function generated. A run whose own `#if` blocks expect
@@ -145,19 +147,19 @@ For the code on `main` on 2026-12-28 (MSVC STL and `SingleSource` C++ from CI's 
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
-| GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,441 | 1,441 | 100% |
+| GCC torture (`gcc.c-torture/execute`) | 1,626 | 1,485 | 1,463 | 98.5% |
 | llvm-test-suite `SingleSource`, C | 391 | 238 | 238 | 100% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
 | llvm-test-suite `MultiSource`, C | 154 | 132 | 132 | 100% |
 | llvm-test-suite `MultiSource`, C++ | 25 | 22 | 22 | 100% |
-| MSVC STL `tests/std` (Windows) | 822 | 801 | 795 | 99.3% |
-| clang `-verify`, C and C++ | 4,963 | 3,498 | 970 | 27.7% |
+| MSVC STL `tests/std` (Windows) | 822 | 802 | 796 | 99.3% |
+| clang `-verify`, C and C++ | 4,963 | 3,498 | 980 | 28.0% |
 | clang, valid code compiled (`clang-accept`) | 4,963 | 567 | 566 | 99.8% |
-| clang, more valid code checked (`clang-valid`) | 8,985 | 2,096 | 2,096 | 100% |
+| clang, more valid code checked (`clang-valid`) | 8,985 | 2,095 | 2,095 | 100% |
 | lldb, compiler-rt and libc++abi test programs (`programs`) | 3,506 | 1,949 | 1,949 | 100% |
-| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,557 | 7,557 | 100% |
-| GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 417 | 417 | 100% |
-| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 5,439 | 5,439 | 100% |
+| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,759 | 7,759 | 100% |
+| GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 587 | 563 | 95.9% |
+| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 7,052 | 6,993 | 99.2% |
 
 A percentage is of the counted tests only. **Tests** is what the suite's folders hold that the runner looks at
 (`libcxx` looks only at `.pass.cpp` files).
@@ -175,34 +177,33 @@ which `conformance.py` prints after a run, with the most common reasons in each:
 
 | Suite | Left out | Not for JCC | Reference fails too | Another suite's | Runner cannot yet |
 |---|---|---|---|---|---|
-| GCC torture | 267 | 0 | 57 | 0 | 210 |
+| GCC torture | 141 | 0 | 63 | 0 | 78 |
 | `SingleSource`, C | 153 | 0 | 38 | 0 | 115 |
+| `SingleSource`, C++ (Windows) | 21 | 0 | 17 | 0 | 4 |
+| MSVC STL (Windows) | 20 | 0 | 5 | 0 | 15 |
 | `MultiSource`, C | 22 | 0 | 7 | 0 | 15 |
 | `MultiSource`, C++ | 3 | 0 | 3 | 0 | 0 |
 | clang `-verify` | 1,465 | 491 | 6 | 967 | 1 |
 | `clang-accept` | 4,396 | 103 | 10 | 4,276 | 7 |
-| `clang-valid` | 6,889 | 4,315 | 7 | 1,301 | 1,266 |
+| `clang-valid` | 6,890 | 4,315 | 8 | 1,301 | 1,266 |
 | `programs` | 1,557 | 612 | 209 | 0 | 736 |
-| `libcxx` | 582 | 164 | 84 | 0 | 334 |
-| `gxx-run` | 908 | 42 | 78 | 0 | 788 |
-| `gxx-accept` | 6,529 | 95 | 407 | 0 | 6,027 |
+| `libcxx` | 380 | 165 | 91 | 0 | 124 |
+| `gxx-run` | 738 | 7 | 338 | 0 | 393 |
+| `gxx-accept` | 4,916 | 5 | 768 | 0 | 4,143 |
 
 "Another suite's" does not mean that some suite counts the test: clang's three suites look at 13,443 files between
 them, and at least one of the three counts 5,596.
 
 The largest of the runner's gaps:
 
-- **Errors in GCC's tests** (3,427 in `gxx-accept`): no suite checks what `g++.dg` expects to be an error.
-- **Options and target selectors** (about 1,900 in `gxx-accept` and `gxx-run`): the runner leaves out a test whose
-  `dg-options` or `target` condition it does not read, or that also checks the assembly.
-- **Headers** (about 1,000 across the suites): the C and C++ library headers in `sysroot` are few.
+- **Errors in GCC's tests** (4,010 in `gxx-accept`): no suite checks what `g++.dg` expects to be an error.
 - **Other ways to run clang** (1,266 in `clang-valid`): RUN lines that use `%clang` and not `%clang_cc1`, or that
   dump, instrument or analyze the code they compile.
-- **Linking and running** (about 400 in the torture tests and `gxx-run`): programs that need the Windows C++ runtime, that
-  take more than one file, or that read variable arguments as Windows lays them out. CI runs these suites on Linux.
-- **libc++'s conditions** (334): a `REQUIRES` the runner does not know, such as a locale or `long_tests`, though the
-  test is only compiled.
+- **Headers** (about 600): the C and C++ library headers in `sysroot` are few.
+- **Linking and running** (about 350 in the torture tests and `gxx-run`): programs that need the Windows C++ runtime,
+  or that read variable arguments as Windows lays them out. CI runs these suites on Linux.
 - **Sanitizer and unit tests** of the LLVM projects (448 in `programs`).
+- **libc++'s conditions** (124): a `REQUIRES` the runner does not know.
 
 Two STL tests compile but are left out of the baseline because their results vary from run to run.
 GH_002431 passes only some of the time. GH_005315_destructor_tombstones runs 2 of its 23 death tests, picked

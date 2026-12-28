@@ -538,7 +538,7 @@ def multi_source_run_options(folder_path):
 def link_many_and_run(clang, folder, modules, exe, arguments, stdin, level="-O0"):
     """(status, exit status and output) of the program the modules (.ll files) make, run in `folder`."""
     if os.name == "nt":
-        rc, out = sh([clang, "-w", level, *modules, "-o", exe + ".exe", "-lm"], folder)
+        rc, out = sh([clang, "-w", level, *modules, "-o", exe + ".exe", *WINDOWS_LINK], folder)
     else:
         hosted = []
         for module in modules:

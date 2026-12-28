@@ -10229,6 +10229,7 @@ Expr builtin_call(Sema* s, u32 tok) {
 // and the comparisons, whose answer is a vector of all-ones and zero elements of that type.
 // "__builtin_shufflevector(a, b, i...)" gives as many of a's elements as there are indices.
 QualType node_type(Typer* t, u32 type_node);
+static void report_trait_of_incomplete(Typer* t, const Node& n);
 
 // The compiler's own atomic operations on what a pointer points to, a whole number or a
 // pointer: "__atomic_fetch_add(p, v, order)" and its kind and "__atomic_exchange_n" give what
@@ -20786,6 +20787,24 @@ QualType node_type(Typer* t, u32 type_node) {
     return type;
 }
 
+// "__is_constructible(I)" of a class that is only declared: these ask what the class holds, so it must be defined.
+static void report_trait_of_incomplete(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (p->lang_c || t->in_template || !typed_for_code(t) || n.first == 0 || p->nodes.data[n.first].kind != NodeKind::Type || tok_at(s, n.tok).kind != Tok::Identifier) return;
+    const Str name = ident_text(s, tok_at(s, n.tok).ident);
+    const Str traits[] = {str_lit("__is_constructible"), str_lit("__is_trivially_constructible"), str_lit("__is_nothrow_constructible"), str_lit("__is_trivially_copyable"),
+                          str_lit("__is_trivially_destructible"), str_lit("__is_destructible"), str_lit("__is_nothrow_destructible"), str_lit("__is_assignable"),
+                          str_lit("__is_pod"), str_lit("__is_trivial"), str_lit("__is_empty"), str_lit("__is_polymorphic"),
+                          str_lit("__is_abstract"), str_lit("__is_aggregate"), str_lit("__is_final"), str_lit("__has_virtual_destructor"),
+                          str_lit("__is_standard_layout"), str_lit("__is_literal_type"), str_lit("__has_unique_object_representations")};
+    bool asks = false;
+    for (const Str& one : traits) asks = asks || str_eq(name, one);
+    if (!asks) return;
+    const QualType type = node_type(t, n.first);
+    if (type != 0 && !is_unresolved(s, type) && never_defined_class(s, type)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteTrait);
+}
+
 // Whether `arg`, the first argument "T(...)" or "T{...}" is written with, is the braces themselves, "T{a, b}", and not a list among
 // the arguments in parentheses, "T({a, b})".
 static bool whole_list(Sema* s, u32 arg) {
@@ -22726,7 +22745,9 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::Noexcept:
         case NodeKind::Requires:  // (a requires-expression, "requires(T& t) { t.fetch_add(p); }")
             return prvalue(type_builtin(s, Builtin::Bool));
-        case NodeKind::TypeTrait: return prvalue(type_builtin(s, trait_is_a_number(s, n.tok) ? Builtin::ULongLong : Builtin::Bool));
+        case NodeKind::TypeTrait:
+            report_trait_of_incomplete(t, n);
+            return prvalue(type_builtin(s, trait_is_a_number(s, n.tok) ? Builtin::ULongLong : Builtin::Bool));
         case NodeKind::Throw:
         case NodeKind::Delete: {
             if (n.first != 0 && typed_for_code(t) && t->lambda_count == 0) {
@@ -38226,15 +38247,37 @@ static void check_using_of_private(Sema* s, u32 decl) {
 
 // "using N::name;" where N is a namespace and the parser found no declaration of that name in it:
 // an error. Only a plain qualifier of identifiers, outside templates.
+// Of a "using ::name;": an error if nothing but such declarations has the name anywhere in the file. (A name of the compiler's own, and
+// "size_t", which clang declares by itself for MSVC, are left alone.)
+static void report_no_global_name(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const Str name = ident_text(s, tok_at(s, d.tok).ident);
+    if (name.len == 0 || name.data[0] == '_' || str_eq(name, str_lit("size_t"))) return;
+    u32 global = d.scope;
+    for (u32 steps = 0; p->scopes.data[global].parent != 0 && steps < 256; ++steps) global = p->scopes.data[global].parent;
+    const u32* latest = p->names.find((u64{global} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].kind != DeclKind::UsingDecl) return;
+    }
+    // (One of an inline namespace, or that a using-directive brings: looked for where the name is not found, which is rare.)
+    for (u32 x = 1; x < p->decls.count; ++x) {
+        if (p->decls.data[x].name == d.name && p->decls.data[x].kind != DeclKind::UsingDecl) return;
+    }
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMember);
+}
+
 static void check_using_declaration(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::UsingDecl || d.target != 0 || d.name == 0 || d.name >= kNameSpecial || p->lang_c) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclInheriting)) || (p->scopes.data[d.scope].flags & kScopeTemplated) || p->scopes.data[d.scope].kind == ScopeKind::TemplateParams) return;
     const PpToken& word = tok_at(s, d.tok);
-    if (word.kind != Tok::Identifier || word.reserved != 0 || d.tok < 3 || !tok_is(s, d.tok - 1, Tok::ColonColon) || tok_is(s, d.tok + 1, Tok::Less)) return;
+    if (word.kind != Tok::Identifier || word.reserved != 0 || d.tok < 2 || !tok_is(s, d.tok - 1, Tok::ColonColon) || tok_is(s, d.tok + 1, Tok::Less)) return;
     // ("using Base::Base;" inherits constructors, whatever Base is an alias of.)
     if (tok_at(s, d.tok - 2).kind == Tok::Identifier && tok_at(s, d.tok - 2).ident == word.ident) return;
+    // "using ::gets;" where nothing is called that.
+    if (kw_at(s, d.tok - 2) == Kw::using_) return report_no_global_name(s, decl);
     u32 first = d.tok - 1;
     for (u32 steps = 0; steps < 16 && first >= 2 && tok_at(s, first - 1).kind == Tok::Identifier; ++steps) {
         first -= 1;

@@ -181,12 +181,27 @@ void prepare_define(PpToken* tokens, Directive* directive) {
     }
     directive->param_count = static_cast<u16>(param_count);
     directive->body_tok = at;
+    for (u32 a = 1; a < param_count; ++a) {
+        for (u32 b = 0; b < a; ++b) {
+            if (params[a] == params[b]) directive->flags |= kDirBad;
+        }
+    }
+    // "##" joins two tokens, so the body neither starts nor ends with it.
+    if (at < end && (tokens[at].kind == Tok::HashHash || tokens[end - 1].kind == Tok::HashHash)) directive->flags |= kDirBad;
 
     for (u32 i = at; i < end; ++i) {
         PpToken& token = tokens[i];
         if (token.kind == Tok::HashHash) {
             token.kind = Tok::PasteOp;
             directive->flags |= kDirHasPaste;
+        } else if (token.kind == Tok::Hash && (directive->flags & kDirFunctionLike)) {
+            // "#" makes a string of a parameter. (MSVC's "#@" is a token of its own.)
+            bool of_parameter = false;
+            if (i + 1 < end && tokens[i + 1].kind == Tok::Identifier) {
+                of_parameter = tokens[i + 1].ident == kPpName_va_opt && (directive->flags & kDirVariadic);
+                for (u32 p = 0; p < param_count; ++p) of_parameter = of_parameter || params[p] == tokens[i + 1].ident;
+            }
+            if (!of_parameter) directive->flags |= kDirBad;
         } else if (token.kind == Tok::Identifier && (directive->flags & kDirFunctionLike)) {
             if (token.ident == kPpName_va_opt && (directive->flags & kDirVariadic)) {
                 token.kind = Tok::VaOpt;
@@ -280,6 +295,8 @@ void make_directives(PpSession* session, Arena* tables, PpFile* file) {
             case Dir::Elifndef:
             case Dir::Else:
                 if (depth != 0 && depth <= kMaxNesting) {
+                    const Directive& before = directives[open[depth - 1]];
+                    if (before.kind == Dir::Else || (before.flags & kDirAfterElse)) d->flags |= kDirAfterElse;
                     directives[open[depth - 1]].next_branch = index;
                     open[depth - 1] = index;
                 } else {

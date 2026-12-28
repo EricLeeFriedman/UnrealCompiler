@@ -40,8 +40,9 @@ def main():
                 return f"CLANG REJECTS {name}\n" + "\n".join([l for l in r.stderr.splitlines() if "error" in l][:3])
         predefines = SYSROOT / ("predefines_c.h" if is_c else "predefines_cxx.h")
         job, jobs = source.with_suffix(".job"), source.with_suffix(".jobs")
-        job.write_text(f"cwd {source.parent}\nmain {source}\nS {SYSROOT / 'include'}\npredefines {predefines}\nlang {'c' if is_c else 'c++'}\n")
-        jobs.write_text(f"{job}\t{source.with_suffix('')}\n")
+        job.write_text(f"cwd {source.parent}\nmain {source}\nS {SYSROOT / 'include'}\npredefines {predefines}\nlang {'c' if is_c else 'c++'}\n",
+                       encoding="utf-8", newline="\n")
+        jobs.write_text(f"{job}\t{source.with_suffix('')}\n", encoding="utf-8", newline="\n")
         r = subprocess.run([frontend, "--jobs", str(jobs), "--check"], capture_output=True, text=True, errors="replace")
         errors = re.findall(r"^  error .*", r.stdout + r.stderr, re.M)
         if errors:
@@ -57,7 +58,7 @@ def main():
                 name, body = part.split("\n", 1)
                 is_c = name.startswith("c ")
                 source = Path(tmp) / f"{file.stem}_{i:03}.{'c' if is_c else 'cpp'}"
-                source.write_text(body, encoding="utf-8")
+                source.write_text(body, encoding="utf-8", newline="\n")
                 programs.append((f"{file.stem}: {name}", source, is_c))
         with ThreadPoolExecutor(os.cpu_count()) as pool:
             wrong = [w for w in pool.map(check, programs) if w]

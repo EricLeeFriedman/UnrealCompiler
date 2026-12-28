@@ -6415,6 +6415,11 @@ static bool surely_tied(Sema* s, const Candidate& a, const Candidate& b) {
     return compare_candidates(s, a, b) == 0 && ((given(a) && given(b)) || templates_tied(s, a, b) || functions_tied(s, a, b) || function_and_maker_tied(s, a, b) || better_crosswise(s, a, b));
 }
 
+// Whether two candidates are one function, found twice: by its name through "using ::operator==;" and among the arguments' namespaces.
+static bool found_twice(const Candidate& a, const Candidate& b) {
+    return a.decl == b.decl && a.inst == b.inst && a.reversed == b.reversed && a.implicit == b.implicit && (a.implicit == kImplicitNone || a.result == b.result);
+}
+
 OverloadResult choose(Set* set) {
     Sema* s = set->s;
     OverloadResult out = {};
@@ -6459,7 +6464,7 @@ OverloadResult choose(Set* set) {
             const Candidate& other = set->list.data[k];
             if (k == i || other.state != kViable) continue;
             // (Two assignments that are given, of the class and of a base, are told apart by what they return.)
-            if (other.decl == c.decl && other.inst == c.inst && other.reversed == c.reversed && other.implicit == c.implicit && (c.implicit == kImplicitNone || other.result == c.result)) continue;
+            if (found_twice(c, other)) continue;
             // A function declared twice (found once by its name and once among the arguments'
             // namespaces, where a later declaration is seen too): one function.
             // (Two conversion functions, surrogate call functions, are two whatever their types say.)
@@ -7727,11 +7732,12 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
     }
     if (fits == 1 && set.list.count == 0) fits = 0;
     if (fits == 1) {
+        const auto same_function = [](const Candidate& a, const Candidate& b) { return !a.built_in && a.decl != 0 && found_twice(a, b); };
         const Candidate* best = nullptr;
         bool known = true;
         for (const Candidate& c : set.list) {
             bool wins = true;
-            for (const Candidate& other : set.list) wins = wins && (&c == &other || compare_candidates(s, c, other) < 0);
+            for (const Candidate& other : set.list) wins = wins && (&c == &other || same_function(c, other) || compare_candidates(s, c, other) < 0);
             if (wins) best = &c;
         }
         // (None that is best: known where each is worse than another or no better than it.)
@@ -7740,7 +7746,7 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
             bool passed = false;
             for (u32 k = 0; k < set.list.count && !passed; ++k) {
                 const Candidate& other = set.list.data[k];
-                passed = i != k && (compare_candidates(s, c, other) > 0 || better_for_each_operand(c, other) || surely_tied(s, c, other));
+                passed = i != k && !same_function(c, other) && (compare_candidates(s, c, other) > 0 || better_for_each_operand(c, other) || surely_tied(s, c, other));
             }
             if (!passed) known = false;
         }

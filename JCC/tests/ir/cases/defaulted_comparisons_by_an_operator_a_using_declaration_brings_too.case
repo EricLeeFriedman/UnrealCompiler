@@ -1,0 +1,41 @@
+// defaulted_comparisons_by_an_operator_a_using_declaration_brings_too: "using ::operator==;" in a namespace, whose classes compare members
+// of the global namespace: each member by the operator, found twice.
+struct Guid {
+    unsigned a;
+    friend bool operator==(const Guid& x, const Guid& y) { return x.a == y.a; }
+};
+struct Other {
+    int b;
+};
+bool operator==(const Other& x, const Other& y) { return x.b == y.b; }
+template <class T> struct Many {
+    T t;
+};
+template <class T> bool operator==(const Many<T>& a, const Many<T>& b) { return a.t == b.t; }
+namespace N {
+using ::operator==;
+struct Friend {
+    Guid g;
+    Other o;
+    Many<Guid> m;
+    friend bool operator==(const Friend&, const Friend&) = default;
+};
+struct Member {
+    Guid g;
+    Many<int> m;
+    bool operator==(const Member&) const = default;
+};
+}
+int run() {
+    N::Friend a = {{1}, {2}, {{3}}};
+    N::Friend b = a;
+    int result = a == b ? 1 : 0;
+    b.m.t.a = 4;
+    result += a != b ? 2 : 0;
+    N::Member c = {{1}, {2}};
+    N::Member d = c;
+    result += c == d ? 4 : 0;
+    d.g.a = 5;
+    result += c != d ? 8 : 0;
+    return result;
+}

@@ -17438,10 +17438,10 @@ bool reads_runtime_object(Sema* s, u32 node, Env env, u32 depth) {
         return variable != 0 && holds_no_constants(s, variable, env) && number(node);
     }
     if (n.kind == NodeKind::Name) {
-        // (A pointer that is const but not constexpr. never_readable has the numbers.)
+        // (A pointer or a floating number that is const but not constexpr. never_readable has the other numbers.)
         const u32 variable = variable_around(s, node, env, 0);
         const QualType type = variable != 0 ? decl_type(s, variable, env.inst) : 0;
-        return type != 0 && canonical_type(s, type).kind == TypeKind::Pointer && holds_no_constants(s, variable, env);
+        return type != 0 && (canonical_type(s, type).kind == TypeKind::Pointer || floating_type(s, type)) && holds_no_constants(s, variable, env);
     }
     if (n.kind == NodeKind::Unary && n.first != 0) {
         const Tok op = static_cast<Tok>(n.op);
@@ -17457,6 +17457,10 @@ bool reads_runtime_object(Sema* s, u32 node, Env env, u32 depth) {
         }
         return (op == Tok::Plus || op == Tok::Minus || op == Tok::Tilde || op == Tok::Exclaim) && number(n.first) && reads_runtime_object(s, n.first, env, depth + 1);
     }
+    // (The other two of "a ? b : c" only as it says, which is not asked.)
+    if (n.kind == NodeKind::Conditional && n.first != 0) return number(n.first) && reads_runtime_object(s, n.first, env, depth + 1);
+    if ((n.kind == NodeKind::NamedCast || n.kind == NodeKind::CStyleCast) && n.last != 0)
+        return number(node) && number(n.last) && reads_runtime_object(s, n.last, env, depth + 1);
     if (n.kind == NodeKind::Binary && n.first != 0) {
         const Tok op = static_cast<Tok>(n.op);
         const u32 right = p->nodes.data[n.first].next;

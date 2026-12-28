@@ -17357,7 +17357,8 @@ static bool number_fits(const Type& from, u32 from_bits, const Type& to) {
         if (to.builtin == Builtin::Bool) return from.builtin == Builtin::Bool;
         return from_signed == to_signed ? to_bits >= from_bits : (!from_signed && to_signed && to_bits > from_bits);
     }
-    if (!from_int && !to_int) return to_bits >= from_bits;
+    // (A long double is as wide as a double, and yet narrows to it.)
+    if (!from_int && !to_int) return to_bits >= from_bits && (from.builtin != Builtin::LongDouble || to.builtin == Builtin::LongDouble);
     return false;  // (an integer to a float, or a float to an integer)
 }
 
@@ -17411,7 +17412,8 @@ static void report_narrowing(Sema* s, Typer* t, QualType type, u32 node) {
             leaf = true;
         }
     }
-    if (!made && !leaf && !never_constant(t, node, 0)) return;
+    // (Nor is a value known and yet no constant one: of a member of a const object, or of a const double, that is not constexpr.)
+    if (!made && !leaf && !never_constant(t, node, 0) && never_constant_node(s, node, t->env) == 0 && !reads_runtime_object(s, node, t->env)) return;
     sema_report_types(s, n.tok, DiagCode::NarrowingConversion, value.type, type);
 }
 
@@ -37870,7 +37872,8 @@ static void check_conditions(Sema* s, Typer* t, u32 node, u32 depth) {
             case NodeKind::If:
                 if (n.op == 1 && !t->in_template) {
                     const u32 condition = (n.reserved & 1) && n.first != 0 ? p->nodes.data[n.first].next : n.first;
-                    if (condition != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && never_constant_node(s, condition, t->env) != 0) {
+                    if (condition != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt &&
+                        (never_constant_node(s, condition, t->env) != 0 || reads_runtime_object(s, condition, t->env))) {
                         sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
                     }
                 }

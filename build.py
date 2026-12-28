@@ -546,7 +546,7 @@ def tests(bin_dir, info, out):
     t["package.layout"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/package"), "-v"], {})
     t["backend.unit"] = ([b("uc_backend_tests")], {})
     t["backend.roundtrip"] = ([py, str(REPO / "tests/backend/roundtrip_test.py"), b("jcc-backend"), str(out / "tests" / "backend_roundtrip")], {})
-    t["backend.debug_info"] = ([py, str(REPO / "tests/backend/debug_info_test.py"), b("jcc-frontend"), b("jcc-backend"), str(out / "tests" / "backend_debug_info")], {"timeout": 300})
+    t["backend.debug_info"] = ([py, str(REPO / "tests/backend/debug_info_test.py"), b("jcc-frontend"), b("jcc-backend"), str(out / "tests" / "backend_debug_info")], {"timeout": 600})  # (with a sanitizer: 160 to 300 s on CI's machines)
     t["backend.tools"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/backend"), "-p", "test_*.py", "-v"], {"env": {"JCC_BACKEND_EXE": b("jcc-backend")}})
     t["engine.install"] = ([py, "-m", "unittest", "discover", "-s", str(REPO / "tools/engine"), "-p", "test_*.py", "-v"], {})
     t["backend.bisect"] = ([py, str(REPO / "tests/backend/bisect_test.py"), str(out / "tests" / "backend_bisect")],

@@ -7955,12 +7955,18 @@ static bool heap_block(Eval* e, QualType type, u32 length, Value* out) {
     return true;
 }
 
+// Whether `decl` is named by the word `name`: what a constructor or an operator is called is no word.
+static bool has_name(const Sema* s, u32 decl, Str name) {
+    const u32 ident = s->p->decls.data[decl].name;
+    return ident < strtab_count(&s->p->pp->session->idents) && str_eq(ident_text(s, ident), name);
+}
+
 // Whether declaration `decl` is in namespace std, or in a namespace in it.
 static bool declared_in_std(const Sema* s, u32 decl) {
     const Parser* p = s->p;
     u32 parent = p->decls.data[decl].parent;
     while (parent > 1 && p->decls.data[parent].parent > 1) parent = p->decls.data[parent].parent;
-    return parent != 0 && p->decls.data[parent].kind == DeclKind::Namespace && str_eq(ident_text(s, p->decls.data[parent].name), str_lit("std"));
+    return parent != 0 && p->decls.data[parent].kind == DeclKind::Namespace && has_name(s, parent, str_lit("std"));
 }
 
 // The T of the innermost call of std::allocator<T>'s member function `name` in progress, 0 if there is none. Its "allocate" and
@@ -7971,9 +7977,9 @@ static QualType in_std_allocator(const Eval* e, Str name) {
     const Parser* p = s->p;
     for (const Frame* frame = e->frame; frame != nullptr; frame = frame->caller) {
         const u32 fn = frame->of.of;
-        if (fn == 0 || frame->of.inst == 0 || p->decls.data[fn].kind != DeclKind::Function || !str_eq(ident_text(s, p->decls.data[fn].name), name)) continue;
+        if (fn == 0 || frame->of.inst == 0 || p->decls.data[fn].kind != DeclKind::Function || !has_name(s, fn, name)) continue;
         const Scope& home = p->scopes.data[p->decls.data[fn].scope];
-        if (home.kind != ScopeKind::Class || home.owner == 0 || !str_eq(ident_text(s, p->decls.data[home.owner].name), str_lit("allocator")) || !declared_in_std(s, home.owner)) continue;
+        if (home.kind != ScopeKind::Class || home.owner == 0 || !has_name(s, home.owner, str_lit("allocator")) || !declared_in_std(s, home.owner)) continue;
         const Inst& in = s->insts.data[frame->of.inst];
         const TArg& arg = s->targs.data[in.first_arg];
         return in.arg_count == 1 && arg.kind == ArgKind::Type && !is_unresolved(s, arg.type) ? canonical(s, arg.type) & ~kQualMask : 0;
@@ -8036,7 +8042,8 @@ static int allocation_call(Eval* e, const Node& callee, u32 first_arg, Value* ou
 static bool in_construct_at(const Eval* e) {
     const Parser* p = e->s->p;
     const u32 fn = e->env.of;
-    if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function || !str_eq(ident_text(e->s, p->decls.data[fn].name), str_lit("construct_at"))) return false;
+    if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return false;
+    if (!has_name(e->s, fn, str_lit("construct_at"))) return false;
     return declared_in_std(e->s, fn);
 }
 

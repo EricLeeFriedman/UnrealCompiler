@@ -1092,7 +1092,12 @@ namespace {
 static bool written_deduced(Sema* s, u32 fn) {
     const QualType written = decl_type_written(s, fn);
     const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
-    return ft.kind == TypeKind::Function && ft.a != 0 && is_unresolved(s, ft.a) && unresolved_why(s, ft.a) == Why::Auto;
+    if (ft.kind != TypeKind::Function || ft.a == 0 || !is_unresolved(s, ft.a)) return false;
+    const Why why = unresolved_why(s, ft.a);
+    if (why == Why::Auto) return true;
+    // ("decltype(auto)".)
+    const u32 at = why == Why::Decltype ? type_of(s, ft.a).b : 0;
+    return at != 0 && kw_at(s, at) == Kw::decltype_ && tok_is(s, at + 1, Tok::LParen) && kw_at(s, at + 2) == Kw::auto_;
 }
 
 void want_body(Sema* s, u32 fn, u32 inst) {
@@ -12910,6 +12915,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             report_deprecated_use(t, target->tok, fn);
             if (object_or_null != nullptr && written_less == 0) report_object_call(t, target->tok, fn, inst, object_quals, object_category);
             note_callee(s, node_key(t, node), fn, inst);
+            if (inst != 0 && !t->judging && !t->in_template) check_used_defaults(s, fn, inst, argc);
             return call_result(s, fn, inst);
         }
         // What the call returns is known, if not yet which function it is.
@@ -13424,6 +13430,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     }
     if (r.kind == Overload::Chosen && object_or_null != nullptr) report_object_call(t, target->tok, r.decl, r.inst, object_quals, object_category);
     if (r.kind == Overload::Chosen) note_callee(s, node_key(t, node), r.decl, r.inst);
+    // (A template's default argument is instantiated by the call that uses it.)
+    if (r.kind == Overload::Chosen && r.inst != 0 && !t->judging && !t->in_template) check_used_defaults(s, r.decl, r.inst, argc);
     if (r.kind != Overload::Chosen) s->callees.put(node_key(t, node), (u64{0xFFFFFFFFu} << 32) | r.why);
     if (r.kind == Overload::Chosen && r.value.category == kPrvalue && r.value.type != 0 && !is_unresolved(s, r.value.type) && canonical_type(s, r.value.type).kind == TypeKind::Function) {
         // (A function that returns a function type, "declval<void() const>()": no such function, in a substitution a failure.)
@@ -21683,6 +21691,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 report_declared_returns(t, &inside_body, node);
             } else if (t->body_inst != 0 && n.last != 0 && typed_for_code(t)) {
                 report_captures(t, node);
+            }
+            // (In a template's instance too, where the type written is told only there.)
+            if (t->body_inst != 0 && !t->in_template && !t->judging && !p->lang_c && s->unevaluated == 0 && s->report_muted == 0 && n.last != 0 && t->lambda_count < kMaxLambdaDepth &&
+                !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw))) {
+                Typer inside_body = *t;
+                inside_body.lambdas[inside_body.lambda_count++] = node;
+                report_declared_returns(t, &inside_body, node);
             }
             if (t->function != 0 && s->lambda_functions.find(node) == nullptr) {
                 // (The function it is written in: a variable's initializer is typed as the
@@ -36332,6 +36347,28 @@ static void check_qualified_names(Sema* s, Env env, u32 tok, u32 end) {
             continue;
         }
         tok = check_qualified_name(s, env, tok);
+    }
+}
+
+static void check_qualified_names(Sema* s, Env env, u32 tok, u32 end);
+
+// "f(T x = T::nothing)" called without "x": what the default argument of instance `inst` names must be there.
+void check_used_defaults(Sema* s, u32 fn, u32 inst, u32 argc) {
+    const Parser* p = s->p;
+    // (Not where the call is only asked about.)
+    if (p->lang_c || s->report_muted != 0 || s->unevaluated != 0 || s->returns_asked != 0 || (s->insts.data[inst].flags & (kInstDependent | kInstRaw))) return;
+    u32 index = 0;
+    for (u32 d = p->decls.data[fn].first_child; d != 0; d = p->decls.data[d].next) {
+        if (p->decls.data[d].kind != DeclKind::Param) continue;
+        if (index++ < argc || p->decls.data[d].init == 0) continue;
+        const u32 tok = first_token(p, p->decls.data[d].init, 0);
+        if (pp_in_system_header(p->pp, p->toks.data[tok].loc)) continue;
+        u32 end = tok;
+        for (; end < p->toks.count && !tok_is(s, end, Tok::Comma) && !tok_is(s, end, Tok::RParen) && !tok_is(s, end, Tok::Semi); ++end) {
+            const Tok kind = tok_at(s, end).kind;
+            if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) end = skip_group(s, end, p->toks.count) - 1;
+        }
+        check_qualified_names(s, Env{inst, fn}, tok, end);
     }
 }
 

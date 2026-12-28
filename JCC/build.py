@@ -520,7 +520,7 @@ def tests(bin_dir, info, out):
     t["sema.unit"] = ([b("uc_sema_tests")], {})
     t["sema.pch"] = ([py, str(REPO / "tests/sema/pch_test/pch_test.py"), b("jcc-frontend"), str(out / "tests" / "pch")],
                      {"skip": "SKIPPED:"})
-    t["ir.debug_info"] = ([py, str(REPO / "tests/ir/debug_info_test.py"), b("jcc-frontend"), str(out / "tests" / "ir_debug_info")], {})
+    t["ir.debug_info"] = ([py, str(REPO / "tests/ir/debug_info_test.py"), b("jcc-frontend"), str(out / "tests" / "ir_debug_info")], {"timeout": 300})  # (with a sanitizer: 60 to 120 s on CI's machines)
     t["ir.many_cases"] = ([py, str(REPO / "tests/ir/many_cases_test.py"), b("jcc-frontend"), str(out / "tests" / "ir_many_cases")], {})
     t["sema.diag"] = ([py, str(REPO / "tests/sema/diag_test.py"), b("jcc-frontend")], {"timeout": 300})  # (with a sanitizer)
     t["sema.valid_near_errors"] = ([py, str(REPO / "tests/sema/valid_near_errors_test.py"), b("jcc-frontend")], {"timeout": 300})

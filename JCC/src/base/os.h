@@ -76,4 +76,7 @@ void os_write(int fd, const char* data, u64 len);
 
 [[noreturn]] void os_abort();
 
+// Ends the process at once, with nothing run or written on the way.
+[[noreturn]] void os_end(int exit_code);
+
 }  // namespace uc

@@ -40,3 +40,31 @@ void counted() {
     Counted c{1};
     Counted d = Counted(2);
 }
+struct Sent { int a; }; Sent send();
+struct Closes { ~Closes(); int a; }; Closes closed();
+struct Grounded { constexpr Grounded() {} }; struct OnGround : Grounded { int x = 0; };
+struct Generic { template <class T> constexpr Generic(T) {} constexpr Generic() {} };
+struct Keeper { Generic t; };
+void refs(Sent m) {
+    const Sent& r1 = send();  // error
+    int&& r2 = 2;  // error
+    const int& r3 = m.a;  // error
+    const Closes& r4 = closed();
+    auto l1 = [] { return 1; };  // error
+    auto l2 = [m] { return m.a; };
+    int n = 1;
+    auto l3 = [n] { return n; };  // error
+    OnGround b;  // error
+    Keeper h;  // error
+}
+template <class T> void dependent(T t) {
+    T a = t;  // error
+    T* p = nullptr;  // error
+    auto b = t;  // error
+    const T& r = t;  // error
+    T c;  // error
+}
+void use_dependent() { dependent(1); }
+struct KeptElsewhere { KeptElsewhere(); ~KeptElsewhere(); };
+typedef KeptElsewhere KeptAlias;
+struct HoldsKept { KeptAlias kept; void look() const { const KeptAlias& same = kept; } };  // error

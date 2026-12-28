@@ -337,6 +337,7 @@ CXX/temp/temp.spec/temp.explicit/p6.cpp
 FixIt/fixit-cxx-init-order.cpp
 FixIt/fixit-nullability-declspec.cpp
 FixIt/fixit-static-assert.cpp
+FixIt/fixit-unrecoverable.c
 FixIt/fixit-unrecoverable.cpp
 FixIt/fixit-vexing-parse-cxx0x.cpp
 FixIt/format-darwin-enum-class.cpp
@@ -432,7 +433,6 @@ Preprocessor/c2x.c
 Preprocessor/c2y.c
 Preprocessor/comment_save_if.c
 Preprocessor/cxx_oper_keyword_ms_compat.cpp
-Preprocessor/cxx_true.cpp
 Preprocessor/directive-invalid.c
 Preprocessor/disabled-cond-diags.c
 Preprocessor/embed___has_embed.c
@@ -741,6 +741,7 @@ SemaCXX/decltype-pr4444.cpp
 SemaCXX/decltype-pr4448.cpp
 SemaCXX/decltype-this.cpp
 SemaCXX/default-argument-temporaries.cpp
+SemaCXX/delete-non-virtual-dtor.cpp
 SemaCXX/deleted-function-access.cpp
 SemaCXX/deleted-operator.cpp
 SemaCXX/deprecated-copy-with-dtor.cpp
@@ -875,6 +876,7 @@ SemaCXX/typeof.cpp
 SemaCXX/typo-correction-cxx11.cpp
 SemaCXX/typo-correction-cxx17.cpp
 SemaCXX/undefined-partial-specialization.cpp
+SemaCXX/unqualified-std-call-fixits.cpp
 SemaCXX/unused-functions.cpp
 SemaCXX/unused-with-error.cpp
 SemaCXX/using-decl-pr4441.cpp
@@ -989,5 +991,6 @@ SemaTemplate/trailing-return-short-circuit.cpp
 SemaTemplate/typename-specifier-2.cpp
 SemaTemplate/typo-variadic.cpp
 SemaTemplate/unresolved-construct.cpp
+SemaTemplate/unused-variables.cpp
 SemaTemplate/using-decl.cpp
 SemaTemplate/value-dependent-bitfield-cond.cpp

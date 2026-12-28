@@ -282,7 +282,7 @@ void cond_wake_all(Cond* cond) { WakeAllConditionVariable(native(cond)); }
 u32 memory_load_percent() {
     MEMORYSTATUSEX status = {};
     status.dwLength = sizeof(status);
-    return GlobalMemoryStatusEx(&status) ? status.dwMemoryLoad : 0;
+    return GlobalMemoryStatusEx(&status) ? memory_load(status.dwMemoryLoad, status.ullTotalPageFile, status.ullAvailPageFile) : 0;
 }
 
 static u64 filetime_u64(const FILETIME& t) { return (static_cast<u64>(t.dwHighDateTime) << 32) | t.dwLowDateTime; }

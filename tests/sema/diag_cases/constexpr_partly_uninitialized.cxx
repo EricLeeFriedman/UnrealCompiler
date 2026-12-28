@@ -22,3 +22,7 @@ namespace n19 { template<class T> struct W { T v; constexpr W() : v() {} }; cons
 namespace n20 { template<class T> struct W { T v{}; }; struct O { W<int> w; constexpr O() {} }; constexpr O o; }
 // (Also an array of no elements.)
 namespace n99 { struct Y { char a[0]; constexpr Y() {} }; constexpr Y y; }
+// (And a constructor that has another do it, by whichever name of the class.)
+namespace n21 { struct Q { int a; typedef Q Self; constexpr Q(int x) : a(x) {} constexpr Q() : Self(1) {} }; constexpr Q q; struct R { int a; constexpr R(int x) : a(x) {} constexpr R() : n21::R(1) {} }; constexpr R r; }
+namespace n22 { struct B { int b; constexpr B(int x) : b(x) {} }; struct D : B { int a; constexpr D() : B(1) {} }; constexpr D d; } // error
+namespace n23 { struct A { int : 3; int a; constexpr A() {} }; constexpr A a; } // error

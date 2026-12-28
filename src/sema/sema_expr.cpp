@@ -17299,11 +17299,6 @@ static bool allocates_or_calls(const Parser* p, u32 node, u32 depth) {
     return false;
 }
 
-// A constexpr variable of a number, an enumeration or a pointer type that is not given a value,
-// "constexpr int i;", or whose initializer is the plain name of another variable that is no
-// constant, "constexpr int j = i;" with "int i;": an error ([dcl.constexpr]/10, [expr.const]).
-// Only a variable of a namespace or a block (a member is told by its class), and not where it
-// depends on a template parameter.
 static bool default_leaves_uninitialized(Sema* s, u32 cls, u32 depth);
 
 // Whether default-initializing an object of `type` leaves a number or pointer of it with no value.
@@ -17354,31 +17349,46 @@ static bool default_leaves_uninitialized(Sema* s, u32 cls, u32 depth) {
     } else if (constructs || depth == 0) {
         return false;
     }
-    // Whether the constructor's list names `name`; a delegating one, which names the class, names everything.
     const u32 body = constructor != 0 ? p->decls.data[constructor].init : 0;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    if (inits == 1) {
+        // (A list of one that names neither a member nor a base is a delegating constructor's, "S() : Self(1) {}": the other tells.)
+        u32 only = p->nodes.data[body].first;
+        while (p->nodes.data[only].kind != NodeKind::MemInit) only = p->nodes.data[only].next;
+        const u32 name = tok_at(s, p->nodes.data[only].tok).ident;
+        bool own = false;
+        for (u32 m = d.first_child; m != 0 && !own; m = p->decls.data[m].next) own = p->decls.data[m].kind == DeclKind::Field && p->decls.data[m].name == name;
+        for (u32 i = 0; i < count && !own; ++i) own = p->decls.data[bases[i].decl].name == name;
+        if (!own) return false;
+    }
     for (u32 m = d.first_child; m != 0; m = p->decls.data[m].next) {
         const Decl& member = p->decls.data[m];
         if (member.kind != DeclKind::Field) continue;
-        if (member.name == 0) return false;
+        if (member.name == 0) {
+            if (unnamed_bitfield(s, m)) continue;
+            return false;
+        }
         if (member.init != 0) continue;
         bool named = false;
         for (u32 n = inits != 0 ? p->nodes.data[body].first : 0; n != 0 && !named; n = p->nodes.data[n].next) {
             const Node& node = p->nodes.data[n];
-            named = node.kind == NodeKind::MemInit && (tok_at(s, node.tok).ident == member.name || tok_at(s, node.tok).ident == d.name);
+            named = node.kind == NodeKind::MemInit && tok_at(s, node.tok).ident == member.name;
         }
         if (!named && type_left_uninitialized(s, decl_type(s, m, 0), depth)) return true;
     }
-    if (inits == 0) {
-        const BaseSpec* bases = nullptr;
-        u32 count = 0;
-        if (!class_bases(s, def, env, &bases, &count, &why)) return false;
-        for (u32 i = 0; i < count; ++i) {
-            if (!bases[i].is_virtual && bases[i].inst == 0 && default_leaves_uninitialized(s, bases[i].decl, depth + 1)) return true;
-        }
+    for (u32 i = 0; inits == 0 && i < count; ++i) {
+        if (!bases[i].is_virtual && bases[i].inst == 0 && default_leaves_uninitialized(s, bases[i].decl, depth + 1)) return true;
     }
     return false;
 }
 
+// A constexpr variable of a number, an enumeration or a pointer type that is not given a value,
+// "constexpr int i;", or whose initializer is the plain name of another variable that is no
+// constant, "constexpr int j = i;" with "int i;": an error ([dcl.constexpr]/10, [expr.const]).
+// Only a variable of a namespace or a block (a member is told by its class), and not where it
+// depends on a template parameter.
 static void check_constexpr_variable(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];

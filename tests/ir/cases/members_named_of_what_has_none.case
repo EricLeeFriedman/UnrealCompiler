@@ -1,0 +1,53 @@
+// "decltype(made<G>().operator()())" of a G that is no class: not valid, whatever is named of it. A pointer to a member function
+// was taken for a function object by it, so Qt's connect to a slot found nothing to call.
+struct S { bool c() { return true; } };
+struct None {};
+enum En { A };
+union U { int a; };
+struct Called { void operator()() {} };
+struct Points { Called* operator->(); };
+template <class T> T&& made() noexcept;
+template <class...> using void_t = void;
+template <class G, class = void> struct Calls { static constexpr int v = 0; };
+template <class G> struct Calls<G, void_t<decltype(made<G>().operator()())>> { static constexpr int v = 1; };
+template <class G, class = void> struct Through { static constexpr int v = 0; };
+template <class G> struct Through<G, void_t<decltype(made<G>()->operator()())>> { static constexpr int v = 1; };
+template <class G, class = void> struct Adds { static constexpr int v = 0; };
+template <class G> struct Adds<G, void_t<decltype(made<G>().operator+(1))>> { static constexpr int v = 1; };
+template <class G, class = void> struct Names { static constexpr int v = 0; };
+template <class G> struct Names<G, void_t<decltype(made<G>().a)>> { static constexpr int v = 1; };
+template <class T> constexpr int all = Calls<T>::v + 2 * Through<T>::v + 4 * Adds<T>::v + 8 * Names<T>::v;
+constexpr int member_function = all<bool (S::*)()>;
+constexpr int function = all<bool (*)()>;
+constexpr int function_itself = all<bool (&)()>;
+constexpr int member = all<int S::*>;
+constexpr int number = all<int> + all<En> + all<int*> + all<int**> + all<int (&)[2]>;
+constexpr int no_operators = all<None>;
+constexpr int one_member = all<U>;
+constexpr int called = all<Called>;
+constexpr int pointed_to = all<Called*>;
+constexpr int points = all<Points>;
+
+// What Qt's connect chooses by it: the callee is a function object or not.
+struct Yes {};
+struct No {};
+template <class F> struct Pointer { static int call(F, void*) { return 1; } };
+template <class C, class R, class... As> struct Pointer<R (C::*)(As...)> {
+    static int call(R (C::*f)(As...), C* o) { return (o->*f)() ? 2 : 3; }
+};
+template <class F> struct Object { static int call(F& f, void*) { return f(), 4; } };
+template <class F, class = void> struct IsObject : No {};
+template <class F> struct IsObject<F, void_t<decltype(made<F>().operator()())>> : Yes {};
+template <class F> struct Callee {
+    static auto choose(Yes) -> Object<F>;
+    static auto choose(No) -> Pointer<F>;
+    using type = decltype(choose(IsObject<F>{}));
+};
+int connect(S* s, Called c) { return Callee<bool (S::*)()>::type::call(&S::c, s) + Callee<Called>::type::call(c, nullptr); }
+int run() {
+    S s;
+    int sum = connect(&s, Called{});
+    const int each[] = {member_function, function, function_itself, member, number, no_operators, one_member, called, pointed_to, points};
+    for (int one : each) sum = sum * 3 + one;
+    return sum;
+}

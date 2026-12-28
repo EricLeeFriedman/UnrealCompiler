@@ -1,0 +1,30 @@
+// A \u escape in a narrow string is UTF-8, a default argument may come with a definition written outside its namespace, and a
+// partial specialization may be written through an alias whose argument is an expression.
+template <bool V> struct Bool { static constexpr bool value = V; };
+template <bool V> using bool_constant = Bool<V>;
+constexpr bool utf8 = "\u00A7"[1] == '\xA7' && sizeof("\u00A7\U0001F600") == 7;
+template <class T> struct Buffer { typedef T value_type; int n; };
+template <class T> struct Has { enum { yes = sizeof(T) == 1 }; };
+template <class It, class = Bool<true>> struct appends { static constexpr int value = 1; };
+template <class It> struct appends<It, bool_constant<Has<typename It::value_type>::yes>> { static constexpr int value = 2; };
+namespace S {
+struct Reply { int size; };
+static Reply& fail(Reply& r, unsigned size);
+static Reply parse(Reply& r, int n);
+}
+namespace S { static int twice(int n, int times); }
+S::Reply& S::fail(Reply& r, unsigned size = 5) { r.size += size; return r; }
+int S::twice(int n, int times = 2) { return n * times; }
+S::Reply S::parse(Reply& r, int n) { return n ? fail(r) : fail(r, 1); }
+template <class T> struct Holder { T t; };
+class Heap { public: Heap(); ~Heap(); int v = 5; };
+int kinds() { Holder<bool> h{__is_enum(int)}; return h.t + Holder<int>{__is_empty(Heap)}.t + sizeof(Holder<char>); }
+Heap::Heap() = default;
+Heap::~Heap() = default;
+int run() {
+    S::Reply r{1};
+    int n = S::parse(r, 1).size;
+    n = n * 10 + S::parse(r, 0).size;
+    if constexpr (!utf8) n += 1000;
+    return n * 10 + S::twice(3) + appends<Buffer<char>>::value + appends<Buffer<int>>::value * 4 + kinds() + Heap().v;
+}

@@ -2,7 +2,8 @@
 
 JCC, the Jooballin C Compiler, is a C and C++ compiler for 64-bit Windows, built to make large projects compile fast.
 It takes the command line of clang-cl (and so of MSVC's `cl.exe`), and its objects link with objects from
-either. So far it builds CMake projects and Unreal Engine, and any other build system can be connected to it.
+either. So far it builds CMake projects, Visual Studio projects and Unreal Engine, and any other build system can be
+connected to it.
 
 - **Our own compiler, front to back.** The preprocessor, parser, semantic analysis, optimizer, x64 code generator and object
   writer are ours. Inside, it is data-oriented: flat arrays, arenas and no heap allocation.
@@ -17,6 +18,7 @@ either. So far it builds CMake projects and Unreal Engine, and any other build s
 |---|---|---|---|
 | CMake | `jcc.exe` as the compiler and `jcc-ninja.exe` in place of Ninja. CMake and the project don't change | LLVM and Clang 20.1.8, with no failures in their own test suites | [docs/ninja.md](docs/ninja.md) |
 | Unreal Engine 5.8 | `Compiler=Jcc` in Unreal Build Tool, after a small patch to the engine | The full editor, which gives the same results in the engine's automation tests as one built by clang-cl | [docs/use-compiler-jcc.md](docs/use-compiler-jcc.md) |
+| Visual Studio (MSBuild) | One file for MSBuild to import, `jcc.targets`. The project and Visual Studio don't change, and MSBuild keeps its own scheduler | PCSX2, 786 files, none left to clang-cl | [docs/msbuild.md](docs/msbuild.md) |
 | Anything else | A `build.ninja`, a JSON build plan, or only the compiler's path | | [docs/build-systems.md](docs/build-systems.md) |
 
 JCC also builds itself: CI compiles it with its own `jcc.exe` on every change to the code
@@ -32,6 +34,9 @@ A clean Release build of LLVM and Clang 20.1.8 on a Windows laptop with 14 cores
 | JCC with `jcc-ninja` | 261 s |
 | clang-cl with Ninja | 1,388 s |
 | MSVC with Ninja | 2,770 s |
+
+A clean Release build of PCSX2's Visual Studio solution on the same kind of machine takes 65 s with JCC and 147 s with clang-cl
+([PR 2010](https://github.com/EricLeeFriedman/UnrealCompiler/pull/2010)).
 
 The Unreal Engine numbers are being measured again. [docs/benchmark-headline.md](docs/benchmark-headline.md) has the
 method and the earlier results.
@@ -57,6 +62,17 @@ cmake --build <build>
 
 The first command is one line. [docs/ninja.md](docs/ninja.md) has the options and the limits.
 
+### A Visual Studio project
+
+From a Visual Studio developer prompt, on one line, with `<package>` as a full path:
+
+```
+msbuild <solution> /m /p:Configuration=Release /p:Platform=x64
+    "/p:ForceImportAfterCppTargets=<package>\MSBuild\jcc.targets"
+```
+
+[docs/msbuild.md](docs/msbuild.md) has the settings, and how to do the same for builds started inside Visual Studio.
+
 ### An Unreal Engine project
 
 You need Unreal Engine 5.8 built from source. Put the `JCC` folder in the project's `ThirdParty` folder, then run this once
@@ -79,10 +95,10 @@ steps to convert a build system.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/build-flow-dark.svg">
-  <img src="docs/images/build-flow.svg" width="800" alt="CMake's build.ninja goes to jcc-ninja.exe. Unreal Build Tool, and any other build system that writes a build plan, go to jcc-build.exe. Both programs are the same build scheduler. It runs each compile as jcc.exe in driver mode, which picks a route. C++ and C files go to jcc.exe in frontend mode (parse, analyze, emit IR) and then to our backend: an optimizer with a short, fixed list of passes, code generation that writes x64 machine code in one pass, and an object writer for COFF, unwind tables and CodeView. Two fallback routes remain: the LLVM backend takes Unreal's Shipping and Test builds and any module our backend can't take, and the bundled clang-cl compiles files the frontend can't finish. All routes produce .obj files, which lld-link links into DLLs and EXEs.">
+  <img src="docs/images/build-flow.svg" width="800" alt="CMake's build.ninja goes to jcc-ninja.exe. Unreal Build Tool, and any other build system that writes a build plan, goes to jcc-build.exe. Both programs are the same build scheduler. Visual Studio's MSBuild runs the compiler itself. Each compile runs as jcc.exe in driver mode, which picks a route. C++ and C files go to jcc.exe in frontend mode (parse, analyze, emit IR) and then to our backend: an optimizer with a short, fixed list of passes, code generation that writes x64 machine code in one pass, and an object writer for COFF, unwind tables and CodeView. Two fallback routes remain: the LLVM backend takes Unreal's Shipping and Test builds and any module our backend can't take, and the bundled clang-cl compiles files the frontend can't finish. All routes produce .obj files, which lld-link links into DLLs and EXEs.">
 </picture>
 
-1. **The build system** decides what the build consists of. The scheduler takes it as a `build.ninja` (`jcc-ninja.exe`) or as a
+1. **The build system** decides what the build consists of. MSBuild then runs the compiler itself. For the others, our scheduler takes it as a `build.ninja` (`jcc-ninja.exe`) or as a
    list of actions (`jcc-build.exe`). Unreal Build Tool hands over its actions through `JccBuildExecutor`, a small class that the
    engine patch adds.
 2. **The scheduler** runs the commands, as many at once as the CPU and memory have room for. It works with any compiler,
@@ -91,7 +107,7 @@ steps to convert a build system.
    LLVM IR.
 4. **The backend**, in the same program, optimizes with a short, fixed list of passes, generates x64 machine code in one pass, and
    writes the COFF object with its unwind tables and CodeView debug information.
-5. **The linker** is LLVM's `lld-link.exe`, from the same package.
+5. **The linker** is LLVM's `lld-link.exe`, from the same package. Visual Studio projects keep MSVC's `link.exe` unless told otherwise.
 
 LLVM steps in for two things. Its backend makes the code of Unreal's Shipping and Test builds, and of any module ours can't
 take. Its clang-cl compiles any file our frontend can't finish or finds an error or a warning in. One line in `jcc.cfg` gives

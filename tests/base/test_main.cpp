@@ -14,6 +14,9 @@
 #  include <crtdbg.h>
 #  include <cstdlib>
 #endif
+#if !defined(_WIN32)
+#  include <sys/resource.h>
+#endif
 
 namespace uct {
 
@@ -143,6 +146,16 @@ int main(int argc, char** argv) {
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
     _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+#endif
+
+#if !defined(_WIN32)
+    // (As much stack as build.py's BIG_STACK has the Windows linker give the compiler, as jcc_frontend.cpp has it.)
+    constexpr rlim_t kStack = rlim_t{UC_ASAN ? 600 : 160} << 20;
+    struct rlimit stack = {};
+    if (getrlimit(RLIMIT_STACK, &stack) == 0 && stack.rlim_cur < kStack) {
+        stack.rlim_cur = stack.rlim_max < kStack ? stack.rlim_max : kStack;
+        setrlimit(RLIMIT_STACK, &stack);
+    }
 #endif
 
     const char* filter = nullptr;

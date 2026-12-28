@@ -3,8 +3,6 @@
 
 namespace uc {
 
-namespace {
-
 bool is_builtin_type(Kw k) {
     switch (k) {
         case Kw::void_: case Kw::bool_: case Kw::char_: case Kw::char8_t_: case Kw::char16_t_: case Kw::char32_t_:
@@ -14,6 +12,8 @@ bool is_builtin_type(Kw k) {
         default: return false;
     }
 }
+
+namespace {
 
 bool is_qualifier(Kw k) {
     switch (k) {

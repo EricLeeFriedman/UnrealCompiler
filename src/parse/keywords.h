@@ -33,7 +33,7 @@ namespace uc {
     X(vectorcall_, "__vectorcall") X(regcall_, "__regcall") X(pascal_, "__pascal") X(forceinline, "__forceinline") X(ptr32, "__ptr32") X(ptr64, "__ptr64") \
     X(sptr, "__sptr") X(uptr, "__uptr") X(w64, "__w64") X(unaligned, "__unaligned") X(restrict_, "__restrict") \
     X(seh_try, "__try") X(seh_except, "__except") X(seh_finally, "__finally") X(seh_leave, "__leave") \
-    X(extension, "__extension__") X(typeof_, "__typeof__") X(uuidof, "__uuidof") X(interface_, "__interface") \
+    X(extension, "__extension__") X(typeof_, "__typeof__") X(nullability, "_Nullable") X(uuidof, "__uuidof") X(interface_, "__interface") \
     X(super, "__super") X(if_exists, "__if_exists") X(if_not_exists, "__if_not_exists") X(noop, "__noop") \
     X(single_inheritance, "__single_inheritance") X(multiple_inheritance, "__multiple_inheritance") \
     X(virtual_inheritance, "__virtual_inheritance") X(underlying_type, "__underlying_type") X(type_transform, "__add_lvalue_reference") \
@@ -42,11 +42,11 @@ namespace uc {
     X(builtin_types_compatible_p, "__builtin_types_compatible_p") X(builtin_available, "__builtin_available") X(thread, "__thread") \
     X(generic_, "_Generic") X(noreturn_, "_Noreturn") X(atomic_, "_Atomic") X(label, "__label__") \
     X(real, "__real") X(imag, "__imag") X(null, "__null") X(unknown_anytype, "__unknown_anytype") \
-    X(func_name, "__FUNCTION__") X(type_trait, "__is_trivially_copyable") \
-    X(nullability, "_Nonnull")
+    X(func_name, "__FUNCTION__") X(type_trait, "__is_trivially_copyable")
 
 // X("other spelling", name)
 #define UC_KEYWORD_ALIASES(X) \
+    X("_Nonnull", nullability) X("_Null_unspecified", nullability) X("_Nullable_result", nullability) \
     X("_ExtInt", bitint) X("__alignof", alignof_) X("__alignof__", alignof_) X("_Alignof", alignof_) X("__builtin_alignof", alignof_) X("__builtin_omp_required_simd_align", alignof_) \
     X("_Alignas", alignas_) X("__asm", asm_) X("_asm", asm_) X("__asm__", asm_) X("__attribute", attribute) \
     X("_cdecl", cdecl_) X("_stdcall", stdcall_) X("_fastcall", fastcall_) X("_thiscall", thiscall_) \
@@ -59,8 +59,7 @@ namespace uc {
     X("_int8", int8) X("_int16", int16) X("_int32", int32) X("_int64", int64) X("_uuidof", uuidof) \
     X("_declspec", declspec) X("__FUNCSIG__", func_name) X("__FUNCDNAME__", func_name) \
     X("__PRETTY_FUNCTION__", func_name) X("__func__", func_name) X("L__FUNCTION__", func_name) \
-    X("L__FUNCSIG__", func_name) X("__complex__", complex_) X("__complex", complex_) X("__real__", real) X("__imag__", imag) \
-    X("_Nullable", nullability) X("_Nullable_result", nullability) X("_Null_unspecified", nullability)
+    X("L__FUNCSIG__", func_name) X("__complex__", complex_) X("__complex", complex_) X("__real__", real) X("__imag__", imag)
 
 // The built-in traits: name(type or expression, ...) is an expression. All become Kw::type_trait.
 #define UC_TYPE_TRAITS(X) \

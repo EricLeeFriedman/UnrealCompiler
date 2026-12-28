@@ -1,0 +1,26 @@
+// "decltype(auto) r = f(x);" in a lambda, where the capture list declares f, "[f = g]": known as one in it is, also when
+// looking for what the lambda captures (Qt's QMetaType::registerConverter).
+int ended;
+int found;
+struct Made { int a; Made(int n) : a(n) {} ~Made() { ended += a; } };
+struct Maker { Made operator()(const int& n) const { return Made(n + 1); } };
+struct Finder { int& operator()(int n) const { found = n; return found; } };
+template <class T> T&& moved(T& t) { return static_cast<T&&>(t); }
+template <class F> bool value(F function) {
+    auto each = [function = moved(function)](const int* from) -> bool {
+        decltype(auto) r = function(*from);
+        return r.a != 0;
+    };
+    int n = 4;
+    return each(&n);
+}
+template <class F> bool reference(F f) {
+    auto each = [g = f, k = 2](int n) -> bool {
+        decltype(auto) r = g(n + k);
+        const bool same = found == 7;
+        r = 3;
+        return same;
+    };
+    return each(5);
+}
+int run() { return value(Maker{}) + 10 * reference(Finder{}) + 100 * ended + 1000 * found; }

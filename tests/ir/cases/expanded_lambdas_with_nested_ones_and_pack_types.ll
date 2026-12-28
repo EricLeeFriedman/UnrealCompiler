@@ -436,18 +436,18 @@ L0:
   %v83 = alloca ptr, align 8
   %v84 = alloca ptr, align 8
   %v85 = alloca ptr, align 8
-  %v179 = alloca i32, align 4
-  %v180 = alloca i32, align 4
+  %v339 = alloca i32, align 4
+  %v340 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v83, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 4
   store ptr %c1, ptr %v84, align 8
   %c2 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c2, ptr %v85, align 8
-  store i32 %a0, ptr %v179, align 4
-  store i32 %a1, ptr %v180, align 4
-  %t0 = load i32, ptr %v179, align 4
-  %t1 = load i32, ptr %v180, align 4
+  store i32 %a0, ptr %v339, align 4
+  store i32 %a1, ptr %v340, align 4
+  %t0 = load i32, ptr %v339, align 4
+  %t1 = load i32, ptr %v340, align 4
   %t2 = add nsw i32 %t0, %t1
   %t3 = load ptr, ptr %v83, align 8
   %t4 = load i32, ptr %t3, align 4
@@ -460,18 +460,18 @@ L0:
   %v83 = alloca ptr, align 8
   %v84 = alloca ptr, align 8
   %v85 = alloca ptr, align 8
-  %v179 = alloca i32, align 4
-  %v180 = alloca i32, align 4
+  %v339 = alloca i32, align 4
+  %v340 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v83, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 4
   store ptr %c1, ptr %v84, align 8
   %c2 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c2, ptr %v85, align 8
-  store i32 %a0, ptr %v179, align 4
-  store i32 %a1, ptr %v180, align 4
-  %t0 = load i32, ptr %v179, align 4
-  %t1 = load i32, ptr %v180, align 4
+  store i32 %a0, ptr %v339, align 4
+  store i32 %a1, ptr %v340, align 4
+  %t0 = load i32, ptr %v339, align 4
+  %t1 = load i32, ptr %v340, align 4
   %t2 = add nsw i32 %t0, %t1
   %t3 = load ptr, ptr %v84, align 8
   %t4 = load i32, ptr %t3, align 4
@@ -484,18 +484,18 @@ L0:
   %v83 = alloca ptr, align 8
   %v84 = alloca ptr, align 8
   %v85 = alloca ptr, align 8
-  %v179 = alloca i32, align 4
-  %v180 = alloca i32, align 4
+  %v339 = alloca i32, align 4
+  %v340 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v83, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 4
   store ptr %c1, ptr %v84, align 8
   %c2 = getelementptr inbounds i8, ptr %closure, i64 8
   store ptr %c2, ptr %v85, align 8
-  store i32 %a0, ptr %v179, align 4
-  store i32 %a1, ptr %v180, align 4
-  %t0 = load i32, ptr %v179, align 4
-  %t1 = load i32, ptr %v180, align 4
+  store i32 %a0, ptr %v339, align 4
+  store i32 %a1, ptr %v340, align 4
+  %t0 = load i32, ptr %v339, align 4
+  %t1 = load i32, ptr %v340, align 4
   %t2 = add nsw i32 %t0, %t1
   %t3 = load ptr, ptr %v85, align 8
   %t4 = load i32, ptr %t3, align 4
@@ -710,17 +710,17 @@ L0:
   %m7 = alloca [8 x i8], align 8
   %v83 = alloca i32, align 4
   %v84 = alloca i64, align 8
-  %v179 = alloca i32, align 4
-  %v180 = alloca i32, align 4
+  %v339 = alloca i32, align 4
+  %v340 = alloca i32, align 4
   store i32 %a0, ptr %v83, align 4
   store i64 %a1, ptr %v84, align 8
-  store i32 %a2, ptr %v179, align 4
-  store i32 %a3, ptr %v180, align 4
-  %t0 = load i32, ptr %v180, align 4
+  store i32 %a2, ptr %v339, align 4
+  store i32 %a3, ptr %v340, align 4
+  %t0 = load i32, ptr %v340, align 4
   store i32 %t0, ptr %m1, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m1, i64 4, i1 false)
   %t1 = load i32, ptr %m0, align 4
-  %t2 = load i32, ptr %v179, align 4
+  %t2 = load i32, ptr %v339, align 4
   store i32 %t2, ptr %m3, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m2, ptr align 4 %m3, i64 4, i1 false)
   %t3 = load i32, ptr %m2, align 4
@@ -778,16 +778,16 @@ L0:
   %m4 = alloca [8 x i8], align 8
   %m5 = alloca [8 x i8], align 8
   %v83 = alloca i8, align 1
-  %v179 = alloca i32, align 4
-  %v180 = alloca i32, align 4
+  %v339 = alloca i32, align 4
+  %v340 = alloca i32, align 4
   store i8 %a0, ptr %v83, align 1
-  store i32 %a1, ptr %v179, align 4
-  store i32 %a2, ptr %v180, align 4
-  %t0 = load i32, ptr %v180, align 4
+  store i32 %a1, ptr %v339, align 4
+  store i32 %a2, ptr %v340, align 4
+  %t0 = load i32, ptr %v340, align 4
   store i32 %t0, ptr %m1, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %m1, i64 4, i1 false)
   %t1 = load i32, ptr %m0, align 4
-  %t2 = load i32, ptr %v179, align 4
+  %t2 = load i32, ptr %v339, align 4
   store i32 %t2, ptr %m3, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m2, ptr align 4 %m3, i64 4, i1 false)
   %t3 = load i32, ptr %m2, align 4

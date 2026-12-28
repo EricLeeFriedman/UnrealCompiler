@@ -543,7 +543,7 @@ constexpr u32 kTreeDepth = 4000;
 // How much of the stack generating a function takes before it is given up: less than the program has (build.py's BIG_STACK on Windows,
 // 8 MB on Linux). A call in a chain takes about 10 KB, more in a build that is not optimised.
 #if defined(_WIN32)
-constexpr u64 kEmitStackBytes = u64{28} << 20;
+constexpr u64 kEmitStackBytes = u64{70} << 20;
 #else
 constexpr u64 kEmitStackBytes = u64{6} << 20;
 #endif
@@ -4110,6 +4110,7 @@ bool closure_size(Emit* e, QualType type, u32* size, u32* align);
 void closure_packs(Emit* e, u32 fn, u32 inst);
 void closure_laid_out_at_site(Emit* e, QualType type, bool generated);
 bool closures_in_args(Emit* e, QualType type, u32 depth);
+bool size_with_closures(Emit* e, QualType type, u64* size, u32* align);
 const LambdaInfo* closure_with_objects(const Module* m, Sema* s, QualType type);
 
 bool member_null_offsets(Sema* s, QualType type, u64 offset, u64* out, u32* count, u32 cap, u32 depth);
@@ -6450,7 +6451,9 @@ QualType declared_type(Emit* e, u32 decl) {
     if (type == 0 || is_unresolved(e->s, type)) {
         // "auto f = [...] { ... };": the lambda's closure type, which is known where it is written.
         const Decl& d = e->s->p->decls.data[decl];
-        if (d.kind == DeclKind::Var && d.init != 0 && e->s->p->nodes.data[d.init].kind == NodeKind::Lambda) {
+        // (Not where a class template's arguments are deduced from it, "ScopeGuard guard = [&] { ... };".)
+        const bool is_auto = type == 0 || unresolved_why(e->s, type) == Why::Auto;
+        if (is_auto && d.kind == DeclKind::Var && d.init != 0 && e->s->p->nodes.data[d.init].kind == NodeKind::Lambda) {
             // (Named inside "pattern...", one declared before it, "auto lane = [&](size_t i) {
             // ... }; return { lane(I)... };": one class for every element, as auto_variable
             // reads it.)
@@ -7461,6 +7464,11 @@ u32 reference_target(Sema* s, u32 ref) {
 // names is in another module's DLL.
 bool is_imported(Sema* s, u32 decl) { return sema_declspec(s, decl, str_lit("dllimport")); }
 
+// Whether the address of the function `fn` is read when the program starts, from the import table: another
+// DLL's in C++. (In C an initializer is constants, so it is the address of the import library's own function,
+// which jumps to the DLL's, as clang has it: "struct ops t = {strdup};".)
+bool address_read_at_start(Sema* s, u32 fn) { return !s->p->lang_c && is_imported(s, fn); }
+
 // Whether function `decl` (or its instance) is one another module's DLL defines and exports, which
 // this module calls through the address the loader fills in, as clang-cl does: generated nowhere
 // here, even where it is inline (a copy would need what that DLL does not export). A member of
@@ -7811,6 +7819,9 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     u64 size = 0;
     Why why = Why::None;
     bool ok = sema_size_align(s, type, &size, &align, &why);
+    // ("static const auto undo = Guard([=] { ... });": a class that holds a lambda.)
+    if (!ok && c.kind == TypeKind::Record) ok = size_with_closures(e, type, &size, &align);
+    if (e->why != nullptr) return Str{};
     bool closure_later = false;
     if (reference) {
         ok = false;
@@ -8140,7 +8151,7 @@ Val constant_of(Emit* e, QualType type, const Value& value) {
     u32 decl = static_cast<u32>(value.bits & 0xFFFFFFFFu);
     u32 fn_inst = static_cast<u32>(value.bits >> 32);
     QualType fn_type = decl_type(s, decl, fn_inst);
-    if (fn_type == 0 || is_unresolved(s, fn_type) || is_imported(s, decl)) return fail(e, "the address of this function as a constant");
+    if (fn_type == 0 || is_unresolved(s, fn_type) || address_read_at_start(s, decl)) return fail(e, "the address of this function as a constant");
     Val made = function_address(e, decl, fn_inst, fn_type);
     if (e->why != nullptr) return made;
     made.type = type;
@@ -9459,6 +9470,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& other = p->decls.data[x];
             if (other.scope != d.scope || x == decl) continue;
+            // (A class or an enum of the same name, "struct stat" beside "stat()", is hidden by the function.)
+            if (other.kind == DeclKind::Class || other.kind == DeclKind::Enum) continue;
             // (A function declared in a block is seen from where it is declared on.)
             if ((d.flags & kDeclLocal) && other.tok > p->nodes.data[node].tok) continue;
             // (A declaration through a typedef of the function's type, "static AesFunc F;", is
@@ -16098,9 +16111,14 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             while (from != 0 && file.data[from - 1] != '/' && file.data[from - 1] != '\\') --from;
             file = Str{file.data + from, file.len - from};
         }
-        // (__builtin_FUNCSIG is what __FUNCSIG__ is in that function, as cl.exe writes it.)
+        // (__builtin_FUNCSIG is what __FUNCSIG__ is in that function.)
         const bool wants_signature = str_eq(name, str_lit("__builtin_FUNCSIG")) && !p->lang_c && e->site_class == 0;
-        Str signature = wants_signature ? cl_function_signature(s, e->fn, e->inst, e->scratch) : Str{};
+        Str signature = wants_signature && e->lambda_number == 0 ? pretty_function_text(s, e->fn, e->inst, e->scratch, true) : Str{};
+        if (wants_signature && e->lambda_number != 0) {
+            Typer body = e->lambda_body != nullptr ? *e->lambda_body : e->typer;
+            signature = lambda_pretty_function_text(&body, e->scratch, true);
+        }
+        if (wants_signature && signature.len == 0 && (e->lambda_number != 0 || p->decls.data[e->fn].kind == DeclKind::Function)) return fail(e, "the signature of a function");
         // (std::source_location's is the whole signature, as in __PRETTY_FUNCTION__; none at namespace scope.)
         if (wants_record && (p->decls.data[e->fn].kind == DeclKind::Function || e->site_class != 0)) {
             if (e->site_class == 0 && e->lambda_number == 0) signature = pretty_function_text(s, e->fn, e->inst, e->scratch);
@@ -19377,9 +19395,10 @@ static void list_into_at(Emit* e, u32 list, Str to, QualType type) {
     const Node& items = e->s->p->nodes.data[list];
     // (A union takes one initializer, for its first member.)
     const RecordLayout* layout = plain_layout(e->s, type);
-    if (layout != nullptr && (layout->flags & kLayoutUnion) && items.first != items.last) {
+    if (layout != nullptr && (layout->flags & kLayoutUnion) && items.first != items.last && e->s->p->nodes.data[items.first].kind != NodeKind::Designator) {
         // (Unless its first member takes them all, its braces left out: "{ 1, 2 }" for
-        // "union { struct { float x, y; }; float v[2]; }".)
+        // "union { struct { float x, y; }; float v[2]; }". Several with designators are of one
+        // unnamed struct in it, "{ .x = 1, .y = 2 }".)
         if (list_items_into(e, items.first, to, type, true) != 0 && e->why == nullptr) fail(e, "a list of several initializers for a union");
         return;
     }
@@ -19431,10 +19450,32 @@ bool takes_elided(Emit* e, u32 item, QualType type) {
     return class_conversion_to(s, from, to, &converter_inst, false) == 0;
 }
 
+// Whether member `i` of `layout` is an unnamed struct or union with a member named `name`.
+static bool unnamed_member_has(Sema* s, const RecordLayout* layout, u32 i, u32 name) {
+    const u32 here = s->field_decls.data[layout->first_field + i];
+    const Decl& hd = s->p->decls.data[here];
+    if (hd.kind != DeclKind::Class || hd.name != 0) return false;
+    Why why = Why::None;
+    u64 bits = 0;
+    u32 member = 0;
+    u32 member_inst = 0;
+    return find_member_through_unnamed(s, layout_of(s, here, layout->inst, &why), name, 0, &bits, &member, &member_inst);
+}
+
+// Member `i` of an object at `to`, an unnamed struct or union, from the designators from `item`
+// on that name its members. The item after those is returned, 0 if none is left.
+static u32 unnamed_member_from(Emit* e, u32 item, const RecordLayout* layout, u32 i, Str to) {
+    Sema* s = e->s;
+    const QualType type = type_record(s, tag_key(s, s->field_decls.data[layout->first_field + i]), layout->inst);
+    return list_items_into(e, item, offset_address(e, to, s->field_offsets.data[layout->first_field + i] / 8), type, true);
+}
+
 // The members of an object of a plain class from the items of a list from `first_item` on.
 // `elided`: the object is a member or base of an aggregate written without its own braces,
 // and takes as many items as it has members; the item after those is returned, 0 if none is
-// left.
+// left. One that starts with a designator is an unnamed struct or union whose members the list
+// of the class around it names, "{ .x = 1, .y = 2 }" for "struct { struct { int x, y; }; }":
+// it takes the designators that name its members.
 u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -19447,7 +19488,8 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
         fail(e, "a list of initializers for a class with bases");
         return 0;
     }
-    copy_bytes(e, to, Str{}, layout);
+    const bool named = elided && first_item != 0 && p->nodes.data[first_item].kind == NodeKind::Designator;
+    if (!named) copy_bytes(e, to, Str{}, layout);  // (what is around a named one has made it zero)
     // An aggregate's bases first, each from one initializer: a list in braces, or an object
     // ("{ { base's members }, members }", as UHT's FFunctionParams are written), or the base's
     // members with the braces left out. Each base the list leaves out is made as with nothing.
@@ -19521,7 +19563,16 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 continue;
             }
         }
-        if (p->nodes.data[written].kind == NodeKind::Designator && elided) {
+        if (named) {
+            // (The first that is not of this unnamed struct or union ends its part of the list.)
+            u64 found_bits = 0;
+            u32 member = 0;
+            u32 member_inst = 0;
+            if (p->nodes.data[written].kind != NodeKind::Designator ||
+                !find_member_through_unnamed(s, layout, tok_at(s, p->nodes.data[written].tok).ident, 0, &found_bits, &member, &member_inst)) {
+                break;
+            }
+        } else if (p->nodes.data[written].kind == NodeKind::Designator && elided) {
             fail(e, "a list of initializers of this form");
             return 0;
         }
@@ -19541,66 +19592,30 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 item = dn.last;
                 if (index >= layout->field_count) {
                     // (A member of an unnamed struct or union in it, "union { union { char a; }; char b[1]; }" given ".a".)
-                    u64 found_bits = 0;
-                    u32 member = 0;
-                    u32 member_inst = 0;
-                    if (!find_member_through_unnamed(s, layout, word.ident, 0, &found_bits, &member, &member_inst) || found_bits % 8 != 0) {
+                    index = 0;
+                    while (index < layout->field_count && !unnamed_member_has(s, layout, index, word.ident)) ++index;
+                    if (index >= layout->field_count) {
                         fail(e, "a list of initializers of this form");
                         return 0;
                     }
-                    QualType member_type = decl_type(s, member, member_inst);
-                    Scalar sc = member_type != 0 && !is_unresolved(s, member_type) ? scalar_of(s, member_type) : Scalar{};
-                    bool bits_field = false;
-                    field_bit_width(s, member, member_inst, &bits_field);
-                    if (sc.kind == kNone || sc.kind == kVoid || bits_field || p->nodes.data[dn.last].kind == NodeKind::InitList) {
-                        fail(e, "a list of initializers for a member of this kind");
-                        return 0;
-                    }
-                    Val value = convert(e, rvalue_for(e, dn.last, member_type & ~kQualMask), member_type & ~kQualMask, false);
-                    store(e, value, offset_address(e, to, found_bits / 8));
+                    next = unnamed_member_from(e, written, layout, index, to);
                     continue;
                 }
             } else {
-            bool inner_done = false;
-            while (index < layout->field_count && e->why == nullptr && p->decls.data[s->field_decls.data[layout->first_field + index]].name != word.ident) {
-                // (".m" of a member of an unnamed union in the class, "union { struct {...}; uint32 Opaque; }":
-                // a number written where that member is.)
-                u32 here = s->field_decls.data[layout->first_field + index];
-                if (p->decls.data[here].kind == DeclKind::Class && p->decls.data[here].name == 0) {
-                    Why inner_why = Why::None;
-                    const RecordLayout* inner = layout_of(s, here, layout->inst, &inner_why);
-                    u64 inner_bits = 0;
-                    u32 member = 0;
-                    u32 member_inst = 0;
-                    if (find_member_through_unnamed(s, inner, word.ident, 0, &inner_bits, &member, &member_inst)) {
-                        QualType member_type = decl_type(s, member, member_inst);
-                        Scalar sc = member_type != 0 && !is_unresolved(s, member_type) ? scalar_of(s, member_type) : Scalar{};
-                        bool bits_field = false;
-                        field_bit_width(s, member, member_inst, &bits_field);
-                        u64 outer_bits = s->field_offsets.data[layout->first_field + index];
-                        // (Or an object, ".Statement = { .Cursor = c }": made from what is written.)
-                        bool object = sc.kind == kNone && member_type != 0 && !is_unresolved(s, member_type) && canonical_type(s, member_type).kind == TypeKind::Record;
-                        if ((!object && (sc.kind == kNone || sc.kind == kVoid || p->nodes.data[dn.last].kind == NodeKind::InitList)) || bits_field || outer_bits % 8 != 0 ||
-                            inner_bits % 8 != 0) {
-                            fail(e, "a list of initializers for a member of this kind");
-                            return 0;
-                        }
-                        if (object) {
-                            object_into(e, dn.last, offset_address(e, to, (outer_bits + inner_bits) / 8), member_type & ~kQualMask);
-                        } else {
-                            Val value = convert(e, rvalue_for(e, dn.last, member_type & ~kQualMask), member_type & ~kQualMask, false);
-                            store(e, value, offset_address(e, to, (outer_bits + inner_bits) / 8));
-                        }
-                        inner_done = true;
-                    }
-                    if (inner_done) break;
+                bool through = false;
+                while (index < layout->field_count && e->why == nullptr && p->decls.data[s->field_decls.data[layout->first_field + index]].name != word.ident) {
+                    through = unnamed_member_has(s, layout, index, word.ident);
+                    if (through) break;
+                    default_member(e, layout, index, to);
+                    made_member(e, layout, index, to);
+                    ++index;
                 }
-                default_member(e, layout, index, to);
-                made_member(e, layout, index, to);
-                ++index;
-            }
-            if (inner_done) continue;
-            item = dn.last;
+                if (through) {
+                    next = unnamed_member_from(e, written, layout, index, to);
+                    made_member(e, layout, index, to);
+                    continue;
+                }
+                item = dn.last;
             }
         }
         // One member from `from` (`own`: the item as written, not an element of a pack).
@@ -29451,6 +29466,25 @@ void put_local_slots(Emit* e, u32 node, u32 depth) {
     s->emit_typer = outer;
 }
 
+// The size of class `type`, which was not known: one with members that are lambdas' closures, laid out first. False (failed or
+// not) if it is not known still.
+bool size_with_closures(Emit* e, QualType type, u64* size, u32* align) {
+    Sema* s = e->s;
+    Why why = Why::None;
+    if (sema_size_align(s, type, size, align, &why)) return true;
+    if (why != Why::Closure) return false;
+    if (!e->lambdas_prepared) {
+        e->lambdas_prepared = true;
+        prepare_lambdas(e, e->body, 0);
+        if (e->why != nullptr) return false;
+        if (sema_size_align(s, type, size, align, &why)) return true;
+        if (why != Why::Closure) return false;
+    }
+    // (One whose closures are written in another function, "auto c = Make();": that one generated first, and this one tried
+    // again after it.)
+    return closures_in_args(e, type, 0) && sema_size_align(s, type, size, align, &why);
+}
+
 void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
     if (e->why != nullptr || node == 0) return;
     if (depth > kTreeDepth) {
@@ -29529,20 +29563,7 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
                     debug_var(e, decl, type, 0, false);
                     continue;
                 }
-                if (!e->lambdas_prepared && canonical_type(s, type).kind == TypeKind::Record && !sema_size_align(s, type, &size, &align, &why) && why == Why::Closure) {
-                    e->lambdas_prepared = true;
-                    prepare_lambdas(e, e->body, 0);
-                    if (e->why != nullptr) return;
-                    if (sema_size_align(s, type, &size, &align, &why)) {
-                        putf(e->out, "[%llu x i8], align %u\n", static_cast<unsigned long long>(size), max_of(align, declared_align));
-                        debug_var(e, decl, type, 0, false);
-                        continue;
-                    }
-                }
-                // (One whose closures are written in another function, "auto c = Make();":
-                // that one generated first, and this one tried again after it.)
-                if (canonical_type(s, type).kind == TypeKind::Record && !sema_size_align(s, type, &size, &align, &why) && why == Why::Closure && closures_in_args(e, type, 0) &&
-                    sema_size_align(s, type, &size, &align, &why)) {
+                if (canonical_type(s, type).kind == TypeKind::Record && size_with_closures(e, type, &size, &align)) {
                     putf(e->out, "[%llu x i8], align %u\n", static_cast<unsigned long long>(size), max_of(align, declared_align));
                     debug_var(e, decl, type, 0, false);
                     continue;
@@ -30069,7 +30090,9 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
         u32 own = sema_specialization_member(s, decl, inst);
         exported = own != 0 && sema_declspec(s, own, str_lit("dllexport"));
     }
-    if (!is_function && s->p->scopes.data[s->p->decls.data[decl].scope].kind != ScopeKind::Class && sema_declspec(s, decl, str_lit("selectany"))) {
+    // (A static data member's too, where its definition outside the class says so. One defined in the class has a linkage of its own.)
+    if (!is_function && (s->p->scopes.data[s->p->decls.data[decl].scope].kind != ScopeKind::Class || plain[0] == 'd') &&
+        sema_declspec(s, decl, str_lit("selectany"))) {
         *comdat = true;
         return exported ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
     }
@@ -30708,6 +30731,15 @@ static u32 typed_inside_begin(Emit* e, u32 lambda) {
     return before;
 }
 
+// The type of the variable `decl`, which is declared in the lambda at `lambda` (or in the ones being scanned inside it): read
+// where its initializer may name what the lambda's captures declare, "[f = g] { decltype(auto) r = f(1); }".
+static QualType declared_inside(Emit* e, u32 lambda, u32 decl) {
+    const u32 outside = typed_inside_begin(e, lambda);
+    const QualType type = declared_type(e, decl);
+    e->typer.lambda_count = outside;
+    return type;
+}
+
 // The constant numbers whose objects the expression at `node` may be, as the operand of "&" or what a reference is bound to
 // ("&v", "const int& r = b ? v : w"): captured, where one that is only read is not.
 static void capture_places(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
@@ -31205,7 +31237,7 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
             if (may_refer) {
                 // (A reference by its declarator or its type, "decltype((k)) a = k;".)
                 const u32 bound = p->nodes.data[d.init].kind == NodeKind::InitList || p->nodes.data[d.init].kind == NodeKind::ParenInit ? p->nodes.data[d.init].first : d.init;
-                const QualType to = declared_type(e, decl);
+                const QualType to = declared_inside(e, lambda, decl);
                 const bool known = to != 0 && !is_unresolved(s, to) && is_reference(s, to);
                 if ((known || tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp)) && !(known && binds_temporary(e, lambda, to, bound))) {
                     capture_places(e, lambda, d.init, first, depth);
@@ -31218,7 +31250,7 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
                 const NodeKind written = p->nodes.data[d.init].kind;
                 const bool list = written == NodeKind::ParenInit || written == NodeKind::InitList;
                 if (list ? any_names_constant(e, lambda, p->nodes.data[d.init].first) : may_name_constant(e, lambda, d.init, 0)) {
-                    capture_constructed(e, lambda, declared_type(e, decl), d.init, list && !tok_is(s, first_token(p, d.init, 0) - 1, Tok::Equal), first, depth);
+                    capture_constructed(e, lambda, declared_inside(e, lambda, decl), d.init, list && !tok_is(s, first_token(p, d.init, 0) - 1, Tok::Equal), first, depth);
                 }
             }
             if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.init != 0) {
@@ -32820,8 +32852,8 @@ static void put_needed_features(Emit* e) {
     if (e->why != nullptr || e->features == 0 || e->features_at == 0) return;
     u64 mark = arena_pos(e->scratch);
     putf(e->scratch, " \"target-features\"=\"%s", kBuildFeatures);
-    const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c", "+avx", "+avx2", "+fma", "+bmi", "+bmi2", "+lzcnt", "+xsave", "+rdrnd", "+rdseed"};
-    for (u32 i = 0; i < 13; ++i) {
+    const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c", "+avx", "+avx2", "+fma", "+bmi", "+bmi2", "+lzcnt", "+xsave", "+rdrnd", "+rdseed", "+vaes"};
+    for (u32 i = 0; i < 14; ++i) {
         if (e->features & (1u << i)) putf(e->scratch, ",%s", names[i]);
     }
     put(e->scratch, str_lit("\""));
@@ -34255,7 +34287,7 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
             // (Not another DLL's: its address is read from the import table when the program
             // starts, as clang-cl reads it. The name alone would be the import thunk's address,
             // and for a variable no address the linker can give.)
-            if (is_imported(s, fn)) return Str{};
+            if (address_read_at_start(s, fn)) return Str{};
             u64 at = arena_pos(m->scratch);
             if (!sema_mangle(s, fn, 0, m->scratch)) return Str{};
             Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
@@ -36012,7 +36044,7 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
             if (named != 0 && p->nodes.data[named].kind == NodeKind::Name && pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function &&
                 body_function_for(&e->typer, named, type, &fn, &fn_inst) && fn != 0 && p->decls.data[fn].kind == DeclKind::Function &&
                 !is_unresolved(s, decl_type(s, fn, fn_inst)) && (p->scopes.data[p->decls.data[fn].scope].kind != ScopeKind::Class || is_static_member(s, fn)) &&
-                !is_imported(s, fn)) {
+                !address_read_at_start(s, fn)) {
                 Val v = function_address(e, fn, fn_inst, decl_type(s, fn, fn_inst));
                 if (e->why != nullptr || v.text.len == 0) return false;
                 image->address_at.push(offset);
@@ -36255,7 +36287,7 @@ static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u
             // table: the function, made where it is wanted. Not another DLL's, read from its
             // import table when the program starts.)
             QualType fn_type = decl_type(s, str.function, str.function_inst);
-            if (fn_type == 0 || is_unresolved(s, fn_type) || is_imported(s, str.function)) return false;
+            if (fn_type == 0 || is_unresolved(s, fn_type) || address_read_at_start(s, str.function)) return false;
             Val v = function_address(e, str.function, str.function_inst, fn_type);
             if (e->why != nullptr || v.text.len == 0) {
                 e->why = nullptr;
@@ -36422,6 +36454,34 @@ static bool image_elided_struct(Emit* e, ConstImage* image, QualType type, u32* 
     return true;
 }
 
+// The value of a bit-field of type `field_type`, `width` bits wide, from `value_node`: its low bits, at bit `at` of the image.
+static bool image_bits(Emit* e, ConstImage* image, QualType field_type, u32 value_node, u64 at, u32 width) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Scalar sc = scalar_of(s, field_type);
+    if ((sc.kind != kInt && sc.kind != kBool) || width == 0 || width > 64 || at + width > image->size * 8) return false;
+    // (C's "((T){...}).m": the value T's list gives m.)
+    for (u32 steps = 0; p->lang_c && value_node != 0 && steps < 8; ++steps) {
+        QualType member_type = 0;
+        u32 given = literal_member(e, value_node, &member_type, 0);
+        if (given == ~0u) break;
+        if (given != 0 && p->nodes.data[given].kind == NodeKind::InitList) given = p->nodes.data[given].first == p->nodes.data[given].last ? p->nodes.data[given].first : ~0u;
+        if (given == ~0u) return false;
+        value_node = given;
+    }
+    if (value_node == 0) return true;
+    Value value = {};
+    Why why = Why::None;
+    if (!scalar_node(s, value_node, e->typer.env, &value, &why) || value.object != 0) return false;
+    // (As the member's type first: -1 given a "long long x : 40" is all forty bits.)
+    value = value_convert(s, value, field_type);
+    u64 v = width == 64 ? value.bits : value.bits & ((u64{1} << width) - 1);
+    for (u32 k = 0; k < width; ++k) {
+        if ((v >> k) & 1) image->bytes[(at + k) / 8] |= static_cast<u8>(1u << ((at + k) % 8));
+    }
+    return true;
+}
+
 // The value of union `layout` (at `offset`) from list item `item`: the member it designates,
 // ".Opaque = UINT32_MAX", or else the first named one; the rest of its bytes are zero.
 static bool image_union_item(Emit* e, ConstImage* image, const RecordLayout* union_layout, u32 item, u64 offset, u32 depth) {
@@ -36450,11 +36510,12 @@ static bool image_union_item(Emit* e, ConstImage* image, const RecordLayout* uni
         if (fd.kind != DeclKind::Field) return false;
         if (fd.name == 0 || (wanted != 0 && fd.name != wanted)) continue;
         bool bit_field = false;
-        (void)field_bit_width(s, field, layout.inst, &bit_field);
+        const u32 width = field_bit_width(s, field, layout.inst, &bit_field);
         QualType field_type = decl_type(s, field, layout.inst);
-        if (bit_field || field_type == 0 || is_unresolved(s, field_type)) return false;
+        if (field_type == 0 || is_unresolved(s, field_type)) return false;
         NodeKind kind = p->nodes.data[value_node].kind;
         if (kind == NodeKind::Designator || kind == NodeKind::Pack) return false;
+        if (bit_field) return image_bits(e, image, field_type, value_node, offset * 8 + s->field_offsets.data[layout.first_field + i], width);
         Type fc = canonical_type(s, field_type);
         if (fc.kind == TypeKind::Record && kind == NodeKind::Construct) kind = is_value_init_construct(e, value_node, field_type) ? NodeKind::InitList : p->nodes.data[braced_list_of_construct(e, value_node, field_type)].kind;
         // (An array of characters from a string too, ".c = \"abc\"".)
@@ -36702,31 +36763,7 @@ static bool image_record_items(Emit* e, ConstImage* image, QualType type, u32 no
                 value_node = dn.last;
                 if (p->nodes.data[value_node].kind == NodeKind::Designator) return false;
             }
-            Scalar sc = scalar_of(s, field_type);
-            Value value = {};
-            Why why = Why::None;
-            if ((sc.kind != kInt && sc.kind != kBool) || width == 0 || width > 64 || offset * 8 + bits + width > image->size * 8) return false;
-            // (C's "((T){...}).m": the value T's list gives m.)
-            for (u32 steps = 0; p->lang_c && value_node != 0 && steps < 8; ++steps) {
-                QualType member_type = 0;
-                u32 given = literal_member(e, value_node, &member_type, 0);
-                if (given == ~0u) break;
-                if (given != 0 && p->nodes.data[given].kind == NodeKind::InitList) given = p->nodes.data[given].first == p->nodes.data[given].last ? p->nodes.data[given].first : ~0u;
-                if (given == ~0u) return false;
-                value_node = given;
-            }
-            if (value_node == 0) {
-                item = p->nodes.data[item].next;
-                continue;
-            }
-            if (!scalar_node(s, value_node, e->typer.env, &value, &why) || value.object != 0) return false;
-            // (As the member's type first: -1 given a "long long x : 40" is all forty bits.)
-            value = value_convert(s, value, field_type);
-            u64 v = width == 64 ? value.bits : value.bits & ((u64{1} << width) - 1);
-            u64 at = offset * 8 + bits;
-            for (u32 k = 0; k < width; ++k) {
-                if ((v >> k) & 1) image->bytes[(at + k) / 8] |= static_cast<u8>(1u << ((at + k) % 8));
-            }
+            if (!image_bits(e, image, field_type, value_node, offset * 8 + bits, width)) return false;
             item = p->nodes.data[item].next;
             continue;
         }

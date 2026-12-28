@@ -238,31 +238,31 @@ L0:
 
 $"??$pack@HUS@@N@@YAHHUS@@N@Z" = comdat any
 
-@.str.0 = private unnamed_addr constant [35 x i8] c"int __cdecl N::v1::versioned(void)\00", align 1
+@.str.0 = private unnamed_addr constant [31 x i8] c"int __cdecl N::versioned(void)\00", align 1
 
-@.str.1 = private unnamed_addr constant [67 x i8] c"int __cdecl N::T::m(const int *const ,void (__cdecl *)(int)) const\00", align 1
+@.str.1 = private unnamed_addr constant [54 x i8] c"int __cdecl N::T::m(const int *, void (*)(int)) const\00", align 1
 
-@.str.2 = private unnamed_addr constant [42 x i8] c"int __cdecl N::W<struct S>::f(struct S *)\00", align 1
+@.str.2 = private unnamed_addr constant [36 x i8] c"int __cdecl N::W<S>::f(X *) [X = S]\00", align 1
 
-@.str.3 = private unnamed_addr constant [59 x i8] c"int __cdecl N::W<struct N::W<int> >::f(struct N::W<int> *)\00", align 1
+@.str.3 = private unnamed_addr constant [52 x i8] c"int __cdecl N::W<N::W<int>>::f(X *) [X = N::W<int>]\00", align 1
 
-@.str.4 = private unnamed_addr constant [59 x i8] c"int __cdecl `anonymous-namespace'::anon(float &&) noexcept\00", align 1
+@.str.4 = private unnamed_addr constant [50 x i8] c"int __cdecl (anonymous namespace)::anon(float &&)\00", align 1
 
 @.str.5 = private unnamed_addr constant [29 x i8] c"??YT@N@@QEAAAEAU01@AEBU01@@Z\00", align 1
 
-@.str.6 = private unnamed_addr constant [37 x i8] c"int __cdecl type<struct S>(struct S)\00", align 1
+@.str.6 = private unnamed_addr constant [28 x i8] c"int __cdecl type(T) [T = S]\00", align 1
 
-@.str.7 = private unnamed_addr constant [33 x i8] c"int __cdecl type<enum F>(enum F)\00", align 1
+@.str.7 = private unnamed_addr constant [28 x i8] c"int __cdecl type(T) [T = F]\00", align 1
 
-@.str.8 = private unnamed_addr constant [53 x i8] c"int __cdecl type<unsigned __int64>(unsigned __int64)\00", align 1
+@.str.8 = private unnamed_addr constant [45 x i8] c"int __cdecl type(T) [T = unsigned long long]\00", align 1
 
-@.str.9 = private unnamed_addr constant [249 x i8] c"int __cdecl type<struct Box<struct Box<struct S,struct N::W<struct S> >,struct N::W<struct Box<struct S,struct N::W<struct S> > > >>(struct Box<struct Box<struct S,struct N::W<struct S> >,struct N::W<struct Box<struct S,struct N::W<struct S> > > >)\00", align 1
+@.str.9 = private unnamed_addr constant [38 x i8] c"int __cdecl type(T) [T = Box<Box<S>>]\00", align 1
 
-@.str.10 = private unnamed_addr constant [56 x i8] c"int __cdecl values<0xffffffffffffffff,false,0x78>(void)\00", align 1
+@.str.10 = private unnamed_addr constant [54 x i8] c"int __cdecl values(void) [I = -1, B = false, C = 'x']\00", align 1
 
-@.str.11 = private unnamed_addr constant [25 x i8] c"int __cdecl pack<>(void)\00", align 1
+@.str.11 = private unnamed_addr constant [34 x i8] c"int __cdecl pack(Ts...) [Ts = <>]\00", align 1
 
-@.str.12 = private unnamed_addr constant [59 x i8] c"int __cdecl pack<int,struct S,double>(int,struct S,double)\00", align 1
+@.str.12 = private unnamed_addr constant [48 x i8] c"int __cdecl pack(Ts...) [Ts = <int, S, double>]\00", align 1
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

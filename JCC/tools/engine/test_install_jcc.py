@@ -213,6 +213,22 @@ FILES = {
 }
 
 
+EDITOR_SETTINGS = """UENUM()
+enum class ECompilerVersion : uint8
+{
+	Default = 0,
+	VisualStudio2022 = 4 UMETA(DisplayName = "Visual Studio 2022"),
+	Intel = 7 UMETA(DisplayName = "Intel oneAPI"),
+};
+
+UENUM()
+enum class EDefaultGraphicsRHI : uint8
+{
+	DefaultGraphicsRHI_Default = 0 UMETA(DisplayName = "Default"),
+};
+"""
+
+
 USER_DIRS = ("PROGRAMDATA", "APPDATA", "LOCALAPPDATA", "USERPROFILE")
 
 
@@ -255,6 +271,9 @@ class InstallJcc(unittest.TestCase):
             data = text.replace("\n", "\r\n").encode("utf-8")  # as the engine has them
             path.write_bytes(data)
             self.originals[name] = data
+        self.settings = self.engine / install_jcc.EDITOR_SETTINGS
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_bytes(EDITOR_SETTINGS.replace("\n", "\r\n").encode("utf-8"))
 
     def tearDown(self):
         self._temp.cleanup()
@@ -338,6 +357,30 @@ class InstallJcc(unittest.TestCase):
                 line for line in data.split(b"\r\n") if b"ucc-build executor" not in line)
             self.assertEqual((self.engine / install_jcc.UBT / name).read_bytes(), expected, name)
         self.assertFalse((self.engine / "Engine/Restricted/JCC").exists())
+
+    def test_the_editor_knows_the_compiler(self):
+        """The editor's own list of compilers gets Jcc, once, and --check says when it is not there. One that
+        someone added by hand is enough, and stays."""
+        before = self.settings.read_bytes()
+        self.assertEqual(run("--engine", str(self.engine)).returncode, 0)
+        lines = self.settings.read_bytes().decode("utf-8").split("\r\n")
+        ours = [i for i, l in enumerate(lines) if "Jcc" in l]
+        self.assertEqual([lines[i] for i in ours], ["\tJcc = 200 UMETA(DisplayName = \"JCC\"), " + install_jcc.MARKER])
+        self.assertEqual(lines[ours[0] - 1], "\tDefault = 0,")
+        self.settings.write_bytes(before)
+        check = run("--engine", str(self.engine), "--check")
+        self.assertEqual(check.returncode, 1)
+        self.assertIn("WindowsTargetSettings.h (the editor knows the project's compiler setting): not applied", check.stdout)
+        by_hand = before.replace(b"\tIntel = 7", b"\tJcc = 9 UMETA(DisplayName = \"JCC (jcc)\"),\r\n\tIntel = 7")
+        self.settings.write_bytes(by_hand)
+        self.assertEqual(run("--engine", str(self.engine), "--check").returncode, 0)
+        for argument in ([], ["--uninstall"]):
+            self.assertEqual(run("--engine", str(self.engine), *argument).returncode, 0)
+            self.assertEqual(self.settings.read_bytes(), by_hand)
+        self.settings.write_bytes(before)
+        for argument in ([], ["--uninstall"]):
+            self.assertEqual(run("--engine", str(self.engine), *argument).returncode, 0)
+        self.assertEqual(self.settings.read_bytes(), before)
 
     def project(self, ini=None):
         project = self.engine / "MyGame"

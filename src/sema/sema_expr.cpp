@@ -36338,7 +36338,7 @@ static bool holds_assert(Sema* s, const HashMap<u32, u32>& first, Entity cls, u3
     return false;
 }
 
-static u32 check_qualified_name(Sema* s, Env env, u32 tok);
+static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types = false);
 
 // Each "T::x" among the tokens [tok, end) that is read with the class they are in.
 static void check_qualified_names(Sema* s, Env env, u32 tok, u32 end) {
@@ -36471,7 +36471,7 @@ static void check_made_names_once(Sema* s, const HashMap<u32, u32>& names, const
     if (head == nullptr) return;
     made->find_or_add(inst, 0, &added);
     if (!added) return;
-    for (u32 at = *head; at != 0; at = kept.data[at - 1].next) check_qualified_name(s, Env{inst, cls}, kept.data[at - 1].tok);
+    for (u32 at = *head; at != 0; at = kept.data[at - 1].next) check_qualified_name(s, Env{inst, cls}, kept.data[at - 1].tok, true);
 }
 
 // Whether the constructor `ctor` gives member `field` a value of its own, or leaves that to another constructor of class `cls`.
@@ -36908,7 +36908,7 @@ static u32 statement_after(Sema* s, u32 tok, u32 end) {
 }
 
 // The name at `tok` where it begins a "T::x" or "C<T>::x" whose class in `env` has no x. Returns the last token looked at.
-static u32 check_qualified_name(Sema* s, Env env, u32 tok) {
+static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types) {
     const Parser* p = s->p;
     const u32 end = p->toks.count;
     const u32 ref = p->tok_ref.data[tok];
@@ -36942,7 +36942,7 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok) {
         at = name + 1;
         const DeclKind found_kind = p->decls.data[found].kind;
         // ("typename T::a" of what is no type.)
-        if (kw_at(s, tok - 1) == Kw::typename_ && !tok_is(s, at, Tok::ColonColon) && (found_kind == DeclKind::Field || found_kind == DeclKind::Function || found_kind == DeclKind::Var || found_kind == DeclKind::Enumerator)) {
+        if (!no_types && kw_at(s, tok - 1) == Kw::typename_ && !tok_is(s, at, Tok::ColonColon) && (found_kind == DeclKind::Field || found_kind == DeclKind::Function || found_kind == DeclKind::Var || found_kind == DeclKind::Enumerator)) {
             sema_report(s, name, DiagSeverity::Error, DiagCode::UnknownTypeName);
         }
         if (tok_is(s, at, Tok::Less) && (found_kind == DeclKind::ClassTemplate || found_kind == DeclKind::AliasTemplate)) at = skip_template_args(s, at);

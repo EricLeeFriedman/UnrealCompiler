@@ -873,6 +873,18 @@ u32 lambda_unexpanded_packs(Sema* s, u32 node, u32* packs, u32 cap);  // those p
 u32 made_pack_source(Sema* s, u32 decl);
 bool lambda_pack(const Typer* t, u32 decl, u32* types, u32* count);
 
+// The three texts that name a function: __PRETTY_FUNCTION__, __FUNCSIG__ and __FUNCTION__.
+enum class FunctionText : u8 { Pretty, Funcsig, Name };
+// Whether function `fn` is a member of a class that is in a function, and such a member's text, which has that function in it:
+// "static void __cdecl n::A::m()::L::s(void)". Empty where one is not followed.
+bool member_of_local_class(Sema* s, u32 fn);
+Str local_member_function_text(Sema* s, u32 fn, u32 inst, FunctionText style, Arena* arena);
+// The instance, among `inst` and those around it, that class definition `cls` is the pattern of (sema_print.cpp).
+u32 inst_of_pattern(Sema* s, u32 cls, u32 inst);
+// A class template's instance and a type as cl.exe writes them, "B<struct S>" and "const struct S &".
+Str cl_class_text(Sema* s, u32 spec, Arena* arena);
+Str cl_type_text(Sema* s, QualType type, Arena* arena);
+
 enum class LiteralForm : u8;
 // Starts on the body of `function`, typed in `inst` or, with 0, as it is written.
 // Whether the variable `var`, or a declaration of it before this one, is declared extern:

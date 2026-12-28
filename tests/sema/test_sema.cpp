@@ -855,14 +855,15 @@ TEST(sema_warns_of_unused_locals_in_members_lambdas_and_local_classes) {
     CHECK_EQ(told(text, kWarnUnusedButSetParameter, DiagCode::UnusedButSetParameter), 1u);
 }
 
-TEST(sema_says_nothing_of_locals_in_templates_or_of_a_condition_variable) {
+TEST(sema_warns_of_locals_in_templates_but_not_of_a_condition_variable) {
     const char* text =
         "int* g();\n"
         "template <class T> struct B { void f() { int x; auto l = [] { int y; }; } };\n"
         "template <class T> void t() { auto l = [] { int y; int z; z = 1; }; struct Z { void m() { int w; } }; }\n"
         "struct M { void m() { int z; int y; y = 1;\n#pragma unused(z, y)\n} };\n"
         "struct S { void f() { if (int* p = g()) {} else if (int* q = g()) {} while (int* r = g()) {} } };\n";
-    CHECK_EQ(told(text, kWarnUnusedVariable, DiagCode::UnusedVariable), 0u);
+    // (As clang: a template's local whose type no parameter is in, x and w. "y" is named by the pragma below.)
+    CHECK_EQ(told(text, kWarnUnusedVariable, DiagCode::UnusedVariable), 2u);
     CHECK_EQ(told(text, kWarnUnusedButSetVariable, DiagCode::UnusedButSetVariable), 0u);
 }
 

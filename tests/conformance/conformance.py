@@ -662,6 +662,10 @@ def run_torture_test(args, path):
             return "not-counted", "clang: " + out[-800:]
         status, detail = link_and_run(args.clang, folder, "ref.ll", "ref")
         if status != "pass":
+            # (Off Windows the program reads its variable arguments as Windows lays them out, from a host that does not.)
+            with open(path, encoding="utf-8", errors="replace") as source:
+                if status == "run" and os.name != "nt" and "va_start" in source.read():
+                    return "not-counted", "needs Windows to run: it reads variable arguments, which are laid out differently here"
             return "not-counted", f"clang's program: {status} {detail}"
         write_job(folder, path, "c")
         rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
@@ -969,10 +973,13 @@ def run_verify_test(args, relative):
                 if error_lines:
                     first = min(error_lines)
                     got = collections.Counter({k: v for k, v in got.items() if k[1] <= first})
-            for severity in CHECKED:
-                missing = sorted(line for s, line in set(expected) - set(got) if s == severity)
-                if missing:
-                    return "missing-" + severity, f"no {severity} on lines {missing[:12]}; we gave {sorted(got)[:12]}"
+            missed = sorted((s, line) for s, line in set(expected) - set(got) if s in CHECKED)
+            if missed:
+                # (Every missed line, for scripts that list the work left: {"miss": [[severity, line]], "extra": lines
+                # we should not have reported}.)
+                extra = 0 if elsewhere else len(set(got) - set(expected) - labelled_diagnostics(text, prefixes))
+                status = "missing-error" if any(s == "error" for s, _ in missed) else "missing-warning"
+                return status, json.dumps({"miss": missed, "extra": extra})
             if (set(got) - set(expected) - labelled_diagnostics(text, prefixes) or other_files) and not elsewhere:
                 if needs_blocks(run, [l for l in out.splitlines() if l.strip().startswith("error ")]):
                     return "not-counted", "needs -fblocks, which our target does not enable"
@@ -1098,8 +1105,10 @@ def run_valid_test(args, relative):
     runs = [r for r in runs if "%clang_cc1" in r]
     if not runs:
         return "not-counted", "no %clang_cc1 RUN line"
-    if any(VALID_UNSUPPORTED.search(r) or " -E " in r + " " or re.search(r"\s-(?:ast-dump|ast-print|dump-tokens|rewrite|analyze|fsyntax-only\s+-Xclang)", r) for r in runs):
-        return "not-counted", "a language, target or mode we do not compile"
+    for r in runs:
+        m = VALID_UNSUPPORTED.search(r) or re.search(r"\s-(?:E(?=\s|$)|ast-dump|ast-print|dump-tokens|rewrite|analyze|fsyntax-only\s+-Xclang)", r)
+        if m:
+            return "not-counted", "a language, target or mode we do not compile: " + " ".join(m.group(0).split())
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
         for run in runs:
@@ -1964,8 +1973,9 @@ def run_program_test(args, relative):
             return "not-counted", reason
     path = os.path.join(args.cache, "llvm-project", relative)
     text = open(path, encoding="utf-8", errors="replace").read()
-    if PROGRAM_SKIP.search("/" + relative) or PROGRAM_SKIP.search(text) or OTHER_HOST.search(text):
-        return "not-counted", "a mode, target or host we do not compile"
+    m = PROGRAM_SKIP.search("/" + relative) or PROGRAM_SKIP.search(text) or OTHER_HOST.search(text)
+    if m:
+        return "not-counted", "a mode, target or host we do not compile: " + " ".join(m.group(0).split())
     cxx = not path.endswith(".c")
     root = os.path.join(args.cache, LIBCXX)
     folder = tempfile.mkdtemp(prefix="uc-conf-")
@@ -2146,6 +2156,59 @@ def run(args):
     summarize(out)
 
 
+# Why a test is left out, in four groups. The first that matches a test's reason (short_reason's) is its group, so a
+# reason that names none is ours to fix (LEFT_OUT_RUNNER).
+LEFT_OUT_OTHER = "not for JCC (another language, target or mode)"
+LEFT_OUT_REFERENCE = "the reference compiler fails it too"
+LEFT_OUT_ELSEWHERE = "for another suite"
+LEFT_OUT_RUNNER = "our runner cannot run it yet"
+LEFT_OUT_GROUPS = (LEFT_OUT_OTHER, LEFT_OUT_REFERENCE, LEFT_OUT_ELSEWHERE, LEFT_OUT_RUNNER)
+LEFT_OUT = (
+    # What we have not built, among reasons that otherwise read like another target's.
+    (LEFT_OUT_RUNNER, r"header (is )?missing|does not link here|needs Windows|skips the whole file"
+                      r"|do not compile: -(E$|ast-|analyze|rewrite|dump|fdump|fsanitize|fprofile|fcoverage|flto|mllvm)"
+                      r"|host we do not compile: (-fsanitize|/Unit/)"
+                      r"|needs a target: .*(x86_64|c\+\+|concepts)|a feature we do not model: (locale|long_tests|large_tests|c\+\+experimental|libcpp|no-|\?)"),
+    (LEFT_OUT_ELSEWHERE, r"^expects diagnostics|^no %clang_cc1 -verify RUN line$|^every run expects diagnostics"),
+    (LEFT_OUT_REFERENCE, r"clang(-cl|\+\+)? rejects|clang(-cl)?'s program|rejects it|clang says|clang for (Windows|our target)|for Windows"
+                         r"|Windows's (ABI|data model|folders)|32 bits here|4 bytes here|takes it for 4|host we do not compile: XFAIL"),
+    (LEFT_OUT_OTHER, r"we do not (compile|run on)|needs a host|needs a target|no standard it supports|expected to fail|C\+\+98|-fblocks"
+                     r"|needs -std=c90|not a test|\.cxx files|-remap-file|-funknown-anytype|does not support this platform"
+                     r"|^needs (arm|dfp)|a feature we do not model"),
+)
+
+
+def short_reason(detail):
+    """A test's reason for being left out, without what is particular to it, so that tests with the same one add up."""
+    first = detail.split("\n")[0]
+    if first.startswith(("clang:", "clang++:", "clang's program:", "clang-cl's program:")):
+        who = first.split(":")[0]
+        if "file not found" in detail:
+            return f"{who}: a header is missing"
+        if re.search(r"undefined reference|unresolved external|linker command failed", detail):
+            return f"{who} does not link here"
+        return who + " fails it" if "program" in who else who + " rejects it"
+    return "a header is missing" if re.match(r"needs a (system )?header", first) else first[:160]
+
+
+def left_out_group(reason):
+    return next((group for group, pattern in LEFT_OUT if re.search(pattern, reason)), LEFT_OUT_RUNNER)
+
+
+def left_out(results):
+    """Lines that say how many tests a run left out, by group, with each group's most common reasons."""
+    reasons = collections.Counter(short_reason(r["detail"]) for r in results["tests"].values() if r["status"] == "not-counted")
+    groups = collections.defaultdict(list)
+    for reason, n in reasons.most_common():
+        groups[left_out_group(reason)].append((reason, n))
+    lines = []
+    for group in LEFT_OUT_GROUPS:
+        if groups[group]:
+            lines.append(f"  left out, {group}: {sum(n for _, n in groups[group])}")
+            lines += [f"    {n:5} {reason}" for reason, n in groups[group][:8]]
+    return lines
+
+
 def summarize(results):
     counts = collections.Counter(r["status"] for r in results["tests"].values())
     counted = sum(n for s, n in counts.items() if s != "not-counted")
@@ -2159,6 +2222,12 @@ def summarize(results):
     beyond = [r["status"] for r in results["tests"].values() if r["detail"].startswith(STL_NO_CLANG_CL)]
     if beyond:
         print(f"  of those, clang-cl cannot build {len(beyond)}: {beyond.count('pass')} of them pass")
+    lines = left_out(results)
+    print("\n".join(lines))
+    # (As an annotation too, which can be read off a CI run without its log.)
+    if lines and os.environ.get("GITHUB_ACTIONS"):
+        totals = [line.strip() for line in lines if line.startswith("  left out")]
+        print(f"::notice title=Left out of {results['suite']}::" + "%0A".join(totals))
 
 
 def show(args):

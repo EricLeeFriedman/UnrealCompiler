@@ -50,7 +50,8 @@ left out, as is one program that prints a `long double` with the host's `%Lf`.
 **MultiSource programs** (`multisource`). The C programs of llvm-test-suite's `MultiSource/Benchmarks`
 (folders whose `CMakeLists.txt` builds every `.c` file beside it as one program). Each file goes through
 `jcc-frontend --ir` with the `-D` and `-I` flags its `CMakeLists.txt` gives, and passes when there is no
-error and every function is generated. They are not run yet. A file clang itself rejects with the small
+error and every function is generated; the program is then linked and run, and must give the reference's output (where
+the reference cannot be run, reaching IR is enough). A file clang itself rejects with the small
 C library (POSIX headers, most of them) is not counted.
 
 **MultiSource C++ programs** (`multisource-cxx`). The C++ programs of the same folders (`Prolangs-C++`,
@@ -140,21 +141,68 @@ other than x86, tests clang itself rejects for the Windows target, and tests wit
 
 ## Where they stand
 
-In CI, for the code on `main` on 2026-12-28:
+For the code on `main` on 2026-12-28 (MSVC STL and `SingleSource` C++ from CI's Windows runners):
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
 | GCC torture (`gcc.c-torture/execute`) | 1,708 | 1,441 | 1,441 | 100% |
 | llvm-test-suite `SingleSource`, C | 391 | 238 | 238 | 100% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
+| llvm-test-suite `MultiSource`, C | 154 | 132 | 132 | 100% |
+| llvm-test-suite `MultiSource`, C++ | 25 | 22 | 22 | 100% |
 | MSVC STL `tests/std` (Windows) | 822 | 801 | 795 | 99.3% |
-| clang `-verify`, C and C++ | 4,963 | 3,498 | 962 | 27.5% |
+| clang `-verify`, C and C++ | 4,963 | 3,498 | 970 | 27.7% |
 | clang, valid code compiled (`clang-accept`) | 4,963 | 567 | 566 | 99.8% |
-| clang, more valid code checked (`clang-valid`) | | 2,096 | 2,096 | 100% |
-| lldb, compiler-rt and libc++abi test programs (`programs`) | | 1,950 | 1,950 | 100% |
-| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,558 | 7,558 | 100% |
+| clang, more valid code checked (`clang-valid`) | 8,985 | 2,096 | 2,096 | 100% |
+| lldb, compiler-rt and libc++abi test programs (`programs`) | 3,506 | 1,949 | 1,949 | 100% |
+| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,557 | 7,557 | 100% |
 | GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 417 | 417 | 100% |
 | GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 5,439 | 5,439 | 100% |
+
+A percentage is of the counted tests only. **Tests** is what the suite's folders hold that the runner looks at
+(`libcxx` looks only at `.pass.cpp` files).
+
+### What is left out, and why
+
+A test is counted when its pass or fail says something about JCC. Every other test is in one of four groups,
+which `conformance.py` prints after a run, with the most common reasons in each:
+
+- **Not for JCC:** another language (Objective-C, CUDA, OpenCL), another processor or system, or a mode we do not have.
+- **The reference fails it too:** clang, building the same test for the same target, rejects it or its program fails.
+- **Another suite's:** the runner looks at the same files for two suites, and this test is the other kind (clang's
+  tests of errors, in the suites of valid code, and the reverse).
+- **The runner cannot run it yet:** our gap. These may hide JCC's bugs.
+
+| Suite | Left out | Not for JCC | Reference fails too | Another suite's | Runner cannot yet |
+|---|---|---|---|---|---|
+| GCC torture | 267 | 0 | 57 | 0 | 210 |
+| `SingleSource`, C | 153 | 0 | 38 | 0 | 115 |
+| `MultiSource`, C | 22 | 0 | 7 | 0 | 15 |
+| `MultiSource`, C++ | 3 | 0 | 3 | 0 | 0 |
+| clang `-verify` | 1,465 | 491 | 6 | 967 | 1 |
+| `clang-accept` | 4,396 | 103 | 10 | 4,276 | 7 |
+| `clang-valid` | 6,889 | 4,315 | 7 | 1,301 | 1,266 |
+| `programs` | 1,557 | 612 | 209 | 0 | 736 |
+| `libcxx` | 582 | 164 | 84 | 0 | 334 |
+| `gxx-run` | 908 | 42 | 78 | 0 | 788 |
+| `gxx-accept` | 6,529 | 95 | 407 | 0 | 6,027 |
+
+"Another suite's" does not mean that some suite counts the test: clang's three suites look at 13,443 files between
+them, and at least one of the three counts 5,596.
+
+The largest of the runner's gaps:
+
+- **Errors in GCC's tests** (3,427 in `gxx-accept`): no suite checks what `g++.dg` expects to be an error.
+- **Options and target selectors** (about 1,900 in `gxx-accept` and `gxx-run`): the runner leaves out a test whose
+  `dg-options` or `target` condition it does not read, or that also checks the assembly.
+- **Headers** (about 1,000 across the suites): the C and C++ library headers in `sysroot` are few.
+- **Other ways to run clang** (1,266 in `clang-valid`): RUN lines that use `%clang` and not `%clang_cc1`, or that
+  dump, instrument or analyze the code they compile.
+- **Linking and running** (about 400 in the torture tests and `gxx-run`): programs that need the Windows C++ runtime, that
+  take more than one file, or that read variable arguments as Windows lays them out. CI runs these suites on Linux.
+- **libc++'s conditions** (334): a `REQUIRES` the runner does not know, such as a locale or `long_tests`, though the
+  test is only compiled.
+- **Sanitizer and unit tests** of the LLVM projects (448 in `programs`).
 
 Two STL tests compile but are left out of the baseline because their results vary from run to run.
 GH_002431 passes only some of the time. GH_005315_destructor_tombstones runs 2 of its 23 death tests, picked

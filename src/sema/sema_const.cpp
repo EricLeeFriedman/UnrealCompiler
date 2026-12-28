@@ -7351,10 +7351,11 @@ static u32 delegating_init(Sema* s, u32 body, QualType record, Env env) {
         if (written.kind != NodeKind::MemInit) continue;
         if (written.ref != 0 && p->decls.data[written.ref].kind == DeclKind::Field) continue;
         const PpToken& word = tok_at(s, written.tok);
-        if (word.kind != Tok::Identifier || word.ident != name) continue;
+        const bool named = word.kind == Tok::Identifier && word.ident == name;
         // (Not a base that is another instance of the same template, "Tup<T...>(Rest...)" in
-        // a constructor of Tup<H, T...>.)
-        QualType meant = written.extra > written.tok + 1 ? read_type_id(s, written.tok, written.extra, env) : 0;
+        // a constructor of Tup<H, T...>. Or by another name of the class, "using Self = T;" and ": Self(args)".)
+        QualType meant = !named || written.extra > written.tok + 1 ? read_type_id(s, written.tok, written.extra, env) : 0;
+        if (!named && (meant == 0 || is_unresolved(s, meant))) continue;
         if (meant != 0 && !is_unresolved(s, meant) && (canonical(s, meant) & ~kQualMask) != (canonical(s, record) & ~kQualMask)) continue;
         return child;
     }

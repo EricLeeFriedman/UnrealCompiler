@@ -31503,6 +31503,7 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             const bool made = body_capture_pack(&e->typer, d.init, &use);
             if (made) named = use.param;
             // (Of an empty pack there is nothing to capture.)
+            if (made && use.count == 0) return;
             if (in.kind != NodeKind::Name && e->pack_param != 0 && e->pack_count == 0) return;
             u32 elements = 0;
             if (param_pack_count(s, init_capture_source(p, decl), e->typer.env.inst, &elements) && elements == 0) return;

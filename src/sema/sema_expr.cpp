@@ -4814,6 +4814,8 @@ static void template_argument_expansions(Sema* s, u32 first, u32 end, InnerExpan
 }
 
 static u32 capture_pack_param(Sema* s, u32 init);
+static u32 capture_pack_param_in(Sema* s, u32 init, u32 depth);
+static u32 capture_pack_initializer(const Parser* p, u32 decl);
 bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExpansions* inner);
 
 // "throw x", in parentheses or not.
@@ -4903,14 +4905,56 @@ static u32 capture_end(Sema* s, u32 first) {
 
 // The function parameter pack that the capture's initializer "init" names, else 0.
 static u32 capture_pack_param(Sema* s, u32 init) {
+    return capture_pack_param_in(s, init, 0);
+}
+
+static u32 capture_pack_param_in(Sema* s, u32 init, u32 depth) {
     const Parser* p = s->p;
     u32 first = first_token(p, init, 0);
     u32 end = capture_end(s, first);
     for (u32 tok = first; tok < end; ++tok) {
         u32 decl = p->tok_ref.data[tok];
-        if (decl != 0 && p->decls.data[decl].kind == DeclKind::Param && (p->decls.data[decl].flags & kDeclPack)) return decl;
+        if (decl == 0 || !(p->decls.data[decl].flags & kDeclPack)) continue;
+        if (p->decls.data[decl].kind == DeclKind::Param) return decl;
+        // (An init-capture pack of a lambda around it, "[...ys = f(xs)]": what that one is made from.)
+        const u32 around = capture_pack_initializer(p, decl);
+        if (around == 0 || around == init || depth == 8) continue;
+        if (u32 param = capture_pack_param_in(s, around, depth + 1)) return param;
     }
     return 0;
+}
+
+// The initializer of init-capture pack `decl`, out of its braces or parentheses; 0 of what is none.
+static u32 capture_pack_initializer(const Parser* p, u32 decl) {
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || !(d.flags & kDeclPack) || d.init == 0) return 0;
+    const Node& in = p->nodes.data[d.init];
+    if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) return in.first != 0 && in.first == in.last ? in.first : 0;
+    return d.init;
+}
+
+struct MadeRanges {  // the tokens of init-captures' initializers
+    u32 from[8];
+    u32 to[8];
+    u32 count;
+};
+
+// Adds the tokens of `init`, an init-capture pack's initializer, and of those of the packs it names.
+static void add_made_ranges(Sema* s, u32 init, MadeRanges* made) {
+    const Parser* p = s->p;
+    const u32 first = first_token(p, init, 0);
+    const u32 end = capture_end(s, first);
+    for (u32 i = 0; i < made->count; ++i) {
+        if (made->from[i] == first) return;
+    }
+    if (made->count == 8) return;
+    made->from[made->count] = first;
+    made->to[made->count++] = end;
+    for (u32 tok = first; tok < end; ++tok) {
+        const u32 decl = p->tok_ref.data[tok];
+        const u32 around = decl != 0 ? capture_pack_initializer(p, decl) : 0;
+        if (around != 0) add_made_ranges(s, around, made);
+    }
 }
 
 bool body_capture_pack(Typer* t, u32 init, PackUse* out) {
@@ -4974,9 +5018,7 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
     }
     from[ranges] = next;
     to[ranges++] = end;
-    u32 made_from[4] = {};
-    u32 made_to[4] = {};
-    u32 made_count = 0;
+    MadeRanges made = {};
     u32 others[4] = {};
     u32 other_count = 0;
     for (u32 r = 0; r < ranges; ++r) {
@@ -4986,29 +5028,13 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
             u32 decl = p->tok_ref.data[tok];
             // (An init-capture pack, "[...xs = args]": the pack it is initialized from.)
             if (decl != 0 && p->decls.data[decl].kind == DeclKind::Var && (p->decls.data[decl].flags & kDeclPack) && p->decls.data[decl].init != 0) {
-                u32 init = p->decls.data[decl].init;
-                const Node& in = p->nodes.data[init];
-                if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) init = in.first != 0 && in.first == in.last ? in.first : 0;
+                const u32 init = capture_pack_initializer(p, decl);
                 out->lambda = true;  // ("decltype(xs)": typed as that pack's element is)
-                if (init != 0 && p->nodes.data[init].kind == NodeKind::Name) {
-                    decl = init_capture_source(p, p->nodes.data[init].ref);
-                    // ("[...ys = xs]" of a lambda around it whose "[...xs = f(args)]" is made: that one's initializer.)
-                    const Decl& around = p->decls.data[decl];
-                    init = around.kind == DeclKind::Var && (around.flags & kDeclPack) ? around.init : 0;
-                    const Node& made = p->nodes.data[init];
-                    if (made.kind == NodeKind::InitList || made.kind == NodeKind::ParenInit) init = made.first != 0 && made.first == made.last ? made.first : 0;
-                }
                 if (init != 0) {
-                    // ("[...xs = std::forward<A>(args)]": the parameter pack it names.)
+                    // ("[...xs = std::forward<A>(args)]": the parameter pack it names. And the
+                    // template's packs its initializer names, "A", bound while the capture is typed.)
                     if (u32 pack = capture_pack_param(s, init)) decl = pack;
-                    // (And the template's packs its initializer names, "A" of
-                    // "forward<A>(args)", bound while the capture is typed.)
-                    u32 first_of = first_token(p, init, 0);
-                    u32 end_of = capture_end(s, first_of);
-                    if (made_count < 4) {
-                        made_from[made_count] = first_of;
-                        made_to[made_count++] = end_of;
-                    }
+                    add_made_ranges(s, init, &made);
                 }
             }
             if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack) || sizeof_pack_operand(s, tok)) continue;
@@ -5031,12 +5057,12 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
         }
     }
     bool named = true;
-    for (u32 r = 0; r < ranges + made_count; ++r) {
+    for (u32 r = 0; r < ranges + made.count; ++r) {
         u32 packs[8];  // plain-data-ok: find_packs fills `found` of them
         u32 found = 0;
         u32 count = 0;
-        const u32 first_of = r < ranges ? from[r] : made_from[r - ranges];
-        const u32 end_of = r < ranges ? to[r] : made_to[r - ranges];
+        const u32 first_of = r < ranges ? from[r] : made.from[r - ranges];
+        const u32 end_of = r < ranges ? to[r] : made.to[r - ranges];
         if (find_packs(s, first_of, end_of, t->env, packs, 8, &found, &count)) {
             if (out->found != 0 && count != out->count) named = false;
             out->count = count;

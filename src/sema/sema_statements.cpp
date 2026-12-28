@@ -2309,7 +2309,6 @@ static void check_member_value(BugWalk* w, u32 field, u32 value) {
     check_constant_conversion(w, value, w->t->body_inst != 0 ? expr_decl_type(s, field, w->t->body_inst) : decl_type(s, field, 0));
 }
 
-// "char c = 300;" and "int x = 3.7;": a constant that is something else in the type it is put in.
 // Whether the constant at `value` has no more bits than the type `to`.
 static bool only_sign_changes(BugWalk* w, u32 value, QualType to) {
     bool to_signed = false;
@@ -2319,6 +2318,7 @@ static bool only_sign_changes(BugWalk* w, u32 value, QualType to) {
     return value != 0 && size != 0 && size < 8 && eval_node(w->s, value, w->t->env, &v, &why) && v.bits < (u64{1} << (size * 8));
 }
 
+// "char c = 300;" and "int x = 3.7;": a constant that is something else in the type it is put in.
 void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
     Sema* s = w->s;
     const Parser* p = s->p;

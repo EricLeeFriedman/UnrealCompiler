@@ -11632,14 +11632,45 @@ static void check_instantiated_member(Sema* s, u32 decl) {
     const Decl& d = p->decls.data[decl];
     const Scope& home = p->scopes.data[d.scope];
     if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation) || home.kind != ScopeKind::Class || home.owner == 0 || d.parent == home.owner || d.name == 0 ||
-        d.name >= kNameSpecial || d.tok == 0 || !tok_is(s, d.tok - 1, Tok::ColonColon)) {
+        d.name >= kNameSpecial || d.tok < 3 || !tok_is(s, d.tok - 1, Tok::ColonColon)) {
         return;
     }
-    const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
-    for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named, ++steps) {
+    // Where the qualifier begins: "N::A<int*>::f".
+    u32 first = d.tok - 1;
+    for (u32 steps = 0; steps < 16 && first > 1 && tok_is(s, first, Tok::ColonColon); ++steps) {
+        u32 name = first - 1;
+        if (tok_is(s, name, Tok::Greater) || tok_is(s, name, Tok::GreaterGreater)) {
+            u32 depth = 0;
+            for (; name > 1; --name) {
+                if (tok_is(s, name, Tok::Greater)) ++depth;
+                else if (tok_is(s, name, Tok::GreaterGreater)) depth += 2;
+                else if (tok_is(s, name, Tok::Less) && --depth == 0) break;
+                else if (tok_is(s, name, Tok::Semi) || tok_is(s, name, Tok::LBrace) || tok_is(s, name, Tok::RBrace)) return;
+            }
+            --name;
+        }
+        if (tok_at(s, name).kind != Tok::Identifier) return;
+        first = name;
+        if (!tok_is(s, first - 1, Tok::ColonColon)) break;
+        --first;
+    }
+    // The class its arguments make, and what that is made from: the template, or a specialization of it.
+    QualType type = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, first, d.tok - 1, Env{0, decl}, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) return;
+    const Type named = canonical_type(s, type);
+    u32 def = 0;
+    u32 env = 0;
+    if (named.kind != TypeKind::Record || named.a == 0 || !class_pattern(s, named.a, named.d, &def, &env, &why) || def == 0 || !(p->decls.data[def].flags & kDeclDefinition)) return;
+    // (Whatever it declares by the name: a member template is filed here too, and a static member's instantiation reads as
+    // a function's.)
+    const u32 inside = p->decls.data[def].own_scope;
+    if (inside == 0) return;
+    const u32* found = p->names.find((u64{inside} << 32) | d.name);
+    for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& o = p->decls.data[x];
-        if (steps == 64 || (o.scope == d.scope && (o.parent == home.owner || o.kind == DeclKind::UsingDecl))) return;
-        if (o.scope == d.scope && o.parent != 0 && p->decls.data[o.parent].parent == home.owner) return;
+        if (steps == 64 || (x != decl && o.scope == inside && !(o.flags & kDeclFriend) && !(o.reserved & kFunctionInstantiation))) return;
     }
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);
 }

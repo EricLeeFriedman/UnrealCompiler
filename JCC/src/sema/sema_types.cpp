@@ -1455,6 +1455,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PartialSpecializationFriend: return "a partial specialization cannot be a friend";
         case DiagCode::FriendTypeElaborated: return "a friend that is a type of a template needs \"class\", \"struct\" or \"union\"";
         case DiagCode::ConversionReturnType: return "a conversion function cannot write part of a return type after \"operator auto\"";
+        case DiagCode::IncompleteTypeid: return "\"typeid\" of a class that is only declared";
         case DiagCode::IncompleteTrait: return "a type trait asks about a class that is only declared";
         case DiagCode::ClassDefinedInType: return "a class cannot be defined in a parameter or a result type (is a ';' missing after it?)";
         case DiagCode::EnumDefinedInType: return "an enumeration cannot be defined in a parameter or a result type";

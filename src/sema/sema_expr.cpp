@@ -22192,7 +22192,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // Its object, of a class of its own. What calling it returns is worked out here,
             // where its body's names mean what they do.
             closure_result(t, node);
-            if (!t->in_template && t->body_inst == 0 && !t->judging && !p->lang_c && s->unevaluated == 0 && n.last != 0 && t->lambda_count < kMaxLambdaDepth) {
+            // ("auto f = [&] { return f; };": typed again from its own body, which is being looked at.)
+            bool within = false;
+            for (u32 i = 0; i < s->reporting_lambda_count; ++i) within = within || s->reporting_lambdas[i] == node;
+            if (!within && s->reporting_lambda_count < 16 && !t->in_template && t->body_inst == 0 && !t->judging && !p->lang_c && s->unevaluated == 0 && n.last != 0 && t->lambda_count < kMaxLambdaDepth) {
+                s->reporting_lambdas[s->reporting_lambda_count++] = node;
                 Typer inside_body = *t;
                 inside_body.lambdas[inside_body.lambda_count++] = node;
                 report_uncaptured_operands(&inside_body, n.last, 0);
@@ -22212,6 +22216,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 report_captures(t, node);
                 report_jumps_out(s, n.last, false, false, 0);
                 report_declared_returns(t, &inside_body, node);
+                --s->reporting_lambda_count;
             } else if (t->body_inst != 0 && n.last != 0 && typed_for_code(t)) {
                 report_captures(t, node);
             }
@@ -31037,7 +31042,22 @@ bool declares_comma_operator(Sema* s) {
     return s->comma_operators == 2;
 }
 
+static QualType body_auto_type_of(Typer* t, u32 decl);
+
+// ("auto [j] = A{j};": an initializer that names what it declares, directly or through its bindings, asks for its own type.)
 QualType body_auto_type(Typer* t, u32 decl) {
+    Sema* s = t->s;
+    for (u32 i = 0; i < s->typing_auto_count; ++i) {
+        if (s->typing_auto[i] == decl) return 0;
+    }
+    if (s->typing_auto_count == 16) return 0;
+    s->typing_auto[s->typing_auto_count++] = decl;
+    const QualType made = body_auto_type_of(t, decl);
+    --s->typing_auto_count;
+    return made;
+}
+
+static QualType body_auto_type_of(Typer* t, u32 decl) {
     Sema* s = t->s;
     QualType whole = decltype_auto_variable(t, decl, 0);
     if (whole != 0) return whole;

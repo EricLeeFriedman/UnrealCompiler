@@ -3566,22 +3566,7 @@ static bool lambda_says(Sema* s, u32 lambda, Kw keyword) {
 }  // namespace
 
 // Whether the lambda is declared mutable: its call operator is then not const.
-bool lambda_is_mutable(Sema* s, u32 lambda) {
-    u32 tok = skip_group(s, s->p->nodes.data[lambda].tok, s->p->toks.count);
-    u32 limit = s->p->toks.count;
-    if (tok < limit && tok_is(s, tok, Tok::Less)) {
-        u32 after = skip_template_args(s, tok);
-        if (after != 0) tok = after;
-    }
-    if (tok < limit && tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, limit);
-    for (u32 steps = 0; tok < limit && steps < 64; ++tok, ++steps) {
-        const PpToken& t = tok_at(s, tok);
-        if (t.kind == Tok::LBrace || t.kind == Tok::Arrow) return false;
-        if (kw_of(t) == Kw::mutable_) return true;
-        if (t.kind == Tok::LParen || t.kind == Tok::LSquare) tok = skip_group(s, tok, limit) - 1;
-    }
-    return false;
-}
+bool lambda_is_mutable(Sema* s, u32 lambda) { return lambda_says(s, lambda, Kw::mutable_); }
 
 namespace {
 
@@ -38686,26 +38671,29 @@ static void check_returns(Sema* s, u32 decl) {
     check_return_values(s, &t, f.a, d.init, false, 0);
 }
 
+// The name of the attribute at `tok`: "__x__" is "x". Empty where there is no identifier.
+static Str attribute_name(Sema* s, u32 tok) {
+    const PpToken& word = tok_at(s, tok);
+    if (word.kind != Tok::Identifier) return Str{};
+    Str text = ident_text(s, word.ident);
+    if (text.len > 4 && text.data[0] == '_' && text.data[1] == '_' && text.data[text.len - 1] == '_' && text.data[text.len - 2] == '_') text = Str{text.data + 2, text.len - 4};
+    return text;
+}
+
 // "A() : m(1) {}" where "m" is no member and no base class of A: not found, or a variable or function.
 // "Unknown u;": a variable, field or parameter whose type is the one identifier before its name, and
 // nothing is declared by that name anywhere (so no scope, base class or namespace can supply it).
 // A variable, field or parameter with an attribute that applies to functions only, "int i __attribute__((flatten));" or
 // "[[gnu::flatten]] int i;": an error. Only the attributes whose message is known to be that one.
 static bool function_only_attribute(Sema* s, u32 tok) {
-    const PpToken& word = tok_at(s, tok);
-    if (word.kind != Tok::Identifier || word.reserved != 0) return false;
-    Str text = ident_text(s, word.ident);
-    if (text.len > 4 && text.data[0] == '_' && text.data[1] == '_' && text.data[text.len - 1] == '_' && text.data[text.len - 2] == '_') text = Str{text.data + 2, text.len - 4};
+    const Str text = attribute_name(s, tok);
     return str_eq(text, str_lit("flatten")) || str_eq(text, str_lit("no_split_stack")) || str_eq(text, str_lit("no_speculative_load_hardening")) ||
            str_eq(text, str_lit("cfi_canonical_jump_table"));
 }
 
 // The attributes of a function that a variable given one ignores, with a warning (-Wignored-attributes).
 static bool function_attribute_ignored_on_variable(Sema* s, u32 tok) {
-    const PpToken& word = tok_at(s, tok);
-    if (word.kind != Tok::Identifier || word.reserved != 0) return false;
-    Str text = ident_text(s, word.ident);
-    if (text.len > 4 && text.data[0] == '_' && text.data[1] == '_' && text.data[text.len - 1] == '_' && text.data[text.len - 2] == '_') text = Str{text.data + 2, text.len - 4};
+    const Str text = attribute_name(s, tok);
     return str_eq(text, str_lit("leaf")) || str_eq(text, str_lit("noduplicate")) || str_eq(text, str_lit("returns_twice")) || str_eq(text, str_lit("no_stack_protector")) ||
            str_eq(text, str_lit("noinline")) || str_eq(text, str_lit("force_align_arg_pointer")) || str_eq(text, str_lit("malloc"));
 }
@@ -38753,15 +38741,6 @@ static bool attribute_takes_expression(Str name) {
         if (str_eq(name, known)) return true;
     }
     return false;
-}
-
-// "__x__" is "x".
-static Str attribute_name(Sema* s, u32 tok) {
-    const PpToken& word = tok_at(s, tok);
-    if (word.kind != Tok::Identifier) return Str{};
-    Str text = ident_text(s, word.ident);
-    if (text.len > 4 && text.data[0] == '_' && text.data[1] == '_' && text.data[text.len - 1] == '_' && text.data[text.len - 2] == '_') text = Str{text.data + 2, text.len - 4};
-    return text;
 }
 
 // The tokens that name the `count` attributes `names` in a declaration's GNU, [[ ]] or __declspec lists, the first of each, or 0. False if none is

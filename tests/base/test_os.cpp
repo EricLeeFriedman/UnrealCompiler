@@ -1,6 +1,12 @@
 #include "base/os.h"
 #include "test.h"
 
+#if !defined(_WIN32)
+#  include <csignal>
+#  include <sys/resource.h>
+#  include <sys/time.h>
+#endif
+
 using namespace uct;
 
 TEST(os_page_size_is_power_of_two) {
@@ -58,6 +64,43 @@ TEST(os_commit_reports_failure) {
     os_release(p, size);
     CHECK(!os_commit(p, size));
 }
+
+#if !defined(_WIN32) && !UC_ASAN
+static void give_memory_back(int) {
+    struct rlimit limit = {};
+    getrlimit(RLIMIT_DATA, &limit);
+    limit.rlim_cur = limit.rlim_max;
+    setrlimit(RLIMIT_DATA, &limit);
+}
+
+TEST(os_commit_waiting_waits_until_there_is_memory) {
+    const u64 size = os_page_size() * 16;
+    void* p = os_reserve(size);
+    REQUIRE(p != nullptr);
+    struct rlimit limit = {};
+    REQUIRE(getrlimit(RLIMIT_DATA, &limit) == 0);
+    const struct rlimit before = limit;
+    limit.rlim_cur = 1;  // (the kernel takes 0 for no limit)
+    REQUIRE(setrlimit(RLIMIT_DATA, &limit) == 0);
+    const bool at_once = os_commit_waiting(p, size);  // (no wait was allowed)
+    os_wait_for_memory(100);
+    const bool too_short = os_commit_waiting(p, size);
+    // Another program ends meanwhile.
+    void (*old)(int) = signal(SIGALRM, give_memory_back);
+    struct itimerval soon = {};
+    soon.it_value.tv_usec = 200000;
+    os_wait_for_memory(30000);
+    setitimer(ITIMER_REAL, &soon, nullptr);
+    const bool waited = os_commit_waiting(p, size);
+    os_wait_for_memory(0);
+    signal(SIGALRM, old);
+    setrlimit(RLIMIT_DATA, &before);
+    CHECK(!at_once);
+    CHECK(!too_short);
+    CHECK(waited);
+    os_release(p, size);
+}
+#endif
 
 TEST(os_reserve_is_only_address_space) {
     // 1 TiB cannot be backed by memory on any test machine; reserving it must still work.

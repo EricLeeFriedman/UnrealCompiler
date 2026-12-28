@@ -50,6 +50,7 @@
 #include "base/hash.h"
 #include "base/array.h"
 #include "base/heap_guard.h"
+#include "base/os.h"
 #include "server/args.h"
 #include "server/cc_compile.h"
 #include "server/cc_share.h"
@@ -62,6 +63,8 @@
 
 namespace uc::jcc {
 
+// How long a compile waits, all in all, for memory the system does not have. Others that run beside it end in that time.
+static const u32 kMemoryWaitMs = 60000;
 static const i32 kShimFailure = 125;  // our own failures, distinct from compiler exit codes
 
 static bool env_flag(Arena* arena, const char* name) {
@@ -352,6 +355,7 @@ static int frontend_child(Shim* shim, int argc, char** argv) {
     shim->stage = stage_flag(argc, argv, 2);
     u64 skip = shim->stage != 0 ? 2 : 1;
     if (args.count < skip) return kCcNotOurs;
+    os_wait_for_memory(kMemoryWaitMs);
 #ifndef _WIN32
     // The preprocessor lists directories with opendir there, and the C library allocates the DIR.
     heap_allow_begin("opendir in the frontend's directory listing (POSIX)");
@@ -397,6 +401,7 @@ static int worker_main(Shim* shim) {
     if (!shim->config.frontend || env_off(arena, "JCC_FRONTEND") || shim->uba) return kShimFailure;
     CcSettings settings = frontend_settings(shim);
     settings.worker = true;
+    os_wait_for_memory(kMemoryWaitMs);
 #ifndef _WIN32
     heap_allow_begin("opendir in the frontend's directory listing (POSIX)");
 #endif
@@ -544,7 +549,9 @@ static void try_frontend(Shim* shim) {
     why = !r.spawned ? "the frontend could not be started" : r.timed_out ? "the frontend ran out of time" : cc_exit_reason(r.exit_code);
     frontend_log(shim, "clang-cl", took, source, object, why);
     profile_route(shim, object, false, why, took, r.exit_code);
-    if (shim->verbose) errf("jcc: %s: %s (exit code %d); clang-cl compiles it\n", source.data, why, r.exit_code);
+    // (A crash is always said, with its file: what the frontend wrote of it, if anything, does not name one.)
+    if (shim->verbose || (r.spawned && !r.timed_out && cc_exit_crashed(r.exit_code)))
+        errf("jcc: %s: %s (exit code %d); clang-cl compiles it\n", source.data, why, r.exit_code);
 }
 
 // The arguments clang-cl is given: as they came, unless a forced include has a .pch of our

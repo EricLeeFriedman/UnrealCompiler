@@ -111,7 +111,7 @@ void* arena_push_slow(Arena* arena, u64 size, u64 align) {
         u64 target = end + (arena->commit_chunk - 1);
         target -= target % arena->commit_chunk;
         u64 grow = target - arena->committed;
-        if (!os_commit(arena->base + arena->committed, grow)) return nullptr;
+        if (!os_commit_waiting(arena->base + arena->committed, grow)) return nullptr;
         UC_ASAN_POISON(arena->base + arena->committed, grow);
         arena->committed = target;
     }
@@ -125,16 +125,31 @@ void* arena_push_slow(Arena* arena, u64 size, u64 align) {
     return p;
 }
 
-void arena_fatal_exhausted(const Arena* arena) {
-    // Compose "arena exhausted: <name>" without allocating.
-    char message[160];
-    const char* prefix = "arena exhausted (raise its reserve_size, or the input hit a hard limit): ";
-    const char* name = arena->name ? arena->name : "<unnamed>";
+void arena_fatal_exhausted(const Arena* arena, u64 size, u64 align) {
+    // (Composed without allocating.)
+    char message[256];
     usize n = 0;
-    for (const char* s = prefix; *s && n + 1 < sizeof(message); ++s) message[n++] = *s;
-    for (const char* s = name; *s && n + 1 < sizeof(message); ++s) message[n++] = *s;
+    auto put = [&](const char* s) {
+        for (; *s && n + 1 < sizeof(message); ++s) message[n++] = *s;
+    };
+    auto put_mb = [&](u64 bytes) {
+        char digits[24];
+        digits[format_u64(digits, bytes >> 20)] = 0;
+        put(digits);
+        put(" MB");
+    };
+    const u64 start = align_up(arena->pos, align);
+    const bool fits = start >= arena->pos && start <= arena->reserved && size <= arena->reserved - start;
+    put(fits ? "out of memory (the system has none left to give): " : "arena exhausted (raise its reserve_size, or the input hit a hard limit): ");
+    put(arena->name ? arena->name : "<unnamed>");
+    put(", which holds ");
+    put_mb(arena->pos);
+    if (!fits) {
+        put(" of ");
+        put_mb(arena->reserved);
+    }
     message[n] = 0;
-    fatal(__FILE__, __LINE__, message);
+    fatal(__FILE__, __LINE__, message, kNoMemoryExitCode);
 }
 
 }  // namespace detail

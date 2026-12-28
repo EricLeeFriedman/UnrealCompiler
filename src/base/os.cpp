@@ -11,10 +11,12 @@
 #  endif
 #  include <windows.h>
 #else
+#  include <cerrno>
 #  include <cstdlib>
 #  include <fcntl.h>
 #  include <sys/mman.h>
 #  include <sys/stat.h>
+#  include <time.h>
 #  include <unistd.h>
 #endif
 
@@ -24,6 +26,7 @@ static u64 g_reserve_calls;
 static u64 g_commit_calls;
 static u64 g_decommit_calls;
 static u64 g_release_calls;
+static u32 g_memory_wait_ms;  // what is left of it
 
 OsMemStats os_mem_stats() {
     OsMemStats s = {};
@@ -62,6 +65,14 @@ bool os_commit(void* p, u64 size) {
     atomic_add(&g_commit_calls, 1);
     return VirtualAlloc(p, static_cast<SIZE_T>(size), MEM_COMMIT, PAGE_READWRITE) != nullptr;
 }
+
+// Whether the call before failed for want of memory, not for what it was asked.
+static bool memory_was_short() {
+    DWORD error = GetLastError();
+    return error == ERROR_COMMITMENT_LIMIT || error == ERROR_NOT_ENOUGH_MEMORY || error == ERROR_NO_SYSTEM_RESOURCES;
+}
+
+static void sleep_ms(u32 ms) { Sleep(ms); }
 
 void os_decommit(void* p, u64 size) {
     atomic_add(&g_decommit_calls, 1);
@@ -176,6 +187,11 @@ void os_abort() {
     for (;;) {}
 }
 
+void os_end(int exit_code) {
+    TerminateProcess(GetCurrentProcess(), static_cast<UINT>(exit_code));
+    for (;;) {}
+}
+
 #else  // POSIX
 
 u64 os_page_size() {
@@ -210,6 +226,13 @@ void* os_reserve_at(u64 address, u64 size) {
 bool os_commit(void* p, u64 size) {
     atomic_add(&g_commit_calls, 1);
     return mprotect(p, size, PROT_READ | PROT_WRITE) == 0;
+}
+
+static bool memory_was_short() { return errno == ENOMEM; }
+
+static void sleep_ms(u32 ms) {
+    timespec time = {0, static_cast<long>(ms) * 1000000};
+    nanosleep(&time, nullptr);
 }
 
 void os_decommit(void* p, u64 size) {
@@ -294,6 +317,22 @@ u64 os_program_stamp() {
 
 void os_abort() { std::abort(); }
 
+void os_end(int exit_code) { _exit(exit_code); }
+
 #endif
+
+void os_wait_for_memory(u32 ms) { atomic_store(&g_memory_wait_ms, ms); }
+
+bool os_commit_waiting(void* p, u64 size) {
+    constexpr u32 kBetween = 50;
+    while (!os_commit(p, size)) {
+        if (!memory_was_short()) return false;
+        const u32 left = atomic_load(&g_memory_wait_ms);
+        if (left == 0) return false;
+        atomic_store(&g_memory_wait_ms, left > kBetween ? left - kBetween : 0);
+        sleep_ms(kBetween);
+    }
+    return true;
+}
 
 }  // namespace uc

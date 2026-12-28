@@ -12296,7 +12296,7 @@ void typer_begin(Sema* s, Typer* t, u32 function);
 static bool consteval_runs_alone(Typer* t, u32 node) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (node == 0 || t->in_template || t->lambda_count != 0) return false;
+    if (node == 0 || t->in_template || t->lambda_count != 0 || t->where_used) return false;
     // (In a consteval function, and after "if consteval", the call is evaluated with what calls it.)
     if (t->function != 0) {
         if (has_specifier(s, t->function, Kw::consteval_)) return false;
@@ -35398,6 +35398,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
     if (k == NodeKind::InitList && (d.kind == DeclKind::Var || d.kind == DeclKind::Field)) {
         Typer nt = {};
         typer_begin(s, &nt, decl);
+        nt.where_used = d.kind == DeclKind::Field;
         QualType nty = decl_type(s, decl, 0);
         if (!nt.in_template && nty != 0 && !is_unresolved(s, nty)) {
             report_invalid_list(s, &nt, nty, d.init, 0);
@@ -35425,6 +35426,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
     if (k == NodeKind::InitList || k == NodeKind::Body) return;
     Typer t = {};
     typer_begin(s, &t, decl);
+    t.where_used = d.kind != DeclKind::Var;
     if (t.in_template) return;
     if (k == NodeKind::ParenInit) {
         // "S s(1, 2);" at namespace scope: the constructor call, as of a variable in a block.

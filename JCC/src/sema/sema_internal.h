@@ -849,6 +849,7 @@ struct Typer {
     QualType lambda_returns;  //   (a coroutine's promise is found from it, its parameters bound or not)
     bool judging;       // whether what is typed is only being asked if it is valid (expr_valid)
     bool deducing;      // an instance's body is looked at for what it returns: checked once the body itself is typed (typed_for_code)
+    bool where_used;    // the default argument of a parameter or a member's initializer is typed: evaluated where it is used, [expr.const]
     bool in_decltype;   //   and is what a decltype is written with, not what a sizeof or noexcept in it is
     bool called_all_the_same;  // judging the initializer of a variable: a function whose list has too many braces, or a value that narrows, is called (an error at most)
     bool deleted_operator;  // set by operator_expr when the operator function it chose is declared "= delete" and certainly the one meant

@@ -1,9 +1,18 @@
-// Which guide class template argument deduction chooses: "..." is the worst there is, a list in braces tells a parameter that is no list nothing, and a
-// class's whole initializer goes to constructors from a std::initializer_list alone.
-namespace std { using size_t = decltype(sizeof(0)); template <class E> struct initializer_list { const E* b; const E* e; const E*
-// begin() const { return b; } const E* end() const { return e; } size_t size() const { return e - b; } }; }
+// Which guide class template argument deduction chooses: "..." is the worst there is, a list in braces tells a parameter that is no list nothing, and
+// a class's whole initializer goes to constructors from a std::initializer_list alone.
+namespace std {
+using size_t = decltype(sizeof(0));
+template <class E>
+struct initializer_list {
+    const E* b;
+    const E* e;
+    const E* begin() const { return b; }
+    const E* end() const { return e; }
+    size_t size() const { return e - b; }
+};
+}  // namespace std
 template <class A, class B>
-                                      inline constexpr bool same = false;
+inline constexpr bool same = false;
 template <class A>
 inline constexpr bool same<A, A> = true;
 int i;

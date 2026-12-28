@@ -74,6 +74,32 @@ int second(const int&) { return 2; }
 struct FromBool { FromBool(bool) {} };
 template <class T, class U> concept InBraces = requires(U u) { T{u}; };
 
+// An object that converts to any type, in braces: the std::initializer_list comes first.
+struct ToAny {
+    operator double() const { return 1; }
+    template <class T> operator T() const { return T(); }
+};
+int braced(std::initializer_list<int>) { return 1; }
+int braced(bool) { return 2; }
+
+// Each function the better for one argument, both by one conversion function for the other: no valid call.
+struct Base {};
+struct Mid : Base {};
+struct ToMid { operator Mid*() const { return nullptr; } };
+struct FromInt { FromInt(int) {} };
+struct Crossed {
+    static int f(FromInt, Mid*) { return 1; }
+    static int f(long double, const Base*) { return 2; }
+};
+struct Straight {
+    static int f(FromInt, Base*) { return 1; }
+    static int f(long double, Mid*) { return 2; }
+};
+template <class T> int crossed(ToMid m) {
+    if constexpr (requires { T::f(1, m); }) return T::f(1, m);
+    else return 3;
+}
+
 int run() {
     unsigned v = 1;
     ToSmall s;
@@ -81,5 +107,6 @@ int run() {
     sum = sum * 3 + kMeet<Numbers, int*> + kMeet<Numbers, int> * 2 + kMeet<Pointer, const int*> * 4 + kMeet<Numbers, decltype(nullptr)> * 8;
     sum = sum * 7 + assigned<Assigned>() + assigned<Widths>() * 100;
     sum = sum * 7 + Listed{v}.k + listed({v, v}) * 10 + Listed{bits.w}.k * 100 + listed({1LL}) * 1000 + Takes(two).k * 10000;
+    sum = sum * 7 + braced({ToAny{}}) + crossed<Crossed>({}) * 10 + crossed<Straight>({}) * 100;
     return sum * 7 + any({1, s}) + any({1, 2}) * 10 + second(s) * 100 + InBraces<FromBool, unsigned char> * 1000 + InBraces<FromBool, bool> * 2000;
 }

@@ -6196,8 +6196,9 @@ static int compare_conversions(Sema* s, const Candidate& a, u32 i, const Candida
     const Conv& x = a.conv[i];
     const Conv& y = b.conv[j];
     const int order = x.rank == y.rank && x.rank <= Rank::Conversion ? compare_standard(s, a, i, b, j) : compare_through_function(s, a, i, b, j);
-    if (x.rank == Rank::User && y.rank == Rank::User && x.user_fn != 0 && x.user_fn == y.user_fn && x.user_fn != ~0u && s->p->decls.data[s->p->decls.data[x.user_fn].parent].kind == DeclKind::FunctionTemplate) {
-        // (A template made for two types is two functions.)
+    if (x.rank == Rank::User && y.rank == Rank::User && x.to_initializer_list == y.to_initializer_list && x.user_fn != 0 && x.user_fn == y.user_fn &&
+        x.user_fn != ~0u && s->p->decls.data[s->p->decls.data[x.user_fn].parent].kind == DeclKind::FunctionTemplate) {
+        // (A template made for two types is two functions. A std::initializer_list a list makes comes first all the same.)
         const QualType one = converted_to(s, a, i);
         const QualType other = converted_to(s, b, j);
         if (one != 0 && other != 0 && one != other) return 0;
@@ -6546,8 +6547,8 @@ static bool better_crosswise(Sema* s, const Candidate& a, const Candidate& b) {
         const Rank low = min_of(a.conv[i].rank, b.conv[i].rank);
         const Rank high = max_of(a.conv[i].rank, b.conv[i].rank);
         if (low == Rank::Unknown || high == Rank::Unknown ||
-            (low == Rank::User && high == Rank::User && !(a.conv[i].list_told && b.conv[i].list_told)) || a.conv[i].list_not_judged ||
-            b.conv[i].list_not_judged)
+            (low == Rank::User && high == Rank::User && !(a.conv[i].list_told && b.conv[i].list_told) && !told_user(a.conv[i], b.conv[i])) ||
+            a.conv[i].list_not_judged || b.conv[i].list_not_judged)
             return false;
         const int order = compare_conversions(s, a, i, b, i);
         a_better = a_better || order < 0;

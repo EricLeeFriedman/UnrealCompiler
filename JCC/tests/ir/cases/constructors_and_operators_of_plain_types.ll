@@ -77,6 +77,21 @@ L0:
   ret i32 2
 }
 
+define dso_local i32 @"?braced@@YAHU?$initializer_list@H@std@@@Z"(ptr %a0) {
+L0:
+  %v160 = alloca ptr, align 8
+  store ptr %a0, ptr %v160, align 8
+  ret i32 1
+}
+
+define dso_local i32 @"?braced@@YAH_N@Z"(i1 zeroext %a0) {
+L0:
+  %v162 = alloca i8, align 1
+  %t0 = zext i1 %a0 to i8
+  store i8 %t0, ptr %v162, align 1
+  ret i32 2
+}
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
@@ -96,13 +111,18 @@ L0:
   %m14 = alloca [8 x i8], align 8
   %m15 = alloca [16 x i8], align 8
   %m16 = alloca [4 x i8], align 4
-  %m17 = alloca [4 x i8], align 4
-  %m18 = alloca [1 x i8], align 1
-  %m19 = alloca [4 x i8], align 4
-  %v155 = alloca i32, align 4
-  %v156 = alloca [1 x i8], align 1
-  %v157 = alloca i32, align 4
-  store i32 1, ptr %v155, align 4
+  %m17 = alloca [16 x i8], align 8
+  %m18 = alloca [4 x i8], align 4
+  %m19 = alloca [1 x i8], align 1
+  %m20 = alloca [1 x i8], align 1
+  %m21 = alloca [1 x i8], align 1
+  %m22 = alloca [4 x i8], align 4
+  %m23 = alloca [1 x i8], align 1
+  %m24 = alloca [4 x i8], align 4
+  %v196 = alloca i32, align 4
+  %v197 = alloca [1 x i8], align 1
+  %v198 = alloca i32, align 4
+  store i32 1, ptr %v196, align 4
   %t0 = call i32 @"?made@@YAHN@Z"(double 0x4004000000000000)
   %t1 = mul nsw i32 3, 1000
   %t2 = add nsw i32 %t0, %t1
@@ -112,8 +132,8 @@ L0:
   %t6 = add nsw i32 %t4, %t5
   %t7 = mul nsw i32 0, 1000000
   %t8 = add nsw i32 %t6, %t7
-  store i32 %t8, ptr %v157, align 4
-  %t9 = load i32, ptr %v157, align 4
+  store i32 %t8, ptr %v198, align 4
+  %t9 = load i32, ptr %v198, align 4
   %t10 = mul nsw i32 %t9, 3
   %t11 = zext i1 false to i32
   %t12 = add nsw i32 %t10, %t11
@@ -126,18 +146,18 @@ L0:
   %t19 = zext i1 false to i32
   %t20 = mul nsw i32 %t19, 8
   %t21 = add nsw i32 %t18, %t20
-  store i32 %t21, ptr %v157, align 4
-  %t22 = load i32, ptr %v157, align 4
+  store i32 %t21, ptr %v198, align 4
+  %t22 = load i32, ptr %v198, align 4
   %t23 = mul nsw i32 %t22, 7
   %t24 = call i32 @"??$assigned@UAssigned@@@@YAHXZ"()
   %t25 = add nsw i32 %t23, %t24
   %t26 = call i32 @"??$assigned@UWidths@@@@YAHXZ"()
   %t27 = mul nsw i32 %t26, 100
   %t28 = add nsw i32 %t25, %t27
-  store i32 %t28, ptr %v157, align 4
-  %t29 = load i32, ptr %v157, align 4
+  store i32 %t28, ptr %v198, align 4
+  %t29 = load i32, ptr %v198, align 4
   %t30 = mul nsw i32 %t29, 7
-  %t31 = load i32, ptr %v155, align 4
+  %t31 = load i32, ptr %v196, align 4
   store i32 %t31, ptr %m2, align 4
   store ptr %m2, ptr %m1, align 8
   %t32 = getelementptr inbounds i8, ptr %m1, i64 8
@@ -146,10 +166,10 @@ L0:
   %t33 = call ptr @"??$?0I@Listed@@QEAA@U?$initializer_list@I@std@@@Z"(ptr %m0, ptr %m3)
   %t34 = load i32, ptr %m0, align 4
   %t35 = add nsw i32 %t30, %t34
-  %t36 = load i32, ptr %v155, align 4
+  %t36 = load i32, ptr %v196, align 4
   store i32 %t36, ptr %m6, align 4
   %t37 = getelementptr inbounds i8, ptr %m6, i64 4
-  %t38 = load i32, ptr %v155, align 4
+  %t38 = load i32, ptr %v196, align 4
   store i32 %t38, ptr %t37, align 4
   store ptr %m6, ptr %m5, align 8
   %t39 = getelementptr inbounds i8, ptr %m5, i64 8
@@ -187,31 +207,49 @@ L0:
   %t61 = load i32, ptr %m16, align 4
   %t62 = mul nsw i32 %t61, 10000
   %t63 = add nsw i32 %t59, %t62
-  store i32 %t63, ptr %v157, align 4
-  %t64 = load i32, ptr %v157, align 4
+  store i32 %t63, ptr %v198, align 4
+  %t64 = load i32, ptr %v198, align 4
   %t65 = mul nsw i32 %t64, 7
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m18, ptr align 1 %v156, i64 1, i1 false)
-  %t66 = load i8, ptr %m18, align 1
-  %t67 = call ptr (ptr, i32, ...) @"??$?0H@Any@@QEAA@HZZ"(ptr %m17, i32 1, i8 %t66)
-  %t68 = load i32, ptr %m17, align 4
-  %t69 = call i32 @"?any@@YAHUAny@@@Z"(i32 %t68)
-  %t70 = add nsw i32 %t65, %t69
-  %t71 = call ptr (ptr, i32, ...) @"??$?0H@Any@@QEAA@HZZ"(ptr %m19, i32 1, i32 2)
-  %t72 = load i32, ptr %m19, align 4
-  %t73 = call i32 @"?any@@YAHUAny@@@Z"(i32 %t72)
-  %t74 = mul nsw i32 %t73, 10
-  %t75 = add nsw i32 %t70, %t74
-  %t76 = call zeroext i1 @"??BToSmall@@QEBA?AW4Small@@XZ"(ptr %v156)
-  %t77 = call i32 @"?second@@YAH_N@Z"(i1 zeroext %t76)
-  %t78 = mul nsw i32 %t77, 100
-  %t79 = add nsw i32 %t75, %t78
-  %t80 = zext i1 false to i32
-  %t81 = mul nsw i32 %t80, 1000
-  %t82 = add nsw i32 %t79, %t81
-  %t83 = zext i1 true to i32
-  %t84 = mul nsw i32 %t83, 2000
-  %t85 = add nsw i32 %t82, %t84
-  ret i32 %t85
+  %t66 = call i32 @"??$?BH@ToAny@@QEBAHXZ"(ptr %m19)
+  store i32 %t66, ptr %m18, align 4
+  store ptr %m18, ptr %m17, align 8
+  %t67 = getelementptr inbounds i8, ptr %m17, i64 8
+  store i64 1, ptr %t67, align 8
+  %t68 = call i32 @"?braced@@YAHU?$initializer_list@H@std@@@Z"(ptr %m17)
+  %t69 = add nsw i32 %t65, %t68
+  %t70 = load i8, ptr %m20, align 1
+  %t71 = call i32 @"??$crossed@UCrossed@@@@YAHUToMid@@@Z"(i8 %t70)
+  %t72 = mul nsw i32 %t71, 10
+  %t73 = add nsw i32 %t69, %t72
+  %t74 = load i8, ptr %m21, align 1
+  %t75 = call i32 @"??$crossed@UStraight@@@@YAHUToMid@@@Z"(i8 %t74)
+  %t76 = mul nsw i32 %t75, 100
+  %t77 = add nsw i32 %t73, %t76
+  store i32 %t77, ptr %v198, align 4
+  %t78 = load i32, ptr %v198, align 4
+  %t79 = mul nsw i32 %t78, 7
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m23, ptr align 1 %v197, i64 1, i1 false)
+  %t80 = load i8, ptr %m23, align 1
+  %t81 = call ptr (ptr, i32, ...) @"??$?0H@Any@@QEAA@HZZ"(ptr %m22, i32 1, i8 %t80)
+  %t82 = load i32, ptr %m22, align 4
+  %t83 = call i32 @"?any@@YAHUAny@@@Z"(i32 %t82)
+  %t84 = add nsw i32 %t79, %t83
+  %t85 = call ptr (ptr, i32, ...) @"??$?0H@Any@@QEAA@HZZ"(ptr %m24, i32 1, i32 2)
+  %t86 = load i32, ptr %m24, align 4
+  %t87 = call i32 @"?any@@YAHUAny@@@Z"(i32 %t86)
+  %t88 = mul nsw i32 %t87, 10
+  %t89 = add nsw i32 %t84, %t88
+  %t90 = call zeroext i1 @"??BToSmall@@QEBA?AW4Small@@XZ"(ptr %v197)
+  %t91 = call i32 @"?second@@YAH_N@Z"(i1 zeroext %t90)
+  %t92 = mul nsw i32 %t91, 100
+  %t93 = add nsw i32 %t89, %t92
+  %t94 = zext i1 false to i32
+  %t95 = mul nsw i32 %t94, 1000
+  %t96 = add nsw i32 %t93, %t95
+  %t97 = zext i1 true to i32
+  %t98 = mul nsw i32 %t97, 2000
+  %t99 = add nsw i32 %t96, %t98
+  ret i32 %t99
 }
 
 define linkonce_odr dso_local ptr @"??0Made@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
@@ -344,6 +382,36 @@ L0:
 
 $"??0Takes@@QEAA@P6AHH@Z@Z" = comdat any
 
+define linkonce_odr dso_local i32 @"??$?BH@ToAny@@QEBAHXZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret i32 0
+}
+
+$"??$?BH@ToAny@@QEBAHXZ" = comdat any
+
+define linkonce_odr dso_local i32 @"??$crossed@UCrossed@@@@YAHUToMid@@@Z"(i8 %a0) comdat {
+L0:
+  %v192 = alloca [1 x i8], align 1
+  store i8 %a0, ptr %v192, align 1
+  ret i32 3
+}
+
+$"??$crossed@UCrossed@@@@YAHUToMid@@@Z" = comdat any
+
+define linkonce_odr dso_local i32 @"??$crossed@UStraight@@@@YAHUToMid@@@Z"(i8 %a0) comdat {
+L0:
+  %v192 = alloca [1 x i8], align 1
+  store i8 %a0, ptr %v192, align 1
+  %t0 = call ptr @"??BToMid@@QEBAPEAUMid@@XZ"(ptr %v192)
+  %t1 = sitofp i32 1 to double
+  %t2 = call i32 @"?f@Straight@@SAHOPEAUMid@@@Z"(double %t1, ptr %t0)
+  ret i32 %t2
+}
+
+$"??$crossed@UStraight@@@@YAHUToMid@@@Z" = comdat any
+
 define linkonce_odr dso_local ptr @"??$?0H@Any@@QEAA@HZZ"(ptr %this, i32 %a0, ...) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -395,6 +463,26 @@ L0:
 }
 
 $"??4Widths@@QEAAAEAU0@H@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??BToMid@@QEBAPEAUMid@@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  ret ptr null
+}
+
+$"??BToMid@@QEBAPEAUMid@@XZ" = comdat any
+
+define linkonce_odr dso_local i32 @"?f@Straight@@SAHOPEAUMid@@@Z"(double %a0, ptr %a1) comdat {
+L0:
+  %v188 = alloca double, align 8
+  %v189 = alloca ptr, align 8
+  store double %a0, ptr %v188, align 8
+  store ptr %a1, ptr %v189, align 8
+  ret i32 2
+}
+
+$"?f@Straight@@SAHOPEAUMid@@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

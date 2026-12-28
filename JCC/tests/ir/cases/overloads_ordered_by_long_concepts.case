@@ -1,0 +1,126 @@
+// Which of two concepts is the stricter, where they come to some hundred conditions each, most of them asked again and again.
+template <class T, class U>
+concept same = __is_same(T, U);
+template <class T, class U>
+concept same_as = same<T, U> && same<U, T>;
+template <class T>
+concept c1 = same_as<T, T> && sizeof(T) >= 1 && __is_object(T);
+template <class T>
+concept c2 = c1<T> && same_as<T*, T*> && c1<T*> && sizeof(T) >= 2;
+template <class T>
+concept c3 = c2<T> && c1<T> && c2<T*> && __is_constructible(T, T);
+template <class T>
+concept c4 = c3<T> && c2<T> && c3<T*> && __is_assignable(T&, T);
+template <class T>
+concept c5 = c4<T> && c3<T> && c4<T*> && sizeof(T) == 4;
+template <class T>
+concept Loose = !__is_enum(T) && c4<T>;
+template <class T>
+concept Strict = Loose<T> && c5<T>;
+
+template <class T>
+struct Which {
+    static constexpr int value = 1;
+};
+template <Strict T>
+struct Which<T> {
+    static constexpr int value = 2;
+};
+template <Loose T>
+struct Which<T> {
+    static constexpr int value = 3;
+};
+template <class T>
+    requires Strict<T>
+int which(T) {
+    return 2;
+}
+template <class T>
+    requires Loose<T>
+int which(T) {
+    return 3;
+}
+template <Strict T>
+int named(T) {
+    return 2;
+}
+template <Loose T>
+int named(T) {
+    return 3;
+}
+
+// One concept in another, thirty deep.
+template <class T>
+concept deep0 = sizeof(T) >= 1;
+template <class T>
+concept deep1 = deep0<T> && sizeof(T) != 101;
+template <class T>
+concept deep2 = deep1<T> && sizeof(T) != 102;
+template <class T>
+concept deep3 = deep2<T> && sizeof(T) != 103;
+template <class T>
+concept deep4 = deep3<T> && sizeof(T) != 104;
+template <class T>
+concept deep5 = deep4<T> && sizeof(T) != 105;
+template <class T>
+concept deep6 = deep5<T> && sizeof(T) != 106;
+template <class T>
+concept deep7 = deep6<T> && sizeof(T) != 107;
+template <class T>
+concept deep8 = deep7<T> && sizeof(T) != 108;
+template <class T>
+concept deep9 = deep8<T> && sizeof(T) != 109;
+template <class T>
+concept deep10 = deep9<T> && sizeof(T) != 110;
+template <class T>
+concept deep11 = deep10<T> && sizeof(T) != 111;
+template <class T>
+concept deep12 = deep11<T> && sizeof(T) != 112;
+template <class T>
+concept deep13 = deep12<T> && sizeof(T) != 113;
+template <class T>
+concept deep14 = deep13<T> && sizeof(T) != 114;
+template <class T>
+concept deep15 = deep14<T> && sizeof(T) != 115;
+template <class T>
+concept deep16 = deep15<T> && sizeof(T) != 116;
+template <class T>
+concept deep17 = deep16<T> && sizeof(T) != 117;
+template <class T>
+concept deep18 = deep17<T> && sizeof(T) != 118;
+template <class T>
+concept deep19 = deep18<T> && sizeof(T) != 119;
+template <class T>
+concept deep20 = deep19<T> && sizeof(T) != 120;
+template <class T>
+concept deep21 = deep20<T> && sizeof(T) != 121;
+template <class T>
+concept deep22 = deep21<T> && sizeof(T) != 122;
+template <class T>
+concept deep23 = deep22<T> && sizeof(T) != 123;
+template <class T>
+concept deep24 = deep23<T> && sizeof(T) != 124;
+template <class T>
+concept deep25 = deep24<T> && sizeof(T) != 125;
+template <class T>
+concept deep26 = deep25<T> && sizeof(T) != 126;
+template <class T>
+concept deep27 = deep26<T> && sizeof(T) != 127;
+template <class T>
+concept deep28 = deep27<T> && sizeof(T) != 128;
+template <class T>
+concept deep29 = deep28<T> && sizeof(T) != 129;
+template <class T>
+concept deep30 = deep29<T> && sizeof(T) != 130;
+template <deep30 T>
+int deepest(T) {
+    return 1;
+}
+template <deep29 T>
+int deepest(T) {
+    return 2;
+}
+
+int run() {
+    return Which<int>::value + Which<short>::value * 4 + Which<char>::value * 16 + which(1) * 64 + which(short(1)) * 256 + named(1) * 1024 + named(1LL) * 4096 + deepest(1) * 65536;
+}

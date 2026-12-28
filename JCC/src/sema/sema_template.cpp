@@ -4899,16 +4899,27 @@ namespace {
 // concept-ids and other expressions comes to, each concept-id replaced by its concept's
 // constraint-expression with the arguments in place of the parameters. Each atom is a run of
 // token indices in `toks` (several may be one token, where a parameter stood).
+constexpr u32 kMostAtoms = 1024;
+// A concept that was followed: its constraint-expression with the arguments in place.
+struct FollowedConcept {
+    u32 decl;
+    u32 count;
+    const u32* toks;
+};
+UC_ASSERT_PLAIN_DATA(FollowedConcept);
 struct Normalized {
     u32* toks;
     u32 tok_count;
     u32 tok_cap;
-    u32 starts[64];
-    u32 counts[64];
-    u32 scopes[64];    // where the names of the atom are looked up
-    bool written[64];  // the atom stands in the clause itself, not in a concept that it names
-    u32 origins[64];   // else: the concept whose expression it is, 0 where that is not one declaration
+    // Of each atom, kMostAtoms of them:
+    u32* starts;
+    u32* counts;
+    u32* scopes;    // where the names of the atom are looked up
+    bool* written;  // the atom stands in the clause itself, not in a concept that it names
+    u32* origins;   // else: the concept whose expression it is, 0 where that is not one declaration
     u32 count;
+    FollowedConcept* followed;  // the concepts whose atoms are all here, or being put here
+    u32 followed_count;
     u32 in_concept;  // how many concepts are being followed
     u32 origin;      // the concept being followed
     bool failed;  // too many atoms or tokens, or brackets that do not match
@@ -4999,9 +5010,22 @@ static bool add_default_arguments(Sema* s, u32 decl, ConceptArgs* args, u32 para
     return true;
 }
 
+// Whether the constraint-expression of concept `decl`, the `n` tokens at `toks` with the arguments in place, was put in `out` before.
+static bool was_followed(Sema* s, const Normalized* out, u32 decl, const u32* toks, u32 n) {
+    for (u32 i = 0; i < out->followed_count; ++i) {
+        const FollowedConcept& f = out->followed[i];
+        if (f.decl != decl || f.count != n) continue;
+        bool same = true;
+        for (u32 k = 0; k < n && same; ++k) same = f.toks[k] == toks[k] || (kw_at(s, toks[k]) != Kw::auto_ && same_tokens(s, f.toks[k], toks[k], 1));
+        if (same) return true;
+    }
+    return false;
+}
+
 static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized* out, u32 depth) {
     if (out->failed) return;
-    if (n == 0 || depth > 24) {
+    // (A concept within another is two deeper, or three: "random_access_range" is some fifteen concepts deep.)
+    if (n == 0 || depth > 128) {
         out->failed = true;
         return;
     }
@@ -5143,6 +5167,10 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
                 u32* copy = push_array<u32>(&s->scratch, len);
                 for (u32 i = 0; i < len; ++i) copy[i] = out->toks[first + i];
                 out->tok_count = first;
+                // (Asked again with the same arguments, it adds nothing. The iterator concepts of a standard library ask for the simple ones
+                // some thousand times.)
+                if (was_followed(s, out, concept_decl, copy, len)) return;
+                if (out->followed_count < kMostAtoms) out->followed[out->followed_count++] = FollowedConcept{concept_decl, len, copy};
                 ++out->in_concept;
                 const u32 outer = out->origin;
                 out->origin = concept_decl;
@@ -5154,7 +5182,7 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
         }
     }
     // An atom.
-    if (out->count == 64 || out->tok_count + n > out->tok_cap) {
+    if (out->count == kMostAtoms || out->tok_count + n > out->tok_cap) {
         out->failed = true;
         return;
     }
@@ -5256,8 +5284,14 @@ static void append_normalized(Sema* s, const Normalized* from, u32 at, u32 begin
 
 static Normalized normalized_begin(Sema* s) {
     Normalized out = {};
-    out.tok_cap = 8192;
+    out.tok_cap = 32768;
     out.toks = push_array<u32>(&s->scratch, out.tok_cap);
+    out.starts = push_array<u32>(&s->scratch, kMostAtoms);
+    out.counts = push_array<u32>(&s->scratch, kMostAtoms);
+    out.scopes = push_array<u32>(&s->scratch, kMostAtoms);
+    out.written = push_array<bool>(&s->scratch, kMostAtoms);
+    out.origins = push_array<u32>(&s->scratch, kMostAtoms);
+    out.followed = push_array<FollowedConcept>(&s->scratch, kMostAtoms);
     return out;
 }
 

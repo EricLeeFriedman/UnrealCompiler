@@ -1,0 +1,42 @@
+// A template written for a template template parameter that does not take it leaves that overload out; a specialization deduced where the
+// rest of its arguments are the defaults, values too; templates told apart by the lists of their template template parameters.
+extern "C" int printf(const char*, ...);
+template <class T> struct One {};
+template <class T, class U> struct Two {};
+template <class T, class U = int> struct Defaulted {};
+template <class T, int N> struct Sized {};
+template <class T, int N = 4> struct SizedBy {};
+template <int N, int M = 2> struct Numbers {};
+template <class... T> struct Any {};
+template <int N> struct Number {};
+template <template <class> class C> struct Of {};
+
+template <template <class, class> class C> int chosen(int) { return 10; }
+template <template <class> class C> int chosen(long) { return 20; }
+template <template <class, int> class C> int chosen(char) { return 30; }
+template <template <int> class C> int chosen(unsigned) { return 50; }
+template <template <template <class> class> class C> int chosen(float) { return 70; }
+template <template <class> class... C> int pack(int) { return sizeof...(C); }
+template <template <class, class> class... C> int pack(long) { return 10 + sizeof...(C); }
+
+template <template <class> class C, class T> int deduced(C<T>) { return 1; }
+template <template <class, int> class C, class T, int N> int deduced(C<T, N>*) { return 100 + N; }
+template <template <int> class C, int N> int deduced(C<N>) { return 200 + N; }
+template <class T> struct Kind { static constexpr int k = 0; };
+template <template <class> class C, class T> struct Kind<C<T>> { static constexpr int k = 1; };
+template <template <int> class C, int N> struct Kind<C<N>> { static constexpr int k = 10 + N; };
+
+template <template <int...> class C> int apart() { return 1; }
+template <template <class> class C> int apart() { return 2; }
+template <template <class X> class C, class T> int again(C<T>);
+template <template <class Y> class D, class U> int again(D<U>) { return 3; }
+
+int run() {
+    printf("%d %d %d %d ", chosen<One>(0), chosen<Two>(0L), chosen<Two>('a'), chosen<Sized>(0));
+    printf("%d %d %d %d\n", chosen<Number>(0), chosen<Of>(0), chosen<Any>(0L), chosen<Defaulted>(0));
+    printf("%d %d %d ", pack<One, One>(0L), pack<Two>(0), pack<Defaulted>(0));
+    printf("%d %d %d %d ", deduced(SizedBy<char>()), deduced((SizedBy<char, 7>*)nullptr), deduced(Numbers<5>()), deduced(Defaulted<char>()));
+    printf("%d %d %d %d\n", Kind<SizedBy<int>>::k, Kind<SizedBy<int, 3>>::k, Kind<Numbers<6>>::k, Kind<Numbers<6, 1>>::k);
+    printf("%d %d %d\n", apart<Number>(), apart<One>(), again(One<int>()));
+    return 0;
+}

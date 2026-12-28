@@ -1483,6 +1483,15 @@ static bool template_takes(Sema* s, u32 param, u32 given, bool ordering, u32 fir
     return true;
 }
 
+// Whether template template parameter `param` does not take the template written for it, "g<Box>(x)" of a
+// "template <template <class, class> class C> int g(int)": then the call is of another "g".
+static bool written_template_refused(Sema* s, u32 param, const TArg& written) {
+    if (written.kind != ArgKind::Template || written.value == 0) return false;
+    const DeclKind kind = s->p->decls.data[static_cast<u32>(written.value)].kind;
+    if (kind != DeclKind::ClassTemplate && kind != DeclKind::AliasTemplate) return false;
+    return !template_takes(s, param, static_cast<u32>(written.value), false, 0, nullptr, 0, nullptr);
+}
+
 }  // namespace
 
 // Whether, of the arguments `binds` deduced for the parameters of `decl` (a function template or a partial specialization) from its
@@ -2039,7 +2048,14 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                     for (u32 k = pin.arg_count; k < own_count && defaulted; ++k) {
                         const Decl& od = s->p->decls.data[own[k]];
                         const DeclSyntax* osx = syntax_or_null(s, own[k]);
-                        // (Type parameters only, and the default is what the argument is: a "set<int, char>" is not what "C<int>" makes.)
+                        // (The default is what the argument is: a "set<int, char>" is not what "C<int>" makes.)
+                        if (od.kind == DeclKind::TemplateValueParam) {
+                            const TemplateInfo* ti = (od.flags & kDeclPack) || flat.data[k].kind != ArgKind::Value ? nullptr : info_or_null(s, ain.tmpl);
+                            TArg def = {};
+                            Why why = Why::None;
+                            defaulted = ti != nullptr && default_arg(s, ti, ain.parent, k, flat.data, k, &def, &why) && def.kind == ArgKind::Value && args_equal(s, &def, 1, &flat.data[k], 1);
+                            continue;
+                        }
                         defaulted = od.kind == DeclKind::TemplateTypeParam && !(od.flags & kDeclPack) && osx != nullptr && osx->spec_first != 0 &&
                                     flat.data[k].kind == ArgKind::Type && flat.data[k].type != 0 && !is_unresolved(s, flat.data[k].type);
                         if (!defaulted) break;
@@ -7036,6 +7052,7 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
                     (pack_kind != DeclKind::TemplateTemplateParam && written[k].kind == ArgKind::Template)) {
                     return 0;
                 }
+                if (pack_kind == DeclKind::TemplateTemplateParam && written_template_refused(s, d.params[i], written[k])) return 0;
             }
             // (The elements first: making a class's object, "total<\"a\", \"bb\">()", adds to targs too.)
             Temp temp = temp_begin(&s->scratch);
@@ -7076,7 +7093,8 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
         if ((param_kind == DeclKind::TemplateTypeParam && written[i].kind == ArgKind::Value) ||
             (param_kind == DeclKind::TemplateValueParam && written[i].kind == ArgKind::Type) ||
             (param_kind == DeclKind::TemplateTemplateParam && written[i].kind == ArgKind::Value) ||
-            (param_kind != DeclKind::TemplateTemplateParam && written[i].kind == ArgKind::Template)) {
+            (param_kind != DeclKind::TemplateTemplateParam && written[i].kind == ArgKind::Template) ||
+            (param_kind == DeclKind::TemplateTemplateParam && written_template_refused(s, d.params[i], written[i]))) {
             return 0;
         }
         if (param_kind == DeclKind::TemplateTemplateParam && written[i].kind == ArgKind::Type) {

@@ -1,11 +1,17 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?l@@3V<lambda_1>@0?A0xE3BAE8A9@@B" = internal constant [1 x i8] zeroinitializer, align 1
+@"?l@@3V<lambda_1>@0@B" = linkonce_odr dso_local constant [1 x i8] zeroinitializer, comdat, align 1
 
-@"?sl@@3V<lambda_1>@0?A0xE3BAE8A9@@B" = internal constant [1 x i8] zeroinitializer, align 1
+$"?l@@3V<lambda_1>@0@B" = comdat any
 
-@"?g@@3V<lambda_1>@0?A0xE3BAE8A9@@B" = internal constant [1 x i8] zeroinitializer, align 1
+@"?sl@@3V<lambda_1>@0@B" = linkonce_odr dso_local constant [1 x i8] zeroinitializer, comdat, align 1
+
+$"?sl@@3V<lambda_1>@0@B" = comdat any
+
+@"?g@@3V<lambda_1>@0@B" = linkonce_odr dso_local constant [1 x i8] zeroinitializer, comdat, align 1
+
+$"?g@@3V<lambda_1>@0@B" = comdat any
 
 define dso_local i32 @"?m@@YAHXZ"() {
 L0:

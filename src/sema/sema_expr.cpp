@@ -31784,6 +31784,8 @@ Str implicit_constructor_text(Sema* s, u32 cls, u32 inst, Arena* arena) {
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 
+static bool put_written_parameter(Sema* s, u32 param, Arena* arena);
+
 // In instance `inst` of a template, as clang-cl writes it: the declaration with the template's own parameters' names,
 // "void ns::S<int *>::m(const T &) const [T = int *]".
 Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature) {
@@ -31928,7 +31930,17 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature
     put(signature && ft.c == 0 && !(ft.flags & kTypeVariadic) ? str_lit("(void") : str_lit("("));
     for (u32 i = 0; i < ft.c; ++i) {
         if (i != 0) put(str_lit(", "));
+        const u64 from = arena->pos;
+        const bool before = ok;
         put_written_type(s->type_lists.data[ft.b + i]);
+        if (!before || ok) continue;
+        // (An array of a bound that a template parameter gives, "const char (&)[N]", whose type does not print: as it is written.)
+        arena_reset_to(arena, from);
+        u32 param = p->decls.data[fn].first_child;
+        for (u32 k = 0; param != 0; param = p->decls.data[param].next) {
+            if (p->decls.data[param].kind == DeclKind::Param && p->decls.data[param].parent == fn && k++ == i) break;
+        }
+        ok = param != 0 && put_written_parameter(s, param, arena);
     }
     put_after_parameters(ft, arena);
     // (A friend defined in a class template is written with none.)
@@ -32000,9 +32012,17 @@ static bool put_written_parameter(Sema* s, u32 param, Arena* arena) {
         const Tok kind = tok_at(s, tok).kind;
         const bool word = kind == Tok::Identifier || kind == Tok::Number;
         const bool op = kind == Tok::Star || kind == Tok::Amp || kind == Tok::AmpAmp;
-        if (!word && !op && kind != Tok::LParen && kind != Tok::RParen && kind != Tok::LSquare && kind != Tok::RSquare && kind != Tok::Ellipsis && kind != Tok::ColonColon) return false;
+        const bool sum = kind == Tok::Plus || kind == Tok::Minus;  // ("T (*)[N + 1]")
+        if (!word && !op && !sum && kind != Tok::LParen && kind != Tok::RParen && kind != Tok::LSquare && kind != Tok::RSquare && kind != Tok::Ellipsis && kind != Tok::ColonColon) return false;
         if (before == Tok::Identifier && (word || op || kind == Tok::LParen)) put(str_lit(" "));
-        if (kind == Tok::Number) return false;
+        if (kind == Tok::Number || sum) {
+            const Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok));
+            if (sum) put(str_lit(" "));
+            put(text);
+            if (sum) put(str_lit(" "));
+            before = Tok::None;
+            continue;
+        }
         put(word ? ident_text(s, tok_at(s, tok).ident)
                  : kind == Tok::Star ? str_lit("*") : kind == Tok::Amp ? str_lit("&") : kind == Tok::AmpAmp ? str_lit("&&") : kind == Tok::LParen ? str_lit("(") : kind == Tok::RParen ? str_lit(")")
                  : kind == Tok::LSquare ? str_lit("[") : kind == Tok::RSquare ? str_lit("]") : kind == Tok::Ellipsis ? str_lit("...") : str_lit("::"));

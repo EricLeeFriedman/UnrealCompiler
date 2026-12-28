@@ -7,7 +7,7 @@ template <class F> struct is_static<F, void_t<decltype(declval_<F>().operator())
 struct M { int operator()(int) const { return 1; } };
 struct S { static int operator()(int) { return 1; } };
 struct O { int operator()(int) const { return 1; } int operator()(char) const { return 1; } };
-constexpr auto l = [](int) {}; constexpr auto sl = [](int) static {}; constexpr auto g = [](auto) {}; 
+inline constexpr auto l = [](int) {}; inline constexpr auto sl = [](int) static {}; inline constexpr auto g = [](auto) {}; 
 int m() { return is_static<M>::v; } int s() { return is_static<S>::v; } int o() { return is_static<O>::v; }
 int a() { return is_static<decltype(l)>::v; } int b() { return is_static<decltype(sl)>::v; } int c() { return is_static<decltype(g)>::v; }
 template <class F> concept static_call = requires(F f) { f.operator(); };

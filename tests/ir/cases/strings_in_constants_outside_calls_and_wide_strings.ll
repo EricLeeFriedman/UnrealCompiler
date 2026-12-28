@@ -43,7 +43,7 @@ L0:
   %t8 = add i64 %t4, %t7
   %t9 = sext i32 1 to i64
   %t10 = mul i64 %t9, 2
-  %t11 = getelementptr inbounds i8, ptr @.str.3, i64 %t10
+  %t11 = getelementptr inbounds i8, ptr @.str.2, i64 %t10
   %t12 = load i16, ptr %t11, align 2
   %t13 = zext i16 %t12 to i32
   %t14 = icmp eq i32 %t13, 233
@@ -64,11 +64,9 @@ L0:
 
 @.str.1 = private unnamed_addr constant [7 x i16] [i16 108, i16 105, i16 98, i16 46, i16 115, i16 111, i16 0], align 2
 
-@.str.2 = private unnamed_addr constant [8 x i16] [i16 108, i16 105, i16 98, i16 46, i16 100, i16 108, i16 108, i16 0], align 2
+@.str.2 = private unnamed_addr constant [10 x i16] [i16 104, i16 233, i16 108, i16 108, i16 111, i16 32, i16 233, i16 55357, i16 56832, i16 0], align 2
 
-@.str.3 = private unnamed_addr constant [10 x i16] [i16 104, i16 233, i16 108, i16 108, i16 111, i16 32, i16 233, i16 55357, i16 56832, i16 0], align 2
-
-@.const.0 = private unnamed_addr constant <{ ptr }> <{ ptr @.str.2 }>, align 8
+@.const.0 = private unnamed_addr constant <{ ptr }> <{ ptr @.str.0 }>, align 8
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

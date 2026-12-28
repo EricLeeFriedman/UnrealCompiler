@@ -81,9 +81,11 @@ class MakePackage(unittest.TestCase):
                         if line and not line.startswith("#"))
         self.assertEqual(settings["real_compiler"], "..\\llvm\\bin\\clang-cl.exe")
         self.assertEqual(settings["frontend"], "1")
+        self.assertTrue((toolchain / "bin" / settings["resource_dir"].replace("\\", "/") / "include" / "intrin.h").is_file())
         self.assertTrue(settings["cache_dir"].startswith("%LOCALAPPDATA%"))
         for name in ("install-jcc.ps1", "install_jcc.py", "JccPackage.cs", "JccBuildExecutor.cs"):
             self.assertTrue((dest / "Engine" / name).is_file(), name)
+        self.assertTrue((dest / "MSBuild" / "jcc.targets").is_file())
         self.assertTrue((dest / "README.md").is_file())
         self.assertIn("MIT License", (dest / "LICENSE.md").read_text())
         # Nothing from Microsoft, and LLVM's clang only once.

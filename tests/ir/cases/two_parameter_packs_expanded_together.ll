@@ -16,17 +16,17 @@ define linkonce_odr dso_local void @"??$go@HH@?$S@HH@@SAXHHHH@Z"(i32 %a0, i32 %a
 L0:
   %v39 = alloca i32, align 4
   %v40 = alloca i32, align 4
-  %v135 = alloca i32, align 4
-  %v136 = alloca i32, align 4
+  %v295 = alloca i32, align 4
+  %v296 = alloca i32, align 4
   store i32 %a0, ptr %v39, align 4
   store i32 %a1, ptr %v40, align 4
-  store i32 %a2, ptr %v135, align 4
-  store i32 %a3, ptr %v136, align 4
+  store i32 %a2, ptr %v295, align 4
+  store i32 %a3, ptr %v296, align 4
   %t0 = load i32, ptr %v40, align 4
-  %t1 = load i32, ptr %v136, align 4
+  %t1 = load i32, ptr %v296, align 4
   %t2 = add nsw i32 %t0, %t1
   %t3 = load i32, ptr %v39, align 4
-  %t4 = load i32, ptr %v135, align 4
+  %t4 = load i32, ptr %v295, align 4
   %t5 = add nsw i32 %t3, %t4
   call void @"??$sink@HH@@YAXHH@Z"(i32 %t5, i32 %t2)
   ret void
@@ -38,21 +38,21 @@ define internal void @"lambda.1"(ptr %closure, i32 %a0, i32 %a1) {
 L0:
   %v39 = alloca ptr, align 8
   %v40 = alloca ptr, align 8
-  %v135 = alloca i32, align 4
-  %v136 = alloca i32, align 4
+  %v295 = alloca i32, align 4
+  %v296 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v39, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 4
   store ptr %c1, ptr %v40, align 8
-  store i32 %a0, ptr %v135, align 4
-  store i32 %a1, ptr %v136, align 4
+  store i32 %a0, ptr %v295, align 4
+  store i32 %a1, ptr %v296, align 4
   %t0 = load ptr, ptr %v40, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = load i32, ptr %v136, align 4
+  %t2 = load i32, ptr %v296, align 4
   %t3 = mul nsw i32 %t1, %t2
   %t4 = load ptr, ptr %v39, align 8
   %t5 = load i32, ptr %t4, align 4
-  %t6 = load i32, ptr %v135, align 4
+  %t6 = load i32, ptr %v295, align 4
   %t7 = mul nsw i32 %t5, %t6
   call void @"??$sink@HH@@YAXHH@Z"(i32 %t7, i32 %t3)
   ret void
@@ -84,24 +84,24 @@ define internal void @"lambda.3"(ptr %closure, i32 %a0, i32 %a1) {
 L0:
   %v39 = alloca ptr, align 8
   %v40 = alloca ptr, align 8
-  %v135 = alloca i32, align 4
-  %v136 = alloca i32, align 4
+  %v295 = alloca i32, align 4
+  %v296 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v39, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 8
   %r1 = load ptr, ptr %c1, align 8
   store ptr %r1, ptr %v40, align 8
-  store i32 %a0, ptr %v135, align 4
-  store i32 %a1, ptr %v136, align 4
+  store i32 %a0, ptr %v295, align 4
+  store i32 %a1, ptr %v296, align 4
   %t0 = load ptr, ptr %v39, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = load i32, ptr %v135, align 4
+  %t2 = load i32, ptr %v295, align 4
   %t3 = mul nsw i32 %t1, %t2
   %t4 = add nsw i32 0, %t3
   %t5 = load ptr, ptr %v40, align 8
   %t6 = load i32, ptr %t5, align 4
-  %t7 = load i32, ptr %v136, align 4
+  %t7 = load i32, ptr %v296, align 4
   %t8 = mul nsw i32 %t6, %t7
   %t9 = add nsw i32 %t4, %t8
   %t10 = sext i32 %t9 to i64

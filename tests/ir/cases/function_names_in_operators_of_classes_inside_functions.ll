@@ -47,7 +47,7 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v33, align 4
   %t0 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.1)
-  %t1 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.2)
+  %t1 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.1)
   %t2 = mul nsw i32 %t1, 2
   %t3 = add nsw i32 %t0, %t2
   ret i32 %t3
@@ -59,7 +59,7 @@ define linkonce_odr dso_local void @"??1M@?1??run@@YAHXZ@QEAA@XZ"(ptr %this) com
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.3)
+  %t0 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.2)
   %t1 = mul nsw i32 %t0, 5
   %t2 = load i32, ptr @"?sum@@3HA", align 4
   %t3 = add nsw i32 %t2, %t1
@@ -139,7 +139,7 @@ L0:
   %v23 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v23, align 4
-  %t0 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.4)
+  %t0 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.3)
   %t1 = load i32, ptr @"?sum@@3HA", align 4
   %t2 = add nsw i32 %t1, %t0
   store i32 %t2, ptr @"?sum@@3HA", align 4
@@ -155,7 +155,7 @@ L0:
   %v21 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v21, align 4
-  %t0 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.5)
+  %t0 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.1)
   %t1 = trunc i64 11 to i32
   %t2 = add nsw i32 %t0, %t1
   ret i32 %t2
@@ -169,7 +169,7 @@ L0:
   %v25 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v25, align 4
-  %t0 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.6)
+  %t0 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.4)
   ret i32 %t0
 }
 
@@ -181,7 +181,7 @@ L0:
   %v23 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v23, align 4
-  %t0 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.7)
+  %t0 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.3)
   %t1 = load i32, ptr @"?sum@@3HA", align 4
   %t2 = add nsw i32 %t1, %t0
   store i32 %t2, ptr @"?sum@@3HA", align 4
@@ -197,7 +197,7 @@ L0:
   %v21 = alloca double, align 8
   store ptr %this, ptr %this.addr, align 8
   store double %a0, ptr %v21, align 8
-  %t0 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.8)
+  %t0 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.1)
   %t1 = trunc i64 11 to i32
   %t2 = add nsw i32 %t0, %t1
   ret i32 %t2
@@ -211,7 +211,7 @@ L0:
   %v25 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v25, align 4
-  %t0 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.9)
+  %t0 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.4)
   ret i32 %t0
 }
 
@@ -221,19 +221,9 @@ $"??AM@?1???$in_template@N@@YAHN@Z@QEBAHH@Z" = comdat any
 
 @.str.1 = private unnamed_addr constant [11 x i8] c"operator()\00", align 1
 
-@.str.2 = private unnamed_addr constant [11 x i8] c"operator()\00", align 1
+@.str.2 = private unnamed_addr constant [3 x i8] c"~M\00", align 1
 
-@.str.3 = private unnamed_addr constant [3 x i8] c"~M\00", align 1
+@.str.3 = private unnamed_addr constant [11 x i8] c"operator+=\00", align 1
 
-@.str.4 = private unnamed_addr constant [11 x i8] c"operator+=\00", align 1
-
-@.str.5 = private unnamed_addr constant [11 x i8] c"operator()\00", align 1
-
-@.str.6 = private unnamed_addr constant [11 x i8] c"operator[]\00", align 1
-
-@.str.7 = private unnamed_addr constant [11 x i8] c"operator+=\00", align 1
-
-@.str.8 = private unnamed_addr constant [11 x i8] c"operator()\00", align 1
-
-@.str.9 = private unnamed_addr constant [11 x i8] c"operator[]\00", align 1
+@.str.4 = private unnamed_addr constant [11 x i8] c"operator[]\00", align 1
 

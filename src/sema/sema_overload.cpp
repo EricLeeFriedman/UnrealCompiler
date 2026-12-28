@@ -393,10 +393,19 @@ static u32 find_required_params(Sema* s, u32 fn, u32* count, bool* pack, bool* s
         if (pd.init == 0) needed = params;
     }
     *count = params;
-    // (Only a member declared in its class: one declared again in a namespace is a candidate
-    // of its own there.)
+    // (Only a member declared in its class, or a function of a namespace that is defined by a qualified name, "int N::f(int a, int b
+    // = 5) {...}": one declared again within the namespace is a candidate of its own there.)
     const Decl& fd = p->decls.data[fn];
-    if (needed == 0 || needed > 64 || fd.kind != DeclKind::Function || p->scopes.data[fd.scope].kind != ScopeKind::Class || fd.parent != p->scopes.data[fd.scope].owner) return needed;
+    // (A namespace may be opened again, each time by a declaration of its own.)
+    const Scope& home = p->scopes.data[fd.scope];
+    const bool within = fd.parent == home.owner || (home.kind == ScopeKind::Namespace && fd.parent != 0 && p->decls.data[fd.parent].own_scope == fd.scope);
+    if (needed == 0 || needed > 64 || fd.kind != DeclKind::Function || !within) return needed;
+    if (home.kind == ScopeKind::Namespace) {
+        outside_definitions(s);
+        if (s->outside_defs.find((u64{fd.scope} << 32) | fd.name) == nullptr) return needed;
+    } else if (home.kind != ScopeKind::Class) {
+        return needed;
+    }
     // (A default argument its definition outside the class adds, "inline T* C::Create(P&&
     // Particle, UObject* InOwner = nullptr)": the parameters before it are all that is needed. One
     // with its body in the class has no other definition.)
@@ -4462,6 +4471,11 @@ UC_OUT_OF_LINE static void add_shifted_candidate(Set* set, u32 decl, u32 inst, c
     if (set->list.count > before) set->list.data[before].has_object = true;
 }
 
+// Adds `c`, of whose conversions only the first conv_count are there: a Candidate has room for kMaxArgs, some kilobytes.
+static void push_candidate(Set* set, const Candidate& c) {
+    std::memcpy(static_cast<void*>(set->list.push_n(1)), &c, offsetof(Candidate, conv) + c.conv_count * sizeof(Conv));
+}
+
 // Adds function `fn` (or the function a template declares) as a candidate for the arguments.
 // `object` is what a member function is called on, or null.
 void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed) {
@@ -4489,12 +4503,12 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         fn = p->decls.data[decl].target;
         if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) {
             c.decl = decl;
-            set->list.push(c);
+            push_candidate(set, c);
             return;
         }
     } else if (p->decls.data[decl].kind != DeclKind::Function) {
         c.decl = decl;  // a using-declaration: not followed
-        set->list.push(c);
+        push_candidate(set, c);
         return;
     } else if (p->decls.data[decl].flags & kDeclSpecialization) {
         // "template <> float Abs(float);": not a function to choose, but what the template's
@@ -4646,7 +4660,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         int is_explicit = !c.is_template || deduced ? explicit_in(s, fn, inst) : -1;
         if ((is_explicit == 1 && set->copy_init) || (is_explicit == -2 && deduced)) return;
         if (is_explicit < 0 && set->copy_init) {
-            set->list.push(c);
+            push_candidate(set, c);
             return;
         }
     }
@@ -4670,7 +4684,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             const u32 fewest = required_params(s, fn, &takes, &packed);
             if (argc < fewest || (argc > takes && !packed)) return;
         }
-        set->list.push(c);
+        push_candidate(set, c);
         return;
     }
     // (Which keep_enum_operators would leave out: before any conversion is looked at.)
@@ -4682,7 +4696,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
     // (A C function with no prototype takes any arguments, as the variadic part of one does.)
     bool variadic = (ft.flags & (kTypeVariadic | kTypeNoProto)) != 0;
     if (!pack && declared != ft.c) {
-        set->list.push(c);  // "(void)" through a typedef and the like
+        push_candidate(set, c);  // "(void)" through a typedef and the like
         return;
     }
     if (argc < needed || (argc > declared && !variadic && !pack)) {
@@ -4778,7 +4792,7 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         c.conv[c.conv_count++] = conv;
     }
     c.state = maybe ? kMaybe : kViable;
-    set->list.push(c);
+    push_candidate(set, c);
 }
 
 // Whether the class a friend `decl` is declared in, or one that class is written in, is written around token `tok`: a member's body

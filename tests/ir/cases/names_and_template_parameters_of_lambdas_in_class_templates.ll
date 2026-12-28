@@ -70,7 +70,7 @@ L0:
   %t8 = call i64 @"lambda.5"(ptr %m2)
   %t9 = trunc i64 %t8 to i32
   store i32 %t9, ptr %v57, align 4
-  store ptr @.str.1, ptr %v59, align 8
+  store ptr @.str.0, ptr %v59, align 8
   %t10 = call i32 @"?deduced@@YA@XZ"()
   %t11 = mul nsw i32 %t10, 3
   %t12 = load i32, ptr %v52, align 4
@@ -84,7 +84,7 @@ L0:
   %t20 = load ptr, ptr @"?at_file@@3PEBDEB", align 8
   %t21 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t20)
   %t22 = add nsw i32 %t19, %t21
-  %t23 = call ptr @"?given@@YAPEBDPEBD@Z"(ptr @.str.2)
+  %t23 = call ptr @"?given@@YAPEBDPEBD@Z"(ptr @.str.0)
   %t24 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t23)
   %t25 = mul nsw i32 %t24, 2
   %t26 = add nsw i32 %t22, %t25
@@ -110,9 +110,9 @@ L0:
   store i32 %a0, ptr %v38, align 4
   %t0 = load i32, ptr @"?total@@3HA", align 4
   %t1 = mul nsw i32 %t0, 7
-  %t2 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.3)
+  %t2 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.1)
   %t3 = add nsw i32 %t1, %t2
-  %t4 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.4)
+  %t4 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.2)
   %t5 = mul nsw i32 %t4, 3
   %t6 = add nsw i32 %t3, %t5
   store i32 %t6, ptr @"?total@@3HA", align 4
@@ -212,9 +212,9 @@ define internal void @"lambda.12"(ptr %closure) {
 L0:
   %t0 = load i32, ptr @"?total@@3HA", align 4
   %t1 = mul nsw i32 %t0, 7
-  %t2 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.5)
+  %t2 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.3)
   %t3 = add nsw i32 %t1, %t2
-  %t4 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.6)
+  %t4 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.2)
   %t5 = mul nsw i32 %t4, 3
   %t6 = add nsw i32 %t3, %t5
   store i32 %t6, ptr @"?total@@3HA", align 4
@@ -242,9 +242,9 @@ L0:
   store i8 %a1, ptr %v62, align 1
   %t0 = load i32, ptr @"?total@@3HA", align 4
   %t1 = mul nsw i32 %t0, 7
-  %t2 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.7)
+  %t2 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.4)
   %t3 = add nsw i32 %t1, %t2
-  %t4 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.8)
+  %t4 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.2)
   %t5 = mul nsw i32 %t4, 3
   %t6 = add nsw i32 %t3, %t5
   store i32 %t6, ptr @"?total@@3HA", align 4
@@ -276,9 +276,9 @@ define linkonce_odr dso_local void @"??$object_argument@$2UK@@H00H01@@@YAXXZ"() 
 L0:
   %t0 = load i32, ptr @"?total@@3HA", align 4
   %t1 = mul nsw i32 %t0, 7
-  %t2 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.9)
+  %t2 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.5)
   %t3 = add nsw i32 %t1, %t2
-  %t4 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.10)
+  %t4 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.6)
   %t5 = mul nsw i32 %t4, 3
   %t6 = add nsw i32 %t3, %t5
   store i32 %t6, ptr @"?total@@3HA", align 4
@@ -291,9 +291,9 @@ define linkonce_odr dso_local void @"??$object_argument@$MH0?4@@YAXXZ"() comdat 
 L0:
   %t0 = load i32, ptr @"?total@@3HA", align 4
   %t1 = mul nsw i32 %t0, 7
-  %t2 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.11)
+  %t2 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.7)
   %t3 = add nsw i32 %t1, %t2
-  %t4 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.12)
+  %t4 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.6)
   %t5 = mul nsw i32 %t4, 3
   %t6 = add nsw i32 %t3, %t5
   store i32 %t6, ptr @"?total@@3HA", align 4
@@ -317,9 +317,9 @@ L0:
   store i8 %a2, ptr %v61, align 1
   %t0 = load i32, ptr @"?total@@3HA", align 4
   %t1 = mul nsw i32 %t0, 7
-  %t2 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.13)
+  %t2 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.8)
   %t3 = add nsw i32 %t1, %t2
-  %t4 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.14)
+  %t4 = call i32 @"?hash@@YAHPEBD@Z"(ptr @.str.2)
   %t5 = mul nsw i32 %t4, 3
   %t6 = add nsw i32 %t3, %t5
   store i32 %t6, ptr @"?total@@3HA", align 4
@@ -377,33 +377,21 @@ L0:
 
 @.str.0 = private unnamed_addr constant [10 x i8] c"top level\00", align 1
 
-@.str.1 = private unnamed_addr constant [10 x i8] c"top level\00", align 1
+@.str.1 = private unnamed_addr constant [117 x i8] c"auto C<int>::C()::(anonymous class)::operator()()::(anonymous class)::operator()(auto) const [T = int, x:auto = int]\00", align 1
 
-@.str.2 = private unnamed_addr constant [10 x i8] c"top level\00", align 1
+@.str.2 = private unnamed_addr constant [11 x i8] c"operator()\00", align 1
 
-@.str.3 = private unnamed_addr constant [117 x i8] c"auto C<int>::C()::(anonymous class)::operator()()::(anonymous class)::operator()(auto) const [T = int, x:auto = int]\00", align 1
+@.str.3 = private unnamed_addr constant [77 x i8] c"auto C<int>::operator int()::(anonymous class)::operator()() const [T = int]\00", align 1
 
-@.str.4 = private unnamed_addr constant [11 x i8] c"operator()\00", align 1
+@.str.4 = private unnamed_addr constant [96 x i8] c"auto C<int>::~C()::(anonymous class)::operator()(auto...) const [T = int, a:auto = <int, char>]\00", align 1
 
-@.str.5 = private unnamed_addr constant [77 x i8] c"auto C<int>::operator int()::(anonymous class)::operator()() const [T = int]\00", align 1
+@.str.5 = private unnamed_addr constant [37 x i8] c"void object_argument() [V = K{1, 2}]\00", align 1
 
-@.str.6 = private unnamed_addr constant [11 x i8] c"operator()\00", align 1
+@.str.6 = private unnamed_addr constant [16 x i8] c"object_argument\00", align 1
 
-@.str.7 = private unnamed_addr constant [96 x i8] c"auto C<int>::~C()::(anonymous class)::operator()(auto...) const [T = int, a:auto = <int, char>]\00", align 1
+@.str.7 = private unnamed_addr constant [32 x i8] c"void object_argument() [V = -5]\00", align 1
 
-@.str.8 = private unnamed_addr constant [11 x i8] c"operator()\00", align 1
-
-@.str.9 = private unnamed_addr constant [37 x i8] c"void object_argument() [V = K{1, 2}]\00", align 1
-
-@.str.10 = private unnamed_addr constant [16 x i8] c"object_argument\00", align 1
-
-@.str.11 = private unnamed_addr constant [32 x i8] c"void object_argument() [V = -5]\00", align 1
-
-@.str.12 = private unnamed_addr constant [16 x i8] c"object_argument\00", align 1
-
-@.str.13 = private unnamed_addr constant [113 x i8] c"auto deduced()::(anonymous class)::operator()(auto, int, auto...) const [auto:1 = unsigned int, auto:2 = <char>]\00", align 1
-
-@.str.14 = private unnamed_addr constant [11 x i8] c"operator()\00", align 1
+@.str.8 = private unnamed_addr constant [113 x i8] c"auto deduced()::(anonymous class)::operator()(auto, int, auto...) const [auto:1 = unsigned int, auto:2 = <char>]\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

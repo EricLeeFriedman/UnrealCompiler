@@ -547,9 +547,9 @@ L0:
   %t87 = load i64, ptr %m33, align 4
   %t88 = call i32 @"?g4@@YAHUP@@@Z"(i64 %t87)
   call void @"?told@@YAXH@Z"(i32 %t88)
-  store ptr @.str.2, ptr %m35, align 8
+  store ptr @.str.0, ptr %m35, align 8
   %t89 = getelementptr inbounds i8, ptr %m35, i64 8
-  store ptr @.str.3, ptr %t89, align 8
+  store ptr @.str.1, ptr %t89, align 8
   store ptr %m35, ptr %m34, align 8
   %t90 = getelementptr inbounds i8, ptr %m34, i64 8
   %t91 = getelementptr inbounds i8, ptr %m35, i64 16
@@ -945,10 +945,6 @@ $"?size@?$initializer_list@N@std@@QEBA_KXZ" = comdat any
 @.str.0 = private unnamed_addr constant [2 x i8] c"a\00", align 1
 
 @.str.1 = private unnamed_addr constant [2 x i8] c"b\00", align 1
-
-@.str.2 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.3 = private unnamed_addr constant [2 x i8] c"b\00", align 1
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

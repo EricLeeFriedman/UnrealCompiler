@@ -20,6 +20,7 @@ Both come in the [package](packaging.md#layout), as `Win64\toolchain\bin\jcc.exe
 | can write `build.ninja` (CMake, Meson, GN, Premake, SCons and others) | Nothing to write. Set its compiler to `jcc.exe`, and run `jcc-ninja.exe` in place of Ninja: [ninja.md](ninja.md) |
 | lets you replace what runs its commands, or tell it to list them | Write a build plan and run `jcc-build`: the rest of this page |
 | only lets you name another compiler | Set the compiler to `jcc.exe` and the linker to `lld-link.exe`: [The compiler](#the-compiler). The build system runs the commands as before |
+| MSBuild (Visual Studio's `.vcxproj`) | Nothing to write. Give the build the package's `jcc.targets`: [msbuild.md](msbuild.md). MSBuild keeps its own scheduler |
 | is Unreal Build Tool | It is connected already: [use-compiler-jcc.md](use-compiler-jcc.md) |
 
 The first two differ in who decides what is out of date. `jcc-ninja` works that out itself. `jcc-build` does not:
@@ -43,7 +44,8 @@ A compile is ours when its arguments:
 
 - have `/c` and name **one** source file: `.cpp`, `.cc`, `.cxx`, `.cp`, `.c++` or `.c`, or any name with `/TP` or `/TC`. Split a
   command that compiles several files into one for each;
-- name the object as a **file** that ends in `.obj`: `/Foout\main.obj`. A folder (`/Foout\`) goes to clang-cl;
+- name the object with `/Fo`: a file that ends in `.obj` (`/Foout\main.obj`), or a folder that ends in a slash or backslash (`/Foout\`),
+  where the object gets the source's name;
 - do nothing else: no preprocessing (`/E`, `/EP`, `/P`), listing (`/FA`, `/Fa`, `/Fi`) or `/analyze`, and no `/Tc<file>` or
   `/Tp<file>`.
 
@@ -55,7 +57,7 @@ What else a build system needs to know:
 
 | | |
 |---|---|
-| Response files | `@file` anywhere in the arguments, UTF-8, quoted as on a Windows command line |
+| Response files | `@file` anywhere in the arguments, UTF-8 (or UTF-16 with a byte order mark), quoted as on a Windows command line |
 | System headers | From `/imsvc <folder>` or `/external:I <folder>` arguments, or the `INCLUDE` environment variable, as clang-cl has them |
 | Headers it read | `/clang:-MD /clang:-MF<file>` writes them to a file, as a Makefile rule. `/showIncludes` prints them. Use the file: a compile with `/showIncludes` cannot share a [process with others](build-scheduler.md#workers) |
 | Debug information | Always in the object, as with `/Z7`. `/Zi` means the same here, and no two compiles share a program database (`/Fd`) |
@@ -66,7 +68,13 @@ What else a build system needs to know:
 
 ### Precompiled headers
 
-Create one with `/Yc<header> /Fp<header's path>.pch /Fo<object>`, from a source file that includes the header and nothing else. Use it
+There are two ways, and both save the time of reading the header again.
+
+**As Visual Studio's projects do it**, with the `.pch` anywhere: create it with `/Yc<header> /Fp<file>.pch /Fo<object>`, and use it with
+`/Yu<header> /Fp<file>.pch`, where `<header>` is spelled the same way in both. The source includes the header before anything else, or `/FI<header>` names
+it, first and spelled the same. The source of the `/Yc` compile may have code of its own after the header.
+
+**With the debug information shared too**, which makes smaller objects and faster compiles: create one with `/Yc<header> /Fp<header's path>.pch /Fo<object>`, from a source file that includes the header and nothing else. Use it
 with `/Yu<header> /Fp<header's path>.pch /FI<header's path>`. Three rules:
 
 - The `.pch` lies beside the header and has its name with `.pch` after it: `out\all.h` and `out\all.h.pch`. The header there

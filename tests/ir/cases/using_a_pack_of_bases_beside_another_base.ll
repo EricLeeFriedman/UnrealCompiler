@@ -43,7 +43,7 @@ L4:
   br i1 %t15, label %L6, label %L5
 L5:
   %t16 = getelementptr inbounds i8, ptr %v51, i64 2
-  %t17 = call i32 @"?f@B@@QEBAHPEBD@Z"(ptr %t16, ptr @.str.1)
+  %t17 = call i32 @"?f@B@@QEBAHPEBD@Z"(ptr %t16, ptr @.str.0)
   %t18 = icmp ne i32 %t17, 6
   br label %L6
 L6:
@@ -133,8 +133,6 @@ L0:
 $"?g@?$Hold@UA@@@@QEBAHPEAUA@@@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"c\00", align 1
-
-@.str.1 = private unnamed_addr constant [2 x i8] c"c\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

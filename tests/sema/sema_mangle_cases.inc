@@ -45,4 +45,7 @@ const TypeCase kMangleCases[] = {
     {"entry_points_keep_their_names",
      "namespace N { int main(int, const char**) { return 0; } }\nint main(int argc, const char** argv) { return 0; }\nstruct S { static int WinMain(int); };\nint wmain(int, wchar_t**);\n",
      "\?main@N@@YAHHPEAPEBD@Z\nmain\n\?WinMain@S@@SAHH@Z\nwmain\n"},
+    {"pointers_to_functions_that_take_restrict",
+     "struct V; struct C;\ntypedef void (*Convert)(const C* __restrict ctx, V* __restrict dst, int* const count, const int n);\nstruct V { static Convert table[4][2]; static Convert row[3]; static Convert one; Convert swap(Convert with); };\nConvert V::table[4][2];\nConvert V::row[3];\nConvert V::one;\nConvert V::swap(Convert with) { return with; }\nvoid (*plain)(char* const __restrict);\nvoid each(void (*f)(char* __restrict), Convert g) {}\ninline Convert& kept(int i) { static Convert first; static Convert all[2]; static Convert grid[2][3]; first = grid[1][i]; return i \? first : all[1]; }\nConvert run() { return kept(1); }\n",
+     "\?table@V@@2PAY01P6AXPEIBUC@@PEIAU1@QEAHH@ZA\n\?row@V@@2PAP6AXPEIBUC@@PEIAU1@QEAHH@ZA\n\?one@V@@2P6AXPEIBUC@@PEIAU1@QEAHH@ZEA\n\?swap@V@@QEAAP6AXPEIBUC@@PEIAU1@QEAHH@ZP6AX012H@Z@Z\n\?table@V@@2PAY01P6AXPEIBUC@@PEIAU1@QEAHH@ZA\n\?row@V@@2PAP6AXPEIBUC@@PEIAU1@QEAHH@ZA\n\?one@V@@2P6AXPEIBUC@@PEIAU1@QEAHH@ZEA\n\?swap@V@@QEAAP6AXPEIBUC@@PEIAU1@QEAHH@ZP6AX012H@Z@Z\n\?plain@@3P6AXQEIAD@ZEA\n\?each@@YAXP6AXPEIAD@ZP6AXPEIBUC@@PEIAUV@@QEAHH@Z@Z\n\?kept@@YAAEAP6AXPEIBUC@@PEIAUV@@QEAHH@ZH@Z\n\?run@@YAP6AXPEIBUC@@PEIAUV@@QEAHH@ZXZ\n"},
 };

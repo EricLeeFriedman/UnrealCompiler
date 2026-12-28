@@ -1,0 +1,31 @@
+// A union's bit-field from a list, first or not, in unions and structures inside others (Zydis's operand table): constants.
+typedef unsigned char u8;
+typedef unsigned short u16;
+#pragma pack(push, 1)
+typedef struct D_ {
+    u8 type : 5; u8 vis : 2; u8 act : 3;
+    u16 size[3];
+    union {
+        u8 encoding : 5;
+        struct { u8 type : 3; union { u16 reg : 9; u8 id : 6; } reg; } reg;
+        struct { u8 seg : 3; u8 base : 4; } mem;
+    } op;
+    u8 a : 1; u8 b : 1;
+} D;
+#pragma pack(pop)
+union A { u16 a : 9; u8 b : 6; signed char c : 3; };
+static const union A u1 = { .b = 30 }, u2 = { .c = -2 }, u3 = { 300 };
+static const D table[] = {
+    { 1, 2, 3, { 48, 48, 48 }, { .encoding = 7 }, 0, 1 },
+    { 1, 2, 3, { 48, 48, 48 }, { .reg = { 1, { .reg = 300 } } }, 1, 0 },
+    { 1, 2, 3, { 48, 48, 48 }, { .reg = { 1, { .id = 30 } } }, 0, 1 },
+    { 1, 2, 3, { 48, 48, 48 }, { .mem = { 1, 5 } }, 0, 1 },
+};
+int run(void) {
+    int sum = u1.b + u2.c * 3 + u3.a;
+    for (int i = 0; i < 4; ++i) {
+        const u8* bytes = (const u8*)&table[i];
+        for (int k = 0; k < (int)sizeof(D); ++k) sum = sum * 31 + bytes[k];
+    }
+    return sum & 0x7FFFFFFF;
+}

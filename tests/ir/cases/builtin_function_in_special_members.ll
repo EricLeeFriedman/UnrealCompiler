@@ -61,12 +61,12 @@ L0:
   %t3 = call ptr @"??YKLASS@@QEAAAEAU0@H@Z"(ptr %v31, i32 %t2)
   call void @"??1KLASS@@QEAA@XZ"(ptr %v31)
   %t4 = load ptr, ptr @"?ct@@3PEBDEB", align 8
-  %t5 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t4, ptr @.str.4)
+  %t5 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t4, ptr @.str.0)
   %t6 = icmp ne i32 %t5, 0
   br i1 %t6, label %L1, label %L2
 L1:
   %t7 = load ptr, ptr @"?dt@@3PEBDEB", align 8
-  %t8 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t7, ptr @.str.5)
+  %t8 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t7, ptr @.str.1)
   %t9 = icmp ne i32 %t8, 0
   br label %L2
 L2:
@@ -74,7 +74,7 @@ L2:
   br i1 %t10, label %L3, label %L4
 L3:
   %t11 = load ptr, ptr @"?cv@@3PEBDEB", align 8
-  %t12 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t11, ptr @.str.6)
+  %t12 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t11, ptr @.str.2)
   %t13 = icmp ne i32 %t12, 0
   br label %L4
 L4:
@@ -82,7 +82,7 @@ L4:
   br i1 %t14, label %L5, label %L6
 L5:
   %t15 = load ptr, ptr @"?op@@3PEBDEB", align 8
-  %t16 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t15, ptr @.str.7)
+  %t16 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t15, ptr @.str.3)
   %t17 = icmp ne i32 %t16, 0
   br label %L6
 L6:
@@ -148,12 +148,4 @@ L3:
 @.str.2 = private unnamed_addr constant [13 x i8] c"operator int\00", align 1
 
 @.str.3 = private unnamed_addr constant [11 x i8] c"operator+=\00", align 1
-
-@.str.4 = private unnamed_addr constant [6 x i8] c"KLASS\00", align 1
-
-@.str.5 = private unnamed_addr constant [7 x i8] c"~KLASS\00", align 1
-
-@.str.6 = private unnamed_addr constant [13 x i8] c"operator int\00", align 1
-
-@.str.7 = private unnamed_addr constant [11 x i8] c"operator+=\00", align 1
 

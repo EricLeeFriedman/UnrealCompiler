@@ -1,0 +1,40 @@
+// __FUNCSIG__ as clang-cl spells it: "volatile", "&&", "...", inline namespaces left out, explicit specializations, friends,
+// classes in functions, and lambdas.
+static int same(const char* a, const char* b) { while (*a != 0 && *a == *b) { ++a; ++b; } return *a == *b; }
+struct V {
+    const char* a() volatile { return __FUNCSIG__; }
+    const char* b() && { return __FUNCSIG__; }
+    const char* c() const& { return __FUNCSIG__; }
+    static const char* s(int, ...) { return __FUNCSIG__; }
+    friend const char* fr(V&) { return __FUNCSIG__; }
+};
+template <class T> struct TV {
+    const char* a() volatile { return __FUNCSIG__; }
+    const char* c(int, ...) { return __FUNCSIG__; }
+};
+const char* f2(...) { return __FUNCSIG__; }
+template <class T> const char* sp(T) { return ""; }
+template <> const char* sp<int>(int) { return __FUNCSIG__; }
+namespace N { inline namespace v1 {
+const char* versioned() { return __FUNCSIG__; }
+template <class T> const char* of(T) { return __PRETTY_FUNCTION__; }
+struct W {};
+} }
+inline const char* f1() { struct S { const char* m() { return __FUNCSIG__; } }; return S().m(); }
+const char* l1(int k) { return [&](auto x, const char* y) { return __FUNCSIG__; }(k, ""); }
+const char* l2() { return [] { return [](char) mutable { return __FUNCSIG__; }('a'); }(); }
+template <class T> int l4(T t) { return [t] { return (int)sizeof(__FUNCSIG__); }(); }
+int run() {
+    V v;
+    const V cv;
+    TV<int> t;
+    int r = same(v.a(), "const char *__cdecl V::a(void) volatile") + same(V().b(), "const char *__cdecl V::b(void) &&");
+    r += same(cv.c(), "const char *__cdecl V::c(void) const &") + same(V::s(1), "static const char *__cdecl V::s(int, ...)");
+    r += same(fr(v), "const char *__cdecl fr(V &)") + same(f2(1), "const char *__cdecl f2(...)");
+    r += same(t.a(), "const char *__cdecl TV<int>::a(void) volatile [T = int]") + same(t.c(1), "const char *__cdecl TV<int>::c(int, ...) [T = int]");
+    r += same(sp(1), "const char *__cdecl sp(int)") + same(N::versioned(), "const char *__cdecl N::versioned(void)");
+    r += same(N::of(N::W()), "const char *N::of(T) [T = N::W]") + same(f1(), "const char *__cdecl f1()::S::m(void)");
+    r += same(l1(1), "auto __cdecl l1(int)::(anonymous class)::operator()(auto, const char *) const [x:auto = int]");
+    r += same(l2(), "auto __cdecl l2()::(anonymous class)::operator()()::(anonymous class)::operator()(char)");
+    return r * 100 + l4(1.0);
+}

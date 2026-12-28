@@ -1,0 +1,9 @@
+// A namespace's lambda given to a template, which copies its closure, then made a pointer to a function: its function is generated there.
+auto twice = [](int n) { return n * 2; };
+auto more = [](int n) { return n + 1; };
+template <class F> int call(F f) { return f(5); }
+int run() {
+    const int copied = call(twice);
+    int (*other)(int) = more;
+    return copied * 100 + call(+twice) + other(3);
+}

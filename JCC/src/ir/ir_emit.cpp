@@ -13032,7 +13032,9 @@ Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type) {
         const LambdaInfo& info = m->lambdas.data[i];
         if (info.node == c.a && info.inst == c.d && info.bind == c.b && !info.remote) index = static_cast<i32>(i);
     }
-    if (index < 0) index = namespace_lambda(e, c);
+    // (Laid out where a copy of its closure was made, and its function not generated yet: that of a variable not reached so far.)
+    const bool waits = index >= 0 && !m->lambdas.data[index].emitted && !m->lambdas.data[index].generic;
+    if (const i32 made = index < 0 || waits ? namespace_lambda(e, c) : -1; made >= 0) index = made;
     if (e->why != nullptr) return Val{};
     if (index < 0) {
         m->closure_elsewhere = true;
@@ -31694,7 +31696,8 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         else if (to.kind == TypeKind::Builtin && to.builtin == Builtin::Void) capture_places(e, lambda, n.last, first, depth);
         else capture_constructed(e, lambda, made.type, n.last, true, first, depth);
     }
-    if (n.kind == NodeKind::New && n.last != 0 && (p->nodes.data[n.last].kind == NodeKind::ParenInit || p->nodes.data[n.last].kind == NodeKind::InitList)) {
+    if (n.kind == NodeKind::New && n.last != 0 && (p->nodes.data[n.last].kind == NodeKind::ParenInit || p->nodes.data[n.last].kind == NodeKind::InitList) &&
+        any_names_constant(e, lambda, p->nodes.data[n.last].first)) {
         const u32 outside = typed_inside_begin(e, lambda);
         const Expr made = body_expr(&e->typer, node);
         e->typer.lambda_count = outside;

@@ -17733,9 +17733,15 @@ bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out
             return true;
         }
         if (d.kind != DeclKind::FunctionTemplate) return false;
+        if (member) {
+            // (None of that type, as below.)
+            *out = {};
+            out->kind = ArgKind::Dependent;
+            out->value = static_cast<u64>(Why::Substitution);
+            return false;
+        }
     }
     if (d.kind == DeclKind::FunctionTemplate) {
-        if (member) return false;
         // The templates of the name, the one specialization that the target type deduces.
         const u32 newest = latest_seen(p, d.scope, d.name, one.type);
         Expr to = {};
@@ -17779,7 +17785,7 @@ bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out
             }
         }
         temp_end(temp);
-        if (fn == 0 || made == 0) {
+        if (fn == 0 || made == 0 || !function_given_to(s, made_type, target)) {
             *out = {};
             out->kind = ArgKind::Dependent;
             out->value = static_cast<u64>(Why::Substitution);

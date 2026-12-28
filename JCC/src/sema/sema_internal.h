@@ -33,6 +33,8 @@ QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete);
 QualType without_quals(Sema* s, QualType type, u32 remove);
 QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags, u32 d = 0);
 QualType type_without_noexcept(Sema* s, QualType type);  // the canonical function type with its noexcept dropped; any other type canonical
+// Whether the address of a function of type `given` is given to a pointer to one of the canonical type `wanted`: the same, or less its noexcept.
+bool function_given_to(Sema* s, QualType given, QualType wanted);
 QualType type_record(Sema* s, u32 class_decl, u32 inst);
 QualType type_enum(Sema* s, u32 enum_decl, u32 inst);
 QualType type_typedef(Sema* s, u32 typedef_decl, QualType underlying, u32 inst);

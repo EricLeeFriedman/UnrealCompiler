@@ -328,8 +328,8 @@ static bool function_does_not_fit(Sema* s, QualType to, QualType given) {
     const bool points = tt.kind == TypeKind::Pointer || tt.kind == TypeKind::LValueRef || tt.kind == TypeKind::RValueRef;
     const QualType wanted = points ? canonical(s, tt.a) : canonical(s, to);
     const Type wf = canonical_type(s, wanted);
+    if (gt.kind == TypeKind::MemberPointer && (points || wf.kind == TypeKind::Function)) return true;
     if (wf.kind != TypeKind::Function) return false;
-    if (gt.kind == TypeKind::MemberPointer) return true;
     const QualType has = gt.kind == TypeKind::Pointer || gt.kind == TypeKind::LValueRef || gt.kind == TypeKind::RValueRef ? canonical(s, gt.a) : canonical(s, given);
     const Type hf = canonical_type(s, has);
     if (hf.kind != TypeKind::Function || wanted == has) return false;
@@ -1097,6 +1097,11 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
         if (wt.kind == TypeKind::Pointer || wt.kind == TypeKind::Function || wt.kind == TypeKind::MemberPointer || refers) {
             TArg chosen = in;
             if (overload_of_type(s, in, wt.kind == TypeKind::Function ? canonical(s, want) & ~kQualMask : canonical(s, wt.a) & ~kQualMask, wt.kind == TypeKind::MemberPointer, &chosen)) {
+                if (wt.kind == TypeKind::MemberPointer && function_does_not_fit(s, want, chosen.type)) {
+                    // (A base's member that a using-declaration brings, of the base's type: not converted here.)
+                    *why = Why::Substitution;
+                    return false;
+                }
                 *out = chosen;
                 return true;
             }
@@ -1167,9 +1172,11 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
             }
             if (in.reserved == kArgMember && type != 0 && in.type != 0 && !is_unresolved(s, type) && !is_unresolved(s, in.type) &&
                 canonical_type(s, type).kind == TypeKind::MemberPointer && canonical_type(s, in.type).kind == TypeKind::MemberPointer &&
-                (canonical(s, canonical_type(s, type).a) & ~kQualMask) != (canonical(s, canonical_type(s, in.type).a) & ~kQualMask)) {
+                ((canonical(s, canonical_type(s, type).a) & ~kQualMask) != (canonical(s, canonical_type(s, in.type).a) & ~kQualMask) ||
+                 (qt_quals(canonical(s, canonical_type(s, in.type).a)) & ~qt_quals(canonical(s, canonical_type(s, type).a)) &
+                  (kQualConst | kQualVolatile)) != 0)) {
                 // A data member of another type than the parameter's pointer to a member
-                // ("int (T::*)" given "&Y::p" with p a char*): it does not fit.
+                // ("int (T::*)" given "&Y::p" with p a char*), or a const one for a pointer to one that is not: it does not fit.
                 *why = Why::Substitution;
                 return false;
             }
@@ -9474,7 +9481,8 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type) {
     u32 inst = 0;
     if (decl == 0) {
         // "&C::flow" of a parameter C, where the class it is here has a static data member of that name.
-        if (!address || n.extra == 0 || n.extra == n.tok || !resolve_name_node(s, node, env, &decl, &inst) || decl == 0) return false;
+        // ("C::flow" itself where a parameter that is a reference may take it.)
+        if ((!address && !any_type) || n.extra == 0 || n.extra == n.tok || !resolve_name_node(s, node, env, &decl, &inst) || decl == 0) return false;
         if (p->decls.data[decl].kind != DeclKind::Var || p->scopes.data[p->decls.data[decl].scope].kind != ScopeKind::Class) return false;
     }
     const Decl& d = p->decls.data[decl];
@@ -9539,6 +9547,50 @@ bool uuid_arg(Sema* s, u32 node, Env env, TArg* out) {
     return true;
 }
 
+// Whether the name `n`, "T::m" or, where `address`, "&T::m", is no argument of a template for this T: a member the code may not name, one
+// that two bases have, one that is no static one named without its address, or a reference or a bit-field with it.
+static bool member_refused_as_arg(Sema* s, const Node& n, bool address, Env env) {
+    const Parser* p = s->p;
+    if (n.kind != NodeKind::Name || n.extra == 0 || n.tok < n.extra + 2 || !tok_is(s, n.tok, Tok::Identifier) ||
+        !tok_is(s, n.tok - 1, Tok::ColonColon))
+        return false;
+    QualType qualifier = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, n.extra, n.tok - 1, env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 || is_unresolved(s, qualifier))
+        return false;
+    const Type cls = canonical_type(s, qualifier);
+    const u32 name = tok_at(s, n.tok).ident;
+    u32 member = 0;
+    u32 inst = 0;
+    // ("T::value" of a T that is no class: no such member, [temp.deduct]/11.)
+    if (cls.kind == TypeKind::Builtin || cls.kind == TypeKind::Pointer || cls.kind == TypeKind::LValueRef || cls.kind == TypeKind::RValueRef ||
+        cls.kind == TypeKind::Array)
+        return true;
+    if (cls.kind != TypeKind::Record) return false;
+    if (member_in_unrelated_bases(s, cls.a, cls.d, name)) return true;
+    if (lookup_in_class(s, cls.a, cls.d, name, &member, &inst, &why, 0) != Found::Yes) return false;
+    const Decl& d = p->decls.data[member];
+    if (d.kind == DeclKind::Field) {
+        if (!address) return false;
+        bool bits = false;
+        field_bit_width(s, member, inst, &bits);
+        const QualType type = decl_type(s, member, inst);
+        const TypeKind kind = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).kind : TypeKind::None;
+        if (bits || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return true;
+    }
+    if (d.kind != DeclKind::Field && d.kind != DeclKind::Function && d.kind != DeclKind::Var) return false;
+    // (Of several functions, where all are so.)
+    bool hidden = true;
+    bool on_object = !address && d.kind == DeclKind::Function;
+    for (u32 x = member; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope != d.scope) continue;
+        hidden = hidden && member_type_hidden(s, env.of, x, Entity{cls.a, cls.d});
+        on_object = on_object && p->decls.data[x].kind == DeclKind::Function && !is_static_member(s, x);
+    }
+    return hidden || on_object;
+}
+
 // One argument written in tokens [first, end).
 bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
     const Parser* p = s->p;
@@ -9580,6 +9632,14 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 (given.reserved == kArgVariable || given.reserved == kArgSubobject) && canonical_type(s, given.type).kind != TypeKind::Pointer &&
                 canonical_type(s, given.type).kind != TypeKind::LValueRef) {
                 *out = address_of_given(s, given);
+                return true;
+            }
+        }
+        if (env.inst != 0) {
+            const Node& at = p->nodes.data[*node];
+            const bool address = at.kind == NodeKind::Unary && static_cast<Tok>(at.op) == Tok::Amp && at.first != 0;
+            if (member_refused_as_arg(s, address ? p->nodes.data[at.first] : at, address, env)) {
+                *out = dependent_arg(Why::Substitution);
                 return true;
             }
         }

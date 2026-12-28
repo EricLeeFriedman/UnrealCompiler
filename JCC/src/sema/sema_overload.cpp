@@ -2222,10 +2222,18 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         u32 inst = 0;
         if (function == 0 || !template_argument_for(s, arg, function, &decl, &inst)) return conv_of(Rank::None);
         // (A pointer to one that is noexcept is converted to one that need not be, which is the worse of two.)
-        const QualType given = tc.kind == TypeKind::Pointer ? expr_decl_type(s, decl, inst) : 0;
+        const QualType given = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer ? expr_decl_type(s, decl, inst) : 0;
         if (given == 0 || is_unresolved(s, given)) return conv_of(Rank::Exact);
         Expr pointer = {};
         pointer.type = type_pointer(s, canonical(s, given) & ~kQualMask);
+        if (tc.kind == TypeKind::MemberPointer) {
+            // (Of the class that declares it, which the pointer's is or is derived from.)
+            const u32 owner = s->p->scopes.data[s->p->decls.data[decl].scope].owner;
+            bool outside = false;
+            const u32 of = owner != 0 ? owner_inst(s, decl, inst, &outside) : 0;
+            if (owner == 0 || outside) return conv_of(Rank::Exact);
+            pointer.type = type_member_pointer(s, canonical(s, given) & ~kQualMask, type_record(s, tag_key(s, owner), of));
+        }
         pointer.category = kPrvalue;
         return convert_value(s, pointer, to, false, false, depth);
     }
@@ -2716,7 +2724,7 @@ u32 function_of_set(Sema* s, const Expr& arg, QualType to) {
         if (exact && wt.kind != TypeKind::Pointer) continue;
         // (A function that does not throw for a pointer to one that may, and a member of a base for a pointer to the derived class's.)
         const Type pt = type_of(s, pointer);
-        if (pt.kind != wt.kind || type_without_noexcept(s, canonical(s, pt.a)) != type_without_noexcept(s, canonical(s, wt.a))) continue;
+        if (pt.kind != wt.kind || !function_given_to(s, pt.a, canonical(s, wt.a))) continue;
         Expr one = {};
         one.type = pointer;
         const Rank rank = convert_value(s, one, wanted, false, false, 1).rank;

@@ -32149,8 +32149,14 @@ static bool says_virtual(Sema* s, u32 fn, u32 declared, u32 inst) {
     if (d.name == kNameConstructor || has_specifier(s, declared, Kw::static_) || allocation_function_name(d.name).len != 0) return false;
     const DeclSyntax* sx = syntax_or_null(s, declared);
     if (sx != nullptr && (sx->extra & (kSyntaxVirtual | kSyntaxOverride | kSyntaxFinal))) return true;
-    const u32 of = inst != 0 ? inst_of_pattern(s, d.parent, inst) : 0;
-    if (inst != 0 && of == 0) return false;
+    // (Defined outside its class, the function's parent is not the class. A class that is no template itself, local or
+    // nested in one, is asked of the instance around it.)
+    const u32 cls = p->scopes.data[d.scope].owner;
+    u32 of = inst != 0 ? inst_of_pattern(s, cls, inst) : 0;
+    if (inst != 0 && of == 0) {
+        if (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) return false;
+        of = s->insts.data[inst].pattern == fn ? s->insts.data[inst].parent : inst;
+    }
     bool unknown = false;
     return (function_facts(s, declared, of, &unknown) & kFactVirtual) != 0;
 }

@@ -19458,7 +19458,6 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
         for (u32 k = 0; k < use.count && e->why == nullptr; ++k) {
             u32 before = body_pack_begin(&e->typer, use, k);
             element_from(p->nodes.data[item].first);
-            flush_temps(e);
             body_pack_end(&e->typer, use, before);
         }
     }
@@ -19868,7 +19867,6 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 for (u32 k = 0; k < use.count && e->why == nullptr; ++k, ++index) {
                     u32 before = body_pack_begin(&e->typer, use, k);
                     bool made = field_from(p->nodes.data[item].first, false);
-                    flush_temps(e);
                     body_pack_end(&e->typer, use, before);
                     if (!made) return 0;
                 }
@@ -31502,7 +31500,7 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             // (Or from an expression of it, "[...xs = std::forward<A>(args)]", that keeps each
             // element's type: evaluated for each where the closure is made.)
             PackUse use = {};
-            const bool made = named == 0 && body_capture_pack(&e->typer, d.init, &use);
+            const bool made = body_capture_pack(&e->typer, d.init, &use);
             if (made) named = use.param;
             // (Of an empty pack there is nothing to capture.)
             if (in.kind != NodeKind::Name && e->pack_param != 0 && e->pack_count == 0) return;
@@ -31510,7 +31508,26 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             if (param_pack_count(s, init_capture_source(p, decl), e->typer.env.inst, &elements) && elements == 0) return;
             u32 source_types = e->pack_type_at;
             u32 source_count = e->pack_count;
-            const bool of_lambda = named != 0 && named != e->pack_param && lambda_pack(&e->typer, named, &source_types, &source_count);
+            bool of_lambda = named != 0 && named != e->pack_param && lambda_pack(&e->typer, named, &source_types, &source_count);
+            // (Or one the lambda around this one captured, beside a pack of its own.)
+            const u32 source = init_capture_source(p, named);
+            for (u32 h = 0; h < e->held_packs && !of_lambda && source != 0; ++h) {
+                if (init_capture_source(p, e->held[h].param) != source) continue;
+                source_types = e->held[h].type_at;
+                source_count = e->held[h].count;
+                of_lambda = true;
+            }
+            if (!of_lambda && source != 0 && e->pack2_param != 0 && init_capture_source(p, e->pack2_param) == source) {
+                source_types = e->pack2_type_at;
+                source_count = e->pack2_count;
+                of_lambda = true;
+            }
+            if (!of_lambda && source != 0 && e->pack_param != 0 && init_capture_source(p, e->pack_param) == source) of_lambda = true;
+            // (Or of the function around the lambda whose closure is laid out away from it, "return [...ys = xs] {};".)
+            if (!of_lambda && named != e->pack_param && made && use.count != 0) {
+                source_count = use.count;
+                of_lambda = true;
+            }
             if (named == 0 || (named != e->pack_param && !of_lambda)) {
                 fail(e, "a lambda's capture pack initialized from anything but the function's parameter pack");
                 return;
@@ -31520,18 +31537,12 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             }
             bool by_ref = init_capture_by_reference(s, decl);
             for (u32 k = 0; k < source_count; ++k) {
-                QualType type = s->type_lists.data[source_types + k];
-                if (type == 0 || is_unresolved(s, type)) {
+                QualType type = made ? 0 : s->type_lists.data[source_types + k];
+                if (!made && (type == 0 || is_unresolved(s, type))) {
                     fail(e, "a lambda that captures a variable with no type");
                     return;
                 }
-                if (is_reference(s, type)) type = canonical_type(s, type).a;
-                if (!by_ref) {
-                    const Type tc = canonical_type(s, type);
-                    type = canonical(s, type) & ~kQualMask;
-                    if (tc.kind == TypeKind::Array) type = type_pointer(s, tc.a);
-                    if (tc.kind == TypeKind::Function) type = type_pointer(s, type);
-                }
+                if (!made && is_reference(s, type)) type = canonical_type(s, type).a;
                 if (made) {
                     u32 before = body_pack_begin(&e->typer, use, k);
                     Expr typed = body_expr(&e->typer, d.init);
@@ -31540,10 +31551,13 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
                         fail(e, "a lambda's capture with an initializer that has no type");
                         return;
                     }
-                    if ((canonical(s, typed.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) {
-                        fail(e, "a lambda's capture pack of another type than the pack it is made from");
-                        return;
-                    }
+                    type = canonical(s, typed.type);
+                }
+                if (!by_ref) {
+                    const Type tc = canonical_type(s, type);
+                    type = canonical(s, type) & ~kQualMask;
+                    if (tc.kind == TypeKind::Array) type = type_pointer(s, tc.a);
+                    if (tc.kind == TypeKind::Function) type = type_pointer(s, type);
                 }
                 Capture c = {};
                 c.decl = decl;
@@ -32129,6 +32143,18 @@ i32 lambda_info(Emit* e, u32 lambda) {
             info.pack_count = held_count;
             info.pack_type_at = held_types;
         }
+        if (p->decls.data[held].kind != DeclKind::Var) continue;
+        // (Whose types are what their initializers give, "[...xs = f(args)]".)
+        info.pack_count = 0;
+        info.pack_type_at = s->type_lists.count;
+        for (u32 k = i; k < info.capture_count; ++k) {
+            const Capture& c = m->captures.data[info.first_capture + k];
+            if (c.element == 0 || c.decl != held) continue;
+            for (; info.pack_count + 1 < c.element; ++info.pack_count) s->type_lists.push(0);  // (one of them alone, in an expansion around the lambda)
+            s->type_lists.push(c.type);
+            ++info.pack_count;
+        }
+        while (i + 1 < info.capture_count && m->captures.data[info.first_capture + i + 1].decl == held) ++i;
     }
     // What it is called as.
     QualType params[kMaxCallArgs] = {};

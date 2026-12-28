@@ -72,6 +72,13 @@ static bool ellipsis_follows(Sema* s, u32 tok, u32 end) {
     return false;
 }
 
+// Whether pack `decl`, which the lambda at `node` names, is a parameter pack, or an init-capture pack of a lambda around that one, "[...xs = args]".
+static bool pack_around(const Parser* p, u32 node, u32 decl) {
+    const Decl& d = p->decls.data[decl];
+    return d.kind == DeclKind::Param || d.kind == DeclKind::TemplateTypeParam || d.kind == DeclKind::TemplateValueParam || d.kind == DeclKind::TemplateTemplateParam ||
+           (d.kind == DeclKind::Var && d.tok < p->nodes.data[node].tok);
+}
+
 // The packs the lambda at `node` names that an expansion around it steps: not those it names only
 // in expansions of its own, "[](auto b) { int x[] = {(a + b)...}; }" of an outer "a". The token of
 // the first name of each, up to `cap` of them; how many.
@@ -87,8 +94,7 @@ static u32 unexpanded_pack_names(Sema* s, u32 node, u32* toks, u32 cap) {
         if (ref == 0 || !(p->decls.data[ref].flags & kDeclPack) || stepped_within(s, n.last, tok, 0)) continue;
         // (A local's initializer is not under the body's Node, "int x[] = {(a + b)...};".)
         if (sizeof_pack_operand(s, tok) || ellipsis_follows(s, tok, end)) continue;
-        DeclKind kind = p->decls.data[ref].kind;
-        if (kind != DeclKind::Param && kind != DeclKind::TemplateTypeParam && kind != DeclKind::TemplateValueParam && kind != DeclKind::TemplateTemplateParam) continue;
+        if (!pack_around(p, node, ref)) continue;
         bool seen = false;
         for (u32 i = 0; i < found; ++i) seen = seen || p->tok_ref.data[toks[i]] == ref;
         if (!seen) toks[found++] = tok;
@@ -165,8 +171,7 @@ static bool names_a_pack(Sema* s, u32 node) {
     for (u32 tok = n.tok; tok < end; ++tok) {
         u32 ref = p->tok_ref.data[tok];
         if (ref == 0 || !(p->decls.data[ref].flags & kDeclPack)) continue;
-        DeclKind kind = p->decls.data[ref].kind;
-        if (kind == DeclKind::Param || kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) return true;
+        if (pack_around(p, node, ref)) return true;
     }
     return false;
 }
@@ -2865,7 +2870,7 @@ QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
             Expr captured = init_capture(t, named, depth + 1);
             if (captured.type == 0 || is_unresolved(s, captured.type)) return 0;
             QualType base = canonical(s, captured.type);
-            return tok_is(s, p->decls.data[named].tok - 1, Tok::Amp) ? type_reference(s, base, false) : base & ~kQualMask;
+            return init_capture_by_reference(s, named) ? type_reference(s, base, false) : base & ~kQualMask;
         }
         QualType declared = expr_decl_type(s, named, named_inst);
         // (Of another "decltype(auto)" variable, "decltype(auto) j = i;": what that one is.)
@@ -4984,9 +4989,16 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
                 u32 init = p->decls.data[decl].init;
                 const Node& in = p->nodes.data[init];
                 if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) init = in.first != 0 && in.first == in.last ? in.first : 0;
+                out->lambda = true;  // ("decltype(xs)": typed as that pack's element is)
                 if (init != 0 && p->nodes.data[init].kind == NodeKind::Name) {
                     decl = init_capture_source(p, p->nodes.data[init].ref);
-                } else if (init != 0) {
+                    // ("[...ys = xs]" of a lambda around it whose "[...xs = f(args)]" is made: that one's initializer.)
+                    const Decl& around = p->decls.data[decl];
+                    init = around.kind == DeclKind::Var && (around.flags & kDeclPack) ? around.init : 0;
+                    const Node& made = p->nodes.data[init];
+                    if (made.kind == NodeKind::InitList || made.kind == NodeKind::ParenInit) init = made.first != 0 && made.first == made.last ? made.first : 0;
+                }
+                if (init != 0) {
                     // ("[...xs = std::forward<A>(args)]": the parameter pack it names.)
                     if (u32 pack = capture_pack_param(s, init)) decl = pack;
                     // (And the template's packs its initializer names, "A" of
@@ -27035,7 +27047,7 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
                 // a lambda that is not mutable sees const).
                 Expr e = init_capture(&t, decl, 0);
                 if (e.type != 0 && !is_unresolved(s, e.type)) {
-                    bool by_reference = tok_is(s, p->decls.data[decl].tok - 1, Tok::Amp);
+                    const bool by_reference = init_capture_by_reference(s, decl);
                     out = by_reference ? type_reference(s, canonical(s, e.type), false) : canonical(s, e.type) & ~kQualMask;
                 }
             } else if (kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field || (kind == DeclKind::Function && !(p->decls.data[decl].flags & kDeclTemplated))) {
@@ -32602,12 +32614,12 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
     // operand the parser keeps apart), or through an alias declared in the lambda ("using
     // FType = typename decltype(Policy)::FType; FType Value{};").
     bool names = false;
-    // ("int x[] = {a...};" of an "auto... a": its bound is what the call gave.)
-    for (u32 tok = sx->decl_first; t->auto_pack != 0 && d.init != 0 && tok + 1 < sx->decl_end && !names; ++tok) {
+    // ("int x[] = {a...};" of an "auto... a", or "{I...}" of "[]<int... I>": its bound is what the call gave.)
+    for (u32 tok = sx->decl_first; (t->auto_pack != 0 || t->own_value_count != 0) && d.init != 0 && tok + 1 < sx->decl_end && !names; ++tok) {
         if (!tok_is(s, tok, Tok::LSquare) || !tok_is(s, tok + 1, Tok::RSquare)) continue;
         const u32 end = skip_group(s, p->nodes.data[d.init].tok, p->toks.count);
         for (u32 at = p->nodes.data[d.init].tok; at < end && !names; ++at) {
-            names = p->tok_ref.data[at] == t->auto_pack;
+            names = t->auto_pack != 0 && p->tok_ref.data[at] == t->auto_pack;
             for (u32 i = 0; i < t->own_value_count && !names; ++i) names = p->tok_ref.data[at] == t->own_values[i];  // ("sizeof(T)...")
         }
     }

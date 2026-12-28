@@ -1,0 +1,27 @@
+// "+t" of a class that converts only by "template <class T> operator T()": there is no such operator, so be's own "==", which asks for it, is left out.
+typedef unsigned u32; typedef unsigned long long u64; typedef unsigned short u16; typedef unsigned char u8;
+template<class T> struct ct{using type=T;}; 
+template<class T> struct be; template<class T> struct ct<be<T>>{using type=T;};
+template<class T> using ct_t = typename ct<T>::type;
+template<class T> constexpr bool uns=false; template<> constexpr bool uns<u32> =true; template<> constexpr bool uns<u64> =true; template<> constexpr bool uns<u16> =true; template<> constexpr bool uns<u8> =true;
+template<class T> concept U = uns<ct_t<T>>;
+template<class T> constexpr T max_v = T(-1);
+constexpr struct umax_t {
+ template<U T> constexpr bool operator==(const T& r) const { return r == max_v<ct_t<T>>; }
+ template<U T> constexpr operator T() const { return max_v<ct_t<T>>; }
+} umax;
+template<class T> struct be { T v; 
+ constexpr operator T() const noexcept {return v;}
+#ifdef B
+ explicit constexpr operator bool() const {return v;}
+#endif
+#ifndef NOEQ
+ template<class T2> requires requires(const T2& t){ +t; } constexpr bool operator==(const T2& r) const { return v==r; }
+#endif
+};
+bool c1(be<u32>&x){return x==umax;} 
+bool c2(const be<u32>&x){return x==umax;} 
+bool c3(be<u32>&x){return umax==x;} 
+bool c5(be<u32>&x){return x!=umax;}
+bool c6(u32 &x){return x!=umax;}
+int run(){ be<u32> a{5}, b{0xffffffff}; return c1(a)+2*c1(b)+4*c5(a); }

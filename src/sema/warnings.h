@@ -144,6 +144,8 @@ enum : u64 {
     kMoreSpecializationStorage = u64{1} << 38,   // "template <> static void f<int>()"
     kMoreWritableStrings = u64{1} << 39,         // "char* p = \"x\";"
     kMoreMainReturnType = u64{1} << 40,          // C's "void main(void)"
+    kMoreImplicitFunctionOff = u64{1} << 41,     // -Wno-implicit-function-declaration: C's call of an undeclared function is not an error
+    kMoreFunctionPointerOff = u64{1} << 42,      // -Wno-incompatible-function-pointer-types: nor is C's function pointer of another type
 
     kMoreClangDefault = kMoreParenthesesEquality | kMoreOverloadedShiftParentheses | kMoreReorderInitList | kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion |
                         kMoreConstantLogicalOperand | kMoreExceptions | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreUnknownAttributes | kMorePureCall | kMoreNullDereference |
@@ -183,6 +185,10 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
     Str name = {flag.data + 2, flag.len - 2};
     const bool off = name.len > 3 && name.data[0] == 'n' && name.data[1] == 'o' && name.data[2] == '-';
     if (off) name = Str{name.data + 3, name.len - 3};
+    // (The errors that are on without a flag: "no-" or "no-error=" turns one off.)
+    if (off && name.len > 6 && str_eq(Str{name.data, 6}, str_from_cstr("error="))) name = Str{name.data + 6, name.len - 6};
+    if (str_eq(name, str_from_cstr("implicit-function-declaration")) || str_eq(name, str_from_cstr("implicit"))) return off ? (more | kMoreImplicitFunctionOff) : (more & ~kMoreImplicitFunctionOff);
+    if (str_eq(name, str_from_cstr("incompatible-function-pointer-types")) || str_eq(name, str_from_cstr("incompatible-pointer-types"))) return off ? (more | kMoreFunctionPointerOff) : (more & ~kMoreFunctionPointerOff);
     for (const Named& n : kNamed) {
         if (str_eq(name, str_from_cstr(n.name))) return off ? (more & ~n.bits) : (more | n.bits);
     }

@@ -8417,6 +8417,32 @@ static bool report_base_access(Typer* t, u32 tok, Entity derived, Entity base) {
 
 namespace {
 // In C a structure is made of nothing but one of its own, and "void" gives no value. (A union may be a transparent one.)
+// Whether C's types `a` and `b`, parts of two function types, are plainly not compatible: numbers of different kinds, a number
+// and a pointer, different structures, or functions or pointers to what differs so. Qualifiers are not looked at, and an
+// enumeration is left be.
+static bool c_types_differ(Sema* s, QualType a, QualType b, u32 depth) {
+    if (a == 0 || b == 0 || is_unresolved(s, a) || is_unresolved(s, b) || depth > 12) return false;
+    const Type x = canonical_type(s, a);
+    const Type y = canonical_type(s, b);
+    if (x.kind == TypeKind::Enum || y.kind == TypeKind::Enum) return false;
+    if (x.kind != y.kind) {
+        const bool told = x.kind == TypeKind::Builtin || x.kind == TypeKind::Pointer || x.kind == TypeKind::Record;
+        return told && (y.kind == TypeKind::Builtin || y.kind == TypeKind::Pointer || y.kind == TypeKind::Record);
+    }
+    if (x.kind == TypeKind::Builtin) return x.builtin != y.builtin;
+    if (x.kind == TypeKind::Record) return x.a != y.a || x.d != y.d;
+    if (x.kind == TypeKind::Pointer) return c_types_differ(s, x.a, y.a, depth + 1);
+    if (x.kind != TypeKind::Function) return false;
+    if (c_types_differ(s, x.a, y.a, depth + 1)) return true;
+    // (One declared with no parameter list, "int f()", goes with any.)
+    if ((x.flags | y.flags) & kTypeNoProto) return false;
+    if (x.c != y.c || ((x.flags ^ y.flags) & kTypeVariadic)) return true;
+    for (u32 i = 0; i < x.c; ++i) {
+        if (c_types_differ(s, s->type_lists.data[x.b + i], s->type_lists.data[y.b + i], depth + 1)) return true;
+    }
+    return false;
+}
+
 static bool c_never_converts(Typer* t, QualType type, u32 value_node) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -8431,6 +8457,11 @@ static bool c_never_converts(Typer* t, QualType type, u32 value_node) {
     // ("void" of a call: of "({ ... })" the type is not told well enough.)
     if (from.kind == TypeKind::Builtin && from.builtin == Builtin::Void) return given.kind == NodeKind::Call;
     if (to.kind == TypeKind::Record) return from.kind != TypeKind::Record || to.a != from.a || to.d != from.d;
+    if (to.kind == TypeKind::Pointer && !(s->options.warnings_more & kMoreFunctionPointerOff) && to.a != 0 && canonical_type(s, to.a).kind == TypeKind::Function) {
+        // (A function, or a pointer to one, of another type.)
+        const QualType function = from.kind == TypeKind::Function ? value.type : from.kind == TypeKind::Pointer ? from.a : 0;
+        if (function != 0 && canonical_type(s, function).kind == TypeKind::Function) return c_types_differ(s, to.a, function, 0);
+    }
     return from.kind == TypeKind::Record;
 }
 
@@ -19012,6 +19043,14 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
     }
     // (C's enumerator takes an integer: C++ says this of a value that narrows.)
+    // (C99 took away declaring a function by calling it; clang makes an error of it. The names with "_" are a compiler's own.)
+    if (d.kind == DeclKind::Function && p->lang_c && d.name != 0 && d.name < kNameSpecial && !(s->options.warnings_more & kMoreImplicitFunctionOff)) {
+        // (C89 has no "__STDC_VERSION__".)
+        StrId version = {};
+        const bool c89 = !strtab_find(&p->pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= p->pp->macro_of.count || p->pp->macro_of.data[version.value] == 0;
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (!c89 && x != nullptr && (x->extra & 0xff) == kSyntaxImplicitC && ident_text(s, d.name).data[0] != '_' && tok_at(s, d.tok).ident == d.name) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
+    }
     if (d.kind == DeclKind::Function && p->lang_c && has_specifier(s, decl, Kw::constexpr_)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;

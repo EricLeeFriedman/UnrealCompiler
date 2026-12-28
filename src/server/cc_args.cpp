@@ -432,6 +432,9 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     cc.forced_includes = to_slice(forced);
     cc.rest = to_slice(rest);
 
+    // ("-w" silences C's errors that are warnings turned into errors, too.)
+    if (quiet && (as_c || ends_with_nocase(cc.source, ".c"))) cc.warnings_more = kMoreImplicitFunctionOff | kMoreFunctionPointerOff;
+
     if (sources == 1) cc.object = object_path(arena, cc.object, cc.source);
 
     // (The last of /TC and /TP counts, as for clang-cl; with neither, the file's extension.)

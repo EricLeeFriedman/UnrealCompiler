@@ -26613,11 +26613,64 @@ static QualType qualified_field_type(Sema* s, const Node& n, Env env) {
     return type != 0 && !is_unresolved(s, type) ? type : 0;
 }
 
+// Whether the lambda whose "[" is at `tok` is written "static", "[](int) static {}".
+static bool lambda_says_static(const Sema* s, u32 tok) {
+    const u32 end = s->p->toks.count;
+    u32 at = skip_group(s, tok, end);
+    if (tok_is(s, at, Tok::Less)) at = skip_template_args(s, at);
+    if (at == 0 || !tok_is(s, at, Tok::LParen)) return false;
+    for (at = skip_group(s, at, end); at < end && !tok_is(s, at, Tok::LBrace) && !tok_is(s, at, Tok::Arrow); ++at) {
+        if (kw_at(s, at) == Kw::static_) return true;
+    }
+    return false;
+}
+
+// Whether the expression `node` is "x.f" of a member function that is not static, a lambda's "l.operator()" too: it may only be called,
+// [expr.ref]/6.3, so is no operand by itself. (MSVC's std::function asks a static operator() for by it.)
+static bool uncalled_member(Sema* s, u32 node, Env env) {
+    const Parser* p = s->p;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    if (node == 0 || p->lang_c || p->nodes.data[node].kind != NodeKind::Member || p->nodes.data[node].first == 0) return false;
+    const Node& n = p->nodes.data[node];
+    Typer t = {};
+    t.s = s;
+    t.env = env;
+    t.function = env.of;
+    t.body_inst = env.inst;
+    t.judging = true;
+    t.in_decltype = true;
+    t.variant = pack_variant(s, 0);
+    ++s->unevaluated;
+    const Expr object = type_expr(&t, n.first, 0);
+    Type c = object.type != 0 && !is_unresolved(s, object.type) ? canonical_type(s, object.type) : Type{};
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
+    bool uncalled = false;
+    if (c.kind == TypeKind::Closure) {
+        uncalled = kw_at(s, n.tok) == Kw::operator_ && tok_is(s, n.tok + 1, Tok::LParen) && !lambda_says_static(s, p->nodes.data[c.a].tok);
+    } else if (c.kind == TypeKind::Record || c.kind == TypeKind::Pointer) {
+        u32 decl = 0;
+        u32 inst = 0;
+        u32 quals = 0;
+        u8 category = kLvalue;
+        if (member_decl(&t, n, &decl, &inst, &quals, &category, 0) && decl != 0) {
+            const Decl& found = p->decls.data[decl];
+            const u32 function = found.kind == DeclKind::FunctionTemplate ? found.target : decl;
+            uncalled = function != 0 && p->decls.data[function].kind == DeclKind::Function && !is_static_member(s, function);
+        }
+    }
+    --s->unevaluated;
+    return uncalled;
+}
+
 static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
     const Parser* p = s->p;
     *invalid = false;
     const u32* kept = p->decltypes.find(tok);
     if (kept == nullptr || *kept == 0 || unevaluated_too_deep(s)) return 0;
+    if (uncalled_member(s, *kept, env)) {
+        *invalid = true;
+        return 0;
+    }
     // The function it is written in: its parameters and locals are what the operand names.
     u32 fn = env.of;
     while (fn != 0 && p->decls.data[fn].kind != DeclKind::Function) fn = p->decls.data[fn].parent;
@@ -27044,6 +27097,7 @@ QualType decltype_type(Sema* s, u32 tok, Env env, bool* invalid) {
 
 int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
     if (node == 0 || unevaluated_too_deep(s)) return -1;
+    if (uncalled_member(s, node, env)) return 0;
     // A typer with no function: the names the expression can use are the requires-expression's
     // own parameters and what is declared around the concept, which is where lookup starts.
     Typer t = {};

@@ -1,0 +1,26 @@
+// "decltype(x.operator())" of a function that is not static is no expression, which is how MSVC's std::function tells a static one when its
+// type is deduced (RPCS3's idm::select); and so in a requires-expression.
+template <class...> using void_t = void;
+template <class T> T&& declval_() noexcept;
+template <class F, class = void> struct is_static { static constexpr int v = 0; };
+template <class F> struct is_static<F, void_t<decltype(declval_<F>().operator())>> { static constexpr int v = 1; };
+struct M { int operator()(int) const { return 1; } };
+struct S { static int operator()(int) { return 1; } };
+struct O { int operator()(int) const { return 1; } int operator()(char) const { return 1; } };
+constexpr auto l = [](int) {}; constexpr auto sl = [](int) static {}; constexpr auto g = [](auto) {}; 
+int m() { return is_static<M>::v; } int s() { return is_static<S>::v; } int o() { return is_static<O>::v; }
+int a() { return is_static<decltype(l)>::v; } int b() { return is_static<decltype(sl)>::v; } int c() { return is_static<decltype(g)>::v; }
+template <class F> concept static_call = requires(F f) { f.operator(); };
+template <class T> struct holder { using type = T; };
+template <class M> struct memfun;
+template <class R, class C, class... A> struct memfun<R (C::*)(A...) const> { using guide = holder<R(A...)>; };
+template <class F, class Op, class = void> struct from_op : memfun<Op>::guide {};
+template <class Op> struct static_op {};
+template <class F, class Op> struct from_op<F, Op, void_t<decltype(declval_<F>().operator())>> : static_op<Op> {};
+template <class F> struct deduce : from_op<F, decltype(&F::operator())> {};
+int twice(int x) { return x * 2; }
+int run() {
+    auto add = [](int x) { return x + 1; };
+    typename deduce<decltype(add)>::type* p = &twice;
+    return m() + 2 * s() + 4 * o() + 8 * a() + 16 * b() + 32 * c() + 64 * static_call<M> + 128 * static_call<S> + 256 * static_call<decltype(l)> + 1000 * p(add(1));
+}

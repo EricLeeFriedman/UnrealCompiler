@@ -17619,6 +17619,120 @@ static bool initializer_leaves_uninitialized(Sema* s, u32 decl, QualType type, u
            default_leaves_uninitialized(s, c.a, c.d, depth);
 }
 
+// Whether a plain string literal has a character that is negative as a "signed char": a byte or an escape of 0x80 and above.
+static bool string_has_high_char(Sema* s, u32 node) {
+    const Node& n = s->p->nodes.data[node];
+    for (u32 tok = n.tok; tok < n.extra; ++tok) {
+        const Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok));
+        if (text.len == 0 || text.data[0] != '"') return false;
+        for (u64 i = 1; i + 1 < text.len; ++i) {
+            if (static_cast<u8>(text.data[i]) >= 0x80) return true;
+            if (text.data[i] != '\\') continue;
+            const char kind = text.data[++i];
+            const bool hex = kind == 'x';
+            if (!hex && (kind < '0' || kind > '7')) continue;
+            u32 value = 0;
+            for (u64 at = i + (hex ? 1 : 0); at + 1 < text.len && (hex || at < i + 3); ++at) {
+                const char c = text.data[at];
+                const u32 digit = c >= '0' && c <= '9' ? static_cast<u32>(c - '0') : c >= 'a' && c <= 'f' ? static_cast<u32>(c - 'a') + 10 : c >= 'A' && c <= 'F' ? static_cast<u32>(c - 'A') + 10 : 16;
+                if (digit >= (hex ? 16u : 8u) || value > 0xfff) break;
+                value = value * (hex ? 16 : 8) + digit;
+            }
+            if (value >= 0x80) return true;
+        }
+    }
+    return false;
+}
+
+// C23's "constexpr": what `init` gives an object of `type` has to be exactly a value of that type, and a pointer null.
+static bool c_constexpr_inexact(Sema* s, Typer* t, QualType type, u32 init, u32 depth) {
+    const Parser* p = s->p;
+    if (init == 0 || type == 0 || is_unresolved(s, type) || depth > 8) return false;
+    const Type c = canonical_type(s, type);
+    const Node& n = p->nodes.data[init];
+    if (n.kind == NodeKind::InitList) {
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        u32 field = 0;
+        if (c.kind == TypeKind::Record) {
+            if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+            field = p->decls.data[def].first_child;
+        } else if (c.kind != TypeKind::Array) {
+            return n.first != 0 && c_constexpr_inexact(s, t, type, n.first, depth + 1);
+        }
+        // ("{ "ab" }": a string in braces of its own fills the whole array.)
+        if (c.kind == TypeKind::Array && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::String && p->nodes.data[n.first].next == 0) {
+            const TypeKind element = canonical_type(s, c.a).kind;
+            if (element == TypeKind::Builtin) return c_constexpr_inexact(s, t, type, n.first, depth + 1);
+        }
+        for (u32 item = n.first; item != 0; item = p->nodes.data[item].next) {
+            u32 value = item;
+            const Node& written = p->nodes.data[item];
+            if (written.kind == NodeKind::Designator) {
+                // (".name = v" says which member; a chain or an element's index is not followed.)
+                if (c.kind != TypeKind::Record || tok_at(s, written.tok).kind != Tok::Identifier || written.first == 0 || written.first != written.last) return false;
+                value = written.first;
+                for (field = p->decls.data[def].first_child; field != 0 && p->decls.data[field].name != tok_at(s, written.tok).ident;) field = p->decls.data[field].next;
+            }
+            if (c.kind == TypeKind::Array) {
+                // (Braces left out, or a string filling an array, are not followed.)
+                const TypeKind element = canonical_type(s, c.a).kind;
+                if (p->nodes.data[value].kind != NodeKind::InitList && (element == TypeKind::Record || element == TypeKind::Array) && p->nodes.data[value].kind != NodeKind::String) return false;
+                if (c_constexpr_inexact(s, t, c.a, value, depth + 1)) return true;
+                continue;
+            }
+            while (field != 0 && (p->decls.data[field].kind != DeclKind::Field || p->decls.data[field].name == 0)) field = p->decls.data[field].next;
+            if (field == 0) return false;
+            const QualType member = decl_type(s, field, env);
+            if (p->nodes.data[value].kind != NodeKind::InitList && member != 0 && !is_unresolved(s, member) &&
+                (canonical_type(s, member).kind == TypeKind::Record || canonical_type(s, member).kind == TypeKind::Array)) return false;
+            if (c_constexpr_inexact(s, t, member, value, depth + 1)) return true;
+            field = p->decls.data[field].next;
+        }
+        return false;
+    }
+    if (c.kind == TypeKind::Array) {
+        // ("unsigned char s[] = {"\xFF"}": each character of a plain string is a signed char's value.)
+        const Type element = canonical_type(s, c.a);
+        if (n.kind != NodeKind::String || element.kind != TypeKind::Builtin || element.builtin != Builtin::UChar) return false;
+        return string_has_high_char(s, init);
+    }
+    u32 operand = init;
+    while (operand != 0 && (p->nodes.data[operand].kind == NodeKind::Paren || p->nodes.data[operand].kind == NodeKind::CStyleCast)) {
+        operand = p->nodes.data[operand].kind == NodeKind::Paren ? p->nodes.data[operand].first : p->nodes.data[p->nodes.data[operand].first].next;
+    }
+    const Expr given = type_expr(t, init, 0);
+    if (c.kind == TypeKind::Pointer) {
+        if (given.type == 0 || is_unresolved(s, given.type) || operand == 0) return false;
+        const Type from = canonical_type(s, given.type);
+        const bool nullptr_value = from.kind == TypeKind::Builtin && from.builtin == Builtin::NullPtr;
+        return !nullptr_value && !type_expr(t, operand, 0).is_null;
+    }
+    if (c.kind != TypeKind::Builtin || given.type == 0 || is_unresolved(s, given.type)) return false;
+    const Type from = canonical_type(s, given.type);
+    if (from.kind != TypeKind::Builtin) return false;
+    if (c.builtin == Builtin::Float && from.builtin == Builtin::Double) {
+        double wide = 0;
+        return eval_floating_node(s, init, t->env, &wide) && wide == wide && static_cast<double>(static_cast<float>(wide)) != wide;
+    }
+    if (!builtin_is_integer(c.builtin) || !builtin_is_integer(from.builtin)) return false;
+    Value v = {};
+    Why why = Why::None;
+    u64 size = 0;
+    u64 from_size = 0;
+    u32 align = 0;
+    if (!eval_number_node(s, init, t->env, &v, &why) || !sema_size_align(s, type, &size, &align, &why) || !sema_size_align(s, given.type, &from_size, &align, &why) || size == 0 || size > 8 || from_size > 8) return false;
+    if (builtin_is_signed(from.builtin) && from_size != 0 && from_size < 8 && (v.bits >> (from_size * 8 - 1) & 1) != 0) v.bits |= ~u64{0} << (from_size * 8);
+    const bool negative = builtin_is_signed(from.builtin) && static_cast<i64>(v.bits) < 0;
+    const bool is_signed = builtin_is_signed(c.builtin);
+    const u32 bits = static_cast<u32>(size) * 8;
+    if (c.builtin == Builtin::Bool) return v.bits > 1;
+    if (negative) return !is_signed || (bits < 64 && static_cast<i64>(v.bits) < -(i64{1} << (bits - 1)));
+    const u64 most = is_signed ? (~u64{0} >> (65 - bits)) : (~u64{0} >> (64 - bits));
+    return v.bits > most;
+}
+
 // A constexpr variable of a number, an enumeration or a pointer type that is not given a value,
 // "constexpr int i;", or whose initializer is the plain name of another variable that is no
 // constant, "constexpr int j = i;" with "int i;": an error ([dcl.constexpr]/10, [expr.const]).
@@ -17647,6 +17761,14 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         return;
     }
     ScopeKind home = p->scopes.data[d.scope].kind;
+    if (p->lang_c && d.init != 0) {
+        Typer t = {};
+        typer_begin(s, &t, decl);
+        if (has_specifier(s, decl, Kw::thread_local_) || c_constexpr_inexact(s, &t, decl_type(s, decl, 0), d.init, 0)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+            return;
+        }
+    }
     if (!p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated) && (home != ScopeKind::Class || has_specifier(s, decl, Kw::static_)) && !variable_is_extern(s, decl) &&
         !decl_is_dependent(s, decl) && initializer_leaves_uninitialized(s, decl, decl_type(s, decl, 0), d.init, 0)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
@@ -18890,6 +19012,10 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
     }
     // (C's enumerator takes an integer: C++ says this of a value that narrows.)
+    if (d.kind == DeclKind::Function && p->lang_c && has_specifier(s, decl, Kw::constexpr_)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+        return;
+    }
     if (d.kind == DeclKind::Enumerator && p->lang_c && d.init != 0) {
         Typer t = {};
         typer_begin(s, &t, decl);

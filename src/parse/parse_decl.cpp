@@ -3561,6 +3561,12 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
         give(p, &ds.orphans);
         if (!ds.has_type && p->pos == ds.first_tok) return fail(p, "expected a declaration");
         if (p->tentative == 0 && !p->lang_c) note_declaring_nothing(p, ds);
+        // (C23's "constexpr" is for an object: not for a tag alone, or nothing.)
+        for (u32 tok = ds.first_tok; p->tentative == 0 && p->lang_c && p->c23 && tok < p->pos; ++tok) {
+            if (kw_of(p->toks.data[tok]) != Kw::constexpr_) continue;
+            fail(p, "'constexpr' is only for the declaration of an object");  // (and read on)
+            break;
+        }
         if ((ctx == DeclCtx::Class || ctx == DeclCtx::Block || (ctx == DeclCtx::Namespace && p->head_count == 0)) && ds.defines_tag && ds.tag_decl != 0 && p->tentative == 0) {
             // "union { int a; float b; };" in a class is a member object of that type. (In a
             // block, a local object of it, "union { const void* as_void; T as_T; };".)

@@ -20720,6 +20720,8 @@ static int dynamic_cast_judged(Sema* s, QualType to, const Expr& from) {
     const bool to_void = pointer && target.kind == TypeKind::Builtin && target.builtin == Builtin::Void;
     if (oc.kind != TypeKind::Record || (target.kind != TypeKind::Record && !to_void) || drops_qualifiers(s, object, tc.a)) return 0;
     if (tc.kind == TypeKind::LValueRef && from.category != kLvalue) return 0;
+    // (A class that is never defined is no target.)
+    if (!to_void && never_defined_class(s, tc.a)) return 0;
     if (!to_void) {
         u32 up = 0;
         bool is_virtual = false;

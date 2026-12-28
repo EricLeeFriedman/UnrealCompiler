@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# Every command runs in the compiler's folder. The paths of actions start at the repository.
+defaults:
+  run:
+    working-directory: JCC
+
 jobs:
   package:
     name: Build
@@ -34,7 +39,7 @@ jobs:
       - uses: actions/cache@v4
         id: llvm
         with:
-          path: llvm
+          path: JCC/llvm
           key: llvm-${{ env.LLVM_VERSION }}-win64
       - name: Fetch LLVM ${{ env.LLVM_VERSION }} and its license
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -67,5 +72,5 @@ jobs:
         with:
           name: JCC-Win64
           path: |
-            dist/JCC-Win64.zip
-            dist/UnrealCompiler-Win64.zip
+            JCC/dist/JCC-Win64.zip
+            JCC/dist/UnrealCompiler-Win64.zip

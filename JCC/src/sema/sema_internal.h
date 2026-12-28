@@ -667,6 +667,7 @@ Value value_convert(const Sema* s, Value v, QualType to);
 bool decl_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 // The same, where the value may also be floating (see sema_const.cpp).
 bool decl_value_any(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
+bool enumerator_deprecated(Sema* s, u32 decl);  // "[[deprecated]]" or its like
 // The value of a constant of a floating type.
 bool decl_floating(Sema* s, u32 decl, u32 inst, double* out);
 // Where what takes a default is written, for "__builtin_LINE()" and its kind in that default: the first token of the call whose callee is node

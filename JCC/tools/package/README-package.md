@@ -7,12 +7,12 @@ https://github.com/EricLeeFriedman/UnrealCompiler.
 ## CMake projects
 
 Nothing to install: name `Win64\toolchain\bin\jcc.exe` as CMake's C and C++ compiler and `Win64\jcc-ninja.exe` as its
-make program. `docs/ninja.md` in the repository has the command.
+make program. `JCC/docs/ninja.md` in the repository has the command.
 
 ## Visual Studio projects
 
 Nothing to install: pass `"/p:ForceImportAfterCppTargets=<full path of this folder>\MSBuild\jcc.targets"` to `msbuild`.
-`docs/msbuild.md` in the repository has the rest.
+`JCC/docs/msbuild.md` in the repository has the rest.
 
 ## Install in Unreal Engine
 
@@ -34,7 +34,7 @@ Nothing to install: pass `"/p:ForceImportAfterCppTargets=<full path of this fold
    copies `JccPackage.cs` and `JccBuildExecutor.cs` to `Engine\Restricted\JCC\`,
    makes a few marked edits to UBT's sources, and rebuilds UBT. `-Check` says whether the edits
    are in. After an engine upgrade, run it again; if an edit no longer fits, the steps are in
-   `docs/ubt-compiler-jcc.md`.
+   `JCC/docs/ubt-compiler-jcc.md`.
 
 3. Choose the compiler. `-Project` in step 2 does it, in the project's `Config\DefaultEngine.ini`
    (check it in, and every machine, UGS and Horde build with Jcc):
@@ -66,7 +66,7 @@ build's actions whatever the compiler is, and never changes them.
 
 ## Other build systems
 
-`docs/build-systems.md` in the JCC repository says how to connect any other build system to the compiler and the scheduler.
+`JCC/docs/build-systems.md` in the JCC repository says how to connect any other build system to the compiler and the scheduler.
 
 ## Switching off
 

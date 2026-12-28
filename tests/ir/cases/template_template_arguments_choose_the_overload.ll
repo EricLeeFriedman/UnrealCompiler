@@ -31,13 +31,13 @@ L0:
   %t21 = call i32 @"??$deduced@USizedBy@@D$06@@YAHPEAU?$SizedBy@D$06@@@Z"(ptr null)
   %t22 = load i8, ptr %m2, align 1
   %t23 = call i32 @"??$deduced@USizedBy@@D@@YAHU?$SizedBy@D$03@@@Z"(i8 %t22)
-  %t24 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t23, i32 %t21, i32 %t20, i32 %t18)
-  %t25 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 1, i32 0, i32 16, i32 0)
+  %t24 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t23, i32 %t21, i32 %t20, i32 %t18)
+  %t25 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 1, i32 0, i32 16, i32 0)
   %t26 = load i8, ptr %m3, align 1
   %t27 = call i32 @"??$again@UOne@@H@@YAHU?$One@H@@@Z"(i8 %t26)
   %t28 = call i32 @"??$apart@UOne@@@@YAHXZ"()
   %t29 = call i32 @"??$apart@UNumber@@@@YAHXZ"()
-  %t30 = call i32 (ptr, ...) @"printf"(ptr @.str.5, i32 %t29, i32 %t28, i32 %t27)
+  %t30 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t29, i32 %t28, i32 %t27)
   ret i32 0
 }
 
@@ -203,11 +203,7 @@ $"??$apart@UNumber@@@@YAHXZ" = comdat any
 
 @.str.2 = private unnamed_addr constant [10 x i8] c"%d %d %d \00", align 1
 
-@.str.3 = private unnamed_addr constant [13 x i8] c"%d %d %d %d \00", align 1
-
-@.str.4 = private unnamed_addr constant [13 x i8] c"%d %d %d %d\0A\00", align 1
-
-@.str.5 = private unnamed_addr constant [10 x i8] c"%d %d %d\0A\00", align 1
+@.str.3 = private unnamed_addr constant [10 x i8] c"%d %d %d\0A\00", align 1
 
 declare dso_local i32 @"printf"(ptr, ...)
 

@@ -11,6 +11,7 @@
 #include "pp/os_files.h"
 #include "pp/pp.h"
 #include "sema/sema.h"
+#include "sema/sema_messages.h"
 #include "sema/warnings.h"
 #include "server/cc_share.h"
 #include "server/errf.h"
@@ -22,24 +23,6 @@ namespace uc::jcc {
 
 const char* const kCcBackendFlags[8] = {"--target=x86_64-pc-windows-msvc", "-msse4.2", "-mcx16", "-w", "-O2", "-ffunction-sections", "-fdata-sections",
                                         "-mno-incremental-linker-compatible"};
-
-// The warnings of a compile whose object is made, on standard error as clang-cl gives them, each once for a line.
-static void print_warnings(const Sema* sema) {
-    u16 last_code = 0;
-    u32 last_line = 0;
-    Str last_file = {};
-    for (u32 i = 0; i < sema->diags.count; ++i) {
-        const SemaDiag& diag = sema->diags.data[i];
-        Str file = {};
-        u32 line = 0;
-        parse_token_use(sema->p, diag.tok, &file, &line);
-        if (i != 0 && diag.code == last_code && line == last_line && str_eq(file, last_file)) continue;
-        errf("%.*s(%u): warning: %s\n", static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(diag.code)));
-        last_code = diag.code;
-        last_line = line;
-        last_file = file;
-    }
-}
 
 const char* cc_exit_reason(i32 code) {
     switch (code) {
@@ -527,7 +510,7 @@ static bool compile_options(Arena* arena, const CcSettings& settings, const CcCo
     options->system_dirs = copies(arena, cc_system_dirs(arena, cc, resource_include, utf8_of(arena, os_getenv(arena, "INCLUDE")),
                                                         utf8_of(arena, os_getenv(arena, "EXTERNAL_INCLUDE"))));
     options->lang_c = cc.lang_c;
-    options->warnings = sema_pp_warnings(cc.warnings);
+    options->warnings = sema_pp_warnings(cc.warnings, cc.warnings_more);
     date_and_time(arena, &options->date, &options->time);
     return true;
 }
@@ -880,6 +863,10 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             // directory listings are from when the PCH was made, before the actions between it
             // and this compile wrote their headers.)
             file_tree_forget_listings(&session->tree);
+            // (The compile that made the header told the warnings in it.)
+            pp->warnings.clear();
+            pp->warning_count = 0;
+            pp->warnings_as_errors = 0;
             prefix_decls = parser->decls.count;
             prof->init_ns += since(&mark);
             if (!pp_enter_main(pp, options)) return kCcErrors;
@@ -913,9 +900,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             prof->parse_ns += since(&mark);
         }
     }
-    // (The preprocessor's warnings, -Wundef's: clang-cl says them.)
-    const bool warned = parsed && pp->warning_count != 0 && !str_eq(utf8_of(arena, os_getenv(arena, "JCC_CHECK")), str_lit("off"));
-    if (!parsed || pp->error_count != 0 || parser->error_count != 0 || warned) {
+    if (!parsed || pp->error_count != 0 || parser->error_count != 0) {
         if (settings.verbose) errf("jcc: %s: %u errors in our frontend\n", cc.source.data, pp->error_count + parser->error_count);
         for (u32 i = 0; settings.verbose && i < pp->diags.count && i < 20; ++i) {
             Str file = {};
@@ -984,9 +969,11 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
         if (settings.keep_ir) os_write_file(os_of(arena, concat(arena, cc.object, str_lit(".jcc.ll"))), bytes_of(module));
         return kCcIncomplete;
     }
-    // Sema's checks, which generating code does not run. A file they find an error in, or a warning that the flags make one,
-    // goes to clang-cl, which says it in its own words; where we are wrong, it still builds. Other warnings we give ourselves.
+    // Sema's checks, which generating code does not run. A file with an error goes to clang-cl, which gives it in
+    // its own words; where we are wrong, it still builds. So does one with a warning that -Werror makes an error. Other
+    // warnings are written here, once the object is.
     // (After the module: the checks fill in tables of their own, and the module is what a build without them gets.)
+    Str warnings_text = {};
     if (!str_eq(check, str_lit("off"))) {
         sema_check(sema, scratch);
         const u64 checked_ns = since(&mark);
@@ -1002,9 +989,17 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             errf("jcc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(diag.code)));
         }
         prof->sema_ir_ns += checked_ns;
-        const bool only_warnings = sema->error_count == 0 && !cc.warnings_are_errors && !parser->diag_error;
-        if (sema->diags.count != 0 && !only_warnings) return kCcErrors;
-        print_warnings(sema);
+        if (sema->error_count != 0) return kCcErrors;
+        if (sema_warnings_as_errors(sema, cc.as_errors) != 0) return kCcErrors;
+        MessageOptions messages = {};
+        messages.as_errors = cc.as_errors;
+        messages.cwd = options.cwd;
+        messages.absolute_paths = cc.absolute_paths;
+        messages.no_source = cc.no_source_line;
+        messages.no_column = cc.no_column;
+        messages.no_flag = cc.no_flag_names;
+        messages.color = cc.color;
+        warnings_text = sema_write_warnings(sema, arena, messages);
     }
     u64 emitted = mark;
 
@@ -1030,6 +1025,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
         bool written = os_write_file(os_of(arena, concat(arena, cc.object, str_lit(".jcc.share"))), bytes_of(index));
         if (!written || (cc.depfile.len && !os_write_file(os_of(arena, cc.depfile), bytes_of(depfile_text)))) return kCcWriteFailed;
         os_write_stdout(bytes_of(includes_text));
+        os_write_stderr(bytes_of(warnings_text));
         prof->write_ns = since(&mark);
         if (settings.verbose)
             errf("jcc: %s by our frontend, to its module: predefines %.1f ms, preprocess and parse%s %.1f ms, sema and IR %.1f ms\n", cc.source.data,
@@ -1067,6 +1063,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     if (cc.depfile.len && !os_write_file(os_of(arena, cc.depfile), bytes_of(depfile_text))) return kCcWriteFailed;
     // (Only now: a compile that goes to clang-cl after all has clang-cl's list.)
     os_write_stdout(bytes_of(includes_text));
+    os_write_stderr(bytes_of(warnings_text));
     // The .pch last: it says the object describes the header's classes (cc_args.h).
     if (creates_pch) {
         Str text = concat(arena, concat(arena, str_from_cstr(kCcPchMagic), cc.source), str_lit("\n"));

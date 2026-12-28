@@ -1123,7 +1123,8 @@ and writes our lines into `sema_type_cases.inc`; the test then requires the same
 
 Sema reports an error only where the program is surely wrong. `sema_report(s, tok, severity,
 code)` adds a `SemaDiag` (token, severity, `DiagCode`) to `Sema::diags`, once for each token and
-code, at most 256 errors and as many warnings. The list is empty, and costs nothing, unless something is reported. The text
+code, at most 256 errors and as many warnings. `sema_report_more` adds a second place for a note and a detail for the end of the text.
+The list is empty, and costs nothing, unless something is reported. The text
 of a code is our own wording (`sema_diag_text`); the conformance harness compares lines and
 severity, not wording. Where sema cannot tell, it says nothing: a type that depends on a template
 parameter is not reported, a template pattern that was never instantiated only for what is wrong whatever its
@@ -1141,17 +1142,35 @@ of its job line. The clang `-verify` conformance run uses it.
 A compile through `jcc.exe` runs these checks after it has generated a file's code, on what is written in source
 files. Function bodies in headers are not checked. Of the declarations in headers, only the program's own are, and only
 for what a declaration alone shows to be wrong; a `static_assert` in any header is evaluated. What comes from a
-precompiled header's image is passed over without a look. `jcc-frontend --ir --check-sources` does the same. A file they find an error in is
-compiled by clang-cl instead, which reports it in its own words; an error of ours that clang does
-not have costs that file time and nothing else. So is one with a warning where a warning may be an error (`/WX`, `-Werror`,
-`-Werror=<name>`, `#pragma clang diagnostic error`). Any other warning `jcc.exe` prints itself, `<file>(<line>): warning: <text>`,
-and the object is ours. `/wd4996`, `/wd4100` and `/wd4018` are clang's `-Wno-deprecated-declarations`, `-Wno-unused-parameter` and `-Wno-sign-compare`. `JCC_CHECK=all` checks headers too, at a much higher cost, and
+precompiled header's image is passed over without a look. `jcc-frontend --ir --check-sources` does the same.
+
+A file with only warnings keeps its object, and `jcc.exe` writes the warnings to standard error itself (`sema/sema_messages.h`), in the
+form clang-cl gives them, which Visual Studio, Rider, UBT and CMake read:
+
+```
+In file included from Unit.cpp:12:
+Thing.h(3,9): warning: the variable 'Count' is never used [-Wunused-variable]
+    3 |     int Count;
+      |         ^~~~~
+```
+
+The words are ours. The name in brackets is clang's flag, so `-Wno-<name>` and `#pragma clang diagnostic ignored` work as they do
+there. Notes say where a macro wrote the code, what a declaration hides, or where a function was marked deprecated. `/FC`, `/diagnostics:`,
+`-fdiagnostics-absolute-paths`, `-fno-caret-diagnostics`, `-fno-show-column`, `-fno-diagnostics-show-option` and
+`-fcolor-diagnostics` change the form. `#warning` and `#pragma message` are told the same way.
+
+A file with an error is compiled by clang-cl instead, which reports it, and the warnings beside it, in its own words; an error of ours
+that clang does not have costs that file time and nothing else. So is a file with a warning that `-Werror`, `/WX`,
+`-Werror=<name>` or `#pragma clang diagnostic error` makes an error: it would stop the build, so clang-cl decides
+(`sema_warnings_as_errors`). `JCC_CHECK=all` checks headers too, at a much higher cost, and
 `JCC_CHECK=off` checks nothing ([speed-decisions.md](speed-decisions.md#checking-only-source-files)).
 
 `jcc.exe` starts with those of the warnings below that clang has on without a flag. `jcc-frontend` starts with none. clang-cl style flags
 turn them on and off: `-W<name>`, `-Wno-<name>`, and the groups `-Wall`, `-Wextra` (`-Wall`, unused parameters,
 signed/unsigned comparisons and members left out of a list), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `jcc.exe` also takes
-clang-cl's levels: `/W1` to `/W3` are `-Wall`, `/W4` adds `-Wextra`, `/Wall` is `-Weverything`, and `/W0` and `/w` turn all off. A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
+clang-cl's levels: `/W1` to `/W3` are `-Wall`, `/W4` adds `-Wextra`, `/Wall` is `-Weverything`, and `/W0` and `/w` turn all off.
+`/wd<number>` and `#pragma warning(disable : <number>)` turn off the four of MSVC's that clang knows: 4005 (`-Wmacro-redefined`), 4018
+(`-Wsign-compare`), 4100 (`-Wunused-parameter`) and 4996 (`-Wdeprecated-declarations`). A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
 compiler's own include directory, and so the MSVC STL), or included by a relative name from such a
 header, gets no warnings, as in clang; errors there are still reported. The warnings so far:
 

@@ -8,6 +8,7 @@
 #pragma once
 
 #include "base/core.h"
+#include "sema/warnings.h"
 #include "server/os.h"
 
 namespace uc::jcc {
@@ -31,7 +32,13 @@ struct CcCompile {
     u32 vtordisp;             // /vd<n>: n + 1; 0 if none
     u64 warnings;             // kWarn bits: clang's defaults, then /W and -W flags in order
     u64 warnings_more;        // kMore bits, the same way
-    bool warnings_are_errors;  // /WX, -Werror, of one warning too: clang-cl then says which are
+    WarningsAsErrors as_errors;  // /WX, -Werror and -Werror=<name>
+    // How clang-cl is asked to write its messages (sema/sema_messages.h, MessageOptions).
+    bool absolute_paths;  // -fdiagnostics-absolute-paths, /FC
+    bool no_source_line;  // -fno-caret-diagnostics, /diagnostics:column and :classic
+    bool no_column;       // -fno-show-column, /diagnostics:classic
+    bool no_flag_names;   // -fno-diagnostics-show-option
+    bool color;           // -fcolor-diagnostics
     Slice<Str> default_libs;  // compile_suite.py runtime_libraries: libcmt (or msvcrt, ...) and oldnames
     // 0 when our frontend takes it; otherwise why clang-cl compiles it, for the log.
     const char* not_ours;

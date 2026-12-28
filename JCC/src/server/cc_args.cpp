@@ -241,9 +241,32 @@ static Str join(Arena* arena, Str a, const char* b) {
     return {out, a.len + n};
 }
 
-static void cc_warning_flag(CcCompile* cc, Str flag) {
+static void cc_warning_flag(CcCompile* cc, Str given) {
+    char buffer[80];  // plain-data-ok: sema_apply_error_flag fills what it uses
+    const Str flag = sema_apply_error_flag(&cc->as_errors, given, buffer);
     cc->warnings = sema_apply_warning_flag(cc->warnings, flag);
     cc->warnings_more = sema_apply_more_warning_flag(cc->warnings_more, flag);
+}
+
+// The options about how messages are written; the last of each kind counts.
+static void cc_message_flag(CcCompile* cc, Str a) {
+    if (a.len < 3 || (a.data[0] != '/' && a.data[0] != '-')) return;
+    const Str flag = after(a, 1);
+    if (is(flag, "WX")) cc->as_errors.all = true;
+    else if (is(flag, "WX-")) cc->as_errors.all = false;
+    else if (is(flag, "FC") || is(flag, "fdiagnostics-absolute-paths")) cc->absolute_paths = true;
+    else if (is(flag, "fcaret-diagnostics")) cc->no_source_line = false;
+    else if (is(flag, "fno-caret-diagnostics")) cc->no_source_line = true;
+    else if (is(flag, "fshow-column")) cc->no_column = false;
+    else if (is(flag, "fno-show-column")) cc->no_column = true;
+    else if (is(flag, "fdiagnostics-show-option")) cc->no_flag_names = false;
+    else if (is(flag, "fno-diagnostics-show-option")) cc->no_flag_names = true;
+    else if (is(flag, "fcolor-diagnostics") || is(flag, "fdiagnostics-color") || is(flag, "fdiagnostics-color=always")) cc->color = true;
+    else if (is(flag, "fno-color-diagnostics") || is(flag, "fno-diagnostics-color") || is(flag, "fdiagnostics-color=never")) cc->color = false;
+    else if (starts_with(flag, "diagnostics:")) {
+        cc->no_source_line = !is(flag, "diagnostics:caret");
+        cc->no_column = is(flag, "diagnostics:classic");
+    }
 }
 
 // The object that /Fo<value> names for `source`, as clang-cl reads it: a value that ends in a separator is a
@@ -412,13 +435,12 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
             cc_warning_flag(&cc, str_lit("-Wall"));
             cc_warning_flag(&cc, str_lit("-Wextra"));
         }
+        if (starts_with(a, "/wd") || starts_with(a, "-wd")) {
+            const Str name = sema_msvc_warning(after(a, 3));
+            if (name.len != 0) cc_warning_flag(&cc, join(arena, str_lit("-Wno-"), name.data));
+        }
         if (is(a, "/Wall")) cc_warning_flag(&cc, str_lit("-Weverything"));
-        // (MSVC's numbers that clang-cl has a warning for.)
-        if (is(a, "/wd4996") || is(a, "-wd4996")) cc_warning_flag(&cc, str_lit("-Wno-deprecated-declarations"));
-        if (is(a, "/wd4100") || is(a, "-wd4100")) cc_warning_flag(&cc, str_lit("-Wno-unused-parameter"));
-        if (is(a, "/wd4018") || is(a, "-wd4018")) cc_warning_flag(&cc, str_lit("-Wno-sign-compare"));
-        if (is(a, "/WX") || is(a, "-WX") || starts_with(a, "-Werror") || is(a, "-pedantic-errors")) cc.warnings_are_errors = true;
-        if (is(a, "/WX-") || is(a, "-WX-") || is(a, "-Wno-error")) cc.warnings_are_errors = false;
+        cc_message_flag(&cc, a);
         quiet = quiet || is(a, "/W0") || is(a, "-W0") || is(a, "/w") || is(a, "-w");
         if (a.len < 2 || (a.data[0] != '/' && a.data[0] != '-')) continue;
         Str flag = after(a, 1);

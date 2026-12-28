@@ -240,7 +240,8 @@ void pragma_unused(Parser* p, const PpToken* t, u32 count) {
 }
 
 // "#pragma clang diagnostic push | pop | ignored "-Wdeprecated-declarations" | warning ..." (also GCC) and MSVC's
-// "#pragma warning(push | pop | disable : 4996 | default : 4996)": what is switched off for -Wdeprecated-declarations.
+// "#pragma warning(push | pop | disable : 4996 | default : 4996)": what is switched off. (clang gives a meaning to 4005,
+// the preprocessor's, 4018, 4100 and 4996.)
 bool spelled_as(const Parser* p, const PpToken& t, const char* word) {
     if (t.kind != Tok::Identifier) return false;
     return str_eq(strtab_get(&p->pp->session->idents, StrId{t.ident}), Str{word, std::strlen(word)});
@@ -276,25 +277,26 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
             }
             p->arena.pos = mark;
             if (named != 0 || named_more != 0) set = ignored ? 1 : 0;
-            if (set == 0 && !spelled_as(p, t[2], "warning")) p->diag_error = true;
+            if (!ignored && !spelled_as(p, t[2], "warning")) {
+                p->diag_error |= named;
+                p->diag_error_more |= named_more;
+            }
         }
     } else if (t[1].kind == Tok::LParen && count > 2) {
         push = spelled_as(p, t[2], "push");
         pop = spelled_as(p, t[2], "pop");
         const bool off = spelled_as(p, t[2], "disable") || spelled_as(p, t[2], "suppress");
         if (off || spelled_as(p, t[2], "default") || spelled_as(p, t[2], "once") || spelled_as(p, t[2], "error")) {
-            bool names = false;
             for (u32 i = 3; i < count; ++i) {
                 if (t[i].kind != Tok::Number) continue;
                 u64 mark = p->arena.pos;
                 Str text = pp_spelling(p->pp, &p->arena, t[i]);
-                names = names || (text.len == 4 && memcmp(text.data, "4996", 4) == 0);
+                if (str_eq(text, str_lit("4996"))) named |= kWarnDeprecatedDeclarations;
+                if (str_eq(text, str_lit("4100"))) named |= kWarnUnusedParameter;
+                if (str_eq(text, str_lit("4018"))) named |= kWarnSignCompare;
                 p->arena.pos = mark;
             }
-            if (names) {
-                named = kWarnDeprecatedDeclarations;
-                set = off ? 1 : 0;
-            }
+            if (named != 0) set = off ? 1 : 0;
         }
     }
     if (push && p->diag_depth < 32) {
@@ -313,6 +315,26 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
         DiagChange change = {p->toks.count, p->diag_off, p->diag_off_more};
         p->diag_changes.push(change);
     }
+}
+
+// "#pragma message("text" "more")", with or without the parentheses, at `loc`: clang tells it as a warning.
+void pragma_message(Parser* p, u32 loc, const PpToken* t, u32 count) {
+    if (count < 2 || !spelled_as(p, t[0], "message") || (p->diag_off_more & kMorePragmaMessage)) return;
+    const u64 mark = p->arena.pos;
+    u64 length = 0;
+    for (u32 i = 1; i < count; ++i) length += t[i].length;
+    char* text = push_array<char>(&p->arena, length + 1);
+    u64 at = 0;
+    for (u32 i = 1; i < count; ++i) {
+        if (t[i].kind != Tok::StringLiteral) continue;
+        const Str part = pp_spelling(p->pp, &p->arena, t[i]);
+        for (u64 k = 1; k + 1 < part.len; ++k) {
+            if (part.data[k] == '\\' && k + 2 < part.len) ++k;  // (the escapes of messages are of paths and quotes)
+            text[at++] = part.data[k];
+        }
+    }
+    if (at != 0) pp_warn(p->pp, loc, 1, kPpWarnPragmaMessage, "", Str{text, at}, "", 0);
+    p->arena.pos = mark;
 }
 
 // "#pragma clang optimize off | on" and "#pragma optimize("", off | on)". (clang takes no other list than "" of MSVC's.)
@@ -395,6 +417,9 @@ void take_tokens(Parser* p, u32 from) {
                 pragma_unused(p, pp->out.data + pragma_first, i - pragma_first);
                 pragma_diagnostic(p, pp->out.data + pragma_first, i - pragma_first);
                 pragma_optimize(p, pp->out.data + pragma_first, i - pragma_first);
+                // (Where a macro wrote it, the macro's use is the place.)
+                const PpToken& begin = pp->out.data[pragma_first - 1];
+                pragma_message(p, p->calls.count != 0 && pp_in_macro_definition(p->pp, begin.loc) ? p->calls.last().loc : begin.loc, pp->out.data + pragma_first, i - pragma_first);
                 // What the object file tells the linker: kept for the module.
                 const PpToken& word = pp->out.data[pragma_first];
                 const u32* words = keywords->words;
@@ -650,6 +675,8 @@ void parse_token_error_place(Parser* p, u32 tok, Str* file, u32* line) {
     if (tok < p->toks.count && parse_token_is_argument(p, tok)) parse_token_place(p, tok, file, line);
     else parse_token_use(p, tok, file, line);
 }
+
+u32 parse_token_error_loc(const Parser* p, u32 tok) { return parse_token_is_argument(p, tok) ? p->toks.data[tok].loc : token_use_loc(p, tok); }
 
 Str parse_token_use_file(const Parser* p, u32 tok, u32* near) { return tok < p->toks.count ? pp_presumed_file(p->pp, token_use_loc(p, tok), near) : Str{}; }
 

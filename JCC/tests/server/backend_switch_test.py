@@ -207,17 +207,6 @@ class Test:
         code, err, obj, log = self.compile("vs", user, "/Yupch.h", "/Fpobj/vs.pch", backend="ours")
         self.check(log and log[0][0] == "clang-cl", "a source without the header is an error, and clang-cl's to report: %s" % log)
 
-        print("- a warning", flush=True)
-        warned = "[[deprecated]] int old(); int old() { return 0; }\nint main() { return old(); }\n"
-        for flags, prints in ((["/W3"], True), (["/WX", "/WX-"], True), (["/wd4996"], False), (["/w"], False)):
-            code, err, obj, log = self.compile("warned", warned, *flags, backend="ours")
-            self.check(code == 0 and ours(obj), "%s: a warning alone leaves the compile ours: %d %s %s" % (flags, code, err, log))
-            self.check(("unit.cpp(2): warning: " in err) == prints and err.count("warning") == prints, "%s: the warning is given once, or not at all: %s" % (flags, err))
-        for flags, source in ((["/WX"], warned), (["-Werror=deprecated-declarations"], warned),
-                              (["/W3"], '#pragma clang diagnostic error "-Wdeprecated-declarations"\n' + warned)):
-            code, err, obj, log = self.compile("warned", source, *flags, backend="ours")
-            self.check(log and log[0][0] == "clang-cl", "%s: one that is an error is clang-cl's to report: %s" % (flags, log))
-
         for env in ("llvm", "0"):
             code, err, obj, log = self.compile("auto", shipping, backend=env)
             self.check(code == 0 and llvm(obj), "JCC_BACKEND=%s wins over jcc.cfg: %d %s" % (env, code, err))

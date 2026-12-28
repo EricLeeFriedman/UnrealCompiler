@@ -1,0 +1,106 @@
+// signatures_in_classes_defined_outside_theirs_and_in_specialized_member_templates: __FUNCSIG__, __PRETTY_FUNCTION__ and __FUNCTION__ in
+// the members of "struct A::B { ... };" and "template <class T> struct N::C { ... };", and in "template <> bool G::f(int)", which is
+// "static" as the template is declared; and in the lambdas there.
+int hash = 7;
+void use(const char* text) {
+    for (; *text != 0; ++text) hash = (hash * 31 + *text) & 0xFFFFFF;
+}
+struct Outer {
+    struct Named;
+    struct Other;
+};
+struct Outer::Named {
+    bool member(float);
+    static int fixed();
+    virtual void overridden();
+    template <class U> void of_template(U) {
+        use(__FUNCSIG__);
+        [] { use(__FUNCSIG__); }();
+    }
+    void with_a_lambda() {
+        [](int) { use(__FUNCSIG__), use(__FUNCTION__); }(1);
+        struct Local {
+            void f() { use(__FUNCSIG__); }
+        };
+        Local().f();
+    }
+};
+bool Outer::Named::member(float) {
+    use(__FUNCSIG__);
+    use(__PRETTY_FUNCTION__);
+    use(__FUNCTION__);
+    return true;
+}
+int Outer::Named::fixed() {
+    use(__FUNCSIG__);
+    return 0;
+}
+void Outer::Named::overridden() { use(__FUNCSIG__); }
+struct Outer::Other {
+    void f();
+};
+void Outer::Other::f() {
+    [] { use(__FUNCTION__); }();
+}
+namespace N {
+namespace M {
+template <class T> struct Many;
+struct One;
+}
+}
+template <class T> struct N::M::Many {
+    void f(int) {
+        use(__FUNCSIG__);
+        [] { use(__FUNCSIG__); }();
+    }
+};
+struct N::M::One {
+    struct In;
+};
+struct N::M::One::In {
+    void f() {
+        use(__FUNCSIG__);
+        [] { use(__FUNCTION__), use(__FUNCSIG__); }();
+    }
+};
+struct Shape {};
+struct G {
+    template <class T> static bool f(const T& t, int);
+    template <class T> int g(T t);
+    template <class T, int n> void h(T);
+    template <class T> bool operator==(T);
+};
+template <> bool G::f(const Shape&, int) {
+    use(__FUNCSIG__);
+    use(__PRETTY_FUNCTION__);
+    use(__FUNCTION__);
+    [] { use(__FUNCSIG__); }();
+    return true;
+}
+template <> int G::g(Shape) {
+    use(__FUNCSIG__);
+    use(__FUNCTION__);
+    return 0;
+}
+template <> void G::h<int, 3>(int) { use(__FUNCSIG__); }
+template <> bool G::operator==(Shape) {
+    use(__FUNCSIG__);
+    return true;
+}
+int run() {
+    Outer::Named n;
+    n.member(1);
+    n.fixed();
+    n.overridden();
+    n.of_template(1);
+    n.with_a_lambda();
+    Outer::Other().f();
+    N::M::Many<int>().f(1);
+    N::M::One::In().f();
+    G g;
+    g.f(Shape(), 1);
+    g.g(Shape());
+    g.h<int, 3>(1);
+    g == Shape();
+    return hash;
+}

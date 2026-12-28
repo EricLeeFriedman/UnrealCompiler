@@ -14218,6 +14218,9 @@ static void report_converted_by_deleted(Typer* t, u32 tok, const Expr& value, Qu
 // a statement expression, whose type is not always found.)
 static bool plainly_void_call(Sema* s, u32 node) {
     const Parser* p = s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    // ("(void)x" too.)
+    if (p->nodes.data[node].kind == NodeKind::CStyleCast) return tok_is(s, p->nodes.data[node].tok, Tok::LParen) && kw_at(s, p->nodes.data[node].tok + 1) == Kw::void_ && tok_is(s, p->nodes.data[node].tok + 2, Tok::RParen);
     if (p->nodes.data[node].kind != NodeKind::Call) return false;
     const Node& callee = p->nodes.data[p->nodes.data[node].first];
     return !tok_is(s, callee.tok + 1, Tok::Less);
@@ -21315,6 +21318,18 @@ Expr cast_expr(Typer* t, const Node& n) {
     if (word == Kw::dynamic_cast_ && typed_for_code(t) && !t->in_template && (c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) &&
         !is_unresolved(s, c.a) && canonical_type(s, c.a).kind == TypeKind::Record && never_defined_class(s, c.a)) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+    }
+    // (And its operand is a pointer to a class that is defined: "dynamic_cast<B*>(0)" is none.)
+    if (word == Kw::dynamic_cast_ && typed_for_code(t) && !t->in_template && c.kind == TypeKind::Pointer && value_node != 0 && s->p->nodes.data[value_node].next == 0 &&
+        s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack) {
+        const Expr given = type_expr(t, value_node, 1);
+        if (given.type != 0 && !is_unresolved(s, given.type)) {
+            const Type from = canonical_type(s, decayed(s, given));
+            const Type pointee = from.kind == TypeKind::Pointer && !is_unresolved(s, from.a) ? canonical_type(s, from.a) : Type{};
+            if (from.kind != TypeKind::Pointer || (pointee.kind != TypeKind::None && pointee.kind != TypeKind::Record) || (pointee.kind == TypeKind::Record && never_defined_class(s, from.a))) {
+                sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+            }
+        }
     }
     if (word == Kw::static_cast_ && typed_for_code(t) && value_node != 0 && s->p->nodes.data[value_node].next == 0 &&
         s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack && !is_unresolved(s, type) &&
@@ -34929,7 +34944,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
                 p->nodes.data[only].kind != NodeKind::Pack && canonical_type(s, nty).kind == TypeKind::Record && canonical_type(s, nty).d == 0 && std_list_element(s, nty) == 0) {
                 report_deleted_copy(&nt, d.tok, nty, type_expr(&nt, only, 0));
             }
-            if (canonical_type(s, nty).kind == TypeKind::RValueRef) report_invalid_conversion(s, &nt, nty, d.init, true);
+            if (const TypeKind kind = canonical_type(s, nty).kind; kind == TypeKind::RValueRef || (kind == TypeKind::LValueRef && d.kind == DeclKind::Var)) report_invalid_conversion(s, &nt, nty, d.init, true);
             nty = canonical(s, made_for(s, nty)) & ~kQualMask;
             // ("S g = {1, 2};" of a class with private members, which is no aggregate.)
             if (!p->lang_c && canonical_type(s, nty).kind == TypeKind::Record) report_braces_for_hidden(s, nty, p->nodes.data[d.init].first);

@@ -160,6 +160,7 @@ static bool declares_constructor_template(Sema* s, Entity cls);
 
 // Whether the default constructor that class `cls` declares is private or protected, and the class `user` may not use it for a member.
 static bool default_hidden(Sema* s, Entity cls, u32 user);
+static bool default_ambiguous(Sema* s, Entity cls);
 
 namespace {
 
@@ -820,7 +821,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 // member cannot be ended.)
                 if (inner & kClassDeletedDtor) facts |= kClassDeletedDefault | kClassDeletedCopy;
                 if ((inner & kClassReferenceOrConst) && member.init == 0) facts |= kClassDeletedDefault;
-                if ((inner & kClassDefaultCtor) && member.init == 0 && default_hidden(s, cls, def)) facts |= kClassDeletedDefault;
+                if ((inner & kClassDefaultCtor) && member.init == 0 && (default_hidden(s, cls, def) || default_ambiguous(s, cls)))
+                    facts |= kClassDeletedDefault;
             }
         } else if (member.kind == DeclKind::Function && !(member.flags & kDeclFriend)) {
             const DeclSyntax* fx = syntax_or_null(s, c);
@@ -3637,6 +3639,30 @@ static bool default_hidden(Sema* s, Entity cls, u32 user) {
     return hidden && (user == 0 || !class_may_use(s, cls, user));
 }
 
+// Whether class `cls` has two default constructors that their constraints alone tell apart, "K() requires A<T> = default; K() requires
+// B<T> = default;", neither of them the stricter: nothing makes one from no arguments.
+static bool default_ambiguous(Sema* s, Entity cls) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    u32 constrained = 0;
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& member = p->decls.data[c];
+        if (member.kind != DeclKind::Function || member.name != kNameConstructor || (member.flags & kDeclFriend)) continue;
+        bool takes = false;
+        for (u32 param = member.first_child; param != 0 && !takes; param = p->decls.data[param].next) {
+            const Decl& taken = p->decls.data[param];
+            takes = taken.kind == DeclKind::Param && taken.init == 0 && !(taken.flags & kDeclPack);
+        }
+        if (!takes && has_trailing_requires(s, c)) ++constrained;
+    }
+    if (constrained < 2) return false;
+    const OverloadResult r = constructors_for(s, type_record(s, cls.decl, cls.inst), nullptr, 0, false, false, true);
+    return r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous;
+}
+
 // Whether class `cls` (of `inst`, not a union) has a member that its implicit default constructor
 // cannot make, which deletes it ([class.default.ctor]/2): a reference, or a const one of a type that
 // is not a class ("const int32 ModelIndex;"), with no initializer, or a lambda that captures.
@@ -3718,6 +3744,7 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
         // among others: trivial where the implicit one would be. (Not one that is not public.)
         result = answer(!(facts & kClassNonTrivialDtor));
         if (outside && result == Answer::Yes && default_hidden(s, Entity{element.a, element.d}, 0)) result = Answer::No;
+        if (result == Answer::Yes && default_ambiguous(s, Entity{element.a, element.d})) result = Answer::No;
     } else if (trait == Trait::IsConstructible && (facts & kClassDefaultCtor) && !(facts & (kClassUnknown | kClassDeletedDefault | kClassDeletedDtor))) {
         // A default constructor of its own, "T() = default;" among others, unless it is not
         // public ("private: T();").

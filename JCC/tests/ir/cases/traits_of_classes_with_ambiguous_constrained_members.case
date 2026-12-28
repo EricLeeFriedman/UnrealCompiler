@@ -41,6 +41,19 @@ struct Default {
     Default() requires(sizeof(T) == 4) = default;
     Default() requires(__is_assignable(T&, T)) {}
 };
+template <class T>
+struct Trivial {
+    T t;
+    Trivial() requires(sizeof(T) == 4) = default;
+    Trivial() requires(sizeof(T) >= 1) = default;
+};
+struct HoldsTrivial {
+    Trivial<int> trivial;
+};
+template <class T>
+int trivial() {
+    return __is_constructible(T) * 4 + __is_nothrow_constructible(T) * 2 + __is_trivially_constructible(T);
+}
 
 template <class T>
 int assigned() {
@@ -54,11 +67,12 @@ int made() {
 int run() {
     int r = assigned<Box<int>>() + assigned<Box<char>>() * 16 + assigned<Holds>() * 256 + assigned<Derived>() * 4096;
     int q = made<Moved<int>>() + made<Moved<char>>() * 16 + made<HoldsMoved>() * 256 + made<Default<int>>() * 4096 + made<Default<char>>() * 65536;
+    int d = trivial<Trivial<int>>() + trivial<Trivial<char>>() * 8 + trivial<HoldsTrivial>() * 64;
     Holds a;
     Holds b;
     a.box.t = 1;
     b.box.t = 2;
     a.b = b.b = 3;
     a = static_cast<Holds&&>(b);
-    return r * 7 + q * 11 + a.box.t * 10 + b.box.t;
+    return r * 7 + q * 11 + d * 13 + a.box.t * 10 + b.box.t;
 }

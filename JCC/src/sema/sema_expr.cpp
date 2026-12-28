@@ -17143,7 +17143,8 @@ static bool string_of_other_characters(Sema* s, QualType type, u32 node) {
     // (C's "char16_t", "char32_t" and "wchar_t" are names of unsigned types.)
     if (p->lang_c && ((element.builtin == Builtin::UShort && (of.builtin == Builtin::Char16 || of.builtin == Builtin::WChar)) || (element.builtin == Builtin::UInt && of.builtin == Builtin::Char32))) return false;
     const bool bytes = element.builtin == Builtin::Char || element.builtin == Builtin::SChar || element.builtin == Builtin::UChar;
-    return !(bytes && (of.builtin == Builtin::Char || (of.builtin == Builtin::Char8 && element.builtin != Builtin::SChar)));
+    // (Before C++20 a u8 string is one of char, which any array of bytes takes.)
+    return !(bytes && (of.builtin == Builtin::Char || (of.builtin == Builtin::Char8 && (element.builtin != Builtin::SChar || p->before_cxx20))));
 }
 
 // The elements of the array or the members of the aggregate `type`, made of the initializers from `*item` on, which is left at the first

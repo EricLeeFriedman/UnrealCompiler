@@ -186,7 +186,7 @@ struct Eval {
     // The member place_of or eval_member was last asked for: how wide, if it is a bit-field (else 0), and of what type.
     u32 member_bits;
     QualType member_type;
-    u32 addressed;  // the node whose address is taken: "&a[3]" of an int[3] is a place, and "a[3]" is not
+    u32 addressed;  // the node whose address is taken, or whose value nothing reads (not_read): "&a[3]" of an int[3] is a place, and "a[3]" is not
 };
 
 // The bits of a pointer into a variable whose contents are not known, at a place that is not known either: a virtual base of it.
@@ -4636,11 +4636,34 @@ static bool holds_rows(Sema* s, const Value* slots) {
 }
 
 
+// Called before `node` is evaluated where its value is not read, only what it names is wanted or nothing is: "(void)*p" and "int& r = *p" of a null
+// pointer read nothing. What it gives is `addressed` as it was, which is put back once `node` is evaluated.
+static u32 not_read(Eval* e, u32 node) {
+    const Parser* p = e->s->p;
+    const u32 before = e->addressed;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const NodeKind kind = p->nodes.data[node].kind;
+    if (kind == NodeKind::Conditional || kind == NodeKind::Comma || kind == NodeKind::Subscript || (kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Star)) e->addressed = node;
+    return before;
+}
+
 // Whether `v`, what the expression at `node` gives, is a null pointer.
 static bool null_pointer(Eval* e, u32 node, const Value& v, u32 depth) {
     if (v.object != 0 || v.bits != 0 || v.width != 64 || function_address_value(e->s, v)) return false;
     const QualType type = expression_type(e, node, depth + 1);
     return type != 0 && !is_unresolved(e->s, type) && canonical_type(e->s, type).kind == TypeKind::Pointer;
+}
+
+// Whether `node` is "*p" of a null pointer.
+static bool null_named(const Eval* e, u32 node, u32 depth) {
+    const Parser* p = e->s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    if (n.kind != NodeKind::Unary || static_cast<Tok>(n.op) != Tok::Star || n.first == 0) return false;
+    Eval probe = *e;
+    probe.why = Why::None;
+    Value pointer = {};
+    return eval(&probe, n.first, &pointer, depth + 1) && null_pointer(&probe, n.first, pointer, depth);
 }
 
 // Where a local variable or an element of a local array is kept, for an expression that names
@@ -4853,7 +4876,9 @@ static bool eval_referent(Eval* e, u32 node, Value* out, u32 depth) {
         if (!eval(e, n.first, &cond, depth + 1) || !condition_value(e, cond, n.first, &taken, depth)) return false;
         return eval_referent(e, taken ? yes : n.last, out, depth + 1);
     }
+    const u32 addressed = node != 0 ? not_read(e, node) : e->addressed;
     const bool known = eval(e, node, out, depth);
+    e->addressed = addressed;
     // (A constant's object is the variable's: a copy of it is what eval gives.)
     if (!for_image || (known && (!is_record_value(e->s, *out) || !(out->object & kValuePersist) || variable_block(e->s, out->object)))) return known;
     if (n.kind == NodeKind::Call) return known;  // (nothing more is to be had by calling it again)
@@ -6834,7 +6859,10 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
         case NodeKind::Member: case NodeKind::Name: case NodeKind::Subscript: case NodeKind::Number: case NodeKind::New: case NodeKind::Delete: case NodeKind::Throw: {
             // An expression as a statement: for what it writes.
             Value ignored = {};
-            if (!eval(e, node, &ignored, depth + 1)) {
+            const u32 addressed = not_read(e, node);
+            const bool done = eval(e, node, &ignored, depth + 1);
+            e->addressed = addressed;
+            if (!done) {
                 fail(e, Why::Call);
                 return Flow::Fail;
             }
@@ -12168,7 +12196,7 @@ static bool named_conversion_call(Eval* e, const Node& callee, Value* out, u32 d
     return run_function(e, fn, inst, fn_type, nullptr, 0, object, out, depth + 1);
 }
 
-// Whether argument `index` of the call at `call` is for a parameter that is a number or a pointer of its own, so that a variable is read there.
+// Whether argument `index` of the call at `call` is for a parameter that is a number, a pointer or an object of its own whose bytes are copied, so that a variable is read there.
 static bool takes_value(Eval* e, u32 call, u32 index) {
     Sema* s = e->s;
     u32 fn = 0;
@@ -12180,6 +12208,13 @@ static bool takes_value(Eval* e, u32 call, u32 index) {
     const QualType param = index < f.c ? s->type_lists.data[f.b + index] : 0;
     if (param == 0 || is_unresolved(s, param)) return false;
     const TypeKind kind = canonical_type(s, param).kind;
+    if (kind == TypeKind::Record) {
+        // (An object of a class is read where copying it copies its bytes, and it has some.)
+        const Type c = canonical_type(s, param);
+        Why why = Why::None;
+        const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+        return layout != nullptr && !(layout->flags & kLayoutEmpty) && copies_trivially(s, param);
+    }
     return kind == TypeKind::Pointer || kind == TypeKind::Enum || kind == TypeKind::Builtin;
 }
 
@@ -14601,6 +14636,10 @@ static void note_read(Eval* e, u32 node) {
     Eval probe = *e;
     probe.why = Why::None;
     const NodeKind kind = p->nodes.data[node].kind;
+    if (null_named(e, node, 0)) {
+        e->never = kNeverConstant;
+        return;
+    }
     if (e->cells != nullptr && (kind == NodeKind::Subscript || kind == NodeKind::Member || (kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Star))) {
         // (Or an element or a member of one.)
         Value at = {};
@@ -15676,9 +15715,10 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 return true;
             }
             Value v = {};
+            const bool read = node != e->addressed;  // ("&*p" is p.)
             e->member_bits = 0;
             if (!(static_cast<Tok>(n.op) == Tok::Exclaim ? eval_condition(e, n.first, &v, depth + 1) : eval(e, n.first, &v, depth + 1))) return false;
-            if (static_cast<Tok>(n.op) == Tok::Star && node != e->addressed && null_pointer(e, n.first, v, depth)) return not_constant(e);  // ("&*p" is p.)
+            if (static_cast<Tok>(n.op) == Tok::Star && read && null_pointer(e, n.first, v, depth)) return not_constant(e);
             if (static_cast<Tok>(n.op) == Tok::Exclaim && is_record_value(s, v)) {
                 // ("!std::is_same<V, ESkip>()": of the bool its conversion function gives.)
                 bool truth = false;
@@ -15821,6 +15861,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
         }
         case NodeKind::Conditional: {
             Value c = {};
+            const bool read = node != e->addressed;
             if (!eval_condition(e, n.first, &c, depth + 1)) return false;
             u32 yes = s->p->nodes.data[n.first].next;
             u32 no = yes != 0 ? s->p->nodes.data[yes].next : 0;
@@ -15833,8 +15874,10 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             if (left_out != 0 && e->env.inst != 0 && e->frame == nullptr && e->calls == 0 && unevaluated_invalid(s, left_out, e->env)) return fail(e, Why::Substitution);
             if (no == 0 && truth) {
                 *out = c;  // (GNU's "a ?: b": a.)
-            } else if (!eval(e, no == 0 ? yes : truth ? yes : no, out, depth + 1)) {
-                return false;
+            } else {
+                const u32 arm = no == 0 || truth ? yes : no;
+                if (!read) not_read(e, arm);
+                if (!eval(e, arm, out, depth + 1)) return false;
             }
             if (is_record_value(s, *out) && has_own_life(s, out->type) && object_category(e, node, *out) == kPrvalue) {
                 // ("b ? p : P(8)", an object of its own: a copy of p.)
@@ -15858,7 +15901,8 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             }
             return true;
         }
-        case NodeKind::Comma:
+        case NodeKind::Comma: {
+            const bool read = node != e->addressed;
             // (What stands before the last must be valid too: "(static_cast<void>(T::query(P{})),
             // true)" in an enable_if is no constant where that call is no call.)
             // (And a constant itself: "(put(3), 5)" has a call to make before it is 5. One cast
@@ -15880,6 +15924,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                         probe.why = Why::None;
                         probe.never = 0;
                         Value unused = {};
+                        not_read(&probe, cn.last);
                         if (e->frame == nullptr && !eval(&probe, cn.last, &unused, depth + 1)) {
                             if (probe.never != 0) return not_constant(e, probe.never);
                             s->unsure = true;
@@ -15888,9 +15933,13 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     }
                 }
                 Value ignored = {};
+                const u32 addressed = not_read(e, c);
                 if (!eval(e, c, &ignored, depth + 1)) return false;
+                e->addressed = addressed;
             }
+            if (!read) not_read(e, n.last);
             return eval(e, n.last, out, depth + 1);
+        }
         case NodeKind::Name:
             // (A field of the object a constructor makes.)
             if (n.ref != 0 && is_record_value(s, e->this_value) && field_of_this(s, n.ref, e->this_value)) return eval_field(e, node, n.ref, canonical_type(s, e->this_value.type).d, out, depth);
@@ -16151,8 +16200,11 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     if (o.count == 0) v = int_value(0);
                 } else if (on.kind == NodeKind::InitList && (on.first == 0 || (on.first == on.last && is_empty_pack(e, on.first)))) {
                     v = int_value(0);
-                } else if (!eval(e, operand, &v, depth + 1)) {
-                    return false;
+                } else {
+                    const u32 addressed = e->addressed;
+                    if (made == TypeKind::Builtin && canonical_type(s, type).builtin == Builtin::Void) not_read(e, operand);
+                    if (!eval(e, operand, &v, depth + 1)) return false;
+                    e->addressed = addressed;
                 }
             }
             if (is_record_value(s, v)) {

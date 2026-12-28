@@ -694,7 +694,9 @@ void order_blocks(FnCg* c) {
     // The block that returns if a condition in the middle of a loop holds, or NO_BLOCK. (At its end, what returns comes next.)
     auto returns_from = [&](u32 block) {
         const Inst& t = terminator(c, block);
-        if (t.op != OP_CONDBR || loops.head[block] == NO_BLOCK) return NO_BLOCK;
+        u32 only = 0;
+        // (One whose condition is known goes one way. The block on the other may be another's to return from, and is written once.)
+        if (t.op != OP_CONDBR || loops.head[block] == NO_BLOCK || known_branch(c, t, &only)) return NO_BLOCK;
         for (const u32 to : {t.b, t.type}) {
             const u32 other = to == t.b ? t.type : t.b;
             if (terminator(c, to).op == OP_RET && c->pred_count[to] == 1 && other != loops.head[block] && !leaves(block, other)) return to;
@@ -719,6 +721,7 @@ void order_blocks(FnCg* c) {
             u32 to = successors[v->first + --v->next];
             if (!seen[to]) enter(to);
         }
+        UC_CHECK(done <= n);  // (else a block was written twice)
         c->order_count = n - done;
         memmove(c->order, c->order + done, u64{c->order_count} * 4);
         for (u32 k = 0; k < c->order_count; k++) c->position[c->order[k]] = k;

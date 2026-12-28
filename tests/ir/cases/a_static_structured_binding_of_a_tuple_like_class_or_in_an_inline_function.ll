@@ -55,14 +55,14 @@ L4:
   br i1 %t11, label %L5, label %L6
 L5:
   %t12 = call i32 @"??$get@$0A@@P@@QEBAHXZ"(ptr @"static.50.0")
-  store i32 %t12, ptr @"static.50.0.rt0", align 4
-  store ptr @"static.50.0.rt0", ptr @"static.50.0.ptr0", align 8
+  store i32 %t12, ptr @"static.50.0.got0", align 4
+  store ptr @"static.50.0.got0", ptr @"static.50.0.ptr0", align 8
   %t13 = call i32 @"??$get@$00@P@@QEBAHXZ"(ptr @"static.50.0")
-  store i32 %t13, ptr @"static.50.0.rt1", align 4
-  store ptr @"static.50.0.rt1", ptr @"static.50.0.ptr1", align 8
+  store i32 %t13, ptr @"static.50.0.got1", align 4
+  store ptr @"static.50.0.got1", ptr @"static.50.0.ptr1", align 8
   %t14 = call i32 @"??$get@$01@P@@QEBAHXZ"(ptr @"static.50.0")
-  store i32 %t14, ptr @"static.50.0.rt2", align 4
-  store ptr @"static.50.0.rt2", ptr @"static.50.0.ptr2", align 8
+  store i32 %t14, ptr @"static.50.0.got2", align 4
+  store ptr @"static.50.0.got2", ptr @"static.50.0.ptr2", align 8
   call void @_Init_thread_footer(ptr @"static.50.0.guard0")
   br label %L6
 L6:
@@ -281,14 +281,14 @@ L4:
   br i1 %t11, label %L5, label %L6
 L5:
   %t12 = call i32 @"??$get@$0A@@P@@QEBAHXZ"(ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A")
-  store i32 %t12, ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.rt0", align 4
-  store ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.rt0", ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr0", align 8
+  store i32 %t12, ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.got0", align 4
+  store ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.got0", ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr0", align 8
   %t13 = call i32 @"??$get@$00@P@@QEBAHXZ"(ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A")
-  store i32 %t13, ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.rt1", align 4
-  store ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.rt1", ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr1", align 8
+  store i32 %t13, ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.got1", align 4
+  store ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.got1", ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr1", align 8
   %t14 = call i32 @"??$get@$01@P@@QEBAHXZ"(ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A")
-  store i32 %t14, ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.rt2", align 4
-  store ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.rt2", ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr2", align 8
+  store i32 %t14, ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.got2", align 4
+  store ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.got2", ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr2", align 8
   call void @_Init_thread_footer(ptr @"?$S1@?1??g@@YAHH@Z@4UP@@A.guard0")
   br label %L6
 L6:
@@ -368,15 +368,15 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.50.0.ptr0" = internal global ptr null, align 8
 
-@"static.50.0.rt0" = internal global [4 x i8] zeroinitializer, align 4
+@"static.50.0.got0" = internal global [4 x i8] zeroinitializer, align 4
 
 @"static.50.0.ptr1" = internal global ptr null, align 8
 
-@"static.50.0.rt1" = internal global [4 x i8] zeroinitializer, align 4
+@"static.50.0.got1" = internal global [4 x i8] zeroinitializer, align 4
 
 @"static.50.0.ptr2" = internal global ptr null, align 8
 
-@"static.50.0.rt2" = internal global [4 x i8] zeroinitializer, align 4
+@"static.50.0.got2" = internal global [4 x i8] zeroinitializer, align 4
 
 @"static.54.1" = internal global [8 x i8] c"\04\00\00\00\05\00\00\00", align 4
 
@@ -406,25 +406,25 @@ $"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr0" = comdat any
 
 @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr0" = linkonce_odr dso_local global ptr null, comdat, align 8
 
-$"?$S1@?1??g@@YAHH@Z@4UP@@A.rt0" = comdat any
+$"?$S1@?1??g@@YAHH@Z@4UP@@A.got0" = comdat any
 
-@"?$S1@?1??g@@YAHH@Z@4UP@@A.rt0" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+@"?$S1@?1??g@@YAHH@Z@4UP@@A.got0" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
 $"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr1" = comdat any
 
 @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr1" = linkonce_odr dso_local global ptr null, comdat, align 8
 
-$"?$S1@?1??g@@YAHH@Z@4UP@@A.rt1" = comdat any
+$"?$S1@?1??g@@YAHH@Z@4UP@@A.got1" = comdat any
 
-@"?$S1@?1??g@@YAHH@Z@4UP@@A.rt1" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+@"?$S1@?1??g@@YAHH@Z@4UP@@A.got1" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
 $"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr2" = comdat any
 
 @"?$S1@?1??g@@YAHH@Z@4UP@@A.ptr2" = linkonce_odr dso_local global ptr null, comdat, align 8
 
-$"?$S1@?1??g@@YAHH@Z@4UP@@A.rt2" = comdat any
+$"?$S1@?1??g@@YAHH@Z@4UP@@A.got2" = comdat any
 
-@"?$S1@?1??g@@YAHH@Z@4UP@@A.rt2" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+@"?$S1@?1??g@@YAHH@Z@4UP@@A.got2" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
 $"?arr@?1??g@@YAHH@Z@4PAHA" = comdat any
 

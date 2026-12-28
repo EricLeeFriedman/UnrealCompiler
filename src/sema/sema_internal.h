@@ -559,6 +559,9 @@ QualType given_equality_class(Sema* s, QualType type);
 // *by: the function that is called for it, an operator<=> where one stands for "op"; 0 if none is.
 int part_compares(Sema* s, u32 fn, u32 inst, Tok op, QualType part, QualType* gives, u32* by = nullptr, u32* by_inst = nullptr);
 bool never_constant_initializer(Sema* s, u32 node, Env env, bool pointer);
+// Whether the number, enumerator or pointer that `node` gives is read from an object or an array that is not constexpr, "s.b" and "a[1]" (const or not):
+// no constant expression, though its value may be known, so that a bound of an array takes it as an extension.
+bool reads_runtime_object(Sema* s, u32 node, Env env, u32 depth = 0);
 // Whether the expression calls a namespace's function that is not constexpr, so that it is
 // certainly no constant.
 bool calls_runtime_function(Sema* s, u32 node, Env env, u32 depth = 0);
@@ -1025,6 +1028,7 @@ int nested_requirement_holds(Sema* s, u32 node, Env env);
 // A declaration's type read now, not remembered: for one whose type depends on what is bound
 // for this reading (a lambda's "auto" parameters, through Sema::pack_subs).
 QualType decl_type_fresh(Sema* s, u32 decl, u32 inst);
+QualType adjust_parameter(Sema* s, QualType t);
 // The type of function `fn`, whose result is "auto" where it is written so and not what the body returns.
 QualType function_type_declared(Sema* s, u32 fn);
 // The type of local variable `decl` of a lambda with "auto" parameters, for the call the typer
@@ -1202,6 +1206,8 @@ struct RangeFor {
 UC_ASSERT_PLAIN_DATA(RangeFor);
 // False if the statement at `node` is not one that is followed.
 bool body_range_for(Typer* t, u32 node, RangeFor* out);
+// The same without a body being generated, for what is evaluated in `env`.
+bool unevaluated_range_for(Sema* s, u32 node, Env env, RangeFor* out);
 
 // __declspec(property(get=..., put=...)): an expression "o.p", "p" or "o.p[i][j]" that names one
 // calls its accessors, the indexes being their first arguments and the value put's last.
@@ -1342,6 +1348,8 @@ struct BindingOf {
 UC_ASSERT_PLAIN_DATA(BindingOf);
 // False if the binding is not one that is followed.
 bool binding_of(Typer* t, u32 binding, BindingOf* out);
+// The same without a body being generated: `node` is an expression where the structured binding is, evaluated in `env`.
+bool unevaluated_binding(Sema* s, u32 binding, u32 node, Env env, BindingOf* out);
 // The class template std::`name`; 0 if there is none.
 u32 std_class_template(Sema* s, Str name);
 // The operator-> of an object of class type `object` ("p->m" calls it for the pointer), or an rvalue

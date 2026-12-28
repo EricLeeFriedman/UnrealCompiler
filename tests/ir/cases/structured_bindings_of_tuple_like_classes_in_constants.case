@@ -1,0 +1,180 @@
+// Structured bindings of tuple-like classes in constants, whose get gives values and references, is a member or found by the arguments, and takes the
+// object by value: moved into it unless the declaration is of an lvalue reference. And copies of the rows of an array that a loop makes.
+extern "C" int printf(const char*, ...);
+namespace std {
+using size_t = decltype(sizeof(0));
+template <class T>
+struct tuple_size;
+template <size_t I, class T>
+struct tuple_element;
+}  // namespace std
+constexpr bool ce() { return __builtin_is_constant_evaluated(); }
+constexpr void said(int n) {
+    if (!ce()) printf("%d.", n);
+}
+struct S {
+    int v;
+    constexpr S(int x) : v(x) {}
+    constexpr S(const S& o) : v(o.v + 1) { said(100 + o.v); }
+    constexpr S(S&& o) : v(o.v + 10) { said(200 + o.v); }
+    constexpr ~S() { said(300 + v); }
+};
+namespace N {
+struct ByValue {
+    int n;
+    S s;
+};
+template <std::size_t I>
+constexpr auto get(ByValue t) {
+    if constexpr (I == 0)
+        return t.n;
+    else
+        return t.s;
+}
+struct Refs {
+    int n;
+    S s;
+    template <std::size_t I>
+    constexpr auto& get() {
+        if constexpr (I == 0)
+            return n;
+        else
+            return s;
+    }
+    template <std::size_t I>
+    constexpr const auto& get() const {
+        if constexpr (I == 0)
+            return n;
+        else
+            return s;
+    }
+};
+struct Bound {
+    S s;
+    template <std::size_t I>
+    friend constexpr S get(const Bound& b) {
+        return b.s;
+    }
+};
+}  // namespace N
+template <>
+struct std::tuple_size<N::ByValue> {
+    static constexpr size_t value = 2;
+};
+template <>
+struct std::tuple_element<0, N::ByValue> {
+    using type = int;
+};
+template <>
+struct std::tuple_element<1, N::ByValue> {
+    using type = S;
+};
+template <>
+struct std::tuple_size<N::Refs> {
+    static constexpr size_t value = 2;
+};
+template <>
+struct std::tuple_element<0, N::Refs> {
+    using type = int;
+};
+template <>
+struct std::tuple_element<1, N::Refs> {
+    using type = S;
+};
+template <>
+struct std::tuple_size<const N::Refs> {
+    static constexpr size_t value = 2;
+};
+template <>
+struct std::tuple_element<0, const N::Refs> {
+    using type = const int;
+};
+template <>
+struct std::tuple_element<1, const N::Refs> {
+    using type = const S;
+};
+template <>
+struct std::tuple_size<N::Bound> {
+    static constexpr size_t value = 1;
+};
+template <>
+struct std::tuple_element<0, N::Bound> {
+    using type = const S&;
+};
+constexpr int values() {
+    N::ByValue t{5, S(1)};
+    auto [a, b] = t;
+    auto& [c, d] = t;
+    auto&& [e, f] = static_cast<N::ByValue&&>(t);
+    a = 9;
+    return a * 10000 + b.v * 100 + d.v * 10 + f.v + c + e;
+}
+constexpr int refs() {
+    N::Refs t{5, S(1)};
+    auto& [a, b] = t;
+    a = 7;
+    b.v += 20;
+    const auto& [c, d] = t;
+    auto [e, f] = t;
+    e = 1;
+    f.v = 2;
+    return t.n * 1000 + t.s.v * 10 + c + d.v + e + f.v;
+}
+constexpr int bound() {
+    N::Bound t{S(4)};
+    auto [s] = t;
+    return s.v;
+}
+struct Empty {};
+struct Padded : Empty {
+    int a;
+    int : 3;
+    int b;
+};
+constexpr int members() {
+    Padded p{{}, 3, 4};
+    auto& [a, b] = p;
+    b = 6;
+    return p.a * 10 + p.b + a;
+}
+constexpr int rows() {
+    int m[2][2] = {{1, 2}, {3, 4}};
+    int s = 0;
+    for (auto& [a, b] : m) {
+        s = s * 10 + a;
+        a = b;
+    }
+    return s * 100 + m[0][0] * 10 + m[1][0];
+}
+constexpr int loops() {
+    N::Refs m[2] = {{1, S(2)}, {3, S(4)}};
+    int s = 0;
+    for (auto& [a, b] : m) {
+        a += 1;
+        s = s * 10 + a + b.v;
+    }
+    for (auto [a, b] : m) s = s * 10 + a + b.v;
+    return s;
+}
+template <int N>
+struct Sized {
+    char c[N];
+};
+int run() {
+    constexpr int k0 = values(), k1 = refs(), k2 = bound(), k3 = members(), k4 = rows(), k5 = loops();
+    printf("%d %d %d %d %d %d %d|", k0, k1, k2, k3, k4, k5, (int)sizeof(Sized<refs()>));
+    printf("%d|", values());
+    printf("%d|", refs());
+    printf("%d|", bound());
+    printf("%d|", loops());
+    int one[2][1] = {{7}, {9}};
+    for (auto [x] : one) {
+        x += 1;
+        printf("%d ", x);
+    }
+    S held[2][2] = {{1, 2}, {3, 4}};
+    for (auto [x, y] : held) printf("%d %d ", x.v, y.v);
+    static auto&& [p, q] = N::ByValue{5, S(1)};
+    printf("%d %d %d\n", one[0][0], p, q.v);
+    return 0;
+}

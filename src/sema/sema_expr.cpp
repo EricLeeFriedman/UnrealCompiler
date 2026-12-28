@@ -72,6 +72,13 @@ static bool ellipsis_follows(Sema* s, u32 tok, u32 end) {
     return false;
 }
 
+// Whether pack `decl`, which the lambda at `node` names, is a parameter pack, or an init-capture pack of a lambda around that one, "[...xs = args]".
+static bool pack_around(const Parser* p, u32 node, u32 decl) {
+    const Decl& d = p->decls.data[decl];
+    return d.kind == DeclKind::Param || d.kind == DeclKind::TemplateTypeParam || d.kind == DeclKind::TemplateValueParam || d.kind == DeclKind::TemplateTemplateParam ||
+           (d.kind == DeclKind::Var && d.tok < p->nodes.data[node].tok);
+}
+
 // The packs the lambda at `node` names that an expansion around it steps: not those it names only
 // in expansions of its own, "[](auto b) { int x[] = {(a + b)...}; }" of an outer "a". The token of
 // the first name of each, up to `cap` of them; how many.
@@ -87,8 +94,7 @@ static u32 unexpanded_pack_names(Sema* s, u32 node, u32* toks, u32 cap) {
         if (ref == 0 || !(p->decls.data[ref].flags & kDeclPack) || stepped_within(s, n.last, tok, 0)) continue;
         // (A local's initializer is not under the body's Node, "int x[] = {(a + b)...};".)
         if (sizeof_pack_operand(s, tok) || ellipsis_follows(s, tok, end)) continue;
-        DeclKind kind = p->decls.data[ref].kind;
-        if (kind != DeclKind::Param && kind != DeclKind::TemplateTypeParam && kind != DeclKind::TemplateValueParam && kind != DeclKind::TemplateTemplateParam) continue;
+        if (!pack_around(p, node, ref)) continue;
         bool seen = false;
         for (u32 i = 0; i < found; ++i) seen = seen || p->tok_ref.data[toks[i]] == ref;
         if (!seen) toks[found++] = tok;
@@ -165,8 +171,7 @@ static bool names_a_pack(Sema* s, u32 node) {
     for (u32 tok = n.tok; tok < end; ++tok) {
         u32 ref = p->tok_ref.data[tok];
         if (ref == 0 || !(p->decls.data[ref].flags & kDeclPack)) continue;
-        DeclKind kind = p->decls.data[ref].kind;
-        if (kind == DeclKind::Param || kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) return true;
+        if (pack_around(p, node, ref)) return true;
     }
     return false;
 }
@@ -2834,6 +2839,7 @@ Expr auto_source(Typer* t, u32 decl, u32 depth) {
 bool resolve_name(Typer* t, const Node& n, u32* decl, u32* inst);
 bool is_init_capture(Sema* s, u32 decl);
 Expr init_capture(Typer* t, u32 decl, u32 depth);
+QualType init_capture_declared(Typer* t, u32 decl, u32 depth);
 
 // What decltype of a structured binding's name is: the type of the member (or element) it names, as it
 // is declared ([dcl.type.decltype]), with the cv of the object it is a part of (a mutable member without
@@ -2880,10 +2886,7 @@ QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
         if (t->lambda_count != 0 && is_init_capture(s, named)) {
             // A name an init-capture declared, "[x = x, &y = y] { decltype(auto) a = x; }": the type it was declared with, a reference for "&y = y", and no
             // "const" the lambda's call operator adds.
-            Expr captured = init_capture(t, named, depth + 1);
-            if (captured.type == 0 || is_unresolved(s, captured.type)) return 0;
-            QualType base = canonical(s, captured.type);
-            return tok_is(s, p->decls.data[named].tok - 1, Tok::Amp) ? type_reference(s, base, false) : base & ~kQualMask;
+            return init_capture_declared(t, named, depth + 1);
         }
         QualType declared = expr_decl_type(s, named, named_inst);
         // (Of another "decltype(auto)" variable, "decltype(auto) j = i;": what that one is.)
@@ -3559,6 +3562,18 @@ Expr init_capture(Typer* t, u32 decl, u32 depth) {
         return lvalue(type);
     }
     return captured(t, decl, result, owner + 1);
+}
+
+// The type an init-capture is declared with, a reference for "&y = y", whatever the lambdas inside its own copy; 0 if not known.
+QualType init_capture_declared(Typer* t, u32 decl, u32 depth) {
+    Sema* s = t->s;
+    const u32 all = t->lambda_count;
+    while (t->lambda_count > 1 && s->p->nodes.data[t->lambdas[t->lambda_count - 1]].tok > s->p->decls.data[decl].tok) --t->lambda_count;
+    const Expr e = init_capture(t, decl, depth);
+    t->lambda_count = all;
+    if (e.type == 0 || is_unresolved(s, e.type)) return 0;
+    const QualType base = canonical(s, e.type);
+    return init_capture_by_reference(s, decl) ? type_reference(s, base, false) : base & ~kQualMask;
 }
 
 // Whether the object of a class at `node`, converted to the number `to` by a constexpr function that reads nothing of it, is not zero:
@@ -4827,6 +4842,8 @@ static void template_argument_expansions(Sema* s, u32 first, u32 end, InnerExpan
 }
 
 static u32 capture_pack_param(Sema* s, u32 init);
+static u32 capture_pack_param_in(Sema* s, u32 init, u32 depth);
+static u32 capture_pack_initializer(const Parser* p, u32 decl);
 bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExpansions* inner);
 
 // "throw x", in parentheses or not.
@@ -4916,14 +4933,56 @@ static u32 capture_end(Sema* s, u32 first) {
 
 // The function parameter pack that the capture's initializer "init" names, else 0.
 static u32 capture_pack_param(Sema* s, u32 init) {
+    return capture_pack_param_in(s, init, 0);
+}
+
+static u32 capture_pack_param_in(Sema* s, u32 init, u32 depth) {
     const Parser* p = s->p;
     u32 first = first_token(p, init, 0);
     u32 end = capture_end(s, first);
     for (u32 tok = first; tok < end; ++tok) {
         u32 decl = p->tok_ref.data[tok];
-        if (decl != 0 && p->decls.data[decl].kind == DeclKind::Param && (p->decls.data[decl].flags & kDeclPack)) return decl;
+        if (decl == 0 || !(p->decls.data[decl].flags & kDeclPack)) continue;
+        if (p->decls.data[decl].kind == DeclKind::Param) return decl;
+        // (An init-capture pack of a lambda around it, "[...ys = f(xs)]": what that one is made from.)
+        const u32 around = capture_pack_initializer(p, decl);
+        if (around == 0 || around == init || depth == 8) continue;
+        if (u32 param = capture_pack_param_in(s, around, depth + 1)) return param;
     }
     return 0;
+}
+
+// The initializer of init-capture pack `decl`, out of its braces or parentheses; 0 of what is none.
+static u32 capture_pack_initializer(const Parser* p, u32 decl) {
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || !(d.flags & kDeclPack) || d.init == 0) return 0;
+    const Node& in = p->nodes.data[d.init];
+    if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) return in.first != 0 && in.first == in.last ? in.first : 0;
+    return d.init;
+}
+
+struct MadeRanges {  // the tokens of init-captures' initializers
+    u32 from[8];
+    u32 to[8];
+    u32 count;
+};
+
+// Adds the tokens of `init`, an init-capture pack's initializer, and of those of the packs it names.
+static void add_made_ranges(Sema* s, u32 init, MadeRanges* made) {
+    const Parser* p = s->p;
+    const u32 first = first_token(p, init, 0);
+    const u32 end = capture_end(s, first);
+    for (u32 i = 0; i < made->count; ++i) {
+        if (made->from[i] == first) return;
+    }
+    if (made->count == 8) return;
+    made->from[made->count] = first;
+    made->to[made->count++] = end;
+    for (u32 tok = first; tok < end; ++tok) {
+        const u32 decl = p->tok_ref.data[tok];
+        const u32 around = decl != 0 ? capture_pack_initializer(p, decl) : 0;
+        if (around != 0) add_made_ranges(s, around, made);
+    }
 }
 
 bool body_capture_pack(Typer* t, u32 init, PackUse* out) {
@@ -4987,9 +5046,7 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
     }
     from[ranges] = next;
     to[ranges++] = end;
-    u32 made_from[4] = {};
-    u32 made_to[4] = {};
-    u32 made_count = 0;
+    MadeRanges made = {};
     u32 others[4] = {};
     u32 other_count = 0;
     for (u32 r = 0; r < ranges; ++r) {
@@ -4999,22 +5056,13 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
             u32 decl = p->tok_ref.data[tok];
             // (An init-capture pack, "[...xs = args]": the pack it is initialized from.)
             if (decl != 0 && p->decls.data[decl].kind == DeclKind::Var && (p->decls.data[decl].flags & kDeclPack) && p->decls.data[decl].init != 0) {
-                u32 init = p->decls.data[decl].init;
-                const Node& in = p->nodes.data[init];
-                if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) init = in.first != 0 && in.first == in.last ? in.first : 0;
-                if (init != 0 && p->nodes.data[init].kind == NodeKind::Name) {
-                    decl = init_capture_source(p, p->nodes.data[init].ref);
-                } else if (init != 0) {
-                    // ("[...xs = std::forward<A>(args)]": the parameter pack it names.)
+                const u32 init = capture_pack_initializer(p, decl);
+                out->lambda = true;  // ("decltype(xs)": typed as that pack's element is)
+                if (init != 0) {
+                    // ("[...xs = std::forward<A>(args)]": the parameter pack it names. And the
+                    // template's packs its initializer names, "A", bound while the capture is typed.)
                     if (u32 pack = capture_pack_param(s, init)) decl = pack;
-                    // (And the template's packs its initializer names, "A" of
-                    // "forward<A>(args)", bound while the capture is typed.)
-                    u32 first_of = first_token(p, init, 0);
-                    u32 end_of = capture_end(s, first_of);
-                    if (made_count < 4) {
-                        made_from[made_count] = first_of;
-                        made_to[made_count++] = end_of;
-                    }
+                    add_made_ranges(s, init, &made);
                 }
             }
             if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack) || sizeof_pack_operand(s, tok)) continue;
@@ -5037,12 +5085,12 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
         }
     }
     bool named = true;
-    for (u32 r = 0; r < ranges + made_count; ++r) {
+    for (u32 r = 0; r < ranges + made.count; ++r) {
         u32 packs[8];  // plain-data-ok: find_packs fills `found` of them
         u32 found = 0;
         u32 count = 0;
-        const u32 first_of = r < ranges ? from[r] : made_from[r - ranges];
-        const u32 end_of = r < ranges ? to[r] : made_to[r - ranges];
+        const u32 first_of = r < ranges ? from[r] : made.from[r - ranges];
+        const u32 end_of = r < ranges ? to[r] : made.to[r - ranges];
         if (find_packs(s, first_of, end_of, t->env, packs, 8, &found, &count)) {
             if (out->found != 0 && count != out->count) named = false;
             out->count = count;
@@ -17441,7 +17489,7 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         if (type == 0 || is_unresolved(s, type)) return;
         const Type c = canonical_type(s, type);
         bool had = false;
-        if ((c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) && (never_constant_node(s, d.init, Env{0, decl}, 0, &had) || calls_runtime_function(s, d.init, Env{0, decl}, 0) ||
+        if ((c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) && (never_constant_node(s, d.init, Env{0, decl}, 0, &had) || reads_runtime_object(s, d.init, Env{0, decl}) || calls_runtime_function(s, d.init, Env{0, decl}, 0) ||
              ((!had || c.kind == TypeKind::Pointer) && never_constant_initializer(s, d.init, Env{0, decl}, c.kind == TypeKind::Pointer)))) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstinitNotConstant);
         }
@@ -17479,7 +17527,7 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         return;
     }
     bool had = false;
-    if (!p->lang_c && never_constant_node(s, d.init, Env{0, decl}, 0, &had)) {
+    if (!p->lang_c && (never_constant_node(s, d.init, Env{0, decl}, 0, &had) || reads_runtime_object(s, d.init, Env{0, decl}))) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
@@ -26452,6 +26500,24 @@ Expr unevaluated_expr(Sema* s, u32 node, Env env, bool* invalid) {
     return e.type == 0 || is_unresolved(s, e.type) ? Expr{} : e;
 }
 
+bool unevaluated_range_for(Sema* s, u32 node, Env env, RangeFor* out) {
+    Typer t = {};
+    if (!unevaluated_typer(s, node, env, &t)) return false;
+    ++s->unevaluated;
+    const bool told = body_range_for(&t, node, out);
+    --s->unevaluated;
+    return told && !t.invalid;
+}
+
+bool unevaluated_binding(Sema* s, u32 binding, u32 node, Env env, BindingOf* out) {
+    Typer t = {};
+    if (!unevaluated_typer(s, node, env, &t)) return false;
+    ++s->unevaluated;
+    const bool told = binding_of(&t, binding, out);
+    --s->unevaluated;
+    return told && !t.invalid;
+}
+
 Expr list_expr(Sema* s, u32 node, Env env) {
     Typer t = {};
     if (!unevaluated_typer(s, node, env, &t)) return Expr{};
@@ -27175,11 +27241,7 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
                 // A variable a lambda's capture list declares: the type its initializer gives it,
                 // "[&x = init]" a reference ("decltype(x)" is not of the closure's member, which
                 // a lambda that is not mutable sees const).
-                Expr e = init_capture(&t, decl, 0);
-                if (e.type != 0 && !is_unresolved(s, e.type)) {
-                    bool by_reference = tok_is(s, p->decls.data[decl].tok - 1, Tok::Amp);
-                    out = by_reference ? type_reference(s, canonical(s, e.type), false) : canonical(s, e.type) & ~kQualMask;
-                }
+                out = init_capture_declared(&t, decl, 0);
             } else if (kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field || (kind == DeclKind::Function && !(p->decls.data[decl].flags & kDeclTemplated))) {
                 // (A function, "decltype(separateTwistComponentByAxisX)*": its function type.)
                 QualType declared = expr_decl_type(s, decl, inst);
@@ -30820,7 +30882,8 @@ static bool lambda_pack_types(Sema* s, u32 param, Env env, QualType* out, u32 ca
         QualType type = read_type_id(s, sx->spec_first, ellipsis, env);
         pack_end(s, found);
         if (type == 0 || is_unresolved(s, type)) return false;
-        out[i] = type;
+        const TypeKind kind = canonical_type(s, type).kind;
+        out[i] = kind == TypeKind::Array || kind == TypeKind::Function ? adjust_parameter(s, type) & ~kQualMask : type;  // ("T... z", an array)
     }
     *count = n;
     return true;
@@ -32789,12 +32852,12 @@ QualType body_lambda_local_type(Typer* t, u32 decl) {
     // operand the parser keeps apart), or through an alias declared in the lambda ("using
     // FType = typename decltype(Policy)::FType; FType Value{};").
     bool names = false;
-    // ("int x[] = {a...};" of an "auto... a": its bound is what the call gave.)
-    for (u32 tok = sx->decl_first; t->auto_pack != 0 && d.init != 0 && tok + 1 < sx->decl_end && !names; ++tok) {
+    // ("int x[] = {a...};" of an "auto... a", or "{I...}" of "[]<int... I>": its bound is what the call gave.)
+    for (u32 tok = sx->decl_first; (t->auto_pack != 0 || t->own_value_count != 0) && d.init != 0 && tok + 1 < sx->decl_end && !names; ++tok) {
         if (!tok_is(s, tok, Tok::LSquare) || !tok_is(s, tok + 1, Tok::RSquare)) continue;
         const u32 end = skip_group(s, p->nodes.data[d.init].tok, p->toks.count);
         for (u32 at = p->nodes.data[d.init].tok; at < end && !names; ++at) {
-            names = p->tok_ref.data[at] == t->auto_pack;
+            names = t->auto_pack != 0 && p->tok_ref.data[at] == t->auto_pack;
             for (u32 i = 0; i < t->own_value_count && !names; ++i) names = p->tok_ref.data[at] == t->own_values[i];  // ("sizeof(T)...")
         }
     }
@@ -33643,7 +33706,7 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
                 // (Its values, "case n:" of a variable that is not constant.)
                 for (u32 value = switches != 0 && c->function != 0 && n.kind == NodeKind::Case ? n.first : 0; value != 0; value = p->nodes.data[value].next) {
                     if (value != n.first && n.op != 1) break;
-                    if (never_constant_node(c->s, value, Env{0, c->function})) sema_report(c->s, first_token(p, value, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+                    if (never_constant_node(c->s, value, Env{0, c->function}) || reads_runtime_object(c->s, value, Env{0, c->function})) sema_report(c->s, first_token(p, value, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
                 }
                 break;
             case NodeKind::Label: {
@@ -36438,7 +36501,7 @@ static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note,
     type_operands(t, note.node, 0);
     if (t->invalid) return;
     bool had = false;
-    if (!p->lang_c && never_constant_node(s, note.node, t->env, 0, &had)) {
+    if (!p->lang_c && (never_constant_node(s, note.node, t->env, 0, &had) || reads_runtime_object(s, note.node, t->env))) {
         sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
         return;
     }
@@ -36729,7 +36792,7 @@ static void check_template_numbers(Sema* s, u32 decl) {
                 const QualType type = by_value ? read_type_id(s, px->spec_first, px->spec_end, Env{0, params[i]}) : 0;
                 const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
                 const bool number = c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin));
-                if (number && never_constant_node(s, *node, Env{0, decl}) == kNeverConstant) {
+                if (number && (never_constant_node(s, *node, Env{0, decl}) == kNeverConstant || reads_runtime_object(s, *node, Env{0, decl}))) {
                     sema_report(s, first, DiagSeverity::Error, DiagCode::NotConstantExpression);
                 }
                 ++i;
@@ -36856,8 +36919,9 @@ static void check_constant_operands(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Enumerator) {
         if (d.init == 0 && !decl_is_dependent(s, decl)) check_next_enumerator(s, decl);
         if (d.init == 0 || decl_is_dependent(s, decl)) return;
-        u8 found = never_constant_node(s, d.init, Env{0, decl});
         bool scoped = d.parent != 0 && (p->decls.data[d.parent].flags & kDeclScoped);
+        u8 found = never_constant_node(s, d.init, Env{0, decl});
+        if (found == 0 && scoped && reads_runtime_object(s, d.init, Env{0, decl})) found = kNeverConstant;
         if (found == kNeverConstant || (found != 0 && scoped)) sema_report(s, first_token(p, d.init, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
         else if (found == 0) check_enumerator_type(s, decl);
         return;
@@ -36883,7 +36947,7 @@ static void check_constant_operands(Sema* s, u32 decl) {
             // (Evaluated where the class or namespace is, not in the function being declared.)
             const u32 owner = p->scopes.data[d.scope].owner != 0 ? p->scopes.data[d.scope].owner : p->global_decl;
             const Env env = {0, owner};
-            if (never_constant_node(s, condition, env) || calls_runtime_function(s, condition, env, 0)) {
+            if (never_constant_node(s, condition, env) || reads_runtime_object(s, condition, env) || calls_runtime_function(s, condition, env, 0)) {
                 sema_report(s, first_token(p, condition, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
             }
         }

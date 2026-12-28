@@ -7363,6 +7363,8 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
                 if (arg.category == kLvalue) from = type_reference(s, from, false);
             } else if (is_ref) {
                 from |= qt_quals(pattern);
+                // (To an array of more qualified elements, "const T (&... rows)[N]": as one parameter's.)
+                if (type_of(s, from).kind == TypeKind::Array) from = elements_with_quals(s, from, pattern, 0, 0);
             } else {
                 const Type at = type_of(s, from);
                 if (at.kind == TypeKind::Array) from = type_pointer(s, at.a);
@@ -8194,8 +8196,21 @@ bool find_binding(Sema* s, u32 inst, u32 param, TArg* out) {
     return of_call || find_whole_binding(s, inst, param, out);
 }
 
+// The elements that the pack `param` of a lambda's own template parameters is given in the call being made, "[]<int... I>(...) { ... }": bound
+// whole below the element that an expansion being stepped binds.
+static bool lambda_whole_binding(const Sema* s, u32 param, TArg* out) {
+    if (!(s->p->decls.data[param].flags & kDeclPack)) return false;
+    for (u32 i = s->pack_subs.count; i-- > 0;) {
+        const PackSub& sub = s->pack_subs.data[i];
+        if (sub.param != param || sub.arg.kind != ArgKind::Pack) continue;
+        *out = sub.arg;
+        return true;
+    }
+    return false;
+}
+
 bool find_whole_binding(Sema* s, u32 inst, u32 param, TArg* out) {
-    if (inst == 0) return false;
+    if (inst == 0) return lambda_whole_binding(s, param, out);
     // (Not the element that a class in a lambda of an expansion is made for.)
     if (s->call_params.count != 0 && find_call_binding(s, inst, param, out) && (out->kind == ArgKind::Pack || !(s->p->decls.data[param].flags & kDeclPack))) return true;
     u32 pos = s->param_pos.data[param];
@@ -8205,11 +8220,11 @@ bool find_whole_binding(Sema* s, u32 inst, u32 param, TArg* out) {
     for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
         const Inst& in = s->insts.data[i];
         if (in.depth > depth) continue;
-        if (in.depth < depth || index >= in.bind_count) return false;
+        if (in.depth < depth || index >= in.bind_count) break;
         *out = s->targs.data[in.first_bind + index];
         return out->kind != ArgKind::None;
     }
-    return false;
+    return lambda_whole_binding(s, param, out);
 }
 
 // Whether declaration `decl` is written in a function's body, a member of a class declared

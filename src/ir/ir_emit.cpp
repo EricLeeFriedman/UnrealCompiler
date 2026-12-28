@@ -5948,6 +5948,7 @@ i32 generic_lambda_for(Emit* e, u32 index, QualType closure, const Expr* given, 
 i32 namespace_lambda(Emit* e, const Type& c);
 Val constant_expr(Emit* e, u32 node, QualType type);
 struct Temporaries;
+static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* address);
 bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text, Temporaries* temporaries);
 static void type_lambdas_in(Emit* e, u32 node, u32 depth);
 void object_into(Emit* e, u32 node, Str to, QualType type);
@@ -7925,6 +7926,13 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     const bool ends = needs_destruction(s, type, 0) && !has_specifier(s, decl, Kw::constexpr_);
     bool destroyed = !ok && ends;
     u64 flexible = flexible_extra(s, type, d.init);
+    if (Str bound = {}; reference && !per_thread && has_specifier(s, decl, Kw::constexpr_) && constant_pointer(e, decl, e->inst, canonical(s, declared_type(e, decl)), &bound)) {
+        ok = true;
+        is_constant = true;
+        const u64 text_at = arena_pos(e->scratch);
+        putf(e->scratch, "ptr %.*s", S(bound));
+        constant_text = Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at};
+    }
     if (!ok && !reference && (d.init != 0 || tables_only || c.kind == TypeKind::Record) && (c.kind == TypeKind::Array || c.kind == TypeKind::Record || c.kind == TypeKind::Vector || sc.kind == kPointer) && !(c.flags & kTypeIncomplete) &&
         sema_size_align(s, type, &size, &align, &why) && (destroyed || !ends)) {
         size += flexible;
@@ -9659,8 +9667,23 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                     defined_here = false;
                 }
                 NodeKind member_init = d.init != 0 ? p->nodes.data[d.init].kind : NodeKind::None;
+                bool given = false;  // by a function, a string or null: the variable is read, and the function not called again
                 if (value_wanted && placed && is_const && known_as.kind == kPointer && d.init != 0 && member_init != NodeKind::InitList && member_init != NodeKind::ParenInit &&
                     has_specifier(s, decl, Kw::constexpr_) && !inline_number_member(s, decl, member_inst) && e->initializers < 4) {
+                    Str address = {};
+                    if (constant_pointer(e, decl, member_inst, declared, &address)) {
+                        if (address.len != 0) {
+                            v.text = address;
+                            v.type = declared & ~kQualMask;
+                            v.scalar = known_as;
+                            v.is_lvalue = false;
+                            return v;
+                        }
+                        given = true;
+                    }
+                }
+                if (value_wanted && placed && is_const && known_as.kind == kPointer && d.init != 0 && member_init != NodeKind::InitList && member_init != NodeKind::ParenInit &&
+                    has_specifier(s, decl, Kw::constexpr_) && !inline_number_member(s, decl, member_inst) && e->initializers < 4 && !given) {
                     // A constexpr pointer whose value is an address, "inline static constexpr
                     // const T* Value = &V<T>;": what its initializer computes, in that instance.
                     Typer around = e->typer;
@@ -9865,7 +9888,18 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             v.scalar = Scalar{};
             return v;
         }
-        if (const_object && !variable_is_extern(s, decl) && !elsewhere && !kept && wants_place(e, node) && d.init != 0 && scalar_of(s, declared).kind != kNone &&
+        // (And a pointer that a function gives, "constexpr int* P = pick(2);", which is not called again where that is read.)
+        Str pointed = {};
+        const bool given = const_object && !variable_is_extern(s, decl) && !elsewhere && !kept && scalar_of(s, declared).kind == kPointer && has_specifier(s, decl, Kw::constexpr_) &&
+                           !decl_is_dependent(s, decl) && constant_pointer(e, decl, 0, declared, &pointed);
+        if (given && pointed.len != 0 && !wants_place(e, node)) {
+            v.text = pointed;
+            v.type = declared & ~kQualMask;
+            v.scalar = scalar_of(s, declared);
+            v.is_lvalue = false;
+            return v;
+        }
+        if (const_object && !variable_is_extern(s, decl) && !elsewhere && !kept && (given || wants_place(e, node)) && d.init != 0 && scalar_of(s, declared).kind != kNone &&
             p->scopes.data[d.scope].kind == ScopeKind::Namespace && !decl_is_dependent(s, decl)) {
             // "&M" of "const int M = 5;" or of "const char* const Name = "a";": the variable itself, defined with the first that wants it.
             Str global = constant_variable(e->m, decl, declared);
@@ -9882,7 +9916,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
-            if (wants_place(e, node) && in_class && d.init != 0 && sc.kind != kNone && has_specifier(s, decl, Kw::constexpr_) && !decl_is_dependent(s, decl)) {
+            if ((given || wants_place(e, node)) && in_class && d.init != 0 && sc.kind != kNone && has_specifier(s, decl, Kw::constexpr_) && !decl_is_dependent(s, decl)) {
                 // "&C::Max", or a reference bound to it, "Index(InvalidIndex)" for a "const int32&"
                 // member: the variable itself, not its value (a constexpr static member is
                 // inline: each object file that uses it defines it).
@@ -25829,7 +25863,30 @@ static bool list_makes_referred(Emit* e, u32 first, QualType referred) {
 
 static bool holds_lambda(const Parser* p, u32 node, u32 depth);
 
-// A constexpr variable of a block that is an object, an array or a pointer, whose initializer calls a function or a constructor: its value,
+// Whether variable `var`, a reference or a pointer of type `type`, has an initializer that is constant and calls a function; and in *address what
+// a reference is bound to, or the variable or the function that a pointer points to (empty for a string or null).
+static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* address) {
+    const TypeKind kind = canonical_type(e->s, type).kind;
+    if (e->s->p->lang_c || (kind != TypeKind::LValueRef && kind != TypeKind::Pointer) || !calls_something(e->s->p, e->s->p->decls.data[var].init, 0)) return false;
+    Str text = {};
+    const char* why = e->why;
+    const bool made = constant_value_text(e, true, canonical(e->s, type) & ~kQualMask, var, inst, 8, true, &text, nullptr);
+    e->why = why;
+    if (!made) return false;
+    // ("<{ ptr }> <{ ptr @x }>": the address alone.)
+    const Str before = str_lit("<{ ptr }> <{ ptr ");
+    const Str after = str_lit(" }>");
+    const bool names = text.len > before.len + after.len && str_eq(Str{text.data, before.len}, before);
+    if (names) *address = Str{text.data + before.len, text.len - before.len - after.len};
+    if (kind != TypeKind::Pointer) return names;
+    // (A string is one that this evaluation made: another would make another.)
+    const u64 at = names && address->data[0] != '@' ? str_lit("getelementptr inbounds (i8, ptr ").len : 0;
+    const Str symbol = names && at + 2 < address->len ? Str{address->data + at, 2} : Str{};
+    if (!str_eq(symbol, str_lit("@\"")) || (at + 7 < address->len && std::memcmp(address->data + at, "@\"??_C@", 7) == 0)) *address = Str{};
+    return true;
+}
+
+// A constexpr variable of a block that is an object, an array, a pointer or a reference, whose initializer calls a function or a constructor: its value,
 // worked out while compiling, is copied into it. (Run in the program, the function would find is_constant_evaluated() false.) False where
 // it is none of that, or its value is not told: made as any other then.
 static bool constant_local(Emit* e, u32 decl, QualType type) {
@@ -25837,7 +25894,7 @@ static bool constant_local(Emit* e, u32 decl, QualType type) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, type);
     const u32 init = p->decls.data[decl].init;
-    if ((c.kind != TypeKind::Record && c.kind != TypeKind::Array && c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer) || p->lang_c || !has_specifier(s, decl, Kw::constexpr_)) {
+    if ((c.kind != TypeKind::Record && c.kind != TypeKind::Array && c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && c.kind != TypeKind::LValueRef) || p->lang_c || !has_specifier(s, decl, Kw::constexpr_)) {
         return false;
     }
     QualType element = canonical(s, type) & ~kQualMask;
@@ -25849,9 +25906,10 @@ static bool constant_local(Emit* e, u32 decl, QualType type) {
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
-    if (!sema_size_align(s, type, &size, &align, &why)) return false;
+    const bool reference = c.kind == TypeKind::LValueRef;
+    if (!sema_size_align(s, reference ? type_pointer(s, c.a) : type, &size, &align, &why)) return false;
     Str text = {};
-    const bool made = constant_value_text(e, true, canonical(s, type) & ~kQualMask, decl, e->inst, size, false, &text, nullptr);
+    const bool made = constant_value_text(e, true, canonical(s, type) & ~kQualMask, decl, e->inst, size, reference, &text, nullptr);
     e->why = nullptr;
     if (made) {
         Module* m = e->m;
@@ -37723,6 +37781,10 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         }
         if (bound.len != 0 || e->why != nullptr) {
             // (Bound above, or failed.)
+        } else if (Str address = {}; binds && !per_thread && !in_virtual_base(s, from, referred) && constant_pointer(e, var, inst, held, &address)) {
+            // (What a constexpr function returns, "int& r = pick(2);".)
+            bound = address;
+            bound_constant = true;
         } else if (binds) {
             // (The object is wanted, not its value: "const int& r = Foo::value;".)
             const u32 outer_place = e->place_of;

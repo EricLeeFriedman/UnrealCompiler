@@ -11,19 +11,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?of_cast@@3UVoid@@A" = dso_local global <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @"?known@@3UD@@B", i64 4) }>, align 8
 
-define internal void @"global.init.0"() {
-L0:
-  %t0 = sext i32 1 to i64
-  %t1 = mul i64 %t0, 16
-  %t2 = getelementptr inbounds i8, ptr @"?row@@3QBUD@@B", i64 %t1
-  %t3 = icmp eq ptr %t2, null
-  %t4 = getelementptr inbounds i8, ptr %t2, i64 4
-  %t5 = select i1 %t3, ptr null, ptr %t4
-  %t6 = call ptr @"??0Void@@QEAA@PEBX@Z"(ptr @"?of_row@@3UVoid@@A", ptr %t5)
-  ret void
-}
-
-@"?of_row@@3UVoid@@A" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?of_row@@3UVoid@@A" = dso_local global <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @"?row@@3QBUD@@B", i64 20) }>, align 8
 
 @"?by_pointer@@3UMember@@A" = dso_local global <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @"?g@@3UD@@A", i64 4) }>, align 8
 
@@ -37,14 +25,7 @@ L0:
 
 @"?of_array@@3UVoid@@A" = dso_local global <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @"?known@@3UD@@B", i64 4) }>, align 8
 
-define internal void @"global.init.1"() {
-L0:
-  %t0 = call ptr @"?gives_part@@YAPEBUS@@XZ"()
-  %t1 = call ptr @"??0Void@@QEAA@PEBX@Z"(ptr @"?of_call@@3UVoid@@A", ptr %t0)
-  ret void
-}
-
-@"?of_call@@3UVoid@@A" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?of_call@@3UVoid@@A" = dso_local global <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @"?row@@3QBUD@@B", i64 36) }>, align 8
 
 @"?pick_part@@3UPick@@B" = internal constant [4 x i8] c"\01\00\00\00", align 4
 
@@ -211,22 +192,6 @@ L18:
   ret i32 %t85
 }
 
-define linkonce_odr dso_local ptr @"??0Void@@QEAA@PEBX@Z"(ptr %this, ptr %a0) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v24 = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v24, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load ptr, ptr %v24, align 8
-  store ptr %t2, ptr %t1, align 8
-  %t3 = load ptr, ptr %this.addr, align 8
-  ret ptr %t3
-}
-
-$"??0Void@@QEAA@PEBX@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"?gives_part@@YAPEBUS@@XZ"() comdat {
 L0:
   %t0 = sext i32 2 to i64
@@ -239,15 +204,6 @@ L0:
 }
 
 $"?gives_part@@YAPEBUS@@XZ" = comdat any
-
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  call void @"global.init.1"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 @"static.78.0" = internal global [16 x i8] c"\01\00\00\00\03\00\00\00\04\00\00\00\06\00\00\00", align 4
 

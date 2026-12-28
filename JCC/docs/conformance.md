@@ -130,7 +130,8 @@ counted either: `NOT_COUNTED` in `conformance.py` says why for each.
 expect clang to fail (`not %clang_cc1`), for an x86 target: `CodeGen`, `CodeGenCXX`, `CodeGenCoroutines`,
 and other folders such as `Layout`, `Headers`, `Frontend`, `AST` and `Analysis`. Each is compiled by
 `jcc-frontend --check` and passes with no error, so every failure is a false positive. Files that need
-`-ffixed-point` are not counted.
+`-ffixed-point` are not counted. A run that also dumps, analyzes or
+instruments the code is checked like any other: the code is as valid without that.
 
 **Diagnostics** (clang's `-verify` tests). Each `%clang_cc1 ... -verify` RUN line becomes one job,
 with that line's `-D`, `-U` and `-I`, as C or C++. The test's `expected-error` and
@@ -159,7 +160,7 @@ For the code on `main` on 2026-12-28 (MSVC STL and `SingleSource` C++ from CI's 
 | MSVC STL `tests/std` (Windows) | 822 | 802 | 796 | 99.3% |
 | clang `-verify`, C and C++ | 4,963 | 3,498 | 980 | 28.0% |
 | clang, valid code compiled (`clang-accept`) | 4,963 | 567 | 566 | 99.8% |
-| clang, more valid code checked (`clang-valid`) | 8,985 | 2,095 | 2,095 | 100% |
+| clang, more valid code checked (`clang-valid`) | 8,985 | 2,558 | 2,548 | 99.6% |
 | lldb, compiler-rt and libc++abi test programs (`programs`) | 3,506 | 1,949 | 1,949 | 100% |
 | libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,759 | 7,759 | 100% |
 | GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 587 | 563 | 95.9% |
@@ -190,7 +191,7 @@ which `conformance.py` prints after a run, with the most common reasons in each:
 | `MultiSource`, C++ | 3 | 0 | 3 | 0 | 0 |
 | clang `-verify` | 1,465 | 491 | 6 | 967 | 1 |
 | `clang-accept` | 4,396 | 103 | 10 | 4,276 | 7 |
-| `clang-valid` | 6,890 | 4,315 | 8 | 1,301 | 1,266 |
+| `clang-valid` | 6,427 | 4,416 | 10 | 1,301 | 700 |
 | `programs` | 1,557 | 612 | 209 | 0 | 736 |
 | `libcxx` | 380 | 165 | 91 | 0 | 124 |
 | `gxx-run` | 738 | 7 | 338 | 0 | 393 |
@@ -202,8 +203,7 @@ them, and at least one of the three counts 5,596.
 
 The largest of the runner's gaps:
 
-- **Other ways to run clang** (1,266 in `clang-valid`): RUN lines that use `%clang` and not `%clang_cc1`, or that
-  dump, instrument or analyze the code they compile.
+- **Other ways to run clang** (670 in `clang-valid`): RUN lines that use `%clang` and not `%clang_cc1`.
 - **Headers** (about 600): the C and C++ library headers in `sysroot` are few.
 - **Linking and running** (about 350 in the torture tests and `gxx-run`): programs that need the Windows C++ runtime,
   or that read variable arguments as Windows lays them out. CI runs these suites on Linux.

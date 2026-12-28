@@ -28,7 +28,11 @@ struct StatementWalk {
 // The case and default labels of one switch, not those of a switch in it.
 struct SwitchLabels {
     u64 values[kMaxCases];
+    u32 at[kMaxCases];  // each value's expression
     u32 count;
+    u32 cases;          // the "case"s met
+    bool has_default;
+    bool unknown;       // a "case" whose value is not told, or a range
 };
 
 // Whether the statement at `node`, "int x = 1;", declares a variable that a jump may not go past: one with an initializer, or one of a
@@ -52,10 +56,15 @@ void case_label(StatementWalk* w, SwitchLabels* labels, u32 node) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
-    if (n.op != 0 || n.first == 0) return;  // ("case 1 ... 3:")
+    ++labels->cases;
+    if (n.op != 0 || n.first == 0) {  // ("case 1 ... 3:")
+        labels->unknown = true;
+        return;
+    }
     Value v = {};
     Why why = Why::None;
     if (!eval_number_node(s, n.first, w->t->env, &v, &why)) {
+        labels->unknown = true;
         // (A variable that is neither const nor a reference has no value here, whatever is in it.)
         const Node& value = p->nodes.data[n.first];
         if (value.kind != NodeKind::Name || value.ref == 0 || value.extra != value.tok) return;
@@ -68,12 +77,20 @@ void case_label(StatementWalk* w, SwitchLabels* labels, u32 node) {
         if (kind == TypeKind::Builtin || kind == TypeKind::Enum) sema_report(s, value.tok, DiagSeverity::Error, DiagCode::CaseNotConstant);
         return;
     }
-    if (v.object != 0) return;
+    if (v.object != 0) {
+        labels->unknown = true;
+        return;
+    }
     const u64 bits = v.width == 32 ? (v.is_unsigned ? static_cast<u32>(v.bits) : static_cast<u64>(static_cast<i64>(static_cast<i32>(v.bits)))) : v.bits;
     for (u32 i = 0; i < labels->count; ++i) {
         if (labels->values[i] == bits) return sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::CaseRepeated);
     }
-    if (labels->count < kMaxCases) labels->values[labels->count++] = bits;
+    if (labels->count < kMaxCases) {
+        labels->values[labels->count] = bits;
+        labels->at[labels->count++] = n.first;
+    } else {
+        labels->unknown = true;
+    }
 }
 
 void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32 depth);
@@ -132,6 +149,112 @@ void check_parentheses(StatementWalk* w, const Node& n) {
     }
 }
 
+// A value as a 64-bit number, whatever the width of its type.
+u64 widened(const Value& v) {
+    if (v.width == 0 || v.width >= 64) return v.bits;
+    const u64 kept = v.bits & ((u64{1} << v.width) - 1);
+    return !v.is_unsigned && (kept >> (v.width - 1)) ? kept | ~((u64{1} << v.width) - 1) : kept;
+}
+
+// How many "case"s are written between the braces of the switch at `tok`, those of a switch inside it aside.
+u32 cases_written(Sema* s, u32 tok) {
+    const Parser* p = s->p;
+    u32 parens = 0;
+    for (++tok; tok < p->toks.count; ++tok) {
+        if (tok_is(s, tok, Tok::LParen)) ++parens;
+        else if (tok_is(s, tok, Tok::RParen) && --parens == 0) break;
+    }
+    if (++tok >= p->toks.count || !tok_is(s, tok, Tok::LBrace)) return ~0u;
+    u32 count = 0;
+    u32 depth = 0;
+    for (; tok < p->toks.count; ++tok) {
+        if (kw_at(s, tok) == Kw::switch_) {
+            // (Past the inner one: its parentheses and its braces.)
+            u32 open = 0;
+            for (++tok; tok < p->toks.count; ++tok) {
+                if (tok_is(s, tok, Tok::LParen)) ++open;
+                else if (tok_is(s, tok, Tok::RParen) && --open == 0) break;
+            }
+            if (++tok >= p->toks.count || !tok_is(s, tok, Tok::LBrace)) return ~0u;
+            u32 inner = 0;
+            for (; tok < p->toks.count; ++tok) {
+                if (tok_is(s, tok, Tok::LBrace)) ++inner;
+                else if (tok_is(s, tok, Tok::RBrace) && --inner == 0) break;
+            }
+            continue;
+        }
+        if (tok_is(s, tok, Tok::LBrace)) ++depth;
+        else if (tok_is(s, tok, Tok::RBrace) && --depth == 0) return count;
+        else if (kw_at(s, tok) == Kw::case_) ++count;
+    }
+    return ~0u;
+}
+
+// Whether the enumeration `decl` says that values it does not list are its own: "flag_enum" (any combination of its
+// flags) or "enum_extensibility". The attribute is before the braces or after them.
+bool takes_other_values(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    u32 tok = p->decls.data[decl].tok;
+    while (tok > 0 && kw_at(s, tok) != Kw::enum_) --tok;
+    u32 depth = 0;
+    for (; tok < p->toks.count; ++tok) {
+        if (tok_is(s, tok, Tok::LBrace)) {
+            ++depth;
+        } else if (tok_is(s, tok, Tok::RBrace)) {
+            --depth;
+        } else if (depth == 0 && tok_is(s, tok, Tok::Semi)) {
+            break;
+        } else if (depth == 0 && tok_at(s, tok).kind == Tok::Identifier) {
+            const Str word = ident_text(s, tok_at(s, tok).ident);
+            if (str_eq(word, str_lit("flag_enum")) || str_eq(word, str_lit("__flag_enum__")) || str_eq(word, str_lit("enum_extensibility")) || str_eq(word, str_lit("__enum_extensibility__"))) return true;
+        }
+    }
+    return false;
+}
+
+// -Wswitch, of a switch on an enumeration: a value of it that no "case" has where there is no "default", and a
+// "case" whose value no enumerator has.
+void check_switch_values(StatementWalk* w, const Node& n, u32 condition, const SwitchLabels* labels) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (p->nodes.data[condition].kind == NodeKind::DeclStmt || labels->unknown) return;
+    const Expr value = body_expr(w->t, condition);
+    if (value.type == 0 || is_unresolved(s, value.type)) return;
+    const Type c = canonical_type(s, value.type);
+    if (c.kind != TypeKind::Enum || c.a == 0 || c.a >= p->decls.count || (p->decls.data[c.a].flags & (kDeclTemplated | kDeclSpecialization))) return;
+    // (clang says nothing of a switch on a value that is known.)
+    Value known = {};
+    Why why = Why::None;
+    if (eval_number_node(s, condition, w->t->env, &known, &why)) return;
+    u64 listed[kMaxCases];  // plain-data-ok: filled below up to `count`
+    u32 count = 0;
+    bool missing = false;
+    for (u32 child = p->decls.data[c.a].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind != DeclKind::Enumerator) continue;
+        Value one = {};
+        if (count == kMaxCases || !decl_value_any(s, child, 0, &one, &why)) return;
+        const u64 bits = widened(one);
+        listed[count++] = bits;
+        bool handled = false;
+        for (u32 i = 0; i < labels->count && !handled; ++i) handled = labels->values[i] == bits;
+        // (A deprecated one may be left out.)
+        if (!handled && !enumerator_deprecated(s, child)) missing = true;
+    }
+    if (count == 0) return;
+    const bool open = takes_other_values(s, c.a);
+    for (u32 i = 0; i < labels->count && !open; ++i) {
+        bool found = false;
+        for (u32 k = 0; k < count && !found; ++k) found = listed[k] == labels->values[i];
+        if (found) continue;
+        // (A constant of the enumeration's own type may stand for a value it does not list.)
+        const Node& written = p->nodes.data[labels->at[i]];
+        if (written.kind == NodeKind::Name && written.ref < p->decls.count && p->decls.data[written.ref].kind == DeclKind::Var) continue;
+        sema_report(s, written.tok, DiagSeverity::Warning, DiagCode::SwitchValueNotListed);
+    }
+    // (Every "case" written has been met: none is where the statements are not walked.)
+    if (missing && !labels->has_default && cases_written(s, n.tok) == labels->cases) sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Warning, DiagCode::SwitchMissesValue);
+}
+
 void switch_statement(StatementWalk* w, const Node& n, u32 depth) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -149,7 +272,11 @@ void switch_statement(StatementWalk* w, const Node& n, u32 depth) {
     }
     SwitchLabels* own = static_cast<SwitchLabels*>(arena_push(&s->scratch, sizeof(SwitchLabels), alignof(SwitchLabels)));
     own->count = 0;
+    own->cases = 0;
+    own->has_default = false;
+    own->unknown = false;
     statements(w, n.last, own, false, depth + 1);
+    if (condition != 0 && (s->options.warnings_more & kMoreSwitch) && !w->t->in_template && !p->lang_c) check_switch_values(w, n, condition, own);
 }
 
 // The statements from `node` on. `labels` is of the switch they are in, `past` says that one before them in it declares a variable that
@@ -168,6 +295,7 @@ void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32
             if (l.kind != NodeKind::Label && labels != nullptr) {
                 if (past && !p->lang_c) sema_report(s, l.tok, DiagSeverity::Error, DiagCode::CaseBypassesVariable);
                 if (l.kind == NodeKind::Case && !w->t->in_template) case_label(w, labels, at);
+                if (l.kind == NodeKind::Default) labels->has_default = true;
             }
             if (l.last == 0) break;
             at = l.last;
@@ -3189,6 +3317,35 @@ void check_pure_call(BugWalk* w, u32 node) {
     sema_report(s, callee.tok, DiagSeverity::Warning, DiagCode::PureVirtualCall);
 }
 
+// "move(x)" or "forward<T>(x)" where the function found is std's, by a using declaration or directive or by the
+// argument's type.
+void check_std_cast_call(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreUnqualifiedStdCast)) return;
+    const Node& n = p->nodes.data[node];
+    if (n.first == 0 || p->nodes.data[n.first].next == 0 || p->nodes.data[p->nodes.data[n.first].next].next != 0) return;
+    const Node& callee = p->nodes.data[n.first];
+    if (p->toks.data[callee.tok].kind != Tok::Identifier || !written_here(p, callee.tok) || tok_is(s, callee.tok - 1, Tok::ColonColon) || tok_is(s, callee.tok - 1, Tok::Period) || tok_is(s, callee.tok - 1, Tok::Arrow)) return;
+    const Str name = ident_text(s, p->toks.data[callee.tok].ident);
+    if (!str_eq(name, str_lit("move")) && !str_eq(name, str_lit("forward"))) return;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count || p->decls.data[decl].kind != DeclKind::Function || p->decls.data[decl].name != p->toks.data[callee.tok].ident) return;
+    // (In namespace std, or in an inline namespace of it.)
+    for (u32 sc = p->decls.data[decl].scope, steps = 0; sc > 1 && steps < 8; sc = p->scopes.data[sc].parent, ++steps) {
+        const Scope& scope = p->scopes.data[sc];
+        if (scope.kind == ScopeKind::Redirect || scope.kind == ScopeKind::TemplateParams) continue;
+        if (scope.kind != ScopeKind::Namespace) return;
+        const Decl& ns = p->decls.data[scope.owner];
+        if (scope.parent <= 1) {
+            if (ns.name != 0 && ns.name < kNameSpecial && str_eq(ident_text(s, ns.name), str_lit("std"))) sema_report(s, callee.tok, DiagSeverity::Warning, DiagCode::UnqualifiedStdCast);
+            return;
+        }
+        if (!(ns.flags & kDeclInline)) return;
+    }
+}
+
 // "*(int*)0" or "*(T*)nullptr" where it is read or written: not volatile.
 void check_null_dereference(BugWalk* w, u32 value) {
     Sema* s = w->s;
@@ -3630,6 +3787,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
     if (n.kind == NodeKind::Call) {
         check_listed_arguments(w, node);
         check_pure_call(w, node);
+        check_std_cast_call(w, node);
         check_library_call(w, node);
     }
     if (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe))) check_logical_constant(w, n);

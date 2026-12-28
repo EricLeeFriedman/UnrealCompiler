@@ -274,6 +274,11 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
                 std::memcpy(off + 5, text.data + 3, text.len - 4);
                 named = ~sema_apply_warning_flag(~u64{0}, Str{off, text.len + 1});
                 named_more = ~sema_apply_more_warning_flag(~u64{0}, Str{off, text.len + 1});
+                // (C's errors that are on without a flag have bits that mean "off": "ignored" sets them, and so does "warning".)
+                const u64 errors_off = sema_apply_more_warning_flag(0, Str{off, text.len + 1}) & (kMoreImplicitFunctionOff | kMoreFunctionPointerOff);
+                named_more |= errors_off;
+                if (spelled_as(p, t[2], "warning")) p->diag_off_more |= errors_off, named_more &= ~errors_off;
+                if (spelled_as(p, t[2], "error") || spelled_as(p, t[2], "fatal")) p->diag_off_more &= ~errors_off;
             }
             p->arena.pos = mark;
             if (named != 0 || named_more != 0) set = ignored ? 1 : 0;

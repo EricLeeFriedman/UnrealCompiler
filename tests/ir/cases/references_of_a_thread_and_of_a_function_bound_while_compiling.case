@@ -1,0 +1,19 @@
+int g[4] = {1, 2, 3, 4}; struct B { int b; }; struct C { int c; }; struct D : B, C {}; D d;
+constexpr int& ref(int i) { return g[__builtin_is_constant_evaluated() ? i : 0]; }
+int& at_run_time(int i);
+thread_local int& a = g[1]; thread_local int& b = ref(2); thread_local C& c = d;
+static thread_local int& s = ref(3);
+template <class T> struct X { static thread_local T& r; }; template <class T> thread_local T& X<T>::r = ref(1);
+inline thread_local int& in = ref(2);
+struct Y { static inline thread_local const int& q = ref(3); };
+thread_local int own = 6;
+int f() {
+  static int& kept = ref(1); static C& part = d; static int& later = at_run_time(2);
+  thread_local int& z = ref(2); thread_local C& zc = d; thread_local int& zr = at_run_time(1); static thread_local int& zt = own;
+  zc.c++; z++; zt++; part.c++; return kept * 10000 + later * 1000 + z * 100 + zr;
+}
+int& at_run_time(int i) { return g[i]; }
+int run() {
+  d.c = 9; int first = a + b * 2 + c.c * 3 + s * 7 + X<int>::r * 11 + in * 13 + Y::q * 17;
+  int x = f(); x = f(); return first * 100000 + x + d.c * 7 + own;
+}

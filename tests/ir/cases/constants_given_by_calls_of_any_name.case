@@ -1,0 +1,146 @@
+// Calls in constants, through each way a function has a name: brought by "using", qualified by a base, a template with arguments written out,
+// lambdas of variables and variable templates (with default arguments, generic, inside others, keeping what they captured), tables of
+// functions, pointers to members and the suffixes of literals. "ce()" is false where one runs in the program instead.
+constexpr bool ce() { return __builtin_is_constant_evaluated(); }
+static unsigned h = 7;
+inline void in(int v) { h = h * 31 + static_cast<unsigned>(v); }
+inline void in(long long v) { in(static_cast<int>(v)); }
+inline void in(unsigned v) { in(static_cast<int>(v)); }
+inline void in(double v) { h = h * 31 + static_cast<unsigned>(static_cast<int>(v * 16)); }
+inline void in(const char* s) { while (*s) in(int(*s++)); }
+template <class... T> void out(T... v) { (in(v), ...); }
+namespace names {
+struct Fr { int v; template <class T> friend constexpr int hit(Fr f, T a) { return ce() ? f.v * int(a) : -8; } };
+constexpr auto la = [](int a) { return ce() ? a + 90 : -90; };
+constexpr auto lg = []<class T>(T a, int b = 3) { return ce() ? int(sizeof(T)) + b + int(a) : -91; };
+constexpr auto ld = [](int a, int b = 3) { return ce() ? b + int(a) : -91; };
+template <class T> constexpr auto vt = [](T a) { return ce() ? int(a) + int(sizeof(T)) : -92; };
+namespace nv { using names::la; using names::vt; }
+struct Ba { int z = 0; constexpr int ma(int a) const { return ce() ? a : -1; }
+    template <class T> static constexpr int sa(T a) { return ce() ? int(a) : -1; }
+    static constexpr int sn(int a) { return ce() ? int(a) : -1; } };
+struct Da : Ba { using Ba::sa; using Ba::ma; using Ba::sn; static constexpr int sa(const char*) { return 1; }
+    constexpr int ma(const char*) const { return 1; } static constexpr int sn(const char*) { return 1; } };
+struct Db : Ba { using Ba::sa; using Ba::ma; };
+template <class Q> struct Ct { template <class T> static constexpr int ta(T a) { return ce() ? int(a) : -1; }
+    constexpr int tm(int a) const { return ce() ? a : -1; } };
+template <class Q> struct Dt : Ct<Q> { using Ct<Q>::ta; using Ct<Q>::tm; };
+extern const int g0 = vt<int>(5);
+extern const int g1 = nv::la(5);
+extern const int g2 = nv::vt<int>(5);
+extern const int g3 = lg.operator()<char>(5);
+extern const int g4 = lg(5);
+extern const int g5 = ld(5);
+extern const int g6 = hit<short>(Fr{8}, 5);
+extern const int g7 = Da{}.Ba::ma(5);
+extern const int g8 = Da{}.ma(5);
+extern const int g9 = Db{}.ma(5);
+extern const int g10 = Da::sa(5);
+extern const int g11 = Da::sa<char>(5);
+extern const int g12 = Db::sa<char>(5);
+extern const int g13 = Da::sn(5);
+extern const int g14 = Dt<int>::ta(5);
+extern const int g15 = Dt<int>{}.tm(5);
+extern const int g16 = Dt<int>::ta<int>(5);
+int run() { out(g0, g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16); return 0; }
+
+}
+namespace tables {
+constexpr int plain(int a) { return ce() ? a + 500 : -21; } constexpr auto au(int a) { return ce() ? a * 7 : -17; }
+struct V0 { int v = 3; constexpr virtual int vf(int a) const { return ce() ? a + v : -1; }
+    static constexpr auto sl = [](int a, int b = 2) { return ce() ? a * b : -2; }; };
+struct V1 : V0 { constexpr int vf(int a) const override { return ce() ? V0::vf(a) * 2 : -3; } };
+constexpr V1 v1; constexpr V0 v0;
+namespace op { struct S { int v; }; template <class T> constexpr int operator*(S a,
+    T b) { return ce() ? a.v * int(b) + int(sizeof(T)) : -6; }
+    inline namespace lit { template <char... C> constexpr int operator""_n() { return ce() ? int(sizeof...(C)) : -9; } } }
+using namespace op::lit;
+struct Cd { constexpr int im(int a) const { return ce() ? a * 3 : -10; } };
+constexpr int (*tab[])(int) = {plain, &au}; constexpr int (V0::*mp)(int) const = &V0::vf; constexpr int (Cd::*mq)(int) const = &Cd::im;
+template <auto M> constexpr int cm(int a) { return (Cd{}.*M)(a); } 
+constexpr int cur(int a) { auto f = [=](auto b) { return [=](auto c) { return ce() ? a + b * c : -19; }; }; return f(2)(3); }
+constexpr int cu2(int a) { auto f = [=](int b) { return [=](int c) { return ce() ? a + b * c : -19; }; }; return f(2)(3); }
+constexpr int cu3(int a) { auto f = [=](auto b) { return ce() ? a + b : -19; }; return f(2); }
+constexpr int cu4(int a) { auto f = [=](auto b) { return [=](int c) { return ce() ? a + b * c : -19; }; }; return f(2)(3); }
+constexpr int cu5(int a) { auto f = [=](auto b) { return [b](int c) { return ce() ? b * c : -19; }; }; return f(2)(3); }
+constexpr int cu6(int a) { auto f = [=](auto b) { return [=](int c) { return ce() ? b * c : -19; }; }; return f(2)(3); }
+extern const int g0 = tab[1](5);
+extern const int g1 = (*tab[1])(5);
+extern const int g2 = v1.sl(5);
+extern const int g3 = cm<&Cd::im>(5);
+extern const int g4 = cur(5);
+extern const int g6 = (v1.*mp)(5);
+extern const int g7 = (Cd{}.*mq)(5);
+extern const int g8 = decltype(v1)::sl(5);
+extern const int g9 = op::operator*<char>(op::S{5}, 5);
+extern const int g10 = op::operator*(op::S{5}, 5);
+extern const int g12 = (&v1->*mp)(5);
+extern const int g13 = tab[0](5);
+extern const int g14 = op::S{3} * 'c';
+extern const int g15 = cu2(5);
+extern const int g16 = cu3(5);
+extern const int g17 = cu4(5);
+extern const int g18 = cu5(5);
+extern const int g19 = cu6(5);
+int run() { out(g0, g1, g2, g3, g4, g6, g7, g8, g9, g10, g12, g13, g14, g15, g16, g17, g18, g19); return 0; }
+
+}
+namespace lambdas {
+struct Cv { int v; constexpr operator int() const { return ce() ? v : -30; }
+    constexpr int operator%(int a) const { return ce() ? v * 10 + a : -32; }
+    constexpr int operator[](int a) const { return ce() ? v * a : -33; } };
+constexpr Cv ca[2] = {{1}, {2}}; template <class T> struct Tc { static constexpr T t{3}; }; template <class T> constexpr T vv{4};
+    constexpr auto au(int a) { return ce() ? a * 7 : -17; }
+constexpr auto adder(int k) { return [k](int x) { return ce() ? k + x : -39; }; } constexpr auto add5 = adder(5);
+    constexpr auto comp = [](auto f, auto g) { return [=](auto... x) { return ce() ? f(g(x...)) : -38; }; };
+    constexpr auto la = [](int a) { return ce() ? a + 90 : -90; };
+struct Ho { decltype(adder(1)) f; int k; }; constexpr Ho ho = {adder(7), 1};
+extern const int g0 = ca[1] % 9;
+extern const int g1 = Tc<Cv>::t % 6;
+extern const int g2 = vv<Cv>[7];
+extern const int g3 = add5(5);
+extern const int g4 = comp(la, au)(5);
+extern const int g5 = comp(la, la)(5);
+int run() { out(g0, g1, g2, g3, g4, g5); return 0; }
+
+}
+namespace nested {
+constexpr int au(int a) { return ce() ? a * 7 : -17; } constexpr auto la = [](int a) { return ce() ? a + 90 : -90; };
+constexpr auto c1 = [](auto f) { return [=](int x) { return ce() ? f(x) : -38; }; };
+constexpr auto c2 = [](auto f) { return [=](auto x) { return ce() ? f(x) : -38; }; };
+constexpr auto c3 = [](auto f) { return [=](auto... x) { return ce() ? f(x...) : -38; }; };
+template <class F> constexpr auto c4(F f) { return [=](auto x) { return ce() ? f(x) : -38; }; };
+extern const int g0 = c1(la)(5);
+extern const int g1 = c1(au)(5);
+extern const int g2 = c2(la)(5);
+extern const int g3 = c2(au)(5);
+extern const int g4 = c3(la)(5);
+extern const int g5 = c3(au)(5);
+extern const int g6 = c4(la)(5);
+extern const int g7 = c4(au)(5);
+constexpr auto c5 = [](auto f) { return [=](auto x) { return [=](auto y) { return ce() ? f(x) + int(sizeof(f)) * 1000 + int(sizeof(x)) * 100 + y : -38; }; }; };
+extern const int g8 = c5(la)(5)(1);
+extern const int g9 = c5(au)(5)(1);
+extern const int g10 = c5(au)('c')(1);
+int run() { out(g0, g1, g2, g3, g4, g5, g6, g7, g8, g9, g10); return 0; }
+
+}
+namespace literals {
+constexpr int operator""_k(unsigned long long a) { return ce() ? int(a) : -8; }
+constexpr int operator""_f(long double a) { return ce() ? int(a) : -8; }
+constexpr int operator""_s(const char* p, decltype(sizeof 0) n) { return ce() ? int(n) : -8; }
+constexpr int operator""_c(char p) { return ce() ? int(p) : -8; }
+template <char... C> constexpr int operator""_n() { return ce() ? int(sizeof...(C)) : -9; }
+constexpr int n1 = 5_k; constexpr int n2 = 123_n; constexpr int n3 = "abc"_s; constexpr int n4 = 'a'_c; constexpr int n5 = 2.5_f;
+    const int n6 = 6_k; int n7 = 7_k; static_assert(5_k == 5);
+struct S { static constexpr int v = 5_k; static constexpr int w = 1234_n; int m = 3_k; constexpr S() {} }; constexpr S s;
+template <class T> int tt() { constexpr int a = 7_k; constexpr int b = 77_n; return a * b; }
+int run() { constexpr int a = 8_k; static const int b = 9_k; const int c = 1_n; constexpr int d = "abc"_s + 'c'_c;
+    static constexpr int f = 3.5_f; constexpr int g = 1 + 8_k; constexpr int h = (8_k);
+ out(n1, n2, n3, n4, n5, n6, n7);  out(S::v, S::w, s.m, tt<int>());  out(a, b, c, d, f, g, h); return 0; }
+
+}
+int run() {
+  in(names::run()); in(tables::run()); in(lambdas::run()); in(nested::run()); in(literals::run());
+  return static_cast<int>(h % 100003);
+}

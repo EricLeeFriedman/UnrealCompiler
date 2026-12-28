@@ -1050,6 +1050,11 @@ static const char* wrong_number(Str text) {
         eight = eight || text.data[i] == '8' || text.data[i] == '9';
         if (base == 2 && text.data[i] >= '2' && text.data[i] <= '9') return "invalid digit in a binary number";
     }
+    if (base != 10) {
+        bool digit = false;
+        for (u64 k = 2; k < i; ++k) digit = digit || is_digit_of(text.data[k], base);
+        if (!digit) return "a number has no digits after its prefix";
+    }
     const char exponent = base == 16 ? 'p' : 'e';
     if (base != 2 && i < text.len && (text.data[i] | 0x20) == exponent) {
         u64 at = i + 1;
@@ -1057,6 +1062,19 @@ static const char* wrong_number(Str text) {
         if (at >= text.len || !is_digit_of(text.data[at], 10)) return "an exponent has no digits";
         floating = true;
         for (i = at; i < text.len && (is_digit_of(text.data[i], 10) || text.data[i] == '\''); ++i) {}
+    }
+    if (base == 16) {
+        // ("0x1.0" has no exponent, "0x.p0" no digit.)
+        bool point = false;
+        bool exponent_written = false;
+        u64 digits = 0;
+        for (u64 k = 2; k < i && !exponent_written; ++k) {
+            exponent_written = (text.data[k] | 0x20) == 'p';
+            point = point || text.data[k] == '.';
+            digits += is_digit_of(text.data[k], 16) ? 1 : 0;
+        }
+        if (digits == 0) return "a hexadecimal number needs a digit";
+        if (point && !exponent_written) return "a hexadecimal floating number needs an exponent";
     }
     if (base == 10 && !floating && eight && text.data[0] == '0') return "a number that starts with 0 is octal, which has no digit 8 or 9";
     if (i >= text.len || text.data[i] == '_') return nullptr;
@@ -1079,6 +1097,113 @@ static const char* wrong_number(Str text) {
     return "invalid suffix on a number";
 }
 
+// The value of a digit of any radix, 99 for no digit.
+static u32 literal_digit(char c) {
+    if (c >= '0' && c <= '9') return static_cast<u32>(c - '0');
+    if (c >= 'a' && c <= 'f') return static_cast<u32>(c - 'a' + 10);
+    if (c >= 'A' && c <= 'F') return static_cast<u32>(c - 'A' + 10);
+    return 99;
+}
+
+// What is wrong inside the quotes of a character or string literal of `bits` to the unit, or nullptr. `*units` counts what it holds,
+// and `*wide` is set if one of them takes more than a unit of a narrow literal.
+static const char* quoted_error(const char* text, u64 length, u32 bits, u64* units, bool* wide, bool* astral) {
+    const u64 limit = bits >= 32 ? 0xffffffffull : (1ull << bits) - 1;
+    u64 n = 0;
+    u64 i = 0;
+    while (i < length) {
+        const u8 c = static_cast<u8>(text[i]);
+        ++n;
+        if (c != '\\' || i + 1 >= length) {
+            ++i;
+            if (c >= 0xc0 && i < length && (static_cast<u8>(text[i]) & 0xc0) == 0x80) {
+                *wide = true;
+                *astral = *astral || c >= 0xf0;
+                while (i < length && (static_cast<u8>(text[i]) & 0xc0) == 0x80) ++i;
+            }
+            continue;
+        }
+        const char e = text[i + 1];
+        i += 2;
+        u32 radix = e == 'x' || e == 'u' || e == 'U' ? 16 : 8;
+        const bool braced = i < length && text[i] == '{' && (e == 'x' || e == 'u' || e == 'o');
+        u64 digits = e == 'u' ? 4 : e == 'U' ? 8 : e == 'x' ? length : 3;
+        if (braced) {
+            ++i;
+            digits = length;
+            if (e == 'o') radix = 8;
+        } else if (e >= '0' && e <= '7') {
+            --i;
+        } else if (e != 'x' && e != 'u' && e != 'U') {
+            continue;
+        }
+        u64 value = 0;
+        u64 read = 0;
+        for (; i < length && read < digits && literal_digit(text[i]) < radix; ++i, ++read) {
+            if (value <= 0xffffffffull) value = value * radix + literal_digit(text[i]);
+        }
+        if (braced) {
+            if (i >= length || text[i] != '}') return "an escape written with braces has no '}', or something that is no digit";
+            ++i;
+            if (read == 0) return "an escape written with braces is empty";
+        }
+        const bool universal = e == 'u' || e == 'U';
+        if (universal) {
+            if (!braced && read != digits) return "a universal character name is cut short";
+            if (value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return "a universal character name names no character";
+            if (value > 0x7f) *wide = true;
+            if (value > 0xffff) *astral = true;
+        } else {
+            if (read == 0) return "'\\x' has no digits after it";
+            if (value > limit) return "an escape is too large for the character type";
+        }
+    }
+    *units = n;
+    return nullptr;
+}
+
+// What is wrong with a character or string literal of `kind`, or nullptr. Its suffix is not looked at.
+static const char* literal_error(Str text, Tok kind, bool cpp) {
+    u64 first = 0;
+    while (first < text.len && text.data[first] != '"' && text.data[first] != '\'') ++first;
+    if (first >= text.len) return nullptr;
+    const char quote = text.data[first];
+    if (first != 0 && text.data[first - 1] == 'R') return nullptr;
+    u64 end = text.len;
+    while (end > first + 1 && text.data[end - 1] != quote) --end;
+    if (end <= first + 1) return nullptr;
+    const bool character = quote == '\'';
+    const u32 bits = kind == Tok::WideCharConstant || kind == Tok::WideStringLiteral || kind == Tok::Utf16CharConstant || kind == Tok::Utf16StringLiteral ? 16
+                     : kind == Tok::Utf32CharConstant || kind == Tok::Utf32StringLiteral                                                          ? 32
+                                                                                                                                                  : 8;
+    u64 units = 0;
+    bool wide = false;
+    bool astral = false;  // a character past the first 65536, which takes two units of 16 bits
+    const char* wrong = quoted_error(text.data + first + 1, end - first - 2, bits, &units, &wide, &astral);
+    if (wrong != nullptr || !character) return wrong;
+    if (cpp && units > 1 && (kind != Tok::CharConstant)) return "a character literal with a prefix holds one character";
+    if (wide && units == 1 && bits == 8 && cpp) return "the character does not fit in a narrow character literal";
+    if (astral && units == 1 && bits == 16 && cpp) return "the character takes two units and does not fit in one character literal";
+    return nullptr;
+}
+
+// The kind of the string literal at the current token with those it is joined to: 'u"a" "b"' is all UTF-16.
+static Tok joined_kind(const Parser* p) {
+    for (u32 t = p->pos; t < p->toks.count && is_string_literal(p->toks.data[t].kind); ++t) {
+        if (p->toks.data[t].kind != Tok::StringLiteral) return p->toks.data[t].kind;
+    }
+    return Tok::StringLiteral;
+}
+
+// Reports a literal at the current token, of `kind`, that clang cannot read.
+static bool check_literal(Parser* p, Tok kind) {
+    if (p->tentative != 0) return true;
+    const PpToken& t = cur(p);
+    const Str text = pp_spelling(p->pp, &p->arena, t);
+    const char* wrong = literal_error(text, kind, !p->lang_c);  // (numbers: wrong_number)
+    return wrong == nullptr || fail(p, wrong);
+}
+
 bool parse_primary(Parser* p) {
     const PpToken& t = cur(p);
     switch (t.kind) {
@@ -1095,6 +1220,7 @@ bool parse_primary(Parser* p) {
         case Tok::Utf8CharConstant:
         case Tok::Utf16CharConstant:
         case Tok::Utf32CharConstant:
+            if (!check_literal(p, tk(p))) return false;
             p->node = node_new(p, NodeKind::Char, p->pos);
             bump(p);
             return true;
@@ -1108,6 +1234,7 @@ bool parse_primary(Parser* p) {
             Tok prefixed = Tok::StringLiteral;  // the kind of the first literal with a prefix
             u32 length = 0;
             while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) {
+                if (is_string_literal(tk(p)) && !check_literal(p, prefixed != Tok::StringLiteral ? prefixed : joined_kind(p))) return false;
                 length += cur(p).length;
                 if (is_string_literal(tk(p)) && tk(p) != Tok::StringLiteral) {
                     if (prefixed != Tok::StringLiteral && prefixed != tk(p) && p->tentative == 0) fail(p, "adjacent string literals have different prefixes");

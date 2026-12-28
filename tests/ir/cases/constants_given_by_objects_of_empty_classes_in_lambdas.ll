@@ -7,17 +7,9 @@ define dso_local i32 @"?ax1@@YAHXZ"() {
 L0:
   %v19 = alloca [1 x i8], align 1
   %v20 = alloca i32, align 4
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v19)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v20, align 4
-  %t2 = load i32, ptr %v20, align 4
-  ret i32 %t2
+  store i32 5, ptr %v20, align 4
+  %t0 = load i32, ptr %v20, align 4
+  ret i32 %t0
 }
 
 define dso_local i32 @"?ax2@@YAHXZ"() {
@@ -39,17 +31,9 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %v26 = alloca [1 x i8], align 1
   %v27 = alloca i32, align 4
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v26)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v27, align 4
-  %t2 = call i32 @"lambda.0"(ptr %m0)
-  ret i32 %t2
+  store i32 5, ptr %v27, align 4
+  %t0 = call i32 @"lambda.0"(ptr %m0)
+  ret i32 %t0
 }
 
 define internal i32 @"lambda.1"(ptr %closure) {
@@ -62,17 +46,9 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %v29 = alloca [1 x i8], align 1
   %v30 = alloca i32, align 4
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v29)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v30, align 4
-  %t2 = call i32 @"lambda.1"(ptr %m0)
-  ret i32 %t2
+  store i32 5, ptr %v30, align 4
+  %t0 = call i32 @"lambda.1"(ptr %m0)
+  ret i32 %t0
 }
 
 define internal i32 @"lambda.2"(ptr %closure) {
@@ -142,11 +118,9 @@ define dso_local i32 @"?bx5@@YAHXZ"() {
 L0:
   %v67 = alloca [1 x i8], align 1
   %v68 = alloca i32, align 4
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v67)
-  %t1 = zext i1 %t0 to i32
-  store i32 %t1, ptr %v68, align 4
-  %t2 = call i32 @"?f@L@?1??bx5@@YAHXZ@SAHXZ"()
-  ret i32 %t2
+  store i32 1, ptr %v68, align 4
+  %t0 = call i32 @"?f@L@?1??bx5@@YAHXZ@SAHXZ"()
+  ret i32 %t0
 }
 
 define internal i32 @"lambda.7"(ptr %closure, i32 %a0) {
@@ -232,15 +206,7 @@ L0:
   %v87 = alloca [1 x i8], align 1
   %v88 = alloca i32, align 4
   store i8 %a0, ptr %v87, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v87)
-  br i1 %t0, label %L1, label %L2
-L1:
-  br label %L3
-L2:
-  br label %L3
-L3:
-  %t1 = phi i32 [ 5, %L1 ], [ 6, %L2 ]
-  store i32 %t1, ptr %v88, align 4
+  store i32 5, ptr %v88, align 4
   ret i32 1
 }
 
@@ -323,12 +289,10 @@ L0:
   %v97 = alloca [1 x i8], align 1
   %v98 = alloca i32, align 4
   store i8 %a0, ptr %v97, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v97)
-  %t1 = zext i1 %t0 to i32
-  store i32 %t1, ptr %v98, align 4
+  store i32 1, ptr %v98, align 4
   store ptr %v98, ptr %m0, align 8
-  %t2 = call i32 @"lambda.26"(ptr %m0, i32 1)
-  ret i32 %t2
+  %t0 = call i32 @"lambda.26"(ptr %m0, i32 1)
+  ret i32 %t0
 }
 
 define dso_local i32 @"?cx8@@YAHXZ"() {
@@ -360,14 +324,12 @@ L0:
   %v102 = alloca i32, align 4
   %v103 = alloca i32, align 4
   store i8 %a0, ptr %v101, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v101)
-  %t1 = zext i1 %t0 to i32
-  store i32 %t1, ptr %v102, align 4
-  %t2 = load i32, ptr %v102, align 4
-  %t3 = add nsw i32 %t2, 1
-  store i32 %t3, ptr %v103, align 4
-  %t4 = call i32 @"lambda.30"(ptr %m0, i32 1)
-  ret i32 %t4
+  store i32 1, ptr %v102, align 4
+  %t0 = load i32, ptr %v102, align 4
+  %t1 = add nsw i32 %t0, 1
+  store i32 %t1, ptr %v103, align 4
+  %t2 = call i32 @"lambda.30"(ptr %m0, i32 1)
+  ret i32 %t2
 }
 
 define dso_local i32 @"?cx9@@YAHXZ"() {
@@ -385,15 +347,6 @@ L0:
   %t0 = load i32, ptr @"?answers@@3IA", align 4
   ret i32 %t0
 }
-
-define linkonce_odr dso_local zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  ret i1 true
-}
-
-$"??B?$IC@$00@@QEBA_NXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?f@L@?1??bx5@@YAHXZ@SAHXZ"() comdat {
 L0:
@@ -498,11 +451,9 @@ L0:
   %v49 = alloca [1 x i8], align 1
   %v52 = alloca i32, align 4
   store i8 %a0, ptr %v49, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v49)
-  %t1 = zext i1 %t0 to i32
-  store i32 %t1, ptr %v52, align 4
-  %t2 = call i32 @"lambda.32"(ptr %m0)
-  ret i32 %t2
+  store i32 1, ptr %v52, align 4
+  %t0 = call i32 @"lambda.32"(ptr %m0)
+  ret i32 %t0
 }
 
 $"??$bx2@U?$IC@$00@@@@YAHU?$IC@$00@@@Z" = comdat any
@@ -531,11 +482,9 @@ L0:
   %v59 = alloca [1 x i8], align 1
   %v62 = alloca i32, align 4
   store i8 %a0, ptr %v59, align 1
-  %t0 = call zeroext i1 @"??B?$IC@$00@@QEBA_NXZ"(ptr %v59)
-  %t1 = zext i1 %t0 to i32
-  store i32 %t1, ptr %v62, align 4
-  %t2 = call i32 @"?f@L@?1???$bx4@U?$IC@$00@@@@YAHU?$IC@$00@@@Z@SAHXZ"()
-  ret i32 %t2
+  store i32 1, ptr %v62, align 4
+  %t0 = call i32 @"?f@L@?1???$bx4@U?$IC@$00@@@@YAHU?$IC@$00@@@Z@SAHXZ"()
+  ret i32 %t0
 }
 
 $"??$bx4@U?$IC@$00@@@@YAHU?$IC@$00@@@Z" = comdat any

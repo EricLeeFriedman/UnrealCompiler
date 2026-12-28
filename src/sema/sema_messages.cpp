@@ -468,6 +468,8 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::LiteralChanged: return str_lit("literal-conversion");
         case DiagCode::ConstantNotExact: return str_lit("implicit-const-int-float-conversion");
         case DiagCode::LogicalOfConstant: return str_lit("constant-logical-operand");
+        case DiagCode::MainReturnType: return str_lit("main-return-type");
+        case DiagCode::WritableString: return str_lit("writable-strings");
         case DiagCode::MissingFieldInitializer: return str_lit("missing-field-initializers");
         case DiagCode::MissingDesignatedInitializer: return str_lit("missing-designated-field-initializers");
         case DiagCode::MissingBraces: return str_lit("missing-braces");

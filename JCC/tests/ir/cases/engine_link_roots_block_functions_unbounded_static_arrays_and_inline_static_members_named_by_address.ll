@@ -41,5 +41,5 @@ $"?Q@Ser@@2UCfg@@B" = comdat any
 
 $"?All@Ser@@2PAPEBUCfg@@A" = comdat any
 
-@"?All@Ser@@2PAPEBUCfg@@A" = linkonce_odr dso_local global <{ ptr, [8 x i8] }> <{ ptr @"?Q@Ser@@2UCfg@@B", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, comdat, align 8
+@"?All@Ser@@2PAPEBUCfg@@A" = linkonce_odr dso_local global <{ ptr, [8 x i8] }> <{ ptr @"?Q@Ser@@2UCfg@@B", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, comdat, align 16
 

@@ -80,9 +80,9 @@ $"?Nums@Statics@@2QBHB" = comdat any
 
 $"?Args@Statics@@2QBUArg@@B" = comdat any
 
-@"?Args@Statics@@2QBUArg@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.2, [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @.str.3, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, comdat, align 8
+@"?Args@Statics@@2QBUArg@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.2, [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @.str.3, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, comdat, align 16
 
 $"?Funcs@Statics@@2QBUFunc@@B" = comdat any
 
-@"?Funcs@Statics@@2QBUFunc@@B" = linkonce_odr dso_local constant <{ ptr, ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.0, ptr @"?Nums@Statics@@2QBHB", [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"?Args@Statics@@2QBUArg@@B", [8 x i8] c"\03\00\00\00\00\00\00\00" }>, comdat, align 8
+@"?Funcs@Statics@@2QBUFunc@@B" = linkonce_odr dso_local constant <{ ptr, ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.0, ptr @"?Nums@Statics@@2QBHB", [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"?Args@Statics@@2QBUArg@@B", [8 x i8] c"\03\00\00\00\00\00\00\00" }>, comdat, align 16
 

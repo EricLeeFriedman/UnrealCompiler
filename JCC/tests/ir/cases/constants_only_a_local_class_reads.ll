@@ -324,7 +324,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 $"?Each@?1???$sized@H@@YAHXZ@4QBHB" = comdat any
 
-@"?Each@?1???$sized@H@@YAHXZ@4QBHB" = linkonce_odr dso_local constant [16 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00", comdat, align 4
+@"?Each@?1???$sized@H@@YAHXZ@4QBHB" = linkonce_odr dso_local constant [16 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00", comdat, align 16
 
 $"?Bytes@?1???$sized@H@@YAHXZ@4HB" = comdat any
 

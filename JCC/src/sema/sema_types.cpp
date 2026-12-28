@@ -858,6 +858,50 @@ void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u3
     s->error_count += severity == DiagSeverity::Error;
 }
 
+static bool is_word_byte(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
+
+// The length of the "struct ", "class ", "union " or "enum " that `text` starts with, or 0.
+static u64 tag_word(Str text) {
+    static const char* const kWords[] = {"struct ", "class ", "union ", "enum "};
+    for (const char* word : kWords) {
+        const Str tag = str_from_cstr(word);
+        if (text.len >= tag.len && memcmp(text.data, tag.data, tag.len) == 0) return tag.len;
+    }
+    return 0;
+}
+
+void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType second) {
+    if (s->report_muted != 0 || s->warnings_only != 0) return;
+    char text[512];  // plain-data-ok: filled up to `length`
+    u32 length = 0;
+    const auto add = [&](Str part) {
+        for (u64 i = 0; i < part.len && length < sizeof(text); ++i) text[length++] = part.data[i];
+    };
+    const QualType types[] = {first, second};
+    for (u32 i = 0; i < 2; ++i) {
+        if (types[i] == 0) continue;
+        const u64 start = arena_pos(&s->arena);
+        sema_print_type(s, types[i], &s->arena);
+        char* made = reinterpret_cast<char*>(s->arena.base) + start;
+        Str name = {made, 0};
+        // ("struct A" is told as "A".)
+        const Str left = {made, arena_pos(&s->arena) - start};
+        for (u64 at = 0; at < left.len;) {
+            const bool word_starts = at == 0 || !is_word_byte(left.data[at - 1]);
+            const u64 tag = word_starts ? tag_word(Str{left.data + at, left.len - at}) : 0;
+            at += tag;
+            if (tag == 0) made[name.len++] = made[at++];
+        }
+        // (Of a very long name the start.)
+        const u64 shown = name.len < 200 ? name.len : 200;
+        if (length != 0) add(code == DiagCode::InvalidOperands ? str_lit(" and ") : str_lit(" to "));
+        add(str_lit("'"));
+        add({name.data, shown});
+        add(shown < name.len ? str_lit("...'") : str_lit("'"));
+    }
+    sema_report_more(s, tok, DiagSeverity::Error, code, 0, Str{text, length});
+}
+
 void instance_too_deep(Sema* s, u32 decl) {
     if (s->instances_too_deep) return;
     // (An error in code that is only judged too, as in clang: what it would be is not known.)
@@ -1133,6 +1177,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::CastNotAllowed: return "this cast is not allowed between these types";
         case DiagCode::UndeclaredIdentifier: return "a name that is not declared";
         case DiagCode::UnknownTypeName: return "a type name that is not declared";
+        case DiagCode::CMemberFunction: return "C has no member functions";
+        case DiagCode::CArrayOfFunctions: return "there is no array of functions";
+        case DiagCode::CBlockExternInitialized: return "a block's \"extern\" declaration cannot have a value";
+        case DiagCode::CNotStaticAfterStatic: return "an object declared \"static\" is declared again without it";
         case DiagCode::NoLiteralOperator: return "no literal operator with this suffix can take this literal";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
@@ -1372,6 +1420,11 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UsingRepeated: return "the same using-declaration is written twice in a class";
         case DiagCode::PartialParameterUnused: return "a partial specialization's parameter that its arguments do not use can never be deduced";
         case DiagCode::FunctionPartialSpecialization: return "a function template cannot be partially specialized";
+        case DiagCode::DestructorTemplate: return "a destructor cannot be a template";
+        case DiagCode::PartialSpecializesNothing: return "this partial specialization takes the template's own arguments, and specializes nothing";
+        case DiagCode::RequiresClauseDiffers: return "the requires clause differs from that of an earlier declaration of the template";
+        case DiagCode::UsingNotAType: return "'typename' is written for a member that is no type";
+        case DiagCode::StaticInAnonymousUnion: return "an anonymous union cannot have a static data member";
         case DiagCode::InstantiationUndefined: return "an explicit instantiation of a template that is not defined";
         case DiagCode::MemberWithoutTemplateArguments: return "a member of a class template is defined with the template's parameters, \"A<T>::\"";
         case DiagCode::MemberHeadDiffers: return "the template parameters do not match the class template's";
@@ -1419,6 +1472,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PartialSpecializationFriend: return "a partial specialization cannot be a friend";
         case DiagCode::FriendTypeElaborated: return "a friend that is a type of a template needs \"class\", \"struct\" or \"union\"";
         case DiagCode::ConversionReturnType: return "a conversion function cannot write part of a return type after \"operator auto\"";
+        case DiagCode::IncompleteTypeid: return "\"typeid\" of a class that is only declared";
         case DiagCode::IncompleteTrait: return "a type trait asks about a class that is only declared";
         case DiagCode::ClassDefinedInType: return "a class cannot be defined in a parameter or a result type (is a ';' missing after it?)";
         case DiagCode::EnumDefinedInType: return "an enumeration cannot be defined in a parameter or a result type";
@@ -1451,7 +1505,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FallthroughOutsideSwitch: return "'fallthrough' is only allowed inside a switch";
         case DiagCode::FallthroughOnDeclaration: return "'fallthrough' is written on an empty statement, not on a declaration";
         case DiagCode::AttributeBeforeFriend: return "an attribute list cannot stand before 'friend' unless the friend is defined";
-        case DiagCode::AlignasCannotBeWritten: return "'alignas' cannot be written on an enumeration, a parameter, a handler's variable or a bit-field";
+        case DiagCode::AlignasCannotBeWritten: return "'alignas' cannot be written on an enumeration, a typedef, a function, a parameter, a handler's variable or a bit-field";
         case DiagCode::FallthroughNotBeforeCase: return "'fallthrough' must come right before a case or default label";
         case DiagCode::AlignasTooSmall: return "'alignas' asks for less alignment than the type has";
         case DiagCode::DllImportDefinition: return "a 'dllimport' static data member cannot be defined here";
@@ -1592,6 +1646,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->no_conversions.init(&s->arena, 1 << 8);
     s->closure_results.init(&s->arena, 1 << 8);
     s->closure_sizes.init(&s->arena, 1 << 6);
+    s->closure_layouts.init(&s->arena, 1 << 6);
     s->plain_classes.init(&s->arena, 1 << 8);
     s->vtables_kept.init(&s->arena, 1 << 8);
     s->vtables_kept_list.init(&s->arena);

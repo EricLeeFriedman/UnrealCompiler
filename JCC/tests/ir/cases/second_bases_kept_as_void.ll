@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?known@@3UD@@B" = internal constant [16 x i8] c"\01\00\00\00\03\00\00\00\04\00\00\00\06\00\00\00", align 4
 
-@"?row@@3QBUD@@B" = internal constant [48 x i8] c"\01\00\00\00\03\00\00\00\04\00\00\00\06\00\00\00\01\00\00\00\03\00\00\00\04\00\00\00\06\00\00\00\01\00\00\00\03\00\00\00\04\00\00\00\06\00\00\00", align 4
+@"?row@@3QBUD@@B" = internal constant [48 x i8] c"\01\00\00\00\03\00\00\00\04\00\00\00\06\00\00\00\01\00\00\00\03\00\00\00\04\00\00\00\06\00\00\00\01\00\00\00\03\00\00\00\04\00\00\00\06\00\00\00", align 16
 
 @"?from_const@@3PEBXEB" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?known@@3UD@@B", i64 4) }>, align 8
 
@@ -21,7 +21,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?same@@3USame@@A" = dso_local global [1 x i8] c"\01", align 1
 
-@"?table@@3PAPEBXA" = dso_local global <{ ptr, ptr }> <{ ptr getelementptr (i8, ptr @"?g@@3UD@@A", i64 4), ptr getelementptr (i8, ptr @"?known@@3UD@@B", i64 4) }>, align 8
+@"?table@@3PAPEBXA" = dso_local global <{ ptr, ptr }> <{ ptr getelementptr (i8, ptr @"?g@@3UD@@A", i64 4), ptr getelementptr (i8, ptr @"?known@@3UD@@B", i64 4) }>, align 16
 
 @"?of_array@@3UVoid@@A" = dso_local global <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @"?known@@3UD@@B", i64 4) }>, align 8
 

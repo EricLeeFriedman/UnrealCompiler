@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?Log@@3PAHA" = internal global [64 x i32] zeroinitializer, align 4
+@"?Log@@3PAHA" = internal global [64 x i32] zeroinitializer, align 16
 
 @"?N@@3HA" = internal global i32 0, align 4
 
@@ -35,7 +35,7 @@ $"?Chosen@@3HA" = comdat any
 
 @"?Chosen@@3HA" = weak_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
-@"?Table@@3QBHB" = internal constant [4 x i32] [i32 10, i32 20, i32 30, i32 40], align 4
+@"?Table@@3QBHB" = internal constant [4 x i32] [i32 10, i32 20, i32 30, i32 40], align 16
 
 @"?Pointers@@3UAgg@@A" = dso_local global <{ [8 x i8], ptr, ptr }> <{ [8 x i8] c"\01\00\00\00\00\00\00\00", ptr getelementptr (i8, ptr @"?Table@@3QBHB", i64 4), ptr getelementptr (i8, ptr @"?Table@@3QBHB", i64 8) }>, align 8
 

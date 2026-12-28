@@ -358,8 +358,16 @@ bool parse_function_body(Parser* p) {
             u32 init = node_new(p, NodeKind::MemInit, p->pos);
             NameInfo n = {};
             if (at_kw(p, Kw::decltype_)) {
+                // (The operand kept, as a base's in "struct S : decltype(x)" is.)
+                const u32 decltype_tok = p->pos;
                 bump(p);
-                if (!at(p, Tok::LParen) || !skip_balanced(p)) return fail(p, "expected '(' after decltype");
+                if (!expect(p, Tok::LParen, "expected '(' after decltype")) return false;
+                const u32 saved = nest_begin(p);
+                const bool ok = parse_expression(p);
+                if (ok && p->tentative == 0 && p->node != 0) p->decltypes.put(decltype_tok, p->node);
+                nest_end(p, saved);
+                if (!ok || !expect(p, Tok::RParen, "expected ')' after decltype's operand")) return false;
+                if (eat(p, Tok::ColonColon) && !parse_name(p, &n, kNameAfterDependent | kNameWantType)) return false;
             } else {
                 eat_kw(p, Kw::typename_);
                 if (!parse_name(p, &n, kNameWantType)) return false;

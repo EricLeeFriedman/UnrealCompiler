@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?tab@n2@@3UTab@1@B" = internal constant [20 x i8] c"0a1b2c3d4e5f6g7h8i9j", align 1
 
-@"?tt@n2@@3QBUTab@1@B" = internal constant [40 x i8] c"0a1b2c3d4e5f6g7h8i9j0a1b2c3d4e5f6g7h8i9j", align 1
+@"?tt@n2@@3QBUTab@1@B" = internal constant [40 x i8] c"0a1b2c3d4e5f6g7h8i9j0a1b2c3d4e5f6g7h8i9j", align 16
 
 @"?tab@n5@@3UTab@1@B" = internal constant [20 x i8] c"0a1b2c3d4e5f6g7h8i9j", align 1
 

@@ -61,7 +61,7 @@ L0:
 
 @"?r@n7@@3AEBHEB" = dso_local constant ptr @"?x@n7@@3HB", align 8
 
-@"?t@n8@@3QBUT@1@B" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"?a@n8@@3QEBDEB", [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @"?b@n8@@3QEBDEB", [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 8
+@"?t@n8@@3QBUT@1@B" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"?a@n8@@3QEBDEB", [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @"?b@n8@@3QEBDEB", [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 16
 
 @"?w@B@n9@@2QEBDEB" = dso_local constant <{ ptr }> <{ ptr @.str.4 }>, align 8
 
@@ -69,7 +69,7 @@ L0:
 
 @"?t@v1@A@n11@@3QEBDEB" = dso_local constant <{ ptr }> <{ ptr @.str.5 }>, align 8
 
-@"?all@A@n11@@3PAPEBQEBDA" = dso_local global [2 x ptr] [ptr @"?s@?A0x74C3D617@A@n11@@3QEBDEB", ptr @"?t@v1@A@n11@@3QEBDEB"], align 8
+@"?all@A@n11@@3PAPEBQEBDA" = dso_local global [2 x ptr] [ptr @"?s@?A0x74C3D617@A@n11@@3QEBDEB", ptr @"?t@v1@A@n11@@3QEBDEB"], align 16
 
 @"?pm@n12@@3PEBQEQS@1@HEB" = dso_local global <{ ptr }> <{ ptr @"?m@n12@@3QEQS@1@HEQ21@" }>, align 8
 
@@ -89,7 +89,7 @@ L0:
 
 @"?pv@n14@@3PEDHED" = dso_local global <{ ptr }> <{ ptr @"?v@n14@@3HD" }>, align 8
 
-@"?n@n15@@3QBQEBDB" = internal constant <{ ptr, ptr, ptr }> <{ ptr @.str.7, ptr @.str.8, ptr @.str.9 }>, align 8
+@"?n@n15@@3QBQEBDB" = internal constant <{ ptr, ptr, ptr }> <{ ptr @.str.7, ptr @.str.8, ptr @.str.9 }>, align 16
 
 @"?e@n15@@3QEBQEBDEB" = internal constant <{ ptr }> <{ ptr getelementptr (i8, ptr @"?n@n15@@3QBQEBDB", i64 24) }>, align 8
 

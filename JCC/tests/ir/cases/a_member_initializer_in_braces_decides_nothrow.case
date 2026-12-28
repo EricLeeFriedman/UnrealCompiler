@@ -1,0 +1,44 @@
+// Whether a default constructor throws, where a default member initializer in braces names a constructor, "this" or an aggregate's lists.
+void* operator new(unsigned long long, void* at) noexcept { return at; }
+struct Owner {
+    struct Part {
+        Owner* of = nullptr;
+        Part(Owner* o) : of(o) {}
+    };
+    Part part{this};
+    Owner() = default;
+};
+struct Quiet {
+    struct Part {
+        Quiet* of = nullptr;
+        Part(Quiet* o) noexcept : of(o) {}
+    };
+    Part part{this};
+};
+struct Pair {
+    int* p[2];
+};
+struct Lists {
+    mutable Pair both{{nullptr}};
+    Pair short_form{nullptr};
+    int* own[2]{nullptr};
+    int n{4};
+};
+struct Named {
+    int a;
+    Owner::Part b;
+};
+struct Mixed {
+    Named n{1, {nullptr}};
+};
+template <class T> int made() {
+    alignas(T) unsigned char room[sizeof(T)];
+    if constexpr (__is_nothrow_constructible(T)) {
+        new (room) T();
+        return 1;
+    } else {
+        new (room) T();
+        return 2;
+    }
+}
+int run() { return made<Owner>() + made<Quiet>() * 10 + made<Lists>() * 100 + made<Mixed>() * 1000; }

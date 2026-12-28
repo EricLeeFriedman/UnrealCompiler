@@ -479,6 +479,145 @@ TEST(ir_calls_what_another_dll_exports_through_its_import) {
     fixture_end(&f);
 }
 
+TEST(ir_has_the_functions_msvc_knows_and_clang_does_not) {
+    // The division of 128 bits by 64, and AMD's MONITORX: called with no declaration of them, as RPCS3 and wolfSSL do after MSVC's own
+    // <immintrin.h>. (Not an IR case: clang has nothing to compare with.)
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "unsigned long long u(unsigned long long h, unsigned long long l, unsigned long long d, unsigned long long* r) { return _udiv128(h, l, d, r); }\n"
+                      "long long s(long long h, long long l, long long d, long long* r) { return _div128(h, l, d, r); }\n"
+                      "void wait(void* p) { _mm_monitorx(p, 0, 0); _mm_mwaitx(2, 0xf0, 1000); }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "asm sideeffect \"divq $4\", \"={ax},={dx},{dx},{ax},r,~{flags}\"") != nullptr);
+    CHECK(std::strstr(text, "asm sideeffect \"idivq $4\"") != nullptr);
+    CHECK(std::strstr(text, "asm sideeffect \".byte 0x0f, 0x01, 0xfa\", \"{ax},{cx},{dx},") != nullptr);
+    CHECK(std::strstr(text, "asm sideeffect \".byte 0x0f, 0x01, 0xfb\", \"{cx},{ax},{bx},") != nullptr);
+    CHECK(std::strstr(text, "(i32 2, i32 240, i32 1000)") != nullptr);
+    fixture_end(&f);
+}
+
+TEST(a_union_named_as_the_vector_of_the_processors_header) {
+    // "union __m128i;" where the name is a typedef of a vector already, as RPCS3's types.hpp has it for MSVC, whose own __m128i is a union: the
+    // vector still. (Not an IR case: clang refuses it.)
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "typedef long long __m128i __attribute__((__vector_size__(16), __aligned__(16)));\n"
+                      "typedef double __m128d __attribute__((__vector_size__(16), __aligned__(16)));\n"
+                      "extern \"C\" { union __m128i; struct __m128d; union __m128; }\n"
+                      "typedef float __m128 __attribute__((__vector_size__(16), __aligned__(16)));\n"
+                      "__m128i sum(__m128i a, __m128i b) { __m128i c = a + b; __m128d d = {1, 2}; __m128 e = {1}; return d[0] < e[0] ? a : c; }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "not generated") == nullptr);
+    CHECK(std::strstr(text, "add <2 x i64>") != nullptr);
+    fixture_end(&f);
+}
+
+TEST(ir_has_the_array_members_of_microsofts_vectors) {
+    // "x.m128i_u64[1]" of a vector, a union in MSVC's headers (RPCS3's aesni.cpp). (Not an IR case: clang refuses it.)
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "typedef long long __m128i __attribute__((__vector_size__(16), __aligned__(16)));\n"
+                      "typedef float __m128 __attribute__((__vector_size__(16), __aligned__(16)));\n"
+                      "static_assert(sizeof(__m128i().m128i_u16) == 16 && sizeof(__m128().m128_f32[0]) == 4);\n"
+                      "unsigned long long both(unsigned long long a, const __m128i* p) { __m128i x; x.m128i_u64[1] = a; return x.m128i_u64[1] + p->m128i_u8[3]; }\n"
+                      "__m128i give();\n"
+                      "int one() { return give().m128i_i32[1]; }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "not generated") == nullptr);
+    CHECK(std::strstr(text, "store i64 %") != nullptr);
+    fixture_end(&f);
+}
+
+TEST(ir_does_not_force_a_function_that_needs_avx_into_one_without_it) {
+    // RPCS3's cmp_rdata asks the processor, and calls a __forceinline function that tests 32 bytes at once, with no /arch: LLVM stops where that
+    // is put into a function without AVX. (Not an IR case: clang refuses the call.)
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "typedef long long wide __attribute__((__vector_size__(32), __aligned__(32)));\n"
+                      "static __forceinline bool same_wide(const wide* a, const wide* b) { wide x = *a ^ *b; return __builtin_ia32_ptestz256(x, x) != 0; }\n"
+                      "static __forceinline bool same_long(long long a, long long b) { return a == b; }\n"
+                      "bool same(bool has_avx, const wide* a, const wide* b) { return has_avx ? same_wide(a, b) : same_long((*a)[0], (*b)[0]); }\n"
+                      "static __inline__ unsigned char __attribute__((__always_inline__, __target__(\"waitpkg\"))) _tpause(unsigned c, unsigned long long n) {\n"
+                      "    return __builtin_ia32_tpause(c, (unsigned)(n >> 32), (unsigned)n); }\n"
+                      "void wait(unsigned c) { _tpause(1, c); }\n"
+                      "static __inline__ wide __attribute__((__always_inline__, __target__(\"avx2\"))) _and_wide(wide a, wide b) { return a & b; }\n"
+                      "static __inline__ void __attribute__((__always_inline__, __target__(\"avx\"))) _zero_upper() { __builtin_ia32_vzeroupper(); }\n"
+                      "void both(wide* a, const wide* b) { *a = _and_wide(*a, *b); }\n"
+                      "void leave(bool has_avx) { if (has_avx) _zero_upper(); }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "same_wide@@YA_NPEBT__m256i@@0@Z\"(ptr %a0, ptr %a1) inlinehint   \"target-features\"=") != nullptr);
+    CHECK(std::strstr(text, "same_long@@YA_N_J0@Z\"(i64 %a0, i64 %a1) alwaysinline") != nullptr);
+    CHECK(std::strstr(text, "wait@@YAXI@Z\"(i32 %a0) \"target-features\"=") != nullptr);  // (what "_tpause" needs, which goes into it)
+    // (What takes vectors of 32 bytes has the header function's sets; what may run without them only calls it.)
+    const char* both = std::strstr(text, "@\"?both@@");
+    CHECK(both != nullptr && std::strstr(both, ",+avx2\" {") != nullptr && std::strstr(both, ",+avx2\" {") < std::strchr(both, '\n'));
+    const char* leave = std::strstr(text, "leave@@YAX_N@Z\"(i1 zeroext %a0) {");
+    CHECK(leave != nullptr && std::strstr(leave, "_zero_upper@@YAXXZ\"() noinline\n") != nullptr);
+    fixture_end(&f);
+}
+
+TEST(ir_has_the_processors_functions_for_fields_fixes_and_dot_products) {
+    // GFNI, VPDP* and VFIXUPIMM*, which RPCS3's recompilers use. (Not an IR case: clang wants the target's attributes on each.)
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "typedef char b16 __attribute__((__vector_size__(16)));\ntypedef int d4 __attribute__((__vector_size__(16)));\n"
+                      "typedef int d16 __attribute__((__vector_size__(64)));\ntypedef float f4 __attribute__((__vector_size__(16)));\n"
+                      "b16 field(b16 a, b16 b) { return __builtin_ia32_vgf2p8affineqb_v16qi(a, __builtin_ia32_vgf2p8mulb_v16qi(a, b), 7); }\n"
+                      "d4 dot(d4 a, d4 b, d4 c) { return __builtin_ia32_vpdpbusd128(a, __builtin_ia32_vpdpbusd128(c, b, a), c); }\n"
+                      "d16 dots(d16 a, d16 b, d16 c) { return __builtin_ia32_vpdpwssds512(a, b, c); }\n"
+                      "f4 fix(f4 a, f4 b, d4 c, unsigned char k) { return __builtin_ia32_fixupimmps128_mask(a, b, c, 5, k); }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "not generated") == nullptr);
+    CHECK(std::strstr(text, "@llvm.x86.vgf2p8affineqb.128(<16 x i8>") != nullptr);
+    // (One of 16 bytes is a function of its own, with the set: a program may ask the processor first in the function that uses it. One of 64
+    // bytes gives the function its sets.)
+    CHECK(std::strstr(text, "define internal <16 x i8> @\"x86.vgf2p8affineqb_v16qi.7\"(<16 x i8> %a0, <16 x i8> %a1) noinline \"target-features\"=") != nullptr);
+    CHECK(std::strstr(text, "call <4 x i32> @\"x86.vpdpbusd128\"(<4 x i32>") != nullptr);
+    const char* dots = std::strstr(text, "@\"?dots@@");
+    CHECK(dots != nullptr && std::strstr(dots, ",+avx512f,+avx512vnni\" {") != nullptr && std::strstr(dots, ",+avx512f,+avx512vnni\" {") < std::strchr(dots, '\n'));
+    CHECK(std::strstr(text, "@llvm.x86.vgf2p8mulb.128(<16 x i8>") != nullptr);
+    CHECK(std::strstr(text, "@llvm.x86.avx512.vpdpbusd.128(<4 x i32>") != nullptr);
+    CHECK(std::strstr(text, "@llvm.x86.avx512.vpdpwssds.512(<16 x i32>") != nullptr);
+    CHECK(std::strstr(text, "@llvm.x86.avx512.mask.fixupimm.ps.128(<4 x float>") != nullptr);
+    fixture_end(&f);
+}
+
+TEST(ir_exchanges_pointers_in_c_with_no_declaration) {
+    // SDL's SDL_atomic.c: the compiler's own function, not C's "int f()" of a name not declared. (Not an IR case: clang declares it only for Windows.)
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse_as(&f, "int cas(void** a, void* o, void* n) { return _InterlockedCompareExchangePointer(a, n, o) == o; }\n"
+                         "void* set(void** a, void* v) { return _InterlockedExchangePointer(a, v); }\n", true, Str{}));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "not generated") == nullptr);
+    CHECK(std::strstr(text, "cmpxchg") != nullptr && std::strstr(text, "atomicrmw xchg") != nullptr);
+    fixture_end(&f);
+}
+
 TEST(ir_makes_an_inline_thread_local_variable_once_per_thread) {
     // "inline thread_local L ti(4);" in a header: the function that makes it for each thread has
     // its own ".CRT$XDU" entry in the variable's comdat, as clang-cl has it, so the program keeps

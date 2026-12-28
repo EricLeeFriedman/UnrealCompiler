@@ -214,7 +214,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.20.0" = internal global [2 x i8] c"\00\00", align 1
 
-@"static.21.1" = internal global [32 x i8] zeroinitializer, align 8
+@"static.21.1" = internal global [32 x i8] zeroinitializer, align 16
 
 @"static.21.1.guard" = internal global i32 0, align 4
 

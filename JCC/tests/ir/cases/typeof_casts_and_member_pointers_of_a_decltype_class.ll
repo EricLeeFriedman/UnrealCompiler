@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?unnamed@@3U<unnamed-type-unnamed>@?A0x74C3D617@@A" = internal global [8 x i8] c"\05\00\00\00\06\00\00\00", align 4
 
-@"?objects@@3PAUS@@A" = dso_local global [16 x i8] zeroinitializer, align 4
+@"?objects@@3PAUS@@A" = dso_local global [16 x i8] zeroinitializer, align 16
 
 @"?trace@@3HA" = dso_local global i32 0, align 4
 

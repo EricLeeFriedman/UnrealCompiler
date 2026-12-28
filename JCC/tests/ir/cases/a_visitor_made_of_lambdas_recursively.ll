@@ -36,10 +36,10 @@ L0:
   ret i32 %t1
 }
 
-define internal i32 @"lambda.5"(ptr %closure, ptr %a0) {
+define internal i32 @"lambda.5"(ptr %closure, i16 %a0) {
 L0:
-  %v65 = alloca ptr, align 8
-  store ptr %a0, ptr %v65, align 8
+  %v65 = alloca [2 x i8], align 1
+  store i16 %a0, ptr %v65, align 1
   %t0 = sub nsw i32 0, 1
   ret i32 %t0
 }
@@ -84,23 +84,25 @@ L0:
   %t14 = add nsw i32 %t13, %t12
   store i32 %t14, ptr %v66, align 4
   %t15 = getelementptr inbounds i8, ptr %v62, i64 2
-  %t16 = call i32 @"lambda.5"(ptr %t15, ptr %m9)
-  %t17 = mul nsw i32 %t16, 7
-  %t18 = call i32 @"lambda.4"(ptr %v62, i32 24)
-  %t19 = add nsw i32 %t17, %t18
-  %t20 = sub nsw i32 0, 1
-  store i32 %t20, ptr %m10, align 4
-  %t21 = getelementptr inbounds i8, ptr %v62, i64 2
-  %t22 = call i32 @"lambda.5"(ptr %t21, ptr %m11)
-  store i32 %t22, ptr %m12, align 4
-  %t23 = call i32 @"??$cmp@HH@@YAHAEBH0@Z"(ptr %m12, ptr %m10)
-  %t24 = mul nsw i32 %t23, 5000
-  %t25 = add nsw i32 %t19, %t24
-  %t26 = load i32, ptr %v66, align 4
-  %t27 = add nsw i32 %t26, %t25
-  store i32 %t27, ptr %v66, align 4
+  %t16 = load i16, ptr %m9, align 1
+  %t17 = call i32 @"lambda.5"(ptr %t15, i16 %t16)
+  %t18 = mul nsw i32 %t17, 7
+  %t19 = call i32 @"lambda.4"(ptr %v62, i32 24)
+  %t20 = add nsw i32 %t18, %t19
+  %t21 = sub nsw i32 0, 1
+  store i32 %t21, ptr %m10, align 4
+  %t22 = getelementptr inbounds i8, ptr %v62, i64 2
+  %t23 = load i16, ptr %m11, align 1
+  %t24 = call i32 @"lambda.5"(ptr %t22, i16 %t23)
+  store i32 %t24, ptr %m12, align 4
+  %t25 = call i32 @"??$cmp@HH@@YAHAEBH0@Z"(ptr %m12, ptr %m10)
+  %t26 = mul nsw i32 %t25, 5000
+  %t27 = add nsw i32 %t20, %t26
   %t28 = load i32, ptr %v66, align 4
-  ret i32 %t28
+  %t29 = add nsw i32 %t28, %t27
+  store i32 %t29, ptr %v66, align 4
+  %t30 = load i32, ptr %v66, align 4
+  ret i32 %t30
 }
 
 define linkonce_odr dso_local void @"??1Str@@QEAA@XZ"(ptr %this) comdat {

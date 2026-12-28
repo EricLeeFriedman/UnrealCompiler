@@ -54,7 +54,7 @@ L0:
 
 @"static.38.0" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\06\00\00\00\00\00\00\00" }>, align 8
 
-@"static.39.1" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"(\00\00\00\00\00\00\00", ptr @.str.3, [8 x i8] c"\03\00\00\00\00\00\00\00", ptr @.str.4, [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @.str.5, [8 x i8] c"\01\00\00\00\00\00\00\00" }>, align 8
+@"static.39.1" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"(\00\00\00\00\00\00\00", ptr @.str.3, [8 x i8] c"\03\00\00\00\00\00\00\00", ptr @.str.4, [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @.str.5, [8 x i8] c"\01\00\00\00\00\00\00\00" }>, align 16
 
 @"static.40.2" = internal global i32 3, align 4
 

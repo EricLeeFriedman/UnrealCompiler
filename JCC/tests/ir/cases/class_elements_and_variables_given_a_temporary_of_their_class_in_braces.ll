@@ -204,7 +204,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 $"?remap@?1??arrays@@YAHXZ@4QAY01$$CBUN@@A" = comdat any
 
-@"?remap@?1??arrays@@YAHXZ@4QAY01$$CBUN@@A" = linkonce_odr dso_local global [16 x i8] zeroinitializer, comdat, align 4
+@"?remap@?1??arrays@@YAHXZ@4QAY01$$CBUN@@A" = linkonce_odr dso_local global [16 x i8] zeroinitializer, comdat, align 16
 
 $"?$TSS0@?1??arrays@@YAHXZ@4HA" = comdat any
 

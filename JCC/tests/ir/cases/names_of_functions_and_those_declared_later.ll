@@ -27,7 +27,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?b@n43@@3UA@1@A" = dso_local global <{ ptr }> <{ ptr @"?f@n43@@YAHH@Z" }>, align 8
 
-@"?c@n43@@3PAP6AHH@ZA" = dso_local global [2 x ptr] [ptr @"?f@n43@@YAHH@Z", ptr @"?f@n43@@YAHH@Z"], align 8
+@"?c@n43@@3PAP6AHH@ZA" = dso_local global [2 x ptr] [ptr @"?f@n43@@YAHH@Z", ptr @"?f@n43@@YAHH@Z"], align 16
 
 define internal void @"global.init.0"() {
 L0:

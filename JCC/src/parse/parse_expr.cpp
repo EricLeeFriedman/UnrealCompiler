@@ -99,6 +99,7 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
     // A conversion function: operator type.
     DeclSpec ds = {};
     if (!parse_decl_specifiers(p, &ds, DeclCtx::Conversion) || !ds.has_type) return fail(p, "expected an operator");
+    if (ds.is_constexpr && p->tentative == 0) fail(p, "a type name cannot be 'constexpr'");  // (and read on)
     Declarator d = {};
     if (!parse_declarator(p, &d, kDeclaratorAbstract | kDeclaratorConversion)) return false;
     give(p, &ds.orphans);
@@ -974,6 +975,7 @@ bool parse_new(Parser* p) {
         DeclSpec ds = {};
         ok = parse_decl_specifiers(p, &ds, DeclCtx::TypeOnly);
         if (ok && !ds.has_type) ok = fail(p, "expected a type after new");
+        if (ok && ds.is_constexpr && p->tentative == 0) fail(p, "a type name cannot be 'constexpr'");  // (and read on)
         Declarator d = {};
         if (ok) ok = parse_declarator(p, &d, kDeclaratorAbstract | kDeclaratorNew);
         give(p, &ds.orphans);
@@ -1036,6 +1038,25 @@ static bool is_digit_of(char c, u32 base) {
     return c >= '0' && c < '0' + static_cast<i32>(base);
 }
 
+// Whether the integer written in the first `end` characters of `text` is more than 64 bits hold.
+static bool too_large_for_64_bits(Str text, u64 end) {
+    if (end <= 16) return false;  // (whatever its base; most numbers end here)
+    u64 i = 0;
+    u64 radix = 10;
+    if (end > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X')) radix = 16, i = 2;
+    else if (end > 1 && text.data[0] == '0' && (text.data[1] == 'b' || text.data[1] == 'B')) radix = 2, i = 2;
+    else if (end > 1 && text.data[0] == '0') radix = 8, i = 1;
+    u64 value = 0;
+    for (; i < end; ++i) {
+        const char c = text.data[i];
+        if (c == '\'') continue;
+        const u64 digit = c <= '9' ? static_cast<u64>(c - '0') : static_cast<u64>((c | 0x20) - 'a' + 10);
+        if (value > (~0ull - digit) / radix) return true;
+        value = value * radix + digit;
+    }
+    return false;
+}
+
 // What is wrong with a number as it is spelled, "08" or "1abc"; null if nothing is. A suffix is one of C++'s, of its
 // library's literals, of MSVC's or GNU's, or a program's own, which starts with "_".
 static const char* wrong_number(Str text) {
@@ -1077,7 +1098,12 @@ static const char* wrong_number(Str text) {
         if (point && !exponent_written) return "a hexadecimal floating number needs an exponent";
     }
     if (base == 10 && !floating && eight && text.data[0] == '0') return "a number that starts with 0 is octal, which has no digit 8 or 9";
-    if (i >= text.len || text.data[i] == '_') return nullptr;
+    if (i < text.len && text.data[i] == '_') return nullptr;  // (a raw literal operator takes any number)
+    // ("wb": a "_BitInt" as wide as its number.)
+    bool bit_precise = false;
+    for (u64 k = i; k < text.len; ++k) bit_precise = bit_precise || (text.data[k] | 0x20) == 'w';
+    if (!floating && !bit_precise && too_large_for_64_bits(text, i)) return "an integer literal is too large for any integer type";
+    if (i >= text.len) return nullptr;
     char low[8] = {};
     const u64 length = text.len - i;
     if (length >= sizeof(low)) return "invalid suffix on a number";
@@ -1090,6 +1116,9 @@ static const char* wrong_number(Str text) {
             if (str_eq(one, {suffix, __builtin_strlen(suffix)})) return true;
         return false;
     };
+    // ("1f": the suffixes of floating types want a point or an exponent.)
+    const bool of_floating = low[0] == 'f' || (low[0] == 'b' && low[1] == 'f');  // ("if" of an integer is std::complex_literals')
+    if (of_floating && !floating) return "invalid suffix on a number";
     if (known({low, length})) return nullptr;
     // (GNU's imaginary numbers: an "i" or "j" before or after the rest, "1.0fi", "2ill".)
     if ((low[0] == 'i' || low[0] == 'j') && known({low + 1, length - 1})) return nullptr;
@@ -1698,7 +1727,8 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
             p->nodes.data[callee].ref = declared;
             return;
         }
-    } else if (!p->lang_c || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0)) {
+    } else if (!p->lang_c || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0) ||
+               (text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0)) {
         return;
     } else {
         // (One of the C library's that returns something other than int, "p = malloc(n);":
@@ -1721,6 +1751,17 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
     p->decls.data[decl].reserved = static_cast<u8>(p->decls.data[decl].reserved | kDeclCLinkage);
     syntax_of(p, decl)->extra = kSyntaxImplicitC | (library << 8);
     p->nodes.data[callee].ref = decl;
+}
+
+// "::__builtin_launder(p)": a built-in function belongs to the global scope, and is the one its name alone calls.
+static void drop_builtin_qualifier(Parser* p, u32 callee) {
+    if (callee == 0) return;
+    Node& n = p->nodes.data[callee];
+    if (n.kind != NodeKind::Name || n.ref != 0 || n.tok == 0 || n.extra != n.tok - 1 || p->toks.data[n.extra].kind != Tok::ColonColon) return;
+    const PpToken& t = p->toks.data[n.tok];
+    if (t.kind != Tok::Identifier || t.ident == 0) return;
+    const Str text = strtab_get(&p->pp->session->idents, StrId{t.ident});
+    if (text.len > 10 && std::memcmp(text.data, "__builtin_", 10) == 0) n.extra = n.tok;
 }
 
 static bool parse_postfix_after(Parser* p, u32 left);
@@ -1748,6 +1789,7 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 break;
             }
             case Tok::LParen: {
+                drop_builtin_qualifier(p, left);
                 implicit_c_declaration(p, left);
                 u32 made = node_wrap(p, NodeKind::Call, p->pos, left);
                 bump(p);

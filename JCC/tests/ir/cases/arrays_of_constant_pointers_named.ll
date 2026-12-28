@@ -3,19 +3,19 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?cell@@3HA" = dso_local global i32 5, align 4
 
-@"?calls@Table@@2QAY01Q6AHH@ZA" = dso_local global <{ ptr, ptr, ptr, ptr }> <{ ptr @"?one@@YAHH@Z", ptr @"?two@@YAHH@Z", ptr @"?two@@YAHH@Z", ptr @"?one@@YAHH@Z" }>, align 8
+@"?calls@Table@@2QAY01Q6AHH@ZA" = dso_local global <{ ptr, ptr, ptr, ptr }> <{ ptr @"?one@@YAHH@Z", ptr @"?two@@YAHH@Z", ptr @"?two@@YAHH@Z", ptr @"?one@@YAHH@Z" }>, align 16
 
-@"?pointers@Table@@2QAY02QEAHA" = dso_local global <{ ptr, [24 x i8], ptr, [8 x i8] }> <{ ptr @"?cell@@3HA", [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"?cell@@3HA", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 8
+@"?pointers@Table@@2QAY02QEAHA" = dso_local global <{ ptr, [24 x i8], ptr, [8 x i8] }> <{ ptr @"?cell@@3HA", [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"?cell@@3HA", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 16
 
-@"?members@Table@@2QAY01QEQ1@HA" = dso_local global [16 x i8] c"\00\00\00\00\04\00\00\00\04\00\00\00\00\00\00\00", align 4
+@"?members@Table@@2QAY01QEQ1@HA" = dso_local global [16 x i8] c"\00\00\00\00\04\00\00\00\04\00\00\00\00\00\00\00", align 16
 
-@"?numbers@Table@@2QAY01$$CBHA" = dso_local global [16 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00", align 4
+@"?numbers@Table@@2QAY01$$CBHA" = dso_local global [16 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00", align 16
 
-@"?both@Table@@2SAY01SEAHA" = dso_local global <{ ptr, [24 x i8] }> <{ ptr @"?cell@@3HA", [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
+@"?both@Table@@2SAY01SEAHA" = dso_local global <{ ptr, [24 x i8] }> <{ ptr @"?cell@@3HA", [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 16
 
-@"?seen@@3RAY01$$CCHA" = dso_local global [16 x i8] c"\07\00\00\00\08\00\00\00\00\00\00\00\00\00\00\00", align 4
+@"?seen@@3RAY01$$CCHA" = dso_local global [16 x i8] c"\07\00\00\00\08\00\00\00\00\00\00\00\00\00\00\00", align 16
 
-@"?rows@@3QAY02QEAHA" = dso_local global <{ ptr, [40 x i8] }> <{ ptr @"?cell@@3HA", [40 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
+@"?rows@@3QAY02QEAHA" = dso_local global <{ ptr, [40 x i8] }> <{ ptr @"?cell@@3HA", [40 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 16
 
 define dso_local i32 @"?one@@YAHH@Z"(i32 %a0) {
 L0:

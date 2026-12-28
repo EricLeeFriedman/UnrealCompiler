@@ -1,9 +1,9 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?tab@@3QBHB" = internal constant [4 x i32] [i32 4, i32 5, i32 6, i32 7], align 4
+@"?tab@@3QBHB" = internal constant [4 x i32] [i32 4, i32 5, i32 6, i32 7], align 16
 
-@"?ps@@3QBUP@@B" = internal constant [16 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00", align 4
+@"?ps@@3QBUP@@B" = internal constant [16 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00", align 16
 
 @"?qq@@3UQ@@B" = internal constant [12 x i8] c"\09\00\00\00\07\00\00\00\08\00\00\00", align 4
 

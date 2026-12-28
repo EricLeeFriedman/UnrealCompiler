@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Adds JCC to an engine's Unreal Build Tool: the Jcc compiler, and a UBT executor
-(JccBuildExecutor) that hands each build to jcc-build, the build scheduler.
+(JccBuildExecutor) that hands each build to jcc-build, the build scheduler. And to the editor's list of
+compilers, which has to know the project's setting.
 
     python install_jcc.py --engine D:/Dev/MyGame             apply (idempotent)
     python install_jcc.py --engine D:/Dev/MyGame --check     report, change nothing; exit 1 if not applied
@@ -33,8 +34,13 @@ HERE = Path(__file__).resolve().parent
 MARKER = "// JCC: jcc"
 OLD_MARKERS = ["// UnrealCompiler: ucc"]  # installs from before the rename to JCC, taken out on every run
 UBT = Path("Engine/Source/Programs/UnrealBuildTool")
+EDITOR_SETTINGS = Path("Engine/Source/Developer/Windows/WindowsTargetPlatformSettings/Classes/WindowsTargetSettings.h")
 RESTRICTED = Path("Engine/Restricted/JCC/Source/Programs/UnrealBuildTool")
 SOURCES = ["JccPackage.cs", "JccBuildExecutor.cs"]
+# What installs from before the rename put there. UBT compiles every folder under Restricted, so these
+# have to go with the old edits they use.
+OLD_RESTRICTED = Path("Engine/Restricted/UnrealCompiler/Source/Programs/UnrealBuildTool")
+OLD_SOURCES = ["UccPackage.cs", "UccBuildExecutor.cs"]
 
 
 class Edit:
@@ -43,11 +49,16 @@ class Edit:
     `after` inserts after the anchor line, else before it. `brace` moves past the anchor to the
     next line that is only "{" (a method's body) and inserts after that. `within` narrows the
     search to the part of the file after the first line containing it (a method or an enum),
-    so an anchor only has to be unique from there on."""
+    so an anchor only has to be unique from there on. `there` is the start of a line that does the
+    edit's job where someone added it by hand, with no MARKER: the file is then left as it is."""
 
-    def __init__(self, file, anchor, lines, *, after=True, brace=False, within=None, why=""):
-        self.file, self.anchor, self.lines = UBT / file, anchor, lines
-        self.after, self.brace, self.within, self.why = after, brace, within, why
+    def __init__(self, file, anchor, lines, *, after=True, brace=False, within=None, there=None, root=UBT, why=""):
+        self.file, self.anchor, self.lines = root / file, anchor, lines
+        self.after, self.brace, self.within, self.there, self.why = after, brace, within, there, why
+
+    def by_hand(self, lines) -> bool:
+        """Whether `lines`, without our own, have it already."""
+        return self.there is not None and any(line.strip().startswith(self.there) for line in lines)
 
 
 EDITS = [
@@ -124,6 +135,10 @@ EDITS = [
     Edit("Executors/ExecutorFactory.cs", "public ActionExecutor? PrecreateExecutor(",
          ["\t\t{ ActionExecutor? jccBuild = JccBuildExecutor.TryCreate(targetDescriptors, logger); if (jccBuild != null) { return jccBuild; } } " + MARKER],
          brace=True, why="the executor in PrecreateExecutor"),
+    # 16. The editor reads the project's Compiler= too, as an enum of its own. A name it does not know is
+    #    an error in its log, and one such error fails every cook. (The number is only a value no other has.)
+    Edit("", "Default = 0,", ["\tJcc = 200 UMETA(DisplayName = \"JCC\"), " + MARKER],
+         within="enum class ECompilerVersion", there="Jcc =", root=EDITOR_SETTINGS, why="the editor knows the project's compiler setting"),
 ]
 
 
@@ -163,6 +178,22 @@ def place(lines, edit: Edit):
     return at + 1 if edit.after else at
 
 
+def remove_sources(engine: Path, folder: Path, names) -> None:
+    """Deletes an install's files, and its folders under Restricted that are then empty. Anything else
+    in them stays. Raises OSError for a file that can't be deleted: UBT would still compile it."""
+    for name in names:
+        path = engine / folder / name
+        if path.is_file():
+            path.chmod(path.stat().st_mode | stat.S_IWRITE)  # Windows does not delete read-only files
+            path.unlink()
+    while folder.name != "Restricted":
+        if (engine / folder).is_dir():
+            if any((engine / folder).iterdir()):
+                return
+            (engine / folder).rmdir()
+        folder = folder.parent
+
+
 def apply(engine: Path, uninstall: bool) -> list:
     """Applies (or removes) every edit. Returns the problems; nothing is written if there are any."""
     problems, results = [], {}
@@ -177,6 +208,8 @@ def apply(engine: Path, uninstall: bool) -> list:
         if uninstall:
             continue
         lines = results[path][1]
+        if edit.by_hand(lines):
+            continue
         at = place(lines, edit)
         if isinstance(at, str):
             problems.append(f"{edit.file} ({edit.why}): {at}")
@@ -189,7 +222,7 @@ def apply(engine: Path, uninstall: bool) -> list:
             write(path, new, newline, bom)
     target = engine / RESTRICTED
     if uninstall:
-        shutil.rmtree(engine / "Engine/Restricted/JCC", ignore_errors=True)
+        remove_sources(engine, RESTRICTED, SOURCES)
     else:
         target.mkdir(parents=True, exist_ok=True)
         for name in SOURCES:
@@ -197,8 +230,8 @@ def apply(engine: Path, uninstall: bool) -> list:
             if (target / name).exists():
                 (target / name).chmod((target / name).stat().st_mode | stat.S_IWRITE)
             shutil.copyfile(source, target / name)
-    # What installs from before the rename to JCC left. (UBT compiles every folder under Restricted.)
-    shutil.rmtree(engine / "Engine/Restricted/UnrealCompiler", ignore_errors=True)
+    remove_sources(engine, OLD_RESTRICTED, OLD_SOURCES)
+    # The binaries that the first installs copied into the engine. Nothing reads them.
     shutil.rmtree(engine / "Engine/Binaries/Win64/UnrealCompiler", ignore_errors=True)
     return []
 
@@ -217,6 +250,8 @@ def check(engine: Path) -> list:
             stripped = strip(lines)
             seen[path] = (lines, stripped)
         lines, stripped = seen[path]
+        if edit.by_hand(stripped):
+            continue
         at = place(list(stripped), edit)
         if isinstance(at, str):
             problems.append(f"{edit.file} ({edit.why}): {at}")
@@ -229,6 +264,9 @@ def check(engine: Path) -> list:
             problems.append(f"{RESTRICTED / name}: not installed")
         elif installed.read_bytes().replace(b"\r\n", b"\n") != source.read_bytes().replace(b"\r\n", b"\n"):
             problems.append(f"{RESTRICTED / name}: differs from {source}")
+    for name in OLD_SOURCES:
+        if (engine / OLD_RESTRICTED / name).exists():
+            problems.append(f"{OLD_RESTRICTED / name}: left from before the rename to JCC; UBT does not compile with it")
     return problems
 
 
@@ -424,7 +462,12 @@ def main() -> int:
         print(f"install_jcc: {engine}: " + ("applied" if not problems else f"{len(problems)} problem(s)"))
         print(f"install_jcc: {compiler_line(engine, args.project)}")
         return 1 if problems else 0
-    problems = apply(engine, args.uninstall)
+    try:
+        problems = apply(engine, args.uninstall)
+    except OSError as error:
+        print(f"install_jcc: {error}", file=sys.stderr)
+        print("install_jcc: not finished; close what has that file open, then run this again", file=sys.stderr)
+        return 1
     if problems:
         for p in problems:
             print(f"install_jcc: {p}", file=sys.stderr)

@@ -1,9 +1,9 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?kInts@@3QBHB" = dso_local constant [12 x i32] [i32 255, i32 1582944044, i32 100070919, i32 1806, i32 4294787714, i32 1310, i32 6050, i32 10651, i32 4282212266, i32 4294941766, i32 44894, i32 5088], align 4
+@"?kInts@@3QBHB" = dso_local constant [12 x i32] [i32 255, i32 1582944044, i32 100070919, i32 1806, i32 4294787714, i32 1310, i32 6050, i32 10651, i32 4282212266, i32 4294941766, i32 44894, i32 5088], align 16
 
-@"?kDoubles@@3QBNB" = dso_local constant [16 x i8] c"\00\00\00\00\00\00\18@\00\00\00\A0\99\99\B9?", align 8
+@"?kDoubles@@3QBNB" = dso_local constant [16 x i8] c"\00\00\00\00\00\00\18@\00\00\00\A0\99\99\B9?", align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

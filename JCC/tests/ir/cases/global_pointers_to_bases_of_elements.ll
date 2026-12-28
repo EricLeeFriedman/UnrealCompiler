@@ -1,9 +1,9 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?table@@3PAUBoth@@A" = dso_local global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00", align 4
+@"?table@@3PAUBoth@@A" = dso_local global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00", align 16
 
-@"?rows@@3PAY01UBoth@@A" = dso_local global [48 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00", align 4
+@"?rows@@3PAY01UBoth@@A" = dso_local global [48 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00", align 16
 
 define internal void @"global.init.0"() {
 L0:
@@ -21,7 +21,7 @@ L0:
   ret void
 }
 
-@"?many@@3PAUShared@@A" = dso_local global [48 x i8] zeroinitializer, align 8
+@"?many@@3PAUShared@@A" = dso_local global [48 x i8] zeroinitializer, align 16
 
 @"?element@@3PEAUSecond@@EA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?table@@3PAUBoth@@A", i64 16) }>, align 8
 
@@ -29,7 +29,7 @@ L0:
 
 @"?summed@@3PEAUSecond@@EA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?table@@3PAUBoth@@A", i64 16) }>, align 8
 
-@"?list@@3PAPEAUSecond@@A" = dso_local global <{ ptr, ptr, ptr }> <{ ptr getelementptr (i8, ptr @"?table@@3PAUBoth@@A", i64 16), ptr getelementptr (i8, ptr @"?rows@@3PAY01UBoth@@A", i64 28), ptr getelementptr (i8, ptr @"?rows@@3PAY01UBoth@@A", i64 40) }>, align 8
+@"?list@@3PAPEAUSecond@@A" = dso_local global <{ ptr, ptr, ptr }> <{ ptr getelementptr (i8, ptr @"?table@@3PAUBoth@@A", i64 16), ptr getelementptr (i8, ptr @"?rows@@3PAY01UBoth@@A", i64 28), ptr getelementptr (i8, ptr @"?rows@@3PAY01UBoth@@A", i64 40) }>, align 16
 
 define internal void @"global.init.2"() {
 L0:
@@ -168,7 +168,7 @@ L0:
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
-@"static.42.0" = internal global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00", align 4
+@"static.42.0" = internal global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00", align 16
 
 @"static.43.1" = internal global <{ ptr }> <{ ptr getelementptr (i8, ptr @"static.42.0", i64 4) }>, align 8
 

@@ -188,7 +188,7 @@ $"?one@S@@QEBAHXZ" = comdat any
 
 @"static.53.1" = internal constant [8 x i8] c"\03\00\00\00\03\00\00\00", align 4
 
-@"static.54.2" = internal global [16 x i8] c"\03\00\00\00\03\00\00\00\03\00\00\00\03\00\00\00", align 4
+@"static.54.2" = internal global [16 x i8] c"\03\00\00\00\03\00\00\00\03\00\00\00\03\00\00\00", align 16
 
 @.const.3 = private unnamed_addr constant [12 x i8] c"\03\00\00\00\03\00\00\00\03\00\00\00", align 4
 

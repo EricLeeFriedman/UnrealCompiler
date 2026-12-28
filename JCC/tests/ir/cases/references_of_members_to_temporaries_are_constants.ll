@@ -22,7 +22,7 @@ L0:
 
 @"?x@@3UR@@A" = dso_local global <{ [8 x i8], ptr }> <{ [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @"?$RT1@x@@3UR@@A" }>, align 8
 
-@"?arr@@3PAUR@@A" = dso_local global <{ [8 x i8], ptr, [8 x i8], ptr }> <{ [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @"?$RT1@arr@@3PAUR@@A", [8 x i8] c"\03\00\00\00\00\00\00\00", ptr @"?$RT2@arr@@3PAUR@@A" }>, align 8
+@"?arr@@3PAUR@@A" = dso_local global <{ [8 x i8], ptr, [8 x i8], ptr }> <{ [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @"?$RT1@arr@@3PAUR@@A", [8 x i8] c"\03\00\00\00\00\00\00\00", ptr @"?$RT2@arr@@3PAUR@@A" }>, align 16
 
 define internal void @"global.init.1"() {
 L0:

@@ -25,7 +25,7 @@ $"?ih@variables@@3UH@1@A" = comdat any
 
 @"?ih@variables@@3UH@1@A" = linkonce_odr dso_local global [8 x i8] c"\00\00\00\00\03\00\00\00", comdat, align 4
 
-@"?ha@variables@@3PAUH@1@A" = dso_local global [16 x i8] zeroinitializer, align 4
+@"?ha@variables@@3PAUH@1@A" = dso_local global [16 x i8] zeroinitializer, align 16
 
 @"?pp@variables@@3PEBV<lambda_8>@?A0x74C3D617@@EB" = internal global <{ ptr }> <{ ptr @"?gg@variables@@3V<lambda_8>@?A0x74C3D617@@A" }>, align 8
 

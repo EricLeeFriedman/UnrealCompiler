@@ -1,0 +1,52 @@
+// constexpr_pointers_to_member_functions_named_through_an_object: "a.F" of a "static constexpr int (C::*F)(int) = &C::f;" is the function,
+// as "A::F" is, also a virtual one, one of a class with two bases, and in a class template.
+struct Two {
+    int k = 2;
+    virtual int v(int x) { return x + k; }
+    int n(int x) { return x * 3 + k; }
+};
+struct Three {
+    int m = 3;
+};
+struct Both : Three, Two {
+    int v(int x) override { return x + 100 + m; }
+    int z(int x) { return x * 7 + m; }
+};
+template <class T> struct Made {
+    static constexpr int (T::*F)(int) = &T::v;
+    static constexpr int (Both::*G)(int) = &Both::z;
+    static inline int (T::*const H)(int) = &T::n;
+    static inline int (Both::*const I)(int) = &Both::n;
+    static constexpr int (T::*N)(int) = nullptr;
+};
+struct Plain {
+    static constexpr int (Two::*F)(int) = &Two::v;
+    static constexpr int (Both::*G)(int) = &Both::z;
+    static inline int (Two::*const H)(int) = &Two::n;
+    static inline int (Both::*const I)(int) = &Both::n;
+    static constexpr int (Two::*N)(int) = nullptr;
+};
+template <class A> int all(const A& a, const A* p, Two& t, Both& b) {
+    int sum = (t.*a.F)(1);
+    sum = sum * 3 + (b.*a.G)(2);
+    sum = sum * 3 + (t.*a.H)(3);
+    sum = sum * 3 + (b.*p->I)(4);
+    sum = sum * 3 + (a.N ? 1 : 2);
+    sum = sum * 3 + (b.*p->F)(5);
+    return sum * 3 + (a.F == A::F ? 1 : 0);
+}
+int plain(const Plain& a, const Plain* p, Two& t, Both& b) {
+    int sum = (t.*a.F)(1);
+    sum = sum * 3 + (b.*a.G)(2);
+    sum = sum * 3 + (t.*a.H)(3);
+    sum = sum * 3 + (b.*p->I)(4);
+    sum = sum * 3 + (a.N ? 1 : 2);
+    return sum * 3 + (b.*p->F)(5);
+}
+int run() {
+    Two t;
+    Both b;
+    Made<Two> made;
+    Plain p;
+    return (all(made, &made, t, b) * 5 + all(p, &p, t, b) * 7 + plain(p, &p, t, b)) & 0xFFFFFF;
+}

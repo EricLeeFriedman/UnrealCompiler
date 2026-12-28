@@ -24,7 +24,7 @@ new engine version.
    Shipping, and for a module ours does not compile, LLVM's clang-cl does (`toolchain\llvm\bin\clang-cl.exe`, run as
    clang with `--driver-mode=gcc`). Whatever ours cannot
    finish (a file it does not handle yet), and any file it finds an error in, goes to that LLVM clang-cl, so a build
-   always completes. Precompiled headers are ours too ([build-scheduler.md](build-scheduler.md#precompiled-headers-on-the-frontend-route)). Every compile adds a line to `frontend.log`.
+   always completes. An error both find is told in our words. Precompiled headers are ours too ([build-scheduler.md](build-scheduler.md#precompiled-headers-on-the-frontend-route)). Every compile adds a line to `frontend.log`.
 4. **The build scheduler** (optional): a small UBT executor, `JccBuildExecutor.cs`, hands the
    build's actions to `jcc-build`, which schedules them ([build-scheduler.md](build-scheduler.md)).
    It runs every action as UBT wrote it, so it works with any compiler, ours included.
@@ -126,7 +126,8 @@ project. Checks: the host is Windows, `jcc-package.txt` has a known format, and 
 ## The engine change
 
 UBT has no extension point for compilers or executors, so this edits it. `install_jcc.py` adds
-eighteen lines, each ending `// JCC: jcc`, to nine files, and copies two C# files to
+eighteen lines, each ending `// JCC: jcc`, to nine files, one more to the editor's own list of compilers
+(`WindowsTargetSettings.h`; without it the editor logs an error for the project's `Compiler=Jcc`, which fails a cook), and copies two C# files to
 `Engine\Restricted\JCC\Source\Programs\UnrealBuildTool\`, which UBT's project
 compiles with its own sources. [ubt-compiler-jcc.md](ubt-compiler-jcc.md) lists every edit and
 how to carry it to a new engine version. `install-jcc.ps1 -Check` says whether everything is in
@@ -169,8 +170,12 @@ Moving from the old names, once per engine:
 1. Put the `JCC` folder from `JCC-Win64.zip` in the ThirdParty folder that has `UnrealCompiler`.
 2. Run `JCC\Engine\install-jcc.ps1 -Project <path to .uproject>`. It takes the old engine change out, adds the
    new one, and turns the project's `Compiler=Ucc` into `Compiler=Jcc`. Under source control, open the
-   nine UBT files and the project's `DefaultEngine.ini` first. A `Compiler` setting in a
+   nine UBT files, `Engine/Source/Developer/Windows/WindowsTargetPlatformSettings/Classes/WindowsTargetSettings.h`
+   and the project's `DefaultEngine.ini` first. A `Compiler` setting in a
    `BuildConfiguration.xml`, or `-Compiler=Ucc` in a build script, is yours to change.
+   It also deletes the old change's two C# files in `Engine\Restricted\UnrealCompiler`. If they are in
+   the depot, submit their deletion with the rest: UBT does not compile on a machine that still has them
+   (`'WindowsCompiler' does not contain a definition for 'Ucc'`). Running the installer again removes them.
 3. Build. Everything compiles once, in new intermediate folders (`<Target>Jcc`).
 4. Delete `ThirdParty\UnrealCompiler`, the `<Target>Ucc` intermediate folders and
    `%LOCALAPPDATA%\UnrealCompiler`.

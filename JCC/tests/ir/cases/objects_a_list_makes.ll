@@ -764,7 +764,7 @@ declare dso_local void @"??_V@YAXPEAX@Z"(ptr)
 
 @"static.55.2.guard" = internal global i32 0, align 4
 
-@"static.56.3" = internal global [16 x i8] zeroinitializer, align 4
+@"static.56.3" = internal global [16 x i8] zeroinitializer, align 16
 
 @"static.56.3.guard" = internal global i32 0, align 4
 

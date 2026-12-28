@@ -366,9 +366,9 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.51.0" = internal global [12 x i8] c"\05\00\00\00\05\00\00\00\05\00\00\00", align 4
 
-@"static.52.1" = internal global <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"??_7P@@6B@", [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @"??_7P@@6B@", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 8
+@"static.52.1" = internal global <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"??_7P@@6B@", [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @"??_7P@@6B@", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 16
 
-@"static.53.2" = internal global [16 x i8] zeroinitializer, align 4
+@"static.53.2" = internal global [16 x i8] zeroinitializer, align 16
 
 @"static.53.2.guard" = internal global i32 0, align 4
 

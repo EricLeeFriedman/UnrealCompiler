@@ -1700,6 +1700,13 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
                     const Type made = type_of(s, canonical(s, fn));
                     fn = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeVectorcall));
                 }
+                if (type_of(s, canonical(s, t.a)).flags & kTypeNoexcept) {
+                    // (To one that does not throw: only from a lambda that says so.)
+                    const int says = lambda_noexcept(s, f.a);
+                    if (says <= 0) return conv_of(says == 0 ? Rank::None : Rank::Unknown);
+                    const Type made = type_of(s, canonical(s, fn));
+                    fn = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeNoexcept));
+                }
                 if (canonical(s, fn) == canonical(s, t.a)) {
                     Conv c = conv_of(Rank::User);
                     // (The pointer of the lambda's own calling convention first, as clang has it.)
@@ -3773,6 +3780,8 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 return c;
             }
         }
+        // (A class only declared is made of no list: QVariant's "QVariant(QUuid)" where no header defines QUuid.)
+        if (never_defined_class(s, target)) return conv_of(Rank::None);
         if (arg.designated == 0 && arg.list_items == 0 && class_is_aggregate(s, target & ~kQualMask) &&
             !class_not_aggregate(s, target & ~kQualMask)) {
             Conv c = convert_to_aggregate(s, arg, target);
@@ -6573,6 +6582,11 @@ static bool surely_tied(Sema* s, const Candidate& a, const Candidate& b) {
     return compare_candidates(s, a, b) == 0 && ((given(a) && given(b)) || templates_tied(s, a, b) || functions_tied(s, a, b) || function_and_maker_tied(s, a, b) || better_crosswise(s, a, b));
 }
 
+// Whether two candidates are one function, found twice: by its name through "using ::operator==;" and among the arguments' namespaces.
+static bool found_twice(const Candidate& a, const Candidate& b) {
+    return a.decl == b.decl && a.inst == b.inst && a.reversed == b.reversed && a.implicit == b.implicit && (a.implicit == kImplicitNone || a.result == b.result);
+}
+
 OverloadResult choose(Set* set) {
     Sema* s = set->s;
     OverloadResult out = {};
@@ -6617,7 +6631,7 @@ OverloadResult choose(Set* set) {
             const Candidate& other = set->list.data[k];
             if (k == i || other.state != kViable) continue;
             // (Two assignments that are given, of the class and of a base, are told apart by what they return.)
-            if (other.decl == c.decl && other.inst == c.inst && other.reversed == c.reversed && other.implicit == c.implicit && (c.implicit == kImplicitNone || other.result == c.result)) continue;
+            if (found_twice(c, other)) continue;
             // A function declared twice (found once by its name and once among the arguments'
             // namespaces, where a later declaration is seen too): one function.
             // (Two conversion functions, surrogate call functions, are two whatever their types say.)
@@ -7906,11 +7920,12 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
     }
     if (fits == 1 && set.list.count == 0) fits = 0;
     if (fits == 1) {
+        const auto same_function = [](const Candidate& a, const Candidate& b) { return !a.built_in && a.decl != 0 && found_twice(a, b); };
         const Candidate* best = nullptr;
         bool known = true;
         for (const Candidate& c : set.list) {
             bool wins = true;
-            for (const Candidate& other : set.list) wins = wins && (&c == &other || compare_candidates(s, c, other) < 0);
+            for (const Candidate& other : set.list) wins = wins && (&c == &other || same_function(c, other) || compare_candidates(s, c, other) < 0);
             if (wins) best = &c;
         }
         // (None that is best: known where each is worse than another or no better than it.)
@@ -7919,7 +7934,7 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
             bool passed = false;
             for (u32 k = 0; k < set.list.count && !passed; ++k) {
                 const Candidate& other = set.list.data[k];
-                passed = i != k && (compare_candidates(s, c, other) > 0 || better_for_each_operand(c, other) || surely_tied(s, c, other));
+                passed = i != k && !same_function(c, other) && (compare_candidates(s, c, other) > 0 || better_for_each_operand(c, other) || surely_tied(s, c, other));
             }
             if (!passed) known = false;
         }
@@ -10544,6 +10559,14 @@ bool class_converts_to_no_number(Sema* s, QualType cls) {
     return scalar_conversion(s, cls, false, kConvertNumbers, &fn, &inst) == 0;
 }
 
+bool class_converts_by_templates_only(Sema* s, QualType cls) {
+    ConversionChoice list[kMostConversions] = {};
+    u32 count = 0;
+    bool templates = false;
+    const Type c = canonical_type(s, cls);
+    return c.kind == TypeKind::Record && gather_conversions(s, c, 0, false, list, &count, &templates) && templates && count == 0;
+}
+
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst) {
     u32 fn = 0;
     return scalar_conversion(s, cls, false, kConvertPointers, &fn, inst) == 1 ? fn : 0;
@@ -11772,7 +11795,9 @@ u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too,
             return 0;
         }
         // (Its copy constructor, by a conversion function to it: that one is looked for below.)
-        if (made.kind == Overload::Chosen && !made.tied && made.implicit == kImplicitNone && made.worst != 3) maker = made.decl;
+        // (Nor does a constructor make anything where a reference is bound to what a conversion function refers to: "T&" of a T that is not copied.)
+        const bool bound = refers && oc.kind == TypeKind::Record && reference_from_temporary(s, value, to, explicit_too) == 0;
+        if (made.kind == Overload::Chosen && !made.tied && made.implicit == kImplicitNone && made.worst != 3 && !bound) maker = made.decl;
     }
     if (maker == 0) {
         if (oc.kind != TypeKind::Record) return 0;

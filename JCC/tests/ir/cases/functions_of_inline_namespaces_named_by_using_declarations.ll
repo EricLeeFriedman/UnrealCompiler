@@ -1,9 +1,9 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?gl@@3PAP6AHH@ZA" = dso_local global [5 x ptr] [ptr @"?g@v1@A@@YAHH@Z", ptr @"?g@v1@A@@YAHH@Z", ptr @"?g@v1@A@@YAHH@Z", ptr @"?g@v1@A@@YAHH@Z", ptr @"?k@v@D@@YAHH@Z"], align 8
+@"?gl@@3PAP6AHH@ZA" = dso_local global [5 x ptr] [ptr @"?g@v1@A@@YAHH@Z", ptr @"?g@v1@A@@YAHH@Z", ptr @"?g@v1@A@@YAHH@Z", ptr @"?g@v1@A@@YAHH@Z", ptr @"?k@v@D@@YAHH@Z"], align 16
 
-@"?gc@@3PAP6AHD@ZA" = dso_local global [2 x ptr] [ptr @"?g@v2@v1@A@@YAHD@Z", ptr @"?g@v2@v1@A@@YAHD@Z"], align 8
+@"?gc@@3PAP6AHD@ZA" = dso_local global [2 x ptr] [ptr @"?g@v2@v1@A@@YAHD@Z", ptr @"?g@v2@v1@A@@YAHD@Z"], align 16
 
 @"?answers@@3IA" = internal global i32 0, align 4
 

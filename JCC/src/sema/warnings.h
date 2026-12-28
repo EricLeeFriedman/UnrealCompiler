@@ -157,6 +157,9 @@ enum : u64 {
     kMoreMissingDesignated = u64{1} << 44,       // "{.a = 1}" of a struct with more members
     kMoreImplicitFunctionOff = u64{1} << 45,     // -Wno-implicit-function-declaration: C's call of an undeclared function is not an error
     kMoreFunctionPointerOff = u64{1} << 46,      // -Wno-incompatible-function-pointer-types: nor is C's function pointer of another type
+    kMoreIntConversionOff = u64{1} << 50,       // -Wno-int-conversion: nor is C's integer used as a pointer, or a pointer as an integer
+    kMoreReturnMismatchOff = u64{1} << 51,      // -Wno-return-mismatch, -Wno-return-type: nor is a value returned from a C "void" function
+    kMoreErrorsOff = kMoreImplicitFunctionOff | kMoreFunctionPointerOff | kMoreIntConversionOff | kMoreReturnMismatchOff,
     kMoreUnqualifiedStdCast = u64{1} << 47,      // "move(x)" or "forward<T>(x)" of std's
     kMoreSwitch = u64{1} << 48,                  // a switch on an enumeration that leaves values out
     kMoreMissingOverride = u64{1} << 49,         // an override not marked so, in a class that marks another
@@ -216,10 +219,12 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
     if (off && error.len > 6 && str_eq(Str{error.data, 6}, str_lit("error="))) error = Str{error.data + 6, error.len - 6};
     if (str_eq(error, str_lit("implicit-function-declaration")) || str_eq(error, str_lit("implicit"))) return off ? (more | kMoreImplicitFunctionOff) : (more & ~u64{kMoreImplicitFunctionOff});
     if (str_eq(error, str_lit("incompatible-function-pointer-types")) || str_eq(error, str_lit("incompatible-pointer-types"))) return off ? (more | kMoreFunctionPointerOff) : (more & ~u64{kMoreFunctionPointerOff});
-    if (off && str_eq(name, str_lit("everything"))) return kMoreImplicitFunctionOff | kMoreFunctionPointerOff;
-    if (off && str_eq(name, str_lit("most"))) return (more | kMoreImplicitFunctionOff) & ~u64{kMoreMost};
+    if (str_eq(error, str_lit("int-conversion"))) return off ? (more | kMoreIntConversionOff) : (more & ~u64{kMoreIntConversionOff});
+    if (str_eq(error, str_lit("return-mismatch")) || str_eq(error, str_lit("return-type"))) return off ? (more | kMoreReturnMismatchOff) : (more & ~u64{kMoreReturnMismatchOff});
+    if (off && str_eq(name, str_lit("everything"))) return kMoreErrorsOff;
+    if (off && str_eq(name, str_lit("most"))) return (more | kMoreImplicitFunctionOff | kMoreReturnMismatchOff) & ~u64{kMoreMost};
     // (Turned on, these two bring what clang has on anyway too; off, only what is in clang's group.)
-    if (off && str_eq(name, str_lit("all"))) return (more | kMoreImplicitFunctionOff) & ~u64{kMoreMost | kMoreSwitch | kMoreLogicalOpParentheses | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses};
+    if (off && str_eq(name, str_lit("all"))) return (more | kMoreImplicitFunctionOff | kMoreReturnMismatchOff) & ~u64{kMoreMost | kMoreSwitch | kMoreLogicalOpParentheses | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses};
     if (off && str_eq(name, str_lit("extra"))) return more & ~u64{kMoreMissingFieldInitializers | kMoreMissingDesignated};
     for (const Named& n : kNamed) {
         if (str_eq(name, str_from_cstr(n.name))) return off ? (more & ~n.bits) : (more | n.bits);

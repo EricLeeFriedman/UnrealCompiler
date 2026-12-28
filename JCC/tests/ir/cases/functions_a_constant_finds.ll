@@ -1,9 +1,9 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?all@@3QBHB" = dso_local constant [21 x i32] [i32 3, i32 3, i32 4, i32 2, i32 6, i32 7, i32 9, i32 10, i32 11, i32 13, i32 12, i32 1303, i32 8, i32 84, i32 34, i32 304, i32 604, i32 1004, i32 4, i32 4, i32 3], align 4
+@"?all@@3QBHB" = dso_local constant [21 x i32] [i32 3, i32 3, i32 4, i32 2, i32 6, i32 7, i32 9, i32 10, i32 11, i32 13, i32 12, i32 1303, i32 8, i32 84, i32 34, i32 304, i32 604, i32 1004, i32 4, i32 4, i32 3], align 16
 
-@"?expected@@3QBHB" = internal constant [21 x i32] [i32 3, i32 3, i32 4, i32 2, i32 6, i32 7, i32 9, i32 10, i32 11, i32 13, i32 12, i32 1303, i32 8, i32 84, i32 34, i32 304, i32 604, i32 1004, i32 4, i32 4, i32 3], align 4
+@"?expected@@3QBHB" = internal constant [21 x i32] [i32 3, i32 3, i32 4, i32 2, i32 6, i32 7, i32 9, i32 10, i32 11, i32 13, i32 12, i32 1303, i32 8, i32 84, i32 34, i32 304, i32 604, i32 1004, i32 4, i32 4, i32 3], align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

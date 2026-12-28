@@ -185,9 +185,10 @@ L0:
   %t2 = getelementptr inbounds i8, ptr %t0, i64 4
   %t3 = load ptr, ptr %v44, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t2, ptr align 1 %t3, i64 4, i1 false)
-  %t4 = load ptr, ptr %this.addr, align 8
+  %t4 = getelementptr inbounds i8, ptr %t0, i64 4
   %t5 = load ptr, ptr %this.addr, align 8
-  ret ptr %t5
+  %t6 = load ptr, ptr %this.addr, align 8
+  ret ptr %t6
 }
 
 $"??0?$Both@$$CBV<lambda_1>@adds_three@?A0x74C3D617@@$$CBV1?1??run@@YAHXZ@@@QEAA@AEBV<lambda_1>@adds_three@?A0x74C3D617@@AEBV1?1??run@@YAHXZ@@Z" = comdat any
@@ -206,9 +207,10 @@ L0:
   %t2 = getelementptr inbounds i8, ptr %t0, i64 4
   %t3 = load ptr, ptr %v66, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t2, ptr align 1 %t3, i64 4, i1 false)
-  %t4 = load ptr, ptr %this.addr, align 8
+  %t4 = getelementptr inbounds i8, ptr %t0, i64 4
   %t5 = load ptr, ptr %this.addr, align 8
-  ret ptr %t5
+  %t6 = load ptr, ptr %this.addr, align 8
+  ret ptr %t6
 }
 
 $"??0?$Each@$$CBV<lambda_1>@adds_three@?A0x74C3D617@@$$CBV1?1??run@@YAHXZ@@@QEAA@AEBV<lambda_1>@adds_three@?A0x74C3D617@@AEBV1?1??run@@YAHXZ@@Z" = comdat any

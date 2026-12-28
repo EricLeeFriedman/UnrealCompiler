@@ -1,0 +1,56 @@
+// "R<Args...>{f(args)...}" where R is a reference to an array: a temporary array made from the list, with
+// zeros after it (RPCS3's fmt_args_t, the array of a format call's arguments).
+typedef unsigned long long u64;
+template <typename... Args>
+using Values = const u64 (&&)[sizeof...(Args) + 1];
+struct Wide {
+    int a, b, c;
+};
+template <typename T>
+struct Unveil {
+    struct Kept {
+        T arg;
+        operator u64() const { return static_cast<u64>(arg.a + arg.b + arg.c); }
+    };
+    static u64 get(const T& v) { return static_cast<u64>(v.a * v.b * v.c); }
+    static Kept get(T&& v) { return Kept{v}; }
+};
+template <>
+struct Unveil<int> {
+    static u64 get(int v) { return static_cast<u64>(v); }
+};
+static u64 sum(const u64* p, int n) {
+    u64 r = 0;
+    for (int i = 0; i < n; ++i) r = r * 7 + p[i];
+    return r;
+}
+template <typename... Args>
+static __forceinline u64 all(const Args&... args) {
+    return sum(Values<Args...>{Unveil<Args>::get(args)...}, sizeof...(Args) + 1);
+}
+template <typename... Args>
+static u64 moved(Args... args) {
+    return sum(Values<Args...>{Unveil<Args>::get(static_cast<Args&&>(args))...}, sizeof...(Args) + 1);
+}
+template <int N, typename... Args>
+struct Thrown {
+    struct Break {};
+    u64 seen;
+    Thrown(const char (&text)[N], const Args&... args, Break = Break{}, int line = 5) : seen(line + text[0]) {
+        seen += sum(Values<Args...>{Unveil<Args>::get(args)...}, sizeof...(Args) + 1);
+    }
+};
+template <int N, typename... Args>
+Thrown(const char (&)[N], const Args&...) -> Thrown<N, Args...>;
+int run() {
+    using Three = const int (&&)[3];
+    const auto& kept = Three{1, 2};
+    u64 r = static_cast<u64>(kept[0] * 100 + kept[1] * 10 + kept[2]);
+    r = r * 31 + all();
+    r = r * 31 + all(3);
+    r = r * 31 + all(3, Wide{1, 2, 3}, 4);
+    r = r * 31 + moved(Wide{4, 5, 6}, 2);
+    r = r * 31 + Thrown("x").seen;
+    r = r * 31 + Thrown("yy", 1, Wide{2, 2, 2}).seen;
+    return static_cast<int>(r);
+}

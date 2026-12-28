@@ -89,7 +89,7 @@ L0:
   %t11 = call ptr @"??0Text@@QEAA@AEBU0@@Z"(ptr %m0, ptr %t10)
   %t12 = call i32 @"??$call@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %m0)
   call void @"?is@@YAXHH@Z"(i32 %t12, i32 4)
-  call void @"??$back@V<lambda_1>@?1??run@@YAHXZ@@@YAV<lambda_1>@?1??run@@YAHXZ@AEBV0?1??1@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %m1, ptr %v52)
+  call void @"??$back@V<lambda_1>@?1??run@@YAHXZ@@@YA?AV<lambda_1>@?1??run@@YAHXZ@AEBV0?1??1@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %m1, ptr %v52)
   %t13 = call i32 @"lambda.0"(ptr %m1)
   call void @"?is@@YAXHH@Z"(i32 %t13, i32 4)
   call void @"??1Text@@QEAA@XZ"(ptr %m1)
@@ -219,7 +219,7 @@ L0:
 
 $"??$call@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$back@V<lambda_1>@?1??run@@YAHXZ@@@YAV<lambda_1>@?1??run@@YAHXZ@AEBV0?1??1@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0) comdat {
+define linkonce_odr dso_local void @"??$back@V<lambda_1>@?1??run@@YAHXZ@@@YA?AV<lambda_1>@?1??run@@YAHXZ@AEBV0?1??1@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0) comdat {
 L0:
   %v41 = alloca ptr, align 8
   store ptr %a0, ptr %v41, align 8
@@ -229,7 +229,7 @@ L0:
   ret void
 }
 
-$"??$back@V<lambda_1>@?1??run@@YAHXZ@@@YAV<lambda_1>@?1??run@@YAHXZ@AEBV0?1??1@YAHXZ@@Z" = comdat any
+$"??$back@V<lambda_1>@?1??run@@YAHXZ@@@YA?AV<lambda_1>@?1??run@@YAHXZ@AEBV0?1??1@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local void @"??1Text@@QEAA@XZ"(ptr %this) comdat {
 L0:

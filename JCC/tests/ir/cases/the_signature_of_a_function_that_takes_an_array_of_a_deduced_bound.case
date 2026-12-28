@@ -1,0 +1,9 @@
+// __builtin_FUNCSIG in functions whose parameter is an array of a template's bound, written as it is, "const char (&)[N]" (RPCS3's fmt::throw_exception).
+const char* where(const char* f = __builtin_FUNCSIG()) { return f; } typedef unsigned long long usz; 
+template <unsigned N> const char* f3(const char (&)[N]) { return where(); }
+template <class C, usz N, class... A> const char* f4(const C (&)[N], const A&...) { return where(); }
+template <class T> const char* f6(const T (&)[3], T*, int) { return where(); }
+template <class T, int N> struct Arr { const char* k(T (&)[N]) { return where(); } const char* p(T (*)[N + 1]) { return where(); } };
+template <unsigned N> const char* f7(char (&&)[N]) { return where(); }
+static int len(const char* s) { int n = 0; for (; *s; ++s) n = (n * 31 + *s) % 100003; return n; }
+int run() { int a[3]; char q[4]; Arr<int, 3> r; r.k(a); r.p(nullptr); return len(r.k(a)) + len(r.p(nullptr)) + len(f3("abc")) + len(f4("abcd", 1, "x")) + len(f6(a, a, 1)) + len(f7(static_cast<char(&&)[4]>(q))); }

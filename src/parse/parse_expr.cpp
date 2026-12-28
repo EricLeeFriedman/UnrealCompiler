@@ -1183,7 +1183,7 @@ static const char* literal_error(Str text, Tok kind, bool cpp) {
     if (wrong != nullptr || !character) return wrong;
     if (cpp && units > 1 && (kind != Tok::CharConstant)) return "a character literal with a prefix holds one character";
     if (wide && units == 1 && bits == 8 && cpp) return "the character does not fit in a narrow character literal";
-    if (astral && units == 1 && bits == 16) return "the character takes two units and does not fit in one character literal";
+    if (astral && units == 1 && bits == 16 && cpp) return "the character takes two units and does not fit in one character literal";
     return nullptr;
 }
 

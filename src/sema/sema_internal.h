@@ -2047,6 +2047,8 @@ inline bool tok_is(const Sema* s, u32 tok, Tok kind) { return s->p->toks.data[to
 // Whether the lambda at node `lambda` is written "[]": its closure holds nothing, an empty class
 // of one byte, known before the generator lays it out.
 inline bool lambda_captures_nothing(const Sema* s, u32 lambda) { return tok_is(s, s->p->nodes.data[lambda].tok + 1, Tok::RSquare); }
+// Whether it writes a capture, "[x]" or "[&, x]": not "[&]" or "[=]", which capture what the body uses, nor a pack, which may be empty.
+bool lambda_captures_something(const Sema* s, u32 lambda);
 // At ( [ or {: the token after the matching closer, not beyond `end`.
 u32 skip_group(const Sema* s, u32 tok, u32 end);
 // At a template argument list's "<": the token after it, from what the parser recorded, or 0.

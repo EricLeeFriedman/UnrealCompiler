@@ -15,6 +15,20 @@
 
 namespace uc {
 
+bool lambda_captures_something(const Sema* s, u32 lambda) {
+    const u32 open = s->p->nodes.data[lambda].tok;
+    if (tok_is(s, open + 1, Tok::RSquare)) return false;
+    if ((tok_is(s, open + 1, Tok::Amp) || tok_is(s, open + 1, Tok::Equal)) && tok_is(s, open + 2, Tok::RSquare)) return false;
+    u32 depth = 0;
+    for (u32 t = open; t < s->p->toks.count; ++t) {
+        const Tok kind = tok_at(s, t).kind;
+        if (kind == Tok::Ellipsis) return false;
+        if (kind == Tok::LSquare || kind == Tok::LParen || kind == Tok::LBrace) ++depth;
+        if ((kind == Tok::RSquare || kind == Tok::RParen || kind == Tok::RBrace) && --depth == 0) return true;
+    }
+    return false;
+}
+
 bool closure_is_empty(Sema* s, QualType closure) {
     const Type c = canonical_type(s, closure);
     if (lambda_captures_nothing(s, c.a)) return true;

@@ -36710,7 +36710,6 @@ static bool made_constantly(Sema* s, QualType type, u32 depth, bool given = fals
         if (member.kind == DeclKind::FunctionTemplate) {
             if (given) return false;
             templated |= member.name == kNameConstructor;
-            if (member.name != kNameConstructor) continue;
             continue;
         }
         declares |= member.kind == DeclKind::Function && member.name == kNameConstructor;

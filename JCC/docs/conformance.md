@@ -130,7 +130,9 @@ counted either: `NOT_COUNTED` in `conformance.py` says why for each.
 expect clang to fail (`not %clang_cc1`), for an x86 target: `CodeGen`, `CodeGenCXX`, `CodeGenCoroutines`,
 and other folders such as `Layout`, `Headers`, `Frontend`, `AST` and `Analysis`. Each is compiled by
 `jcc-frontend --check` and passes with no error, so every failure is a false positive. Files that need
-`-ffixed-point` are not counted.
+`-ffixed-point` are not counted. A run that also dumps, analyzes or
+instruments the code is checked like any other: the code is as valid without that. A test with no `%clang_cc1`
+run is checked by its `%clang` runs that compile (`-c`, `-S`, `-fsyntax-only`) for x86.
 
 **Diagnostics** (clang's `-verify` tests). Each `%clang_cc1 ... -verify` RUN line becomes one job,
 with that line's `-D`, `-U` and `-I`, as C or C++. The test's `expected-error` and
@@ -184,14 +186,14 @@ For the code on `main` on 2026-12-28 (MSVC STL and `SingleSource` C++ from CI's 
 | llvm-test-suite `MultiSource`, C | 154 | 132 | 132 | 100% |
 | llvm-test-suite `MultiSource`, C++ | 25 | 22 | 22 | 100% |
 | MSVC STL `tests/std` (Windows) | 822 | 802 | 796 | 99.3% |
-| clang `-verify`, C and C++ | 4,963 | 3,498 | 980 | 28.0% |
+| clang `-verify`, C and C++ | 4,963 | 3,498 | 994 | 28.4% |
 | clang, valid code compiled (`clang-accept`) | 4,963 | 567 | 566 | 99.8% |
-| clang, more valid code checked (`clang-valid`) | 8,985 | 2,095 | 2,095 | 100% |
-| lldb, compiler-rt and libc++abi test programs (`programs`) | 3,506 | 1,949 | 1,949 | 100% |
+| clang, more valid code checked (`clang-valid`) | 8,985 | 2,652 | 2,641 | 99.6% |
+| lldb, compiler-rt and libc++abi test programs (`programs`) | 3,506 | 1,944 | 1,944 | 100% |
 | libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,759 | 7,759 | 100% |
 | GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 587 | 563 | 95.9% |
 | GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 7,052 | 6,993 | 99.2% |
-| GCC 14 `g++.dg`, errors (`gxx-errors`) | 11,968 | 2,558 | 1,099 | 43.0% |
+| GCC 14 `g++.dg`, errors (`gxx-errors`) | 11,968 | 2,558 | 1,118 | 43.7% |
 
 A percentage is of the counted tests only. **Tests** is what the suite's folders hold that the runner looks at
 (`libcxx` looks only at `.pass.cpp` files).
@@ -217,8 +219,8 @@ which `conformance.py` prints after a run, with the most common reasons in each:
 | `MultiSource`, C++ | 3 | 0 | 3 | 0 | 0 |
 | clang `-verify` | 1,465 | 491 | 6 | 967 | 1 |
 | `clang-accept` | 4,396 | 103 | 10 | 4,276 | 7 |
-| `clang-valid` | 6,890 | 4,315 | 8 | 1,301 | 1,266 |
-| `programs` | 1,557 | 612 | 209 | 0 | 736 |
+| `clang-valid` | 6,333 | 4,422 | 13 | 1,301 | 597 |
+| `programs` | 1,562 | 610 | 216 | 0 | 736 |
 | `libcxx` | 380 | 165 | 91 | 0 | 124 |
 | `gxx-run` | 738 | 7 | 338 | 0 | 393 |
 | `gxx-accept` | 4,916 | 5 | 768 | 0 | 4,143 |
@@ -229,8 +231,7 @@ them, and at least one of the three counts 5,596.
 
 The largest of the runner's gaps:
 
-- **Other ways to run clang** (1,266 in `clang-valid`): RUN lines that use `%clang` and not `%clang_cc1`, or that
-  dump, instrument or analyze the code they compile.
+- **RUN lines it cannot read as a compile** (564 in `clang-valid`): no `%clang_cc1`, and no `%clang` that compiles.
 - **Headers** (about 600): the C and C++ library headers in `sysroot` are few.
 - **Linking and running** (about 350 in the torture tests and `gxx-run`): programs that need the Windows C++ runtime,
   or that read variable arguments as Windows lays them out. CI runs these suites on Linux.
@@ -242,7 +243,7 @@ GH_002431 passes only some of the time. GH_005315_destructor_tombstones runs 2 o
 at random, and the `weak_ptr::expired()` one discards a plain load, which optimization removes. That
 death test then exits cleanly, so it fails.
 
-Of clang's `-verify` tests that fail, 1,807 expect an error we do not give and 684 a
+Of clang's `-verify` tests that fail, 1,766 expect an error we do not give and 694 a
 warning. The frontend's errors are being added most common first (#595; warnings are #167 and
 #174). It now reports parse errors on the line clang does and keeps parsing after one, and sema
 reports an undeclared identifier, an unknown type name, a name a namespace or class does not have,

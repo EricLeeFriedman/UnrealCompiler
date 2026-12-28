@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""What a compile through the shim says of a file that only has warnings: our own words, with our object kept
-(src/sema/sema_messages.h, src/server/cc_compile.cpp), and when clang-cl is asked after all.
+"""What a compile through the shim says: our own words, with our object kept for a file that only has warnings, and for
+one with errors those that clang-cl has too (src/sema/sema_messages.h, src/server/cc_compile.cpp, src/server/merge_messages.h).
 
 The compiler beside the shim is the fake one, whose own output would show that it was asked.
 
@@ -92,6 +92,7 @@ def run(test):
         (test.root / folder).mkdir(exist_ok=True)
         (test.root / folder / "warned.h").write_text(HEADER, encoding="utf-8")
         code, err, obj, log = test.compile(folder, source, "/Ox", *flags, backend="ours", **env)
+        test.last_log = log
         return code, err.replace("\r\n", "\n"), obj, log[0][0] if log else None
 
     print("- every kind of message", flush=True)
@@ -125,9 +126,39 @@ def run(test):
     code, err, obj, who = compile("errors", '#pragma clang diagnostic error "-Wunused-variable"\n' + ONE_WARNING, "-Wall")
     test.check(who == "clang-cl", "a pragma that makes it an error: %s %r" % (who, err))
 
-    print("- an error is clang-cl's to say, and so are the warnings beside it", flush=True)
-    code, err, obj, who = compile("wrong", ONE_WARNING + "int g() { return missing; }\n", "-Wall")
-    test.check(who == "clang-cl" and "unused" not in err, "%s %r" % (who, err))
+    print("- errors: in our words where clang-cl has them too", flush=True)
+
+    def compile_with(folder, source, clangs, *flags, **env):
+        said = test.root / "clangs.txt"
+        said.write_bytes(clangs.encode())
+        code, err, _, who = compile(folder, source, *flags, JCC_TEST_MESSAGES=str(said), **env)
+        left = sorted(p.name for p in (test.root / folder).iterdir() if ".jcc." in p.name)
+        test.check(left == [], "%s: nothing is left beside the object: %s" % (folder, left))
+        return code, err, who, test.last_log[0][3] if test.last_log else None
+
+    plain = "our frontend reported errors"
+    wrong = "int g() { return missing; }\n"
+    ours_text = "unit.cpp(1,18): error: 'missing' is not declared\n    1 | int g() { return missing; }\n      |                  ^~~~~~~\n"
+    clangs = "unit.cpp(1,18): error: use of undeclared identifier 'missing'\n    1 | int g() { return missing; }\n      |                  ^\n1 error generated.\n"
+    for flags in ([], ["--jcc-stage=ir"]):
+        code, err, who, why = compile_with("wrong", wrong, clangs, *flags)
+        test.check(code == 1 and who == "clang-cl" and why == plain and err == ours_text + "1 error generated.\n", "%s: %d %s %s\n%s" % (flags, code, who, why, err))
+    code, err, who, why = compile_with("syntax", "int g() { return 1 }\n", "unit.cpp(1,19): error: expected ';' after return statement\n")
+    test.check(code == 1 and why == plain and err.startswith("unit.cpp(1,19): error: expected ';' after return\n") and "after return statement" not in err, "syntax: %d %s\n%s" % (code, why, err))
+    code, err, who, why = compile_with("include", '#include "none.h"\n', "unit.cpp(1,10): fatal error: 'none.h' file not found\n")
+    test.check(code == 1 and why == plain and err.startswith("unit.cpp(1,") and "file not found: none.h" in err, "an #include: %d %s\n%s" % (code, why, err))
+
+    print("- errors only one of the two has", flush=True)
+    code, err, who, why = compile_with("other", wrong, "unit.cpp(1,5): warning: hm [-Whm]\n")
+    test.check(code == 0 and err == "unit.cpp(1,5): warning: hm [-Whm]\n" and why == plain + ", and clang-cl none: unit.cpp(1,18): error: 'missing' is not declared", "ours alone: %d %s\n%s" % (code, why, err))
+    code, err, who, why = compile_with("other", wrong, "unit.cpp(7,5): error: hm\n")
+    test.check(code == 1 and err == "unit.cpp(7,5): error: hm\n" and ", and clang-cl others: unit.cpp(1,18)" in why, "both alone: %d %s\n%s" % (code, why, err))
+
+    print("- warnings that are errors, as Unreal's builds have them", flush=True)
+    for flags in (["-Wall", "-Werror"], ["/W4", "/WX"]):
+        said = "unit.cpp(1,15): error: unused variable 'unused' [-Werror,-Wunused-variable]\n"
+        code, err, who, why = compile_with("werror", ONE_WARNING, said, *flags)
+        test.check(code == 1 and why == plain and err == place.replace("warning", "error") + " [-Werror,-Wunused-variable]\n" + line, "%s: %d %s\n%s" % (flags, code, why, err))
 
     print("- a split compile says it once, with the module", flush=True)
     code, err, obj, who = compile("split", ONE_WARNING, "-Wall", "--jcc-stage=ir")

@@ -1,0 +1,17 @@
+// "::__builtin_launder(p)", as std::launder has it: a built-in function belongs to the global scope.
+struct obj { int a; };
+template <class T> T* wash(T* p) { return ::__builtin_launder(p); }
+int f(obj* o) { return wash(o)->a; }
+template <class T> constexpr T* addr(T& x) { return ::__builtin_addressof(x); }
+int g(int x) { return *addr(x) + ::__builtin_popcount(x); }
+int h(const char*p) { return ::__builtin_strlen(p) + (::__builtin_expect(p[0]==1, 1) ? 1 : 2); }
+static_assert(::__builtin_strlen("abc") == 3);
+constexpr bool k(){ return ::__builtin_is_constant_evaluated(); }
+static_assert(k());
+void t(void*d,const void*s){ ::__builtin_memcpy(d,s,8); }
+int run() {
+    obj o = {4};
+    long long from = 77, to = 0;
+    t(&to, &from);
+    return f(&o) + g(7) * 10 + h("\1ab") * 1000 + static_cast<int>(to) * 10000;
+}

@@ -1722,6 +1722,17 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
     p->nodes.data[callee].ref = decl;
 }
 
+// "::__builtin_launder(p)": a built-in function belongs to the global scope, and is the one its name alone calls.
+static void drop_builtin_qualifier(Parser* p, u32 callee) {
+    if (callee == 0) return;
+    Node& n = p->nodes.data[callee];
+    if (n.kind != NodeKind::Name || n.ref != 0 || n.tok == 0 || n.extra != n.tok - 1 || p->toks.data[n.extra].kind != Tok::ColonColon) return;
+    const PpToken& t = p->toks.data[n.tok];
+    if (t.kind != Tok::Identifier || t.ident == 0) return;
+    const Str text = strtab_get(&p->pp->session->idents, StrId{t.ident});
+    if (text.len > 10 && std::memcmp(text.data, "__builtin_", 10) == 0) n.extra = n.tok;
+}
+
 static bool parse_postfix_after(Parser* p, u32 left);
 
 bool parse_postfix(Parser* p) {
@@ -1747,6 +1758,7 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 break;
             }
             case Tok::LParen: {
+                drop_builtin_qualifier(p, left);
                 implicit_c_declaration(p, left);
                 u32 made = node_wrap(p, NodeKind::Call, p->pos, left);
                 bump(p);

@@ -26,3 +26,6 @@ template void B1::nope(int); // error
 template <class T> struct B2 { void k(int) {} };
 template <class T> struct B3 : B2<T> {};
 template void B3<int>::k(int);
+struct Z { void z() {} };
+template <class T> struct Uses : Z { using Z::z; };
+template void Uses<int>::z(); // error

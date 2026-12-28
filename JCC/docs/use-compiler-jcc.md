@@ -110,7 +110,8 @@ distributes through Horde, one file per C++ file in `frontend-uba` beside it ins
   `backend: LLVM:` and why. In a Shipping or Test build it is LLVM for every file.
 - Any other line means the package's own LLVM compiled it, and the line says why. A file our
   frontend can't handle yet still compiles, so the build completes either way. A source file in which our
-  frontend finds an error or a warning goes to that LLVM too, so the messages you see are clang's.
+  frontend finds an error goes to that LLVM too, so the errors you see are clang's. So does one with a warning that `-Werror`
+  or `/WX` makes an error. Other warnings are our own, in the same form, with clang's flag name behind them.
 
 If you suspect our machine code of a fault, build once with `JCC_BACKEND=llvm` set in the environment, or set
 `backend = llvm` in the package's `Win64\toolchain\bin\jcc.cfg`: LLVM then makes all of it, and Unreal Build Tool recompiles.

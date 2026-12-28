@@ -209,12 +209,27 @@ same bytes with and without them; run that check before suspecting them.
   A `static_assert` in a header is always evaluated; one that is true is not looked at for other mistakes.
 - **When it is on:** every compile of ours through `jcc.exe`.
 - **Turn it off:** `JCC_CHECK=all` checks headers too. (`JCC_CHECK=off` checks nothing.)
-- **Effect on the output:** output-neutral: it only decides which files are handed to clang-cl for their messages.
+- **Effect on the output:** output-neutral: it only decides which messages are given.
 - **Risks:** an error or warning in a header's code that code generation does not meet, a header template's instance
   included, is not reported. Nor is a wrong declaration in a system header. A plain `clang-cl` compile reports it.
 - **Measured:** 24 of the engine's unity files with their precompiled headers, processor time on a 4-core machine: the
   checks take 2.3 s beside 24 s for the rest of the frontend. They took 9.5 s when they went over the precompiled
   headers' declarations too.
+
+### Warnings told by our own frontend
+- **What it does:** a file in which our checks find warnings and no error keeps our object, and `jcc.exe` writes the warnings itself.
+  clang-cl used to compile such a file a second time to tell them.
+- **When it is on:** every compile of ours through `jcc.exe`, unless a warning found is an error (`-Werror`, `/WX`, `-Werror=<name>`,
+  `#pragma clang diagnostic error`). Those files still go to clang-cl, so a wrong warning of ours cannot stop a build.
+- **Turn it off:** `JCC_FRONTEND=0` gives a compile, and all its messages, to clang-cl. (`JCC_CHECK=off` checks nothing and tells nothing.)
+- **Effect on the output:** the object is ours in place of clang-cl's, as for every file without a warning.
+- **Risks:** a warning clang-cl has and we do not is not told: those in the bodies of a header's functions (see the entry above) and
+  the kinds we do not look for yet. Before, a file showed them only when we happened to find another warning in it. A false warning is
+  shown, where clang-cl used to drop it. The words differ from clang's.
+- **Measured:** 520 engine files with `-Wall -Wextra` (the engine's own flags turn most of it off, and `-Werror` on): 89 have a warning of ours,
+  so 17% were compiled twice. In 60 files compared with clang 20.1.8, all 314 of ours are clang's too, on the same line under the same
+  name. clang has 59 more in those source files, nearly all unused variables of class type, unused lambda captures and members left
+  out of a list, and about 1,000 places in headers.
 
 ## Off by default
 

@@ -10,7 +10,7 @@ connected to it.
 - **Our own build scheduler.** It sees the whole build before the first command starts, so it runs the work that the
   most other work waits on first.
 - **A build always completes.** The package includes LLVM 20. Its clang-cl compiles any file ours can't yet, and
-  gives the error and warning messages. The objects link together.
+  gives the error messages; warnings are ours. The objects link together.
 
 ## What it builds today
 
@@ -110,7 +110,7 @@ steps to convert a build system.
 5. **The linker** is LLVM's `lld-link.exe`, from the same package. Visual Studio projects keep MSVC's `link.exe` unless told otherwise.
 
 LLVM steps in for two things. Its backend makes the code of Unreal's Shipping and Test builds, and of any module ours can't
-take. Its clang-cl compiles any file our frontend can't finish or finds an error or a warning in. One line in `jcc.cfg` gives
+take. Its clang-cl compiles any file our frontend can't finish or finds an error in. One line in `jcc.cfg` gives
 the machine code of every build back to LLVM ([docs/self-host.md](docs/self-host.md#the-switch)).
 
 ## What is tested

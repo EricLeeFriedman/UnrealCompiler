@@ -15,7 +15,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?derived@@3UOfDerived@@B" = internal constant [8 x i8] c"\04\00\00\00\08\00\00\00", align 4
 
-@"?several@@3PAUSet@@A" = dso_local global <{ [24 x i8], ptr, [32 x i8] }> <{ [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\FF\FF\FF\FF", ptr @"?last@T@@QEBAHXZ", [32 x i8] c"\04\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
+@"?several@@3PAUSet@@A" = dso_local global <{ [24 x i8], ptr, [32 x i8] }> <{ [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\FF\FF\FF\FF", ptr @"?last@T@@QEBAHXZ", [32 x i8] c"\04\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

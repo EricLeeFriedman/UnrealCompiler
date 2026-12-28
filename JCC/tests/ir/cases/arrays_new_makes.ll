@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?hash@@3IA" = dso_local global i32 2166136261, align 4
 
-@"?pool@@3PADA" = dso_local global [4096 x i8] zeroinitializer, align 1
+@"?pool@@3PADA" = dso_local global [4096 x i8] zeroinitializer, align 16
 
 @"?last@@3_KA" = dso_local global i64 0, align 8
 

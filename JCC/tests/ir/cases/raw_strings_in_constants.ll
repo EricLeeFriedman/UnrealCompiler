@@ -13,7 +13,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?G@@3QBDB" = internal constant [6 x i8] c"fi\22ve\00", align 1
 
-@"?W@@3QBU?$Ref@D@@B" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.6, [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.7, [8 x i8] c"\03\00\00\00\00\00\00\00", ptr @.str.8, [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 8
+@"?W@@3QBU?$Ref@D@@B" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.6, [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.7, [8 x i8] c"\03\00\00\00\00\00\00\00", ptr @.str.8, [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 16
 
 @"?L@@3U?$Ref@_W@@B" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.9, [8 x i8] c"\05\00\00\00\00\00\00\00" }>, align 8
 

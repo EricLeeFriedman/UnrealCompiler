@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 $"?Table@@3QBHB" = comdat any
 
-@"?Table@@3QBHB" = linkonce_odr dso_local constant [4 x i32] [i32 10, i32 20, i32 30, i32 40], comdat, align 4
+@"?Table@@3QBHB" = linkonce_odr dso_local constant [4 x i32] [i32 10, i32 20, i32 30, i32 40], comdat, align 16
 
 $"?Shared@@3UHolder@@A" = comdat any
 

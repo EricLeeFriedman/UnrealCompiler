@@ -46,7 +46,7 @@ L0:
 
 @"?p@n2@@3QEAHEA" = internal global [8 x i8] zeroinitializer, align 8
 
-@"?names@n2@@3PAPEBDA" = dso_local global <{ ptr, ptr }> <{ ptr @.str.0, ptr @.str.1 }>, align 8
+@"?names@n2@@3PAPEBDA" = dso_local global <{ ptr, ptr }> <{ ptr @.str.0, ptr @.str.1 }>, align 16
 
 define internal void @"global.init.4"() {
 L0:
@@ -149,7 +149,7 @@ L0:
   ret void
 }
 
-@"?q@n8@@3QBNB" = internal global [16 x i8] zeroinitializer, align 8
+@"?q@n8@@3QBNB" = internal global [16 x i8] zeroinitializer, align 16
 
 define internal void @"global.init.12"() {
 L0:
@@ -335,7 +335,7 @@ L0:
 
 @"?third@n14@@3QEBUT@1@EB" = internal global [8 x i8] zeroinitializer, align 8
 
-@"?arr@n14@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 2, i32 3, i32 4], align 4
+@"?arr@n14@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 2, i32 3, i32 4], align 16
 
 @"?mid@n14@@3QEAHEA" = internal constant <{ ptr }> <{ ptr getelementptr (i8, ptr @"?arr@n14@@3PAHA", i64 8) }>, align 8
 

@@ -1,15 +1,15 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?A@rows@@3QAY02$$CBHA" = internal global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00", align 4
+@"?A@rows@@3QAY02$$CBHA" = internal global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00", align 16
 
-@"?all@rows@@3QBHB" = dso_local constant [31 x i32] [i32 4, i32 4, i32 4, i32 4, i32 4, i32 5, i32 5, i32 25, i32 2, i32 25, i32 1, i32 7, i32 3, i32 123456, i32 123456, i32 456, i32 456, i32 456, i32 9, i32 9, i32 5, i32 14, i32 85, i32 85, i32 76, i32 9, i32 5, i32 5, i32 11, i32 5, i32 1], align 4
+@"?all@rows@@3QBHB" = dso_local constant [31 x i32] [i32 4, i32 4, i32 4, i32 4, i32 4, i32 5, i32 5, i32 25, i32 2, i32 25, i32 1, i32 7, i32 3, i32 123456, i32 123456, i32 456, i32 456, i32 456, i32 9, i32 9, i32 5, i32 14, i32 85, i32 85, i32 76, i32 9, i32 5, i32 5, i32 11, i32 5, i32 1], align 16
 
-@"?expected@rows@@3QBHB" = internal constant [31 x i32] [i32 4, i32 4, i32 4, i32 4, i32 4, i32 5, i32 5, i32 25, i32 2, i32 25, i32 1, i32 7, i32 3, i32 123456, i32 123456, i32 456, i32 456, i32 456, i32 9, i32 9, i32 5, i32 14, i32 85, i32 85, i32 76, i32 9, i32 5, i32 5, i32 11, i32 5, i32 1], align 4
+@"?expected@rows@@3QBHB" = internal constant [31 x i32] [i32 4, i32 4, i32 4, i32 4, i32 4, i32 5, i32 5, i32 25, i32 2, i32 25, i32 1, i32 7, i32 3, i32 123456, i32 123456, i32 456, i32 456, i32 456, i32 9, i32 9, i32 5, i32 14, i32 85, i32 85, i32 76, i32 9, i32 5, i32 5, i32 11, i32 5, i32 1], align 16
 
-@"?all@references@@3QBHB" = dso_local constant [33 x i32] [i32 5, i32 2, i32 3, i32 7, i32 10, i32 9, i32 6, i32 6, i32 98, i32 1345, i32 1345, i32 8, i32 8, i32 32, i32 8, i32 8, i32 2, i32 406, i32 406, i32 56, i32 20100, i32 97, i32 5, i32 4, i32 3208, i32 15, i32 98, i32 5, i32 5, i32 23, i32 23, i32 43, i32 2], align 4
+@"?all@references@@3QBHB" = dso_local constant [33 x i32] [i32 5, i32 2, i32 3, i32 7, i32 10, i32 9, i32 6, i32 6, i32 98, i32 1345, i32 1345, i32 8, i32 8, i32 32, i32 8, i32 8, i32 2, i32 406, i32 406, i32 56, i32 20100, i32 97, i32 5, i32 4, i32 3208, i32 15, i32 98, i32 5, i32 5, i32 23, i32 23, i32 43, i32 2], align 16
 
-@"?expected@references@@3QBHB" = internal constant [33 x i32] [i32 5, i32 2, i32 3, i32 7, i32 10, i32 9, i32 6, i32 6, i32 98, i32 1345, i32 1345, i32 8, i32 8, i32 32, i32 8, i32 8, i32 2, i32 406, i32 406, i32 56, i32 20100, i32 97, i32 5, i32 4, i32 3208, i32 15, i32 98, i32 5, i32 5, i32 23, i32 23, i32 43, i32 2], align 4
+@"?expected@references@@3QBHB" = internal constant [33 x i32] [i32 5, i32 2, i32 3, i32 7, i32 10, i32 9, i32 6, i32 6, i32 98, i32 1345, i32 1345, i32 8, i32 8, i32 32, i32 8, i32 8, i32 2, i32 406, i32 406, i32 56, i32 20100, i32 97, i32 5, i32 4, i32 3208, i32 15, i32 98, i32 5, i32 5, i32 23, i32 23, i32 43, i32 2], align 16
 
 @"?known@@3QBHB" = internal constant [2 x i32] [i32 0, i32 0], align 4
 

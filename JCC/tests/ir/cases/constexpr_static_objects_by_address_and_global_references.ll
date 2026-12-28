@@ -100,5 +100,5 @@ $"?TypeInfo@Statics@@2UInfo@@B" = comdat any
 
 $"?Meta@Statics@@2QBUPair@@B" = comdat any
 
-@"?Meta@Statics@@2QBUPair@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @.str.0, ptr @.str.1, ptr @.str.2, ptr @.str.3 }>, comdat, align 8
+@"?Meta@Statics@@2QBUPair@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @.str.0, ptr @.str.1, ptr @.str.2, ptr @.str.3 }>, comdat, align 16
 

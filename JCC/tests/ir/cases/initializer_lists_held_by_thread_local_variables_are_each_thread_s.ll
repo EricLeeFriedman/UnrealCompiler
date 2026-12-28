@@ -58,7 +58,7 @@ L0:
   ret void
 }
 
-@"?tl3@@3PAUS@@A" = dso_local thread_local global [48 x i8] zeroinitializer, align 8
+@"?tl3@@3PAUS@@A" = dso_local thread_local global [48 x i8] zeroinitializer, align 16
 
 define internal void @"tls.init.3"() {
 L0:

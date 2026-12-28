@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?gi@@3PAHA" = internal global [3 x i32] [i32 1, i32 2, i32 3], align 4
 
-@"?g2@@3PAY02HA" = internal global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00", align 4
+@"?g2@@3PAY02HA" = internal global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00", align 16
 
 @"?gs@@3US@@A" = internal global [16 x i8] c"\04\00\00\00\07\00\00\00\08\00\00\00\09\00\00\00", align 4
 

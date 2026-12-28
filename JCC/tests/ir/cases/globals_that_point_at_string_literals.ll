@@ -1,21 +1,21 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?ArrayPrefix@TypeUtils@@3QB_WB" = internal constant [16 x i8] c"T\00A\00r\00r\00a\00y\00<\00\00\00", align 2
+@"?ArrayPrefix@TypeUtils@@3QB_WB" = internal constant [16 x i8] c"T\00A\00r\00r\00a\00y\00<\00\00\00", align 16
 
 @"?SyntheticPrefix@FKey@@2PEB_WEB" = dso_local global <{ ptr }> <{ ptr @.str.1 }>, align 8
 
-@"?OpNames@@3PAPEBDA" = dso_local global <{ ptr, ptr, ptr }> <{ ptr @.str.2, ptr @.str.3, ptr @.str.4 }>, align 8
+@"?OpNames@@3PAPEBDA" = dso_local global <{ ptr, ptr, ptr }> <{ ptr @.str.2, ptr @.str.3, ptr @.str.4 }>, align 16
 
 @"?Mono@@3QBMB" = internal constant [8 x i8] c"\00\00\80?\00\00\00?", align 4
 
 @"?Stereo@@3QBMB" = internal constant [8 x i8] c"\00\00\80>\00\00\00@", align 4
 
-@"?Matrices@@3PAPEBMA" = dso_local global <{ ptr, ptr }> <{ ptr @"?Mono@@3QBMB", ptr @"?Stereo@@3QBMB" }>, align 8
+@"?Matrices@@3PAPEBMA" = dso_local global <{ ptr, ptr }> <{ ptr @"?Mono@@3QBMB", ptr @"?Stereo@@3QBMB" }>, align 16
 
-@"?Zeros@@3PAMA" = internal global [16 x i8] zeroinitializer, align 4
+@"?Zeros@@3PAMA" = internal global [16 x i8] zeroinitializer, align 16
 
-@"?Points@@3QBUPoint@@B" = internal constant [16 x i8] c"\01\00\00\00\00\00 @\03\00\00\00\00\00\90@", align 4
+@"?Points@@3QBUPoint@@B" = internal constant [16 x i8] c"\01\00\00\00\00\00 @\03\00\00\00\00\00\90@", align 16
 
 @"?Value@@3HA" = dso_local global i32 7, align 4
 

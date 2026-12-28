@@ -11,7 +11,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"flag" = internal global i8 0, align 1
 
-@"slots" = dso_local global [4 x i32] zeroinitializer, align 4
+@"slots" = dso_local global [4 x i32] zeroinitializer, align 16
 
 define dso_local i32 @"run"() {
 L0:

@@ -1,9 +1,9 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?o@@3PAUC@@A" = dso_local global [32 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00\07\00\00\00\08\00\00\00", align 4
+@"?o@@3PAUC@@A" = dso_local global [32 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00\07\00\00\00\08\00\00\00", align 16
 
-@"?arr@@3PAHA" = dso_local global [4 x i32] [i32 9, i32 8, i32 7, i32 6], align 4
+@"?arr@@3PAHA" = dso_local global [4 x i32] [i32 9, i32 8, i32 7, i32 6], align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

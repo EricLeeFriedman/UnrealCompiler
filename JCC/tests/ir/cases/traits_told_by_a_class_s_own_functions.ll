@@ -1,17 +1,17 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?kOld@@3QBHB" = dso_local constant [25 x i32] [i32 191, i32 160, i32 167, i32 190, i32 166, i32 160, i32 167, i32 166, i32 167, i32 191, i32 167, i32 191, i32 163, i32 187, i32 160, i32 191, i32 191, i32 187, i32 162, i32 162, i32 191, i32 191, i32 187, i32 160, i32 161], align 4
+@"?kOld@@3QBHB" = dso_local constant [25 x i32] [i32 191, i32 160, i32 167, i32 190, i32 166, i32 160, i32 167, i32 166, i32 167, i32 191, i32 167, i32 191, i32 163, i32 187, i32 160, i32 191, i32 191, i32 187, i32 162, i32 162, i32 191, i32 191, i32 187, i32 160, i32 161], align 16
 
-@"?kMade@@3QBHB" = dso_local constant [16 x i32] [i32 255, i32 48, i32 51, i32 170, i32 32, i32 48, i32 51, i32 0, i32 0, i32 255, i32 51, i32 255, i32 0, i32 192, i32 48, i32 255], align 4
+@"?kMade@@3QBHB" = dso_local constant [16 x i32] [i32 255, i32 48, i32 51, i32 170, i32 32, i32 48, i32 51, i32 0, i32 0, i32 255, i32 51, i32 255, i32 0, i32 192, i32 48, i32 255], align 16
 
-@"?kComplete@@3QBHB" = dso_local constant [8 x i32] [i32 0, i32 0, i32 0, i32 0, i32 1, i32 0, i32 1, i32 0], align 4
+@"?kComplete@@3QBHB" = dso_local constant [8 x i32] [i32 0, i32 0, i32 0, i32 0, i32 1, i32 0, i32 1, i32 0], align 16
 
 @"?g@@3HA" = dso_local global i32 0, align 4
 
-@"?kExpressions@@3QBHB" = dso_local constant [10 x i32] [i32 1, i32 0, i32 0, i32 1, i32 0, i32 0, i32 1, i32 0, i32 1, i32 1], align 4
+@"?kExpressions@@3QBHB" = dso_local constant [10 x i32] [i32 1, i32 0, i32 0, i32 1, i32 0, i32 0, i32 1, i32 0, i32 1, i32 1], align 16
 
-@"?kSizes@@3QB_KB" = dso_local constant [12 x i64] [i64 0, i64 1, i64 3, i64 3, i64 0, i64 4, i64 5, i64 0, i64 0, i64 8, i64 1, i64 9], align 8
+@"?kSizes@@3QB_KB" = dso_local constant [12 x i64] [i64 0, i64 1, i64 3, i64 3, i64 0, i64 4, i64 5, i64 0, i64 0, i64 8, i64 1, i64 9], align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

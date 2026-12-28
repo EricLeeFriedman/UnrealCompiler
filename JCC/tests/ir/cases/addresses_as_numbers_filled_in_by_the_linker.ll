@@ -9,7 +9,7 @@ L0:
 
 @"?early@@3UEarly@@A" = dso_local global [80 x i8] zeroinitializer, align 8
 
-@"?table@@3QB_KB" = dso_local constant <{ ptr, ptr }> <{ ptr @"?pair@@3UPair@@A", ptr getelementptr (i8, ptr @"?pair@@3UPair@@A", i64 4) }>, align 8
+@"?table@@3QB_KB" = dso_local constant <{ ptr, ptr }> <{ ptr @"?pair@@3UPair@@A", ptr getelementptr (i8, ptr @"?pair@@3UPair@@A", i64 4) }>, align 16
 
 @"?member@Holder@@2_KB" = dso_local constant <{ ptr }> <{ ptr getelementptr (i8, ptr @"?items@@3PAHA", i64 4) }>, align 8
 
@@ -48,7 +48,7 @@ L0:
 
 @"?pair@@3UPair@@A" = dso_local global [8 x i8] zeroinitializer, align 4
 
-@"?items@@3PAHA" = dso_local global [4 x i32] zeroinitializer, align 4
+@"?items@@3PAHA" = dso_local global [4 x i32] zeroinitializer, align 16
 
 @"?both@@3UBoth@@A" = dso_local global [12 x i8] zeroinitializer, align 4
 
@@ -291,7 +291,7 @@ $"?at@?$Each@H@@2_KA" = comdat any
 
 @"?at@?$Each@H@@2_KA" = linkonce_odr dso_local global <{ ptr }> <{ ptr @"?it@?$Each@H@@2HA" }>, comdat, align 8
 
-@"static.65.0" = internal constant <{ ptr, [8 x i8] }> <{ ptr getelementptr (i8, ptr @"?pair@@3UPair@@A", i64 4), [8 x i8] c"\05\00\00\00\00\00\00\00" }>, align 8
+@"static.65.0" = internal constant <{ ptr, [8 x i8] }> <{ ptr getelementptr (i8, ptr @"?pair@@3UPair@@A", i64 4), [8 x i8] c"\05\00\00\00\00\00\00\00" }>, align 16
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

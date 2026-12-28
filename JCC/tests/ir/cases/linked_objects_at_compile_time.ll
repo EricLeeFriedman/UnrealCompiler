@@ -1,39 +1,39 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?a_@m5@@3PAHA" = dso_local global [322 x i32] zeroinitializer, align 4
+@"?a_@m5@@3PAHA" = dso_local global [322 x i32] zeroinitializer, align 16
 
-@"?a_@a6@@3PAHA" = dso_local global [5 x i32] zeroinitializer, align 4
+@"?a_@a6@@3PAHA" = dso_local global [5 x i32] zeroinitializer, align 16
 
-@"?a_@v3@@3PAHA" = dso_local global [36 x i32] zeroinitializer, align 4
+@"?a_@v3@@3PAHA" = dso_local global [36 x i32] zeroinitializer, align 16
 
-@"?a_@v5@@3PAHA" = dso_local global [21 x i32] zeroinitializer, align 4
+@"?a_@v5@@3PAHA" = dso_local global [21 x i32] zeroinitializer, align 16
 
-@"?a_@v6@@3PAHA" = dso_local global [312 x i32] zeroinitializer, align 4
+@"?a_@v6@@3PAHA" = dso_local global [312 x i32] zeroinitializer, align 16
 
-@"?a_@b6@@3PAHA" = dso_local global [21 x i32] zeroinitializer, align 4
+@"?a_@b6@@3PAHA" = dso_local global [21 x i32] zeroinitializer, align 16
 
 @"?a_@b9@@3PAHA" = dso_local global [2 x i32] zeroinitializer, align 4
 
-@"?a_@d1@@3PAHA" = dso_local global [223 x i32] zeroinitializer, align 4
+@"?a_@d1@@3PAHA" = dso_local global [223 x i32] zeroinitializer, align 16
 
-@"?a_@d2@@3PAHA" = dso_local global [5 x i32] zeroinitializer, align 4
+@"?a_@d2@@3PAHA" = dso_local global [5 x i32] zeroinitializer, align 16
 
-@"?a_@d3@@3PAHA" = dso_local global [51 x i32] zeroinitializer, align 4
+@"?a_@d3@@3PAHA" = dso_local global [51 x i32] zeroinitializer, align 16
 
-@"?a_@d4@@3PAHA" = dso_local global [121 x i32] zeroinitializer, align 4
+@"?a_@d4@@3PAHA" = dso_local global [121 x i32] zeroinitializer, align 16
 
-@"?a_@h12@@3PAHA" = dso_local global [101 x i32] zeroinitializer, align 4
+@"?a_@h12@@3PAHA" = dso_local global [101 x i32] zeroinitializer, align 16
 
-@"?a_@h14@@3PAHA" = dso_local global [69 x i32] zeroinitializer, align 4
+@"?a_@h14@@3PAHA" = dso_local global [69 x i32] zeroinitializer, align 16
 
-@"?a_@h15@@3PAHA" = dso_local global [16 x i32] zeroinitializer, align 4
+@"?a_@h15@@3PAHA" = dso_local global [16 x i32] zeroinitializer, align 16
 
 @"?a_@i2@@3PAHA" = dso_local global [3 x i32] zeroinitializer, align 4
 
 @"?a_@g1@@3PAHA" = dso_local global [1 x i32] zeroinitializer, align 4
 
-@"?a_@g5@@3PAHA" = dso_local global [6 x i32] zeroinitializer, align 4
+@"?a_@g5@@3PAHA" = dso_local global [6 x i32] zeroinitializer, align 16
 
 define dso_local i32 @"?run@m5@@YAHXZ"() {
 L0:

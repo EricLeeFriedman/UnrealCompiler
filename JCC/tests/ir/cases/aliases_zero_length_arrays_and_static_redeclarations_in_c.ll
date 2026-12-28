@@ -5,9 +5,9 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"empty_items" = dso_local global [0 x i8] zeroinitializer, align 1
 
-@"pairs" = dso_local global [16 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00", align 8
+@"pairs" = dso_local global [16 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00", align 16
 
-@"numbers" = dso_local global [16 x i8] c"\00\00\80?\00\00\00\00\00\00\00@\00\00\00\00", align 4
+@"numbers" = dso_local global [16 x i8] c"\00\00\80?\00\00\00\00\00\00\00@\00\00\00\00", align 16
 
 define dso_local i32 @"run"() {
 L0:
@@ -116,7 +116,7 @@ L3:
   ret ptr %t7
 }
 
-@"static.21.0" = internal global [16 x i8] zeroinitializer, align 4
+@"static.21.0" = internal global [16 x i8] zeroinitializer, align 16
 
 @"static.22.1" = internal global <{ ptr }> <{ ptr @"static.21.0" }>, align 8
 

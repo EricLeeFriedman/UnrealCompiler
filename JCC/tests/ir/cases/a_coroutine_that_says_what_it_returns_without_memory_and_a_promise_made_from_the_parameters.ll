@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?refuse@@3HA" = internal global i32 0, align 4
 
-@"?frames@@3PADA" = internal global [2048 x i8] zeroinitializer, align 1
+@"?frames@@3PADA" = internal global [2048 x i8] zeroinitializer, align 16
 
 @"?call@@3R6A?AUT@@HH@ZEA" = dso_local global <{ ptr }> <{ ptr @"?make@@YA?AUT@@HH@Z" }>, align 8
 

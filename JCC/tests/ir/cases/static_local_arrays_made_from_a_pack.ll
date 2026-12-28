@@ -122,13 +122,13 @@ $"?Size@?$Caller@H@@SAHPEBX@Z" = comdat any
 
 $"?Sizes@?1??Size@?$Lookup@DUBig@@H@@SAH_KPEBX@Z@4QBQ6AH1@ZB" = comdat any
 
-@"?Sizes@?1??Size@?$Lookup@DUBig@@H@@SAH_KPEBX@Z@4QBQ6AH1@ZB" = linkonce_odr dso_local constant <{ ptr, ptr, ptr }> <{ ptr @"?Size@?$Caller@D@@SAHPEBX@Z", ptr @"?Size@?$Caller@UBig@@@@SAHPEBX@Z", ptr @"?Size@?$Caller@H@@SAHPEBX@Z" }>, comdat, align 8
+@"?Sizes@?1??Size@?$Lookup@DUBig@@H@@SAH_KPEBX@Z@4QBQ6AH1@ZB" = linkonce_odr dso_local constant <{ ptr, ptr, ptr }> <{ ptr @"?Size@?$Caller@D@@SAHPEBX@Z", ptr @"?Size@?$Caller@UBig@@@@SAHPEBX@Z", ptr @"?Size@?$Caller@H@@SAHPEBX@Z" }>, comdat, align 16
 
 $"?Matches@?1???$Is@UBig@@@?$Same@HUBig@@D@@SA_N_K@Z@4QB_NB" = comdat any
 
 @"?Matches@?1???$Is@UBig@@@?$Same@HUBig@@D@@SA_N_K@Z@4QB_NB" = linkonce_odr dso_local constant [3 x i8] c"\00\01\00", comdat, align 1
 
-@"static.37.2" = internal constant [20 x i8] c"\00\00\00\00\01\00\00\00\04\00\00\00\09\00\00\00\10\00\00\00", align 4
+@"static.37.2" = internal constant [20 x i8] c"\00\00\00\00\01\00\00\00\04\00\00\00\09\00\00\00\10\00\00\00", align 16
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

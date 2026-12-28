@@ -191,15 +191,15 @@ $"??R?$Del@$$BY0A@D@@QEBAHPEAD@Z" = comdat any
 
 $"?t@?1??pick@@YA?AW4E@@HH@Z@4QAY02$$CBW42@A" = comdat any
 
-@"?t@?1??pick@@YA?AW4E@@HH@Z@4QAY02$$CBW42@A" = linkonce_odr dso_local constant [24 x i8] c"\00\00\00\00\01\00\00\00\00\00\00\00\01\00\00\00\01\00\00\00\00\00\00\00", comdat, align 4
+@"?t@?1??pick@@YA?AW4E@@HH@Z@4QAY02$$CBW42@A" = linkonce_odr dso_local constant [24 x i8] c"\00\00\00\00\01\00\00\00\00\00\00\00\01\00\00\00\01\00\00\00\00\00\00\00", comdat, align 16
 
 $"?t@?1??pick2@@YAHHH@Z@4PAY02HA" = comdat any
 
-@"?t@?1??pick2@@YAHHH@Z@4PAY02HA" = linkonce_odr dso_local global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00", comdat, align 4
+@"?t@?1??pick2@@YAHHH@Z@4PAY02HA" = linkonce_odr dso_local global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00", comdat, align 16
 
 $"?t@?1??pick3@@YAHHHH@Z@4QAY111$$CBHA" = comdat any
 
-@"?t@?1??pick3@@YAHHHH@Z@4QAY111$$CBHA" = linkonce_odr dso_local global [32 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00\07\00\00\00\08\00\00\00", comdat, align 4
+@"?t@?1??pick3@@YAHHHH@Z@4QAY111$$CBHA" = linkonce_odr dso_local global [32 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00\07\00\00\00\08\00\00\00", comdat, align 16
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

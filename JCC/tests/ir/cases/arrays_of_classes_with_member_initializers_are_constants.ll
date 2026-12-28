@@ -35,9 +35,9 @@ L3:
   ret void
 }
 
-@"?ma@@3PAY01UM@@A" = dso_local global [16 x i8] zeroinitializer, align 4
+@"?ma@@3PAY01UM@@A" = dso_local global [16 x i8] zeroinitializer, align 16
 
-@"?sb@@3PAUS@@A" = dso_local global [16 x i8] c"\01\00\00\00\02\00\00\00\02\00\00\00\02\00\00\00", align 4
+@"?sb@@3PAUS@@A" = dso_local global [16 x i8] c"\01\00\00\00\02\00\00\00\02\00\00\00\02\00\00\00", align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

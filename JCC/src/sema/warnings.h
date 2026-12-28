@@ -216,6 +216,8 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
     if (off && error.len > 6 && str_eq(Str{error.data, 6}, str_lit("error="))) error = Str{error.data + 6, error.len - 6};
     if (str_eq(error, str_lit("implicit-function-declaration")) || str_eq(error, str_lit("implicit"))) return off ? (more | kMoreImplicitFunctionOff) : (more & ~u64{kMoreImplicitFunctionOff});
     if (str_eq(error, str_lit("incompatible-function-pointer-types")) || str_eq(error, str_lit("incompatible-pointer-types"))) return off ? (more | kMoreFunctionPointerOff) : (more & ~u64{kMoreFunctionPointerOff});
+    if (off && str_eq(name, str_lit("everything"))) return kMoreImplicitFunctionOff | kMoreFunctionPointerOff;
+    if (off && str_eq(name, str_lit("most"))) return (more | kMoreImplicitFunctionOff) & ~u64{kMoreMost};
     // (Turned on, these two bring what clang has on anyway too; off, only what is in clang's group.)
     if (off && str_eq(name, str_lit("all"))) return (more | kMoreImplicitFunctionOff) & ~u64{kMoreMost | kMoreSwitch | kMoreLogicalOpParentheses | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses};
     if (off && str_eq(name, str_lit("extra"))) return more & ~u64{kMoreMissingFieldInitializers | kMoreMissingDesignated};

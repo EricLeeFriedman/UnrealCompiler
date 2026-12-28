@@ -21,3 +21,15 @@ void warned(void) { third(); }
 #pragma clang diagnostic error "-Wimplicit-function-declaration"
 void again(void) { fourth(); }               // error
 #pragma clang diagnostic pop
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Weverything"
+void nothing_said(void) { fifth(); void (*p)(float) = of_int; (void)p; }
+#pragma clang diagnostic pop
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wmost"
+void most_unsaid(void) {
+    sixth();
+    void (*p)(float) = of_int;               // error
+    (void)p;
+}
+#pragma clang diagnostic pop

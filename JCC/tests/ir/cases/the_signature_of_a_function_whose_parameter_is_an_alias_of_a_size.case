@@ -1,0 +1,21 @@
+// "__FUNCSIG__" where a parameter's type is of an alias template that gives a class template the size of its own parameter: as written.
+using size = decltype(sizeof 0);
+template <class T, bool Swapped, size Align> struct stored { T value; };
+template <class T, size Align = sizeof(T)> using big = stored<T, true, Align>;
+template <class T> struct view { T* first; };
+template <class T, class U> struct both { T a; U b; };
+template <class T> const char* one(big<T>) { return __FUNCSIG__; }
+template <class T> const char* in_a_list(T, view<const big<T>> all, bool) { return __FUNCSIG__; }
+template <class T> const char* by_reference(const view<view<big<T>>>& all, big<T>* p) { return __FUNCSIG__; }
+template <class T> const char* of_two(both<big<T>, T> pair) { return __FUNCSIG__; }
+static int sum(const char* text) {
+    int r = 0;
+    for (; *text != 0; ++text) r = r * 31 % 100003 + *text;
+    return r;
+}
+int run() {
+    int r = sum(one<int>({}));
+    r = r * 3 + sum(in_a_list<int>(1, {}, true));
+    r = r * 3 + sum(by_reference<int>({}, nullptr));
+    return r * 3 + sum(of_two<int>({}));
+}

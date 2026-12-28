@@ -93,7 +93,8 @@ bool same_explicit_specialization(Sema* s, u32 a, u32 b);
 // The type written as a type-id in tokens [first, end): decl-specifiers and an abstract declarator.
 QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
 // The function type a captureless lambda's closure type converts to a pointer to; 0 if not known.
-QualType closure_function_type(Sema* s, QualType closure);
+QualType closure_function_type(Sema* s, QualType closure);  // (never noexcept: lambda_noexcept says that)
+int lambda_noexcept(Sema* s, u32 lambda);  // whether it is declared noexcept: 1, 0, or -1 for a condition
 QualType std_list_element(Sema* s, QualType type);
 bool is_character(const Type& c);
 int lambda_generic(Sema* s, u32 lambda, u32 env);
@@ -510,9 +511,12 @@ struct ConstString {
     Str bytes;
     u32 function;
     u32 function_inst;
-    u32 variable;  // or the address of this variable (an array's, in no template's instance), `element` bytes on
+    u32 variable;  // or the address of this variable `element` bytes on
+    u32 variable_inst;  // (the instance it is of, or 0)
     QualType table;  // or the address of the `element`th table of virtual functions of this class (sema_vtables)
     QualType member;  // of a `function` that is a member: the type of the pointer to it
+    QualType closure;  // or the address of the function that a lambda that captures nothing converts to: its closure's type,
+    QualType pointer;  // and the type of the pointer
 };
 UC_ASSERT_PLAIN_DATA(ConstString);
 // A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's
@@ -577,6 +581,12 @@ bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 // Whether one of the arguments written from the "<" at `less` certainly cannot be formed in env.
 bool template_args_invalid(Sema* s, u32 less, Env env);
+
+// Whether `name` is "__atomic_thread_fence", the fence a signal's handler in the same thread needs, or C11's name of one.
+inline bool atomic_fence(Str name) {
+    return str_eq(name, str_lit("__atomic_thread_fence")) || str_eq(name, str_lit("__c11_atomic_thread_fence")) || str_eq(name, str_lit("__atomic_signal_fence")) ||
+           str_eq(name, str_lit("__c11_atomic_signal_fence"));
+}
 
 // Reports Parser::static_asserts[index] where it is false with the arguments of the instance `env` is in.
 void check_instance_assert(Sema* s, u32 index, Env env);
@@ -1900,6 +1910,8 @@ u32 class_pointer_function(Sema* s, QualType cls, u32* inst);
 bool class_converts_to_no_pointer(Sema* s, QualType cls);
 // The same of numbers: false where it converts to one, or to a bool, or that is not known.
 bool class_converts_to_no_number(Sema* s, QualType cls);
+// Whether every conversion function of the class that is not explicit is a template's, of which there is one at least.
+bool class_converts_by_templates_only(Sema* s, QualType cls);
 // The conversion function to a pointer or reference to function whose function takes these arguments, a surrogate call
 // function ([over.call.object]), ranked among all of the class's and its bases' as overload resolution ranks. 0 where
 // there is none or it is not told.
@@ -2083,6 +2095,7 @@ u32 skip_attribute(const Sema* s, u32 tok, u32 end);
 Str ident_text(const Sema* s, u32 ident);
 // The lanes of an ext_vector_type vector that "v.xy" or "v.s01" names (up to 16): false if the name is neither.
 bool vector_swizzle_lanes(Str name, u32 lanes, u32* picked, u32* count);
+bool vector_union_member(Sema* s, Str name, u32 size, QualType* element, u32* count);
 // The number a Number token spells, if it is a plain integer.
 bool token_integer(const Sema* s, u32 tok, u64* out);
 

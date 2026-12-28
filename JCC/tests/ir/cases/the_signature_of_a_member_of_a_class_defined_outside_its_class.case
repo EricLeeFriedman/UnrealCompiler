@@ -1,0 +1,22 @@
+// The signature __builtin_FUNCSIG gives as a default argument, in members of a class declared in another and defined outside it, and others.
+constexpr int len(const char* s) { int n = 0; for (; *s; ++s) n = (n * 31 + *s) % 100003; return n; }
+int where(const char* f = __builtin_FUNCSIG()) { return len(f); }
+namespace fs { struct stat_t { unsigned long long size; }; enum class seek_mode : unsigned { set }; struct file_base { virtual ~file_base() {} virtual stat_t get_stat() { return {}; } virtual unsigned long long size() = 0; }; }
+template <class T> struct ptr { T* p; int n() const { return where(); } T* operator->() const { where(); return p; } explicit operator bool() const noexcept { where(); return p; } };
+struct lv2_file { struct file_view; int k; };
+struct lv2_file::file_view : fs::file_base {
+    const ptr<lv2_file> m_file; unsigned long long v;
+    explicit file_view(const ptr<lv2_file>& f) : m_file(f) { v = where(); }
+    ~file_view() override {}
+    fs::stat_t get_stat() override { return {static_cast<unsigned long long>(where())}; }
+    unsigned long long size() override { return where(); }
+    unsigned long long seek(fs::seek_mode) { return where(); }
+};
+namespace { int hidden(int) { return where(); } struct Hid { int f() { return where(); } }; }
+static int st(int (*f)(int), int (&a)[3], const char*, ...) { return where(); }
+extern "C" int cfun(int) { return where(); }
+template <class F> int call(F&& f) { return where() + f(1); }
+int run() {
+    lv2_file f; lv2_file::file_view v(ptr<lv2_file>{&f}); int a[3];
+    return (int)(v.size() + v.get_stat().size + v.v + v.seek(fs::seek_mode::set)) + v.m_file.n() + hidden(1) + Hid().f() + st(hidden, a, "") + cfun(1) + call(hidden);
+}

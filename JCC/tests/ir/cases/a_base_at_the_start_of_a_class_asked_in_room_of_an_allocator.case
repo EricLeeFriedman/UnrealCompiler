@@ -1,0 +1,56 @@
+// Whether a base is at the start of a class, asked in a constant evaluation of the address of one in room that std::allocator gives (RPCS3's
+// is_same_ptr, which most of its conversions between shared pointers ask).
+namespace std {
+template <class T> struct allocator {
+    constexpr allocator() noexcept {}
+    constexpr T* allocate(const unsigned long long n) { return static_cast<T*>(::operator new(n * sizeof(T))); }
+    constexpr void deallocate(T* const p, const unsigned long long n) { ::operator delete(p); }
+};
+}
+struct P { int a; P() noexcept; virtual ~P(); };
+struct Q { int q[3]; };
+struct Base { int b; };
+struct One : Base { int c; };
+struct Two : Q, Base { int c; };
+struct Virt : Base { virtual void f() {} int x; };
+struct Poly : P { long long more; };
+struct Nothing {};
+struct Far : Two { Nothing n; };
+struct Both : Q, Nothing { int c; };
+struct Shared : virtual Base { int c; };
+struct Later final : Shared { long long d; };
+template <class X, class Y> concept Cast = requires(const volatile X* x, const volatile Y* y) { static_cast<const volatile Y*>(x); static_cast<const volatile X*>(y); };
+template <class X, class Y> requires Cast<X, Y> consteval bool same() {
+    if constexpr (sizeof(X) == sizeof(Y)) return true;
+    else {
+        bool result = false;
+        if constexpr (sizeof(X) < sizeof(Y)) {
+            std::allocator<Y> a{};
+            Y* ptr = a.allocate(1);
+            result = static_cast<X*>(ptr) == static_cast<void*>(ptr);
+            a.deallocate(ptr, 1);
+        } else {
+            std::allocator<X> a{};
+            X* ptr = a.allocate(1);
+            result = static_cast<Y*>(ptr) == static_cast<void*>(ptr);
+            a.deallocate(ptr, 1);
+        }
+        return result;
+    }
+}
+template <class X, class Y> concept Same = (same<X, Y>());
+template <class T, class U> requires Same<T, U> constexpr int pick(T*, U*) { return 1; }
+template <class T, class U> constexpr int pick(T*, U*) { return 2; }
+constexpr bool taken(int n) {
+    std::allocator<long long> a;
+    long long* p = a.allocate(n);
+    const bool there = p != nullptr && p + n != p;
+    a.deallocate(p, n);
+    return there;
+}
+static_assert(taken(3));
+int run() {
+    One o; Two t;
+    Base* b = &o;
+    return Same<Base, One> + 2 * Same<One, Base> + 4 * Same<Base, Two> + 8 * Same<Two, Q> + 16 * Same<Virt, Base> + 32 * Same<P, Poly> + 1024 * Same<Far, Base> + 2048 * Same<Far, Q> + 4096 * Same<Both, Nothing> + 8192 * Same<Shared, Later> + 64 * pick(b, &o) + 256 * pick(b, &t);
+}

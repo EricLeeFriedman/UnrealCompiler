@@ -1,0 +1,32 @@
+// Vectors of 64 bytes and the functions of the compiler for them that <immintrin.h> is written with, in functions that say they are for AVX-512
+// (RPCS3's hash of a shader), and the lanes of a vector made one number.
+typedef long long q8 __attribute__((__vector_size__(64)));
+typedef int d16 __attribute__((__vector_size__(64)));
+typedef char b64 __attribute__((__vector_size__(64)));
+typedef long long q2 __attribute__((__vector_size__(16)));
+typedef unsigned int u4 __attribute__((__vector_size__(16)));
+typedef int s4 __attribute__((__vector_size__(16)));
+#define WIDE __attribute__((__target__("avx512f,avx512bw,avx512vbmi")))
+WIDE __attribute__((noinline)) long long hash(const long long* p, unsigned char mask) {
+    q8 zero = {};
+    q8 a = __builtin_ia32_loaddqudi512_mask(p, zero, mask);
+    q8 by = {1, 2, 3, 4, 5, 6, 7, 8};
+    q8 turned = __builtin_ia32_prorvq512(a, by) + (q8)__builtin_ia32_prolvd512((d16)a, (d16)by);
+    a = __builtin_ia32_selectq_512((unsigned char)(mask >> 1), turned, a);
+    unsigned less = __builtin_ia32_cmpq512_mask(a, by, 1, (unsigned char)-1);
+    unsigned long long other = __builtin_ia32_ucmpb512_mask((b64)a, (b64)by, 4, (unsigned long long)-1);
+    a = (q8)__builtin_ia32_vpermi2varqi512((b64)a, (b64)by, (b64)turned);
+    return __builtin_reduce_add(a) + less + (long long)other;
+}
+int run() {
+    static long long data[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    u4 u = {1, 0xfffffff0u, 3, 4};
+    s4 s = {1, -5, 3, 4};
+    q2 q = {5, 6};
+    int r = __builtin_reduce_max(u) == 0xfffffff0u;
+    r = r * 10 + __builtin_reduce_max(s) + __builtin_reduce_min(s) + (int)__builtin_reduce_add(q);
+    r = r * 100 + __builtin_reduce_or(s) + (int)__builtin_reduce_and(u);
+    // (Not every processor the tests run on has these instructions.)
+    if (data[0] == 9) r += (int)hash(data, 0x5a);
+    return r;
+}

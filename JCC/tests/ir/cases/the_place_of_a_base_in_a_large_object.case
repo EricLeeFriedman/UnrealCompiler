@@ -1,0 +1,28 @@
+// Whether a base is at the start of a class, asked in a constant evaluation of the memory std::allocator gives for it: also
+// for a class of hundreds of thousands of elements, of which only the address is used.
+namespace std {
+using size_t = decltype(sizeof 0);
+template <class T> struct allocator {
+    constexpr allocator() {}
+    constexpr T* allocate(size_t n) { return static_cast<T*>(::operator new(n * sizeof(T))); }
+    constexpr void deallocate(T* p, size_t) { ::operator delete(p); }
+};
+}
+struct First { virtual ~First() {} int x; };
+struct Second { virtual ~Second() {} int y; };
+struct Small : First, Second { int g[9]; };
+struct Large : First, Second { char room[300000]; };
+template <class X, class Y> consteval bool at_start() {
+    bool result = false;
+    std::allocator<X> a{};
+    X* p = a.allocate(1);
+    result = static_cast<Y*>(p) == static_cast<void*>(p);
+    a.deallocate(p, 1);
+    return result;
+}
+template <class X, class Y> concept AtStart = at_start<X, Y>();
+template <class X, class Y> int which() {
+    if constexpr (AtStart<X, Y>) return 1;
+    return 0;
+}
+int run() { return which<Small, First>() + 2 * which<Large, First>() + 4 * which<Small, Second>(); }

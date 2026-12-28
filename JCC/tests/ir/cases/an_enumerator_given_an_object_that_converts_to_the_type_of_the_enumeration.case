@@ -1,0 +1,18 @@
+// An enumerator given a class's constant that converts by a template to any number (RPCS3's "yield_cmd = smin"), and a default argument that is the next one.
+template <class T> concept SignedInt = __is_integral(T) && T(-1) < T(0);
+template <class T> constexpr T min_v = static_cast<T>(static_cast<T>(1) << (sizeof(T) * 8 - 1));
+constexpr struct smin_impl_t {
+    template <SignedInt T> constexpr operator T() const { return min_v<T>; }
+} smin;
+struct umax_t { template <class T> requires(T(-1) > T(0)) constexpr operator T() const { return static_cast<T>(-1); } };
+constexpr umax_t umax;
+struct obj {
+private:
+    enum cmd : int { yield_cmd = smin, enqueue_cmd };
+public:
+    enum small : unsigned char { last = umax };
+    static bool awake(int* thread, int prio = enqueue_cmd) { return thread == nullptr && prio == -2147483647; }
+    static void awake_all() { awake({}); }
+    static int all() { return awake({}) + 2 * (yield_cmd < -5) + 4 * (last == 255); }
+};
+int run() { obj::awake_all(); return obj::all(); }

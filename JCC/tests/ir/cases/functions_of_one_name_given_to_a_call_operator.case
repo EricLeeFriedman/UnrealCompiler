@@ -1,0 +1,27 @@
+// "qOverload<int>(&C::f)" of several functions f: the parameter of the call operator, a template, picks the one.
+template <class... Args> struct Overloaded {
+    template <class R, class T> constexpr auto operator()(R (T::*p)(Args...)) const noexcept -> decltype(p) { return p; }
+    template <class R> constexpr auto operator()(R (*p)(Args...)) const noexcept -> decltype(p) { return p; }
+};
+template <class... Args> constexpr inline Overloaded<Args...> overloaded = {};
+struct Signals {
+    int n = 0;
+    void activated(int v) { n += v; }
+    void activated(const char* text) { n += text[0]; }
+};
+void connect(Signals& s, void (Signals::*f)(const char*)) { (s.*f)("a"); }
+void connect(Signals& s, void (Signals::*f)(int), int v) { (s.*f)(v); }
+int number(int v) { return v + 1; }
+int number(char* text) { return text == nullptr ? 5 : 6; }
+struct Plain {
+    int operator()(int a, int (*f)(int)) const { return f(a); }
+    int operator()(char* a, int (*f)(char*)) const { return f(a) * 10; }
+};
+int run() {
+    Signals s;
+    connect(s, overloaded<const char*>(&Signals::activated));
+    Overloaded<int> with_int;
+    connect(s, with_int(&Signals::activated), 3);
+    char* none = nullptr;
+    return s.n + overloaded<int>(number)(1) + overloaded<char*>(&number)(nullptr) + Plain{}(1, number) + Plain{}(none, &number);
+}

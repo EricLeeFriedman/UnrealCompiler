@@ -1,0 +1,113 @@
+// Comparisons declared "= default" of classes whose bases and members have operators of their own, the operator== that a defaulted
+// operator<=> gives beside those of a base, and the relations by "<=>" beside a base's "<", in the program and in constants.
+namespace std {
+struct partial_ordering {
+    signed char value;
+    static const partial_ordering less, equivalent, greater, unordered;
+    friend constexpr bool operator==(partial_ordering a, int) { return a.value == 0; }
+    friend constexpr bool operator<(partial_ordering a, int) { return a.value == -1; }
+    friend constexpr bool operator>(partial_ordering a, int) { return a.value == 1; }
+    friend constexpr bool operator<=(partial_ordering a, int) { return a.value == 0 || a.value == -1; }
+    friend constexpr bool operator>=(partial_ordering a, int) { return a.value >= 0; }
+};
+inline constexpr partial_ordering partial_ordering::less{-1}, partial_ordering::equivalent{0}, partial_ordering::greater{1}, partial_ordering::unordered{-128};
+struct weak_ordering {
+    signed char value;
+    static const weak_ordering less, equivalent, greater;
+    constexpr operator partial_ordering() const { return partial_ordering{value}; }
+    friend constexpr bool operator==(weak_ordering a, int) { return a.value == 0; }
+    friend constexpr bool operator<(weak_ordering a, int) { return a.value < 0; }
+    friend constexpr bool operator>(weak_ordering a, int) { return a.value > 0; }
+    friend constexpr bool operator<=(weak_ordering a, int) { return a.value <= 0; }
+    friend constexpr bool operator>=(weak_ordering a, int) { return a.value >= 0; }
+};
+inline constexpr weak_ordering weak_ordering::less{-1}, weak_ordering::equivalent{0}, weak_ordering::greater{1};
+struct strong_ordering {
+    signed char value;
+    static const strong_ordering less, equal, equivalent, greater;
+    constexpr operator partial_ordering() const { return partial_ordering{value}; }
+    constexpr operator weak_ordering() const { return weak_ordering{value}; }
+    friend constexpr bool operator==(strong_ordering a, int) { return a.value == 0; }
+    friend constexpr bool operator<(strong_ordering a, int) { return a.value < 0; }
+    friend constexpr bool operator>(strong_ordering a, int) { return a.value > 0; }
+    friend constexpr bool operator<=(strong_ordering a, int) { return a.value <= 0; }
+    friend constexpr bool operator>=(strong_ordering a, int) { return a.value >= 0; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::equivalent{0}, strong_ordering::greater{1};
+}
+static unsigned h = 7;
+inline void in(int v) { h = h * 31 + static_cast<unsigned>(v); }
+constexpr void ran(int v) { if (!__builtin_is_constant_evaluated()) in(v); }
+constexpr int answer(bool v) { return v; }
+constexpr int answer(std::partial_ordering v) { return 1000 + v.value; }
+constexpr int answer(std::weak_ordering v) { return 2000 + v.value; }
+constexpr int answer(std::strong_ordering v) { return 3000 + v.value; }
+
+// Each comparison of two objects, those that there are, one digit or number after the other.
+template <class A, class B> constexpr long long all(const A& a, const B& b) {
+    long long n = 1;
+    if constexpr (requires { a == b; }) n = n * 5 + answer(a == b); else n = n * 5 + 2;
+    if constexpr (requires { a != b; }) n = n * 5 + answer(a != b); else n = n * 5 + 2;
+    if constexpr (requires { a < b; }) n = n * 5 + answer(a < b); else n = n * 5 + 2;
+    if constexpr (requires { a > b; }) n = n * 5 + answer(a > b); else n = n * 5 + 2;
+    if constexpr (requires { a <= b; }) n = n * 5 + answer(a <= b); else n = n * 5 + 2;
+    if constexpr (requires { a >= b; }) n = n * 5 + answer(a >= b); else n = n * 5 + 2;
+    if constexpr (requires { a <=> b; }) n = n * 5000 + answer(a <=> b); else n = n * 5000;
+    return n;
+}
+#define TWICE(a, b) { constexpr long long k = all(a, b); in(static_cast<int>(k % 1000003)); in(static_cast<int>(all(a, b) % 1000003)); }
+
+// Its "==" and its "<", and no "<=>".
+struct Less { int v; constexpr bool operator==(const Less& o) const { ran(1); return v == o.v; } constexpr bool operator<(const Less& o) const { ran(2); return v < o.v; } };
+struct Always { int v; constexpr bool operator==(const Always&) const { ran(3); return true; } constexpr std::weak_ordering operator<=>(const Always&) const { ran(4); return std::weak_ordering::equivalent; } };
+struct Weak { Less a; int b; constexpr std::weak_ordering operator<=>(const Weak&) const = default; };
+struct Partial { Less a[2]; double b; constexpr std::partial_ordering operator<=>(const Partial&) const = default; };
+struct Deleted { Less a; constexpr auto operator<=>(const Deleted&) const = default; };
+struct Equal { Always a; int b; friend constexpr bool operator==(const Equal&, const Equal&) = default; };
+struct ByValue { Always a; Equal b; friend constexpr bool operator==(ByValue, ByValue) = default; };
+struct Named { Always a; int b; constexpr auto operator<=>(const Named&) const = default; constexpr bool operator<(const Named&) const = default; constexpr bool operator>=(const Named&) const = default; constexpr bool operator!=(const Named&) const = default; };
+struct Own { int v; constexpr bool operator==(const Own&) const { ran(5); return true; } constexpr bool operator!=(const Own&) const = default; };
+
+// The operator== given to a member's or a base's class, a member of it or a friend.
+struct Given { Always a; int b; constexpr auto operator<=>(const Given&) const = default; };
+struct GivenFriend { int a; double b; friend constexpr auto operator<=>(const GivenFriend&, const GivenFriend&) = default; };
+struct Holds { Given a; GivenFriend b[2]; constexpr bool operator==(const Holds&) const = default; };
+struct Under : GivenFriend { int c; };
+struct Both : Given { int c; constexpr bool operator==(const Both&) const = default; };
+
+// The one given to a class is a nearer one than its base's, and hides it.
+struct Base { int v; friend constexpr bool operator==(const Base&, const Base&) = default; friend constexpr bool operator<(const Base& a, const Base& b) { ran(6); return a.v < b.v; } };
+struct Nearer : Base { int w; constexpr std::weak_ordering operator<=>(const Nearer&) const = default; };
+struct Member { int v; constexpr bool operator==(const Member& o) const { ran(7); return v == o.v; } constexpr bool operator<(const Member& o) const { ran(8); return v < o.v; } };
+struct Hides : Member { int w; constexpr std::strong_ordering operator<=>(const Hides&) const { ran(9); return std::strong_ordering::greater; } };
+struct Further : Hides { int x; };
+struct NearerMember : Member { int w; constexpr std::weak_ordering operator<=>(const NearerMember&) const = default; };
+
+template <class T> struct Pair { T a; T b; constexpr std::partial_ordering operator<=>(const Pair&) const = default; constexpr bool operator<=(const Pair&) const = default; };
+struct Bits { unsigned a : 3; int b : 5; int : 4; unsigned c : 20; bool d : 1; constexpr auto operator<=>(const Bits&) const = default; };
+
+// Iterators that a "<=>" alone compares.
+struct It { const int* p; constexpr int operator*() const { return *p; } constexpr It& operator++() { ++p; return *this; } constexpr auto operator<=>(const It&) const = default; };
+struct Range { int v[4]; constexpr It begin() const { return It{v}; } constexpr It end() const { return It{v + 4}; } };
+
+int run() {
+    TWICE((Weak{{1}, 2}), (Weak{{1}, 3})) TWICE((Weak{{1}, 2}), (Weak{{1}, 2})) TWICE((Weak{{4}, 2}), (Weak{{1}, 2}))
+    TWICE((Partial{{{1}, {2}}, 1.5}), (Partial{{{1}, {3}}, 1.5})) TWICE((Partial{{{1}, {2}}, 1.5}), (Partial{{{0}, {3}}, 1.5}))
+    TWICE((Partial{{{1}, {2}}, 1.5}), (Partial{{{1}, {2}}, __builtin_nan("")}))
+    TWICE((Deleted{{1}}), (Deleted{{1}}))
+    TWICE((Equal{{1}, 2}), (Equal{{2}, 2})) TWICE((Equal{{1}, 2}), (Equal{{1}, 3}))
+    TWICE((ByValue{{1}, {{1}, 2}}), (ByValue{{2}, {{2}, 2}})) TWICE((ByValue{{1}, {{1}, 2}}), (ByValue{{1}, {{1}, 3}}))
+    TWICE((Named{{1}, 2}), (Named{{2}, 2})) TWICE((Named{{1}, 2}), (Named{{1}, 3})) TWICE((Named{{1}, 4}), (Named{{1}, 3}))
+    TWICE((Own{1}), (Own{2}))
+    TWICE((Given{{1}, 2}), (Given{{2}, 2})) TWICE((GivenFriend{1, 2.5}), (GivenFriend{1, 0.5}))
+    TWICE((Holds{{{1}, 2}, {{1, 2.5}, {3, 4.5}}}), (Holds{{{2}, 2}, {{1, 2.5}, {3, 4.5}}})) TWICE((Holds{{{1}, 2}, {{1, 2.5}, {3, 4.5}}}), (Holds{{{1}, 2}, {{1, 2.5}, {3, 4.0}}}))
+    TWICE((Under{{1, 2.5}, 1}), (Under{{1, 2.5}, 2})) TWICE((Under{{1, 2.5}, 1}), (GivenFriend{1, 2.5})) TWICE((GivenFriend{1, 2.0}), (Under{{1, 2.5}, 1}))
+    TWICE((Both{{{1}, 2}, 3}), (Both{{{2}, 2}, 3})) TWICE((Both{{{1}, 2}, 3}), (Both{{{1}, 2}, 4}))
+    TWICE((Nearer{{1}, 2}), (Nearer{{1}, 3})) TWICE((Nearer{{1}, 2}), (Nearer{{0}, 3})) TWICE((Nearer{{1}, 2}), (Base{1}))
+    TWICE((Hides{{1}, 2}), (Hides{{2}, 2})) TWICE((Further{{{1}, 2}, 3}), (Further{{{2}, 2}, 3})) TWICE((NearerMember{{1}, 2}), (NearerMember{{1}, 3}))
+    TWICE((Pair<Always>{{1}, {2}}), (Pair<Always>{{3}, {4}})) TWICE((Pair<Less>{{1}, {2}}), (Pair<Less>{{1}, {4}})) TWICE((Pair<GivenFriend>{{1, 2}, {2, 3}}), (Pair<GivenFriend>{{1, 2}, {2, 1}}))
+    TWICE((Bits{1, -2, 3, true}), (Bits{1, -2, 3, true})) TWICE((Bits{1, -2, 3, true}), (Bits{1, 2, 3, true})) TWICE((Bits{1, -2, 5, true}), (Bits{1, -2, 3, true})) TWICE((Bits{1, -2, 3, false}), (Bits{1, -2, 3, true}))
+    Range r{{3, 1, 4, 1}};
+    for (int v : r) in(v);
+    return static_cast<int>(h & 0x7fffffff);
+}

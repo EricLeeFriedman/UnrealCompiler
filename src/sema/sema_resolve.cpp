@@ -997,10 +997,18 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                         bool plain = count != 0 && count <= 16;
                         for (u32 i = 0; i < count && plain; ++i) {
                             const Decl& pd = p->decls.data[params[i]];
-                            plain = !(pd.flags & kDeclPack) && (pd.kind == DeclKind::TemplateTypeParam || pd.kind == DeclKind::TemplateValueParam);
+                            const bool pack = (pd.flags & kDeclPack) != 0;
+                            plain = pd.kind == DeclKind::TemplateTypeParam || (pd.kind == DeclKind::TemplateValueParam && !pack);
                             if (pd.kind == DeclKind::TemplateTypeParam) {
                                 own[i].kind = ArgKind::Type;
                                 own[i].type = type_param(s, params[i]);
+                                if (pack) {  // ("Tuple<T...>")
+                                    TArg expansion = {};
+                                    expansion.kind = ArgKind::Expansion;
+                                    expansion.value = s->targs.count;
+                                    s->targs.push(own[i]);
+                                    own[i] = expansion;
+                                }
                             } else {
                                 own[i].kind = ArgKind::ValueParam;
                                 own[i].value = params[i];

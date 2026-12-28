@@ -1182,6 +1182,9 @@ bool class_is_dynamic(Sema* s, u32 decl, u32 inst);
 // the class overrides. 0 where there is none, or that cannot be told.
 u32 hides_virtual(Sema* s, u32 cls, u32 method);
 
+// The class whose arguments local variable `decl`'s initializer, which `node` stands in, deduces in `env`, "pair p{1, 2};". 0 if that is not told.
+QualType unevaluated_class_variable(Sema* s, u32 decl, u32 node, Env env);
+
 // A range-based for, "for (T x : r) body", as the statements it stands for:
 //   auto&& range = r; auto it = begin; auto end = end;
 //   for (; it != end; ++it) { T x = *it; body }

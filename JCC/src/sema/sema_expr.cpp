@@ -26991,6 +26991,15 @@ Expr unevaluated_expr(Sema* s, u32 node, Env env, bool* invalid) {
     return e.type == 0 || is_unresolved(s, e.type) ? Expr{} : e;
 }
 
+QualType unevaluated_class_variable(Sema* s, u32 decl, u32 node, Env env) {
+    Typer t = {};
+    if (!unevaluated_typer(s, node, env, &t)) return 0;
+    ++s->unevaluated;
+    const QualType made = deduced_class_variable(&t, decl, 0);
+    --s->unevaluated;
+    return !t.invalid && made != 0 && !is_unresolved(s, made) ? made : 0;
+}
+
 bool unevaluated_range_for(Sema* s, u32 node, Env env, RangeFor* out) {
     Typer t = {};
     if (!unevaluated_typer(s, node, env, &t)) return false;

@@ -6255,6 +6255,10 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                 }
                 u32 init = d.init;
                 QualType type = e->env.inst != 0 || !decl_is_dependent(s, decl) ? decl_type(s, decl, e->env.inst) : 0;
+                if (type != 0 && init != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Template) {
+                    // ("pair p{1, 2};": the class whose arguments the initializer deduces.)
+                    if (const QualType made = unevaluated_class_variable(s, decl, init, e->env); made != 0) type = made;
+                }
                 if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record) {
                     // An object of a class: made by its constructor, or copied.
                     Value object = {};

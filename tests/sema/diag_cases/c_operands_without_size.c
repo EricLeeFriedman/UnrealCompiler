@@ -49,3 +49,23 @@ int again_size(void) {
     extern int again[];
     return sizeof(again);
 }
+
+// At file scope, _Alignof, a flexible array member, and parts of a register variable.
+struct nowhere;
+int at_file = sizeof(struct nowhere);      // error
+int alignment = _Alignof(struct nowhere);  // error
+int element_alignment = _Alignof(int[]);
+struct rows { int n; int flex[]; };
+int rows_size(struct rows* r) {
+    int x = sizeof r->flex;                // error
+    return x + sizeof(r->n) + sizeof *r;
+}
+struct pair { int a[2]; };
+void parts(struct pair* t) {
+    register struct pair s;
+    register int* p = 0;
+    int* a = &s.a[1];                      // error
+    int* b = &p[0];
+    int* c = &t->a[0];
+    int* d = &s.a[0] + 0;                  // error
+}

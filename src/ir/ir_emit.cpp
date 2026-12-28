@@ -5987,6 +5987,19 @@ void leave(Emit* e) {
 
 // ---- expressions -----------------------------------------------------------------------------
 
+// The object a name of a tuple-like class stands for where "get<i>" gives a value: of the element's type, or what that refers to
+// ("const S&": the name is bound to the temporary).
+static QualType bound_temporary(Sema* s, const BindingOf& b) {
+    if (b.element == 0 || is_unresolved(s, b.element)) return 0;
+    return canonical(s, is_reference(s, b.element) ? canonical_type(s, b.element).a : b.element) & ~kQualMask;
+}
+
+// The object `object` as "get<i>" is given it: an rvalue unless the structured binding is an lvalue reference, [dcl.struct.bind]/4.
+static Val bound_object(Sema* s, const BindingOf& b, Val object) {
+    object.rvalue = canonical_type(s, b.whole_type).kind != TypeKind::LValueRef;
+    return object;
+}
+
 Val expr(Emit* e, u32 node);
 Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, bool arrow, const u32* arg_nodes, u32 arg_count, bool extra_zero, Str constructed);
 Val rvalue(Emit* e, u32 node, OperandWanted wanted = {});
@@ -19657,7 +19670,6 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
         for (u32 k = 0; k < use.count && e->why == nullptr; ++k) {
             u32 before = body_pack_begin(&e->typer, use, k);
             element_from(p->nodes.data[item].first);
-            flush_temps(e);
             body_pack_end(&e->typer, use, before);
         }
     }
@@ -20064,7 +20076,6 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 for (u32 k = 0; k < use.count && e->why == nullptr; ++k, ++index) {
                     u32 before = body_pack_begin(&e->typer, use, k);
                     bool made = field_from(p->nodes.data[item].first, false);
-                    flush_temps(e);
                     body_pack_end(&e->typer, use, before);
                     if (!made) return 0;
                 }
@@ -27234,12 +27245,10 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type, bool w
     return reference_to(e, object, referred_type);
 }
 
-// "auto [x, y] = a;" of an array "a": its elements copied into `to`. False (and failed) if not
-// made.
-static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool direct) {
+// The array `from`, which the expression at `init` names or gives as `category` says, copied into `to`, an element at a time: "auto [x, y] = a;" and
+// "for (auto [x, y] : rows)". False (and failed) if not made.
+static bool array_copied(Emit* e, u32 init, const Val& from, u8 category, Str to, QualType type, bool direct) {
     Sema* s = e->s;
-    Val from = expr(e, init);
-    if (e->why != nullptr) return false;
     if (!from.is_lvalue || canonical(s, from.type) != canonical(s, type & ~kQualMask)) {
         fail(e, "a structured binding's copy of an array from something else");
         return false;
@@ -27277,7 +27286,7 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
             if (i != 0) made_part(e, to, each * (i - 1), element, Str{}, kPartObject);
             Str into = offset_address(e, to, each * i);
             Str out_of = offset_address(e, from.text, each * i);
-            e->moving = body_expr(&e->typer, init).category != kLvalue && !is_const_closure(s, given_element) && !is_const_closure(s, from.type);
+            e->moving = category != kLvalue && !is_const_closure(s, given_element) && !is_const_closure(s, from.type);
             copy_closure(e, into, out_of, element);
             e->moving = was;
         }
@@ -27287,7 +27296,7 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
         // (Each by the constructor its own initialization chooses, [dcl.struct.bind]/1: of "= a" none that is explicit.)
         Expr given = {};
         given.type = canonical(s, given_element) | qt_quals(canonical(s, from.type));
-        given.category = body_expr(&e->typer, init).category == kLvalue ? kLvalue : kXvalue;
+        given.category = category == kLvalue ? kLvalue : kXvalue;
         const OverloadResult made = resolve_constructor(s, element, &given, 1, !direct, false);
         // (One declared "= default" copies as an implicit one does: there may be no function to call.)
         const DeclSyntax* written = made.kind == Overload::Chosen && made.decl != 0 ? syntax_or_null(s, made.decl) : nullptr;
@@ -27323,6 +27332,12 @@ static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool di
     return true;
 }
 
+// "auto [x, y] = a;" of an array "a": its elements copied into `to`.
+static bool binding_array_copy(Emit* e, u32 init, Str to, QualType type, bool direct) {
+    const Val from = expr(e, init);
+    return e->why == nullptr && array_copied(e, init, from, body_expr(&e->typer, init).category, to, type, direct);
+}
+
 // Where the name `b` describes is, in its object `object`: an element, a member, or what
 // "get<i>" refers to.
 static Str binding_address(Emit* e, const BindingOf& b, const Val& object, u32 node) {
@@ -27353,7 +27368,8 @@ static Str binding_address(Emit* e, const BindingOf& b, const Val& object, u32 n
             break;
         }
         case kBindTuple: {
-            Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, Str{});
+            const Val given = bound_object(s, b, object);
+            Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &given, 1, Str{});
             if (e->why != nullptr) return Str{};
             if (!got.is_lvalue) {
                 fail(e, "a structured binding to what get gives by value");
@@ -27438,7 +27454,7 @@ static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
         if (b.got.category != kPrvalue) {
             address = binding_address(e, b, object, node);
         } else {
-            QualType element = b.element != 0 ? canonical(s, b.element) & ~kQualMask : 0;
+            QualType element = bound_temporary(s, b);
             u64 size = 0;
             u32 align = 0;
             Why why = Why::None;
@@ -27449,8 +27465,9 @@ static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
             }
             u64 type_at = arena_pos(e->scratch);
             putf(e->scratch, "[%llu x i8] zeroinitializer%c", static_cast<unsigned long long>(size), 0);
-            address = global("rt", index, reinterpret_cast<const char*>(e->scratch->base) + type_at, align);
-            Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, record ? address : Str{});
+            address = global("got", index, reinterpret_cast<const char*>(e->scratch->base) + type_at, align);
+            const Val given = bound_object(s, b, object);
+            Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &given, 1, record ? address : Str{});
             if (e->why != nullptr) return;
             if (!record) store(e, convert(e, got, element, false), address);
             flush_temps(e);
@@ -27486,14 +27503,15 @@ static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
 // The temporary what "get<i>" gives by value is in, [dcl.struct.bind]/4: ended with the scope.
 static Str binding_value(Emit* e, const BindingOf& b, const Val& object, u32 node) {
     Sema* s = e->s;
-    QualType held = canonical(s, b.element) & ~kQualMask;
+    const QualType held = bound_temporary(s, b);
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
-    if (b.element == 0 || !sema_size_align(s, held, &size, &align, &why) || size == 0 || size > 0xFFFFFFFFull) {
+    if (held == 0 || !sema_size_align(s, held, &size, &align, &why) || size == 0 || size > 0xFFFFFFFFull) {
         fail(e, "a structured binding to what get gives by value of this type");
         return Str{};
     }
+    const Val given = bound_object(s, b, object);
     Str slot = temp_slot(e, static_cast<u32>(size), align);
     if (e->why != nullptr) return Str{};
     if (canonical_type(s, held).kind == TypeKind::Record) {
@@ -27501,9 +27519,9 @@ static Str binding_value(Emit* e, const BindingOf& b, const Val& object, u32 nod
             fail(e, "a structured binding to what get gives by value of this type");
             return Str{};
         }
-        call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, slot);
+        call_given(e, node, b.get_fn, b.get_inst, b.got.type, &given, 1, slot);
     } else {
-        Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &object, 1, Str{});
+        Val got = call_given(e, node, b.get_fn, b.get_inst, b.got.type, &given, 1, Str{});
         if (e->why != nullptr) return Str{};
         store(e, convert(e, got, held, false), slot);
     }
@@ -28237,6 +28255,11 @@ void range_for_statement(Emit* e, u32 node) {
                 }
                 push_clean(e, slot, held & ~kQualMask);
             }
+        } else if (canonical_type(s, held).kind == TypeKind::Array) {
+            // ("for (auto [x, y] : rows)" of an array of arrays: a copy of the row.)
+            if (!array_copied(e, node, element, rf.element.category, slot, held, false)) return;
+            flush_temps(e);
+            push_clean(e, slot, held & ~kQualMask);
         } else if (canonical_type(s, held).kind == TypeKind::Closure) {
             // ("for (F g : fs)": the closure copied, or moved from where "*it" gives an xvalue.)
             if (!element.is_lvalue || canonical(s, element.type & ~kQualMask) != canonical(s, held & ~kQualMask)) {
@@ -31702,6 +31725,27 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     }
 }
 
+// The type a closure holds a copy of a variable of `type` as: an array's or a function's address.
+static QualType captured_copy_type(Sema* s, QualType type) {
+    const Type tc = canonical_type(s, type);
+    const QualType own = canonical(s, type) & ~kQualMask;
+    if (tc.kind == TypeKind::Array) return type_pointer(s, tc.a);
+    return tc.kind == TypeKind::Function ? type_pointer(s, own) : own;
+}
+
+// The type of element `k` of an init-capture pack, "[...xs = init]"; fails and gives 0 if `init` has none.
+static QualType capture_element_type(Emit* e, u32 init, const PackUse& use, u32 k, bool by_ref) {
+    u32 before = body_pack_begin(&e->typer, use, k);
+    Expr typed = body_expr(&e->typer, init);
+    body_pack_end(&e->typer, use, before);
+    if (typed.type == 0) {
+        fail(e, "a lambda's capture with an initializer that has no type");
+        return 0;
+    }
+    const QualType type = canonical(e->s, typed.type);
+    return by_ref ? type : captured_copy_type(e->s, type);
+}
+
 // Declaration `decl`, named in the lambda at `lambda` (in its body or capture list): captured,
 // if it is a variable from around the lambda.
 // `place`: its object is wanted, not only its value.
@@ -31743,15 +31787,35 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             // (Or from an expression of it, "[...xs = std::forward<A>(args)]", that keeps each
             // element's type: evaluated for each where the closure is made.)
             PackUse use = {};
-            const bool made = named == 0 && body_capture_pack(&e->typer, d.init, &use);
+            const bool made = body_capture_pack(&e->typer, d.init, &use);
             if (made) named = use.param;
             // (Of an empty pack there is nothing to capture.)
+            if (made && use.count == 0) return;
             if (in.kind != NodeKind::Name && e->pack_param != 0 && e->pack_count == 0) return;
             u32 elements = 0;
             if (param_pack_count(s, init_capture_source(p, decl), e->typer.env.inst, &elements) && elements == 0) return;
             u32 source_types = e->pack_type_at;
             u32 source_count = e->pack_count;
-            const bool of_lambda = named != 0 && named != e->pack_param && lambda_pack(&e->typer, named, &source_types, &source_count);
+            bool of_lambda = named != 0 && named != e->pack_param && lambda_pack(&e->typer, named, &source_types, &source_count);
+            // (Or one the lambda around this one captured, beside a pack of its own.)
+            const u32 source = init_capture_source(p, named);
+            for (u32 h = 0; h < e->held_packs && !of_lambda && source != 0; ++h) {
+                if (init_capture_source(p, e->held[h].param) != source) continue;
+                source_types = e->held[h].type_at;
+                source_count = e->held[h].count;
+                of_lambda = true;
+            }
+            if (!of_lambda && source != 0 && e->pack2_param != 0 && init_capture_source(p, e->pack2_param) == source) {
+                source_types = e->pack2_type_at;
+                source_count = e->pack2_count;
+                of_lambda = true;
+            }
+            if (!of_lambda && source != 0 && e->pack_param != 0 && init_capture_source(p, e->pack_param) == source) of_lambda = true;
+            // (Or of the function around the lambda whose closure is laid out away from it, "return [...ys = xs] {};".)
+            if (!of_lambda && named != e->pack_param && made && use.count != 0) {
+                source_count = use.count;
+                of_lambda = true;
+            }
             if (named == 0 || (named != e->pack_param && !of_lambda)) {
                 fail(e, "a lambda's capture pack initialized from anything but the function's parameter pack");
                 return;
@@ -31761,30 +31825,17 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             }
             bool by_ref = init_capture_by_reference(s, decl);
             for (u32 k = 0; k < source_count; ++k) {
-                QualType type = s->type_lists.data[source_types + k];
-                if (type == 0 || is_unresolved(s, type)) {
+                QualType type = made ? 0 : s->type_lists.data[source_types + k];
+                if (!made && (type == 0 || is_unresolved(s, type))) {
                     fail(e, "a lambda that captures a variable with no type");
                     return;
                 }
-                if (is_reference(s, type)) type = canonical_type(s, type).a;
-                if (!by_ref) {
-                    const Type tc = canonical_type(s, type);
-                    type = canonical(s, type) & ~kQualMask;
-                    if (tc.kind == TypeKind::Array) type = type_pointer(s, tc.a);
-                    if (tc.kind == TypeKind::Function) type = type_pointer(s, type);
-                }
+                if (!made && is_reference(s, type)) type = canonical_type(s, type).a;
                 if (made) {
-                    u32 before = body_pack_begin(&e->typer, use, k);
-                    Expr typed = body_expr(&e->typer, d.init);
-                    body_pack_end(&e->typer, use, before);
-                    if (typed.type == 0) {
-                        fail(e, "a lambda's capture with an initializer that has no type");
-                        return;
-                    }
-                    if ((canonical(s, typed.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) {
-                        fail(e, "a lambda's capture pack of another type than the pack it is made from");
-                        return;
-                    }
+                    type = capture_element_type(e, d.init, use, k, by_ref);
+                    if (type == 0) return;
+                } else if (!by_ref) {
+                    type = captured_copy_type(s, type);
                 }
                 Capture c = {};
                 c.decl = decl;
@@ -31804,10 +31855,34 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             // (A lambda inside one whose capture pack is empty, "[&xs...]": nothing.)
             u32 elements = 0;
             // (Or a function's own pack with no elements, captured through a lambda around this one.)
-            if (param_pack_count(s, init_capture_source(p, decl), e->typer.env.inst, &elements) && elements == 0) return;
+            if (param_pack_count(s, made_pack_source(s, decl), e->typer.env.inst, &elements) && elements == 0) return;
             u32 bound_types = 0;
             u32 bound_count = 0;
-            bool bound = decl != e->pack_param && lambda_pack(&e->typer, decl, &bound_types, &bound_count);
+            bool bound = false;
+            for (u32 h = 0; h < e->held_packs && decl != e->pack_param && !bound; ++h) {
+                if (e->held[h].param != decl) continue;
+                bound = true;
+                bound_types = e->held[h].type_at;
+                bound_count = e->held[h].count;
+            }
+            // (An init-capture pack, away from its lambda's function: what each of its initializers gives.)
+            PackUse use = {};
+            if (!bound && decl != e->pack_param && decl != e->pack2_param && d.kind == DeclKind::Var && d.init != 0 && body_is_init_capture(s, decl) &&
+                body_capture_pack(&e->typer, d.init, &use)) {
+                const bool by_ref = init_capture_by_reference(s, decl);
+                QualType types[kMaxCallArgs] = {};
+                if (use.count > kMaxCallArgs) {
+                    fail(e, "a lambda that captures a pack of this many elements");
+                    return;
+                }
+                for (u32 k = 0; k < use.count; ++k) types[k] = capture_element_type(e, d.init, use, k, by_ref);
+                if (e->why != nullptr) return;
+                bound = true;
+                bound_types = s->type_lists.count;
+                bound_count = use.count;
+                for (u32 k = 0; k < use.count; ++k) s->type_lists.push(types[k]);
+            }
+            bound = bound || (decl != e->pack_param && lambda_pack(&e->typer, decl, &bound_types, &bound_count));
             // (The second of two, "template <class... U> static int f(T... t, U... u)".)
             if (!bound && decl != e->pack_param && e->pack2_param != 0 && decl == e->pack2_param) {
                 bound = true;
@@ -32370,6 +32445,18 @@ i32 lambda_info(Emit* e, u32 lambda) {
             info.pack_count = held_count;
             info.pack_type_at = held_types;
         }
+        if (p->decls.data[held].kind != DeclKind::Var) continue;
+        // (Whose types are what their initializers give, "[...xs = f(args)]".)
+        info.pack_count = 0;
+        info.pack_type_at = s->type_lists.count;
+        for (u32 k = i; k < info.capture_count; ++k) {
+            const Capture& c = m->captures.data[info.first_capture + k];
+            if (c.element == 0 || c.decl != held) continue;
+            for (; info.pack_count + 1 < c.element; ++info.pack_count) s->type_lists.push(0);  // (one of them alone, in an expansion around the lambda)
+            s->type_lists.push(c.type);
+            ++info.pack_count;
+        }
+        while (i + 1 < info.capture_count && m->captures.data[info.first_capture + i + 1].decl == held) ++i;
     }
     // What it is called as.
     QualType params[kMaxCallArgs] = {};
@@ -35198,7 +35285,7 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
         }
         object.scalar = scalar_of(s, object.type);
         Str bound = {};
-        QualType held = b.element != 0 ? canonical(s, b.element) & ~kQualMask : 0;
+        QualType held = bound_temporary(s, b);
         const bool by_value = b.got.category == kPrvalue;
         const bool record = by_value && held != 0 && canonical_type(s, held).kind == TypeKind::Record;
         if (by_value) {
@@ -35215,7 +35302,8 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
             }
         }
         if (e->why == nullptr) {
-            Val got = call_given(e, d.init, b.get_fn, b.get_inst, b.got.type, &object, 1, record ? temporary : Str{});
+            const Val given = bound_object(s, b, object);
+            Val got = call_given(e, d.init, b.get_fn, b.get_inst, b.got.type, &given, 1, record ? temporary : Str{});
             if (e->why == nullptr && !by_value) {
                 if (!got.is_lvalue) fail(e, "a structured binding outside a function to what get gives by value of this type");
                 if (e->why == nullptr) bound = with_address(e, got).text;

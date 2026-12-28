@@ -785,6 +785,7 @@ SemaCXX/lookup-template-name-extern-CXX.cpp
 SemaCXX/lookup-through-export.cpp
 SemaCXX/lookup-through-linkage.cpp
 SemaCXX/matrix-types-pseudo-destructor.cpp
+SemaCXX/member-class-11.cpp
 SemaCXX/member-expr-anonymous-union.cpp
 SemaCXX/member-expr-static.cpp
 SemaCXX/member-location.cpp
@@ -793,6 +794,7 @@ SemaCXX/member-pointer-size.cpp
 SemaCXX/ms-const-member-expr.cpp
 SemaCXX/ms-initlist-narrowing.cpp
 SemaCXX/ms-iunknown-template-function.cpp
+SemaCXX/ms-wchar.cpp
 SemaCXX/ms_integer_suffix.cpp
 SemaCXX/ms_wide_bitfield.cpp
 SemaCXX/namespace.cpp
@@ -838,6 +840,8 @@ SemaCXX/source_location.cpp
 SemaCXX/specialization-diagnose-crash.cpp
 SemaCXX/static-cast-complete-type.cpp
 SemaCXX/static-initializers.cpp
+SemaCXX/string-init.cpp
+SemaCXX/struct-class-redecl.cpp
 SemaCXX/subst-restrict.cpp
 SemaCXX/suppress-availability-error-cf-options.cpp
 SemaCXX/switch-0x.cpp

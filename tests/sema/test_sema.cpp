@@ -726,14 +726,14 @@ TEST(sema_says_why_a_record_is_not_laid_out) {
     Str both = layouts(&f);
     CHECK(std::strstr(push_str(&f.arena, both).data, "struct HasDecltype") != nullptr);
 
-    // A constexpr function with a try block, which the evaluator does not follow yet.
-    CHECK(analyse(&f, "constexpr int count() { try { return 3; } catch (...) { return 4; } }\nstruct Calls { int a[count()]; };\n"));
+    // A constexpr function that throws, which has no value.
+    CHECK(analyse(&f, "constexpr int count() { throw 3; return 4; }\nstruct Calls { int a[count()]; };\n"));
     CHECK(not_laid_out(&f, "call", "struct Calls"));
 
     // A type trait that needs more than overload resolution (whether the constructor chosen can
     // throw, where its noexcept has a condition the evaluator does not follow). The
     // specialization that asks is named with its arguments, and so is not laid out either.
-    CHECK(analyse(&f, "constexpr bool quiet() { try { return true; } catch (...) { return false; } }\n"
+    CHECK(analyse(&f, "constexpr bool quiet() { throw 3; return false; }\n"
                       "struct A { A(int) noexcept(quiet()); };\ntemplate <class T> struct Asks { char c[__is_nothrow_constructible(T, int) ? 1 : 2]; };\n"
                       "struct Uses { Asks<A> a; };\n"));
     CHECK(not_laid_out(&f, "trait", "struct Uses"));
@@ -760,7 +760,7 @@ TEST(sema_says_why_a_record_is_not_laid_out) {
     CHECK_EQ(f.sema.stats.laid_out, 2u);
 
     // An alignas that cannot be evaluated is not taken for no alignas.
-    CHECK(analyse(&f, "constexpr int big() { try { return 16; } catch (...) { return 8; } }\nstruct alignas(big()) Wide { char c; };\n"
+    CHECK(analyse(&f, "constexpr int big() { throw 3; return 8; }\nstruct alignas(big()) Wide { char c; };\n"
                       "struct HasWide { Wide w; };\nstruct Field { alignas(big()) char c; };\n"));
     CHECK(not_laid_out(&f, "call", "struct Wide"));
     CHECK(not_laid_out(&f, "call", "struct HasWide"));
@@ -939,14 +939,15 @@ TEST(sema_warns_of_unused_locals_in_members_lambdas_and_local_classes) {
     CHECK_EQ(told(text, kWarnUnusedButSetParameter, DiagCode::UnusedButSetParameter), 1u);
 }
 
-TEST(sema_says_nothing_of_locals_in_templates_or_of_a_condition_variable) {
+TEST(sema_warns_of_locals_in_templates_but_not_of_a_condition_variable) {
     const char* text =
         "int* g();\n"
         "template <class T> struct B { void f() { int x; auto l = [] { int y; }; } };\n"
         "template <class T> void t() { auto l = [] { int y; int z; z = 1; }; struct Z { void m() { int w; } }; }\n"
         "struct M { void m() { int z; int y; y = 1;\n#pragma unused(z, y)\n} };\n"
         "struct S { void f() { if (int* p = g()) {} else if (int* q = g()) {} while (int* r = g()) {} } };\n";
-    CHECK_EQ(told(text, kWarnUnusedVariable, DiagCode::UnusedVariable), 0u);
+    // (As clang: a template's local whose type no parameter is in, x and w. "y" is named by the pragma below.)
+    CHECK_EQ(told(text, kWarnUnusedVariable, DiagCode::UnusedVariable), 2u);
     CHECK_EQ(told(text, kWarnUnusedButSetVariable, DiagCode::UnusedButSetVariable), 0u);
 }
 

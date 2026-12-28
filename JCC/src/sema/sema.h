@@ -377,14 +377,17 @@ enum : u8 {
 
 // What sema knows about a declaration, or about a declaration in an instance.
 // DeclInfo::reserved of a constant Var.
-enum : u8 { kInfoValueObject = 1 };  // `value` is a Value's object << 32 | its bits, `value_type` its type
+enum : u8 {
+    kInfoValueObject = 1,  // `value` is a Value's object << 32 | its bits, `value_type` its type
+    kInfoValueNever = 2,   // what works out its object or array does what no constant expression does: a throw, an overflow
+};
 
 struct DeclInfo {
     QualType type;    // Var, Field, Function, Typedef: the declared type. Enum: the underlying type.
     u32 layout;       // Class: its RecordLayout + 1, or 0
     u16 state;
     u8 facts;         // kFact
-    u8 reserved;      // a constant Var: kInfoValueObject
+    u8 reserved;      // a constant Var: kInfoValueObject, kInfoValueNever
     Why why;          // Class: why there is no layout. A value: why it is not known.
     Why base_why;     // Class: why its bases are not known
     u32 align;        // Field, Typedef, Class: alignas / __declspec(align) / aligned, in bytes
@@ -690,7 +693,7 @@ enum class DiagCode : u16 {
     MissingFieldInitializer,
     MissingBraces,
     HandlerOfBaseFirst,
-    ThrowFromNoexcept, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
+    ThrowFromNoexcept, UnqualifiedStdCast, SwitchMissesValue, MissingOverride, SwitchValueNotListed, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
     ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
     BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString,
     SelfAssignOverloaded,
@@ -858,6 +861,7 @@ enum class DiagCode : u16 {
     LeaveOutsideTry,
     TypeDefinedInAlias,
     NewAutoList,
+    AutoNotDeduced,
     EnumNotDefinedHere,
     TemplateTemplateWithoutParams,
     SpecializationInFriend,
@@ -1082,8 +1086,15 @@ struct Sema {
     // these (deduced_return).
     Entity returns_deducing[kMaxReturnsDeducing];
     u32 returns_deducing_count;
+    u32 reporting_lambdas[16];    // the lambdas whose "return"s are being looked at, so that none is entered again
+    u32 reporting_lambda_count;
+    u32 typing_auto[16];          // the variables whose type "auto" stands for is being worked out
+    u32 typing_auto_count;
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
     u32 warnings_only;  // the walk for the warnings of an instance, whose errors the reading of its body has said
+    // The static data members also declared outside their class (scope and name), gathered when first asked for.
+    HashMap<u64, u32> members_outside;
+    bool members_outside_gathered;
     u32 returns_asked;                  // not 0 while a body is typed only to know what its function returns (deduced_return): what it calls is
                                         //   not used by that, as debug information asks of functions that nothing calls
     u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to
@@ -1091,6 +1102,7 @@ struct Sema {
     HashMap<u64, u8> branch_values;  // the condition of an "if constexpr" << 32 | the instance whose body it is in, to 1 if it holds, 2 if not, 0 if that is not told
     HashMap<u32, u8> moves_fine;     // the class types whose move constructor, or the copy that stands for it, was found usable where it was first asked
     Array<u32> virtual_asked;    // the members of class templates with a base clause that say "override", or "final" without "virtual"
+    Array<Entity> never_values;   // the variables whose values are worked out by what no constant expression does (kInfoValueNever)
     Array<Entity> looked_into;    // the class template instances that code needs whole, for their static_asserts (needs_whole): some more than once
     u32 looked_into_last[kLookedInto];  // the instance added last, by its number
     u32 deducing;                 // not 0 while a function template is weighed for a call: what its declaration names may not be instantiated

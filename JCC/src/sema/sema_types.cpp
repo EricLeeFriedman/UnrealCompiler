@@ -740,6 +740,9 @@ u64 sema_more_warning_bit(DiagCode code) {
         case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return kMoreDeprecatedVolatile;
         case DiagCode::NothingDeclared: case DiagCode::DeclaresNothing: case DiagCode::TypedefNoName: return kMoreMissingDeclarations;
         case DiagCode::PureVirtualCall: return kMorePureCall;
+        case DiagCode::UnqualifiedStdCast: return kMoreUnqualifiedStdCast;
+        case DiagCode::SwitchMissesValue: case DiagCode::SwitchValueNotListed: return kMoreSwitch;
+        case DiagCode::MissingOverride: return kMoreMissingOverride;
         case DiagCode::NullDereference: return kMoreNullDereference;
         case DiagCode::Unsequenced: return kMoreUnsequenced;
         case DiagCode::XorAsPower: return kMoreXorAsPower;
@@ -1214,6 +1217,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::VolatileValue: return "using the value of an assignment to a volatile object is deprecated";
         case DiagCode::VolatileParameter: return "a volatile parameter is deprecated";
         case DiagCode::VolatileResult: return "a volatile return type is deprecated";
+        case DiagCode::MissingOverride: return "this overrides a function but is not marked 'override', while others of its class are";
+        case DiagCode::SwitchMissesValue: return "the switch has no case for some value of its enumeration, and no default";
+        case DiagCode::SwitchValueNotListed: return "no enumerator of the switch's enumeration has this value";
+        case DiagCode::UnqualifiedStdCast: return "std's move or forward is called without \"std::\"";
         case DiagCode::PureVirtualCall: return "a pure virtual function is called from a constructor or destructor of its class";
         case DiagCode::NullDereference: return "a null pointer is written or read through";
         case DiagCode::Unsequenced: return "a variable is changed and also used, in no set order";
@@ -1388,6 +1395,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AttributeArgumentCount: return "this attribute does not take that number of arguments";
         case DiagCode::ListForEllipsis: return "a list in braces cannot be passed to \"...\"";
         case DiagCode::OverloadedNameForEllipsis: return "the name of an overloaded function passed to \"...\" does not say which one";
+        case DiagCode::AutoNotDeduced: return "what \"auto\" stands for cannot be told from this initializer";
         case DiagCode::NewAutoList: return "\"new auto\" takes no list in braces";
         case DiagCode::EnumNotDefinedHere: return "an enumeration with no name is declared here and not defined before";
         case DiagCode::TemplateTemplateWithoutParams: return "a template template parameter needs parameters of its own";
@@ -1589,6 +1597,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->moves_fine.init(&s->arena);
     s->virtual_asked.init(&s->arena, 16);
     s->looked_into.init(&s->arena, 64);
+    s->never_values.init(&s->arena, 4);
     s->body_insts.init(&s->arena, 64);
     s->body_inst_index.init(&s->arena, 1 << 8);
     s->body_inst_next.init(&s->arena, 64);

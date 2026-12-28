@@ -9804,6 +9804,19 @@ enum class Binds : u8 {
     Itself,    // an object of the very type, returned as a "T&&"
 };
 
+// Of two conversion functions whose pointers, of types `a` and `b`, are made a "void*": the one of the base's is better, [over.ics.rank]/4.
+static int nearer_to_void(Sema* s, QualType a, QualType b) {
+    Type to[2] = {canonical_type(s, a), canonical_type(s, b)};
+    for (Type& one : to) {
+        if (one.kind == TypeKind::LValueRef || one.kind == TypeKind::RValueRef) one = canonical_type(s, one.a);
+        if (one.kind != TypeKind::Pointer) return 0;
+        one = canonical_type(s, one.a);
+        if (one.kind != TypeKind::Record) return 0;
+    }
+    if (base_distance(s, Entity{to[1].a, to[1].d}, Entity{to[0].a, to[0].d}, 0) > 0) return -1;
+    return base_distance(s, Entity{to[0].a, to[0].d}, Entity{to[1].a, to[1].d}, 0) > 0 ? 1 : 0;
+}
+
 // Of those in `list`, the one that converts the object to `to` ([over.match.conv]; for `binds`, `to` the type referred to with its
 // qualifiers, [over.match.ref]), and what follows it in *second: its place, ~0u
 // where two are as good, kMostConversions where none does. *known false where that is not told.
@@ -9868,6 +9881,7 @@ static u32 pick_conversion(Sema* s, const ConversionChoice* list, u32 count, Qua
             if (k == i || after[k].rank == Rank::None) continue;
             int order = compare_object(list[i].flags, list[k].flags);
             if (order == 0) order = compare_conv(after[i], after[k]);
+            if (order == 0 && after[i].to_void && after[k].to_void) order = nearer_to_void(s, list[i].gives, list[k].gives);
             // (Of references to one type, the less qualified.)
             if (order == 0 && after[i].ref_quals != after[k].ref_quals) order = (after[i].ref_quals & ~after[k].ref_quals) == 0 ? -1 : 1;
             if (order == 0 && list[i].is_template != list[k].is_template) order = list[i].is_template ? 1 : -1;
@@ -10936,8 +10950,10 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
         bool best = true;
         for (u32 j = 0; j < kept && best; ++j) {
             if (i == j) continue;
-            const int order = compare_object(found[i].quals, found[j].quals);
-            best = (order != 0 ? order : compare_conv(after[i], after[j])) < 0;
+            int order = compare_object(found[i].quals, found[j].quals);
+            if (order == 0) order = compare_conv(after[i], after[j]);
+            if (order == 0 && after[i].to_void && after[j].to_void) order = nearer_to_void(s, found[i].target, found[j].target);
+            best = order < 0;
         }
         if (best) return found[i].repeated;
     }

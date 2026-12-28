@@ -34,29 +34,11 @@ L0:
 
 @"?vb@@3PAUV@@A" = dso_local global <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"??_7V@@6B@", [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"??_7V@@6B@", [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 8
 
-define internal void @"global.init.1"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 8 @"?vc@@3PAUV@@A", i8 0, i64 48, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 @"?vc@@3PAUV@@A", i8 0, i64 16, i1 false)
-  store ptr @"??_7V@@6B@", ptr @"?vc@@3PAUV@@A", align 8
-  %t0 = getelementptr inbounds i8, ptr @"?vc@@3PAUV@@A", i64 8
-  store i32 2, ptr %t0, align 4
-  %t1 = getelementptr inbounds i8, ptr @"?vc@@3PAUV@@A", i64 16
-  store ptr @"??_7V@@6B@", ptr %t1, align 8
-  %t2 = getelementptr inbounds i8, ptr %t1, i64 8
-  store i32 2, ptr %t2, align 4
-  %t3 = getelementptr inbounds i8, ptr %t1, i64 16
-  store ptr @"??_7V@@6B@", ptr %t3, align 8
-  %t4 = getelementptr inbounds i8, ptr %t3, i64 8
-  store i32 2, ptr %t4, align 4
-  ret void
-}
-
-@"?vc@@3PAUV@@A" = dso_local global [48 x i8] zeroinitializer, align 8
+@"?vc@@3PAUV@@A" = dso_local global <{ ptr, [8 x i8], ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"??_7V@@6B@", [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"??_7V@@6B@", [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"??_7V@@6B@", [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 8
 
 @"?u@@3TU@@A" = dso_local global [4 x i8] c"abc\00", align 4
 
-define internal void @"global.init.2"() {
+define internal void @"global.init.1"() {
 L0:
   %t0 = sext i32 1 to i64
   %t1 = getelementptr inbounds i8, ptr @"?u2@@3TU@@A", i64 %t0
@@ -149,7 +131,6 @@ define internal void @"global.init.ordered"() {
 L0:
   call void @"global.init.0"()
   call void @"global.init.1"()
-  call void @"global.init.2"()
   ret void
 }
 
@@ -160,6 +141,4 @@ declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 @.str.0 = private unnamed_addr constant [4 x i8] c"abc\00", align 1
 
 @.str.1 = private unnamed_addr constant [4 x i8] c"xyz\00", align 1
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

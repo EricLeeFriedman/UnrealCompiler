@@ -1,0 +1,52 @@
+// Members, elements and bases of a class with private members and no constructor, filled by empty braces: constant data, as clang has it.
+struct P {
+    virtual int f() { return 3; }
+    int g = 4;
+};
+struct Q {
+    P a[2];
+    P b;
+    int n;
+};
+struct R {
+   private:
+    int x = 1;
+
+   public:
+    ~R() {}
+    int get() { return x; }
+};
+struct S {
+    R r;
+    int k;
+};
+struct T : R {
+    int j;
+};
+struct V : P {
+    int j;
+};
+Q q1{};
+Q q2 = {{}, {}, 5};
+S s1{};
+S s2 = {{}, 2};
+T t1{}, t2{{}, 7};
+V v1{};
+int sum() {
+    static Q l[2];
+    static S m[2] = {};
+    Q z{};
+    S y{{}, 3};
+    T t{{}, 8};
+    static T u[2] = {{{}, 1}, {{}, 2}};
+    V v{};
+    P* pv = &v1;
+    return l[1].a[1].f() + m[1].r.get() + z.b.f() + z.b.g + y.r.get() + y.k + t.get() * t.j + u[1].j * 100 + u[1].get() + pv->f() + v.f() + v.j;
+}
+int run() {
+    P* p = &q1.a[1];
+    int r = 0;
+    int vals[] = {p->f(), p->g, q2.b.f(), q2.n, s1.r.get(), s2.r.get(), s2.k, sum(), t1.get(), t2.j};
+    for (int v : vals) r = r * 7 + v;
+    return r;
+}

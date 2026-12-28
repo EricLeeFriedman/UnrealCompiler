@@ -19,6 +19,7 @@ C/C11/n1514.c
 C/C23/n2359.c
 C/C23/n2412.c
 C/C23/n2670.c
+C/C23/n2826.c
 C/C23/n2930.c
 C/C23/n3017.c
 C/C23/n3033_2.c
@@ -533,6 +534,7 @@ Sema/constant-builtins-fmax.cpp
 Sema/constant-builtins-fmaximum-num.cpp
 Sema/constant-builtins-fmin.cpp
 Sema/constant-builtins-fminimum-num.cpp
+Sema/crash-invalid-array.c
 Sema/default.c
 Sema/default1.c
 Sema/div-sizeof-ptr.cpp
@@ -617,6 +619,7 @@ Sema/warn-missing-variable-declarations-register.c
 Sema/warn-printf-insufficient-data-args.c
 Sema/warn-strict-prototypes.cpp
 Sema/warn-variable-not-needed.c
+Sema/wchar.c
 Sema/weak-import-on-enum.c
 Sema/x86-attr-force-align-arg-pointer.c
 Sema/xray-always-instrument-attr.c

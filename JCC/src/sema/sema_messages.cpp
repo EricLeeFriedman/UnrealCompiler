@@ -469,6 +469,9 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::ConstantNotExact: return str_lit("implicit-const-int-float-conversion");
         case DiagCode::LogicalOfConstant: return str_lit("constant-logical-operand");
         case DiagCode::MainReturnType: return str_lit("main-return-type");
+        case DiagCode::UnqualifiedStdCast: return str_lit("unqualified-std-cast-call");
+        case DiagCode::SwitchMissesValue: case DiagCode::SwitchValueNotListed: return str_lit("switch");
+        case DiagCode::MissingOverride: return str_lit("inconsistent-missing-override");
         case DiagCode::WritableString: return str_lit("writable-strings");
         case DiagCode::MissingFieldInitializer: return str_lit("missing-field-initializers");
         case DiagCode::MissingDesignatedInitializer: return str_lit("missing-designated-field-initializers");

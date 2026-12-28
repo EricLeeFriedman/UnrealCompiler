@@ -11548,6 +11548,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         // function run on it.
         Value made = {};
         QualType pointed_to = 0;
+        QualType part_type = 0;
         if (arrow) {
             // (By the class's own operator->, "owner->f()".)
             const int through = object_through_arrow(e, callee.first, &made, &pointed_to, depth);
@@ -11573,13 +11574,23 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 pointed_to = hc.kind == TypeKind::Pointer && (qt_quals(canonical(s, hc.a)) & kQualConst) ? element | kQualConst : element;
             }
         } else if (object.kind != NodeKind::Name) {
+            const Eval before = *e;
             if (!eval_referent(e, callee.first, &made, depth + 1)) {
-                if (e->why == Why::Constant) e->why = Why::Call;
-                return false;
+                // (A member of a variable whose contents are not known, "Config.Players.size()": a function that reads none of them.)
+                Eval quiet = before;
+                const QualType part = object.kind == NodeKind::Member ? expression_type(&quiet, callee.first, depth + 1) : 0;
+                const TypeKind kind = part != 0 && !is_unresolved(s, part) ? canonical_type(s, part).kind : TypeKind::None;
+                if (kind != TypeKind::Record || !variable_address(&quiet, callee.first, &made)) {
+                    if (e->why == Why::Constant) e->why = Why::Call;
+                    return false;
+                }
+                *e = before;
+                made.type = canonical(s, part) & ~kQualMask;
+                part_type = part;
             }
             if (!is_record_value(s, made)) return fail(e, Why::Call);
         }
-        QualType object_type = arrow ? pointed_to : object.kind == NodeKind::Name ? expression_type(e, callee.first, depth + 1) : made.type;
+        QualType object_type = arrow ? pointed_to : object.kind == NodeKind::Name ? expression_type(e, callee.first, depth + 1) : part_type != 0 ? part_type : made.type;
         Type oc = object_type != 0 && !is_unresolved(s, object_type) ? canonical_type(s, object_type) : Type{};
         const_object = object_type != 0 && !is_unresolved(s, object_type) && (qt_quals(canonical(s, object_type)) & kQualConst);
         if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) {

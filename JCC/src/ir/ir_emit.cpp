@@ -7400,8 +7400,8 @@ bool inline_number_member(Sema* s, u32 decl, u32 inst) {
 // Whether an object of class `type` in static storage needs nothing done to make it or end it:
 // its bytes are zero, which is what it starts as. Its class and its members' and bases'
 // classes declare no constructor, give no member an initializer, have no table of virtual
-// functions, and nothing is done to end it.
-bool zero_object(Sema* s, QualType type, u32 depth) {
+// functions, and nothing is done to end it. With `nulls`, its null pointers to data members, which are -1, are let pass.
+static bool zero_object_but(Sema* s, QualType type, bool nulls, u32 depth) {
     const Parser* p = s->p;
     if (depth > kMaxObjectNesting) return false;
     QualType q = canonical(s, type) & ~kQualMask;
@@ -7412,7 +7412,7 @@ bool zero_object(Sema* s, QualType type, u32 depth) {
     }
     if (c.kind != TypeKind::Record) {
         // (A pointer to a data member is null as -1, not as zero, in most classes.)
-        if (c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind != TypeKind::Function && data_member_null(s, q) != 0) return false;
+        if (c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind != TypeKind::Function && data_member_null(s, q) != 0) return nulls;
         Scalar sc = scalar_of(s, q);
         return sc.kind != kNone && sc.kind != kVoid && !is_reference(s, q);
     }
@@ -7425,21 +7425,22 @@ bool zero_object(Sema* s, QualType type, u32 depth) {
         const Decl& fd = p->decls.data[field];
         if (fd.kind == DeclKind::Class) {
             // (An unnamed struct or union: its members.)
-            if (!(fd.reserved & kClassAnonymousMember) || !zero_object(s, type_record(s, tag_key(s, field), layout->inst), depth + 1)) return false;
+            if (!(fd.reserved & kClassAnonymousMember) || !zero_object_but(s, type_record(s, tag_key(s, field), layout->inst), nulls, depth + 1)) return false;
             continue;
         }
         if (fd.init != 0) return false;
         QualType ft = decl_type(s, field, layout->inst);
-        if (ft == 0 || is_unresolved(s, ft) || !zero_object(s, ft, depth + 1)) return false;
+        if (ft == 0 || is_unresolved(s, ft) || !zero_object_but(s, ft, nulls, depth + 1)) return false;
     }
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
         const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        if (bl == nullptr || !zero_object(s, layout_type(s, bl), depth + 1)) return false;
+        if (bl == nullptr || !zero_object_but(s, layout_type(s, bl), nulls, depth + 1)) return false;
     }
     return true;
 }
+bool zero_object(Sema* s, QualType type, u32 depth) { return zero_object_but(s, type, false, depth); }
 
 // Where, in an object of `type` at `offset`, a zero-filled object needs more than zeros to be
 // as value-initialization makes it: each pointer to a data member, whose null is -1 (MSVC's, a
@@ -35682,6 +35683,7 @@ static bool constant_lvalue(Emit* e, u32 node, Str* base, u64* offset, u32 depth
 // it has, and -1 for each pointer to a data member in it.
 static bool image_zero(Emit* e, ConstImage* image, QualType type, u64 offset) {
     if (zero_object(e->s, type, 0)) return true;
+    if (!zero_object_but(e->s, type, true, 0)) return false;  // (one with a table of virtual functions, or members with values of their own)
     Temp temp = temp_begin(&e->s->scratch);
     u64* offsets = nullptr;
     u32 count = 0;

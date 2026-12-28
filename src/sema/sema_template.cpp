@@ -3903,6 +3903,24 @@ static int class_guide_order(Sema* s, const ClassGuide& a, const ClassGuide& b, 
     return a.written != 0 && b.written != 0 ? guide_order(s, canonical_type(s, a.written), canonical_type(s, b.written), argc) : 0;
 }
 
+// Whether parameter `index` of constructor `fn` of class `cls`, `tmpl`'s, is written as the class's own name with no arguments, a reference or not.
+static bool parameter_of_own_class(Sema* s, u32 tmpl, u32 cls, u32 fn, u32 index) {
+    const Parser* p = s->p;
+    u32 param = 0;
+    for (u32 c = p->decls.data[fn].first_child, at = 0; c != 0 && param == 0; c = p->decls.data[c].next) {
+        const Decl& d = p->decls.data[c];
+        if (d.kind == DeclKind::Param && p->scopes.data[d.scope].kind == ScopeKind::Function && p->scopes.data[d.scope].owner == fn && at++ == index) param = c;
+    }
+    const DeclSyntax* sx = param != 0 ? syntax_or_null(s, param) : nullptr;
+    for (u32 k = sx != nullptr ? sx->spec_first : 0; sx != nullptr && k < sx->spec_end; ++k) {
+        if (tok_at(s, k).kind != Tok::Identifier || k >= p->tok_ref.count) continue;
+        const u32 named = p->tok_ref.data[k];
+        const bool own = named != 0 && (named == cls || named == tmpl || (p->decls.data[named].name == p->decls.data[tmpl].name && p->decls.data[named].kind == DeclKind::Class));
+        if (own && !(k + 1 < p->toks.count && (tok_is(s, k + 1, Tok::Less) || tok_is(s, k + 1, Tok::ColonColon)))) return true;
+    }
+    return false;
+}
+
 // The guides that the constructors declared in class scope `scope` of `tmpl` make, those that take the arguments, added to `out`. False
 // where that is not known of one. `*declared_count` is how many constructors there are. (`params`: the declaration of the template
 // whose parameters they are written with.)
@@ -3957,18 +3975,7 @@ static bool constructor_guides(Sema* s, u32 tmpl, u32 parent, u32 cls, u32 scope
             // (A copy or move constructor, "scoped_lock(const scoped_lock&)": its guide is the copy
             // of a specialization, made above, and takes nothing else. Its parameter is written
             // as the class's own name with no arguments.)
-            u32 param = 0;
-            for (u32 c = p->decls.data[fn].first_child; c != 0 && param == 0; c = p->decls.data[c].next) {
-                if (p->decls.data[c].kind == DeclKind::Param) param = c;
-            }
-            const DeclSyntax* sx = param != 0 ? syntax_or_null(s, param) : nullptr;
-            bool own_name = false;
-            for (u32 k = sx != nullptr ? sx->spec_first : 0; sx != nullptr && k < sx->spec_end; ++k) {
-                if (tok_at(s, k).kind != Tok::Identifier || k >= p->tok_ref.count) continue;
-                u32 named = p->tok_ref.data[k];
-                own_name = own_name || (named != 0 && (named == cls || named == tmpl || (p->decls.data[named].name == p->decls.data[tmpl].name && p->decls.data[named].kind == DeclKind::Class)) && !(k + 1 < p->toks.count && tok_is(s, k + 1, Tok::Less)));
-            }
-            if (own_name) continue;
+            if (parameter_of_own_class(s, tmpl, cls, fn, 0)) continue;
         }
         // "Combo(const Vs&... v)": a last parameter that is a pack of one of the class's packs
         // takes every argument left, each against its pattern.
@@ -4031,6 +4038,11 @@ static bool constructor_guides(Sema* s, u32 tmpl, u32 parent, u32 cls, u32 scope
                 continue;
             }
             fits = deduce_from_argument(&deduction, param, args[i]);
+            // (The class itself, "S(A, S&&)", is deduced from an object of a class alone: nothing else is converted to it, [temp.deduct.call]/4.)
+            if (fits && !is_unresolved(s, args[i].type) && parameter_of_own_class(s, tmpl, cls, fn, i) &&
+                (canonical_type(s, args[i].type).kind != TypeKind::Record || copied_specialization(s, tmpl, args[i].type) == 0)) {
+                fits = false;
+            }
         }
         if (pack && fits) {
             // (As deduce_call deduces a function's pack; "Vs&&" of the class's own is not a

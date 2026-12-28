@@ -588,6 +588,7 @@ static bool overflows(Tok op, i64 a, i64 b, u8 width) {
 }
 
 static void note_overflow(Eval* e, Tok op, const Value& a, const Value& b, const Value& out);
+static bool is_int128(const Sema* s, const Value& v);
 
 // A slot given a value this stage does not hold, a function's address
 // ("Funcs[i] = &Convert<A, B>;" in a constexpr constructor): the object is still made, and
@@ -662,7 +663,7 @@ static bool fits_integer(const Sema* s, double d, QualType type) {
 // Notes that "a op b", worked out as `out`, has a signed result that is not the true one: no constant, though the value goes on.
 static void note_overflow(Eval* e, Tok op, const Value& a, const Value& b, const Value& out) {
     const Sema* s = e->s;
-    if (e->never != 0 || out.is_unsigned || a.is_unsigned || b.is_unsigned || a.object != 0 || b.object != 0 || is_floating(s, a) || is_floating(s, b)) return;
+    if (e->never != 0 || out.is_unsigned || a.is_unsigned || b.is_unsigned || a.object != 0 || b.object != 0 || is_floating(s, a) || is_floating(s, b) || is_int128(s, out)) return;
     if (overflows(op, value_signed(a), value_signed(b), out.width)) e->never = kNeverArithmetic;
 }
 
@@ -1256,6 +1257,11 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
     u32 size = builtin_size(b);
     bool is_signed = builtin_is_signed(b);
     u64 bits = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+    if (size == 16 && (bits >> 63) != 0 && (v.width == 64 && v.is_unsigned) == is_signed) {
+        // (More than an __int128's 64 bits held here: 2^63 and up in a signed one, a negative number in an unsigned one.)
+        *ok = false;
+        return v;
+    }
     if (size < 8) {
         u64 mask = (1ull << (size * 8)) - 1;
         bits &= mask;
@@ -1625,8 +1631,66 @@ bool apply_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
     return true;
 }
 
+// Whether a value is an __int128 or an unsigned one. One that needs more than 64 bits is not held (convert_to): what makes it
+// has no value here, though it may be a constant.
+static bool is_int128(const Sema* s, const Value& v) {
+    if (v.type == 0 || v.object != 0 || is_unresolved(s, v.type)) return false;
+    const Type& c = canonical_type(s, v.type);
+    return c.kind == TypeKind::Builtin && (c.builtin == Builtin::Int128 || c.builtin == Builtin::UInt128);
+}
+
+// "a op b" where either is an __int128, `out` of that type. False too where the result needs more than the 64 bits held.
+static bool int128_binary(Sema* s, Tok op, const Value& a, const Value& b, Value* out) {
+    const bool shift = op == Tok::LessLess || op == Tok::GreaterGreater;
+    const bool of_a = is_int128(s, a);
+    if (shift && !of_a) {
+        Value count = b;
+        count.type = 0;
+        return apply_binary_numbers(s, op, a, count, out);
+    }
+    const Builtin wide = (of_a && canonical_type(s, a.type).builtin == Builtin::UInt128) || (!shift && is_int128(s, b) && canonical_type(s, b.type).builtin == Builtin::UInt128)
+                             ? Builtin::UInt128
+                             : Builtin::Int128;
+    const QualType type = type_builtin(s, wide);
+    const bool u = wide == Builtin::UInt128;
+    bool ok = false;
+    Value x = convert_to(s, a, type, &ok);
+    if (!ok) return false;
+    Value y = b;
+    if (!shift) y = convert_to(s, b, type, &ok);
+    if (!ok) return false;
+    x.type = 0;
+    y.type = 0;
+    if (shift) {
+        if (y.bits >= 128) return false;
+        const u32 count = static_cast<u32>(y.bits);
+        if (op == Tok::GreaterGreater) {
+            x.bits = count < 64 ? (u ? x.bits >> count : static_cast<u64>(as_signed(x) >> count)) : !u && as_signed(x) < 0 ? ~u64{0} : 0;
+        } else if (x.bits != 0) {
+            if (count >= 64) return false;
+            const u64 moved = x.bits << count;
+            if (u ? moved >> count != x.bits : static_cast<i64>(moved) >> count != as_signed(x)) return false;
+            x.bits = moved;
+        }
+        *out = x;
+        out->type = type;
+        return true;
+    }
+    if (u) {
+        if (op == Tok::Plus && x.bits + y.bits < x.bits) return false;
+        if (op == Tok::Minus && x.bits < y.bits) return false;
+        if (op == Tok::Star && x.bits != 0 && y.bits > ~u64{0} / x.bits) return false;
+    } else if (overflows(op, as_signed(x), as_signed(y), 64)) {
+        return false;
+    }
+    if (!apply_binary_numbers(s, op, x, y, out)) return false;
+    if (out->type == 0) out->type = type;  // (a comparison's is bool)
+    return true;
+}
+
 static bool apply_binary_numbers(Sema* s, Tok op, Value a, Value b, Value* out) {
     if (is_floating(s, a) || is_floating(s, b)) return floating_binary(s, op, a, b, out);
+    if (is_int128(s, a) || is_int128(s, b)) return int128_binary(s, op, a, b, out);
     if (data_member_value(s, a) || data_member_value(s, b)) {
         if (op != Tok::EqualEqual && op != Tok::ExclaimEqual) return false;
         const u64 x = null_constant(s, a) ? kNullDataMember : a.bits;
@@ -12607,7 +12671,9 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     if (chosen == 0 && candidates != 0 && substitution_failed == candidates) return fail(e, Why::Substitution);
     if (chosen != 0 && !ambiguous && !is_constexpr_function(s, chosen)) {
         const Decl& f = p->decls.data[chosen];
-        if (body_inst == 0 && f.init != 0 && !(f.flags & (kDeclTemplated | kDeclSpecialization)) && !decl_is_dependent(s, chosen)) return not_constant(e);
+        // (The program's own "::operator new" stands for the language's in std::allocator's functions, where a constant may call it.)
+        const bool allocates = f.name == kNameOperatorNew || f.name == kNameOperatorDelete;
+        if (body_inst == 0 && f.init != 0 && !(f.flags & (kDeclTemplated | kDeclSpecialization)) && !allocates && !decl_is_dependent(s, chosen)) return not_constant(e);
     }
     if (chosen == 0 && candidates == 1 && call_node != 0 && runtime_alone(s, call_node, e->env)) return not_constant(e);
     if (chosen == 0 || ambiguous || !is_constexpr_function(s, chosen)) return fail(e, Why::Call);
@@ -14260,7 +14326,7 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
     if ((op == Tok::EqualEqual || op == Tok::ExclaimEqual) && a.bits != b.bits && declared_in_functions(s, a, b)) b.bits = a.bits;
     if (!apply_binary(s, op, a, b, out)) {
         const bool divides = op == Tok::Slash || op == Tok::Percent;
-        const bool shifts = op == Tok::LessLess || op == Tok::GreaterGreater;
+        const bool shifts = (op == Tok::LessLess || op == Tok::GreaterGreater) && !is_int128(s, a);
         if (!is_floating(s, a) && !is_floating(s, b) && ((divides && b.bits == 0) || (shifts && b.bits >= a.width))) return not_constant(e, shifts ? kNeverArithmetic : kNeverConstant);
         // (A floating number divided by zero.)
         if (op == Tok::Slash && !s->p->lang_c && a.object == 0 && b.object == 0 && (is_floating(s, a) || is_floating(s, b)) && !is_true(s, b)) return not_constant(e);
@@ -15175,9 +15241,16 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     default: return fail(e, Why::Constant);
                 }
             }
+            if (is_int128(s, v) && (static_cast<Tok>(n.op) == Tok::Minus || static_cast<Tok>(n.op) == Tok::Tilde)) {
+                // (-x is 0 - x, and ~x is -1 - x where x is signed.)
+                const bool negates = static_cast<Tok>(n.op) == Tok::Minus;
+                if (!negates && v.is_unsigned) return fail(e, Why::Constant);
+                return apply_binary(s, Tok::Minus, int_value(negates ? 0 : -1), v, out) || fail(e, Why::Constant);
+            }
             switch (static_cast<Tok>(n.op)) {
                 case Tok::Plus:
                     *out = make_value(v.bits, v.width, v.is_unsigned);
+                    if (is_int128(s, v)) out->type = v.type;
                     keep_long(s, v, v, out);
                     return true;
                 case Tok::Minus:

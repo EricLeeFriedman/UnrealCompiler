@@ -230,7 +230,7 @@ CLANG_DEFAULT_WARNINGS = [
     "-Wdefaulted-function-deleted", "-Wextra-qualification", "-Wmissing-declarations", "-Wdeprecated-volatile",
     "-Wbitwise-instead-of-logical", "-Wmicrosoft-unqualified-friend", "-Wdllexport-explicit-instantiation-decl", "-Wimplicit-const-int-float-conversion",
     "-Winline-namespace-reopened-noninline", "-Wextern-initializer", "-Wmain", "-Wunevaluated-expression",
-    "-Wuser-defined-literals", "-Wexplicit-specialization-storage-class",
+    "-Wuser-defined-literals", "-Wexplicit-specialization-storage-class", "-Wwritable-strings", "-Wmain-return-type",
 ]
 
 
@@ -825,6 +825,7 @@ NOT_COUNTED = {
     "CodeGen/builtin-assume.c": "clang-cl rejects it",
     # Its only "expected-no-diagnostics" is in a comment inside "#ifdef _MSC_VER"; the error it expects is one we give.
     "SemaCXX/builtins.cpp": "it expects an error for Windows too",
+    "CodeGen/char-literal.c": "L'\\U0010F00B' needs a wchar_t of 32 bits (its targets are i386 and x86_64 Unix): clang refuses it for Windows",
     "SemaCXX/align-x86.cpp": "alignments of 32-bit macOS: clang says its static_asserts are false for Windows too",
     "SemaCXX/source_location.cpp": "without -fms-compatibility, which this compiler always has, __FUNCTION__ is the name alone: its other runs compile",
     "SemaCXX/align-x86-abi7.cpp": "an enumeration's alignment for macOS: 4 for Windows, where clang says its static_assert is false too",
@@ -1763,7 +1764,6 @@ LIBCXX_NOT_COUNTED = (
     ("pairs.pair/assign_pair_cxx03.pass.cpp", "tests the C++03 emulation mode, which the harness does not model"),
     ("charconv.msvc/test.pass.cpp", "bit_cast<double>(uint64_t) needs sizeof(uint64_t) == 8, but the machine's C library says unsigned long for uint64_t and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
     ("numerics/bit/bit.cast/bit_cast.pass.cpp", "bit_cast<double>(std::int64_t) needs sizeof(std::int64_t) == 8, but the machine's C library says long for it and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
-    ("localization/codecvt_unicode.pass.cpp", "the machine's headers give wchar_t 2 bytes and libc++, told it is not Windows, takes it for 4: 0x110000 in a list of wchar_t narrows, which clang rejects too"),
 )
 # The same, for what clang refuses at the same line, since the machine's headers are written for a 64-bit
 # long and the data model and ABI here are Windows's: (what the whole path matches, why).
@@ -1818,6 +1818,7 @@ LIBCXX_PREDEFINES = """#undef _MSC_VER
 #define __ELF__ 1
 #define _GNU_SOURCE 1
 #define _LIBCPP_ENABLE_EXPERIMENTAL 1
+#define _LIBCPP_SHORT_WCHAR 1
 """
 LIBCXX_FEATURES = {"clang", "clang-20", "linux", "libcpp-hardening-mode=none", "libcpp-abi-version=1", "can-create-symlinks", "has-unix-headers"}
 

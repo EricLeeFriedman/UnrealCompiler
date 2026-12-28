@@ -428,6 +428,9 @@ inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
 void check_instance_mistakes(Sema* s, u32 decl, u32 inst);
+// Reports a class template named without its arguments among the tokens [first, last) of a qualified name, "TA::x", or of a type, "sizeof(TA)".
+void check_name_qualified_by_template(Sema* s, u32 first, u32 last, u32 scope);
+void check_type_names_template(Sema* s, u32 first, u32 end, u32 scope);
 // Whether a value of type `type` is a number, an enumeration's, a pointer or an object: one that a function returning void cannot return.
 bool is_scalar_value(Sema* s, QualType type);
 void check_hidden_virtual(Sema* s, u32 decl);
@@ -544,6 +547,18 @@ constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
 u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0, bool* had = nullptr);  // *had: it gave a value
+// The same of the initializer of a constexpr number or (`pointer`) pointer that never_constant_node has no answer to: also one that is out
+// of its array, reads an element of a variable, or is into a variable that lives only while its function runs.
+enum class Answer : u8 { No, Yes, Unknown };
+// Whether the comparison operator `fn` of `inst`, declared "= default", is deleted ([class.compare.default]); or (`given`) the operator== that the
+// defaulted operator<=> `fn` gives its class.
+Answer comparison_deleted(Sema* s, u32 fn, u32 inst, bool given);
+// The class, `type` or a base of it, whose defaulted operator<=> gives it an operator==; 0 if none does.
+QualType given_equality_class(Sema* s, QualType type);
+// Whether the operator `op` of two const objects of type `part` can be used in function `fn` of `inst`: 1 or 0, -1 if not told. *gives: its type.
+// *by: the function that is called for it, an operator<=> where one stands for "op"; 0 if none is.
+int part_compares(Sema* s, u32 fn, u32 inst, Tok op, QualType part, QualType* gives, u32* by = nullptr, u32* by_inst = nullptr);
+bool never_constant_initializer(Sema* s, u32 node, Env env, bool pointer);
 // Whether the expression calls a namespace's function that is not constexpr, so that it is
 // certainly no constant.
 bool calls_runtime_function(Sema* s, u32 node, Env env, u32 depth = 0);
@@ -562,12 +577,19 @@ bool template_args_invalid(Sema* s, u32 less, Env env);
 
 // Reports Parser::static_asserts[index] where it is false with the arguments of the instance `env` is in.
 void check_instance_assert(Sema* s, u32 index, Env env);
+// Whether field `field` is a bit-field with no name, which holds no value.
+bool unnamed_bitfield(Sema* s, u32 field);
+// What the default arguments a call of instance `inst` of `fn` with `argc` arguments uses name must be there.
+void check_used_defaults(Sema* s, u32 fn, u32 inst, u32 argc);
 // The declaration and class instance a name node names, as a constant expression reads it.
 bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst);
 u32 init_capture_source(const Parser* p, u32 decl);
 // The same, of a variable or parameter of a class with one constexpr conversion function to a
 // number: what that function gives.
 bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why);
+// The number or the pointer of type `type` that the object of a class at `node` is converted to, "int n = Width{4};" by its conversion
+// function: false if that is no constant, `node` is no object of a class, or "int n(Width{4});" would call another one, an explicit one.
+bool eval_object_as(Sema* s, u32 node, Env env, QualType type, Value* out);
 u32 operator_function_name(Sema* s, u32 tok);
 bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out);
 // "noexcept(e)": 1 if evaluating `operand` certainly throws nothing, 0 if it may throw, -1 if
@@ -1152,6 +1174,7 @@ struct RangeFor {
     u32 body;      // the statement repeated
     u32 init;      // "for (init; x : r)": the statement before, or 0
     bool is_array;
+    bool differ_given;     // ... that `differ_fn`, a defaulted operator<=>, gives its class
     bool differ_negated;   // "it != end" is by an operator==, whose answer is turned around
     bool differ_reversed;  //   and it takes end first
     bool no_compare;       // nothing compares the iterator with the end
@@ -1526,6 +1549,7 @@ struct OverloadResult {
     u8 implicit;  // Chosen, by resolve_constructor: kImplicit if it is a constructor the class does not declare
     u8 why;       // not Chosen: kWhy, what stood in the way
     bool reversed;  // Chosen, by resolve_operator: the function takes the operands the other way round
+    bool given;     // Chosen, by resolve_operator for "==": `decl` is a defaulted operator<=>, and the function the operator== that it gives its class
     bool far;       // Chosen: no argument fits exactly or by a promotion
     bool deleted_arg;  // Chosen: some argument is a class taken by value that its deleted copy constructor cannot make, or is
                        // converted by a constructor or conversion function that is deleted
@@ -1611,6 +1635,7 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
 // The nearest class above that of `type` whose operator<=> is defaulted, which gives it an operator==; 0 where there is none. (`depth`: 0)
 QualType base_given_equality(Sema* s, QualType type, u32 depth);
 bool declares_equality(Sema* s, u32 def);
+u32 class_around(const Sema* s, u32 fn);
 
 // The operator function `name` (kNameOperatorTok + the token, kNameOperatorCall, ...) for the
 // operands, among the members of the first operand's class and the functions that are not
@@ -1736,6 +1761,8 @@ int converts_by_function(Sema* s, QualType cls, QualType to);
 // Whether class `record` is an aggregate with no bases, virtuals or (C++20) constructors of its own, whose
 // members are all fields.
 bool plain_aggregate(Sema* s, QualType record);
+// How many slots the members of union `layout` share in a constant; the one after them is the number of the member it has.
+u32 union_slots(Sema* s, const RecordLayout* layout, u32 depth);
 // Whether `cls` is an aggregate although it declares constructors (C++17 and before).
 bool aggregate_declaring_constructors(Sema* s, QualType cls);
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst);

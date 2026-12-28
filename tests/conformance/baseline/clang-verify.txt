@@ -138,6 +138,7 @@ CXX/dcl.decl/dcl.meaning/dcl.array/p1-cxx0x.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p10.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p2.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p5.cpp
+CXX/dcl.decl/dcl.meaning/dcl.fct.default/p8.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p9.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct/p3.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct/p8-0x.cpp
@@ -177,6 +178,7 @@ CXX/expr/expr.unary/expr.unary.op/p3.cpp
 CXX/expr/p3.cpp
 CXX/expr/p8.cpp
 CXX/expr/p9.cpp
+CXX/lex/lex.charset/p2-cxx11.cpp
 CXX/lex/lex.literal/lex.ccon/p1.cpp
 CXX/lex/lex.literal/lex.ext/p1.cpp
 CXX/lex/lex.literal/lex.ext/p10.cpp
@@ -287,6 +289,7 @@ CXX/temp/temp.decls/temp.variadic/sizeofpack.cpp
 CXX/temp/temp.deduct.guide/p2.cpp
 CXX/temp/temp.explicit/p8.cpp
 CXX/temp/temp.fct.spec/temp.arg.explicit/p3-0x.cpp
+CXX/temp/temp.fct.spec/temp.arg.explicit/p3.cpp
 CXX/temp/temp.fct.spec/temp.arg.explicit/p9-0x.cpp
 CXX/temp/temp.fct.spec/temp.deduct/cwg1170.cpp
 CXX/temp/temp.fct.spec/temp.deduct/sfinae-1.cpp
@@ -331,6 +334,7 @@ CXX/temp/temp.spec/temp.explicit/p12.cpp
 CXX/temp/temp.spec/temp.explicit/p3-0x.cpp
 CXX/temp/temp.spec/temp.explicit/p6.cpp
 FixIt/fixit-cxx-init-order.cpp
+FixIt/fixit-nullability-declspec.cpp
 FixIt/fixit-static-assert.cpp
 FixIt/fixit-unrecoverable.cpp
 FixIt/fixit-vexing-parse-cxx0x.cpp
@@ -469,6 +473,8 @@ Preprocessor/microsoft-header-search-fail.c
 Preprocessor/microsoft-header-search.c
 Preprocessor/optimize.c
 Preprocessor/pragma_sysheader.c
+Preprocessor/stringize_misc.c
+Preprocessor/stringize_skipped.c
 Preprocessor/undef-x86.c
 Preprocessor/unterminated.c
 Preprocessor/warn-macro-undef.c
@@ -503,6 +509,7 @@ Sema/attr-nonnull.c
 Sema/attr-nothrow.c
 Sema/attr-returns-twice.c
 Sema/attr-selectany.c
+Sema/attr-used.c
 Sema/bitfield-layout.c
 Sema/bitfield-layout_1.c
 Sema/bitfield-promote.c
@@ -542,6 +549,7 @@ Sema/format-string-percentm.c
 Sema/format-strings-bitfield-promotion.c
 Sema/format-strings-int-typedefs.c
 Sema/gnu-attributes.c
+Sema/gnu89.c
 Sema/i386-linux-android.c
 Sema/implicit-builtin-freestanding.c
 Sema/implicit-int-float-narrowing.cpp
@@ -576,6 +584,7 @@ Sema/pragma-pack-4.c
 Sema/pragma-pack-5.c
 Sema/pragma-pack-6.c
 Sema/pragma-warning.cpp
+Sema/recover-expr-gh88008-nocrash.c
 Sema/redefinition-same-header.c
 Sema/return-non-void.c
 Sema/return-silent.c
@@ -602,6 +611,7 @@ Sema/vla.cpp
 Sema/warn-binary-conditional-expression-unused.c
 Sema/warn-gnu-designators.c
 Sema/warn-lifetime-analysis-nocfg-disabled.cpp
+Sema/warn-main-return-type.c
 Sema/warn-memset-bad-sizeof.c
 Sema/warn-missing-variable-declarations-register.c
 Sema/warn-printf-insufficient-data-args.c
@@ -651,6 +661,7 @@ SemaCXX/access-control-check.cpp
 SemaCXX/access-member-pointer.cpp
 SemaCXX/address-packed-member-memops.cpp
 SemaCXX/address-space-arithmetic.cpp
+SemaCXX/adl.cpp
 SemaCXX/alignment-of-derived-class.cpp
 SemaCXX/ambig-user-defined-conversions.cpp
 SemaCXX/anonymous-union-cxx11.cpp
@@ -791,6 +802,7 @@ SemaCXX/no-implicit-builtin-decls.cpp
 SemaCXX/no-warn-composite-pointer-type.cpp
 SemaCXX/noescape-attr.cpp
 SemaCXX/nothrow-as-noexcept-ctor.cpp
+SemaCXX/nullability-declspec.cpp
 SemaCXX/nullptr-98.cpp
 SemaCXX/out-of-line-def-mismatch.cpp
 SemaCXX/overload-bitint.cpp

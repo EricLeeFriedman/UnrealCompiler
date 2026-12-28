@@ -7,17 +7,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?big@@3V<lambda_1>@0?A0x74C3D617@@B" = internal constant [1 x i8] zeroinitializer, align 1
 
-define internal i32 @"lambda.1"(ptr %closure, ptr %a0) {
-L0:
-  %v21 = alloca ptr, align 8
-  store ptr %a0, ptr %v21, align 8
-  %t0 = load ptr, ptr %v21, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = sdiv i32 %t1, 2
-  ret i32 %t2
-}
-
-define internal i64 @"lambda.3"(ptr %closure, i64 %a0) {
+define internal i64 @"lambda.1"(ptr %closure, i64 %a0) {
 L0:
   %v27 = alloca [8 x i8], align 8
   store i64 %a0, ptr %v27, align 8
@@ -25,71 +15,42 @@ L0:
   ret i64 %t0
 }
 
-define internal double @"lambda.4"(ptr %closure, ptr %a0) {
-L0:
-  %v21 = alloca ptr, align 8
-  store ptr %a0, ptr %v21, align 8
-  %t0 = load ptr, ptr %v21, align 8
-  %t1 = load double, ptr %t0, align 8
-  %t2 = sitofp i32 2 to double
-  %t3 = fdiv double %t1, %t2
-  ret double %t3
-}
-
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [8 x i8], align 8
-  %m2 = alloca [8 x i8], align 8
-  %m3 = alloca [8 x i8], align 8
+  %m0 = alloca [8 x i8], align 8
   %v36 = alloca i32, align 4
   %v37 = alloca i64, align 8
+  %v38 = alloca [3 x i32], align 4
   %v39 = alloca i32, align 4
   %v46 = alloca [16 x i8], align 8
-  %t0 = fptosi double 0x401F99999999999A to i32
-  store i32 %t0, ptr %m0, align 4
-  %t1 = call i32 @"lambda.1"(ptr @"?half@@3V<lambda_1>@0?A0x74C3D617@@B", ptr %m0)
-  store i32 %t1, ptr %v36, align 4
-  %t2 = call ptr @"??0Big@@QEAA@H@Z"(ptr %m1, i32 2)
-  %t3 = load i64, ptr %m1, align 8
-  %t4 = call i64 @"lambda.3"(ptr @"?big@@3V<lambda_1>@0?A0x74C3D617@@B", i64 %t3)
-  store i64 %t4, ptr %v37, align 8
-  %t5 = sitofp i32 3 to double
-  store double %t5, ptr %m2, align 8
-  %t6 = call double @"lambda.4"(ptr @"?half@@3V<lambda_1>@0?A0x74C3D617@@B", ptr %m2)
-  %t7 = sitofp i32 2 to double
-  %t8 = fmul double %t6, %t7
-  %t9 = fptosi double %t8 to i32
-  %t10 = sext i32 %t9 to i64
-  %t11 = call ptr @llvm.stacksave.p0()
-  store ptr %t11, ptr %m3, align 8
-  %v38 = alloca i32, i64 %t10, align 16
-  %t12 = load i32, ptr %v36, align 4
-  %t13 = load i64, ptr %v37, align 8
-  %t14 = trunc i64 %t13 to i32
-  %t15 = mul nsw i32 %t14, 10
-  %t16 = add nsw i32 %t12, %t15
-  %t17 = mul i64 %t10, 4
-  %t18 = trunc i64 %t17 to i32
-  %t19 = mul nsw i32 %t18, 100
-  %t20 = add nsw i32 %t16, %t19
-  %t21 = mul nsw i32 25, 1000
-  %t22 = add nsw i32 %t20, %t21
-  store i32 %t22, ptr %v39, align 4
+  store i32 3, ptr %v36, align 4
+  %t0 = call ptr @"??0Big@@QEAA@H@Z"(ptr %m0, i32 2)
+  %t1 = load i64, ptr %m0, align 8
+  %t2 = call i64 @"lambda.1"(ptr @"?big@@3V<lambda_1>@0?A0x74C3D617@@B", i64 %t1)
+  store i64 %t2, ptr %v37, align 8
+  %t3 = load i32, ptr %v36, align 4
+  %t4 = load i64, ptr %v37, align 8
+  %t5 = trunc i64 %t4 to i32
+  %t6 = mul nsw i32 %t5, 10
+  %t7 = add nsw i32 %t3, %t6
+  %t8 = trunc i64 12 to i32
+  %t9 = mul nsw i32 %t8, 100
+  %t10 = add nsw i32 %t7, %t9
+  %t11 = mul nsw i32 25, 1000
+  %t12 = add nsw i32 %t10, %t11
+  store i32 %t12, ptr %v39, align 4
   store ptr @.str.0, ptr %v46, align 8
-  %t23 = load i32, ptr %v39, align 4
-  %t24 = load ptr, ptr %v46, align 8
-  %t25 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t24)
-  %t26 = add nsw i32 %t23, %t25
-  %t27 = trunc i64 4 to i32
-  %t28 = mul nsw i32 %t27, 7
-  %t29 = add nsw i32 %t26, %t28
-  %t30 = call i32 @"?f@M@?1??run@@YAHXZ@QEAAHPEBD@Z"(ptr %v46, ptr @.str.0)
-  %t31 = mul nsw i32 %t30, 11
-  %t32 = add nsw i32 %t29, %t31
-  %t33 = load ptr, ptr %m3, align 8
-  call void @llvm.stackrestore.p0(ptr %t33)
-  ret i32 %t32
+  %t13 = load i32, ptr %v39, align 4
+  %t14 = load ptr, ptr %v46, align 8
+  %t15 = call i32 @"?hash@@YAHPEBD@Z"(ptr %t14)
+  %t16 = add nsw i32 %t13, %t15
+  %t17 = trunc i64 4 to i32
+  %t18 = mul nsw i32 %t17, 7
+  %t19 = add nsw i32 %t16, %t18
+  %t20 = call i32 @"?f@M@?1??run@@YAHXZ@QEAAHPEBD@Z"(ptr %v46, ptr @.str.0)
+  %t21 = mul nsw i32 %t20, 11
+  %t22 = add nsw i32 %t19, %t21
+  ret i32 %t22
 }
 
 define linkonce_odr dso_local ptr @"??0Big@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
@@ -160,8 +121,4 @@ $"?f@M@?1??run@@YAHXZ@QEAAHPEBD@Z" = comdat any
 @.str.0 = private unnamed_addr constant [4 x i8] c"run\00", align 1
 
 @.str.1 = private unnamed_addr constant [2 x i8] c"f\00", align 1
-
-declare ptr @llvm.stacksave.p0()
-
-declare void @llvm.stackrestore.p0(ptr)
 

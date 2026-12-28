@@ -416,7 +416,7 @@ struct DeclSyntax {
     u32 spec_end;
     u32 decl_first;
     u32 decl_end;
-    u32 extra;  // Field: the bit-field width's Node. Function: kSyntax flags. Class: kSyntaxFinal.
+    u32 extra;  // Field: the bit-field width's Node. Function: kSyntax flags. Class: kSyntaxFinal. Typedef: kSyntaxOfFunction.
 };
 UC_ASSERT_PLAIN_DATA(DeclSyntax);
 
@@ -425,6 +425,7 @@ enum : u32 {
     kSyntaxPure = 1 << 1,      // "= 0"
     kSyntaxOverride = 1 << 2,  // override
     kSyntaxFinal = 1 << 6,     // final, sealed
+    kSyntaxOfFunction = 1 << 10,  // Typedef: "using F = R(args);"
     kSyntaxRepeated = 1 << 9,  // one of the two written twice
     kSyntaxHandler = 1 << 8,   // Var: a handler's, "catch (int a[3])", whose type is adjusted as a parameter's is
     kSyntaxImplicitC = 1 << 7, // Function: declared by a call: in C of a name never declared, "int f()",

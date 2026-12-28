@@ -10279,6 +10279,14 @@ bool class_converts_to_no_number(Sema* s, QualType cls) {
     return scalar_conversion(s, cls, false, kConvertNumbers, &fn, &inst) == 0;
 }
 
+bool class_converts_by_templates_only(Sema* s, QualType cls) {
+    ConversionChoice list[kMostConversions] = {};
+    u32 count = 0;
+    bool templates = false;
+    const Type c = canonical_type(s, cls);
+    return c.kind == TypeKind::Record && gather_conversions(s, c, 0, false, list, &count, &templates) && templates && count == 0;
+}
+
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst) {
     u32 fn = 0;
     return scalar_conversion(s, cls, false, kConvertPointers, &fn, inst) == 1 ? fn : 0;

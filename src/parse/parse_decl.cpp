@@ -2012,9 +2012,11 @@ bool at_decl_specifier_keyword(Kw k) {
     }
 }
 
-// Whether `decl` is a typedef of a function type written "typedef R F(args);" or "typedef R (F)(args);": its name is followed by "(".
+// Whether `decl` is a typedef of a function type written "typedef R F(args);" or "typedef R (F)(args);", its name followed by "(", or
+// "using F = R(args);".
 static bool names_function_typedef(const Parser* p, u32 decl) {
     if (decl == 0 || p->decls.data[decl].kind != DeclKind::Typedef) return false;
+    if (decl < p->syntax.count && (p->syntax.data[decl].extra & kSyntaxOfFunction)) return true;
     u32 tok = p->decls.data[decl].tok;
     if (tok == 0 || tok + 1 >= p->toks.count) return false;
     // ("typedef void (F)(int);": the name is in parentheses.)
@@ -2621,6 +2623,7 @@ bool parse_using(Parser* p) {
                 syntax->spec_end = ds.end_tok;
                 syntax->decl_first = d.first_tok;
                 syntax->decl_end = d.end_tok;
+                if (d.of_function) syntax->extra |= kSyntaxOfFunction;
                 if (ds.is_dependent) {
                     p->decls.data[alias].flags |= kDeclDependent;
                     if (d.plain) p->decls.data[alias].target = ds.type_decl;
@@ -2804,6 +2807,7 @@ bool parse_declarator(Parser* p, Declarator* d, u32 flags) {
     d->end_tok = p->pos;
     d->plain = first == 0;
     d->is_function = first == 1 && d->has_name;
+    d->of_function = first == 1;
     return true;
 }
 

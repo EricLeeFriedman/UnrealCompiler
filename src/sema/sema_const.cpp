@@ -16859,6 +16859,16 @@ static void through_template_using(Sema* s, u32 name_tok, u32* decl, u32* inst) 
     *inst = 0;
 }
 
+// Whether functions `first` and `other` of one name are one function declared twice: of one scope and one type, neither a template's.
+static bool declared_again(Sema* s, u32 first, u32 other) {
+    const Decl& a = s->p->decls.data[first];
+    const Decl& b = s->p->decls.data[other];
+    if (a.scope != b.scope || a.kind != DeclKind::Function || b.kind != DeclKind::Function || ((a.flags | b.flags) & (kDeclTemplated | kDeclSpecialization))) return false;
+    const QualType x = decl_type(s, first, 0);
+    const QualType y = decl_type(s, other, 0);
+    return x != 0 && y != 0 && !is_unresolved(s, x) && !is_unresolved(s, y) && canonical(s, x) == canonical(s, y);
+}
+
 bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
     const Parser* p = s->p;
     bool address_of = false;
@@ -16949,11 +16959,15 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
     // (Of one name: those beside it are told apart by their types.)
     u32 heads[kMostNamespaces] = {};
     const u32 head_count = function_chains(s, decl, qualified_tok(n), heads);
-    u32 others = brought;
+    u32 others = one_read ? 0 : brought;
+    const u32 first = brought != 0 ? brought : decl;
     for (u32 h = 0; h < head_count; ++h) {
         const u32 scope = p->decls.data[heads[h]].scope;
         for (u32 x = heads[h]; x != 0 && others == 0; x = p->decls.data[x].prev_named) {
-            if (x != decl && p->decls.data[x].scope == scope) others = x;
+            if (x == decl || x == first || p->decls.data[x].scope != scope) continue;
+            // (The one function read, declared again, is no other: "F<&open>" of an "auto" parameter has no type to choose by.)
+            if (one_read && (p->decls.data[x].kind == DeclKind::UsingDecl || declared_again(s, first, x))) continue;
+            others = x;
         }
     }
     if (others == 0) return false;
@@ -17321,6 +17335,11 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
             for (u32 h = 0; h < all_count; ++h) {
                 for (u32 x = all[h]; x != 0 && functions < 2; x = p->decls.data[x].prev_named) {
                     if (p->decls.data[x].scope != p->decls.data[all[h]].scope || p->decls.data[x].kind == DeclKind::UsingDecl) continue;
+                    // (Declared again, with the same type, is the same function: the one with the body.)
+                    if (functions == 1 && declared_again(s, only, x)) {
+                        if (p->decls.data[x].init != 0) only = x;
+                        continue;
+                    }
                     only = x;
                     ++functions;
                 }

@@ -14579,6 +14579,8 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             const u32 fn = class_operand_function(s, operands[i], to_bool, operand_wanted(s, op, operands[i], count == 2 && !postfix ? operands[1 - i] : Expr{}, i == 0));
             if (fn != 0 && (member_access_denied(t, fn, 0) || function_hidden(t, fn, operands[i].type))) barred = t->invalid = true;
         }
+        // ("+x" of a class whose one conversion is "template <class T> operator T()": nothing tells the T, so there is no built-in operator.)
+        if (k < 0 && count == 1 && (op == Tok::Plus || op == Tok::Minus || op == Tok::Tilde) && class_converts_by_templates_only(s, operands[i].type)) k = 0;
         if (k == 0) possible = 0;
         if (k == 0) converts = false;
         if (k < 0 && possible != 0) possible = -1;
@@ -24203,19 +24205,34 @@ static bool closure_argument_refused(Typer* t, u32 callee) {
     return false;
 }
 
-// The latest declaration of the member that "T::name" names in the class T, or 0 where it names none or that is not told.
-static u32 qualified_member(Typer* t, const Node& n, Entity* named = nullptr) {
+// The type T that "T::name" is written with, for a name that is an identifier; 0 where it is a namespace or is not told.
+static QualType qualifying_type(Typer* t, const Node& n) {
     Sema* s = t->s;
     if (n.kind != NodeKind::Name || n.extra == 0 || n.extra >= n.tok || !tok_is(s, n.tok - 1, Tok::ColonColon) || tok_at(s, n.tok).kind != Tok::Identifier) return 0;
     QualType qualifier = 0;
     bool is_namespace = false;
     Why why = Why::None;
     if (!read_qualifier(s, n.extra, n.tok - 1, t->env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return 0;
+    return qualifier;
+}
+
+// The latest declaration of the member that "T::name" names in the class T, or 0 where it names none or that is not told.
+static u32 qualified_member(Typer* t, const Node& n, Entity* named = nullptr) {
+    Sema* s = t->s;
+    const QualType qualifier = qualifying_type(t, n);
+    if (qualifier == 0) return 0;
+    Why why = Why::None;
     const Type cls = canonical_type(s, qualifier);
     u32 member = 0;
     u32 member_inst = 0;
     if (named != nullptr) *named = Entity{cls.a, cls.d};
     return cls.kind == TypeKind::Record && lookup_in_class(s, cls.a, cls.d, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) == Found::Yes ? member : 0;
+}
+
+// "T::name" of a lambda's class T: it has no member with an identifier for its name.
+static bool names_no_member_of_a_lambda(Typer* t, const Node& n) {
+    const QualType qualifier = qualifying_type(t, n);
+    return qualifier != 0 && canonical_type(t->s, qualifier).kind == TypeKind::Closure;
 }
 
 // "T::x" where x is a type, or a member that may not be used here: no expression, nor is "&T::x". `alone`: nothing around "&T::x" chooses one
@@ -24224,10 +24241,12 @@ static bool qualified_name_refused(Typer* t, const Node& n, bool address, bool a
     const Parser* p = t->s->p;
     Entity named = {};
     const u32 member = qualified_member(t, n, &named);
-    if (member == 0) return false;
+    if (member == 0) return names_no_member_of_a_lambda(t, n);
     const Decl& d = p->decls.data[member];
     if (d.kind == DeclKind::Class || d.kind == DeclKind::Enum || d.kind == DeclKind::Typedef) return true;
     if (judged_through_hidden_base(t, member, named)) return true;
+    // (A member template named without its arguments is several functions too.)
+    if (d.kind == DeclKind::FunctionTemplate && address && alone && !tok_is(t->s, n.tok + 1, Tok::Less)) return true;
     if (d.kind != DeclKind::Function) return member_access_denied(t, member, 0);
     // (One defined outside the class is there twice.)
     const QualType own = decl_type(t->s, member, t->env.inst);
@@ -24424,6 +24443,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
         case NodeKind::Call: {
             const Node callee = p->nodes.data[n.first];
             int all = 1;
+            if (callee.kind == NodeKind::Name && names_no_member_of_a_lambda(t, callee)) return 0;
             if (callee.kind == NodeKind::Member) all = expr_valid(t, callee.first, depth + 1);
             // (What is called is some other expression, "((F&&)f)(args)": it too.)
             if (callee.kind != NodeKind::Name && callee.kind != NodeKind::Member) {

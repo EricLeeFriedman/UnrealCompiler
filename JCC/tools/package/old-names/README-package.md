@@ -5,4 +5,4 @@ programs are the same as in `JCC-Win64.zip`, from the same release: only the nam
 updates as before, with `Engine\install-ucc.ps1`.
 
 This package will stop being published at some point. To move to the new names, follow "Moving from the old
-names" in `docs/packaging.md` of https://github.com/EricLeeFriedman/UnrealCompiler.
+names" in `JCC/docs/packaging.md` of https://github.com/EricLeeFriedman/UnrealCompiler.

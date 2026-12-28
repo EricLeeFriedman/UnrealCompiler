@@ -8,7 +8,7 @@ name: Backend optimizer passes
 on:
   push:
     branches: [main]
-    paths: ["src/backend/**", "tests/backend/**", ".github/workflows/backend-passes.yml"]
+    paths: ["JCC/src/backend/**", "JCC/tests/backend/**", ".github/workflows/backend-passes.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -17,6 +17,11 @@ concurrency:
 
 permissions:
   contents: read
+
+# Every command runs in the compiler's folder. The paths of actions start at the repository.
+defaults:
+  run:
+    working-directory: JCC
 
 jobs:
   without:
@@ -37,11 +42,11 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/conformance-cache
-          key: conformance-${{ hashFiles('tests/conformance/conformance.py') }}
+          key: conformance-${{ hashFiles('JCC/tests/conformance/conformance.py') }}
       - uses: actions/cache@v4
         id: llvm
         with:
-          path: llvm
+          path: JCC/llvm
           key: llvm-${{ env.LLVM_VERSION }}-linux-clang
       - name: Fetch clang ${{ env.LLVM_VERSION }} from LLVM's release
         if: steps.llvm.outputs.cache-hit != 'true'
@@ -77,4 +82,4 @@ jobs:
         if: failure()
         with:
           name: without-pass-${{ matrix.pass }}
-          path: "backend-*.json"
+          path: "JCC/backend-*.json"

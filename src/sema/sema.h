@@ -843,7 +843,6 @@ enum class DiagCode : u16 {
     StringOfOtherCharacters,
     DeducedVoid,
     AutoFromEmptyList,
-    ReferenceInUnion,
     ThrownIncomplete,
     TypedefTakesClassName,
     EnumDefinedInType,

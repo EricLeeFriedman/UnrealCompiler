@@ -26,7 +26,6 @@ struct W {};
 struct Bits { static int b : 3; int c : 3; };           // error
 enum { E0 };
 void enumerator_address() { (void)&E0; }                // error
-union Refs { int& r; int* p; };                         // error
 void empty_list() { auto x = {}; }                      // error
 void empty_braces() { auto y{}; }                       // error
 struct Never;

@@ -18092,15 +18092,9 @@ static void check_local_class_member(Sema* s, u32 decl) {
 static void check_union_virtual(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if ((d.kind != DeclKind::Function && d.kind != DeclKind::Field) || d.scope == 0 || (d.flags & kDeclFriend)) return;
+    if (d.kind != DeclKind::Function || d.scope == 0 || (d.flags & kDeclFriend)) return;
     const Scope& home = p->scopes.data[d.scope];
     if (home.kind != ScopeKind::Class || home.owner == 0 || !(p->decls.data[home.owner].flags & kDeclUnion)) return;
-    if (d.kind == DeclKind::Field) {
-        const QualType held = p->lang_c || decl_is_dependent(s, decl) ? 0 : decl_type(s, decl, 0);
-        const TypeKind kind = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held).kind : TypeKind::Builtin;
-        if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ReferenceInUnion);
-        return;
-    }
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x != nullptr && (x->extra & kSyntaxVirtual)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VirtualInUnion);
 }

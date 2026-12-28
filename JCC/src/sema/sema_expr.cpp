@@ -8555,13 +8555,37 @@ static bool c_never_converts(Typer* t, QualType type, u32 value_node) {
     if (value.type == 0 || is_unresolved(s, value.type)) return false;
     const Type from = canonical_type(s, value.type);
     // ("void" of a call: of "({ ... })" the type is not told well enough.)
-    if (from.kind == TypeKind::Builtin && from.builtin == Builtin::Void) return given.kind == NodeKind::Call;
+    if (from.kind == TypeKind::Builtin && from.builtin == Builtin::Void) {
+        u32 inner = value_node;
+        while (p->nodes.data[inner].kind == NodeKind::Paren && p->nodes.data[inner].first != 0) inner = p->nodes.data[inner].first;
+        const NodeKind kind = p->nodes.data[inner].kind;
+        return kind == NodeKind::Call || kind == NodeKind::Conditional || kind == NodeKind::CStyleCast;
+    }
     if (to.kind == TypeKind::Record) return from.kind != TypeKind::Record || to.a != from.a || to.d != from.d;
     if (to.kind == TypeKind::Pointer && !((s->options.warnings_more | parse_more_warnings_off_at(p, given.tok)) & kMoreFunctionPointerOff) && to.a != 0 && canonical_type(s, to.a).kind == TypeKind::Function) {
         // (A function, or a pointer to one, of another type.)
         const QualType function = from.kind == TypeKind::Function ? value.type : from.kind == TypeKind::Pointer ? from.a : 0;
         if (function != 0 && canonical_type(s, function).kind == TypeKind::Function) return c_types_differ(s, to.a, function, 0);
     }
+    // (An integer for a pointer, or a pointer for an integer: an error that "-Wno-int-conversion" turns off.)
+    const bool int_conversions = !((s->options.warnings_more | parse_more_warnings_off_at(p, given.tok)) & kMoreIntConversionOff);
+    if (int_conversions && to.kind == TypeKind::Pointer && !value.is_null && (from.kind == TypeKind::Enum || (from.kind == TypeKind::Builtin && builtin_is_integer(from.builtin)))) {
+        // (Only of what is surely no null pointer constant.)
+        u32 inner = value_node;
+        while (p->nodes.data[inner].kind == NodeKind::Paren && p->nodes.data[inner].first != 0) inner = p->nodes.data[inner].first;
+        const Node& n = p->nodes.data[inner];
+        if (n.kind == NodeKind::Number) return true;
+        // (A call of a function that is declared: one the call itself declares may be a library's, whose type we do not know.)
+        const u32 callee = n.kind == NodeKind::Call && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name ? p->tok_ref.data[p->nodes.data[n.first].tok] : 0;
+        if (callee != 0 && p->decls.data[callee].kind == DeclKind::Function) {
+            const DeclSyntax* x = syntax_or_null(s, callee);
+            if (x == nullptr || (x->extra & 0xff) != kSyntaxImplicitC) return true;
+        }
+        const u32 named = n.kind == NodeKind::Name ? p->tok_ref.data[n.tok] : 0;
+        if (named != 0 && (p->decls.data[named].kind == DeclKind::Var || p->decls.data[named].kind == DeclKind::Param)) return true;
+    }
+    if (int_conversions && (from.kind == TypeKind::Pointer || from.kind == TypeKind::Array || from.kind == TypeKind::Function) &&
+        (to.kind == TypeKind::Enum || (to.kind == TypeKind::Builtin && to.builtin != Builtin::Bool && builtin_is_integer(to.builtin)))) return true;
     return from.kind == TypeKind::Record;
 }
 
@@ -36192,6 +36216,15 @@ static void type_c_statements(Sema* s, Typer* t, u32 node, u32 depth, bool retur
                     type_expr(t, n.first, 0);
                     const Type f = function != 0 && !is_unresolved(s, function) ? canonical_type(s, function) : Type{};
                     if (f.kind == TypeKind::Function && c_never_converts(t, f.a, n.first)) sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+                    // ("return 1;" in a "void" function; "return nothing();" is let be, as clang does.)
+                    if (f.kind == TypeKind::Function && f.a != 0 && !((s->options.warnings_more | parse_more_warnings_off_at(p, n.tok)) & kMoreReturnMismatchOff)) {
+                        const Type result = canonical_type(s, f.a);
+                        const QualType value = type_expr(t, n.first, 0).type;
+                        if (result.kind == TypeKind::Builtin && result.builtin == Builtin::Void && value != 0 && !is_unresolved(s, value) &&
+                            !(canonical_type(s, value).kind == TypeKind::Builtin && canonical_type(s, value).builtin == Builtin::Void)) {
+                            sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+                        }
+                    }
                 } else if (returns_value && (s->options.warnings & kWarnReturnType)) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ReturnWithoutValue);
                 }

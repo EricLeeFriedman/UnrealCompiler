@@ -1114,6 +1114,9 @@ static const char* wrong_number(Str text) {
             if (str_eq(one, {suffix, __builtin_strlen(suffix)})) return true;
         return false;
     };
+    // ("1f": the suffixes of floating types want a point or an exponent.)
+    const bool of_floating = low[0] == 'f' || (low[0] == 'b' && low[1] == 'f');  // ("if" of an integer is std::complex_literals')
+    if (of_floating && !floating) return "invalid suffix on a number";
     if (known({low, length})) return nullptr;
     // (GNU's imaginary numbers: an "i" or "j" before or after the rest, "1.0fi", "2ill".)
     if ((low[0] == 'i' || low[0] == 'j') && known({low + 1, length - 1})) return nullptr;

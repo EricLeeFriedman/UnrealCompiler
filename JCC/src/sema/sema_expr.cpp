@@ -8581,19 +8581,37 @@ static bool c_types_differ(Sema* s, QualType a, QualType b, u32 depth) {
     return false;
 }
 
-// An object's name, or an arithmetic of it: no constant.
-static bool holds_object(const Parser* p, u32 node) {
-    for (u32 depth = 0; depth < 32 && node != 0; ++depth) {
-        const Node& n = p->nodes.data[node];
-        if (n.kind == NodeKind::Name) {
-            const u32 named = p->tok_ref.data[n.tok];
-            return named != 0 && (p->decls.data[named].kind == DeclKind::Var || p->decls.data[named].kind == DeclKind::Param);
-        }
-        const Tok op = static_cast<Tok>(n.op);
-        if (n.kind != NodeKind::Paren && !(n.kind == NodeKind::Binary && (op == Tok::Plus || op == Tok::Minus || op == Tok::Star))) return false;
-        node = n.first;
+// Whether an object's value is read in the expression: then it is no constant.
+static bool holds_object(const Parser* p, u32 node, u32 depth) {
+    if (node == 0 || depth > 32) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name) {
+        const u32 named = p->tok_ref.data[n.tok];
+        return named != 0 && (p->decls.data[named].kind == DeclKind::Var || p->decls.data[named].kind == DeclKind::Param);
+    }
+    if (n.kind != NodeKind::Paren && n.kind != NodeKind::Unary && n.kind != NodeKind::Binary && n.kind != NodeKind::Conditional && n.kind != NodeKind::CStyleCast) return false;
+    if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp) return false;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (holds_object(p, child, depth + 1)) return true;
     }
     return false;
+}
+
+// Whether the expression is made of numbers, characters, enumerators, "sizeof" and operators alone, so that its value
+// can be asked for.
+static bool of_constants(const Parser* p, u32 node, u32 depth) {
+    if (node == 0 || depth > 32) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Number: case NodeKind::Char: case NodeKind::Sizeof: case NodeKind::Alignof: case NodeKind::Type: return true;
+        case NodeKind::Name: return p->tok_ref.data[n.tok] != 0 && p->decls.data[p->tok_ref.data[n.tok]].kind == DeclKind::Enumerator;
+        case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Binary: case NodeKind::Conditional: case NodeKind::CStyleCast: break;
+        default: return false;
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (!of_constants(p, child, depth + 1)) return false;
+    }
+    return true;
 }
 
 static bool c_never_converts(Typer* t, QualType type, u32 value_node) {
@@ -8634,12 +8652,14 @@ static bool c_never_converts(Typer* t, QualType type, u32 value_node) {
             const DeclSyntax* x = syntax_or_null(s, callee);
             if (x == nullptr || (x->extra & 0xff) != kSyntaxImplicitC) return true;
         }
-        // (An object's value or a "sizeof" is no null pointer constant; a character and arithmetic only where they are known not to be zero.)
-        if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Member || n.kind == NodeKind::Subscript || holds_object(p, inner)) return true;
+        // (An object's value, a "sizeof", a comma or "++" is no null pointer constant; else one is where it is known not to be zero.)
+        const Tok op = static_cast<Tok>(n.op);
+        if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Member || n.kind == NodeKind::Subscript || n.kind == NodeKind::Comma || holds_object(p, inner, 0)) return true;
+        if ((n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix) && (op == Tok::Star || op == Tok::PlusPlus || op == Tok::MinusMinus)) return true;
         Value v = {};
         Why why = Why::None;
         if (n.kind == NodeKind::Char) return character_value(s, n.tok, &v) && v.bits != 0;
-        if ((n.kind == NodeKind::Binary || n.kind == NodeKind::Name) && number_expression(s, inner) && eval_number_node(s, inner, t->env, &v, &why) && v.object == 0 && v.bits != 0) return true;
+        if (of_constants(p, inner, 0) && eval_number_node(s, inner, t->env, &v, &why) && v.object == 0 && v.bits != 0) return true;
     }
     if (int_conversions && (from.kind == TypeKind::Pointer || from.kind == TypeKind::Array || from.kind == TypeKind::Function) &&
         (to.kind == TypeKind::Enum || (to.kind == TypeKind::Builtin && to.builtin != Builtin::Bool && builtin_is_integer(to.builtin)))) return true;

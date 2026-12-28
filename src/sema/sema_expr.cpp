@@ -5619,7 +5619,8 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 if (parent == 0 || p->decls.data[parent].kind != DeclKind::Enum) return unknown();
                 if (inst == 0 && decl_is_dependent(s, parent)) return unknown();  // an enum of a template: another in each instance
                 // (In the enum's own list, "A = 1, B = A | 2", one named before is a number yet, [dcl.enum]/5.)
-                if (p->decls.data[t->function].kind == DeclKind::Enumerator && p->decls.data[t->function].parent == parent) {
+                const u32 valued = t->enumerator != 0 ? t->enumerator : t->function;
+                if (p->decls.data[valued].kind == DeclKind::Enumerator && p->decls.data[valued].parent == parent) {
                     const QualType under = expr_decl_type(s, parent, inst);
                     return under == 0 || is_unresolved(s, under) ? unknown() : prvalue(canonical(s, under));
                 }
@@ -26477,6 +26478,7 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     } else {
         typer_begin(s, t, fn);
     }
+    if (p->decls.data[env.of].kind == DeclKind::Enumerator) t->enumerator = env.of;
     if (t->lambda_count == 0 && typed_in_its_lambda(s, node, 0)) {
         // An expression inside a lambda, of a variable its capture list declares, "const int a =
         // M.GetFirst();" with "[M = V]": typed in that lambda, as its body is. (Or of the function it is in, by its name.)

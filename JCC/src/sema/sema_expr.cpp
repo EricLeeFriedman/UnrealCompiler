@@ -6188,6 +6188,23 @@ static bool may_have_unnamed_member(Sema* s, u32 cls) {
 
 bool member_decl(Typer* t, const Node& n, u32* decl, u32* inst, u32* quals, u8* category, u32 depth, u32* written_less);
 
+// Whether `n` may name functions several go by: "f", "C::f", or "x.f" and "p->f" of static members, whose object is evaluated all the same.
+static bool names_set(const Node& n) { return n.kind == NodeKind::Name || n.kind == NodeKind::Member; }
+
+// What the parser found for such a name: nothing for a member of an object.
+static u32 name_ref(const Node& n) { return n.kind == NodeKind::Name ? n.ref : 0; }
+
+// The declaration that such a name finds.
+static bool resolve_set(Typer* t, const Node& n, u32* decl, u32* inst) {
+    if (n.kind == NodeKind::Name) return resolve_name(t, n, decl, inst);
+    u32 quals = 0;
+    u8 category = 0;
+    u32 written_less = 0;
+    if (!member_decl(t, n, decl, inst, &quals, &category, 0, &written_less)) return false;
+    const DeclKind kind = t->s->p->decls.data[*decl].kind;
+    return kind == DeclKind::Function || kind == DeclKind::FunctionTemplate || kind == DeclKind::UsingDecl;
+}
+
 // "v<args>" where v is a variable template: the specialization, by its arguments.
 bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
     Sema* s = t->s;
@@ -6232,82 +6249,19 @@ static bool template_id_functions(Typer* t, const Node& n, u32 decl, u32 inst, u
     *count = 0;
     *none = false;
     if (decl == 0) return false;
-    const ScopeKind around = p->scopes.data[p->decls.data[decl].scope].kind;
-    const bool brought = brings_functions(p, decl) || (around == ScopeKind::Class && p->decls.data[decl].kind == DeclKind::UsingDecl);
+    const bool brought = brings_functions(p, decl) ||
+                         (p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class && p->decls.data[decl].kind == DeclKind::UsingDecl);
     if ((!brought && p->decls.data[decl].kind != DeclKind::FunctionTemplate && p->decls.data[decl].kind != DeclKind::Function) || !tok_is(s, n.tok + 1, Tok::Less) ||
         skip_template_args(s, n.tok + 1) == 0) {
         return false;
-    }
-    const Decl& d = p->decls.data[decl];
-    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
-    // (Outside a class: with those a using-declaration, "using N::f;", or an inline namespace brings beside them.)
-    u32 heads[kMostNamespaces] = {};
-    u32 head_insts[kMostNamespaces] = {};
-    u32 head_count = brought || around == ScopeKind::Namespace || around == ScopeKind::Class ? named_chains(s, decl, inst, qualified_tok(n), heads, head_insts) : 0;
-    if (head_count == 0) {
-        heads[0] = latest != nullptr ? *latest : decl;
-        head_insts[0] = inst;
-        head_count = 1;
     }
     Temp temp = temp_begin(&s->scratch);
     Array<TArg> written = {};
     written.init(&s->scratch, 8);
     Why why = Why::None;
-    bool read = read_body_template_args(t, n.tok + 1, &written, &why);
-    bool any = false;
-    bool ok = read;
-    QualType types[4] = {};
-    u32 templates[4] = {};
-    u32 owners[4] = {};
-    u32 steps = 0;
-    for (u32 h = 0, x = heads[0]; ok && h < head_count; x = x != 0 && latest != nullptr ? p->decls.data[x].prev_named : 0) {
-        if (x == 0) {
-            x = ++h < head_count ? heads[h] : 0;
-            if (x == 0) break;
-        }
-        if (p->decls.data[x].scope != p->decls.data[heads[h]].scope) continue;
-        // (Functions that are not templates' beside them are not named with arguments.)
-        if (p->decls.data[x].kind == DeclKind::Function || (head_count != 0 && p->decls.data[x].kind == DeclKind::UsingDecl)) continue;
-        if (p->decls.data[x].kind != DeclKind::FunctionTemplate || ++steps > 16) {
-            ok = false;
-            break;
-        }
-        u32 one = 0;
-        int r = deduce_call(s, x, head_insts[h], written.data, written.count, nullptr, kDeduceAddress, &one);
-        if (r != 0) any = true;
-        if (r < 0 && maybe != nullptr && p->decls.data[x].target != 0 && has_trailing_requires(s, p->decls.data[x].target)) *maybe = true;
-        if (r != 1 || p->decls.data[x].target == 0) continue;
-        QualType type = expr_decl_type(s, p->decls.data[x].target, one);
-        if (type == 0 || is_unresolved(s, type)) {
-            ok = false;
-            break;
-        }
-        type = canonical(s, type) & ~kQualMask;
-        // (One declared again, with its definition, is one template: its earliest declaration
-        // is kept, which those after it are named by.)
-        u32 at = *count;
-        for (u32 i = 0; i < *count; ++i) {
-            if (types[i] == type) at = i;
-        }
-        // (Of two templates whose functions are of one type, "f(T...)" beside "f(T)": the more specialized, [over.over]/5.)
-        const int order = at != *count ? function_address_order(s, x, head_insts[h], templates[at], owners[at], type_of(s, type).c) : 0;
-        // (And the class's own hides the one like it that a using-declaration brings, [namespace.udecl]/14.)
-        if (order > 0 || (order == 0 && at != *count && around == ScopeKind::Class && p->decls.data[x].scope != p->decls.data[templates[at]].scope)) continue;
-        if (at == *count) {
-            if (*count == 4) {
-                ok = false;
-                break;
-            }
-            ++*count;
-        }
-        types[at] = type;
-        templates[at] = x;
-        owners[at] = head_insts[h];
-        fns[at] = p->decls.data[x].target;
-        insts[at] = one;
-    }
+    const bool ok = read_body_template_args(t, n.tok + 1, &written, &why) &&
+                    written_template_functions(s, decl, inst, qualified_tok(n), written.data, written.count, fns, insts, count, none, maybe);
     temp_end(temp);
-    *none = ok && !any;
     return ok;
 }
 
@@ -6363,7 +6317,12 @@ static bool open_template_args(Typer* t, const Node& n, u32 decl, u32 inst, Expr
                 const QualType type = expr_decl_type(s, fn, made);
                 if (type == 0 || is_unresolved(s, type)) continue;
                 const QualType function = canonical(s, type) & ~kQualMask;
-                const bool member = p->scopes.data[scope].kind == ScopeKind::Class && !is_static_member(s, fn);
+                const bool in_class = p->scopes.data[scope].kind == ScopeKind::Class;
+                const bool member = in_class && !is_static_member(s, fn);
+                // (A class's own hides the one like it that a using-declaration brings.)
+                bool hidden = false;
+                for (u32 i = 0; in_class && h != 0 && i < told_count && !hidden; ++i) hidden = canonical_type(s, told[i]).a == function;
+                if (hidden) continue;
                 told[told_count++] = member ? type_member_pointer(s, function, type_record(s, tag_key(s, p->scopes.data[scope].owner), head_insts[h])) : type_pointer(s, function);
             }
         }
@@ -6389,12 +6348,12 @@ static u32 open_template_id(Typer* t, u32 node, Expr* out) {
     const Parser* p = s->p;
     u32 named = node;
     while (named != 0 && (p->nodes.data[named].kind == NodeKind::Paren || (p->nodes.data[named].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[named].op) == Tok::Amp))) named = p->nodes.data[named].first;
-    if (named == 0 || p->nodes.data[named].kind != NodeKind::Name || !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) || t->in_template) return 0;
+    if (named == 0 || !names_set(p->nodes.data[named]) || !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) || t->in_template) return 0;
     if (out->address_count != 0) return named;
     const Node& n = p->nodes.data[named];
     u32 decl = 0;
     u32 inst = 0;
-    if (out->type != 0 || skip_template_args(s, n.tok + 1) == 0 || !resolve_name(t, n, &decl, &inst) || decl == 0) return 0;
+    if (out->type != 0 || skip_template_args(s, n.tok + 1) == 0 || !resolve_set(t, n, &decl, &inst) || decl == 0) return 0;
     Expr open = prvalue(type_builtin(s, Builtin::NullPtr));
     if (!open_template_args(t, n, decl, inst, &open)) return 0;
     *out = open;
@@ -7134,8 +7093,18 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         return of_declared(t->s, type, true);
     }
     DeclKind named_kind = t->s->p->decls.data[decl].kind;
-    if ((named_kind == DeclKind::FunctionTemplate || named_kind == DeclKind::Function || brings_functions(t->s->p, decl)) && tok_is(t->s, n.tok + 1, Tok::Less) && skip_template_args(t->s, n.tok + 1) != 0) {
+    // (A class's "using B::f;" does too; one of a member that is no function was gone through above.)
+    const bool of_class = named_kind == DeclKind::UsingDecl && t->s->p->scopes.data[t->s->p->decls.data[decl].scope].kind == ScopeKind::Class;
+    if ((named_kind == DeclKind::FunctionTemplate || named_kind == DeclKind::Function || of_class || brings_functions(t->s->p, decl)) &&
+        tok_is(t->s, n.tok + 1, Tok::Less) && skip_template_args(t->s, n.tok + 1) != 0) {
         return template_id_value(t, node, n, decl, inst);
+    }
+    if (of_class) {
+        // (The one static function it brings, where no other goes by the name.)
+        u32 brought = decl;
+        u32 brought_inst = inst;
+        if (using_member_function(t->s, &brought, &brought_inst) && is_static_member(t->s, brought))
+            return decl_expr(t, brought, brought_inst, depth);
     }
     if (named_concept(t->s->p, decl) != 0) {
         // "C<int>" as a value: whether the concept holds. (Also of one a using-declaration
@@ -9395,13 +9364,25 @@ not_swizzle:
         // (A static member function named through an object, "((C*)0)->F" in
         // GET_MEMBER_NAME_CHECKED: the function, as "C::F" names it.)
         case DeclKind::Function:
-            if (is_static_member(s, decl)) return decl_expr(t, decl, inst, depth);
+        case DeclKind::FunctionTemplate:
+        case DeclKind::UsingDecl:
+            if (tok_is(s, n.tok + 1, Tok::Less) && skip_template_args(s, n.tok + 1) != 0) {
+                // (And one of a static member template, "g.IsRef<1>", as "C::IsRef<1>" names it.)
+                u32 fns[4] = {};
+                u32 insts[4] = {};
+                u32 count = 0;
+                bool none = false;
+                if (!template_id_functions(t, n, decl, inst, fns, insts, &count, &none) || count != 1 || !is_static_member(s, fns[0]))
+                    return unknown();
+                return template_id_value(t, node, n, decl, inst);
+            }
+            // (The one static function a using-declaration brings, where no other goes by the name.)
+            if (d.kind == DeclKind::UsingDecl)
+                return using_member_function(s, &decl, &inst) && is_static_member(s, decl) ? decl_expr(t, decl, inst, depth) : unknown();
+            if (d.kind == DeclKind::FunctionTemplate) return unknown();
+            if (is_static_member(s, decl)) return brought_functions_differ(s, decl, 0) ? unknown() : decl_expr(t, decl, inst, depth);
             report_uncalled_member(t, n, decl);
             return unknown();
-        case DeclKind::FunctionTemplate:
-            // (And one of a static member template, "g.IsRef<1>", as "C::IsRef<1>" names it.)
-            if (d.target == 0 || !has_specifier(s, d.target, Kw::static_) || !tok_is(s, n.tok + 1, Tok::Less)) return unknown();
-            return template_id_value(t, node, n, decl, inst);
         default: return unknown();
     }
 }
@@ -10614,6 +10595,15 @@ static bool functions_alone(Sema* s, const u32* fns, u32 count) {
     return true;
 }
 
+// Whether two functions of one name and type are two, which leaves none for a pointer of that type, [over.over]/5: of two namespaces, by
+// using-declarations.
+static bool two_functions(const Parser* p, u32 a, u32 b) {
+    const Decl& x = p->decls.data[a];
+    const Decl& y = p->decls.data[b];
+    return x.scope != y.scope && p->scopes.data[x.scope].kind == ScopeKind::Namespace && p->scopes.data[y.scope].kind == ScopeKind::Namespace &&
+           !(x.reserved & y.reserved & kDeclCLinkage);
+}
+
 // The functions a name stands for where several plain functions of a namespace go by it
 // (`decl` the declaration lookup found): each one once, however often it is declared. False if
 // the name is not that: one function, a member, or a template among them. (With `skip_templates`
@@ -10645,7 +10635,8 @@ static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool ski
             if (type == 0 || is_unresolved(s, type)) return false;
             type = canonical(s, type) & ~kQualMask;
             bool again = false;
-            for (u32 i = 0; i < *count; ++i) again = again || types[i] == type;
+            for (u32 i = 0; i < *count; ++i)
+                again = again || (type_without_noexcept(s, types[i]) == type_without_noexcept(s, type) && !two_functions(p, fns[i], x));
             if (again) continue;
             if (*count == 8) return false;
             types[*count] = type;
@@ -12545,8 +12536,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
         u32 fns[8] = {};
         u32 count = 0;
-        if (named == 0 || p->nodes.data[named].kind != NodeKind::Name) return false;
-        if (function_overloads(s, p->nodes.data[named].ref, fns, &count, true, qualified_tok(p->nodes.data[named]))) return true;
+        if (named == 0 || !names_set(p->nodes.data[named])) return false;
+        if (function_overloads(s, name_ref(p->nodes.data[named]), fns, &count, true, qualified_tok(p->nodes.data[named]))) return true;
         {
             // (Or "&C::f" of several member functions of C, "TAttribute(this, &S::GetTooltip)".)
             const Node& nn = p->nodes.data[named];
@@ -12555,7 +12546,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             QualType pointers[8] = {};
             u32 member_insts[8] = {};
             bool beside = false;
-            if (!tok_is(s, nn.tok + 1, Tok::Less) && resolve_name(t, nn, &member, &member_inst) &&
+            if (!tok_is(s, nn.tok + 1, Tok::Less) && resolve_set(t, nn, &member, &member_inst) &&
                 member_overloads(s, member, member_inst, fns, member_insts, pointers, &count, &beside)) {
                 // (Unqualified, "&f" in a member function of C: of static ones alone.)
                 bool qualified = nn.extra != 0 && nn.extra != nn.tok;
@@ -12570,9 +12561,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         u32 insts[4] = {};
         bool none = false;
         if (!tok_is(s, p->nodes.data[named].tok + 1, Tok::Less)) {
-            return resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst) && (p->decls.data[tmpl].kind == DeclKind::FunctionTemplate || (brings_functions(p, tmpl) && templates_only(s, tmpl)));
+            return resolve_set(t, p->nodes.data[named], &tmpl, &tmpl_inst) && template_among(s, tmpl, tmpl_inst, qualified_tok(p->nodes.data[named]));
         }
-        if (resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst) && template_id_functions(t, p->nodes.data[named], tmpl, tmpl_inst, fns, insts, &count, &none) && count > 1) return true;
+        if (resolve_set(t, p->nodes.data[named], &tmpl, &tmpl_inst) &&
+            template_id_functions(t, p->nodes.data[named], tmpl, tmpl_inst, fns, insts, &count, &none) && count > 1)
+            return true;
         Expr open = {};
         return open_template_id(t, written_args[i].node, &open) != 0;
     };
@@ -13238,10 +13231,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         bool address = named != 0 && p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u32>(Tok::Amp);
         if (address) named = p->nodes.data[named].first;
         while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
-        if (set_n == 4 || named == 0 || p->nodes.data[named].kind != NodeKind::Name) return by_count;
+        if (set_n == 4 || named == 0 || !names_set(p->nodes.data[named])) return by_count;
         set_count = 0;
         set_inst = 0;
-        if (u32 tmpl = 0, tmpl_inst = 0; !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) && resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst) &&
+        if (u32 tmpl = 0, tmpl_inst = 0; !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) &&
+                                         resolve_set(t, p->nodes.data[named], &tmpl, &tmpl_inst) &&
                                          template_among(s, tmpl, tmpl_inst, qualified_tok(p->nodes.data[named])) && templates_n < 4) {
             // (Or "&C::f" of function templates, no arguments written: what it converts to is
             // what the parameter it is given to deduces, "Value(this, &FCust::OnGetValue, Ptr)".)
@@ -13252,13 +13246,14 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             templates_name[templates_n++] = named;
             continue;
         }
-        if (function_overloads(s, p->nodes.data[named].ref, set_fns, &set_count, true, qualified_tok(p->nodes.data[named]))) {
+        if (function_overloads(s, name_ref(p->nodes.data[named]), set_fns, &set_count, true, qualified_tok(p->nodes.data[named]))) {
             for (u32 i = 0; i < set_count; ++i) {
                 QualType fn_type = decl_type(s, set_fns[i], 0);
                 if (fn_type == 0 || is_unresolved(s, fn_type)) return by_count;
                 set_pointers[i] = type_pointer(s, canonical(s, fn_type) & ~kQualMask);
             }
-        } else if (u32 tmpl = 0, tmpl_inst = 0; tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) && resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst)) {
+        } else if (u32 tmpl = 0, tmpl_inst = 0;
+                   tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) && resolve_set(t, p->nodes.data[named], &tmpl, &tmpl_inst)) {
             // (Or "f<A>" of several function templates, each taking those arguments,
             // "Action(Head, (Register<FNode, void>), ...)".)
             bool none = false;
@@ -13293,7 +13288,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             bool qualified = nn.extra != 0 && nn.extra != nn.tok;
             // (And "&F" unqualified, in a member function of the class, of static ones alone:
             // "CreateStatic(&ExtendContextMenu)".)
-            if (!resolve_name(t, nn, &member, &set_inst) || !member_overloads(s, member, set_inst, set_fns, set_insts, set_pointers, &set_count, &beside)) {
+            if (!resolve_set(t, nn, &member, &set_inst) ||
+                !member_overloads(s, member, set_inst, set_fns, set_insts, set_pointers, &set_count, &beside)) {
                 return by_count;
             }
             if (!address || !qualified) {
@@ -15327,9 +15323,40 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                     return function.type != 0 && canonical_type(s, function.type).kind == TypeKind::Function ? with_open_arguments(prvalue(type_pointer(s, function.type)), function) : unknown();
                 }
             }
+            const bool arguments = tok_is(s, operand.tok + 1, Tok::Less) && skip_template_args(s, operand.tok + 1) != 0;
+            if (p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class &&
+                (arguments || p->decls.data[decl].kind == DeclKind::FunctionTemplate)) {
+                // ("&C::f<A>": of the class's templates and those its using-declarations bring the one that takes them. Or the one chosen
+                // where it, or "&C::f", was given to a call.)
+                u32 fns[4] = {};
+                u32 insts[4] = {};
+                u32 count = 0;
+                bool none = false;
+                u32 made = arguments && template_id_functions(t, operand, decl, inst, fns, insts, &count, &none) && count == 1 ? insts[0] : 0;
+                const u64* chosen = made == 0 ? s->callees.find(node_key(t, n.first)) : nullptr;
+                if (chosen != nullptr && (*chosen >> 32) < 0xFFFFFFF0u) made = static_cast<u32>(*chosen >> 32);
+                if (made != 0 && p->decls.data[s->insts.data[made].tmpl].kind == DeclKind::FunctionTemplate) {
+                    decl = s->insts.data[made].tmpl;
+                    inst = s->insts.data[made].parent;
+                } else if (chosen != nullptr && (*chosen >> 32) < 0xFFFFFFF0u &&
+                           p->decls.data[static_cast<u32>(*chosen)].kind == DeclKind::Function) {
+                    decl = static_cast<u32>(*chosen);  // (a function beside the templates)
+                    inst = made;
+                }
+            }
             if (!using_member_function(s, &decl, &inst)) return unknown();
             // ("&D::f" of D's own f beside a base's brought in: which is meant only a type says.)
             if (p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class && !tok_is(s, operand.tok + 1, Tok::Less) && brought_functions_differ(s, decl, 0)) return unknown();
+            // (So is it of several of the class's own, some static: those that are not have no type either, see decl_expr. Unless a call chose one.)
+            if (p->decls.data[decl].kind == DeclKind::Function && p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class &&
+                is_static_member(s, decl) && !tok_is(s, operand.tok + 1, Tok::Less) && several_functions(s, decl)) {
+                const u64* chosen = s->callees.find(node_key(t, n.first));
+                if (chosen == nullptr || (*chosen >> 32) >= 0xFFFFFFF0u) return unknown();
+                const u32 one = static_cast<u32>(*chosen);
+                if (is_static_member(s, one)) return prvalue(type_pointer(s, expr_decl_type(s, one, static_cast<u32>(*chosen >> 32))));
+                decl = one;
+                inst = static_cast<u32>(*chosen >> 32);
+            }
             const Decl& d = p->decls.data[decl];
             // (Of a member function template, "&C::f<A>": its specialization the name chooses.
             // The name may be found as a function that is not a template beside it,
@@ -15692,14 +15719,14 @@ static u32 names_templates(Typer* t, u32 node, Expr* out) {
     const Parser* p = t->s->p;
     const u32 written = node;
     while (node != 0 && (p->nodes.data[node].kind == NodeKind::Paren || (p->nodes.data[node].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Amp))) node = p->nodes.data[node].first;
-    if (node == 0 || p->nodes.data[node].kind != NodeKind::Name) return 0;
+    if (node == 0 || !names_set(p->nodes.data[node])) return 0;
     if (tok_is(t->s, p->nodes.data[node].tok + 1, Tok::Less)) {
         *out = type_expr(t, written, 1);
         return open_template_id(t, written, out);
     }
     u32 tmpl = 0;
     u32 tmpl_inst = 0;
-    if (!resolve_name(t, p->nodes.data[node], &tmpl, &tmpl_inst) ||
+    if (!resolve_set(t, p->nodes.data[node], &tmpl, &tmpl_inst) ||
         !(templates_only(t->s, tmpl) || template_among(t->s, tmpl, tmpl_inst, qualified_tok(p->nodes.data[node])))) {
         return 0;
     }
@@ -27774,7 +27801,10 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
             if (t.invalid) *invalid = true;
             return declared;
         }
-        if (named != 0 && env.of != 0 && (p->decls.data[named].kind == DeclKind::FunctionTemplate || p->decls.data[named].kind == DeclKind::Function || brings_functions(p, named))) {
+        if (named != 0 && env.of != 0 &&
+            (p->decls.data[named].kind == DeclKind::FunctionTemplate || p->decls.data[named].kind == DeclKind::Function ||
+             brings_functions(p, named) ||
+             (p->decls.data[named].kind == DeclKind::UsingDecl && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Class))) {
             // (Or "f<int>" of a function template, or a function named with its namespace or through a using-declaration.)
             Typer t = {};
             t.s = s;
@@ -27954,7 +27984,7 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
                 // An enumerator: its enumeration, "decltype(T::F)" of a scoped enum a template declares.
                 Expr e = type_expr(&t, *kept, 0);
                 if (e.type != 0 && !is_unresolved(s, e.type) && !t.invalid) out = e.type;
-            } else if (kind == DeclKind::FunctionTemplate || kind == DeclKind::Function || brings_functions(p, decl)) {
+            } else if (kind == DeclKind::FunctionTemplate || kind == DeclKind::Function || kind == DeclKind::UsingDecl) {
                 // "f<int>" of a function template, or a function a using-declaration names: its function type.
                 out = named_function_type(&t, *kept);
             }
@@ -28340,7 +28370,7 @@ static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, 
     bool address = named != 0 && p->nodes.data[named].kind == NodeKind::Unary && p->nodes.data[named].op == static_cast<u32>(Tok::Amp);
     if (address) named = p->nodes.data[named].first;
     while (named != 0 && p->nodes.data[named].kind == NodeKind::Paren) named = p->nodes.data[named].first;
-    if (named == 0 || p->nodes.data[named].kind != NodeKind::Name) return false;
+    if (named == 0 || !names_set(p->nodes.data[named])) return false;
     *count = 0;
     u32 plain[8] = {};
     u32 plain_insts[8] = {};
@@ -28350,7 +28380,7 @@ static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, 
     u32 member_inst = 0;
     const Node& nn = p->nodes.data[named];
     // (Templates declared after them give way to a plain function the parameter matches. Not where one is named, "f<int>".)
-    u32 newest_plain = p->nodes.data[named].ref;
+    u32 newest_plain = name_ref(p->nodes.data[named]);
     bool templates_over = false;
     for (u32 steps = 0; newest_plain != 0 && steps < 64 && p->decls.data[newest_plain].kind == DeclKind::FunctionTemplate && !tok_is(s, nn.tok + 1, Tok::Less); ++steps) {
         newest_plain = p->decls.data[newest_plain].prev_named;
@@ -28367,7 +28397,7 @@ static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, 
         }
         if (plain_count > 8) return false;
         *count = plain_count;
-    } else if (address && nn.extra != 0 && nn.extra != nn.tok && !tok_is(s, nn.tok + 1, Tok::Less) && resolve_name(t, nn, &member, &member_inst) &&
+    } else if (address && nn.extra != 0 && nn.extra != nn.tok && !tok_is(s, nn.tok + 1, Tok::Less) && resolve_set(t, nn, &member, &member_inst) &&
                member_overloads(s, member, member_inst, plain, plain_insts, member_pointers, &plain_count)) {
         // (Or "&C::f" of several members of C, "FFieldClass(..., &FField::Construct)".)
         if (plain_count > 8) return false;
@@ -28394,7 +28424,9 @@ static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, 
         u32 tmpl = 0;
         u32 tmpl_inst = 0;
         bool none = false;
-        if (!resolve_name(t, p->nodes.data[named], &tmpl, &tmpl_inst) || !template_id_functions(t, p->nodes.data[named], tmpl, tmpl_inst, fns, insts, count, &none) || *count < 2) return false;
+        if (!resolve_set(t, p->nodes.data[named], &tmpl, &tmpl_inst) ||
+            !template_id_functions(t, p->nodes.data[named], tmpl, tmpl_inst, fns, insts, count, &none) || *count < 2)
+            return false;
     }
     for (u32 i = 0; i < *count; ++i) {
         QualType fn_type = expr_decl_type(s, fns[i], insts[i]);
@@ -28415,7 +28447,9 @@ static bool static_member_functions(Typer* t, const Node& nn, u32* fns, u32* ins
     u32 found = 0;
     u32 inst = 0;
     bool templates = false;
-    if (tok_is(s, nn.tok + 1, Tok::Less) || !resolve_name(t, nn, &found, &inst) || !member_overloads(s, found, inst, fns, insts, pointers, count, &templates)) return false;
+    if (tok_is(s, nn.tok + 1, Tok::Less) || !resolve_set(t, nn, &found, &inst) ||
+        !member_overloads(s, found, inst, fns, insts, pointers, count, &templates))
+        return false;
     // (Those of an object: no pointer is made to one without "&".)
     u32 kept = 0;
     for (u32 i = 0; i < *count; ++i) {
@@ -28649,7 +28683,7 @@ static bool names_functions(const Parser* p, u32 node) {
                          (p->nodes.data[node].kind == NodeKind::Unary && p->nodes.data[node].op == static_cast<u32>(Tok::Amp)))) {
         node = p->nodes.data[node].first;
     }
-    return node != 0 && p->nodes.data[node].kind == NodeKind::Name;
+    return node != 0 && names_set(p->nodes.data[node]);
 }
 
 // Whether the braces that open at `tok` are copy-list-initialization by where they stand: after "=", "return", or inside
@@ -34210,6 +34244,82 @@ QualType function_wanted(Sema* s, QualType type) {
     return refers ? type_pointer(s, canonical(s, t.a) & ~kQualMask) : canonical(s, type) & ~kQualMask;
 }
 
+bool written_template_functions(Sema* s, u32 decl, u32 inst, u32 name_tok, const TArg* written, u32 written_count, u32* fns, u32* insts, u32* count,
+                                bool* none, bool* maybe) {
+    const Parser* p = s->p;
+    *count = 0;
+    *none = false;
+    const ScopeKind around = p->scopes.data[p->decls.data[decl].scope].kind;
+    const bool brought = brings_functions(p, decl) || (around == ScopeKind::Class && p->decls.data[decl].kind == DeclKind::UsingDecl);
+    const Decl& d = p->decls.data[decl];
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    // (Outside a class: with those a using-declaration, "using N::f;", or an inline namespace brings beside them.)
+    u32 heads[kMostNamespaces] = {};
+    u32 head_insts[kMostNamespaces] = {};
+    u32 head_count =
+        brought || around == ScopeKind::Namespace || around == ScopeKind::Class ? named_chains(s, decl, inst, name_tok, heads, head_insts) : 0;
+    if (head_count == 0) {
+        heads[0] = latest != nullptr ? *latest : decl;
+        head_insts[0] = inst;
+        head_count = 1;
+    }
+    bool any = false;
+    bool ok = true;
+    QualType types[4] = {};
+    u32 templates[4] = {};
+    u32 owners[4] = {};
+    u32 steps = 0;
+    for (u32 h = 0, x = heads[0]; ok && h < head_count; x = x != 0 && latest != nullptr ? p->decls.data[x].prev_named : 0) {
+        if (x == 0) {
+            x = ++h < head_count ? heads[h] : 0;
+            if (x == 0) break;
+        }
+        if (p->decls.data[x].scope != p->decls.data[heads[h]].scope) continue;
+        // (Functions that are not templates' beside them are not named with arguments.)
+        if (p->decls.data[x].kind == DeclKind::Function || (head_count != 0 && p->decls.data[x].kind == DeclKind::UsingDecl)) continue;
+        if (p->decls.data[x].kind != DeclKind::FunctionTemplate || ++steps > 16) {
+            ok = false;
+            break;
+        }
+        u32 one = 0;
+        int r = deduce_call(s, x, head_insts[h], written, written_count, nullptr, kDeduceAddress, &one);
+        if (r != 0) any = true;
+        if (r < 0 && maybe != nullptr && p->decls.data[x].target != 0 && has_trailing_requires(s, p->decls.data[x].target)) *maybe = true;
+        if (r != 1 || p->decls.data[x].target == 0) continue;
+        QualType type = expr_decl_type(s, p->decls.data[x].target, one);
+        if (type == 0 || is_unresolved(s, type)) {
+            ok = false;
+            break;
+        }
+        type = canonical(s, type) & ~kQualMask;
+        // (One declared again, with its definition, is one template: its earliest declaration
+        // is kept, which those after it are named by.)
+        u32 at = *count;
+        for (u32 i = 0; i < *count; ++i) {
+            if (types[i] == type) at = i;
+        }
+        // (Of two templates whose functions are of one type, "f(T...)" beside "f(T)": the more specialized, [over.over]/5.)
+        const int order = at != *count ? function_address_order(s, x, head_insts[h], templates[at], owners[at], type_of(s, type).c) : 0;
+        // (And the class's own hides the one like it that a using-declaration brings, [namespace.udecl]/14.)
+        if (order > 0 || (order == 0 && at != *count && around == ScopeKind::Class && p->decls.data[x].scope != p->decls.data[templates[at]].scope))
+            continue;
+        if (at == *count) {
+            if (*count == 4) {
+                ok = false;
+                break;
+            }
+            ++*count;
+        }
+        types[at] = type;
+        templates[at] = x;
+        owners[at] = head_insts[h];
+        fns[at] = p->decls.data[x].target;
+        insts[at] = one;
+    }
+    *none = ok && !any;
+    return ok;
+}
+
 bool template_argument_for(Sema* s, const Expr& arg, QualType wanted, u32* decl, u32* inst) {
     if (arg.address_count == 0) return template_function_for(s, arg.address_set, arg.address_inst, wanted, decl, inst);
     // (Copied: what is deduced adds to Sema::targs.)
@@ -34241,8 +34351,10 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
     // Send(a, b, c, const T&)", given to a delegate's "TMemFunPtrType<...>::Type".
     u32 plain = 0;
     u32 plain_inst = 0;
-    for (u32 h = 0; written == nullptr && h < head_count && plain == 0; ++h) {
+    for (u32 h = 0; written == nullptr && h < head_count; ++h) {
         const u32 owner = insts[h];
+        // (A class's own hides a base's that a using-declaration brings.)
+        if (of_class && plain != 0) break;
         for (u32 x = heads[h], steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
             const Decl& other = p->decls.data[x];
             if (other.scope != p->decls.data[heads[h]].scope || other.kind != DeclKind::Function || (other.flags & (kDeclTemplated | kDeclSpecialization))) continue;
@@ -34251,6 +34363,7 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
             // (Declared again, in its class and where it is defined: one function, of one type. The
             // first declaration stands for it.)
             if (type != 0 && !is_unresolved(s, type) && type_without_noexcept(s, canonical(s, type) & ~kQualMask) == type_without_noexcept(s, wanted)) {
+                if (plain != 0 && two_functions(p, plain, x)) return false;
                 plain = x;
                 plain_inst = owner;
             }
@@ -34320,11 +34433,11 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
         node = n.first;
     }
     const Node& n = p->nodes.data[node];
-    if (n.kind != NodeKind::Name) return false;
+    if (!names_set(n)) return false;
     u32 found = 0;
     u32 found_inst = 0;
-    if (!resolve_name(t, n, &found, &found_inst)) {
-        found = n.ref;
+    if (!resolve_set(t, n, &found, &found_inst)) {
+        found = name_ref(n);
         found_inst = 0;
     }
     // ("using std::endl;": what the declaration names, and what goes by the name beside it.)
@@ -34336,8 +34449,7 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
     u32 insts[4] = {};
     u32 count = 0;
     bool none = false;
-    const u32 of = p->scopes.data[p->decls.data[declared].scope].kind == ScopeKind::Class ? found : declared;
-    if (template_id_functions(t, n, of, found_inst, fns, insts, &count, &none)) {
+    if (template_id_functions(t, n, declared, found_inst, fns, insts, &count, &none)) {
         // "f<A>" of several templates: the instance whose function is of the type wanted.
         u32 matched = 0;
         for (u32 i = 0; i < count; ++i) {
@@ -34354,7 +34466,8 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
             written.init(&s->scratch, 8);
             Why why = Why::None;
             bool ok = read_body_template_args(t, n.tok + 1, &written, &why);
-            ok = ok && template_function_for(s, of, found_inst, canonical(s, target) & ~kQualMask, decl, inst, qualified_tok(n), written.data, written.count);
+            ok = ok && template_function_for(s, declared, found_inst, canonical(s, target) & ~kQualMask, decl, inst, qualified_tok(n), written.data,
+                                             written.count);
             temp_end(temp);
             return ok;
         }
@@ -34363,6 +34476,7 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
     u32 heads[kMostNamespaces] = {};
     u32 head_insts[kMostNamespaces] = {};
     const u32 head_count = named_chains(s, declared, found_inst, qualified_tok(n), heads, head_insts);
+    u32 one = 0;
     // (Through many: a shader parameter struct declares a zzAppendMemberGetPrev for each of its
     // members, seventy in Niagara's FNiagaraSpriteUniformParameters.)
     for (u32 h = 0; h < head_count; ++h) {
@@ -34374,11 +34488,13 @@ bool body_function_for(Typer* t, u32 node, QualType target, u32* decl, u32* inst
             const u32 owner = head_insts[h];
             QualType type = expr_decl_type(s, x, owner);
             if (type == 0 || is_unresolved(s, type) || type_without_noexcept(s, canonical(s, type) & ~kQualMask) != type_without_noexcept(s, wanted)) continue;
-            *decl = x;
+            if (one != 0 && !two_functions(p, one, x)) continue;
+            if (one != 0) return false;
+            *decl = one = x;
             *inst = owner;
-            return true;
         }
     }
+    if (one != 0) return true;
     return template_function_for(s, declared, found_inst, canonical(s, target) & ~kQualMask, decl, inst, qualified_tok(n));
 }
 
@@ -34421,7 +34537,7 @@ bool body_member_function_for(Typer* t, u32 node, QualType target, u32* decl, u3
         const u32 scope = p->decls.data[heads[h]].scope;
         for (u32 x = heads[h], steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
             const Decl& other = p->decls.data[x];
-            if (other.scope != scope || other.kind != DeclKind::Function || (other.flags & kDeclTemplated)) continue;
+            if (other.scope != scope || other.kind != DeclKind::Function || (other.flags & kDeclTemplated) || is_static_member(s, x)) continue;
             const u32 other_inst = head_insts[h];
             const QualType type = expr_decl_type(s, x, other_inst);
             if (type == 0 || is_unresolved(s, type) || type_without_noexcept(s, canonical(s, type)) != type_without_noexcept(s, canonical(s, tc.a))) continue;

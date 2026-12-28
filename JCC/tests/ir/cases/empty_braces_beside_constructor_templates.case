@@ -1,0 +1,118 @@
+// Empty braces for classes with a constructor from a std::initializer_list, and constructor templates that may be a default constructor: not
+// where a template parameter is not deduced.
+namespace std {
+using size_t = decltype(sizeof(0));
+template <class T>
+struct initializer_list {
+    const T* first;
+    const T* last;
+    constexpr initializer_list() noexcept : first(nullptr), last(nullptr) {}
+    constexpr const T* begin() const noexcept { return first; }
+    constexpr const T* end() const noexcept { return last; }
+};
+}  // namespace std
+namespace c0 {
+template <class T>
+struct S {
+    int v;
+    template <class W>
+    S() : v(1) {}
+    S(std::initializer_list<int>) : v(2) {}
+};
+int run() {
+    S<int> q{};
+    return q.v;
+}
+}  // namespace c0
+namespace c1 {
+struct S {
+    int v;
+    template <class W>
+    S(...) : v(1) {}
+    S(std::initializer_list<int>) : v(2) {}
+};
+int run() {
+    S q{};
+    S r = {};
+    return q.v + r.v * 10;
+}
+}  // namespace c1
+namespace c2 {
+struct S {
+    int v;
+    template <class W = int>
+        requires(sizeof(W) > 4)
+    S() : v(1) {}
+    S(std::initializer_list<int>) : v(2) {}
+};
+int run() {
+    S q{};
+    S r = S{};
+    return q.v + r.v * 10;
+}
+}  // namespace c2
+namespace c3 {
+struct S {
+    int v;
+    template <class... W>
+    S(W...) : v(1) {}
+    S(std::initializer_list<int>) : v(2) {}
+};
+int run() {
+    S q{};
+    return q.v;
+}
+}  // namespace c3
+namespace c4 {
+struct S {
+    int v;
+    template <class W>
+    S(W = 1) : v(1) {}
+    S(std::initializer_list<int>) : v(2) {}
+};
+int run() {
+    S q{};
+    return q.v;
+}
+}  // namespace c4
+namespace c5 {
+struct S {
+    int v;
+    template <class W = int>
+    S(W = 1) : v(1) {}
+    S(std::initializer_list<int>) : v(2) {}
+};
+int run() {
+    S q{};
+    return q.v;
+}
+}  // namespace c5
+namespace c6 {
+struct S {
+    int v;
+    template <int N>
+    S(int = 1) : v(1) {}
+    S(std::initializer_list<int>) : v(2) {}
+};
+struct D {
+    S s{};
+    S t = {};
+};
+int f(S s) { return s.v; }
+int run() {
+    D d;
+    S a[2] = {{}};
+    return d.s.v + d.t.v * 10 + f({}) * 100 + a[1].v * 1000 + a[0].v * 10000;
+}
+}  // namespace c6
+int run() {
+    int sum = 0;
+    sum = sum * 31 + c0::run();
+    sum = sum * 31 + c1::run();
+    sum = sum * 31 + c2::run();
+    sum = sum * 31 + c3::run();
+    sum = sum * 31 + c4::run();
+    sum = sum * 31 + c5::run();
+    sum = sum * 31 + c6::run();
+    return sum;
+}

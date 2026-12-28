@@ -83,3 +83,15 @@ constexpr int r6 = by_value(*none);        // error
 constexpr int r7 = number(*no_int);        // error
 constexpr S r8 = *none;                    // error
 constexpr int r9 = second(2, *no_int);     // error
+
+// A cast to a reference reads nothing of its own.
+constexpr int&& moved(int* q) { return static_cast<int&&>(*q); }
+constexpr int cast_alone(int* q) {
+    static_cast<int&>(*q);
+    (void)static_cast<int&&>(*q);
+    moved(q);
+    return 1;
+}
+constexpr int cast_read(int* q) { return static_cast<int&&>(*q); }
+constexpr int n15 = cast_alone(nullptr);
+constexpr int r10 = cast_read(nullptr);  // error

@@ -4643,7 +4643,10 @@ static u32 not_read(Eval* e, u32 node) {
     const u32 before = e->addressed;
     while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
     const NodeKind kind = p->nodes.data[node].kind;
-    if (kind == NodeKind::Conditional || kind == NodeKind::Comma || kind == NodeKind::Subscript || (kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Star)) e->addressed = node;
+    if (kind == NodeKind::Conditional || kind == NodeKind::Comma || kind == NodeKind::Subscript || kind == NodeKind::NamedCast || kind == NodeKind::CStyleCast ||
+        (kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Star)) {
+        e->addressed = node;
+    }
     return before;
 }
 
@@ -5452,13 +5455,13 @@ static bool returned_object(Eval* e, u32 node, Value* result, u32 depth) {
     return category == kPrvalue || copy_constructed(e, result->type, *result, category, result, depth + 1);
 }
 
-// Whether the function being evaluated returns an lvalue reference.
-static bool returns_reference(Eval* e) {
+// The kind of type the function being evaluated returns: a reference names what is returned and does not read it. None if that is not known.
+static TypeKind returned_kind(Eval* e) {
     Sema* s = e->s;
-    if (e->env.of == 0 || s->p->decls.data[e->env.of].kind != DeclKind::Function) return false;
+    if (e->env.of == 0 || s->p->decls.data[e->env.of].kind != DeclKind::Function) return TypeKind::None;
     const QualType type = decl_type(s, e->env.of, e->env.inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-    return ft.kind == TypeKind::Function && !is_unresolved(s, ft.a) && canonical_type(s, ft.a).kind == TypeKind::LValueRef;
+    return ft.kind == TypeKind::Function && !is_unresolved(s, ft.a) ? canonical_type(s, ft.a).kind : TypeKind::None;
 }
 
 // What a function returns, as its declared type holds it: a number for a class, "return 0;"
@@ -6393,7 +6396,7 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
             if (inner == 0) return Flow::Next;
             return exec(e, inner, result, depth + 1);
         }
-        case NodeKind::Return:
+        case NodeKind::Return: {
             if (n.first == 0) {
                 // ("return;" of a function that returns nothing, MSVC's basic_string::_Construct.)
                 *result = Value{};
@@ -6430,8 +6433,12 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                 }
                 return Flow::Return;
             }
-            if (n.first == 0 || !(returns_reference(e) ? eval_referent(e, n.first, result, depth + 1) : eval(e, n.first, result, depth + 1))) {
-                if (n.first != 0 && e->cells != nullptr && e->never != kNeverConstant && !returns_reference(e)) {
+            const TypeKind returned = returned_kind(e);
+            const u32 addressed = returned == TypeKind::RValueRef ? not_read(e, n.first) : e->addressed;
+            const bool known = returned == TypeKind::LValueRef ? eval_referent(e, n.first, result, depth + 1) : eval(e, n.first, result, depth + 1);
+            e->addressed = addressed;
+            if (!known) {
+                if (e->cells != nullptr && e->never != kNeverConstant && returned != TypeKind::LValueRef && returned != TypeKind::RValueRef) {
                     note_read(e, n.first);
                     if (e->never == kNeverConstant) e->why = Why::Constant;  // (an answer: see call_failed)
                 }
@@ -6443,6 +6450,7 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                 return Flow::Fail;
             }
             return Flow::Return;
+        }
         case NodeKind::If: {
             if (e->seek != 0) {
                 fail(e, Why::Call);
@@ -16202,7 +16210,9 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     v = int_value(0);
                 } else {
                     const u32 addressed = e->addressed;
-                    if (made == TypeKind::Builtin && canonical_type(s, type).builtin == Builtin::Void) not_read(e, operand);
+                    // ("static_cast<T&&>(*p)" names what "*p" does, and reads it where the cast itself is read.)
+                    const bool named = node == addressed && (made == TypeKind::LValueRef || made == TypeKind::RValueRef);
+                    if (named || (made == TypeKind::Builtin && canonical_type(s, type).builtin == Builtin::Void)) not_read(e, operand);
                     if (!eval(e, operand, &v, depth + 1)) return false;
                     e->addressed = addressed;
                 }

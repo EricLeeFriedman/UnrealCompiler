@@ -15579,7 +15579,10 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
         const Type mc = canonical_type(s, operands[1].type);
         Type oc = canonical_type(s, operands[0].type);
         if (mc.kind != TypeKind::MemberPointer) {
-            if (mc.kind == TypeKind::Builtin || mc.kind == TypeKind::Enum || mc.kind == TypeKind::Pointer) t->invalid = true;
+            if (mc.kind == TypeKind::Builtin || mc.kind == TypeKind::Enum || mc.kind == TypeKind::Pointer) {
+                t->invalid = true;
+                if (!t->judging && typed_for_code(t)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);  // ("a.*5")
+            }
             return unknown();
         }
         u32 object_quals = qt_quals(canonical(s, operands[0].type));
@@ -34092,8 +34095,13 @@ static void report_parameters_in_default(Sema* s, u32 node, u32 depth) {
         case NodeKind::Name:
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Param && n.extra == n.tok) {
                 sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DefaultArgumentUsesParameter);
+            } else if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Var && (p->decls.data[n.ref].flags & kDeclLocal) && n.extra == n.tok &&
+                       !has_specifier(s, n.ref, Kw::static_) && !has_specifier(s, n.ref, Kw::extern_) && !has_specifier(s, n.ref, Kw::constexpr_) && !has_specifier(s, n.ref, Kw::const_)) {
+                // (A constant's value may be used where the variable itself is not.)
+                sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DefaultArgumentUsesLocal);
             }
             return;
+        case NodeKind::This: sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DefaultArgumentUsesLocal); return;
         default: break;
     }
     for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) report_parameters_in_default(s, c, depth + 1);

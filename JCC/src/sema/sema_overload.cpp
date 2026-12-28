@@ -2238,6 +2238,8 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         const QualType function = function_wanted(s, to);
         u32 decl = 0;
         u32 inst = 0;
+        // (Nor of the address of one.)
+        if (refers && arg.takes_address && canonical_type(s, tc.a).kind == TypeKind::Function) return conv_of(Rank::None);
         if (function == 0 || !template_argument_for(s, arg, function, &decl, &inst)) return conv_of(Rank::None);
         // (A pointer to one that is noexcept is converted to one that need not be, which is the worse of two.)
         const QualType given = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer ? expr_decl_type(s, decl, inst) : 0;
@@ -10506,8 +10508,8 @@ OperandWanted operand_wanted(Sema* s, Tok op, const Expr& object, const Expr& ot
     if (oc.kind == TypeKind::Pointer && wanted.beside == 0) wanted.beside = canonical(s, other.type) & ~kQualMask;
     if (oc.kind == TypeKind::Array) wanted.beside = type_pointer(s, canonical(s, oc.a) | (qt_quals(canonical(s, other.type)) & kQualMask));
     if (oc.kind == TypeKind::Function) wanted.beside = type_pointer(s, canonical(s, other.type) & ~kQualMask);
-    // (An enumeration, scoped or not, is compared as itself, "x == E::a".)
-    if (oc.kind == TypeKind::Enum && compares) {
+    // (An enumeration, scoped or not, is compared as itself, "x == E::a", and so is a pointer to a member.)
+    if ((oc.kind == TypeKind::Enum || oc.kind == TypeKind::MemberPointer) && compares) {
         wanted.beside = canonical(s, other.type) & ~kQualMask;
         return wanted;
     }
@@ -10538,6 +10540,8 @@ static int operand_function(Sema* s, QualType cls, bool explicit_too, OperandWan
         const bool nothing = wanted.pointer && !wanted.any_pointer && pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void;
         if (nothing) {
             // ("*x" and "x[i]" take none to void: another there may be.)
+        } else if (vc.kind == TypeKind::MemberPointer && wanted.beside == 0 && !wanted.pointer) {
+            // ("x * 2" takes no pointer to a member.)
         } else if (enumeration ? (canonical(s, value.type) & ~kQualMask) == wanted.beside : (vc.kind == TypeKind::Pointer) == wanted.pointer) {
             return 1;
         }

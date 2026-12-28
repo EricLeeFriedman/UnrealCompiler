@@ -15814,7 +15814,7 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
     if (op == Tok::MinusMinus || op == Tok::PlusPlus) report_no_step(t, n, e);
     report_invalid_unary_operand(t, n, op, e);
     if (op == Tok::PlusPlus || op == Tok::MinusMinus || op == Tok::Amp) report_not_an_lvalue(t, n, e);
-    if ((op == Tok::PlusPlus || op == Tok::MinusMinus) && modifies_const_scalar(t, e)) {
+    if ((op == Tok::PlusPlus || op == Tok::MinusMinus) && modifies_const_scalar(t, e) && canonical_type(s, e.type).kind != TypeKind::Enum) {
         t->invalid = true;
         return unknown();
     }
@@ -16076,9 +16076,13 @@ static bool functions_as_operand(Typer* t, u32 node, NamedFunctions* found, Expr
     Sema* s = t->s;
     if (node == 0 || s->p->lang_c || t->in_template) return false;
     found->node = node;
+    u32 inside = node;
+    while (s->p->nodes.data[inside].kind == NodeKind::Paren && s->p->nodes.data[inside].first != 0) inside = s->p->nodes.data[inside].first;
+    const bool address = s->p->nodes.data[inside].kind == NodeKind::Unary;
     if (const u32 named = names_templates(t, node, out); named != 0) {
         found->name = named;
         found->tmpl = out->address_set;
+        out->takes_address = address;
         return true;
     }
     if (!argument_function_set(t, node, &found->name, found->fns, found->insts, found->pointers, &found->count) || found->count == 0) return false;
@@ -16089,6 +16093,7 @@ static bool functions_as_operand(Typer* t, u32 node, NamedFunctions* found, Expr
     *out = prvalue(found->pointers[0]);
     out->address_set = kFunctionSet;
     out->address_inst = s->type_lists.count;
+    out->takes_address = address;
     s->type_lists.push(found->count);
     for (u32 i = 0; i < found->count; ++i) s->type_lists.push(found->pointers[i]);
     return true;
@@ -20729,13 +20734,18 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     if (operands[0].type == 0) return unknown();
     const Type ca = canonical_type(s, operands[0].type);
     Tok op = static_cast<Tok>(n.op);
-    if (modifies_const_scalar(t, operands[0])) {
+    const bool to_const = modifies_const_scalar(t, operands[0]);
+    if (to_const && op == Tok::Equal) {
         t->invalid = true;
         return unknown();
     }
     operands[1] = type_expr(t, right_node, depth + 1);
     // (An operator function may take a value and an object of a class or an enumeration, "1.0 += x".)
     const TypeKind beside = operands[1].type != 0 ? canonical_type(s, operands[1].type).kind : TypeKind::None;
+    if (to_const && ca.kind != TypeKind::Enum && beside != TypeKind::Record && beside != TypeKind::Enum) {
+        t->invalid = true;
+        return unknown();
+    }
     if (op == Tok::Equal || (beside != TypeKind::Record && beside != TypeKind::Enum)) report_not_an_lvalue(t, n, operands[0]);
     const bool put = op == Tok::Equal && !s->p->lang_c && operands[1].type != 0 && canonical(s, operands[0].type) != canonical(s, operands[1].type) && names_property(t, n.first);
     // (To a class: by its operator=, see below.)
@@ -23572,11 +23582,14 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             if (operands[0].type == 0) return unknown();
             report_no_step(t, n, operands[0]);
             report_not_an_lvalue(t, n, operands[0]);
-            if (modifies_const_scalar(t, operands[0])) {
+            Tok op = static_cast<Tok>(n.op);
+            // (But an enumeration may have an operator function that takes it.)
+            if (modifies_const_scalar(t, operands[0]) &&
+                (canonical_type(s, operands[0].type).kind != TypeKind::Enum ||
+                 typed_operator(t, kNameOperatorTok + static_cast<u32>(op), operands, 2, false).kind == Overload::None)) {
                 t->invalid = true;
                 return unknown();
             }
-            Tok op = static_cast<Tok>(n.op);
             t->op_key = node_key(t, node);
             t->op_tok = n.tok;
             t->op_node = node;
@@ -24536,6 +24549,15 @@ static QualType fixed_enum_type(Sema* s, const Type& type) {
     return underlying != 0 && !is_unresolved(s, underlying) ? underlying : 0;
 }
 
+// Whether every value of a bit-field of `width` bits, of the number type `from`, is one of the integer type `to`.
+static bool bit_field_fits(u32 width, const Type& from, const Type& to) {
+    if (from.kind != TypeKind::Builtin || !builtin_is_integer(from.builtin) || !builtin_is_integer(to.builtin) || to.builtin == Builtin::Bool)
+        return false;
+    const u32 bits = builtin_size(to.builtin) * 8;
+    const bool is_signed = builtin_is_signed(from.builtin);
+    return builtin_is_signed(to.builtin) ? width < bits || (is_signed && width == bits) : !is_signed && width <= bits;
+}
+
 // Whether the value `from`, written at `node`, makes a number, an enumeration, a pointer or a pointer to member `to`: 1, 0, or -1 where
 // that is not told. `braces`: in braces, where it may not narrow. `direct`: "T(x)" and "T{x}", not an element or a member of a list.
 static int scalar_from(Typer* t, const Expr& from, u32 node, QualType to, bool braces, bool direct) {
@@ -24582,19 +24604,15 @@ static int scalar_from(Typer* t, const Expr& from, u32 node, QualType to, bool b
     if (fc.kind == TypeKind::Enum) {
         // (Its promotion is no narrowing.)
         const u32 def = enum_definition_in(s, fc.a, fc.d);
+        if (from.bit_width != 0 && bit_field_fits(from.bit_width - 1u, canonical_type(s, enum_number_type(s, def != 0 ? def : fc.a, fc.d)), tc))
+            return 1;
         const QualType number = enum_number_type(s, def != 0 ? def : fc.a, fc.d);
         const QualType underlying = number == (canonical(s, to) & ~kQualMask) ? number : decl_type(s, def != 0 ? def : fc.a, fc.d);
         return underlying != 0 && !is_unresolved(s, underlying) ? item_converts_to_number(t, node, underlying, to) : -1;
     }
     // (A pointer made a bool narrows.)
     if (fc.kind != TypeKind::Builtin) return to_bool ? 0 : -1;
-    if (from.bit_width != 0 && builtin_is_integer(fc.builtin) && builtin_is_integer(tc.builtin) && !to_bool) {
-        // (What a bit-field holds fits in a type of as many bits.)
-        const u32 width = from.bit_width - 1u;
-        const u32 bits = builtin_size(tc.builtin) * 8;
-        const bool from_signed = builtin_is_signed(fc.builtin);
-        if (builtin_is_signed(tc.builtin) ? width < bits || (from_signed && width == bits) : !from_signed && width <= bits) return 1;
-    }
+    if (from.bit_width != 0 && bit_field_fits(from.bit_width - 1u, fc, tc)) return 1;
     return item_converts_to_number(t, node, from.type, to);
 }
 
@@ -24939,6 +24957,9 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         if (!braces) continue;
         const TypeKind kind = canonical_type(s, param).kind;
         if (kind != TypeKind::Builtin || (param & ~kQualMask) == (canonical(s, given.values[i].type) & ~kQualMask)) continue;
+        // (Nor does clang ask it of a reference to what an object is converted to.)
+        const bool refers = pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef;
+        if (refers && canonical_type(s, given.values[i].type).kind == TypeKind::Record) continue;
         const int one = scalar_of_given(t, given, i, param & ~kQualMask, true, false);
         // (What an object is converted to by a constexpr function, where its value is not told: taken to fit.)
         if (one < 0 && canonical_type(s, given.values[i].type).kind == TypeKind::Record) continue;
@@ -25637,12 +25658,20 @@ static int operator_of_functions_valid(Typer* t, u32 node, u32 depth) {
         // (A built-in operator picks none, but "=".)
         return kind == TypeKind::Closure || pair[1].address_count != 0 || (n.kind == NodeKind::Assign && op == Tok::Equal) ? -1 : 0;
     }
+    const bool assigns = n.kind == NodeKind::Assign && op == Tok::Equal;
+    if (assigns) {
+        // (Not by its type, for which its validity is asked.)
+        const OverloadResult r = typed_operator(t, name, pair, 2, false);
+        if (r.kind == Overload::Chosen) return r.decl != 0 && member_access_denied(t, r.decl, 0) ? 0 : constructor_usable(s, r);
+        // (Nor is an object made of them for the operator the class is given.)
+        const bool none = r.kind == Overload::None && kind == TypeKind::Record && class_shares_no_type(s, pair[0], pointer);
+        return none && expr_converts(s, pair[1], canonical(s, pair[0].type) & ~kQualMask) == 0 ? 0 : -1;
+    }
     const Expr e = type_expr(t, node, 0);
     if (t->invalid) return 0;
     if (e.type != 0 && (n.kind != NodeKind::Subscript || typed_operator(t, name, pair, 2, false).kind == Overload::Chosen)) return 1;
     // (What the class converts to may be compared with one of them, or be assigned to.)
-    const bool assigns = n.kind == NodeKind::Assign && op == Tok::Equal;
-    if (pair[1].address_count != 0 || assigns || (compares && kind == TypeKind::Record && !class_shares_no_type(s, pair[0], pointer))) return -1;
+    if (pair[1].address_count != 0 || (compares && kind == TypeKind::Record && !class_shares_no_type(s, pair[0], pointer))) return -1;
     return none_takes() || operators_tied(t, typed_operator(t, name, pair, 2, false)) ? 0 : -1;
 }
 
@@ -26520,6 +26549,10 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         if (typed && constructors_for(s, canonical(s, target) & ~kQualMask, given, count, false, true, true).kind == Overload::None) return 0;
                     }
                     if (chosen.kind != Overload::Chosen) return constructor_usable(s, chosen);
+                    if (chosen.list_element != 0 && !chosen.list_inner) {
+                        // (Each an element of its std::initializer_list, where that is told.)
+                        if (list_of_made(t, chosen.list_element, p->nodes.data[operand].first, depth) == 0) return 0;
+                    }
                     // (A number given for a parameter of another type may narrow, which a list
                     // does not allow: not told.)
                     QualType chosen_type = chosen.implicit == kImplicitNone ? expr_decl_type(s, chosen.decl, chosen.inst) : 0;

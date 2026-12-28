@@ -2484,10 +2484,10 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
     }
     bool aggregate = c.kind == TypeKind::Record && plain_aggregate(s, type);
     if (c.kind == TypeKind::Record && !aggregate) {
-        // (With bases, which come before the members.)
+        // (With bases, which come before the members, or with an unnamed struct or union.)
         Why why = Why::None;
         const RecordLayout* layout = sema_type_layout(s, type, &why);
-        aggregate = layout != nullptr && layout->base_count != 0 && layout->vbase_count == 0 && class_is_aggregate(s, type);
+        aggregate = layout != nullptr && layout->vbase_count == 0 && class_is_aggregate(s, type) && !class_not_aggregate(s, type);
     }
     if (aggregate && !clause_makes_whole(s, clause, env, type)) {
         Why why = Why::None;
@@ -2502,7 +2502,7 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
         }
         for (u32 f = 0; f < count && at->clause != 0; ++f) {
             const u32 field = s->field_decls.data[first + f];
-            const QualType held = decl_type(s, field, inst);
+            const QualType held = p->decls.data[field].kind == DeclKind::Class ? type_record(s, tag_key(s, field), inst) : decl_type(s, field, inst);
             // (An unnamed bit-field takes no initializer; an anonymous union or struct does.)
             if (p->decls.data[field].name == 0 && !is_unresolved(s, held) && canonical_type(s, held).kind != TypeKind::Record) continue;
             if (!read_clauses_for(s, at, env, held, depth + 1)) return false;
@@ -2510,7 +2510,7 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
         return true;
     }
     if (c.kind == TypeKind::Record) {
-        // (An aggregate of another kind, with bases or an unnamed union: what its elements take is not told. One that declares a
+        // (An aggregate of another kind: what its elements take is not told. One that declares a
         // constructor is made from the one clause.)
         u32 def = 0;
         u32 def_env = 0;
@@ -11272,12 +11272,17 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
     }
 }
 
-// Whether a call of allocation function `name` with `argc` arguments has the form of one declared in
+// Whether a call of allocation function `name` with the arguments `args` has the form of one declared in
 // every translation unit ([basic.stc.dynamic]/2), with no <new>: "operator new(n)", "operator
-// delete(p)" and "operator delete(p, size)", and their array forms.
-static bool implicit_allocation_form(u32 name, u32 argc) {
+// delete(p)" and "operator delete(p, size)", each with a std::align_val_t after these too, and their array forms.
+static bool implicit_allocation_form(Sema* s, u32 name, const Expr* args, u32 argc) {
     if (name < kNameOperatorNew || name > kNameOperatorDeleteArray) return false;
-    return argc == 1 || (argc == 2 && (name == kNameOperatorDelete || name == kNameOperatorDeleteArray));
+    if (argc > 1 && argc < 4 && args[argc - 1].type != 0 && !is_unresolved(s, args[argc - 1].type) && is_alignment_type(s, args[argc - 1].type))
+        --argc;
+    const bool frees = name == kNameOperatorDelete || name == kNameOperatorDeleteArray;
+    if (argc != 1 && !(argc == 2 && frees)) return false;
+    const QualType size = type_builtin(s, Builtin::ULongLong);
+    return expr_converts(s, args[0], frees ? type_pointer(s, type_builtin(s, Builtin::Void)) : size) != 0 && (argc == 1 || expr_converts(s, args[1], size) != 0);
 }
 
 static Expr implicit_allocation_call(Typer* t, u32 node, u32 name) {
@@ -13355,12 +13360,17 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     } else {
         return call_object(t, node_key(t, node), n.first, argc, depth);
     }
-    if (const Decl& allocation = p->decls.data[found]; allocation.kind == DeclKind::Function && implicit_allocation_form(allocation.name, argc) &&
+    if (const Decl& allocation = p->decls.data[found]; allocation.kind == DeclKind::Function && allocation.name >= kNameOperatorNew &&
+                                                       allocation.name <= kNameOperatorDeleteArray && argc != 0 && argc <= 3 && listed == argc &&
                                                        p->scopes.data[allocation.scope].kind == ScopeKind::Namespace) {
         // "::operator new(n)" where the program declares another, "operator new(size_t, void*)".
-        Expr args[2] = {};
-        for (u32 i = 0; i < argc && i < listed; ++i) args[i] = arg_type(i);
-        if (listed == argc && args[0].type != 0 && args[argc - 1].type != 0 &&
+        Expr args[3] = {};
+        bool told = true;
+        for (u32 i = 0; i < argc; ++i) {
+            args[i] = arg_type(i);
+            told = told && args[i].type != 0;
+        }
+        if (told && implicit_allocation_form(s, allocation.name, args, argc) &&
             resolve_call(s, t->function, found, allocation.name, 0, nullptr, args, argc, false, nullptr, 0).kind == Overload::None) {
             return implicit_allocation_call(t, node, allocation.name);
         }
@@ -13933,7 +13943,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (instance_plain && in_pack_expansion(s, target->tok)) instance_plain = false;
         if (instance_plain && by_name && of_class && (!typed_for_code(t) || (found == 0 ? by_arguments == 0 : !only_functions_named(s, found)))) instance_plain = false;
     }
-    if (r.kind == Overload::None && by_arguments != 0 && implicit_allocation_form(by_arguments, argc)) return implicit_allocation_call(t, node, by_arguments);
+    if (r.kind == Overload::None && by_arguments != 0 && implicit_allocation_form(s, by_arguments, args, argc))
+        return implicit_allocation_call(t, node, by_arguments);
     if (r.kind == Overload::None && target->kind == NodeKind::Name && found != 0 && p->decls.data[found].name >= kNameOperatorNew &&
         p->decls.data[found].name <= kNameOperatorDeleteArray && p->scopes.data[p->decls.data[found].scope].kind != ScopeKind::Class) {
         // "::operator new(n)" beside the program's own "operator new(size_t, const Tag&)": the
@@ -13941,7 +13952,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         const u32 name = p->decls.data[found].name;
         const bool allocates = name == kNameOperatorNew || name == kNameOperatorNewArray;
         const bool first_fits = argc != 0 && args[0].type != 0 && (allocates ? is_arithmetic(canonical_type(s, args[0].type)) : canonical_type(s, args[0].type).kind == TypeKind::Pointer);
-        if (first_fits && (argc == 1 || (argc == 2 && !allocates && args[1].type != 0 && is_arithmetic(canonical_type(s, args[1].type))))) {
+        const u32 plain_args = argc > 1 && argc < 4 && args[argc - 1].type != 0 && is_alignment_type(s, args[argc - 1].type) ? argc - 1 : argc;
+        if (first_fits &&
+            (plain_args == 1 || (plain_args == 2 && !allocates && args[1].type != 0 && is_arithmetic(canonical_type(s, args[1].type))))) {
             s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);
             return allocates ? prvalue(type_pointer(s, type_builtin(s, Builtin::Void))) : prvalue(type_builtin(s, Builtin::Void));
         }
@@ -24661,7 +24674,9 @@ static int array_from(Typer* t, const Type& c, GivenAt* in, u32 depth) {
             ++in->at;
             return text.b <= c.b ? 1 : 0;
         }
-        if (element.kind == TypeKind::Array || element.kind == TypeKind::Record || is_character(element)) return -1;
+        // (It may begin an aggregate or an array of them whose braces are left out.)
+        const bool begins = element.kind == TypeKind::Record && class_is_aggregate(t->s, c.a) && !class_not_aggregate(t->s, c.a);
+        if ((element.kind == TypeKind::Record && !begins) || is_character(element)) return -1;
     }
     for (u32 i = 0; i < c.b; ++i) {
         const int one = aggregate_part(t, c.a, false, in, depth + 1);

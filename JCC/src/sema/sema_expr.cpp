@@ -21655,6 +21655,11 @@ static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& fr
             if (casts_away_qualifiers(s, dc.a, tc.a) >= CastsAway::Adds) return true;
             if ((tp.kind == TypeKind::Builtin && tp.builtin == Builtin::Void) || (fp.kind == TypeKind::Builtin && fp.builtin == Builtin::Void)) return false;
             if (tp.kind == TypeKind::Record && fp.kind == TypeKind::Record) return static_cast_certainly_invalid(s, to, source);
+            if ((tp.kind == TypeKind::Closure && fp.kind == TypeKind::Record) || (tp.kind == TypeKind::Record && fp.kind == TypeKind::Closure)) {
+                // ("static_cast<F*>(this)" in a class that derives from a lambda's closure, and back down.)
+                const bool up = tp.kind == TypeKind::Closure;
+                return closure_is_no_base(s, up ? fp : tp, up ? tc.a : dc.a);
+            }
             return !similar_types(s, tc.a, dc.a);
         }
         // (To a number that is not bool: not from a pointer.)

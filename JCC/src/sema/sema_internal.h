@@ -1960,6 +1960,8 @@ bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // (`direct`: "T x(object)" and a condition, which take an explicit function to that type too.)
 bool conversion_templates_tied(Sema* s, const Expr& object, QualType to);
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct);
+// Whether the lambda's closure of type `closure` is certainly no base of class `cls`.
+bool closure_is_no_base(Sema* s, const Type& cls, QualType closure);
 // How many explicit conversion functions of the class of `object` give a reference that a reference `to` binds to directly.
 u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
 // The same of "delete object", which takes whichever pointer the class converts to: it converts to more than one, [conv]/5.

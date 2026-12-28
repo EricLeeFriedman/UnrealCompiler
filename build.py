@@ -505,7 +505,8 @@ def tests(bin_dir, info, out):
     t["base.unit"] = ([b("uc_base_tests")], {})
     for name, arg, expect in (("sealed_heap", "heap", "heap allocation of 48 bytes while the heap is sealed"),
                               ("arena_exhausted", "arena", "arena exhausted.*death-test-arena, which holds 0 MB of 0 MB"),
-                              *(() if os.name == "nt" else (("out_of_memory", "memory", "out of memory.*death-test-arena, which holds 3 MB"),)),
+                              # (A sanitizer needs memory of its own, which that test leaves none of.)
+                              *(() if WINDOWS or info["sanitize"] else (("out_of_memory", "memory", "out of memory.*death-test-arena, which holds 3 MB"),)),
                               ("check_failed", "check", "check failed: zero == 1")):
         t["base.abort." + name] = ([py, str(REPO / "build.py"), "expect-abort", b("uc_abort_test"), arg, expect], {})
     # (In base and all of a compile: a call that a template of the C++ library makes names nothing in our sources.)

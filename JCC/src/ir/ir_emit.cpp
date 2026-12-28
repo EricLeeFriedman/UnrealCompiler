@@ -395,6 +395,7 @@ struct Module {
     u32 named_addresses_used;
     u32 entry_addresses_used;
     Array<Str> intrinsics;         // the declarations of the LLVM intrinsics called, each once
+    Array<Str> single_builtins;    // the definitions of functions that are one processor's instruction each (single_builtin)
     Array<LambdaInfo> lambdas;
     Array<u32> lambda_order;       // those whose function is written, in the order each was done
     Array<Capture> captures;
@@ -793,7 +794,7 @@ struct Emit {
     u32 seh_escaped[32];         // the variables its filters and "__finally" blocks name, by their declarations
     u32 seh_escaped_count;       //   (or kSeh*), given to llvm.localescape in order (their index into them),
     u64 features_at;             // where the function's "target-features" go (after its parameters), or 0
-    u32 features;                // the instruction sets its own functions' calls need: kFeature*
+    u64 features;                // the instruction sets its own functions' calls need: kFeature*
     u64 escape_at;               //   which goes where its variables' slots end, in the first block
     Emit* seh_parent;            // a filter's or a "__finally" block's function: the function it is in
     u32 seh_named[32];           //   and the variables it names of that one's, or of those around that one (or kSeh*):
@@ -1164,16 +1165,17 @@ enum : u32 { kFeatureAvx = 1u << 4 };  // in Emit::features
 
 // The bits of Emit::features: kX86Sha and those after it, then the instruction sets that only a program's own words use, never LLVM by itself
 // (from kFeatureAsked on), then those of AVX-512 (from kFeatureWide on).
-enum : u32 { kFeatureAsked = 14, kFeatureWide = 24, kFeatureCount = 32 };
+enum : u32 { kFeatureAsked = 14, kFeatureWide = 24, kFeatureCount = 36 };
 constexpr const char* kFeatureNames[kFeatureCount] = {"sha", "aes", "pclmul", "f16c", "avx", "avx2", "fma", "bmi", "bmi2", "lzcnt", "xsave", "rdrnd", "rdseed", "vaes",
                                                       "waitpkg", "rtm", "clflushopt", "clwb", "rdpid", "fsgsbase", "movdiri", "movdir64b", "serialize", "cldemote",
-                                                      "avx512f", "avx512bw", "avx512dq", "avx512vl", "avx512cd", "avx512vbmi", "avx512vbmi2", "avx512vnni"};
+                                                      "avx512f", "avx512bw", "avx512dq", "avx512vl", "avx512cd", "avx512vbmi", "avx512vbmi2", "avx512vnni", "gfni", "avxvnni", "avx512ifma", "vpclmulqdq"};
+constexpr u64 kFeatureGfni = 1ull << 32;
 // Those of them that LLVM's instructions for a call of the compiler's own function are missing without, and that it uses by itself with.
-constexpr u32 kFeaturesUsedAnywhere = 1u << 3 | kFeatureAvx | 1u << 5 | 1u << 8 | 0xFFu << kFeatureWide;  // (F16C, AVX, AVX2, BMI2, AVX-512)
+constexpr u64 kFeaturesUsedAnywhere = 1u << 3 | kFeatureAvx | 1u << 5 | 1u << 8 | 0xFFFull << kFeatureWide;  // (F16C, AVX, AVX2, BMI2, AVX-512, GFNI, VNNI)
 
 // The instruction sets that a function of clang's headers, "_mm256_add_epi32", says it is for: "__target__("avx2")". Every function there must be
 // inlined, and LLVM inlines it into one without them all the same and then has no such instruction. (0 of any other function.)
-static u32 header_function_features(Sema* s, u32 fn) {
+static u64 header_function_features(Sema* s, u32 fn) {
     const Decl& d = s->p->decls.data[fn];
     if (d.name == 0 || d.name >= kNameSpecial || ident_text(s, d.name).data[0] != '_') return 0;
     const DeclSyntax* sx = syntax_or_null(s, fn);
@@ -1183,12 +1185,12 @@ static u32 header_function_features(Sema* s, u32 fn) {
         if (!str_eq(word, str_lit("__target__")) && !str_eq(word, str_lit("target"))) continue;
         Temp temp = temp_begin(&s->scratch);
         const Str spelled = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok + 2));
-        u32 features = 0;
+        u64 features = 0;
         // (Between the quotes, separated by commas.)
         for (u64 start = 1, i = 1; i < spelled.len; ++i) {
             if (i + 1 != spelled.len && spelled.data[i] != ',') continue;
             for (u32 k = 0; k < kFeatureCount; ++k) {
-                if (str_eq(Str{spelled.data + start, i - start}, str_from_cstr(kFeatureNames[k]))) features |= 1u << k;
+                if (str_eq(Str{spelled.data + start, i - start}, str_from_cstr(kFeatureNames[k]))) features |= 1ull << k;
             }
             start = i + 1;
         }
@@ -1214,11 +1216,11 @@ static bool wide_vector(Scalar sc) { return sc.kind == kVector && sc.lanes * sc.
 // write anywhere with MSVC. `wide`: it takes or gives vectors of 32 bytes or more. The sets of such a call are the whole function's, as those
 // vectors are passed in registers that only a function with the sets has; so are those LLVM uses only where it is told to, "sha". A function
 // that asks the processor first, "if (has_avx) _mm256_zeroupper();", would use AVX before it has asked: true where the call is to stay a call.
-static bool needs_features(Emit* e, u32 needed, bool wide) {
+static bool needs_features(Emit* e, u64 needed, bool wide) {
     if (needed == 0) return false;
     if (wide || (needed & kFeaturesUsedAnywhere) == 0) {
         // (FMA, BMI, LZCNT: LLVM has other instructions for these calls.)
-        e->features |= wide ? needed : needed & ~(1u << 6 | 1u << 7 | 1u << 9);
+        e->features |= wide ? needed : needed & ~u64{1u << 6 | 1u << 7 | 1u << 9};
         return false;
     }
     return e->features_at != 0 && (needed & kFeaturesUsedAnywhere & ~e->features) != 0;
@@ -14544,6 +14546,71 @@ static Val x86_masked(Emit* e, const X86Builtin& row, const Str* texts, const ch
     return v;
 }
 
+// The instruction sets of AVX-512, GFNI and VNNI that a call of `row` needs (kX86Builtins has the others'). `wide`: it has a vector of 32 bytes or more.
+static u64 builtin_features(const X86Builtin& row, bool* wide) {
+    u32 bytes = 16;
+    bool small_lanes = false;
+    for (u32 i = 0; i <= row.arg_count; ++i) {
+        const X86Type type = i == row.arg_count ? row.result : row.args[i];
+        if (type >= X86Type::B64) {
+            bytes = 64;
+        } else if (bytes == 16 && (type == X86Type::B32 || type == X86Type::W16 || type == X86Type::D8 || type == X86Type::Q4 || type == X86Type::F8 || type == X86Type::P4)) {
+            bytes = 32;
+        }
+        small_lanes = small_lanes || type == X86Type::B64 || type == X86Type::W32;
+    }
+    *wide = bytes != 16;
+    enum : u64 { kF = 1ull << kFeatureWide, kBw = 1ull << (kFeatureWide + 1), kVl = 1ull << (kFeatureWide + 3), kVbmi2 = 1ull << (kFeatureWide + 6), kVnni = 1ull << (kFeatureWide + 7) };
+    u64 needed = 0;
+    if (bytes == 64) needed = kF | (small_lanes ? u64{kBw} : 0) | (small_lanes && row.how == kX86Compress ? u64{kVbmi2} : 0);
+    if (std::strncmp(row.name, "vgf2p8", 6) == 0) return needed | kFeatureGfni | (bytes == 32 ? u64{kFeatureAvx} : 0);
+    if (std::strncmp(row.name, "vpdp", 4) == 0) return needed | kVnni | (bytes != 64 ? u64{kVl} : 0);
+    if (std::strncmp(row.name, "fixupimm", 8) == 0) return needed | kF | (bytes != 64 ? u64{kVl} : 0);
+    return needed;
+}
+
+// The name of a function of the module that is `row`'s instruction alone, for the sets `needed`, with those operands that must be constants in it.
+// A program may use any instruction in any function with MSVC, and ask the processor before it does: LLVM would use the sets everywhere in a
+// function that has them, before it has asked.
+static Str single_builtin(Emit* e, const X86Builtin& row, u64 needed, const Str* texts, const char* const* operand_types, const char* result) {
+    u64 at = arena_pos(e->scratch);
+    putf(e->scratch, "x86.%s", row.name);
+    for (u32 i = 0; i < row.arg_count; ++i) {
+        if (row.immediates & (1u << i)) putf(e->scratch, ".%.*s", S(texts[i]));
+    }
+    const Str name = {reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+    at = arena_pos(e->scratch);
+    putf(e->scratch, "define internal %s @\"%.*s\"(", result, S(name));
+    const u64 name_end = arena_pos(e->scratch) - at;
+    bool first = true;
+    for (u32 i = 0; i < row.arg_count; ++i) {
+        if (row.immediates & (1u << i)) continue;
+        putf(e->scratch, "%s%s %%a%u", first ? "" : ", ", operand_types[i], i);
+        first = false;
+    }
+    putf(e->scratch, ") noinline \"target-features\"=\"%s", kBuildFeatures);
+    for (u32 i = 0; i < kFeatureCount; ++i) {
+        if (needed & (1ull << i)) putf(e->scratch, ",+%s", kFeatureNames[i]);
+    }
+    putf(e->scratch, "\" {\nL0:\n  %%r = call %s @llvm.%s(", result, row.intrinsic);
+    for (u32 i = 0; i < row.arg_count; ++i) {
+        putf(e->scratch, "%s%s ", i != 0 ? ", " : "", operand_types[i]);
+        if (row.immediates & (1u << i)) {
+            put(e->scratch, texts[i]);
+        } else {
+            putf(e->scratch, "%%a%u", i);
+        }
+    }
+    putf(e->scratch, ")\n  ret %s %%r\n}\n\n", result);
+    const Str text = {reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+    for (u32 i = 0; i < e->m->single_builtins.count; ++i) {
+        const Str have = e->m->single_builtins.data[i];
+        if (have.len >= name_end && std::memcmp(have.data, text.data, name_end) == 0) return name;
+    }
+    e->m->single_builtins.push(push_str(e->m->scratch, text));
+    return name;
+}
+
 // A call of an x86 builtin that is one call of an intrinsic: each argument as the intrinsic's
 // operand, and a constant one written into the call.
 static Val x86_call(Emit* e, const X86Builtin& row, const u32* args, u32 argc, Val v) {
@@ -14609,6 +14676,9 @@ static Val x86_call(Emit* e, const X86Builtin& row, const u32* args, u32 argc, V
     u32 count = 0;
     for (u32 i = 0; i < argc; ++i) operand_types[count++] = types[static_cast<u32>(row.args[i])];
     e->features |= row.features;
+    bool wide = false;
+    const u64 needed = builtin_features(row, &wide);
+    const bool alone = needs_features(e, needed, wide) && row.how == kX86Call;
     ensure_block(e);
     if (row.how == kX86Store) {
         putf(e->out, "  store %s %.*s, ptr %.*s, align 1\n", operand_types[1], S(texts[1]), S(texts[0]));
@@ -14642,6 +14712,19 @@ static Val x86_call(Emit* e, const X86Builtin& row, const u32* args, u32 argc, V
     for (u32 i = 0; i < passed; ++i) used += std::snprintf(declaration + used, 256 - used, "%s%s", i != 0 ? ", " : "", operand_types[i]);
     std::snprintf(declaration + used, 256 - used, ")");
     use_intrinsic(e, declaration);
+    if (alone) {
+        const Str name = single_builtin(e, row, needed, texts, operand_types, result);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call %s @\"%.*s\"(", S(v.text), result, S(name));
+        bool first = true;
+        for (u32 i = 0; i < argc; ++i) {
+            if (row.immediates & (1u << i)) continue;
+            putf(e->out, "%s%s %.*s", first ? "" : ", ", operand_types[i], S(texts[i]));
+            first = false;
+        }
+        put(e->out, str_lit(") noinline\n"));
+        return v;
+    }
     Str made = {};
     if (row.how != kX86Step && row.result == X86Type::Void) {
         putf(e->out, "  call void @llvm.%s(", row.intrinsic);
@@ -33545,7 +33628,7 @@ static void put_needed_features(Emit* e) {
     u64 mark = arena_pos(e->scratch);
     putf(e->scratch, " \"target-features\"=\"%s", kBuildFeatures);
     for (u32 i = 0; i < kFeatureCount; ++i) {
-        if (e->features & (1u << i)) putf(e->scratch, ",+%s", kFeatureNames[i]);
+        if (e->features & (1ull << i)) putf(e->scratch, ",+%s", kFeatureNames[i]);
     }
     put(e->scratch, str_lit("\""));
     u64 len = arena_pos(e->scratch) - mark;
@@ -42419,7 +42502,7 @@ UC_ASSERT_PLAIN_DATA(LookMark);
 static LookMark look_mark(const Module* m, const IrStats* stats) {
     LookMark mark = {};
     mark.held = arena_pos(m->out) + m->used.count + m->wanted.count + m->strings.count + m->tables.count + m->deleters.count + m->thunks.count + m->specials.count +
-                m->intrinsics.count + m->lambdas.count + m->static_keys.count + m->static_end_names.count + m->deferred.count + m->anonymous_unions.count +
+                m->intrinsics.count + m->single_builtins.count + m->lambdas.count + m->static_keys.count + m->static_end_names.count + m->deferred.count + m->anonymous_unions.count +
                 m->failed_globals.count + m->global_inits + m->attribute_ctors.count + m->attribute_dtors.count + m->thread_init_names.count +
                 m->instantiated_names.count + stats->functions;
     mark.layouts = m->s->layouts.count;
@@ -42971,6 +43054,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->string_index.init(scratch, 64);
     m->tables.init(scratch, 64);
     m->intrinsics.init(scratch, 16);
+    m->single_builtins.init(scratch, 4);
     m->lambdas.init(scratch, 16);
     m->lambda_order.init(scratch, 16);
     m->static_keys.init(scratch, 16);
@@ -43462,6 +43546,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         declare_once(out, m, str_lit("dso_local void @__dyn_tls_on_demand_init()"));
     }
     for (u32 i = 0; i < m->intrinsics.count; ++i) declare_once(out, m, m->intrinsics.data[i]);
+    for (u32 i = 0; i < m->single_builtins.count; ++i) put(out, m->single_builtins.data[i]);
     if (m->uses_delete) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAX_K@Z\"(ptr, i64)"));
     if (m->uses_new_aligned) declare_once(out, m, str_lit("dso_local noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64, i64)"));
     if (m->uses_delete_aligned) declare_once(out, m, str_lit("dso_local void @\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr, i64, i64)"));

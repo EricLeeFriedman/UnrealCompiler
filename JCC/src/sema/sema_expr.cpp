@@ -18,6 +18,9 @@
 
 namespace uc {
 
+// The longest text of one type in a function's signature: a type made of an expression's templates has thousands of characters.
+constexpr u32 kTypeTextCap = 1 << 14;
+
 Str lambda_function_name(Typer* t, const Node& n, Arena* arena);
 Str function_name_of(Typer* t, const Node& n, Arena* arena);
 static bool at_top_level(const Typer* t, u32 tok);
@@ -32006,7 +32009,7 @@ static Str initializer_lambda_name(Typer* t, Arena* arena) {
             if (!ok) break;
             const Type ct = canonical_type(s, type);
             if (ct.kind == TypeKind::Array) type = type_pointer(s, ct.a);  // (as the parameter is adjusted)
-            char printed[512];  // plain-data-ok: filled up to `len`
+            char printed[kTypeTextCap];  // plain-data-ok: filled up to `len`
             u32 len = sema_print_type_cxx(s, type, printed, sizeof(printed));
             ok = len != 0 && len < sizeof(printed);
             if (count != 0) put(str_lit(", "));
@@ -32088,12 +32091,12 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena) {
             const Type c = canonical_type(s, type);
             if (c.kind == TypeKind::Array) type = type_pointer(s, c.a);  // (as the parameter is adjusted)
             if (i != 0) put_text(str_lit(", "));
-            char raw[512] = {};
+            char raw[kTypeTextCap] = {};
             u32 raw_len = sema_print_type_to(s, type, raw, sizeof(raw));
             if (raw_len == 0 || raw_len >= sizeof(raw)) return false;
             // (C's spelling "_Bool", where a name has C++'s.)
             Str printed = Str{raw, raw_len};
-            char text[512] = {};
+            char text[kTypeTextCap] = {};
             u64 len = 0;
             for (u64 k = 0; k < printed.len && len < sizeof(text); ++k) {
                 bool word_start = k == 0 || !(printed.data[k - 1] == '_' || (printed.data[k - 1] >= 'a' && printed.data[k - 1] <= 'z') || (printed.data[k - 1] >= 'A' && printed.data[k - 1] <= 'Z') ||
@@ -32174,7 +32177,7 @@ static bool put_local_type(Sema* s, QualType t, bool named, bool tagged, Arena* 
         const u64 from = arena->pos;
         return cl_type_text(s, t, arena).len != 0 && arena->pos != from;
     }
-    char printed[512];  // plain-data-ok: filled up to `len`
+    char printed[kTypeTextCap];  // plain-data-ok: filled up to `len`
     const u32 len = (named ? sema_print_converted_to : sema_print_type_cxx)(s, t, printed, sizeof(printed));
     if (len == 0 || len >= sizeof(printed)) return false;
     for (u32 c = 0; c < len; ++c) {
@@ -32487,7 +32490,7 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
     auto put = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
     bool ok = true;
     auto put_type = [&](QualType t, bool named = false) {
-        char printed[512];  // plain-data-ok: filled up to `len`
+        char printed[kTypeTextCap];  // plain-data-ok: filled up to `len`
         u32 len = is_unresolved(s, t) && !(deduced && t == ft.a) ? 0 : (named ? sema_print_converted_to : sema_print_type_cxx)(s, t, printed, sizeof(printed));
         bool good = len != 0 && len < sizeof(printed);
         for (u32 c = 0; c < len && good; ++c) good = printed[c] != '?' && printed[c] != '`';
@@ -32712,7 +32715,7 @@ static Str written_pretty_function_text(Sema* s, u32 fn, u32 inst, bool signatur
         first_printed = false;
         put(ident_text(s, p->decls.data[params[i]].name));
         put(str_lit(" = "));
-        char printed[512];  // plain-data-ok: filled up to `len`
+        char printed[kTypeTextCap];  // plain-data-ok: filled up to `len`
         u32 len = sema_print_type_cxx(s, canonical(s, s->targs.data[in.first_bind + i].type), printed, sizeof(printed));
         bool ok = len != 0 && len < sizeof(printed);
         for (u32 c = 0; c < len && ok; ++c) ok = printed[c] != '?' && printed[c] != '`';
@@ -32787,7 +32790,7 @@ static bool put_instance_params(Sema* s, const u32* chain, u32 depth, Arena* are
             any = true;
             put(ident_text(s, pd.name));
             put(str_lit(" = "));
-            char printed[512];  // plain-data-ok: filled up to `len`
+            char printed[kTypeTextCap];  // plain-data-ok: filled up to `len`
             TArg arg = s->targs.data[first_arg + i];
             // (A type is written as it is, not as the argument was: "V = A<2U>" for "k<A<2u>>()".)
             if (arg.kind == ArgKind::Type) arg.type = canonical(s, arg.type);
@@ -32797,7 +32800,7 @@ static bool put_instance_params(Sema* s, const u32* chain, u32 depth, Arena* are
                 if (own != 0 && !is_unresolved(s, own)) arg.type = own;
             }
             const u32 len = sema_print_template_argument_cxx(s, arg, !of_class || deduced_value_param(s, params[i]), printed, sizeof(printed));
-            ok = len != 0 && len < 512;
+            ok = len != 0 && len < kTypeTextCap;
             for (u32 k = 0; k < len && ok; ++k) ok = printed[k] != '?' && printed[k] != '`';
             if (ok) put(Str{printed, len});
         }
@@ -32820,9 +32823,9 @@ Str implicit_constructor_text(Sema* s, u32 cls, u32 inst, Arena* arena) {
         const u32 name = p->decls.data[cls].name;
         if (name == 0 || name >= kNameSpecial) return Str{};
         const u64 from = arena->pos;
-        char printed[512];  // plain-data-ok: filled up to `len`
+        char printed[kTypeTextCap];  // plain-data-ok: filled up to `len`
         const u32 len = sema_print_type_cxx(s, type_record(s, tag_key(s, cls), inst), printed, sizeof(printed));
-        bool good = len != 0 && len < 512;
+        bool good = len != 0 && len < kTypeTextCap;
         for (u32 k = 0; k < len && good; ++k) good = printed[k] != '?' && printed[k] != '`';
         if (!good) return Str{};
         auto add = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
@@ -32906,13 +32909,13 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature
     auto put = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
     bool ok = true;
     auto put_printed = [&](const char* printed, u32 len) {
-        bool good = len != 0 && len < 512;
+        bool good = len != 0 && len < kTypeTextCap;
         for (u32 c = 0; c < len && good; ++c) good = printed[c] != '?' && printed[c] != '`';
         if (good) put(Str{printed, len});
         ok = ok && good;
     };
     auto put_type = [&](QualType t, bool named = false) {
-        char printed[512];  // plain-data-ok: filled up to `len`
+        char printed[kTypeTextCap];  // plain-data-ok: filled up to `len`
         put_printed(printed, (named ? sema_print_converted_to : sema_print_type_cxx)(s, t, printed, sizeof(printed)));
     };
     // (In a member or a friend of a class template, the class's name alone, "S &", is written with its parameters, "S<T, N> &".)
@@ -33260,7 +33263,7 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
     auto put = [&](Str text) { std::memcpy(arena_push(arena, text.len, 1), text.data, text.len); };
     bool ok = true;
     auto put_type = [&](QualType type) {
-        char printed[512];  // plain-data-ok: filled up to `len`
+        char printed[kTypeTextCap];  // plain-data-ok: filled up to `len`
         const u32 len = type == 0 || is_unresolved(s, type) ? 0 : sema_print_type_cxx(s, type, printed, sizeof(printed));
         bool good = len != 0 && len < sizeof(printed);
         for (u32 c = 0; c < len && good; ++c) good = printed[c] != '?' && printed[c] != '`';
@@ -33422,7 +33425,7 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
             }
             // (One naming the class template's parameters or the lambda's own is written with their names, "T (&)[N]".)
             if (written != 0 && (class_count != 0 || (own_count != 0 && inst == 0) || !is_unresolved(s, written))) {
-                char printed[512];  // plain-data-ok: filled up to `len`
+                char printed[kTypeTextCap];  // plain-data-ok: filled up to `len`
                 const u32 len = sema_print_type_cxx(s, written, printed, sizeof(printed));
                 bool good = len != 0 && len < sizeof(printed);
                 for (u32 k = 0; k < len && good; ++k) good = printed[k] != '?' && printed[k] != '`';
@@ -33470,7 +33473,7 @@ Str lambda_pretty_function_text(Typer* t, Arena* arena, bool signature) {
         any = true;
         put(ident_text(s, param.name));
         put(str_lit(" = "));
-        char printed[512];  // plain-data-ok: filled up to `len`
+        char printed[kTypeTextCap];  // plain-data-ok: filled up to `len`
         const u32 len = sema_print_template_argument_cxx(s, arg, true, printed, sizeof(printed));
         ok = len != 0 && len < sizeof(printed);
         for (u32 k = 0; k < len && ok; ++k) ok = printed[k] != '?' && printed[k] != '`';

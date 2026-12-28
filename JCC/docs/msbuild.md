@@ -48,7 +48,8 @@ Given as MSBuild properties, `/p:JccLinker=lld`:
   The linker writes the same `.pdb`.
 - **`-msse4.2`.** MSVC compiles the intrinsics of any instruction set in any source. Clang, and we, need to be told. A
   program that must run on a processor without SSE4.2 needs its own flag instead. A source that uses AVX intrinsics
-  needs `/arch:AVX` or `/arch:AVX2`, as clang-cl asks for too. (`_udiv128`, `_div128`, `_mm_monitorx` and `_mm_mwaitx`,
+  needs `/arch:AVX` or `/arch:AVX2`, as clang-cl asks for too. (GFNI's and VNNI's on 16 bytes need no flag: each is
+  called as a function of its own, so that a program that asks the processor first runs on one without them.) (`_udiv128`, `_div128`, `_mm_monitorx` and `_mm_mwaitx`,
   which clang-cl does not have or has for some processors only, need no flag. Nor do the members of MSVC's vectors, `x.m128i_u64[1]`,
   which clang-cl does not have.)
 
@@ -60,6 +61,9 @@ Given as MSBuild properties, `/p:JccLinker=lld`:
   `%LOCALAPPDATA%\JCC\frontend.log` has a line for each compile that says whose it was, and why.
 - MSVC's newest headers can ask for a newer clang than ours says it is ("STL1000: Unexpected compiler version"). Pin
   the toolset of an earlier one that is installed, for example `/p:VCToolsVersion=14.50.35717`.
+- Libraries that come ready-made can be of a newer toolset than the one pinned, and ask for functions that only its
+  runtime library has ("unresolved external symbol __std_min_element_4i"). Put the newer toolset's `lib\x64` first in
+  `LibraryPath` of the project that links, in a file given as `/p:ForceImportBeforeCppTargets=<file>`.
 - A project that switches C++ exceptions off and uses `try` all the same does not compile: MSVC only warns of it (C4530),
   clang and we stop. Give it `/EHsc` (*C/C++ > Code Generation > Enable C++ Exceptions*).
 - MSBuild still decides what is out of date and in what order projects build. [`jcc-build`](build-scheduler.md) has no

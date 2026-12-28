@@ -578,7 +578,7 @@ TEST(ir_has_the_processors_functions_for_fields_fixes_and_dot_products) {
     CHECK(analyse(&f, "typedef char b16 __attribute__((__vector_size__(16)));\ntypedef int d4 __attribute__((__vector_size__(16)));\n"
                       "typedef int d16 __attribute__((__vector_size__(64)));\ntypedef float f4 __attribute__((__vector_size__(16)));\n"
                       "b16 field(b16 a, b16 b) { return __builtin_ia32_vgf2p8affineqb_v16qi(a, __builtin_ia32_vgf2p8mulb_v16qi(a, b), 7); }\n"
-                      "d4 dot(d4 a, d4 b, d4 c) { return __builtin_ia32_vpdpbusd128(a, b, c); }\n"
+                      "d4 dot(d4 a, d4 b, d4 c) { return __builtin_ia32_vpdpbusd128(a, __builtin_ia32_vpdpbusd128(c, b, a), c); }\n"
                       "d16 dots(d16 a, d16 b, d16 c) { return __builtin_ia32_vpdpwssds512(a, b, c); }\n"
                       "f4 fix(f4 a, f4 b, d4 c, unsigned char k) { return __builtin_ia32_fixupimmps128_mask(a, b, c, 5, k); }\n"));
     arena_reset(&f.out_arena);
@@ -588,6 +588,12 @@ TEST(ir_has_the_processors_functions_for_fields_fixes_and_dot_products) {
     const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
     CHECK(std::strstr(text, "not generated") == nullptr);
     CHECK(std::strstr(text, "@llvm.x86.vgf2p8affineqb.128(<16 x i8>") != nullptr);
+    // (One of 16 bytes is a function of its own, with the set: a program may ask the processor first in the function that uses it. One of 64
+    // bytes gives the function its sets.)
+    CHECK(std::strstr(text, "define internal <16 x i8> @\"x86.vgf2p8affineqb_v16qi.7\"(<16 x i8> %a0, <16 x i8> %a1) noinline \"target-features\"=") != nullptr);
+    CHECK(std::strstr(text, "call <4 x i32> @\"x86.vpdpbusd128\"(<4 x i32>") != nullptr);
+    const char* dots = std::strstr(text, "@\"?dots@@");
+    CHECK(dots != nullptr && std::strstr(dots, ",+avx512f,+avx512vnni\" {") != nullptr && std::strstr(dots, ",+avx512f,+avx512vnni\" {") < std::strchr(dots, '\n'));
     CHECK(std::strstr(text, "@llvm.x86.vgf2p8mulb.128(<16 x i8>") != nullptr);
     CHECK(std::strstr(text, "@llvm.x86.avx512.vpdpbusd.128(<4 x i32>") != nullptr);
     CHECK(std::strstr(text, "@llvm.x86.avx512.vpdpwssds.512(<16 x i32>") != nullptr);

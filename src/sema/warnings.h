@@ -143,10 +143,11 @@ enum : u64 {
     kMoreUserLiteral = u64{1} << 37,             // "operator""s" without "_"
     kMoreSpecializationStorage = u64{1} << 38,   // "template <> static void f<int>()"
     kMoreWritableStrings = u64{1} << 39,         // "char* p = \"x\";"
+    kMoreMainReturnType = u64{1} << 40,          // C's "void main(void)"
 
     kMoreClangDefault = kMoreParenthesesEquality | kMoreOverloadedShiftParentheses | kMoreReorderInitList | kMorePointerBool | kMoreUndefinedBool | kMoreConstantConversion | kMoreLiteralConversion |
                         kMoreConstantLogicalOperand | kMoreExceptions | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreUnknownAttributes | kMorePureCall | kMoreNullDereference |
-                        kMoreUnsequenced | kMoreXorAsPower | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreAbsoluteValue | kMoreVexingParse | kMoreDefaultedDeleted | kMoreExtraQualification | kMoreMissingDeclarations | kMoreDeprecatedVolatile | kMoreBitwiseForLogical | kMoreUnqualifiedFriend | kMoreExportedDeclaration | kMoreConstantToFloat | kMoreInlineReopened | kMoreExternInitializer | kMoreMain | kMoreUnevaluated | kMoreUserLiteral | kMoreSpecializationStorage | kMoreWritableStrings,
+                        kMoreUnsequenced | kMoreXorAsPower | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreAbsoluteValue | kMoreVexingParse | kMoreDefaultedDeleted | kMoreExtraQualification | kMoreMissingDeclarations | kMoreDeprecatedVolatile | kMoreBitwiseForLogical | kMoreUnqualifiedFriend | kMoreExportedDeclaration | kMoreConstantToFloat | kMoreInlineReopened | kMoreExternInitializer | kMoreMain | kMoreUnevaluated | kMoreUserLiteral | kMoreSpecializationStorage | kMoreWritableStrings | kMoreMainReturnType,
     kMoreAll = kMoreClangDefault | kMoreMismatchedTags | kMoreLogicalOpParentheses | kMoreForLoopAnalysis | kMoreMissingBraces,  // (-Wall)
     kMoreExtra = kMoreAll | kMoreMissingFieldInitializers,
 };
@@ -174,7 +175,7 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
         {"extra-qualification", kMoreExtraQualification}, {"microsoft-extra-qualification", kMoreExtraQualification}, {"missing-declarations", kMoreMissingDeclarations}, {"deprecated-volatile", kMoreDeprecatedVolatile},
         {"bitwise-instead-of-logical", kMoreBitwiseForLogical}, {"microsoft-unqualified-friend", kMoreUnqualifiedFriend}, {"dllexport-explicit-instantiation-decl", kMoreExportedDeclaration},
         {"implicit-const-int-float-conversion", kMoreConstantToFloat},
-        {"inline-namespace-reopened-noninline", kMoreInlineReopened}, {"extern-initializer", kMoreExternInitializer}, {"main", kMoreMain}, {"unevaluated-expression", kMoreUnevaluated},
+        {"inline-namespace-reopened-noninline", kMoreInlineReopened}, {"extern-initializer", kMoreExternInitializer}, {"main", kMoreMain}, {"main-return-type", kMoreMainReturnType}, {"unevaluated-expression", kMoreUnevaluated},
         {"user-defined-literals", kMoreUserLiteral}, {"explicit-specialization-storage-class", kMoreSpecializationStorage},
         {"writable-strings", kMoreWritableStrings}, {"c++11-compat-deprecated-writable-strings", kMoreWritableStrings},
     };

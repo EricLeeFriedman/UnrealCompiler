@@ -4,7 +4,7 @@
     python tools/bench/pgo.py --build-dir build/shipping-pgo [--compiler clang-cl] [--jobs train-jobs.txt]
         [--windows-root R] [--build-arg=ARG ...]
 
-This is how the published package is built (.github/workflows/ci.yml). On Windows, tools/bench/pgo-clang-cl.bat and
+This is how the published package is built (.github/workflows/package.yml). On Windows, tools/bench/pgo-clang-cl.bat and
 pgo-msvc.bat run it in a Visual Studio x64 environment.
 
 1. Builds jcc-frontend and jcc-backend with link-time optimization and --pgo generate: instrumented.

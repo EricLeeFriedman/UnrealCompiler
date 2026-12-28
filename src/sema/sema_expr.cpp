@@ -283,6 +283,7 @@ static bool several_functions(Sema* s, u32 fn) {
     return false;
 }
 
+static void deleted_comparison(Typer* t, u32 fn, u32 inst, bool given);
 void judge_chosen(Typer* t, u32 fn) {
     if (!t->judging || fn == 0) return;
     const DeclSyntax* sx = syntax_or_null(t->s, fn);
@@ -380,7 +381,7 @@ static bool takes_the_undefined_by_value(Sema* s, const OverloadResult& r) {
 
 // (`operands`: of an operator or a call of an object, what it is applied to. Its function, a member of one of their classes, may be
 // reached only through a base that the code may not use.)
-void judge_result(Typer* t, const OverloadResult& r, const Expr* operands = nullptr, u32 count = 0) {
+static void judge_function(Typer* t, const OverloadResult& r, const Expr* operands, u32 count) {
     judge_chosen(t, r.decl);
     if (t->judging && r.implicit == kImplicitNone && !t->invalid && count != 0) {
         const u32 at = r.reversed && count == 2 ? 1 : 0;
@@ -395,6 +396,20 @@ void judge_result(Typer* t, const OverloadResult& r, const Expr* operands = null
     }
     if (t->judging && takes_the_undefined_by_value(t->s, r)) t->invalid = true;
     if (t->judging && (r.deleted_arg || argument_hidden(t, r))) t->invalid = true;
+}
+
+void judge_result(Typer* t, const OverloadResult& r, const Expr* operands = nullptr, u32 count = 0) {
+    judge_function(t, r, operands, count);
+    if (count == 2) deleted_comparison(t, r.decl, r.inst, r.given);
+}
+
+// A comparison declared "= default" that was chosen and is deleted, as nothing compares a part of the class (`given`: the operator== that the
+// operator<=> `fn` gives it): not valid.
+static void deleted_comparison(Typer* t, u32 fn, u32 inst, bool given) {
+    if (fn == 0 || t->invalid || (!t->judging && !typed_for_code(t))) return;
+    if (comparison_deleted(t->s, fn, inst, given) != Answer::Yes) return;
+    if (t->judging) t->invalid = true;
+    else t->deleted_operator = true;
 }
 
 // Whether `other`, a function with a body, is a definition of `fn`: its type in `inst` is
@@ -14293,6 +14308,7 @@ static bool function_beats_builtin(Sema* s, const OverloadResult& r, const Expr*
 // "a != b" by an "operator==" whose result is no bool: it cannot be turned round ([over.match.oper]/9).
 static void report_rewritten_not_bool(Typer* t, const OverloadResult& r) {
     Sema* s = t->s;
+    if (r.given) return;
     if (t->judging && r.value.type != 0 && !is_unresolved(s, r.value.type)) {
         // (Where it is judged whether the expression is well-formed, it is not then, an integer's either: clang's warning is for code alone.)
         const Type rt = canonical_type(s, r.value.type);
@@ -14315,7 +14331,7 @@ static void report_rewritten_not_bool(Typer* t, const OverloadResult& r) {
 
 // The defaulted operator<=> that the class `type`, or else a base, declares, which gives it an operator== where it declares none ([class.compare.default]/4);
 // 0 if there is none. *inst: the class's instance, *self: the class.
-static u32 own_given_equality(Sema* s, QualType type, u32* inst, QualType* self, u32 depth) {
+static u32 own_given_equality(Sema* s, QualType type, u32* inst, QualType* self, u32 depth, bool friends_only) {
     const Parser* p = s->p;
     const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     u32 def = 0;
@@ -14323,18 +14339,19 @@ static u32 own_given_equality(Sema* s, QualType type, u32* inst, QualType* self,
     if (depth > 16 || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, inst, &why) || def == 0) return 0;
     *self = canonical(s, type) & ~kQualMask;
     const u64 scope = u64{p->decls.data[def].own_scope} << 32;
-    if (p->names.find(scope | (kNameOperatorTok + static_cast<u32>(Tok::EqualEqual))) != nullptr) return 0;
-    const u32* three = p->names.find(scope | (kNameOperatorTok + static_cast<u32>(Tok::Spaceship)));
+    // (An operator== of its own hides the members its bases are given, not the friends.)
+    const bool declares = declares_equality(s, def);
+    const bool as_friends = friends_only || p->names.find(scope | (kNameOperatorTok + static_cast<u32>(Tok::EqualEqual))) != nullptr;
+    const u32* three = as_friends || declares ? nullptr : p->names.find(scope | (kNameOperatorTok + static_cast<u32>(Tok::Spaceship)));
     for (u32 x = three != nullptr ? *three : 0; x != 0; x = p->decls.data[x].prev_named) {
         const DeclSyntax* sx = (u64{p->decls.data[x].scope} << 32) == scope ? syntax_or_null(s, x) : nullptr;
         if (sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted) && !has_trailing_requires(s, x)) return x;
     }
     // (One that is a friend, whose operator== is a friend too.)
     u32 given = 0;
-    for (u32 x = p->decls.data[def].first_child; x != 0; x = p->decls.data[x].next) {
+    for (u32 x = declares ? 0 : p->decls.data[def].first_child; x != 0; x = p->decls.data[x].next) {
         const Decl& d = p->decls.data[x];
         if (!(d.flags & kDeclFriend) || d.kind != DeclKind::Function) continue;
-        if (d.name == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual)) return 0;
         const DeclSyntax* sx = d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship) ? syntax_or_null(s, x) : nullptr;
         if (sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted) && !has_trailing_requires(s, x)) given = x;
     }
@@ -14344,7 +14361,7 @@ static u32 own_given_equality(Sema* s, QualType type, u32* inst, QualType* self,
     u32 count = 0;
     for (u32 i = 0; class_bases(s, def, env, &bases, &count, &why) && i < count; ++i) {  // (read again: asking may move the list)
         if (bases[i].decl == 0) continue;
-        given = own_given_equality(s, type_record(s, bases[i].decl, bases[i].inst), inst, self, depth + 1);
+        given = own_given_equality(s, type_record(s, bases[i].decl, bases[i].inst), inst, self, depth + 1, as_friends);
         if (given != 0) return given;
     }
     return 0;
@@ -14589,6 +14606,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     if (r.kind == Overload::None && any_class && (op == Tok::EqualEqual || op == Tok::ExclaimEqual)) {
         // A class whose operator<=> is defaulted is given an operator== of its own, defaulted
         // too ([class.compare.default]): "a == b" and "a != b" by that one.
+        // (Those of the operands' own classes and their bases are candidates already, see add_given_equality.)
         OverloadResult three = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), operands, count, true);
         if (three.kind == Overload::Unknown) {
             // (Not decided, "auto operator<=>(const S&) const = default;" whose result is not known here.)
@@ -14596,36 +14614,12 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             return unknown();
         }
         // (None beside an operator== that the class declares, one that does not take these operands, [class.compare.default]/4.)
-        const bool gives = three.kind == Overload::Chosen && three.decl != 0 && !declares_equality(s, s->p->scopes.data[s->p->decls.data[three.decl].scope].owner);
+        const bool gives = three.kind == Overload::Chosen && three.decl != 0 && (s->p->decls.data[three.decl].flags & kDeclFriend) && !declares_equality(s, class_around(s, three.decl));
         const DeclSyntax* tx = gives ? syntax_or_null(s, three.decl) : nullptr;
-        // (An operator<=> of the class's own, or its base's, that takes the other operand better, "operator<=>(int)" beside the defaulted one, gives no
-        // operator==: the one the defaulted gives takes an object made of that operand.)
-        for (u32 i = 0; i < count && count == 2 && (tx == nullptr || !(tx->extra & kSyntaxDefaulted)); ++i) {
-            u32 given_inst = 0;
-            QualType self = 0;
-            const u32 given = own_given_equality(s, operands[i].type, &given_inst, &self, 0);
-            if (given == 0 || expr_converts(s, operands[1 - i], type_reference(s, self | kQualConst, false)) != 1) continue;
-            three = {};
-            three.kind = Overload::Chosen;
-            three.decl = given;
-            three.inst = given_inst;
-            three.reversed = i == 1;
-            tx = syntax_or_null(s, given);
-        }
-        // (An operator<=> that the class writes itself hides a base's, but not the operator== that base is given.)
-        for (u32 i = 0; i < count && (tx == nullptr || !(tx->extra & kSyntaxDefaulted)); ++i) {
-            const QualType base = base_given_equality(s, operands[i].type, 0);
-            if (base == 0) continue;
-            Expr parts[2] = {operands[0], operands[1]};
-            parts[i].type = base | qt_quals(canonical(s, operands[i].type));
-            const OverloadResult of_base = resolve_operator(s, t->function, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), parts, count, true);
-            if (of_base.kind != Overload::Chosen || of_base.decl == 0) continue;
-            three = of_base;
-            tx = syntax_or_null(s, three.decl);
-        }
         // (Its operands either way round, "b == a" of a b that converts to a's class.)
         if (tx != nullptr && (tx->extra & kSyntaxDefaulted) && !(tx->extra & kSyntaxDeleted)) {
-            judge_result(t, three, operands, count);
+            judge_function(t, three, operands, count);
+            deleted_comparison(t, three.decl, three.inst, true);
             note_operator(t, three.decl, three.inst, kWhyNone, three.reversed);
             return prvalue(type_builtin(s, Builtin::Bool));
         }
@@ -14696,6 +14690,10 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                 const bool beaten = possible != 0 && any_class && other.kind == Overload::Chosen && better && !worse && builtin.type != 0 &&
                                     operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.built_in;
                 if (beaten) return builtin;
+                // (As good by those: by the rest of what tells two conversions apart, a nearer base.)
+                if (other.kind == Overload::Chosen && any_class && !better && !worse) {
+                    better = operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.rewritten && best.decl == other.decl;
+                }
                 if (other.kind == Overload::Chosen && better && !worse) {
                     judge_result(t, other, operands, count);
                     want_body(s, other.decl, other.inst);
@@ -14817,6 +14815,14 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
 
 }  // namespace
 
+// The class that function `fn` is written in, as a member or a friend; 0 if in none.
+u32 class_around(const Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    u32 at = p->decls.data[fn].parent;
+    while (at != 0 && p->decls.data[at].kind != DeclKind::Class) at = p->decls.data[at].parent;
+    return at;
+}
+
 // Whether the class definition `def` declares an operator==, as a member or a friend: a defaulted operator<=> gives it none then.
 bool declares_equality(Sema* s, u32 def) {
     const Parser* p = s->p;
@@ -14841,7 +14847,7 @@ QualType base_given_equality(Sema* s, QualType type, u32 depth) {
     if (depth > 16 || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why) || def == 0) return 0;
     const u64 scope = u64{p->decls.data[def].own_scope} << 32;
     if (p->names.find(scope | (kNameOperatorTok + static_cast<u32>(Tok::EqualEqual))) != nullptr) return 0;
-    if (depth != 0) {
+    if (depth != 0 && !declares_equality(s, def)) {
         const u32* three = p->names.find(scope | (kNameOperatorTok + static_cast<u32>(Tok::Spaceship)));
         for (u32 x = three != nullptr ? *three : 0; x != 0; x = p->decls.data[x].prev_named) {
             const DeclSyntax* sx = (u64{p->decls.data[x].scope} << 32) == scope ? syntax_or_null(s, x) : nullptr;
@@ -14870,6 +14876,41 @@ Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, 
     report_function_access(t, t->op_tok, static_cast<u32>(*callee), operands[reversed ? 1 : 0].type);
     return result;
 }
+
+}  // namespace
+
+QualType given_equality_class(Sema* s, QualType type) {
+    u32 inst = 0;
+    QualType self = 0;
+    return own_given_equality(s, type, &inst, &self, 0, false) != 0 ? self : 0;
+}
+
+int part_compares(Sema* s, u32 fn, u32 inst, Tok op, QualType part, QualType* gives, u32* by, u32* by_inst) {
+    Typer t = {};
+    // (Kept as what an expression calls is, under a key that no expression has.)
+    const u32 key[4] = {fn, inst, canonical(s, part), static_cast<u32>(op)};
+    if (by != nullptr) t.op_key = hash_bytes(key, sizeof key, 0xC2B2AE3D27D4EB4Full);
+    t.s = s;
+    t.judging = true;
+    t.function = fn;
+    t.env = Env{inst, fn};
+    const Expr operands[2] = {lvalue(canonical(s, part) | kQualConst), lvalue(canonical(s, part) | kQualConst)};
+    const u32 rewritten = op == Tok::ExclaimEqual ? kNameOperatorTok + static_cast<u32>(Tok::EqualEqual)
+                          : op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual ? kNameOperatorTok + static_cast<u32>(Tok::Spaceship) : 0;
+    ++s->unevaluated;
+    const Expr made = operator_expr(&t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, rewritten);
+    --s->unevaluated;
+    if (t.invalid) return 0;
+    *gives = made.type;
+    if (by != nullptr) {
+        const u64* callee = s->callees.find(t.op_key);
+        *by = callee != nullptr && (*callee >> 32) < 0xFFFFFFF0u ? static_cast<u32>(*callee) : 0;
+        *by_inst = *by != 0 ? static_cast<u32>(*callee >> 32) : 0;
+    }
+    return made.type != 0 && !is_unresolved(s, made.type) ? 1 : -1;
+}
+
+namespace {
 
 // Whether `e`, being judged, is a const object that is no class: no assignment, "++" or "--"
 // takes it ("a = b" of an "int* const& a" in std::assignable_from, of a sentinel_for's
@@ -17330,6 +17371,91 @@ static bool allocates_or_calls(const Parser* p, u32 node, u32 depth) {
     return false;
 }
 
+static bool default_leaves_uninitialized(Sema* s, u32 cls, u32 depth);
+
+// Whether default-initializing an object of `type` leaves a number or pointer of it with no value.
+static bool type_left_uninitialized(Sema* s, QualType type, u32 depth) {
+    if (type == 0 || is_unresolved(s, type) || depth > 8) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) {
+        // (One of no elements, "char a[0];", has nothing to give a value to.)
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        return sema_size_align(s, type, &size, &align, &why) && size != 0 && type_left_uninitialized(s, c.a, depth + 1);
+    }
+    if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void)) return true;
+    return c.kind == TypeKind::Record && c.d == 0 && default_leaves_uninitialized(s, c.a, depth + 1);
+}
+
+// Whether the default constructor of the class `cls`, no template's, plainly leaves a member without a value: its body is empty and
+// neither it nor the member names one. A class this cannot tell of (a union's, one with an unnamed member) does not.
+static bool default_leaves_uninitialized(Sema* s, u32 cls, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 8 || !class_pattern(s, cls, 0, &def, &env, &why) || env != 0) return false;
+    const Decl& d = p->decls.data[def];
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || d.tok == 0 || kw_at(s, d.tok - 1) == Kw::union_) return false;
+    u32 constructor = 0;
+    bool constructs = false;
+    for (u32 m = d.first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl& member = p->decls.data[m];
+        if (member.kind == DeclKind::FunctionTemplate && member.name == kNameConstructor) return false;
+        if (member.kind != DeclKind::Function || member.name != kNameConstructor || (member.flags & kDeclHidden)) continue;
+        constructs = true;
+        u32 param = member.first_child;
+        while (param != 0 && p->decls.data[param].kind != DeclKind::Param) param = p->decls.data[param].next;
+        if (param == 0) constructor = m;
+    }
+    u32 inits = 0;
+    if (constructor != 0) {
+        const u32 body = p->decls.data[constructor].init;
+        if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) return false;
+        for (u32 n = p->nodes.data[body].first; n != 0; n = p->nodes.data[n].next) {
+            const Node& node = p->nodes.data[n];
+            if (node.kind == NodeKind::MemInit) ++inits;
+            else if (node.kind != NodeKind::Compound || node.first != 0) return false;
+        }
+    } else if (constructs || depth == 0) {
+        return false;
+    }
+    const u32 body = constructor != 0 ? p->decls.data[constructor].init : 0;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    if (inits == 1) {
+        // (A list of one that names neither a member nor a base is a delegating constructor's, "S() : Self(1) {}": the other tells.)
+        u32 only = p->nodes.data[body].first;
+        while (p->nodes.data[only].kind != NodeKind::MemInit) only = p->nodes.data[only].next;
+        const u32 name = tok_at(s, p->nodes.data[only].tok).ident;
+        bool own = false;
+        for (u32 m = d.first_child; m != 0 && !own; m = p->decls.data[m].next) own = p->decls.data[m].kind == DeclKind::Field && p->decls.data[m].name == name;
+        for (u32 i = 0; i < count && !own; ++i) own = p->decls.data[bases[i].decl].name == name;
+        if (!own) return false;
+    }
+    for (u32 m = d.first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl& member = p->decls.data[m];
+        if (member.kind != DeclKind::Field) continue;
+        if (member.name == 0) {
+            if (unnamed_bitfield(s, m)) continue;
+            return false;
+        }
+        if (member.init != 0) continue;
+        bool named = false;
+        for (u32 n = inits != 0 ? p->nodes.data[body].first : 0; n != 0 && !named; n = p->nodes.data[n].next) {
+            const Node& node = p->nodes.data[n];
+            named = node.kind == NodeKind::MemInit && tok_at(s, node.tok).ident == member.name;
+        }
+        if (!named && type_left_uninitialized(s, decl_type(s, m, 0), depth)) return true;
+    }
+    for (u32 i = 0; inits == 0 && i < count; ++i) {
+        if (!bases[i].is_virtual && bases[i].inst == 0 && default_leaves_uninitialized(s, bases[i].decl, depth + 1)) return true;
+    }
+    return false;
+}
+
 // A constexpr variable of a number, an enumeration or a pointer type that is not given a value,
 // "constexpr int i;", or whose initializer is the plain name of another variable that is no
 // constant, "constexpr int j = i;" with "int i;": an error ([dcl.constexpr]/10, [expr.const]).
@@ -17366,6 +17492,10 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         const bool record = c.kind == TypeKind::Record;
         // (Or what its default constructor allocates, "constexpr W w;".)
         const bool made_bare = record && d.init == 0 && !p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated);
+        if (made_bare && c.d == 0 && default_leaves_uninitialized(s, c.a, 0)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+            return;
+        }
         if ((may_misuse || made_bare) && !(record && decl_value_any(s, decl, 0, &kept, &unkept)) && misuses_heap(s, d.init, record ? canonical(s, type) & ~kQualMask : 0, Env{0, decl})) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         }
@@ -18246,18 +18376,21 @@ static void check_other_kind(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     constexpr u32 kApart = kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal | kDeclTypedefName;
-    if (p->lang_c || d.name == 0 || d.name >= kNameSpecial || (d.flags & (kApart & ~kDeclTemplated)) || d.scope == 0) return;
+    if (d.name == 0 || d.name >= kNameSpecial || (d.flags & (kApart & ~kDeclTemplated)) || d.scope == 0) return;
+    // (C's tags are names apart from all others: there only a variable and a function meet.)
+    if (p->lang_c && d.kind != DeclKind::Var && d.kind != DeclKind::Function) return;
     const Scope& home = p->scopes.data[d.scope];
     // (A class template's member has not its name either.)
     if (home.kind == ScopeKind::Class) {
         const u32 owner = home.owner;
-        if ((d.kind == DeclKind::Var || d.kind == DeclKind::Typedef || d.kind == DeclKind::Class || d.kind == DeclKind::Enum) && owner != 0 && p->decls.data[owner].name == d.name && !declarator_is_qualified(s, d))
+        if (!p->lang_c && (d.kind == DeclKind::Var || d.kind == DeclKind::Typedef || d.kind == DeclKind::Class || d.kind == DeclKind::Enum) && owner != 0 && p->decls.data[owner].name == d.name && !declarator_is_qualified(s, d))
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNamedAsItsClass);
         return;
     }
     if (home.kind != ScopeKind::Namespace || (d.flags & kDeclTemplated) || (home.flags & kScopeTemplated) || declarator_is_qualified(s, d)) return;
     for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
         const Decl& o = p->decls.data[before];
+        if (p->lang_c && o.kind != DeclKind::Var && o.kind != DeclKind::Function) continue;
         if (o.scope != d.scope || (o.flags & kApart) || declarator_is_qualified(s, o) || (!is_other_kind(d, o) && !is_other_kind(o, d))) continue;
         // ("decltype(f) f;" declares the function again.)
         if (d.kind == DeclKind::Var && !is_object(s, decl)) return;
@@ -18586,6 +18719,14 @@ static void check_redefinition(Sema* s, u32 decl) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
             return;
         }
+    }
+    // (C's enumerator takes an integer: C++ says this of a value that narrows.)
+    if (d.kind == DeclKind::Enumerator && p->lang_c && d.init != 0) {
+        Typer t = {};
+        typer_begin(s, &t, decl);
+        const QualType of = type_expr(&t, d.init, 0).type;
+        const Type value = of != 0 && !is_unresolved(s, of) ? canonical_type(s, of) : Type{};
+        if (value.kind == TypeKind::Pointer || (value.kind == TypeKind::Builtin && is_floating(value.builtin))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
     }
     if (d.kind == DeclKind::Enumerator) {
         // An enumerator named twice where one name is looked up: in one enum, or in two enums of one
@@ -29982,6 +30123,7 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
     out->differ_fn = differ.decl;
     out->differ_inst = differ.inst;
     out->differ_reversed = differ.reversed;
+    out->differ_given = differ.given;
     out->next_fn = next.decl;
     out->next_inst = next.inst;
     out->star_fn = star.decl;
@@ -30290,6 +30432,55 @@ static int class_ordering(Sema* s, u32 fn, QualType type) {
     return -1;
 }
 
+// The category, 0 strong, 1 weak, 2 partial, that the bases and members of the class laid out as `layout` give the operator<=> `fn` declared
+// "auto" and defaulted, those of an unnamed struct in it too. -1 if some part gives none, or is not known.
+static int parts_ordering(Sema* s, u32 fn, const RecordLayout& layout, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (depth > 16 || (layout.flags & kLayoutUnion) || !class_pattern(s, layout.decl, layout.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return -1;
+    int category = 0;
+    for (u32 i = 0; i < count; ++i) {
+        if (!class_bases(s, def, env, &bases, &count, &why)) return -1;  // (read again: asking may move the list)
+        const int own = class_ordering(s, fn, type_record(s, tag_key(s, bases[i].decl), bases[i].inst));
+        if (own < 0) return -1;
+        category = max_of(category, own);
+    }
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) {
+            const RecordLayout* inner = layout_of(s, field, layout.inst, &why);
+            if (inner == nullptr) return -1;
+            const RecordLayout copy = *inner;  // (what is asked below may move them)
+            const int own = parts_ordering(s, fn, copy, depth + 1);
+            if (own < 0) return -1;
+            category = max_of(category, own);
+            continue;
+        }
+        QualType type = decl_type(s, field, layout.inst);
+        if (type == 0 || is_unresolved(s, type)) return -1;
+        Type c = canonical_type(s, type);
+        // (An array: compared element by element, so as its elements are.)
+        for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) {
+            type = c.a;
+            c = canonical_type(s, type);
+        }
+        if (c.kind == TypeKind::Builtin && is_floating(c.builtin)) {
+            category = 2;
+        } else if (c.kind == TypeKind::Record) {
+            const int own = class_ordering(s, fn, type);
+            if (own < 0) return -1;
+            category = max_of(category, own);
+        } else if (!(c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)))) {
+            return -1;
+        }
+    }
+    return category;
+}
+
 // What "auto operator<=>(...) const = default;" returns, for a class (of no class template, or
 // in `inst`, the instance of one it is written in) with no virtual bases, whose bases and members
 // are numbers, enums, pointers, classes compared by an operator<=> that gives a comparison
@@ -30307,35 +30498,10 @@ static QualType defaulted_ordering(Sema* s, u32 fn, u32 inst) {
     if (inst == 0 && ((p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls))) return 0;
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, cls, inst, &why);
-    if (layout == nullptr || layout->vbase_count != 0 || (layout->flags & kLayoutUnion)) return 0;
-    int category = 0;  // 0 strong, 1 weak, 2 partial
-    for (u32 i = 0; i < layout->base_count; ++i) {
-        const BasePlace base = s->bases.data[layout->first_base + i];
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        int own = bl != nullptr ? class_ordering(s, fn, type_record(s, tag_key(s, bl->name_decl != 0 ? bl->name_decl : bl->decl), bl->inst)) : -1;
-        if (own < 0) return 0;
-        category = max_of(category, own);
-    }
-    for (u32 i = 0; i < layout->field_count; ++i) {
-        u32 field = s->field_decls.data[layout->first_field + i];
-        QualType type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, inst) : 0;
-        if (type == 0 || is_unresolved(s, type)) return 0;
-        Type c = canonical_type(s, type);
-        // (An array: compared element by element, so as its elements are.)
-        for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) {
-            type = c.a;
-            c = canonical_type(s, type);
-        }
-        if (c.kind == TypeKind::Builtin && is_floating(c.builtin)) {
-            category = 2;
-        } else if (c.kind == TypeKind::Record) {
-            int own = class_ordering(s, fn, type);
-            if (own < 0) return 0;
-            category = max_of(category, own);
-        } else if (!(c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)))) {
-            return 0;
-        }
-    }
+    if (layout == nullptr) return 0;
+    const RecordLayout copy = *layout;  // (what is asked below may move them)
+    const int category = parts_ordering(s, fn, copy, 0);
+    if (category < 0) return 0;
     return std_ordering(s, category == 2 ? str_lit("partial_ordering") : category == 1 ? str_lit("weak_ordering") : str_lit("strong_ordering"));
 }
 
@@ -30362,6 +30528,8 @@ static bool alone_of_its_name(Sema* s, u32 fn) {
 
 QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType written) {
     if (QualType ordering = defaulted_ordering(s, fn, inst); ordering != 0) return ordering;
+    // (One that is deleted: as one written so, see deduce_return.)
+    if (s->p->decls.data[fn].name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship) && comparison_deleted(s, fn, inst, false) == Answer::Yes) return type_builtin(s, Builtin::Void);
     // Kept, beside what lambdas return: worked out once, and 0 while it is being worked out
     // (a function that calls itself before its first return).
     u64 key = hash_u64((u64{inst} << 32) | fn) ^ 0xD1B54A32D192ED03ull;
@@ -34587,7 +34755,38 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
     if (node == 0 || depth > 120) return;
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
-        case NodeKind::Sizeof: case NodeKind::Type: case NodeKind::Lambda: return;
+        case NodeKind::Type: case NodeKind::Lambda: return;
+        case NodeKind::Sizeof: {
+            // (A struct never defined, an array of no known bound and a bit-field have no size. "void" and functions have GNU's.)
+            u32 operand = n.first;
+            while (operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren) operand = p->nodes.data[operand].first;
+            if (operand == 0) return;
+            const Node& of = p->nodes.data[operand];
+            if (of.kind == NodeKind::Member) {
+                if (type_expr(t, operand, 0).bit_width != 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+                return;
+            }
+            const QualType type = of.kind == NodeKind::Type ? read_type_id(s, of.tok, of.extra, t->env) : type_expr(t, operand, 0).type;
+            if (type == 0 || is_unresolved(s, type)) return;
+            const Type& measured = canonical_type(s, type);
+            // (An array declared twice has the bound either gives it, so only one declared once, or written as a type, is known to have none.)
+            const bool once = of.kind == NodeKind::Type || (of.kind == NodeKind::Name && of.ref != 0 && p->decls.data[of.ref].prev_named == 0 &&
+                                                                 !(has_specifier(s, of.ref, Kw::extern_) && p->decls.data[of.ref].parent != p->global_decl));
+            if ((measured.kind == TypeKind::Record && never_defined_class(s, type)) || (measured.kind == TypeKind::Array && (measured.flags & kTypeIncomplete) && once)) {
+                sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+            }
+            return;
+        }
+        case NodeKind::Member: {
+            // ("t->y" of a struct that is only declared.)
+            if (n.first == 0) break;
+            const QualType object = type_expr(t, n.first, 0).type;
+            if (object == 0 || is_unresolved(s, object)) break;
+            const Type& of = canonical_type(s, object);
+            const QualType record = of.kind == TypeKind::Pointer ? of.a : object;
+            if (record != 0 && canonical_type(s, record).kind == TypeKind::Record && never_defined_class(s, record)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
+            break;
+        }
         case NodeKind::DeclStmt:
             for (u32 d = n.ref; d < n.extra && d < p->decls.count; ++d) {
                 if (p->decls.data[d].kind == DeclKind::Var) check_c_expression(s, t, p->decls.data[d].init, depth + 1);
@@ -34609,6 +34808,14 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Unary: {
             const Tok op = static_cast<Tok>(n.op);
+            if (op == Tok::Amp) {
+                u32 operand = n.first;
+                while (operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren) operand = p->nodes.data[operand].first;
+                const Node& of = p->nodes.data[operand];
+                if (operand != 0 && of.kind == NodeKind::Name && of.ref != 0 && p->decls.data[of.ref].kind == DeclKind::Var && has_specifier(s, of.ref, Kw::register_)) {
+                    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+                }
+            }
             if ((op == Tok::Minus || op == Tok::Plus || op == Tok::Tilde || op == Tok::Exclaim || op == Tok::PlusPlus || op == Tok::MinusMinus) && c_no_scalar(t, n.first)) {
                 sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
             }
@@ -34620,6 +34827,10 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
         case NodeKind::Binary:
         case NodeKind::Assign: {
             const Tok op = static_cast<Tok>(n.op);
+            if (op == Tok::Equal && n.kind == NodeKind::Assign && n.first != 0) {
+                const Node& left = p->nodes.data[n.first];
+                if (left.kind == NodeKind::Name && left.ref != 0 && p->decls.data[left.ref].kind == DeclKind::Function) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+            }
             if (op == Tok::Comma || op == Tok::Equal || n.first == 0) break;
             const u32 right = p->nodes.data[n.first].next;
             if (right != 0 && (c_no_scalar(t, n.first) || c_no_scalar(t, right))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);

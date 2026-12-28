@@ -621,9 +621,15 @@ u32 parameter_without_default(Sema* s, u32 fn) {
 bool main_is_wrong(Sema* s, u32 fn, const Type& type, const Specifiers& spec) {
     const Decl& d = s->p->decls.data[fn];
     if (d.name == 0 || d.name >= kNameSpecial || (d.flags & kDeclFriend) || d.scope == 0 || d.parent != s->p->global_decl || !str_eq(ident_text(s, d.name), str_lit("main"))) return false;
-    if ((spec.words & (kSpecStatic | kSpecConstexpr | kSpecConsteval)) || has_specifier(s, fn, Kw::inline_)) return true;
+    // (C allows a static one, and only warns of other parameters and of "void main(void)".)
+    const bool c = s->p->lang_c;
+    if (has_specifier(s, fn, Kw::inline_) || (!c && (spec.words & (kSpecStatic | kSpecConstexpr | kSpecConsteval)))) return true;
     const Type result = canonical_type(s, type.a);
     if (is_unresolved(s, type.a)) return false;
+    if (c) {
+        if (result.kind != TypeKind::Builtin || result.builtin != Builtin::Int) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::MainReturnType);
+        return false;
+    }
     if (result.kind != TypeKind::Builtin || result.builtin != Builtin::Int || type.c > 3) return true;
     if (type.c == 0) return false;
     const QualType first = s->type_lists.data[type.b];
@@ -668,7 +674,7 @@ void check_type_of(Sema* s, u32 decl, const Specifiers& spec) {
         const u32 bare = p->lang_c ? 0 : parameter_without_default(s, decl);
         if (void_parameter_is_wrong(s, decl, c)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VoidParameter);
         if (bare != 0) sema_report(s, p->decls.data[bare].tok, DiagSeverity::Error, DiagCode::DefaultArgumentMissing);
-        if (!p->lang_c && main_is_wrong(s, decl, c, spec)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MainForm);
+        if (main_is_wrong(s, decl, c, spec)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MainForm);
         return;
     }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field) return;
@@ -723,6 +729,8 @@ static bool is_bare_template_name(Sema* s, u32 t, u32 scope, bool qualifier = fa
     const PpToken& word = tok_at(s, t);
     if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, t + 1, Tok::Less) || tok_is(s, t + 1, Tok::ColonColon) != qualifier) return false;
     u32 named = p->tok_ref.data[t];
+    // ("C::iterator" of a type parameter C: not the "iterator" that the scopes around declare.)
+    if (named == 0 && t > 0 && tok_is(s, t - 1, Tok::ColonColon)) return false;
     // (A base's name is not looked up by the parser: the first scope around that declares it tells.)
     for (u32 in = scope; named == 0; in = p->scopes.data[in].parent) {
         const u32* at = p->names.find((u64{in} << 32) | word.ident);

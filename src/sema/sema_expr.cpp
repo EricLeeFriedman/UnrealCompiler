@@ -35578,7 +35578,7 @@ static void check_ignored_attributes(Sema* s, u32 decl) {
         // (Only where "inline" is written: one defined in its class is not, for clang.)
         ignored[kArtificial] = d.kind == DeclKind::Function && !is_inline;
         // (A declaration only: "extern", a linkage written without braces, or a static member with no value here.)
-        ignored[kUsed] = d.kind == DeclKind::Var && ((is_extern && !is_static) || (is_static && scope == ScopeKind::Class)) && (tok_is(s, x->decl_end, Tok::Semi) || tok_is(s, x->decl_end, Tok::Comma));
+        ignored[kUsed] = d.kind == DeclKind::Var && ((is_extern && !is_static) || (is_static && !is_inline && scope == ScopeKind::Class)) && (tok_is(s, x->decl_end, Tok::Semi) || tok_is(s, x->decl_end, Tok::Comma));
         for (u32 t = d.tok + 1; t < x->decl_end && ignored[kUsed]; ++t) ignored[kUsed] = !tok_is(s, t, Tok::Equal) && !tok_is(s, t, Tok::LBrace);
         // (And only what has storage that lasts has a use for it.)
         ignored[kUsed] |= d.kind == DeclKind::Typedef || d.kind == DeclKind::Param || (d.kind == DeclKind::Field && !is_static) || (d.kind == DeclKind::Var && (d.flags & kDeclLocal) && !is_static && !is_extern);

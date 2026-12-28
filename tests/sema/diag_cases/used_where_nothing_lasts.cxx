@@ -8,3 +8,4 @@ struct M { int m __attribute__((used)); }; // error
 int v __attribute__((used));
 static int h __attribute__((used)) = 1;
 void k() __attribute__((used));
+struct Inline { static inline int m __attribute__((used)); __attribute__((used)) inline static int n; };

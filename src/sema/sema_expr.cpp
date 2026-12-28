@@ -12305,23 +12305,27 @@ static bool made_by_consteval(Typer* t, u32 arg, QualType to, bool* bound) {
 static void report_consteval_call(Typer* t, u32 node, u32 fn, u32 inst) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (node == 0 || t->in_template || p->nodes.data[p->nodes.data[node].first].next == 0) return;
+    if (node == 0 || t->in_template || (p->nodes.data[p->nodes.data[node].first].next == 0 && !has_specifier(s, fn, Kw::consteval_))) return;
     const QualType type = decl_type(s, fn, inst);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type f = canonical_type(s, type);
     if (f.kind != TypeKind::Function) return;
     const bool whole = has_specifier(s, fn, Kw::consteval_);
     const Env env = {0, t->function};
+    bool reads = false;  // an argument is a variable that is no constant
     u32 at = 0;
     for (u32 arg = p->nodes.data[p->nodes.data[node].first].next; arg != 0; arg = p->nodes.data[arg].next, ++at) {
         const QualType param = at < f.c ? s->type_lists.data[f.b + at] : 0;
         bool bound = param != 0 && taken_unread(s, param);
         if (!whole && (param == 0 || !made_by_consteval(t, arg, param, &bound))) continue;
+        reads = reads || (bound && never_constant_node(s, arg, env) != 0);
         if (consteval_runs_alone(t, node) && never_given_constant(s, arg, bound, env)) {
             sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
             return;
         }
     }
+    // (Or its body throws or overflows, given these. Not looked into where it takes a variable that it may not read.)
+    if (whole && !reads && consteval_runs_alone(t, node) && never_constant_node(s, node, env) != 0) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
 }
 
 // "F v(x);", "F v = x;": the same of a variable made by a consteval constructor.
@@ -17767,6 +17771,14 @@ static bool c_constexpr_inexact(Sema* s, Typer* t, QualType type, u32 init, u32 
     return v.bits > most;
 }
 
+// Whether what works out the value of a constant does what no constant expression does, a throw or an overflow.
+static bool value_never(Sema* s, u32 decl) {
+    Value value = {};
+    Why why = Why::None;
+    decl_value_any(s, decl, 0, &value, &why);
+    return (info_of(s, decl, 0)->reserved & kInfoValueNever) != 0;
+}
+
 // A constexpr variable of a number, an enumeration or a pointer type that is not given a value,
 // "constexpr int i;", or whose initializer is the plain name of another variable that is no
 // constant, "constexpr int j = i;" with "int i;": an error ([dcl.constexpr]/10, [expr.const]).
@@ -17808,8 +17820,15 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
+    if (home == ScopeKind::Class && !p->lang_c && d.init != 0 && !(p->scopes.data[d.scope].flags & kScopeTemplated) && !decl_is_dependent(s, decl)) {
+        // (A member's value is worked out here: check_never_values says what is wrong with it.)
+        value_never(s, decl);
+    }
     if (home == ScopeKind::Class || variable_is_extern(s, decl) || decl_is_dependent(s, decl)) return;
     QualType type = decl_type(s, decl, 0);
+    if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Auto && d.init != 0 && !p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated) && value_never(s, decl)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+    }
     if (type == 0 || is_unresolved(s, type)) return;
     const Type c = canonical_type(s, type);
     // (A constant that leaks or misuses the heap has no value: only one with none is evaluated again, to say which it was.)
@@ -17823,7 +17842,11 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         const bool made_bare = record && d.init == 0 && !p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated);
         if ((may_misuse || made_bare) && !(record && decl_value_any(s, decl, 0, &kept, &unkept)) && misuses_heap(s, d.init, record ? canonical(s, type) & ~kQualMask : 0, Env{0, decl})) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+            return;
         }
+        // (Or one worked out with a throw or an overflow on the way.)
+        if (p->lang_c || (p->scopes.data[d.scope].flags & kScopeTemplated) || (c.kind != TypeKind::Record && c.kind != TypeKind::Array)) return;
+        if (value_never(s, decl)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
     if (d.init == 0) {
@@ -17840,6 +17863,11 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         return;
     }
     if (!p->lang_c && (!had || c.kind == TypeKind::Pointer) && never_constant_initializer(s, d.init, Env{0, decl}, c.kind == TypeKind::Pointer)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+        return;
+    }
+    // (Or what makes a number of the object it gives: a conversion function.)
+    if (!p->lang_c && value_never(s, decl)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
@@ -17862,6 +17890,20 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     // (A const number may be a constant, "const int n = 3;"; so may a reference or a class: not judged.)
     if ((oc.kind != TypeKind::Pointer && !(oc.kind == TypeKind::Builtin && oc.builtin != Builtin::Void)) || (qt_quals(canonical(s, other_type)) & kQualConst)) return;
     sema_report(s, init.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+}
+
+// The constexpr members of classes and variables of instances whose values are worked out by what no constant expression does, a
+// throw or an overflow. (check_constexpr_variable has said so of the others.)
+static void check_never_values(Sema* s) {
+    const Parser* p = s->p;
+    if (p->lang_c) return;
+    for (u32 i = 0; i < s->never_values.count; ++i) {
+        const Entity var = s->never_values.data[i];
+        const Decl& d = p->decls.data[var.decl];
+        if ((var.inst == 0 && p->scopes.data[d.scope].kind != ScopeKind::Class) || !has_specifier(s, var.decl, Kw::constexpr_)) continue;
+        if (var.inst != 0 && (s->insts.data[var.inst].flags & (kInstDependent | kInstRaw))) continue;
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+    }
 }
 
 // A constexpr variable whose initializer is a call of a function that is not constexpr,
@@ -29037,6 +29079,11 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
             continue;
         }
         u32 inst = t->body_inst != 0 ? t->env.inst : 0;
+        if (inst != 0 && d.init != 0 && !t->judging && has_specifier(s, decl, Kw::constexpr_)) {
+            Value value = {};  // (worked out for check_never_values)
+            Why unknown_value = Why::None;
+            decl_value_any(s, decl, inst, &value, &unknown_value);
+        }
         QualType declared = expr_decl_type(s, decl, inst);
         bool is_auto = declared != 0 && is_unresolved(s, declared) && unresolved_why(s, declared) == Why::Auto;
         QualType type = declared;
@@ -36052,9 +36099,9 @@ static void check_conditions(Sema* s, Typer* t, u32 node, u32 depth) {
         if (n.kind == NodeKind::DeclStmt) continue;
         switch (n.kind) {
             case NodeKind::If:
-                if (n.op == 1 && !t->in_template && t->body_inst == 0) {
+                if (n.op == 1 && !t->in_template) {
                     const u32 condition = (n.reserved & 1) && n.first != 0 ? p->nodes.data[n.first].next : n.first;
-                    if (condition != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && never_constant_node(s, condition, t->env) == kNeverConstant) {
+                    if (condition != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && never_constant_node(s, condition, t->env) != 0) {
                         sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
                     }
                 }
@@ -37267,6 +37314,8 @@ static bool holds_initialized_class(const Parser* p, u32 cls) {
     return false;
 }
 
+static bool calls_constexpr(Sema* s, u32 node, u32 depth);
+
 // The condition of `note`, typed by `t` in `owner`. `written_here`: in a file that is checked for all mistakes.
 static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note, u32 owner, bool written_here) {
     const Parser* p = s->p;
@@ -37351,6 +37400,8 @@ void check_instance_assert(Sema* s, u32 index, Env env) {
     s->unsure = false;
     if (eval_truth_node(s, node, env, &v, &why) && v.object == 0 && v.bits == 0 && !s->unsure) {
         sema_report(s, first_token(s->p, node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
+    } else if (calls_constexpr(s, node, 0) && never_constant_node(s, node, env) != 0) {
+        sema_report(s, first_token(s->p, node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
     }
     s->unsure = s->unsure || unsure_before;
 }
@@ -37743,7 +37794,7 @@ static void check_template_numbers(Sema* s, u32 decl) {
                 const QualType type = by_value ? read_type_id(s, px->spec_first, px->spec_end, Env{0, params[i]}) : 0;
                 const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
                 const bool number = c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin));
-                if (number && (never_constant_node(s, *node, Env{0, decl}) == kNeverConstant || reads_runtime_object(s, *node, Env{0, decl}))) {
+                if (number && (never_constant_node(s, *node, Env{0, decl}) != 0 || reads_runtime_object(s, *node, Env{0, decl}))) {
                     sema_report(s, first, DiagSeverity::Error, DiagCode::NotConstantExpression);
                 }
                 ++i;
@@ -37873,7 +37924,7 @@ static void check_constant_operands(Sema* s, u32 decl) {
         bool scoped = d.parent != 0 && (p->decls.data[d.parent].flags & kDeclScoped);
         u8 found = never_constant_node(s, d.init, Env{0, decl});
         if (found == 0 && scoped && reads_runtime_object(s, d.init, Env{0, decl})) found = kNeverConstant;
-        if (found == kNeverConstant || (found != 0 && scoped)) sema_report(s, first_token(p, d.init, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
+        if (found == kNeverConstant || (found != 0 && (scoped || enum_type_written(s, d.parent)))) sema_report(s, first_token(p, d.init, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
         else if (found == 0) check_enumerator_type(s, decl);
         return;
     }
@@ -39408,6 +39459,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         check_instance_mistakes(s, body.decl, body.inst);
     }
     check_class_asserts(s, checked.decls);
+    check_never_values(s);
     check_names_declared(s);  // (last: what a check above says about a name says more)
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }

@@ -377,14 +377,17 @@ enum : u8 {
 
 // What sema knows about a declaration, or about a declaration in an instance.
 // DeclInfo::reserved of a constant Var.
-enum : u8 { kInfoValueObject = 1 };  // `value` is a Value's object << 32 | its bits, `value_type` its type
+enum : u8 {
+    kInfoValueObject = 1,  // `value` is a Value's object << 32 | its bits, `value_type` its type
+    kInfoValueNever = 2,   // what works out its object or array does what no constant expression does: a throw, an overflow
+};
 
 struct DeclInfo {
     QualType type;    // Var, Field, Function, Typedef: the declared type. Enum: the underlying type.
     u32 layout;       // Class: its RecordLayout + 1, or 0
     u16 state;
     u8 facts;         // kFact
-    u8 reserved;      // a constant Var: kInfoValueObject
+    u8 reserved;      // a constant Var: kInfoValueObject, kInfoValueNever
     Why why;          // Class: why there is no layout. A value: why it is not known.
     Why base_why;     // Class: why its bases are not known
     u32 align;        // Field, Typedef, Class: alignas / __declspec(align) / aligned, in bytes
@@ -1084,6 +1087,7 @@ struct Sema {
     HashMap<u64, u8> branch_values;  // the condition of an "if constexpr" << 32 | the instance whose body it is in, to 1 if it holds, 2 if not, 0 if that is not told
     HashMap<u32, u8> moves_fine;     // the class types whose move constructor, or the copy that stands for it, was found usable where it was first asked
     Array<u32> virtual_asked;    // the members of class templates with a base clause that say "override", or "final" without "virtual"
+    Array<Entity> never_values;   // the variables whose values are worked out by what no constant expression does (kInfoValueNever)
     Array<Entity> looked_into;    // the class template instances that code needs whole, for their static_asserts (needs_whole): some more than once
     u32 looked_into_last[kLookedInto];  // the instance added last, by its number
     u32 deducing;                 // not 0 while a function template is weighed for a call: what its declaration names may not be instantiated

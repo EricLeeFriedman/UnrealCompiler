@@ -490,7 +490,18 @@ static bool not_constant(Eval* e, u8 kind = kNeverConstant) {
 static bool call_failed(Eval* e, const Eval& inner) {
     if (inner.why != Why::None && inner.why != Why::Constant) return fail(e, inner.why);
     if (inner.never != 0 && e->why == Why::None && e->never != kNeverConstant) e->never = inner.never;
-    return fail(e, Why::Call);
+    return fail(e, inner.never == kNeverConstant && e->calls != 0 ? Why::Constant : Why::Call);  // (an answer for the call around it, too)
+}
+
+// A call whose body, run by `inner`, gave a value: one worked out past an overflow is none a constant expression has.
+static void call_done(Eval* e, const Eval& inner) {
+    if (inner.never == kNeverArithmetic && e->never == 0) e->never = kNeverArithmetic;
+}
+
+// A part of an object (a member, a base) that `part` could not make: for the same reason.
+static bool part_failed(Eval* e, const Eval& part) {
+    if (part.never != 0 && e->why == Why::None && e->never != kNeverConstant) e->never = part.never;
+    return fail(e, part.why == Why::None ? Why::Call : part.why);
 }
 
 // Whether the call at `node` is of a function declared and given no body anywhere, so certainly one no constant expression
@@ -576,6 +587,8 @@ static bool overflows(Tok op, i64 a, i64 b, u8 width) {
     }
 }
 
+static void note_overflow(Eval* e, Tok op, const Value& a, const Value& b, const Value& out);
+
 // A slot given a value this stage does not hold, a function's address
 // ("Funcs[i] = &Convert<A, B>;" in a constexpr constructor): the object is still made, and
 // reading that slot fails. (Not null, so that it is never constant data either.)
@@ -634,6 +647,24 @@ bool is_floating_type(const Sema* s, QualType t) {
 }
 
 bool is_floating(const Sema* s, const Value& v) { return v.object == 0 && is_floating_type(s, v.type); }
+
+// Whether a floating number, its fraction left off, is one that `type` holds, where that is an integer type.
+static bool fits_integer(const Sema* s, double d, QualType type) {
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Builtin || c.builtin == Builtin::Bool || c.builtin == Builtin::BitInt || c.builtin == Builtin::UBitInt || !builtin_is_integer(c.builtin)) return true;
+    const u32 bits = builtin_size(c.builtin) * 8;
+    if (bits > 64) return true;
+    const bool is_signed = builtin_is_signed(c.builtin);
+    const double most = is_signed ? static_cast<double>(u64{1} << (bits - 1)) : static_cast<double>(u64{1} << (bits - 1)) * 2;
+    return d < most && (is_signed ? bits == 64 ? d >= -most : d > -most - 1 : d > -1);
+}
+
+// Notes that "a op b", worked out as `out`, has a signed result that is not the true one: no constant, though the value goes on.
+static void note_overflow(Eval* e, Tok op, const Value& a, const Value& b, const Value& out) {
+    const Sema* s = e->s;
+    if (e->never != 0 || out.is_unsigned || a.is_unsigned || b.is_unsigned || a.object != 0 || b.object != 0 || is_floating(s, a) || is_floating(s, b)) return;
+    if (overflows(op, value_signed(a), value_signed(b), out.width)) e->never = kNeverArithmetic;
+}
 
 // The evaluator's own kinds of value, which what asks it for a value does not read: a floating
 // one, and a vector ("__m128"), which it holds as its elements.
@@ -4959,6 +4990,7 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
             return true;
         }
         if (!apply_binary(s, op == Tok::PlusPlus ? Tok::Plus : Tok::Minus, before, int_value(1), &after)) return fail(e, Why::Call);
+        note_overflow(e, op == Tok::PlusPlus ? Tok::Plus : Tok::Minus, before, int_value(1), after);
         *place = bit_field_value(s, assigned_as(e, n.first, before, after, depth), bits_type, bits);
         *out = n.kind == NodeKind::Postfix ? before : *place;
         return true;
@@ -5018,6 +5050,7 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
             if (form == NodeKind::Member || form == NodeKind::Name) promote_bit_field(e, written, &held);
         }
         if (place->width == kWidthUnknown || !apply_binary(s, plain, held, value, &combined)) return fail(e, Why::Call);
+        note_overflow(e, plain, held, value, combined);
         value = combined;
     } else if (function_address_value(s, value)) {
         // A function's address, "Funcs[A][B] = &F<A, B>" of PCG's FBroadcastableTypes: as it is,
@@ -6581,7 +6614,7 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
         }
         case NodeKind::Assign: case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Comma: case NodeKind::Paren: case NodeKind::CStyleCast:
         case NodeKind::Binary: case NodeKind::Conditional: case NodeKind::NamedCast: case NodeKind::Construct: case NodeKind::Fold: case NodeKind::Call:
-        case NodeKind::Member: case NodeKind::Name: case NodeKind::Subscript: case NodeKind::Number: case NodeKind::New: case NodeKind::Delete: {
+        case NodeKind::Member: case NodeKind::Name: case NodeKind::Subscript: case NodeKind::Number: case NodeKind::New: case NodeKind::Delete: case NodeKind::Throw: {
             // An expression as a statement: for what it writes.
             Value ignored = {};
             if (!eval(e, node, &ignored, depth + 1)) {
@@ -7180,7 +7213,8 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
             u32 at = 0;
             QualType slot_type = 0;
             u64 have = 0;
-            if (!bind_member(&in_class, init, type, &bound, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+            if (!bind_member(&in_class, init, type, &bound, depth + 1)) return part_failed(e, in_class);
+            call_done(e, in_class);
             Value* slots = block_slots(e, e->this_value.object, &have);
             if (!field_slot(s, record, field, &at, &slot_type, 0) || slots == nullptr || e->this_value.bits + at >= have) return fail(e, Why::Call);
             slots[e->this_value.bits + at] = bound;
@@ -7207,8 +7241,9 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 whole = one != 0 && !is_unresolved(s, one) && (canonical(s, one) & ~kQualMask) == (canonical(s, type) & ~kQualMask);
             }
             if (whole ? !eval(&in_class, value_node, &v, depth + 1) || (is_record_value(s, v) && has_own_life(s, v.type) && !object_from(&in_class, value_node, v, &v, depth + 1)) : !local_object(&in_class, type, init, &v, depth + 1)) {
-                return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+                return part_failed(e, in_class);
             }
+            call_done(e, in_class);
             u32 length = slot_count(s, type, 0);
             u32 at = 0;
             QualType slot_type = 0;
@@ -7249,15 +7284,17 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                         Value part = e->this_value;
                         part.bits += at + k;
                         if (!local_object(&in_class, canonical(s, element) & ~kQualMask, 0, &one, depth + 1) || !is_record_value(s, one) || !move_slots(e, element, one, part)) {
-                            return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+                            return part_failed(e, in_class);
                         }
+                        call_done(e, in_class);
                     }
                     continue;
                 }
                 Value one = {};
                 if (!local_object(&in_class, canonical(s, element) & ~kQualMask, 0, &one, depth + 1) || !is_record_value(s, one)) {
-                    return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+                    return part_failed(e, in_class);
                 }
+                call_done(e, in_class);
                 u32 each = slot_count(s, element, 0);
                 u32 whole_count = slot_count(s, type, 0);
                 u32 at = 0;
@@ -7281,8 +7318,9 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
                 u32 item = in.first;
                 if (!field_slot(s, record, field, &at, &slot_type, 0) || !fill_slots_of(&in_class, type, e->this_value.object, static_cast<u32>(e->this_value.bits) + at, init, &item, depth + 1) || item != 0) {
-                    return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+                    return part_failed(e, in_class);
                 }
+                call_done(e, in_class);
                 continue;
             }
             if (at_type.kind == TypeKind::Array && (in.kind == NodeKind::InitList || (in.kind == NodeKind::ParenInit && in.first != 0)) && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer || inner == TypeKind::MemberPointer)) {
@@ -7293,8 +7331,9 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 Eval in_class = *e;
                 if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
                 if (!field_slot(s, record, field, &at, &slot_type, 0) || !fill_array(&in_class, type, in, e->this_value.object, static_cast<u32>(e->this_value.bits) + at, depth + 1)) {
-                    return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+                    return part_failed(e, in_class);
                 }
+                call_done(e, in_class);
                 continue;
             }
             return fail(e, Why::Call);
@@ -7312,7 +7351,8 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
             // (A default member initializer is read in the class, not in the constructor.)
             Eval in_class = *e;
             if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
-            if (!eval(&in_class, value_node, &v, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+            if (!eval(&in_class, value_node, &v, depth + 1)) return part_failed(e, in_class);
+            call_done(e, in_class);
         }
         Value converted = {};
         bool ok = scalar_value(e, v, value_node, type, direct_initialized(s, init), &converted, depth + 1);
@@ -7532,7 +7572,9 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         // (Its members' default initializers still give them their values.)
         Eval inner = {s, e->env, Why::None, nullptr, e->calls + 1, e->cells};
         inner.this_value = *out;
-        return init_fields(&inner, record, 0, depth + 1) || fail(e, inner.why == Why::None ? Why::Call : inner.why);
+        if (!init_fields(&inner, record, 0, depth + 1)) return part_failed(e, inner);
+        call_done(e, inner);
+        return true;
     }
     u32 ctor = r.decl;
     u32 own_def = 0;
@@ -7556,8 +7598,9 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
             bool takes = !given && resolve_constructor(s, base_type, typed, argc, false, false).decl == ctor;
             inner.made_from_places = takes ? places : nullptr;
             if (!construct_base_from(&inner, base_type, takes ? args : nullptr, takes ? typed : nullptr, takes ? argc : 0, base_slot, depth + 1)) {
-                return fail(e, inner.why == Why::None ? Why::Call : inner.why);
+                return part_failed(e, inner);
             }
+            call_done(e, inner);
             given = given || takes;
             base_slot += slot_count(s, base_type, 0);
         }
@@ -7565,7 +7608,9 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         if (layout->field_count == 0) return true;
         Eval members = {s, e->env, Why::None, nullptr, e->calls + 1, e->cells};
         members.this_value = *out;
-        return init_fields(&members, record, 0, depth + 1, true) || fail(e, members.why == Why::None ? Why::Call : members.why);
+        if (!init_fields(&members, record, 0, depth + 1, true)) return part_failed(e, members);
+        call_done(e, members);
+        return true;
     }
     {
         // A constructor declared in its class and defined after it ("template<typename T>
@@ -7596,7 +7641,8 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
             if (layout->vbase_count != 0) return fail(e, Why::Call);
             Eval inner = {s, e->env, Why::None, nullptr, e->calls + 1, e->cells};
             inner.this_value = *out;
-            if (!init_fields(&inner, record, 0, depth + 1)) return fail(e, inner.why == Why::None ? Why::Call : inner.why);
+            if (!init_fields(&inner, record, 0, depth + 1)) return part_failed(e, inner);
+            call_done(e, inner);
             u32 base_slot = 0;
             for (u32 i = 0; i < layout->base_count; ++i) {
                 const BasePlace b = s->bases.data[layout->first_base + i];
@@ -7665,6 +7711,7 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
     temp_end(temp);
     if (e->cells->spoiled) return fail(e, Why::Call);
     if (flow != Flow::Next && flow != Flow::Return) return call_failed(e, inner);
+    call_done(e, inner);
     return true;
 }
 
@@ -8223,7 +8270,8 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
                 Eval in_class = *e;
                 enter_default_member(&in_class, layout->inst, field, e->braces != 0 ? closing_brace(s, e->braces) : 0);
                 Value v = {};
-                if (!local_object(&in_class, ft, init, &v, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+                if (!local_object(&in_class, ft, init, &v, depth + 1)) return part_failed(e, in_class);
+                call_done(e, in_class);
                 Value part = make_value(at + offset, 64, true);
                 part.object = object;
                 if (!is_record_value(s, v) || (canonical(s, v.type) & ~kQualMask) != (canonical(s, ft) & ~kQualMask) || !move_slots(e, ft, v, part)) return fail(e, Why::Call);
@@ -8238,8 +8286,9 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
                 const bool listed = p->nodes.data[init].kind == NodeKind::InitList;
                 u32 given = listed ? p->nodes.data[init].first : init;
                 if (!(listed ? fill_slots_of(&in_class, ft, object, at + offset, init, &given, depth + 1) : fill_slots(&in_class, ft, object, at + offset, &given, false, depth + 1)) || given != 0) {
-                    return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+                    return part_failed(e, in_class);
                 }
+                call_done(e, in_class);
                 if (is_union) break;
                 offset += slots;
                 continue;
@@ -8254,7 +8303,8 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
             Value v = int_value(0);
             Eval in_class = *e;
             enter_default_member(&in_class, layout->inst, field, e->braces != 0 ? closing_brace(s, e->braces) : 0);
-            if (init != 0 && !eval(&in_class, init, &v, depth + 1)) return fail(e, in_class.why == Why::None ? Why::Call : in_class.why);
+            if (init != 0 && !eval(&in_class, init, &v, depth + 1)) return part_failed(e, in_class);
+            call_done(e, in_class);
             Value converted = {};
             bool ok = scalar_value(&in_class, v, init, ft, direct, &converted, depth + 1);
             if (!ok && kind == TypeKind::Pointer && v.object != 0 && !is_record_value(s, v) && !loses_class(s, ft, v)) {
@@ -9603,7 +9653,9 @@ static bool default_argument(Eval* e, u32 param, Env env, QualType type, u32 sit
         // "_Pj _Proj = {}" of a class: the object made of nothing, as "T{}" is.
         return construct(e, canonical(s, type) & ~kQualMask, nullptr, nullptr, 0, out, depth + 1) || fail(e, Why::Call);
     }
-    return eval(&inner, d.init, out, depth + 1) || fail(e, inner.why == Why::None ? Why::Call : inner.why);
+    if (!eval(&inner, d.init, out, depth + 1)) return part_failed(e, inner);
+    call_done(e, inner);
+    return true;
 }
 
 // "f(args)" where f is a local variable holding a lambda's closure: the lambda's body run on the
@@ -9719,6 +9771,7 @@ bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, con
     if (!kept) cells_cut(cells, cells_before);
     temp_end(temp);
     if (flow != Flow::Return) return call_failed(e, inner);
+    call_done(e, inner);
     if (!kept || cells->spoiled) return fail(e, Why::Call);
     *out = result;
     return true;
@@ -10045,8 +10098,9 @@ bool run_function(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* a
         u64 key = function_inst_key(s, chosen, body_inst);
         if (kept_call_result(e, chosen, body_inst, key, out)) return true;
         Value result = {};
+        const u8 never = e->never;
         if (!run_function_impl(e, chosen, body_inst, fn_type, args, argc, this_value, &result, depth)) return false;
-        keep_call_result(e, chosen, body_inst, key, result);
+        if (e->never == never) keep_call_result(e, chosen, body_inst, key, result);  // (one past an overflow says so each time)
         *out = result;
         return true;
     }
@@ -10192,6 +10246,7 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
     if (!kept) cells_cut(cells, cells_before);
     temp_end(temp);
     if (flow != Flow::Return) return call_failed(e, inner);
+    call_done(e, inner);
     if (!kept || cells->spoiled) return fail(e, Why::Call);
     // As the return type holds it. (A reference returned, "const T& Max(const T&, const T&)",
     // is read: its value is what a constant needs of it.)
@@ -14176,9 +14231,11 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         const bool divides = op == Tok::Slash || op == Tok::Percent;
         const bool shifts = op == Tok::LessLess || op == Tok::GreaterGreater;
         if (!is_floating(s, a) && !is_floating(s, b) && ((divides && b.bits == 0) || (shifts && b.bits >= a.width))) return not_constant(e, shifts ? kNeverArithmetic : kNeverConstant);
+        // (A floating number divided by zero.)
+        if (op == Tok::Slash && !s->p->lang_c && a.object == 0 && b.object == 0 && (is_floating(s, a) || is_floating(s, b)) && !is_true(s, b)) return not_constant(e);
         return fail(e, Why::Constant);
     }
-    if (!out->is_unsigned && !is_floating(s, a) && !is_floating(s, b) && !a.is_unsigned && !b.is_unsigned && overflows(op, value_signed(a), value_signed(b), out->width) && e->never == 0) e->never = kNeverArithmetic;
+    note_overflow(e, op, a, b, *out);
     if ((op == Tok::Pipe || op == Tok::Amp || op == Tok::Caret) && a.type != 0 && b.type != 0 &&
         (canonical(s, a.type) & ~kQualMask) == (canonical(s, b.type) & ~kQualMask)) {
         // "A | B" of an enum class's values, which no built-in operator takes: the one
@@ -14281,6 +14338,7 @@ static bool cast_number(Eval* e, const Value& v, QualType type, Value* out) {
         }
     }
     *out = convert_to(s, v, to, &ok);
+    if (is_floating(s, v) && !fits_integer(s, as_double(v), to)) return not_constant(e, kNeverArithmetic);
     return ok || fail(e, Why::Constant);
 }
 
@@ -15092,6 +15150,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     return true;
                 case Tok::Minus:
                     *out = make_value(0 - v.bits, v.width, v.is_unsigned);
+                    note_overflow(e, Tok::Minus, make_value(0, v.width, v.is_unsigned), v, *out);
                     keep_long(s, v, v, out);
                     return true;
                 case Tok::Tilde:
@@ -15102,6 +15161,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 default: return fail(e, Why::Constant);
             }
         }
+        case NodeKind::Throw: return not_constant(e);
         case NodeKind::New: return eval_new(e, node, out, depth);
         case NodeKind::Delete: return eval_delete(e, node, out, depth);
         case NodeKind::Binary: {
@@ -15874,7 +15934,7 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
     }
     if (!per_call) {
         DeclInfo* info = info_of(s, decl, inst);
-        if ((info->state & kInfoValueDone) && info->reserved == kInfoValueObject) {
+        if ((info->state & kInfoValueDone) && (info->reserved & kInfoValueObject)) {
             // An object, or a pointer into one, in Sema::const_cells.
             *out = make_value(info->value & 0xFFFFFFFFull, 64, true);
             out->object = static_cast<u32>(info->value >> 32);
@@ -15949,6 +16009,7 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
     bool ok = false;
     Value result = {};
     QualType result_type = 0;
+    u8 never = 0;  // (what the evaluation did that no constant expression does)
     // (A constexpr object of a class with no initializer, "static constexpr tracked_t tracked;":
     // made by its default constructor, which must be constexpr.)
     bool made_by_default = false;
@@ -16033,6 +16094,7 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
                 e.named_at = d.tok;
                 ok = local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && keep_result(&e, &v, ~0u) && v.bits == 0;
                 reason = ok ? Why::None : e.why;
+                never = e.never;
                 temp_end(temp);
             } else if (numbers) {
                 // "constexpr SIZE_T Sizes[] = { 2, TSize<Ts>... };": an array of numbers, kept
@@ -16067,6 +16129,7 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
                     v.object = at;
                 }
                 reason = ok ? Why::None : e.why == Why::None ? Why::Constant : e.why;
+                never = e.never;
             } else if (kind == TypeKind::Array && (init == 0 || in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) && !(array.flags & kTypeIncomplete) && !is_unresolved(s, array.a) &&
                        holds_objects_or_pointers(s, array.a)) {
                 // An array of objects or of pointers, "static inline constexpr FRigVMCompiledInFunctionArgument
@@ -16093,6 +16156,7 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
                     v.object = at;
                 }
                 reason = ok ? Why::None : e.why == Why::None ? Why::Constant : e.why;
+                never = e.never;
             } else if (in.kind == NodeKind::InitList && in.first == 0 && (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer || kind == TypeKind::MemberPointer)) {
                 // A number, an enum or a pointer from empty braces, "const char zero{};": zero.
                 v = make_value(0, 64, false);
@@ -16148,6 +16212,7 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
                 if (kind == TypeKind::MemberPointer) ok = ok && !member_cells.spoiled;
                 temp_end(member_temp);
                 reason = e.why;
+                never = e.never;
             }
             if (!per_call) packs_aside_end(s, aside);
             info_of(s, decl, inst)->state &= static_cast<u16>(~kInfoValueBusy);
@@ -16186,6 +16251,10 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
         return ok;
     }
     DeclInfo* info = info_of(s, decl, inst);
+    if (never != 0 && !(info->reserved & kInfoValueNever)) {
+        info->reserved |= kInfoValueNever;
+        s->never_values.push(Entity{decl, inst});
+    }
     if (!ok) {
         // (Not recorded where the limit on judged operands cut it short: asked again.)
         if (!cut_short(s, cuts)) info->state |= kInfoValueFailed;
@@ -16195,7 +16264,7 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
     }
     info->value = result.width == 64 || result.is_unsigned ? result.bits : static_cast<u64>(value_signed(result));
     if (result.object != 0) {
-        info->reserved = kInfoValueObject;
+        info->reserved |= kInfoValueObject;
         info->value = (u64{result.object} << 32) | (result.bits & 0xFFFFFFFFull);
     }
     info->value_type = result_type;

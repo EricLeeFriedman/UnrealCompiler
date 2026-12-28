@@ -1595,6 +1595,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->static_closures.init(&s->arena, 1 << 8);
     s->static_templates.init(&s->arena, 1 << 8);
     s->branch_values.init(&s->arena);
+    s->branches_run.init(&s->arena);
     s->moves_fine.init(&s->arena);
     s->virtual_asked.init(&s->arena, 16);
     s->looked_into.init(&s->arena, 64);

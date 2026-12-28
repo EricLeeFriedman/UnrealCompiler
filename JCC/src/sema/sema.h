@@ -1104,6 +1104,7 @@ struct Sema {
     u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to
                                         //   read it (a constexpr function, one whose return type is deduced)
     HashMap<u64, u8> branch_values;  // the condition of an "if constexpr" << 32 | the instance whose body it is in, to 1 if it holds, 2 if not, 0 if that is not told
+    HashMap<u64, u8> branches_run;   // the same key to the same 1 or 2, of those that constant evaluation ran into
     HashMap<u32, u8> moves_fine;     // the class types whose move constructor, or the copy that stands for it, was found usable where it was first asked
     Array<u32> virtual_asked;    // the members of class templates with a base clause that say "override", or "final" without "virtual"
     Array<Entity> never_values;   // the variables whose values are worked out by what no constant expression does (kInfoValueNever)

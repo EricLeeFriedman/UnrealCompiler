@@ -4126,6 +4126,45 @@ bool has_explicit_object_param(const Parser* p, u32 fn) {
     return false;
 }
 
+// deduce_call, remembered by the template and the arguments' types: the same calls come again and again (every operator== template for
+// each comparison, a call in a loop of a constant), and each deduction makes an instance. The key is a 64-bit hash of them. Where it is not
+// told (below 0), *made is 1 if a requires-clause is why.
+int deduce_call_remembered(Sema* s, u32 decl, u32 inst, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* made) {
+    u64 key = hash_u64((u64{decl} << 32) | inst);
+    for (u32 i = 0; i < argc; ++i) {
+        key = hash_u64(key ^ ((u64{args[i].type} << 8) | (u64{args[i].category} << 1) | u64{args[i].is_null}) ^ (u64{args[i].address_set} << 40) ^ (u64{args[i].address_args} << 24) ^ args[i].address_inst);
+        // (A list's shape too: "const C (&)[N]" given "{a, b}" and then "{a, b, c}" deduces
+        // another N from the same element type.)
+        if (args[i].is_list) {
+            key = hash_u64(key ^ (u64{1} << 63) ^ (u64{args[i].list_count} << 8) ^ (u64{args[i].list_uniform} << 16) ^ (u64{args[i].list_category} << 17) ^ (u64{args[i].list_quals} << 19) ^
+                           (u64{args[i].list_nested} << 24) ^ (u64{args[i].list_lists} << 32) ^ (u64{args[i].list_inner} << 40) ^ (u64{args[i].list_widest} << 56));
+            key = hash_u64(key ^ args[i].list_rows ^ (u64{args[i].list_strings} << 32));
+            // (What nested lists hold: their place says which list this is.)
+            if (args[i].list_items != 0) key = hash_u64(key ^ args[i].list_items);
+            const u32 told = args[i].list_elems != 0 ? args[i].list_elems : args[i].list_deep_elems;
+            for (u32 k = 0; told != 0 && k < args[i].list_count; ++k) key = hash_u64(key ^ s->type_lists.data[told - 1 + k]);
+            if (args[i].list_row_elems != 0) {
+                key = hash_u64(key ^ args[i].list_row_nulls ^ (u64{args[i].list_row_size} << 56));
+                for (u32 k = 0; k < u32{args[i].list_row_count} * args[i].list_row_size; ++k) key = hash_u64(key ^ s->type_lists.data[args[i].list_row_elems - 1 + k]);
+            }
+            if (args[i].list_mixed[1] != 0) key = hash_u64(key ^ args[i].list_mixed[0] ^ (u64{args[i].list_mixed[1]} << 32));
+        }
+    }
+    const u64* known = written_count == 0 ? s->deductions.find(key) : nullptr;
+    if (known != nullptr) {
+        *made = static_cast<u32>(*known >> 2);
+        return static_cast<int>(*known & 3) - 1;
+    }
+    // (Not one that failed because a concept it asks about was being worked out further
+    // out, the same as resolve_operator's answers: outside that question it may hold.)
+    u32 cut_before = s->models_cut;
+    s->clause_untold = false;
+    const int r = deduce_call(s, decl, inst, written, written_count, args, argc, made);
+    if (r < 0) *made = s->clause_untold ? 1 : 0;  // (kept with the answer)
+    if (written_count == 0 && s->models_cut == cut_before) s->deductions.put(key, (u64{*made} << 2) | static_cast<u64>(r + 1));
+    return r;
+}
+
 namespace {
 
 bool is_member_function(Sema* s, u32 fn) {
@@ -4652,44 +4691,8 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             }
         }
         // With its arguments deduced from the call, a template is a function like any other.
-        // Remembered by the template and the arguments' types: the same calls come again and
-        // again (every operator== template for each comparison), and each deduction makes an
-        // instance. The key is a 64-bit hash of them.
         u32 made = 0;
-        int r = 0;
-        u64 key = hash_u64((u64{decl} << 32) | inst);
-        for (u32 i = 0; i < argc; ++i) {
-            key = hash_u64(key ^ ((u64{args[i].type} << 8) | (u64{args[i].category} << 1) | u64{args[i].is_null}) ^ (u64{args[i].address_set} << 40) ^ (u64{args[i].address_args} << 24) ^ args[i].address_inst);
-            // (A list's shape too: "const C (&)[N]" given "{a, b}" and then "{a, b, c}" deduces
-            // another N from the same element type.)
-            if (args[i].is_list) {
-                key = hash_u64(key ^ (u64{1} << 63) ^ (u64{args[i].list_count} << 8) ^ (u64{args[i].list_uniform} << 16) ^ (u64{args[i].list_category} << 17) ^ (u64{args[i].list_quals} << 19) ^
-                               (u64{args[i].list_nested} << 24) ^ (u64{args[i].list_lists} << 32) ^ (u64{args[i].list_inner} << 40) ^ (u64{args[i].list_widest} << 56));
-                key = hash_u64(key ^ args[i].list_rows ^ (u64{args[i].list_strings} << 32));
-                // (What nested lists hold: their place says which list this is.)
-                if (args[i].list_items != 0) key = hash_u64(key ^ args[i].list_items);
-                const u32 told = args[i].list_elems != 0 ? args[i].list_elems : args[i].list_deep_elems;
-                for (u32 k = 0; told != 0 && k < args[i].list_count; ++k) key = hash_u64(key ^ s->type_lists.data[told - 1 + k]);
-                if (args[i].list_row_elems != 0) {
-                    key = hash_u64(key ^ args[i].list_row_nulls ^ (u64{args[i].list_row_size} << 56));
-                    for (u32 k = 0; k < u32{args[i].list_row_count} * args[i].list_row_size; ++k) key = hash_u64(key ^ s->type_lists.data[args[i].list_row_elems - 1 + k]);
-                }
-                if (args[i].list_mixed[1] != 0) key = hash_u64(key ^ args[i].list_mixed[0] ^ (u64{args[i].list_mixed[1]} << 32));
-            }
-        }
-        const u64* known = set->written_count == 0 ? s->deductions.find(key) : nullptr;
-        if (known != nullptr) {
-            r = static_cast<int>(*known & 3) - 1;
-            made = static_cast<u32>(*known >> 2);
-        } else {
-            // (Not one that failed because a concept it asks about was being worked out further
-            // out, the same as resolve_operator's answers: outside that question it may hold.)
-            u32 cut_before = s->models_cut;
-            s->clause_untold = false;
-            r = deduce_call(s, decl, inst, set->written, set->written_count, args, argc, &made);
-            if (r < 0) made = s->clause_untold ? 1 : 0;  // (kept with the answer)
-            if (set->written_count == 0 && s->models_cut == cut_before) s->deductions.put(key, (u64{made} << 2) | static_cast<u64>(r + 1));
-        }
+        const int r = deduce_call_remembered(s, decl, inst, set->written, set->written_count, args, argc, &made);
         if (r == 0 || (may_be_none && unequal_beside(s, decl, inst, object))) return;
         c.clause_untold = r < 0 && made == 1;
         if (r == 1) {

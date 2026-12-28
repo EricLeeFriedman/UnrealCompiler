@@ -116,6 +116,28 @@ struct Copy {
     Copy(T) {}
     int id() { return Is<T>::v; }
 };
+// A constructor that takes the class itself after another argument takes no number, nor another class.
+struct Tag {};
+struct Other {};
+template <class... T>
+struct Tuple {
+    int first;
+    Tuple(Tag, const T&...) : first(1) {}
+    template <class A>
+    Tuple(Tag, const A&, const T&...) : first(2) {}
+    template <class A>
+    Tuple(Tag, const A&, Tuple&& t) : first(t.first + 3) {}
+    int id() { return first * 10 + sizeof...(T); }
+};
+template <>
+struct Tuple<> {
+    Tuple() {}
+    template <class A>
+    Tuple(Tag, const A&) {}
+    int id() { return 7; }
+};
+template <class A, class... T>
+Tuple(Tag, A, T...) -> Tuple<T...>;
 
 const int numbers[3] = {1, 2, 3};
 int run() {
@@ -134,5 +156,8 @@ int run() {
     sum = sum * 3 + Binds(5).id();
     sum = sum * 3 + Copy{Copy<char>()}.id();
     sum = sum * 3 + Copy{'a'}.id();
+    sum = sum * 3 + Tuple(Tag(), 'a', 42).id();
+    sum = sum * 3 + Tuple(Tag(), 'a', Other(), i).id();
+    sum = sum * 3 + Tuple(Tag(), 'a', Tuple(Tag(), 'a', 42)).id();
     return sum;
 }

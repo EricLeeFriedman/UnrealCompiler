@@ -11902,7 +11902,7 @@ static int item_converts_to_number(Typer* t, u32 item, QualType from, QualType t
     if (never_constant_node(s, item, t->env) != 0 || reads_runtime_object(s, item, t->env)) return 0;
     // (A constant: its value says whether it fits, "{1, 2}" for "const unsigned (&)[2]". One of a wider floating type fits a
     // narrower one's range, which is not looked at.)
-    if (!from_int) return -1;
+    if (!from_int || v.width == 0 || v.object != 0) return -1;
     const bool negative = !v.is_unsigned && (v.bits >> (v.width - 1) & 1) != 0;
     const u64 magnitude = negative ? (~v.bits + 1) & (v.width == 64 ? ~u64{0} : (u64{1} << v.width) - 1) : v.bits;
     if (!to_int) {

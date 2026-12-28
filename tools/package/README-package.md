@@ -1,10 +1,15 @@
 # JCC
 
-A C++ compiler for Unreal Engine builds, packaged to drop into a project or an engine. UBT knows
-it as `Compiler=Jcc`. Built for Unreal Engine 5.8 on Windows x64. Full documentation:
-`docs/packaging.md` in the JCC repository.
+A C and C++ compiler and a build scheduler for Windows x64. So far it builds CMake projects and Unreal
+Engine 5.8, and any other build system can be connected to it. Full documentation: the JCC repository,
+https://github.com/EricLeeFriedman/UnrealCompiler.
 
-## Install
+## CMake projects
+
+Nothing to install: name `Win64\toolchain\bin\jcc.exe` as CMake's C and C++ compiler and `Win64\jcc-ninja.exe` as its
+make program. `docs/ninja.md` in the repository has the command.
+
+## Install in Unreal Engine
 
 1. Put this `JCC` folder in one of these places (the first that exists wins):
 
@@ -56,8 +61,7 @@ build's actions whatever the compiler is, and never changes them.
 
 ## Other build systems
 
-The compiler and the scheduler also work without Unreal Build Tool: `docs/build-systems.md` in the JCC
-repository says how to connect any build system.
+`docs/build-systems.md` in the JCC repository says how to connect any other build system to the compiler and the scheduler.
 
 ## Switching off
 
@@ -73,6 +77,7 @@ repository says how to connect any build system.
 | `LICENSE.md` | JCC's license, MIT |
 | `jcc-package.txt` | format and version; UBT refuses a format it does not know |
 | `Win64\jcc-build.exe` | the build scheduler UBT hands each build to |
+| `Win64\jcc-ninja.exe` | the same scheduler for CMake's Ninja builds |
 | `Win64\toolchain\` | `Compiler=Jcc`: our frontend as `bin\jcc.exe` with `bin\jcc.cfg`, LLVM's `lld-link.exe`, LLVM 20's clang-cl and clang's headers |
 | `Engine\` | the engine change and its installer |
 

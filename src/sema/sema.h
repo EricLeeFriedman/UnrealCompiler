@@ -835,6 +835,7 @@ enum class DiagCode : u16 {
     MemberOfTypeName,
     SubscriptEmpty,
     DefaultArgumentNotOfFunction,
+    DefaultArgumentAddedOutside,
     EnumDefinedInType,
     PartialSpecializationFriend,
     FriendTypeElaborated,

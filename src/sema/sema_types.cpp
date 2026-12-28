@@ -1401,6 +1401,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberOfTypeName: return "\".\" and \"->\" take an object; a member of a type is named with \"::\"";
         case DiagCode::SubscriptEmpty: return "there is no index between \"[\" and \"]\"";
         case DiagCode::DefaultArgumentNotOfFunction: return "a default argument is written only in a declaration of the function itself";
+        case DiagCode::DefaultArgumentAddedOutside: return "a member of a class template is given its default arguments in the class";
         case DiagCode::ConstexprMismatch: return "one declaration of the function says \"constexpr\" and another does not";
         case DiagCode::ConstinitNotConstant: return "a constinit variable is not given a constant value";
         case DiagCode::ConstevalNotConstant: return "a call of a consteval function is given what is no constant";

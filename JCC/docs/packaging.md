@@ -160,7 +160,7 @@ names keep working for a while:
 |---|---|
 | `UnrealCompiler-Win64.zip` | Each release has it beside `JCC-Win64.zip`: the same programs under the old names (`ucc.exe`, `ucc-build.exe`, `ucc.cfg`), with the engine change they need (`Compiler=Ucc`). An engine that has that change updates from it as before (`make_package.py --old-names`, `tools/package/old-names/`). |
 | Release tags `ucc-...` | Each release is also published under its old tag name, with `UnrealCompiler-Win64.zip`, for updaters that look for the newest `ucc-` tag. |
-| `docs/agent-install-ucc.md`, `docs/use-compiler-ucc.md` | Kept as they were, for projects that still build with `Compiler=Ucc`. |
+| [`agent-install-ucc.md`](../../docs/agent-install-ucc.md), [`use-compiler-ucc.md`](../../docs/use-compiler-ucc.md) | Kept as they were, in the `docs` folder at the top of the repository, where updaters look for them, for projects that still build with `Compiler=Ucc`. |
 | `UCC_...` environment variables | Read where the `JCC_...` one is not set, except `UCC_ROOT`: it names an old package, which only the old engine change uses. |
 | `ucc.cfg` beside the compiler | Read where there is no `jcc.cfg`. |
 

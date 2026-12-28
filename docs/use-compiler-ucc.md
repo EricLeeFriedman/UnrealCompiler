@@ -1,13 +1,13 @@
 # Use Compiler=Ucc in your project
 
-> **The old names.** This compiler is now called JCC ([packaging.md](packaging.md#the-old-names)). This page is kept as it was
+> **The old names.** This compiler is now called JCC ([packaging.md](../JCC/docs/packaging.md#the-old-names)). This page is kept as it was
 > for projects that still build with `Compiler=Ucc`, from releases tagged `ucc-...`. For the new names, see
-> [use-compiler-jcc.md](use-compiler-jcc.md).
+> [use-compiler-jcc.md](../JCC/docs/use-compiler-jcc.md).
 
 How to switch an Unreal Engine 5.8 project on Windows to our compiler, and back. It takes three
 steps: download the package, apply a small change to the engine's Unreal Build Tool (UBT), and set
 `Compiler=Ucc`. An agent can follow [agent-install-ucc.md](agent-install-ucc.md) for the same
-steps, with a check after each one. The details are in [packaging.md](packaging.md).
+steps, with a check after each one. The details are in [packaging.md](../JCC/docs/packaging.md).
 
 You need:
 
@@ -42,7 +42,7 @@ wins):
 side in one folder, such as `D:\Dev\MyGame\Engine` and `D:\Dev\MyGame\MyGame`, use
 `D:\Dev\MyGame\ThirdParty\UnrealCompiler`.
 
-To build the package yourself instead, see [packaging.md](packaging.md#making-a-package).
+To build the package yourself instead, see [packaging.md](../JCC/docs/packaging.md#making-a-package).
 
 ## 2. Apply the engine change, once per engine
 
@@ -78,7 +78,7 @@ changes nothing. `-Check` reports whether every edit is in place; with `-Project
 compiler the project's builds will use and which file sets it.
 
 After an engine upgrade, run it again. If an edit no longer finds its place in the new UBT, the
-installer stops, changes nothing and names the edit. [ubt-compiler-jcc.md](ubt-compiler-jcc.md)
+installer stops, changes nothing and names the edit. [ubt-compiler-jcc.md](../JCC/docs/ubt-compiler-jcc.md)
 explains how to fix it.
 
 ## 3. Choose the compiler
@@ -108,14 +108,13 @@ Compiler=Ucc: using D:\Dev\MyGame\ThirdParty\UnrealCompiler (version 2026-12-14-
 
 `%LOCALAPPDATA%\UnrealCompiler\frontend.log` has one line per C++ file (in a build that UBA
 distributes through Horde, one file per C++ file in `frontend-uba` beside it instead; see
-[distributed-builds.md](distributed-builds.md)):
+[distributed-builds.md](../JCC/docs/distributed-builds.md)):
 
 - `ours` means our frontend compiled the file. The line then says who made the machine code: `backend: ours`, or
   `backend: LLVM:` and why. In a Shipping or Test build it is LLVM for every file.
 - Any other line means the package's own LLVM compiled it, and the line says why. A file our
   frontend can't handle yet still compiles, so the build completes either way. A source file in which our
-  frontend finds an error goes to that LLVM too, so the errors you see are clang's. So does one with a warning that `-Werror`
-  or `/WX` makes an error. Other warnings are our own, in the same form, with clang's flag name behind them.
+  frontend finds an error or a warning goes to that LLVM too, so the messages you see are clang's.
 
 If you suspect our machine code of a fault, build once with `UCC_BACKEND=llvm` set in the environment, or set
 `backend = llvm` in the package's `Win64\toolchain\bin\ucc.cfg`: LLVM then makes all of it, and Unreal Build Tool recompiles.
@@ -159,7 +158,7 @@ warning says so when this is needed. Under Perforce, check the UBT files out fir
 
 A new release recompiles everything the old one compiled, as a new MSVC does: UBT records the
 package's `version` with each compile (`20.1.8 ucc <version>`, edit 14 in
-[ubt-compiler-jcc.md](ubt-compiler-jcc.md)), and an object recorded with another version is out of date.
+[ubt-compiler-jcc.md](../JCC/docs/ubt-compiler-jcc.md)), and an object recorded with another version is out of date.
 Format 5 added that record, so an engine installed from an earlier package needs `install-ucc.ps1`
 once more. Until then UBT does not use the new package, and its warning says why. (Before format 5, a new release
 recompiled nothing, and objects from the old compiler stayed in the build.)

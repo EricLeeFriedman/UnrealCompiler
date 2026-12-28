@@ -45,7 +45,9 @@ counted (a GCC extension clang rejects, such as nested functions, or a test that
 A torture test in `builtins/` is a program of three files (`x.c`, `x-lib.c` and `lib/main.c`).
 A torture test passes when it exits 0; a `SingleSource` program passes when its exit status and
 output are the reference's. The benchmarks are optimised (`-O2`), ours and the reference alike,
-so they finish in time. Folders for other targets (AArch64, PowerPC, ...) and Objective-C are
+so they finish in time. A `SingleSource` program also gets clang's own headers (for its intrinsics),
+behind the sysroot's, and the folders its `CMakeLists.txt` adds (Polybench's `utilities`, with the `-D`
+options of the benchmark's own file). Folders for other targets (AArch64, PowerPC, ...) and Objective-C are
 left out, as is one program that prints a `long double` with the host's `%Lf`.
 
 **MultiSource programs** (`multisource`). The C programs of llvm-test-suite's `MultiSource/Benchmarks`
@@ -181,7 +183,7 @@ For the code on `main` on 2026-12-28 (MSVC STL and `SingleSource` C++ from CI's 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
 | GCC torture (`gcc.c-torture/execute`) | 1,626 | 1,485 | 1,463 | 98.5% |
-| llvm-test-suite `SingleSource`, C | 391 | 238 | 238 | 100% |
+| llvm-test-suite `SingleSource`, C | 391 | 295 | 291 | 98.6% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
 | llvm-test-suite `MultiSource`, C | 154 | 132 | 132 | 100% |
 | llvm-test-suite `MultiSource`, C++ | 25 | 22 | 22 | 100% |
@@ -189,7 +191,7 @@ For the code on `main` on 2026-12-28 (MSVC STL and `SingleSource` C++ from CI's 
 | clang `-verify`, C and C++ | 4,963 | 3,498 | 994 | 28.4% |
 | clang, valid code compiled (`clang-accept`) | 4,963 | 567 | 566 | 99.8% |
 | clang, more valid code checked (`clang-valid`) | 8,985 | 2,652 | 2,641 | 99.6% |
-| lldb, compiler-rt and libc++abi test programs (`programs`) | 3,506 | 1,944 | 1,944 | 100% |
+| lldb, compiler-rt and libc++abi test programs (`programs`) | 3,506 | 2,154 | 2,153 | 99.95% |
 | libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,759 | 7,759 | 100% |
 | GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 587 | 563 | 95.9% |
 | GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 7,052 | 6,993 | 99.2% |
@@ -212,7 +214,7 @@ which `conformance.py` prints after a run, with the most common reasons in each:
 | Suite | Left out | Not for JCC | Reference fails too | Another suite's | Runner cannot yet |
 |---|---|---|---|---|---|
 | GCC torture | 141 | 0 | 63 | 0 | 78 |
-| `SingleSource`, C | 153 | 0 | 38 | 0 | 115 |
+| `SingleSource`, C | 96 | 0 | 90 | 0 | 6 |
 | `SingleSource`, C++ (Windows) | 21 | 0 | 17 | 0 | 4 |
 | MSVC STL (Windows) | 20 | 0 | 5 | 0 | 15 |
 | `MultiSource`, C | 22 | 0 | 7 | 0 | 15 |
@@ -220,7 +222,7 @@ which `conformance.py` prints after a run, with the most common reasons in each:
 | clang `-verify` | 1,465 | 491 | 6 | 967 | 1 |
 | `clang-accept` | 4,396 | 103 | 10 | 4,276 | 7 |
 | `clang-valid` | 6,333 | 4,422 | 13 | 1,301 | 597 |
-| `programs` | 1,562 | 610 | 216 | 0 | 736 |
+| `programs` | 1,352 | 610 | 216 | 0 | 526 |
 | `libcxx` | 380 | 165 | 91 | 0 | 124 |
 | `gxx-run` | 738 | 7 | 338 | 0 | 393 |
 | `gxx-accept` | 4,916 | 5 | 768 | 0 | 4,143 |
@@ -232,7 +234,7 @@ them, and at least one of the three counts 5,596.
 The largest of the runner's gaps:
 
 - **RUN lines it cannot read as a compile** (564 in `clang-valid`): no `%clang_cc1`, and no `%clang` that compiles.
-- **Headers** (about 600): the C and C++ library headers in `sysroot` are few.
+- **Headers** (about 320): the C and C++ library headers in `sysroot` are few.
 - **Linking and running** (about 350 in the torture tests and `gxx-run`): programs that need the Windows C++ runtime,
   or that read variable arguments as Windows lays them out. CI runs these suites on Linux.
 - **Sanitizer and unit tests** of the LLVM projects (448 in `programs`).

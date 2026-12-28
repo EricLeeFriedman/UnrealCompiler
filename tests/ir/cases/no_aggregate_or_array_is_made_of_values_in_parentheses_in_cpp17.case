@@ -1,0 +1,26 @@
+// Before C++20 "T(a, b)" and "new T(a, b)" make no aggregate and no array of values in parentheses: substitution fails.
+template <class T>
+T&& given();
+struct Pair {
+    int a, b;
+};
+struct Made {
+    Made(int);
+};
+template <class T, class... X>
+auto by_new(int) -> decltype(::new T(given<X>()...), char());
+template <class T, class... X>
+int by_new(...);
+template <class T, class... X>
+auto by_cast(int) -> decltype(T(given<X>()...), char());
+template <class T, class... X>
+int by_cast(...);
+int answers[] = {sizeof(by_new<int[], int>(0)),    sizeof(by_new<int[2], int, int>(0)), sizeof(by_new<Pair, int>(0)),
+                 sizeof(by_new<Pair, int, int>(0)), sizeof(by_new<Pair, Pair>(0)),       sizeof(by_new<Pair>(0)),
+                 sizeof(by_new<Made, int>(0)),      sizeof(by_cast<Pair, int>(0)),       sizeof(by_cast<Pair, int, int>(0)),
+                 sizeof(by_cast<Pair, Pair>(0)),    sizeof(by_cast<Made, int>(0))};
+int run() {
+    int r = 0;
+    for (int a : answers) r = r * 5 + a;
+    return r;
+}

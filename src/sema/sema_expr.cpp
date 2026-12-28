@@ -25434,6 +25434,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     else if (p->nodes.data[child].kind == NodeKind::ParenInit) paren = child;
                 }
                 u32 only = paren != 0 ? p->nodes.data[paren].first : 0;
+                if (written != 0 && only != 0 && s->p->before_cxx20) {
+                    // (An array is made of no values in parentheses before C++20.)
+                    const QualType made = new_type(t, node, written);
+                    PackUse use = {};
+                    const bool none = p->nodes.data[only].kind == NodeKind::Pack && p->nodes.data[only].next == 0 && (!body_pack_use(t, only, &use) || use.count == 0);
+                    if (!none && made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind == TypeKind::Array) return 0;
+                }
                 if (written != 0 && only != 0 && p->nodes.data[only].next == 0 && p->nodes.data[only].kind != NodeKind::InitList) {
                     QualType made = node_type(t, written);
                     // ("::new (p) T(declval<Args>()...)" of one argument: that one.)

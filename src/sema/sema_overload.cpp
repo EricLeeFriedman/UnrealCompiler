@@ -9219,7 +9219,8 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     u32 explicit_inst = 0;
     const bool explicitly = out.kind == Overload::None && argc == 1 && !args[0].is_list && args[0].type != 0 && canonical_type(s, args[0].type).kind == TypeKind::Record &&
                             class_conversion_to(s, args[0].type, self, &explicit_inst, true) != 0;
-    const bool no_element = out.kind == Overload::None && !explicitly && !any_declared && !inherits && !braces && !copy_init && argc == 1 && no_element_takes(s, Entity{c.a, c.d}, args[0]);
+    const bool no_element = out.kind == Overload::None && !explicitly && !any_declared && !inherits && !braces && !copy_init && argc != 0 &&
+                            (s->p->before_cxx20 || (argc == 1 && no_element_takes(s, Entity{c.a, c.d}, args[0])));  // (nor from any before C++20)
     if (out.kind == Overload::None && !explicitly && !any_declared && !inherits && !braces && !copy_init && argc != 0 && !no_element && !class_not_aggregate(s, self)) {
         // "T(a, b)" of a class with no constructor of its own that none of the ones it is given
         // takes: an aggregate's members made from the arguments.

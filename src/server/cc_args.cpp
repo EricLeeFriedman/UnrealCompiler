@@ -323,6 +323,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
         else if (is(a, "/TP") || is(a, "-TP")) as_cpp = true;
         else if (a.len >= 3 && (a.data[0] == '/' || a.data[0] == '-') && a.data[1] == 'T' && (a.data[2] == 'c' || a.data[2] == 'p'))
             other = "names its source with /Tc or /Tp";
+        else if (is(a, "/analyze-") || is(a, "-analyze-")) continue;
         else if (starts_with(a, "/analyze") || starts_with(a, "-analyze") || starts_with(a, "--analyze"))
             other = "analyses";
     }

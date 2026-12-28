@@ -1689,6 +1689,13 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
                     const Type made = type_of(s, canonical(s, fn));
                     fn = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeVectorcall));
                 }
+                if (type_of(s, canonical(s, t.a)).flags & kTypeNoexcept) {
+                    // (To one that does not throw: only from a lambda that says so.)
+                    const int says = lambda_noexcept(s, f.a);
+                    if (says <= 0) return conv_of(says == 0 ? Rank::None : Rank::Unknown);
+                    const Type made = type_of(s, canonical(s, fn));
+                    fn = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeNoexcept));
+                }
                 if (canonical(s, fn) == canonical(s, t.a)) {
                     Conv c = conv_of(Rank::User);
                     // (The pointer of the lambda's own calling convention first, as clang has it.)

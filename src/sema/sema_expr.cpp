@@ -9418,6 +9418,55 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
     return of_declared(s, canonical_type(s, best_function).a, false);
 }
 
+// "F::operator()(args)" in a member of a class derived from a lambda's closure F, "x.operator()(args)" of an object x of such a
+// class, and "x.F::operator()(args)": a call of that closure, chosen as a call of the object is. False if `target`, what the call
+// `node` names, is none of these.
+static bool closure_base_called(Typer* t, u32 node, const Node& target, u32 argc, u32 depth, Expr* out) {
+    Sema* s = t->s;
+    if (operator_name_at(s, target.tok) != kNameOperatorCall || tok_is(s, target.tok + 3, Tok::Less)) return false;
+    Expr object = {};
+    if (target.kind == NodeKind::Name) {
+        if (!t->this_known || t->this_type == 0 || target.extra == 0 || target.extra >= target.tok) return false;
+        object = lvalue(t->this_type | (this_is_const(t) ? u32{kQualConst} : 0u));
+    } else if (target.kind == NodeKind::Member && target.first != 0) {
+        object = type_expr(t, target.first, depth + 1);
+        if (target.op == static_cast<u16>(Tok::Arrow) && object.type != 0) {
+            const Type pt = canonical_type(s, object.type);
+            object = pt.kind == TypeKind::Pointer ? lvalue(pt.a) : unknown();
+        }
+    }
+    if (object.type == 0 || is_unresolved(s, object.type)) return false;
+    Type of = canonical_type(s, object.type);
+    if (of.kind != TypeKind::Record) return false;
+    if (target.tok >= 2 && tok_is(s, target.tok - 1, Tok::ColonColon)) {
+        u32 first = target.extra;
+        if (target.kind == NodeKind::Member) first = member_qualifier_start(s, target.tok);
+        QualType qualifier = 0;
+        bool is_namespace = false;
+        Why why = Why::None;
+        // (A name after "x.", which the parser looks up nowhere: a template's parameter, say.)
+        if (target.kind == NodeKind::Member && first + 1 == target.tok - 1 && s->p->tok_ref.data[first] == 0) qualifier = object_qualifier_named(t, Entity{of.a, of.d}, tok_at(s, first).ident);
+        if (first >= target.tok) return false;
+        if (qualifier == 0 && !read_qualifier(s, first, target.tok - 1, t->env, &qualifier, &is_namespace, &why)) return false;
+        if (is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return false;
+        of = canonical_type(s, qualifier);
+        if (of.kind == TypeKind::Closure) {
+            CallCandidates one = {};
+            one.list[0].closure = canonical(s, qualifier) & ~kQualMask;
+            one.count = 1;
+            one.closures = 1;
+            *out = call_closure_bases(t, node_key(t, node), s->p->nodes.data[node].first, argc, depth, one, object);
+            return true;
+        }
+        if (of.kind != TypeKind::Record) return false;
+    }
+    CallCandidates set = {};
+    add_call_candidates(s, Entity{of.a, of.d}, 0, &set);
+    if (set.closures == 0) return false;
+    *out = call_closure_bases(t, node_key(t, node), s->p->nodes.data[node].first, argc, depth, set, object);
+    return true;
+}
+
 static bool made_without_calls(const Parser* p, u32 node, u32 depth);
 
 // Whether `n` is "false", the character 0 or a constant number variable of value 0, "const int n = 0;", of no template: a null pointer constant as
@@ -12358,6 +12407,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         break;
     }
+    if (Expr called = {}; kw_at(s, target->tok) == Kw::operator_ && closure_base_called(t, node, *target, argc, depth, &called)) return called;
     if (target == &callee && target->kind == NodeKind::Name) report_missing_namespace_member(t, *target);
     if (target->kind == NodeKind::Name) {
         // Template arguments written, "f<int>(x)": a function template, with those arguments first.
@@ -25165,7 +25215,7 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
 // ---- "noexcept(e)" ------------------------------------------------------------------------
 
 // Whether a lambda is declared noexcept: 1, 0 where it is not, -1 for a condition.
-static int lambda_noexcept(Sema* s, u32 lambda) {
+int lambda_noexcept(Sema* s, u32 lambda) {
     const Parser* p = s->p;
     const Node& ln = p->nodes.data[lambda];
     if (ln.last == 0) return -1;

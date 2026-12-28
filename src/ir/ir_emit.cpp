@@ -12918,7 +12918,12 @@ Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type) {
     bool vector = pointed.kind == TypeKind::Function && (pointed.flags & kTypeVectorcall) && !(ft.flags & kTypeVectorcall) && pointed.c == ft.c &&
                   (canonical(s, pointed.a) & ~kQualMask) == (canonical(s, ft.a) & ~kQualMask);
     for (u32 i = 0; i < ft.c && vector; ++i) vector = (canonical(s, s->type_lists.data[pointed.b + i]) & ~kQualMask) == (canonical(s, s->type_lists.data[ft.b + i]) & ~kQualMask);
-    if (wanted.kind != TypeKind::Pointer || (!to_void && !vector && (canonical(s, wanted.a) & ~kQualMask) != (canonical(s, info.fn_type) & ~kQualMask))) {
+    // (Or, of a lambda that says it does not throw, to a pointer to a function that does not: `info` has the type without that.)
+    QualType exactly = info.fn_type;
+    if ((pointed.flags & kTypeNoexcept) && !(ft.flags & kTypeNoexcept) && pointed.kind == TypeKind::Function && lambda_noexcept(s, c.a) == 1) {
+        exactly = type_function(s, ft.a, s->type_lists.data + ft.b, ft.c, static_cast<u16>(ft.flags | kTypeNoexcept));
+    }
+    if (wanted.kind != TypeKind::Pointer || (!to_void && !vector && (canonical(s, wanted.a) & ~kQualMask) != (canonical(s, exactly) & ~kQualMask))) {
         return fail(e, "a lambda converted to a pointer to a function of another type");
     }
     const char* kind = vector ? ".vector" : "";
@@ -18281,6 +18286,17 @@ Val call_expr(Emit* e, u32 node) {
             // closure the call chose, on that base of the object.
             e->into = into;
             return closure_call(e, node);
+        }
+        if (const Node& named = p->nodes.data[n.first];
+            (named.kind == NodeKind::Name || named.kind == NodeKind::Member) && kw_at(s, named.tok) == Kw::operator_ && operator_name_at(s, named.tok) == kNameOperatorCall) {
+            // "F::operator()(args)" and "x.operator()(args)" where F is a closure this object's class, or x's, derives from.
+            const u32 of = named.kind == NodeKind::Member ? named.first : 0;
+            Expr on = of != 0 ? body_expr(&e->typer, of) : Expr{};
+            if (of != 0 && on.type != 0 && named.op == static_cast<u16>(Tok::Arrow)) on.type = canonical_type(s, on.type).kind == TypeKind::Pointer ? canonical_type(s, on.type).a : 0;
+            if ((of == 0 || (on.type != 0 && canonical_type(s, on.type).kind == TypeKind::Record)) && body_called_closure(&e->typer, node) != 0) {
+                e->into = into;
+                return closure_call(e, node, of);
+            }
         }
         {
             // "f.operator()<T>(args)" of a lambda's closure.
@@ -32811,7 +32827,15 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         }
     }
     // (The closure first: a lambda called where it is written is made, and generated, here.)
-    Val object = expr(e, object_node != 0 ? object_node : n.first);
+    Val object = {};
+    if (object_node == 0 && p->nodes.data[n.first].kind == NodeKind::Name && operator_name_at(s, p->nodes.data[n.first].tok) == kNameOperatorCall) {
+        // ("F::operator()(args)": of this object's base F.)
+        object.text = this_pointer(e);
+        object.type = e->this_class;
+        object.is_lvalue = true;
+    } else {
+        object = expr(e, object_node != 0 ? object_node : n.first);
+    }
     if (e->why != nullptr) return Val{};
     if (object_node != 0 && canonical_type(s, object.type).kind == TypeKind::Pointer) {
         // ("p->operator()(args)": the closure p points to.)
@@ -32825,7 +32849,7 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         object.is_lvalue = true;
     }
     Val derived = object;  // (what a class derived from closures is, for a function that takes the object)
-    if (object_node == 0 && canonical_type(s, object.type).kind == TypeKind::Record) {
+    if (canonical_type(s, object.type).kind == TypeKind::Record) {
         // (Of a class derived from closures: the base whose function the call chose.)
         QualType chosen = body_called_closure(&e->typer, node);
         // (A class's object is at an address, whether or not it is an lvalue.)
@@ -32895,7 +32919,7 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         args[argc++] = object_arg;
         ++passed;
         e->held_node = object_arg;
-        e->held_val = object_node == 0 ? derived : object;
+        e->held_val = derived;
     }
     for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc == kMaxCallArgs) return fail(e, "a call with this many arguments");

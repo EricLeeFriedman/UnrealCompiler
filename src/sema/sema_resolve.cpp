@@ -414,13 +414,15 @@ static QualType apply_mode_attribute(Sema* s, u32 first, u32 end, QualType type)
         bool hi = text_is(s, at, "HI") || text_is(s, at, "__HI__");
         bool si = text_is(s, at, "SI") || text_is(s, at, "__SI__");
         bool di = text_is(s, at, "DI") || text_is(s, at, "__DI__") || text_is(s, at, "word") || text_is(s, at, "__word__") || text_is(s, at, "pointer") || text_is(s, at, "__pointer__");
-        // (A mode not followed, "TI": the type is not known.)
-        if (!(qi || hi || si || di)) return type_unresolved(s, Why::Syntax, t);
+        bool ti = text_is(s, at, "TI") || text_is(s, at, "__TI__");
+        // (A mode not followed, "OI": the type is not known.)
+        if (!(qi || hi || si || di || ti)) return type_unresolved(s, Why::Syntax, t);
         bool is_signed = builtin_is_signed(c.builtin);
         Builtin b = qi   ? (is_signed ? Builtin::SChar : Builtin::UChar)
                     : hi ? (is_signed ? Builtin::Short : Builtin::UShort)
                     : si ? (is_signed ? Builtin::Int : Builtin::UInt)
-                         : (is_signed ? Builtin::LongLong : Builtin::ULongLong);
+                    : di ? (is_signed ? Builtin::LongLong : Builtin::ULongLong)
+                         : (is_signed ? Builtin::Int128 : Builtin::UInt128);
         return type_builtin(s, b) | (type & kQualMask);
     }
     return type;

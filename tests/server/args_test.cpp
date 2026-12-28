@@ -191,6 +191,8 @@ static void test_cc_args(Arena* arena) {
         return Slice<Str>{list_of, n};
     };
     auto read = [&](std::initializer_list<const char*> args) { return cc_read(arena, make_list(args)); };
+    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/analyze-"}).not_ours == nullptr);
+    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/analyze"}).not_ours != nullptr);
     cc = read({"/c", "a.cpp", "/Foa.obj", "/std:c++23"});
     CHECK(cc.not_ours == nullptr && same_list(cc.rest, {"/std:c++23preview"}));
     Slice<Str> for_clang = {};

@@ -93,7 +93,8 @@ bool same_explicit_specialization(Sema* s, u32 a, u32 b);
 // The type written as a type-id in tokens [first, end): decl-specifiers and an abstract declarator.
 QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
 // The function type a captureless lambda's closure type converts to a pointer to; 0 if not known.
-QualType closure_function_type(Sema* s, QualType closure);
+QualType closure_function_type(Sema* s, QualType closure);  // (never noexcept: lambda_noexcept says that)
+int lambda_noexcept(Sema* s, u32 lambda);  // whether it is declared noexcept: 1, 0, or -1 for a condition
 QualType std_list_element(Sema* s, QualType type);
 bool is_character(const Type& c);
 int lambda_generic(Sema* s, u32 lambda, u32 env);

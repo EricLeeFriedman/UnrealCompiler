@@ -18,20 +18,36 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %t0 = call i32 @"??$references@UF@@@@YAHXZ"()
-  %t1 = call i32 @"??$lists@UF@@@@YAHXZ"()
-  %t2 = mul nsw i32 %t1, 3
-  %t3 = add nsw i32 %t0, %t2
-  %t4 = call i32 @"??$names@UF@@@@YAHXZ"()
-  %t5 = mul nsw i32 %t4, 7
+  %t0 = call i32 @"??$bit_fields@UChosen@@UPacked@@H@@YAHXZ"()
+  %t1 = mul nsw i32 %t0, 11
+  %t2 = call i32 @"??$references@UF@@@@YAHXZ"()
+  %t3 = add nsw i32 %t1, %t2
+  %t4 = call i32 @"??$lists@UF@@@@YAHXZ"()
+  %t5 = mul nsw i32 %t4, 3
   %t6 = add nsw i32 %t3, %t5
-  %t7 = call i32 @"?text@F@@SAHPEAD@Z"(ptr @.str.0)
-  %t8 = add nsw i32 %t6, %t7
+  %t7 = call i32 @"??$names@UF@@@@YAHXZ"()
+  %t8 = mul nsw i32 %t7, 7
+  %t9 = add nsw i32 %t6, %t8
+  %t10 = call i32 @"?text@F@@SAHPEAD@Z"(ptr @.str.0)
+  %t11 = add nsw i32 %t9, %t10
   store i32 1, ptr %m0, align 4
-  %t9 = call i32 @"?element@F@@SAH$$QEAH@Z"(ptr %m0)
-  %t10 = add nsw i32 %t8, %t9
-  ret i32 %t10
+  %t12 = call i32 @"?element@F@@SAH$$QEAH@Z"(ptr %m0)
+  %t13 = add nsw i32 %t11, %t12
+  ret i32 %t13
 }
+
+define linkonce_odr dso_local i32 @"??$bit_fields@UChosen@@UPacked@@H@@YAHXZ"() comdat {
+L0:
+  %v161 = alloca i32, align 4
+  store i32 0, ptr %v161, align 4
+  %t0 = load i32, ptr %v161, align 4
+  %t1 = add nsw i32 %t0, 8
+  store i32 %t1, ptr %v161, align 4
+  %t2 = load i32, ptr %v161, align 4
+  ret i32 %t2
+}
+
+$"??$bit_fields@UChosen@@UPacked@@H@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$references@UF@@@@YAHXZ"() comdat {
 L0:

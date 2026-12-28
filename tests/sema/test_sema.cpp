@@ -526,7 +526,10 @@ TEST(ir_does_not_force_a_function_that_needs_avx_into_one_without_it) {
     CHECK(analyse(&f, "typedef long long wide __attribute__((__vector_size__(32), __aligned__(32)));\n"
                       "static __forceinline bool same_wide(const wide* a, const wide* b) { wide x = *a ^ *b; return __builtin_ia32_ptestz256(x, x) != 0; }\n"
                       "static __forceinline bool same_long(long long a, long long b) { return a == b; }\n"
-                      "bool same(bool has_avx, const wide* a, const wide* b) { return has_avx ? same_wide(a, b) : same_long((*a)[0], (*b)[0]); }\n"));
+                      "bool same(bool has_avx, const wide* a, const wide* b) { return has_avx ? same_wide(a, b) : same_long((*a)[0], (*b)[0]); }\n"
+                      "static __inline__ unsigned char __attribute__((__always_inline__, __target__(\"waitpkg\"))) _tpause(unsigned c, unsigned long long n) {\n"
+                      "    return __builtin_ia32_tpause(c, (unsigned)(n >> 32), (unsigned)n); }\n"
+                      "void wait(unsigned c) { _tpause(1, c); }\n"));
     arena_reset(&f.out_arena);
     IrStats stats = {};
     IrOptions options = {};
@@ -534,6 +537,7 @@ TEST(ir_does_not_force_a_function_that_needs_avx_into_one_without_it) {
     const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
     CHECK(std::strstr(text, "same_wide@@YA_NPEBT__m256i@@0@Z\"(ptr %a0, ptr %a1) inlinehint   \"target-features\"=") != nullptr);
     CHECK(std::strstr(text, "same_long@@YA_N_J0@Z\"(i64 %a0, i64 %a1) alwaysinline") != nullptr);
+    CHECK(std::strstr(text, "wait@@YAXI@Z\"(i32 %a0) \"target-features\"=") != nullptr);  // (what "_tpause" needs, which goes into it)
     fixture_end(&f);
 }
 

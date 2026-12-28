@@ -1162,6 +1162,36 @@ constexpr const char* kBuildFeatures = "+cmov,+crc32,+cx16,+cx8,+fxsr,+mmx,+popc
 
 enum : u32 { kFeatureAvx = 1u << 4 };  // in Emit::features
 
+// The bits of Emit::features: kX86Sha and those after it, then the instruction sets that only a program's own words use, never LLVM by itself
+// (from kFeatureAsked on).
+enum : u32 { kFeatureAsked = 14, kFeatureCount = 24 };
+constexpr const char* kFeatureNames[kFeatureCount] = {"sha", "aes", "pclmul", "f16c", "avx", "avx2", "fma", "bmi", "bmi2", "lzcnt", "xsave", "rdrnd", "rdseed", "vaes",
+                                                      "waitpkg", "rtm", "clflushopt", "clwb", "rdpid", "fsgsbase", "movdiri", "movdir64b", "serialize", "cldemote"};
+
+// What a function that calls `fn` needs where that is one of clang's headers, "_tpause", which must be inlined and has an instruction set of its
+// own, "__target__("waitpkg")": that set too, as LLVM inlines it all the same and then has no such instruction. (Only the sets LLVM uses
+// where it is told to: AVX in the whole of a function that asks the processor first would be used before it has asked.)
+static u32 inlined_features(Sema* s, u32 fn) {
+    const Decl& d = s->p->decls.data[fn];
+    if (d.name == 0 || d.name >= kNameSpecial || ident_text(s, d.name).data[0] != '_') return 0;
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok + 2 < sx->spec_end; ++tok) {
+        if (tok_at(s, tok).kind != Tok::Identifier || !tok_is(s, tok + 1, Tok::LParen) || tok_at(s, tok + 2).kind != Tok::StringLiteral) continue;
+        const Str word = ident_text(s, tok_at(s, tok).ident);
+        if (!str_eq(word, str_lit("__target__")) && !str_eq(word, str_lit("target"))) continue;
+        Temp temp = temp_begin(&s->scratch);
+        const Str spelled = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok + 2));
+        u32 features = 0;
+        for (u32 i = kFeatureAsked; i < kFeatureCount; ++i) {
+            const u64 length = std::strlen(kFeatureNames[i]);
+            if (spelled.len == length + 2 && std::memcmp(spelled.data + 1, kFeatureNames[i], length) == 0) features = 1u << i;
+        }
+        temp_end(temp);
+        return features;
+    }
+    return 0;
+}
+
 // Whether a value of `sc` in a register is in a ymm one: a vector of 32 bytes, or __vectorcall's
 // aggregate of them. cl.exe returns a __m256 in ymm0, and takes one in a register under
 // __vectorcall, whatever "/arch" says; LLVM does so only in a function that has AVX, and splits
@@ -14205,6 +14235,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     if (object_pending && !place_object()) return Val{};
     if (constructed.len == 0) result = vectorcall_result(s, (ft.flags & kTypeVectorcall) != 0, ft.a, closure != nullptr ? closure->with_this : has_object, result);
     if (in_ymm(result.scalar)) e->features |= kFeatureAvx;
+    if (callee != 0) e->features |= inlined_features(s, callee);
     // An object that is the result is made where the caller wants it, or in a temporary.
     Str made = {};
     if (result.how == kPassAddress || result.how == kPassCoerced) {
@@ -33230,9 +33261,8 @@ static void put_needed_features(Emit* e) {
     }
     u64 mark = arena_pos(e->scratch);
     putf(e->scratch, " \"target-features\"=\"%s", kBuildFeatures);
-    const char* names[] = {"+sha", "+aes", "+pclmul", "+f16c", "+avx", "+avx2", "+fma", "+bmi", "+bmi2", "+lzcnt", "+xsave", "+rdrnd", "+rdseed", "+vaes"};
-    for (u32 i = 0; i < 14; ++i) {
-        if (e->features & (1u << i)) putf(e->scratch, ",%s", names[i]);
+    for (u32 i = 0; i < kFeatureCount; ++i) {
+        if (e->features & (1u << i)) putf(e->scratch, ",+%s", kFeatureNames[i]);
     }
     put(e->scratch, str_lit("\""));
     u64 len = arena_pos(e->scratch) - mark;

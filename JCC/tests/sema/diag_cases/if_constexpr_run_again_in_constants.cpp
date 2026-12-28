@@ -51,7 +51,7 @@ static_assert(by_call<char>() == 133133133);
 static_assert(by_call<double>() == 231231231);
 static_assert(through<WithX>() == 112322);
 static_assert(through<char>() == 112311);
-static_assert(loop() == 12310);
+static_assert(loop() == 12310);  // error
 static_assert(by_call<int>() == 1213213213);  // error
 static_assert(by_call<char>() == 1133133133);  // error
 static_assert(by_call<double>() == 1231231231);  // error

@@ -378,11 +378,32 @@ def compile_and_run(clang, folder, module, exe, level="-O0"):
     return "pass", f"exit {rc}\n{out}"
 
 
+def clang_headers(clang):
+    """The folder of the reference compiler's own headers (its intrinsics), which -nostdinc leaves out."""
+    return os.path.join(sh([clang, "-print-resource-dir"], HERE)[1].strip(), "include")
+
+
+def single_source_includes(args, path):
+    """The folders a SingleSource program's headers are in: its own, and those its CMakeLists.txt adds to them."""
+    root = os.path.join(args.cache, SINGLE_SOURCE)
+    return [os.path.dirname(path), os.path.join(root, "Benchmarks", "Polybench", "utilities"), os.path.join(root, "UnitTests", "Vector")]
+
+
+def single_source_defines(path):
+    """The macros a Polybench program is built with: those its own CMakeLists.txt gives (not all turn FMA off)."""
+    listing = os.path.join(os.path.dirname(path), "CMakeLists.txt")
+    if "Benchmarks/Polybench/" not in path.replace(os.sep, "/") or not os.path.exists(listing):
+        return []
+    with open(listing, encoding="utf-8", errors="replace") as f:
+        return sorted(set(re.findall(r"-D((?:FMA_DISABLED|POLYBENCH_DUMP_ARRAYS|FP_ABSTOLERANCE)(?:=[\w.+-]+)?)", f.read())))
+
+
 def run_single_source_test(args, path):
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
         command = [args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"),
-                   "-I", os.path.dirname(path), "-w", "-O0", "-S", "-emit-llvm", "-fno-builtin", "-o", "ref.ll", "-x", "c", "-std=gnu17", path]
+                   "-idirafter", clang_headers(args.clang), *[f"-I{i}" for i in single_source_includes(args, path)], *TORTURE_FLAGS, "-O0", "-S", "-emit-llvm", "-fno-builtin", "-ffp-contract=off", "-o", "ref.ll", "-x", "c", "-std=gnu17",
+                   *[f"-D{d}" for d in single_source_defines(path)], path]
         rc, out = sh(command, folder)
         if rc != 0:
             return "not-counted", "clang: " + out[-800:]
@@ -391,7 +412,10 @@ def run_single_source_test(args, path):
         status, expected = compile_and_run(args.clang, folder, "ref.ll", "ref", level)
         if status != "pass":
             return "not-counted", f"clang's program: {status} {expected[-800:]}"
-        write_job(folder, path, "c", includes=[os.path.dirname(path)])
+        defines = "".join("#define {} {}\n".format(*(d.split("=") + ["1"])[:2]) for d in single_source_defines(path))
+        write_job(folder, path, "c", defines, includes=single_source_includes(args, path))
+        with open(os.path.join(folder, "t.job"), "a") as f:  # (the intrinsics' headers, after the sysroot's)
+            f.write(f"S {os.path.join(args.cache, 'llvm-project', 'clang', 'lib', 'Headers')}\n")
         rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
         if rc is None:
             return "crash", out[-800:]
@@ -2146,7 +2170,8 @@ def run_program_test(args, relative):
         llvm = os.path.join(args.cache, "llvm-project")
         includes = ([os.path.join(HERE, "libcxx"), os.path.join(root, "include"), os.path.join(llvm, "libcxxabi", "include")] if cxx else []) + [
             os.path.join(llvm, "compiler-rt", "include"), os.path.join(llvm, "compiler-rt", "lib"), os.path.join(llvm, "compiler-rt", "lib", "sanitizer_common"),
-            os.path.join(llvm, "compiler-rt", "test", "sanitizer_common"), os.path.dirname(path)]
+            os.path.join(llvm, "compiler-rt", "test", "sanitizer_common"), os.path.join(llvm, "compiler-rt", "test"),
+            os.path.join(root, "test", "support"), os.path.dirname(path)]
         # (What the RUN lines define with -D, and what lldb's Makefiles do: "-DRT=\"%shared_libasan\"" is some string.)
         extra = LIBCXX_PREDEFINES + ("" if cxx else "#define __STDC__ 1\n") + "#define LLDB_TEST_API\n#define LLDB_DYLIB_EXPORT\n#define LLDB_DYLIB_IMPORT\n" + ("#define _GNU_SOURCE 1\n" if cxx else "")
         for run_line in re.findall(r"RUN:(.*)", text):

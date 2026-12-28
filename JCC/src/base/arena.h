@@ -84,9 +84,12 @@ Arena* arena_placed(u32 index);
 // whole (a precompiled header's, src/parse/pch.h), structs and all.
 void arena_place_forget();
 
+// What the process exits with when an arena cannot have what it needs. (server/cc_compile.h's codes end before it.)
+constexpr int kNoMemoryExitCode = 78;
+
 namespace detail {
 void* arena_push_slow(Arena* arena, u64 size, u64 align);
-[[noreturn]] void arena_fatal_exhausted(const Arena* arena);
+[[noreturn]] void arena_fatal_exhausted(const Arena* arena, u64 size, u64 align);
 void arena_debug_fill(void* p, u64 size, u8 byte);
 }  // namespace detail
 
@@ -113,7 +116,7 @@ inline void* arena_try_push(Arena* arena, u64 size, u64 align) {
 // As arena_try_push, but exhaustion is fatal. Never returns null.
 inline void* arena_push(Arena* arena, u64 size, u64 align) {
     void* p = arena_try_push(arena, size, align);
-    if (p == nullptr) [[unlikely]] detail::arena_fatal_exhausted(arena);
+    if (p == nullptr) [[unlikely]] detail::arena_fatal_exhausted(arena, size, align);
     return p;
 }
 
@@ -134,7 +137,7 @@ inline void* arena_push_zero(Arena* arena, u64 size, u64 align) {
 template <class T>
 inline T* push_array(Arena* arena, u64 count) {
     static_assert(std::is_trivially_destructible_v<T>);
-    if (count > ~u64{0} / sizeof(T)) [[unlikely]] detail::arena_fatal_exhausted(arena);
+    if (count > ~u64{0} / sizeof(T)) [[unlikely]] detail::arena_fatal_exhausted(arena, ~u64{0}, 1);
     return static_cast<T*>(arena_push(arena, count * sizeof(T), alignof(T)));
 }
 

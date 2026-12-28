@@ -347,6 +347,9 @@ runs out of memory.
 
 It has one now, set later than UBT's: while 90% of physical memory is in use, no further action
 starts unless none is running, and held workers look again four times a second.
+Windows also refuses memory once it has promised programs all that physical memory and page file can hold, which can
+happen while physical memory looks free. So when 90% of that is promised, that share counts as the memory in use.
+A compile that is refused memory all the same is an error ([memory.md](memory.md)).
 `--memory-limit <percent>` moves the line and 100 removes it. The summary says how often it
 held actions back. A fifth run of the same build with the brake at its default and the order
 taken from the earlier runs' times (`--history`) took 4,486 s and the brake never held an action
@@ -580,7 +583,7 @@ output path, so it names the same action in every later export.
   place of a clang-cl build's compiler by hand; `jcc-build` does not do that.)
 - Without `--history`, costs are a fixed one second per action and priority is chain length.
   The history keeps the last time seen, not an average, and never drops old entries.
-- The memory brake reacts to memory already in use. The adaptive job count predicts an action's
+- The memory brake reacts to memory already in use or promised. The adaptive job count predicts an action's
   memory only from its peak in an earlier build (`--history`); without one, it relies on the
   brake's margin. UBT's action weights are not used (they are all 1 in the export).
 - The adaptive job count reads the CPU use of the whole machine; it has no input or

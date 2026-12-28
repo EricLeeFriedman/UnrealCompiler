@@ -10001,6 +10001,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"_udiv128", Builtin::ULongLong},         {"_div128", Builtin::LongLong},
         // (Of AMD's MONITORX, which clang's <x86intrin.h> declares for a whole file compiled for it alone, and MSVC's always.)
         {"_mm_monitorx", Builtin::Void},          {"_mm_mwaitx", Builtin::Void},
+        {"__builtin_ia32_monitorx", Builtin::Void}, {"__builtin_ia32_mwaitx", Builtin::Void},
         {"_byteswap_ushort", Builtin::UShort},    {"_byteswap_ulong", Builtin::ULong},
         {"_byteswap_uint64", Builtin::ULongLong},
         {"_rotl8", Builtin::UChar},               {"_rotr8", Builtin::UChar},
@@ -31315,7 +31316,8 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
         u32 owner = p->scopes.data[sc].owner;
         ScopeKind kind = p->scopes.data[sc].kind;
         // (A class in a function: the function, "main()::M::f", past the blocks in it.)
-        if (kind == ScopeKind::Block || is_inline_namespace(p, owner)) continue;
+        // (And past "struct A::B {}" written outside A: the scope it is written from, which names nothing.)
+        if (kind == ScopeKind::Block || kind == ScopeKind::Redirect || is_inline_namespace(p, owner)) continue;
         // (A lambda's body is one too; the lambdas are found by where the class is written.)
         if (kind == ScopeKind::Function && (owner == 0 || p->decls.data[owner].kind != DeclKind::Function || (p->decls.data[owner].flags & kDeclLambda))) continue;
         if ((kind != ScopeKind::Namespace && kind != ScopeKind::Class && kind != ScopeKind::Function) || owner == 0 || depth == 32 ||
@@ -31341,7 +31343,8 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
     u32 declared = member ? member_declaration(s, fn, 0) : fn;
     if (declared == 0) return Str{};
     if (member && (has_specifier(s, declared, Kw::static_) || allocation.len != 0)) put(str_lit("static "));
-    if (member && has_specifier(s, declared, Kw::virtual_)) put(str_lit("virtual "));
+    // (Virtual too where only what it overrides says so.)
+    if (member && member_is_virtual(s, fn, 0)) put(str_lit("virtual "));
     // (A conversion function's result is what it converts to, which its type does not have.)
     const bool conversion = d.name == kNameConversion;
     bool other = false;
@@ -31782,7 +31785,8 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature
         if (p->scopes.data[sc].kind == ScopeKind::Function || p->scopes.data[sc].kind == ScopeKind::Block) return Str{};
     }
     if (member && has_specifier(s, declared, Kw::static_)) put(str_lit("static "));
-    if (member && has_specifier(s, declared, Kw::virtual_)) put(str_lit("virtual "));
+    // (Virtual too where only what it overrides says so.)
+    if (member && member_is_virtual(s, fn, 0)) put(str_lit("virtual "));
     // The result type, with what is written after the name: "int (*f(char) [T = int])(int)".
     char after[256];  // plain-data-ok: filled up to `after_len`
     u32 after_len = 0;

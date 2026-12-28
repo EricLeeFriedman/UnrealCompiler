@@ -16629,20 +16629,20 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         put(e->out, str_lit("  fence syncscope(\"singlethread\") seq_cst\n"));
         return v;
     }
-    if ((str_eq(name, str_lit("_mm_monitorx")) || str_eq(name, str_lit("_mm_mwaitx"))) && argc == 3) {
-        // "_mm_monitorx(address, extensions, hints)" and "_mm_mwaitx(extensions, hints, clock)" where no header declares them: the
-        // instruction by its bytes, as no function need be compiled for a processor that has it.
-        const bool monitor = name.data[4] == 'm' && name.data[5] == 'o';
+    const bool monitorx = str_eq(name, str_lit("_mm_monitorx")) || str_eq(name, str_lit("__builtin_ia32_monitorx"));
+    if ((monitorx || str_eq(name, str_lit("_mm_mwaitx")) || str_eq(name, str_lit("__builtin_ia32_mwaitx"))) && argc == 3) {
+        // "_mm_monitorx(address, extensions, hints)" and "_mm_mwaitx(extensions, hints, clock)" where no header declares them, and what
+        // clang's header calls in its own: the instruction by its bytes, as no function need be compiled for a processor that has it.
         const Scalar word = {kInt, 32, false, 0, false};
-        const Val address = monitor ? rvalue(e, args[0]) : Val{};
-        const Str first = monitor ? address.text : to_scalar(e, rvalue(e, args[0]), word, false);
+        const Val address = monitorx ? rvalue(e, args[0]) : Val{};
+        const Str first = monitorx ? address.text : to_scalar(e, rvalue(e, args[0]), word, false);
         const Str second = to_scalar(e, rvalue(e, args[1]), word, false);
         const Str third = to_scalar(e, rvalue(e, args[2]), word, false);
         if (e->why != nullptr) return Val{};
-        if (monitor && address.scalar.kind != kPointer) return fail(e, "memory to monitor with no address");
+        if (monitorx && address.scalar.kind != kPointer) return fail(e, "memory to monitor with no address");
         ensure_block(e);
         putf(e->out, "  call void asm sideeffect \"%s\", \"%s,~{memory},~{dirflag},~{fpsr},~{flags}\"(%s %.*s, i32 %.*s, i32 %.*s)\n",
-             monitor ? ".byte 0x0f, 0x01, 0xfa" : ".byte 0x0f, 0x01, 0xfb", monitor ? "{ax},{cx},{dx}" : "{cx},{ax},{bx}", monitor ? "ptr" : "i32", S(first), S(second), S(third));
+             monitorx ? ".byte 0x0f, 0x01, 0xfa" : ".byte 0x0f, 0x01, 0xfb", monitorx ? "{ax},{cx},{dx}" : "{cx},{ax},{bx}", monitorx ? "ptr" : "i32", S(first), S(second), S(third));
         return v;
     }
     if (str_eq(name, str_lit("__faststorefence")) && argc == 0) {

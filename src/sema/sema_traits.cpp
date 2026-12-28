@@ -3918,8 +3918,8 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, Q
             }
             if (type == 0 || is_unresolved(s, type)) return Answer::Unknown;
             Type t = canonical_type(s, type);
-            // ("C c = {};": made from nothing, as with no initializer.)
-            const bool from_nothing = init != 0 && t.kind == TypeKind::Record && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first == 0;
+            // ("C c = {};", "void* p{};": made from nothing, as with no initializer.)
+            const bool from_nothing = init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first == 0;
             if (init != 0 && !from_nothing) {
                 // (A number or a pointer from a constant throws nothing.)
                 Value known = {};

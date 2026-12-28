@@ -498,6 +498,26 @@ TEST(ir_has_the_functions_msvc_knows_and_clang_does_not) {
     fixture_end(&f);
 }
 
+TEST(a_union_named_as_the_vector_of_the_processors_header) {
+    // "union __m128i;" where the name is a typedef of a vector already, as RPCS3's types.hpp has it for MSVC, whose own __m128i is a union: the
+    // vector still. (Not an IR case: clang refuses it.)
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK(analyse(&f, "typedef long long __m128i __attribute__((__vector_size__(16), __aligned__(16)));\n"
+                      "typedef double __m128d __attribute__((__vector_size__(16), __aligned__(16)));\n"
+                      "extern \"C\" { union __m128i; struct __m128d; union __m128; }\n"
+                      "typedef float __m128 __attribute__((__vector_size__(16), __aligned__(16)));\n"
+                      "__m128i sum(__m128i a, __m128i b) { __m128i c = a + b; __m128d d = {1, 2}; __m128 e = {1}; return d[0] < e[0] ? a : c; }\n"));
+    arena_reset(&f.out_arena);
+    IrStats stats = {};
+    IrOptions options = {};
+    options.no_debug_info = true;
+    const char* text = push_str(&f.arena, ir_emit_module(&f.sema, &f.out_arena, &f.arena, &stats, options)).data;
+    CHECK(std::strstr(text, "not generated") == nullptr);
+    CHECK(std::strstr(text, "add <2 x i64>") != nullptr);
+    fixture_end(&f);
+}
+
 TEST(ir_makes_an_inline_thread_local_variable_once_per_thread) {
     // "inline thread_local L ti(4);" in a header: the function that makes it for each thread has
     // its own ".CRT$XDU" entry in the variable's comdat, as clang-cl has it, so the program keeps

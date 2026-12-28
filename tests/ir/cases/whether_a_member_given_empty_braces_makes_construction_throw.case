@@ -1,0 +1,15 @@
+// "if constexpr" of whether an aggregate with a default member initializer is made without throwing (std::vector's emplace_back asks it).
+template <class T> struct is_nothrow { static constexpr bool value = __is_nothrow_constructible(T); };
+template <class A, class B> constexpr bool conjunction_v = A::value && B::value;
+int loud();
+int quiet() noexcept;
+struct seg { unsigned a; void* ptr{}; };
+struct calls { int a = loud(); };
+struct calls_quiet { int a = quiet(); };
+struct maker { maker() {} };
+struct holds { int a; maker m{}; };
+template <class T> int emplace() {
+    if constexpr (conjunction_v<is_nothrow<T>, is_nothrow<T>>) return 1;
+    else return 2;
+}
+int run() { return emplace<seg>() + 10 * emplace<calls>() + 100 * emplace<calls_quiet>() + 1000 * emplace<holds>(); }

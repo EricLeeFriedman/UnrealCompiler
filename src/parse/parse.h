@@ -667,6 +667,7 @@ struct Parser {
     bool before_cxx20;  // C++17 or earlier: no operator is rewritten to another, [over.match.oper]/3
     bool cxx26;         // C++26: fold expressions over constraints are ordered by what they repeat, [temp.constr.order]/2
     u32 class_depth;    // classes being defined around the current token
+    bool body_again;    // C: the structure read next is read again for a member of its type with no name, "INFO;", so has none itself
     u32 template_depth; // template parameter lists around the current token
     u8 module_unit;     // after "module M;": 1 for an implementation unit, 2 for "export module M;", 0 before any
     bool module_imported;  // after "import M;" or "import <h>;", whose declarations are not read

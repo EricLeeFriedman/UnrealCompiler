@@ -40,7 +40,7 @@ class named_thread final : public Context, result_storage<Context>, thread_base 
     }
     static constexpr auto entry_ptr = &named_thread::entry_point;
 public:
-    void* operator new(__SIZE_TYPE__, void* p) { return p; }
+    void* operator new(unsigned long long, void* p) { return p; }
     template <typename... Args> requires (__is_constructible(Context, Args&&...)) && (named<Context>)
     named_thread(Args&&... args) noexcept : Context(fwd<Args>(args)...), thread(entry_ptr, make_single(Context::thread_name)) { entry(static_cast<thread*>(this)); }
     named_thread(sv name, Context&& f) noexcept requires (callable<Context&>) : Context(static_cast<Context&&>(f)), thread(entry_ptr, make_single(name)) { entry(static_cast<thread*>(this)); }
@@ -50,7 +50,7 @@ public:
     operator thread_state() const { return static_cast<thread_state>(st); }
     ~named_thread() { st = 0; }
 };
-inline void* operator new(__SIZE_TYPE__, void* p) noexcept { return p; }
+inline void* operator new(unsigned long long, void* p) noexcept { return p; }
 template <class F> bool recover(F&& f, int& e) {
     named_thread worker("LLVM JIT", [&]() { e = 4; fwd<F>(f)(); });
     worker();

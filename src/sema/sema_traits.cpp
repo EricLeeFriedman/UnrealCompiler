@@ -1620,8 +1620,46 @@ static Answer part_deletes_comparison(Sema* s, u32 fn, u32 inst, Tok op, QualTyp
     return usable < 0 ? Answer::Unknown : answer(usable == 0);
 }
 
-static Answer comparison_deleted_walk(Sema* s, u32 fn, u32 inst, Tok op) {
+// part_deletes_comparison of each base and member of the class laid out as `layout`, those of an unnamed struct in it too.
+static Answer comparison_deleted_parts(Sema* s, u32 fn, u32 inst, Tok op, QualType ordering, const RecordLayout& layout, u32 depth) {
     const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (depth > 16 || !class_pattern(s, layout.decl, layout.inst, &def, &env, &why)) return Answer::Unknown;
+    Answer result = Answer::No;
+    for (u32 i = 0; i == 0 || i < count; ++i) {
+        if (!class_bases(s, def, env, &bases, &count, &why)) return Answer::Unknown;  // (read again: asking may move the list)
+        if (i >= count) break;
+        const Answer one = part_deletes_comparison(s, fn, inst, op, type_record(s, bases[i].decl, bases[i].inst), ordering);
+        if (one == Answer::Yes) return one;
+        if (one == Answer::Unknown) result = one;
+    }
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        Answer one = Answer::Unknown;
+        if (p->decls.data[field].kind != DeclKind::Field) {
+            if (p->decls.data[field].flags & kDeclUnion) return Answer::Yes;  // (an unnamed union: its members may not be there)
+            const RecordLayout* inner = layout_of(s, field, layout.inst, &why);
+            if (inner != nullptr) {
+                const RecordLayout own = *inner;  // (a copy: what is asked below may move them)
+                one = comparison_deleted_parts(s, fn, inst, op, ordering, own, depth + 1);
+            }
+        } else {
+            bool bit_field = false;
+            field_bit_width(s, field, layout.inst, &bit_field);
+            if (bit_field && p->decls.data[field].name == 0) continue;
+            one = part_deletes_comparison(s, fn, inst, op, decl_type(s, field, layout.inst), ordering);
+        }
+        if (one == Answer::Yes) return one;
+        if (one == Answer::Unknown) result = one;
+    }
+    return result;
+}
+
+static Answer comparison_deleted_walk(Sema* s, u32 fn, u32 inst, Tok op) {
     const QualType type = decl_type(s, fn, inst);
     const Type ft = type != 0 ? canonical_type(s, type) : Type{};
     const u32 around = class_around(s, fn);
@@ -1650,32 +1688,7 @@ static Answer comparison_deleted_walk(Sema* s, u32 fn, u32 inst, Tok op) {
     if (found == nullptr) return Answer::Unknown;
     const RecordLayout layout = *found;  // (a copy: what is asked below may move them)
     if (layout.flags & kLayoutUnion) return Answer::Yes;
-    Answer result = Answer::No;
-    for (u32 i = 0; i < layout.base_count + layout.vbase_count + layout.field_count; ++i) {
-        QualType part = 0;
-        if (i < layout.base_count) {
-            const BasePlace base = s->bases.data[layout.first_base + i];
-            part = type_record(s, tag_key(s, base.decl), base.inst);
-        } else if (i < layout.base_count + layout.vbase_count) {
-            result = Answer::Unknown;
-            continue;
-        } else {
-            const u32 field = s->field_decls.data[layout.first_field + i - layout.base_count - layout.vbase_count];
-            if (p->decls.data[field].kind != DeclKind::Field) {
-                if (p->decls.data[field].flags & kDeclUnion) return Answer::Yes;  // (an unnamed union: its members may not be there)
-                result = Answer::Unknown;
-                continue;
-            }
-            bool bit_field = false;
-            field_bit_width(s, field, layout.inst, &bit_field);
-            if (bit_field && p->decls.data[field].name == 0) continue;
-            part = decl_type(s, field, layout.inst);
-        }
-        const Answer one = part_deletes_comparison(s, fn, inst, op, part, ordering);
-        if (one == Answer::Yes) return one;
-        if (one == Answer::Unknown) result = one;
-    }
-    return result;
+    return comparison_deleted_parts(s, fn, inst, op, ordering, layout, 0);
 }
 
 }  // namespace

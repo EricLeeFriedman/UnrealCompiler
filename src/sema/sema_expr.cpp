@@ -30126,6 +30126,55 @@ static int class_ordering(Sema* s, u32 fn, QualType type) {
     return -1;
 }
 
+// The category, 0 strong, 1 weak, 2 partial, that the bases and members of the class laid out as `layout` give the operator<=> `fn` declared
+// "auto" and defaulted, those of an unnamed struct in it too. -1 if some part gives none, or is not known.
+static int parts_ordering(Sema* s, u32 fn, const RecordLayout& layout, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (depth > 16 || (layout.flags & kLayoutUnion) || !class_pattern(s, layout.decl, layout.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return -1;
+    int category = 0;
+    for (u32 i = 0; i < count; ++i) {
+        if (!class_bases(s, def, env, &bases, &count, &why)) return -1;  // (read again: asking may move the list)
+        const int own = class_ordering(s, fn, type_record(s, tag_key(s, bases[i].decl), bases[i].inst));
+        if (own < 0) return -1;
+        category = max_of(category, own);
+    }
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) {
+            const RecordLayout* inner = layout_of(s, field, layout.inst, &why);
+            if (inner == nullptr) return -1;
+            const RecordLayout copy = *inner;  // (what is asked below may move them)
+            const int own = parts_ordering(s, fn, copy, depth + 1);
+            if (own < 0) return -1;
+            category = max_of(category, own);
+            continue;
+        }
+        QualType type = decl_type(s, field, layout.inst);
+        if (type == 0 || is_unresolved(s, type)) return -1;
+        Type c = canonical_type(s, type);
+        // (An array: compared element by element, so as its elements are.)
+        for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) {
+            type = c.a;
+            c = canonical_type(s, type);
+        }
+        if (c.kind == TypeKind::Builtin && is_floating(c.builtin)) {
+            category = 2;
+        } else if (c.kind == TypeKind::Record) {
+            const int own = class_ordering(s, fn, type);
+            if (own < 0) return -1;
+            category = max_of(category, own);
+        } else if (!(c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)))) {
+            return -1;
+        }
+    }
+    return category;
+}
+
 // What "auto operator<=>(...) const = default;" returns, for a class (of no class template, or
 // in `inst`, the instance of one it is written in) with no virtual bases, whose bases and members
 // are numbers, enums, pointers, classes compared by an operator<=> that gives a comparison
@@ -30143,35 +30192,10 @@ static QualType defaulted_ordering(Sema* s, u32 fn, u32 inst) {
     if (inst == 0 && ((p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls))) return 0;
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, cls, inst, &why);
-    if (layout == nullptr || layout->vbase_count != 0 || (layout->flags & kLayoutUnion)) return 0;
-    int category = 0;  // 0 strong, 1 weak, 2 partial
-    for (u32 i = 0; i < layout->base_count; ++i) {
-        const BasePlace base = s->bases.data[layout->first_base + i];
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        int own = bl != nullptr ? class_ordering(s, fn, type_record(s, tag_key(s, bl->name_decl != 0 ? bl->name_decl : bl->decl), bl->inst)) : -1;
-        if (own < 0) return 0;
-        category = max_of(category, own);
-    }
-    for (u32 i = 0; i < layout->field_count; ++i) {
-        u32 field = s->field_decls.data[layout->first_field + i];
-        QualType type = p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, inst) : 0;
-        if (type == 0 || is_unresolved(s, type)) return 0;
-        Type c = canonical_type(s, type);
-        // (An array: compared element by element, so as its elements are.)
-        for (u32 steps = 0; c.kind == TypeKind::Array && steps < 8; ++steps) {
-            type = c.a;
-            c = canonical_type(s, type);
-        }
-        if (c.kind == TypeKind::Builtin && is_floating(c.builtin)) {
-            category = 2;
-        } else if (c.kind == TypeKind::Record) {
-            int own = class_ordering(s, fn, type);
-            if (own < 0) return 0;
-            category = max_of(category, own);
-        } else if (!(c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)))) {
-            return 0;
-        }
-    }
+    if (layout == nullptr) return 0;
+    const RecordLayout copy = *layout;  // (what is asked below may move them)
+    const int category = parts_ordering(s, fn, copy, 0);
+    if (category < 0) return 0;
     return std_ordering(s, category == 2 ? str_lit("partial_ordering") : category == 1 ? str_lit("weak_ordering") : str_lit("strong_ordering"));
 }
 

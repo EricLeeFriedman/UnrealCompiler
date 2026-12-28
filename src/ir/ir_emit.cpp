@@ -18773,7 +18773,7 @@ Val call_expr(Emit* e, u32 node) {
 static Val given_equality(Emit* e, QualType cls, Str a, Str b, bool unequal) {
     Sema* s = e->s;
     const RecordLayout* found = plain_layout(s, cls);
-    if (found == nullptr || (found->flags & (kLayoutUnion | kLayoutVbptr)) || found->vbase_count != 0) return fail(e, "an operator== given beside a defaulted operator<=> of a class of this kind");
+    if (found == nullptr || (found->flags & kLayoutUnion)) return fail(e, "an operator== given beside a defaulted operator<=> of a class of this kind");
     const RecordLayout layout = *found;
     ensure_block(e);
     Str slot = temp_slot(e, 1, 1);
@@ -33457,7 +33457,7 @@ static void compare_given(Emit* e, QualType type, QualType given, Str a, Str b, 
     Sema* s = e->s;
     u64 offset = 0;
     const RecordLayout* found = plain_layout(s, given);
-    if (found == nullptr || (found->flags & kLayoutUnion) || found->vbase_count != 0 || !offset_of_base(s, type, given, 0, &offset)) {
+    if (found == nullptr || (found->flags & kLayoutUnion) || !offset_of_base(s, type, given, 0, &offset)) {
         fail(e, "an operator== given beside a defaulted operator<=> of a class of this kind");
         return;
     }
@@ -33561,61 +33561,110 @@ static void compare_for_equality(Emit* e, QualType type, Str a, Str b, u32 unequ
     begin_block(e, next);
 }
 
+// What a defaulted comparison compares of a class's objects, one after the other: a base or a member.
+struct ComparedPart {
+    QualType type;
+    u64 bits;  // where it is in the object
+    u8 width;  // of a bit-field: its bits, else 0
+    bool is_virtual;  // a virtual base, whose place the object says
+};
+UC_ASSERT_PLAIN_DATA(ComparedPart);
+
+// The bases of the class laid out as `layout`, `at` bytes into the object, as written, then its members, those of an unnamed struct in its place.
+static void compared_parts(Emit* e, const RecordLayout& layout, u64 at, Array<ComparedPart>* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Why why = Why::None;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (depth > 16 || (layout.flags & kLayoutUnion) || !class_pattern(s, layout.decl, layout.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) {
+        if ((layout.flags & kLayoutUnion) && layout.field_count == 0) return;  // (a union with no members compares as an empty class does)
+        fail(e, "a defaulted comparison of a class of this kind");
+        return;
+    }
+    u32 plain = 0;
+    for (u32 i = 0; i < count; ++i) {
+        ComparedPart part = {};
+        part.is_virtual = bases[i].is_virtual != 0;
+        const BasePlace base = part.is_virtual || plain >= layout.base_count ? BasePlace{} : s->bases.data[layout.first_base + plain++];
+        const RecordLayout* bl = part.is_virtual ? layout_of(s, bases[i].decl, bases[i].inst, &why) : base.decl != 0 ? layout_of(s, base.decl, base.inst, &why) : nullptr;
+        if (bl == nullptr) {
+            fail(e, "a defaulted comparison of a class whose base is not known");
+            return;
+        }
+        part.type = layout_type(s, bl);
+        part.bits = (at + base.offset) * 8;
+        out->push(part);
+    }
+    for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        const u64 bits = s->field_offsets.data[layout.first_field + i];
+        if (p->decls.data[field].kind != DeclKind::Field) {
+            const RecordLayout* inner = layout_of(s, field, layout.inst, &why);
+            if (inner == nullptr || (inner->flags & kLayoutUnion)) {
+                fail(e, "a defaulted comparison of a class with an unnamed union");
+                return;
+            }
+            const RecordLayout own = *inner;  // (a copy: what is asked below may move them)
+            compared_parts(e, own, at + bits / 8, out, depth + 1);
+            continue;
+        }
+        bool bit_field = false;
+        const u32 width = field_bit_width(s, field, layout.inst, &bit_field);
+        if (bit_field && p->decls.data[field].name == 0) continue;  // ("int : 0;" and "int : 3;" are padding, not members)
+        ComparedPart part = {};
+        part.type = decl_type(s, field, layout.inst);
+        part.bits = at * 8 + bits;
+        part.width = bit_field ? static_cast<u8>(width) : u8{0};
+        // (A bit-field: its bits alone, from the byte the first is in.)
+        const bool placed = bit_field ? width != 0 && (bits % 8) + width <= 64 : bits % 8 == 0;
+        if (!placed || part.type == 0 || is_unresolved(s, part.type) || is_reference(s, part.type)) {
+            fail(e, "a defaulted comparison of a member of this kind");
+            return;
+        }
+        out->push(part);
+    }
+}
+
+// Where `part` of the object of the class laid out as `layout` at `object` starts, its first byte.
+static Str part_address(Emit* e, const RecordLayout& layout, const ComparedPart& part, Str object) {
+    if (!part.is_virtual) return offset_address(e, object, part.bits / 8);
+    Val whole = {};
+    whole.text = object;
+    whole.type = layout_type(e->s, &layout) | kQualConst;
+    whole.is_lvalue = true;
+    return reference_to(e, whole, part.type | kQualConst);
+}
+
 // Compares the bases and then the members of the objects of the class laid out as `layout` at
 // `self` and `other`, as a defaulted operator== does: goes to block `unequal` at the first that
 // differs, else on.
 static void compare_members(Emit* e, const RecordLayout& layout, Str self, Str other, u32 unequal) {
-    Sema* s = e->s;
-    const Parser* p = s->p;
-    for (u32 i = 0; i < layout.base_count && e->why == nullptr; ++i) {
-        const BasePlace base = s->bases.data[layout.first_base + i];
-        Why why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-        if (bl == nullptr) {
-            fail(e, "a defaulted operator== of a class whose base is not known");
-            return;
-        }
-        Str left = offset_address(e, self, base.offset);
-        Str right = offset_address(e, other, base.offset);
-        compare_for_equality(e, layout_type(s, bl), left, right, unequal, 0, 0, 0);
-    }
-    for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
-        u32 field = s->field_decls.data[layout.first_field + i];
-        if (p->decls.data[field].kind != DeclKind::Field) {
-            fail(e, "a defaulted operator== of a class with an unnamed member");
-            return;
-        }
-        bool bit_field = false;
-        u32 width = field_bit_width(s, field, layout.inst, &bit_field);
-        if (bit_field && p->decls.data[field].name == 0) continue;  // ("int : 0;" and "int : 3;" are padding, not members)
-        u64 bits = s->field_offsets.data[layout.first_field + i];
-        QualType field_type = decl_type(s, field, layout.inst);
-        // (A bit-field: its bits alone, from the byte the first is in.)
-        bool placed = bit_field ? width != 0 && (bits % 8) + width <= 64 : bits % 8 == 0;
-        if (!placed || field_type == 0 || is_unresolved(s, field_type) || is_reference(s, field_type)) {
-            fail(e, "a defaulted operator== of a member of this kind");
-            return;
-        }
-        Str left = offset_address(e, self, bits / 8);
-        Str right = offset_address(e, other, bits / 8);
-        u8 shift = bit_field ? static_cast<u8>(bits % 8) : 0;
-        compare_for_equality(e, field_type, left, right, unequal, 0, bit_field ? static_cast<u8>(width) : 0, shift);
+    Array<ComparedPart> parts = {};
+    parts.init(e->scratch, 16);
+    compared_parts(e, layout, 0, &parts, 0);
+    for (u32 i = 0; i < parts.count && e->why == nullptr; ++i) {
+        const ComparedPart part = parts.data[i];
+        Str left = part_address(e, layout, part, self);
+        Str right = part_address(e, layout, part, other);
+        compare_for_equality(e, part.type, left, right, unequal, 0, part.width, part.width != 0 ? static_cast<u8>(part.bits % 8) : u8{0});
     }
 }
 
-// The body of a defaulted operator<=> of a class with no virtual base whose members are
+// The body of a defaulted operator<=> of a class whose members are
 // numbers, enums, pointers, classes and arrays of those (as semantic analysis gives it a comparison category, one signed
 // byte): the members compared in order, the first two that differ deciding: -1 less, 1 greater,
 // and for floating numbers neither -128, unordered as Microsoft's library has it; 0 if all are
 // equal. Members of a class by its operator<=>, whose result's byte, where not 0, is the answer.
 static void order_members(Emit* e, const RecordLayout& layout, Str self, Str other) {
     Sema* s = e->s;
-    const Parser* p = s->p;
     Passing pass = vectorcall_result(s, e->vectorcall, e->result, e->this_class != 0, result_passing(s, e->result, e->this_class != 0));
     u64 size = 0;
     u32 align = 0;
     Why size_why = Why::None;
-    if (layout.vbase_count != 0 || canonical_type(s, e->result).kind != TypeKind::Record || !sema_size_align(s, e->result, &size, &align, &size_why) || size != 1 ||
+    if (canonical_type(s, e->result).kind != TypeKind::Record || !sema_size_align(s, e->result, &size, &align, &size_why) || size != 1 ||
         (pass.how != kPassAddress && pass.how != kPassCoerced)) {
         fail(e, "a defaulted operator<=> of a class of this kind");
         return;
@@ -33629,33 +33678,14 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
     u32 decided = 0;
     Str decided_value = {};
     bool any_decided = false;
-    for (u32 i = 0; i < layout.base_count + layout.field_count && e->why == nullptr; ++i) {
-        // (The bases in order, then the members.)
-        bool bit_field = false;
-        u32 width = 0;
-        u64 bits = 0;
-        QualType field_type = 0;
-        if (i < layout.base_count) {
-            const BasePlace base = s->bases.data[layout.first_base + i];
-            Why why = Why::None;
-            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
-            if (bl == nullptr) {
-                fail(e, "a defaulted operator<=> of a class whose base is not known");
-                return;
-            }
-            bits = static_cast<u64>(base.offset) * 8;
-            field_type = layout_type(s, bl);
-        } else {
-            u32 field = s->field_decls.data[layout.first_field + i - layout.base_count];
-            if (p->decls.data[field].kind != DeclKind::Field) {
-                fail(e, "a defaulted operator<=> of a class with an unnamed member");
-                return;
-            }
-            width = field_bit_width(s, field, layout.inst, &bit_field);
-            if (bit_field && p->decls.data[field].name == 0) continue;  // (padding, no member)
-            bits = s->field_offsets.data[layout.first_field + i - layout.base_count];
-            field_type = decl_type(s, field, layout.inst);
-        }
+    Array<ComparedPart> parts = {};
+    parts.init(e->scratch, 16);
+    compared_parts(e, layout, 0, &parts, 0);
+    for (u32 i = 0; i < parts.count && e->why == nullptr; ++i) {
+        const ComparedPart part = parts.data[i];
+        const u32 width = part.width;
+        const bool bit_field = width != 0;
+        QualType field_type = part.type;
         // (An array: element by element.)
         u64 elements = 1;
         Type ft = field_type != 0 && !is_unresolved(s, field_type) ? canonical_type(s, field_type) : Type{};
@@ -33666,8 +33696,7 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
         }
         Scalar sc = field_type != 0 && !is_unresolved(s, field_type) ? scalar_of(s, field_type) : Scalar{};
         bool by_class = ft.kind == TypeKind::Record;
-        const bool placed = bit_field ? width != 0 && (bits % 8) + width <= 64 : bits % 8 == 0;
-        if (!placed || elements > 256 || (!by_class && sc.kind != kInt && sc.kind != kBool && sc.kind != kPointer && sc.kind != kFloat)) {
+        if (elements > 256 || (!by_class && sc.kind != kInt && sc.kind != kBool && sc.kind != kPointer && sc.kind != kFloat)) {
             fail(e, "a defaulted operator<=> of a member of this kind");
             return;
         }
@@ -33675,10 +33704,12 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
         u64 field_size = 0;
         Why why = Why::None;
         if (!sema_size_align(s, field_type, &field_size, &field_align, &why)) field_align = 1;
+        const Str first_left = part_address(e, layout, part, self);
+        const Str first_right = part_address(e, layout, part, other);
         for (u64 k = 0; k < elements && e->why == nullptr; ++k) {
             ensure_block(e);
-            Str left = offset_address(e, self, bits / 8 + k * field_size);
-            Str right = offset_address(e, other, bits / 8 + k * field_size);
+            Str left = offset_address(e, first_left, k * field_size);
+            Str right = offset_address(e, first_right, k * field_size);
             if (by_class) {
                 u32 by = 0;
                 u32 by_inst = 0;
@@ -33746,7 +33777,7 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
                 at.scalar = sc;
                 at.is_lvalue = true;
                 at.bit_width = static_cast<u8>(width);
-                at.bit_shift = static_cast<u8>(bits % 8);
+                at.bit_shift = static_cast<u8>(part.bits % 8);
                 at.text = left;
                 const Val x = load(e, at);
                 at.text = right;
@@ -33848,7 +33879,7 @@ static void defaulted_body(Emit* e, u32 special, const u32* params, u32 count) {
     // bases it names, where each object's vbtable says they are, and a union's bytes.)
     // (A union with no members compares as an empty class does.)
     const bool empty_union = found != nullptr && (found->flags & kLayoutUnion) && found->field_count == 0;
-    if (found == nullptr || (special != 2 && (((found->flags & (kLayoutUnion | kLayoutVbptr)) && !empty_union) || found->vbase_count != 0))) {
+    if (found == nullptr || (special != 2 && (found->flags & kLayoutUnion) && !empty_union)) {
         fail(e, "a defaulted operator of a class of this kind");
         return;
     }

@@ -86,6 +86,12 @@ struct NearerMember : Member { int w; constexpr std::weak_ordering operator<=>(c
 template <class T> struct Pair { T a; T b; constexpr std::partial_ordering operator<=>(const Pair&) const = default; constexpr bool operator<=(const Pair&) const = default; };
 struct Bits { unsigned a : 3; int b : 5; int : 4; unsigned c : 20; bool d : 1; constexpr auto operator<=>(const Bits&) const = default; };
 
+// Bases that are virtual, where each object says they are.
+struct Virtual { int v; Always a; constexpr Virtual(int x) : v(x), a{x} {} auto operator<=>(const Virtual&) const = default; };
+struct Left : virtual Virtual { int l; Left(int x, int y) : Virtual(x), l(y) {} auto operator<=>(const Left&) const = default; };
+struct Right : virtual Virtual { int r; Right(int x, int y) : Virtual(x), r(y) {} bool operator==(const Right&) const = default; };
+struct Joined : Base, Left, Right { int d; Joined(int x, int y, int z) : Virtual(x), Base{y}, Left(x, y), Right(x, z), d(z) {} bool operator==(const Joined&) const = default; };
+
 // Iterators that a "<=>" alone compares.
 struct It { const int* p; constexpr int operator*() const { return *p; } constexpr It& operator++() { ++p; return *this; } constexpr auto operator<=>(const It&) const = default; };
 struct Range { int v[4]; constexpr It begin() const { return It{v}; } constexpr It end() const { return It{v + 4}; } };
@@ -107,6 +113,12 @@ int run() {
     TWICE((Hides{{1}, 2}), (Hides{{2}, 2})) TWICE((Further{{{1}, 2}, 3}), (Further{{{2}, 2}, 3})) TWICE((NearerMember{{1}, 2}), (NearerMember{{1}, 3}))
     TWICE((Pair<Always>{{1}, {2}}), (Pair<Always>{{3}, {4}})) TWICE((Pair<Less>{{1}, {2}}), (Pair<Less>{{1}, {4}})) TWICE((Pair<GivenFriend>{{1, 2}, {2, 3}}), (Pair<GivenFriend>{{1, 2}, {2, 1}}))
     TWICE((Bits{1, -2, 3, true}), (Bits{1, -2, 3, true})) TWICE((Bits{1, -2, 3, true}), (Bits{1, 2, 3, true})) TWICE((Bits{1, -2, 5, true}), (Bits{1, -2, 3, true})) TWICE((Bits{1, -2, 3, false}), (Bits{1, -2, 3, true}))
+    const Left l1(1, 2), l2(1, 3), l3(2, 1);
+    in(static_cast<int>(all(l1, l2) % 1000003)); in(static_cast<int>(all(l3, l2) % 1000003)); in(static_cast<int>(all(l1, l1) % 1000003));
+    const Joined j1(1, 2, 3), j2(1, 2, 4), j3(2, 2, 3);
+    in(j1 == j2); in(j1 == j3); in(j1 == j1); in(j1 != j2);
+    const Left& p1 = j1; const Left& p2 = j3;
+    in(static_cast<int>(all(p1, p2) % 1000003));
     Range r{{3, 1, 4, 1}};
     for (int v : r) in(v);
     return static_cast<int>(h & 0x7fffffff);

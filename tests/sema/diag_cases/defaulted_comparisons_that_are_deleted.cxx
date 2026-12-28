@@ -13,6 +13,8 @@ struct OfHidden { Hidden a; bool operator==(const OfHidden&) const = default; };
 template <class T> struct Holds { T a; bool operator==(const Holds&) const = default; };
 struct Good { int a; double b; bool operator==(const Good&) const = default; };
 struct Goods { Good a[2]; bool operator==(const Goods&) const = default; bool operator!=(const Goods&) const = default; };
+struct Unnamed { int z; struct { int a; double b; struct { int c : 3; int d : 5; }; }; int e; bool operator==(const Unnamed&) const = default; };
+struct UnnamedLess { struct { Less a; }; bool operator==(const UnnamedLess&) const = default; };
 
 template <class T> constexpr bool equal = requires(const T& a) { a == a; };
 template <class T> constexpr bool unequal = requires(const T& a) { a != a; };
@@ -20,6 +22,8 @@ template <class T> constexpr bool less = requires(const T& a) { a < a; };
 static_assert(!equal<NoEqual> && !equal<Friend> && !equal<Derived> && !equal<Array> && !equal<Refers> && !equal<Union> && !equal<OfHidden>);
 static_assert(!unequal<Array> && !unequal<NoEqual> && !less<NoOrder> && !equal<Holds<Less>>);
 static_assert(equal<Good> && equal<Goods> && unequal<Goods> && equal<Holds<int>> && equal<Holds<Good>> && less<Less>);
+constexpr Unnamed one{1, {2, 3, {1, 2}}, 4}, other{1, {2, 3, {1, 3}}, 4};
+static_assert(equal<Unnamed> && one == one && one != other && !equal<UnnamedLess>);
 
 bool f1(const NoEqual& a) { return a == a; }  // error
 bool f2(const Friend& a) { return a == a; }  // error

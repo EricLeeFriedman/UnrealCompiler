@@ -1,0 +1,66 @@
+//--- const_cast<int(&)[3]>(ca)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { const_cast<int(&)[3]>(ca); }
+//--- const_cast<const int(&)[3]>(a)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { const_cast<const int(&)[3]>(a); }
+//--- const_cast<int*>(ca)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { const_cast<int*>(ca); }
+//--- const_cast<int(*)[3]>(&ca)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { const_cast<int(*)[3]>(&ca); }
+//--- const_cast<const int(*)[3]>(&a)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { const_cast<const int(*)[3]>(&a); }
+//--- static_cast<const int(*)[3]>(&a)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { static_cast<const int(*)[3]>(&a); }
+//--- const_cast<int(&)[2][3]>(m)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { const_cast<int(&)[2][3]>(m); }
+//--- const_cast<int(*)[3]>(m)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { const_cast<int(*)[3]>(m); }
+//--- const_cast<char**>(names)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { const_cast<char**>(names); }
+//--- const_cast<const char**>(cn)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { const_cast<const char**>(cn); }
+//--- static_cast<const char* const*>(names)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { static_cast<const char* const*>(names); }
+//--- static_cast<const int*>(a)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { static_cast<const int*>(a); }
+//--- reinterpret_cast<char*>(a)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { reinterpret_cast<char*>(a); }
+//--- reinterpret_cast<const char*>(ca)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { reinterpret_cast<const char*>(ca); }
+//--- reinterpret_cast<const char(&)[12]>(ca)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { reinterpret_cast<const char(&)[12]>(ca); }
+//--- reinterpret_cast<const unsigned char*>("abc")
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { reinterpret_cast<const unsigned char*>("abc"); }
+//--- const_cast<char*>("abc")
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { const_cast<char*>("abc"); }
+//--- const_cast<int(&&)[3]>((int(&&)[3])a)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { const_cast<int(&&)[3]>((int(&&)[3])a); }
+//--- static_cast<int(&&)[3]>(a)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { static_cast<int(&&)[3]>(a); }
+//--- static_cast<void*>(a)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { static_cast<void*>(a); }
+//--- static_cast<const void*>(ca)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { static_cast<const void*>(ca); }
+//--- static_cast<int(*)[]>(&a)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { static_cast<int(*)[]>(&a); }
+//--- reinterpret_cast<unsigned long long>(ca)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { reinterpret_cast<unsigned long long>(ca); }
+//--- static_cast<const int(*)[3]>(aa)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { static_cast<const int(*)[3]>(aa); }
+//--- static_cast<const int(*)[2][3]>(&aa)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { static_cast<const int(*)[2][3]>(&aa); }
+//--- static_cast<const int* const(*)[2]>(&pa)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { static_cast<const int* const(*)[2]>(&pa); }
+//--- const_cast<const int(*)[2][3]>(&aa)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { const_cast<const int(*)[2][3]>(&aa); }
+//--- static_cast<int(*)[3]>(aa)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { static_cast<int(*)[3]>(aa); }
+//--- const_cast<int* const(&)[2]>(pa)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { const_cast<int* const(&)[2]>(pa); }
+//--- const_cast<const int(&)[2][3]>(aa)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { const_cast<const int(&)[2][3]>(aa); }
+//--- static_cast<const int(&)[3]>(a)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { static_cast<const int(&)[3]>(a); }
+//--- static_cast<int*>(aa[0])
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { static_cast<int*>(aa[0]); }
+//--- const_cast<int(*)[]>((const int(*)[])0)
+int a[3]; const int ca[3] = {}; const volatile int m[2][3] = {}; const char* names[2]; const char* const cn[2] = {}; int aa[2][3]; int* pa[2]; void f() { const_cast<int(*)[]>((const int(*)[])0); }

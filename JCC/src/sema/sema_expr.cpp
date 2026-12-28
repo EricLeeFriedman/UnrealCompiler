@@ -39159,28 +39159,67 @@ static void check_instance_bases(Sema* s, u32 cls, u32 inst) {
     for (u32 i = 0; i < count; ++i) {
         u32 def = 0;
         u32 env = 0;
-        if (bases[i].decl == 0 || !class_pattern(s, bases[i].decl, bases[i].inst, &def, &env, &why) || def == 0) continue;
+        if (bases[i].decl == 0) continue;
+        // ("struct A : T, U" made with one class twice.)
+        for (u32 k = 0; k < i; ++k) {
+            if (bases[k].decl != 0 && bases[k].inst == bases[i].inst && tag_key(s, bases[k].decl) == tag_key(s, bases[i].decl)) return sema_report(s, p->decls.data[cls].tok, DiagSeverity::Error, DiagCode::NoBaseClass);
+        }
+        if (!class_pattern(s, bases[i].decl, bases[i].inst, &def, &env, &why) || def == 0) continue;
         const DeclSyntax* x = syntax_or_null(s, def);
         if ((p->decls.data[def].flags & kDeclUnion) || (x != nullptr && (x->extra & kSyntaxFinal))) return sema_report(s, p->decls.data[cls].tok, DiagSeverity::Error, DiagCode::NoBaseClass);
     }
 }
 
-// "T t;" among the members of a class template, made with a class that is never defined, or with a function's type.
-static void check_instance_fields(Sema* s, u32 cls, u32 inst) {
+// Whether the token before `name` is a type parameter's name that begins its declaration, or "const" does: "T name", "T* name",
+// "const T& name". `between` gets what stands between the two, Tok::None for nothing.
+static u32 parameter_typed(Sema* s, u32 name, Tok* between) {
+    const Parser* p = s->p;
+    if (name < 3) return 0;
+    u32 at = name - 1;
+    *between = Tok::None;
+    if (tok_is(s, at, Tok::Star) || tok_is(s, at, Tok::Amp) || tok_is(s, at, Tok::AmpAmp)) {
+        *between = tok_at(s, at).kind;
+        --at;
+    }
+    if (tok_at(s, at).kind != Tok::Identifier) return 0;
+    const u32 ref = at < p->tok_ref.count ? p->tok_ref.data[at] : 0;
+    if (ref == 0 || p->decls.data[ref].kind != DeclKind::TemplateTypeParam || (p->decls.data[ref].flags & kDeclPack)) return 0;
+    u32 before = at - 1;
+    while (before > 0 && (kw_at(s, before) == Kw::const_ || kw_at(s, before) == Kw::static_ || kw_at(s, before) == Kw::typedef_ || kw_at(s, before) == Kw::mutable_)) --before;
+    if (!(before == 0 || tok_is(s, before, Tok::Semi) || tok_is(s, before, Tok::LBrace) || tok_is(s, before, Tok::RBrace) || tok_is(s, before, Tok::Colon))) return 0;
+    return ref;
+}
+
+// "T t;", "static T t;", "typedef T* type;", "T a[2];" among the members of a class template, made with a type that cannot
+// stand there.
+static void check_instance_members(Sema* s, u32 cls, u32 inst) {
     const Parser* p = s->p;
     for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
-        // (Written as the parameter's name alone.)
-        if (d.kind != DeclKind::Field || d.name == 0 || d.tok < 2 || !tok_is(s, d.tok + 1, Tok::Semi) || tok_at(s, d.tok - 1).kind != Tok::Identifier) continue;
-        const u32 ref = d.tok - 1 < p->tok_ref.count ? p->tok_ref.data[d.tok - 1] : 0;
-        if (ref == 0 || p->decls.data[ref].kind != DeclKind::TemplateTypeParam ||
-            !(tok_is(s, d.tok - 2, Tok::Semi) || tok_is(s, d.tok - 2, Tok::LBrace) || tok_is(s, d.tok - 2, Tok::RBrace) || tok_is(s, d.tok - 2, Tok::Colon))) {
-            continue;
+        const bool object = d.kind == DeclKind::Field || d.kind == DeclKind::Var;
+        if ((!object && d.kind != DeclKind::Typedef) || d.name == 0 || d.name >= kNameSpecial || d.tok == 0 || !(tok_is(s, d.tok + 1, Tok::Semi) || tok_is(s, d.tok + 1, Tok::LSquare))) continue;
+        Tok between = Tok::None;
+        if (parameter_typed(s, d.tok, &between) == 0) continue;
+        const u32 written = d.tok - (between == Tok::None ? 1u : 2u);
+        QualType given = 0;
+        bool is_namespace = false;
+        Why why = Why::None;
+        if (!read_qualifier(s, written, written + 1, Env{inst, cls}, &given, &is_namespace, &why) || is_namespace) continue;
+        if (given == 0 || is_unresolved(s, given)) continue;
+        const Type type = canonical_type(s, given);
+        const bool reference = type.kind == TypeKind::LValueRef || type.kind == TypeKind::RValueRef;
+        const bool nothing = type.kind == TypeKind::Builtin && type.builtin == Builtin::Void;
+        const bool array = tok_is(s, d.tok + 1, Tok::LSquare);
+        DiagCode code = DiagCode::None;
+        if ((between == Tok::Star && reference) || ((between == Tok::Amp || between == Tok::AmpAmp) && nothing) || (between == Tok::None && array && (reference || nothing || type.kind == TypeKind::Function))) {
+            code = DiagCode::MemberTypeNotFormed;
+        } else if (between == Tok::None && !array && object) {
+            if (type.kind == TypeKind::Function) code = DiagCode::FieldOfFunctionType;
+            else if (nothing) code = DiagCode::MemberTypeNotFormed;
+            else if (d.kind == DeclKind::Field && never_defined_class(s, given)) code = DiagCode::IncompleteObject;
+            else if (d.kind == DeclKind::Field && type.kind == TypeKind::Record && type.a != 0 && type.d == 0 && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, type.a), 0)) & ~kQualMask)) code = DiagCode::AbstractClassObject;
         }
-        const QualType type = decl_type(s, child, inst);
-        if (type == 0 || is_unresolved(s, type)) continue;
-        if (canonical_type(s, type).kind == TypeKind::Function) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FieldOfFunctionType);
-        else if (never_defined_class(s, type)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+        if (code != DiagCode::None) sema_report(s, d.tok, DiagSeverity::Error, code);
     }
 }
 
@@ -39211,7 +39250,7 @@ static void check_made_names_once(Sema* s, HashMap<u32, u32>* names, Array<MadeN
     made->find_or_add(inst, 0, &added);
     if (!added) return;
     check_instance_bases(s, cls, inst);
-    check_instance_fields(s, cls, inst);
+    check_instance_members(s, cls, inst);
     check_friends_defined_twice(s, friends, cls, inst);
     if (names->find(cls) == nullptr) gather_made_names(s, names, kept, cls);
     const u32* head = names->find(cls);

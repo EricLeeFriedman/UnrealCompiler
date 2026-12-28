@@ -795,6 +795,7 @@ enum class DiagCode : u16 {
     StaticInAnonymousUnion,
     UsingNotAType,
     FieldOfFunctionType,
+    MemberTypeNotFormed,
     MemberWithoutTemplateArguments,
     MemberHeadDiffers,
     ConceptRedefined,

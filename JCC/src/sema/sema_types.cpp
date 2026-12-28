@@ -1417,6 +1417,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::DestructorTemplate: return "a destructor cannot be a template";
         case DiagCode::PartialSpecializesNothing: return "this partial specialization takes the template's own arguments, and specializes nothing";
         case DiagCode::RequiresClauseDiffers: return "the requires clause differs from that of an earlier declaration of the template";
+        case DiagCode::MemberTypeNotFormed: return "the template's argument makes no type of this member: a pointer to a reference, or a reference, array or object of void";
         case DiagCode::FieldOfFunctionType: return "a data member cannot have the type of a function";
         case DiagCode::UsingNotAType: return "'typename' is written for a member that is no type";
         case DiagCode::StaticInAnonymousUnion: return "an anonymous class or union cannot have a static data member";

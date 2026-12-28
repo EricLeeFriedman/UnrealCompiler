@@ -52,12 +52,13 @@ def main():
         return ""
 
     with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp).resolve()  # (Windows may give a short name, "RUNNER~1", which the frontend finds in no listing)
         programs = []
         for file in a.files or sorted((HERE / "valid_near_errors").glob("*.txt")):
             for i, part in enumerate(re.split(r"^//--- ", file.read_text(encoding="utf-8"), flags=re.M)[1:]):
                 name, body = part.split("\n", 1)
                 is_c = name.startswith("c ")
-                source = Path(tmp) / f"{file.stem}_{i:03}.{'c' if is_c else 'cpp'}"
+                source = folder / f"{file.stem}_{i:03}.{'c' if is_c else 'cpp'}"
                 source.write_text(body, encoding="utf-8", newline="\n")
                 programs.append((f"{file.stem}: {name}", source, is_c))
         with ThreadPoolExecutor(os.cpu_count()) as pool:

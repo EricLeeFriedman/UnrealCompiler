@@ -207,6 +207,8 @@ u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 
 // many arguments, a parameter that cannot be deduced, a substitution failure), -1 if that is
 // not decided here.
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst);
+// The same, each answer kept (sema_overload.cpp): for calls, where the same one is asked again and again.
+int deduce_call_remembered(Sema* s, u32 decl, u32 inst, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* made);
 // For deduce_call's `argc`: the function's address is taken with its arguments written, "&f<A>".
 // deduce_call's argc where a function's address is taken: nothing is deduced from a call. With
 // args, args[0].type is the function type the address is given to, which deduces too.

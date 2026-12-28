@@ -40171,7 +40171,7 @@ static bool rtti_on(Sema* s) { return macro_defined(s, str_lit("_CPPRTTI")); }
 
 // One class of a hierarchy, in the order the BaseClassDescriptors are.
 struct RttiClass {
-    const RecordLayout* layout;
+    const RecordLayout* layout;  // (a lambda's closure's has no `decl`, and its type as its `inst`)
     u32 bases;  // the classes after it that are its bases, at any depth
     u32 direct;
     u32 flags;
@@ -40190,6 +40190,11 @@ enum : u32 {
 };
 
 static constexpr u32 kRttiMaxClasses = 256;
+
+// The type of the class of `layout`, or of the lambda's closure.
+static QualType rtti_type(Sema* s, const RecordLayout* layout) {
+    return layout->decl != 0 ? canonical(s, layout_type(s, layout)) & ~kQualMask : layout->inst;
+}
 
 // Adds `layout`'s class (a base reached from `parent` through `spec`, or the class itself) and
 // its bases to `list`. False if they cannot all be told.
@@ -40224,6 +40229,11 @@ static bool rtti_classes(Sema* s, const RecordLayout* layout, const RttiClass* p
         }
         if (parent->flags & kRttiPrivateOnPath) c.flags |= kRttiPrivateOnPath;
     }
+    if (layout->decl == 0) {
+        // (A lambda's closure has no bases.)
+        list[index] = c;
+        return true;
+    }
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
@@ -40234,7 +40244,14 @@ static bool rtti_classes(Sema* s, const RecordLayout* layout, const RttiClass* p
     list[index] = c;
     for (u32 i = 0; i < base_count; ++i) {
         const BaseSpec base = bases[i];
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = nullptr;
+        if (base.decl != 0) {
+            inner = layout_of(s, base.decl, base.inst, &why);
+        } else {
+            RecordLayout* closure = push_struct_zero<RecordLayout>(&s->scratch);
+            closure->inst = canonical(s, base.inst) & ~kQualMask;
+            inner = closure;
+        }
         RttiClass self = list[index];
         if (inner == nullptr || !rtti_classes(s, inner, &self, &base, list, count, depth + 1)) return false;
     }
@@ -40244,15 +40261,15 @@ static bool rtti_classes(Sema* s, const RecordLayout* layout, const RttiClass* p
 
 // A class met more than once, other than as the same virtual base, is ambiguous wherever it
 // is met.
-static void rtti_mark_ambiguous(RttiClass* list, u32 count) {
-    const RecordLayout* seen_virtual[kRttiMaxClasses] = {};
-    const RecordLayout* seen[kRttiMaxClasses] = {};
-    const RecordLayout* ambiguous[kRttiMaxClasses] = {};
+static void rtti_mark_ambiguous(Sema* s, RttiClass* list, u32 count) {
+    QualType seen_virtual[kRttiMaxClasses] = {};
+    QualType seen[kRttiMaxClasses] = {};
+    QualType ambiguous[kRttiMaxClasses] = {};
     u32 virtual_count = 0;
     u32 seen_count = 0;
     u32 ambiguous_count = 0;
     for (u32 i = 0; i < count;) {
-        const RecordLayout* l = list[i].layout;
+        const QualType l = rtti_type(s, list[i].layout);
         if (list[i].flags & kRttiVirtual) {
             bool again = false;
             for (u32 k = 0; k < virtual_count && !again; ++k) again = seen_virtual[k] == l;
@@ -40273,7 +40290,7 @@ static void rtti_mark_ambiguous(RttiClass* list, u32 count) {
     }
     for (u32 i = 0; i < count; ++i) {
         for (u32 k = 0; k < ambiguous_count; ++k) {
-            if (ambiguous[k] == list[i].layout) list[i].flags |= kRttiAmbiguous;
+            if (ambiguous[k] == rtti_type(s, list[i].layout)) list[i].flags |= kRttiAmbiguous;
         }
     }
 }
@@ -40281,7 +40298,7 @@ static void rtti_mark_ambiguous(RttiClass* list, u32 count) {
 // The class's name as a descriptor's name has it: its type's code without the U, V or T.
 static Str rtti_class_name(Module* m, const RecordLayout* layout) {
     u64 at = arena_pos(m->scratch);
-    if (!sema_mangle_type(m->s, layout_type(m->s, layout), m->scratch) || arena_pos(m->scratch) - at < 2) return Str{};
+    if (!sema_mangle_type(m->s, rtti_type(m->s, layout), m->scratch) || arena_pos(m->scratch) - at < 2) return Str{};
     return Str{reinterpret_cast<const char*>(m->scratch->base) + at + 1, arena_pos(m->scratch) - at - 1};
 }
 
@@ -40310,7 +40327,7 @@ static Str rtti_hierarchy(Module* m, const RecordLayout* layout, u32 depth) {
     RttiClass* list = static_cast<RttiClass*>(arena_push(a, sizeof(RttiClass) * kRttiMaxClasses, alignof(RttiClass)));
     u32 count = 0;
     if (!rtti_classes(s, layout, nullptr, nullptr, list, &count, 0)) return Str{};
-    rtti_mark_ambiguous(list, count);
+    rtti_mark_ambiguous(s, list, count);
     u32 attributes = 0;
     for (u32 i = 0; i < count; ++i) {
         if (list[i].direct > 1) attributes |= 1;
@@ -40321,7 +40338,7 @@ static Str rtti_hierarchy(Module* m, const RecordLayout* layout, u32 depth) {
     Str* names = static_cast<Str*>(arena_push(a, sizeof(Str) * count, alignof(Str)));
     for (u32 i = 0; i < count; ++i) {
         Str base_cls = rtti_class_name(m, list[i].layout);
-        Str td = base_cls.len != 0 ? rtti_type_descriptor(m, layout_type(s, list[i].layout)) : Str{};
+        Str td = base_cls.len != 0 ? rtti_type_descriptor(m, rtti_type(s, list[i].layout)) : Str{};
         Str base_chd = i == 0 ? chd : rtti_hierarchy(m, list[i].layout, depth + 1);
         if (td.len == 0 || base_chd.len == 0) return Str{};
         u64 at = arena_pos(a);
@@ -40472,7 +40489,7 @@ static const RttiClass* eh_hierarchy(Emit* e, QualType type, u32* count) {
     RttiClass* list = static_cast<RttiClass*>(arena_push(e->scratch, sizeof(RttiClass) * kRttiMaxClasses, alignof(RttiClass)));
     *count = 0;
     if (layout == nullptr || !rtti_classes(e->s, layout, nullptr, nullptr, list, count, 0)) return nullptr;
-    rtti_mark_ambiguous(list, *count);
+    rtti_mark_ambiguous(e->s, list, *count);
     return list;
 }
 

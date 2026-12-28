@@ -6491,9 +6491,19 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                     cond = held != nullptr ? *held : Value{};
                 } else {
                     cond_node = child;
-                    if (!eval(e, child, &cond, depth + 1)) return Flow::Fail;
                 }
-                if (!condition_value(e, cond, cond_node, &taken, depth) || (e->cells != nullptr && !end_objects(e, living, true, depth))) return Flow::Fail;
+                // (The condition of an "if constexpr" is the same each time that the instance's body runs, and may ask of many concepts:
+                // worked out once. Not while a generic lambda's parameters are bound: the instance does not tell those.)
+                const bool one_answer = n.op == 1 && cond_node != 0 && e->env.inst != 0 && !(s->insts.data[e->env.inst].flags & (kInstDependent | kInstRaw)) && s->pack_subs.count == 0;
+                const u64 key = (u64{cond_node} << 32) | e->env.inst;
+                const u8* known = one_answer ? s->branches_run.find(key) : nullptr;
+                if (known != nullptr) {
+                    taken = *known == 1;
+                } else {
+                    if (cond_node != 0 && !eval(e, cond_node, &cond, depth + 1)) return Flow::Fail;
+                    if (!condition_value(e, cond, cond_node, &taken, depth) || (e->cells != nullptr && !end_objects(e, living, true, depth))) return Flow::Fail;
+                    if (one_answer) s->branches_run.put(key, taken ? 1 : 2);
+                }
                 child = p->nodes.data[child].next;
             }
             u32 then_node = child;
@@ -12897,7 +12907,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 }
             }
             u32 made = 0;
-            int deduced = all_typed ? deduce_call(s, x, inst, written.data, written.count, typed, argc, &made) : -1;
+            int deduced = all_typed ? deduce_call_remembered(s, x, inst, written.data, written.count, typed, argc, &made) : -1;
             temp_end(typed_temp);
             if (deduced == 0) {
                 ++substitution_failed;

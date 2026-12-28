@@ -50,8 +50,8 @@ It finds the engine in the folders above the package. If the package is not unde
 folder, pass `-Engine <the folder that holds Engine\>`. It runs the installer with the engine's
 own Python and then rebuilds UBT.
 
-The installer adds `Compiler=Jcc` and `jcc-build`, the build scheduler. It makes seventeen marked
-edits in nine UBT files and adds two files:
+The installer adds `Compiler=Jcc` and `jcc-build`, the build scheduler. It makes eighteen marked
+edits in nine UBT files, one in the editor's list of compilers, and adds two files:
 
 - `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\UEBuildWindows.cs`
 - `Engine\Source\Programs\UnrealBuildTool\Platform\Windows\MicrosoftPlatformSDK.cs`
@@ -62,13 +62,15 @@ edits in nine UBT files and adds two files:
 - `Engine\Source\Programs\UnrealBuildTool\Configuration\UEBuildTarget.cs`
 - `Engine\Source\Programs\UnrealBuildTool\Configuration\Rules\TargetRules.cs`
 - `Engine\Source\Programs\UnrealBuildTool\Configuration\Descriptors\TargetDescriptor.cs`
+- `Engine\Source\Developer\Windows\WindowsTargetPlatformSettings\Classes\WindowsTargetSettings.h`:
+  the editor reads the project's compiler setting too, and a cook fails on a name it does not know
 - new: `Engine\Restricted\JCC\Source\Programs\UnrealBuildTool\JccPackage.cs` and
   `JccBuildExecutor.cs`
 
 With `-Project`, it also makes Jcc the project's compiler (step 3). Without it, it changes no
 setting, and you choose the compiler yourself.
 
-If the engine is in Perforce, check those nine files out first (`p4 edit`). The installer clears
+If the engine is in Perforce, check those ten files out first (`p4 edit`). The installer clears
 the read-only flag on them anyway, so that the build works before you submit. Running it again
 changes nothing. `-Check` reports whether every edit is in place; with `-Project`, it also says which
 compiler the project's builds will use and which file sets it.

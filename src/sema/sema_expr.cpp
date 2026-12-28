@@ -15954,6 +15954,8 @@ bool class_uses_base_assignment(Sema* s, QualType self) {
     return false;
 }
 
+static bool class_variable_is_told_of(Sema* s, u32 decl, QualType type);
+
 namespace {
 
 // Whether every operator= class `self` declares that is no template takes the class itself (by
@@ -19074,7 +19076,7 @@ static void check_unused_variables(Sema* s, const VariableUses& uses, const u8* 
         if (c.kind == TypeKind::LValueRef) {
             // (Only a reference to what is named: one that extends a temporary's life may be there for that.)
             if (d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Name) continue;
-        } else if (c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && c.kind != TypeKind::Enum && !is_arithmetic(c)) {
+        } else if (c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && c.kind != TypeKind::Enum && !is_arithmetic(c) && !(c.kind == TypeKind::Record && class_variable_is_told_of(s, decl, type))) {
             continue;
         }
         if (captured_by_name(s, uses.lambdas, d.tok, false)) continue;  // (a capture is a use)
@@ -35486,6 +35488,34 @@ static void check_attributes_before_key(Sema* s, u32 key, u32 name) {
     const bool alone = tok_is(s, skip_group(s, open, s->p->toks.count), Tok::Semi);
     if (written[0] != 0) sema_report(s, written[0], DiagSeverity::Warning, DiagCode::IgnoredAttribute);
     if (written[1] != 0 && alone) sema_report(s, written[1], DiagSeverity::Warning, DiagCode::IgnoredAttribute);
+}
+
+// Whether clang tells of a variable of the class `type` that nothing names: one that "warn_unused" is written of, or
+// one that is made and ends with nothing run. Of others that it does tell of, nothing is said here.
+static bool class_variable_is_told_of(Sema* s, u32 decl, QualType type) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record || c.a == 0 || c.a >= p->decls.count) return false;
+    const Decl& made = p->decls.data[c.a];
+    if (made.tok == 0 || made.tok >= p->toks.count || (made.flags & kDeclDependent)) return false;
+    // (What stands between the class's key and its name.)
+    u32 key = made.tok - 1;
+    for (u32 back = 0; back < 32 && key > 1; ++back, --key) {
+        const Kw kw = kw_at(s, key);
+        if (kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_) break;
+    }
+    static constexpr Str kNames[3] = {str_lit("warn_unused"), str_lit("maybe_unused"), str_lit("unused")};
+    u32 written[3] = {};
+    DeclSyntax head = {};
+    head.spec_first = key + 1;
+    head.decl_end = made.tok;
+    if (declared_attributes(s, &head, made.tok, kNames, 3, written)) {
+        if (written[1] != 0 || written[2] != 0) return false;
+        if (written[0] != 0) return true;
+    }
+    const u32 init = p->decls.data[decl].init;
+    if (init != 0 && !(p->nodes.data[init].kind == NodeKind::InitList && class_is_aggregate(s, type))) return false;
+    return ends_trivially(s, type) && (init != 0 || type_is_trivial(s, type) == 1);
 }
 
 // Attributes clang drops with a warning for what they are written on (-Wignored-attributes). Only those of which it is plain.

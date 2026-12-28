@@ -732,6 +732,7 @@ static u64 more_warning_bit(DiagCode code) {
         case DiagCode::VariableNamedMain: case DiagCode::BoolFromMain: return kMoreMain;
         case DiagCode::UnevaluatedEffect: return kMoreUnevaluated;
         case DiagCode::ReservedLiteralSuffix: return kMoreUserLiteral;
+        case DiagCode::WritableString: return kMoreWritableStrings;
         case DiagCode::SpecializationStorage: return kMoreSpecializationStorage;
         case DiagCode::ConstantNotExact: return kMoreConstantToFloat;
         case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return kMoreDeprecatedVolatile;
@@ -1195,6 +1196,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ExternInitialized: return "an \"extern\" variable has an initializer";
         case DiagCode::VariableNamedMain: return "a variable named \"main\" that other files can see has undefined behavior";
         case DiagCode::BoolFromMain: return "a truth value is returned from \"main\"";
+        case DiagCode::WritableString: return "a string literal is given to a pointer to characters that are not const";
         case DiagCode::ReservedLiteralSuffix: return "a literal's suffix that does not start with \"_\" is reserved";
         case DiagCode::SpecializationStorage: return "an explicit specialization cannot have a storage class";
         case DiagCode::UnevaluatedEffect: return "what this changes is never evaluated here";

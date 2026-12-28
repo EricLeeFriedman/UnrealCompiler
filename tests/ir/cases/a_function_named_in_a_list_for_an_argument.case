@@ -1,0 +1,27 @@
+typedef int (*Fn)(int);
+int twice(int x) { return x * 2; }
+struct Pointer {
+    int k;
+    Pointer(const Fn*, int = 4) : k(1) {}
+    Pointer(Fn&& f) : k(f(2)) {}
+};
+struct Const {
+    int k;
+    Const(const Fn& f) : k(f(3)) {}
+    Const(int*) : k(1) {}
+};
+struct Tmpl {
+    int k;
+    template <class X>
+    Tmpl(X, const Fn&) : k(1) {}
+    Tmpl(const Tmpl& o) : k(o.k + 100) {}
+    Tmpl(Fn&& f) : k(f(4)) {}
+};
+int take(Fn&& f) { return f(5); }
+int take(int) { return 1; }
+int run() {
+    Pointer a({twice});
+    Const b({twice});
+    Tmpl c{{twice}};
+    return a.k + b.k * 10 + c.k * 100 + take({twice}) * 1000;
+}

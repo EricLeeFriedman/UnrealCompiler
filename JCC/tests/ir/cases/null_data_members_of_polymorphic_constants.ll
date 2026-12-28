@@ -1,21 +1,175 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?g1@@3QBUB@@B" = internal constant <{ ptr, [24 x i8], ptr, [24 x i8], ptr, [24 x i8] }> <{ ptr @"??_7B@@6B@", [24 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??_7B@@6B@", [24 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??_7B@@6B@", [24 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
+define internal void @"global.init.0"() {
+L0:
+  call void @llvm.memset.p0.i64(ptr align 8 @"?g1@@3QBUB@@B", i8 0, i64 96, i1 false)
+  %t0 = getelementptr inbounds i8, ptr @"?g1@@3QBUB@@B", i64 8
+  store i32 -1, ptr %t0, align 4
+  %t1 = getelementptr inbounds i8, ptr @"?g1@@3QBUB@@B", i64 40
+  store i32 -1, ptr %t1, align 4
+  %t2 = getelementptr inbounds i8, ptr @"?g1@@3QBUB@@B", i64 72
+  store i32 -1, ptr %t2, align 4
+  call void @llvm.memset.p0.i64(ptr align 8 @"?g1@@3QBUB@@B", i8 0, i64 32, i1 false)
+  %t3 = getelementptr inbounds i8, ptr @"?g1@@3QBUB@@B", i64 8
+  store i32 -1, ptr %t3, align 4
+  store ptr @"??_7A@@6B@", ptr @"?g1@@3QBUB@@B", align 8
+  store ptr @"??_7B@@6B@", ptr @"?g1@@3QBUB@@B", align 8
+  %t4 = getelementptr inbounds i8, ptr @"?g1@@3QBUB@@B", i64 32
+  call void @llvm.memset.p0.i64(ptr align 8 %t4, i8 0, i64 32, i1 false)
+  %t5 = getelementptr inbounds i8, ptr %t4, i64 8
+  store i32 -1, ptr %t5, align 4
+  store ptr @"??_7A@@6B@", ptr %t4, align 8
+  store ptr @"??_7B@@6B@", ptr %t4, align 8
+  %t6 = getelementptr inbounds i8, ptr @"?g1@@3QBUB@@B", i64 64
+  store ptr @"??_7A@@6B@", ptr %t6, align 8
+  store ptr @"??_7B@@6B@", ptr %t6, align 8
+  ret void
+}
 
-@"?g2@@3QBUA@@B" = internal constant <{ ptr, [16 x i8], ptr, [16 x i8], ptr, [16 x i8] }> <{ ptr @"??_7A@@6B@", [16 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??_7A@@6B@", [16 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??_7A@@6B@", [16 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
+@"?g1@@3QBUB@@B" = internal global [96 x i8] c"\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
 
-@"?g3@@3PAUA@@A" = dso_local global <{ ptr, [16 x i8], ptr, [16 x i8] }> <{ ptr @"??_7A@@6B@", [16 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??_7A@@6B@", [16 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
+define internal void @"global.init.1"() {
+L0:
+  call void @llvm.memset.p0.i64(ptr align 8 @"?g2@@3QBUA@@B", i8 0, i64 72, i1 false)
+  %t0 = getelementptr inbounds i8, ptr @"?g2@@3QBUA@@B", i64 8
+  store i32 -1, ptr %t0, align 4
+  %t1 = getelementptr inbounds i8, ptr @"?g2@@3QBUA@@B", i64 32
+  store i32 -1, ptr %t1, align 4
+  %t2 = getelementptr inbounds i8, ptr @"?g2@@3QBUA@@B", i64 56
+  store i32 -1, ptr %t2, align 4
+  call void @llvm.memset.p0.i64(ptr align 8 @"?g2@@3QBUA@@B", i8 0, i64 24, i1 false)
+  %t3 = getelementptr inbounds i8, ptr @"?g2@@3QBUA@@B", i64 8
+  store i32 -1, ptr %t3, align 4
+  store ptr @"??_7A@@6B@", ptr @"?g2@@3QBUA@@B", align 8
+  %t4 = getelementptr inbounds i8, ptr @"?g2@@3QBUA@@B", i64 24
+  store ptr @"??_7A@@6B@", ptr %t4, align 8
+  %t5 = getelementptr inbounds i8, ptr %t4, i64 24
+  store ptr @"??_7A@@6B@", ptr %t5, align 8
+  ret void
+}
 
-@"?g4@@3PAUM@@A" = dso_local global <{ ptr, [16 x i8], ptr, [16 x i8], ptr, [16 x i8] }> <{ ptr @"??_7A@@6B@", [16 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??_7A@@6B@", [16 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??_7A@@6B@", [16 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
+@"?g2@@3QBUA@@B" = internal global [72 x i8] c"\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00", align 8
 
-@"?g5@@3PAUX@@A" = dso_local global <{ [8 x i8], ptr, [32 x i8], ptr, [24 x i8] }> <{ [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @"??_7A@@6B@", [32 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??_7A@@6B@", [24 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
+define internal void @"global.init.2"() {
+L0:
+  call void @llvm.memset.p0.i64(ptr align 8 @"?g3@@3PAUA@@A", i8 0, i64 48, i1 false)
+  %t0 = getelementptr inbounds i8, ptr @"?g3@@3PAUA@@A", i64 8
+  store i32 -1, ptr %t0, align 4
+  %t1 = getelementptr inbounds i8, ptr @"?g3@@3PAUA@@A", i64 32
+  store i32 -1, ptr %t1, align 4
+  store ptr @"??_7A@@6B@", ptr @"?g3@@3PAUA@@A", align 8
+  %t2 = getelementptr inbounds i8, ptr @"?g3@@3PAUA@@A", i64 24
+  store ptr @"??_7A@@6B@", ptr %t2, align 8
+  ret void
+}
 
-@"?g6@@3UW@@A" = dso_local global <{ ptr, [16 x i8], ptr, [24 x i8] }> <{ ptr @"??_7A@@6B@", [16 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??_7A@@6B@", [24 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\03\00\00\00\00\00\00\00" }>, align 8
+@"?g3@@3PAUA@@A" = dso_local global [48 x i8] c"\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00", align 8
 
-@"?g7@@3UW@@A" = dso_local global <{ ptr, [16 x i8], ptr, [24 x i8] }> <{ ptr @"??_7A@@6B@", [16 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??_7A@@6B@", [24 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\04\00\00\00\00\00\00\00" }>, align 8
+define internal void @"global.init.3"() {
+L0:
+  call void @llvm.memset.p0.i64(ptr align 8 @"?g4@@3PAUM@@A", i8 0, i64 72, i1 false)
+  %t0 = getelementptr inbounds i8, ptr @"?g4@@3PAUM@@A", i64 8
+  store i32 -1, ptr %t0, align 4
+  %t1 = getelementptr inbounds i8, ptr @"?g4@@3PAUM@@A", i64 32
+  store i32 -1, ptr %t1, align 4
+  %t2 = getelementptr inbounds i8, ptr @"?g4@@3PAUM@@A", i64 56
+  store i32 -1, ptr %t2, align 4
+  call void @llvm.memset.p0.i64(ptr align 8 @"?g4@@3PAUM@@A", i8 0, i64 24, i1 false)
+  %t3 = getelementptr inbounds i8, ptr @"?g4@@3PAUM@@A", i64 8
+  store i32 -1, ptr %t3, align 4
+  store ptr @"??_7A@@6B@", ptr @"?g4@@3PAUM@@A", align 8
+  %t4 = getelementptr inbounds i8, ptr @"?g4@@3PAUM@@A", i64 24
+  store ptr @"??_7A@@6B@", ptr %t4, align 8
+  %t5 = getelementptr inbounds i8, ptr %t4, i64 24
+  store ptr @"??_7A@@6B@", ptr %t5, align 8
+  ret void
+}
 
-@"?g8@@3UW@@B" = internal constant <{ ptr, [16 x i8], ptr, [24 x i8] }> <{ ptr @"??_7A@@6B@", [16 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00", ptr @"??_7A@@6B@", [24 x i8] c"\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
+@"?g4@@3PAUM@@A" = dso_local global [72 x i8] c"\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00", align 8
+
+define internal void @"global.init.4"() {
+L0:
+  call void @llvm.memset.p0.i64(ptr align 8 @"?g5@@3PAUX@@A", i8 0, i64 80, i1 false)
+  %t0 = getelementptr inbounds i8, ptr @"?g5@@3PAUX@@A", i64 16
+  store i32 -1, ptr %t0, align 4
+  %t1 = getelementptr inbounds i8, ptr @"?g5@@3PAUX@@A", i64 56
+  store i32 -1, ptr %t1, align 4
+  call void @llvm.memset.p0.i64(ptr align 8 @"?g5@@3PAUX@@A", i8 0, i64 40, i1 false)
+  %t2 = getelementptr inbounds i8, ptr @"?g5@@3PAUX@@A", i64 16
+  store i32 -1, ptr %t2, align 4
+  store i32 1, ptr @"?g5@@3PAUX@@A", align 4
+  %t3 = getelementptr inbounds i8, ptr @"?g5@@3PAUX@@A", i64 8
+  store ptr @"??_7A@@6B@", ptr %t3, align 8
+  %t4 = getelementptr inbounds i8, ptr @"?g5@@3PAUX@@A", i64 40
+  %t5 = getelementptr inbounds i8, ptr %t4, i64 8
+  store ptr @"??_7A@@6B@", ptr %t5, align 8
+  ret void
+}
+
+@"?g5@@3PAUX@@A" = dso_local global [80 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
+
+define internal void @"global.init.5"() {
+L0:
+  call void @llvm.memset.p0.i64(ptr align 8 @"?g6@@3UW@@A", i8 0, i64 56, i1 false)
+  %t0 = getelementptr inbounds i8, ptr @"?g6@@3UW@@A", i64 8
+  store i32 -1, ptr %t0, align 4
+  %t1 = getelementptr inbounds i8, ptr @"?g6@@3UW@@A", i64 32
+  store i32 -1, ptr %t1, align 4
+  call void @llvm.memset.p0.i64(ptr align 8 @"?g6@@3UW@@A", i8 0, i64 48, i1 false)
+  %t2 = getelementptr inbounds i8, ptr @"?g6@@3UW@@A", i64 8
+  store i32 -1, ptr %t2, align 4
+  %t3 = getelementptr inbounds i8, ptr @"?g6@@3UW@@A", i64 32
+  store i32 -1, ptr %t3, align 4
+  store ptr @"??_7A@@6B@", ptr @"?g6@@3UW@@A", align 8
+  %t4 = getelementptr inbounds i8, ptr @"?g6@@3UW@@A", i64 24
+  store ptr @"??_7A@@6B@", ptr %t4, align 8
+  %t5 = getelementptr inbounds i8, ptr @"?g6@@3UW@@A", i64 48
+  store i32 3, ptr %t5, align 4
+  ret void
+}
+
+@"?g6@@3UW@@A" = dso_local global [56 x i8] c"\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
+
+define internal void @"global.init.6"() {
+L0:
+  call void @llvm.memset.p0.i64(ptr align 8 @"?g7@@3UW@@A", i8 0, i64 56, i1 false)
+  %t0 = getelementptr inbounds i8, ptr @"?g7@@3UW@@A", i64 8
+  store i32 -1, ptr %t0, align 4
+  %t1 = getelementptr inbounds i8, ptr @"?g7@@3UW@@A", i64 32
+  store i32 -1, ptr %t1, align 4
+  call void @llvm.memset.p0.i64(ptr align 8 @"?g7@@3UW@@A", i8 0, i64 48, i1 false)
+  %t2 = getelementptr inbounds i8, ptr @"?g7@@3UW@@A", i64 8
+  store i32 -1, ptr %t2, align 4
+  %t3 = getelementptr inbounds i8, ptr @"?g7@@3UW@@A", i64 32
+  store i32 -1, ptr %t3, align 4
+  call void @llvm.memset.p0.i64(ptr align 8 @"?g7@@3UW@@A", i8 0, i64 24, i1 false)
+  %t4 = getelementptr inbounds i8, ptr @"?g7@@3UW@@A", i64 8
+  store i32 -1, ptr %t4, align 4
+  store ptr @"??_7A@@6B@", ptr @"?g7@@3UW@@A", align 8
+  %t5 = getelementptr inbounds i8, ptr @"?g7@@3UW@@A", i64 24
+  store ptr @"??_7A@@6B@", ptr %t5, align 8
+  %t6 = getelementptr inbounds i8, ptr @"?g7@@3UW@@A", i64 48
+  store i32 4, ptr %t6, align 4
+  ret void
+}
+
+@"?g7@@3UW@@A" = dso_local global [56 x i8] c"\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
+
+define internal void @"global.init.7"() {
+L0:
+  call void @llvm.memset.p0.i64(ptr align 8 @"?g8@@3UW@@B", i8 0, i64 56, i1 false)
+  %t0 = getelementptr inbounds i8, ptr @"?g8@@3UW@@B", i64 8
+  store i32 -1, ptr %t0, align 4
+  %t1 = getelementptr inbounds i8, ptr @"?g8@@3UW@@B", i64 32
+  store i32 -1, ptr %t1, align 4
+  store ptr @"??_7A@@6B@", ptr @"?g8@@3UW@@B", align 8
+  %t2 = getelementptr inbounds i8, ptr @"?g8@@3UW@@B", i64 24
+  store ptr @"??_7A@@6B@", ptr %t2, align 8
+  ret void
+}
+
+@"?g8@@3UW@@B" = internal global [56 x i8] c"\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", align 8
 
 @"?g9@@3PAUV@@A" = dso_local global [24 x i8] c"\FF\FF\FF\FF\05\00\00\00\FF\FF\FF\FF\05\00\00\00\FF\FF\FF\FF\05\00\00\00", align 4
 
@@ -355,6 +509,21 @@ L0:
 }
 
 $"?f@A@@UEBAHXZ" = comdat any
+
+define internal void @"global.init.ordered"() {
+L0:
+  call void @"global.init.0"()
+  call void @"global.init.1"()
+  call void @"global.init.2"()
+  call void @"global.init.3"()
+  call void @"global.init.4"()
+  call void @"global.init.5"()
+  call void @"global.init.6"()
+  call void @"global.init.7"()
+  ret void
+}
+
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

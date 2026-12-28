@@ -3467,29 +3467,38 @@ static bool hides_member(Sema* s, u32 cls, u32 inst, u32 name, u32* decl, u32* o
     return false;
 }
 
-// Makes `object`, what the expression `node` gave, the part of it that is of the expression's class: "static_cast<A&>(b)" gives b whole, as
-// a cast back finds the rest of it, but "static_cast<A&>(b).v" is A's v. Asked for a member called `name` (0: a conversion function), and
-// done where it makes a difference. False if the expression's class is not known.
-static bool as_expression_names(Eval* e, u32 node, u32 name, Value* object, u32 depth) {
+// The class of the expression `node`, whose value is an object of class `held`: a base of that for "static_cast<A&>(b)", which gives b whole,
+// as a cast back finds the rest of it. Looked for where it makes a difference to a member called `name` (0: always), and `held` where it makes
+// none. 0 if it is not known.
+static QualType class_of_expression(Eval* e, u32 node, u32 name, QualType held, u32 depth) {
     Sema* s = e->s;
-    if (!is_record_value(s, *object)) return true;
-    const Type c = canonical_type(s, object->type);
-    if (c.kind != TypeKind::Record) return true;
+    const Type c = canonical_type(s, held);
+    if (c.kind != TypeKind::Record) return held;
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
     u32 decl = 0;
     u32 of = 0;
-    if (layout == nullptr || layout->base_count == 0 || (name != 0 && !hides_member(s, c.a, c.d, name, &decl, &of, 0))) return true;
+    if (layout == nullptr || layout->base_count == 0 || (name != 0 && !hides_member(s, c.a, c.d, name, &decl, &of, 0))) return held;
     // (As typed, before what the evaluator holds: a variable declared "auto& a = static_cast<A&>(b);" holds b.)
     bool invalid = false;
     QualType type = unevaluated_type(s, node, e->env, &invalid);
     if (type == 0 || invalid || is_unresolved(s, type)) type = expression_type(e, node, depth + 1);
-    if (type == 0 || is_unresolved(s, type)) return name == 0;
+    if (type == 0 || is_unresolved(s, type)) return 0;
     const Type tc = canonical_type(s, type);
     if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) type = tc.a;
-    if (is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return name == 0;
-    part_of_base(s, canonical(s, type) & ~kQualMask, object);
-    return true;
+    if (is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return 0;
+    type = canonical(s, type) & ~kQualMask;
+    u32 at = 0;
+    return base_slot_of(s, held, type, &at, 0) ? type | (held & kQualMask) : held;
+}
+
+// Makes `object`, what the expression `node` gave, the part of it that is of the expression's class (class_of_expression): "static_cast<A&>(b).v"
+// is A's v. False if that class is not known.
+static bool as_expression_names(Eval* e, u32 node, u32 name, Value* object, u32 depth) {
+    if (!is_record_value(e->s, *object)) return true;
+    const QualType type = class_of_expression(e, node, name, object->type, depth);
+    if (type != 0 && type != object->type) part_of_base(e->s, canonical(e->s, type) & ~kQualMask, object);
+    return type != 0 || name == 0;
 }
 
 // How many of the objects in one of class `derived` are of the class (or an instance of the class template) `key`.
@@ -4551,6 +4560,10 @@ static Value* class_element(Eval* e, u32 base_node, u32 index_node, u32 depth, b
         return nullptr;
     }
     *handled = true;
+    if (!as_expression_names(e, base_node, kNameOperatorSubscript, &object, depth)) {
+        fail(e, Why::Call);
+        return nullptr;
+    }
     const Type bc = canonical_type(s, object.type);
     u32 found = 0;
     u32 inst = 0;
@@ -4801,6 +4814,11 @@ static Value* find_place(Eval* e, u32 node, u32 depth) {
         // (Of a number or a pointer: by the type "*p" has, or, where that is not known here
         // ("auto u = p;"), by what the element holds now.)
         QualType held = slots != nullptr ? expression_type(e, node, depth + 1) : 0;
+        if (slots != nullptr && held == 0) {
+            // ("*static_cast<A*>(&b) += 1;" of a class, or "*--p = c;" into an array that is not initialized: what is there does not tell.)
+            bool invalid = false;
+            held = unevaluated_type(s, node, e->env, &invalid);
+        }
         bool scalar = held != 0 && !is_unresolved(s, held) ? slot_count(s, held, 0) == 1 && canonical_type(s, held).kind != TypeKind::Record
                                                            : slots != nullptr && base.bits < length && slots[base.bits].width != 0 && !is_record_value(s, slots[base.bits]);
         if (scalar && base.bits < length) return &slots[base.bits];
@@ -11846,7 +11864,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             }
             if (!is_record_value(s, made)) return fail(e, Why::Call);
         }
-        QualType object_type = arrow ? pointed_to : object.kind == NodeKind::Name ? expression_type(e, callee.first, depth + 1) : made.type;
+        QualType object_type = arrow ? pointed_to : object.kind == NodeKind::Name ? expression_type(e, callee.first, depth + 1) : class_of_expression(e, callee.first, member_name, made.type, depth);
         Type oc = object_type != 0 && !is_unresolved(s, object_type) ? canonical_type(s, object_type) : Type{};
         const_object = object_type != 0 && !is_unresolved(s, object_type) && (qt_quals(canonical(s, object_type)) & kQualConst);
         if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) {
@@ -11854,6 +11872,10 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             oc = canonical_type(s, oc.a);
         }
         if (oc.kind != TypeKind::Record && object.kind == NodeKind::Name && !arrow) oc = held_class(e, callee.first, depth);
+        if (oc.kind == TypeKind::Record && object.kind == NodeKind::Name && !arrow) {
+            const QualType named = class_of_expression(e, callee.first, member_name, type_record(s, oc.a, oc.d), depth);
+            oc = named != 0 ? canonical_type(s, named) : Type{};
+        }
         Why why = Why::None;
         // ("x.Base::f()": looked for in that class, and run on that part of the object.)
         QualType qualifier = 0;
@@ -13152,10 +13174,15 @@ static bool subscript_call(Eval* e, const Node& n, Value* out, u32 depth) {
     const bool instance = base_kind == NodeKind::Name && base_type == 0 && p->nodes.data[n.first].ref != 0 && p->decls.data[p->nodes.data[n.first].ref].kind == DeclKind::VarTemplate;
     if (bc.kind != TypeKind::Record && (base_kind == NodeKind::Call || instance)) {
         Eval probe = *e;
-        if (!eval(&probe, n.first, &made, depth + 1) || !is_record_value(s, made)) return false;
+        if (!eval(&probe, n.first, &made, depth + 1) || !is_record_value(s, made) || !as_expression_names(e, n.first, kNameOperatorSubscript, &made, depth)) return false;
         bc = canonical_type(s, made.type);
     }
     if (bc.kind != TypeKind::Record) return false;
+    if (!is_record_value(s, made)) {
+        const QualType named = class_of_expression(e, n.first, kNameOperatorSubscript, type_record(s, bc.a, bc.d), depth);
+        if (named == 0) return fail(e, Why::Call);
+        bc = canonical_type(s, named);
+    }
     u32 found = 0;
     u32 inst = 0;
     Why why = Why::None;

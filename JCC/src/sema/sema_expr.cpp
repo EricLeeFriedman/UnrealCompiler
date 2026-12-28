@@ -17909,10 +17909,6 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
-    if (home == ScopeKind::Class && !p->lang_c && d.init != 0 && !(p->scopes.data[d.scope].flags & kScopeTemplated) && !decl_is_dependent(s, decl)) {
-        // (A member's value is worked out here: check_never_values says what is wrong with it.)
-        value_never(s, decl);
-    }
     if (home == ScopeKind::Class || variable_is_extern(s, decl) || decl_is_dependent(s, decl)) return;
     QualType type = decl_type(s, decl, 0);
     if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Auto && d.init != 0 && !p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated) && value_never(s, decl)) {
@@ -17979,6 +17975,15 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
     // (A const number may be a constant, "const int n = 3;"; so may a reference or a class: not judged.)
     if ((oc.kind != TypeKind::Pointer && !(oc.kind == TypeKind::Builtin && oc.builtin != Builtin::Void)) || (qt_quals(canonical(s, other_type)) & kQualConst)) return;
     sema_report(s, init.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+}
+
+// Works out the value of a class's constexpr member, for check_never_values. (After the checks of what it is written with, which say more.)
+static void value_constexpr_member(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Var || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization)) || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
+    if (!has_specifier(s, decl, Kw::constexpr_) || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
+    value_never(s, decl);
 }
 
 // The constexpr members of classes and variables of instances whose values are worked out by what no constant expression does, a
@@ -39669,6 +39674,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         check_instance_mistakes(s, body.decl, body.inst);
     }
     check_class_asserts(s, checked.decls);
+    for (u32 decl : checked.decls) value_constexpr_member(s, decl);
     check_never_values(s);
     check_names_declared(s);  // (last: what a check above says about a name says more)
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};

@@ -1,11 +1,11 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?Log@@3PAHA" = internal global [64 x i32] zeroinitializer, align 4
+@"?Log@@3PAHA" = internal global [64 x i32] zeroinitializer, align 16
 
 @"?N@@3HA" = internal global i32 0, align 4
 
-@"?T1@@3QBUR@@B" = internal constant <{ [8 x i8], ptr, [32 x i8], ptr, [8 x i8] }> <{ [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @"?F1@@YAHH@Z", [32 x i8] c"\00\00\00\00\00\00\00\00\FD\05\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @.str.0, [8 x i8] c"\00\02\00\00\00\00\00\00" }>, align 8
+@"?T1@@3QBUR@@B" = internal constant <{ [8 x i8], ptr, [32 x i8], ptr, [8 x i8] }> <{ [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @"?F1@@YAHH@Z", [32 x i8] c"\00\00\00\00\00\00\00\00\FD\05\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00", ptr @.str.0, [8 x i8] c"\00\02\00\00\00\00\00\00" }>, align 16
 
 define internal void @"global.init.0"() {
 L0:
@@ -23,7 +23,7 @@ L0:
   ret void
 }
 
-@"?T2@@3PAUS@@A" = dso_local global [32 x i8] zeroinitializer, align 8
+@"?T2@@3PAUS@@A" = dso_local global [32 x i8] zeroinitializer, align 16
 
 define dso_local i32 @"?F1@@YAHH@Z"(i32 %a0) {
 L0:

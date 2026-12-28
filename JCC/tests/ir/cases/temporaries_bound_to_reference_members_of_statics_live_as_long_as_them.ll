@@ -22,7 +22,7 @@ L0:
   ret void
 }
 
-@"?spread@@3PAUItem@@A" = dso_local global [32 x i8] zeroinitializer, align 8
+@"?spread@@3PAUItem@@A" = dso_local global [32 x i8] zeroinitializer, align 16
 
 define internal void @"global.init.1"() {
 L0:
@@ -393,7 +393,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"?$RT1@single@@3UItem@@A" = internal global [8 x i8] zeroinitializer, align 8
 
-@"static.27.0" = internal global [32 x i8] zeroinitializer, align 8
+@"static.27.0" = internal global [32 x i8] zeroinitializer, align 16
 
 @"static.27.0.guard" = internal global i32 0, align 4
 

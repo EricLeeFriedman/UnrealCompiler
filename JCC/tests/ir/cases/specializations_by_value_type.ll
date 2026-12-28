@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?one@@3HB" = dso_local constant i32 1, align 4
 
-@"chosen" = dso_local constant [11 x i32] [i32 1, i32 2, i32 1, i32 2, i32 1, i32 3, i32 3, i32 1, i32 2, i32 1, i32 2], align 4
+@"chosen" = dso_local constant [11 x i32] [i32 1, i32 2, i32 1, i32 2, i32 1, i32 3, i32 3, i32 1, i32 2, i32 1, i32 2], align 16
 
 @"converted" = dso_local constant [2 x i32] [i32 1, i32 2], align 4
 

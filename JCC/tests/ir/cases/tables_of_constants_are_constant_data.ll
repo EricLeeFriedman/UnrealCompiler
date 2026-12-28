@@ -54,5 +54,5 @@ L0:
 
 $"?Meta@Statics@@2QBUFPair@@B" = comdat any
 
-@"?Meta@Statics@@2QBUFPair@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @.str.1, ptr @.str.2, ptr @.str.3, ptr @.str.4 }>, comdat, align 8
+@"?Meta@Statics@@2QBUFPair@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @.str.1, ptr @.str.2, ptr @.str.3, ptr @.str.4 }>, comdat, align 16
 

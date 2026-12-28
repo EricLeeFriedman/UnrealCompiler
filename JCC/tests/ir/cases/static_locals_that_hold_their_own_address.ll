@@ -310,7 +310,7 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.17.1073741825" = internal global <{ ptr, [8 x i8] }> <{ ptr @"static.17.1073741825", [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
 
-@"static.18.2" = internal global <{ ptr, ptr }> <{ ptr @"static.17.1073741825", ptr @"static.17.1073741825" }>, align 8
+@"static.18.2" = internal global <{ ptr, ptr }> <{ ptr @"static.17.1073741825", ptr @"static.17.1073741825" }>, align 16
 
 @"static.20.1073741827" = internal global <{ ptr }> <{ ptr @"static.20.1073741827" }>, align 8
 

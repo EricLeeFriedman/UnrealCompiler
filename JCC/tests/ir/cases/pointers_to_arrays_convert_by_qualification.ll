@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?arr@@3PAHA" = dso_local global [3 x i32] zeroinitializer, align 4
 
-@"?ptrs@@3PAPEAHA" = dso_local global [2 x ptr] zeroinitializer, align 8
+@"?ptrs@@3PAPEAHA" = dso_local global [2 x ptr] zeroinitializer, align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

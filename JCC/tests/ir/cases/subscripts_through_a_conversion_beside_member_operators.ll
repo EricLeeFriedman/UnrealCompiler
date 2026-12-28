@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?str@@3QBDB" = internal constant [4 x i8] c"abc\00", align 1
 
-@"?cells@@3PAHA" = internal global [4 x i32] [i32 10, i32 20, i32 30, i32 40], align 4
+@"?cells@@3PAHA" = internal global [4 x i32] [i32 10, i32 20, i32 30, i32 40], align 16
 
 @"?nums@@3QBHB" = internal constant [3 x i32] [i32 1, i32 2, i32 3], align 4
 

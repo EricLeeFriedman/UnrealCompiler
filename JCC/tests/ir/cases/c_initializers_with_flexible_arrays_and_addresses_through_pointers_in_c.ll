@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"items" = dso_local global <{ [8 x i8], ptr, [8 x i8], ptr, [16 x i8] }> <{ [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.0, [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @.str.1, [16 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
+@"items" = dso_local global <{ [8 x i8], ptr, [8 x i8], ptr, [16 x i8] }> <{ [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.0, [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @.str.1, [16 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 16
 
 @"second_id" = dso_local global <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @"items", i64 16) }>, align 8
 

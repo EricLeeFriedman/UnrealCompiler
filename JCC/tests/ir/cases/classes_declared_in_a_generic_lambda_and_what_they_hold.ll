@@ -3313,7 +3313,7 @@ declare dso_local noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64)
 
 declare dso_local void @"??_V@YAXPEAX@Z"(ptr)
 
-@"static.378.0" = internal global [16 x i8] zeroinitializer, align 4
+@"static.378.0" = internal global [16 x i8] zeroinitializer, align 16
 
 @"static.378.1" = internal global [4 x i8] zeroinitializer, align 4
 

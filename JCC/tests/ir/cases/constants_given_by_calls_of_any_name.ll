@@ -47,7 +47,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?v0@tables@@3UV0@1@B" = internal constant <{ ptr, [8 x i8] }> <{ ptr @"??_7V0@tables@@6B@", [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
 
-@"?tab@tables@@3QBQ6AHH@ZB" = internal constant [2 x ptr] [ptr @"?plain@tables@@YAHH@Z", ptr @"?au@tables@@YA@H@Z"], align 8
+@"?tab@tables@@3QBQ6AHH@ZB" = internal constant [2 x ptr] [ptr @"?plain@tables@@YAHH@Z", ptr @"?au@tables@@YA@H@Z"], align 16
 
 @"?g0@tables@@3HB" = dso_local constant i32 35, align 4
 

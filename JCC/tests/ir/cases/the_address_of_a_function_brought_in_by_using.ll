@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?h@@3IA" = internal global i32 0, align 4
 
-@"?table@@3PAP6AHH@ZA" = dso_local global <{ ptr, ptr, ptr, ptr, ptr, ptr }> <{ ptr @"?f@Under@@YAHH@Z", ptr @"?h@In@Both@@YAHH@Z", ptr @"?f@Under@@YAHH@Z", ptr @"?f@Under@@YAHH@Z", ptr @"?s@B@@SAHH@Z", ptr @"??$u@H@In@Both@@YAHH@Z" }>, align 8
+@"?table@@3PAP6AHH@ZA" = dso_local global <{ ptr, ptr, ptr, ptr, ptr, ptr }> <{ ptr @"?f@Under@@YAHH@Z", ptr @"?h@In@Both@@YAHH@Z", ptr @"?f@Under@@YAHH@Z", ptr @"?f@Under@@YAHH@Z", ptr @"?s@B@@SAHH@Z", ptr @"??$u@H@In@Both@@YAHH@Z" }>, align 16
 
 define dso_local i32 @"?f@Under@@YAHH@Z"(i32 %a0) {
 L0:

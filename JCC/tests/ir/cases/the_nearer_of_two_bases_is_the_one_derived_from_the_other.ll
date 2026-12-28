@@ -554,7 +554,7 @@ $"??$ref@UB@twice@@@@YAAEAUB@twice@@XZ" = comdat any
 
 $"?t@?1???$ref@UD@@@@YAAEAUD@@XZ@4PAU1@A" = comdat any
 
-@"?t@?1???$ref@UD@@@@YAAEAUD@@XZ@4PAU1@A" = linkonce_odr dso_local global [32 x i8] zeroinitializer, comdat, align 4
+@"?t@?1???$ref@UD@@@@YAAEAUD@@XZ@4PAU1@A" = linkonce_odr dso_local global [32 x i8] zeroinitializer, comdat, align 16
 
 $"?t@?1???$ref@US@@@@YAAEAUS@@XZ@4PAU1@A" = comdat any
 
@@ -562,15 +562,15 @@ $"?t@?1???$ref@US@@@@YAAEAUS@@XZ@4PAU1@A" = comdat any
 
 $"?t@?1???$ref@UC@twice@@@@YAAEAUC@twice@@XZ@4PAU12@A" = comdat any
 
-@"?t@?1???$ref@UC@twice@@@@YAAEAUC@twice@@XZ@4PAU12@A" = linkonce_odr dso_local global [32 x i8] zeroinitializer, comdat, align 4
+@"?t@?1???$ref@UC@twice@@@@YAAEAUC@twice@@XZ@4PAU12@A" = linkonce_odr dso_local global [32 x i8] zeroinitializer, comdat, align 16
 
 $"?t@?1???$ref@UE@@@@YAAEAUE@@XZ@4PAU1@A" = comdat any
 
-@"?t@?1???$ref@UE@@@@YAAEAUE@@XZ@4PAU1@A" = linkonce_odr dso_local global [32 x i8] zeroinitializer, comdat, align 4
+@"?t@?1???$ref@UE@@@@YAAEAUE@@XZ@4PAU1@A" = linkonce_odr dso_local global [32 x i8] zeroinitializer, comdat, align 16
 
 $"?t@?1???$ref@UB@twice@@@@YAAEAUB@twice@@XZ@4PAU12@A" = comdat any
 
-@"?t@?1???$ref@UB@twice@@@@YAAEAUB@twice@@XZ@4PAU12@A" = linkonce_odr dso_local global [16 x i8] zeroinitializer, comdat, align 4
+@"?t@?1???$ref@UB@twice@@@@YAAEAUB@twice@@XZ@4PAU12@A" = linkonce_odr dso_local global [16 x i8] zeroinitializer, comdat, align 16
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

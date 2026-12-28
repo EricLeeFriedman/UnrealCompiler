@@ -10,7 +10,7 @@ L0:
 
 @"?early@@3HA" = dso_local global [4 x i8] zeroinitializer, align 4
 
-@"?platforms@@3QBUView@@B" = dso_local constant <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\05\00\00\00\00\00\00\00", ptr @.str.1, [8 x i8] c"\05\00\00\00\00\00\00\00" }>, align 8
+@"?platforms@@3QBUView@@B" = dso_local constant <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\05\00\00\00\00\00\00\00", ptr @.str.1, [8 x i8] c"\05\00\00\00\00\00\00\00" }>, align 16
 
 @"?made@@3US@@B" = dso_local constant <{ ptr, [32 x i8] }> <{ ptr @.str.2, [32 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\03\00\00\00\00\00\00\00" }>, align 8
 

@@ -91,17 +91,17 @@ L0:
 
 @"?g6@variables@@3HA" = dso_local global [4 x i8] zeroinitializer, align 4
 
-@"?tb@members@@3QBP8A@1@EAAHH@ZB" = internal constant <{ ptr, [8 x i8] }> <{ ptr @"??_9A@members@@$BA@AA", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 8
+@"?tb@members@@3QBP8A@1@EAAHH@ZB" = internal constant <{ ptr, [8 x i8] }> <{ ptr @"??_9A@members@@$BA@AA", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 16
 
-@"?arr@members@@3QBQ6AHPEBD@ZB" = internal constant [2 x ptr] [ptr @"?pf@@YAHPEBD@Z", ptr null], align 8
+@"?arr@members@@3QBQ6AHPEBD@ZB" = internal constant [2 x ptr] [ptr @"?pf@@YAHPEBD@Z", ptr null], align 16
 
-@"?names@members@@3QBQEBDB" = internal constant <{ ptr, ptr, [8 x i8] }> <{ ptr @.str.0, ptr @.str.1, [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 8
+@"?names@members@@3QBQEBDB" = internal constant <{ ptr, ptr, [8 x i8] }> <{ ptr @.str.0, ptr @.str.1, [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 16
 
 @"?x1@members@@3HA" = dso_local global i32 0, align 4
 
 @"?x2@members@@3HA" = dso_local global i32 0, align 4
 
-@"?ps@members@@3QBQEAHB" = internal constant [2 x ptr] [ptr @"?x1@members@@3HA", ptr @"?x2@members@@3HA"], align 8
+@"?ps@members@@3QBQEAHB" = internal constant [2 x ptr] [ptr @"?x1@members@@3HA", ptr @"?x2@members@@3HA"], align 16
 
 @"?g2@templates@@3HA" = dso_local global [4 x i8] c"\04\00\00\00", align 4
 

@@ -586,7 +586,7 @@ $"?t@?1???$ref@U?$C8@UC7@q@@@q@@@@YAAEAU?$C8@UC7@q@@@q@@XZ@4PAU12@A" = comdat an
 
 $"?t@?1???$ref@PEAUD@s4@@@@YAAEAPEAUD@s4@@XZ@4PAPEAU12@A" = comdat any
 
-@"?t@?1???$ref@PEAUD@s4@@@@YAAEAPEAUD@s4@@XZ@4PAPEAU12@A" = linkonce_odr dso_local global [16 x i8] zeroinitializer, comdat, align 8
+@"?t@?1???$ref@PEAUD@s4@@@@YAAEAPEAUD@s4@@XZ@4PAPEAU12@A" = linkonce_odr dso_local global [16 x i8] zeroinitializer, comdat, align 16
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

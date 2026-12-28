@@ -506,21 +506,18 @@ jobs:
         run: |
           python tests/conformance/conformance.py run gxx-run --cache conformance-cache --jcc-frontend build\bin\jcc-frontend.exe --clang "$PWD\llvm\bin\clang.exe" --out gxx-run.json
           python tests/conformance/conformance.py check gxx-run.json
-      # (Temporary, until the two baselines are recorded: the passing tests, as annotations.)
+      # (Temporary, until the g++.dg baseline is recorded: its passing tests, as annotations of under 4 KB.)
       - name: What passes
         if: always()
         shell: bash
         run: |
           python - <<'END'
-          import json, os
-          for s in ("torture", "gxx-run"):
-              if not os.path.exists(s + ".json"):
-                  continue
-              tests = json.load(open(s + ".json"))["tests"]
-              linux = set(open("tests/conformance/baseline/" + s + ".txt").read().split())
-              print(f"::notice title={s} passes here only::" + " ".join(t for t, r in sorted(tests.items()) if r["status"] == "pass" and t not in linux))
-              print(f"::notice title={s} passes on Linux only::" + " ".join(f"{t}={r['status']}" for t, r in sorted(tests.items()) if r["status"] != "pass" and t in linux))
-              print(f"::notice title={s} fails here::" + " ".join(f"{t}={r['status']}" for t, r in sorted(tests.items()) if r["status"] not in ("pass", "not-counted")))
+          import json
+          tests = json.load(open("gxx-run.json"))["tests"]
+          linux = set(open("tests/conformance/baseline/gxx-run.txt").read().split())
+          here = [t for t, r in sorted(tests.items()) if r["status"] == "pass" and t not in linux]
+          for k in range(0, len(here), 90):
+              print(f"::notice title=gxx-run passes here only {k // 90}::" + " ".join(here[k:k + 90]))
           END
       - uses: actions/upload-artifact@v4
         if: always()

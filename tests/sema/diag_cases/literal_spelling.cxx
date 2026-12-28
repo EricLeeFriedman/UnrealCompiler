@@ -31,3 +31,9 @@ int skipped = 0b12;
 auto joined = u"a" "\x1ff";
 auto joined_after = "\x1ff" L"a";
 auto not_joined = "a" "\x1ff"; // error
+auto wide_ok = U'\U0001F600';
+auto wide_string = u"\U0001F600😀";
+auto two_units = u'\U0001F600'; // error
+auto two_units_raw = L'😀'; // error
+enum Named { n0 [[deprecated]] = 1 };
+enum Wrong { n1 [[noreturn]] }; // error

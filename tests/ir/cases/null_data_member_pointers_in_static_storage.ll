@@ -5,11 +5,6 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?ga@@3PAPEQA@@HA" = dso_local global [2 x i32] [i32 -1, i32 -1], align 4
 
-define internal void @"global.init.0"() {
-L0:
-  ret void
-}
-
 @"?gb@@3UB@@A" = dso_local global [4 x i8] c"\FF\FF\FF\FF", align 4
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -41,14 +36,6 @@ L0:
   %t24 = add nsw i32 %t20, %t23
   ret i32 %t24
 }
-
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 @"static.21.0" = internal global i32 -1, align 4
 

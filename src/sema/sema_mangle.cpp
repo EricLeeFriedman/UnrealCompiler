@@ -836,29 +836,25 @@ static u32 lambda_in_body_around(Sema* s, u32 body, u32 lambda) {
 bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length, u32* at, bool with_type, u32 depth);
 static bool put_variable_name(Mangler* m, u32 var, u32 var_inst);
 
-// A union's value: "7", the union, the member that holds it, its value and "@" ("7TV@@i@0A@@"). Its
-// slot is the first member's, which is the only one a constant gives a value here: not written where
-// another member could be named in its place (one of the same type, or a pointer beside a pointer).
+// A union's value: "7", the union, the member that holds it, its value and "@" ("7TV@@i@0A@@"). Its last slot says which member
+// that is.
 static bool put_union_value(Mangler* m, QualType type, const RecordLayout& layout, const Value* slots, u32 length, u32* at, u32 depth) {
     Sema* s = m->s;
     const Parser* p = s->p;
     if (layout.field_count == 0 || layout.base_count != 0) return false;
-    const u32 first = s->field_decls.data[layout.first_field];
-    const Decl& d = p->decls.data[first];
+    const u32 told = *at + union_slots(s, &layout, 0);
+    if (told >= length || slots[told].bits >= layout.field_count) return false;
+    const u32 field = s->field_decls.data[layout.first_field + static_cast<u32>(slots[told].bits)];
+    const Decl& d = p->decls.data[field];
     if (d.kind != DeclKind::Field || d.name == 0) return false;
-    const QualType held = canonical(s, decl_type(s, first, layout.inst)) & ~kQualMask;
+    const QualType held = canonical(s, decl_type(s, field, layout.inst)) & ~kQualMask;
     const TypeKind kind = canonical_type(s, held).kind;
     if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return false;
-    for (u32 i = 1; i < layout.field_count; ++i) {
-        const u32 other = s->field_decls.data[layout.first_field + i];
-        if (p->decls.data[other].kind != DeclKind::Field) return false;
-        const QualType t = canonical(s, decl_type(s, other, layout.inst)) & ~kQualMask;
-        if (t == held || (kind == TypeKind::Pointer && canonical_type(s, t).kind == TypeKind::Pointer)) return false;
-    }
     put(m, '7');
     if (!put_type(m, canonical(s, type) & ~kQualMask, false)) return false;
     put_name(m, ident_text(s, d.name));
-    if (!put_object_value(m, held, slots, length, at, false, depth + 1)) return false;
+    if (!put_object_value(m, held, slots, told, at, false, depth + 1)) return false;
+    *at = told + 1;
     put(m, '@');
     return true;
 }
@@ -2816,9 +2812,16 @@ bool mangle_function(Mangler* m, u32 fn) {
 // Whether `tok` .. `end` hold "__declspec(<word>)".
 // `attribute_only`: the GNU spelling alone, as after a declarator, where no __declspec of the
 // declaration's is written.
-static bool declspec_in(Sema* s, u32 tok, u32 end, Str word, bool attribute_only = false) {
+// (`of_object`: the specifiers are a variable's or a function's, which has nothing of what a class named among them says,
+// "class __declspec(dllimport) Bar* q;".)
+static bool declspec_in(Sema* s, u32 tok, u32 end, Str word, bool attribute_only = false, bool of_object = false) {
     bool braced = false;
     for (; tok + 1 < end; ++tok) {
+        const Kw key = of_object && !braced ? kw_at(s, tok) : Kw::none;
+        if (key == Kw::class_ || key == Kw::struct_ || key == Kw::union_ || key == Kw::enum_) {
+            while (tok + 2 < end && (kw_at(s, tok + 1) == Kw::declspec || kw_at(s, tok + 1) == Kw::attribute) && tok_is(s, tok + 2, Tok::LParen)) tok = skip_group(s, tok + 2, end) - 1;
+            continue;
+        }
         // (GNU's "__attribute__((dllexport))" and "((selectany))" say the same. Not one inside
         // braces, a member's or a body's; and after a declarator nothing is looked for past them.)
         braced = braced || tok_is(s, tok, Tok::LBrace);
@@ -3072,7 +3075,8 @@ bool sema_declspec(Sema* s, u32 decl, Str word) {
     u32 count = sema_redeclarations(s, decl, all, 16);
     for (u32 i = 0; i < count; ++i) {
         const DeclSyntax* sx = syntax_or_null(s, all[i]);
-        if (sx != nullptr && (declspec_in(s, sx->spec_first, sx->spec_end, word) || declspec_in(s, sx->decl_first, sx->decl_end, word, true))) return true;
+        const bool of_object = p->decls.data[all[i]].kind != DeclKind::Class;
+        if (sx != nullptr && (declspec_in(s, sx->spec_first, sx->spec_end, word, false, of_object) || declspec_in(s, sx->decl_first, sx->decl_end, word, true))) return true;
     }
     // A member of a class that says it: "class __declspec(dllexport) A". (Not a member
     // template's explicit specialization, which clang-cl exports only where it says so.)
@@ -3094,7 +3098,7 @@ bool sema_declspec_own(Sema* s, u32 decl, Str word) {
     u32 count = sema_redeclarations(s, decl, all, 16);
     for (u32 i = 0; i < count; ++i) {
         const DeclSyntax* sx = syntax_or_null(s, all[i]);
-        if (sx != nullptr && declspec_in(s, sx->spec_first, sx->spec_end, word)) return true;
+        if (sx != nullptr && declspec_in(s, sx->spec_first, sx->spec_end, word, false, s->p->decls.data[all[i]].kind != DeclKind::Class)) return true;
     }
     return false;
 }

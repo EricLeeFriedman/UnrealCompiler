@@ -512,6 +512,7 @@ struct ConstString {
     u32 function_inst;
     u32 variable;  // or the address of this variable (an array's, in no template's instance), `element` bytes on
     QualType table;  // or the address of the `element`th table of virtual functions of this class (sema_vtables)
+    QualType member;  // of a `function` that is a member: the type of the pointer to it
 };
 UC_ASSERT_PLAIN_DATA(ConstString);
 // A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's
@@ -546,6 +547,9 @@ constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
 u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0, bool* had = nullptr);  // *had: it gave a value
+// The same of the initializer of a constexpr number or (`pointer`) pointer that never_constant_node has no answer to: also one that is out
+// of its array, reads an element of a variable, or is into a variable that lives only while its function runs.
+bool never_constant_initializer(Sema* s, u32 node, Env env, bool pointer);
 // Whether the expression calls a namespace's function that is not constexpr, so that it is
 // certainly no constant.
 bool calls_runtime_function(Sema* s, u32 node, Env env, u32 depth = 0);
@@ -570,6 +574,9 @@ u32 init_capture_source(const Parser* p, u32 decl);
 // The same, of a variable or parameter of a class with one constexpr conversion function to a
 // number: what that function gives.
 bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why);
+// The number or the pointer of type `type` that the object of a class at `node` is converted to, "int n = Width{4};" by its conversion
+// function: false if that is no constant, `node` is no object of a class, or "int n(Width{4});" would call another one, an explicit one.
+bool eval_object_as(Sema* s, u32 node, Env env, QualType type, Value* out);
 u32 operator_function_name(Sema* s, u32 tok);
 bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out);
 // "noexcept(e)": 1 if evaluating `operand` certainly throws nothing, 0 if it may throw, -1 if
@@ -1737,6 +1744,8 @@ int converts_by_function(Sema* s, QualType cls, QualType to);
 // Whether class `record` is an aggregate with no bases, virtuals or (C++20) constructors of its own, whose
 // members are all fields.
 bool plain_aggregate(Sema* s, QualType record);
+// How many slots the members of union `layout` share in a constant; the one after them is the number of the member it has.
+u32 union_slots(Sema* s, const RecordLayout* layout, u32 depth);
 // Whether `cls` is an aggregate although it declares constructors (C++17 and before).
 bool aggregate_declaring_constructors(Sema* s, QualType cls);
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst);

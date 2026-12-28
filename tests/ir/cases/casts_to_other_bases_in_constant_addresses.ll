@@ -63,18 +63,11 @@ L2:
 
 @"?cv@@3PEBXEB" = dso_local global <{ ptr }> <{ ptr @"?e@@3UE@@A" }>, align 8
 
-define internal void @"global.init.3"() {
-L0:
-  %t0 = getelementptr inbounds i8, ptr @"?e@@3UE@@A", i64 16
-  store ptr %t0, ptr @"?ra@@3AEAUA@@EA", align 8
-  ret void
-}
-
-@"?ra@@3AEAUA@@EA" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?ra@@3AEAUA@@EA" = dso_local constant ptr getelementptr inbounds (i8, ptr @"?e@@3UE@@A", i64 16), align 8
 
 @"?rb@@3AEAUB@@EA" = dso_local constant ptr @"?e@@3UE@@A", align 8
 
-define internal void @"global.init.4"() {
+define internal void @"global.init.3"() {
 L0:
   %t0 = icmp ne ptr @"?e@@3UE@@A", null
   %t1 = zext i1 %t0 to i8
@@ -84,7 +77,7 @@ L0:
 
 @"?bo@@3_NA" = dso_local global [1 x i8] zeroinitializer, align 1
 
-define internal void @"global.init.5"() {
+define internal void @"global.init.4"() {
 L0:
   %t0 = ptrtoint ptr @"?e@@3UE@@A" to i64
   %t1 = ptrtoint ptr @"?e@@3UE@@A" to i64
@@ -211,7 +204,6 @@ L0:
   call void @"global.init.2"()
   call void @"global.init.3"()
   call void @"global.init.4"()
-  call void @"global.init.5"()
   ret void
 }
 

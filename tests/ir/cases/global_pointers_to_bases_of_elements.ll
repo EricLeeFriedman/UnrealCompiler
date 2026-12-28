@@ -84,84 +84,58 @@ L0:
   %m1 = alloca [8 x i8], align 8
   %v45 = alloca i32, align 4
   %v46 = alloca ptr, align 8
-  %t0 = load atomic i32, ptr @"static.42.0.guard" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
+  %t0 = load ptr, ptr @"?element@@3PEAUSecond@@EA", align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = load ptr, ptr @"?whole@@3PEAUSecond@@EA", align 8
+  %t3 = load i32, ptr %t2, align 4
+  %t4 = add nsw i32 %t1, %t3
+  %t5 = load ptr, ptr @"?summed@@3PEAUSecond@@EA", align 8
+  %t6 = load i32, ptr %t5, align 4
+  %t7 = add nsw i32 %t4, %t6
+  %t8 = load ptr, ptr @"?of_virtual@@3PEAUSecond@@EA", align 8
+  %t9 = load i32, ptr %t8, align 4
+  %t10 = add nsw i32 %t7, %t9
+  %t11 = load ptr, ptr @"?of_virtual_element@@3PEAUSecond@@EA", align 8
+  %t12 = load i32, ptr %t11, align 4
+  %t13 = add nsw i32 %t10, %t12
+  %t14 = load ptr, ptr @"static.43.1", align 8
+  %t15 = load i32, ptr %t14, align 4
+  %t16 = add nsw i32 %t13, %t15
+  %t17 = load ptr, ptr @"static.44.2", align 8
+  %t18 = load i32, ptr %t17, align 4
+  %t19 = add nsw i32 %t16, %t18
+  store i32 %t19, ptr %v45, align 4
+  store ptr @"?list@@3PAPEAUSecond@@A", ptr %m0, align 8
+  %t20 = getelementptr inbounds i8, ptr @"?list@@3PAPEAUSecond@@A", i64 24
+  store ptr %t20, ptr %m1, align 8
+  br label %L1
 L1:
-  call void @_Init_thread_header(ptr @"static.42.0.guard")
-  %t4 = load atomic i32, ptr @"static.42.0.guard" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
+  %t21 = load ptr, ptr %m0, align 8
+  %t22 = load ptr, ptr %m1, align 8
+  %t23 = icmp ne ptr %t21, %t22
+  br i1 %t23, label %L2, label %L4
 L2:
-  %v42 = getelementptr inbounds i8, ptr @"static.42.0", i64 0
-  store i32 1, ptr %v42, align 4
-  %t6 = getelementptr inbounds i8, ptr %v42, i64 4
-  store i32 2, ptr %t6, align 4
-  %t7 = getelementptr inbounds i8, ptr %v42, i64 8
-  store i32 3, ptr %t7, align 4
-  %t8 = getelementptr inbounds i8, ptr %v42, i64 12
-  store i32 1, ptr %t8, align 4
-  %t9 = getelementptr inbounds i8, ptr %t8, i64 4
-  store i32 2, ptr %t9, align 4
-  %t10 = getelementptr inbounds i8, ptr %t8, i64 8
-  store i32 3, ptr %t10, align 4
-  call void @_Init_thread_footer(ptr @"static.42.0.guard")
+  %t24 = load ptr, ptr %m0, align 8
+  %t25 = load ptr, ptr %t24, align 8
+  store ptr %t25, ptr %v46, align 8
+  %t26 = load ptr, ptr %v46, align 8
+  %t27 = load i32, ptr %t26, align 4
+  %t28 = load i32, ptr %v45, align 4
+  %t29 = add nsw i32 %t28, %t27
+  store i32 %t29, ptr %v45, align 4
   br label %L3
 L3:
-  %t11 = load ptr, ptr @"?element@@3PEAUSecond@@EA", align 8
-  %t12 = load i32, ptr %t11, align 4
-  %t13 = load ptr, ptr @"?whole@@3PEAUSecond@@EA", align 8
-  %t14 = load i32, ptr %t13, align 4
-  %t15 = add nsw i32 %t12, %t14
-  %t16 = load ptr, ptr @"?summed@@3PEAUSecond@@EA", align 8
-  %t17 = load i32, ptr %t16, align 4
-  %t18 = add nsw i32 %t15, %t17
-  %t19 = load ptr, ptr @"?of_virtual@@3PEAUSecond@@EA", align 8
-  %t20 = load i32, ptr %t19, align 4
-  %t21 = add nsw i32 %t18, %t20
-  %t22 = load ptr, ptr @"?of_virtual_element@@3PEAUSecond@@EA", align 8
-  %t23 = load i32, ptr %t22, align 4
-  %t24 = add nsw i32 %t21, %t23
-  %t25 = load ptr, ptr @"static.43.1", align 8
-  %t26 = load i32, ptr %t25, align 4
-  %t27 = add nsw i32 %t24, %t26
-  %t28 = load ptr, ptr @"static.44.2", align 8
-  %t29 = load i32, ptr %t28, align 4
-  %t30 = add nsw i32 %t27, %t29
-  store i32 %t30, ptr %v45, align 4
-  store ptr @"?list@@3PAPEAUSecond@@A", ptr %m0, align 8
-  %t31 = getelementptr inbounds i8, ptr @"?list@@3PAPEAUSecond@@A", i64 24
-  store ptr %t31, ptr %m1, align 8
-  br label %L4
+  %t30 = load ptr, ptr %m0, align 8
+  %t31 = getelementptr inbounds i8, ptr %t30, i64 8
+  store ptr %t31, ptr %m0, align 8
+  br label %L1
 L4:
-  %t32 = load ptr, ptr %m0, align 8
-  %t33 = load ptr, ptr %m1, align 8
-  %t34 = icmp ne ptr %t32, %t33
-  br i1 %t34, label %L5, label %L7
-L5:
-  %t35 = load ptr, ptr %m0, align 8
-  %t36 = load ptr, ptr %t35, align 8
-  store ptr %t36, ptr %v46, align 8
-  %t37 = load ptr, ptr %v46, align 8
-  %t38 = load i32, ptr %t37, align 4
-  %t39 = load i32, ptr %v45, align 4
-  %t40 = add nsw i32 %t39, %t38
-  store i32 %t40, ptr %v45, align 4
-  br label %L6
-L6:
-  %t41 = load ptr, ptr %m0, align 8
-  %t42 = getelementptr inbounds i8, ptr %t41, i64 8
-  store ptr %t42, ptr %m0, align 8
-  br label %L4
-L7:
-  %t43 = load i32, ptr %v45, align 4
-  %t44 = mul nsw i32 %t43, 10
-  %t45 = load ptr, ptr @"?fixed@@3QEAHEA", align 8
-  %t46 = load i32, ptr %t45, align 4
-  %t47 = add nsw i32 %t44, %t46
-  ret i32 %t47
+  %t32 = load i32, ptr %v45, align 4
+  %t33 = mul nsw i32 %t32, 10
+  %t34 = load ptr, ptr @"?fixed@@3QEAHEA", align 8
+  %t35 = load i32, ptr %t34, align 4
+  %t36 = add nsw i32 %t33, %t35
+  ret i32 %t36
 }
 
 define linkonce_odr dso_local ptr @"??0Shared@@QEAA@XZ"(ptr %this, i32 %is_most_derived) comdat {
@@ -183,12 +157,6 @@ L2:
 
 $"??0Shared@@QEAA@XZ" = comdat any
 
-@_Init_thread_epoch = external thread_local global i32, align 4
-
-declare dso_local void @_Init_thread_header(ptr)
-
-declare dso_local void @_Init_thread_footer(ptr)
-
 define internal void @"global.init.ordered"() {
 L0:
   call void @"global.init.0"()
@@ -200,11 +168,7 @@ L0:
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
-declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
-
-@"static.42.0" = internal global [24 x i8] zeroinitializer, align 4
-
-@"static.42.0.guard" = internal global i32 0, align 4
+@"static.42.0" = internal global [24 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\01\00\00\00\02\00\00\00\03\00\00\00", align 4
 
 @"static.43.1" = internal global <{ ptr }> <{ ptr getelementptr (i8, ptr @"static.42.0", i64 4) }>, align 8
 

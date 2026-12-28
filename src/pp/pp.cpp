@@ -1760,7 +1760,8 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
             define_macro(pp, c, index);
             return false;
         case Dir::Undef:
-            if (!(d.flags & kDirBad) && d.name < pp->macro_of.count) pp->macro_of.data[d.name] = 0;
+            if (d.flags & kDirBad) pp_error(pp, loc, "macro name missing");
+            else if (d.name < pp->macro_of.count) pp->macro_of.data[d.name] = 0;
             return false;
         case Dir::Ifdef:
         case Dir::Ifndef:

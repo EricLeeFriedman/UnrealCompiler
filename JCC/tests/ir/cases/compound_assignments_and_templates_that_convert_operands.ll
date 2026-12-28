@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?gb@@3_NA" = dso_local global i8 0, align 1
 
-@"?arr@@3PAHA" = dso_local global [6 x i32] [i32 1, i32 2, i32 3, i32 4, i32 5, i32 6], align 4
+@"?arr@@3PAHA" = dso_local global [6 x i32] [i32 1, i32 2, i32 3, i32 4, i32 5, i32 6], align 16
 
 @"?gp@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr @"?arr@@3PAHA" }>, align 8
 

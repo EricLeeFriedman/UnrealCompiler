@@ -165,5 +165,5 @@ $"?n@?1??made@@YAAEAHXZ@4HA" = comdat any
 
 $"?p@?1??pool@@YAPEADXZ@4PADA" = comdat any
 
-@"?p@?1??pool@@YAPEADXZ@4PADA" = linkonce_odr dso_local global [64 x i8] zeroinitializer, comdat, align 1
+@"?p@?1??pool@@YAPEADXZ@4PADA" = linkonce_odr dso_local global [64 x i8] zeroinitializer, comdat, align 16
 

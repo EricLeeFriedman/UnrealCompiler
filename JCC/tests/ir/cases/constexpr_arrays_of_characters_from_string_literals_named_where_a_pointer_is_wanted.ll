@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?Prefix@U@@3QB_WB" = internal constant [16 x i8] c"T\00A\00r\00r\00a\00y\00<\00\00\00", align 2
+@"?Prefix@U@@3QB_WB" = internal constant [16 x i8] c"T\00A\00r\00r\00a\00y\00<\00\00\00", align 16
 
 @"?Longer@U@@3QBDB" = internal constant [12 x i8] c"abc\00\00\00\00\00\00\00\00\00", align 1
 
@@ -148,7 +148,7 @@ $"??$len@_S@@YAHPEB_S@Z" = comdat any
 
 $"?Name@FOp@@2QB_WB" = comdat any
 
-@"?Name@FOp@@2QB_WB" = linkonce_odr dso_local constant [56 x i8] c"Q\00u\00e\00r\00y\00A\00c\00h\00i\00e\00v\00e\00m\00e\00n\00t\00D\00e\00f\00i\00n\00i\00t\00i\00o\00n\00s\00\00\00", comdat, align 2
+@"?Name@FOp@@2QB_WB" = linkonce_odr dso_local constant [56 x i8] c"Q\00u\00e\00r\00y\00A\00c\00h\00i\00e\00v\00e\00m\00e\00n\00t\00D\00e\00f\00i\00n\00i\00t\00i\00o\00n\00s\00\00\00", comdat, align 16
 
 $"?Name@FOther@@2QBDB" = comdat any
 

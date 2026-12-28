@@ -36,7 +36,7 @@ L0:
   ret void
 }
 
-@"?tab@@3PAP6AHH@ZA" = dso_local global [24 x i8] zeroinitializer, align 8
+@"?tab@@3PAP6AHH@ZA" = dso_local global [24 x i8] zeroinitializer, align 16
 
 @"?s@@3US@@A" = dso_local global [1 x i8] zeroinitializer, align 1
 

@@ -10,7 +10,7 @@ L0:
 
 @"?early@@3HA" = dso_local global [4 x i8] zeroinitializer, align 4
 
-@"?offsets@@3QBUIndex2@@B" = dso_local constant [32 x i8] c"\FF\FF\FF\FF\00\00\00\00\01\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\01\00\00\00", align 4
+@"?offsets@@3QBUIndex2@@B" = dso_local constant [32 x i8] c"\FF\FF\FF\FF\00\00\00\00\01\00\00\00\00\00\00\00\00\00\00\00\FF\FF\FF\FF\00\00\00\00\01\00\00\00", align 16
 
 define dso_local i32 @"?read_early@@YAHXZ"() {
 L0:

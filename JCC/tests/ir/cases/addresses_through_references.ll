@@ -35,7 +35,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?prp@@3PEAPEAHEA" = dso_local global <{ ptr }> <{ ptr @"?rp@@3PEAHEA" }>, align 8
 
-@"?tbl@@3PAPEAHA" = dso_local global <{ ptr, ptr, ptr, ptr }> <{ ptr @"?base@@3HA", ptr getelementptr (i8, ptr @"?s@@3US@@A", i64 4), ptr @"?arr@@3PAHA", ptr getelementptr (i8, ptr @"?arr@@3PAHA", i64 4) }>, align 8
+@"?tbl@@3PAPEAHA" = dso_local global <{ ptr, ptr, ptr, ptr }> <{ ptr @"?base@@3HA", ptr getelementptr (i8, ptr @"?s@@3US@@A", i64 4), ptr @"?arr@@3PAHA", ptr getelementptr (i8, ptr @"?arr@@3PAHA", i64 4) }>, align 16
 
 @"?t@@3UT@@A" = dso_local global <{ ptr }> <{ ptr @"?base@@3HA" }>, align 8
 

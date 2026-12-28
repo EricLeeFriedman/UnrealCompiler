@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?Params@@3QBUArg@@B" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.1, [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 8
+@"?Params@@3QBUArg@@B" = internal constant <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @.str.1, [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 16
 
 @"?Nums@@3QBHB" = internal constant [3 x i32] [i32 4, i32 5, i32 6], align 4
 
@@ -14,7 +14,7 @@ L0:
 
 @"?early@@3HA" = dso_local global [4 x i8] zeroinitializer, align 4
 
-@"?Funcs@@3QBUFunc@@B" = dso_local constant <{ ptr, ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.2, ptr @"?Params@@3QBUArg@@B", [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"?Nums@@3QBHB", [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
+@"?Funcs@@3QBUFunc@@B" = dso_local constant <{ ptr, ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @.str.2, ptr @"?Params@@3QBUArg@@B", [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"?Nums@@3QBHB", [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 16
 
 define dso_local zeroext i1 @"?Failed@@YA_NPEBDH@Z"(ptr %a0, i32 %a1) {
 L0:

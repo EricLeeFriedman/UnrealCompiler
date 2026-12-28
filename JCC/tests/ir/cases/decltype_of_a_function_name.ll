@@ -113,7 +113,7 @@ $"?calc@?$Ev@H@@QEBAHH@Z" = comdat any
 
 $"?sep@?1??calc@?$Ev@H@@QEBAHH@Z@4QBQ6A?AUQ@@AEBU3@@ZB" = comdat any
 
-@"?sep@?1??calc@?$Ev@H@@QEBAHH@Z@4QBQ6A?AUQ@@AEBU3@@ZB" = linkonce_odr dso_local constant <{ ptr, ptr }> <{ ptr @"?byX@@YA?AUQ@@AEBU1@@Z", ptr @"?byY@@YA?AUQ@@AEBU1@@Z" }>, comdat, align 8
+@"?sep@?1??calc@?$Ev@H@@QEBAHH@Z@4QBQ6A?AUQ@@AEBU3@@ZB" = linkonce_odr dso_local constant <{ ptr, ptr }> <{ ptr @"?byX@@YA?AUQ@@AEBU1@@Z", ptr @"?byY@@YA?AUQ@@AEBU1@@Z" }>, comdat, align 16
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

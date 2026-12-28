@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?G@@3QBHB" = internal constant [2 x i32] [i32 4, i32 5], align 4
 
-@"?Padded@@3QBHB" = internal constant [4 x i32] [i32 1, i32 2, i32 0, i32 0], align 4
+@"?Padded@@3QBHB" = internal constant [4 x i32] [i32 1, i32 2, i32 0, i32 0], align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

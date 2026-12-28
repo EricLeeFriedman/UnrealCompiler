@@ -27,7 +27,7 @@ L3:
   ret void
 }
 
-@"?pools@@3PAY1CN@1UPoolA@@A" = internal global [4320 x i8] zeroinitializer, align 8
+@"?pools@@3PAY1CN@1UPoolA@@A" = internal global [4320 x i8] zeroinitializer, align 16
 
 define internal void @"global.init.1"() {
 L0:
@@ -49,7 +49,7 @@ L3:
   ret void
 }
 
-@"?wide@@3PAUPoolB@@A" = internal global [4800 x i8] zeroinitializer, align 8
+@"?wide@@3PAUPoolB@@A" = internal global [4800 x i8] zeroinitializer, align 16
 
 define internal void @"global.init.2"() {
 L0:
@@ -71,7 +71,7 @@ L3:
   ret void
 }
 
-@"?grid@@3PAY02UPlain@@A" = internal global [144 x i8] zeroinitializer, align 8
+@"?grid@@3PAY02UPlain@@A" = internal global [144 x i8] zeroinitializer, align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

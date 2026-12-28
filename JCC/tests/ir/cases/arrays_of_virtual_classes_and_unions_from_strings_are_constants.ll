@@ -28,11 +28,11 @@ L0:
 
 @"?early@@3HA" = dso_local global [4 x i8] zeroinitializer, align 4
 
-@"?va@@3PAUV@@A" = dso_local global <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"??_7V@@6B@", [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"??_7V@@6B@", [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 8
+@"?va@@3PAUV@@A" = dso_local global <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"??_7V@@6B@", [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"??_7V@@6B@", [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 16
 
-@"?pa@@3PAY01UP@@A" = dso_local global <{ ptr, ptr, ptr, ptr }> <{ ptr @"??_7P@@6B@", ptr @"??_7P@@6B@", ptr @"??_7P@@6B@", ptr @"??_7P@@6B@" }>, align 8
+@"?pa@@3PAY01UP@@A" = dso_local global <{ ptr, ptr, ptr, ptr }> <{ ptr @"??_7P@@6B@", ptr @"??_7P@@6B@", ptr @"??_7P@@6B@", ptr @"??_7P@@6B@" }>, align 16
 
-@"?vb@@3PAUV@@A" = dso_local global <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"??_7V@@6B@", [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"??_7V@@6B@", [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 8
+@"?vb@@3PAUV@@A" = dso_local global <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"??_7V@@6B@", [8 x i8] c"\02\00\00\00\00\00\00\00", ptr @"??_7V@@6B@", [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 16
 
 define internal void @"global.init.1"() {
 L0:
@@ -52,7 +52,7 @@ L0:
   ret void
 }
 
-@"?vc@@3PAUV@@A" = dso_local global [48 x i8] zeroinitializer, align 8
+@"?vc@@3PAUV@@A" = dso_local global [48 x i8] zeroinitializer, align 16
 
 @"?u@@3TU@@A" = dso_local global [4 x i8] c"abc\00", align 4
 

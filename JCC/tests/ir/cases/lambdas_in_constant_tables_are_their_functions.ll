@@ -119,5 +119,5 @@ L3:
 
 $"?PartialInfo@Statics@@2QBUFPartialRegisterCompiledInInfo@@B" = comdat any
 
-@"?PartialInfo@Statics@@2QBUFPartialRegisterCompiledInInfo@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, [8 x i8], ptr, ptr, ptr, [8 x i8] }> <{ ptr @"lambda.1.invoke", ptr @.str.0, ptr @"?Info1@@3UFInfo@@A", [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @"lambda.2.invoke", ptr @.str.1, ptr @"?Info1@@3UFInfo@@A", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, comdat, align 8
+@"?PartialInfo@Statics@@2QBUFPartialRegisterCompiledInInfo@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, [8 x i8], ptr, ptr, ptr, [8 x i8] }> <{ ptr @"lambda.1.invoke", ptr @.str.0, ptr @"?Info1@@3UFInfo@@A", [8 x i8] c"\00\00\00\00\00\00\00\00", ptr @"lambda.2.invoke", ptr @.str.1, ptr @"?Info1@@3UFInfo@@A", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, comdat, align 16
 

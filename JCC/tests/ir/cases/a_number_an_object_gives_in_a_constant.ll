@@ -3,9 +3,9 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?numbers@@3PAHA" = internal global [8 x i8] c"\09\00\00\00\01\00\00\00", align 4
 
-@"?rows@@3PAY01HA" = internal global [16 x i8] c"\09\00\00\00\00\00\00\00\09\00\00\00\09\00\00\00", align 4
+@"?rows@@3PAY01HA" = internal global [16 x i8] c"\09\00\00\00\00\00\00\00\09\00\00\00\09\00\00\00", align 16
 
-@"?wide@@3QBNB" = internal constant [16 x i8] c"\00\00\00\00\00\00\22@\00\00\00\00\00\00\F0?", align 8
+@"?wide@@3QBNB" = internal constant [16 x i8] c"\00\00\00\00\00\00\22@\00\00\00\00\00\00\F0?", align 16
 
 @"?agg@@3UAgg@@A" = internal global [16 x i8] c"\09\00\00\00\02\00\00\00\00\00\00\00\00\00\00\00", align 8
 
@@ -13,9 +13,9 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?cv@@3UV@@B" = internal constant [4 x i8] c"\07\00\00\00", align 4
 
-@"?by_k@@3PAHA" = dso_local global [9 x i32] zeroinitializer, align 4
+@"?by_k@@3PAHA" = dso_local global [9 x i32] zeroinitializer, align 16
 
-@"?by_v@@3PAHA" = dso_local global [7 x i32] zeroinitializer, align 4
+@"?by_v@@3PAHA" = dso_local global [7 x i32] zeroinitializer, align 16
 
 @"?c1@@3HA" = internal global i32 3, align 4
 

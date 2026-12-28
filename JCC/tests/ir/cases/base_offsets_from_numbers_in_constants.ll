@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?arr@@3QBUP@@B" = internal constant <{ ptr, [8 x i8], ptr, [24 x i8] }> <{ ptr @"?F@@YAHXZ", [8 x i8] c"\10\00\00\00\00\00\00\00", ptr @"?F@@YAHXZ", [24 x i8] c"\18\00\00\00\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 8
+@"?arr@@3QBUP@@B" = internal constant <{ ptr, [8 x i8], ptr, [24 x i8] }> <{ ptr @"?F@@YAHXZ", [8 x i8] c"\10\00\00\00\00\00\00\00", ptr @"?F@@YAHXZ", [24 x i8] c"\18\00\00\00\01\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00" }>, align 16
 
 define dso_local i32 @"?F@@YAHXZ"() {
 L0:

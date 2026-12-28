@@ -49,7 +49,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?u9@@3UU@@B" = internal constant [16 x i8] c"\00\00\00\00\00\00\00\00\03\00\00\00\00\00\00\00", align 8
 
-@"?aa@@3QBUU@@B" = internal constant <{ ptr, [8 x i8], ptr, [24 x i8], ptr, [24 x i8] }> <{ ptr @"?S@@3QBDB", [8 x i8] c"\03\00\00\00\00\00\00\00", ptr getelementptr inbounds (i8, ptr @"?S@@3QBDB", i64 1), [24 x i8] c"\03\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\03\00\00\00\00\00\00\00", ptr @.str.1, [24 x i8] c"\03\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\03\00\00\00\00\00\00\00" }>, align 8
+@"?aa@@3QBUU@@B" = internal constant <{ ptr, [8 x i8], ptr, [24 x i8], ptr, [24 x i8] }> <{ ptr @"?S@@3QBDB", [8 x i8] c"\03\00\00\00\00\00\00\00", ptr getelementptr inbounds (i8, ptr @"?S@@3QBDB", i64 1), [24 x i8] c"\03\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\03\00\00\00\00\00\00\00", ptr @.str.1, [24 x i8] c"\03\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\03\00\00\00\00\00\00\00" }>, align 16
 
 define internal void @"global.init.0"() {
 L0:

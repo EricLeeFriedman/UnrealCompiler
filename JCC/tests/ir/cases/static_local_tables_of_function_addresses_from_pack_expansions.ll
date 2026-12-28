@@ -105,5 +105,5 @@ $"??$query_fn@HUP2@@@Base@@SAHH@Z" = comdat any
 
 $"?fns@?1???$table@H@?$AnyEx@UP1@@UP2@@@@SAPEBUprop_fns@1@XZ@4QBU21@B" = comdat any
 
-@"?fns@?1???$table@H@?$AnyEx@UP1@@UP2@@@@SAPEBUprop_fns@1@XZ@4QBU21@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"??$query_fn@HUP1@@@Base@@SAHH@Z", [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @"??$query_fn@HUP2@@@Base@@SAHH@Z", [8 x i8] c"\10\00\00\00\00\00\00\00" }>, comdat, align 8
+@"?fns@?1???$table@H@?$AnyEx@UP1@@UP2@@@@SAPEBUprop_fns@1@XZ@4QBU21@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8], ptr, [8 x i8] }> <{ ptr @"??$query_fn@HUP1@@@Base@@SAHH@Z", [8 x i8] c"\01\00\00\00\00\00\00\00", ptr @"??$query_fn@HUP2@@@Base@@SAHH@Z", [8 x i8] c"\10\00\00\00\00\00\00\00" }>, comdat, align 16
 

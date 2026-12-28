@@ -1,9 +1,9 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?words@@3PAIA" = internal global [4 x i32] [i32 1, i32 2, i32 0, i32 2147483648], align 4
+@"?words@@3PAIA" = internal global [4 x i32] [i32 1, i32 2, i32 0, i32 2147483648], align 16
 
-@"?wide@@3PA_JA" = internal global [2 x i64] zeroinitializer, align 8
+@"?wide@@3PA_JA" = internal global [2 x i64] zeroinitializer, align 16
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:

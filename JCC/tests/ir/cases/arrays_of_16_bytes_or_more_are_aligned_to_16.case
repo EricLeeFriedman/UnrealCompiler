@@ -1,0 +1,39 @@
+// arrays_of_16_bytes_or_more_are_aligned_to_16: clang's code reads an array that another object file defines as if it were at a multiple
+// of 16, so ours have to be there: of a namespace, a class, a template, an inline function. One under 16 bytes and one in a class
+// need what their elements do.
+extern const unsigned short Cube[36];
+const unsigned short Cube[36] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+unsigned char Zeros[16];
+unsigned char Few[15];
+inline const unsigned char Shared[20] = {1};
+const char* Names[] = {"a", "b", "c"};
+struct Holds {
+    unsigned short a[40];
+};
+Holds Object = {{1}};
+Holds Objects[2] = {{{1}}, {{2}}};
+struct Makes {
+    Makes() : a{1} {}
+    short a[3];
+};
+Makes Made[6];
+struct Members {
+    static const unsigned char Out[17];
+    static inline unsigned char In[33];
+};
+const unsigned char Members::Out[17] = {4};
+template <class T> struct Of {
+    static const T V[30];
+};
+template <class T> const T Of<T>::V[30] = {3};
+template <class T> inline T Each[50] = {};
+inline int in_function(int i) {
+    static const unsigned short Table[20] = {5, 6};
+    static unsigned char Counts[90];
+    return Table[i] + ++Counts[i];
+}
+int run() {
+    int sum = 0;
+    for (int i = 0; i < 9; ++i) sum += Cube[i] + Zeros[i] + Few[i] + Shared[i] + Members::Out[i] + Members::In[i] + Of<unsigned char>::V[i] + Each<char>[i];
+    return sum + in_function(1) + Object.a[0] + Objects[1].a[0] + Made[5].a[0] + Names[2][0];
+}

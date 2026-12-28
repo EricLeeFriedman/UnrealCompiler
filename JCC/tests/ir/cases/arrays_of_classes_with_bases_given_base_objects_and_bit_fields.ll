@@ -20,7 +20,7 @@ L0:
   ret void
 }
 
-@"?gf@@3PAUF@@A" = dso_local global [24 x i8] zeroinitializer, align 4
+@"?gf@@3PAUF@@A" = dso_local global [24 x i8] zeroinitializer, align 16
 
 define internal void @"global.init.1"() {
 L0:
@@ -35,7 +35,7 @@ L0:
   ret void
 }
 
-@"?gy@@3PAUY@@A" = dso_local global [16 x i8] zeroinitializer, align 4
+@"?gy@@3PAUY@@A" = dso_local global [16 x i8] zeroinitializer, align 16
 
 define internal void @"global.init.2"() {
 L0:
@@ -50,7 +50,7 @@ L0:
   ret void
 }
 
-@"?gem@@3PAUEm@@A" = dso_local global [16 x i8] zeroinitializer, align 4
+@"?gem@@3PAUEm@@A" = dso_local global [16 x i8] zeroinitializer, align 16
 
 @"?h@@3IA" = internal global i32 7, align 4
 

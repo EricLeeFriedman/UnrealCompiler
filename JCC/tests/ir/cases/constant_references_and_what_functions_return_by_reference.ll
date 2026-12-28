@@ -3,15 +3,15 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?number@@3HA" = dso_local global i32 9, align 4
 
-@"?numbers@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 2, i32 3, i32 4], align 4
+@"?numbers@@3PAHA" = dso_local global [4 x i32] [i32 1, i32 2, i32 3, i32 4], align 16
 
 @"?pointer@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?numbers@@3PAHA", i64 12) }>, align 8
 
-@"?pointers@@3PAPEAHA" = dso_local global <{ ptr, ptr }> <{ ptr getelementptr (i8, ptr @"?numbers@@3PAHA", i64 4), ptr @"?number@@3HA" }>, align 8
+@"?pointers@@3PAPEAHA" = dso_local global <{ ptr, ptr }> <{ ptr getelementptr (i8, ptr @"?numbers@@3PAHA", i64 4), ptr @"?number@@3HA" }>, align 16
 
-@"?objects@@3PAUD@@A" = dso_local global [72 x i8] c"\01\00\00\00\02\00\00\00\03\00\04\00\05\00\00\00\06\00\00\00\07\00\00\00\08\00\00\00\09\00\00\00\0A\00\00\00\0B\00\00\00\0C\00\00\00\0D\00\0E\00\0F\00\00\00\10\00\00\00\11\00\00\00\12\00\00\00\13\00\00\00\14\00\00\00", align 4
+@"?objects@@3PAUD@@A" = dso_local global [72 x i8] c"\01\00\00\00\02\00\00\00\03\00\04\00\05\00\00\00\06\00\00\00\07\00\00\00\08\00\00\00\09\00\00\00\0A\00\00\00\0B\00\00\00\0C\00\00\00\0D\00\0E\00\0F\00\00\00\10\00\00\00\11\00\00\00\12\00\00\00\13\00\00\00\14\00\00\00", align 16
 
-@"?constants@@3QBUD@@B" = internal constant [72 x i8] c"\15\00\00\00\16\00\00\00\17\00\18\00\19\00\00\00\1A\00\00\00\1B\00\00\00\1C\00\00\00\1D\00\00\00\1E\00\00\00\1F\00\00\00 \00\00\00!\00\22\00#\00\00\00$\00\00\00%\00\00\00&\00\00\00'\00\00\00(\00\00\00", align 4
+@"?constants@@3QBUD@@B" = internal constant [72 x i8] c"\15\00\00\00\16\00\00\00\17\00\18\00\19\00\00\00\1A\00\00\00\1B\00\00\00\1C\00\00\00\1D\00\00\00\1E\00\00\00\1F\00\00\00 \00\00\00!\00\22\00#\00\00\00$\00\00\00%\00\00\00&\00\00\00'\00\00\00(\00\00\00", align 16
 
 @"?alone@@3UB@@B" = internal constant [8 x i8] c")\00\00\00*\00\00\00", align 4
 
@@ -43,7 +43,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?calls@n3@@3HA" = dso_local global i32 0, align 4
 
-@"?all@n4@@3PAUM@1@A" = dso_local global [56 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00\07\00\00\00\0B\00\00\00\0C\00\00\00\0D\00\00\00\0E\00\00\00\0F\00\00\00\10\00\00\00\11\00\00\00", align 4
+@"?all@n4@@3PAUM@1@A" = dso_local global [56 x i8] c"\01\00\00\00\02\00\00\00\03\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00\07\00\00\00\0B\00\00\00\0C\00\00\00\0D\00\00\00\0E\00\00\00\0F\00\00\00\10\00\00\00\11\00\00\00", align 16
 
 @"?a@n4@@3AEAHEA" = dso_local constant ptr getelementptr inbounds (i8, ptr @"?all@n4@@3PAUM@1@A", i64 32), align 8
 

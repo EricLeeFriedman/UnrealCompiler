@@ -134,7 +134,7 @@ $"?Set@?$PT@UB@@H@@SAXPEAHGAEBH@Z" = comdat any
 
 $"?Funcs@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4QBQ6AX0G2@ZB" = comdat any
 
-@"?Funcs@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4QBQ6AX0G2@ZB" = linkonce_odr dso_local constant <{ ptr, ptr }> <{ ptr @"?Set@?$PT@UA@@H@@SAXPEAHGAEBH@Z", ptr @"?Set@?$PT@UB@@H@@SAXPEAHGAEBH@Z" }>, comdat, align 8
+@"?Funcs@?1??Set@?$VT@HUA@@UB@@@@SAXPEAHUIdx@@GAEBH@Z@4QBQ6AX0G2@ZB" = linkonce_odr dso_local constant <{ ptr, ptr }> <{ ptr @"?Set@?$PT@UA@@H@@SAXPEAHGAEBH@Z", ptr @"?Set@?$PT@UB@@H@@SAXPEAHGAEBH@Z" }>, comdat, align 16
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

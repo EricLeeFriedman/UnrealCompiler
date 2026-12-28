@@ -7,7 +7,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"u3" = internal constant [2 x i8] c",\01", align 1
 
-@"table" = internal constant [48 x i8] c"A\030\000\000\00\07\00\00\02A\030\000\000\00\01,\01\01A\030\000\000\00\01\1E\00\02A\030\000\000\00)\00\00\02", align 1
+@"table" = internal constant [48 x i8] c"A\030\000\000\00\07\00\00\02A\030\000\000\00\01,\01\01A\030\000\000\00\01\1E\00\02A\030\000\000\00)\00\00\02", align 16
 
 define dso_local i32 @"run"() {
 L0:

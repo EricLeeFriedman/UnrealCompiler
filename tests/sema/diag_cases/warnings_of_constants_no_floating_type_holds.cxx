@@ -31,3 +31,15 @@ struct Held {
     float n;
     Held() : n(2147483647) {} // error
 };
+template <class T> struct Templ {
+    float m = 16777217; // error
+    float n;
+    Templ() : n(2147483647) {} // error
+    float g() { return 16777217; } // error
+};
+template <class T> void in_template(float a) {
+    float c = 16777217; // error
+    a = 16777217; // error
+    a += 16777217; // error
+}
+void use_templates() { Templ<int> t; t.g(); in_template<int>(1); in_template<char>(1); }

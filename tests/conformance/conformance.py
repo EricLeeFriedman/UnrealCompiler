@@ -230,6 +230,7 @@ CLANG_DEFAULT_WARNINGS = [
     "-Wdefaulted-function-deleted", "-Wextra-qualification", "-Wmissing-declarations", "-Wdeprecated-volatile",
     "-Wbitwise-instead-of-logical", "-Wmicrosoft-unqualified-friend", "-Wdllexport-explicit-instantiation-decl", "-Wimplicit-const-int-float-conversion",
     "-Winline-namespace-reopened-noninline", "-Wextern-initializer", "-Wmain", "-Wunevaluated-expression",
+    "-Wuser-defined-literals", "-Wexplicit-specialization-storage-class",
 ]
 
 
@@ -827,6 +828,7 @@ NOT_COUNTED = {
     "SemaCXX/align-x86.cpp": "alignments of 32-bit macOS: clang says its static_asserts are false for Windows too",
     "SemaCXX/source_location.cpp": "without -fms-compatibility, which this compiler always has, __FUNCTION__ is the name alone: its other runs compile",
     "SemaCXX/align-x86-abi7.cpp": "an enumeration's alignment for macOS: 4 for Windows, where clang says its static_assert is false too",
+    "Sema/align-x86-abi7.c": "an enumeration's alignment for macOS: 4 for Windows, where clang says its static_asserts are false too",
     "CXX/special/class.copy/p12-0x.cpp": "a second run with -fclang-abi-compat=14, which this compiler does not have: its static_asserts are of Clang 14's answers",
     "CXX/special/class.copy/p25-0x.cpp": "a second run with -fclang-abi-compat=14, which this compiler does not have: its static_asserts are of Clang 14's answers",
     "C/C99/n590.c": "\"#include __FILE__\" of a path with a backslash, which is written twice in the string: only Windows opens that",

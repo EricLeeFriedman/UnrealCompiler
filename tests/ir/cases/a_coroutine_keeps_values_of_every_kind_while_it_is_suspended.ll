@@ -9,27 +9,77 @@ $"?alive@@3HA" = comdat any
 
 @"?alive@@3HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
+define private void @"?mix@@YA?AUGen@@H_JNMUPod@@AEBU2@E@Z.__await_suspend_wrapper__0"(ptr %coro.awaiter, ptr %coro.frame) alwaysinline {
+L0:
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
+  %t0 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
+  store i64 %t0, ptr %m0, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %m0, i64 8, i1 false)
+  %t1 = load i64, ptr %m1, align 8
+  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %coro.awaiter, i64 %t1)
+  ret void
+}
+
+define private void @"?mix@@YA?AUGen@@H_JNMUPod@@AEBU2@E@Z.__await_suspend_wrapper__1"(ptr %coro.awaiter, ptr %coro.frame) alwaysinline {
+L0:
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
+  %t0 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
+  store i64 %t0, ptr %m0, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %m0, i64 8, i1 false)
+  %t1 = load i64, ptr %m1, align 8
+  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %coro.awaiter, i64 %t1)
+  ret void
+}
+
+define private void @"?mix@@YA?AUGen@@H_JNMUPod@@AEBU2@E@Z.__await_suspend_wrapper__2"(ptr %coro.awaiter, ptr %coro.frame) alwaysinline {
+L0:
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
+  %t0 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
+  store i64 %t0, ptr %m0, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %m0, i64 8, i1 false)
+  %t1 = load i64, ptr %m1, align 8
+  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %coro.awaiter, i64 %t1)
+  ret void
+}
+
+define private void @"?mix@@YA?AUGen@@H_JNMUPod@@AEBU2@E@Z.__await_suspend_wrapper__3"(ptr %coro.awaiter, ptr %coro.frame) alwaysinline {
+L0:
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
+  %t0 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
+  store i64 %t0, ptr %m0, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %m0, i64 8, i1 false)
+  %t1 = load i64, ptr %m1, align 8
+  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %coro.awaiter, i64 %t1)
+  ret void
+}
+
+define private void @"?mix@@YA?AUGen@@H_JNMUPod@@AEBU2@E@Z.__await_suspend_wrapper__4"(ptr %coro.awaiter, ptr %coro.frame) alwaysinline {
+L0:
+  %m0 = alloca [8 x i8], align 8
+  %m1 = alloca [8 x i8], align 8
+  %t0 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
+  store i64 %t0, ptr %m0, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %m0, i64 8, i1 false)
+  %t1 = load i64, ptr %m1, align 8
+  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %coro.awaiter, i64 %t1)
+  ret void
+}
+
 define dso_local void @"?mix@@YA?AUGen@@H_JNMUPod@@AEBU2@E@Z"(ptr sret([8 x i8]) align 8 %ret, i32 %a0, i64 %a1, double %a2, float %a3, ptr %a4, ptr %a5, i8 %a6) presplitcoroutine {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [32 x i8], align 8
   %m2 = alloca [1 x i8], align 1
-  %m3 = alloca [8 x i8], align 8
-  %m4 = alloca [8 x i8], align 8
-  %m5 = alloca [1 x i8], align 1
+  %m3 = alloca [1 x i8], align 1
+  %m4 = alloca [1 x i8], align 1
+  %m5 = alloca [8 x i8], align 8
   %m6 = alloca [8 x i8], align 8
-  %m7 = alloca [8 x i8], align 8
+  %m7 = alloca [1 x i8], align 1
   %m8 = alloca [1 x i8], align 1
-  %m9 = alloca [8 x i8], align 8
-  %m10 = alloca [8 x i8], align 8
-  %m11 = alloca [8 x i8], align 8
-  %m12 = alloca [8 x i8], align 8
-  %m13 = alloca [1 x i8], align 1
-  %m14 = alloca [8 x i8], align 8
-  %m15 = alloca [8 x i8], align 8
-  %m16 = alloca [1 x i8], align 1
-  %m17 = alloca [8 x i8], align 8
-  %m18 = alloca [8 x i8], align 8
   %v108 = alloca i32, align 4
   %v109 = alloca i64, align 8
   %v110 = alloca double, align 8
@@ -71,13 +121,9 @@ L5:
   br i1 %t1, label %L7, label %L6
 L6:
   %t2 = call token @llvm.coro.save(ptr null)
-  %t3 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
-  store i64 %t3, ptr %m3, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m4, ptr align 8 %m3, i64 8, i1 false)
-  %t4 = load i64, ptr %m4, align 8
-  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %m2, i64 %t4)
-  %t5 = call i8 @llvm.coro.suspend(token %t2, i1 false)
-  switch i8 %t5, label %L3 [
+  call void @llvm.coro.await.suspend.void(ptr %m2, ptr %coro.frame, ptr @"?mix@@YA?AUGen@@H_JNMUPod@@AEBU2@E@Z.__await_suspend_wrapper__0") nounwind
+  %t3 = call i8 @llvm.coro.suspend(token %t2, i1 false)
+  switch i8 %t3, label %L3 [
     i8 0, label %L7
     i8 1, label %L8
   ]
@@ -85,317 +131,301 @@ L8:
   br label %L2
 L7:
   call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m2)
-  %t6 = load i64, ptr %v109, align 8
-  %t7 = sext i64 %t6 to i128
-  %t8 = sext i32 70 to i128
-  %t9 = shl i128 %t7, %t8
-  %t10 = load i32, ptr %v108, align 4
-  %t11 = sext i32 %t10 to i128
-  %t12 = add nsw i128 %t9, %t11
-  store i128 %t12, ptr %v116, align 16
+  %t4 = load i64, ptr %v109, align 8
+  %t5 = sext i64 %t4 to i128
+  %t6 = sext i32 70 to i128
+  %t7 = shl i128 %t5, %t6
+  %t8 = load i32, ptr %v108, align 4
+  %t9 = sext i32 %t8 to i128
+  %t10 = add nsw i128 %t7, %t9
+  store i128 %t10, ptr %v116, align 16
   store <4 x float> zeroinitializer, ptr %v117, align 1
   store float 0x3FF0000000000000, ptr %v117, align 4
-  %t13 = getelementptr inbounds i8, ptr %v117, i64 4
-  store float 0x4000000000000000, ptr %t13, align 4
-  %t14 = load float, ptr %v111, align 4
-  %t15 = getelementptr inbounds i8, ptr %v117, i64 8
-  store float %t14, ptr %t15, align 4
-  %t16 = load i32, ptr %v108, align 4
-  %t17 = sitofp i32 %t16 to float
-  %t18 = getelementptr inbounds i8, ptr %v117, i64 12
-  store float %t17, ptr %t18, align 4
+  %t11 = getelementptr inbounds i8, ptr %v117, i64 4
+  store float 0x4000000000000000, ptr %t11, align 4
+  %t12 = load float, ptr %v111, align 4
+  %t13 = getelementptr inbounds i8, ptr %v117, i64 8
+  store float %t12, ptr %t13, align 4
+  %t14 = load i32, ptr %v108, align 4
+  %t15 = sitofp i32 %t14 to float
+  %t16 = getelementptr inbounds i8, ptr %v117, i64 12
+  store float %t15, ptr %t16, align 4
   store i32 0, ptr %v119, align 4
   br label %L9
 L9:
-  %t19 = load i32, ptr %v119, align 4
-  %t20 = icmp slt i32 %t19, 20
-  br i1 %t20, label %L10, label %L12
+  %t17 = load i32, ptr %v119, align 4
+  %t18 = icmp slt i32 %t17, 20
+  br i1 %t18, label %L10, label %L12
 L10:
-  %t21 = load i32, ptr %v119, align 4
-  %t22 = load i32, ptr %v108, align 4
-  %t23 = mul nsw i32 %t21, %t22
-  %t24 = load i32, ptr %v119, align 4
-  %t25 = sext i32 %t24 to i64
-  %t26 = mul i64 %t25, 4
-  %t27 = getelementptr inbounds i8, ptr %v118, i64 %t26
-  store i32 %t23, ptr %t27, align 4
+  %t19 = load i32, ptr %v119, align 4
+  %t20 = load i32, ptr %v108, align 4
+  %t21 = mul nsw i32 %t19, %t20
+  %t22 = load i32, ptr %v119, align 4
+  %t23 = sext i32 %t22 to i64
+  %t24 = mul i64 %t23, 4
+  %t25 = getelementptr inbounds i8, ptr %v118, i64 %t24
+  store i32 %t21, ptr %t25, align 4
   br label %L11
 L11:
-  %t28 = load i32, ptr %v119, align 4
-  %t29 = add nsw i32 %t28, 1
-  store i32 %t29, ptr %v119, align 4
+  %t26 = load i32, ptr %v119, align 4
+  %t27 = add nsw i32 %t26, 1
+  store i32 %t27, ptr %v119, align 4
   br label %L9
 L12:
-  %t30 = load i32, ptr %v108, align 4
-  %t31 = srem i32 %t30, 2
-  %t32 = icmp eq i32 %t31, 0
-  %t33 = zext i1 %t32 to i8
-  store i8 %t33, ptr %v120, align 1
-  %t34 = load i32, ptr %v108, align 4
-  %t35 = mul nsw i32 %t34, 3
-  %t36 = trunc i32 %t35 to i16
-  store i16 %t36, ptr %v121, align 2
+  %t28 = load i32, ptr %v108, align 4
+  %t29 = srem i32 %t28, 2
+  %t30 = icmp eq i32 %t29, 0
+  %t31 = zext i1 %t30 to i8
+  store i8 %t31, ptr %v120, align 1
+  %t32 = load i32, ptr %v108, align 4
+  %t33 = mul nsw i32 %t32, 3
+  %t34 = trunc i32 %t33 to i16
+  store i16 %t34, ptr %v121, align 2
   store i32 0, ptr %v122, align 4
   br label %L13
 L13:
-  %t37 = load i32, ptr %v122, align 4
-  %t38 = load i32, ptr %v108, align 4
-  %t39 = icmp slt i32 %t37, %t38
-  br i1 %t39, label %L14, label %L16
+  %t35 = load i32, ptr %v122, align 4
+  %t36 = load i32, ptr %v108, align 4
+  %t37 = icmp slt i32 %t35, %t36
+  br i1 %t37, label %L14, label %L16
 L14:
-  %t40 = load i32, ptr %v122, align 4
-  %t41 = load i64, ptr %v109, align 8
-  %t42 = trunc i64 %t41 to i32
-  %t43 = add nsw i32 %t40, %t42
-  %t44 = load i32, ptr %v122, align 4
-  %t45 = srem i32 %t44, 20
-  %t46 = sext i32 %t45 to i64
-  %t47 = mul i64 %t46, 4
-  %t48 = getelementptr inbounds i8, ptr %v118, i64 %t47
-  %t49 = load i32, ptr %t48, align 4
-  %t50 = add nsw i32 %t43, %t49
-  call void @"?yield_value@promise_type@Gen@@QEAA?AUsuspend_always@std@@H@Z"(ptr %m0, ptr sret([1 x i8]) align 1 %m5, i32 %t50)
-  %t51 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m5)
-  br i1 %t51, label %L18, label %L17
+  %t38 = load i32, ptr %v122, align 4
+  %t39 = load i64, ptr %v109, align 8
+  %t40 = trunc i64 %t39 to i32
+  %t41 = add nsw i32 %t38, %t40
+  %t42 = load i32, ptr %v122, align 4
+  %t43 = srem i32 %t42, 20
+  %t44 = sext i32 %t43 to i64
+  %t45 = mul i64 %t44, 4
+  %t46 = getelementptr inbounds i8, ptr %v118, i64 %t45
+  %t47 = load i32, ptr %t46, align 4
+  %t48 = add nsw i32 %t41, %t47
+  call void @"?yield_value@promise_type@Gen@@QEAA?AUsuspend_always@std@@H@Z"(ptr %m0, ptr sret([1 x i8]) align 1 %m3, i32 %t48)
+  %t49 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m3)
+  br i1 %t49, label %L18, label %L17
 L17:
-  %t52 = call token @llvm.coro.save(ptr null)
-  %t53 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
-  store i64 %t53, ptr %m6, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m7, ptr align 8 %m6, i64 8, i1 false)
-  %t54 = load i64, ptr %m7, align 8
-  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %m5, i64 %t54)
-  %t55 = call i8 @llvm.coro.suspend(token %t52, i1 false)
-  switch i8 %t55, label %L3 [
+  %t50 = call token @llvm.coro.save(ptr null)
+  call void @llvm.coro.await.suspend.void(ptr %m3, ptr %coro.frame, ptr @"?mix@@YA?AUGen@@H_JNMUPod@@AEBU2@E@Z.__await_suspend_wrapper__1") nounwind
+  %t51 = call i8 @llvm.coro.suspend(token %t50, i1 false)
+  switch i8 %t51, label %L3 [
     i8 0, label %L18
     i8 1, label %L19
   ]
 L19:
   br label %L2
 L18:
-  call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m5)
-  %t56 = load i32, ptr %v122, align 4
-  %t57 = load i128, ptr %v116, align 16
-  %t58 = sext i32 %t56 to i128
-  %t59 = add nsw i128 %t57, %t58
-  store i128 %t59, ptr %v116, align 16
-  %t60 = load <4 x float>, ptr %v117, align 1
-  %t61 = load <4 x float>, ptr %v117, align 1
-  %t62 = fadd <4 x float> %t61, %t60
-  store <4 x float> %t62, ptr %v117, align 1
-  %t63 = load i32, ptr %v122, align 4
-  %t64 = load i32, ptr %v122, align 4
-  %t65 = srem i32 %t64, 20
-  %t66 = sext i32 %t65 to i64
-  %t67 = mul i64 %t66, 4
-  %t68 = getelementptr inbounds i8, ptr %v118, i64 %t67
-  %t69 = load i32, ptr %t68, align 4
-  %t70 = add nsw i32 %t69, %t63
-  store i32 %t70, ptr %t68, align 4
-  %t71 = load double, ptr %v110, align 8
-  %t72 = fmul double %t71, 0x3FF8000000000000
-  store double %t72, ptr %v110, align 8
-  %t73 = load float, ptr %v111, align 4
-  %t74 = fadd float %t73, 0x3FD0000000000000
-  store float %t74, ptr %v111, align 4
-  %t75 = load i16, ptr %v121, align 2
-  %t76 = sext i16 %t75 to i32
-  %t77 = xor i32 %t76, 5
-  %t78 = trunc i32 %t77 to i16
-  store i16 %t78, ptr %v121, align 2
-  %t79 = load i8, ptr %v114, align 1
-  %t80 = add i8 %t79, 1
-  store i8 %t80, ptr %v114, align 1
-  %t81 = load ptr, ptr %v113, align 8
-  %t82 = getelementptr inbounds i8, ptr %t81, i64 8
-  %t83 = load double, ptr %t82, align 8
+  call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m3)
+  %t52 = load i32, ptr %v122, align 4
+  %t53 = load i128, ptr %v116, align 16
+  %t54 = sext i32 %t52 to i128
+  %t55 = add nsw i128 %t53, %t54
+  store i128 %t55, ptr %v116, align 16
+  %t56 = load <4 x float>, ptr %v117, align 1
+  %t57 = load <4 x float>, ptr %v117, align 1
+  %t58 = fadd <4 x float> %t57, %t56
+  store <4 x float> %t58, ptr %v117, align 1
+  %t59 = load i32, ptr %v122, align 4
+  %t60 = load i32, ptr %v122, align 4
+  %t61 = srem i32 %t60, 20
+  %t62 = sext i32 %t61 to i64
+  %t63 = mul i64 %t62, 4
+  %t64 = getelementptr inbounds i8, ptr %v118, i64 %t63
+  %t65 = load i32, ptr %t64, align 4
+  %t66 = add nsw i32 %t65, %t59
+  store i32 %t66, ptr %t64, align 4
+  %t67 = load double, ptr %v110, align 8
+  %t68 = fmul double %t67, 0x3FF8000000000000
+  store double %t68, ptr %v110, align 8
+  %t69 = load float, ptr %v111, align 4
+  %t70 = fadd float %t69, 0x3FD0000000000000
+  store float %t70, ptr %v111, align 4
+  %t71 = load i16, ptr %v121, align 2
+  %t72 = sext i16 %t71 to i32
+  %t73 = xor i32 %t72, 5
+  %t74 = trunc i32 %t73 to i16
+  store i16 %t74, ptr %v121, align 2
+  %t75 = load i8, ptr %v114, align 1
+  %t76 = add i8 %t75, 1
+  store i8 %t76, ptr %v114, align 1
+  %t77 = load ptr, ptr %v113, align 8
+  %t78 = getelementptr inbounds i8, ptr %t77, i64 8
+  %t79 = load double, ptr %t78, align 8
+  %t80 = load ptr, ptr %v112, align 8
+  %t81 = getelementptr inbounds i8, ptr %t80, i64 8
+  %t82 = load double, ptr %t81, align 8
+  %t83 = fadd double %t82, %t79
+  store double %t83, ptr %t81, align 8
   %t84 = load ptr, ptr %v112, align 8
-  %t85 = getelementptr inbounds i8, ptr %t84, i64 8
-  %t86 = load double, ptr %t85, align 8
-  %t87 = fadd double %t86, %t83
-  store double %t87, ptr %t85, align 8
-  %t88 = load ptr, ptr %v112, align 8
-  %t89 = getelementptr inbounds i8, ptr %t88, i64 16
-  %t90 = load i32, ptr %v122, align 4
-  %t91 = srem i32 %t90, 13
-  %t92 = sext i32 %t91 to i64
-  %t93 = getelementptr inbounds i8, ptr %t89, i64 %t92
-  %t94 = load i8, ptr %t93, align 1
-  %t95 = add i8 %t94, 1
-  store i8 %t95, ptr %t93, align 1
-  %t96 = sext i32 2 to i64
-  %t97 = mul i64 %t96, 4
-  %t98 = getelementptr inbounds i8, ptr %v117, i64 %t97
-  %t99 = load float, ptr %t98, align 4
-  %t100 = fptosi float %t99 to i32
-  %t101 = load i128, ptr %v116, align 16
-  %t102 = sext i32 70 to i128
-  %t103 = ashr i128 %t101, %t102
-  %t104 = trunc i128 %t103 to i32
-  %t105 = add nsw i32 %t100, %t104
-  %t106 = load i128, ptr %v116, align 16
-  %t107 = trunc i128 %t106 to i32
-  %t108 = add nsw i32 %t105, %t107
-  %t109 = load i8, ptr %v120, align 1
-  %t110 = trunc i8 %t109 to i1
-  br i1 %t110, label %L20, label %L21
+  %t85 = getelementptr inbounds i8, ptr %t84, i64 16
+  %t86 = load i32, ptr %v122, align 4
+  %t87 = srem i32 %t86, 13
+  %t88 = sext i32 %t87 to i64
+  %t89 = getelementptr inbounds i8, ptr %t85, i64 %t88
+  %t90 = load i8, ptr %t89, align 1
+  %t91 = add i8 %t90, 1
+  store i8 %t91, ptr %t89, align 1
+  %t92 = sext i32 2 to i64
+  %t93 = mul i64 %t92, 4
+  %t94 = getelementptr inbounds i8, ptr %v117, i64 %t93
+  %t95 = load float, ptr %t94, align 4
+  %t96 = fptosi float %t95 to i32
+  %t97 = load i128, ptr %v116, align 16
+  %t98 = sext i32 70 to i128
+  %t99 = ashr i128 %t97, %t98
+  %t100 = trunc i128 %t99 to i32
+  %t101 = add nsw i32 %t96, %t100
+  %t102 = load i128, ptr %v116, align 16
+  %t103 = trunc i128 %t102 to i32
+  %t104 = add nsw i32 %t101, %t103
+  %t105 = load i8, ptr %v120, align 1
+  %t106 = trunc i8 %t105 to i1
+  br i1 %t106, label %L20, label %L21
 L20:
   br label %L22
 L21:
   br label %L22
 L22:
-  %t111 = phi i32 [ 1, %L20 ], [ 2, %L21 ]
-  %t112 = add nsw i32 %t108, %t111
-  call void @"?yield_value@promise_type@Gen@@QEAA?AUsuspend_always@std@@H@Z"(ptr %m0, ptr sret([1 x i8]) align 1 %m8, i32 %t112)
-  %t113 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m8)
-  br i1 %t113, label %L24, label %L23
+  %t107 = phi i32 [ 1, %L20 ], [ 2, %L21 ]
+  %t108 = add nsw i32 %t104, %t107
+  call void @"?yield_value@promise_type@Gen@@QEAA?AUsuspend_always@std@@H@Z"(ptr %m0, ptr sret([1 x i8]) align 1 %m4, i32 %t108)
+  %t109 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m4)
+  br i1 %t109, label %L24, label %L23
 L23:
-  %t114 = call token @llvm.coro.save(ptr null)
-  %t115 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
-  store i64 %t115, ptr %m9, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m10, ptr align 8 %m9, i64 8, i1 false)
-  %t116 = load i64, ptr %m10, align 8
-  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %m8, i64 %t116)
-  %t117 = call i8 @llvm.coro.suspend(token %t114, i1 false)
-  switch i8 %t117, label %L3 [
+  %t110 = call token @llvm.coro.save(ptr null)
+  call void @llvm.coro.await.suspend.void(ptr %m4, ptr %coro.frame, ptr @"?mix@@YA?AUGen@@H_JNMUPod@@AEBU2@E@Z.__await_suspend_wrapper__2") nounwind
+  %t111 = call i8 @llvm.coro.suspend(token %t110, i1 false)
+  switch i8 %t111, label %L3 [
     i8 0, label %L24
     i8 1, label %L25
   ]
 L25:
   br label %L2
 L24:
-  call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m8)
+  call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m4)
   br label %L15
 L15:
-  %t118 = load i32, ptr %v122, align 4
-  %t119 = add nsw i32 %t118, 1
-  store i32 %t119, ptr %v122, align 4
+  %t112 = load i32, ptr %v122, align 4
+  %t113 = add nsw i32 %t112, 1
+  store i32 %t113, ptr %v122, align 4
   br label %L13
 L16:
-  %t120 = load i128, ptr %v116, align 16
-  %t121 = trunc i128 %t120 to i64
-  call void @"?note@@YAX_K@Z"(i64 %t121)
-  %t122 = load i128, ptr %v116, align 16
-  %t123 = sext i32 64 to i128
-  %t124 = ashr i128 %t122, %t123
-  %t125 = trunc i128 %t124 to i64
-  call void @"?note@@YAX_K@Z"(i64 %t125)
-  %t126 = load double, ptr %v110, align 8
-  %t127 = sitofp i32 1000 to double
-  %t128 = fmul double %t126, %t127
-  %t129 = fptoui double %t128 to i64
+  %t114 = load i128, ptr %v116, align 16
+  %t115 = trunc i128 %t114 to i64
+  call void @"?note@@YAX_K@Z"(i64 %t115)
+  %t116 = load i128, ptr %v116, align 16
+  %t117 = sext i32 64 to i128
+  %t118 = ashr i128 %t116, %t117
+  %t119 = trunc i128 %t118 to i64
+  call void @"?note@@YAX_K@Z"(i64 %t119)
+  %t120 = load double, ptr %v110, align 8
+  %t121 = sitofp i32 1000 to double
+  %t122 = fmul double %t120, %t121
+  %t123 = fptoui double %t122 to i64
+  call void @"?note@@YAX_K@Z"(i64 %t123)
+  %t124 = load float, ptr %v111, align 4
+  %t125 = sitofp i32 100 to float
+  %t126 = fmul float %t124, %t125
+  %t127 = fptoui float %t126 to i64
+  call void @"?note@@YAX_K@Z"(i64 %t127)
+  %t128 = load i16, ptr %v121, align 2
+  %t129 = sext i16 %t128 to i64
   call void @"?note@@YAX_K@Z"(i64 %t129)
-  %t130 = load float, ptr %v111, align 4
-  %t131 = sitofp i32 100 to float
-  %t132 = fmul float %t130, %t131
-  %t133 = fptoui float %t132 to i64
-  call void @"?note@@YAX_K@Z"(i64 %t133)
-  %t134 = load i16, ptr %v121, align 2
-  %t135 = sext i16 %t134 to i64
-  call void @"?note@@YAX_K@Z"(i64 %t135)
-  %t136 = load i8, ptr %v114, align 1
-  %t137 = zext i8 %t136 to i64
+  %t130 = load i8, ptr %v114, align 1
+  %t131 = zext i8 %t130 to i64
+  call void @"?note@@YAX_K@Z"(i64 %t131)
+  %t132 = load ptr, ptr %v112, align 8
+  %t133 = getelementptr inbounds i8, ptr %t132, i64 8
+  %t134 = load double, ptr %t133, align 8
+  %t135 = sitofp i32 10 to double
+  %t136 = fmul double %t134, %t135
+  %t137 = fptoui double %t136 to i64
   call void @"?note@@YAX_K@Z"(i64 %t137)
   %t138 = load ptr, ptr %v112, align 8
-  %t139 = getelementptr inbounds i8, ptr %t138, i64 8
-  %t140 = load double, ptr %t139, align 8
-  %t141 = sitofp i32 10 to double
-  %t142 = fmul double %t140, %t141
-  %t143 = fptoui double %t142 to i64
+  %t139 = getelementptr inbounds i8, ptr %t138, i64 16
+  %t140 = sext i32 0 to i64
+  %t141 = getelementptr inbounds i8, ptr %t139, i64 %t140
+  %t142 = load i8, ptr %t141, align 1
+  %t143 = sext i8 %t142 to i64
   call void @"?note@@YAX_K@Z"(i64 %t143)
   %t144 = load ptr, ptr %v112, align 8
-  %t145 = getelementptr inbounds i8, ptr %t144, i64 16
-  %t146 = sext i32 0 to i64
-  %t147 = getelementptr inbounds i8, ptr %t145, i64 %t146
-  %t148 = load i8, ptr %t147, align 1
-  %t149 = sext i8 %t148 to i64
-  call void @"?note@@YAX_K@Z"(i64 %t149)
-  %t150 = load ptr, ptr %v112, align 8
-  %t151 = load i32, ptr %t150, align 4
-  %t152 = sext i32 %t151 to i64
-  call void @"?note@@YAX_K@Z"(i64 %t152)
-  store ptr %v118, ptr %m11, align 8
-  %t153 = getelementptr inbounds i8, ptr %v118, i64 80
-  store ptr %t153, ptr %m12, align 8
+  %t145 = load i32, ptr %t144, align 4
+  %t146 = sext i32 %t145 to i64
+  call void @"?note@@YAX_K@Z"(i64 %t146)
+  store ptr %v118, ptr %m5, align 8
+  %t147 = getelementptr inbounds i8, ptr %v118, i64 80
+  store ptr %t147, ptr %m6, align 8
   br label %L26
 L26:
-  %t154 = load ptr, ptr %m11, align 8
-  %t155 = load ptr, ptr %m12, align 8
-  %t156 = icmp ne ptr %t154, %t155
-  br i1 %t156, label %L27, label %L29
+  %t148 = load ptr, ptr %m5, align 8
+  %t149 = load ptr, ptr %m6, align 8
+  %t150 = icmp ne ptr %t148, %t149
+  br i1 %t150, label %L27, label %L29
 L27:
-  %t157 = load ptr, ptr %m11, align 8
-  %t158 = load i32, ptr %t157, align 4
-  store i32 %t158, ptr %v123, align 4
-  %t159 = load i32, ptr %v123, align 4
-  %t160 = sext i32 %t159 to i64
-  call void @"?note@@YAX_K@Z"(i64 %t160)
+  %t151 = load ptr, ptr %m5, align 8
+  %t152 = load i32, ptr %t151, align 4
+  store i32 %t152, ptr %v123, align 4
+  %t153 = load i32, ptr %v123, align 4
+  %t154 = sext i32 %t153 to i64
+  call void @"?note@@YAX_K@Z"(i64 %t154)
   br label %L28
 L28:
-  %t161 = load ptr, ptr %m11, align 8
-  %t162 = getelementptr inbounds i8, ptr %t161, i64 4
-  store ptr %t162, ptr %m11, align 8
+  %t155 = load ptr, ptr %m5, align 8
+  %t156 = getelementptr inbounds i8, ptr %t155, i64 4
+  store ptr %t156, ptr %m5, align 8
   br label %L26
 L29:
-  %t163 = sext i32 0 to i64
-  %t164 = mul i64 %t163, 4
-  %t165 = getelementptr inbounds i8, ptr %v117, i64 %t164
-  %t166 = load float, ptr %t165, align 4
-  %t167 = fptosi float %t166 to i32
-  %t168 = sext i32 3 to i64
-  %t169 = mul i64 %t168, 4
-  %t170 = getelementptr inbounds i8, ptr %v117, i64 %t169
-  %t171 = load float, ptr %t170, align 4
-  %t172 = fptosi float %t171 to i32
-  %t173 = mul nsw i32 %t167, %t172
-  call void @"?yield_value@promise_type@Gen@@QEAA?AUsuspend_always@std@@H@Z"(ptr %m0, ptr sret([1 x i8]) align 1 %m13, i32 %t173)
-  %t174 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m13)
-  br i1 %t174, label %L31, label %L30
+  %t157 = sext i32 0 to i64
+  %t158 = mul i64 %t157, 4
+  %t159 = getelementptr inbounds i8, ptr %v117, i64 %t158
+  %t160 = load float, ptr %t159, align 4
+  %t161 = fptosi float %t160 to i32
+  %t162 = sext i32 3 to i64
+  %t163 = mul i64 %t162, 4
+  %t164 = getelementptr inbounds i8, ptr %v117, i64 %t163
+  %t165 = load float, ptr %t164, align 4
+  %t166 = fptosi float %t165 to i32
+  %t167 = mul nsw i32 %t161, %t166
+  call void @"?yield_value@promise_type@Gen@@QEAA?AUsuspend_always@std@@H@Z"(ptr %m0, ptr sret([1 x i8]) align 1 %m7, i32 %t167)
+  %t168 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m7)
+  br i1 %t168, label %L31, label %L30
 L30:
-  %t175 = call token @llvm.coro.save(ptr null)
-  %t176 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
-  store i64 %t176, ptr %m14, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m15, ptr align 8 %m14, i64 8, i1 false)
-  %t177 = load i64, ptr %m15, align 8
-  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %m13, i64 %t177)
-  %t178 = call i8 @llvm.coro.suspend(token %t175, i1 false)
-  switch i8 %t178, label %L3 [
+  %t169 = call token @llvm.coro.save(ptr null)
+  call void @llvm.coro.await.suspend.void(ptr %m7, ptr %coro.frame, ptr @"?mix@@YA?AUGen@@H_JNMUPod@@AEBU2@E@Z.__await_suspend_wrapper__3") nounwind
+  %t170 = call i8 @llvm.coro.suspend(token %t169, i1 false)
+  switch i8 %t170, label %L3 [
     i8 0, label %L31
     i8 1, label %L32
   ]
 L32:
   br label %L2
 L31:
-  call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m13)
+  call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m7)
   call void @"?return_void@promise_type@Gen@@QEAAXXZ"(ptr %m0)
   br label %L1
 L1:
-  call void @"?final_suspend@promise_type@Gen@@QEAA?AUsuspend_always@std@@XZ"(ptr %m0, ptr sret([1 x i8]) align 1 %m16)
-  %t179 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m16)
-  br i1 %t179, label %L34, label %L33
+  call void @"?final_suspend@promise_type@Gen@@QEAA?AUsuspend_always@std@@XZ"(ptr %m0, ptr sret([1 x i8]) align 1 %m8)
+  %t171 = call zeroext i1 @"?await_ready@suspend_always@std@@QEBA_NXZ"(ptr %m8)
+  br i1 %t171, label %L34, label %L33
 L33:
-  %t180 = call token @llvm.coro.save(ptr null)
-  %t181 = call i64 @"?from_address@?$coroutine_handle@X@std@@SA?AU12@PEAX@Z"(ptr %coro.frame)
-  store i64 %t181, ptr %m17, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m18, ptr align 8 %m17, i64 8, i1 false)
-  %t182 = load i64, ptr %m18, align 8
-  call void @"?await_suspend@suspend_always@std@@QEBAXU?$coroutine_handle@X@2@@Z"(ptr %m16, i64 %t182)
-  %t183 = call i8 @llvm.coro.suspend(token %t180, i1 true)
-  switch i8 %t183, label %L3 [
+  %t172 = call token @llvm.coro.save(ptr null)
+  call void @llvm.coro.await.suspend.void(ptr %m8, ptr %coro.frame, ptr @"?mix@@YA?AUGen@@H_JNMUPod@@AEBU2@E@Z.__await_suspend_wrapper__4") nounwind
+  %t173 = call i8 @llvm.coro.suspend(token %t172, i1 true)
+  switch i8 %t173, label %L3 [
     i8 0, label %L34
     i8 1, label %L35
   ]
 L35:
   br label %L2
 L34:
-  call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m16)
+  call void @"?await_resume@suspend_always@std@@QEBAXXZ"(ptr %m8)
   br label %L2
 L2:
-  %t184 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
-  %t185 = icmp ne ptr %t184, null
-  br i1 %t185, label %L36, label %L37
+  %t174 = call ptr @llvm.coro.free(token %coro.id, ptr %coro.frame)
+  %t175 = icmp ne ptr %t174, null
+  br i1 %t175, label %L36, label %L37
 L36:
-  %t186 = call i64 @llvm.coro.size.i64()
-  call void @"??3@YAXPEAX_K@Z"(ptr %t184, i64 %t186)
+  %t176 = call i64 @llvm.coro.size.i64()
+  call void @"??3@YAXPEAX_K@Z"(ptr %t174, i64 %t176)
   br label %L37
 L37:
   br label %L3
@@ -747,9 +777,11 @@ declare ptr @llvm.coro.free(token, ptr nocapture readonly)
 
 declare i1 @llvm.coro.end(ptr, i1, token)
 
-declare void @llvm.coro.resume(ptr)
+declare void @llvm.coro.await.suspend.void(ptr, ptr, ptr)
 
 declare ptr @llvm.coro.promise(ptr, i32, i1)
+
+declare void @llvm.coro.resume(ptr)
 
 declare i1 @llvm.coro.done(ptr)
 

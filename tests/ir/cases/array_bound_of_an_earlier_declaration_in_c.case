@@ -1,0 +1,7 @@
+// The bound written before is the definition's, whatever its list has: "extern int z[4]; int z[] = {1, 2};" is of four.
+extern int z[4];
+int z[] = {1, 2};
+int x[10];
+int x[] = {3};
+_Static_assert(sizeof z == 4 * sizeof(int) && sizeof x == 10 * sizeof(int), "");
+int run(void) { return (int)(sizeof z + sizeof x) * 100 + z[0] * 10 + z[1] + z[3] + x[0] + x[9]; }

@@ -1,0 +1,39 @@
+// "&A::k" of several members, the one that fits noexcept and the pointer's type not; "M::m" given to a pointer to a function,
+// which is no member of an object though its parameters fit; and of two templates whose functions named "f<char>" are of
+// one type the more specialized, not the one with a pack, nor the one that a parameter where nothing is deduced takes nothing from.
+struct S { int x; };
+struct A {
+    int m(int, const S*) noexcept { return 1; }
+    static int m(unsigned) { return 2; }
+    int k(const S*) const { return 3; }
+    int k(int) noexcept { return 4; }
+};
+struct M {
+    template <class T> static int m(T) { return 5; }
+    template <class R, class T> R m(T) { return 6; }
+    int m(double) { return 7; }
+};
+template <class T> struct Id { using type = T; };
+namespace n {
+template <class T> int g(T) { return 10; }
+template <class T> int g(typename Id<T>::type) { return 11; }
+template <class... T> int f(T...) { return 8; }
+template <class T, int N = 4> int f(T) { return 9; }
+}
+template <class C, class R, class... T> int call(C& c, R (C::*m)(T...)) { return (c.*m)(T()...); }
+template <class T> int in_a_template(T t) {
+    int (*p)(T) = &n::f<T>;
+    return p(t);
+}
+int takes(int (*f)(int)) { return f(1); }
+int takes(...) { return 12; }
+int run() {
+    A a;
+    int (A::*p)(int) = &A::k;
+    int (A::*q)(int) = nullptr;
+    q = &A::k;
+    int total = (a.*p)(1) + (a.*q)(1) * 5 + (a.*static_cast<int (A::*)(int)>(&A::k))(1) * 25 + call(a, &A::m) * 125;
+    int (*r)(double) = M::m;
+    int (*f)(char) = n::f<char>;
+    return total * 3 + r(1) + f('a') * 10 + in_a_template(1L) * 100 + takes(&n::g<int>) * 1000 + takes(n::g<int>) * 5000;
+}

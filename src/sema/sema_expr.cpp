@@ -8563,7 +8563,7 @@ static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* q
         if (conversion_written(s, t->env, n.tok, cls, decl, inst, &none)) return true;
         const bool instance_known = t->body_inst == 0 || !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw));
         if (none && instance_known && !t->in_template && !t->judging && s->unevaluated == 0 && class_defined(s, cls.decl, cls.inst) &&
-            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) && !in_pack_expansion(s, n.tok)) {
+            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw))) && (s->pack_subs.count != 0 || !in_pack_expansion(s, n.tok))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
         }
         return false;
@@ -8621,7 +8621,7 @@ static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* q
         // (In an instance of a template: where the class is known whole, not a placeholder of arguments not known.)
         bool in_instance = t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
                            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)));
-        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && class_defined(s, cls.decl, cls.inst) && (s->pack_subs.count != 0 || !in_pack_expansion(s, n.tok)))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
+        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && class_defined(s, cls.decl, cls.inst) && (t->pack_at != 0 || !in_pack_expansion(s, n.tok)))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
         }
     }
@@ -36212,18 +36212,45 @@ static void check_instance_names(Sema* s, Typer* t, u32 body) {
 
 static void check_member_value(Sema* s, Typer* t, const Node& n, u32 inst);
 
-// Types each fold and each call or braced list with an expansion under `node`: what is wrong for one element of a pack is said
-// where the element is typed.
-static void type_expansions(Typer* t, u32 node, u32 depth) {
-    const Parser* p = t->s->p;
-    for (; node != 0 && depth < 100; node = p->nodes.data[node].next) {
+// Types each fold and each element of each expansion under `node`, its siblings too where `siblings`: what is wrong
+// for one element of a pack is said where the element is typed. Of an "if constexpr", only the branch taken.
+static void type_expansions(Typer* t, u32 node, bool siblings, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    for (; node != 0 && depth < 100; node = siblings ? p->nodes.data[node].next : 0) {
         const Node& n = p->nodes.data[node];
-        bool expands = n.kind == NodeKind::Fold;
-        if (n.kind == NodeKind::Call || n.kind == NodeKind::InitList) {
-            for (u32 c = n.first; c != 0 && !expands; c = p->nodes.data[c].next) expands = p->nodes.data[c].kind == NodeKind::Pack;
+        if (n.kind == NodeKind::Lambda || n.kind == NodeKind::Type || n.kind == NodeKind::Requires) continue;
+        if (n.kind == NodeKind::DeclStmt) {
+            if (n.op == 1) continue;
+            for (u32 d = n.ref; d < n.extra && d < p->decls.count; ++d) {
+                if (p->decls.data[d].kind == DeclKind::Var) type_expansions(t, p->decls.data[d].init, false, depth + 1);
+            }
+            continue;
         }
-        if (expands) type_expr(t, node, 0);
-        else if (n.kind != NodeKind::Lambda && n.kind != NodeKind::Type) type_expansions(t, n.first, depth + 1);
+        if (n.kind == NodeKind::If && n.op == 1) {
+            u32 condition = n.first;
+            if ((n.reserved & 1) && condition != 0) condition = p->nodes.data[condition].next;
+            Value value = {};
+            Why why = Why::None;
+            if (condition == 0 || p->nodes.data[condition].kind == NodeKind::DeclStmt || !eval_truth_node(s, condition, t->env, &value, &why)) continue;
+            u32 taken = p->nodes.data[condition].next;
+            if (value.bits == 0 && taken != 0) taken = p->nodes.data[taken].next;
+            type_expansions(t, taken, false, depth + 1);
+            continue;
+        }
+        if (n.kind == NodeKind::Fold) {
+            type_expr(t, node, 0);
+        } else if (n.kind == NodeKind::Pack) {
+            PackUse use = {};
+            if (!body_pack_use(t, node, &use)) continue;
+            for (u32 i = 0; i < use.count && i < 64; ++i) {
+                u32 before = body_pack_begin(t, use, i);
+                type_expr(t, n.first, 0);
+                body_pack_end(t, use, before);
+            }
+        } else {
+            type_expansions(t, n.first, true, depth + 1);
+        }
     }
 }
 
@@ -36243,7 +36270,7 @@ static void check_instance_statements(Annotation* a, u32 fn, u32 inst) {
     // (Only a function with a pack has expansions of one.)
     bool packs = false;
     for (u32 c = f.first_child; c != 0 && !packs; c = p->decls.data[c].next) packs = p->decls.data[c].kind == DeclKind::Param && (p->decls.data[c].flags & kDeclPack);
-    if (packs) type_expansions(t, p->nodes.data[f.init].first, 0);
+    if (packs) type_expansions(t, p->nodes.data[f.init].first, true, 0);
     const Type type = canonical_type(s, decl_type(s, fn, inst));
     for (u32 child = f.name == kNameConstructor ? p->nodes.data[f.init].first : 0; child != 0; child = p->nodes.data[child].next) {
         const Node& n = p->nodes.data[child];

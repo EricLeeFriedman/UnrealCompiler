@@ -198,7 +198,7 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
         {"constant-logical-operand", kMoreConstantLogicalOperand}, {"missing-field-initializers", kMoreMissingFieldInitializers | kMoreMissingDesignated}, {"missing-designated-field-initializers", kMoreMissingDesignated}, {"missing-braces", kMoreMissingBraces}, {"exceptions", kMoreExceptions},
         {"int-to-pointer-cast", kMoreIntToPointerCast}, {"pointer-to-int-cast", kMorePointerToIntCast}, {"unknown-attributes", kMoreUnknownAttributes}, {"attributes", kMoreUnknownAttributes},
         {"call-to-pure-virtual-from-ctor-dtor", kMorePureCall}, {"null-dereference", kMoreNullDereference}, {"unsequenced", kMoreUnsequenced}, {"sequence-point", kMoreUnsequenced},
-        {"xor-used-as-pow", kMoreXorAsPower}, {"shift-count-negative", kMoreShiftCountNegative}, {"memset-transposed-args", kMoreTransposedMemset}, {"suspicious-memaccess", kMoreTransposedMemset}, {"absolute-value", kMoreAbsoluteValue}, {"vexing-parse", kMoreVexingParse}, {"mismatched-tags", kMoreMismatchedTags}, {"defaulted-function-deleted", kMoreDefaultedDeleted},
+        {"unqualified-std-cast-call", kMoreUnqualifiedStdCast}, {"switch", kMoreSwitch}, {"inconsistent-missing-override", kMoreMissingOverride}, {"xor-used-as-pow", kMoreXorAsPower}, {"shift-count-negative", kMoreShiftCountNegative}, {"memset-transposed-args", kMoreTransposedMemset}, {"suspicious-memaccess", kMoreTransposedMemset}, {"absolute-value", kMoreAbsoluteValue}, {"vexing-parse", kMoreVexingParse}, {"mismatched-tags", kMoreMismatchedTags}, {"defaulted-function-deleted", kMoreDefaultedDeleted},
         {"extra-qualification", kMoreNamespaceQualification}, {"microsoft-extra-qualification", kMoreExtraQualification}, {"missing-declarations", kMoreMissingDeclarations}, {"deprecated-volatile", kMoreDeprecatedVolatile}, {"deprecated", kMoreDeprecatedVolatile | kMoreWritableStrings},
         {"bitwise-instead-of-logical", kMoreBitwiseForLogical}, {"bool-operation", kMoreBitwiseForLogical}, {"microsoft-unqualified-friend", kMoreUnqualifiedFriend}, {"microsoft", kMoreUnqualifiedFriend | kMoreExtraQualification}, {"dllexport-explicit-instantiation-decl", kMoreExportedDeclaration},
         {"implicit-const-int-float-conversion", kMoreConstantToFloat}, {"implicit-int-float-conversion", kMoreConstantToFloat}, {"implicit-float-conversion", kMoreConstantToFloat},
@@ -206,7 +206,6 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
         {"user-defined-literals", kMoreUserLiteral}, {"reserved-identifier", kMoreUserLiteral}, {"explicit-specialization-storage-class", kMoreSpecializationStorage},
         {"writable-strings", kMoreWritableStrings}, {"write-strings", kMoreWritableStrings}, {"deprecated-writable-strings", kMoreWritableStrings}, {"c++11-compat-deprecated-writable-strings", kMoreWritableStrings},
         {"#warnings", kMoreWarningDirective}, {"cpp", kMoreWarningDirective}, {"#pragma-messages", kMorePragmaMessage},
-        {"unqualified-std-cast-call", kMoreUnqualifiedStdCast}, {"switch", kMoreSwitch}, {"inconsistent-missing-override", kMoreMissingOverride},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return more;
     Str name = {flag.data + 2, flag.len - 2};
@@ -217,6 +216,8 @@ inline u64 sema_apply_more_warning_flag(u64 more, Str flag) {
     if (off && error.len > 6 && str_eq(Str{error.data, 6}, str_lit("error="))) error = Str{error.data + 6, error.len - 6};
     if (str_eq(error, str_lit("implicit-function-declaration")) || str_eq(error, str_lit("implicit"))) return off ? (more | kMoreImplicitFunctionOff) : (more & ~u64{kMoreImplicitFunctionOff});
     if (str_eq(error, str_lit("incompatible-function-pointer-types")) || str_eq(error, str_lit("incompatible-pointer-types"))) return off ? (more | kMoreFunctionPointerOff) : (more & ~u64{kMoreFunctionPointerOff});
+    if (off && str_eq(name, str_lit("everything"))) return kMoreImplicitFunctionOff | kMoreFunctionPointerOff;
+    if (off && str_eq(name, str_lit("most"))) return (more | kMoreImplicitFunctionOff) & ~u64{kMoreMost};
     // (Turned on, these two bring what clang has on anyway too; off, only what is in clang's group.)
     if (off && str_eq(name, str_lit("all"))) return (more | kMoreImplicitFunctionOff) & ~u64{kMoreMost | kMoreSwitch | kMoreLogicalOpParentheses | kMoreParenthesesEquality | kMoreOverloadedShiftParentheses};
     if (off && str_eq(name, str_lit("extra"))) return more & ~u64{kMoreMissingFieldInitializers | kMoreMissingDesignated};

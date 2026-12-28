@@ -337,6 +337,7 @@ CXX/temp/temp.spec/temp.explicit/p6.cpp
 FixIt/fixit-cxx-init-order.cpp
 FixIt/fixit-nullability-declspec.cpp
 FixIt/fixit-static-assert.cpp
+FixIt/fixit-unrecoverable.c
 FixIt/fixit-unrecoverable.cpp
 FixIt/fixit-vexing-parse-cxx0x.cpp
 FixIt/format-darwin-enum-class.cpp
@@ -432,7 +433,6 @@ Preprocessor/c2x.c
 Preprocessor/c2y.c
 Preprocessor/comment_save_if.c
 Preprocessor/cxx_oper_keyword_ms_compat.cpp
-Preprocessor/cxx_true.cpp
 Preprocessor/directive-invalid.c
 Preprocessor/disabled-cond-diags.c
 Preprocessor/embed___has_embed.c

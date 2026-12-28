@@ -56,3 +56,24 @@ void a_name(int fallthrough) {
     if (fallthrough) ;
     __attribute__((fallthrough)); // error
 }
+
+namespace N { void away(); }
+[[noreturn]] void N::away() { for (;;) {} } // error
+template<class T> void late();
+template<class T> [[noreturn]] void late() { for (;;) {} } // error
+struct Befriends { friend void befriended(); };
+[[noreturn]] void befriended(); // error
+enum [[noreturn]] En0 { en0 }; // error
+enum alignas(8) En1 { en1 }; // error
+void aligned_parameter(alignas(16) int x); // error
+struct Bits { alignas(8) int x : 3; }; // error
+void after_fallthrough(int i) {
+    switch (i) {
+        case 1: [[fallthrough]]; // error
+            i++;
+        case 2: [[fallthrough]];
+        case 3: { [[fallthrough]]; }
+        default: break;
+    }
+}
+auto in_lambda = [] { [[fallthrough]]; }; // error

@@ -1409,6 +1409,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NoreturnNotFirst: return "a function declared 'noreturn' must say so on its first declaration";
         case DiagCode::FallthroughOutsideSwitch: return "'fallthrough' is only allowed inside a switch";
         case DiagCode::FallthroughOnDeclaration: return "'fallthrough' is written on an empty statement, not on a declaration";
+        case DiagCode::AlignasCannotBeWritten: return "'alignas' cannot be written on an enumeration, a parameter, a handler's variable or a bit-field";
+        case DiagCode::FallthroughNotBeforeCase: return "'fallthrough' must come right before a case or default label";
         case DiagCode::AlignasTooSmall: return "'alignas' asks for less alignment than the type has";
         case DiagCode::DllImportDefinition: return "a 'dllimport' static data member cannot be defined here";
         case DiagCode::DllLocalClass: return "a class declared 'dllexport' or 'dllimport' must have external linkage";

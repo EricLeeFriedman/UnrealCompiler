@@ -819,6 +819,8 @@ enum class DiagCode : u16 {
     FallthroughOutsideSwitch,
     FallthroughOnDeclaration,
     AlignasTooSmall,
+    AlignasCannotBeWritten,
+    FallthroughNotBeforeCase,
     DllImportDefinition,
     DllLocalClass,
     DeclspecStorage,
@@ -1331,6 +1333,8 @@ bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why);
 u32 sema_decl_align(Sema* s, u32 var, u32 inst);
 // Whether "alignas" on the variable, member or class `decl` asks for less than its type has.
 bool sema_alignas_too_small(Sema* s, u32 decl);
+// Whether "alignas" is written for the declaration.
+bool sema_alignas_written(Sema* s, u32 decl);
 
 // Writes a type as clang prints it in -fdump-record-layouts (C printing rules: "_Bool",
 // "(void)", records with their keyword).

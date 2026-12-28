@@ -17408,10 +17408,24 @@ static u32 standard_attributes_in(Sema* s, u32 first, u32 end) {
     return found;
 }
 
+// The "enum" before the name at `tok`, with only attributes between them; `tok` if none is near.
+static u32 enum_key_before(Sema* s, u32 tok) {
+    for (u32 t = tok, steps = 0; t > 0 && steps < 24; ++steps) {
+        --t;
+        if (kw_at(s, t) == Kw::enum_) return t;
+        if (tok_is(s, t, Tok::Semi) || tok_is(s, t, Tok::LBrace) || tok_is(s, t, Tok::RBrace)) break;
+    }
+    return tok;
+}
+
 // Which of those are written for `decl`: before its specifiers, among them, or right after its name.
 static u32 standard_attributes_of(Sema* s, u32 decl) {
     const Decl& d = s->p->decls.data[decl];
     const DeclSyntax* x = syntax_or_null(s, decl);
+    if (d.kind == DeclKind::Enum) {
+        const u32 key = enum_key_before(s, d.tok);
+        return standard_attributes_in(s, key, d.tok);
+    }
     if (x == nullptr || x->spec_end == 0 || d.tok == 0) return 0;
     if (d.kind == DeclKind::Class) return standard_attributes_in(s, x->spec_first, d.tok);
     u32 first = x->spec_first;
@@ -17443,28 +17457,54 @@ static u32 member_declaration(Sema* s, u32 decl) {
 
 // Errors an attribute of one declaration can be: "noreturn" or "fallthrough" where it cannot be written, an "alignas" below the
 // type's alignment, a definition of an imported static member, "dllexport" on a class no other file can name.
+static u32 syntax_extra(Sema* s, u32 decl) {
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    return x != nullptr ? x->extra : 0;
+}
+
 static void check_decl_attributes(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (p->lang_c || d.tok == 0 || (d.flags & kDeclHidden)) return;
     const bool object = d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param;
-    if (!object && d.kind != DeclKind::Function && d.kind != DeclKind::Class && d.kind != DeclKind::Typedef) return;
+    if (!object && d.kind != DeclKind::Function && d.kind != DeclKind::Class && d.kind != DeclKind::Typedef && d.kind != DeclKind::Enum) return;
     const u32 says = standard_attributes_of(s, decl);
     if (says & kSaysFallthrough) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FallthroughOnDeclaration);
     if (says & kSaysNoreturn) {
         if (d.kind != DeclKind::Function) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoreturnNotFunction);
-        } else if (!(d.flags & (kDeclSpecialization | kDeclFriend))) {
+        } else if (!(d.flags & kDeclFriend)) {
+            // The first declaration of the function says it: of the same scope, a friend's among them; for a specialization, the
+            // template it specializes, where only one bears the name.
             u32 original = 0;
+            u32 named = 0;
             QualType type = 0;
-            for (u32 e = d.prev_named, steps = 0; e != 0 && steps < 64; e = p->decls.data[e].prev_named, ++steps) {
-                if (!(p->decls.data[e].flags & (kDeclSpecialization | kDeclFriend)) && same_function(s, decl, e, 0, &type)) original = e;
+            const bool specialization = (d.flags & kDeclSpecialization) != 0;
+            const Scope& scope = p->scopes.data[d.scope];
+            // (In a template the types are not to be compared: only where one declaration bears the name can it be told.)
+            const bool by_name = specialization || (d.flags & kDeclTemplated) || (scope.kind == ScopeKind::Class && scope.owner != 0 && (p->decls.data[scope.owner].flags & kDeclTemplated));
+            for (u32 e = 1; e < decl; ++e) {
+                const Decl& other = p->decls.data[e];
+                if (other.name != d.name || other.kind != DeclKind::Function || other.scope != d.scope || (other.flags & kDeclSpecialization)) continue;
+                if (by_name) {
+                    if (specialization && !(other.flags & kDeclTemplated)) continue;
+                    if (++named == 1) original = e;
+                } else if (same_function(s, decl, e, 0, &type)) {
+                    original = e;
+                    break;
+                }
             }
-            const u32 member = original == 0 ? member_declaration(s, decl) : 0;
-            if (member != 0) original = member;
+            if (by_name && named != 1) original = 0;
             if (original != 0 && !(standard_attributes_of(s, original) & kSaysNoreturn)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoreturnNotFirst);
         }
     }
+    if (d.kind == DeclKind::Enum) {
+        for (u32 t = enum_key_before(s, d.tok); t < d.tok; ++t) {
+            if (kw_at(s, t) == Kw::alignas_) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AlignasCannotBeWritten);
+        }
+    } else if (d.kind == DeclKind::Param || (d.kind == DeclKind::Var && (syntax_extra(s, decl) & kSyntaxHandler)) || (d.kind == DeclKind::Field && syntax_extra(s, decl) != 0)) {
+        if (sema_alignas_written(s, decl)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AlignasCannotBeWritten);
+    } else
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Typedef && d.kind != DeclKind::Param && !(d.flags & (kDeclTemplated | kDeclSpecialization)) && sema_alignas_too_small(s, decl)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AlignasTooSmall);
     }
@@ -33045,6 +33085,8 @@ struct StatementCheck {
     u32 scope_stack[12];
     u32 scope_depth;
     u32 scope_serial;
+    bool before_case;    // what follows the statement list being walked is a case or default label (or it cannot be told)
+    bool in_list;        // the statements walked are those of a block, one after another
     bool computed_goto;  // "goto *p;": any label may be used
     bool local_labels;  // GNU's "__label__": the same name may be a label of each block
     bool overflow;
@@ -33150,12 +33192,24 @@ static bool statement_runs_on(const Sema* s, u32 node, u32 depth) {
 
 static bool value_unused_plainly(Sema* s, u32 node, u32 depth);
 
+// Whether the statements from `node` on begin with a case or default label; `after` is the answer where there are none.
+static bool begins_with_case(const Parser* p, u32 node, bool after, u32 depth) {
+    for (u32 steps = 0; node != 0 && steps < 64; node = p->nodes.data[node].next, ++steps) {
+        const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::Null) continue;
+        if (n.kind == NodeKind::Compound && depth < 16) return begins_with_case(p, n.first, begins_with_case(p, n.next, after, depth + 1), depth + 1);
+        return n.kind == NodeKind::Case || n.kind == NodeKind::Default;
+    }
+    return after;
+}
+
 static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switches, u32 depth) {
     const Parser* p = c->s->p;
     for (; node != 0; node = p->nodes.data[node].next) {
         const Node& n = p->nodes.data[node];
         u32 inner_loops = loops;
         u32 inner_switches = switches;
+        const bool follows = c->in_list ? begins_with_case(p, n.next, c->before_case, 0) : c->before_case;
         switch (n.kind) {
             case NodeKind::Break:
                 if (loops == 0 && switches == 0) sema_report(c->s, n.tok, DiagSeverity::Error, DiagCode::JumpOutsideLoop);
@@ -33188,7 +33242,9 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             }
             case NodeKind::Null:
                 if (kw_at(c->s, n.tok) == Kw::label) c->local_labels = true;
-                else if (switches == 0 && is_fallthrough_statement(c->s, n.tok)) sema_report(c->s, n.tok, DiagSeverity::Error, DiagCode::FallthroughOutsideSwitch);
+                else if ((switches == 0 || !follows) && is_fallthrough_statement(c->s, n.tok)) {
+                    sema_report(c->s, n.tok, DiagSeverity::Error, switches == 0 ? DiagCode::FallthroughOutsideSwitch : DiagCode::FallthroughNotBeforeCase);
+                }
                 break;
             case NodeKind::Goto:
                 if (n.op != 0) c->computed_goto = true;
@@ -33267,7 +33323,14 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
                 block_flow_pass(&flow, c->s, cur, 0);
             }
         }
+        const bool outer_before = c->before_case;
+        const bool outer_list = c->in_list;
+        c->in_list = n.kind == NodeKind::Compound || n.kind == NodeKind::Body;
+        // (The end of a switch's body is before no label; a loop's or a handler's goes where this does not follow.)
+        c->before_case = n.kind == NodeKind::Switch ? false : (inner_loops != loops || n.kind == NodeKind::Try || n.kind == NodeKind::Handler || n.kind == NodeKind::SehTry || n.kind == NodeKind::SehExcept || n.kind == NodeKind::SehFinally) ? true : follows;
         if (depth < 200) check_statements(c, n.first, inner_loops, inner_switches, depth + 1);
+        c->before_case = outer_before;
+        c->in_list = outer_list;
         if (opened) --c->scope_depth;
     }
 }
@@ -34718,6 +34781,8 @@ static void report_captures(Typer* t, u32 lambda) {
     if (by_default == Tok::Equal || by_default == Tok::Amp) report_default_copies(t, lambda, end);
 }
 
+static bool is_fallthrough_statement(const Sema* s, u32 semi);
+
 // A "break" or "continue" in a lambda's body that no loop (or switch) of that body is around.
 static void report_jumps_out(Sema* s, u32 node, bool loop, bool in_switch, u32 depth) {
     const Parser* p = s->p;
@@ -34728,6 +34793,7 @@ static void report_jumps_out(Sema* s, u32 node, bool loop, bool in_switch, u32 d
         switch (n.kind) {
             case NodeKind::Break: if (!loop && !in_switch) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::JumpOutsideLoop); continue;
             case NodeKind::Continue: if (!loop) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::JumpOutsideLoop); continue;
+            case NodeKind::Null: if (!in_switch && is_fallthrough_statement(s, n.tok)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::FallthroughOutsideSwitch); continue;
             case NodeKind::While: case NodeKind::Do: case NodeKind::For: case NodeKind::RangeFor: inner_loop = true; break;
             case NodeKind::Switch: inner_switch = true; break;
             case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::Label: case NodeKind::Case: case NodeKind::Default:

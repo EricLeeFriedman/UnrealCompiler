@@ -35929,6 +35929,33 @@ static Str variable_address_text(Emit* e, u32 target) {
     return Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at};
 }
 
+// The address, as a constant, of the function that a lambda that captures nothing converts to, where a pointer of type `pointer` is
+// wanted: the lambda at `node`, or if that is 0 the one of type `closure`, wherever it is written. Empty if it has none here.
+static Str lambda_function_text(Emit* e, u32 node, QualType pointer, QualType closure) {
+    const u64 before = arena_pos(e->out);
+    if (node == 0) closure_laid_out_at_site(e, closure, true);
+    if (node == 0 && e->why == nullptr) {
+        // (One written in the initializer being read, an argument of its constructor: generated now, as where it is written.)
+        const Type c = canonical_type(e->s, closure);
+        const u64* site = e->s->lambda_functions.find(c.a);
+        const bool here = site != nullptr && *site == e->typer.function && e->s->p->decls.data[e->typer.function].kind == DeclKind::Var && c.d == e->typer.body_inst;
+        const i32 index = here ? lambda_info(e, c.a) : -1;
+        if (index >= 0 && !e->m->lambdas.data[index].emitted && !e->m->lambdas.data[index].generic) {
+            e->m->lambdas.data[index].emitted = true;
+            const char* why = nullptr;
+            if (!emit_lambda(e, static_cast<u32>(index), &why)) fail(e, why != nullptr ? why : "a lambda");
+        }
+    }
+    if (e->why != nullptr) return Str{};
+    const Val v = closure_pointer(e, node, pointer, closure);
+    // (The lambda's function, defined now if it was not: written whole, before the
+    // global. With debug information it starts at debug_begin's line.)
+    const Str written = Str{reinterpret_cast<const char*>(e->out->base) + before, arena_pos(e->out) - before};
+    const bool defined_only = written.len == 0 || (written.len > 7 && (std::memcmp(written.data, "define ", 7) == 0 || std::memcmp(written.data, ";dbgfn ", 7) == 0));
+    if (e->why != nullptr || v.text.len == 0 || v.text.data[0] != '@' || !defined_only) return Str{};
+    return v.text;
+}
+
 // The address `offset` bytes past constant address `base`, as a constant, on the scratch arena.
 static Str constant_address(Emit* e, Str base, u64 offset) {
     if (offset == 0) return base;
@@ -35948,6 +35975,17 @@ static Str bound_reference(Emit* e, u32 var, u32 inst) {
     const Str name = Str{reinterpret_cast<const char*>(e->m->scratch->base) + at, arena_pos(e->m->scratch) - at};
     const Str* bound = e->m->bound_references.find(hash_str(name));
     return bound != nullptr ? *bound : Str{};
+}
+
+// The address of static member `var` of the class template's instance `inst`, made with the module as where a function names it. Empty where it
+// is no constant.
+static Str instance_member_text(Emit* e, u32 var, u32 inst) {
+    Sema* s = e->s;
+    const QualType type = decl_type(s, var, inst);
+    if (type == 0 || is_unresolved(s, type) || is_reference(s, type) || is_imported(s, var) || static_member_specialized(s, var, inst) || s->p->decls.data[var].init == 0) return Str{};
+    if (!made_at_start(e, var, inst, type)) return Str{};
+    const Str name = mangled(e, var, inst);
+    return name.len != 0 ? quoted_global(e, name) : Str{};
 }
 
 static Str static_member_address(Emit* e, u32 node) {
@@ -36469,14 +36507,7 @@ static Str written_address(Emit* e, u32 node, QualType pointer) {
         for (u32 steps = 0; steps < 8 && lambda != 0 && p->nodes.data[lambda].kind == NodeKind::Paren; ++steps) lambda = p->nodes.data[lambda].first;
         const Type pc = canonical_type(s, pointer);
         if (lambda != 0 && p->nodes.data[lambda].kind == NodeKind::Lambda && pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Function) {
-            u64 before = arena_pos(e->out);
-            Val v = closure_pointer(e, lambda, pointer);
-            // (The lambda's function, defined now if it was not: written whole, before the
-            // global. With debug information it starts at debug_begin's line.)
-            Str written = Str{reinterpret_cast<const char*>(e->out->base) + before, arena_pos(e->out) - before};
-            bool defined_only = written.len == 0 || (written.len > 7 && (std::memcmp(written.data, "define ", 7) == 0 || std::memcmp(written.data, ";dbgfn ", 7) == 0));
-            if (e->why != nullptr || v.text.len == 0 || v.text.data[0] != '@' || !defined_only) return Str{};
-            return v.text;
+            return lambda_function_text(e, lambda, pointer, 0);
         }
     }
     {
@@ -37145,6 +37176,8 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
     if (!scalar_node(s, node, e->typer.env, &value, &why)) {
         if (sc.kind == kInt && sc.bits == 64 && image_address_number(e, image, node, offset, depth)) return true;
         if (e->why != nullptr) return false;
+        // (The address of a member of a constant, which only what may name variables knows, "Name<T>::text.data()".)
+        if (sc.kind == kPointer && tc.kind == TypeKind::Pointer) return image_evaluated(e, image, type, node, offset);
         // A number of floating type for an integer, "static int32 GNetPingICMPInterval = 5.0;":
         // its whole part, where it fits (the evaluator keeps floating values to itself).
         double d = 0;
@@ -37239,6 +37272,15 @@ static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u
     Sema* s = e->s;
     for (u32 i = 0; i < string_count; ++i) {
         const ConstString& str = strings[i];
+        if (str.closure != 0) {
+            // (The function a lambda converts to, "return [](void* p) {...};" of a function this value came from: made now.)
+            const Str made = lambda_function_text(e, 0, str.pointer, str.closure);
+            e->why = nullptr;
+            if (made.len == 0) return false;
+            image->address_at.push(offset + str.at);
+            image->address_of.push(made);
+            continue;
+        }
         if (str.function != 0) {
             // (A function's address, "TStructOpsFakeVTableInstance<S, &Construct<S>, ...>"'s
             // table: the function, made where it is wanted. Not another DLL's, read from its
@@ -37285,7 +37327,7 @@ static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u
             // named only here: made with the module, as every object file that names it does.)
             // (Or a static variable of the function being generated.)
             const bool local = (e->s->p->decls.data[str.variable].flags & kDeclLocal) != 0;
-            Str name = local ? static_local(e, str.variable) : variable_address_text(e, str.variable);
+            Str name = local ? static_local(e, str.variable) : str.variable_inst != 0 ? instance_member_text(e, str.variable, str.variable_inst) : variable_address_text(e, str.variable);
             if (local && e->why != nullptr) {
                 e->why = nullptr;
                 return false;

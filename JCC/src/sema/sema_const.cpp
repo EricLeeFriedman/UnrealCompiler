@@ -1031,6 +1031,15 @@ bool function_address_value(const Sema* s, const Value& v) {
     return c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Function;
 }
 
+// Whether `v`, a lambda's closure, stands for the address of the function it converts to where a pointer of type `to` is wanted: in the
+// contents of a static object alone, which the module writes. Anywhere else that address has no value here.
+static bool closure_function_address(const Eval* e, const Value& v, QualType to) {
+    const Sema* s = e->s;
+    if (e->cells == nullptr || !e->cells->for_image || v.object != 0 || to == 0 || is_unresolved(s, to) || !is_closure_value(s, v)) return false;
+    const Type& c = canonical_type(s, to);
+    return c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Function;
+}
+
 // Whether `v` is a pointer to a member function that is not null, with the function and its instance as function_address_value has them.
 static bool member_function_value(const Sema* s, const Value& v) {
     if (v.object != 0 || v.bits == 0 || v.type == 0 || is_unresolved(s, v.type)) return false;
@@ -1310,6 +1319,10 @@ static bool scalar_value(Eval* e, const Value& v, u32 node, QualType type, bool 
         const QualType target = canonical(e->s, type) & ~kQualMask;
         u32 inst = 0;
         return conversion_function(e, v, node, target, direct, &inst) != 0 && cast_by_conversion(e, v, node, target, direct, out, depth);
+    }
+    if (closure_function_address(e, v, type)) {
+        *out = v;
+        return true;
     }
     if (loses_class(e->s, type, v)) {
         *out = v;
@@ -3026,16 +3039,17 @@ u32 persist_block(Sema* s, QualType type, const Value* slots, u32 length) {
 // The same for the storage of array variable `decl` (of static storage, in no template's
 // instance): a block of its own, which a pointer into is its address ("MakeArrayView(Params)"
 // kept as a pointer to Params, not to a copy). The one block for it, if it has one already.
-u32 persist_variable_block(Sema* s, u32 decl, QualType type, const Value* slots, u32 length) {
+u32 persist_variable_block(Sema* s, u32 decl, QualType type, const Value* slots, u32 length, u32 inst = 0) {
     for (u32 i = 0; i < length; ++i) {
         if (slots[i].width == kWidthPlace || (slots[i].object != 0 && !(slots[i].object & kValuePersist))) return 0;
     }
     Array<Value>& cells = s->const_cells;
     bool added = false;
-    u32* known = s->const_variable_blocks.find_or_add(decl, cells.count + 1, &added);
+    const u32 base = cells.count + (inst != 0 ? 1 : 0);
+    u32* known = s->const_variable_blocks.find_or_add((u64{inst} << 32) | decl, base + 1, &added);
     if (!added) return *known | kValuePersist;
-    u32 base = cells.count;
-    Value head = make_value(length, kHeadVariable, true);
+    if (inst != 0) cells.push(make_value(inst, 32, true));  // (variable_block_inst)
+    Value head = make_value(length, kHeadVariable, inst == 0);
     head.type = type;
     head.object = decl;
     cells.push(head);
@@ -3053,6 +3067,9 @@ static bool opaque_variable_block(const Sema* s, u32 object) {
     const Value head = s->const_cells.data[base];
     return head.width == kHeadVariable && head.bits == 0;
 }
+
+// The instance that the variable whose block's head is at `base` is of, or 0: in the cell before a head that is not marked unsigned.
+static u32 variable_block_inst(const Sema* s, u32 base) { return base == 0 || s->const_cells.data[base].is_unsigned ? 0 : static_cast<u32>(s->const_cells.data[base - 1].bits); }
 
 // Whether `object` is the block of a variable (persist_variable_block), a pointer into which is that variable's address.
 static bool variable_block(const Sema* s, u32 object) {
@@ -3073,6 +3090,15 @@ static bool addressable_array_var(Sema* s, u32 decl, u32 inst) {
         if (kw_at(s, t) == Kw::thread_local_) return false;
     }
     return true;
+}
+
+// Whether `decl` is a static member of the class template's instance `inst`, or a variable template's, whose address the generator can write.
+static bool addressable_in_instance(const Eval* e, u32 decl, u32 inst) {
+    Sema* s = e->s;
+    if (e->cells == nullptr || !e->cells->for_image || inst == 0 || decl == 0) return false;
+    const Decl& d = s->p->decls.data[decl];
+    const ScopeKind where = s->p->scopes.data[d.scope].kind;
+    return d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && where == ScopeKind::Class && !(s->insts.data[inst].flags & (kInstDependent | kInstRaw)) && !has_specifier(s, decl, Kw::thread_local_);
 }
 
 // Whether `decl` is a static variable of the function the evaluated expression is written in, whose address the generator can write. (What is
@@ -3705,7 +3731,8 @@ static void to_contents(Sema* s, Value* v) {
     if (v->object == 0 || is_record_value(s, *v) || !opaque_variable_block(s, v->object) || v->type == 0 || is_unresolved(s, v->type)) return;
     const Type pointer = canonical_type(s, v->type);
     if (pointer.kind != TypeKind::Pointer || is_unresolved(s, pointer.a)) return;
-    const Value head = s->const_cells.data[(v->object & ~kValuePersist) - 1];
+    const u32 block = (v->object & ~kValuePersist) - 1;
+    const Value head = s->const_cells.data[block];
     const QualType type = head.type & ~kQualMask;
     if (is_unresolved(s, type)) return;
     const TypeKind kind = canonical_type(s, type).kind;
@@ -3716,7 +3743,7 @@ static void to_contents(Sema* s, Value* v) {
     u64 slot = 0;
     Value held = {};
     Why why = Why::None;
-    if (!slot_at_byte(s, type, v->bits, canonical(s, pointer.a) & ~kQualMask, &slot, 0) || !decl_value_any(s, head.object, 0, &held, &why)) return;
+    if (!slot_at_byte(s, type, v->bits, canonical(s, pointer.a) & ~kQualMask, &slot, 0) || !decl_value_any(s, head.object, variable_block_inst(s, block), &held, &why)) return;
     if (kind != TypeKind::Record) {
         held.object = persist_block(s, type, &held, 1);
         held.bits = 0;
@@ -8868,6 +8895,8 @@ static Expr constructor_arg(Eval* e, u32 arg, const Value& v, u32 depth) {
         const Expr told = unevaluated_expr(s, arg, e->env, &invalid);
         const TypeKind kind = !invalid && told.type != 0 && !is_unresolved(s, told.type) ? canonical_type(s, told.type).kind : TypeKind::None;
         if (told.category != kPrvalue && (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer)) return told;
+        // (A null pointer a call gave; and a lambda returned as a pointer to its function, held as its closure.)
+        if (kind == TypeKind::Pointer && v.object == 0 && (is_closure_value(s, v) || (v.bits == 0 && v.type == 0 && v.width != 0))) return told;
         // ("(const Base*)&data": a pointer to a class keeps the type it was made with, but is chosen for as the expression says.)
         if (kind == TypeKind::Pointer && v.object != 0 && !is_unresolved(s, canonical_type(s, told.type).a) && canonical_type(s, canonical_type(s, told.type).a).kind == TypeKind::Record) return told;
     }
@@ -9906,6 +9935,8 @@ static bool kept_call_result(Eval* e, u32 fn, u32 inst, u64 key, Value* out) {
         const ConstCall& c = s->const_call_list.data[i - 1];
         if (c.fn != fn || !same_inst_args(s, c.inst, inst)) continue;
         if (!is_record_value(s, c.value)) {
+            // (A pointer into a constant's contents does not say which variable they are of, which an address in the program does.)
+            if (e->cells != nullptr && e->cells->for_image && (c.value.object & kValuePersist) != 0 && !variable_block(s, c.value.object)) return false;
             *out = c.value;
             return true;
         }
@@ -9919,6 +9950,8 @@ static bool kept_call_result(Eval* e, u32 fn, u32 inst, u64 key, Value* out) {
 static void keep_call_result(Eval* e, u32 fn, u32 inst, u64 key, const Value& result) {
     Sema* s = e->s;
     if (e->cells != nullptr && e->cells->allocated != 0) return;  // (what it left is to be found again)
+    // (A pointer into contents: see kept_call_result. A closure that stands for its function's address: only there it does.)
+    if (e->cells != nullptr && e->cells->for_image && (is_closure_value(s, result) || (result.object != 0 && !is_record_value(s, result)))) return;
     ConstCall c = {};
     c.fn = fn;
     c.inst = inst;
@@ -10245,15 +10278,17 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
     if (!kept || cells->spoiled) return fail(e, Why::Call);
     // As the return type holds it. (A reference returned, "const T& Max(const T&, const T&)",
     // is read: its value is what a constant needs of it.)
-    if (result.object == 0 && result.width != kWidthUnknown && !is_unresolved(s, ft.a) && !gives_void) {
+    if (result.object == 0 && result.width != kWidthUnknown && !is_unresolved(s, ft.a) && !gives_void && !closure_function_address(e, result, ft.a)) {
         const Type rc = canonical_type(s, ft.a);
         QualType held = rc.kind == TypeKind::LValueRef || rc.kind == TypeKind::RValueRef ? rc.a : ft.a;
         // ("return nullptr;" for a pointer, or the null pointer another call gave: zero.)
         bool null = canonical_type(s, held).kind == TypeKind::Pointer && result.bits == 0 &&
                     (result.type == 0 || canonical_type(s, result.type).kind == TypeKind::Pointer ||
                      (canonical_type(s, result.type).kind == TypeKind::Builtin && canonical_type(s, result.type).builtin == Builtin::NullPtr));
-        bool ok = null;
-        Value converted = null ? make_value(0, 64, true) : convert_to(s, result, held, &ok);
+        // (A lambda that captures nothing, "return [] {...};" of a function that returns "auto": itself.)
+        const bool closure = is_closure_value(s, result) && canonical_type(s, held).kind == TypeKind::Closure;
+        bool ok = null || closure;
+        Value converted = null ? make_value(0, 64, true) : closure ? result : convert_to(s, result, held, &ok);
         if (!ok) return fail(e, Why::Call);
         result = converted;
     }
@@ -12681,6 +12716,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             attempt_again(e, lists_wrote);
             if (!listed_array(e, param, arg_nodes[i], &args[i], depth)) return false;
         } else if (number && (is_closure_value(s, args[i]) || (args[i].object != 0 && kind == TypeKind::Builtin && !is_record_value(s, args[i])))) {
+            if (closure_function_address(e, args[i], param)) continue;
             // (A pointer that is not null; or a lambda that captures nothing, by its conversion to a pointer to its function.)
             if (canonical_type(s, param).kind != TypeKind::Builtin || canonical_type(s, param).builtin != Builtin::Bool) return fail(e, Why::Call);
             args[i] = bool_value(s, true);
@@ -12698,7 +12734,9 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     // Where the numbers and pointers are that the function's parameters refer to. (Not for a call
     // that may be made twice, below.)
     bool any_place = false;
-    const bool may_run_twice = named_object != 0 && (is_unresolved(s, ft.a) || canonical_type(s, ft.a).kind == TypeKind::Pointer);
+    const TypeKind returned = is_unresolved(s, ft.a) ? TypeKind::None : canonical_type(s, ft.a).kind;
+    const bool for_image = e->cells != nullptr && e->cells->for_image;
+    const bool may_run_twice = named_object != 0 && (is_unresolved(s, ft.a) || returned == TypeKind::Pointer || (for_image && returned == TypeKind::LValueRef));
     for (u32 i = 0; i < argc; ++i) {
         const Type pt = i < ft.c && !is_unresolved(s, s->type_lists.data[ft.b + i]) ? canonical_type(s, s->type_lists.data[ft.b + i]) : Type{};
         const bool is_reference = pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef;
@@ -12720,11 +12758,18 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     e->arg_places = any_place ? places : nullptr;
     e->returned_place = wanted;
     e->by_name = !object_call && !by_address && ((callee.kind == NodeKind::Name && callee.extra != 0 && callee.extra != callee.tok) || (callee.kind == NodeKind::Member && tok_is(s, callee.tok - 1, Tok::ColonColon)));
+    const Eval before_call = *e;
     const bool ran = run_function(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
+    // (A constant's object has no address of its own to give, "return text;" and "return &size;" of its members: with the variable's.)
+    const bool wants_variable = !ran && for_image && named_object != 0 && e->never == before_call.never && (returned == TypeKind::Pointer || returned == TypeKind::LValueRef) &&
+                                is_record_value(s, this_value) && (this_value.object & kValuePersist) != 0 && !variable_block(s, this_value.object);
+    if (wants_variable) *e = before_call;
     e->arg_places = nullptr;
     e->returned_place = nullptr;
-    if (!ran) return false;
-    if (named_object != 0 && is_record_value(s, *out) && !is_unresolved(s, ft.a) && canonical_type(s, ft.a).kind == TypeKind::Pointer) {
+    if (!ran && !wants_variable) return false;
+    // (Or a pointer to one of its members, "return text;", or a reference to one, where an address is wanted.)
+    const bool into_it = ran && for_image && named_object != 0 && out->object != 0 && out->object == this_value.object && (out->object & kValuePersist) != 0 && !variable_block(s, out->object);
+    if (wants_variable || (named_object != 0 && !is_unresolved(s, ft.a) && ((is_record_value(s, *out) && returned == TypeKind::Pointer) || (into_it && (returned == TypeKind::Pointer || returned == TypeKind::LValueRef))))) {
         // ("return this;" of a variable of static storage, "ClassDataFull::base()": that
         // variable's address, as variable_address has it, not the object held here.)
         Value address = {};
@@ -12734,6 +12779,16 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         Value again[16];  // plain-data-ok: copied below up to `argc`
         for (u32 i = 0; i < argc; ++i) again[i] = given[i];
         if (!run_function(e, chosen, body_inst, fn_type, again, argc, address, out, depth)) return false;
+        const Type to = canonical_type(s, ft.a);
+        if (for_image && out->object == this_value.object && !variable_block(s, out->object) && this_value.bits == 0 && address.bits == 0 && !is_unresolved(s, to.a)) {
+            // (Read from the contents all the same, "return text;" of an array: at the same place in the variable.)
+            const QualType whole = s->const_cells.data[(out->object & ~kValuePersist) - 1].type;
+            u64 bytes = 0;
+            if (whole == 0 || !byte_at_slot(s, whole, out->bits, canonical(s, to.a) & ~kQualMask, &bytes, 0)) return fail(e, Why::Constant);
+            *out = make_value(bytes, 64, true);
+            out->object = address.object;
+            out->type = returned == TypeKind::Pointer ? ft.a : canonical(s, to.a);
+        }
     }
     // What the function wrote through a reference, into the argument's place.
     for (u32 i = 0; i < argc && i < ft.c; ++i) {
@@ -14667,8 +14722,9 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
         const bool parameter = e->frame != nullptr && e->cells != nullptr && e->cells->for_image && p->decls.data[decl].kind == DeclKind::Param && eval(&probe, root, &given, 1) &&
                                is_record_value(s, given) && opaque_variable_block(s, given.object);
         const bool own = own_static(e, decl);
-        if (!parameter && !own && !addressable_array_var(s, decl, inst)) return false;
-        QualType type = parameter ? given.type : decl_type(s, decl, own ? inst : 0);
+        const bool in_instance = !parameter && !own && addressable_in_instance(e, decl, inst);
+        if (!parameter && !own && !in_instance && !addressable_array_var(s, decl, inst)) return false;
+        QualType type = parameter ? given.type : decl_type(s, decl, own || in_instance ? inst : 0);
         if (parameter) {
             // (Named as its own class, which is not reached where it is a virtual base.)
             const QualType declared = decl_type(s, decl, inst);
@@ -14679,7 +14735,7 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
         TypeKind kind = canonical_type(s, type).kind;
         const bool whole = kind == TypeKind::Array && member_count == 0 && e->cells != nullptr && e->cells->for_image;  // ("&Buffer")
         if ((kind == TypeKind::Array && !whole) || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef || kind == TypeKind::Function) return false;
-        at = parameter ? given.object : persist_variable_block(s, decl, canonical(s, type) & ~kQualMask, nullptr, 0);
+        at = parameter ? given.object : persist_variable_block(s, decl, canonical(s, type) & ~kQualMask, nullptr, 0, in_instance ? inst : 0);
         if (at == 0 || !opaque_variable_block(s, at)) return false;
         offset = given.bits;
         at_type = type;
@@ -17908,6 +17964,7 @@ bool sink_variable(Sema* s, PointerSink* sink, const Value& v, QualType to, u64 
         made = {};
         made.at = offset;
         made.variable = head.object;
+        made.variable_inst = variable_block_inst(s, base);
         made.element = bytes;
         made.unit = 1;
         return true;
@@ -17970,6 +18027,16 @@ bool write_object_in(Sema* s, QualType t, const Value* slots, u32 length, u32* a
                 made.at = offset;
                 made.function = static_cast<u32>(v.bits);
                 made.function_inst = static_cast<u32>(v.bits >> 32);
+                return true;
+            }
+            if (c.kind == TypeKind::Pointer && is_closure_value(s, v)) {
+                // (And that of the function a lambda converts to.)
+                if (v.object != 0 || sink == nullptr || sink->count == sink->cap || canonical_type(s, c.a).kind != TypeKind::Function) return false;
+                ConstString& made = sink->strings[sink->count++];
+                made = {};
+                made.at = offset;
+                made.closure = v.type;
+                made.pointer = canonical(s, t) & ~kQualMask;
                 return true;
             }
             if (c.kind == TypeKind::Pointer && (v.object != 0 || v.bits != 0)) return false;  // only a null pointer is bytes alone
@@ -18150,7 +18217,8 @@ bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size) {
 
 u32 constant_address_of_variable(const Sema* s, const Value& pointer) {
     if (pointer.bits != 0 || !opaque_variable_block(s, pointer.object)) return 0;
-    return s->const_cells.data[(pointer.object & ~kValuePersist) - 1].object;
+    const u32 base = (pointer.object & ~kValuePersist) - 1;
+    return variable_block_inst(s, base) == 0 ? s->const_cells.data[base].object : 0;
 }
 
 const Value* constant_object_slots(const Sema* s, u32 object, u32* length) {
@@ -18226,9 +18294,15 @@ bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64
     if (pointer) {
         // (A pointer: a string literal's characters or a variable's address a constexpr call
         // gave, "static const TCHAR* V = CHARTEXT(CharType, "{`");".)
-        bool made = keep != nullptr && size == 8 && eval(&e, node, &v, 1) && v.object != 0 && move_for_void(&e, node, record, &v, 1) && all_deleted(&e, v);
+        bool made = keep != nullptr && size == 8 && eval(&e, node, &v, 1);
+        const bool of_function = made && (function_address_value(s, v) || closure_function_address(&e, v, record));
+        made = made && (of_function || (v.object != 0 && move_for_void(&e, node, record, &v, 1))) && all_deleted(&e, v);
         PointerSink sink = {&own, keep, strings, cap, 0};
-        if (made) {
+        if (of_function && made) {
+            u32 at = 0;
+            std::memset(out, 0, size);
+            made = write_object(s, record, &v, 1, &at, out, size, 0, 0, &sink);
+        } else if (made) {
             std::memset(out, 0, size);
             made = sink_variable(s, &sink, v, record, 0) || sink_string(s, &sink, v, 0);
         }

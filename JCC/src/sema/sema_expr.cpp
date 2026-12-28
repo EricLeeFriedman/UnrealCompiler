@@ -39165,6 +39165,25 @@ static void check_instance_bases(Sema* s, u32 cls, u32 inst) {
     }
 }
 
+// "T t;" among the members of a class template, made with a class that is never defined, or with a function's type.
+static void check_instance_fields(Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        // (Written as the parameter's name alone.)
+        if (d.kind != DeclKind::Field || d.name == 0 || d.tok < 2 || !tok_is(s, d.tok + 1, Tok::Semi) || tok_at(s, d.tok - 1).kind != Tok::Identifier) continue;
+        const u32 ref = d.tok - 1 < p->tok_ref.count ? p->tok_ref.data[d.tok - 1] : 0;
+        if (ref == 0 || p->decls.data[ref].kind != DeclKind::TemplateTypeParam ||
+            !(tok_is(s, d.tok - 2, Tok::Semi) || tok_is(s, d.tok - 2, Tok::LBrace) || tok_is(s, d.tok - 2, Tok::RBrace) || tok_is(s, d.tok - 2, Tok::Colon))) {
+            continue;
+        }
+        const QualType type = decl_type(s, child, inst);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        if (canonical_type(s, type).kind == TypeKind::Function) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FieldOfFunctionType);
+        else if (never_defined_class(s, type)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+    }
+}
+
 // "friend void f(int) {}" in a class template whose second class defines the same function again: nothing in the declaration
 // depends on what the class is made with.
 static void check_friends_defined_twice(Sema* s, HashMap<u32, u32>* first_made, u32 cls, u32 inst) {
@@ -39192,6 +39211,7 @@ static void check_made_names_once(Sema* s, HashMap<u32, u32>* names, Array<MadeN
     made->find_or_add(inst, 0, &added);
     if (!added) return;
     check_instance_bases(s, cls, inst);
+    check_instance_fields(s, cls, inst);
     check_friends_defined_twice(s, friends, cls, inst);
     if (names->find(cls) == nullptr) gather_made_names(s, names, kept, cls);
     const u32* head = names->find(cls);

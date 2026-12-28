@@ -794,6 +794,7 @@ enum class DiagCode : u16 {
     RequiresClauseDiffers,
     StaticInAnonymousUnion,
     UsingNotAType,
+    FieldOfFunctionType,
     MemberWithoutTemplateArguments,
     MemberHeadDiffers,
     ConceptRedefined,

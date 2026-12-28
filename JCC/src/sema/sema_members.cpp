@@ -375,6 +375,7 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
         const bool hides = overridden.count != 0 && !unknown;
         temp_end(temp);
         if (hides) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticOverride);
+        else if (x.extra & (kSyntaxOverride | kSyntaxFinal)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
         return;
     }
     if (overridden.count == 0 && !unknown && ((x.extra & kSyntaxOverride) || (asks != 0 && !(x.extra & kSyntaxVirtual)))) code = DiagCode::NotVirtual;

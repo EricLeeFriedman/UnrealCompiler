@@ -1973,9 +1973,9 @@ int requirement_holds(Eval* e, const Node& r) {
         fail(e, why == Why::None ? Why::Constraint : why);
         return -1;
     }
-    if (!of_class_or_namespace || is_namespace) {
-        // Any other expression: whether the expression typer finds it well-formed with the
-        // arguments, as far as that is certain, and for "{ e } -> C" what decltype((e)) is.
+    // Any other expression, or one that names an enumerator: whether the expression typer finds it well-formed with
+    // the arguments, as far as that is certain, and for "{ e } -> C" what decltype((e)) is.
+    auto as_typed = [&]() -> int {
         QualType of_expression = 0;
         int holds = requirement_expr(s, r.first, e->env, &of_expression);
         if (holds == 0) return 0;
@@ -1985,7 +1985,8 @@ int requirement_holds(Eval* e, const Node& r) {
         if (holds == 1 && of_expression != 0) return type_constraint_holds(e, r, of_expression);
         fail(e, Why::Constraint);
         return -1;
-    }
+    };
+    if (!of_class_or_namespace || is_namespace) return as_typed();
     if (qualifier == 0) {
         fail(e, Why::Constraint);
         return -1;
@@ -1999,8 +2000,7 @@ int requirement_holds(Eval* e, const Node& r) {
     const Type c = canonical_type(s, qualifier);
     if (c.kind != TypeKind::Record) {
         // "int::x" names nothing. "E::x" names an enumerator, if the enum has one of that name:
-        // if it has none the requirement fails; if it has one, what follows is not judged. (An
-        // enum only declared, "enum class E : u8;", has none.)
+        // if it has none the requirement fails. (An enum only declared, "enum class E : u8;", has none.)
         if (c.kind == TypeKind::Enum) {
             bool defined = false;
             bool has = false;
@@ -2014,9 +2014,7 @@ int requirement_holds(Eval* e, const Node& r) {
                     if (p->decls.data[child].kind == DeclKind::Enumerator && p->decls.data[child].name == name.ident) has = true;
                 }
             }
-            if (!has) return 0;
-            fail(e, Why::Constraint);
-            return -1;
+            return has ? as_typed() : 0;
         }
         return 0;
     }

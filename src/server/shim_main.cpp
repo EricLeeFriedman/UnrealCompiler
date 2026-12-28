@@ -574,7 +574,7 @@ static Bytes args_for_clang_cl(Shim* shim, Bytes native) {
     at[0] = '@';
     memcpy(at + 1, path, len + 1);
     Str arg = {at, len + 1};
-    if (shim->verbose) errf("jcc: clang-cl is given a .pch it cannot read or a /std it does not know: rewritten in %s\n", path);
+    if (shim->verbose) errf("jcc: a forced include has a .pch of ours, or clang-cl does not know the /std; it is given %s\n", path);
     return os_args_from_list(arena, {&arg, 1});
 }
 

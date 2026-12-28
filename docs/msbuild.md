@@ -58,6 +58,8 @@ Given as MSBuild properties, `/p:JccLinker=lld`:
   `%LOCALAPPDATA%\JCC\frontend.log` has a line for each compile that says whose it was, and why.
 - MSVC's newest headers can ask for a newer clang than ours says it is ("STL1000: Unexpected compiler version"). Pin
   the toolset of an earlier one that is installed, for example `/p:VCToolsVersion=14.50.35717`.
+- A project that switches C++ exceptions off and uses `try` all the same does not compile: MSVC only warns of it (C4530),
+  clang and we stop. Give it `/EHsc` (*C/C++ > Code Generation > Enable C++ Exceptions*).
 - MSBuild still decides what is out of date and in what order projects build. [`jcc-build`](build-scheduler.md) has no
   part in it. A generator that can write a [build plan](build-systems.md) or a `build.ninja` ([ninja.md](ninja.md)) gets
   the scheduler as well.

@@ -21955,6 +21955,33 @@ static bool arrays_differ_in_quals(Sema* s, QualType from, QualType to) {
     return arrays && (canonical(s, from) & ~kQualMask) == (canonical(s, to) & ~kQualMask);
 }
 
+// "R{a, b}" of a reference to an array or a class: a temporary made from the list, which the reference is bound to
+// ([dcl.init.list]/3.10). `node` is the expression, of the type `typed`, and `list` its list.
+static Val reference_to_listed(Emit* e, u32 node, u32 list, const Expr& typed) {
+    Sema* s = e->s;
+    const bool is_array = canonical_type(s, typed.type).kind == TypeKind::Array;
+    if (typed.category != kXvalue && !(qt_quals(canonical(s, typed.type)) & kQualConst)) return fail(e, "a temporary for a reference that is not const");
+    const QualType made = is_array ? bounded_by_list(e, typed.type, list) : canonical(s, typed.type);
+    if (e->why != nullptr) return Val{};
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if ((!is_array && plain_layout(s, made) == nullptr) || !sema_size_align(s, made, &size, &align, &why) || size > 0xFFFFFFFFu) {
+        return fail(e, "a reference made from a list for a type of this form");
+    }
+    Val v = {};
+    v.text = temp_slot(e, static_cast<u32>(size), align);
+    v.type = made;
+    v.is_lvalue = true;
+    const u32 site_before = e->object_site;
+    e->object_site = kSiteStart | node;
+    if (is_array) array_into(e, list, v.text, made & ~kQualMask);
+    else construct_here(e, made & ~kQualMask, list, true, v.text);
+    e->object_site = site_before;
+    push_temp(e, v.text, made & ~kQualMask);
+    return v;
+}
+
 Val cast_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -21963,6 +21990,10 @@ Val cast_expr(Emit* e, u32 node) {
     // (Its operand. "R{x}" of a reference type R, made by Construct: the one item of the list.)
     u32 operand_node = n.last;
     if (n.kind == NodeKind::Construct && operand_node != 0 && s->p->nodes.data[operand_node].kind == NodeKind::InitList) {
+        const TypeKind referred = canonical_type(s, typed.type).kind;
+        if ((referred == TypeKind::Array || referred == TypeKind::Record) && bound_element(e, operand_node, typed.type) == 0) {
+            return reference_to_listed(e, node, operand_node, typed);
+        }
         const Node& list = s->p->nodes.data[operand_node];
         if (list.first == 0 || list.first != list.last) return fail(e, "a reference made from a list of several");
         operand_node = list.first;

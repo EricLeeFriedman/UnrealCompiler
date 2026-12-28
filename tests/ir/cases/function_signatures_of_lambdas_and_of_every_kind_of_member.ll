@@ -83,43 +83,43 @@ L0:
   %t12 = call ptr @"?fr@@YAPEBDAEAUV@@@Z"(ptr %v61)
   %t13 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t12, ptr @.str.10)
   %t14 = call ptr (...) @"?f2@@YAPEBDZZ"(i32 1)
-  %t15 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t14, ptr @.str.11)
+  %t15 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t14, ptr @.str.0)
   %t16 = add nsw i32 %t13, %t15
   %t17 = load i32, ptr %v64, align 4
   %t18 = add nsw i32 %t17, %t16
   store i32 %t18, ptr %v64, align 4
   %t19 = call ptr @"?a@?$TV@H@@QECAPEBDXZ"(ptr %v63)
-  %t20 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t19, ptr @.str.12)
+  %t20 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t19, ptr @.str.11)
   %t21 = call ptr (ptr, i32, ...) @"?c@?$TV@H@@QEAAPEBDHZZ"(ptr %v63, i32 1)
-  %t22 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t21, ptr @.str.13)
+  %t22 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t21, ptr @.str.12)
   %t23 = add nsw i32 %t20, %t22
   %t24 = load i32, ptr %v64, align 4
   %t25 = add nsw i32 %t24, %t23
   store i32 %t25, ptr %v64, align 4
   %t26 = call ptr @"??$sp@H@@YAPEBDH@Z"(i32 1)
-  %t27 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t26, ptr @.str.14)
+  %t27 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t26, ptr @.str.1)
   %t28 = call ptr @"?versioned@v1@N@@YAPEBDXZ"()
-  %t29 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t28, ptr @.str.15)
+  %t29 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t28, ptr @.str.2)
   %t30 = add nsw i32 %t27, %t29
   %t31 = load i32, ptr %v64, align 4
   %t32 = add nsw i32 %t31, %t30
   store i32 %t32, ptr %v64, align 4
   %t33 = load i8, ptr %m1, align 1
   %t34 = call ptr @"??$of@UW@v1@N@@@v1@N@@YAPEBDUW@01@@Z"(i8 %t33)
-  %t35 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t34, ptr @.str.16)
+  %t35 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t34, ptr @.str.13)
   %t36 = call ptr @"?f1@@YAPEBDXZ"()
-  %t37 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t36, ptr @.str.17)
+  %t37 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t36, ptr @.str.14)
   %t38 = add nsw i32 %t35, %t37
   %t39 = load i32, ptr %v64, align 4
   %t40 = add nsw i32 %t39, %t38
   store i32 %t40, ptr %v64, align 4
   %t41 = call ptr @"?l1@@YAPEBDH@Z"(i32 1)
-  %t42 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t41, ptr @.str.18)
+  %t42 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t41, ptr @.str.3)
   %t43 = load i32, ptr %v64, align 4
   %t44 = add nsw i32 %t43, %t42
   store i32 %t44, ptr %v64, align 4
   %t45 = call ptr @"?l2@@YAPEBDXZ"()
-  %t46 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t45, ptr @.str.19)
+  %t46 = call i32 @"?same@@YAHPEBD0@Z"(ptr %t45, ptr @.str.5)
   %t47 = load i32, ptr %v64, align 4
   %t48 = add nsw i32 %t47, %t46
   store i32 %t48, ptr %v64, align 4
@@ -134,7 +134,7 @@ define linkonce_odr dso_local ptr @"?a@V@@QECAPEBDXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.20
+  ret ptr @.str.6
 }
 
 $"?a@V@@QECAPEBDXZ" = comdat any
@@ -188,7 +188,7 @@ define linkonce_odr dso_local ptr @"?b@V@@QEHAAPEBDXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.21
+  ret ptr @.str.7
 }
 
 $"?b@V@@QEHAAPEBDXZ" = comdat any
@@ -197,7 +197,7 @@ define linkonce_odr dso_local ptr @"?c@V@@QEGBAPEBDXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.22
+  ret ptr @.str.8
 }
 
 $"?c@V@@QEGBAPEBDXZ" = comdat any
@@ -206,7 +206,7 @@ define linkonce_odr dso_local ptr @"?s@V@@SAPEBDHZZ"(i32 %a0, ...) comdat {
 L0:
   %v19 = alloca i32, align 4
   store i32 %a0, ptr %v19, align 4
-  ret ptr @.str.23
+  ret ptr @.str.9
 }
 
 $"?s@V@@SAPEBDHZZ" = comdat any
@@ -215,7 +215,7 @@ define linkonce_odr dso_local ptr @"?fr@@YAPEBDAEAUV@@@Z"(ptr %a0) comdat {
 L0:
   %v21 = alloca ptr, align 8
   store ptr %a0, ptr %v21, align 8
-  ret ptr @.str.24
+  ret ptr @.str.10
 }
 
 $"?fr@@YAPEBDAEAUV@@@Z" = comdat any
@@ -224,7 +224,7 @@ define linkonce_odr dso_local ptr @"?a@?$TV@H@@QECAPEBDXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.25
+  ret ptr @.str.11
 }
 
 $"?a@?$TV@H@@QECAPEBDXZ" = comdat any
@@ -235,7 +235,7 @@ L0:
   %v28 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v28, align 4
-  ret ptr @.str.26
+  ret ptr @.str.12
 }
 
 $"?c@?$TV@H@@QEAAPEBDHZZ" = comdat any
@@ -244,7 +244,7 @@ define linkonce_odr dso_local ptr @"??$of@UW@v1@N@@@v1@N@@YAPEBDUW@01@@Z"(i8 %a0
 L0:
   %v41 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v41, align 1
-  ret ptr @.str.27
+  ret ptr @.str.13
 }
 
 $"??$of@UW@v1@N@@@v1@N@@YAPEBDUW@01@@Z" = comdat any
@@ -284,7 +284,7 @@ define linkonce_odr dso_local ptr @"?m@S@?1??f1@@YAPEBDXZ@QEAAPEBDXZ"(ptr %this)
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  ret ptr @.str.28
+  ret ptr @.str.14
 }
 
 $"?m@S@?1??f1@@YAPEBDXZ@QEAAPEBDXZ" = comdat any
@@ -311,39 +311,11 @@ $"?m@S@?1??f1@@YAPEBDXZ@QEAAPEBDXZ" = comdat any
 
 @.str.10 = private unnamed_addr constant [28 x i8] c"const char *__cdecl fr(V &)\00", align 1
 
-@.str.11 = private unnamed_addr constant [28 x i8] c"const char *__cdecl f2(...)\00", align 1
+@.str.11 = private unnamed_addr constant [56 x i8] c"const char *__cdecl TV<int>::a(void) volatile [T = int]\00", align 1
 
-@.str.12 = private unnamed_addr constant [56 x i8] c"const char *__cdecl TV<int>::a(void) volatile [T = int]\00", align 1
+@.str.12 = private unnamed_addr constant [51 x i8] c"const char *__cdecl TV<int>::c(int, ...) [T = int]\00", align 1
 
-@.str.13 = private unnamed_addr constant [51 x i8] c"const char *__cdecl TV<int>::c(int, ...) [T = int]\00", align 1
+@.str.13 = private unnamed_addr constant [32 x i8] c"const char *N::of(T) [T = N::W]\00", align 1
 
-@.str.14 = private unnamed_addr constant [28 x i8] c"const char *__cdecl sp(int)\00", align 1
-
-@.str.15 = private unnamed_addr constant [39 x i8] c"const char *__cdecl N::versioned(void)\00", align 1
-
-@.str.16 = private unnamed_addr constant [32 x i8] c"const char *N::of(T) [T = N::W]\00", align 1
-
-@.str.17 = private unnamed_addr constant [37 x i8] c"const char *__cdecl f1()::S::m(void)\00", align 1
-
-@.str.18 = private unnamed_addr constant [93 x i8] c"auto __cdecl l1(int)::(anonymous class)::operator()(auto, const char *) const [x:auto = int]\00", align 1
-
-@.str.19 = private unnamed_addr constant [88 x i8] c"auto __cdecl l2()::(anonymous class)::operator()()::(anonymous class)::operator()(char)\00", align 1
-
-@.str.20 = private unnamed_addr constant [40 x i8] c"const char *__cdecl V::a(void) volatile\00", align 1
-
-@.str.21 = private unnamed_addr constant [34 x i8] c"const char *__cdecl V::b(void) &&\00", align 1
-
-@.str.22 = private unnamed_addr constant [39 x i8] c"const char *__cdecl V::c(void) const &\00", align 1
-
-@.str.23 = private unnamed_addr constant [42 x i8] c"static const char *__cdecl V::s(int, ...)\00", align 1
-
-@.str.24 = private unnamed_addr constant [28 x i8] c"const char *__cdecl fr(V &)\00", align 1
-
-@.str.25 = private unnamed_addr constant [56 x i8] c"const char *__cdecl TV<int>::a(void) volatile [T = int]\00", align 1
-
-@.str.26 = private unnamed_addr constant [51 x i8] c"const char *__cdecl TV<int>::c(int, ...) [T = int]\00", align 1
-
-@.str.27 = private unnamed_addr constant [32 x i8] c"const char *N::of(T) [T = N::W]\00", align 1
-
-@.str.28 = private unnamed_addr constant [37 x i8] c"const char *__cdecl f1()::S::m(void)\00", align 1
+@.str.14 = private unnamed_addr constant [37 x i8] c"const char *__cdecl f1()::S::m(void)\00", align 1
 

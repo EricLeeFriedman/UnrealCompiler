@@ -536,6 +536,14 @@ static bool names_fixed_types(Sema* s, u32 first, u32 end, u32 skip, bool* place
         }
         if (tok == skip || p->toks.data[tok].kind != Tok::Identifier || kw_at(s, tok) != Kw::none) continue;
         const u32 decl = p->tok_ref.data[tok];
+        // (A member of a specialization, "X<A>::type", is as fixed as the arguments, which are read here too.)
+        u32 whole = tok;
+        while (whole >= first + 2 && tok_is(s, whole - 1, Tok::ColonColon) && p->toks.data[whole - 2].kind == Tok::Identifier) whole -= 2;
+        const bool of_specialization = whole >= first + 2 && tok_is(s, whole - 1, Tok::ColonColon) && tok_is(s, whole - 2, Tok::Greater);
+        if (of_specialization && open == 0) {
+            const DeclKind kind = p->decls.data[decl].kind;
+            if (decl == 0 || kind == DeclKind::Typedef || kind == DeclKind::Class || (kind == DeclKind::ClassTemplate && tok_is(s, tok + 1, Tok::Less))) continue;
+        }
         if (decl == 0) return false;
         const Decl& d = p->decls.data[decl];
         switch (d.kind) {
@@ -648,6 +656,17 @@ bool surely_independent(Sema* s, u32 node, u32 depth) {
             const Decl& d = p->decls.data[n.ref];
             if (d.kind == DeclKind::Enumerator || d.kind == DeclKind::Function || d.kind == DeclKind::Var) {
                 if (!decl_is_dependent(s, n.ref) || member_of_a_fixed_specialization(s, n.tok, depth)) return true;
+            }
+            if (d.kind == DeclKind::FunctionTemplate) {
+                // ("f<A>" of arguments that depend on nothing, or "f" given such: no member of a template.)
+                for (u32 sc = d.scope; sc > 1; sc = p->scopes.data[sc].parent) {
+                    if (sc != d.scope && (p->scopes.data[sc].flags & kScopeTemplated)) return false;
+                    if (p->scopes.data[sc].kind == ScopeKind::Class) return false;
+                }
+                if (!tok_is(s, n.tok + 1, Tok::Less)) return true;
+                const u32 after = skip_template_args(s, n.tok + 1);
+                bool placeholder = false;
+                return after != 0 && names_fixed_types(s, n.tok + 2, after - 1, 0, &placeholder, depth) && !placeholder;
             }
             // (A data member named by itself is of the type it is declared with.)
             if (d.kind == DeclKind::Field) return !decl_is_dependent(s, n.ref) || member_of_a_fixed_type(s, n.ref, depth);
@@ -1204,6 +1223,13 @@ static bool parameters_tell(Sema* s, u32 tmpl) {
     return false;
 }
 
+// Whether `member`, found in class `cls` by its name in the declaration of function `of`, is that class's own name in itself.
+static bool names_own_constructor(Sema* s, u32 member, u32 cls, u32 of) {
+    const Decl& d = s->p->decls.data[member];
+    const DeclKind in = of != 0 ? s->p->decls.data[of].kind : DeclKind::None;
+    return (in == DeclKind::Function || in == DeclKind::FunctionTemplate) && d.kind == DeclKind::Class && (d.flags & kDeclHidden) && d.target != 0 && tag_key(s, d.target) == tag_key(s, cls);
+}
+
 Named read_name(Reader* r, bool* single_param) {
     Sema* s = r->s;
     u32 first = r->pos;
@@ -1385,6 +1411,9 @@ Named read_name(Reader* r, bool* single_param) {
                                 // (A type that is not accessible where it is named: no such member for the name written, as in
                                 // "typename Traits::comparison_category" tried by a template that is not the class's own.)
                                 else if (member_type_hidden(s, r->env.of, found, Entity{cls, cls_inst})) member = named_none(s, Why::Substitution, first);
+                                // ("typename T::X" of a class X itself names its constructor, [class.qual]/2: no type for a function template
+                                // tried with it. Elsewhere clang takes it for the class, with a warning.)
+                                else if (s->deducing != 0 && less == 0 && !tok_is(s, t, Tok::ColonColon) && names_own_constructor(s, found, cls, r->env.of)) member = named_none(s, Why::Substitution, first);
                                 // (Nor one that two bases declare, each another type.)
                                 else if (member.kind == NamedKind::Type && s->incomplete_count == 0 && member_in_unrelated_bases(s, cls, cls_inst, ident)) member = named_none(s, Why::Substitution, first);
                                 break;
@@ -2692,6 +2721,8 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                         // ("noexcept(E)" of a template's parameter E: a type that says which, for deduction.)
                         noexcept_param = s->p->nodes.data[*kept].ref;
                         function_flags |= kTypeNoexceptParam;
+                    } else if (s->deducing != 0 && r->env.inst != 0 && never_constant_node(s, *kept, r->env) == kNeverConstant) {
+                        return type_unresolved(s, Why::Substitution, one.noexcept_tok);  // (no constant, with these arguments)
                     }
                 }
             }

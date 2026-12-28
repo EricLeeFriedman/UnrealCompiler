@@ -617,7 +617,7 @@ L0:
   %t6 = call ptr @"??0Base@@QEAA@XZ"(ptr %v213)
   %t7 = call ptr @"??0Base@@QEAA@XZ"(ptr %v214)
   store i32 1, ptr %v216, align 4
-  store ptr @.str.1, ptr %v217, align 8
+  store ptr @.str.0, ptr %v217, align 8
   store i32 2, ptr %v218, align 4
   store i32 0, ptr %v219, align 4
   %t8 = load i32, ptr %v219, align 4
@@ -664,9 +664,9 @@ L0:
   store i32 %t34, ptr %v219, align 4
   %t35 = load i32, ptr %v219, align 4
   %t36 = mul nsw i32 %t35, 5
-  %t37 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m7, ptr @.str.2)
+  %t37 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m7, ptr @.str.0)
   %t38 = getelementptr inbounds i8, ptr %m7, i64 4
-  %t39 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t38, ptr @.str.3)
+  %t39 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t38, ptr @.str.1)
   store ptr %m7, ptr %m6, align 8
   %t40 = getelementptr inbounds i8, ptr %m6, i64 8
   %t41 = getelementptr inbounds i8, ptr %m7, i64 8
@@ -676,7 +676,7 @@ L0:
   store i32 %t43, ptr %v219, align 4
   %t44 = load i32, ptr %v219, align 4
   %t45 = mul nsw i32 %t44, 5
-  %t46 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m9, ptr @.str.4)
+  %t46 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m9, ptr @.str.0)
   store ptr %m9, ptr %m8, align 8
   %t47 = getelementptr inbounds i8, ptr %m8, i64 8
   %t48 = getelementptr inbounds i8, ptr %m9, i64 4
@@ -689,9 +689,9 @@ L0:
   %t53 = load ptr, ptr %v217, align 8
   %t54 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m11, ptr %t53)
   %t55 = getelementptr inbounds i8, ptr %m11, i64 4
-  %t56 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t55, ptr @.str.5)
+  %t56 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t55, ptr @.str.1)
   %t57 = getelementptr inbounds i8, ptr %m11, i64 8
-  %t58 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t57, ptr @.str.6)
+  %t58 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t57, ptr @.str.2)
   store ptr %m11, ptr %m10, align 8
   %t59 = getelementptr inbounds i8, ptr %m10, i64 8
   %t60 = getelementptr inbounds i8, ptr %m11, i64 12
@@ -840,7 +840,7 @@ L0:
   %t6 = call ptr @"??0Base@@QEAA@XZ"(ptr %v228)
   %t7 = call ptr @"??0Base@@QEAA@XZ"(ptr %v229)
   store i32 1, ptr %v231, align 4
-  store ptr @.str.7, ptr %v232, align 8
+  store ptr @.str.0, ptr %v232, align 8
   store i32 2, ptr %v233, align 4
   store i32 0, ptr %v234, align 4
   %t8 = load i32, ptr %v234, align 4
@@ -900,9 +900,9 @@ L0:
   store i32 %t42, ptr %v234, align 4
   %t43 = load i32, ptr %v234, align 4
   %t44 = mul nsw i32 %t43, 5
-  %t45 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m11, ptr @.str.8)
+  %t45 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m11, ptr @.str.0)
   %t46 = getelementptr inbounds i8, ptr %m11, i64 4
-  %t47 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t46, ptr @.str.9)
+  %t47 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t46, ptr @.str.1)
   store ptr %m11, ptr %m10, align 8
   %t48 = getelementptr inbounds i8, ptr %m10, i64 8
   %t49 = getelementptr inbounds i8, ptr %m11, i64 8
@@ -1059,7 +1059,7 @@ L0:
   %t6 = call ptr @"??0Base@@QEAA@XZ"(ptr %v243)
   %t7 = call ptr @"??0Base@@QEAA@XZ"(ptr %v244)
   store i32 1, ptr %v246, align 4
-  store ptr @.str.10, ptr %v247, align 8
+  store ptr @.str.0, ptr %v247, align 8
   store i32 2, ptr %v248, align 4
   store i32 0, ptr %v249, align 4
   %t8 = load i32, ptr %v249, align 4
@@ -1116,9 +1116,9 @@ L0:
   store i32 %t32, ptr %v249, align 4
   %t33 = load i32, ptr %v249, align 4
   %t34 = mul nsw i32 %t33, 5
-  store ptr @.str.11, ptr %m5, align 8
+  store ptr @.str.0, ptr %m5, align 8
   %t35 = getelementptr inbounds i8, ptr %m5, i64 8
-  store ptr @.str.12, ptr %t35, align 8
+  store ptr @.str.1, ptr %t35, align 8
   store ptr %m5, ptr %m4, align 8
   %t36 = getelementptr inbounds i8, ptr %m4, i64 8
   %t37 = getelementptr inbounds i8, ptr %m5, i64 16
@@ -1128,9 +1128,9 @@ L0:
   store i32 %t39, ptr %v249, align 4
   %t40 = load i32, ptr %v249, align 4
   %t41 = mul nsw i32 %t40, 5
-  %t42 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m7, ptr @.str.13)
+  %t42 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %m7, ptr @.str.0)
   %t43 = getelementptr inbounds i8, ptr %m7, i64 4
-  %t44 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t43, ptr @.str.14)
+  %t44 = call ptr @"??0Str@@QEAA@PEBD@Z"(ptr %t43, ptr @.str.1)
   store ptr %m7, ptr %m6, align 8
   %t45 = getelementptr inbounds i8, ptr %m6, i64 8
   %t46 = getelementptr inbounds i8, ptr %m7, i64 8
@@ -1301,7 +1301,7 @@ L0:
   %t6 = call ptr @"??0Base@@QEAA@XZ"(ptr %v258)
   %t7 = call ptr @"??0Base@@QEAA@XZ"(ptr %v259)
   store i32 1, ptr %v261, align 4
-  store ptr @.str.15, ptr %v262, align 8
+  store ptr @.str.0, ptr %v262, align 8
   store i32 2, ptr %v263, align 4
   store i32 0, ptr %v264, align 4
   %t8 = load i32, ptr %v264, align 4
@@ -1528,7 +1528,7 @@ L0:
   %t6 = call ptr @"??0Base@@QEAA@XZ"(ptr %v273)
   %t7 = call ptr @"??0Base@@QEAA@XZ"(ptr %v274)
   store i32 1, ptr %v276, align 4
-  store ptr @.str.16, ptr %v277, align 8
+  store ptr @.str.0, ptr %v277, align 8
   store i32 2, ptr %v278, align 4
   store i32 0, ptr %v279, align 4
   %t8 = load i32, ptr %v279, align 4
@@ -1838,37 +1838,9 @@ $"??0C1@@QEAA@V?$initializer_list@J@std@@@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"a\00", align 1
 
-@.str.1 = private unnamed_addr constant [2 x i8] c"a\00", align 1
+@.str.1 = private unnamed_addr constant [2 x i8] c"b\00", align 1
 
-@.str.2 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.3 = private unnamed_addr constant [2 x i8] c"b\00", align 1
-
-@.str.4 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.5 = private unnamed_addr constant [2 x i8] c"b\00", align 1
-
-@.str.6 = private unnamed_addr constant [4 x i8] c"ccc\00", align 1
-
-@.str.7 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.8 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.9 = private unnamed_addr constant [2 x i8] c"b\00", align 1
-
-@.str.10 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.11 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.12 = private unnamed_addr constant [2 x i8] c"b\00", align 1
-
-@.str.13 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.14 = private unnamed_addr constant [2 x i8] c"b\00", align 1
-
-@.str.15 = private unnamed_addr constant [2 x i8] c"a\00", align 1
-
-@.str.16 = private unnamed_addr constant [2 x i8] c"a\00", align 1
+@.str.2 = private unnamed_addr constant [4 x i8] c"ccc\00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

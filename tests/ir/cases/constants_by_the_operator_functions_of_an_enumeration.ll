@@ -293,10 +293,9 @@ L0:
 define internal i32 @"?t4@n1@@YAHXZ"() {
 L0:
   %v131 = alloca [4 x i8], align 4
-  %t0 = call i32 @"??Hn1@@YA?AU?$W@W4E@n1@@@0@W4E@0@0@Z"(i32 5, i32 5)
-  store i32 %t0, ptr %v131, align 4
-  %t1 = call i32 @"??B?$W@W4E@n1@@@n1@@QEBA?AW4E@1@XZ"(ptr %v131)
-  ret i32 %t1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v131, ptr align 4 @.const.0, i64 4, i1 false)
+  %t0 = call i32 @"??B?$W@W4E@n1@@@n1@@QEBA?AW4E@1@XZ"(ptr %v131)
+  ret i32 %t0
 }
 
 define internal i32 @"?t5@n1@@YAHXZ"() {
@@ -414,25 +413,6 @@ L0:
 
 $"?f@?$I@$0?5@n1@@SAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??Hn1@@YA?AU?$W@W4E@n1@@@0@W4E@0@0@Z"(i32 %a0, i32 %a1) comdat {
-L0:
-  %m0 = alloca [4 x i8], align 4
-  %v106 = alloca i32, align 4
-  %v107 = alloca i32, align 4
-  store i32 %a0, ptr %v106, align 4
-  store i32 %a1, ptr %v107, align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
-  %t0 = load i32, ptr %v106, align 4
-  %t1 = mul nsw i32 %t0, 10
-  %t2 = load i32, ptr %v107, align 4
-  %t3 = add nsw i32 %t1, %t2
-  store i32 %t3, ptr %m0, align 4
-  %t4 = load i32, ptr %m0, align 4
-  ret i32 %t4
-}
-
-$"??Hn1@@YA?AU?$W@W4E@n1@@@0@W4E@0@0@Z" = comdat any
-
 define linkonce_odr dso_local i32 @"??B?$W@W4E@n1@@@n1@@QEBA?AW4E@1@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -444,5 +424,7 @@ L0:
 
 $"??B?$W@W4E@n1@@@n1@@QEBA?AW4E@1@XZ" = comdat any
 
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+@.const.0 = private unnamed_addr constant [4 x i8] c"7\00\00\00", align 4
+
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

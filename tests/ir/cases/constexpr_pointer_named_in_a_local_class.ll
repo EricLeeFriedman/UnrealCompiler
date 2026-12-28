@@ -10,13 +10,13 @@ L0:
   %t0 = call i32 @"??$hh@Uj@?1??ff@@YAHXZ@@@YAHXZ"()
   %t1 = load ptr, ptr %v29, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 8, i1 false)
-  store ptr @.str.1, ptr %m0, align 8
+  store ptr @.str.0, ptr %m0, align 8
   %t2 = load ptr, ptr %m0, align 8
   %t3 = icmp eq ptr %t1, %t2
   %t4 = zext i1 %t3 to i32
   %t5 = add nsw i32 %t0, %t4
   call void @llvm.memset.p0.i64(ptr align 8 %m1, i8 0, i64 8, i1 false)
-  store ptr @.str.2, ptr %m1, align 8
+  store ptr @.str.0, ptr %m1, align 8
   %t6 = call ptr @"?mm@j@?1??ff@@YAHXZ@QEAAPEBDXZ"(ptr %m1)
   %t7 = sext i32 0 to i64
   %t8 = getelementptr inbounds i8, ptr %t6, i64 %t7
@@ -45,7 +45,7 @@ define linkonce_odr dso_local i32 @"??$hh@Uj@?1??ff@@YAHXZ@@@YAHXZ"() comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
   %v20 = alloca [8 x i8], align 8
-  store ptr @.str.3, ptr %v20, align 8
+  store ptr @.str.0, ptr %v20, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v20, i64 8, i1 false)
   %t0 = load i64, ptr %m0, align 8
   %t1 = call i32 @"??$len@Uj@?1??ff@@YAHXZ@@@YAHUj@?1??ff@@YAHXZ@@Z"(i64 %t0)
@@ -59,7 +59,7 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = sext i32 1 to i64
-  %t1 = getelementptr inbounds i8, ptr @.str.4, i64 %t0
+  %t1 = getelementptr inbounds i8, ptr @.str.0, i64 %t0
   ret ptr %t1
 }
 
@@ -69,11 +69,11 @@ define linkonce_odr dso_local i32 @"??$f@$00@@YAHXZ"() comdat {
 L0:
   %m0 = alloca [8 x i8], align 8
   %v24 = alloca ptr, align 8
-  store ptr @.str.5, ptr %v24, align 8
+  store ptr @.str.1, ptr %v24, align 8
   %t0 = call i32 @"??$hh@Uj@?1???$f@$00@@YAHXZ@@@YAHXZ"()
   %t1 = load ptr, ptr %v24, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 8, i1 false)
-  store ptr @.str.6, ptr %m0, align 8
+  store ptr @.str.1, ptr %m0, align 8
   %t2 = load ptr, ptr %m0, align 8
   %t3 = icmp eq ptr %t1, %t2
   %t4 = zext i1 %t3 to i32
@@ -87,10 +87,10 @@ define linkonce_odr dso_local i32 @"??$f2@$00@@YAHXZ"() comdat {
 L0:
   %m0 = alloca [16 x i8], align 8
   %v37 = alloca ptr, align 8
-  store ptr @.str.7, ptr %v37, align 8
+  store ptr @.str.2, ptr %v37, align 8
   %t0 = call i32 @"??$hh@Uj@?1???$f2@$00@@YAHXZ@@@YAHXZ"()
   call void @llvm.memset.p0.i64(ptr align 8 %m0, i8 0, i64 16, i1 false)
-  store ptr @.str.7, ptr %m0, align 8
+  store ptr @.str.2, ptr %m0, align 8
   %t1 = getelementptr inbounds i8, ptr %m0, i64 8
   store ptr @"?dd@?1???$f2@$00@@YAHXZ@4QBDB", ptr %t1, align 8
   %t2 = getelementptr inbounds i8, ptr %m0, i64 8
@@ -177,7 +177,7 @@ define linkonce_odr dso_local i32 @"??$hh@Uj@?1???$f@$00@@YAHXZ@@@YAHXZ"() comda
 L0:
   %m0 = alloca [8 x i8], align 8
   %v20 = alloca [8 x i8], align 8
-  store ptr @.str.9, ptr %v20, align 8
+  store ptr @.str.1, ptr %v20, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v20, i64 8, i1 false)
   %t0 = load i64, ptr %m0, align 8
   %t1 = call i32 @"??$len@Uj@?1???$f@$00@@YAHXZ@@@YAHUj@?1???$f@$00@@YAHXZ@@Z"(i64 %t0)
@@ -190,7 +190,7 @@ define linkonce_odr dso_local i32 @"??$hh@Uj@?1???$f2@$00@@YAHXZ@@@YAHXZ"() comd
 L0:
   %m0 = alloca [16 x i8], align 8
   %v20 = alloca [16 x i8], align 8
-  store ptr @.str.7, ptr %v20, align 8
+  store ptr @.str.2, ptr %v20, align 8
   %t0 = getelementptr inbounds i8, ptr %v20, i64 8
   store ptr @"static.38.2", ptr %t0, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 %v20, i64 16, i1 false)
@@ -277,23 +277,11 @@ $"??$len@Uj@?1???$f2@$00@@YAHXZ@@@YAHUj@?1???$f2@$00@@YAHXZ@@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [3 x i8] c"ff\00", align 1
 
-@.str.1 = private unnamed_addr constant [3 x i8] c"ff\00", align 1
+@.str.1 = private unnamed_addr constant [2 x i8] c"f\00", align 1
 
-@.str.2 = private unnamed_addr constant [3 x i8] c"ff\00", align 1
+@.str.2 = private unnamed_addr constant [6 x i8] c"hello\00", align 1
 
-@.str.3 = private unnamed_addr constant [3 x i8] c"ff\00", align 1
-
-@.str.4 = private unnamed_addr constant [3 x i8] c"ff\00", align 1
-
-@.str.5 = private unnamed_addr constant [2 x i8] c"f\00", align 1
-
-@.str.6 = private unnamed_addr constant [2 x i8] c"f\00", align 1
-
-@.str.7 = private unnamed_addr constant [6 x i8] c"hello\00", align 1
-
-@.str.8 = private unnamed_addr constant [6 x i8] c"world\00", align 1
-
-@.str.9 = private unnamed_addr constant [2 x i8] c"f\00", align 1
+@.str.3 = private unnamed_addr constant [6 x i8] c"world\00", align 1
 
 $"?dd@?1???$f2@$00@@YAHXZ@4QBDB" = comdat any
 

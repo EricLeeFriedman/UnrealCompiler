@@ -30,12 +30,12 @@ L0:
 define dso_local i32 @"?a6@@YAHXZ"() {
 L0:
   %v41 = alloca [3 x i8], align 1
-  %t0 = call ptr @"??0?$TCharArray@$02@@QEAA@AEAY02$$CBD@Z"(ptr %v41, ptr @.str.0)
-  %t1 = sext i32 1 to i64
-  %t2 = getelementptr inbounds i8, ptr %v41, i64 %t1
-  %t3 = load i8, ptr %t2, align 1
-  %t4 = sext i8 %t3 to i32
-  ret i32 %t4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v41, ptr align 1 @.const.1, i64 3, i1 false)
+  %t0 = sext i32 1 to i64
+  %t1 = getelementptr inbounds i8, ptr %v41, i64 %t0
+  %t2 = load i8, ptr %t1, align 1
+  %t3 = sext i8 %t2 to i32
+  ret i32 %t3
 }
 
 define dso_local i32 @"?a7@@YAHXZ"() {
@@ -70,44 +70,6 @@ L0:
   ret i32 %t18
 }
 
-define linkonce_odr dso_local ptr @"??0?$TCharArray@$02@@QEAA@AEAY02$$CBD@Z"(ptr %this, ptr %a0) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v17 = alloca ptr, align 8
-  %v20 = alloca i64, align 8
-  store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v17, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = sext i32 0 to i64
-  store i64 %t2, ptr %v20, align 8
-  br label %L1
-L1:
-  %t3 = load i64, ptr %v20, align 8
-  %t4 = icmp ne i64 %t3, 3
-  br i1 %t4, label %L2, label %L4
-L2:
-  %t5 = load ptr, ptr %v17, align 8
-  %t6 = load i64, ptr %v20, align 8
-  %t7 = getelementptr inbounds i8, ptr %t5, i64 %t6
-  %t8 = load i8, ptr %t7, align 1
-  %t9 = load ptr, ptr %this.addr, align 8
-  %t10 = load i64, ptr %v20, align 8
-  %t11 = getelementptr inbounds i8, ptr %t9, i64 %t10
-  store i8 %t8, ptr %t11, align 1
-  br label %L3
-L3:
-  %t12 = load i64, ptr %v20, align 8
-  %t13 = add i64 %t12, 1
-  store i64 %t13, ptr %v20, align 8
-  br label %L1
-L4:
-  %t14 = load ptr, ptr %this.addr, align 8
-  ret ptr %t14
-}
-
-$"??0?$TCharArray@$02@@QEAA@AEAY02$$CBD@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??0FName@@QEAA@PEBD@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -140,13 +102,15 @@ L3:
 
 $"??0FName@@QEAA@PEBD@Z" = comdat any
 
-@.str.0 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
-
 $"??$Trimmed@$2U?$TCharArray@$06@@3D0CG@@0EB@@0DK@@0DK@@0EC@@0GD@@0A@@@@@@3U?$TCharArray@$02@@B" = comdat any
 
 @"??$Trimmed@$2U?$TCharArray@$06@@3D0CG@@0EB@@0DK@@0DK@@0EC@@0GD@@0A@@@@@@3U?$TCharArray@$02@@B" = linkonce_odr dso_local constant [3 x i8] c"Bc\00", comdat, align 1
 
+@.const.1 = private unnamed_addr constant [3 x i8] c"ab\00", align 1
+
 $"??$Trimmed@$2U?$TCharArray@$0BK@@@3D0CG@@0EB@@0FA@@0GM@@0GB@@0HJ@@0GF@@0HC@@0FD@@0HE@@0GB@@0HE@@0GF@@0DK@@0DK@@0EP@@0GO@@0FA@@0GB@@0HH@@0GO@@0EE@@0GJ@@0GF@@0GE@@0A@@@@@@3U?$TCharArray@$0L@@@B" = comdat any
 
 @"??$Trimmed@$2U?$TCharArray@$0BK@@@3D0CG@@0EB@@0FA@@0GM@@0GB@@0HJ@@0GF@@0HC@@0FD@@0HE@@0GB@@0HE@@0GF@@0DK@@0DK@@0EP@@0GO@@0FA@@0GB@@0HH@@0GO@@0EE@@0GJ@@0GF@@0GE@@0A@@@@@@3U?$TCharArray@$0L@@@B" = linkonce_odr dso_local constant [11 x i8] c"OnPawnDied\00", comdat, align 1
+
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

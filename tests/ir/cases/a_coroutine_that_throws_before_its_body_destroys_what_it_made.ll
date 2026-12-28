@@ -204,7 +204,7 @@ L8:
 L7:
   call void @"?await_resume@S@promise_type@U@@QEAAXXZ"(ptr %m4)
   %t6 = call ptr @"??0G@@QEAA@H@Z"(ptr %v113, i32 3)
-  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.1)
+  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.0)
   call void @"?return_void@promise_type@U@@QEAAXXZ"(ptr %m1)
   call void @"??1G@@QEAA@XZ"(ptr %v113)
   br label %L1
@@ -277,7 +277,7 @@ L16:
           to label %L17 unwind label %L5
 L17:
   store i8 %t4, ptr %m2, align 1
-  %t5 = invoke i32 (ptr, ...) @"printf"(ptr @.str.2)
+  %t5 = invoke i32 (ptr, ...) @"printf"(ptr @.str.1)
           to label %L18 unwind label %L5
 L18:
   br label %L6
@@ -286,10 +286,10 @@ L5:
 L7:
   %cp7 = catchpad within %cs5 [ptr @"??_R0H@8", i32 0, ptr %v115]
   %t6 = load i32, ptr %v115, align 4
-  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t6) [ "funclet"(token %cp7) ]
+  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t6) [ "funclet"(token %cp7) ]
   catchret from %cp7 to label %L6
 L6:
-  %t8 = call i32 (ptr, ...) @"printf"(ptr @.str.4)
+  %t8 = call i32 (ptr, ...) @"printf"(ptr @.str.3)
   br label %L3
 L3:
   %t9 = load i32, ptr @"?bad@@3HA", align 4
@@ -314,7 +314,7 @@ L20:
           to label %L21 unwind label %L12
 L21:
   store i8 %t15, ptr %m5, align 1
-  %t16 = invoke i32 (ptr, ...) @"printf"(ptr @.str.5)
+  %t16 = invoke i32 (ptr, ...) @"printf"(ptr @.str.1)
           to label %L22 unwind label %L12
 L22:
   br label %L13
@@ -323,10 +323,10 @@ L12:
 L14:
   %cp14 = catchpad within %cs12 [ptr @"??_R0H@8", i32 0, ptr %v116]
   %t17 = load i32, ptr %v116, align 4
-  %t18 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 %t17) [ "funclet"(token %cp14) ]
+  %t18 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t17) [ "funclet"(token %cp14) ]
   catchret from %cp14 to label %L13
 L13:
-  %t19 = call i32 (ptr, ...) @"printf"(ptr @.str.7)
+  %t19 = call i32 (ptr, ...) @"printf"(ptr @.str.3)
   br label %L10
 L10:
   %t20 = load i32, ptr @"?bad@@3HA", align 4
@@ -341,7 +341,7 @@ define linkonce_odr dso_local ptr @"??2promise_type@T@@SAPEAX_K@Z"(i64 %a0) comd
 L0:
   %v79 = alloca i64, align 8
   store i64 %a0, ptr %v79, align 8
-  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.8)
+  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.4)
   %t1 = load i64, ptr %v79, align 8
   %t2 = call ptr @"malloc"(i64 %t1)
   ret ptr %t2
@@ -465,7 +465,7 @@ define linkonce_odr dso_local void @"??1promise_type@T@@QEAA@XZ"(ptr %this) comd
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.9)
+  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.5)
   br label %L1
 L1:
   %t1 = load ptr, ptr %this.addr, align 8
@@ -480,7 +480,7 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = call i32 (ptr, ...) @"printf"(ptr @.str.10, i32 %t1)
+  %t2 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 %t1)
   br label %L1
 L1:
   %t3 = load ptr, ptr %this.addr, align 8
@@ -495,7 +495,7 @@ L0:
   %v82 = alloca i64, align 8
   store ptr %a0, ptr %v81, align 8
   store i64 %a1, ptr %v82, align 8
-  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.11)
+  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.7)
   %t1 = load ptr, ptr %v81, align 8
   call void @"free"(ptr %t1)
   ret void
@@ -591,7 +591,7 @@ define linkonce_odr dso_local void @"??1promise_type@U@@QEAA@XZ"(ptr %this) comd
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.12)
+  %t0 = call i32 (ptr, ...) @"printf"(ptr @.str.5)
   br label %L1
 L1:
   %t1 = load ptr, ptr %this.addr, align 8
@@ -630,29 +630,19 @@ declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
 @.str.0 = private unnamed_addr constant [6 x i8] c"body \00", align 1
 
-@.str.1 = private unnamed_addr constant [6 x i8] c"body \00", align 1
+@.str.1 = private unnamed_addr constant [4 x i8] c"ok \00", align 1
 
-@.str.2 = private unnamed_addr constant [4 x i8] c"ok \00", align 1
+@.str.2 = private unnamed_addr constant [10 x i8] c"caught%d \00", align 1
 
-@.str.3 = private unnamed_addr constant [10 x i8] c"caught%d \00", align 1
+@.str.3 = private unnamed_addr constant [2 x i8] c"\0A\00", align 1
 
-@.str.4 = private unnamed_addr constant [2 x i8] c"\0A\00", align 1
+@.str.4 = private unnamed_addr constant [5 x i8] c"new \00", align 1
 
-@.str.5 = private unnamed_addr constant [4 x i8] c"ok \00", align 1
+@.str.5 = private unnamed_addr constant [4 x i8] c"~P \00", align 1
 
-@.str.6 = private unnamed_addr constant [10 x i8] c"caught%d \00", align 1
+@.str.6 = private unnamed_addr constant [6 x i8] c"~G%d \00", align 1
 
-@.str.7 = private unnamed_addr constant [2 x i8] c"\0A\00", align 1
-
-@.str.8 = private unnamed_addr constant [5 x i8] c"new \00", align 1
-
-@.str.9 = private unnamed_addr constant [4 x i8] c"~P \00", align 1
-
-@.str.10 = private unnamed_addr constant [6 x i8] c"~G%d \00", align 1
-
-@.str.11 = private unnamed_addr constant [8 x i8] c"delete \00", align 1
-
-@.str.12 = private unnamed_addr constant [4 x i8] c"~P \00", align 1
+@.str.7 = private unnamed_addr constant [8 x i8] c"delete \00", align 1
 
 @__ImageBase = external dso_local constant i8
 

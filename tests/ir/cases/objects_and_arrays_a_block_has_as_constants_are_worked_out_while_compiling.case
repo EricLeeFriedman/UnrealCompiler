@@ -1,0 +1,21 @@
+// A constexpr variable of a block has the value worked out while compiling: what makes it finds is_constant_evaluated() true, be it an
+// object, an array, an aggregate, a pointer, in a lambda, a template, a loop or an "if". It is still an object of its own, though not ended in the program.
+extern "C" int printf(const char*, ...);
+constexpr bool ce() { return __builtin_is_constant_evaluated(); }
+struct P { int a; bool c; constexpr P() : a(ce() ? 3 : 4), c(ce()) {} constexpr P(int x) : a(ce() ? x : -x), c(ce()) {} };
+constexpr P make(int k) { return P(k); }
+struct Agg { int x, y; P p; float f; };
+struct D { int v; constexpr D(int k) : v(ce() ? k : 0) {} ~D() = default; };
+struct Dt { int v; constexpr Dt(int k) : v(ce() ? k : 0) {} constexpr ~Dt() {} };
+constexpr int f(int k) { return ce() ? k * 2 : k; }
+template <class T> int tm(T t) { constexpr T k(7); constexpr T a[2] = {T(1), 2}; static constexpr T z(9); const T c(5); return k.v * 100 + a[1].v * 10 + z.v + c.v * 1000; }
+enum class E { a = 1, b = 2 };
+int run() {
+  constexpr P p; constexpr P q = make(5); constexpr P r{6}; const P s(7); P t(8); constexpr int a[3] = {f(1), f(2)}; const int b[2] = {f(3), 1}; constexpr Agg g = {f(4), 5, 6, 1.5f}; constexpr Agg h{.x = f(1), .p = make(2)};
+  constexpr const P* pp = nullptr; constexpr const char* str = ce() ? "yes" : "no"; const char* const st2 = ce() ? "yes" : "no"; constexpr E e = ce() ? E::a : E::b; constexpr P two[2] = {P(1), P()};
+  static constexpr P sp(4); static const P sq(5); constexpr Dt dt(6); constexpr const P& ref = sp; constexpr float fl[2] = {ce() ? 1.f : 2.f}; constexpr bool bb = ce(); const P& tmp = P(3); constexpr int m[2][2] = {{f(1), 2}, {f(3)}};
+  auto l = [](int k) { constexpr P in(11); return in.a + k; };
+  printf("%d%d %d%d %d%d %d%d %d%d ", p.a, p.c, q.a, q.c, r.a, r.c, s.a, s.c, t.a, t.c); printf("%d %d %d %d %d %d %d ", a[0], a[1], a[2], b[0], g.x, g.p.a, h.x); printf("%d %d %s %s %d %d %d ", h.p.a, pp == nullptr, str, st2, (int)e, two[0].a, two[1].a);
+  printf("%d %d %d %d %f %d %d %d %d %d ", sp.a, sq.a, dt.v, ref.a, fl[0], bb, tmp.a, m[1][0], l(1), tm(D(1)));
+  for (int i = 0; i < 2; ++i) { constexpr P z(sizeof(i)); printf("%d ", z.a); }
+  return 0; }

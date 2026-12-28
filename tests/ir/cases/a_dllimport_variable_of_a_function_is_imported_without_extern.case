@@ -1,0 +1,22 @@
+#define ENGINE_API __declspec(dllimport)
+struct FPoint { int x; int y; };
+struct FOwner { FOwner(); ~FOwner(); int n; };
+int Limit() {
+  ENGINE_API int GLimit, GStep;
+  GStep += 2;
+  return GLimit * GStep;
+}
+int PointX() {
+  ENGINE_API FPoint GPoint;
+  auto y = [] { return GPoint.y; };
+  return GPoint.x * 10 + y();
+}
+int Owner() {
+  ENGINE_API FOwner GOwner;
+  return GOwner.n;
+}
+template <class T> int Of(T t) {
+  ENGINE_API T GOf;
+  return GOf + t;
+}
+int run() { return Limit() + PointX() * 100 + Owner() * 10000 + Of(1); }

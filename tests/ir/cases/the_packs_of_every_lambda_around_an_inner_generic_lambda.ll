@@ -17,31 +17,31 @@ L0:
   %t0 = call i32 @"?run0@n0@@YAHXZ"()
   %t1 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t0)
   %t2 = call i32 @"?run1@n1@@YAHXZ"()
-  %t3 = call i32 (ptr, ...) @"printf"(ptr @.str.1, i32 %t2)
+  %t3 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t2)
   %t4 = call i32 @"?run2@n2@@YAHXZ"()
-  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t4)
+  %t5 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t4)
   %t6 = call i32 @"?run3@n3@@YAHXZ"()
-  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t6)
+  %t7 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t6)
   %t8 = call i32 @"?run4@n4@@YAHXZ"()
-  %t9 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t8)
+  %t9 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t8)
   %t10 = call i32 @"?run5@n5@@YAHXZ"()
-  %t11 = call i32 (ptr, ...) @"printf"(ptr @.str.5, i32 %t10)
+  %t11 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t10)
   %t12 = call i32 @"?run6@n6@@YAHXZ"()
-  %t13 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 %t12)
+  %t13 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t12)
   %t14 = call i32 @"?run7@n7@@YAHXZ"()
-  %t15 = call i32 (ptr, ...) @"printf"(ptr @.str.7, i32 %t14)
+  %t15 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t14)
   %t16 = call i32 @"?run8@n8@@YAHXZ"()
-  %t17 = call i32 (ptr, ...) @"printf"(ptr @.str.8, i32 %t16)
+  %t17 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t16)
   %t18 = call i32 @"?run9@n9@@YAHXZ"()
-  %t19 = call i32 (ptr, ...) @"printf"(ptr @.str.9, i32 %t18)
+  %t19 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t18)
   %t20 = call i32 @"?run10@n10@@YAHXZ"()
-  %t21 = call i32 (ptr, ...) @"printf"(ptr @.str.10, i32 %t20)
+  %t21 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t20)
   %t22 = call i32 @"?run11@n11@@YAHXZ"()
-  %t23 = call i32 (ptr, ...) @"printf"(ptr @.str.11, i32 %t22)
+  %t23 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t22)
   %t24 = call i32 @"?run12@n12@@YAHXZ"()
-  %t25 = call i32 (ptr, ...) @"printf"(ptr @.str.12, i32 %t24)
+  %t25 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t24)
   %t26 = call i32 @"?run13@n13@@YAHXZ"()
-  %t27 = call i32 (ptr, ...) @"printf"(ptr @.str.13, i32 %t26)
+  %t27 = call i32 (ptr, ...) @"printf"(ptr @.str.0, i32 %t26)
   ret i32 0
 }
 
@@ -1506,32 +1506,6 @@ L0:
 }
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.1 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.2 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.3 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.4 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.5 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.6 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.7 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.8 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.9 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.10 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.11 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.12 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
-
-@.str.13 = private unnamed_addr constant [4 x i8] c"%d\0A\00", align 1
 
 @"static.116.0" = internal global i32 0, align 4
 

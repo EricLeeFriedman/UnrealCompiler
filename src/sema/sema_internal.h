@@ -243,6 +243,7 @@ bool function_templates_alike(Sema* s, u32 a, u32 b, u32 argc);
 // `argc` arguments: each deducible from the other, and neither more constrained.
 bool matches_by_pack(Sema* s, u32 decl, u32 first, const TArg* binds, u32 count);
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
+bool function_ends_in_pack(Sema* s, u32 tmpl);
 // Whether the first `argc` parameters of function template `tmpl` name no parameter but its own: none of the class template it is a
 // member of.
 bool names_own_parameters_alone(Sema* s, u32 tmpl, u32 argc);
@@ -508,6 +509,7 @@ struct ConstString {
     u32 function_inst;
     u32 variable;  // or the address of this variable (an array's, in no template's instance), `element` bytes on
     QualType table;  // or the address of the `element`th table of virtual functions of this class (sema_vtables)
+    QualType member;  // of a `function` that is a member: the type of the pointer to it
 };
 UC_ASSERT_PLAIN_DATA(ConstString);
 // A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's

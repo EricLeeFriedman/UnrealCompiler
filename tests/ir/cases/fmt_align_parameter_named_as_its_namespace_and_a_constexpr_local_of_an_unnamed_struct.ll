@@ -128,23 +128,19 @@ L0:
   %v27 = alloca ptr, align 8
   %v34 = alloca [8 x i8], align 4
   store ptr %a0, ptr %v27, align 8
-  %t0 = sub nsw i32 1, 1
-  %t1 = sext i32 %t0 to i64
-  %t2 = mul i64 %t1, 8
-  %t3 = getelementptr inbounds i8, ptr @"?infos@?1???$divisible@$00@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$00@@YA_N0@Z@B", i64 %t2
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v34, ptr align 4 %t3, i64 8, i1 false)
-  %t4 = load i32, ptr %v34, align 4
-  %t5 = load ptr, ptr %v27, align 8
-  %t6 = load i32, ptr %t5, align 4
-  %t7 = mul i32 %t6, %t4
-  store i32 %t7, ptr %t5, align 4
-  %t8 = load ptr, ptr %v27, align 8
-  %t9 = load i32, ptr %t8, align 4
-  %t10 = getelementptr inbounds i8, ptr %v34, i64 4
-  %t11 = load i32, ptr %t10, align 4
-  %t12 = lshr i32 %t9, %t11
-  %t13 = icmp ne i32 %t12, 0
-  ret i1 %t13
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v34, ptr align 4 @.const.1, i64 8, i1 false)
+  %t0 = load i32, ptr %v34, align 4
+  %t1 = load ptr, ptr %v27, align 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = mul i32 %t2, %t0
+  store i32 %t3, ptr %t1, align 4
+  %t4 = load ptr, ptr %v27, align 8
+  %t5 = load i32, ptr %t4, align 4
+  %t6 = getelementptr inbounds i8, ptr %v34, i64 4
+  %t7 = load i32, ptr %t6, align 4
+  %t8 = lshr i32 %t5, %t7
+  %t9 = icmp ne i32 %t8, 0
+  ret i1 %t9
 }
 
 $"??$divisible@$00@@YA_NAEAI@Z" = comdat any
@@ -154,23 +150,19 @@ L0:
   %v27 = alloca ptr, align 8
   %v34 = alloca [8 x i8], align 4
   store ptr %a0, ptr %v27, align 8
-  %t0 = sub nsw i32 2, 1
-  %t1 = sext i32 %t0 to i64
-  %t2 = mul i64 %t1, 8
-  %t3 = getelementptr inbounds i8, ptr @"?infos@?1???$divisible@$01@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$01@@YA_N0@Z@B", i64 %t2
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v34, ptr align 4 %t3, i64 8, i1 false)
-  %t4 = load i32, ptr %v34, align 4
-  %t5 = load ptr, ptr %v27, align 8
-  %t6 = load i32, ptr %t5, align 4
-  %t7 = mul i32 %t6, %t4
-  store i32 %t7, ptr %t5, align 4
-  %t8 = load ptr, ptr %v27, align 8
-  %t9 = load i32, ptr %t8, align 4
-  %t10 = getelementptr inbounds i8, ptr %v34, i64 4
-  %t11 = load i32, ptr %t10, align 4
-  %t12 = lshr i32 %t9, %t11
-  %t13 = icmp ne i32 %t12, 0
-  ret i1 %t13
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v34, ptr align 4 @.const.3, i64 8, i1 false)
+  %t0 = load i32, ptr %v34, align 4
+  %t1 = load ptr, ptr %v27, align 8
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = mul i32 %t2, %t0
+  store i32 %t3, ptr %t1, align 4
+  %t4 = load ptr, ptr %v27, align 8
+  %t5 = load i32, ptr %t4, align 4
+  %t6 = getelementptr inbounds i8, ptr %v34, i64 4
+  %t7 = load i32, ptr %t6, align 4
+  %t8 = lshr i32 %t5, %t7
+  %t9 = icmp ne i32 %t8, 0
+  ret i1 %t9
 }
 
 $"??$divisible@$01@@YA_NAEAI@Z" = comdat any
@@ -183,9 +175,13 @@ $"?infos@?1???$divisible@$00@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisibl
 
 @"?infos@?1???$divisible@$00@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$00@@YA_N0@Z@B" = linkonce_odr dso_local constant [16 x i8] c"\CD\CC\00\00\10\00\00\00)\A4\00\00\08\00\00\00", comdat, align 4
 
+@.const.1 = private unnamed_addr constant [8 x i8] c"\CD\CC\00\00\10\00\00\00", align 4
+
 $"?infos@?1???$divisible@$01@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$01@@YA_N0@Z@B" = comdat any
 
 @"?infos@?1???$divisible@$01@@YA_NAEAI@Z@4QBU<unnamed-type-infos>@?1???$divisible@$01@@YA_N0@Z@B" = linkonce_odr dso_local constant [16 x i8] c"\CD\CC\00\00\10\00\00\00)\A4\00\00\08\00\00\00", comdat, align 4
+
+@.const.3 = private unnamed_addr constant [8 x i8] c")\A4\00\00\08\00\00\00", align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

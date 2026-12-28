@@ -293,7 +293,7 @@ L10:
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v107, ptr align 4 %m3, i64 4, i1 false)
   call void @"??1?$Aw@H@@QEAA@XZ"(ptr %m4)
   %t9 = call i32 @"lambda.0"(ptr %v107)
-  %t10 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t9)
+  %t10 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t9)
   call void @"?return_void@promise_type@T@@QEAAXXZ"(ptr %m1)
   br label %L1
 L1:
@@ -426,7 +426,7 @@ L10:
   br i1 %t10, label %L12, label %L13
 L12:
   %t11 = load i32, ptr %v110, align 4
-  %t12 = call i32 (ptr, ...) @"printf"(ptr @.str.5, i32 %t11)
+  %t12 = call i32 (ptr, ...) @"printf"(ptr @.str.3, i32 %t11)
   br label %L13
 L13:
   call void @"?return_void@promise_type@T@@QEAAXXZ"(ptr %m1)
@@ -615,7 +615,7 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %t0, align 4
-  %t2 = call i32 (ptr, ...) @"printf"(ptr @.str.6, i32 %t1)
+  %t2 = call i32 (ptr, ...) @"printf"(ptr @.str.4, i32 %t1)
   br label %L1
 L1:
   %t3 = load ptr, ptr %this.addr, align 8
@@ -706,11 +706,7 @@ declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
 @.str.3 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
 
-@.str.4 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
-
-@.str.5 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
-
-@.str.6 = private unnamed_addr constant [6 x i8] c"~A%d \00", align 1
+@.str.4 = private unnamed_addr constant [6 x i8] c"~A%d \00", align 1
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

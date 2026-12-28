@@ -621,9 +621,12 @@ u32 parameter_without_default(Sema* s, u32 fn) {
 bool main_is_wrong(Sema* s, u32 fn, const Type& type, const Specifiers& spec) {
     const Decl& d = s->p->decls.data[fn];
     if (d.name == 0 || d.name >= kNameSpecial || (d.flags & kDeclFriend) || d.scope == 0 || d.parent != s->p->global_decl || !str_eq(ident_text(s, d.name), str_lit("main"))) return false;
-    if ((spec.words & (kSpecStatic | kSpecConstexpr | kSpecConsteval)) || has_specifier(s, fn, Kw::inline_)) return true;
+    // (C allows a static one, and only warns of other parameters.)
+    const bool c = s->p->lang_c;
+    if (has_specifier(s, fn, Kw::inline_) || (!c && (spec.words & (kSpecStatic | kSpecConstexpr | kSpecConsteval)))) return true;
     const Type result = canonical_type(s, type.a);
     if (is_unresolved(s, type.a)) return false;
+    if (c) return result.kind != TypeKind::Builtin || result.builtin != Builtin::Int;
     if (result.kind != TypeKind::Builtin || result.builtin != Builtin::Int || type.c > 3) return true;
     if (type.c == 0) return false;
     const QualType first = s->type_lists.data[type.b];
@@ -668,7 +671,7 @@ void check_type_of(Sema* s, u32 decl, const Specifiers& spec) {
         const u32 bare = p->lang_c ? 0 : parameter_without_default(s, decl);
         if (void_parameter_is_wrong(s, decl, c)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VoidParameter);
         if (bare != 0) sema_report(s, p->decls.data[bare].tok, DiagSeverity::Error, DiagCode::DefaultArgumentMissing);
-        if (!p->lang_c && main_is_wrong(s, decl, c, spec)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MainForm);
+        if (main_is_wrong(s, decl, c, spec)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MainForm);
         return;
     }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field) return;

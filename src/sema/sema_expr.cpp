@@ -18300,7 +18300,9 @@ static void check_other_kind(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     constexpr u32 kApart = kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal | kDeclTypedefName;
-    if (p->lang_c || d.name == 0 || d.name >= kNameSpecial || (d.flags & kApart) || d.scope == 0) return;
+    if (d.name == 0 || d.name >= kNameSpecial || (d.flags & kApart) || d.scope == 0) return;
+    // (C's tags are names apart from all others: there only a variable and a function meet.)
+    if (p->lang_c && d.kind != DeclKind::Var && d.kind != DeclKind::Function) return;
     const Scope& home = p->scopes.data[d.scope];
     if ((home.flags & kScopeTemplated) || declarator_is_qualified(s, d)) return;
     if (home.kind == ScopeKind::Class) {
@@ -18311,6 +18313,7 @@ static void check_other_kind(Sema* s, u32 decl) {
     if (home.kind != ScopeKind::Namespace) return;
     for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
         const Decl& o = p->decls.data[before];
+        if (p->lang_c && o.kind != DeclKind::Var && o.kind != DeclKind::Function) continue;
         if (o.scope != d.scope || (o.flags & kApart) || declarator_is_qualified(s, o) || (!is_other_kind(d, o) && !is_other_kind(o, d))) continue;
         // ("decltype(f) f;" declares the function again.)
         if (d.kind == DeclKind::Var && !is_object(s, decl)) return;
@@ -18639,6 +18642,14 @@ static void check_redefinition(Sema* s, u32 decl) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined);
             return;
         }
+    }
+    // (C's enumerator takes an integer: C++ says this of a value that narrows.)
+    if (d.kind == DeclKind::Enumerator && p->lang_c && d.init != 0) {
+        Typer t = {};
+        typer_begin(s, &t, decl);
+        const QualType of = type_expr(&t, d.init, 0).type;
+        const Type value = of != 0 && !is_unresolved(s, of) ? canonical_type(s, of) : Type{};
+        if (value.kind == TypeKind::Pointer || (value.kind == TypeKind::Builtin && is_floating(value.builtin))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
     }
     if (d.kind == DeclKind::Enumerator) {
         // An enumerator named twice where one name is looked up: in one enum, or in two enums of one
@@ -34636,7 +34647,38 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
     if (node == 0 || depth > 120) return;
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
-        case NodeKind::Sizeof: case NodeKind::Type: case NodeKind::Lambda: return;
+        case NodeKind::Type: case NodeKind::Lambda: return;
+        case NodeKind::Sizeof: {
+            // (A struct never defined, an array of no known bound and a bit-field have no size. "void" and functions have GNU's.)
+            u32 operand = n.first;
+            while (operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren) operand = p->nodes.data[operand].first;
+            if (operand == 0) return;
+            const Node& of = p->nodes.data[operand];
+            if (of.kind == NodeKind::Member) {
+                if (type_expr(t, operand, 0).bit_width != 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+                return;
+            }
+            const QualType type = of.kind == NodeKind::Type ? read_type_id(s, of.tok, of.extra, t->env) : type_expr(t, operand, 0).type;
+            if (type == 0 || is_unresolved(s, type)) return;
+            const Type& measured = canonical_type(s, type);
+            // (An array declared twice has the bound either gives it, so only one declared once, or written as a type, is known to have none.)
+            const bool once = of.kind == NodeKind::Type || (of.kind == NodeKind::Name && of.ref != 0 && p->decls.data[of.ref].prev_named == 0 &&
+                                                                 !(has_specifier(s, of.ref, Kw::extern_) && p->decls.data[of.ref].parent != p->global_decl));
+            if ((measured.kind == TypeKind::Record && never_defined_class(s, type)) || (measured.kind == TypeKind::Array && (measured.flags & kTypeIncomplete) && once)) {
+                sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+            }
+            return;
+        }
+        case NodeKind::Member: {
+            // ("t->y" of a struct that is only declared.)
+            if (n.first == 0) break;
+            const QualType object = type_expr(t, n.first, 0).type;
+            if (object == 0 || is_unresolved(s, object)) break;
+            const Type& of = canonical_type(s, object);
+            const QualType record = of.kind == TypeKind::Pointer ? of.a : object;
+            if (record != 0 && canonical_type(s, record).kind == TypeKind::Record && never_defined_class(s, record)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
+            break;
+        }
         case NodeKind::DeclStmt:
             for (u32 d = n.ref; d < n.extra && d < p->decls.count; ++d) {
                 if (p->decls.data[d].kind == DeclKind::Var) check_c_expression(s, t, p->decls.data[d].init, depth + 1);
@@ -34658,6 +34700,14 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Unary: {
             const Tok op = static_cast<Tok>(n.op);
+            if (op == Tok::Amp) {
+                u32 operand = n.first;
+                while (operand != 0 && p->nodes.data[operand].kind == NodeKind::Paren) operand = p->nodes.data[operand].first;
+                const Node& of = p->nodes.data[operand];
+                if (operand != 0 && of.kind == NodeKind::Name && of.ref != 0 && p->decls.data[of.ref].kind == DeclKind::Var && has_specifier(s, of.ref, Kw::register_)) {
+                    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+                }
+            }
             if ((op == Tok::Minus || op == Tok::Plus || op == Tok::Tilde || op == Tok::Exclaim || op == Tok::PlusPlus || op == Tok::MinusMinus) && c_no_scalar(t, n.first)) {
                 sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
             }
@@ -34669,6 +34719,10 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
         case NodeKind::Binary:
         case NodeKind::Assign: {
             const Tok op = static_cast<Tok>(n.op);
+            if (op == Tok::Equal && n.kind == NodeKind::Assign && n.first != 0) {
+                const Node& left = p->nodes.data[n.first];
+                if (left.kind == NodeKind::Name && left.ref != 0 && p->decls.data[left.ref].kind == DeclKind::Function) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+            }
             if (op == Tok::Comma || op == Tok::Equal || n.first == 0) break;
             const u32 right = p->nodes.data[n.first].next;
             if (right != 0 && (c_no_scalar(t, n.first) || c_no_scalar(t, right))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);

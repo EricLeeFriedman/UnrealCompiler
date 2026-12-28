@@ -43,4 +43,6 @@ void g3(int *p, int v) {
     p = 1 ? 0 : v;                       // error
     p = v > 0 ? 0 : 0;                   // error
     p = '\0';
+    p = v = 1;                           // error
+    p = v += 1;                          // left: GNU's "int += pointer" is a pointer
 }

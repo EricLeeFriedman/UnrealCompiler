@@ -8654,7 +8654,7 @@ static bool c_never_converts(Typer* t, QualType type, u32 value_node) {
         }
         // (An object's value, a "sizeof", a comma or "++" is no null pointer constant; else one is where it is known not to be zero.)
         const Tok op = static_cast<Tok>(n.op);
-        if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Member || n.kind == NodeKind::Subscript || n.kind == NodeKind::Comma || holds_object(p, inner, 0)) return true;
+        if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Member || n.kind == NodeKind::Subscript || n.kind == NodeKind::Comma || (n.kind == NodeKind::Assign && op == Tok::Equal) || holds_object(p, inner, 0)) return true;
         if ((n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix) && (op == Tok::Star || op == Tok::PlusPlus || op == Tok::MinusMinus)) return true;
         Value v = {};
         Why why = Why::None;
@@ -39518,12 +39518,12 @@ static void check_c_declaration(Sema* s, u32 decl) {
     }
     // (A member's length is a constant, a static object's in a block too, and an array of a variable one takes no value but "{}".)
     const bool given = d.init != 0 && !(p->nodes.data[d.init].kind == NodeKind::InitList && p->nodes.data[d.init].first == 0);
-    if ((d.kind == DeclKind::Field || (d.kind == DeclKind::Var && home != ScopeKind::Namespace && (given || has_specifier(s, decl, Kw::static_)))) && c_variable_bound(s, decl)) {
+    if ((d.kind == DeclKind::Field || (d.kind == DeclKind::Var && home != ScopeKind::Namespace && (given || has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_)))) && c_variable_bound(s, decl)) {
         return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
     }
     if (d.kind == DeclKind::Field) return;
     if (d.kind != DeclKind::Var) return;
-    if (home != ScopeKind::Namespace && d.init == 0 && tok_is(s, d.tok + 1, Tok::LSquare) && !has_specifier(s, decl, Kw::extern_)) {
+    if (home != ScopeKind::Namespace && d.init == 0 && !has_specifier(s, decl, Kw::extern_)) {
         // ("int a[];" in a block.)
         const QualType type = decl_type(s, decl, 0);
         if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array && (canonical_type(s, type).flags & kTypeIncomplete)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CArrayWithoutLength);

@@ -8633,7 +8633,9 @@ static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* q
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
     }
     // ("d.T" of a member type.)
-    if (found == Found::Yes && name.kind == Tok::Identifier && typed_for_code(t) && t->body_inst == 0 && !s->p->lang_c && *decl != 0 && *decl < s->p->decls.count) {
+    if (found == Found::Yes && name.kind == Tok::Identifier && typed_for_code(t) && t->body_inst == 0 && !s->p->lang_c && *decl != 0 && *decl < s->p->decls.count &&
+        !(n.tok > 0 && tok_is(s, n.tok - 1, Tok::Tilde)) &&               // (not a destructor's name, "d.B::~B()")
+        !(cls.decl < s->p->decls.count && s->p->decls.data[*decl].name == s->p->decls.data[cls.decl].name)) {  // (nor MSVC's "a.A::A()")
         const DeclKind kind = s->p->decls.data[*decl].kind;
         if (kind == DeclKind::Typedef || kind == DeclKind::Class || kind == DeclKind::Enum) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberIsType);
     }
@@ -34047,7 +34049,7 @@ static void report_parameters_in_default(Sema* s, u32 node, u32 depth) {
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Param && n.extra == n.tok) {
                 sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DefaultArgumentUsesParameter);
             } else if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Var && (p->decls.data[n.ref].flags & kDeclLocal) && n.extra == n.tok &&
-                       !has_specifier(s, n.ref, Kw::static_) && !has_specifier(s, n.ref, Kw::extern_) && !has_specifier(s, n.ref, Kw::constexpr_) && !has_specifier(s, n.ref, Kw::const_)) {
+                       !has_specifier(s, n.ref, Kw::constexpr_) && !has_specifier(s, n.ref, Kw::const_)) {
                 // (A constant's value may be used where the variable itself is not.)
                 sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DefaultArgumentUsesLocal);
             }

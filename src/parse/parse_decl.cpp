@@ -1212,7 +1212,9 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         // (Of a namespace's: "struct N::S" in N itself.)
         if (p->tentative == 0 && !p->lang_c && p->scopes.data[n.scope].kind == ScopeKind::Namespace) note_extra_qualification(p, n.scope, n.name_tok);
         // ("struct A::B {};" where A declares no B.)
-        if (p->tentative == 0 && !p->lang_c && found == 0 && n.decl == 0 && !has_args && n.template_qualifiers == 0 && !(p->scopes.data[n.scope].flags & kScopeTemplated))
+        // (One name before it only: "C::X::Y" may find Y through a base of C.)
+        if (p->tentative == 0 && !p->lang_c && found == 0 && n.decl == 0 && !has_args && n.template_qualifiers == 0 && !(p->scopes.data[n.scope].flags & kScopeTemplated) &&
+            n.name_tok >= 3 && p->toks.data[n.name_tok - 3].kind != Tok::ColonColon)
             fail(p, "no class of that name is declared in the scope that qualifies it");  // (and read on)
     }
     p->parent = outer.parent;
@@ -2105,7 +2107,7 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     bool enter = !qualified;
     // ("void Y::f() {}" inside another class. A class's own name before a member is taken, as MSVC takes it, and a friend names its class.)
     if (p->tentative == 0 && !p->lang_c && !ds->is_friend && !ds->is_typedef && qualified && d->qualifier_scope != 0 && ctx == DeclCtx::Class &&
-        p->scopes.data[d->qualifier_scope].kind == ScopeKind::Class && d->qualifier_scope != scope)
+        p->scopes.data[d->qualifier_scope].kind == ScopeKind::Class && d->qualifier_scope != scope && d->template_qualifiers == 0)
         fail(p, "a member that is no friend cannot be declared with a qualified name");
     if (ds->is_friend && d->qualifier_scope != 0 && p->template_depth != 0 && qualifier_names_parameter(p, d->name_tok)) {
         // "friend void A<T>::f();": which f is not known until T is, and clang lists it as the

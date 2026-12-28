@@ -24,3 +24,7 @@ template <class T> struct T1<T>::U {};
 struct E { constexpr E(); explicit E(int); inline ~E(); };
 struct F { void F::g(); };
 struct P { template <class U> explicit(sizeof(const U) > 1) P(U); };
+struct Base2 { ~Base2(); };
+void destroys(Base2* p) { p->Base2::~Base2(); p->~Base2(); }
+struct Through { struct X { struct Y; }; }; struct Via : Through {}; struct Via::X::Y {};
+struct Again { Again(); }; void direct(Again* a) { a->Again::Again(); }

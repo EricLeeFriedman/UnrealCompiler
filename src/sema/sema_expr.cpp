@@ -30070,6 +30070,15 @@ static QualType defaulted_ordering(Sema* s, u32 fn, u32 inst) {
 }
 
 // Whether no other function or template of its name is declared beside function `fn`, or the template it is of.
+static bool written_constrained(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    for (u32 tok = sx != nullptr ? sx->spec_first : p->decls.data[fn].tok; tok < p->toks.count && !tok_is(s, tok, Tok::LBrace) && !tok_is(s, tok, Tok::Semi); ++tok) {
+        if (kw_at(s, tok) == Kw::requires_) return true;
+    }
+    return false;
+}
+
 static bool alone_of_its_name(Sema* s, u32 fn) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
@@ -30122,8 +30131,11 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
     if ((result == 0 || is_unresolved(s, result)) && inst != 0 && alone_of_its_name(s, fn)) {
         const u32 asked = s->returns_asked;
         const u32 unevaluated = s->unevaluated;
-        s->returns_asked = 0;
-        s->unevaluated = 0;
+        // (Not for a constrained one: it may be no candidate at all here, which is not asked of it first.)
+        if (!written_constrained(s, fn)) {
+            s->returns_asked = 0;
+            s->unevaluated = 0;
+        }
         want_body(s, fn, inst);
         s->returns_asked = asked;
         s->unevaluated = unevaluated;

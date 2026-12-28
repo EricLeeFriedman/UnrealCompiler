@@ -4462,16 +4462,35 @@ static QualType made_by_constructor_of(Sema* s, const Expr& arg, QualType param)
     return held & ~kQualMask;
 }
 
-// The class whose constructor from a std::initializer_list makes a `given` of `list`, where that is a base's and `given` inherits it with
-// none of its own that takes one: of two classes that inherit one constructor, the conversions are by the same function. `given` otherwise.
+// The scope of the constructor that makes a `cls` of the initializers of `list`; 0 where it is not told.
+UC_OUT_OF_LINE static u32 list_constructor_scope(Sema* s, QualType cls, const Expr& list) {
+    Expr items[kMaxNestedItems];  // plain-data-ok: told_items fills list_count of them
+    if (list.list_count == 0 || !told_items(s, list, items)) return 0;
+    const OverloadResult made = resolve_constructor(s, cls, items, list.list_count, true, true);
+    return made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone ? s->p->decls.data[made.decl].scope : 0;
+}
+
+// The class whose constructor makes a `given` of `list`, where that is a base's and `given` inherits it: of two classes that inherit one
+// constructor, the conversions are by the same function. `given` otherwise.
 static QualType list_constructor_class(Sema* s, QualType given, const Expr& list) {
     QualType cls = given;
+    u32 scope = 0;  // the constructor's, where that is told
     for (u32 steps = 0; steps < 8; ++steps) {
         const Type c = canonical_type(s, cls);
         u32 def = 0;
         u32 env = 0;
         Why why = Why::None;
-        if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why) || !inherits_constructors(s, def)) return given;
+        if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return given;
+        if (scope != 0 && s->p->decls.data[def].own_scope == scope) return cls;
+        if (!inherits_constructors(s, def)) return given;
+        if (steps == 0) scope = list_constructor_scope(s, given, list);
+        if (scope != 0) {
+            const BaseSpec* only = nullptr;
+            u32 bases = 0;
+            if (s->p->decls.data[def].own_scope == scope || !class_bases(s, def, env, &only, &bases, &why) || bases != 1) return given;
+            cls = canonical(s, type_record(s, only[0].decl, only[0].inst)) & ~kQualMask;
+            continue;
+        }
         const u32* own = s->p->names.find((u64{s->p->decls.data[def].own_scope} << 32) | kNameConstructor);
         for (u32 x = own != nullptr ? *own : 0; x != 0; x = s->p->decls.data[x].prev_named) {
             const QualType type = decl_type(s, x, c.d);
@@ -10827,12 +10846,13 @@ static Unified binds_directly(Sema* s, const Expr& value, QualType reference, bo
     if (bound.rank == Rank::None) return Unified::No;  // (by an explicit function alone, "explicit operator T&()")
     if (to.kind != TypeKind::Record) return class_refers_to(s, value, wanted, !rvalue) ? Unified::Yes : Unified::No;
     u32 inst = 0;
-    const u32 fn = class_converter(s, type_reference(s, value.type, value.category != kLvalue), wanted, &inst, false, bound_to(s, wanted, rvalue));
+    const u32 fn = class_or_derived_converter(s, type_reference(s, value.type, value.category != kLvalue), wanted, &inst, false, bound_to(s, wanted, rvalue));
     if (fn == 0) return Unified::No;
     const QualType target = conversion_target(s, fn, inst);
     if (target == 0 || is_unresolved(s, target)) return Unified::Untold;
     const Type given = canonical_type(s, target);
-    *xvalue = given.kind == TypeKind::RValueRef;
+    // (The part of what is given for a "const T&" is an lvalue, as the part of any xvalue is.)
+    *xvalue = given.kind == TypeKind::RValueRef && (rvalue || (canonical(s, given.a) & ~kQualMask) == (wanted & ~kQualMask));
     const bool direct = given.kind == TypeKind::LValueRef ? !rvalue : given.kind == TypeKind::RValueRef && (rvalue || qt_quals(wanted) == kQualConst);
     return direct && (qt_quals(canonical(s, given.a)) & ~qt_quals(wanted)) == 0 ? Unified::Yes : Unified::No;
 }

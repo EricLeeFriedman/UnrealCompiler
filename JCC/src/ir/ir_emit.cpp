@@ -11777,7 +11777,7 @@ static Str list_assigned(Emit* e, u32 list, QualType type, bool* of_lvalue) {
     return made;
 }
 
-static bool conversion_to_derived_reference(Emit* e, const Expr& given, QualType referred, bool rvalue, bool direct);
+static bool conversion_to_derived_reference(Emit* e, const Expr& given, QualType referred, bool rvalue, bool direct, u32* function = nullptr, u32* instance = nullptr);
 static u32 conversion_to_derived_object(Emit* e, const Expr& given, QualType referred, Bound bound, bool direct, bool referred_too, u32* inst, QualType* made);
 
 // "b = w" where w's conversion function gives an object of a class derived from the one
@@ -12910,6 +12910,11 @@ Val conditional_made(Emit* e, u32 node, Str into) {
                         object.rvalue = operand_type.category != kLvalue;
                         const Val referred = referent_for(e, object, type_reference(s, typed.type, typed.category == kXvalue));
                         values[i] = referred.is_lvalue ? referred.text : Str{};
+                    } else if (u32 fn = 0, inst = 0; conversion_to_derived_reference(e, operand_type, typed.type, typed.category == kXvalue, false, &fn, &inst)) {
+                        // (Or to an object of a class derived from it: the part of that one.)
+                        const Val object = with_address(e, expr(e, operands[i]));
+                        if (e->why != nullptr) return Val{};
+                        values[i] = reference_to(e, member_result(e, object, fn, inst, conversion_target(s, fn, inst)), typed.category == kLvalue ? typed.type : typed.type | kQualConst);
                     } else {
                         values[i] = converted_for_reference(e, operands[i], typed.type, typed.category == kXvalue, false);
                     }
@@ -13358,7 +13363,8 @@ static bool constructor_given_derived(Sema* s, const OverloadResult& r, QualType
 // Whether a reference to `referred` is bound to `given`, an object of another class, by a
 // conversion function that returns a reference to an object of a class derived from the one
 // referred to ("const P& p = w;" by "operator Q&()"): to that object's part, no P copied.
-static bool conversion_to_derived_reference(Emit* e, const Expr& given, QualType referred, bool rvalue, bool direct) {
+// `function` and `instance`, where given: which one.
+static bool conversion_to_derived_reference(Emit* e, const Expr& given, QualType referred, bool rvalue, bool direct, u32* function, u32* instance) {
     Sema* s = e->s;
     const QualType from = given.type != 0 && !is_unresolved(s, given.type) ? canonical(s, given.type) & ~kQualMask : 0;
     const QualType to = canonical(s, referred) & ~kQualMask;
@@ -13380,6 +13386,8 @@ static bool conversion_to_derived_reference(Emit* e, const Expr& given, QualType
     const Type wanted = canonical_type(s, to);
     bool derived = false;
     Why why = Why::None;
+    if (function != nullptr) *function = fn;
+    if (instance != nullptr) *instance = inst;
     return result.kind == TypeKind::Record && (canonical(s, reference.a) & ~kQualMask) != to &&
            is_base_of(s, Entity{wanted.a, wanted.d}, Entity{result.a, result.d}, &derived, &why, 0) && derived;
 }
@@ -20969,7 +20977,6 @@ static bool inherited_into(Emit* e, QualType type, const OverloadResult& r, cons
     return false;
 }
 
-static bool conversion_to_derived_reference(Emit* e, const Expr& given, QualType referred, bool rvalue, bool direct);
 
 static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to);
 

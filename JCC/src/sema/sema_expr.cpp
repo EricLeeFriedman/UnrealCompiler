@@ -20993,7 +20993,15 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                     const Type rt = canonical_type(s, target);
                     if (rt.kind != TypeKind::LValueRef) return false;
                     QualType held = canonical(s, rt.a);
-                    return (held & ~kQualMask) == (to & ~kQualMask) && (qt_quals(held) & ~qt_quals(to)) == 0;
+                    if ((qt_quals(held) & ~qt_quals(to)) != 0) return false;
+                    if ((held & ~kQualMask) == (to & ~kQualMask)) return true;
+                    // (Of a class derived from it: the reference is to that object's part.)
+                    const Type hc = canonical_type(s, held);
+                    const Type tc = canonical_type(s, to);
+                    bool part = false;
+                    Why unclear = Why::None;
+                    return hc.kind == TypeKind::Record && tc.kind == TypeKind::Record &&
+                           is_base_of(s, Entity{tc.a, tc.d}, Entity{hc.a, hc.d}, &part, &unclear, 0) && part;
                 };
                 bool a_to_b = b.category == kLvalue && gives_lvalue_of(a, tb);
                 bool b_to_a = a.category == kLvalue && gives_lvalue_of(b, ta);

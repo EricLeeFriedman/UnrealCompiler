@@ -687,11 +687,15 @@ double as_double(const Value& v) {
 }
 
 // What a value is as a double: a floating one's own, an integer's converted.
+}  // namespace
+
 double number_double(const Sema* s, const Value& v) {
     if (is_floating(s, v)) return as_double(v);
     if (v.width == 64) return v.is_unsigned ? static_cast<double>(v.bits) : static_cast<double>(static_cast<i64>(v.bits));
     return v.is_unsigned ? static_cast<double>(static_cast<u32>(v.bits)) : static_cast<double>(value_signed(v));
 }
+
+namespace {
 
 // The value `d` of floating type `type`: rounded to a float's precision if it is a float.
 Value floating_value(const Sema* s, double d, QualType type) {
@@ -17573,7 +17577,7 @@ bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out) {
     return true;
 }
 
-bool any_object_as(Sema* s, QualType type, QualType to, Env env, Value* out) {
+bool any_object_as(Sema* s, QualType type, QualType to, Env env, Value* out, bool data_unread) {
     Eval e = {s, env, Why::None, nullptr, 0};
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
@@ -17581,8 +17585,20 @@ bool any_object_as(Sema* s, QualType type, QualType to, Env env, Value* out) {
     e.cells = &own;
     Value object = {};
     Value result = {};
-    bool ok = local_object(&e, canonical(s, type) & ~kQualMask, 0, &object, 0) && is_record_value(s, object) &&
-              cast_by_conversion(&e, object, 0, to, true, &result, 0) && result.object == 0 && !own_kind(s, result);
+    const QualType cls = canonical(s, type) & ~kQualMask;
+    bool ok = false;
+    if (data_unread) {
+        // (Of slots that hold no value: reading one fails.)
+        const u32 count = slot_count(s, cls, 0);
+        u64 made = 0;
+        ok = count != 0 && new_block(&e, cls, count, &object);
+        Value* slots = ok ? block_slots(&e, object.object, &made) : nullptr;
+        for (u64 i = 0; slots != nullptr && i < made; ++i) slots[i] = unknown_value();
+        ok = slots != nullptr && is_record_value(s, object);
+    } else {
+        ok = local_object(&e, cls, 0, &object, 0) && is_record_value(s, object);
+    }
+    ok = ok && cast_by_conversion(&e, object, 0, to, true, &result, 0) && result.object == 0 && (is_floating(s, result) || !own_kind(s, result));
     if (ok) *out = result;
     temp_end(temp);
     return ok;
@@ -17590,7 +17606,7 @@ bool any_object_as(Sema* s, QualType type, QualType to, Env env, Value* out) {
 
 bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value) {
     Value held = {};
-    const bool ok = any_object_as(s, type, to, env, &held);
+    const bool ok = any_object_as(s, type, to, env, &held, false);
     if (ok) *value = held.bits != 0;
     return ok;
 }

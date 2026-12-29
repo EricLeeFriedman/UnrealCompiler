@@ -11399,6 +11399,9 @@ static bool strings_untold(const Parser* p, u32 node) {
     return false;
 }
 
+// The name of several functions at `node`, an initializer of a list, as the argument *out that overload resolution takes one of them for.
+static bool functions_in_list(Typer* t, u32 node, Expr* out);
+
 static Expr list_argument(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -11407,6 +11410,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     bool uniform = true;
     u32 items = 0;
     u32 row_items = 0;  // of the inner lists: how many initializers were typed for list_rows
+    bool has_set = false;  // an initializer has no type of its own: it may name several functions
     bool rows_alike = true;
     QualType row_elems[kMaxListRowElems] = {};  // the inner lists' types, for list_row_elems
     u32 row_count = 0;                          // (how many lists, and how many each holds)
@@ -11523,6 +11527,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         list.list_lists = 0;
         Expr one = type_expr(t, item, depth + 1);
         if (one.is_string && items < 16) strings |= 1u << items;
+        has_set = has_set || (one.type == 0 && !one.is_list && !p->lang_c && !t->in_template);
         QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
         if (recorded == items && recorded < kMaxListElems && type != 0 && !one.is_list && one.bit_width == 0 && p->nodes.data[item].kind != NodeKind::Designator &&
             canonical_type(s, type).builtin != Builtin::Void) {
@@ -11583,13 +11588,14 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         list.list_rows = 0;
         list.list_mixed[1] = 0;
     }
-    if ((deep || list.list_lists != 0) && items <= kMaxNestedItems && depth < 32) {
+    if ((deep || list.list_lists != 0 || has_set) && items <= kMaxNestedItems && depth < 32) {
         Expr held[kMaxNestedItems] = {};
         u32 told = 0;
         for (u32 item = first; item != 0; item = p->nodes.data[item].next, ++told) {
             const NodeKind kind = p->nodes.data[item].kind;
             if (kind == NodeKind::Pack || kind == NodeKind::Designator) break;
-            const Expr one = kind == NodeKind::InitList ? list_argument(t, item, depth + 1) : type_expr(t, item, depth + 1);
+            Expr one = kind == NodeKind::InitList ? list_argument(t, item, depth + 1) : type_expr(t, item, depth + 1);
+            if (one.type == 0 && has_set && kind != NodeKind::InitList && !functions_in_list(t, item, &one)) break;
             if (one.type == 0 || is_unresolved(s, one.type) || (!one.is_list && canonical_type(s, one.type).builtin == Builtin::Void)) break;
             held[told] = one;
         }
@@ -16114,6 +16120,11 @@ static bool functions_as_operand(Typer* t, u32 node, NamedFunctions* found, Expr
     s->type_lists.push(found->count);
     for (u32 i = 0; i < found->count; ++i) s->type_lists.push(found->pointers[i]);
     return true;
+}
+
+static bool functions_in_list(Typer* t, u32 node, Expr* out) {
+    NamedFunctions found = {};
+    return functions_as_operand(t, node, &found, out);
 }
 
 // Function `fn` of instance `inst` was chosen for the argument `arg`, its parameter `at`'s: notes which of the functions that parameter takes.
@@ -24589,7 +24600,8 @@ static int scalar_from(Typer* t, const Expr& from, u32 node, QualType to, bool b
         // (What the conversion function gives may not narrow either: a constant by its value, "std::size_t{std::integral_constant<int, 5>{}}".)
         if (!braces || canonical_type(s, value.type).kind == TypeKind::Record) return braces ? -1 : 1;
         const int made = scalar_from(t, value, 0, to, true, false);
-        if (made != 0) return made;
+        // (With no initializer to look at, a floating one that may narrow is not told.)
+        if (made > 0 || (made < 0 && !floating_type(s, value.type))) return made;
         bool deleted = false;
         bool ambiguous = false;
         const u32 fn = conversion_maker(s, from, canonical(s, to) & ~kQualMask, direct, &deleted, &ambiguous);
@@ -24598,15 +24610,20 @@ static int scalar_from(Typer* t, const Expr& from, u32 node, QualType to, bool b
         Value held = {};
         Why why = Why::None;
         const RecordLayout* layout = layout_of(s, fc.a, fc.d, &why);
-        // (Of a class with no data the object's value is not asked for: a parameter does.)
+        // (A function that reads none of the object's data gives a constant whatever that is: a parameter does.)
         const bool empty = layout != nullptr && (layout->flags & kLayoutEmpty) != 0;
-        if (!(empty && any_object_as(s, from.type, number, t->env, &held)) && (node == 0 || !eval_object_as(s, node, t->env, number, &held))) {
+        if (!any_object_as(s, from.type, number, t->env, &held, !empty) && (node == 0 || !eval_object_as(s, node, t->env, number, &held))) {
             const Node* n = node != 0 ? &s->p->nodes.data[node] : nullptr;
             const bool variable = n != nullptr && n->kind == NodeKind::Name && n->ref != 0 && !(canonical(s, from.type) & kQualConst) &&
                                   (s->p->decls.data[n->ref].kind == DeclKind::Var || s->p->decls.data[n->ref].kind == DeclKind::Param);
             return variable && !empty ? 0 : -1;
         }
-        return tc.kind == TypeKind::Builtin ? constant_fits(held, tc) : -1;
+        if (tc.kind != TypeKind::Builtin) return -1;
+        if (!floating_type(s, number)) return constant_fits(held, tc);
+        // (A whole number from a floating one always narrows; a float only from a value out of its range.)
+        if (builtin_is_integer(tc.builtin)) return 0;
+        const double size = number_double(s, held);
+        return tc.builtin != Builtin::Float || (size < 3.4028235677973366e38 && size > -3.4028235677973366e38) ? 1 : 0;
     }
     if (tc.kind == TypeKind::Enum && direct && braces && (fc.kind != TypeKind::Enum || (!is_scoped_enum(s, fc) && (tc.a != fc.a || tc.d != fc.d)))) {
         // (A number, or an enumerator that is one, for an enumeration with a type of its own, [dcl.init.list]/3.8.)
@@ -29668,6 +29685,13 @@ static bool static_member_functions(Typer* t, const Node& nn, u32* fns, u32* ins
 static bool list_makes_object(Typer* t, u32 list, QualType type, u32 depth);
 static bool list_makes_scalar(Typer* t, u32 list, QualType type, u32 depth);
 
+// The initializer `item` of a list in braces, which may name several functions.
+static Expr initializer_expr(Typer* t, u32 item, u32 depth) {
+    Expr one = type_expr(t, item, depth);
+    if (one.type == 0 && !functions_in_list(t, item, &one)) return Expr{};
+    return one;
+}
+
 // Whether the list in braces at `list` makes an array of type `array` (a known bound): no more
 // initializers than it holds, each converting to the element type.
 static bool list_makes_array(Typer* t, u32 list, const Type& array, u32 depth) {
@@ -29702,7 +29726,7 @@ static bool list_makes_array(Typer* t, u32 list, const Type& array, u32 depth) {
             continue;
         }
         if (kind == NodeKind::Designator) return false;
-        Expr one = type_expr(t, item, depth + 1);
+        Expr one = initializer_expr(t, item, depth + 1);
         if (one.type == 0 || ++count > array.b || expr_converts(s, one, element) != 1) return false;
     }
     return true;
@@ -29725,7 +29749,7 @@ static bool list_makes_object(Typer* t, u32 list, QualType type, u32 depth) {
             } else if (kind == NodeKind::Pack || kind == NodeKind::Designator) {
                 all = false;
             } else {
-                const Expr one = type_expr(t, item, depth + 1);
+                const Expr one = initializer_expr(t, item, depth + 1);
                 all = one.type != 0 && expr_converts(s, one, element) == 1;
             }
         }
@@ -29876,7 +29900,7 @@ static bool list_makes_scalar(Typer* t, u32 list, QualType type, u32 depth) {
     if (item == 0) return true;
     const NodeKind kind = p->nodes.data[item].kind;
     if (p->nodes.data[item].next != 0 || kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return false;
-    const Expr one = type_expr(t, item, depth + 1);
+    const Expr one = initializer_expr(t, item, depth + 1);
     return one.type != 0 && expr_converts(s, one, type) == 1;
 }
 
@@ -30068,7 +30092,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                     if (how.kind != Overload::Chosen && how.kind != Overload::None) return unknown_result;
                     continue;
                 }
-                Expr one = type_expr(t, item, depth + 1);
+                Expr one = initializer_expr(t, item, depth + 1);
                 if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
             }
             r.list_element = element.type;
@@ -30186,7 +30210,11 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 bool all = ct.kind == TypeKind::Function;
                 u32 weight = 1;
                 for (u32 k = 0; k < set_total && all; ++k) {
-                    const u32 one = sets[k].at < ct.c ? function_of_set(s, args[sets[k].at], s->type_lists.data[ct.b + sets[k].at]) : 0;
+                    // (An element of the list that the constructor from a std::initializer_list is given.)
+                    const QualType taken = whole.list_element != 0 ? whole.list_element
+                                           : sets[k].at < ct.c     ? s->type_lists.data[ct.b + sets[k].at]
+                                                                   : 0;
+                    const u32 one = taken != 0 ? function_of_set(s, args[sets[k].at], taken) : 0;
                     all = one != 0;
                     if (all) picked += (one - 1) * weight;
                     weight *= sets[k].count;
@@ -30345,7 +30373,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                             if (canonical_type(s, element).kind != TypeKind::Record ? !list_makes_scalar(t, item, element, depth) : !list_makes_object(t, item, element, depth)) return unknown_result;
                             continue;
                         }
-                        Expr one = type_expr(t, item, depth + 1);
+                        Expr one = initializer_expr(t, item, depth + 1);
                         if (one.type == 0 || expr_converts(s, one, element) != 1) return unknown_result;
                     }
                     if (items == 0) return unknown_result;
@@ -30403,7 +30431,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                                 if (!list_makes_scalar(t, item, element.type, depth)) return unknown_result;
                                 continue;
                             }
-                            const Expr one = type_expr(t, item, depth + 1);
+                            const Expr one = initializer_expr(t, item, depth + 1);
                             if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
                         }
                         if (argc != 1) continue;

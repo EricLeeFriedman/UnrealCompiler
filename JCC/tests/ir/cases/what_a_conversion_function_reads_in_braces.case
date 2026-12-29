@@ -1,0 +1,33 @@
+// "T{v}" of a class with a constexpr conversion function, asked of a parameter: a constant where the function reads none of the object's
+// data, which narrows or not by its value.
+struct Unread {
+    int k;
+    constexpr operator int() const { return 300; }
+};
+struct Inner {
+    int j;
+};
+struct Nested {
+    Inner k;
+    constexpr operator int() const { return 3; }
+};
+struct Read {
+    int k;
+    constexpr operator int() const { return k; }
+};
+struct Floating {
+    constexpr operator double() const { return 3; }
+};
+struct Large {
+    int k;
+    constexpr operator double() const { return 1e300; }
+};
+template <class V, class T>
+int made() {
+    return requires(V v) { T{v}; };
+}
+template <class V>
+int bits() {
+    return made<V, long long>() + 2 * made<V, unsigned>() + 4 * made<V, float>() + 8 * made<V, char>() + 16 * made<V, int>() + 32 * made<V, double>();
+}
+int run() { return bits<Unread>() + 3 * bits<Nested>() + 7 * bits<Read>() + 11 * bits<Floating>() + 13 * bits<Large>(); }

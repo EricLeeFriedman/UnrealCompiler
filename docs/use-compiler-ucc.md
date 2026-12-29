@@ -111,7 +111,7 @@ distributes through Horde, one file per C++ file in `frontend-uba` beside it ins
 [distributed-builds.md](../JCC/docs/distributed-builds.md)):
 
 - `ours` means our frontend compiled the file. The line then says who made the machine code: `backend: ours`, or
-  `backend: LLVM:` and why. In a Shipping or Test build it is LLVM for every file.
+  `backend: LLVM:` and why.
 - Any other line means the package's own LLVM compiled it, and the line says why. A file our
   frontend can't handle yet still compiles, so the build completes either way. A source file in which our
   frontend finds an error goes to that LLVM too, so the errors you see are clang's. So does one with a warning that `-Werror`

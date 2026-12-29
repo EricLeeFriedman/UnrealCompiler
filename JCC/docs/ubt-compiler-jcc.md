@@ -99,7 +99,8 @@ After applying and rebuilding UBT:
    ```
 
    UBT's log has `Compiler=Jcc: using <package> (version ...)`, and every compile in
-   `jcc-check.json` has `CommandPath` `<package>\Win64\toolchain\bin\jcc.exe`.
+   `jcc-check.json` has `CommandPath` `<package>\Win64\toolchain\bin\jcc.exe`. Do this only where the target has no
+   objects of an older package yet: planning records the new version for them, and the next build skips them.
 3. Build one module, then look at `%LOCALAPPDATA%\JCC\frontend.log`: lines starting
    `ours` are files our frontend compiled.
 4. Without the package (rename the folder), the same command warns

@@ -30,7 +30,23 @@ Str md_field(Str line, Str name);
 u32 md_u32(Str value);
 // Whether a value made of names joined by | (`DIFlagPublic | DIFlagThunk`) has this one.
 bool md_has_flag(Str value, Str flag);
-// The bytes a string stands for, its \xx escapes replaced (on `arena` when it has any).
+
+// What a hexadecimal digit stands for, or -1.
+inline int hex_digit(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
+// The byte at `*at` of what is between the quotes of a string, and steps past it: \xx (hexadecimal) and \\ stand for one byte.
+inline char string_byte(Str raw, u64* at) {
+    const u64 i = (*at)++;
+    const char c = raw.data[i];
+    if (c != '\\') return c;
+    if (i + 2 < raw.len && hex_digit(raw.data[i + 1]) >= 0 && hex_digit(raw.data[i + 2]) >= 0) {
+        *at = i + 3;
+        return static_cast<char>(hex_digit(raw.data[i + 1]) * 16 + hex_digit(raw.data[i + 2]));
+    }
+    if (i + 1 < raw.len && raw.data[i + 1] == '\\') *at = i + 2;
+    return c;
+}
+// The bytes any string of the IR's text stands for, a quoted name or a piece of assembly too, its escapes replaced (on `arena` when it has
+// any; else it is `value` itself).
 Str md_string(Arena* arena, Str value);
 
 // Whether the line is the module flag `name` with a value other than 0: !1 = !{i32 2, !"CodeView", i32 1}

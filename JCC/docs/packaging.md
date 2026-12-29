@@ -20,8 +20,8 @@ new engine version.
    Its toolchain folder is the package's `Win64\toolchain`, found in ThirdParty, and the compiler
    UBT runs is `bin\jcc.exe` in it, by its own name (live coding knows that name too).
 3. **Our compiler** (`toolchain\bin\jcc.exe`, built from `src/server/shim_main.cpp`) compiles
-   each C++ and C file to its object. Our own backend turns the module into machine code in Development and Debug builds. For
-   Shipping, and for a module ours does not compile, LLVM's clang-cl does (`toolchain\llvm\bin\clang-cl.exe`, run as
+   each C++ and C file to its object. Our own backend turns the module into machine code in every configuration. For
+   a module ours does not compile, LLVM's clang-cl does (`toolchain\llvm\bin\clang-cl.exe`, run as
    clang with `--driver-mode=gcc`). Whatever ours cannot
    finish (a file it does not handle yet), and any file it finds an error in, goes to that LLVM clang-cl, so a build
    always completes. An error both find is told in our words. Precompiled headers are ours too ([build-scheduler.md](build-scheduler.md#precompiled-headers-on-the-frontend-route)). Every compile adds a line to `frontend.log`.
@@ -94,8 +94,8 @@ frontend_log = %LOCALAPPDATA%\JCC\frontend.log
 the editor can be debugged; each object declares the classes of its PCH, whose object describes
 them (`pch_debug_info`). Take the line out for builds without it.
 
-`backend = auto` has our own backend, which is part of `jcc.exe`, make and optimize the objects of Debug, DebugGame and
-Development builds, and LLVM those of Shipping and Test ([self-host.md](self-host.md#the-switch)). `backend = llvm` goes back to LLVM
+`backend = auto` has our own backend, which is part of `jcc.exe`, make and optimize the objects of every
+configuration, Shipping and Test too ([self-host.md](self-host.md#the-switch)). `backend = llvm` goes back to LLVM
 for everything; the next build then recompiles.
 
 The programs are built with the static C runtime, so they need no Visual C++ redistributable.
@@ -176,7 +176,8 @@ Moving from the old names, once per engine:
    It also deletes the old change's two C# files in `Engine\Restricted\UnrealCompiler`. If they are in
    the depot, submit their deletion with the rest: UBT does not compile on a machine that still has them
    (`'WindowsCompiler' does not contain a definition for 'Ucc'`). Running the installer again removes them.
-3. Build. Everything compiles once, in new intermediate folders (`<Target>Jcc`).
+3. Build, then cook once: a cook fails where the editor does not know the project's compiler, and a build does not.
+   Everything compiles once, in new intermediate folders (`<Target>Jcc`).
 4. Delete `ThirdParty\UnrealCompiler`, the `<Target>Ucc` intermediate folders and
    `%LOCALAPPDATA%\UnrealCompiler`.
 
@@ -239,7 +240,7 @@ schedules its actions ([build-scheduler.md](build-scheduler.md#inside-ubt)).
 ## Limits
 
 - Windows x64 hosts and Win64 targets only.
-- Where LLVM makes the code (Shipping and Test builds, and modules our backend does not compile), it runs as a
+- Where LLVM makes the code (modules our backend does not compile), it runs as a
   process of its own for each file.
 - Our frontend compiles one file at a time in a process; `jcc-build` does not yet hand it whole groups of
   files ([build-scheduler.md](build-scheduler.md#limits)).

@@ -389,6 +389,14 @@ def single_source_includes(args, path):
     return [os.path.dirname(path), os.path.join(root, "Benchmarks", "Polybench", "utilities"), os.path.join(root, "UnitTests", "Vector")]
 
 
+# Programs whose output says nothing about the compiler.
+SINGLE_SOURCE_NOT_COUNTED = {
+    "Benchmarks/Misc/flops.c": "not a test of the compiler: it runs as many loops as fit in a time, and prints the sign of a rounding error",
+    "UnitTests/Integer/sign.c": "not a test of the compiler: with no argument it prints a string it never set",
+    "UnitTests/Integer/trunc.c": "not a test of the compiler: with no argument it prints a string it never set",
+}
+
+
 def single_source_defines(path):
     """The macros a Polybench program is built with: those its own CMakeLists.txt gives (not all turn FMA off)."""
     listing = os.path.join(os.path.dirname(path), "CMakeLists.txt")
@@ -399,6 +407,9 @@ def single_source_defines(path):
 
 
 def run_single_source_test(args, path):
+    reason = SINGLE_SOURCE_NOT_COUNTED.get(os.path.relpath(path, os.path.join(args.cache, SINGLE_SOURCE)).replace(os.sep, "/"))
+    if reason:
+        return "not-counted", reason
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
         command = [args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"),
@@ -2239,6 +2250,10 @@ def run(args):
                 sys.exit("conformance.py: --backend ours runs on Windows, with --jcc-frontend for the C suites (on Linux: the backend-* suites with --candidate ours)")
             args.jcc_backend = os.path.join(os.path.dirname(args.jcc_frontend), "jcc-backend.exe")
     suite_name = args.suite + (".backend-ours" if args.backend == "ours" else "")
+    # (These two count more on Windows, where their programs link and read variable arguments as they were built to:
+    # their runs there have baselines of their own.)
+    if os.name == "nt" and args.backend != "ours" and args.suite in ("torture", "gxx-run"):
+        suite_name = args.suite + "-windows"
     if args.suite == "singlesource-cxx":
         if os.name != "nt" or not args.jcc or not args.clang_cl:
             sys.exit("conformance.py: singlesource-cxx runs on Windows, in a developer prompt, with --jcc and --clang-cl")

@@ -92,13 +92,9 @@ L2:
 
 $"??8V2@@QEBA_NAEBU0@@Z" = comdat any
 
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"??__E?$NeutralOne@UV2@@@M@@3UV2@@B@@YAXXZ"()
-  ret void
-}
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?$NeutralOne@UV2@@@M@@3UV2@@B@@YAXXZ", ptr @"??$NeutralOne@UV2@@@M@@3UV2@@B" }]
 
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
+@llvm.used = appending global [1 x ptr] [ptr @"??$NeutralOne@UV2@@@M@@3UV2@@B"], section "llvm.metadata"
 
 $"??$NeutralOne@M@M@@3MB" = comdat any
 
@@ -108,14 +104,18 @@ $"??$NeutralZero@M@M@@3MB" = comdat any
 
 @"??$NeutralZero@M@M@@3MB" = linkonce_odr dso_local constant [4 x i8] c"\00\00\00\00", comdat, align 4
 
-define internal void @"??__E?$NeutralOne@UV2@@@M@@3UV2@@B@@YAXXZ"() {
+define linkonce_odr dso_local void @"??__E?$NeutralOne@UV2@@@M@@3UV2@@B@@YAXXZ"() comdat {
 L0:
   %t0 = sitofp i32 1 to float
   %t1 = call ptr @"??0V2@@QEAA@M@Z"(ptr @"??$NeutralOne@UV2@@@M@@3UV2@@B", float %t0)
   ret void
 }
 
-@"??$NeutralOne@UV2@@@M@@3UV2@@B" = internal global [8 x i8] zeroinitializer, align 4
+$"??__E?$NeutralOne@UV2@@@M@@3UV2@@B@@YAXXZ" = comdat any
+
+$"??$NeutralOne@UV2@@@M@@3UV2@@B" = comdat any
+
+@"??$NeutralOne@UV2@@@M@@3UV2@@B" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 4
 
 $"??$scale@H@M@@3HA" = comdat any
 

@@ -1,0 +1,11 @@
+int gone; constexpr bool ce() { return __builtin_is_constant_evaluated(); }
+struct S { int v; constexpr S(int x) : v(x) {} }; struct E : S { int w = 12; constexpr E(int x) : S(x + 1) {} ~E() { gone += v; } constexpr int both() const { return v + w; } };
+int a = E(5).w; const int b = E(6).both(); static int c = (E(7), 3); inline int d = ce() ? 1 : E(8).v; struct M { static inline int m = E(9).v; }; S e = E(10); constexpr int f(int n) { return n + 1; } int g = f(E(11).w);
+int before = gone;
+int h() { static int s = E(20).w; static const S t = E(30); const int k = E(40).w; int n = E(50).both(); return s + t.v + k + n; }
+int run() {
+  if (a != 12 || b != 19 || c != 3 || M::m != 10 || e.v != 11 || g != 13 || d != 9) return 1;
+  if (before != 6 + 7 + 8 + 9 + 10 + 11 + 12) return 2;
+  gone = 0; if (h() != 12 + 31 + 12 + 63 || gone != 21 + 31 + 41 + 51) return 3;
+  gone = 0; if (h() != 12 + 31 + 12 + 63 || gone != 41 + 51) return 4;
+  return 0; }

@@ -6084,6 +6084,8 @@ i32 namespace_lambda(Emit* e, const Type& c);
 Val constant_expr(Emit* e, u32 node, QualType type);
 struct Temporaries;
 static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* address);
+static u32 reference_cast_of_temporary(Emit* e, u32 node);
+static bool holds_lambda(const Parser* p, u32 node, u32 depth);
 bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text, Temporaries* temporaries);
 static void type_lambdas_in(Emit* e, u32 node, u32 depth);
 void object_into(Emit* e, u32 node, Str to, QualType type);
@@ -7964,6 +7966,43 @@ StaticName static_local_name(Emit* e, u32 decl, u32 number) {
     return StaticName{name, function_linkage, shared};
 }
 
+// The value of the temporary that static local `decl`, a reference, is bound to, where that is a constant: a number, or an object whose
+// class ends trivially. Empty for one bound to anything else.
+static Str constant_temporary(Emit* e, u32 decl, u32* align) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const QualType type = canonical(s, declared_type(e, decl));
+    const QualType referred = canonical(s, canonical_type(s, type).a) & ~kQualMask;
+    u32 node = p->decls.data[decl].init;
+    while (node != 0 && (p->nodes.data[node].kind == NodeKind::Paren || p->nodes.data[node].kind == NodeKind::ParenInit ||
+                         p->nodes.data[node].kind == NodeKind::InitList)) {
+        if (p->nodes.data[node].first != p->nodes.data[node].last) return Str{};
+        node = p->nodes.data[node].first;
+    }
+    if (node == 0 || !calls_something(s, node, 0)) return Str{};  // (any other is the same value, made when the program runs)
+    const Expr given = body_expr(&e->typer, node);
+    if (given.type == 0 || is_unresolved(s, given.type) || reference_cast_of_temporary(e, node) != 0) return Str{};
+    const QualType from = canonical(s, given.type) & ~kQualMask;
+    const Type rc = canonical_type(s, referred);
+    const Type gc = canonical_type(s, from);
+    const Scalar held = scalar_of(s, referred);
+    const bool number = held.kind == kInt || held.kind == kBool || held.kind == kFloat;
+    const bool of_number = gc.kind == TypeKind::Builtin || gc.kind == TypeKind::Enum;
+    if (number ? !of_number || (given.category != kPrvalue && from == referred)
+               : rc.kind != TypeKind::Record || from != referred || given.category != kPrvalue)
+        return Str{};
+    if (rc.kind == TypeKind::Record && (plain_layout(s, referred) == nullptr || needs_destruction(s, referred, 0) || holds_lambda(p, node, 0)))
+        return Str{};
+    u64 size = 0;
+    Why why = Why::None;
+    Str text = {};
+    const char* before = e->why;
+    if (!sema_size_align(s, referred, &size, align, &why) || size == 0) return Str{};
+    const bool made = constant_value_text(e, false, referred, decl, e->inst, size, false, &text, nullptr);
+    e->why = before;
+    return made ? text : Str{};
+}
+
 Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bool* made = nullptr) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -8233,6 +8272,14 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
             return per_thread ? thread_address(e, m->static_names.data[i]) : m->static_names.data[i];
         }
     }
+    // ("static const int& r = f(2);": what it is bound to, where that is a constant, is in the module too.)
+    Str bound_text = {};
+    u32 bound_align = 0;
+    if (!ok && reference && !per_thread) bound_text = constant_temporary(e, decl, &bound_align);
+    if (bound_text.len != 0) {
+        ok = true;
+        is_constant = true;
+    }
     bool guarded = ok && destroyed;
     if (!ok && per_thread && e->thread_bits >= 32) {
         fail(e, "a thread_local local variable made the first time through, of this type");
@@ -8322,6 +8369,23 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         }
         guard_name = Str{reinterpret_cast<const char*>(e->scratch->base) + guard_at, arena_pos(e->scratch) - guard_at};
         ++e->guards;
+    }
+    if (bound_text.len != 0) {
+        const u64 kept_at = arena_pos(e->scratch);
+        if (shared) {
+            putf(e->scratch, "@\"?$RT1@%.*s", static_cast<int>(name.len - 3), name.data + 3);
+        } else {
+            putf(e->scratch, "%.*s.kept\"", static_cast<int>(name.len - 1), name.data);
+        }
+        const Str kept = Str{reinterpret_cast<const char*>(e->scratch->base) + kept_at, arena_pos(e->scratch) - kept_at};
+        const u64 kept_text = arena_pos(e->scratch);
+        if (shared) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(kept.len - 1), kept.data + 1);
+        putf(e->scratch, "%.*s = %s global %.*s%s, align %u\n\n", S(kept), shared ? "linkonce_odr dso_local" : "internal", S(bound_text),
+             shared ? ", comdat" : "", bound_align);
+        m->static_definitions.push(Str{reinterpret_cast<const char*>(e->scratch->base) + kept_text, arena_pos(e->scratch) - kept_text});
+        const u64 address_at = arena_pos(e->scratch);
+        putf(e->scratch, "ptr %.*s", S(kept));
+        constant_text = Str{reinterpret_cast<const char*>(e->scratch->base) + address_at, arena_pos(e->scratch) - address_at};
     }
     u64 text_at = arena_pos(e->scratch);
     if (shared) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(name.len - 1), name.data + 1);
@@ -10039,7 +10103,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             }
             // (One defined here as a variable of plain bytes is defined with the module, by its
             // address: read as one defined elsewhere is.)
-            u32 referred_to = defined_here ? reference_target(s, decl) : 0;
+            // (One with its value in its class, "static inline const T& Default = x;": no variable of a namespace,
+            // which the module goes through, so it is made with the first that reads it.)
+            const bool within = p->scopes.data[d.scope].kind == ScopeKind::Class && d.init != 0 && d.parent == p->scopes.data[d.scope].owner;
+            u32 referred_to = defined_here && !within ? reference_target(s, decl) : 0;
             if (defined_here && referred_to == 0) {
                 // One bound when the program starts: by the module's "global.init" functions, or
                 // an inline one (a static member declared "inline" in its class too) by a function
@@ -39054,14 +39121,13 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         }
         init_name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
     }
-    // An inline constant of a namespace ("inline constexpr VectorRegister4Float FloatOne = ...;",
-    // "inline const TCHAR* const COLOR_RED = ..."): the translation unit's own copy, made by a function of its
-    // own that no comdat ties to the variable. Then LLVM's GlobalOpt runs that function while
-    // compiling and makes the variable a constant, as clang makes it in the first place; an
-    // inline variable shared by the program, as such a constant would be, is not one it may
+    // An inline constant of a namespace ("inline constexpr VectorRegister4Float FloatOne = ...;"): the translation unit's own copy, made by a
+    // function of its own that no comdat ties to the variable. Then LLVM's GlobalOpt runs that function while compiling and makes the variable a
+    // constant, as clang makes it in the first place; an inline variable shared by the program, as such a constant would be, is not one it may
     // change. (Its initializer has no effect but its value: copies in other object files are
     // the same.)
-    bool own_copy = !constant_made && is_inline && p->scopes.data[d.scope].kind == ScopeKind::Namespace && (has_specifier(s, var, Kw::constexpr_) || (d.init != 0 && (qt_quals(canonical(s, type)) & kQualConst) != 0)) &&
+    // (Not of one that is only const, "inline const int Id = Register();": the program has one, made once.)
+    bool own_copy = !constant_made && is_inline && p->scopes.data[d.scope].kind == ScopeKind::Namespace && has_specifier(s, var, Kw::constexpr_) &&
                     !needs_destruction(s, held, 0);
     if (own_copy) is_inline = false;
     if (specialized_template && d.init == 0 && zero_object(s, type, 0)) {

@@ -18756,7 +18756,7 @@ static bool names_outer_template_param(Sema* s, u32 lambda, u32 inst, bool* know
 // The closure `closure` (a kArgObject) as the pointer to a function it converts to, of type
 // `pointer` (0: its own function's, "+[] { return 4; }"): a kArgLambda. False if it does not.
 bool lambda_pointer_arg(Sema* s, const TArg& closure, QualType pointer, TArg* out) {
-    const QualType own = closure_function_type(s, closure.type);
+    const QualType own = closure_pointed_function(s, closure.type);
     if (pointer == 0) {
         if (own == 0) return false;
         pointer = type_pointer(s, own);
@@ -18764,7 +18764,8 @@ bool lambda_pointer_arg(Sema* s, const TArg& closure, QualType pointer, TArg* ou
         const Type to = canonical_type(s, pointer);
         if (to.kind != TypeKind::Pointer || canonical_type(s, to.a).kind != TypeKind::Function) return false;
         if (own == 0 ? lambda_generic(s, canonical_type(s, closure.type).a, canonical_type(s, closure.type).d) != 1
-                     : (canonical(s, own) & ~kQualMask) != (canonical(s, to.a) & ~kQualMask)) {
+                     : (canonical(s, own) & ~kQualMask) != (canonical(s, to.a) & ~kQualMask) &&
+                           (canonical(s, closure_function_type(s, closure.type)) & ~kQualMask) != (canonical(s, to.a) & ~kQualMask)) {
             return false;
         }
     }

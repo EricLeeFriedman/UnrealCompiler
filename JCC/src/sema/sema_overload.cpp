@@ -1334,6 +1334,13 @@ QualType closure_function_type(Sema* s, QualType closure) {
     return known ? type_function(s, *result, params, count, 0) : 0;
 }
 
+QualType closure_pointed_function(Sema* s, QualType closure) {
+    const QualType function = closure_function_type(s, closure);
+    if (function == 0 || lambda_noexcept(s, canonical_type(s, closure).a) != 1) return function;
+    const Type made = canonical_type(s, function);
+    return type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeNoexcept));
+}
+
 namespace {
 
 // Whether function type `from` is `to` made not to throw: a pointer to it converts to one to `to`,
@@ -7608,7 +7615,7 @@ static bool operand_types(Sema* s, const Expr& operand, OperandTypes* out) {
     } else if (c.kind == TypeKind::Closure) {
         // (A lambda: a pointer to its function. None of one that captures something, nor of a generic one, whose conversion function is a template.)
         if (!tok_is(s, s->p->nodes.data[c.a].tok + 1, Tok::RSquare)) return true;
-        const QualType function = closure_function_type(s, canonical(s, operand.type) & ~kQualMask);
+        const QualType function = closure_pointed_function(s, canonical(s, operand.type) & ~kQualMask);
         if (function == 0) return lambda_generic(s, c.a, c.d) == 1;
         found[count++].target = type_pointer(s, function);
     } else {

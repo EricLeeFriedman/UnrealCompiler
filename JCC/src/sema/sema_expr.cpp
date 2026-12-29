@@ -15904,6 +15904,9 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         Expr none[kMaxCallArgs] = {};
         QualType function = body_closure_function(t, e.type, none, ln.op);
         if (function == 0) return unknown();
+        if (const Type made = canonical_type(s, function); made.kind == TypeKind::Function && !(made.flags & kTypeNoexcept) && lambda_noexcept(s, c.a) == 1) {
+            function = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeNoexcept));
+        }
         if (op == Tok::Star) return lvalue(function);
         return prvalue(type_pointer(s, function));
     }
@@ -27386,7 +27389,7 @@ static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
     }
     // ("noexcept(condition)": the condition, in that instance.)
     int declared = depth > 8 ? declared_noexcept(s, fn) : noexcept_in(s, fn, inst);
-    if (declared == 0 && declared_nothrow_spec(s, fn)) declared = 1;
+    if (declared == 0 && (declared_nothrow_spec(s, fn) || nothrow_before(s, fn, inst, decl_type(s, fn, inst)))) declared = 1;
     return declared < 0 ? -1 : declared == 1 ? 0 : 1;
 }
 
@@ -27575,6 +27578,14 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
         case NodeKind::Subscript: {
             u32 fn = 0;
             u32 inst = 0;
+            if (n.kind == NodeKind::Unary && (static_cast<Tok>(n.op) == Tok::Plus || static_cast<Tok>(n.op) == Tok::Star)) {
+                // ("+l" and "*l" of a lambda: the pointer to its function, which its conversion function gives and never throws.)
+                const Expr operand = type_expr(t, n.first, 0);
+                if (operand.type != 0 && !is_unresolved(s, operand.type) && canonical_type(s, operand.type).kind == TypeKind::Closure) {
+                    child(n.first);
+                    return result;
+                }
+            }
             if (n.kind == NodeKind::Binary && (static_cast<Tok>(n.op) == Tok::PeriodStar || static_cast<Tok>(n.op) == Tok::ArrowStar)) {
                 // "o.*m" and "p->*m" of an object (a pointer for "->*") and a pointer to a
                 // member: the built-in operator, which throws nothing; its operands may.

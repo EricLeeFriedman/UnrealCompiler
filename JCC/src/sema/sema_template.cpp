@@ -1143,6 +1143,11 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
             if (in.reserved == kArgLambda) {
                 if (type == 0 || is_unresolved(s, type)) return true;
                 if ((canonical(s, type) & ~kQualMask) == in.type) return true;
+                if (canonical_type(s, type).kind == TypeKind::Pointer && noexcept_narrows(s, canonical_type(s, in.type).a, canonical_type(s, type).a)) {
+                    // ("+[]() noexcept {}" for a "void (*)()".)
+                    out->type = canonical(s, type) & ~kQualMask;
+                    return true;
+                }
                 *why = Why::Substitution;
                 return false;
             }

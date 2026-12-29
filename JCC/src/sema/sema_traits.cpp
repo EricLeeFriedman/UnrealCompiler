@@ -1972,6 +1972,8 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
 // ([conv.qual]): through pointers and arrays (an array's qualifiers are its elements', one of
 // unknown bound is the target of an array of known bound), const added at any level and every
 // level above it const too. No where a type differs, Unknown where a member pointer is met.
+}  // namespace
+
 // Whether `from` is a function type that does not throw, and `to` the same function type that may
 // ([conv.fctptr]: what a pointer to the one converts to a pointer to the other by).
 bool noexcept_narrows(Sema* s, QualType from, QualType to) {
@@ -1980,6 +1982,8 @@ bool noexcept_narrows(Sema* s, QualType from, QualType to) {
     if (f.kind != TypeKind::Function || t.kind != TypeKind::Function || !(f.flags & kTypeNoexcept) || (t.flags & kTypeNoexcept)) return false;
     return type_without_noexcept(s, from & ~kQualMask) == (canonical(s, to) & ~kQualMask);
 }
+
+namespace {
 
 Answer qualification_conversion(Sema* s, QualType a, QualType b) {
     bool consts_above = true;

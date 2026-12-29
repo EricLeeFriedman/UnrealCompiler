@@ -97,6 +97,7 @@ bool same_explicit_specialization(Sema* s, u32 a, u32 b);
 QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
 // The function type a captureless lambda's closure type converts to a pointer to; 0 if not known.
 QualType closure_function_type(Sema* s, QualType closure);  // (never noexcept: lambda_noexcept says that)
+QualType closure_pointed_function(Sema* s, QualType closure);  // the same, noexcept where the lambda says "noexcept"
 int lambda_noexcept(Sema* s, u32 lambda);  // whether it is declared noexcept: 1, 0, or -1 for a condition
 QualType std_list_element(Sema* s, QualType type);
 bool is_character(const Type& c);
@@ -637,6 +638,8 @@ bool declared_may_throw(Sema* s, u32 fn);
 bool function_never_throws(Sema* s, u32 fn, u32 inst);
 bool allocation_is_global(const Sema* s, u32 node);
 bool declared_nothrow_spec(Sema* s, u32 fn);
+bool nothrow_before(Sema* s, u32 decl, u32 inst, QualType type);  // whether a declaration before `decl`, of its scope and type, says so
+bool noexcept_narrows(Sema* s, QualType from, QualType to);
 // The concept that `decl` names: itself, or the concept a using-declaration brings in. 0 when
 // it names no concept.
 u32 named_concept(const Parser* p, u32 decl);

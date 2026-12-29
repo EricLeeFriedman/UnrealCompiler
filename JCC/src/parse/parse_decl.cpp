@@ -1499,6 +1499,10 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
             // ("enum E E()": a function of the name hides the enum from ordinary lookup but not from "enum E".)
             found = tag_behind(p, n.name, true);
         }
+        // ("enum class N::E : int;": an enumeration is declared ahead by its own name, too.)
+        if (qualified && at(p, Tok::Semi) && (scoped || under_first != 0) && !ds->is_friend && n.template_qualifiers == 0 && p->head_count == 0 && p->explicit_instantiation == 0 && !p->lang_c && p->tentative == 0) {
+            fail(p, "an enumeration cannot be declared ahead by a qualified name");  // (and read on)
+        }
         ds->type_decl = found != 0 ? found : n.decl;
         bool declares = at(p, Tok::Semi) ? !qualified : (found == 0 && !qualified && n.kind == NameKind::Unknown);
         if (!declares || p->tentative != 0) return true;
@@ -3776,6 +3780,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 !(d.flags & (kNameIsConstructor | kNameIsDestructor | kNameIsConversion)) && !d.has_trailing_return && !(p->decls.data[decl].flags & kDeclFriend)) {
                 syntax_of(p, decl)->extra |= kSyntaxNoType;
             }
+            // ("operator int() -> int": the type converted to is the whole of it.)
+            if (d.has_trailing_return && (d.flags & kNameIsConversion) && !p->lang_c && p->tentative == 0) fail(p, "a conversion function has no trailing return type");  // (and read on)
             if (d.is_pack && !p->lang_c && p->tentative == 0) fail(p, "only a parameter of a function or of a template can be a pack");  // (and read on)
             if (d.has_trailing_return && d.is_function && ds.has_type && !ds.is_auto && !p->lang_c && p->tentative == 0)
                 fail(p, "a return type after '->' takes 'auto' as the type before the name");  // (and read on)
@@ -3852,6 +3858,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             } else {
                 if (ctx == DeclCtx::Class && at(p, Tok::Colon)) {
                     if (ds.is_static && !p->lang_c && p->tentative == 0) fail(p, "a static member cannot be a bit-field");  // (and read on)
+                    if (ds.is_typedef && p->tentative == 0) fail(p, "a typedef cannot be a bit-field");  // (and read on)
                     bump(p);
                     p->node = 0;
                     ok = parse_constant_expression(p);
@@ -3866,6 +3873,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     }
                 }
                 if (ok && end == kEndFor && at(p, Tok::Colon)) {
+                    // ("for (int a, b : x)": a range declares one variable.)
+                    if (p->tentative == 0 && d.first_tok != 0 && p->toks.data[d.first_tok - 1].kind == Tok::Comma) fail(p, "a range-based for declares one variable");  // (and read on)
                     declarator_leave(p, &d);
                     *range = true;
                     return true;

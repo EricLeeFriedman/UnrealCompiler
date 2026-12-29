@@ -18931,7 +18931,12 @@ static void check_reference_initialized(Sema* s, u32 decl) {
     if (!tok_is(s, after, Tok::Semi) && !tok_is(s, after, Tok::Comma)) return;
     // ("decltype(auto) x;": nothing to deduce from either, a static member's too.)
     if (d.tok > 4 && kw_at(s, d.tok - 4) == Kw::decltype_ && kw_at(s, d.tok - 2) == Kw::auto_) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoWithoutInitializer);
-    if (home.kind == ScopeKind::Class) return;
+    // (A static member declared in its class is defined elsewhere, unless it is inline or its type is to be deduced.)
+    if (home.kind == ScopeKind::Class) {
+        if (tok_is(s, d.tok - 1, Tok::ColonColon) || !has_specifier(s, decl, Kw::static_)) return;
+        if (has_specifier(s, decl, Kw::auto_)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoWithoutInitializer);
+        if (!has_specifier(s, decl, Kw::inline_)) return;
+    }
     QualType type = decl_type(s, decl, 0);
     // ("auto x;" has nothing to deduce its type from.)
     if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Auto && has_specifier(s, decl, Kw::auto_)) {

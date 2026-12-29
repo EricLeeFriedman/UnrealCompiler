@@ -27386,6 +27386,36 @@ static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
 
 bool function_never_throws(Sema* s, u32 fn, u32 inst) { return function_throws(s, fn, inst, 0) == 0; }
 
+// Whether ending the object that parameter `param` is, or is bound to, may throw where it is made from `given`: 0 where none is made.
+static int parameter_ending_throws(Sema* s, QualType param, const Expr& given) {
+    if (param == 0 || is_unresolved(s, param)) return 0;
+    const Type pc = canonical_type(s, param);
+    const bool by_reference = pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef;
+    QualType object = by_reference ? pc.a : param;
+    // (The array made for a reference to one or for a std::initializer_list: its elements.)
+    if (const QualType element = given.is_list && given.list_count != 0 ? std_list_element(s, canonical(s, object) & ~kQualMask) : 0; element != 0)
+        object = element;
+    while (canonical_type(s, object).kind == TypeKind::Array) object = canonical_type(s, object).a;
+    const Type oc = canonical_type(s, object);
+    if (oc.kind != TypeKind::Record || ends_trivially(s, object)) return 0;
+    if (by_reference && !given.is_list) {
+        // (Bound to the argument itself, or to what a conversion function gives.)
+        if (given.type == 0 || is_unresolved(s, given.type)) return -1;
+        const Type gc = canonical_type(s, given.type);
+        bool derived = false;
+        Why why = Why::None;
+        if (gc.kind == TypeKind::Record) {
+            if (gc.a == oc.a && gc.d == oc.d) return 0;
+            if (is_base_of(s, Entity{oc.a, oc.d}, Entity{gc.a, gc.d}, &derived, &why, 0) && derived) return 0;
+            u32 inst = 0;
+            const u32 fn = class_conversion_to(s, given.type, canonical(s, object) & ~kQualMask, &inst, false);
+            const QualType gives = fn != 0 ? conversion_target(s, fn, inst) : 0;
+            if (gives != 0 && !is_unresolved(s, gives) && canonical_type(s, gives).kind == TypeKind::LValueRef) return 0;
+        }
+    }
+    return ending_throws(s, object);
+}
+
 // Whether making the parameters of operator function `fn`, which binary operator `node` calls, from its operands may throw: 1 if it
 // may, 0 if not, -1 if that is not told.
 static int operands_made_throw(Typer* t, u32 node, u32 fn, u32 inst) {
@@ -27407,9 +27437,15 @@ static int operands_made_throw(Typer* t, u32 node, u32 fn, u32 inst) {
         const QualType param = s->type_lists.data[ft.b + i];
         if (given.type == 0 || is_unresolved(s, given.type) || is_unresolved(s, param)) return -1;
         Type pc = canonical_type(s, param);
+        const bool by_value = pc.kind == TypeKind::Record;
         if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) pc = canonical_type(s, pc.a);
         if (pc.kind != TypeKind::Record && canonical_type(s, given.type).kind != TypeKind::Record) continue;
-        const int one = making_throws(s, given, param);
+        // (A value of the class already is the parameter itself.)
+        const bool itself = by_value && given.category == kPrvalue && (canonical(s, given.type) & ~kQualMask) == (canonical(s, param) & ~kQualMask);
+        const int one = itself ? 0 : making_throws(s, given, param);
+        const int ends = one != 1 ? parameter_ending_throws(s, param, given) : 0;
+        if (ends == 1) return 1;
+        if (ends < 0) result = -1;
         if (one == 1) return 1;
         if (one < 0) result = -1;
     }
@@ -27444,6 +27480,7 @@ static int arguments_made_throw(Sema* s, u32 fn, u32 inst, const Expr* args, u32
             const OverloadResult made = resolve_constructor(s, type_record(s, pc.a, pc.d), args + i, 1, true, false);
             if (made.kind == Overload::Chosen && made.decl != 0 && function_throws(s, made.decl, made.inst, depth) == 0) one = arguments_made_throw(s, made.decl, made.inst, args + i, 1, depth + 1);
         }
+        if (one == 0) one = parameter_ending_throws(s, param, args[i]);
         if (one == 1) return 1;
         if (one < 0) result = -1;
     }
@@ -27589,7 +27626,9 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 if (r == 1) return 1;
                 if (r < 0) result = -1;
                 // (And what makes a parameter from its operand, "view == s" of an s that a conversion function makes a view.)
-                r = n.kind == NodeKind::Binary ? operands_made_throw(t, node, fn, inst) : 0;
+                const u32 second = n.first != 0 ? p->nodes.data[n.first].next : 0;
+                const bool two = second != 0 && p->nodes.data[second].next == 0 && p->nodes.data[second].kind != NodeKind::InitList;
+                r = two && n.kind != NodeKind::Unary && n.kind != NodeKind::Postfix ? operands_made_throw(t, node, fn, inst) : 0;
                 if (r == 1) return 1;
                 if (r < 0) result = -1;
             }
@@ -27723,6 +27762,20 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             if (typed.category == kPrvalue && to.kind == TypeKind::Closure) return -1;
             Expr from = operand != 0 ? type_expr(t, operand, 0) : Expr{};
             if (from.type == 0) return -1;
+            if (to.kind == TypeKind::Builtin && to.builtin == Builtin::Void) {
+                child(operand);
+                return result;
+            }
+            if (typed.category != kPrvalue && to.kind == TypeKind::Record && canonical_type(s, from.type).kind != TypeKind::Record) {
+                // ("static_cast<const T&>(1)": the object made for it.)
+                const QualType bound = type_reference(s, canonical(s, typed.type), typed.category != kLvalue);
+                const int made = making_throws(s, from, bound);
+                const int ends = made != 1 ? parameter_ending_throws(s, bound, from) : 0;
+                if (made == 1 || ends == 1) return 1;
+                if (made < 0 || ends < 0) result = -1;
+                child(operand);
+                return result;
+            }
             Type fc = canonical_type(s, from.type);
             if (fc.kind == TypeKind::LValueRef || fc.kind == TypeKind::RValueRef) fc = canonical_type(s, fc.a);
             bool to_reference = typed.category != kPrvalue;
@@ -27911,19 +27964,12 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
             u32 index = 0;
             // (One argument: false if what making its parameter does is not told.)
-            auto argument = [&](u32 arg) -> bool {
+            auto made_from = [&](u32 arg) -> bool {
                 if (p->nodes.data[arg].kind == NodeKind::InitList) {
                     const QualType made = ft.kind == TypeKind::Function && index < ft.c ? s->type_lists.data[ft.b + index] : 0;
                     ++index;
                     if (made == 0 || is_unresolved(s, made)) return false;
-                    const Type mc = canonical_type(s, made);
-                    const QualType object = mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef ? mc.a : made;
-                    // (And its ending, at the end of the expression.)
-                    int r = list_throws(t, made, arg, 0);
-                    if (r != 1 && canonical_type(s, object).kind == TypeKind::Record && !ends_trivially(s, object)) {
-                        const int ends = ending_throws(s, object);
-                        r = ends == 1 || (ends < 0 && r == 0) ? ends : r;
-                    }
+                    const int r = list_throws(t, made, arg, 0);
                     if (r == 1) result = 1;
                     return r >= 0;
                 }
@@ -28013,6 +28059,8 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                             if (gk == TypeKind::LValueRef || gk == TypeKind::RValueRef) return false;
                         }
                         int r = conv != 0 ? function_throws(s, conv, conv_inst, depth) : function_throws(s, made.decl, made.inst, depth);
+                        // (And that constructor's own parameter, "Z(D)" given a D.)
+                        if (conv == 0 && r == 0) r = arguments_made_throw(s, made.decl, made.inst, &given, 1, depth);
                         if (r == 1) {
                             result = 1;
                             return true;
@@ -28049,6 +28097,25 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 }
                 child(arg);
                 return true;
+            };
+            auto argument = [&](u32 arg) -> bool {
+                const QualType param = ft.kind == TypeKind::Function && index < ft.c ? s->type_lists.data[ft.b + index] : 0;
+                const bool braced = p->nodes.data[arg].kind == NodeKind::InitList;
+                Expr given = {};
+                given.is_list = braced;
+                given.list_count = p->nodes.data[arg].first != 0 ? 1 : 0;
+                if (!braced && param != 0) given = type_expr(t, arg, 0);
+                if (!made_from(arg)) {
+                    // (Made in a way that is not followed above: as is_nothrow_constructible tells.)
+                    const int r = braced || result == 1 || param == 0 ? -1 : making_throws(s, given, param);
+                    if (r < 0) return false;
+                    if (r == 1) result = 1;
+                    child(arg);
+                }
+                // (And its ending, by the call or at the end of the expression.)
+                const int ends = result != 1 ? parameter_ending_throws(s, param, given) : 0;
+                if (ends == 1) result = 1;
+                return ends >= 0;
             };
             for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next) {
                 if (p->nodes.data[arg].kind != NodeKind::Pack) {
@@ -28227,9 +28294,9 @@ static void parts_throw(ListItems* items, QualType type, u32 nested);
 // What making an object of `to` from "{}" may do: of an aggregate, each of its parts from "{}" too.
 static int nothing_throws(Typer* t, QualType to, u32 nested) {
     Sema* s = t->s;
-    Type tc = canonical_type(s, to);
-    while (tc.kind == TypeKind::Array) tc = canonical_type(s, to = tc.a);
+    const Type tc = canonical_type(s, to);
     const QualType made = canonical(s, to) & ~kQualMask;
+    // (The elements of an array clang does not count.)
     if (tc.kind != TypeKind::Record) return tc.kind == TypeKind::Closure ? -1 : 0;
     if (nested > 16 || std_list_element(s, made) != 0 || !class_is_aggregate(s, made)) return constructing_throws(s, &made, 1);
     ListItems none = {};
@@ -28239,7 +28306,7 @@ static int nothing_throws(Typer* t, QualType to, u32 nested) {
 }
 
 // The same from the initializer `node`, which is no list.
-static int one_throws(Typer* t, QualType to, u32 node, const Expr& given) {
+static int one_throws(Typer* t, QualType to, u32 node, const Expr& given, bool base = false) {
     Sema* s = t->s;
     if (given.type == 0 || is_unresolved(s, given.type)) return -1;
     const Type tc = canonical_type(s, to);
@@ -28248,14 +28315,14 @@ static int one_throws(Typer* t, QualType to, u32 node, const Expr& given) {
     const bool same = (canonical(s, to) & ~kQualMask) == (canonical(s, given.type) & ~kQualMask);
     const TypeKind made = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef ? canonical_type(s, tc.a).kind : tc.kind;
     const bool classes = made == TypeKind::Record || made == TypeKind::Closure || canonical_type(s, given.type).kind == TypeKind::Record;
-    // (A value of the class already is the object itself.)
-    const int making = !classes || (same && given.category == kPrvalue) ? 0 : making_throws(s, given, to);
+    // (A value of the class already is the object itself, but for a base, which is copied from it.)
+    const int making = !classes || (same && given.category == kPrvalue && !base) ? 0 : making_throws(s, given, to);
     return making == 1 ? 1 : making < 0 ? -1 : value;
 }
 
 // An object of `to`, a member or an element of what the list makes, from the next initializers: one, or as many as an array or
 // an aggregate takes whose own braces are left out.
-static void part_throws(ListItems* items, QualType to, u32 nested) {
+static void part_throws(ListItems* items, QualType to, u32 nested, bool base = false) {
     Typer* t = items->t;
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -28275,7 +28342,7 @@ static void part_throws(ListItems* items, QualType to, u32 nested) {
         const int converts = aggregate ? expr_converts(s, given, to) : 1;
         within = converts == 0;
         if (converts < 0) note_throws(items, -1);
-        if (converts > 0) note_throws(items, one_throws(t, to, node, given));
+        if (converts > 0) note_throws(items, one_throws(t, to, node, given, base));
     }
     if (items->pack[at] != 0) body_pack_end(t, items->packs[items->pack[at] - 1], before);
     if (!within) {
@@ -28299,7 +28366,7 @@ static void parts_throw(ListItems* items, QualType type, u32 nested) {
         u64 taken = 0;
         const bool bounded = !(c.flags & kTypeIncomplete);
         for (; items->at < items->count && items->result != 1 && (!bounded || taken < c.b); ++taken) part_throws(items, c.a, nested);
-        if (bounded && taken < c.b) note_throws(items, nothing_throws(items->t, c.a, nested));
+        // (What the elements left are made of clang does not count.)
         return;
     }
     u32 def = 0;
@@ -28313,7 +28380,7 @@ static void parts_throw(ListItems* items, QualType type, u32 nested) {
         const QualType base = bases[i].decl != 0 ? type_record(s, tag_key(s, bases[i].decl), bases[i].inst) : 0;
         if (base == 0) return note_throws(items, -1);
         const bool given = items->at < items->count && p->nodes.data[items->nodes[items->at]].kind != NodeKind::Designator;
-        if (given) part_throws(items, base, nested);
+        if (given) part_throws(items, base, nested, true);
         if (!given) note_throws(items, nothing_throws(items->t, base, nested));
     }
     const u32 from = items->at;
@@ -28377,11 +28444,27 @@ static int list_throws(Typer* t, QualType type, u32 list, u32 depth) {
     // (Then what makes the constructor's parameters from the elements, one for each, or the elements of its std::initializer_list.)
     const QualType type_of_it = expr_decl_type(s, chosen.decl, chosen.inst);
     const Type ft = type_of_it != 0 && !is_unresolved(s, type_of_it) ? canonical_type(s, type_of_it) : Type{};
-    if (ft.kind != TypeKind::Function || chosen.list_inner || (chosen.list_element == 0 && ft.c != items.count)) note_throws(&items, -1);
+    if (ft.kind != TypeKind::Function || chosen.list_inner || (chosen.list_element == 0 && ft.c < items.count)) return -1;
+    note_throws(&items, default_arguments_throw(s, chosen.decl, chosen.inst, chosen.list_element != 0 ? 1 : items.count));
     while (items.at < items.count && items.result == 0) {
         const QualType to = chosen.list_element != 0 ? chosen.list_element : s->type_lists.data[ft.b + items.at];
+        // (And the ending of the parameter, or of the object made for a reference.)
+        const u32 node = items.nodes[items.at];
+        Expr given = {};
+        given.is_list = p->nodes.data[node].kind == NodeKind::InitList;
+        given.list_count = p->nodes.data[node].first != 0 ? 1 : 0;
+        if (!given.is_list) {
+            const PackUse* pack = items.pack[items.at] != 0 ? &items.packs[items.pack[items.at] - 1] : nullptr;
+            const u32 before = pack != nullptr ? body_pack_begin(t, *pack, items.elements[items.at]) : 0;
+            given = type_expr(t, node, 0);
+            if (pack != nullptr) body_pack_end(t, *pack, before);
+        }
         part_throws(&items, to, 0);
-        if (chosen.list_element == 0 && canonical_type(s, to).kind == TypeKind::Record) note_throws(&items, ending_throws(s, to));
+        if (chosen.list_element == 0) note_throws(&items, parameter_ending_throws(s, to, given));
+    }
+    if (chosen.list_element != 0 && items.result == 0 && canonical_type(s, chosen.list_element).kind == TypeKind::Record &&
+        !ends_trivially(s, chosen.list_element)) {
+        note_throws(&items, ending_throws(s, chosen.list_element));
     }
     return items.result;
 }

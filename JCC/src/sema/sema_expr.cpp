@@ -7058,11 +7058,23 @@ static u32 deprecated_class_named(Sema* s, DeprecatedClasses* known, QualType ty
     return object.a;
 }
 
+// Whether the name at `t` comes after a type or a "*", and so is what is declared: "int Old", a parameter or a member of its own class.
+static bool named_after_type(Sema* s, u32 t) {
+    if (t == 0) return false;
+    const PpToken& before = tok_at(s, t - 1);
+    if (before.kind == Tok::Star || before.kind == Tok::Amp || before.kind == Tok::AmpAmp || before.kind == Tok::Greater) return true;
+    if (before.kind != Tok::Identifier) return false;
+    const Kw kw = kw_at(s, t - 1);
+    return before.reserved == 0 || kw == Kw::void_ || kw == Kw::bool_ || kw == Kw::char_ || kw == Kw::wchar_t_ || kw == Kw::char8_t_ || kw == Kw::char16_t_ ||
+           kw == Kw::char32_t_ || kw == Kw::short_ || kw == Kw::int_ || kw == Kw::long_ || kw == Kw::signed_ || kw == Kw::unsigned_ || kw == Kw::float_ ||
+           kw == Kw::double_ || kw == Kw::int8 || kw == Kw::int16 || kw == Kw::int32 || kw == Kw::int64 || kw == Kw::auto_;
+}
+
 // Says of each place in the tokens [first, end) that writes the name of the class `cls`, or of the first one.
 static void report_class_written(Sema* s, u32 decl, u32 cls, u32 first, u32 end, bool every, bool alias) {
     const Parser* p = s->p;
     for (u32 t = first; t < end && t < p->toks.count && !(alias && tok_is(s, t, Tok::Semi)); ++t) {
-        if (tok_at(s, t).kind != Tok::Identifier || tok_at(s, t).ident != p->decls.data[cls].name || tok_is(s, t + 1, Tok::ColonColon)) continue;
+        if (tok_at(s, t).kind != Tok::Identifier || tok_at(s, t).ident != p->decls.data[cls].name || tok_is(s, t + 1, Tok::ColonColon) || named_after_type(s, t)) continue;
         if ((parse_warnings_off_at(p, t) & kWarnDeprecatedDeclarations) || written_in_deprecated(s, decl)) return;
         report_deprecated(s, t, cls);
         if (!every) return;
@@ -7087,18 +7099,6 @@ static bool deprecated_by_name(Sema* s, u32 named) {
         if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("deprecated"))) return true;
     }
     return false;
-}
-
-// Whether the name at `t` comes after a type or a "*", and so is what is declared: "int Old", a parameter or a member of its own class.
-static bool named_after_type(Sema* s, u32 t) {
-    if (t == 0) return false;
-    const PpToken& before = tok_at(s, t - 1);
-    if (before.kind == Tok::Star || before.kind == Tok::Amp || before.kind == Tok::AmpAmp || before.kind == Tok::Greater) return true;
-    if (before.kind != Tok::Identifier) return false;
-    const Kw kw = kw_at(s, t - 1);
-    return before.reserved == 0 || kw == Kw::void_ || kw == Kw::bool_ || kw == Kw::char_ || kw == Kw::wchar_t_ || kw == Kw::char8_t_ || kw == Kw::char16_t_ ||
-           kw == Kw::char32_t_ || kw == Kw::short_ || kw == Kw::int_ || kw == Kw::long_ || kw == Kw::signed_ || kw == Kw::unsigned_ || kw == Kw::float_ ||
-           kw == Kw::double_ || kw == Kw::int8 || kw == Kw::int16 || kw == Kw::int32 || kw == Kw::int64 || kw == Kw::auto_;
 }
 
 // Says of each name in the tokens [first, end) of a declaration that is of a typedef, alias or enumeration marked deprecated.

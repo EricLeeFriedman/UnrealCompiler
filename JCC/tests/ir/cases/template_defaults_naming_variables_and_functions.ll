@@ -36,23 +36,90 @@ L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
   %m2 = alloca [4 x i8], align 4
+  %v72 = alloca i32, align 4
+  %t0 = call i32 @"?of@?$Held@$1?global@@3HA$0A@@@SAHXZ"()
+  %t1 = call i32 @"?of@?$Held@$1?s@S@@2HA$1?function@@YAHXZ@@SAHXZ"()
+  %t2 = mul nsw i32 %t1, 3
+  %t3 = add nsw i32 %t0, %t2
+  %t4 = call i32 @"?of@?$Held@$1?global@@3HA$1?function@@YAHXZ@@SAHXZ"()
+  %t5 = mul nsw i32 %t4, 5
+  %t6 = add nsw i32 %t3, %t5
+  %t7 = add nsw i32 %t6, 0
+  %t8 = add nsw i32 %t7, 7
+  store i32 %t8, ptr %v72, align 4
+  %t9 = load i32, ptr %v72, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
   store i32 2, ptr %m0, align 4
-  %t0 = load i32, ptr %m0, align 4
-  %t1 = call i32 @"??$told@US@@$1?s@1@2HA$1?g@1@SAHXZ$1?f@1@QEAAHXZ$0A@$1?global@@3HA@@YAHUS@@@Z"(i32 %t0)
+  %t10 = load i32, ptr %m0, align 4
+  %t11 = call i32 @"??$told@US@@$1?s@1@2HA$1?g@1@SAHXZ$1?f@1@QEAAHXZ$0A@$1?global@@3HA@@YAHUS@@@Z"(i32 %t10)
+  %t12 = add nsw i32 %t9, %t11
   call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 4, i1 false)
   store i32 3, ptr %m1, align 4
-  %t2 = load i32, ptr %m1, align 4
-  %t3 = call i32 @"?of@?$Told@US@@$1?global@@3HA$1?function@@YAHXZ$MP81@EAAHXZ1?f@1@QEAAHXZ$MPEQ1@H0A@$1?over@1@SAHXZ@@SAHUS@@@Z"(i32 %t2)
-  %t4 = mul nsw i32 %t3, 2
-  %t5 = add nsw i32 %t1, %t4
+  %t13 = load i32, ptr %m1, align 4
+  %t14 = call i32 @"?of@?$Told@US@@$1?global@@3HA$1?function@@YAHXZ$MP81@EAAHXZ1?f@1@QEAAHXZ$MPEQ1@H0A@$1?over@1@SAHXZ@@SAHUS@@@Z"(i32 %t13)
+  %t15 = mul nsw i32 %t14, 2
+  %t16 = add nsw i32 %t12, %t15
   call void @llvm.memset.p0.i64(ptr align 4 %m2, i8 0, i64 4, i1 false)
-  %t6 = load i32, ptr %m2, align 4
-  %t7 = call i32 @"??$deduced@US@@$MPEAH61?pair@@3UPair@@Ab@@$MP6AHXZ1?g@1@SAHXZ$0?0$0A@@@YAHUS@@@Z"(i32 %t6)
-  %t8 = mul nsw i32 %t7, 3
-  %t9 = add nsw i32 %t5, %t8
-  ret i32 %t9
+  %t17 = load i32, ptr %m2, align 4
+  %t18 = call i32 @"??$deduced@US@@$MPEAH61?pair@@3UPair@@Ab@@$MP6AHXZ1?g@1@SAHXZ$0?0$0A@@@YAHUS@@@Z"(i32 %t17)
+  %t19 = mul nsw i32 %t18, 3
+  %t20 = add nsw i32 %t16, %t19
+  ret i32 %t20
 }
+
+define linkonce_odr dso_local i32 @"?of@?$Held@$1?global@@3HA$0A@@@SAHXZ"() comdat {
+L0:
+  %t0 = load i32, ptr @"?global@@3HA", align 4
+  %t1 = icmp eq ptr null, null
+  br i1 %t1, label %L1, label %L2
+L1:
+  br label %L3
+L2:
+  %t2 = call i32 null()
+  br label %L3
+L3:
+  %t3 = phi i32 [ 1, %L1 ], [ %t2, %L2 ]
+  %t4 = add nsw i32 %t0, %t3
+  ret i32 %t4
+}
+
+$"?of@?$Held@$1?global@@3HA$0A@@@SAHXZ" = comdat any
+
+define linkonce_odr dso_local i32 @"?of@?$Held@$1?s@S@@2HA$1?function@@YAHXZ@@SAHXZ"() comdat {
+L0:
+  %t0 = load i32, ptr @"?s@S@@2HA", align 4
+  %t1 = icmp eq ptr @"?function@@YAHXZ", null
+  br i1 %t1, label %L1, label %L2
+L1:
+  br label %L3
+L2:
+  %t2 = call i32 @"?function@@YAHXZ"()
+  br label %L3
+L3:
+  %t3 = phi i32 [ 1, %L1 ], [ %t2, %L2 ]
+  %t4 = add nsw i32 %t0, %t3
+  ret i32 %t4
+}
+
+$"?of@?$Held@$1?s@S@@2HA$1?function@@YAHXZ@@SAHXZ" = comdat any
+
+define linkonce_odr dso_local i32 @"?of@?$Held@$1?global@@3HA$1?function@@YAHXZ@@SAHXZ"() comdat {
+L0:
+  %t0 = load i32, ptr @"?global@@3HA", align 4
+  %t1 = icmp eq ptr @"?function@@YAHXZ", null
+  br i1 %t1, label %L1, label %L2
+L1:
+  br label %L3
+L2:
+  %t2 = call i32 @"?function@@YAHXZ"()
+  br label %L3
+L3:
+  %t3 = phi i32 [ 1, %L1 ], [ %t2, %L2 ]
+  %t4 = add nsw i32 %t0, %t3
+  ret i32 %t4
+}
+
+$"?of@?$Held@$1?global@@3HA$1?function@@YAHXZ@@SAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$told@US@@$1?s@1@2HA$1?g@1@SAHXZ$1?f@1@QEAAHXZ$0A@$1?global@@3HA@@YAHUS@@@Z"(i32 %a0) comdat {
 L0:

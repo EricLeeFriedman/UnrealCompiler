@@ -25,4 +25,8 @@ struct Told {
 template <class T, auto P = &pair.b, auto G = &T::g, int T::*None = nullptr, int* Null = nullptr>
 int deduced(T) { return *P + G() * 3 + (None == nullptr) * 100 + (Null == nullptr) * 200; }
 
-int run() { return told(S{2}) + Told<S>::of(S{3}) * 2 + deduced(S{}) * 3; }
+template <int* P, int (*F)() = nullptr> struct Held { static int of() { return *P + (F == nullptr ? 1 : F()); } };
+template <int N> struct Number { static constexpr int of = N; };
+
+int run() { int held = Held<static_cast<int*>(&global)>::of() + Held<&(S::s), &function>::of() * 3 + Held<true ? &global : nullptr, &*function>::of() * 5 + Number<{}>::of + Number<{7}>::of;
+    return held + told(S{2}) + Told<S>::of(S{3}) * 2 + deduced(S{}) * 3; }

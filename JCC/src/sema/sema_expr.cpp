@@ -19122,6 +19122,10 @@ static void check_reference_initialized(Sema* s, u32 decl) {
     }
     if (d.kind != DeclKind::Var || d.init != 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name == 0 || d.name >= kNameSpecial) return;
     const Scope& home = p->scopes.data[d.scope];
+    // ("static auto x;" in a class, a template's too.)
+    if (home.kind == ScopeKind::Class && tok_is(s, d.tok + 1, Tok::Semi) && !tok_is(s, d.tok - 1, Tok::ColonColon) && kw_at(s, d.tok - 1) == Kw::auto_ && kw_at(s, d.tok - 2) == Kw::static_) {
+        return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoWithoutInitializer);
+    }
     if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams) return;
     if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_) || decl_is_dependent(s, decl)) return;
     // ("extern "C" int& r;" without braces is a declaration as "extern" alone makes one, [dcl.link]/8.)

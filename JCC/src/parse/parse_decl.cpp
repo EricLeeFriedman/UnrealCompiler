@@ -957,6 +957,8 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
     };
     Linked linked[32];  // plain-data-ok: the first `linked_count` are written
     u32 linked_count = 0;
+    u32 params[16];  // plain-data-ok: the template parameters named as bases, the first `param_count` written
+    u32 param_count = 0;
     for (;;) {
         bool is_virtual = false;
         bool has_access = false;
@@ -1003,6 +1005,13 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
             if (p->tentative == 0 && !p->lang_c && n.decl != 0 && !n.dependent_scope && n.name != 0 &&
                 (p->decls.data[n.decl].kind == DeclKind::TemplateValueParam || ((n.kind == NameKind::Value || n.kind == NameKind::Namespace) && !names_a_type(p, n.name)))) {
                 fail(p, "expected the name of a class to derive from");  // (and read on)
+            }
+            // ("template <class A> struct D : A, A {}".)
+            if (p->tentative == 0 && n.decl != 0 && !(n.flags & (kNameHasTemplateArgs | kNameQualified)) && p->decls.data[n.decl].kind == DeclKind::TemplateTypeParam && !at(p, Tok::Ellipsis)) {
+                for (u32 i = 0; i < param_count; ++i) {
+                    if (params[i] == n.decl) fail(p, "a class is named twice among the bases");  // (and read on)
+                }
+                if (param_count < 16) params[param_count++] = n.decl;
             }
             if (n.decl != 0 && class_scope != 0) {
                 bool dependent = false;
@@ -2388,6 +2397,16 @@ bool constructor_follows(Parser* p, u32 open) {
                    (n.kind == NameKind::Unknown && is_ident(cur(p))));
     look_end(p, mark);
     return result;
+}
+
+// Whether "template <>" is among the heads written before the declaration that begins at `first`.
+static bool specialized_head_before(const Parser* p, u32 first) {
+    for (u32 t = first; t > 2 && first - t < 64; --t) {
+        const Tok kind = p->toks.data[t - 1].kind;
+        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) break;
+        if (kind == Tok::Greater && p->toks.data[t - 2].kind == Tok::Less && kw_of(p->toks.data[t - 3]) == Kw::template_) return true;
+    }
+    return false;
 }
 
 // Whether "decltype(auto)" is among the specifiers. ("C<decltype(x)> auto" and "alignas(decltype(x)) auto" are no such thing.)
@@ -3830,8 +3849,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             }
             // ("void A::f();" outside class A declares nothing new.)
             if (ctx == DeclCtx::Namespace && d.is_function && !ds.is_typedef && !ds.is_friend && !p->lang_c && p->tentative == 0 && p->explicit_instantiation == 0 && decl != 0 &&
-                p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class && d.name_tok > 0 && p->toks.data[d.name_tok - 1].kind == Tok::ColonColon && (at(p, Tok::Semi) || at(p, Tok::Comma)) &&
-                !(p->decls.data[decl].flags & kDeclSpecialization) && !(ds.first_tok > 0 && (p->toks.data[ds.first_tok - 1].kind == Tok::Greater || p->toks.data[ds.first_tok - 1].kind == Tok::GreaterGreater))) {
+                p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class && d.name_tok > 0 && (p->toks.data[d.name_tok - 1].kind == Tok::ColonColon || (p->toks.data[d.name_tok - 1].kind == Tok::Tilde && p->toks.data[d.name_tok - 2].kind == Tok::ColonColon)) && (at(p, Tok::Semi) || at(p, Tok::Comma)) &&
+                !(p->decls.data[decl].flags & kDeclSpecialization) && !specialized_head_before(p, ds.first_tok)) {
                 fail(p, "a member declared outside its class must be defined there");  // (and read on)
             }
             // ("typedef auto T;" gives T nothing to be.)
@@ -3963,7 +3982,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     fail(p, "a variable declared in a condition needs '=' or braces before its value");  // (and read on)
                 if (ok && !ds.is_typedef) ok = parse_initializer(p, decl);
                 // ("if (static int x = f())". Before a ';' it is the statement's own first part, which may be static.)
-                if (ok && ctx == DeclCtx::Condition && (ds.is_static || ds.is_typedef) && !p->lang_c && p->tentative == 0 && at(p, Tok::RParen)) fail(p, "a variable declared in a condition has no storage class");  // (and read on)
+                if (ok && ctx == DeclCtx::Condition && (ds.is_static || ds.is_typedef || (ds.first_tok < p->toks.count && kw_of(p->toks.data[ds.first_tok]) == Kw::thread_local_)) && !p->lang_c && p->tentative == 0 && at(p, Tok::RParen)) fail(p, "a variable declared in a condition has no storage class");  // (and read on)
             }
             declarator_leave(p, &d);
             if (!ok) return false;

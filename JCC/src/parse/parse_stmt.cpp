@@ -121,6 +121,11 @@ bool parse_for(Parser* p) {
             u64 first = p->decls.count;
             ok = parse_simple_declaration(p, DeclCtx::Block, kEndFor, &range);
             u32 made = node_decls(p, tok, first);
+            // ("for (static int x : a)", and "for (; static int x = f();)": neither declares a static variable.)
+            if (ok && (range || part == 1) && p->tentative == 0 && !p->lang_c && first < p->decls.count) {
+                const Kw word = kw_of(p->toks.data[tok]);
+                if (word == Kw::static_ || word == Kw::extern_ || word == Kw::thread_local_) fail(p, "a loop's variable has no storage class");  // (and read on)
+            }
             if (range) {
                 range_decl = made;
                 range_first = static_cast<u32>(first);

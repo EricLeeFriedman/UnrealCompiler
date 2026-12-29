@@ -1,0 +1,12 @@
+// A literal operator template is chosen by the literal's suffix when called by name too; a null
+// "nullptr_t" member pointer is null; an array of char16_t is not made from a narrow string; a lambda's
+// template head may be followed by a requires-clause.
+template <char... C> int operator""_count() { return sizeof...(C); }
+struct P { int x; };
+int run() {
+    decltype(nullptr) n = nullptr;
+    int P::*m = n;
+    char16_t text[] = {u'a', u'b', 0};
+    auto f = []<class T> requires(sizeof(T) == 4) (T v) { return v; };
+    return operator""_count<'1', '2'>() + 34_count * 10 + (m == nullptr) * 100 + text[1] + f(5);
+}

@@ -14384,11 +14384,11 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
 // "a[i]" of an array of arrays held flat in an object's slots, as a member is
 // The operator[] a class declares, `found` among them, in instance `inst`: the only one, or of
 // a const one and one that is not, the const one to read an element and the other to write
-// one (both give the same element in a constant).
-static bool own_subscript_operator(Sema* s, u32 found, u32 inst, bool reading, u32* chosen, QualType* fn_type) {
+// one. *count: how many there are.
+static bool own_subscript_operator(Sema* s, u32 found, u32 inst, bool reading, u32* chosen, QualType* fn_type, u32* count) {
     const Parser* p = s->p;
     u32 scope = p->decls.data[found].scope;
-    u32 count = 0;
+    *count = 0;
     *chosen = 0;
     for (u32 x = found, steps = 0; x != 0 && steps < 16; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
@@ -14396,7 +14396,7 @@ static bool own_subscript_operator(Sema* s, u32 found, u32 inst, bool reading, u
         if (d.kind != DeclKind::Function || d.init == 0 || has_explicit_object_param(p, x)) return false;
         QualType type = decl_type(s, x, inst);
         const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-        if (ft.kind != TypeKind::Function || ft.c != 1 || ++count > 2) return false;
+        if (ft.kind != TypeKind::Function || ft.c != 1 || ++*count > 2) return false;
         bool is_const = (ft.flags & kTypeConst) != 0;
         if (*chosen != 0) {
             const Type other = canonical_type(s, *fn_type);
@@ -14411,11 +14411,13 @@ static bool own_subscript_operator(Sema* s, u32 found, u32 inst, bool reading, u
 
 // The operator[] that an object's "a[i]" at `node` calls, where that is one of the class's functions found at `found` in instance *inst.
 static bool subscript_operator(Sema* s, u32 found, u32* inst, bool reading, u32 node, Env env, u32* chosen, QualType* fn_type) {
-    if (own_subscript_operator(s, found, *inst, reading, chosen, fn_type)) return true;
-    // (A template, or one of several: as the expression at `node` was typed.)
+    u32 count = 0;
+    const bool own = own_subscript_operator(s, found, *inst, reading, chosen, fn_type, &count);
+    if (own && count == 1) return true;
+    // (A template, or one of several, a const one and one that is not among them: as the expression at `node` was typed.)
     u32 fn = 0;
     u32 fn_inst = 0;
-    if (node == 0 || !operator_function(s, node, env, &fn, &fn_inst, nullptr) || s->p->decls.data[fn].name != kNameOperatorSubscript) return false;
+    if (node == 0 || !operator_function(s, node, env, &fn, &fn_inst, nullptr) || s->p->decls.data[fn].name != kNameOperatorSubscript) return own;
     const u32 defined = definition_of(s, fn, fn_inst);
     if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
     const QualType type = decl_type(s, fn, fn_inst);

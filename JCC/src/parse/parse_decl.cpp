@@ -3728,7 +3728,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             // block, a local object of it, "union { const void* as_void; T as_T; };".)
             Decl* tag = &p->decls.data[ds.tag_decl];
             if (tag->kind == DeclKind::Class && tag->name == 0 && !(tag->flags & kDeclTypedefName)) {
-                tag->reserved |= ctx == DeclCtx::Class ? kClassAnonymousMember : ctx == DeclCtx::Namespace ? kClassAnonymousGlobal : kClassAnonymousLocal;
+                const bool one_object = ctx == DeclCtx::Namespace || (ds.is_static && !p->lang_c);  // (the program's: of a block too, "static union { ... };")
+                tag->reserved |= ctx == DeclCtx::Class ? kClassAnonymousMember : one_object ? kClassAnonymousGlobal : kClassAnonymousLocal;
                 // (Its members are the class's own, found by name before any outside it.)
                 if (tag->own_scope != 0) scope_link(p, p->scope, tag->own_scope);
             }

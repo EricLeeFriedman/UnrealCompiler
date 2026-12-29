@@ -3199,6 +3199,38 @@ static int deduce_list_elements(Deduction* d, QualType of, const Expr& list) {
     return told ? 1 : -1;
 }
 
+// The type each initializer of `list` has as an argument by value, where they are all of one. 0 if they are not, or that is not told.
+static QualType element_of_list(Sema* s, const Expr& list) {
+    if (list.list_count == 0 || (list.list_uniform ? list.type == 0 : list.list_elems == 0)) return 0;
+    QualType all = 0;
+    for (u32 i = 0; i < (list.list_uniform ? 1u : list.list_count); ++i) {
+        QualType held = canonical(s, list.list_uniform ? list.type : s->type_lists.data[list.list_elems - 1 + i]);
+        if (held == 0 || is_unresolved(s, held)) return 0;
+        if (const Type given = type_of(s, held); given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef) held = canonical(s, given.a);
+        const Type of = type_of(s, held);
+        if (of.kind == TypeKind::Array) held = type_pointer(s, canonical(s, of.a) | qt_quals(held));
+        held = of.kind == TypeKind::Function ? type_pointer(s, held & ~kQualMask) : held & ~kQualMask;
+        if (all != 0 && held != all) return 0;
+        all = held;
+    }
+    return all;
+}
+
+// The array that `list` is for an element of a pack of references to arrays, "int (&&...rows)[N]" of the pattern `row` "int[N]":
+// of as many elements as there are initializers, of the type written or else of theirs. 0 if not told.
+static QualType array_of_list(Sema* s, QualType row, const Expr& list) {
+    const Type rt = type_of(s, row);
+    const bool bounded = rt.kind == TypeKind::Array && !(rt.flags & kTypeIncomplete);
+    if ((rt.kind != TypeKind::DependentArray && !bounded) || list.list_count == 0 || (bounded && list.list_count > rt.b)) return 0;
+    QualType element = canonical(s, rt.a);
+    if (is_unresolved(s, element)) {
+        const QualType held = element_of_list(s, list);
+        if (held == 0) return 0;
+        element = held | qt_quals(element);
+    }
+    return type_array(s, element, bounded ? rt.b : list.list_count, false) | qt_quals(row);
+}
+
 // A reference to an array, "const T (&)[N]", given a list in braces: N from how many initializers there are, and T from
 // them where they say it, [temp.deduct.call]/1. 1 if that is deduced, 0 if nothing is, -1 if the list does not fit.
 static int deduce_array_from_list(Deduction* d, QualType param, const Expr& list, u32 written_count) {
@@ -3482,6 +3514,19 @@ u32 param_constraint_word(const Sema* s, u32 param, u32* args, u32* args_end) {
 
 int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent);
 
+// Whether a parameter of type `param`, a std::initializer_list or a reference to an array of a type that is to be deduced, certainly
+// deduces nothing from `list`: its initializers are of several types, or are more than the array has elements, [temp.deduct.call]/1.
+bool list_refused(Sema* s, QualType param, const Expr& list) {
+    QualType row = canonical(s, param);
+    Type rt = type_of(s, row);
+    if (rt.kind == TypeKind::LValueRef || rt.kind == TypeKind::RValueRef) rt = type_of(s, row = canonical(s, rt.a));
+    const bool array = rt.kind == TypeKind::Array || rt.kind == TypeKind::DependentArray;
+    const QualType element = array ? canonical(s, rt.a) : initializer_list_element(s, row & ~kQualMask);
+    if (element == 0 || list.list_count == 0) return false;
+    if (rt.kind == TypeKind::Array && !(rt.flags & kTypeIncomplete) && list.list_count > rt.b) return true;
+    return type_of(s, canonical(s, element)).kind == TypeKind::Param && element_of_list(s, list) == 0 && list_elements_typed(s, list);
+}
+
 bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots) {
     if (count == 0 || count > kMaxParams) return false;
     Deduction d = {};
@@ -3492,7 +3537,19 @@ bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, 
         d.params[i] = params[i];
         d.slots[i] = slots[i];
     }
-    bool ok = arg != nullptr ? deduce_from_argument(&d, pattern, *arg) : deduce_type(&d, pattern, given, 0);
+    bool ok = false;
+    if (arg != nullptr && arg->is_list) {
+        // (A list in braces: given to a reference to an array, "[]<int N>(int (&&row)[N]) {...}({1, 2})", or to a std::initializer_list.)
+        QualType to = canonical(s, pattern);
+        const Type reference = type_of(s, to);
+        const bool refers = reference.kind == TypeKind::LValueRef || reference.kind == TypeKind::RValueRef;
+        if (refers) to = canonical(s, reference.a);
+        const QualType listed = refers ? array_of_list(s, to, *arg) : 0;
+        const QualType element = initializer_list_element(s, to & ~kQualMask);
+        ok = listed != 0 ? deduce_type(&d, to, listed, 0) : element != 0 && arg->list_count != 0 && deduce_list_elements(&d, element, *arg) > 0;
+    } else {
+        ok = arg != nullptr ? deduce_from_argument(&d, pattern, *arg) : deduce_type(&d, pattern, given, 0);
+    }
     if (!ok) return false;
     for (u32 i = 0; i < count; ++i) slots[i] = d.slots[i];
     return true;
@@ -4102,6 +4159,10 @@ static bool constructor_guides(Sema* s, u32 tmpl, u32 parent, u32 cls, u32 scope
             TArg* list = push_array_zero<TArg>(&s->scratch, rest + 1);
             for (u32 k = 0; k < rest && fits; ++k) {
                 const Expr& arg = args[fixed + k];
+                if (const QualType listed = arg.is_list && is_ref && !arg.list_whole ? array_of_list(s, pattern, arg) : 0; listed != 0) {
+                    list[k] = type_arg(listed);
+                    continue;
+                }
                 if (arg.type == 0) {
                     temp_end(temp);
                     return false;
@@ -7631,6 +7692,20 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
             pattern &= ~kQualMask;
         }
         u32 rest = argc > declared ? argc - declared : 0;
+        // (Of std::initializer_lists, each given a list of initializers of one type: what the elements deduce, [temp.deduct.call]/1.)
+        const QualType element_of_lists = written_count == 0 && !(pt.kind == TypeKind::RValueRef) ? initializer_list_element(s, pattern) : 0;
+        bool lists_alone = element_of_lists != 0 && rest != 0;
+        for (u32 k = 0; k < rest && lists_alone; ++k) {
+            const Expr& arg = args[declared + skipped + k];
+            lists_alone = arg.is_list && element_of_list(s, arg) != 0;
+        }
+        for (u32 k = 0; k < rest && element_of_lists != 0; ++k) {
+            // (A number among them is no std::initializer_list.)
+            const Expr& arg = args[declared + skipped + k];
+            const TypeKind kind = !arg.is_list && arg.type != 0 && !is_unresolved(s, arg.type) ? canonical_type(s, arg.type).kind : TypeKind::None;
+            if (kind == TypeKind::Builtin || kind == TypeKind::Pointer || kind == TypeKind::Enum) return 0;
+        }
+        if (lists_alone) pattern = canonical(s, element_of_lists);
         // (A pack whose elements are all written, one for each argument left, "f<A, Ts...>(xs...)":
         // they are what is written, and each argument is converted to its parameter.)
         const Type named = type_of(s, pattern);
@@ -7662,10 +7737,20 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
             const Expr& arg = args[declared + skipped + skip + k];
             // (A list in braces deduces no element of a pack, [temp.deduct.call]/1: not this
             // template, "zip_view(R&&...)" for "zip_view{a, b}" taken first as one list.)
-            // (Unless each is a std::initializer_list or an array, "std::initializer_list<Ts>... Lists": not followed here.)
+            // (Unless each is an array, "int (&&...rows)[N]", or a std::initializer_list, "std::initializer_list<Ts>... Lists".)
+            const QualType listed = lists_alone                              ? element_of_list(s, arg)
+                                    : arg.is_list && is_ref && !pack_written ? array_of_list(s, pattern, arg)
+                                                                             : 0;
+            if (listed != 0) {
+                list[k] = type_arg(listed);
+                continue;
+            }
             if (arg.is_list) {
                 temp_end(temp);
                 const Type row = type_of(s, pattern);
+                // ("{}" says nothing of an array, and so nothing of this element of the pack.)
+                const bool array = is_ref && (row.kind == TypeKind::DependentArray || row.kind == TypeKind::Array);
+                if (!pack_written && (list_refused(s, pattern, arg) || (array && arg.list_count == 0))) return 0;
                 const u32 of = row.kind == TypeKind::Record && row.d != 0 ? s->insts.data[row.d].tmpl : 0;
                 const u32 name = of != 0 ? p->decls.data[of].name : 0;
                 bool from_others = false;  // (another parameter, or an argument written, may say what the pack is, "f(void (*)(Ts...), Ts...)")
@@ -7701,6 +7786,15 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
         for (u32 k = 0; k < rest - skip && !as_written && typed && !unrelated; ++k) unrelated = class_certainly_unrelated(s, pattern & ~kQualMask, list[k].type);
         // (Nor does a pointer's pattern take what is none, "Cs*... cs" given an object of a class: no conversion is considered, [temp.deduct.call]/4.)
         const bool points = (named.kind == TypeKind::Pointer || named.kind == TypeKind::MemberPointer) && !pack_written && names_undeduced(&d, pattern, 0);
+        // (Nor an array or a std::initializer_list what is neither that, an object of a class nor a list.)
+        const bool rows = is_ref && (named.kind == TypeKind::DependentArray || named.kind == TypeKind::Array);
+        const bool lists = !lists_alone && initializer_list_element(s, pattern) != 0;
+        for (u32 k = 0; k < rest - skip && !as_written && !pack_written && typed && !unrelated && (rows || lists); ++k) {
+            const Type given = canonical_type(s, list[k].type);
+            const TypeKind kind =
+                given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? canonical_type(s, given.a).kind : given.kind;
+            unrelated = kind != (rows ? TypeKind::Array : TypeKind::Record);
+        }
         for (u32 k = 0; k < rest - skip && !as_written && typed && !unrelated && points; ++k) {
             const Type given = canonical_type(s, list[k].type);
             const TypeKind kind = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? canonical_type(s, given.a).kind : given.kind;
@@ -7729,7 +7823,10 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
         }
         bool matched = as_written || (typed && deduce_expansion(&d, type_arg(pattern), list, rest - skip));
         temp_end(temp);
-        if (!matched) return -1;
+        // (Lists of what makes one parameter two types, "{1}, {1.5}" of "const T (&...a)[N]".)
+        bool only_lists = rows && written_count == 0 && rest != 0;
+        for (u32 k = 0; k < rest && only_lists; ++k) only_lists = args[declared + skipped + k].is_list;
+        if (!matched) return only_lists ? 0 : -1;
         if (skip != 0) {
             const TArg deduced = d.slots[pack_slot];
             if (deduced.kind != ArgKind::Pack || pack_count(deduced) != rest - skip) return -1;

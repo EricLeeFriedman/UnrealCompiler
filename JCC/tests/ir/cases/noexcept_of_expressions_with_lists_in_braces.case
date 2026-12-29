@@ -1,0 +1,105 @@
+// "noexcept" of an expression that makes an object from a list in braces: as the constructors, the default member initializers and the
+// initializers in it say, and the ending of what is given to a parameter.
+namespace std {
+template <class T> class initializer_list {
+    const T* first;
+    const T* last;
+
+public:
+    constexpr initializer_list(const T* a, const T* b) : first(a), last(b) {}
+};
+}  // namespace std
+struct P {
+    int x;
+    int y;
+};
+struct Quiet {
+    int v;
+    Quiet(int a) noexcept : v(a) {}
+};
+struct Loud {
+    int v;
+    Loud(int a) : v(a) {}
+    Loud(const Loud& o) noexcept : v(o.v) {}
+};
+struct Ends {
+    int v;
+    ~Ends() noexcept(false) {}
+};
+struct Nested {
+    P p;
+    int k;
+};
+struct WithLoud {
+    int a;
+    Loud b;
+};
+struct WithQuiet {
+    Quiet a;
+    int b;
+};
+struct Base : P {
+    int k;
+};
+struct Lists {
+    Lists(std::initializer_list<int>) noexcept {}
+    Lists(int, int) {}
+};
+union Either {
+    int i;
+    Loud l;
+};
+int throws() { return 1; }
+int never() noexcept { return 1; }
+struct Defaulted {
+    int a;
+    int b = throws();
+};
+int plain(P) noexcept { return 0; }
+int refers(const P&) noexcept { return 0; }
+int nested(Nested) noexcept { return 0; }
+int loud(Loud) noexcept { return 0; }
+int quiet(Quiet) noexcept { return 0; }
+int ends(Ends) noexcept { return 0; }
+int number(int) noexcept { return 0; }
+int numbers(std::initializer_list<int>) noexcept { return 0; }
+int louds(std::initializer_list<Loud>) noexcept { return 0; }
+int row(const int (&)[2]) noexcept { return 0; }
+int loud_row(const Loud (&)[2]) noexcept { return 0; }
+int defaulted(Defaulted) noexcept { return 0; }
+template <class... T> int count(T... t) { return noexcept(plain({t..., 1})) + 2 * noexcept(quiet({t...})) + 4 * noexcept(loud({t...})); }
+int run() {
+    constexpr bool answers[] = {
+        noexcept(P{1, 2}),
+        noexcept(P{never(), throws()}),
+        noexcept(Nested{{1, 2}, 3}),
+        noexcept(Nested{1, 2, 3}),
+        noexcept(WithLoud{1, 2}),
+        noexcept(WithQuiet{1, 2}),
+        noexcept(Base{{1, 2}, 3}),
+        noexcept(Lists{1, 2}),
+        noexcept(Either{1}),
+        noexcept(Either{.l = 1}),
+        noexcept(new P{1, 2}),
+        noexcept(plain({1, 2})),
+        noexcept(plain({})),
+        noexcept(plain({.x = 1})),
+        noexcept(plain({.y = throws()})),
+        noexcept(refers({1, 2})),
+        noexcept(nested({1, 2, 3})),
+        noexcept(loud({1})),
+        noexcept(quiet({1})),
+        noexcept(ends({1})),
+        noexcept(number({})),
+        noexcept(numbers({1, 2})),
+        noexcept(numbers({1, throws()})),
+        noexcept(louds({1, 2})),
+        noexcept(row({1, 2})),
+        noexcept(loud_row({1, 2})),
+        noexcept(defaulted({1})),
+        noexcept(defaulted({1, 2})),
+    };
+    int sum = 0;
+    for (bool one : answers) sum = (sum * 2 + one) % 1000003;
+    return sum * 10 + count(1);
+}

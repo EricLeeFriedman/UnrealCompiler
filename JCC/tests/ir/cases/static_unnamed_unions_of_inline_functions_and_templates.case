@@ -1,0 +1,49 @@
+// "static union { ... };" in an inline function, a member function or a template: one object for the program, or for each instance.
+static union { int whole; float part; };
+template <class T> static int summed(T x) {
+    static union { T a; unsigned char raw[8]; };
+    static union { int count = 5; char z; };
+    a = a + x;
+    ++whole;
+    {
+        static union { T a; };
+        a += 1;
+        count += (int)a;
+    }
+    return (int)(a * 10) + count;
+}
+template <class T> struct Holder {
+    T t;
+    int added(int x) {
+        static union { int n = 2; T o; };
+        return n += x;
+    }
+    template <class U> U kept(U u) {
+        static union { U q; T w; };
+        return q += u;
+    }
+};
+inline int before(int x) {
+    static union { int i; };
+    struct Local { int more() { return ++i; } };
+    const int j = i;
+    i = x;
+    return j * 100 + Local().more();
+}
+struct Made {
+    int v;
+    Made(int a) : v(a) {
+        static union { int made; };
+        v += ++made;
+    }
+};
+int run() {
+    const int first = summed(1) + summed(2) + summed(1.5) + summed(2);  // 16 + 38 + 21 + 61
+    Holder<int> a{};
+    Holder<char> b{};
+    const int second = a.added(1) + b.added(5) + a.added(1) + b.added(1);  // 3 + 7 + 4 + 8
+    const int third = a.kept(3) + a.kept(4) + a.kept((short)1);            // 3 + 7 + 1
+    const int fourth = before(3) + before(4);                              // 4 + 405
+    Made m(1), n(2);
+    return first * 1000 + second * 100 + third * 10 + fourth + m.v + n.v + whole;
+}

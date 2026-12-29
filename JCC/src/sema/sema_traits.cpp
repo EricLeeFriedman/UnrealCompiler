@@ -5279,6 +5279,30 @@ void check_trait_operands(Sema* s) {
     }
 }
 
+// Whether the constructor that makes a types[0] of the arguments types[1..count) has more parameters, whose default arguments may throw.
+static bool defaults_throw(Sema* s, const QualType* types, u32 count) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, types[0]);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || count > 9 || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    bool any = false;
+    for (u32 m = p->decls.data[def].first_child; m != 0 && !any; m = p->decls.data[m].next) {
+        const Decl& d = p->decls.data[m];
+        if (d.name != kNameConstructor || d.kind != DeclKind::Function) continue;
+        u32 index = 0;
+        for (u32 x = d.first_child; x != 0 && !any; x = p->decls.data[x].next) {
+            if (p->decls.data[x].kind == DeclKind::Param) any = index++ + 1 >= count && p->decls.data[x].init != 0;
+        }
+    }
+    if (!any) return false;
+    Expr args[8] = {};
+    for (u32 i = 1; i < count; ++i) args[i - 1] = expr_of_declared(s, types[i], false);
+    const OverloadResult made = resolve_constructor(s, types[0], args, count - 1, false, false);
+    return made.kind == Overload::Chosen && made.decl != 0 && default_arguments_throw(s, made.decl, made.inst, count - 1) == 1;
+}
+
 bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
     const Parser* p = s->p;
     const Node n = p->nodes.data[node];
@@ -5363,7 +5387,10 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
         out->is_unsigned = true;
         return true;
     }
-    return trait_value(s, trait, types, count, out, why);
+    const bool told = trait_value(s, trait, types, count, out, why);
+    // (The default arguments of the constructor it takes are evaluated too.)
+    if (told && trait == Trait::IsNothrowConstructible && out->bits != 0 && defaults_throw(s, types, count)) out->bits = 0;
+    return told;
 }
 
 // Whether class `type` has a private or protected special member of the kind `what` (part_refuses_special's) that is not deleted,
@@ -5581,7 +5608,7 @@ int constructing_throws(Sema* s, const QualType* types, u32 count) {
     bool known = trait_value(s, Trait::IsNothrowConstructible, types, count, &v, &why);
     --s->access_inside;
     if (!known) return -1;
-    return v.bits != 0 ? 0 : 1;
+    return v.bits != 0 && !defaults_throw(s, types, count) ? 0 : 1;
 }
 
 int closure_copy_throws(Sema* s, QualType closure, bool move) {
@@ -5628,7 +5655,7 @@ int making_throws(Sema* s, const Expr& from, QualType to) {
     Value quiet = {};
     Why why = Why::None;
     if (!trait_value(s, Trait::IsNothrowConstructible, types, 2, &quiet, &why)) return -1;
-    if (quiet.bits != 0) return 0;
+    if (quiet.bits != 0) return defaults_throw(s, types, 2) ? 1 : 0;
     // (Or it cannot be made at all, as far as is told here.)
     Value possible = {};
     return trait_value(s, Trait::IsConstructible, types, 2, &possible, &why) && possible.bits != 0 ? 1 : -1;

@@ -19329,11 +19329,6 @@ const Value* constant_object_slots(const Sema* s, u32 object, u32* length) {
     return s->const_cells.data + base + 1;
 }
 
-bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size) {
-    u32 count = 0;
-    return constant_variable_image(s, decl, inst, type, out, size, nullptr, nullptr, 0, &count);
-}
-
 bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count) {
     *count = 0;
     const Decl& d = s->p->decls.data[decl];

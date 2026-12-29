@@ -1411,9 +1411,9 @@ bodies wanted are now told apart by their arguments' canonical types.
 
 ### Tables of virtual functions
 
-`sema_vtable` gives the table of virtual functions an object of a class has at its start, the
-Microsoft way, and `sema_vtable_slot` the slot of one function in it. A virtual call needs the
-slot; the table itself is what a constructor stores in the object.
+`sema_vtable_at` gives a table of virtual functions of a class, the Microsoft way, by where its
+pointer is in an object, and `sema_vtable_place` the table and the slot of one function. A virtual
+call needs the slot; the table itself is what a constructor stores in the object.
 
 The table of a class begins as the table of its first base that has one (the layout's primary
 base), and the class's own virtual functions then change it: one that overrides a function
@@ -2946,7 +2946,7 @@ else. A static member of a class that is not a template is a variable like any o
 its definition outside the class is generated.
 
 Virtual functions. A call of one loads the object's pointer to its class's table, and the
-function from the slot `sema_vtable_slot` gives it; a function named with its class
+function from the slot `sema_vtable_place` gives it; a function named with its class
 (`Base::f()`) is called directly, and so is one called on a whole object, a variable, member or temporary
 that is no reference (`Local.f()`, `T().f()`), as nothing else can be there. A class with virtual functions is plain too if it has one
 table, at its start, and no destructor in it: an object is then its bytes and the pointer to

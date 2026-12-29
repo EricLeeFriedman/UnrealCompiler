@@ -1426,15 +1426,6 @@ u32 sema_print_declarator_to(Sema* s, QualType t, Str declarator, char* out, u32
 // "*** Not laid out <reason> <name>". The records of template specializations follow the others.
 Str sema_print_layouts(Sema* s, Arena* arena);
 
-// The table of virtual functions an object of class `class_decl` (in `inst`) has at its start,
-// the Microsoft way: the slots, in order, pushed on `out`. Nothing is pushed for a class with
-// no virtual functions. False if it is not worked out: a virtual base, a base or a signature
-// that is not known. Only the table at the object's start: a class with several bases that
-// have tables has others, which this does not give.
-bool sema_vtable(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out);
-// The slot of virtual member function `fn` (its declaration in its class, in `inst`) in the
-// table at the start of an object of its class. False if it has none there or it is not known.
-bool sema_vtable_slot(Sema* s, u32 fn, u32 inst, u32* index);
 // A table of virtual functions in an object of a class: how far into the object its pointer
 // is, and the class that brought that pointer in (whose name the table's mangled name carries
 // where the object has several tables: "??_7C@@6BB@@@").
@@ -1453,8 +1444,10 @@ UC_ASSERT_PLAIN_DATA(VTableAt);
 bool sema_vtables(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out);
 // Its vbtables: where each vbptr is, and the name's classes. False if they are not worked out.
 bool sema_vbtables(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out);
-// The slots of the table whose pointer is `offset` bytes into an object of the class: the one
-// at its start is sema_vtable's; another is a base's, with the class's overriders in place.
+// The slots of the table whose pointer is `offset` bytes into an object of the class, in order, the Microsoft way,
+// pushed on `out`: the table at its start is the class's own; another is a base's, with the class's overriders in place.
+// Nothing is pushed for a class with no virtual functions. False if it is not worked out, for a base or
+// a signature that is not known, or if the functions are all in virtual bases' tables and there is none at the start.
 bool sema_vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out);
 // Where virtual member function `fn` (its declaration in its class, in `inst`) has its slot:
 // the offset of the table in an object of its class, which is also where its "this" points

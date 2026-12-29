@@ -1376,9 +1376,35 @@ QualType closure_function_type(Sema* s, QualType closure) {
     return known ? type_function(s, *result, params, count, 0) : 0;
 }
 
+int closure_noexcept(Sema* s, QualType closure) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, closure);
+    const int says = lambda_noexcept(s, c.a);
+    if (says >= 0 || lambda_generic(s, c.a, c.d) != 0) return says;
+    // "noexcept(condition)", which names the parameters' types at most.
+    const Node& n = p->nodes.data[c.a];
+    const u32 body = n.last != 0 ? p->nodes.data[n.last].tok : 0;
+    for (u32 tok = n.tok; tok < body; ++tok) {
+        if (tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::LSquare)) {
+            const u32 after = skip_group(s, tok, body);
+            if (after <= tok) return says;
+            tok = after - 1;
+            continue;
+        }
+        const u32* condition = kw_at(s, tok) == Kw::noexcept_ ? p->noexcepts.find(tok) : nullptr;
+        if (condition == nullptr) continue;
+        Env env = {};
+        env.inst = c.d;
+        Value value = {};
+        Why why = Why::None;
+        return *condition != 0 && !unevaluated_too_deep(s) && eval_truth_node(s, *condition, env, &value, &why) ? value.bits != 0 : says;
+    }
+    return says;
+}
+
 QualType closure_pointed_function(Sema* s, QualType closure) {
     const QualType function = closure_function_type(s, closure);
-    if (function == 0 || lambda_noexcept(s, canonical_type(s, closure).a) != 1) return function;
+    if (function == 0 || closure_noexcept(s, closure) != 1) return function;
     const Type made = canonical_type(s, function);
     return type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeNoexcept));
 }
@@ -1753,7 +1779,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
                 }
                 if (type_of(s, canonical(s, t.a)).flags & kTypeNoexcept) {
                     // (To one that does not throw: only from a lambda that says so.)
-                    const int says = lambda_noexcept(s, f.a);
+                    const int says = closure_noexcept(s, from);
                     if (says <= 0) return conv_of(says == 0 ? Rank::None : Rank::Unknown);
                     const Type made = type_of(s, canonical(s, fn));
                     fn = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeNoexcept));

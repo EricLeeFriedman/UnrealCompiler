@@ -98,6 +98,7 @@ QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
 // The function type a captureless lambda's closure type converts to a pointer to; 0 if not known.
 QualType closure_function_type(Sema* s, QualType closure);  // (never noexcept: lambda_noexcept says that)
 QualType closure_pointed_function(Sema* s, QualType closure);  // the same, noexcept where the lambda says "noexcept"
+int closure_noexcept(Sema* s, QualType closure);  // the same of a closure's type, a condition worked out where it depends on no "auto" parameter
 int lambda_noexcept(Sema* s, u32 lambda);  // whether it is declared noexcept: 1, 0, or -1 for a condition
 QualType std_list_element(Sema* s, QualType type);
 bool is_character(const Type& c);

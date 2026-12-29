@@ -15698,7 +15698,7 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                 const QualType* params = &s->type_lists.data[ft.b];
                 QualType copied[kMaxCallArgs] = {};
                 for (u32 i = 0; i < ft.c && i < kMaxCallArgs; ++i) copied[i] = params[i];
-                QualType member = type_function(s, ft.a, copied, ft.c, static_cast<u16>(ft.flags | (lambda_is_mutable(s, qc.a) ? 0 : kTypeConst)));
+                QualType member = type_function(s, ft.a, copied, ft.c, static_cast<u16>(ft.flags | (lambda_is_mutable(s, qc.a) ? 0 : kTypeConst) | (closure_noexcept(s, qualifier) == 1 ? kTypeNoexcept : 0)));
                 return prvalue(type_member_pointer(s, member, canonical(s, qualifier) & ~kQualMask));
             }
         }
@@ -15904,7 +15904,7 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         Expr none[kMaxCallArgs] = {};
         QualType function = body_closure_function(t, e.type, none, ln.op);
         if (function == 0) return unknown();
-        if (const Type made = canonical_type(s, function); made.kind == TypeKind::Function && !(made.flags & kTypeNoexcept) && lambda_noexcept(s, c.a) == 1) {
+        if (const Type made = canonical_type(s, function); made.kind == TypeKind::Function && !(made.flags & kTypeNoexcept) && closure_noexcept(s, e.type) == 1) {
             function = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeNoexcept));
         }
         if (op == Tok::Star) return lvalue(function);
@@ -21489,8 +21489,13 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
     if (ca.kind == TypeKind::Closure && cb.kind == TypeKind::Closure && (ta & ~kQualMask) != (tb & ~kQualMask)) {
         // Two lambdas that capture nothing, of one function type: a pointer to that function,
         // each converted, "c ? [](UObject* o) { ... } : [](UObject* o) { ... }".
-        QualType fa = closure_function_type(s, ta);
-        QualType fb = closure_function_type(s, tb);
+        QualType fa = closure_pointed_function(s, ta);
+        QualType fb = closure_pointed_function(s, tb);
+        if (fa != 0 && fb != 0 && canonical(s, fa) != canonical(s, fb)) {
+            // (One of the two noexcept: a pointer to a function that may throw.)
+            fa = closure_function_type(s, ta);
+            fb = closure_function_type(s, tb);
+        }
         if (fa != 0 && fb != 0 && canonical(s, fa) == canonical(s, fb)) return prvalue(type_pointer(s, canonical(s, fa) & ~kQualMask));
         // (Beside a generic one, whose conversion is a template, what the other is: "c ? [](auto) {} : [](int) {}".)
         if ((fa == 0) != (fb == 0) && lambda_captures_nothing(s, ca.a) && lambda_captures_nothing(s, cb.a) && lambda_generic(s, (fa == 0 ? ca : cb).a, (fa == 0 ? ca : cb).d) == 1) {
@@ -21518,12 +21523,17 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
             *invalid = true;
             return unknown();
         }
-        const QualType fn = closure_function_type(s, first ? ta : tb);
+        const QualType fn = closure_pointed_function(s, first ? ta : tb);
         if (fn == 0) return unknown();
         if (other.is_null || (co.kind == TypeKind::Builtin && co.builtin == Builtin::NullPtr)) return prvalue(type_pointer(s, canonical(s, fn) & ~kQualMask));
         const QualType pointer = canonical(s, decayed(s, other)) & ~kQualMask;
         const Type pc = type_of(s, pointer);
         if (pc.kind == TypeKind::Pointer && (canonical(s, pc.a) & ~kQualMask) == (canonical(s, fn) & ~kQualMask)) return prvalue(pointer);
+        // (One of the two noexcept: a pointer to a function that may throw.)
+        const QualType may_throw = canonical(s, closure_function_type(s, first ? ta : tb)) & ~kQualMask;
+        if (pc.kind == TypeKind::Pointer && ((canonical(s, pc.a) & ~kQualMask) == may_throw || (may_throw == (canonical(s, fn) & ~kQualMask) && noexcept_narrows(s, pc.a, may_throw)))) {
+            return prvalue(type_pointer(s, may_throw));
+        }
         return unknown();
     }
     if (!s->p->lang_c && (ca.kind == TypeKind::Record || cb.kind == TypeKind::Record) && !is_unresolved(s, a.type) && !is_unresolved(s, b.type)) {

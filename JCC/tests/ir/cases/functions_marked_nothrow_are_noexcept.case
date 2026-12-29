@@ -38,6 +38,9 @@ int lambdas() {
     auto quiet = []() noexcept { return 5; };
     auto loud = [] { return 6; };
     static_assert(noexcept((+quiet)()) && !noexcept((+loud)()));
+    auto sized = [](int a) noexcept(sizeof(a) == 4) { return a; };
+    static_assert(Kind<decltype(+sized)>::v == 4 && Kind<decltype(&decltype(quiet)::operator())>::v == 0 && Kind<decltype(true ? quiet : nullptr)>::v == 4);
+    static_assert(Kind<decltype(true ? quiet : loud)>::v == 3 && Kind<decltype(true ? quiet : [] () noexcept { return 1; })>::v == 4);
     return kind(+quiet) * 100 + kind(+loud) * 10 + taken([]() noexcept {}) + (+quiet)() + plain_pointer<+[]() noexcept {}>();
 }
 int run() {

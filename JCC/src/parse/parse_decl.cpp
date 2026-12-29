@@ -3818,6 +3818,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 !(p->decls.data[decl].flags & kDeclSpecialization) && !(ds.first_tok > 0 && (p->toks.data[ds.first_tok - 1].kind == Tok::Greater || p->toks.data[ds.first_tok - 1].kind == Tok::GreaterGreater))) {
                 fail(p, "a member declared outside its class must be defined there");  // (and read on)
             }
+            // ("typedef auto T;" gives T nothing to be.)
+            if (ds.is_typedef && ds.is_auto && !d.has_trailing_return && !p->lang_c && p->tentative == 0) fail(p, "'auto' cannot be what a typedef names");  // (and read on)
             // ("operator int() -> int": the type converted to is the whole of it.)
             if (d.has_trailing_return && (d.flags & kNameIsConversion) && !p->lang_c && p->tentative == 0) fail(p, "a conversion function has no trailing return type");  // (and read on)
             // ("if (int f());", not what comes before the condition: "if (int f(); f())".)
@@ -3935,6 +3937,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 if (ok && ctx == DeclCtx::Condition && p->tentative == 0 && at_condition_end(p))
                     fail(p, "a variable declared in a condition needs '=' or braces before its value");  // (and read on)
                 if (ok && !ds.is_typedef) ok = parse_initializer(p, decl);
+                // ("if (static int x = f())". Before a ';' it is the statement's own first part, which may be static.)
+                if (ok && ctx == DeclCtx::Condition && (ds.is_static || ds.is_typedef) && !p->lang_c && p->tentative == 0 && at(p, Tok::RParen)) fail(p, "a variable declared in a condition has no storage class");  // (and read on)
             }
             declarator_leave(p, &d);
             if (!ok) return false;

@@ -3248,6 +3248,12 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             Expr element = list_element(s, arg);
             return convert(s, element, to, false, false, 0);
         }
+        if (const TypeKind kind = type_of(s, target).kind;
+            arg.list_count == 1 && arg.list_items != 0 && kind != TypeKind::Record && kind != TypeKind::Array) {
+            // (The name of several functions: that name's own conversion.)
+            const Expr one = s->list_items.data[arg.list_items - 1];
+            if (one.address_set != 0) return convert(s, one, to, false, false, 0);
+        }
         // (To an array of unknown bound, "int (&&)[]": the list's own count of elements the array has, [dcl.init.list]/4.)
         if (type_of(s, target).kind == TypeKind::Array && type_of(s, target).b == 0 && (type_of(s, target).flags & kTypeIncomplete) && arg.list_count != 0 &&
             arg.designated == 0 && arg.list_count < 255) {  // (255 is "255 or more": longer ones are not judged.)

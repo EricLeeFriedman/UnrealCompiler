@@ -680,6 +680,7 @@ enum class DiagCode : u16 {
     SwitchBool,
     SelfMove,
     SelfAssignField,
+    ConstantOverflow,
     FormatSecurity,
     PessimizingMove,
     BitfieldTruncated,
@@ -790,6 +791,10 @@ enum class DiagCode : u16 {
     FunctionPartialSpecialization,
     InstantiationUndefined,
     DestructorTemplate,
+    GuideResult,
+    UsingClassMember,
+    DefaultedDefinitionDeleted,
+    GuideForm,
     PartialSpecializesNothing,
     RequiresClauseDiffers,
     StaticInAnonymousUnion,
@@ -1074,6 +1079,8 @@ struct Sema {
     bool range_vars_filled;       //   from every such statement, the first time one is asked for
     HashMap<u64, u64> callees;    // a Call node (| the instance its body is typed in << 32) to the function it
                                   //   was resolved to: instance << 32 | declaration
+    HashMap<u64, u32> first_called;  // a function and the instance it was called in, "instance << 32 | declaration", to
+                                     //   the token of the first such call that no template is around
     HashMap<u64, u64> inst_exprs; // an expression's Node | the instance its body is typed in << 32, to what
                                   //   expr_types, expr_info and expr_bits hold for a body outside every instance
     HashMap<u32, u32> closure_layouts;  // a lambda's closure type to its layout as a base in `layouts`, + 1: that one has no `decl`,
@@ -1235,6 +1242,7 @@ struct Sema {
                                         // question, and whatever asked was left out for it
     u32 comparison_depth;               // how many defaulted comparisons are being asked about, each by the one before (comparison_deleted)
     u64 eval_stack;                     // where the stack was when the outermost constexpr call being run
+    bool eval_cut;                      // that call's calls went too deep: every further one in it fails at once
                                         //   began (an address), 0 outside one: how deep its calls go
     TArg explicit_own[kMaxExplicitOwn]; // the template arguments written for a call of a lambda with template parameters
     u32 explicit_own_count;             //   of its own, "f.operator()<T>()", while that call is typed: how many (bind_auto_params)

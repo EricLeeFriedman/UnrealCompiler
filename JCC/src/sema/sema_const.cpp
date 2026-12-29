@@ -10800,11 +10800,15 @@ static bool run_function_impl(Eval* e, u32 chosen, u32 body_inst, QualType fn_ty
     const u64 here = UC_STACK_HERE();
     if (s->eval_stack == 0) {
         s->eval_stack = here;
+        s->eval_cut = false;
         bool ok = run_function_body(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
         s->eval_stack = 0;
         return ok;
     }
-    if (s->eval_stack - here > kEvalStackBytes) return fail(e, Why::Call);
+    // (A function that calls itself without end by way of a requires-expression is otherwise run again at every level on the way
+    // back, which takes exponential time.)
+    s->eval_cut = s->eval_cut || s->eval_stack - here > kEvalStackBytes;
+    if (s->eval_cut) return fail(e, Why::Call);
     return run_function_body(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
 }
 

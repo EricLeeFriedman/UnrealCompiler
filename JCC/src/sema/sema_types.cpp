@@ -761,6 +761,7 @@ u64 sema_more_warning_bit(DiagCode code) {
         case DiagCode::NullToNonnull: case DiagCode::NullReturned: return kMoreNonnull;
         case DiagCode::UnusedFunction: return kMoreUnusedFunction;
         case DiagCode::PointerIntegerCompare: return kMorePointerInteger;
+        case DiagCode::ConstantOverflow: return kMoreIntegerOverflow;
         case DiagCode::NullDereference: return kMoreNullDereference;
         case DiagCode::Unsequenced: return kMoreUnsequenced;
         case DiagCode::XorAsPower: return kMoreXorAsPower;
@@ -1241,6 +1242,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::StringCompare: return "a comparison with a string literal compares addresses";
         case DiagCode::SwitchBool: return "a \"switch\" over a bool";
         case DiagCode::SelfAssignField: return "a member assigned to itself";
+        case DiagCode::ConstantOverflow: return "overflow in expression: the result does not fit the type";
         case DiagCode::FormatSecurity: return "a format that is not a string literal";
         case DiagCode::PessimizingMove: return "std::move here keeps the object from being built in place";
         case DiagCode::DanglingTemporary: return "this is left pointing into a temporary, which is gone at the end of the statement";
@@ -1445,6 +1447,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PartialParameterUnused: return "a partial specialization's parameter that its arguments do not use can never be deduced";
         case DiagCode::FunctionPartialSpecialization: return "a function template cannot be partially specialized";
         case DiagCode::DestructorTemplate: return "a destructor cannot be a template";
+        case DiagCode::DefaultedDefinitionDeleted: return "defaulting this member here would delete it, for what its bases and members are";
+        case DiagCode::UsingClassMember: return "a member of a class is named by a using-declaration in a class only";
+        case DiagCode::GuideResult: return "a deduction guide returns a specialization of the template it is named by";
+        case DiagCode::GuideForm: return "a deduction guide is declared once, with its template, and every template parameter of it must be deducible";
         case DiagCode::PartialSpecializesNothing: return "this partial specialization takes the template's own arguments, and specializes nothing";
         case DiagCode::RequiresClauseDiffers: return "the requires clause differs from that of an earlier declaration of the template";
         case DiagCode::MemberTypeNotFormed: return "the template's argument makes no type of this member: a pointer to a reference, or a reference, array or object of void";
@@ -1666,6 +1672,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->overload_list.init(&s->arena);
     s->callees.init(&s->arena, 1 << 10);
     s->bad_template_ids.init(&s->arena, 64);
+    s->first_called.init(&s->arena, 64);
     s->range_vars.init(&s->arena, 1 << 8);
     s->inst_exprs.init(&s->arena, 1 << 10);
     s->unequal_told.init(&s->arena, 1 << 6);

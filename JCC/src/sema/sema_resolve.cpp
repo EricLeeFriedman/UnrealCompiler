@@ -756,6 +756,17 @@ u32 tag_key(Sema* s, u32 decl) {
     return key;
 }
 
+u32 class_key_in(Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    const u32 tmpl = inst != 0 ? s->insts.data[inst].tmpl : 0;
+    if (tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate && p->decls.data[tmpl].name == p->decls.data[cls].name &&
+        p->decls.data[tmpl].scope == p->decls.data[cls].scope) {
+        const u32 first = p->decls.data[template_key(s, tmpl)].target;
+        if (first != 0) return first;
+    }
+    return tag_key(s, cls);
+}
+
 static u32 find_tag_definition(Sema* s, u32 decl);
 
 u32 tag_definition(Sema* s, u32 decl) {

@@ -134,11 +134,13 @@ bool specifiers_fit(Sema* s, u32 decl, const Specifiers& spec) {
     const Decl& d = p->decls.data[decl];
     const u32 w = spec.words;
     if (!type_words_fit(spec)) return false;
+    if ((w & kSpecConsteval) && (w & kSpecConstexpr)) return false;
     const bool in_class = d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class;
     const bool written_in_class = in_class && d.parent != 0 && p->decls.data[d.parent].kind != DeclKind::Namespace;
     if (d.kind == DeclKind::Function) {
         if (w & (kSpecMutable | kSpecThreadLocal | kSpecRegister | kSpecTypedef)) return false;
         if (p->lang_c) return true;
+        if (has_specifier(s, decl, Kw::constinit_)) return false;  // (only a variable is initialized)
         if ((w & kSpecVirtual) && (!written_in_class || (w & (kSpecStatic | kSpecFriend)))) return false;
         if ((w & kSpecExplicit) && d.name != kNameDeductionGuide && (!written_in_class || (w & kSpecFriend) || (d.name != kNameConstructor && d.name != kNameConversion))) return false;
         return !((w & kSpecStatic) && (w & (kSpecExtern | kSpecFriend)));
@@ -153,6 +155,7 @@ bool specifiers_fit(Sema* s, u32 decl, const Specifiers& spec) {
     if (written_in_class && (w & kSpecThreadLocal) && !(w & kSpecStatic) && !p->lang_c) return false;
     if (!in_class) return !(w & kSpecMutable);
     if (d.kind != DeclKind::Field || p->lang_c) return true;
+    if (has_specifier(s, decl, Kw::constinit_)) return false;
     if (w & (kSpecExtern | kSpecRegister | kSpecThreadLocal | kSpecConstexpr | kSpecAuto)) return false;
     if (!(w & kSpecMutable)) return true;
     // (A mutable member is not const. A reference may be one, as MSVC and clang for Windows have it.)
@@ -287,19 +290,30 @@ bool copies_by_value_in_template(Sema* s, u32 fn) {
     ++t;
     if (tok_is(s, t, Tok::Less)) {
         // (Its parameters in their order, "<T, N, R...>": any other argument may name another class.)
-        if (p->decls.data[cls].flags & kDeclSpecialization) return false;
+        // (Of a specialization: its own arguments, word for word.)
+        const bool special = (p->decls.data[cls].flags & kDeclSpecialization) != 0;
+        const u32 head = p->decls.data[cls].tok + 1;
+        const u32 after = special && tok_is(s, head, Tok::Less) ? skip_template_args(s, head) : 0;
+        if (special && after <= head) return false;
+        for (u32 i = 0; special && head + i < after; ++i) {
+            const PpToken& a = tok_at(s, head + i);
+            const PpToken& b = tok_at(s, t + i);
+            if (a.kind != b.kind || (a.kind != Tok::Identifier && a.kind < Tok::LSquare) || (a.kind == Tok::Identifier && a.ident != b.ident))
+                return false;
+        }
+        if (special) t += after - head;
         const u32 tmpl = p->decls.data[cls].parent;
-        if (tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate) return false;
+        if (!special && (tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate)) return false;
         u32 params[64];  // plain-data-ok: filled by template_params
-        const u32 count = template_params(s, tmpl, params, 64);
-        if (count == 0 || count > 64) return false;
+        const u32 count = special ? 0 : template_params(s, tmpl, params, 64);
+        if (!special && (count == 0 || count > 64)) return false;
         for (u32 i = 0; i < count; ++i) {
             if (!tok_is(s, t, i == 0 ? Tok::Less : Tok::Comma) || tok_at(s, t + 1).kind != Tok::Identifier || tok_at(s, t + 1).ident != p->decls.data[params[i]].name) return false;
             t += 2;
             if (tok_is(s, t, Tok::Ellipsis)) ++t;
         }
-        if (!tok_is(s, t, Tok::Greater)) return false;
-        ++t;
+        if (!special && !tok_is(s, t, Tok::Greater)) return false;
+        if (!special) ++t;
     }
     while (kw_at(s, t) == Kw::const_ || kw_at(s, t) == Kw::volatile_) ++t;
     if (tok_at(s, t).kind == Tok::Identifier) ++t;
@@ -413,6 +427,7 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
         const bool hides = overridden.count != 0 && !unknown;
         temp_end(temp);
         if (hides) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticOverride);
+        else if (x.extra & (kSyntaxOverride | kSyntaxFinal)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
         return;
     }
     if (overridden.count == 0 && !unknown && ((x.extra & kSyntaxOverride) || (asks != 0 && !(x.extra & kSyntaxVirtual)))) code = DiagCode::NotVirtual;
@@ -525,6 +540,9 @@ void check_member_again(Sema* s, u32 decl) {
             const Decl& other = p->decls.data[x];
             if (other.scope != scope || other.parent != owner || (other.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda))) continue;
             const bool both_functions = d.kind == DeclKind::Function && other.kind == DeclKind::Function;
+            // ("operator auto" and "operator int" that both give an int are two functions: what is deduced is no part of the name.)
+            if (both_functions && d.name == kNameConversion && kw_at(s, d.tok + 1) != kw_at(s, other.tok + 1) &&
+                (kw_at(s, d.tok + 1) == Kw::auto_ || kw_at(s, d.tok + 1) == Kw::decltype_ || kw_at(s, other.tok + 1) == Kw::auto_ || kw_at(s, other.tok + 1) == Kw::decltype_)) continue;
             const bool clash = both_functions ? functions_clash(s, decl, x)
                                               : (is_data_or_type(d.kind) && (is_data_or_type(other.kind) || other.kind == DeclKind::Function || other.kind == DeclKind::FunctionTemplate)) ||
                                                     (d.kind == DeclKind::Function && is_data_or_type(other.kind));
@@ -1353,7 +1371,9 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     }
     if (in_class && d.kind == DeclKind::Function && !p->lang_c) check_override_without_base(s, decl, x);
     if (d.kind == DeclKind::Field && x.extra != 0) check_bit_field(s, decl, x);
-    if (in_class && d.name == kNameConstructor && !p->lang_c && (p->scopes.data[d.scope].flags & kScopeTemplated) && copies_by_value_in_template(s, decl)) {
+    if (in_class && d.name == kNameConstructor && !p->lang_c &&
+        ((p->scopes.data[d.scope].flags & kScopeTemplated) || (p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclSpecialization)) &&
+        copies_by_value_in_template(s, decl)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
         return;
     }

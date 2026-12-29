@@ -1051,6 +1051,7 @@ template/operator7.C
 template/overload12.C
 template/param1.C
 template/param3.C
+template/partial-order2.C
 template/partial16.C
 template/pr108206.C
 template/pr28284.C

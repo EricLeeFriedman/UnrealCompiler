@@ -23522,7 +23522,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     // "template <random_access_range R = D> operator[]" of a view that is none.)
                     Expr pointer = {};
                     if (operators_tied(t, r) && class_operand_conversion(s, object, false, &pointer, OperandWanted{0, true, false}) == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
-                    if (r.kind == Overload::None && t->judging && class_operand_conversion(s, object, false, &pointer, OperandWanted{0, true, false}) == 0) t->invalid = true;
+                    // (Nor a number, which a pointer alone may index.)
+                    if (r.kind == Overload::None && t->judging &&
+                        (class_operand_conversion(s, object, false, &pointer, OperandWanted{0, true, false}) == 0 ||
+                         (number_or_pointer(t, index) && canonical_type(s, decayed(s, index)).kind != TypeKind::Pointer &&
+                          class_converts_to_no_pointer(s, type_reference(s, object.type, object.category != kLvalue))))) {
+                        t->invalid = true;
+                    }
                     return r.kind == Overload::Chosen || r.kind == Overload::AllReturn ? r.value : quick.type != 0 ? quick : unknown();
                 }
                 // A class with no operator[] of its own: "[]" is built in, of what its one
@@ -23556,7 +23562,18 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                         if (beside.by.decl == 0) beside = OperandWanted{0, true, false};
                         if (class_operand_conversion(s, index, false, &other, beside) != 1) return unknown();
                     }
-                    if (other.type == 0 || canonical_type(s, decayed(s, other)).kind != TypeKind::Pointer) return unknown();
+                    if (other.type == 0 || canonical_type(s, decayed(s, other)).kind != TypeKind::Pointer) {
+                        // (A number of a number: no built-in "[]" takes that, whatever classes a template converts to besides.)
+                        if (other.type != 0 && !is_unresolved(s, other.type) &&
+                            class_converts_to_no_pointer(s, type_reference(s, object.type, object.category != kLvalue))) {
+                            t->invalid = t->invalid || t->judging;
+                            const u32 op_tok = t->op_tok;
+                            t->op_tok = n.tok;
+                            report_invalid_operands(t, Tok::LSquare, pair, 2);
+                            t->op_tok = op_tok;
+                        }
+                        return unknown();
+                    }
                     object = other;
                     index = converted;
                 }
@@ -23590,7 +23607,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             const Type pc = canonical_type(s, decayed(s, object));
             if (pc.kind != TypeKind::Pointer || promoted(s, index) == Builtin::None || is_floating(promoted(s, index))) {
                 // ("p[1.5]", "p[q]", "n[n]": the built-in one takes a pointer to an object and an integer.)
-                if (number_or_pointer(t, object) && number_or_pointer(t, index)) report_subscript(t, n.tok);
+                if (number_or_pointer(t, object) && number_or_pointer(t, index)) {
+                    t->invalid = t->invalid || t->judging;
+                    report_subscript(t, n.tok);
+                }
                 return unknown();
             }
             const Scalar indexed = scalar_kind(t, object);
@@ -28620,7 +28640,8 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         // (Or a data member's initializer. Not its width, which is typed, and its errors told, with the class.)
         // (Or an enumerator's value.)
         const Decl& of = p->decls.data[env.of];
-        const bool typed = of.kind == DeclKind::Var || of.kind == DeclKind::Namespace || of.kind == DeclKind::Class || of.kind == DeclKind::Enumerator || of.kind == DeclKind::Field;
+        const bool typed = of.kind == DeclKind::Var || of.kind == DeclKind::Decomposition || of.kind == DeclKind::Namespace ||
+                           of.kind == DeclKind::Class || of.kind == DeclKind::Enumerator || of.kind == DeclKind::Field;
         if (env.inst == 0 && !typed) return false;
         t->s = s;
         t->env = env;

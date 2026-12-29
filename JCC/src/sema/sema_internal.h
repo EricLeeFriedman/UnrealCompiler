@@ -1406,6 +1406,8 @@ struct BindingOf {
 UC_ASSERT_PLAIN_DATA(BindingOf);
 // False if the binding is not one that is followed.
 bool binding_of(Typer* t, u32 binding, BindingOf* out);
+// The address of what "get<i>" gives a reference to for the name `b` of a structured binding of static storage, where that is a constant.
+bool constant_binding_address(Sema* s, const BindingOf& b, Env env, Arena* keep, ConstString* out);
 // The same without a body being generated: `node` is an expression where the structured binding is, evaluated in `env`.
 bool unevaluated_binding(Sema* s, u32 binding, u32 node, Env env, BindingOf* out);
 // The class template std::`name`; 0 if there is none.

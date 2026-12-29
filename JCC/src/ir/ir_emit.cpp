@@ -4593,6 +4593,7 @@ bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
 }
 u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function);
 static void emit_binding_reference(Module* m, u32 whole, u32 name);
+static Str constant_binding(Emit* e, const BindingOf& b);
 static void insert_slots(Emit* e);
 void emit_variable(Module* m, u32 var);
 Val load(Emit* e, Val lvalue);
@@ -26752,7 +26753,9 @@ static bool holds_lambda(const Parser* p, u32 node, u32 depth);
 // a reference is bound to, or the variable or the function that a pointer points to (empty for a string or null).
 static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* address) {
     const TypeKind kind = canonical_type(e->s, type).kind;
-    if (e->s->p->lang_c || (kind != TypeKind::LValueRef && kind != TypeKind::Pointer) || !calls_something(e->s, e->s->p->decls.data[var].init, 0)) return false;
+    if (e->s->p->lang_c || (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef && kind != TypeKind::Pointer) ||
+        !calls_something(e->s, e->s->p->decls.data[var].init, 0))
+        return false;
     Str text = {};
     const char* why = e->why;
     const bool made = constant_value_text(e, true, canonical(e->s, type) & ~kQualMask, var, inst, 8, true, &text, nullptr);
@@ -27964,6 +27967,33 @@ static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
         m->static_definitions.push(Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at});
         return name;
     };
+    // (Those bound to a constant place are in the module as they stand, and nothing is done for them here.)
+    u32 names = 0;
+    while (whole + 1 + names < p->decls.count && p->decls.data[whole + 1 + names].kind == DeclKind::Binding) ++names;
+    Str* constants = push_array_zero<Str>(e->scratch, names + 1);
+    u32 known = 0;
+    for (u32 i = 0; i < names; ++i) {
+        BindingOf b = {};
+        if (!binding_of(&e->typer, whole + 1 + i, &b)) continue;
+        constants[i] = constant_binding(e, b);
+        known += constants[i].len != 0 ? 1u : 0u;
+    }
+    const auto bind_slots = [&]() {
+        for (u32 i = 0; i < names; ++i) {
+            Str address = constants[i];
+            if (address.len == 0) {
+                const Str held = named("ptr", i);
+                address = temp_name(e);
+                putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(address), S(held));
+            }
+            putf(e->out, "  store ptr %.*s, ptr %%v%u, align 8\n", S(address), whole + 1 + i);
+        }
+    };
+    if (known == names) {
+        ensure_block(e);
+        bind_slots();
+        return;
+    }
     Str guard = global("guard", 0, "i32 0", 4);
     m->uses_guards = true;
     ensure_block(e);
@@ -27993,6 +28023,7 @@ static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
     for (u32 name = whole + 1; name < p->decls.count && p->decls.data[name].kind == DeclKind::Binding && e->why == nullptr; ++name, ++index) {
         BindingOf b = {};
         if (!binding_of(&e->typer, name, &b) || b.kind != kBindTuple) return (void)fail(e, "a structured binding that is not followed");
+        if (constants[index].len != 0) continue;
         Str held = global("ptr", index, "ptr null", 8);
         Val object = {};
         object.is_lvalue = true;
@@ -28046,13 +28077,7 @@ static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
     putf(e->out, "  call void @_Init_thread_footer(ptr %.*s)\n", S(guard));
     branch(e, done);
     begin_block(e, done);
-    index = 0;
-    for (u32 name = whole + 1; name < p->decls.count && p->decls.data[name].kind == DeclKind::Binding; ++name, ++index) {
-        Str held = named("ptr", index);
-        Str address = temp_name(e);
-        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(address), S(held));
-        putf(e->out, "  store ptr %.*s, ptr %%v%u, align 8\n", S(address), name);
-    }
+    bind_slots();
 }
 
 // The temporary what "get<i>" gives by value is in, [dcl.struct.bind]/4: ended with the scope.
@@ -35919,6 +35944,11 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
     u64 start = arena_pos(m->out);
     bool comdat = false;
     const char* linkage = linkage_of(s, whole, 0, false, &comdat);
+    if (const Str constant = constant_binding(e, b); constant.len != 0) {
+        putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s, align 8\n\n", S(variable), linkage, S(constant));
+        return;
+    }
+    e->why = nullptr;
     // (The initializer's function.)
     u64 name_at = arena_pos(m->scratch);
     putf(m->scratch, "global.init.%u", m->global_inits);
@@ -36322,7 +36352,9 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
 static Str variable_address_text(Emit* e, u32 target) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    if (target == 0 || p->decls.data[target].kind != DeclKind::Var || (p->decls.data[target].flags & (kDeclTemplated | kDeclLocal))) return Str{};
+    if (target == 0 || (p->decls.data[target].kind != DeclKind::Var && p->decls.data[target].kind != DeclKind::Decomposition) ||
+        (p->decls.data[target].flags & (kDeclTemplated | kDeclLocal)))
+        return Str{};
     const Decl& td = p->decls.data[target];
     ScopeKind home = p->scopes.data[td.scope].kind;
     bool static_member = home == ScopeKind::Class && has_specifier(s, member_declaration(s, target, 0), Kw::static_) && !decl_is_dependent(s, td.parent);
@@ -37770,6 +37802,19 @@ static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u
         image->address_of.push(Str{text, static_cast<u64>(len)});
     }
     return true;
+}
+
+// The address of what name `b` of a structured binding of static storage is bound to, where that is a constant: the name is bound before
+// the program starts then ([basic.start.static]/2). Empty where it is not.
+static Str constant_binding(Emit* e, const BindingOf& b) {
+    ConstString at = {};
+    ConstImage image = {};
+    if (b.kind != kBindTuple || b.got.category == kPrvalue || has_specifier(e->s, b.whole, Kw::thread_local_) ||
+        !constant_binding_address(e->s, b, Env{e->inst, b.whole}, e->scratch, &at))
+        return Str{};
+    image.address_at.init(e->scratch, 1);
+    image.address_of.init(e->scratch, 1);
+    return at.variable != 0 && image_sunk(e, &image, &at, 1, 0) ? image.address_of.data[0] : Str{};
 }
 
 // Member `type` of an object at `offset` of `image`, made by expression `node` that is no list:

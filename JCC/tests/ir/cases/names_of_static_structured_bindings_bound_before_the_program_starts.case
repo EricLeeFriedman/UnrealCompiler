@@ -1,0 +1,50 @@
+// The names of a structured binding of static storage are references: bound before the program starts where what "get" gives is a constant place.
+namespace std { using size_t = decltype(sizeof(0)); template <class T> struct tuple_size; template <size_t I, class T> struct tuple_element; }
+int called = 0;
+constexpr void T() { if (!__builtin_is_constant_evaluated()) ++called; }
+struct S { int v; constexpr S(int x) : v(x) {} S(const S& o) : v(o.v) {} ~S() { v = 0; } };
+struct B { int b; }; struct D : B { int d; };
+int other = 77;
+struct C { int a; S s; int* p; D d; int i[3];
+  template <std::size_t I> constexpr auto&& get() & { T(); if constexpr (I == 0) return a; else if constexpr (I == 1) return s; else if constexpr (I == 2) return *p; else if constexpr (I == 3) return static_cast<B&>(d); else if constexpr (I == 4) return other; else return i[2]; }
+  template <std::size_t I> constexpr auto&& get() && { T(); if constexpr (I == 0) return static_cast<int&&>(a); else if constexpr (I == 1) return static_cast<S&&>(s); else if constexpr (I == 2) return *p; else if constexpr (I == 3) return static_cast<B&&>(d); else if constexpr (I == 4) return other; else return static_cast<int&&>(i[2]); } };
+template <> struct std::tuple_size<C> { static constexpr std::size_t value = 6; };
+template <> struct std::tuple_element<0, C> { using type = int; };
+template <> struct std::tuple_element<1, C> { using type = S; };
+template <> struct std::tuple_element<2, C> { using type = int&; };
+template <> struct std::tuple_element<3, C> { using type = B; };
+template <> struct std::tuple_element<4, C> { using type = int&; };
+template <> struct std::tuple_element<5, C> { using type = const int; };
+namespace N { struct P { int a[4]; int n; };
+  template <std::size_t I> constexpr int& get(P& p) { T(); return p.a[I]; }
+  template <std::size_t I> constexpr int&& get(P&& p) { T(); return static_cast<int&&>(p.a[I]); }
+  template <std::size_t I> constexpr const int& get(const P& p) { T(); return p.a[p.n]; } }  // (which one is not known: bound when it runs)
+template <> struct std::tuple_size<N::P> { static constexpr std::size_t value = 2; };
+template <> struct std::tuple_size<const N::P> { static constexpr std::size_t value = 2; };
+template <std::size_t I> struct std::tuple_element<I, N::P> { using type = int; };
+template <std::size_t I> struct std::tuple_element<I, const N::P> { using type = const int; };
+int z = 9;
+C make(int k) { return C{k, S(k + 1), &z, {{k + 2}, k + 3}, {1, 2, k + 4}}; }
+struct Early { int read; Early(); };
+extern Early early_one;
+Early early_one;
+auto [a, s, p, d, o, i] = make(10);
+C plain{21, 22, &z, {{23}, 24}, {5, 6, 27}};
+auto& [qa, qs, qp, qd, qo, qi] = plain;
+auto&& [ua, us, up, ud, uo, ui] = static_cast<C&&>(plain);
+static auto [x, y] = N::P{{1, 2, 3, 4}, 2};
+static const auto [cx, cy] = N::P{{1, 2, 3, 4}, 2};
+Early::Early() : read(qa + qs.v * 2 + qd.b * 3 + qi * 5 + ua * 7 + ud.b * 11 + x * 13 + y * 17 + (&o == &other) * 1000) { a = 5; }
+int f() { static auto [a, s, p, d, o, i] = make(30); return a++ + s.v + p + d.b + o + i; }
+int g() { static auto& [a, s, p, d, o, i] = plain; return a++ + s.v + p + d.b + o + i; }
+template <int K> int h() { static auto [a, s, p, d, o, i] = make(K); return a++ + s.v + p + d.b + o + i; }
+inline int k() { static auto [x, y] = N::P{{5, 6, 7, 8}, 1}; return x++ * y; }
+int run() {
+    int r = early_one.read;
+    r = r * 3 % 100003 + f() + f() * 2;
+    r = r * 3 % 100003 + g() + g() * 2;
+    r = r * 3 % 100003 + h<4>() + h<5>() * 2 + h<4>() * 5;
+    r = r * 3 % 100003 + k() + k() * 2;
+    r = r * 3 % 100003 + a + s.v + p + d.b + i + cx * 5 + cy * 7;
+    return r * 100 + called;
+}

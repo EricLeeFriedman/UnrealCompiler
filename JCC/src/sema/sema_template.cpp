@@ -6895,7 +6895,9 @@ int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u3
     bool a_from_b = deducible_from(s, a, b, argc, false, a_inst, b_inst);
     bool b_from_a = deducible_from(s, b, a, argc, false, b_inst, a_inst);
     if (a_from_b != b_from_a) return b_from_a ? -1 : 1;
-    return 0;
+    if (!a_from_b) return 0;
+    const int order = type_reference_order(s, templated_type(s, a, a_inst), templated_type(s, b, b_inst), argc, false, 0, a, b);
+    return order == 2 ? 0 : order;
 }
 
 // The function type `f` as the one parameter of another function's type, a pointer to it, without a noexcept. Less its last parameter if

@@ -14,10 +14,13 @@ def leaf(r,n):
         if r.random()<.5: b.append(f"{n}& {d} {{ log({t}); return *this; }}")
     if r.random()<.3: b.append(f"~{n}() {{ log(9); }}")
     return f"struct {n} {{ int v = 1; {' '.join(b)} }};"
-def agg(r,n,prev):
+# `templated`: a leaf has the constructor template. (clang copies trivially copyable members that stand together as bytes, so that one
+# "template <class T> L(T&&)" would win for, a mutable one, is not asked: a shortcut of clang's own.)
+def agg(r,n,prev,templated):
     ps=[]; bases=r.sample(prev,r.randint(0,min(2,len(prev))))
     for i in range(r.randint(1,3)):
         t=r.choice(prev); q=r.choice(['','','','mutable ','const ']) 
+        if q=='mutable ' and templated: q=''
         arr=r.choice(['','','[2]'])
         if r.random()<.2: ps.append(f"struct {{ {t} an{i}; int w{i} = 3; }};")
         else: ps.append(f"{q}{t} m{i}{arr};")
@@ -33,7 +36,7 @@ def prog(r):
     L=["unsigned h = 7; void log(int x) { h = h * 31 + x; }"]; prev=[]
     for i in range(3): L.append(leaf(r,f"L{i}")); prev.append(f"L{i}")
     ag=[]
-    for i in range(3): L.append(agg(r,f"G{i}",prev)); prev.append(f"G{i}"); ag.append(f"G{i}")
+    for i in range(3): L.append(agg(r,f"G{i}",prev,any('template <class T>' in x for x in L))); prev.append(f"G{i}"); ag.append(f"G{i}")
     T=ag[-1] if r.random()<.6 else r.choice(prev)
     st=[f"{T} b = a;",f"{T} b = static_cast<{T}&&>(a);",f"const {T} c; {T} b = c;",f"const {T} c; {T} b = static_cast<const {T}&&>(c);",f"{T} b; b = a;",f"{T} b; b = static_cast<{T}&&>(a);",f"const {T} c; {T} b; b = c;",f"const {T} c; {T} b; b = static_cast<const {T}&&>(c);",f"auto l = [a] {{ return a; }}; auto l2 = l; auto l3 = static_cast<decltype(l)&&>(l); l3();",f"auto f = []({T} x) -> {T} {{ return x; }}; f(a);",f"struct Loc {{ {T} q; }} z; Loc y = z; Loc x = static_cast<Loc&&>(z);"]
     return "\n".join(L)+f"\nint run() {{ {{ {T} a; log(100); {r.choice(st)} log(200); }} return (int)(h & 0x7fffffff); }}"

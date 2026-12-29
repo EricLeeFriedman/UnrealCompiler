@@ -115,6 +115,8 @@ struct Conv {
     bool from_closure;  // Rank User by a lambda's conversion to a pointer to its function: one conversion function too
     Rank second_rank;
     bool second_qualifies;
+    bool second_pointee_told;  // `pointee_told` and `pointee_quals` of it
+    u16 second_pointee_quals;
     bool second_to_bool;
     u8 second_depth;     // derived-to-base after it: how many classes up, 0 if none
     bool second_to_void;
@@ -143,6 +145,8 @@ void note_user_function(Conv* c, u32 fn, const Conv& after) {
     c->second_rank = after.rank;
     c->promotes_to_underlying = after.promotes_to_underlying;
     c->second_qualifies = after.qualifies;
+    c->second_pointee_told = after.pointee_told;
+    c->second_pointee_quals = after.pointee_quals;
     c->second_to_bool = after.to_bool;
     c->second_depth = after.depth;
     c->second_to_void = after.to_void;
@@ -186,8 +190,11 @@ int compare_conv(const Conv& a, const Conv& b) {
     // (Nor is one through a conversion function told from one through another, whatever each binds.)
     if (a.rank == Rank::User && b.rank == Rank::User && a.user_fn != 0 && b.user_fn != 0 && a.user_fn != b.user_fn) return 0;
     const bool one_function = a.rank == Rank::User && b.rank == Rank::User && ((a.user_fn != 0 && a.user_fn == b.user_fn) || (a.from_closure && b.from_closure));
-    // (To the nearer of two bases of what it gives comes before that too, as for an object given itself.)
-    const bool nearer = one_function && (a.second_rank != b.second_rank || (a.second_depth != 0 && b.second_depth != 0 && a.second_depth != b.second_depth));
+    // (What the conversion after it makes comes before that too, as for an object given itself: a pointer before bool, the nearer of two bases,
+    // a base before void*, and a "void*" before a "const void*".)
+    const bool nearer = one_function && (a.second_rank != b.second_rank || a.second_to_bool != b.second_to_bool || a.second_qualifies != b.second_qualifies ||
+                                         (a.second_depth != 0 && b.second_depth != 0 && a.second_depth != b.second_depth) ||
+                                         (a.second_to_void != b.second_to_void && (a.second_depth != 0 || b.second_depth != 0)));
     if (a.rank == Rank::User && a.is_ref && b.is_ref && a.rref != b.rref && !nearer) return a.rref ? -1 : 1;
     if (one_function) {
         // (One conversion function for both: the conversion after it, "operator void*()" to a
@@ -205,6 +212,11 @@ int compare_conv(const Conv& a, const Conv& b) {
         if (a.is_ref && b.is_ref && a.rref == b.rref && a.ref_quals != b.ref_quals) {
             if ((a.ref_quals | b.ref_quals) == b.ref_quals) return -1;
             if ((a.ref_quals | b.ref_quals) == a.ref_quals) return 1;
+        }
+        // (Two that qualify what a pointer points to: "const void*" before "const volatile void*", [over.ics.rank]/3.2.5.)
+        if (a.second_qualifies && a.second_pointee_told && b.second_pointee_told && a.second_pointee_quals != b.second_pointee_quals) {
+            if ((a.second_pointee_quals | b.second_pointee_quals) == b.second_pointee_quals) return -1;
+            if ((a.second_pointee_quals | b.second_pointee_quals) == a.second_pointee_quals) return 1;
         }
         return 0;
     }
@@ -1884,15 +1896,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             value_conversion_after(s, type_reference(s, arg.type, arg.category != kLvalue), to, contextual, &told, &told_inst, &holder, &pick) == 1) {
             pick_fn = told;
         }
-        if (made.rank == Rank::User && pick_fn != 0 && pick_fn != ~0u) {
-            made.user_fn = pick_fn;
-            made.second_rank = pick.rank;
-            made.promotes_to_underlying = pick.promotes_to_underlying;
-            made.second_qualifies = pick.qualifies;
-            made.second_to_bool = pick.to_bool;
-            made.second_depth = pick.depth;
-            made.second_to_void = pick.to_void;
-        }
+        if (made.rank == Rank::User) note_user_function(&made, pick_fn, pick);
         if (made.rank == Rank::User && pick_fn == ~0u) made.user_several = true;
         return made;
     }

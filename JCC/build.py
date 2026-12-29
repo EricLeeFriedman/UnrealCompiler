@@ -517,10 +517,10 @@ def tests(bin_dir, info, out):
     t["lex.unit"] = ([b("uc_lex_tests")], {})
     t["pp.unit"] = ([b("uc_pp_tests")], {})
     t["parse.unit"] = ([b("uc_parse_tests")], {})
-    t["sema.unit"] = ([b("uc_sema_tests")], {})
+    t["sema.unit"] = ([b("uc_sema_tests")], {"timeout": 300})  # (with a sanitizer: 45 to 110 s on CI's machines)
     t["sema.pch"] = ([py, str(REPO / "tests/sema/pch_test/pch_test.py"), b("jcc-frontend"), str(out / "tests" / "pch")],
                      {"skip": "SKIPPED:"})
-    t["ir.debug_info"] = ([py, str(REPO / "tests/ir/debug_info_test.py"), b("jcc-frontend"), str(out / "tests" / "ir_debug_info")], {})
+    t["ir.debug_info"] = ([py, str(REPO / "tests/ir/debug_info_test.py"), b("jcc-frontend"), str(out / "tests" / "ir_debug_info")], {"timeout": 300})  # (with a sanitizer: 50 to over 120 s on CI's machines)
     t["ir.two_files"] = ([py, str(REPO / "tests/ir/two_files_test.py"), b("jcc-frontend"), b("jcc-backend"), b("jcc-objrun"),
                           str(out / "tests" / "ir_two_files")], {"skip": "SKIPPED:"})
     t["ir.many_cases"] = ([py, str(REPO / "tests/ir/many_cases_test.py"), b("jcc-frontend"), str(out / "tests" / "ir_many_cases")], {})

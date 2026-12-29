@@ -1,0 +1,17 @@
+// "B()" in a mem-initializer makes a base of zeros. Where B has a virtual base, that base is the whole
+// object's, made before it: B's zeros are its own part alone, around the table of its virtual bases.
+struct Base { int text; Base() : text(1) {} Base(int a) : text(a) {} };
+struct Numbers { int k; };
+struct SubB : public virtual Base { int y; int Numbers::* p; };
+struct Q : public virtual Base { int q; };
+struct Two : SubB, Q { int z; };
+struct Diamond : public Two {
+    int before;
+    Diamond() : Base(7), Two(), before(3) {}
+};
+int run() {
+    Diamond d;
+    SubB& b = d;
+    Q& q = d;
+    return b.text * 100000 + q.text * 10000 + d.y * 1000 + d.q * 100 + d.before * 10 + (d.p == nullptr ? 1 : 0);
+}

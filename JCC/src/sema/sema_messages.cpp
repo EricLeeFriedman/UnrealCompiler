@@ -523,6 +523,16 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::UnqualifiedStdCast: return str_lit("unqualified-std-cast-call");
         case DiagCode::SwitchMissesValue: case DiagCode::SwitchValueNotListed: return str_lit("switch");
         case DiagCode::MissingOverride: return str_lit("inconsistent-missing-override");
+        case DiagCode::BufferOverflow: return str_lit("fortify-source");
+        case DiagCode::EnumCompare: return str_lit("deprecated-enum-compare");
+        case DiagCode::AnonEnumConversion: return str_lit("deprecated-anon-enum-enum-conversion");
+        case DiagCode::EnumEnumConversion: return str_lit("deprecated-enum-enum-conversion");
+        case DiagCode::EnumCompareConditional: return str_lit("deprecated-enum-compare-conditional");
+        case DiagCode::EnumFloatConversion: return str_lit("deprecated-enum-float-conversion");
+        case DiagCode::OutOfRangeCompare: return str_lit("tautological-constant-out-of-range-compare");
+        case DiagCode::NullToNonnull: case DiagCode::NullReturned: return str_lit("nonnull");
+        case DiagCode::UnusedFunction: return str_lit("unused-function");
+        case DiagCode::PointerIntegerCompare: return str_lit("pointer-integer-compare");
         case DiagCode::DanglingElse: return str_lit("dangling-else");
         case DiagCode::ReorderCtor: return str_lit("reorder-ctor");
         case DiagCode::DeleteNonVirtualDtor: return str_lit("delete-non-abstract-non-virtual-dtor");

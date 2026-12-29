@@ -21,6 +21,7 @@ conversion/access1.C
 conversion/ambig1.C
 conversion/ambig3.C
 conversion/bitfield11.C
+conversion/bitfield7.C
 conversion/const1.C
 conversion/dynamic1.C
 conversion/err-recover2.C
@@ -36,6 +37,7 @@ conversion/pr41426.C
 conversion/pr66211.C
 conversion/ptrmem6.C
 conversion/ptrmem7.C
+conversion/ptrmem9.C
 conversion/qual1.C
 conversion/qual2.C
 conversion/ref11.C
@@ -52,6 +54,8 @@ cpp/pr83602.C
 cpp/string-4.C
 cpp0x/Wnarrowing11.C
 cpp0x/Wnarrowing14.C
+cpp0x/Wnarrowing18.C
+cpp0x/Wnarrowing5.C
 cpp0x/aggr2.C
 cpp0x/alias-decl-1.C
 cpp0x/alias-decl-11.C
@@ -69,6 +73,7 @@ cpp0x/auto-84662.C
 cpp0x/auto18.C
 cpp0x/auto21.C
 cpp0x/auto29.C
+cpp0x/auto39.C
 cpp0x/auto42.C
 cpp0x/auto44.C
 cpp0x/auto50.C
@@ -80,11 +85,14 @@ cpp0x/constexpr-70204b.C
 cpp0x/constexpr-77482.C
 cpp0x/constexpr-79822.C
 cpp0x/constexpr-84449.C
+cpp0x/constexpr-99.C
 cpp0x/constexpr-array-ptr7.C
 cpp0x/constexpr-array5.C
+cpp0x/constexpr-condition.C
 cpp0x/constexpr-delete2.C
 cpp0x/constexpr-ice11.C
 cpp0x/constexpr-ice15.C
+cpp0x/constexpr-ice3.C
 cpp0x/constexpr-ice9.C
 cpp0x/constexpr-main.C
 cpp0x/constexpr-nonstatic.C
@@ -116,7 +124,9 @@ cpp0x/diag3.C
 cpp0x/enum1.C
 cpp0x/enum16.C
 cpp0x/enum18.C
+cpp0x/enum2.C
 cpp0x/enum20.C
+cpp0x/enum26.C
 cpp0x/enum27.C
 cpp0x/enum7.C
 cpp0x/enum_base4.C
@@ -133,6 +143,7 @@ cpp0x/explicit8.C
 cpp0x/explicit9.C
 cpp0x/fntmpdefarg2.C
 cpp0x/fntmpdefarg2a.C
+cpp0x/gen-attrs-27.C
 cpp0x/gen-attrs-32.C
 cpp0x/gen-attrs-39-1.C
 cpp0x/gen-attrs-74.C
@@ -149,6 +160,7 @@ cpp0x/initlist-new4.C
 cpp0x/initlist100.C
 cpp0x/initlist101.C
 cpp0x/initlist103.C
+cpp0x/initlist12.C
 cpp0x/initlist15.C
 cpp0x/initlist17.C
 cpp0x/initlist19.C
@@ -167,6 +179,7 @@ cpp0x/initlist62.C
 cpp0x/initlist63.C
 cpp0x/initlist7.C
 cpp0x/initlist75.C
+cpp0x/initlist78.C
 cpp0x/initlist80.C
 cpp0x/inline-ns10.C
 cpp0x/inline-ns7.C
@@ -175,6 +188,7 @@ cpp0x/lambda/lambda-70218.C
 cpp0x/lambda/lambda-77791.C
 cpp0x/lambda/lambda-86550.C
 cpp0x/lambda/lambda-capture-const-ref-neg.C
+cpp0x/lambda/lambda-capture-neg.C
 cpp0x/lambda/lambda-const-neg.C
 cpp0x/lambda/lambda-const-this.C
 cpp0x/lambda/lambda-conv8.C
@@ -187,6 +201,7 @@ cpp0x/lambda/lambda-errloc2.C
 cpp0x/lambda/lambda-ice1.C
 cpp0x/lambda/lambda-ice13.C
 cpp0x/lambda/lambda-ice15.C
+cpp0x/lambda/lambda-ice17.C
 cpp0x/lambda/lambda-ice3.C
 cpp0x/lambda/lambda-ice30.C
 cpp0x/lambda/lambda-ice4.C
@@ -252,6 +267,7 @@ cpp0x/pr71665-2.C
 cpp0x/pr78341.C
 cpp0x/pr78765.C
 cpp0x/pr79361-1.C
+cpp0x/pr79652.C
 cpp0x/pr81060.C
 cpp0x/pr83824.C
 cpp0x/pr84610.C
@@ -263,11 +279,13 @@ cpp0x/pr87155.C
 cpp0x/range-for19.C
 cpp0x/range-for23.C
 cpp0x/range-for28.C
+cpp0x/range-for29.C
 cpp0x/range-for30.C
 cpp0x/ref-bind2.C
 cpp0x/ref-bind3.C
 cpp0x/ref-bind4.C
 cpp0x/ref-bind8.C
+cpp0x/ref-qual10.C
 cpp0x/ref-qual3.C
 cpp0x/reinterpret_cast2.C
 cpp0x/rv-cast6.C
@@ -334,6 +352,7 @@ cpp0x/vt-57397-1.C
 cpp0x/vt-57397-2.C
 cpp1y/auto-fn2.C
 cpp1y/auto-fn37.C
+cpp1y/auto-fn50.C
 cpp1y/constexpr-return2.C
 cpp1y/digit-sep-neg-2.C
 cpp1y/feat-sized-dealloc-neg.C
@@ -344,6 +363,7 @@ cpp1y/lambda-init2.C
 cpp1y/pr59113.C
 cpp1y/pr59629.C
 cpp1y/pr59636.C
+cpp1y/pr60384.C
 cpp1y/pr60393.C
 cpp1y/pr64626-2.C
 cpp1y/pr65202.C
@@ -359,9 +379,11 @@ cpp1y/static_assert1.C
 cpp1y/static_assert2.C
 cpp1y/static_assert3.C
 cpp1y/udlit-enc-prefix-neg.C
+cpp1y/var-templ11.C
 cpp1y/var-templ32.C
 cpp1y/var-templ35.C
 cpp1y/var-templ44.C
+cpp1y/var-templ58.C
 cpp1y/var-templ69.C
 cpp1z/aggr-base3.C
 cpp1z/bool-increment1.C
@@ -386,6 +408,7 @@ cpp1z/init-statement4.C
 cpp1z/init-statement8.C
 cpp1z/init-statement9.C
 cpp1z/noexcept-type4.C
+cpp1z/noexcept-type6.C
 cpp1z/noexcept-type9.C
 cpp1z/nontype-auto6.C
 cpp1z/pr81016.C
@@ -454,6 +477,8 @@ cpp2a/concepts3.C
 cpp2a/concepts6.C
 cpp2a/consteval36.C
 cpp2a/constexpr-init3.C
+cpp2a/constinit18.C
+cpp2a/constinit19.C
 cpp2a/decomp4.C
 cpp2a/desig11.C
 cpp2a/desig20.C
@@ -498,6 +523,7 @@ cpp2a/spaceship-eq7.C
 cpp2a/typename19.C
 cpp2a/using-enum-3.C
 cpp2a/using-enum-4.C
+cpp2a/using-enum-8.C
 diagnostic/aka1.C
 diagnostic/aka2.C
 diagnostic/aka3.C
@@ -507,6 +533,7 @@ diagnostic/bad-binary-ops.C
 diagnostic/bad-binary-ops2.C
 diagnostic/base-operand-non-pointer-1.C
 diagnostic/bitfld1.C
+diagnostic/bitfld3.C
 diagnostic/conflicting-specifiers-1.C
 diagnostic/explicit.C
 diagnostic/expr1.C
@@ -523,6 +550,7 @@ diagnostic/nested-name-1.C
 diagnostic/no-type-1.C
 diagnostic/no-type-2.C
 diagnostic/nullptr.C
+diagnostic/out-of-class-redeclaration.C
 diagnostic/param-type-mismatch.C
 diagnostic/pr100716-1.C
 diagnostic/pr100716.C
@@ -593,9 +621,11 @@ expr/sizeof3.C
 expr/static_cast5.C
 expr/unary4.C
 ext/anon-struct4.C
+ext/attrib27.C
 ext/attrib32.C
 ext/attrib57.C
 ext/builtin3.C
+ext/complit1.C
 ext/complit11.C
 ext/complit7.C
 ext/constexpr-vla3.C
@@ -640,6 +670,7 @@ inherit/crash4.C
 inherit/crash5.C
 inherit/crash6.C
 inherit/error5.C
+inherit/namespace-as-base.C
 inherit/template-as-base.C
 inherit/union2.C
 inherit/union3.C
@@ -660,11 +691,15 @@ init/array45.C
 init/array49.C
 init/array55.C
 init/array58.C
+init/array63.C
+init/array64.C
 init/brace3.C
 init/brace6.C
 init/const4.C
 init/const5.C
+init/ctor10.C
 init/ctor3.C
+init/ctor9.C
 init/delete3.C
 init/goto3.C
 init/new13.C
@@ -693,6 +728,7 @@ lookup/ambig5.C
 lookup/ambig6.C
 lookup/class-member-1.C
 lookup/conv-1.C
+lookup/crash6.C
 lookup/duperr1.C
 lookup/extern-c-redecl4.C
 lookup/friend15.C
@@ -743,6 +779,7 @@ overload/operator2.C
 overload/operator6.C
 overload/pmf1.C
 overload/template5.C
+overload/unknown1.C
 overload/using4.C
 parse/access11.C
 parse/access2.C
@@ -759,6 +796,7 @@ parse/asm1.C
 parse/asm2.C
 parse/asm3.C
 parse/attr4.C
+parse/bitfield4.C
 parse/bitfield6.C
 parse/bitfield7.C
 parse/bitfield8.C
@@ -768,7 +806,10 @@ parse/catch2.C
 parse/close-brace.C
 parse/colon-autocorrect-2.C
 parse/comma2.C
+parse/cond1.C
 parse/cond4.C
+parse/cond6.C
+parse/cond8.C
 parse/crash1.C
 parse/crash16.C
 parse/crash18.C
@@ -792,6 +833,7 @@ parse/crash58.C
 parse/crash61.C
 parse/crash64.C
 parse/crash65.C
+parse/crash68.C
 parse/crash71.C
 parse/crash9.C
 parse/ctor3.C
@@ -812,26 +854,33 @@ parse/dtor15.C
 parse/dtor2.C
 parse/dtor7.C
 parse/dtor8.C
+parse/dtor9.C
 parse/dupl-tmpl-args1.C
 parse/elab1.C
+parse/elab2.C
 parse/elab3.C
 parse/else-2.C
+parse/enum10.C
+parse/enum2.C
 parse/enum3.C
 parse/enum4.C
 parse/error-column.C
 parse/error13.C
+parse/error16.C
 parse/error18.C
 parse/error19.C
 parse/error2.C
 parse/error20.C
 parse/error21.C
 parse/error22.C
+parse/error24.C
 parse/error27.C
 parse/error28.C
 parse/error29.C
 parse/error3.C
 parse/error30.C
 parse/error31.C
+parse/error38.C
 parse/error4.C
 parse/error40.C
 parse/error41.C
@@ -849,6 +898,7 @@ parse/error55.C
 parse/error57.C
 parse/error59.C
 parse/error60.C
+parse/error61.C
 parse/error63.C
 parse/error64.C
 parse/error8.C
@@ -861,6 +911,7 @@ parse/func-def1.C
 parse/fused-params1.C
 parse/limits-initializer1.C
 parse/local-class1.C
+parse/local1.C
 parse/long1.C
 parse/lookup3.C
 parse/memfnquals1.C
@@ -871,6 +922,7 @@ parse/namespace13.C
 parse/namespace14.C
 parse/namespace5.C
 parse/namespace6.C
+parse/new-placement1.C
 parse/new2.C
 parse/new3.C
 parse/non-dependent2.C
@@ -892,6 +944,8 @@ parse/pr71238.C
 parse/pr72774.C
 parse/pr83634.C
 parse/pragma-recovery.C
+parse/ptrmem2.C
+parse/ptrmem4.C
 parse/ptrmem5.C
 parse/ptrmem6.C
 parse/pure1.C
@@ -899,6 +953,8 @@ parse/qualified3.C
 parse/qualified5.C
 parse/redef2.C
 parse/semicolon2.C
+parse/struct-1.C
+parse/struct-2.C
 parse/struct-4.C
 parse/struct-5.C
 parse/template-keyword1.C
@@ -908,16 +964,21 @@ parse/template22.C
 parse/template25.C
 parse/template27.C
 parse/typedef1.C
+parse/typedef3.C
+parse/typedef4.C
 parse/typedef5.C
 parse/typedef6.C
 parse/typedef7.C
 parse/typedef8.C
 parse/typename4.C
 parse/typename5.C
+parse/typename6.C
 parse/typespec1.C
 parse/undefined2.C
 parse/undefined4.C
 parse/undefined5.C
+parse/unnamed1.C
+parse/unnamed2.C
 parse/using1.C
 parse/using2.C
 parse/virtual1.C
@@ -956,6 +1017,7 @@ tc1/dr76.C
 template/access20.C
 template/access34.C
 template/cast6.C
+template/complit1.C
 template/crash100.C
 template/crash102.C
 template/crash11.C
@@ -991,6 +1053,7 @@ template/crash96.C
 template/decl3.C
 template/defarg13.C
 template/dependent-args1.C
+template/dtor2.C
 template/duplicate1.C
 template/error-recovery4.C
 template/error1.C
@@ -1012,12 +1075,16 @@ template/error50.C
 template/error52.C
 template/error53.C
 template/error56.C
+template/error58.C
 template/error59.C
 template/error6.C
 template/error60.C
 template/error60a.C
+template/error9.C
 template/explicit6.C
+template/fn.C
 template/fnspec1.C
+template/friend47.C
 template/friend57.C
 template/friend64.C
 template/incomplete3.C
@@ -1032,6 +1099,7 @@ template/operator7.C
 template/overload12.C
 template/param1.C
 template/param3.C
+template/partial-order2.C
 template/partial16.C
 template/pr108206.C
 template/pr28284.C
@@ -1051,6 +1119,7 @@ template/qualttp21.C
 template/qualttp5.C
 template/qualttp6.C
 template/redecl1.C
+template/redecl3.C
 template/redecl4.C
 template/sfinae-dr657.C
 template/show-template-tree-2.C
@@ -1074,6 +1143,7 @@ template/ttp22.C
 template/type1.C
 template/typedef13.C
 template/typedef19.C
+template/typedef41.C
 template/typeid-template-argument.C
 template/typename24.C
 template/typename26.C

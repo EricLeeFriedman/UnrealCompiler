@@ -19,6 +19,7 @@
 #include "backend/coff.h"
 
 #include "backend/codeview.h"
+#include "backend/metadata.h"
 
 #include "base/hash.h"
 
@@ -807,25 +808,6 @@ void directive_symbol(Writer* w, Str option, u32 symbol, Str after) {
     directive_append(w, after);
 }
 
-int hex_value(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
-
-// The text of a quoted string in LLVM IR: \\ and \xx (hexadecimal) stand for a byte.
-Str unescape(Arena* arena, Str raw) {
-    char* text = push_array<char>(arena, raw.len);
-    u64 len = 0;
-    for (u64 i = 0; i < raw.len; i++) {
-        char c = raw.data[i];
-        if (c == '\\' && i + 2 < raw.len && hex_value(raw.data[i + 1]) >= 0 && hex_value(raw.data[i + 2]) >= 0) {
-            c = static_cast<char>(hex_value(raw.data[i + 1]) * 16 + hex_value(raw.data[i + 2]));
-            i += 2;
-        } else if (c == '\\' && i + 1 < raw.len && raw.data[i + 1] == '\\') {
-            i++;
-        }
-        text[len++] = c;
-    }
-    return Str{text, len};
-}
-
 // Appends the strings of a metadata node (`!5 = !{!"/a", !"/b"}`), a space before each.
 void directive_node(Writer* w, Str line) {
     for (u64 i = 0; i < line.len; i++) {
@@ -833,7 +815,7 @@ void directive_node(Writer* w, Str line) {
         u64 start = ++i;
         while (i < line.len && line.data[i] != '"') i++;
         w->directives.push(' ');
-        directive_append(w, unescape(w->scratch, Str{line.data + start, i - start}));
+        directive_append(w, md_string(w->scratch, Str{line.data + start, i - start}));
     }
 }
 
@@ -1217,7 +1199,7 @@ void name_symbols(Writer* w, bool floating_point) {
     file.section = SECTION_DEBUG;
     file.cls = CLASS_FILE;
     file.aux_kind = AUX_FILE;
-    w->source = unescape(w->scratch, m->source_filename);
+    w->source = md_string(w->scratch, m->source_filename);
     for (u64 i = w->source.len; i > 0; i--) {
         if (w->source.data[i - 1] != '/' && w->source.data[i - 1] != '\\') continue;
         w->source = Str{w->source.data + i, w->source.len - i};

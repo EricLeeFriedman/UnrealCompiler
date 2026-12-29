@@ -46,6 +46,20 @@ enum : u8 {
     SLOT_ROUND = 4,   // (not a slot) a value that depends on nothing but the round
 };
 
+// (Unroll::slots is left null: opt_unroll fills it at the first loop that may be one, opt_unroll_turned right away.)
+void unroll_begin(Unroll* u, Opt* o, const View& in) {
+    u->o = o;
+    u->in = in;
+    read_graph(o, in, &u->g);
+    u->loops.init(o->scratch, 8);
+    u->blocks.init(o->scratch, 64);
+    u->loop_of = push_array_zero<u32>(o->scratch, in.block_count);
+    u->index_of = push_array<u32>(o->scratch, in.block_count);
+    u->offset_of = push_array<u32>(o->scratch, in.block_count);
+    u->block_of = push_array<u32>(o->scratch, in.inst_count);
+    memset(u->block_of, 0xFF, u64{in.inst_count} * 4);
+}
+
 const Inst* made_by(const View& in, Operand o) { return is_value(o) ? &in.insts[op_payload(o) - 1] : nullptr; }
 
 void find_slots(Unroll* u) {
@@ -136,6 +150,43 @@ u32 cost_of(Unroll* u, u32 i, Operand counter) {
     return !folds && inst.op != OP_PTRADD && inst.op != OP_GEP && inst.op != OP_BITCAST && inst.op != OP_ZEXT && inst.op != OP_TRUNC && inst.op != OP_INSERTELEMENT;
 }
 
+// Puts the blocks of the loop that will be the next of `loops` in Unroll::blocks, its head and its latch first. False if there is another loop inside:
+// some of its blocks are marked then, and forget_blocks has to follow.
+bool find_blocks(Unroll* u, Rolled* loop) {
+    const Graph& g = u->g;
+    const u32 index = u->loops.count + 1;
+    loop->first = u->blocks.count;
+    auto enter = [&](u32 b) {
+        if (u->loop_of[b] == index) return;
+        u->loop_of[b] = index;
+        u->blocks.push(b);
+    };
+    enter(loop->head);
+    enter(loop->latch);
+    for (u32 k = loop->first + 1; k < u->blocks.count; k++) {
+        const u32 b = g.place[u->blocks.data[k]];
+        for (u32 p = g.first_pred[b]; p < g.first_pred[b + 1]; p++) {
+            const u32 from = g.order.data[g.preds[p]];
+            if (g.preds[p] >= b || (u->loop_of[from] && u->loop_of[from] != index)) return false;
+            enter(from);
+        }
+    }
+    return true;
+}
+// Takes back what find_blocks did.
+void forget_blocks(Unroll* u, const Rolled& loop) {
+    for (u32 k = loop.first; k < u->blocks.count; k++) u->loop_of[u->blocks.data[k]] = 0;
+    u->blocks.truncate(loop.first);
+}
+
+// Whether a loop with such an instruction stays as it is.
+bool never_copied(u8 op) {
+    switch (op) {
+        case OP_ALLOCA: case OP_INVOKE: case OP_INDIRECTBR: case OP_CATCHSWITCH: case OP_CATCHPAD: case OP_CLEANUPPAD: case OP_CATCHRET: case OP_CLEANUPRET: return true;
+        default: return false;
+    }
+}
+
 // Adds the loop to `loops` if it can be written out.
 void look_at_loop(Unroll* u, u32 head, u32 latch) {
     Opt* o = u->o;
@@ -165,27 +216,8 @@ void look_at_loop(Unroll* u, u32 head, u32 latch) {
     loop.join = OPT_NONE;
 
     const u32 index = u->loops.count + 1;
-    loop.first = u->blocks.count;
-    auto enter = [&](u32 b) {
-        if (u->loop_of[b] == index) return;
-        u->loop_of[b] = index;
-        u->blocks.push(b);
-    };
-    auto give_up = [&] {
-        for (u32 k = loop.first; k < u->blocks.count; k++) u->loop_of[u->blocks.data[k]] = 0;
-        u->blocks.truncate(loop.first);
-    };
-    enter(head);
-    enter(latch);
-    for (u32 k = loop.first + 1; k < u->blocks.count; k++) {
-        const u32 b = g.place[u->blocks.data[k]];
-        for (u32 p = g.first_pred[b]; p < g.first_pred[b + 1]; p++) {
-            // (One of those is another loop inside.)
-            const u32 from = g.order.data[g.preds[p]];
-            if (g.preds[p] >= b || (u->loop_of[from] && u->loop_of[from] != index)) return give_up();
-            enter(from);
-        }
-    }
+    auto give_up = [&] { forget_blocks(u, loop); };
+    if (!find_blocks(u, &loop)) return give_up();
     if (u->loop_of[loop.stay] != index || u->loop_of[read_in] != index || loop.stay == head || loop.out == head) return give_up();
     if (u->loop_of[loop.out] == index) {
         // Then it must be the join, which with nothing but the test gone false leaves the loop.
@@ -235,9 +267,9 @@ void look_at_loop(Unroll* u, u32 head, u32 latch) {
                     }
                     continue;
                 }
-                case OP_ALLOCA: case OP_INVOKE: case OP_INDIRECTBR: case OP_CATCHSWITCH: case OP_CATCHPAD: case OP_CLEANUPPAD: case OP_CATCHRET: case OP_CLEANUPRET:
-                    return give_up();
-                default: break;
+                default:
+                    if (never_copied(inst.op)) return give_up();
+                    break;
             }
             cost += cost_of(u, i, counter);
         }
@@ -249,9 +281,21 @@ void look_at_loop(Unroll* u, u32 head, u32 latch) {
     u->loops.push(loop);
 }
 
+// Takes loops off the list that would make the function too long, and gives back the blocks of all that are off it. False if none is left.
+bool keep_what_fits(Unroll* u) {
+    bool any = false;
+    u32 size = u->in.inst_count;
+    for (Rolled& loop : u->loops) {
+        if (loop.rounds && (size + loop.rounds * loop.size > MOST_COPIED || !opt_may(u->o, OPT_UNROLL))) loop.rounds = 0;
+        size += loop.rounds * loop.size;
+        any |= loop.rounds != 0;
+        for (u32 k = 0; k < loop.count && !loop.rounds; k++) u->loop_of[u->blocks.data[loop.first + k]] = 0;
+    }
+    return any;
+}
+
 // Takes loops off the list whose values are used outside, other than by phis of the blocks they lead to.
 bool check_uses(Unroll* u) {
-    Opt* o = u->o;
     const View& in = u->in;
     for (u32 b : u->g.order) {
         const Block& block = in.blocks[b];
@@ -274,15 +318,7 @@ bool check_uses(Unroll* u) {
             });
         }
     }
-    bool any = false;
-    u32 size = in.inst_count;
-    for (Rolled& loop : u->loops) {
-        if (loop.rounds && (size + loop.rounds * loop.size > MOST_COPIED || !opt_may(o, OPT_UNROLL))) loop.rounds = 0;
-        size += loop.rounds * loop.size;
-        any |= loop.rounds != 0;
-        for (u32 k = 0; k < loop.count && !loop.rounds; k++) u->loop_of[u->blocks.data[loop.first + k]] = 0;
-    }
-    return any;
+    return keep_what_fits(u);
 }
 
 // Copy 0 is the loop where it was. The last one, number `rounds`, has only the test and the join.
@@ -455,27 +491,8 @@ void look_at_turned(Unroll* u, u32 head, u32 latch) {
     loop.stay = head;
     loop.out = test.b == head ? test.type : test.b;
 
-    const u32 index = u->loops.count + 1;
-    loop.first = u->blocks.count;
-    auto enter = [&](u32 b) {
-        if (u->loop_of[b] == index) return;
-        u->loop_of[b] = index;
-        u->blocks.push(b);
-    };
-    auto give_up = [&] {
-        for (u32 k = loop.first; k < u->blocks.count; k++) u->loop_of[u->blocks.data[k]] = 0;
-        u->blocks.truncate(loop.first);
-    };
-    enter(head);
-    enter(latch);
-    for (u32 k = loop.first + 1; k < u->blocks.count; k++) {
-        const u32 b = g.place[u->blocks.data[k]];
-        for (u32 p = g.first_pred[b]; p < g.first_pred[b + 1]; p++) {
-            const u32 from = g.order.data[g.preds[p]];
-            if (g.preds[p] >= b || (u->loop_of[from] && u->loop_of[from] != index)) return give_up();
-            enter(from);
-        }
-    }
+    auto give_up = [&] { forget_blocks(u, loop); };
+    if (!find_blocks(u, &loop)) return give_up();
     loop.count = u->blocks.count - loop.first;
     u32 cost = 0;
     for (u32 k = 0; k < loop.count; k++) {
@@ -487,9 +504,9 @@ void look_at_turned(Unroll* u, u32 head, u32 latch) {
                 case OP_CALL:
                     if (!(callee_flags(o, call_words(in.extra, inst)) & SYM_INTRINSIC)) return give_up();
                     break;
-                case OP_ALLOCA: case OP_INVOKE: case OP_INDIRECTBR: case OP_CATCHSWITCH: case OP_CATCHPAD: case OP_CLEANUPPAD: case OP_CATCHRET: case OP_CLEANUPRET:
-                    return give_up();
-                default: break;
+                default:
+                    if (never_copied(inst.op)) return give_up();
+                    break;
             }
             // (What depends on nothing but the round folds in each copy.)
             bool folds = i == counter;
@@ -537,15 +554,7 @@ bool check_turned(Unroll* u) {
             each_operand(in.extra, &in.insts[i], [&](const Operand* slot) { used(*slot, u->loop_of[b]); });
         }
     }
-    bool any = false;
-    u32 size = in.inst_count;
-    for (Rolled& loop : u->loops) {
-        if (loop.rounds && (size + loop.rounds * loop.size > MOST_COPIED || !opt_may(o, OPT_UNROLL))) loop.rounds = 0;
-        size += loop.rounds * loop.size;
-        any |= loop.rounds != 0;
-        for (u32 k = 0; k < loop.count && !loop.rounds; k++) u->loop_of[u->blocks.data[loop.first + k]] = 0;
-    }
-    return any;
+    return keep_what_fits(u);
 }
 
 // As write_phi.
@@ -628,16 +637,7 @@ bool opt_unroll(Opt* o, const View& in, Body* out) {
 
     Unroll unroll = {};
     Unroll* u = &unroll;
-    u->o = o;
-    u->in = in;
-    read_graph(o, in, &u->g);
-    u->loops.init(o->scratch, 8);
-    u->blocks.init(o->scratch, 64);
-    u->loop_of = push_array_zero<u32>(o->scratch, in.block_count);
-    u->index_of = push_array<u32>(o->scratch, in.block_count);
-    u->offset_of = push_array<u32>(o->scratch, in.block_count);
-    u->block_of = push_array<u32>(o->scratch, in.inst_count);
-    memset(u->block_of, 0xFF, u64{in.inst_count} * 4);
+    unroll_begin(u, o, in);
     const Graph& g = u->g;
     for (u32 b = 0; b < g.n; b++) {
         const u32 block = g.order.data[b];
@@ -704,17 +704,8 @@ bool opt_unroll_turned(Opt* o, const View& in, Body* out) {
 
     Unroll unroll = {};
     Unroll* u = &unroll;
-    u->o = o;
-    u->in = in;
-    read_graph(o, in, &u->g);
-    u->loops.init(o->scratch, 8);
-    u->blocks.init(o->scratch, 64);
-    u->loop_of = push_array_zero<u32>(o->scratch, in.block_count);
-    u->index_of = push_array<u32>(o->scratch, in.block_count);
-    u->offset_of = push_array<u32>(o->scratch, in.block_count);
-    u->block_of = push_array<u32>(o->scratch, in.inst_count);
+    unroll_begin(u, o, in);
     u->slots = push_array_zero<u8>(o->scratch, in.inst_count);
-    memset(u->block_of, 0xFF, u64{in.inst_count} * 4);
     const Graph& g = u->g;
     for (u32 b : g.order) {
         for (u32 k = 0; k < in.blocks[b].inst_count; k++) u->block_of[in.blocks[b].first_inst + k] = b;

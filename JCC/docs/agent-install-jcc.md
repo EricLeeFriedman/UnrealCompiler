@@ -7,7 +7,8 @@ output. Do not work around a failed check by editing engine files by hand. Peopl
 
 If the project already builds with Jcc (`PKGDIR\jcc-package.txt` exists and `install-jcc.ps1 -Check`
 reports `compiler: Jcc`), you are updating to a new release: follow [Updating](#updating) instead of
-steps 1 to 6.
+steps 1 to 6. If it still builds with `Compiler=Ucc`, the compiler's old name, follow
+[Moving from the old names](#moving-from-the-old-names).
 
 ## Inputs
 
@@ -90,6 +91,28 @@ If `-Check` instead reports another compiler `set in` a `BuildConfiguration.xml`
 Documents, ProgramData, `Engine\Saved` or the project's `Saved`), that file outranks the ini and builds
 will not use Jcc. Report the file and its setting and ask the person before changing it.
 
+### Every place that names the compiler
+
+A name that one place has and another does not know can pass a build and still fail a cook, so check them all, in
+every update too. This needs no build:
+
+```powershell
+Select-String -Path "$(Split-Path $PROJECT)\Config\*.ini", "$(Split-Path $PROJECT)\Config\Windows\*.ini" -Pattern '^\s*Compiler\s*='
+Select-String -Path Engine\Source\Programs\UnrealBuildTool\Platform\Windows\UEBuildWindows.cs, Engine\Source\Developer\Windows\WindowsTargetPlatformSettings\Classes\WindowsTargetSettings.h -Pattern '^\s*Jcc\b'
+```
+
+| Place | What it must say |
+|---|---|
+| The project's `Config\DefaultEngine.ini`, and any other `.ini` with a `Compiler=` under the same heading | `Compiler=Jcc` |
+| UBT's list, `enum WindowsCompiler` in `UEBuildWindows.cs` | an entry `Jcc` |
+| The editor's list, `enum class ECompilerVersion` in `WindowsTargetSettings.h` | an entry `Jcc` |
+| Every `BuildConfiguration.xml` (above) | no `Compiler`, or `Jcc` |
+| The project's own build scripts and CI jobs, where they pass `-Compiler=` or name the package's folder | `Jcc`, and `PKGDIR` |
+
+Report a place that says something else. If an entry `Jcc` is missing from one of the two lists, `-Check` of an older
+package may still say `applied`: use the newest package's installer. The editor reads its list when it is compiled, so
+build the editor (step 5) after a change to it.
+
 If the installer says an edit's anchor was not found, the engine's UBT differs from the one it
 knows. The installer has changed nothing, so stop and report its message. The fix is in
 [ubt-compiler-jcc.md](ubt-compiler-jcc.md).
@@ -114,8 +137,8 @@ Check that:
   for example `UnrealEditorJcc`: Jcc's own folders, apart from the other compiler's.
 
 Expect `jcc-check.json` to list every compile and link of the target on the first install: its
-folders start empty. That is not a failure. After an update to a new package, this list can be
-longer than what the build then runs.
+folders start empty. That is not a failure. Don't plan a build after an update to a
+new package: [Updating](#updating) says why.
 
 ## 5. Build once with Compiler=Jcc
 
@@ -143,6 +166,19 @@ Engine\Binaries\Win64\UnrealEditor-Cmd.exe "$PROJECT" -nullrhi -unattended -nosp
 
 It must exit with 0, and `jcc-editor.log` must have `Engine is initialized` and no `Error:` lines.
 A crash or an error here that a build with the normal compiler does not have is a finding.
+
+Then cook once. A build that passes does not show that a cook does: any error the editor logs while it cooks, also one
+about the project's settings, makes the cook fail.
+
+```powershell
+Engine\Binaries\Win64\UnrealEditor-Cmd.exe "$PROJECT" -run=Cook -TargetPlatform=Windows -unattended -nosplash -abslog="$env:TEMP\jcc-cook.log"
+```
+
+Use the target platform that the project ships: `WindowsClient` or `WindowsServer` for a project with those targets. If
+the project has its own cook or package script, run that instead. A first cook can take long, so run it in the
+background and wait for it. It must exit with 0. If it doesn't, report every `Error:` line of the log. One that names
+the compiler or `ECompilerVersion` means that the places in step 3 don't agree. An error in the project's content that
+a cook with the normal compiler has too is not a finding.
 
 ## 6. Submitting
 
@@ -179,12 +215,19 @@ the first check that fails, as above.
      under `Engine\Restricted\JCC\` first, then run the installer and `-Check` again.
      A `format =` that changed between 1 and 2 always means this.
    - A `BuildConfiguration.xml` or a missing anchor is handled as in step 3.
-4. **Plan a build** as in step 4. The log must name the new version:
-   `Compiler=Jcc: using <PKGDIR> (version <new version>)`. A `Compiler=Jcc:` warning instead
-   says why UBT can't use the package, for example a format the engine doesn't read: go back to 3.
-   Expect `jcc-check.json` to list every compile: a new release recompiles everything the old one
-   compiled.
-5. **Build and start the editor** as in step 5, with the same report. The build is a full one.
+   - In every case, check [every place that names the compiler](#every-place-that-names-the-compiler).
+4. **Don't plan a build.** `-WriteOutdatedActions` runs no compiles, but UBT saves the new version as the one that
+   made each object, and leaves the old objects where they are. The next build then takes them for current and skips
+   them, so objects of two releases end up in one program. If a plan has run since the package was replaced, delete
+   the `<Target>Jcc` folders under `Intermediate\Build\Win64\x64` of the project, its plugins and the engine before
+   you build.
+5. **Build and cook only where it is needed.** An ordinary update, in which 3 found nothing to change, needs neither
+   before it is submitted: the next build, on any machine, recompiles everything the old release compiled. That
+   build's log must name the new version: `Compiler=Jcc: using <PKGDIR> (version <new version>)`. A `Compiler=Jcc:`
+   warning instead says why UBT can't use the package, for example a format the engine doesn't read: go back to 3.
+   If the installer changed `WindowsTargetSettings.h` or `UEBuildWindows.cs` in 3, or a name changed, build, start the
+   editor and cook as in step 5 first. Do that in a workspace that nobody builds in for their own work, or let the
+   project's CI do it, and look at its result.
 6. **Submit** only if the person asks, as in step 6. Submit the new package (under Perforce,
    `p4 reconcile` the `PKGDIR` folder so added and deleted files are included), and, only if you
    ran the installer in 3, the files it changed. Delete `PKGDIR.old` once the update is done (or
@@ -192,8 +235,21 @@ the first check that fails, as above.
 
 To roll back an update, put `PKGDIR.old` back as `PKGDIR`. If you ran the installer in 3, run the
 old package's installer (`PKGDIR.old\Engine\install-jcc.ps1` before you move it back), or under
-Perforce `p4 revert` the files you opened. Then plan a build as in step 4: it must name the old
-version.
+Perforce `p4 revert` the files you opened. The next build's log must
+name the old version.
+
+## Moving from the old names
+
+For a project that builds with `Compiler=Ucc`. The steps are in [packaging.md](packaging.md#the-old-names); run them
+with these checks:
+
+1. Do steps 1 and 2 above, with the new package in `ThirdParty\JCC` beside the old one.
+2. Do step 3. The installer takes the old engine change out and renames the project's setting. Then check
+   [every place that names the compiler](#every-place-that-names-the-compiler), and search the project's scripts, CI
+   jobs and instructions for the old names: `Compiler=Ucc`, `ThirdParty\UnrealCompiler`, `install-ucc`, `ucc-package.txt`.
+   Someone may have added `Ucc` to one of the two lists by hand, and the installer doesn't rename that entry.
+3. Do steps 4 and 5, with the cook.
+4. Submit as in step 6, with the deletion of the old files in `Engine\Restricted\UnrealCompiler`.
 
 ## Rollback
 

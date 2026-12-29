@@ -72,6 +72,9 @@ QualType decl_type(Sema* s, u32 decl, u32 inst);
 QualType decl_type_written(Sema* s, u32 decl);
 // The declaration that stands for a class or enum as a type: its first declaration in its scope.
 u32 tag_key(Sema* s, u32 decl);
+// The same of class `cls` as instance `inst` has it (0: none). A class template's own class, or a partial specialization's, is named by the
+// template's first declaration, which may stand before the definition.
+u32 class_key_in(Sema* s, u32 cls, u32 inst);
 bool surely_independent(Sema* s, u32 node, u32 depth);
 // The definition of the class or enum `key` names, or 0.
 u32 tag_definition(Sema* s, u32 decl);
@@ -97,6 +100,8 @@ bool same_explicit_specialization(Sema* s, u32 a, u32 b);
 QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
 // The function type a captureless lambda's closure type converts to a pointer to; 0 if not known.
 QualType closure_function_type(Sema* s, QualType closure);  // (never noexcept: lambda_noexcept says that)
+QualType closure_pointed_function(Sema* s, QualType closure);  // the same, noexcept where the lambda says "noexcept"
+int closure_noexcept(Sema* s, QualType closure);  // the same of a closure's type, a condition worked out where it depends on no "auto" parameter
 int lambda_noexcept(Sema* s, u32 lambda);  // whether it is declared noexcept: 1, 0, or -1 for a condition
 QualType std_list_element(Sema* s, QualType type);
 bool is_character(const Type& c);
@@ -125,6 +130,11 @@ bool read_template_name(Sema* s, u32 first, u32 end, Env env, u32* tmpl, u32* pa
 // *why is set if there is an alignas whose operand could not be evaluated.
 u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_address, Why* why);
 const DeclSyntax* syntax_or_null(const Sema* s, u32 decl);
+inline constexpr u32 kNonnullAll = 1u << 30;     // every pointer parameter
+inline constexpr u32 kNonnullResult = 1u << 31;  // "returns_nonnull"
+u32 nonnull_of(Sema* s, u32 decl);
+void check_enum_mix(Sema* s, u32 at, const Expr& left, const Expr& right, bool compares, bool conditional);
+bool in_main_file(const Sema* s, u32 tok);  // whether the token stands in the file compiled; true where that is not known
 // Where the attributes written before the token `key` begin ("__declspec(align(16))", "alignas(16)").
 u32 leading_attributes(const Sema* s, u32 key);
 // The token after a type's name written at `tok`: its qualifiers, components and template arguments.
@@ -644,6 +654,8 @@ bool declared_may_throw(Sema* s, u32 fn);
 bool function_never_throws(Sema* s, u32 fn, u32 inst);
 bool allocation_is_global(const Sema* s, u32 node);
 bool declared_nothrow_spec(Sema* s, u32 fn);
+bool nothrow_before(Sema* s, u32 decl, u32 inst, QualType type);  // whether a declaration before `decl`, of its scope and type, says so
+bool noexcept_narrows(Sema* s, QualType from, QualType to);
 // The concept that `decl` names: itself, or the concept a using-declaration brings in. 0 when
 // it names no concept.
 u32 named_concept(const Parser* p, u32 decl);
@@ -1826,6 +1838,7 @@ Str literal_suffix(Sema* s, u32 tok);
 // The suffix of a literal operator named "operator\"\"_x" or "operator\"\" _x", whose "operator" is at `tok`, on the
 // scratch arena; empty for another name.
 Str named_suffix(Sema* s, u32 tok);
+bool has_literal_suffix(Sema* s, u32 decl, Str suffix);
 // Whether type `t`, written with a template's parameters, names one where an argument's type
 // would be matched against it to deduce the parameter: "T", "const T*", "TFoo<T>". Not in
 // "TIdentity<T>::Type", where the parameter is only used.

@@ -8,41 +8,6 @@
 
 namespace uc {
 
-namespace {
-
-constexpr u32 kMaxParams = 1024;
-constexpr u32 kMaxNesting = 256;
-
-#define UC_PP_NAME_SPELLING(name, spelling) spelling,
-const char* const kNameSpellings[] = {"", UC_PP_NAMES(UC_PP_NAME_SPELLING)};
-#undef UC_PP_NAME_SPELLING
-
-Dir directive_kind(u32 ident) {
-    switch (ident) {
-        case kPpName_if_: return Dir::If;
-        case kPpName_ifdef: return Dir::Ifdef;
-        case kPpName_ifndef: return Dir::Ifndef;
-        case kPpName_elif: return Dir::Elif;
-        case kPpName_elifdef: return Dir::Elifdef;
-        case kPpName_elifndef: return Dir::Elifndef;
-        case kPpName_else_: return Dir::Else;
-        case kPpName_endif: return Dir::Endif;
-        case kPpName_include: return Dir::Include;
-        case kPpName_include_next: return Dir::IncludeNext;
-        case kPpName_import: return Dir::Import;
-        case kPpName_embed: return Dir::Embed;
-        case kPpName_define: return Dir::Define;
-        case kPpName_undef: return Dir::Undef;
-        case kPpName_line: return Dir::Line;
-        case kPpName_error: return Dir::Error;
-        case kPpName_warning: return Dir::Warning;
-        case kPpName_pragma: return Dir::Pragma;
-        case kPpName_ident:
-        case kPpName_sccs: return Dir::Ident;
-        default: return Dir::Unknown;
-    }
-}
-
 // An identifier written with universal character names, "\\u00FCber", as its UTF-8 spelling, "über",
 // which is the one name both are: the spelling written into `out`, or `spelling` if it has none.
 Str ucn_identifier(Str spelling, char* out, u32 capacity) {
@@ -88,6 +53,41 @@ Str ucn_identifier(Str spelling, char* out, u32 capacity) {
         i += used;
     }
     return Str{out, at};
+}
+
+namespace {
+
+constexpr u32 kMaxParams = 1024;
+constexpr u32 kMaxNesting = 256;
+
+#define UC_PP_NAME_SPELLING(name, spelling) spelling,
+const char* const kNameSpellings[] = {"", UC_PP_NAMES(UC_PP_NAME_SPELLING)};
+#undef UC_PP_NAME_SPELLING
+
+Dir directive_kind(u32 ident) {
+    switch (ident) {
+        case kPpName_if_: return Dir::If;
+        case kPpName_ifdef: return Dir::Ifdef;
+        case kPpName_ifndef: return Dir::Ifndef;
+        case kPpName_elif: return Dir::Elif;
+        case kPpName_elifdef: return Dir::Elifdef;
+        case kPpName_elifndef: return Dir::Elifndef;
+        case kPpName_else_: return Dir::Else;
+        case kPpName_endif: return Dir::Endif;
+        case kPpName_include: return Dir::Include;
+        case kPpName_include_next: return Dir::IncludeNext;
+        case kPpName_import: return Dir::Import;
+        case kPpName_embed: return Dir::Embed;
+        case kPpName_define: return Dir::Define;
+        case kPpName_undef: return Dir::Undef;
+        case kPpName_line: return Dir::Line;
+        case kPpName_error: return Dir::Error;
+        case kPpName_warning: return Dir::Warning;
+        case kPpName_pragma: return Dir::Pragma;
+        case kPpName_ident:
+        case kPpName_sccs: return Dir::Ident;
+        default: return Dir::Unknown;
+    }
 }
 
 // Lexes `text` and converts the tokens to the preprocessor's form, interning identifiers.

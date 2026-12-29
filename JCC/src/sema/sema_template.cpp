@@ -160,7 +160,7 @@ u32 param_depth(Sema* s, u32 param) {
 u64 hash_args(const Sema* s, const TArg* args, u32 count, u64 h) {
     for (u32 i = 0; i < count; ++i) {
         const TArg& a = args[i];
-        h = hash_u64(h ^ (u64{static_cast<u8>(a.kind)} << 56) ^ a.type);
+        h = hash_u64(h ^ (u64{static_cast<u8>(a.kind)} << 56) ^ (u64{a.kind == ArgKind::Value ? a.reserved : u8{0}} << 48) ^ a.type);
         if (a.kind == ArgKind::Pack) {
             h = hash_args(s, s->targs.data + pack_first(a), pack_count(a), h ^ pack_count(a));
         } else if (a.kind == ArgKind::Expansion) {
@@ -1302,6 +1302,11 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
             if (in.reserved == kArgLambda) {
                 if (type == 0 || is_unresolved(s, type)) return true;
                 if ((canonical(s, type) & ~kQualMask) == in.type) return true;
+                if (canonical_type(s, type).kind == TypeKind::Pointer && noexcept_narrows(s, canonical_type(s, in.type).a, canonical_type(s, type).a)) {
+                    // ("+[]() noexcept {}" for a "void (*)()".)
+                    out->type = canonical(s, type) & ~kQualMask;
+                    return true;
+                }
                 *why = Why::Substitution;
                 return false;
             }
@@ -9617,7 +9622,8 @@ bool args_equal(const Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb) {
                 break;
             case ArgKind::Value:
                 // The types are the parameter's on both sides, or not known on one. (But a parameter declared "auto" has the value's.)
-                if (a[i].value != b[i].value || (a[i].reserved == kArgFloating) != (b[i].reserved == kArgFloating)) return false;
+                // (What `value` is depends on `reserved`: a variable's declaration and an element's place may be one number.)
+                if (a[i].value != b[i].value || a[i].reserved != b[i].reserved) return false;
                 if ((a[i].reserved == 0 || a[i].reserved == kArgFloating) && (b[i].reserved == 0 || b[i].reserved == kArgFloating) && a[i].reserved2 == kArgAutoType &&
                     b[i].reserved2 == kArgAutoType && a[i].type != b[i].type) {
                     return false;
@@ -12091,7 +12097,7 @@ void check_defaulted_operator(Sema* s, u32 decl) {
     if (wrong || (by_value && by_reference)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefaultedForm);
 }
 
-static void check_specializes_something(Sema* s, u32 decl);
+static void check_specializes_something(Sema* s, u32 decl, bool variable);
 static void check_requires_agrees(Sema* s, u32 decl);
 static void check_instantiated_member(Sema* s, u32 decl);
 static bool specializes_no_member(Sema* s, u32 decl, u32 owner);
@@ -12297,23 +12303,46 @@ static void check_instantiated_undefined(Sema* s, u32 decl) {
 
 // "template <class T> bool a = false; template <class T> bool a<T> = true;": the arguments are the parameters as they are,
 // and nothing asks more of them.
-static void check_specializes_something(Sema* s, u32 decl) {
+// Whether two value parameters are written with one type, a single word such as "int".
+static bool same_value_type(Sema* s, u32 a, u32 b) {
+    const DeclSyntax* x = syntax_or_null(s, a);
+    const DeclSyntax* y = syntax_or_null(s, b);
+    return x != nullptr && y != nullptr && x->spec_end == x->spec_first + 1 && y->spec_end == y->spec_first + 1 && x->decl_end <= x->spec_end + 1 && y->decl_end <= y->spec_end + 1 &&
+           kw_at(s, x->spec_first) != Kw::auto_ && kw_at(s, x->spec_first) != Kw::none && kw_at(s, x->spec_first) == kw_at(s, y->spec_first);
+}
+
+// "template <class T> bool a<T> = true;", "template <class T, class U> struct S<U, T> {};": each argument is one of the
+// specialization's own parameters as it is, so it takes all that the template takes. In the template's own order, more may
+// be asked of them than the template asks. In another order that is no help, where the template itself asks nothing.
+static void check_specializes_something(Sema* s, u32 decl, bool variable) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.target == 0 || !tok_is(s, d.tok + 1, Tok::Less) || leading_requires(s, decl) != 0) return;
+    if (d.target == 0 || !tok_is(s, d.tok + 1, Tok::Less)) return;
     u32 primary[64];  // plain-data-ok: template_params fills what it counts
     u32 own[64];      // plain-data-ok: as primary
     const u32 n = template_params(s, d.target, primary, 64);
     const u32 m = template_params(s, decl, own, 64);
     if (n == 0 || n >= 64 || m != n) return;
     u32 at = d.tok + 2;
+    u64 taken = 0;
+    bool in_order = true;
+    bool constrained = leading_requires(s, decl) != 0;
+    bool primary_constrained = leading_requires(s, d.target) != 0;
     for (u32 i = 0; i < n; ++i) {
-        const Decl& mine = p->decls.data[own[i]];
         const Decl& theirs = p->decls.data[primary[i]];
-        if (mine.kind != DeclKind::TemplateTypeParam || theirs.kind != DeclKind::TemplateTypeParam || param_constraint_word(s, own[i]) != 0 ||
-            (mine.flags & kDeclPack) != (theirs.flags & kDeclPack) || mine.name == 0 || tok_at(s, at).kind != Tok::Identifier || tok_at(s, at).ident != mine.name) {
-            return;
+        if (tok_at(s, at).kind != Tok::Identifier) return;
+        u32 which = m;
+        for (u32 k = 0; k < m; ++k) {
+            if (p->decls.data[own[k]].name == tok_at(s, at).ident) which = k;
         }
+        if (which == m || (taken & (u64{1} << which))) return;
+        taken |= u64{1} << which;
+        in_order = in_order && which == i;
+        const Decl& mine = p->decls.data[own[which]];
+        if (mine.kind != theirs.kind || (mine.flags & kDeclPack) != (theirs.flags & kDeclPack) || mine.name == 0) return;
+        if (mine.kind == DeclKind::TemplateValueParam ? !same_value_type(s, own[which], primary[i]) : mine.kind != DeclKind::TemplateTypeParam) return;
+        constrained = constrained || param_constraint_word(s, own[which]) != 0;
+        primary_constrained = primary_constrained || param_constraint_word(s, primary[i]) != 0;
         ++at;
         if (mine.flags & kDeclPack) {
             if (!tok_is(s, at, Tok::Ellipsis)) return;
@@ -12322,6 +12351,8 @@ static void check_specializes_something(Sema* s, u32 decl) {
         if (!tok_is(s, at, i + 1 == n ? Tok::Greater : Tok::Comma)) return;
         ++at;
     }
+    // (A class template's own arguments in their order are told where the specialization is read.)
+    if (in_order ? !variable || constrained : constrained && primary_constrained) return;
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::PartialSpecializesNothing);
 }
 
@@ -12391,10 +12422,24 @@ static void check_instantiated_member(Sema* s, u32 decl) {
     // a function's.)
     const u32 inside = p->decls.data[def].own_scope;
     if (inside == 0) return;
+    bool brought = false;
     const u32* found = p->names.find((u64{inside} << 32) | d.name);
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& o = p->decls.data[x];
-        if (steps == 64 || (x != decl && o.scope == inside && !(o.flags & kDeclFriend) && !(o.reserved & kFunctionInstantiation))) return;
+        if (steps == 64 || (x != decl && o.scope == inside && !(o.flags & kDeclFriend) && !(o.reserved & kFunctionInstantiation) && o.kind != DeclKind::UsingDecl)) return;
+        brought = brought || (o.scope == inside && o.kind == DeclKind::UsingDecl);
+    }
+    // ("template void D::f(int);" of a base's f is that one's, but not where D names it with "using".)
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!brought && !class_bases(s, def, env, &bases, &base_count, &why)) return;
+    for (u32 i = 0; i < base_count; ++i) {
+        const BaseSpec base = bases[i];
+        u32 member = 0;
+        u32 member_inst = 0;
+        const Found in_base = lookup_in_class(s, base.decl, base.inst, d.name, &member, &member_inst, &why, 1);
+        s->through_virtual = false;
+        if (in_base != Found::No) return;
     }
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);
 }
@@ -12403,16 +12448,23 @@ static void check_instantiated_member(Sema* s, u32 decl) {
 static bool specializes_no_member(Sema* s, u32 decl, u32 owner) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (p->scopes.data[p->decls.data[owner].scope].kind != ScopeKind::Namespace) return false;
-    bool function = false;
+    // (Neither the class nor one around it is made from a template.)
+    for (u32 around = owner, steps = 0;; ++steps) {
+        const u32 scope = p->decls.data[around].scope;
+        if (steps == 16 || (p->decls.data[around].flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[scope].flags & kScopeTemplated)) return false;
+        if (p->scopes.data[scope].kind == ScopeKind::Namespace) break;
+        if (p->scopes.data[scope].kind != ScopeKind::Class) return false;
+        around = p->scopes.data[scope].owner;
+    }
+    bool member = false;
     const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
     for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& o = p->decls.data[x];
-        if (steps == 64 || (o.scope == d.scope && (o.kind == DeclKind::UsingDecl || o.kind == DeclKind::FunctionTemplate))) return false;
+        if (steps == 64 || (o.scope == d.scope && (o.kind == DeclKind::UsingDecl || o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::VarTemplate))) return false;
         if (o.scope == d.scope && o.parent != 0 && o.parent != owner && p->decls.data[o.parent].parent == owner) return false;
-        function = function || (o.scope == d.scope && o.parent == owner && o.kind == DeclKind::Function);
+        member = member || (o.scope == d.scope && o.parent == owner && (o.kind == d.kind || (o.kind == DeclKind::Field && d.kind == DeclKind::Var)));
     }
-    return function;
+    return member;
 }
 
 // "template <class T> class A<T>::C {};" where A declares no C.
@@ -12485,10 +12537,12 @@ void check_template_declaration(Sema* s, u32 decl) {
     }
     if (d.flags & kDeclFriend) return;
     if (d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Class && has_specifier(s, decl, Kw::static_)) {
-        const u32 around = p->scopes.data[d.scope].owner;
-        if (around != 0 && (p->decls.data[around].flags & kDeclUnion) &&
-            (p->decls.data[around].reserved & (kClassAnonymousMember | kClassAnonymousGlobal | kClassAnonymousLocal))) {
-            return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticInAnonymousUnion);
+        // (Nor may a class inside an unnamed one have one.)
+        for (u32 scope = d.scope, steps = 0; scope != 0 && p->scopes.data[scope].kind == ScopeKind::Class && steps < 16; ++steps) {
+            const u32 around = p->scopes.data[scope].owner;
+            if (around == 0 || (p->decls.data[around].flags & kDeclLambda)) break;
+            if (p->decls.data[around].name == 0 || (p->decls.data[around].flags & kDeclTypedefName)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticInAnonymousUnion);
+            scope = p->decls.data[around].scope;
         }
     }
     if (d.kind == DeclKind::FunctionTemplate && d.name == kNameDestructor && p->scopes.data[d.scope].kind == ScopeKind::Class) {
@@ -12507,8 +12561,9 @@ void check_template_declaration(Sema* s, u32 decl) {
     }
     const u32 owner = home.kind == ScopeKind::Class ? home.owner : 0;
     // ("template<> void A::f() {}" where A is no template, nor a member of one, and has no member template "f".)
-    if (owner != 0 && d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && !(d.reserved & kFunctionInstantiation) && d.parent != owner &&
-        d.name != 0 && d.name < kNameSpecial && d.tok != 0 && tok_is(s, d.tok - 1, Tok::ColonColon) && !(home.flags & kScopeTemplated) &&
+    if (owner != 0 && (d.kind == DeclKind::Function || d.kind == DeclKind::Var) && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && !(d.reserved & kFunctionInstantiation) && d.parent != owner &&
+        d.name != 0 && (d.name < kNameSpecial || d.name >= kNameOperatorTok || d.name == kNameConstructor || d.name == kNameDestructor || d.name == kNameConversion) && d.tok != 0 &&
+        !(home.flags & kScopeTemplated) &&
         !(p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) && !decl_is_dependent(s, owner) && specializes_no_member(s, decl, owner)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoTemplateToSpecialize);
         return;
@@ -12528,7 +12583,7 @@ void check_template_declaration(Sema* s, u32 decl) {
     if ((d.kind == DeclKind::VarTemplate || d.kind == DeclKind::Var) && (d.flags & kDeclSpecialization) && d.target != 0 && p->decls.data[d.target].kind == DeclKind::VarTemplate) {
         check_partial_parameters(s, decl);
         check_partial_arguments(s, decl);
-        check_specializes_something(s, decl);
+        check_specializes_something(s, decl, true);
         check_partial_defined_again(s, decl);
         return;
     }
@@ -12560,6 +12615,7 @@ void check_template_declaration(Sema* s, u32 decl) {
         }
         check_partial_parameters(s, decl);
         check_partial_arguments(s, decl);
+        check_specializes_something(s, decl, false);
         check_partial_defined_again(s, decl);
         return;
     }

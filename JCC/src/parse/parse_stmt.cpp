@@ -127,6 +127,15 @@ bool parse_for(Parser* p) {
                 range_end = p->decls.count;
             } else {
                 parts[part] = made;
+                // ("for (; int x;)": a condition that declares gives its variable a value.)
+                if (ok && part == 1 && p->tentative == 0 && !p->lang_c) {
+                    bool valued = false;
+                    for (u32 one = static_cast<u32>(first); one < p->decls.count; ++one) {
+                        const Decl& d = p->decls.data[one];
+                        valued = valued || d.kind == DeclKind::Decomposition || (d.kind == DeclKind::Var && d.init != 0 && p->toks.data[d.tok + 1].kind != Tok::LParen);
+                    }
+                    if (!valued) fail(p, "a for loop's condition that declares needs a value");  // (and read on)
+                }
             }
         } else {
             ok = parse_expression(p);
@@ -177,6 +186,7 @@ bool parse_handlers(Parser* p, u32 parent) {
             u64 first = p->decls.count;
             DeclSpec ds = {};
             ok = parse_decl_specifiers(p, &ds, DeclCtx::Param) && (ds.has_type || fail(p, "expected the exception's type"));
+            if (ok && ds.defines_tag && !p->lang_c && p->tentative == 0) fail(p, "a type cannot be defined in a handler");  // (and read on)
             Declarator d = {};
             ok = ok && parse_declarator(p, &d, 0);
             if (ok) {
@@ -395,6 +405,8 @@ bool parse_function_body(Parser* p) {
     }
     if (!parse_compound_statement(p)) return false;
     node_add(p, made, p->node);
+    // ("void f() try { }": a function's try block has a handler too.)
+    if (is_try && !at_kw(p, Kw::catch_) && p->tentative == 0) fail(p, "expected catch after the try block");  // (and read on)
     bool ok = !is_try || parse_handlers(p, made);
     p->node = made;
     return ok;

@@ -756,6 +756,17 @@ u32 tag_key(Sema* s, u32 decl) {
     return key;
 }
 
+u32 class_key_in(Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    const u32 tmpl = inst != 0 ? s->insts.data[inst].tmpl : 0;
+    if (tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate && p->decls.data[tmpl].name == p->decls.data[cls].name &&
+        p->decls.data[tmpl].scope == p->decls.data[cls].scope) {
+        const u32 first = p->decls.data[template_key(s, tmpl)].target;
+        if (first != 0) return first;
+    }
+    return tag_key(s, cls);
+}
+
 static u32 find_tag_definition(Sema* s, u32 decl);
 
 u32 tag_definition(Sema* s, u32 decl) {
@@ -3033,6 +3044,22 @@ bool enum_type_written(const Sema* s, u32 decl) {
 // Whether the enumeration `decl` has a type of its own and not by its values. (Microsoft's int, outside templates, is one.)
 bool enum_type_is_fixed(Sema* s, u32 decl, u32 inst) { return !in_instance_of_template(s, decl, inst) || enum_type_written(s, decl); }
 
+// Whether function `decl` of type `type` was declared before, in its scope, with an attribute that says it does not throw: "__declspec(nothrow) void
+// f(); void f() {}".
+bool nothrow_before(Sema* s, u32 decl, u32 inst, QualType type) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclTemplated | kDeclSpecialization))) return false;
+    u32 steps = 0;
+    for (u32 x = d.prev_named; x != 0 && steps < 32; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (o.kind != DeclKind::Function || o.scope != d.scope || (o.flags & (kDeclTemplated | kDeclSpecialization)) || !declared_nothrow_spec(s, x)) continue;
+        const QualType other = decl_type(s, x, inst);
+        if (other != 0 && !is_unresolved(s, other) && type_without_noexcept(s, other) == type_without_noexcept(s, type)) return true;
+    }
+    return false;
+}
+
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     if (inst == 0 || decl == 0 || decl >= s->p->decls.count) return read_decl_type_in(s, decl, inst, as_written);
     if (!instance_begin(s, decl)) return type_unresolved(s, Why::Cycle, s->p->decls.data[decl].tok);
@@ -3376,6 +3403,14 @@ static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) 
                         bytes = sema_size_align(s, result, &element, &element_align, &why) ? static_cast<u32>(element * size) : 0;
                     }
                     result = bytes != 0 ? type_vector(s, result, bytes) : type_unresolved(s, Why::Syntax, d.tok);
+                }
+            }
+            if (d.kind == DeclKind::Function && !p->lang_c && result != 0 && !is_unresolved(s, result)) {
+                // ("__declspec(nothrow) void f();": of the type "noexcept" gives it, [except.spec] as clang has it.)
+                const Type made = canonical_type(s, result);
+                if (made.kind == TypeKind::Function && !(made.flags & (kTypeNoexcept | kTypeNoexceptParam)) &&
+                    (declared_nothrow_spec(s, decl) || nothrow_before(s, decl, inst, result))) {
+                    result = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeNoexcept));
                 }
             }
             if (d.kind == DeclKind::Function && result != 0 && !is_unresolved(s, result) && canonical_type(s, result).kind == TypeKind::Function) {

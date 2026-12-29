@@ -1,0 +1,38 @@
+// Constant pointers and references to a base that is not the first, of elements of constant arrays: the address of that base, however the pointer came to be (directly, by the array's name, through constexpr functions, casts, "const void*" and members of constant objects).
+struct A { int a = 1; virtual int va() const { return a; } };
+struct B { int b = 2; virtual int vb() const { return b; } };
+struct C : B { int c = 3; };
+struct D : A, C { int d = 4; int va() const override { return 10; } int vb() const override { return 20; } };
+struct H { int h = 0; D d[2]; D e; };
+static constexpr D g[2] = {};
+static constexpr D gg[2][2] = {};
+static constexpr H hs[2] = {};
+constexpr const B* up(const D* x) { return x; }
+constexpr const D* down(const B* x) { return static_cast<const D*>(x); }
+constexpr const B* row() { return gg[1]; }
+static constexpr const B* direct = &g[1];
+static constexpr const B* named = g;
+static constexpr const B* moved = g + 1;
+static constexpr const B* inner = gg[1];
+static constexpr const B* from_function = up(g);
+static constexpr const B* from_row = row();
+static constexpr const D* back = down(up(g + 1));
+static constexpr const B* member = &hs[1].e;
+static constexpr const B* member_element = hs[1].d + 1;
+static constexpr const B& reference = g[1];
+static constexpr const void* no_class = static_cast<const B*>(g + 1);
+static constexpr const int* number = &up(g + 1)->b;
+struct P { const B* p; const C& r; };
+static constexpr P held[2] = {{g, g[1]}, {up(g + 1), *g}};
+static constexpr const B* list[3] = {g, up(g), &g[1]};
+static int far(const void* x, const void* from) { return static_cast<int>(static_cast<const char*>(x) - static_cast<const char*>(from)); }
+int run() {
+    unsigned sum = 0;
+    const void* const in_g[] = {direct, named, moved, from_function, back, &reference, no_class, number, held[0].p, &held[0].r, held[1].p, &held[1].r, list[0], list[1], list[2]};
+    for (const void* x : in_g) sum = sum * 7 + far(x, g);
+    sum = sum * 7 + far(inner, gg);
+    sum = sum * 7 + far(from_row, gg);
+    sum = sum * 7 + far(member, hs);
+    sum = sum * 7 + far(member_element, hs);
+    return (int)(sum & 0xffffff) + direct->vb() + named->vb() + inner->vb() + from_row->vb() + member->vb() + reference.vb() + list[1]->vb();
+}

@@ -1,0 +1,49 @@
+// A static object made at compile time of what a static "auto&" refers to, in functions and in templates: its functions tell "constant".
+constexpr int told(int n) { return __builtin_is_constant_evaluated() ? n : n + 100; }
+struct Part {
+    int first;
+    int value;
+    constexpr Part(int x) : first(told(1)), value(x) {}
+    constexpr int& ref() { return value; }
+    constexpr Part&& moved() { return static_cast<Part&&>(*this); }
+};
+struct Held {
+    int* at;
+    int how;
+};
+struct Whole : Part {
+    int more[2] = {5, 6};
+    constexpr Whole() : Part(4) {}
+};
+template <class T> constexpr T& same(T& x) { return x; }
+Part part{3};
+Whole whole;
+int early();
+int before = early();
+int row[3] = {7, 8, 9};
+int& second = *(row + 1);
+int& third = row[2];
+int early() { return second * 10 + third; }
+template <int N> int in_template() {
+    static auto& a = whole.ref();
+    static auto& b = same(part);
+    static auto&& c = part.moved();
+    static const auto& d = whole.more[N];
+    static auto& e = row;
+    static auto& f = a;
+    static Held one = {&same(a), told(1)};
+    static Held two = {&b.value, told(2)};
+    static Held three = {&c.first, told(3)};
+    static const int* four = &d + told(0);
+    static Held five = {&same(e[N]), told(5)};
+    static Held six = {&f, told(6)};
+    return *one.at + one.how * 2 + *two.at * 3 + two.how + *three.at + three.how + *four * 5 + *five.at + five.how + *six.at + six.how;
+}
+int plain() {
+    static auto& a = whole.ref();
+    static auto& b = row[2];
+    static Held one = {&same(a), told(1)};
+    static Held two = {&b, told(2)};
+    return *one.at + one.how + *two.at + two.how;
+}
+int run() { return in_template<1>() * 100 + plain() + before * 100000; }

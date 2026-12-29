@@ -1383,6 +1383,39 @@ QualType closure_function_type(Sema* s, QualType closure) {
     return known ? type_function(s, *result, params, count, 0) : 0;
 }
 
+int closure_noexcept(Sema* s, QualType closure) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, closure);
+    const int says = lambda_noexcept(s, c.a);
+    if (says >= 0 || lambda_generic(s, c.a, c.d) != 0) return says;
+    // "noexcept(condition)", which names the parameters' types at most.
+    const Node& n = p->nodes.data[c.a];
+    const u32 body = n.last != 0 ? p->nodes.data[n.last].tok : 0;
+    for (u32 tok = n.tok; tok < body; ++tok) {
+        if (tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::LSquare)) {
+            const u32 after = skip_group(s, tok, body);
+            if (after <= tok) return says;
+            tok = after - 1;
+            continue;
+        }
+        const u32* condition = kw_at(s, tok) == Kw::noexcept_ ? p->noexcepts.find(tok) : nullptr;
+        if (condition == nullptr) continue;
+        Env env = {};
+        env.inst = c.d;
+        Value value = {};
+        Why why = Why::None;
+        return *condition != 0 && !unevaluated_too_deep(s) && eval_truth_node(s, *condition, env, &value, &why) ? value.bits != 0 : says;
+    }
+    return says;
+}
+
+QualType closure_pointed_function(Sema* s, QualType closure) {
+    const QualType function = closure_function_type(s, closure);
+    if (function == 0 || closure_noexcept(s, closure) != 1) return function;
+    const Type made = canonical_type(s, function);
+    return type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeNoexcept));
+}
+
 namespace {
 
 // Whether function type `from` is `to` made not to throw: a pointer to it converts to one to `to`,
@@ -1753,7 +1786,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
                 }
                 if (type_of(s, canonical(s, t.a)).flags & kTypeNoexcept) {
                     // (To one that does not throw: only from a lambda that says so.)
-                    const int says = lambda_noexcept(s, f.a);
+                    const int says = closure_noexcept(s, from);
                     if (says <= 0) return conv_of(says == 0 ? Rank::None : Rank::Unknown);
                     const Type made = type_of(s, canonical(s, fn));
                     fn = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeNoexcept));
@@ -2313,7 +2346,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
             bool outside = false;
             const u32 of = owner != 0 ? owner_inst(s, decl, inst, &outside) : 0;
             if (owner == 0 || outside) return conv_of(Rank::Exact);
-            pointer.type = type_member_pointer(s, canonical(s, given) & ~kQualMask, type_record(s, tag_key(s, owner), of));
+            pointer.type = type_member_pointer(s, canonical(s, given) & ~kQualMask, type_record(s, class_key_in(s, owner, of), of));
         }
         pointer.category = kPrvalue;
         return convert_value(s, pointer, to, false, false, depth);
@@ -2993,7 +3026,15 @@ static Rank part_rank(Sema* s, QualType type, bool has_init, ListPlace* in, u32 
         if (from->at < from->count && from->items[from->at].is_string && is_character(canonical_type(s, c.a))) {
             // (A string literal that fits.)
             const Type text = canonical_type(s, from->items[from->at].type);
-            if (text.kind != TypeKind::Array || (canonical(s, text.a) & ~kQualMask) != (canonical(s, c.a) & ~kQualMask)) return Rank::Unknown;
+            if (text.kind != TypeKind::Array) return Rank::Unknown;
+            if ((canonical(s, text.a) & ~kQualMask) != (canonical(s, c.a) & ~kQualMask)) {
+                // (No array takes a string of another width: "char16_t a[4]" none of "abc", "char a[4]" none of u"abc" [dcl.init.string].)
+                const auto wide = [s](QualType t) {
+                    const Type b = canonical_type(s, t);
+                    return b.kind == TypeKind::Builtin && (b.builtin == Builtin::Char16 || b.builtin == Builtin::Char32 || b.builtin == Builtin::WChar);
+                };
+                return wide(text.a) || wide(c.a) ? Rank::None : Rank::Unknown;
+            }
             ++from->at;
             return text.b > c.b || (one.is_list && own.at < own.count) ? Rank::None : Rank::Exact;
         }
@@ -4230,6 +4271,15 @@ struct Set {
     const Entity* friend_classes;  // while the arguments' classes' friends are found: those classes, as `friend_defs` has their definitions
 };
 
+}  // namespace
+
+// A literal's suffix with its universal character names as the characters they name, "_\\u0153" as "_œ": the one suffix both
+// are [lex.name].
+static Str cooked_suffix(Sema* s, Str raw) {
+    char* out = static_cast<char*>(arena_push(&s->scratch, 256, 1));
+    return ucn_identifier(raw, out, 256);
+}
+
 // Whether `decl`, a literal operator or a template of one, is declared with `suffix`:
 // operator""_x, where the suffix is part of the string's token, or operator"" _x.
 bool has_literal_suffix(Sema* s, u32 decl, Str suffix) {
@@ -4243,7 +4293,7 @@ bool has_literal_suffix(Sema* s, u32 decl, Str suffix) {
     Str spelling = pp_spelling(p->pp, &s->scratch, literal);
     bool same = false;
     if (spelling.len > 2) {
-        same = str_eq(Str{spelling.data + 2, spelling.len - 2}, suffix);
+        same = str_eq(cooked_suffix(s, Str{spelling.data + 2, spelling.len - 2}), suffix);
     } else {
         const PpToken& name = p->toks.data[tok + 2];
         same = name.kind == Tok::Identifier && str_eq(ident_text(s, name.ident), suffix);
@@ -4251,6 +4301,8 @@ bool has_literal_suffix(Sema* s, u32 decl, Str suffix) {
     temp_end(temp);
     return same;
 }
+
+namespace {
 
 // Whether literal operator `fn` has the parameters a literal of these types calls it with: the
 // very types, "operator\"\"_x(long double)" is not one for 5_x ([lex.ext]/3).
@@ -7686,7 +7738,7 @@ static bool operand_types(Sema* s, const Expr& operand, OperandTypes* out) {
     } else if (c.kind == TypeKind::Closure) {
         // (A lambda: a pointer to its function. None of one that captures something, nor of a generic one, whose conversion function is a template.)
         if (!tok_is(s, s->p->nodes.data[c.a].tok + 1, Tok::RSquare)) return true;
-        const QualType function = closure_function_type(s, canonical(s, operand.type) & ~kQualMask);
+        const QualType function = closure_pointed_function(s, canonical(s, operand.type) & ~kQualMask);
         if (function == 0) return lambda_generic(s, c.a, c.d) == 1;
         found[count++].target = type_pointer(s, function);
     } else {
@@ -7864,7 +7916,10 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
         return true;
     }
     const Tok assigned = count == 2 ? assigned_operator(op) : Tok::None;
-    const bool steps_by_one = count == 1 && (op == Tok::PlusPlus || op == Tok::MinusMinus);
+    const bool steps_by_one = op == Tok::PlusPlus || op == Tok::MinusMinus;
+    // (The postfix "++" has a second operand, the int that the language gives it.)
+    const QualType step_operand = steps_by_one && count == 2 ? type_builtin(s, Builtin::Int) : 0;
+    if (steps_by_one) count = 1;
     const bool assigns = assigned != Tok::None || steps_by_one;
     if (assigned != Tok::None) op = assigned;
     OperandTypes sides[2] = {};
@@ -7910,7 +7965,7 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
     const QualType distance = type_builtin(s, Builtin::LongLong);
     if (assigns) {
         // (A bit-field is assigned to as itself, which no reference is bound to.)
-        Expr assigned_to[2] = {operands[0], count == 2 ? operands[1] : Expr{}};
+        Expr assigned_to[2] = {operands[0], count == 2 || step_operand != 0 ? operands[1] : Expr{}};
         assigned_to[0].bit_width = 0;
         operands = assigned_to;
         // (A pointer steps by an integer: what a class gives as a floating type is not converted further, [over.match.oper]/7, nor is a number.)
@@ -7925,7 +7980,7 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
             const Type t = type_of(s, type);
             const bool truth_value = t.kind == TypeKind::Builtin && t.builtin == Builtin::Bool;
             if (steps_by_one) {
-                if ((number(type) && !truth_value) || objects(type)) add_built_in(set, operands, object, 0, false);
+                if ((number(type) && !truth_value) || objects(type)) add_built_in(set, operands, object, step_operand, false);
                 continue;
             }
             for (u32 k = 0; k < sides[1].count && number(type); ++k) {
@@ -8470,7 +8525,7 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffi
 Str named_suffix(Sema* s, u32 tok) {
     if (kw_at(s, tok) != Kw::operator_ || tok_at(s, tok + 1).kind != Tok::StringLiteral) return Str{};
     const Str spelling = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok + 1));
-    if (spelling.len > 2) return Str{spelling.data + 2, spelling.len - 2};
+    if (spelling.len > 2) return cooked_suffix(s, Str{spelling.data + 2, spelling.len - 2});
     return tok_at(s, tok + 2).kind == Tok::Identifier ? ident_text(s, tok_at(s, tok + 2).ident) : Str{};
 }
 
@@ -8478,7 +8533,7 @@ Str literal_suffix(Sema* s, u32 tok) {
     Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok));
     u64 at = text.len;
     while (at != 0 && text.data[at - 1] != '"' && text.data[at - 1] != '\'') --at;
-    return Str{text.data + at, text.len - at};
+    return cooked_suffix(s, Str{text.data + at, text.len - at});
 }
 
 LiteralCall number_literal_call(Sema* s, u32 function, u32 tok) {

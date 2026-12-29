@@ -3218,7 +3218,8 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
                 }
                 other = canonical(s, now);
             }
-            if (other != want) continue;
+            // ("__declspec(nothrow) void f(); void f() {}": the definition need not say it again.)
+            if (other != want && type_without_noexcept(s, other) != type_without_noexcept(s, want)) continue;
             if (d.name == kNameConversion) {
                 QualType a = conversion_target(s, decl, 0);
                 QualType b = conversion_target(s, x, 0);

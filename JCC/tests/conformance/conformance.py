@@ -116,6 +116,8 @@ VERIFY_DIRS = ("Lexer", "Preprocessor", "Parser", "Sema", "SemaCXX", "SemaTempla
 # Flags llvm-test-suite compiles the torture tests with: they are old C.
 TORTURE_FLAGS = ["-w", "-Wno-implicit-int", "-Wno-int-conversion", "-Wno-implicit-function-declaration",
                  "-Wno-error=incompatible-pointer-types", "-Wno-return-type"]
+# The ones of them our frontend takes: its errors that are warnings turned into errors.
+TORTURE_OFF = [f for f in TORTURE_FLAGS if f.startswith("-Wno-")]
 
 
 def host_clang_major(clang="clang"):
@@ -269,7 +271,9 @@ def std_defines(run, cxx):
         lines += f"#undef _MSVC_LANG\n#define _MSVC_LANG {number}L\n"
         # (A C++20 language feature the predefines name, which the frontend has from that standard on.)
         if number < 202002:
-            lines += "#undef __cpp_aggregate_paren_init\n"
+            lines += "#undef __cpp_aggregate_paren_init\n#undef __cpp_char8_t\n"
+        if int(value.rstrip("L")) < 201703:
+            lines += "#undef __cpp_fold_expressions\n#undef __cpp_enumerator_attributes\n#undef __cpp_nontype_template_args\n"
     return lines
 
 
@@ -349,12 +353,22 @@ def our_module(args, folder):
     return None, f"not generated: {m.group(2)}\nin {m.group(1)}" if m else out[-600:]
 
 
+def windows_runtime_stubs(folder, module):
+    """Off Windows, the files to link for what a module calls on the Windows runtime, which is not linked there."""
+    with open(os.path.join(folder, module), encoding="utf-8", errors="replace") as f:
+        if "@__std_terminate()" not in f.read():
+            return []
+    with open(os.path.join(folder, "terminate.c"), "w") as stub:  # (what a noexcept function calls)
+        stub.write("#include <stdlib.h>\nvoid __std_terminate(void) { abort(); }\n")
+    return ["terminate.c"]
+
+
 def link_and_run(clang, folder, module, exe):
     if os.name == "nt":
         rc, out = sh([clang, "-w", "-O0", module, "-o", exe + ".exe", *WINDOWS_LINK], folder)
     else:
         retarget(os.path.join(folder, module), os.path.join(folder, exe + ".host.ll"))
-        rc, out = sh([clang, "-w", "-no-pie", "-O0", exe + ".host.ll", "-o", exe, "-lm"], folder)
+        rc, out = sh([clang, "-w", "-no-pie", "-O0", exe + ".host.ll", *windows_runtime_stubs(folder, exe + ".host.ll"), "-o", exe, "-lm"], folder)
     if rc != 0:
         return "link", out[-1500:]
     rc, out = sh([os.path.join(folder, exe)], folder, PROGRAM_TIMEOUT)
@@ -369,7 +383,7 @@ def compile_and_run(clang, folder, module, exe, level="-O0"):
         rc, out = sh([clang, "-w", level, module, "-o", exe + ".exe", *WINDOWS_LINK], folder)
     else:
         retarget(os.path.join(folder, module), os.path.join(folder, exe + ".host.ll"))
-        rc, out = sh([clang, "-w", "-no-pie", level, exe + ".host.ll", "-o", exe, "-lm"], folder)
+        rc, out = sh([clang, "-w", "-no-pie", level, exe + ".host.ll", *windows_runtime_stubs(folder, exe + ".host.ll"), "-o", exe, "-lm"], folder)
     if rc != 0:
         return "link", out[-1500:]
     rc, out = sh([os.path.join(folder, exe)], folder, PROGRAM_TIMEOUT)
@@ -389,6 +403,14 @@ def single_source_includes(args, path):
     return [os.path.dirname(path), os.path.join(root, "Benchmarks", "Polybench", "utilities"), os.path.join(root, "UnitTests", "Vector")]
 
 
+# Programs whose output says nothing about the compiler.
+SINGLE_SOURCE_NOT_COUNTED = {
+    "Benchmarks/Misc/flops.c": "not a test of the compiler: it runs as many loops as fit in a time, and prints the sign of a rounding error",
+    "UnitTests/Integer/sign.c": "not a test of the compiler: with no argument it uses a number (num) that it never sets, and what it prints is computed from it",
+    "UnitTests/Integer/trunc.c": "not a test of the compiler: with no argument it uses a number (num) that it never sets, and what it prints is computed from it",
+}
+
+
 def single_source_defines(path):
     """The macros a Polybench program is built with: those its own CMakeLists.txt gives (not all turn FMA off)."""
     listing = os.path.join(os.path.dirname(path), "CMakeLists.txt")
@@ -399,6 +421,9 @@ def single_source_defines(path):
 
 
 def run_single_source_test(args, path):
+    reason = SINGLE_SOURCE_NOT_COUNTED.get(os.path.relpath(path, os.path.join(args.cache, SINGLE_SOURCE)).replace(os.sep, "/"))
+    if reason:
+        return "not-counted", reason
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
         command = [args.clang, "--target=x86_64-pc-windows-msvc", "-nostdinc", "-isystem", os.path.join(SYSROOT, "include"),
@@ -416,7 +441,7 @@ def run_single_source_test(args, path):
         write_job(folder, path, "c", defines, includes=single_source_includes(args, path))
         with open(os.path.join(folder, "t.job"), "a") as f:  # (the intrinsics' headers, after the sysroot's)
             f.write(f"S {os.path.join(args.cache, 'llvm-project', 'clang', 'lib', 'Headers')}\n")
-        rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
+        rc, out = run_frontend(args.jcc_frontend, folder, ir=True, warn_flags=TORTURE_OFF)
         if rc is None:
             return "crash", out[-800:]
         errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -620,7 +645,7 @@ def run_multi_source_test(args, folder_path):
             os.mkdir(folder)
             shutil.copy(os.path.join(work, "defs.h"), folder)
             write_job(folder, path, "c", predefines_extra="\n" + defines, includes=[folder_path, *includes])
-            rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
+            rc, out = run_frontend(args.jcc_frontend, folder, ir=True, warn_flags=TORTURE_OFF)
             if rc is None:
                 return "crash", f"{name}: {out[-600:]}"
             errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -708,7 +733,7 @@ def run_torture_files_test(args, sources):
             folder = os.path.join(work, f"f{number}")
             os.mkdir(folder)
             write_job(folder, path, "c")
-            rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
+            rc, out = run_frontend(args.jcc_frontend, folder, ir=True, warn_flags=TORTURE_OFF)
             if rc is None:
                 return "crash", out[-800:]
             errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -749,7 +774,7 @@ def run_torture_test(args, path):
                     return "not-counted", "needs Windows to run: it reads variable arguments, which are laid out differently here"
             return "not-counted", f"clang's program: {status} {detail}"
         write_job(folder, path, "c")
-        rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
+        rc, out = run_frontend(args.jcc_frontend, folder, ir=True, warn_flags=TORTURE_OFF)
         if rc is None:
             return "crash", out[-800:]
         errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -1258,7 +1283,7 @@ GXX_TEST = "gcc/gcc/testsuite/g++.dg"
 # Folders of tests for tools and targets we do not have: sanitizers, OpenMP, plugins, modules, the
 # optimizers' dump checks, other targets.
 GXX_SKIP_DIRS = {"analyzer", "asan", "tsan", "ubsan", "gomp", "tm", "vect", "lto", "pch", "plugin", "debug", "gcov", "bprob", "tree-prof",
-                 "modules", "simulate-thread", "cilk-plus", "cpp0x/modules", "ipa", "opt", "guality", "other", "dfp", "ext/arm"}
+                 "modules", "simulate-thread", "cilk-plus", "cpp0x/modules", "ipa", "opt", "guality", "other", "dfp", "ext/arm", "ext/arm-fp16"}
 GXX_SOURCE = (".C", ".cc", ".cpp", ".cxx")
 GXX_STD = {"98": 98, "03": 98, "0x": 11, "11": 11, "1y": 14, "14": 14, "1z": 17, "17": 17, "2a": 20, "20": 20, "2b": 23, "23": 23, "2c": 26, "26": 26}
 GXX_DEFAULT_STD = 17  # (what GCC 14 compiles as without -std=)
@@ -1893,7 +1918,7 @@ def backend_module(args, folder, path, flags):
             return "not-counted", "clang: " + out[-800:]
         return None, os.path.join(folder, "clang.ll")
     write_job(folder, path, "c++" if cxx else "c", includes=[os.path.dirname(path)], library=cxx, predefines_extra=std_defines("-std=c++14", True) if cxx else "")
-    rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
+    rc, out = run_frontend(args.jcc_frontend, folder, ir=True, warn_flags=() if cxx else TORTURE_OFF)
     errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
     counts = re.search(r"functions (\d+) generated (\d+)", out)
     if rc is None or errors or (counts and counts.group(1) != counts.group(2)):
@@ -2152,6 +2177,7 @@ PROGRAMS_NOT_COUNTED = (
     ("lang/cpp/dynamic-value/anonymous-b.cpp", "std::auto_ptr, which C++17 took away: clang rejects it too"),
     ("lang/cpp/dynamic-value/pass-to-base.cpp", "std::auto_ptr, which C++17 took away: clang rejects it too"),
     ("tools/lldb-server/register-reading/main.cpp", "64-bit values in a list of uint64_t, which the machine's C library says is unsigned long, 4 bytes in Windows's data model: they narrow, which clang for our target rejects too"),
+    ("test/tsan/Linux/epoll_norace.cpp", "EPOLLIN | EPOLLET in the braced initializer of a uint32_t: with Windows's data model an enumeration is an int, so the value is negative and narrows, which clang for our target rejects too"),
     ("test/asan/TestCases/copy_container_annotations.cpp", "reinterpret_cast<uintptr_t> of a size_t, with uintptr_t as above: two integer types, which clang for our target rejects too"),
 )
 
@@ -2241,6 +2267,10 @@ def run(args):
                 sys.exit("conformance.py: --backend ours runs on Windows, with --jcc-frontend for the C suites (on Linux: the backend-* suites with --candidate ours)")
             args.jcc_backend = os.path.join(os.path.dirname(args.jcc_frontend), "jcc-backend.exe")
     suite_name = args.suite + (".backend-ours" if args.backend == "ours" else "")
+    # (These two count more on Windows, where their programs link and read variable arguments as they were built to:
+    # their runs there have baselines of their own.)
+    if os.name == "nt" and args.backend != "ours" and args.suite in ("torture", "gxx-run"):
+        suite_name = args.suite + "-windows"
     if args.suite == "singlesource-cxx":
         if os.name != "nt" or not args.jcc or not args.clang_cl:
             sys.exit("conformance.py: singlesource-cxx runs on Windows, in a developer prompt, with --jcc and --clang-cl")

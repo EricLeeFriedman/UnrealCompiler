@@ -1,0 +1,28 @@
+// "static union { ... };" in a block: one object for the program, which a lambda names without a capture.
+int counted() {
+    static union { int a; float b; };
+    return ++a;
+}
+int begun() {
+    static union { int from = 7; float other; };
+    return from++;
+}
+int in_lambda() {
+    static union { int n; unsigned char bytes[4]; };
+    n = 258;
+    auto first = [] { return bytes[0] * 10 + bytes[1]; };
+    auto all = [&] { return ++n; };
+    all();
+    return first();
+}
+static union { int whole; float part; };
+int of_the_file() {
+    whole = 4;
+    return [] { return whole + 1; }();
+}
+int run() {
+    counted();
+    begun();
+    if (counted() != 2 || begun() != 8) return 1000;
+    return in_lambda() * 10 + of_the_file();
+}

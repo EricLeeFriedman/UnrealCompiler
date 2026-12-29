@@ -87,6 +87,7 @@ CXX/class/class.local/p4.cpp
 CXX/class/class.mem/p5-0x.cpp
 CXX/class/class.nest/p1-cxx0x.cpp
 CXX/class/class.nest/p3.cpp
+CXX/class/class.nested.type/p1.cpp
 CXX/class/class.static/class.static.data/p2.cpp
 CXX/class/class.static/class.static.data/p4.cpp
 CXX/class/class.union/class.union.anon/p4.cpp
@@ -106,6 +107,7 @@ CXX/dcl.dcl/basic.namespace/namespace.udecl/p13.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udecl/p5-cxx0x.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udecl/p6-cxx11.cpp
 CXX/dcl.dcl/basic.namespace/namespace.udir/p6.cpp
+CXX/dcl.dcl/dcl.attr/dcl.align/p1.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.nodiscard/p1.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.nodiscard/p3.cpp
 CXX/dcl.dcl/dcl.attr/dcl.attr.unused/p1.cpp
@@ -139,8 +141,10 @@ CXX/dcl.decl/dcl.meaning/dcl.array/p1-cxx0x.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p10.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p2.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p5.cpp
+CXX/dcl.decl/dcl.meaning/dcl.fct.default/p6.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p8.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct.default/p9.cpp
+CXX/dcl.decl/dcl.meaning/dcl.fct/dcl.fct.def.default/p1.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct/p3.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct/p8-0x.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct/p9-0x.cpp
@@ -275,6 +279,7 @@ CXX/temp/temp.decls/temp.fct/temp.over.link/p4-neg.cpp
 CXX/temp/temp.decls/temp.fct/temp.over.link/p4.cpp
 CXX/temp/temp.decls/temp.fct/temp.over.link/p6.cpp
 CXX/temp/temp.decls/temp.friend/p3.cpp
+CXX/temp/temp.decls/temp.friend/p4.cpp
 CXX/temp/temp.decls/temp.friend/p8.cpp
 CXX/temp/temp.decls/temp.mem/p2.cpp
 CXX/temp/temp.decls/temp.mem/p3.cpp
@@ -350,6 +355,7 @@ Layout/dump-complete-invalid.cpp
 Lexer/badstring_in_if0.c
 Lexer/comment-utf8.c
 Lexer/cxx0x_raw_string_delim_length.cpp
+Lexer/cxx1y_binary_literal.cpp
 Lexer/eof-file.c
 Lexer/eof-include.c
 Lexer/numeric-literal-trash.c
@@ -393,7 +399,9 @@ Parser/cxx-throw.cpp
 Parser/cxx-typeid.cpp
 Parser/cxx-using-declaration.cpp
 Parser/cxx0x-override-control-keywords.cpp
+Parser/cxx11-base-spec-attributes.cpp
 Parser/cxx11-brace-initializers.cpp
+Parser/cxx11-type-specifier.cpp
 Parser/cxx1z-attributes.cpp
 Parser/cxx20-using-enum.cpp
 Parser/cxx2a-abbreviated-templates.cpp
@@ -405,6 +413,7 @@ Parser/for.cpp
 Parser/gh30908-scope-balance-on-invalid-var-direct-init-2.cpp
 Parser/if-scope-c90.c
 Parser/if-scope-c99.c
+Parser/implicit-casts.c
 Parser/knr_parameter_attributes.c
 Parser/ms-if-exists.c
 Parser/ms-inline-asm-nested-braces.c
@@ -542,6 +551,7 @@ Sema/embed_compound_literal.c
 Sema/enum-constant-type.cpp
 Sema/enum-increment.c
 Sema/enum-packed.c
+Sema/err-decl-block-extern-no-init.c
 Sema/eval-info.c
 Sema/expr-comma-c99.c
 Sema/expr-comma.c
@@ -722,6 +732,7 @@ SemaCXX/coroutine-no-move-ctor.cpp
 SemaCXX/crash-GH10518.cpp
 SemaCXX/crash-GH121274.cpp
 SemaCXX/crash-GH76228.cpp
+SemaCXX/ctad-copy-init-list-narrowing.cpp
 SemaCXX/ctad.cpp
 SemaCXX/cv-unqual-rvalues.cpp
 SemaCXX/cxx0x-constexpr-const.cpp
@@ -814,6 +825,7 @@ SemaCXX/nothrow-as-noexcept-ctor.cpp
 SemaCXX/nullability-declspec.cpp
 SemaCXX/nullptr-98.cpp
 SemaCXX/out-of-line-def-mismatch.cpp
+SemaCXX/overload-0x.cpp
 SemaCXX/overload-bitint.cpp
 SemaCXX/overload-decl.cpp
 SemaCXX/overload-value-dep-arg.cpp
@@ -929,6 +941,7 @@ SemaTemplate/defaulted.cpp
 SemaTemplate/deferred-concept-inst.cpp
 SemaTemplate/dependent-base-member-init.cpp
 SemaTemplate/dependent-typos-recovery.cpp
+SemaTemplate/destructor-template.cpp
 SemaTemplate/diagnose-enable-if-t.cpp
 SemaTemplate/enum-argument.cpp
 SemaTemplate/example-typelist.cpp
@@ -959,6 +972,7 @@ SemaTemplate/instantiate-partial-spec.cpp
 SemaTemplate/instantiate-requires-clause.cpp
 SemaTemplate/instantiate-static-local.cpp
 SemaTemplate/instantiate-template-argument.cpp
+SemaTemplate/instantiate-typedef.cpp
 SemaTemplate/instantiation-default-3.cpp
 SemaTemplate/instantiation-depth-default.cpp
 SemaTemplate/issue150.cpp
@@ -968,11 +982,13 @@ SemaTemplate/member-initializers.cpp
 SemaTemplate/member-specialization.cpp
 SemaTemplate/member-template-access-expr.cpp
 SemaTemplate/missing-class-keyword-crash.cpp
+SemaTemplate/nested-deduction-guides.cpp
 SemaTemplate/nested-linkage.cpp
 SemaTemplate/nss-recovery.cpp
 SemaTemplate/operator-function-id-template.cpp
 SemaTemplate/overload-uneval.cpp
 SemaTemplate/partial-order.cpp
+SemaTemplate/pr52909.cpp
 SemaTemplate/pr52970.cpp
 SemaTemplate/pragma-ms_struct.cpp
 SemaTemplate/qualified-names-diag.cpp

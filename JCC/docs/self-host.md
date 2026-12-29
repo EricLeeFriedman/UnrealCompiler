@@ -57,7 +57,7 @@ wins. It works wherever `jcc.exe` runs our frontend (`frontend = 1` in `jcc.cfg`
 | Value | Who makes the object |
 |---|---|
 | neither set, `llvm` or `0` | LLVM |
-| `auto` (what the package has) | our backend with its optimizer, as `ours` below; LLVM for a Shipping or Test build of Unreal |
+| `auto` (what the package has) | our backend with its optimizer, as `ours` below, in every configuration |
 | `ours` | our backend, in the frontend's process and from the module in memory; LLVM makes the whole object when our backend does not compile the module |
 | `ours-only` | our backend; a module it does not compile, a crash or the time limit is an error, and neither LLVM nor clang-cl is asked |
 
@@ -69,9 +69,7 @@ Any other value is an error. What to know when it is on:
   `backend: ours`, or in `backend: LLVM: <reason>` and, after a tab, the function the reason is
   about. A compile that `ours-only` refused has a line that starts with `error`. A file our
   frontend gives up on goes to clang-cl and is logged as before.
-- **How `auto` knows the configuration.** The frontend looks at the macros the file was compiled with: LLVM makes the
-  object when `UE_BUILD_SHIPPING` or `UE_BUILD_TEST` is 1. So it does not matter who runs the compile, and a build of
-  something else than Unreal is ours. The log line of such a file ends in `backend: LLVM: a Shipping or Test build`.
+- **Shipping and Test builds of Unreal** are ours too with `auto`. To have LLVM make only those, set `JCC_BACKEND=llvm` in the environment of that build.
 - **Except with `auto`, it optimises only if asked to.** With `JCC_BACKEND_OPT=1` as well, our optimizer
   ([backend/optimizer.md](backend/optimizer.md)) runs on every compile without `/Od`. Without it, `/O2` modules get
   the same code as any other. `JCC_BACKEND_OPT=0` turns it off with `auto`. The variable can also hold the optimizer's flags (`--no-pass=h --opt-limit=200`), to

@@ -565,6 +565,8 @@ enum class DiagCode : u16 {
     CArrayOfFunctions,
     CBlockExternInitialized,
     CNotStaticAfterStatic,
+    CArrayWithoutLength,
+    CRestrictNotPointer,
     AmbiguousCall,
     ResultNotDeducedYet,
     NoFinalOverrider,
@@ -699,7 +701,7 @@ enum class DiagCode : u16 {
     MissingFieldInitializer,
     MissingBraces,
     HandlerOfBaseFirst,
-    ThrowFromNoexcept, UnqualifiedStdCast, SwitchMissesValue, MissingOverride, SwitchValueNotListed, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
+    ThrowFromNoexcept, UnqualifiedStdCast, SwitchMissesValue, MissingOverride, BufferOverflow, EnumCompare, AnonEnumConversion, EnumEnumConversion, EnumCompareConditional, EnumFloatConversion, OutOfRangeCompare, NullToNonnull, NullReturned, UnusedFunction, PointerIntegerCompare, SwitchValueNotListed, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
     ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
     BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString,
     SelfAssignOverloaded,
@@ -792,6 +794,8 @@ enum class DiagCode : u16 {
     RequiresClauseDiffers,
     StaticInAnonymousUnion,
     UsingNotAType,
+    FieldOfFunctionType,
+    MemberTypeNotFormed,
     MemberWithoutTemplateArguments,
     MemberHeadDiffers,
     ConceptRedefined,
@@ -1095,6 +1099,7 @@ struct Sema {
     HashMap<u64, u32> static_templates;  // the first declaration of a namespace's function or variable template
                                          //   to 1 if one of its name there is declared static, else 2
                                          //   (sema_static_template)
+    u32 ending_ignored;  // a new-expression is being asked whether it may throw: what destroys the object is no part of it
     HashMap<u64, QualType> closure_results;  // a Lambda node | instance << 32 to what calling it returns;
                                              //   0 while that is worked out or if it is not known
     // The functions whose "auto" return type is being worked out, innermost last: deduction makes

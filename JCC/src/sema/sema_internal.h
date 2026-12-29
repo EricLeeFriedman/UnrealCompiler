@@ -567,6 +567,7 @@ constexpr u8 kNeverConstant = 1;
 constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
+bool value_refused(Sema* s, u32 node, Env env, QualType want, u32 depth);  // whether an expression a template asks the value of certainly has none
 u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0, bool* had = nullptr);  // *had: it gave a value
 u8 never_constant_object(Sema* s, u32 node, QualType type, Env env);  // the same of the object of a class that `node` makes
 // The same of the initializer of a constexpr number or (`pointer`) pointer that never_constant_node has no answer to: also one that is out
@@ -688,6 +689,7 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
 // namespace's, "I::Free" of overloaded Frees: *out a Dependent with kArgOverloads. False if not.
 // (`one_read`: the argument was read as one function already, which only those of other types beside it change.)
 bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out);
+bool default_as_written(Sema* s, u32 node, Env env, TArg* out);  // a template parameter's default that stands for a variable, a function or a member
 // Of the functions a kArgOverloads argument names, the one of function type `target` (with `member` of the member functions that are not static), as a Value
 // with kArgFunction. False if there is none of that type (*out a Dependent then) or if that is not
 // told (*out unchanged).

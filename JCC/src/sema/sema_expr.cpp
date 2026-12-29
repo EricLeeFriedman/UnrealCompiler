@@ -4505,6 +4505,7 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
 
 // What closure_result says for a call whose types do not satisfy the lambda's constraints: no type has this number.
 int expr_valid(Typer* t, u32 node, u32 depth);
+int alone_valid(Typer* t, u32 node, u32 depth);
 const QualType kClosureRefused = 0xFFFFFFFFu;
 
 // Whether the constraints of the lambda at Node `lambda` certainly do not hold for a call's types, which are Sema::pack_subs from
@@ -7196,7 +7197,11 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         // A variable template's specialization is a variable of the type declared, with the arguments.
         u32 pattern = 0;
         u32 var_inst = 0;
-        if (!variable_instance(t, n, &pattern, &var_inst)) return unknown();
+        if (!variable_instance(t, n, &pattern, &var_inst)) {
+            if (t->env.inst != 0 && t->s->unevaluated != 0 && !tok_is(t->s, n.tok + 1, Tok::Less))
+                t->invalid = true;  // (without its arguments it is no expression)
+            return unknown();
+        }
         QualType type = expr_decl_type(t->s, pattern, var_inst);
         if (var_inst != 0 && type != 0 && is_unresolved(t->s, type) && unresolved_why(t->s, type) == Why::Auto) {
             // "template <...> constexpr auto v = init;": as its initializer is typed in the instance.
@@ -7218,8 +7223,12 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         // (The one static function it brings, where no other goes by the name.)
         u32 brought = decl;
         u32 brought_inst = inst;
-        if (using_member_function(t->s, &brought, &brought_inst) && is_static_member(t->s, brought))
-            return decl_expr(t, brought, brought_inst, depth);
+        if (using_member_function(t->s, &brought, &brought_inst)) {
+            if (is_static_member(t->s, brought)) return decl_expr(t, brought, brought_inst, depth);
+            if (t->env.inst != 0 && t->s->unevaluated != 0 && !tok_is(t->s, n.tok - 1, Tok::Amp) &&
+                !(n.extra != 0 && tok_is(t->s, n.extra - 1, Tok::Amp)))
+                report_uncalled_member(t, n, brought);
+        }
     }
     if (named_concept(t->s->p, decl) != 0) {
         // "C<int>" as a value: whether the concept holds. (Also of one a using-declaration
@@ -9190,10 +9199,21 @@ static bool says_wrong_count(Typer* t, u32 callee, bool pointer, QualType functi
 }
 
 // "a.f" of a member function that is not static, where no "(" calls it: "if (Items.IsEmpty)".
+// Whether one of the functions that go by the name of `decl` in its scope is a template, or brought by a using-declaration.
+static bool function_templates_among(const Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    for (u32 x = decl, steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+        if (p->decls.data[x].scope == p->decls.data[decl].scope && p->decls.data[x].kind != DeclKind::Function) return true;
+    }
+    return false;
+}
+
 static void report_uncalled_member(Typer* t, const Node& n, u32 decl) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (!checked_here(t) || p->lang_c || tok_at(s, n.tok).kind != Tok::Identifier || tok_at(s, n.tok).reserved != 0) return;
+    // (Asked of a template's arguments, "decltype((void)t.f)" and "requires { t.f; }": those are not meant.)
+    const bool asked = t->env.inst != 0 && s->unevaluated != 0;
+    if ((!asked && !checked_here(t)) || p->lang_c || tok_at(s, n.tok).kind != Tok::Identifier || tok_at(s, n.tok).reserved != 0) return;
     // (A set with a static function or a template among it may be named for that one, "void (&r)(int) = x.f;".)
     u32 steps = 0;
     for (u32 x = decl; x != 0; x = p->decls.data[x].prev_named) {
@@ -9204,6 +9224,10 @@ static void report_uncalled_member(Typer* t, const Node& n, u32 decl) {
     u32 next = n.tok + 1;
     while (tok_is(s, next, Tok::RParen)) ++next;  // ("(a.f)()")
     if (tok_is(s, next, Tok::LParen) || tok_is(s, next, Tok::Less)) return;
+    if (asked) {
+        t->invalid = true;
+        return;
+    }
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberNotCalled);
 }
 
@@ -9562,6 +9586,12 @@ not_swizzle:
     }
     const Decl& d = s->p->decls.data[decl];
     if (d.kind != DeclKind::Function) report_member_access(t, n, decl, depth);  // (of a call, the function chosen is looked at)
+    if (t->env.inst != 0 && s->unevaluated != 0 && kw_at(s, n.tok - 1) == Kw::template_ && tok_is(s, n.tok + 1, Tok::Less) &&
+        (d.kind == DeclKind::Field || d.kind == DeclKind::Var || d.kind == DeclKind::Enumerator ||
+         (d.kind == DeclKind::Function && !function_templates_among(s, decl)))) {
+        t->invalid = true;  // ("t.template x<int>" of an x that is no template)
+        return unknown();
+    }
     switch (d.kind) {
         case DeclKind::Field: {
             // A member of an object that is not an lvalue is an xvalue, unless it is a reference.
@@ -9584,7 +9614,11 @@ not_swizzle:
             // A static member variable template named through an object, "a.x<int>": the
             // specialization, as "A::x<int>" names it.
             u32 less = written_less;
-            if (less == 0) return unknown();
+            if (less == 0) {
+                // (Without its arguments it is no expression.)
+                if (t->env.inst != 0 && s->unevaluated != 0 && !tok_is(s, n.tok + 1, Tok::Less)) t->invalid = true;
+                return unknown();
+            }
             Temp temp = temp_begin(&s->scratch);
             Array<TArg> args = {};
             args.init(&s->scratch, 8);
@@ -9613,8 +9647,12 @@ not_swizzle:
                 return template_id_value(t, node, n, decl, inst);
             }
             // (The one static function a using-declaration brings, where no other goes by the name.)
-            if (d.kind == DeclKind::UsingDecl)
-                return using_member_function(s, &decl, &inst) && is_static_member(s, decl) ? decl_expr(t, decl, inst, depth) : unknown();
+            if (d.kind == DeclKind::UsingDecl) {
+                if (!using_member_function(s, &decl, &inst)) return unknown();
+                if (is_static_member(s, decl)) return decl_expr(t, decl, inst, depth);
+                if (t->env.inst != 0 && s->unevaluated != 0) report_uncalled_member(t, n, decl);
+                return unknown();
+            }
             if (d.kind == DeclKind::FunctionTemplate) return unknown();
             if (is_static_member(s, decl)) return brought_functions_differ(s, decl, 0) ? unknown() : decl_expr(t, decl, inst, depth);
             report_uncalled_member(t, n, decl);
@@ -21907,6 +21945,10 @@ QualType node_type(Typer* t, u32 type_node) {
         // member named by its class, "decltype(FStridedLayout::WordStride)").
         const u32* kept = s->p->decltypes.find(tn.tok);
         const Node operand = kept != nullptr && *kept != 0 ? s->p->nodes.data[*kept] : Node{};
+        // (Judged: of an operand that is no expression there is no type.)
+        if (operand.tok != 0 && t->judging && t->env.inst != 0 && s->unevaluated != 0 && !t->invalid && alone_valid(t, *kept, 0) == 0)
+            t->invalid = true;
+        if (t->invalid && t->judging) return 0;
         if (operand.kind == NodeKind::Name && operand.ref != 0) {
             const Decl& named = s->p->decls.data[operand.ref];
             // (A member named with a class template's instance, "decltype(FQuat4f::X)": its type
@@ -25552,6 +25594,17 @@ static bool names_no_member_of_a_lambda(Typer* t, const Node& n) {
     return qualifier != 0 && canonical_type(t->s, qualifier).kind == TypeKind::Closure;
 }
 
+// Whether `member` of a class is a type or a template of types, itself or as a using-declaration brings it.
+static bool is_type_member(Sema* s, u32 member, u32 inst) {
+    u32 brought = 0;
+    u32 brought_inst = 0;
+    if (s->p->decls.data[member].kind == DeclKind::UsingDecl && used_base_member(s, member, inst, &brought, &brought_inst) == Found::Yes)
+        member = brought;
+    const DeclKind kind = s->p->decls.data[member].kind;
+    return kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Typedef || kind == DeclKind::ClassTemplate ||
+           kind == DeclKind::AliasTemplate;
+}
+
 // "T::x" where x is a type, or a member that may not be used here: no expression, nor is "&T::x". `alone`: nothing around "&T::x" chooses one
 // of several functions.
 static bool qualified_name_refused(Typer* t, const Node& n, bool address, bool alone) {
@@ -25562,8 +25615,12 @@ static bool qualified_name_refused(Typer* t, const Node& n, bool address, bool a
     if (named.decl != 0 && member_in_unrelated_bases(t->s, named.decl, named.inst, tok_at(t->s, n.tok).ident)) return true;
     if (member == 0) return names_no_member_of_a_lambda(t, n);
     const Decl& d = p->decls.data[member];
-    if (d.kind == DeclKind::Class || d.kind == DeclKind::Enum || d.kind == DeclKind::Typedef) return true;
+    if (is_type_member(t->s, member, t->env.inst)) return true;
     if (judged_through_hidden_base(t, member, named)) return true;
+    // ("T::template x<int>" of an x that is no template.)
+    if ((d.kind == DeclKind::Field || d.kind == DeclKind::Var || d.kind == DeclKind::Enumerator) && kw_at(t->s, n.tok - 1) == Kw::template_ &&
+        tok_is(t->s, n.tok + 1, Tok::Less))
+        return true;
     if (address && d.kind == DeclKind::Field) {
         // (There is no pointer to a member that is a reference, nor to a bit-field.)
         u32 at = 0;
@@ -25856,6 +25913,24 @@ static int operator_of_functions_valid(Typer* t, u32 node, u32 depth) {
     return none_takes() || operators_tied(t, typed_operator(t, name, pair, 2, false)) ? 0 : -1;
 }
 
+// expr_valid of an expression whose type nothing around it says, as an operand of an operator, a cast to void or a whole
+// expression: the name of several functions, or of a template without its arguments, is none.
+int alone_valid(Typer* t, u32 node, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const int valid = expr_valid(t, node, depth);
+    if (valid >= 0 || node == 0 || p->lang_c) return valid;
+    u32 inside = node;
+    for (u32 steps = 0; steps < 32 && p->nodes.data[inside].first != 0; ++steps) {
+        const Node& n = p->nodes.data[inside];
+        if (n.kind != NodeKind::Paren && !(n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp)) break;
+        inside = n.first;
+    }
+    const Node& n = p->nodes.data[inside];
+    if ((n.kind != NodeKind::Name && n.kind != NodeKind::Member) || tok_is(s, n.tok + 1, Tok::Less)) return valid;
+    return names_several(t, node) ? 0 : valid;
+}
+
 int expr_valid(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -25877,7 +25952,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
         case NodeKind::Comma: {
             int all = 1;
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
-                int one = expr_valid(t, child, depth + 1);
+                int one = alone_valid(t, child, depth + 1);
                 if (one == 0) return 0;
                 if (one < 0) all = -1;
             }
@@ -25972,10 +26047,16 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (has_no_members(s, object, callee.op == static_cast<u16>(Tok::Arrow), &oc)) return 0;
                 if (no_such_member(s, oc, callee.tok)) return 0;
             }
-            if (e.type == 0 && callee.kind != NodeKind::Name && callee.kind != NodeKind::Member) {
+            if (e.type == 0 && callee.kind == NodeKind::Name) {
+                // ("T::x()" of a class template x.)
+                const u32 member = qualified_member(t, callee);
+                if (member != 0 && is_type_member(s, member, 0)) return 0;
+            }
+            if (e.type == 0 && callee.kind != NodeKind::Name) {
                 // "static_cast<char*&>(Obj)(Arg)": what is called is a number or a pointer to no
                 // function, which no call can be made of.
                 Expr called = type_expr(t, n.first, 0);
+                if (t->invalid) return 0;
                 const Type cc = called.type != 0 && !is_unresolved(s, called.type) ? canonical_type(s, called.type) : Type{};
                 bool callable = cc.kind == TypeKind::Record || cc.kind == TypeKind::Closure || cc.kind == TypeKind::Function || cc.kind == TypeKind::None ||
                                 (cc.kind == TypeKind::Pointer && canonical_type(s, cc.a).kind == TypeKind::Function);
@@ -26007,6 +26088,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             const bool arrow = n.op == static_cast<u16>(Tok::Arrow);
             Type oc = {};
             if (has_no_members(s, object, arrow, &oc)) return 0;
+            u32 member = 0;
+            u32 member_inst = 0;
+            Why why = Why::None;
+            if (oc.kind == TypeKind::Record && tok_is(s, n.tok, Tok::Identifier) &&
+                lookup_in_class(s, oc.a, oc.d, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) == Found::Yes &&
+                is_type_member(s, member, member_inst))
+                return 0;
             return no_such_member(s, oc, n.tok) ? 0 : -1;
         }
         case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary: case NodeKind::Assign:
@@ -26069,7 +26157,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 const bool address = n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp;
                 if (address && qualified_name_refused(t, p->nodes.data[child], true, depth == 0)) return 0;
                 const bool addressed = address && names_method_without_object(t, p->nodes.data[child]);
-                int one = addressed ? (type_expr(t, child, 0).type != 0 ? 1 : -1) : expr_valid(t, child, depth + 1);
+                int one = addressed ? (type_expr(t, child, 0).type != 0 ? 1 : -1)
+                          : address ? expr_valid(t, child, depth + 1)
+                                    : alone_valid(t, child, depth + 1);
                 if (one == 0) return 0;
                 if (one < 0) all = -1;
             }
@@ -26372,6 +26462,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (picked >= 0) return picked;
             }
             int inner = expr_valid(t, operand, depth + 1);
+            if (inner < 0 && canonical_type(s, node_type(t, n.first)).kind == TypeKind::Builtin) inner = alone_valid(t, operand, depth + 1);
             if (inner <= 0) return inner;
             Expr from = type_expr(t, operand, 0);
             if (n.kind == NodeKind::NamedCast && from.type != 0 && !is_unresolved(s, from.type)) {
@@ -26536,6 +26627,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // "T()" and "T(a, b)" of a class: well-formed where a constructor is chosen for
                 // the arguments ("-> decltype(TStringView<C>(Ptr, Size))").
                 QualType target = node_type(t, n.first);
+                if (target == 0 && t->invalid) return 0;
                 bool listed = false;
                 for (u32 arg = operand; arg != 0; arg = p->nodes.data[arg].next) listed = listed || p->nodes.data[arg].kind == NodeKind::InitList;
                 if (target != 0 && !p->lang_c && operand != 0 && p->nodes.data[operand].next == 0) {
@@ -27079,7 +27171,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             bool throws = false;
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                 throws = throws || (child != n.first && is_throw_operand(p, child));
-                int one = expr_valid(t, child, depth + 1);
+                int one = alone_valid(t, child, depth + 1);
                 if (one == 0) return 0;
                 if (one < 0) all = -1;
             }
@@ -27249,7 +27341,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
         case NodeKind::Noexcept: {
             const bool outer = t->in_decltype;
             t->in_decltype = false;
-            const int valid = expr_valid(t, n.first, depth + 1);
+            const int valid = alone_valid(t, n.first, depth + 1);
             const bool barred = valid != 0 && value_not_ended(t, n.first, depth);
             t->in_decltype = outer;
             return barred ? 0 : valid;
@@ -27260,13 +27352,14 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (operand.kind != NodeKind::Type) {
                 const bool outer = t->in_decltype;
                 t->in_decltype = false;
-                const int valid = expr_valid(t, n.first, depth + 1);
+                const int valid = alone_valid(t, n.first, depth + 1);
                 const bool barred = valid != 0 && value_not_ended(t, n.first, depth);
                 t->in_decltype = outer;
                 if (barred) return 0;
                 if (valid == 0 || s->p->lang_c || variable_with_bound_elsewhere(p, n.first)) return valid;
                 return type_has_no_size(s, type_expr(t, n.first, depth + 1).type, n.kind == NodeKind::Alignof) ? 0 : valid;
             }
+            node_type(t, n.first);
             Expr e = type_expr(t, node, 0);
             if (t->invalid) return 0;
             return e.type != 0 ? 1 : -1;
@@ -27359,7 +27452,7 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
     if (!head_typer(s, tok, fn, env, &t)) return 0;
     ++s->unevaluated;
     QualType out = 0;
-    int holds = expr_valid(&t, operand, 0);
+    int holds = alone_valid(&t, operand, 0);
     if (holds == 0) *invalid = true;
     if (holds == 1) {
         const Node n = p->nodes.data[operand];
@@ -29232,7 +29325,7 @@ bool unevaluated_invalid(Sema* s, u32 node, Env env) {
     if (!unevaluated_typer(s, node, env, &t)) return false;
     ++s->unevaluated;
     type_expr(&t, node, 0);
-    bool invalid = t.invalid || expr_valid(&t, node, 0) == 0;
+    bool invalid = t.invalid || alone_valid(&t, node, 0) == 0;
     --s->unevaluated;
     return invalid;
 }
@@ -29343,7 +29436,7 @@ static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) 
     Expr e = type_expr(&t, operand, 0);
     // (One with no type may be one that certainly has none, and one with a type may be an expression that is not valid,
     // "static_cast<A>(b)" of a b that no A is made from: the alias is no type then.)
-    if (!t.invalid && expr_valid(&t, operand, 0) == 0) t.invalid = true;
+    if (!t.invalid && alone_valid(&t, operand, 0) == 0) t.invalid = true;
     // (Nor one whose value is discarded, "decltype((void)(declval<S&>() << declval<T>()))" or
     // "decltype(declval<T>().foo(), void())": void whatever its operand, which may have none.)
     if (e.type != 0 && !t.invalid && discards_invalid(&t, operand, e.type, 0)) t.invalid = true;
@@ -29806,7 +29899,12 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         const Node& n = p->nodes.data[*kept];
         if (n.kind == NodeKind::Name && n.extra != 0 && n.extra != n.tok && (n.ref == 0 || p->decls.data[n.ref].kind == DeclKind::Field)) {
             QualType type = qualified_field_type(s, n, env);
-            if (type != 0) return type;
+            if (type != 0) {
+                bool refused = false;  // (one that is private, or that two bases have)
+                instance_decltype(s, *kept, env, &refused);
+                if (refused) *invalid = true;
+                return refused ? 0 : type;
+            }
         }
     }
     if (fn == 0 || in_head) {
@@ -29955,7 +30053,7 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
             out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
         }
     }
-    if (judged && (t.invalid || expr_valid(&t, *kept, 0) == 0)) {
+    if (judged && (t.invalid || alone_valid(&t, *kept, 0) == 0)) {
         *invalid = true;
         out = 0;
     }
@@ -30040,7 +30138,7 @@ int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
         }
     }
     ++s->unevaluated;
-    int holds = expr_valid(&t, node, 0);
+    int holds = alone_valid(&t, node, 0);
     if (holds == 1) {
         Expr e = type_expr(&t, node, 0);
         if (e.type == 0 || is_unresolved(s, e.type)) {
@@ -30078,7 +30176,7 @@ int body_requires(Typer* t, u32 node) {
             ++s->unevaluated;
             // ("__if_exists (T::x)" asks only for the member, whatever it is.)
             const bool named = (r.reserved & kRequirementNamed) && qualified_member(&judge, p->nodes.data[r.first]) != 0;
-            holds = named ? 1 : expr_valid(&judge, r.first, 0);
+            holds = named ? 1 : alone_valid(&judge, r.first, 0);
             if (holds == 1 && !named) {
                 const Expr made = type_expr(&judge, r.first, 0);
                 if (made.type == 0 && judge.invalid) holds = 0;

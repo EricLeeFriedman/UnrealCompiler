@@ -693,6 +693,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             u32 next_ctx = 0;
             if (decl != 0 && (kind == NameKind::Namespace || kind == NameKind::Type || kind == NameKind::ClassTemplate)) {
                 next_ctx = qualifier_scope(p, decl, &dep);
+                if (next_ctx == 0 && has_args && name == p->keywords->words[kWord_make_integer_seq]) next_ctx = integer_seq_scope(p, out->name_tok);
                 // ("int R<int>::N::f() { ... }" where only R<int>, or R<T*>, defines the N it has: such a one's. Which, the declaration says.)
                 const bool member = next_ctx == 0 && !dep && out->template_qualifiers != 0 && (mode & (kNameDeclarator | kNameTag)) != 0;
                 if (member && p->decls.data[decl].kind == (has_args ? DeclKind::ClassTemplate : DeclKind::Class)) next_ctx = specialized_member_scope(p, ctx, name);

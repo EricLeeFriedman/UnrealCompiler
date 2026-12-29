@@ -863,6 +863,22 @@ bool requires_vtordisp(Sema* s, Entity base, const Array<Entity>& marked, u32 de
 
 u32 sema_required_align(Sema* s, QualType t) { return required_by_type(s, t); }
 
+u32 sema_typedef_align(Sema* s, QualType t) {
+    for (u32 steps = 0; t != 0 && steps < 64; ++steps) {
+        const Type ty = type_of(s, t);
+        if (ty.kind == TypeKind::Typedef) {
+            const u32 own = info_of(s, ty.a, ty.d)->align;
+            if (own != 0) return own;
+            t = ty.b;
+        } else if (ty.kind == TypeKind::Written || ty.kind == TypeKind::Array) {
+            t = ty.a;
+        } else {
+            break;
+        }
+    }
+    return 0;
+}
+
 // (Of one declaration: before the name, "enum __declspec(align(16)) E", and in GNU's words after the
 // body. A __declspec after the body is the declarator's.)
 static u32 enum_align_written(Sema* s, u32 decl, u32 inst) {
@@ -1414,8 +1430,11 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
         b.size = align_to(b.size, round);
     }
     if (b.size == 0) {
-        b.ends_zero = true;
-        b.leads_zero = true;
+        // (An empty class declared with empty_bases says neither of itself: beside it no byte keeps two empty bases apart.)
+        if (!b.uses_ebo) {
+            b.ends_zero = true;
+            b.leads_zero = true;
+        }
         // (Microsoft's C gives an empty struct 4 bytes, its C++ 1; a __declspec(align) at least
         // that big gives it its alignment.)
         u64 least = s->p->lang_c ? 4 : 1;
@@ -1481,6 +1500,22 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     for (u32 j = nv_places; j < b.place_count; ++j) s->bases.push(b.places[j]);
     out->base_count = s->bases.count - out->first_base;
     out->vbase_count = b.place_count - nv_places;
+    // (Only packing puts a part where its alignment is not kept: its copy must claim none then.)
+    for (u32 i = 0; i < out->field_count + out->base_count && !s->parts_under_aligned; ++i) {
+        const RecordLayout* part = nullptr;
+        u64 at = 0;
+        if (i < out->field_count) {
+            u64 count = 0;
+            u64 element_size = 0;
+            part = field_class(s, out, i, &count, &element_size);
+            at = s->field_offsets.data[out->first_field + i] / 8;
+        } else {
+            const BasePlace base = s->bases.data[out->first_base + (i - out->field_count)];
+            part = layout_of_base(s, base);
+            at = base.offset;
+        }
+        if (part != nullptr && part->align >= 16 && (at % part->align != 0 || out->align < part->align)) s->parts_under_aligned = true;
+    }
     temp_end(temp);
     --s->depth;
     return true;

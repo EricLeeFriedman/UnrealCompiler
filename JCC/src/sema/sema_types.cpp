@@ -665,7 +665,8 @@ static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, W
             }
             if (!sema_size_align(s, under, size, align, why)) return false;
             const u32 written = sema_enum_align(s, decl, inst);
-            if (written > *align) *align = written;
+            // (One written replaces the underlying type's, lower too: "enum __declspec(align(1)) E : int" is 1.)
+            if (written != 0) *align = written;
             return true;
         }
         case TypeKind::Param:

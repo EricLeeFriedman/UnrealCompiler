@@ -4295,6 +4295,8 @@ static u64 address_key(Emit* e, Str address) { return hash_str(address, (u64{e->
 // The alignment to claim for the object of alignment `align` at `address`: less where the address
 // came from a cast of one known to be aligned less (pointer_through_cast).
 u32 address_align(Emit* e, Str address, u32 align) {
+    // (Nothing is claimed of 16 or more where a packed class may hold the object: an aligned SSE load would fault.)
+    if (e->s->parts_under_aligned && align >= 16) return 1;
     if (address.len == 0 || e->m->under_aligned.count == 0) return align;
     const u32* known = e->m->under_aligned.find(address_key(e, address));
     return known != nullptr && *known < align ? *known : align;
@@ -5553,7 +5555,7 @@ static void copy_members(Emit* e, Str to, Str from, QualType type, const RecordL
             }
             ensure_block(e);
             e->m->uses_memcpy = true;
-            putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(a), align, S(b),
+            putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", address_align(e, a, align), S(a), address_align(e, b, align), S(b),
                  static_cast<unsigned long long>(size));
         } else {
             Val source = {};

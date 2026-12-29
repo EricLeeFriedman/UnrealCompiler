@@ -2136,6 +2136,8 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         // semantic analysis to find the instance it defines: no name finds it.)
         // (A static data member, "template int X<int>::m;", and a variable template's instance, "template int
         // vt<int>;", are noted as a function is.)
+        // ("template int A<int>::m = 1;": an instantiation defines nothing of its own.)
+        if (!d->is_function && (at(p, Tok::Equal) || at(p, Tok::LBrace))) fail(p, "a variable cannot be defined in an explicit instantiation");  // (and read on)
         if (d->name != 0 && (d->is_function || d->qualifier_scope != 0 || d->has_template_args)) {
             u32 scope = d->qualifier_scope != 0 ? d->qualifier_scope : declaring_scope(p, d);
             u32 noted = declare_unnamed(p, DeclKind::Function, (d->flags & kNameIsConstructor) ? kNameConstructor : d->name, d->name_tok, scope, kDeclSpecialization);

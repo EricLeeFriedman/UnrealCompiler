@@ -809,7 +809,10 @@ static bool is_bare_template_name(Sema* s, u32 t, u32 scope, bool qualifier = fa
         named = at != nullptr ? *at : 0;
         if (in == 0) break;
     }
-    if (named == 0 || p->decls.data[named].kind != DeclKind::ClassTemplate || p->decls.data[named].name != word.ident) return false;
+    if (named == 0 || p->decls.data[named].name != word.ident) return false;
+    const DeclKind kind = p->decls.data[named].kind;
+    // (An alias template is no more a type than a class template is.)
+    if (kind != DeclKind::ClassTemplate && (qualifier || kind != DeclKind::AliasTemplate)) return false;
     // (A friend's declaration is not seen by name.)
     const u32 declared = p->decls.data[named].tok;
     if (declared >= 2 && kw_at(s, declared - 2) == Kw::friend_) return false;
@@ -946,6 +949,38 @@ static bool outside_templates(Sema* s, u32 decl) {
            !(p->scopes.data[d.scope].kind == ScopeKind::Class && (p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclSpecialization)) && !decl_is_dependent(s, decl);
 }
 
+// "template<> void A<int>::f() {}" twice: a member of one specialization, written out in the same words.
+static void check_specialized_member_again(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.tok < 3 || !tok_is(s, d.tok - 1, Tok::ColonColon)) return;
+    const auto body_of = [&](u32 fn) {
+        const u32 open = p->nodes.data[p->decls.data[fn].init].tok;
+        return open < p->toks.count && tok_is(s, open, Tok::LBrace) ? open : 0u;
+    };
+    const u32 open = d.init != 0 ? body_of(decl) : 0;
+    if (open == 0 || open <= d.tok) return;
+    outside_definitions(s);
+    const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
+    for (u32 at = head != nullptr ? *head : 0, steps = 0; at != 0 && steps < 256; at = s->outside_list.data[at - 1].inst, ++steps) {
+        const u32 x = s->outside_list.data[at - 1].decl;
+        const Decl& o = p->decls.data[x];
+        if (x >= decl || o.kind != d.kind || o.init == 0) continue;
+        const u32 theirs = body_of(x);
+        if (theirs == 0 || theirs <= o.tok || theirs - o.tok != open - d.tok || open - d.tok > 256) continue;
+        // (Token for token from "template" to the body.)
+        u32 back = 0;
+        while (back < 32 && d.tok > back + 1 && o.tok > back + 1 && kw_at(s, d.tok - back) != Kw::template_) ++back;
+        bool alike = back < 32 && kw_at(s, o.tok - back) == Kw::template_ && tok_is(s, o.tok - back + 1, Tok::Less) && tok_is(s, o.tok - back + 2, Tok::Greater);
+        for (u32 i = 0; i < back + (open - d.tok) && alike; ++i) {
+            const PpToken& a = tok_at(s, d.tok - back + i);
+            const PpToken& b = tok_at(s, o.tok - back + i);
+            alike = a.kind == b.kind && (a.kind != Tok::Identifier || a.ident == b.ident) && (a.kind < Tok::Number || a.kind > Tok::Utf32StringLiteral);
+        }
+        if (alike) return sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined, o.tok, Str{});
+    }
+}
+
 // A function or a static data member defined outside its class, where it is defined already: outside too, or a function in the class.
 static void check_member_defined_again(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -953,6 +988,7 @@ static void check_member_defined_again(Sema* s, u32 decl) {
     const bool function = d.kind == DeclKind::Function;
     if (function && (!has_body(p, d) || told_apart_otherwise(s, decl))) return;
     if (d.flags & kDeclSpecialization) return;
+    check_specialized_member_again(s, decl);
     const bool plain = outside_templates(s, decl);
     const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
     for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {

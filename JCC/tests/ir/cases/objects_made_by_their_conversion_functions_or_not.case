@@ -1,0 +1,32 @@
+// Whether an object that has conversion functions makes another: "new T(x)" does by an explicit one too, and in braces one that converts to an
+// aggregate or a reference to it does not, being the initializer of its first member.
+struct B { int m; };
+struct D : B {};
+enum class E { zero, one };
+int number = 4;
+B object{5};
+struct Explicit { explicit operator B() const { return {3}; } };
+struct Implicit { operator B() const { return {6}; } };
+struct Refers { operator B&() const { return object; } operator int&() const { return number; } };
+struct Enumerator { operator E() const { return E::one; } };
+struct Pointer { template <class T> operator T*() const { return reinterpret_cast<T*>(&number); } };
+struct Derived { operator D() const { return {}; } };
+
+template <class T> void takes(T);
+template <class T, class U>
+constexpr int made = requires(U u) { new T(u); } + 2 * requires(U u) { new T{u}; } + 8 * requires(U u) { takes<T>({u}); };
+template <class T, class U>
+constexpr int cast = requires(U u) { T(u); } + 2 * requires(U u) { T{u}; };
+
+constexpr int news[] = {made<B, Explicit>, made<B, Implicit>, made<B, Refers>, made<B, D>, made<B, B&>, made<E, Enumerator>, made<int*, Pointer>, made<D, Derived>, made<int, Enumerator>};
+constexpr int casts[] = {cast<B, Explicit>, cast<B, Implicit>, cast<const B&, Implicit>, cast<B&&, Implicit>, cast<B&, Refers>, cast<B&, B&>, cast<B&, D&>,
+                         cast<int&, Refers>, cast<const int&, Refers>, cast<B, D>, cast<const B&, D&>};
+int run() {
+    unsigned sum = 0;
+    for (int v : news) sum = sum * 31 + v;
+    for (int v : casts) sum = sum * 31 + v;
+    B* made_so = new B(Explicit{});
+    E* e = new E(Enumerator{});
+    int** p = new (int*)(Pointer{});
+    return static_cast<int>((sum * 31 + made_so->m * 16 + static_cast<int>(*e) * 8 + **p) & 0x7fffffff);
+}

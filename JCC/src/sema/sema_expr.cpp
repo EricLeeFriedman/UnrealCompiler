@@ -25049,9 +25049,11 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     // (A class that takes its bases' constructors is made by one of those.)
     if (!itself && class_is_aggregate(s, self) && !class_not_aggregate(s, self)) {
         // (One of a class derived from it, or that converts to it: a copy.)
-        if (given.count == 1 && !given.lists && canonical_type(s, given.values[0].type).kind == TypeKind::Record) {
-            if (base_hidden(t, canonical_type(s, given.values[0].type), c)) return 0;
-            const int converts = expr_converts(s, given.values[0], self);
+        const Type gc = given.count == 1 && !given.lists ? canonical_type(s, given.values[0].type) : Type{};
+        // (In braces one that converts to it is an initializer of the first member instead, [dcl.init.list]/3.2 and 3.4.)
+        if (gc.kind == TypeKind::Record && (!braces || class_reaches_base(s, gc.a, gc.d, c.a, c.d, false, 0))) {
+            if (base_hidden(t, gc, c)) return 0;
+            const int converts = braces ? expr_converts(s, given.values[0], self) : class_constructible_from(s, self, given.values[0]);
             if (converts != 0) return converts > 0 && !made_by_unusable(t, given.values[0], self) ? 1 : -1;
         }
         const int all = aggregate_from(t, self, &in, 0);
@@ -26584,7 +26586,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                             const bool similar = made.kind == TypeKind::Function || similar_types(s, from.type, c.a);
                             const bool derived = made.kind == TypeKind::Record && fc.kind == TypeKind::Record &&
                                                  class_reaches_base(s, fc.a, fc.d, made.a, made.d, false, 0);
-                            if (temporary && !similar && !derived) return object_made(t, canonical(s, c.a) & ~kQualMask, Form::Braces, held, depth);
+                            if (!similar && !derived)
+                                return !temporary ? 0 : object_made(t, canonical(s, c.a) & ~kQualMask, Form::Braces, held, depth);
                             if (converts >= 0) return converts;
                         }
                     }
@@ -26976,10 +26979,15 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         const Type wc = canonical_type(s, made);
                         const Type fc = canonical_type(s, from.type);
                         bool scalar = wc.kind == TypeKind::Pointer || wc.kind == TypeKind::Enum || (wc.kind == TypeKind::Builtin && wc.builtin > Builtin::Void && wc.builtin < Builtin::NullPtr);
-                        if (scalar && fc.kind == TypeKind::Record && (class_scalar_conversion_to(s, from, made) == 0 || cast_by_unusable(t, from, made))) return 0;
+                        Expr value = {};
+                        if (scalar && fc.kind == TypeKind::Record &&
+                            (class_makes_value(s, from, made, true, &value) == 0 || cast_by_unusable(t, from, made)))
+                            return 0;
                         if (wc.kind == TypeKind::Record) {
                             OverloadResult made_result = constructors_for(s, canonical(s, made) & ~kQualMask, &from, 1, false, false, true);
-                            if (made_result.kind == Overload::None || constructor_barred(t, made_result)) return 0;
+                            const bool converted = made_result.kind == Overload::None && fc.kind == TypeKind::Record &&
+                                                   class_constructible_from(s, canonical(s, made) & ~kQualMask, from) != 0;
+                            if ((made_result.kind == Overload::None && !converted) || constructor_barred(t, made_result)) return 0;
                             if (made_result.kind == Overload::Unknown && made_result.why == kWhyClause) return -1;
                             if (made_result.kind == Overload::Chosen && made_result.implicit == kImplicitAggregate && object_made(t, made, Form::Parens, only, depth) == 0) return 0;
                         }

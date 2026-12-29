@@ -36956,13 +36956,28 @@ static bool field_bits_in(Sema* s, const RecordLayout* layout, u32 field, u64* b
             return true;
         }
     }
-    return false;
+    // (Or of one base that is not virtual.)
+    u32 found = 0;
+    for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
+        const BasePlace base = s->bases.data[layout->first_base + i];
+        const RecordLayout* inner = plain_layout(s, type_record(s, tag_key(s, base.decl), base.inst));
+        u64 within = 0;
+        if (inner == nullptr || !field_bits_in(s, inner, field, &within, depth + 1)) continue;
+        *bits = u64{base.offset} * 8 + within;
+        ++found;
+    }
+    return found == 1;
 }
 
 static bool constant_lvalue(Emit* e, u32 node, Str* base, u64* offset, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (node == 0 || depth > 16) return false;
+    if (node == e->held_node && e->held_val.is_lvalue) {
+        *base = e->held_val.text;
+        *offset = 0;
+        return true;
+    }
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
         case NodeKind::Paren: return constant_lvalue(e, n.first, base, offset, depth + 1);
@@ -39318,6 +39333,23 @@ static void take_back(Module* m, u64 start, u32 order) {
     m->lambda_order.truncate(order);
 }
 
+// The object made by an expression that `node` names a part of, "V(5)" of "V(5).a[1]" and of "V(5).in.x": 0 if it names no such part.
+static u32 object_named_in_part(Emit* e, u32 node) {
+    const Parser* p = e->s->p;
+    bool part = false;
+    for (u32 steps = 0; node != 0 && steps < 16; ++steps) {
+        const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::Member ? n.op != static_cast<u16>(Tok::Period) : n.kind != NodeKind::Subscript && n.kind != NodeKind::Paren) break;
+        part = part || n.kind != NodeKind::Paren;
+        node = n.first;
+    }
+    if (node == 0 || !part) return 0;
+    const Expr made = body_expr(&e->typer, node);
+    return made.type != 0 && made.category == kPrvalue && !is_unresolved(e->s, made.type) && canonical_type(e->s, made.type).kind == TypeKind::Record
+               ? node
+               : 0;
+}
+
 static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, bool specialized) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -39603,6 +39635,28 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         }
         offset = given_reference || made_of_other ? 0 : offset;
         Str bound = {};
+        // The temporary, of constant bytes `value`, and the reference to it or to the part of it at `address`: both constant.
+        const auto constant_bound = [&](Str value, u32 bytes_align, Str address) {
+            // (The function begun for it is not wanted. What the value needed, a lambda's function, was written before it:
+            // kept, ahead of the two variables.)
+            u64 cut = start;
+            while (cut + header_len <= arena_pos(m->out) && std::memcmp(m->out->base + cut, header, header_len) != 0) ++cut;
+            if (cut + header_len > arena_pos(m->out)) cut = start;
+            arena_reset_to(m->out, cut);
+            bool comdat = is_inline;
+            const char* linkage =
+                is_inline || own_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
+            if (specialized_template && !has_specifier(s, var, Kw::static_) && !in_unnamed_namespace(s, var) &&
+                std::strcmp(linkage, "internal ") == 0)
+                linkage = "dso_local ";
+            if (is_inline) putf(m->out, "$%.*s = comdat any\n\n", static_cast<int>(temporary.len - 1), temporary.data + 1);
+            putf(m->out, "%.*s = %sglobal %.*s%s, align %u\n\n", S(temporary), is_inline ? "linkonce_odr dso_local " : "internal ", S(value),
+                 is_inline ? ", comdat" : "", bytes_align);
+            if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
+            putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s%s, align 8\n\n", S(name), linkage, S(address), comdat ? ", comdat" : "");
+            index = note_used(m, name, var, inst, false);
+            m->used.data[index].defined = true;
+        };
         // (A function, or a template's name for one of its instances: its address.)
         const bool names_function = canonical_type(s, referred).kind == TypeKind::Function && in.kind != NodeKind::InitList;
         if (names_function) {
@@ -39610,6 +39664,34 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         } else if (binds && typed.category != kPrvalue) {
             // (A part of an object made here, "const T& R = Pr{5, T{5}}.y;": that object lives
             // as long as the reference.)
+            // (One of constant bytes, "const int& r = V(5).a[1];", is bound to it before the program starts.)
+            const u32 made_here = !per_thread && !own_copy && !in_virtual_base(s, from, referred) ? object_named_in_part(e, single) : 0;
+            const QualType whole = made_here != 0 ? canonical(s, body_expr(&e->typer, made_here).type) & ~kQualMask : 0;
+            if (whole != 0 && !needs_destruction(s, whole, 0) && plain_layout(s, whole) != nullptr &&
+                sema_size_align(s, whole, &temporary_size, &temporary_align, &why) && temporary_size != 0 && temporary_size <= (1u << 22)) {
+                const u64 temporary_at = arena_pos(m->scratch);
+                putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(name.len - 1), name.data + 1);
+                temporary = Str{reinterpret_cast<const char*>(m->scratch->base) + temporary_at, arena_pos(m->scratch) - temporary_at};
+                e->held_node = made_here;
+                e->held_val = {};
+                e->held_val.text = temporary;
+                e->held_val.is_lvalue = true;
+                Str base = {};
+                u64 part_at = 0;
+                const bool named = constant_lvalue(e, single, &base, &part_at, 0) && str_eq(base, temporary);
+                e->held_node = 0;
+                ConstImage image = {};
+                image.size = temporary_size;
+                image.bytes = push_array_zero<u8>(e->scratch, temporary_size);
+                image.address_at.init(e->scratch, 16);
+                image.address_of.init(e->scratch, 16);
+                if (named && e->why == nullptr && image_evaluated(e, &image, whole, made_here, 0) && e->why == nullptr) {
+                    constant_bound(image_text(e, &image), temporary_align, constant_address(e, temporary, part_at + offset));
+                    return;
+                }
+                e->why = nullptr;
+                temporary = Str{};
+            }
             e->static_members = place;
             e->static_thread = per_thread;
             e->static_member_count = 0;
@@ -39660,6 +39742,17 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
                 u64 temporary_at = arena_pos(m->scratch);
                 putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(name.len - 1), name.data + 1);
                 temporary = Str{reinterpret_cast<const char*>(m->scratch->base) + temporary_at, arena_pos(m->scratch) - temporary_at};
+                ConstImage image = {};
+                image.size = temporary_size;
+                image.bytes = push_array_zero<u8>(e->scratch, temporary_size);
+                image.address_at.init(e->scratch, 16);
+                image.address_of.init(e->scratch, 16);
+                if (part_of == 0 && !per_thread && !own_copy && !needs_destruction(s, from, 0) && temporary_size <= (1u << 22) &&
+                    image_evaluated(e, &image, from, single, 0) && e->why == nullptr) {
+                    constant_bound(image_text(e, &image), temporary_align, constant_address(e, temporary, base_at));
+                    return;
+                }
+                e->why = nullptr;
                 e->static_members = place;
                 e->static_thread = per_thread;
                 e->static_member_count = 1;
@@ -39728,21 +39821,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             temporaries.definitions.init(e->scratch, 4);
             if (!per_thread && !own_copy && !needs_destruction(s, referred, 0) && constant_value_text(e, false, referred, var, inst, temporary_size, false, &value_text, &temporaries)) {
                 for (u32 i = 0; i < temporaries.definitions.count; ++i) m->static_definitions.push(temporaries.definitions.data[i]);
-                // (The function begun for it is not wanted. What the value needed, a lambda's function, was written before it:
-                // kept, ahead of the two variables.)
-                u64 cut = start;
-                while (cut + header_len <= arena_pos(m->out) && std::memcmp(m->out->base + cut, header, header_len) != 0) ++cut;
-                if (cut + header_len > arena_pos(m->out)) cut = start;
-                arena_reset_to(m->out, cut);
-                bool comdat = is_inline;
-                const char* linkage = is_inline || own_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
-                if (specialized_template && !has_specifier(s, var, Kw::static_) && !in_unnamed_namespace(s, var) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";
-                if (is_inline) putf(m->out, "$%.*s = comdat any\n\n", static_cast<int>(temporary.len - 1), temporary.data + 1);
-                putf(m->out, "%.*s = %sglobal %.*s%s, align %u\n\n", S(temporary), is_inline ? "linkonce_odr dso_local " : "internal ", S(value_text), is_inline ? ", comdat" : "", temporary_align);
-                if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
-                putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s%s, align 8\n\n", S(name), linkage, S(temporary), comdat ? ", comdat" : "");
-                index = note_used(m, name, var, inst, false);
-                m->used.data[index].defined = true;
+                constant_bound(value_text, temporary_align, temporary);
                 return;
             }
             e->why = nullptr;

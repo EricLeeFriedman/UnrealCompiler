@@ -1,0 +1,43 @@
+// "const T& r = V(5).a[1];" of a namespace: the object is a constant, so the reference is bound to its part before anything runs, as
+// clang has it. What another variable's initializer reads through it first is there.
+struct W {
+    int x, y;
+};
+struct V : W {
+    int q;
+    int a[2];
+    constexpr V(int n) : W{n, 9}, q(n + 1), a{n + 2, n + 3} {}
+    virtual int f() const { return q; }
+};
+int counted = 0;
+struct Ended {
+    int k;
+    constexpr Ended(int n) : k(n) {}
+    ~Ended() { ++counted; }
+};
+extern const int &whole_part, &element, &of_base, &of_ended, &at_run_time;
+extern const W& base;
+extern const V&& moved;
+int early() { return whole_part + element * 10 + of_base * 100 + base.x * 1000 + moved.a[0] * 10000; }
+const int seen = early();
+int given() { return 4; }
+const int& whole_part = V(1).q;
+const int& element = V(1).a[1];
+const int& of_base = (V(3)).y;
+const W& base = V{5};
+const V&& moved = V(6);
+const int& of_ended = Ended(3).k;
+const int& at_run_time = V(given()).a[0];
+struct Holder {
+    static inline const int& held = V(7).a[0];
+    static const int& outside;
+};
+const int& Holder::outside = V(8).x;
+
+int run() {
+    if (seen != 2 + 40 + 900 + 5000 + 80000) return 1;
+    if (of_ended != 3 || at_run_time != 6 || counted != 0) return 2;
+    if (Holder::held != 9 || Holder::outside != 8 || moved.f() != 7) return 3;
+    static const int& local = V(9).a[1];
+    return local == 12 && whole_part == 2 ? 0 : 4;
+}

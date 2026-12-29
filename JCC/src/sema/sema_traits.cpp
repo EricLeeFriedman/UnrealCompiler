@@ -6549,7 +6549,10 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                     const QualType target = canonical(s, c0.a) & ~kQualMask;
                     if (canonical_type(s, class_type).kind == TypeKind::Record && type_of(s, target).kind != TypeKind::Record) {
                         u32 converter_inst = 0;
-                        u32 converter = class_conversion_to(s, types[1], target, &converter_inst, true);
+                        u32 converter = 0;
+                        QualType holder = 0;
+                        if (value_conversion(s, types[1], types[0], true, &converter, &converter_inst, &holder) != 1)
+                            converter = class_conversion_to(s, types[1], target, &converter_inst, true);
                         if (converter == 0) converter = class_scalar_function(s, class_type, false, &converter_inst);
                         const int no_throw = converter != 0 ? nothrow_in(s, converter, converter_inst) : -1;
                         if (no_throw != 1) result = no_throw == 0 ? Answer::No : Answer::Unknown;
@@ -6690,7 +6693,11 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                         // test::proxy_reference's "operator Element&() const" that may throw.)
                         u32 converter_inst = 0;
                         QualType class_type = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]);
-                        u32 converter = class_conversion_to(s, class_type, types[0], &converter_inst, true);
+                        // (The best of several, "operator long() noexcept" beside "operator const char*()", for an int.)
+                        u32 converter = 0;
+                        QualType best_holder = 0;
+                        if (value_conversion(s, types[1], types[0], true, &converter, &converter_inst, &best_holder) != 1)
+                            converter = class_conversion_to(s, class_type, types[0], &converter_inst, true);
                         // (Or, none to that very type, the one that makes a number to convert from:
                         // "is_nothrow_constructible_v<long long, Conv>" by "operator int() noexcept".)
                         if (converter == 0) converter = class_scalar_function(s, class_type, false, &converter_inst);

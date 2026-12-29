@@ -4367,10 +4367,14 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
             }
             if (t.kind != TypeKind::Record) continue;
             // (One that declares a move and no copy: its deleted copy is the best for a const object, before any constructor template.
-            // A mutable member is no const object: a template may copy it.)
+            // A mutable member is no const object, nor is any part of one copied from a "C&": a template may copy it.)
             u32 part_facts = 0;
             Why part_why = Why::None;
-            if (!mutable_field && class_facts(s, t.a, t.d, &part_facts, &part_why, 0) && (part_facts & kClassMoveNoCopy) && !(part_facts & kClassUnknown)) return Answer::No;
+            u32 part_quals = given;
+            element_type(s, type, &part_quals);
+            if (!mutable_field && (part_quals & kQualConst) && class_facts(s, t.a, t.d, &part_facts, &part_why, 0) &&
+                (part_facts & kClassMoveNoCopy) && !(part_facts & kClassUnknown))
+                return Answer::No;
             // (One copied only from an object that is not const: "C(const C&) = default;" is deleted, whatever template would copy it.)
             if (given != 0 && class_facts(s, t.a, t.d, &part_facts, &part_why, 0) && (part_facts & (kClassCopyNonConst | kClassUnknown)) == kClassCopyNonConst) return Answer::No;
             // (A base that cannot be ended leaves it none either, [class.copy.ctor]/10.)

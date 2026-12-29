@@ -1,0 +1,45 @@
+// "G(G&) = default;" and the copy a class is given that takes "G&": each base and member is copied from one that is not const, by a
+// constructor template where that is the better for it, though its own copy constructor is deleted by its move.
+struct A {
+    int k = 1;
+    A() {}
+    A(A&&) {}
+    template <class T>
+    A(T&&) : k(7) {}
+};
+struct L {
+    L() {}
+    L(L&) {}
+};
+struct Written : A {
+    L m;
+    Written(Written&) = default;
+    Written() = default;
+};
+struct Given : A {
+    L m;
+};
+struct Member {
+    L m;
+    A n[2];
+    Member(Member&) = default;
+    Member() = default;
+};
+struct Held {
+    L m;
+    const A n;
+    Held(Held&) = default;
+    Held() = default;
+};
+Written back(Written x) { return x; }
+int run() {
+    Written a;
+    Written b(a);
+    Written c = back(Written());
+    Given d;
+    Given e(d);
+    Member f;
+    Member g(f);
+    return b.k + 10 * c.k + 100 * e.k + 1000 * g.n[1].k + 100000 * __is_constructible(Written, Written&) + 200000 * __is_constructible(Written, const Written&) +
+           400000 * __is_constructible(Written, Written) + 800000 * __is_constructible(Given, Given&) + 1600000 * __is_constructible(Held, Held&);
+}

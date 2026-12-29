@@ -1,0 +1,24 @@
+// A lambda's closure is a class, for the compiler's own type traits too.
+template <class T>
+struct Is { static constexpr bool cls = __is_class(T); static constexpr bool uni = __is_union(T); };
+template <class... F>
+struct Overloaded : F... { using F::operator()...; };
+template <class... F>
+Overloaded(F...) -> Overloaded<F...>;
+int run() {
+    int i = 2;
+    auto none = [](int x) { return x; };
+    auto holds = [i](char) { return i; };
+    using N = decltype(none);
+    using H = decltype(holds);
+    using O = Overloaded<N, H>;
+    using One = Overloaded<N>;
+    if (!Is<N>::cls || !Is<const H>::cls || Is<N&>::cls || Is<N>::uni) return 1;
+    if (!__is_base_of(N, O) || !__is_base_of(H, const O) || !__is_base_of(N, N) || __is_base_of(N, H) || __is_base_of(O, N) || __is_base_of(N, int)) return 2;
+    if (!__is_assignable(N, N) || !__is_assignable(N&&, const N&) || __is_assignable(H, H) || __is_assignable(H&&, H) || __is_assignable(N&&, int)) return 3;
+    if (!__is_constructible(N, O) || !__is_nothrow_constructible(N, const O&) || !__is_trivially_constructible(const N&, O&)) return 4;
+    using P = int (*)(int);
+    if (!__is_convertible_to(One, P) || !__is_constructible(P, One&) || __is_convertible_to(One, void (*)()) || __is_trivially_assignable(P&, N)) return 5;
+    O o{none, holds};
+    return o(3) == 3 && o('a') == 2 ? 0 : 6;
+}

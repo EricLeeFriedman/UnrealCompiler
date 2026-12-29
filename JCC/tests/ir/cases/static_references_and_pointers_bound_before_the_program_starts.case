@@ -1,0 +1,18 @@
+int calls; constexpr bool ce() { return __builtin_is_constant_evaluated(); }
+template <class X> constexpr X& id(X& x) { if (!ce()) ++calls; return x; } template <class X> constexpr X&& mv(X& x) { if (!ce()) ++calls; return static_cast<X&&>(x); } template <class X> constexpr X* ad(X& x) { if (!ce()) ++calls; return &x; }
+constexpr int f(int n) { if (!ce()) ++calls; return n + 1; } int rt(int n) { return n; }
+struct S { int v; constexpr S(int x) : v(x) {} constexpr S& me() { if (!ce()) ++calls; return *this; } constexpr int& r() { if (!ce()) ++calls; return v; } }; struct B1 { int q; }; struct B2 { int w; }; struct D : B1, B2 {} dd;
+struct G { int a; S s; int b[2]; int* p; }; S s{1}; G g{1, 2, {3, 4}, ad(s.v)}; int a[3] = {5, 6, 7}; int d = rt(3);
+static auto& r1 = s.me().r(); static S& r2 = g.s; int& r3 = id(s).v; auto& r4 = g.b; int (&r5)[3] = id(a); S& r6 = id(r2); B2& r7 = id(dd); int* const p7 = ad(r7.w);
+G g2{1, 2, {3, 4}, ad(d)}; G g3{1, 2, {3, 4}, &*ad(r1)}; int* p1 = ad(ad(a)[0][1]); int* p2 = ad(*&a[2]); int* p3 = ad((*ad(r5))[1]);
+template <class T> struct M { static inline int x = rt(3); static inline G y = {1, 2, {3, 4}, &*ad(x)}; static inline int* p = ad(x); static inline int& q = id(x); };
+inline int fa() { static auto& x1 = *ad(r1); static S& x2 = *ad(r2); static int& x3 = id(r3); static S& x4 = r6.me(); static int* x5 = ad(r6.v); return &x1 == &s.v && &x2 == &g.s && &x3 == &s.v && &x4 == &g.s && x5 == &g.s.v; }
+inline int fb() { static int& x1 = id(r4[1]); static int* x2 = ad(r5[1]); static int* x3 = ad(ad(r5)[0][2]); static int* x4 = ad(*ad(a)[0]); static int& x5 = (*ad(a))[1]; return &x1 == g.b + 1 && x2 == a + 1 && x3 == a + 2 && x4 == a && &x5 == a + 1; }
+inline int fc() { static S o = S(4); static int&& x1 = mv(o.v); static int&& x2 = mv(s.me().r()); static const int&& x3 = static_cast<int&&>(id(r3)); static int&& x4 = mv(a[1]); return &x1 == &o.v && &x2 == &s.v && &x3 == &s.v && &x4 == a + 1; }
+inline int fd() { static const int& x1 = f(2); static const S& x2 = S(f(8)); static int&& x3 = f(3); ++x3; return x1 == 3 && x2.v == 9 && x3 >= 5; }
+template <int K> int fe() { static int x = rt(K); static G y = {1, 2, {3, 4}, &*ad(x)}; static int* p = ad(x); static int& q = *p; return y.p == &x && p == &x && &q == &x && x == K; }
+int run() {
+  if (!fa() || !fb() || !fc() || !fd() || !fe<5>()) return 1;
+  if (g.p != &s.v || g2.p != &d || g3.p != &s.v || p1 != a + 1 || p2 != a + 2 || p3 != a + 1 || &r7 != static_cast<B2*>(&dd) || p7 != &dd.w) return 2;
+  if (M<int>::y.p != &M<int>::x || M<int>::p != &M<int>::x || &M<int>::q != &M<int>::x) return 3;
+  return calls; }

@@ -1,0 +1,241 @@
+// C++20 "T(a, b)" of an aggregate, and a class's own operators called on casts, "static_cast<const T&>(x)++", in constants.
+template <int V>
+struct N {
+    enum { value = V };
+};
+struct Cl {
+    int v;
+    constexpr explicit operator bool() const { return v > 1; }
+    constexpr operator int() const { return v * 2; }
+    constexpr int operator[](int k) const { return v * 3 + k; }
+    constexpr bool operator==(int k) const { return v + 1 == k; }
+    constexpr int operator+(int k) const { return v * k; }
+    constexpr int m(int k) const { return v + k; }
+    constexpr int operator()(int k) const { return v - k; }
+    constexpr int operator-() const { return -v; }
+    constexpr int operator++(int) const { return 77 + v; }
+    constexpr int operator++() const { return 87 + v; }
+    constexpr int operator--() { return --v; }
+    constexpr int operator~() && { return v; }
+};
+struct Two {
+    int a, b;
+};
+constexpr int f0() {
+    Cl a{3};
+    const Cl c{4};
+    return Cl(3).v;
+}
+constexpr int f1() {
+    Cl a{3};
+    const Cl c{4};
+    return Cl(3) ? 5 : 6;
+}
+constexpr int f2() {
+    Cl a{3};
+    const Cl c{4};
+    return Cl(3)[2];
+}
+constexpr int f3() {
+    Cl a{3};
+    const Cl c{4};
+    return Cl(3) == 4;
+}
+constexpr int f4() {
+    Cl a{3};
+    const Cl c{4};
+    return Cl(3) + 5;
+}
+constexpr int f5() {
+    Cl a{3};
+    const Cl c{4};
+    return Cl(3).m(2);
+}
+constexpr int f6() {
+    Cl a{3};
+    const Cl c{4};
+    return Cl(3)(2);
+}
+constexpr int f7() {
+    Cl a{3};
+    const Cl c{4};
+    return -Cl(3);
+}
+constexpr int f8() {
+    Cl a{3};
+    const Cl c{4};
+    return static_cast<const Cl&>(a)++;
+}
+constexpr int f9() {
+    Cl a{3};
+    const Cl c{4};
+    return ++static_cast<const Cl&>(a);
+}
+constexpr int f10() {
+    Cl a{3};
+    const Cl c{4};
+    return c++;
+}
+constexpr int f11() {
+    Cl a{3};
+    const Cl c{4};
+    return ++c;
+}
+constexpr int f12() {
+    Cl a{3};
+    const Cl c{4};
+    return --a + --a;
+}
+constexpr int f13() {
+    Cl a{3};
+    const Cl c{4};
+    return --static_cast<Cl&>(a) + a.v;
+}
+constexpr int f14() {
+    Cl a{3};
+    const Cl c{4};
+    return ~Cl(3);
+}
+constexpr int f15() {
+    Cl a{3};
+    const Cl c{4};
+    return ~static_cast<Cl&&>(a);
+}
+constexpr int f16() {
+    Cl a{3};
+    const Cl c{4};
+    return static_cast<const Cl&>(a)[5];
+}
+constexpr int f17() {
+    Cl a{3};
+    const Cl c{4};
+    return static_cast<Cl&>(a)[5];
+}
+constexpr int f18() {
+    Cl a{3};
+    const Cl c{4};
+    return static_cast<Cl&&>(a)[5];
+}
+constexpr int f19() {
+    Cl a{3};
+    const Cl c{4};
+    return Cl(3)++;
+}
+constexpr int f20() {
+    Cl a{3};
+    const Cl c{4};
+    return ++Cl(3);
+}
+constexpr int f21() {
+    Cl a{3};
+    const Cl c{4};
+    return Two(1, 2).b;
+}
+constexpr int f22() {
+    Cl a{3};
+    const Cl c{4};
+    return Two(1).b;
+}
+constexpr int f23() {
+    Cl a{3};
+    const Cl c{4};
+    int x = Cl(3);
+    return x;
+}
+constexpr int f24() {
+    Cl a{3};
+    const Cl c{4};
+    if (Cl(3)) return 8;
+    return 9;
+}
+constexpr int f25() {
+    Cl a{3};
+    const Cl c{4};
+    return !Cl(3);
+}
+constexpr int f26() {
+    Cl a{3};
+    const Cl c{4};
+    return Cl(3) && Cl(1);
+}
+constexpr int f27() {
+    Cl a{3};
+    const Cl c{4};
+    return ((Cl)(3)) == 4;
+}
+constexpr int f28() {
+    Cl a{3};
+    const Cl c{4};
+    return static_cast<Cl>(3)[1];
+}
+constexpr int f29() {
+    Cl a{3};
+    const Cl c{4};
+    return (Cl(3), 5);
+}
+constexpr int f30() {
+    Cl a{3};
+    const Cl c{4};
+    return ((const Cl&)a)++;
+}
+constexpr int f31() {
+    Cl a{3};
+    const Cl c{4};
+    return (*&a)++;
+}
+constexpr int f32() {
+    Cl a{3};
+    const Cl c{4};
+    Cl* p = &a;
+    return (*p)++ + p->m(1);
+}
+constexpr int f33() {
+    Cl a{3};
+    const Cl c{4};
+    return --*&a;
+}
+constexpr int f34() {
+    Cl a{3};
+    const Cl c{4};
+    Cl z[2] = {{1}, {2}};
+    return z[1]++ + --z[0] + z[0].v;
+}
+int run() {
+    unsigned sum = 0;
+    sum = sum * 31 + N<f0()>::value;
+    sum = sum * 31 + N<f1()>::value;
+    sum = sum * 31 + N<f2()>::value;
+    sum = sum * 31 + N<f3()>::value;
+    sum = sum * 31 + N<f4()>::value;
+    sum = sum * 31 + N<f5()>::value;
+    sum = sum * 31 + N<f6()>::value;
+    sum = sum * 31 + N<f7()>::value;
+    sum = sum * 31 + N<f8()>::value;
+    sum = sum * 31 + N<f9()>::value;
+    sum = sum * 31 + N<f10()>::value;
+    sum = sum * 31 + N<f11()>::value;
+    sum = sum * 31 + N<f12()>::value;
+    sum = sum * 31 + N<f13()>::value;
+    sum = sum * 31 + N<f14()>::value;
+    sum = sum * 31 + N<f15()>::value;
+    sum = sum * 31 + N<f16()>::value;
+    sum = sum * 31 + N<f17()>::value;
+    sum = sum * 31 + N<f18()>::value;
+    sum = sum * 31 + N<f19()>::value;
+    sum = sum * 31 + N<f20()>::value;
+    sum = sum * 31 + N<f21()>::value;
+    sum = sum * 31 + N<f22()>::value;
+    sum = sum * 31 + N<f23()>::value;
+    sum = sum * 31 + N<f24()>::value;
+    sum = sum * 31 + N<f25()>::value;
+    sum = sum * 31 + N<f26()>::value;
+    sum = sum * 31 + N<f27()>::value;
+    sum = sum * 31 + N<f28()>::value;
+    sum = sum * 31 + N<f29()>::value;
+    sum = sum * 31 + N<f30()>::value;
+    sum = sum * 31 + N<f31()>::value;
+    sum = sum * 31 + N<f32()>::value;
+    sum = sum * 31 + N<f33()>::value;
+    sum = sum * 31 + N<f34()>::value;
+    return (int)(sum & 0x7fffffff);
+}

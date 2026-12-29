@@ -2017,6 +2017,8 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
 // ([conv.qual]): through pointers and arrays (an array's qualifiers are its elements', one of
 // unknown bound is the target of an array of known bound), const added at any level and every
 // level above it const too. No where a type differs, Unknown where a member pointer is met.
+}  // namespace
+
 // Whether `from` is a function type that does not throw, and `to` the same function type that may
 // ([conv.fctptr]: what a pointer to the one converts to a pointer to the other by).
 bool noexcept_narrows(Sema* s, QualType from, QualType to) {
@@ -2025,6 +2027,8 @@ bool noexcept_narrows(Sema* s, QualType from, QualType to) {
     if (f.kind != TypeKind::Function || t.kind != TypeKind::Function || !(f.flags & kTypeNoexcept) || (t.flags & kTypeNoexcept)) return false;
     return type_without_noexcept(s, from & ~kQualMask) == (canonical(s, to) & ~kQualMask);
 }
+
+namespace {
 
 Answer qualification_conversion(Sema* s, QualType a, QualType b) {
     bool consts_above = true;
@@ -2297,7 +2301,23 @@ static bool base_barred(Sema* s, QualType from, QualType to) {
 }
 
 Answer converts(Sema* s, QualType from, QualType to, Why* why) {
-    const Answer result = converts_unchecked(s, from, to, why);
+    Answer result = converts_unchecked(s, from, to, why);
+    if (result == Answer::Unknown) {
+        // (To a pointer to a function from a class that derives from a lambda's closure: by that one's conversion function.)
+        // (Or to a reference that binds to the pointer made: a const one, or an rvalue one.)
+        const Type whole = canonical_type(s, to);
+        const bool refers =
+            whole.kind == TypeKind::RValueRef || (whole.kind == TypeKind::LValueRef && (qt_quals(canonical(s, whole.a)) & kQualMask) == kQualConst);
+        const QualType wanted = refers ? canonical(s, whole.a) & ~kQualMask : to;
+        const Type tc = canonical_type(s, wanted);
+        const Type fc = canonical_type(s, from);
+        const QualType object = fc.kind == TypeKind::LValueRef || fc.kind == TypeKind::RValueRef ? fc.a : from;
+        if (tc.kind == TypeKind::Pointer && canonical_type(s, tc.a).kind == TypeKind::Function &&
+            canonical_type(s, object).kind == TypeKind::Record) {
+            const int made = closure_base_converts(s, object, wanted, 0);
+            if (made >= 0) result = answer(made == 1);
+        }
+    }
     if (result == Answer::Yes && (converted_by_unusable(s, from, to, false) || base_barred(s, from, to))) return Answer::No;
     return result;
 }
@@ -6271,7 +6291,9 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             break;
         }
         case Trait::IsUnion: result = answer(c0.kind == TypeKind::Record && is_union); break;
-        case Trait::IsClass: result = answer(c0.kind == TypeKind::Record && !is_union); break;
+        case Trait::IsClass:
+            result = answer((c0.kind == TypeKind::Record && !is_union) || c0.kind == TypeKind::Closure);
+            break;
         case Trait::IsConst: result = answer((q0 & kQualConst) != 0); break;
         case Trait::IsVolatile: result = answer((q0 & kQualVolatile) != 0); break;
         case Trait::IsSigned: result = answer(floating || (integral && builtin_is_signed(c0.builtin))); break;
@@ -6284,6 +6306,14 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
         case Trait::IsBaseOf: {
             if (count != 2) break;
             const Type c1 = canonical_type(s, types[1]);
+            if (c0.kind == TypeKind::Closure && (c1.kind == TypeKind::Closure || c1.kind == TypeKind::Record)) {
+                // (A lambda's closure is a class: a base of itself, and of a class that derives from it.)
+                const int base = c1.kind == TypeKind::Record                                                ? closure_is_base(s, c1, t0)
+                                 : (canonical(s, t0) & ~kQualMask) == (canonical(s, types[1]) & ~kQualMask) ? 1
+                                                                                                            : 0;
+                if (base >= 0) result = answer(base == 1);
+                break;
+            }
             if (c0.kind != TypeKind::Record || c1.kind != TypeKind::Record) {
                 result = Answer::No;
                 break;
@@ -6443,6 +6473,21 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 }
                 break;
             }
+            const QualType to_closure = count != 2 ? 0 : is_ref ? canonical(s, c0.a) : t0;
+            if (to_closure != 0 && canonical_type(s, to_closure).kind == TypeKind::Closure) {
+                const Type source = canonical_type(s, types[1]);
+                const bool refers = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef;
+                const QualType object = refers ? canonical(s, source.a) : canonical(s, types[1]);
+                const Type plain = canonical_type(s, object);
+                if (plain.kind == TypeKind::Record && closure_is_base(s, plain, to_closure) == 1) {
+                    // A lambda's closure, or a reference to one, from an object of a class that derives from it: as from that part of it.
+                    const QualType part = (canonical(s, to_closure) & ~kQualMask) | (qt_quals(object) & kQualMask);
+                    const QualType same[2] = {types[0], type_reference(s, part, source.kind != TypeKind::LValueRef)};
+                    Value one = {};
+                    if (trait_value(s, trait, same, 2, &one, why)) result = answer(one.bits != 0);
+                    break;
+                }
+            }
             if (count == 2 && is_ref) {
                 // A reference from one argument: it binds as it would be given the argument.
                 result = converts(s, types[1], types[0], why);
@@ -6504,7 +6549,10 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                     const QualType target = canonical(s, c0.a) & ~kQualMask;
                     if (canonical_type(s, class_type).kind == TypeKind::Record && type_of(s, target).kind != TypeKind::Record) {
                         u32 converter_inst = 0;
-                        u32 converter = class_conversion_to(s, types[1], target, &converter_inst, true);
+                        u32 converter = 0;
+                        QualType holder = 0;
+                        if (value_conversion(s, types[1], types[0], true, &converter, &converter_inst, &holder) != 1)
+                            converter = class_conversion_to(s, types[1], target, &converter_inst, true);
                         if (converter == 0) converter = class_scalar_function(s, class_type, false, &converter_inst);
                         const int no_throw = converter != 0 ? nothrow_in(s, converter, converter_inst) : -1;
                         if (no_throw != 1) result = no_throw == 0 ? Answer::No : Answer::Unknown;
@@ -6517,7 +6565,16 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                         Why base_why = Why::None;
                         const bool binds = given.kind == TypeKind::Record && ((given.a == made.a && given.d == made.d) ||
                                                                               !is_base_of(s, Entity{made.a, made.d}, Entity{given.a, given.d}, &derived, &base_why, 0) || derived);
-                        if (!binds) {
+                        // (Or to what a conversion function gives a reference to: no object is made, none ends.)
+                        u32 giver = 0;
+                        u32 giver_inst = 0;
+                        if (!binds && given.kind == TypeKind::Record) giver = class_conversion_to(s, types[1], target, &giver_inst, true);
+                        const QualType gives = giver != 0 ? conversion_target(s, giver, giver_inst) : 0;
+                        const TypeKind form = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives).kind : TypeKind::None;
+                        if (form == c0.kind || (form == TypeKind::RValueRef && (qt_quals(canonical(s, c0.a)) & kQualConst) != 0)) {
+                            const int no_throw = nothrow_in(s, giver, giver_inst);
+                            if (no_throw != 1) result = no_throw == 0 ? Answer::No : Answer::Unknown;
+                        } else if (!binds) {
                             const QualType object[2] = {target, types[1]};
                             Value quiet = {};
                             result = !trait_value(s, Trait::IsNothrowConstructible, object, 2, &quiet, why) ? Answer::Unknown : answer(quiet.bits != 0);
@@ -6636,7 +6693,11 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                         // test::proxy_reference's "operator Element&() const" that may throw.)
                         u32 converter_inst = 0;
                         QualType class_type = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]);
-                        u32 converter = class_conversion_to(s, class_type, types[0], &converter_inst, true);
+                        // (The best of several, "operator long() noexcept" beside "operator const char*()", for an int.)
+                        u32 converter = 0;
+                        QualType best_holder = 0;
+                        if (value_conversion(s, types[1], types[0], true, &converter, &converter_inst, &best_holder) != 1)
+                            converter = class_conversion_to(s, class_type, types[0], &converter_inst, true);
                         // (Or, none to that very type, the one that makes a number to convert from:
                         // "is_nothrow_constructible_v<long long, Conv>" by "operator int() noexcept".)
                         if (converter == 0) converter = class_scalar_function(s, class_type, false, &converter_inst);
@@ -7125,8 +7186,10 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 result = Answer::No;
                 break;
             }
-            // Only an lvalue of a scalar type from a scalar is answered.
-            if (c0.kind != TypeKind::LValueRef) {
+            // Only an lvalue of a scalar type from a scalar is answered. (A lambda's closure is a class: no lvalue either.)
+            const bool closure =
+                c0.kind == TypeKind::Closure || (c0.kind == TypeKind::RValueRef && canonical_type(s, c0.a).kind == TypeKind::Closure);
+            if (c0.kind != TypeKind::LValueRef && !closure) {
                 if (c0.kind != TypeKind::Record && c0.kind != TypeKind::RValueRef) result = Answer::No;
                 if (c0.kind == TypeKind::RValueRef) {
                     // (A number, a pointer or an enumeration that is not an lvalue is assigned
@@ -7527,7 +7590,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 // given, which are defaulted (trivial, not throwing) where it captures nothing,
                 // and deleted where it captures, [expr.prim.lambda.closure]/13.
                 const Type plain = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical_type(s, source.a) : source;
-                if (plain.kind == TypeKind::Closure && plain.a == tt.a && plain.b == tt.b && plain.d == tt.d) {
+                if ((plain.kind == TypeKind::Closure && plain.a == tt.a && plain.b == tt.b && plain.d == tt.d) ||
+                    (plain.kind == TypeKind::Record && closure_is_base(s, plain, target) == 1)) {
                     result = answer(lambda_captures_nothing(s, tt.a));
                     break;
                 }
@@ -7535,7 +7599,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             const Type plain = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical_type(s, source.a) : source;
             // (From an object of a class: as it converts, by a conversion function of its own.)
             result = converts(s, types[1], target & ~kQualMask, why);
-            if (plain.kind == TypeKind::Record && trait == Trait::IsTriviallyAssignable && result == Answer::Yes) result = Answer::No;
+            if ((plain.kind == TypeKind::Record || plain.kind == TypeKind::Closure) && trait == Trait::IsTriviallyAssignable && result == Answer::Yes)
+                result = Answer::No;
             if (plain.kind == TypeKind::Record && trait == Trait::IsNothrowAssignable && result == Answer::Yes) {
                 const int no_throw = taken_without_throwing(s, target & ~kQualMask, types[1]);
                 result = no_throw < 0 ? Answer::Unknown : answer(no_throw == 1);

@@ -1,0 +1,51 @@
+// "__declspec(nothrow)", "__attribute__((nothrow))" and "throw()" make a function's type a noexcept one, as "noexcept" does, and "+" gives a
+// noexcept lambda's pointer such a type. A definition need not say it again.
+template <class T> struct Kind { static constexpr int v = 0; };
+template <class R, class... A> struct Kind<R(A...)> { static constexpr int v = 1; };
+template <class R, class... A> struct Kind<R(A...) noexcept> { static constexpr int v = 2; };
+template <class R, class... A> struct Kind<R (*)(A...)> { static constexpr int v = 3; };
+template <class R, class... A> struct Kind<R (*)(A...) noexcept> { static constexpr int v = 4; };
+template <class R, class C, class... A> struct Kind<R (C::*)(A...)> { static constexpr int v = 5; };
+template <class R, class C, class... A> struct Kind<R (C::*)(A...) noexcept> { static constexpr int v = 6; };
+template <class T> int kind(T) { return Kind<T>::v; }
+void __declspec(nothrow) by_declspec(int) {}
+void by_attribute() __attribute__((nothrow));
+void by_attribute() {}
+void by_throw() throw() {}
+struct Part {
+    __declspec(nothrow) void member() {}
+    __declspec(nothrow) int later(int);
+    virtual __declspec(nothrow) long shared(int) = 0;
+    static __declspec(nothrow) void single() {}
+    void plain() {}
+};
+int Part::later(int a) { return a + 1; }
+struct Whole : Part {
+    long shared(int a) override { return a * 3; }
+};
+static_assert(Kind<decltype(by_declspec)>::v == 2 && Kind<decltype(by_attribute)>::v == 2 && Kind<decltype(by_throw)>::v == 2);
+int taken(void (*)() noexcept) { return 7; }
+int taken(int) { return 8; }
+template <bool B> int told(void (*)(int) noexcept(B)) { return B; }
+template <void (*F)()> int plain_pointer() { return 1; }
+int pointers() {
+    return kind(by_declspec) * 1000 + kind(&Part::member) * 100 + kind(&Part::later) * 10 + kind(&Part::plain);  // 4000 + 600 + 60 + 5
+}
+int arguments() {
+    return taken(by_attribute) * 100 + taken(&by_throw) * 10 + taken(Part::single) + told(by_declspec) + plain_pointer<by_attribute>();
+}
+int lambdas() {
+    auto quiet = []() noexcept { return 5; };
+    auto loud = [] { return 6; };
+    static_assert(noexcept((+quiet)()) && !noexcept((+loud)()));
+    auto sized = [](int a) noexcept(sizeof(a) == 4) { return a; };
+    static_assert(Kind<decltype(+sized)>::v == 4 && Kind<decltype(&decltype(quiet)::operator())>::v == 0 && Kind<decltype(true ? quiet : nullptr)>::v == 4);
+    static_assert(Kind<decltype(true ? quiet : loud)>::v == 3 && Kind<decltype(true ? quiet : [] () noexcept { return 1; })>::v == 4);
+    return kind(+quiet) * 100 + kind(+loud) * 10 + taken([]() noexcept {}) + (+quiet)() + plain_pointer<+[]() noexcept {}>();
+}
+int run() {
+    Whole w;
+    long (Part::*shared)(int) = &Part::shared;
+    static_assert(noexcept(w.later(1)));
+    return pointers() + arguments() + lambdas() + static_cast<int>((w.*shared)(2)) + w.later(1);
+}

@@ -51,8 +51,7 @@ A compile is ours when its arguments:
 
 `jcc-build analyze` counts the compiles in a plan that miss one of these, and says which rule. For a build
 without a plan, look in the log: the package's `jcc.cfg` names it in `frontend_log`
-(`%LOCALAPPDATA%\JCC\frontend.log`). It has a line for each compile, which starts with `ours`, or with `clang-cl` and ends with the reason. One that starts with
-`error` was compiled by neither, for example because the machine ran out of memory.
+(`%LOCALAPPDATA%\JCC\frontend.log`). It has a line for each compile, which starts with `ours`, or with `clang-cl` and ends with the reason.
 
 What else a build system needs to know:
 
@@ -64,8 +63,8 @@ What else a build system needs to know:
 | Debug information | Always in the object, as with `/Z7`. `/Zi` means the same here, and no two compiles share a program database (`/Fd`) |
 | Linking | `lld-link.exe` beside `jcc.exe`, or MSVC's `link.exe`. The LLVM libraries that clang needs are in `lib\clang\20\lib\windows` |
 | Precompiled headers | [Below](#precompiled-headers) |
-| Exit code | 0, or clang-cl's. 1 also when the compile ran out of memory, which clang-cl does not try again. 125 is the driver's own failure, such as a broken `jcc.cfg` |
-| Messages | In clang's form, on standard error. Warnings, and errors that clang-cl finds too, are in our words ([frontend.md](frontend.md#diagnostics)) |
+| Exit code | 0, or clang-cl's. 125 is the driver's own failure, such as a broken `jcc.cfg` |
+| Messages | clang's, on standard error |
 
 ### Precompiled headers
 

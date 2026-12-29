@@ -1,0 +1,67 @@
+// Fold expressions in constant expressions: "(n - ...)" goes from the right, objects are added by their class's operator or as the number they
+// convert to, enumerations by the program's operator, and pointers move by whole objects.
+template <int N>
+struct I {
+    static constexpr int n = N;
+};
+struct Number {
+    int v;
+    constexpr operator int() const { return v; }
+};
+struct Digits {
+    int v;
+    constexpr Digits operator+(const Digits& o) const { return Digits{v * 10 + o.v}; }
+};
+struct Truth {
+    int v;
+    constexpr explicit operator bool() const { return v != 0; }
+};
+enum class Flag { a = 1, b = 2, c = 4 };
+constexpr Flag operator|(Flag a, Flag b) { return Flag(static_cast<int>(a) | static_cast<int>(b) | 64); }
+struct Pair {
+    long long x, y;
+};
+
+template <class... T>
+constexpr int right(T... n) { return (n - ...); }
+template <class... T>
+constexpr int left(T... n) { return (... - n); }
+template <class... T>
+constexpr int from_two(T... n) { return (n - ... - 2); }
+template <class... T>
+constexpr double halves(T... n) { return (n / ...); }
+template <int... n>
+constexpr int of_values = (n - ...);
+template <class... T>
+constexpr int sum(T... n) { return (n + ... + 0); }
+template <class... T>
+constexpr int digits(T... n) { return (Digits{9} + ... + n).v; }
+template <class... T>
+constexpr int digits_right(T... n) { return (n + ...).v; }
+template <class... T>
+constexpr int flags(T... n) { return static_cast<int>((n | ...)); }
+template <class... T>
+constexpr bool all(T... n) { return (n && ...); }
+template <class... T>
+constexpr bool any(T... n) { return (n || ... || false); }
+template <class... T>
+constexpr int step(T... n) {
+    Pair a[7] = {{1, 1}, {2, 2}, {3, 3}, {4, 4}, {5, 5}, {6, 6}, {7, 7}};
+    return static_cast<int>((a + ... + n)->y);
+}
+constexpr int in_order(int a, int b, int c) {
+    int k = 0;
+    const int r = [&](auto... n) { return ((k = k * 10 + n, n) - ...); }(a, b, c);
+    return r * 1000 + k;
+}
+
+int run() {
+    int r = I<right(1, 2, 3, 4)>::n + I<left(1, 2, 3, 4)>::n * 3 + I<from_two(1, 2, 3)>::n * 5 + of_values<1, 2, 3, 4> * 7;
+    r = r * 31 + I<static_cast<int>(halves(8.0, 4.0, 2.0))>::n;
+    r = r * 31 + I<sum(Number{1}, Number{2}, Number{4})>::n;
+    r = r * 31 + I<[](auto... n) { return (... * n); }(Number{3}, Number{5})>::n;
+    r = r * 31 + I<digits(Digits{1}, Digits{2})>::n + I<digits_right(Digits{1}, Digits{2}, Digits{3})>::n;
+    r = r * 31 + I<flags(Flag::a, Flag::b, Flag::c)>::n;
+    r = r * 31 + I<all(Truth{1}, Truth{0}) + all(Truth{1}, Truth{2}) * 2 + any(Truth{0}) * 4 + any(Truth{0}, Truth{4}) * 8>::n;
+    return r * 31 + I<step(1, 2, 3)>::n + I<in_order(1, 2, 3)>::n;
+}

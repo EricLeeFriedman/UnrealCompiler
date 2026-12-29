@@ -10,7 +10,7 @@ connected to it.
 - **Our own build scheduler.** It sees the whole build before the first command starts, so it runs the work that the
   most other work waits on first.
 - **A build always completes.** The package includes LLVM 20. Its clang-cl compiles any file ours can't yet, and
-  double-checks every error ours finds. The objects link together.
+  gives the error messages; warnings are ours. The objects link together.
 
 ## What it builds today
 
@@ -18,7 +18,7 @@ connected to it.
 |---|---|---|---|
 | CMake | `jcc.exe` as the compiler and `jcc-ninja.exe` in place of Ninja. CMake and the project don't change | LLVM and Clang 20.1.8, with no failures in their own test suites | [docs/ninja.md](docs/ninja.md) |
 | Unreal Engine 5.8 | `Compiler=Jcc` in Unreal Build Tool, after a small patch to the engine | The full editor, which gives the same results in the engine's automation tests as one built by clang-cl | [docs/use-compiler-jcc.md](docs/use-compiler-jcc.md) |
-| Visual Studio (MSBuild) | One file for MSBuild to import, `jcc.targets`. The project and Visual Studio don't change, and MSBuild keeps its own scheduler | RPCS3, 1,448 files, one left to clang-cl. PCSX2, 786 files, none left | [docs/msbuild.md](docs/msbuild.md) |
+| Visual Studio (MSBuild) | One file for MSBuild to import, `jcc.targets`. The project and Visual Studio don't change, and MSBuild keeps its own scheduler | PCSX2, 786 files, none left to clang-cl | [docs/msbuild.md](docs/msbuild.md) |
 | Anything else | A `build.ninja`, a JSON build plan, or only the compiler's path | | [docs/build-systems.md](docs/build-systems.md) |
 
 JCC also builds itself: CI compiles it with its own `jcc.exe` on every change to the code

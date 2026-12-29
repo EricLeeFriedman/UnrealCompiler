@@ -533,7 +533,6 @@ P0919R3_heterogeneous_unordered_lookup
 P0943R6_stdatomic_h
 P0952R2_new_generate_canonical
 P0966R1_string_reserve_should_not_shrink
-P0980R1_constexpr_strings
 P1004R2_constexpr_vector
 P1004R2_constexpr_vector_bool
 P1007R3_assume_aligned

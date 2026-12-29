@@ -95,9 +95,9 @@ L0:
   %t17 = call i32 @"?object@@YA?AUObject@@XZ"()
   store i32 %t17, ptr %m10, align 4
   %t18 = load i32, ptr %m10, align 4
-  %t19 = call i32 @"?plus@Object@@SAHU1@H@Z"(i32 %t18, i32 10)
-  %t20 = call i32 @"?plus@Object@@SAHU1@H@Z"(i32 %t16, i32 %t19)
-  %t21 = call i32 @"?plus@Object@@SAHU1@H@Z"(i32 %t14, i32 %t20)
+  %t19 = call i32 @"?plus@Object@@SAH_VU1@H@Z"(i32 %t18, i32 10)
+  %t20 = call i32 @"?plus@Object@@SAH_VU1@H@Z"(i32 %t16, i32 %t19)
+  %t21 = call i32 @"?plus@Object@@SAH_VU1@H@Z"(i32 %t14, i32 %t20)
   store i32 %t21, ptr %v27, align 4
   %t22 = load i32, ptr %v25, align 4
   %t23 = mul nsw i32 %t22, 10000
@@ -112,7 +112,7 @@ L0:
   ret i32 %t31
 }
 
-define linkonce_odr dso_local i32 @"?plus@Object@@SAHU1@H@Z"(i32 %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"?plus@Object@@SAH_VU1@H@Z"(i32 %a0, i32 %a1) comdat {
 L0:
   %v20 = alloca [4 x i8], align 4
   %v21 = alloca i32, align 4
@@ -124,7 +124,7 @@ L0:
   ret i32 %t2
 }
 
-$"?plus@Object@@SAHU1@H@Z" = comdat any
+$"?plus@Object@@SAH_VU1@H@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

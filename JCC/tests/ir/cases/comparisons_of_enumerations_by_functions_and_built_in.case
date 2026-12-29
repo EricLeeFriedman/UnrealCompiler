@@ -1,0 +1,13 @@
+enum class A{z};enum class B{z};enum class C{z};enum class D{z};enum class E{z};enum class F{z};enum class G{z};
+int operator==(const A&,const A&){return 2;}int operator==(B,const B&){return 3;}int operator==(C&&,C){return 4;}int operator==(const D,D){return 5;}
+struct S{operator E()const{return E{};}};int operator==(E,E){return 6;}int operator<(F,F){return 7;}int operator<=>(G,G){return 8;}
+template<class T>int t(){if constexpr(requires{T{}==T{};})return T{}==T{};else return 0;}
+template<class T>int u(){T a{},b{};if constexpr(requires{a==b;})return a==b;else return 0;}
+template<class T>int v(){T a{},b{};if constexpr(requires{a!=b;})return 1+(a!=b);else return 0;}
+template<class T>int w(){T a{},b{};if constexpr(requires{a<b;})return 1+(a<b);else return 0;}
+int run() {
+    
+    const int got[] = {t<A>(),t<B>(),t<C>(),t<D>(),t<E>(), u<A>(),u<B>(),u<C>(),u<D>(),u<E>(), v<A>(),v<B>(),v<C>(),v<D>(), w<A>(),w<F>(),w<G>(), S{}==E{},S{}==S{}};
+    const int want[] = {0, 0, 0, 5, 6, 0, 0, 1, 5, 6, 1, 1, 1, 0, 1, 8, 1, 6, 6};
+    for (int i = 0; i < 19; ++i) if (got[i] != want[i]) return i + 1;
+    return sizeof(got) != sizeof(want); }

@@ -197,7 +197,7 @@ shim (`clang-cl.exe --jcc-frontend <the same arguments>`):
    for it; the rest read the file.
 3. Our frontend, in that process: preprocessor, parser, semantic analysis, the LLVM module.
 4. LLVM, unless `backend` in `jcc.cfg` has [our own backend](self-host.md#the-switch) make the object in the same process, as
-   the package's does in every configuration: the real `clang.exe` beside clang-cl makes the object from the module with
+   the package's does for Development and Debug builds: the real `clang.exe` beside clang-cl makes the object from the module with
    `full_build.py`'s `BACKEND_FLAGS` (`-O2`, the build's `/Ox`), where `/Fo` says, and the
    instruction sets the compile asks for: its `-m` flags (UBT's `-mwaitpkg`, without which
    `_tpause` is not selected) and `/arch`, as the processor clang-cl takes it for.

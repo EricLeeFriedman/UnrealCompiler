@@ -1,0 +1,21 @@
+// "S&& r = move(s);" outside functions is bound before the program starts, as "S& r = pick(s);" is.
+int called = 0;
+constexpr void T() { if (!__builtin_is_constant_evaluated()) ++called; }
+struct S { int v; constexpr S(int x) : v(x) {} S(const S& o) : v(o.v) {} };
+struct B { int b; }; struct D : B { int d; };
+struct C { int a; S s; D d;
+  constexpr S& s1() { T(); return s; } constexpr S&& s2() { T(); return static_cast<S&&>(s); } constexpr S&& s3() && { T(); return (S&&)s; }
+  constexpr B& b1() { T(); return d; } constexpr B& b2() { T(); return static_cast<B&>(d); } constexpr B&& b3() { T(); return static_cast<B&&>(d); }
+  constexpr D& d1() { T(); return static_cast<D&>(d); } };
+template <class X> constexpr X&& mv(X& x) { T(); return static_cast<X&&>(x); }
+template <class X> constexpr X mk(X x) { T(); return x; }
+extern C c; extern int n;
+struct Early { int read; Early(); };
+Early early;
+S& x1 = c.s1(); S&& x2 = c.s2(); S&& x3 = static_cast<C&&>(c).s3();
+B& y1 = c.b1(); B& y2 = c.b2(); B&& y3 = c.b3(); D& y4 = c.d1();
+int&& a = mv(n); const int&& b = mv(n); const S&& e = mv(c.s);
+C c{4, 5, {{6}, 7}}; int n = 3;
+Early::Early() : read(x1.v + x2.v * 2 + x3.v * 3 + y1.b * 4 + y2.b * 5 + y3.b * 6 + y4.d * 7 + a * 8 + b * 9 + e.v * 10) {}
+long&& of_other_type = mv(n); int&& of_a_value = mk(7);
+int run() { a = 10; return (early.read + n + b) * 1000 + of_other_type * 100 + of_a_value * 10 + called; }

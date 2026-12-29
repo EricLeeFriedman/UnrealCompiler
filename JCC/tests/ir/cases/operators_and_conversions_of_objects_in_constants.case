@@ -1,0 +1,96 @@
+// Objects of classes that convert, used in constants: a friend operator is called and not the conversion function beside it, a
+// parameter of a constructor is what the function gives, and what the pointer an object converts to points at may be written.
+struct Both {
+    int v;
+    constexpr operator int() const { return v; }
+    friend constexpr int operator+(const Both& a, const Both& b) { return a.v * 100 + b.v; }
+    constexpr int operator!() const { return v + 40; }
+};
+struct Kinds {
+    int v;
+    constexpr explicit operator long long() const { return v * 9ll; }
+    constexpr operator bool() { return v > 1; }
+    constexpr Kinds operator+(const Kinds& other) const { return other; }
+};
+struct Into {
+    int* p;
+    constexpr operator int*() const { return p + 1; }
+};
+struct Reads {
+    const int* p;
+    constexpr operator const int*() const { return p + 1; }
+    constexpr operator double() const& { return 2.5; }
+};
+struct Made {
+    int k;
+    constexpr Made(int q) : k(q + 100) {}
+    constexpr Made(double q) : k(static_cast<int>(q * 2) + 200) {}
+};
+struct Pair {
+    int a;
+    int b;
+    constexpr Pair(Both x, int y) : a(x.v), b(y) {}
+};
+struct Explicit {
+    int v;
+    constexpr explicit operator int() const { return v + 6; }
+};
+
+constexpr void increase(int& r, int by) { r += by; }
+
+constexpr int sums() {
+    Both a{1}, b{2};
+    return a + b;
+}
+constexpr int nots() {
+    Both a{1};
+    return !a;
+}
+constexpr int plus() {
+    Kinds k[2] = {{1}, {4}};
+    return +k[0] * 10 + +k[1];
+}
+constexpr int made() {
+    Both a{7};
+    Made m(a);
+    Pair p(a, a);
+    return m.k * 100 + p.a * 10 + p.b;
+}
+constexpr int written() {
+    int n[4] = {1, 2, 3, 4};
+    Into i{n};
+    *i = 7;
+    increase(*i, 3);
+    ++*i;
+    i[1] = 5;
+    increase(i[1], (*i)--);
+    int& last = i[2];
+    last += 20;
+    return n[0] * 100000 + n[1] * 1000 + n[2] * 100 + n[3];
+}
+constexpr int given[4] = {1, 2, 3, 4};
+constexpr Reads reads() { return {given}; }
+constexpr int read(bool first) {
+    Reads a{given}, b{given + 1};
+    return (first ? a : b)[1] * 10 + (reads())[1];
+}
+constexpr int referred() {
+    Explicit e{3};
+    const int& r{e};
+    return r;
+}
+
+template <int N>
+struct Is {
+    static constexpr int value = N;
+};
+
+extern "C" int printf(const char*, ...);
+
+int run() {
+    printf("%d %d %d %d\n", Is<sums()>::value, Is<nots()>::value, Is<plus()>::value, Is<made()>::value);
+    printf("%d %d %d %d\n", Is<written()>::value, Is<read(true)>::value, Is<read(false)>::value, Is<referred()>::value);
+    printf("%d %d %d %d %d\n", sums() == Is<sums()>::value, plus() == Is<plus()>::value, made() == Is<made()>::value, written() == Is<written()>::value,
+           referred() == Is<referred()>::value);
+    return 0;
+}

@@ -1,0 +1,56 @@
+void f(){}
+struct S{};int a[2];int m[2][2];enum class E{q};enum U{u};
+#define T(n,...) template<class X>constexpr bool n=requires(X&&x){__VA_ARGS__;};
+T(t0,x+=1)
+T(t1,x=x)
+T(t2,x-=x)
+T(t3,x|=1)
+T(t4,x&1)
+T(t5,x%2)
+T(t6,x-1)
+T(t7,x-x)
+T(t8,x<<1)
+T(t9,x*2)
+T(u0,x<x)
+T(u1,x==0)
+T(u2,x&&x)
+T(u3,x?1:2)
+T(u4,x[0])
+T(u5,x->a)
+T(u6,x())
+T(u7,&x)
+T(u8,x==nullptr)
+T(u9,(bool)x)
+T(v0,static_cast<int>(x))
+T(v1,(int)x)
+T(v2,x<=>x)
+T(v3,x+=x)
+T(v4,x<0)
+T(v5,1-x)
+T(v6,1+x)
+T(v7,!x)
+T(v8,x,1)
+T(v9,x<<=1)
+template<class X>
+constexpr unsigned all = unsigned(t0<X>) << 0 | unsigned(t1<X>) << 1 | unsigned(t2<X>) << 2 | unsigned(t3<X>) << 3 | unsigned(t4<X>) << 4 | unsigned(t5<X>) << 5 | unsigned(t6<X>) << 6 | unsigned(t7<X>) << 7 | unsigned(t8<X>) << 8 | unsigned(t9<X>) << 9 | unsigned(u0<X>) << 10 | unsigned(u1<X>) << 11 | unsigned(u2<X>) << 12 | unsigned(u3<X>) << 13 | unsigned(u4<X>) << 14 | unsigned(u5<X>) << 15 | unsigned(u6<X>) << 16 | unsigned(u7<X>) << 17 | unsigned(u8<X>) << 18 | unsigned(u9<X>) << 19 | unsigned(v0<X>) << 20 | unsigned(v1<X>) << 21 | unsigned(v2<X>) << 22 | unsigned(v3<X>) << 23 | unsigned(v4<X>) << 24 | unsigned(v5<X>) << 25 | unsigned(v6<X>) << 26 | unsigned(v7<X>) << 27 | unsigned(v8<X>) << 28 | unsigned(v9<X>) << 29;
+int run(){int i=0;double d=0;bool b=false;int*p=a;void*v=0;S s;E e{};U w{};const int c=1;int S::*mp=0;void(*fp)()=0;decltype(nullptr) np{};void(S::*mf)()=0;
+    const unsigned got[]={all<decltype((f))>,
+        all<decltype((a))>,
+        all<decltype((m))>,
+        all<decltype((i))>,
+        all<decltype((d))>,
+        all<decltype((b))>,
+        all<decltype((p))>,
+        all<decltype((v))>,
+        all<decltype((s))>,
+        all<decltype((e))>,
+        all<decltype((w))>,
+        all<decltype((c))>,
+        all<decltype((mp))>,
+        all<decltype((fp))>,
+        all<decltype((np))>,
+        all<decltype((mf))>,
+        all<decltype(("x"))>};
+    const unsigned want[]={0x180f3c00u,0x1c0e7cc0u,0x1c0e7cc0u,0x3fba3fffu,0x1fba3ec7u,0x3fba3fffu,0x1c0e7cc3u,0x180e3c02u,0x10020002u,0x103a0402u,0x1f3a3ff2u,0x1f3a3ff0u,0x180e3802u,0x180f3c02u,0x180e3802u,0x180e3802u,0x1c0e7cc0u};
+    for (int i = 0; i < 17; ++i) if (got[i] != want[i]) return i + 1;
+    return 0;}

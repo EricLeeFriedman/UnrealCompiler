@@ -6,7 +6,7 @@ L0:
   %m0 = alloca [1 x i8], align 1
   %v36 = alloca [1 x i8], align 1
   %t0 = load i8, ptr %m0, align 1
-  %t1 = call i32 @"?xs@?$S@H@@SAHU1@@Z"(i8 %t0)
+  %t1 = call i32 @"?xs@?$S@H@@SAH_VU1@@Z"(i8 %t0)
   %t2 = call i32 @"?st@?$S@H@@SAHXZ"()
   %t3 = add nsw i32 %t1, %t2
   %t4 = call i32 @"?ix@?$S@H@@QEAAHXZ"(ptr %v36)
@@ -15,20 +15,20 @@ L0:
   %t7 = call i32 @"?xi@?$S@H@@QEAAHXZ"(ptr %v36)
   %t8 = mul nsw i32 %t7, 1000
   %t9 = add nsw i32 %t6, %t8
-  %t10 = call i32 @"?xi_ref@?$S@H@@SAH$$QEAU1@@Z"(ptr %v36)
+  %t10 = call i32 @"?xi_ref@?$S@H@@SAH_V$$QEAU1@@Z"(ptr %v36)
   %t11 = mul nsw i32 %t10, 10000
   %t12 = add nsw i32 %t9, %t11
   ret i32 %t12
 }
 
-define linkonce_odr dso_local i32 @"?xs@?$S@H@@SAHU1@@Z"(i8 %a0) comdat {
+define linkonce_odr dso_local i32 @"?xs@?$S@H@@SAH_VU1@@Z"(i8 %a0) comdat {
 L0:
   %v17 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v17, align 1
   ret i32 10
 }
 
-$"?xs@?$S@H@@SAHU1@@Z" = comdat any
+$"?xs@?$S@H@@SAH_VU1@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"?st@?$S@H@@SAHXZ"() comdat {
 L0:
@@ -55,12 +55,12 @@ L0:
 
 $"?xi@?$S@H@@QEAAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"?xi_ref@?$S@H@@SAH$$QEAU1@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"?xi_ref@?$S@H@@SAH_V$$QEAU1@@Z"(ptr %a0) comdat {
 L0:
   %v32 = alloca ptr, align 8
   store ptr %a0, ptr %v32, align 8
   ret i32 10
 }
 
-$"?xi_ref@?$S@H@@SAH$$QEAU1@@Z" = comdat any
+$"?xi_ref@?$S@H@@SAH_V$$QEAU1@@Z" = comdat any
 

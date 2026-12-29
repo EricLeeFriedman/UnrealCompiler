@@ -552,6 +552,11 @@ bool constant_object_image(Sema* s, const Value& object, u8* out, u64 size, Aren
 // A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's
 // address (or an element's or a member's in it): that address, in *out. False if it is not one.
 bool constant_pointer_address(Sema* s, const Value& v, QualType to, ConstString* out);
+// In what a kArgSubobject was written as, a node | its instance << 32: the node gives the place's address, "arr + 1", and does not name the
+// place, "arr[1]".
+constexpr u64 kWrittenAddress = u64{1} << 31;
+// What the element or the member that kArgSubobject `arg` is holds, as a template's argument is read (eval_arg_node).
+bool value_of_place(Sema* s, const TArg& arg, Value* out, Why* why);
 // The address of a variable, or of a part of it, that the constant expression `node` read in `env`, a pointer of type `to`, gives.
 bool constant_address_given(Sema* s, u32 node, Env env, QualType to, ConstString* out);
 // Pointer `v`, the value of the constant expression `node`, moved to the part of its object that the expression's type names where `to` is

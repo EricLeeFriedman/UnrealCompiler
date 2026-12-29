@@ -205,6 +205,10 @@ static bool opaque_variable_block(const Sema* s, u32 object);
 static bool variable_block(const Sema* s, u32 object);
 u32 persist_variable_block(Sema* s, u32 decl, QualType type, const Value* slots, u32 length, u32 inst);
 static bool address_in_variable(Eval* e, u32 node, Value* out, u32 depth);
+static bool object_at(Eval* e, Value at, QualType element, u64 stride, Value* out);
+static bool row_at(Eval* e, const Value& at, u64 stride, Value* out);
+Value* block_slots(Eval* e, u32 object, u64* length);
+u32 slot_count(Sema* s, QualType t, u32 depth);
 static bool addressable_array_var(Sema* s, u32 decl, u32 inst);
 static bool addressable_in_instance(const Eval* e, u32 decl, u32 inst);
 static void note_read(Eval* e, u32 node);
@@ -2494,14 +2498,13 @@ static bool address_of_arg(Eval* e, const TArg& arg, bool in_variable, Value* ou
     if (arg.reserved == kArgSubobject) {
         // (From what was written, which is the place for "&arr[1]" and "&om.x", or the address, "arr + 1".)
         const u64 written = s->targs.data[static_cast<u32>(arg.value) + 2].value;
-        const u32 node = static_cast<u32>(written);
-        const NodeKind kind = s->p->nodes.data[node].kind;
-        const Tok op = static_cast<Tok>(s->p->nodes.data[node].op);
-        const bool address = kind == NodeKind::Binary || kind == NodeKind::Call || kind == NodeKind::Conditional || kind == NodeKind::NamedCast ||
-                             kind == NodeKind::CStyleCast || (kind == NodeKind::Unary && op != Tok::Star);
+        const u32 node = static_cast<u32>(written & ~kWrittenAddress);
+        const bool address = (written & kWrittenAddress) != 0;
         const Env outer = e->env;
-        e->env = Env{static_cast<u32>(written >> 32), 0};
+        // (As if written where the variable is: typing it needs a place.)
+        e->env = Env{static_cast<u32>(written >> 32), static_cast<u32>(s->targs.data[static_cast<u32>(arg.value)].value)};
         bool read = false;
+        if (!address) e->addressed = node;
         if (in_variable) {
             read = address ? address_in_variable(e, node, out, depth + 1)
                            : variable_address(e, node, out) || opaque_place_address(e, node, false, out, depth);
@@ -2541,6 +2544,37 @@ static bool address_of_arg(Eval* e, const TArg& arg, bool in_variable, Value* ou
     }
     v.type = canonical(s, arg.type) & ~kQualMask;
     *out = v;
+    return true;
+}
+
+// What the element or member that `arg` refers to holds: as it was written, or through its address where that was, "arr + 1".
+static bool read_place(Eval* e, const TArg& arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const TArg head = s->targs.data[static_cast<u32>(arg.value)];
+    const u64 written = s->targs.data[static_cast<u32>(arg.value) + 2].value;
+    const u32 node = static_cast<u32>(written & ~kWrittenAddress);
+    const Env outer = e->env;
+    e->env = Env{static_cast<u32>(written >> 32), static_cast<u32>(head.value)};
+    Value at = {};
+    const bool read = eval(e, node, &at, depth + 1);
+    e->env = outer;
+    if (!read) return false;
+    if (!(written & kWrittenAddress)) {
+        *out = at;
+        return true;
+    }
+    if (at.object == 0 || is_record_value(s, at) || opaque_variable_block(s, at.object)) return fail(e, Why::Constant);
+    const TypeKind kind = canonical_type(s, head.type).kind;
+    const QualType type = canonical(s, head.type) & ~kQualMask;
+    if (kind == TypeKind::Record || kind == TypeKind::Array) {
+        const u32 stride = slot_count(s, type, 0);
+        return stride != 0 &&
+               ((kind == TypeKind::Array ? row_at(e, at, stride, out) : object_at(e, at, type, stride, out)) || fail(e, Why::Constant));
+    }
+    u64 length = 0;
+    const Value* slots = block_slots(e, at.object, &length);
+    if (slots == nullptr || at.bits >= length || slots[at.bits].width == kWidthUnknown) return fail(e, Why::Constant);
+    *out = slots[at.bits];
     return true;
 }
 
@@ -2612,12 +2646,7 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                 if (arg.reserved == kArgSubobject) {
                     // An element or a member it refers to: as it was written.
                     if (canonical_type(s, arg.type).kind == TypeKind::Pointer) return address_of_arg(e, arg, false, out, depth);
-                    const u64 written = s->targs.data[static_cast<u32>(arg.value) + 2].value;
-                    const Env outer = e->env;
-                    e->env = Env{static_cast<u32>(written >> 32), 0};
-                    const bool read = eval(e, static_cast<u32>(written), out, depth + 1);
-                    e->env = outer;
-                    return read;
+                    return read_place(e, arg, out, depth);
                 }
                 if (arg.reserved == kArgVariable) {
                     // A variable it refers to: that variable.
@@ -17080,6 +17109,7 @@ static bool eval_through_pointer(Eval* e, u32 node, Value* out, u32 depth) {
     if (n.first == 0 ||
         !(n.kind == NodeKind::Subscript || n.kind == NodeKind::Member || (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star)))
         return false;
+    if (e->why != Why::Constant && e->why != Why::Call && e->why != Why::None) return false;
     u32 pointer = n.first;
     while (s->p->nodes.data[pointer].kind == NodeKind::Paren && s->p->nodes.data[pointer].first != 0) pointer = s->p->nodes.data[pointer].first;
     const NodeKind kind = s->p->nodes.data[pointer].kind;
@@ -17094,16 +17124,13 @@ static bool eval_through_pointer(Eval* e, u32 node, Value* out, u32 depth) {
     there.why = Why::None;
     const bool ok = eval_node(&there, node, out, depth) && keep_result(&there, out, ~0u);
     temp_end(temp);
+    if (ok) e->why = Why::None;
     return ok;
 }
 
 bool eval(Eval* e, u32 node, Value* out, u32 depth) {
     if (e->cells == nullptr) {
-        const Why before = e->why;
-        if (eval_node(e, node, out, depth)) return true;
-        if ((e->why != Why::Constant && e->why != Why::Call && e->why != Why::None) || !eval_through_pointer(e, node, out, depth)) return false;
-        e->why = before;
-        return true;
+        return eval_node(e, node, out, depth) || eval_through_pointer(e, node, out, depth);
     }
     Cells* cells = e->cells;
     const u32 living = cells->living_count;
@@ -18815,6 +18842,15 @@ bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
         }
     }
     if (eval_beside_variables(s, node, env, e.why, out)) return true;
+    *why = e.why == Why::None ? Why::Constant : e.why;
+    return false;
+}
+
+bool value_of_place(Sema* s, const TArg& arg, Value* out, Why* why) {
+    const u64 written = s->targs.data[static_cast<u32>(arg.value) + 2].value;
+    if (!(written & kWrittenAddress)) return eval_arg_node(s, static_cast<u32>(written), Env{static_cast<u32>(written >> 32), 0}, out, why);
+    Eval e = {s, Env{}, Why::None, nullptr, 0};
+    if (read_place(&e, arg, out, 0) && (is_floating(s, *out) || !own_kind(s, *out))) return true;
     *why = e.why == Why::None ? Why::Constant : e.why;
     return false;
 }

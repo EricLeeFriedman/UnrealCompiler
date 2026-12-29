@@ -117,6 +117,12 @@ struct Cells {
     bool for_image;    // for the bytes of an object in the function being generated, whose static variables have addresses (own_static)
     bool any_variable;  // with for_image: for a number, whose evaluation may refer to any variable of the function it is in, a parameter too
     bool out_of_union; // a member was named that its union did not have: what pointers and references read is looked at (in_use)
+    // The member last named that its union did not have, "&u.i": the object, the slot that says which member the union has and the
+    // member named. (One made through that pointer becomes that member, where the address alone could mean several.)
+    u32 named_object;
+    u32 named_told[4];
+    u32 named_member[4];
+    u32 named_count;
     bool misused;      // "new" or "delete" was used as no constant evaluation may (misuses_heap)
     Living* living;    // room for kMostLiving, in the order they were begun
     u32 living_count;
@@ -4395,6 +4401,13 @@ static bool in_use(Eval* e, u32 object, u64 at, QualType wanted, bool make) {
                 if (offset < slot_count(s, type, 0) && object_begins_at(s, type, offset, wanted, 0)) member = k;
                 if (!make) break;
             }
+            // ("std::construct_at(&u.i)" while the union has "p", whose first member is an int too: the one that was named.)
+            for (u32 i = 0; make && e->cells->named_object == object && i < e->cells->named_count; ++i) {
+                const u32 k = e->cells->named_member[i];
+                if (e->cells->named_told[i] != first + shared || k >= layout.field_count) continue;
+                const QualType type = member_type(s, &layout, s->field_decls.data[layout.first_field + k]);
+                if (offset < slot_count(s, type, 0) && object_begins_at(s, type, offset, wanted, 0)) member = k;
+            }
             if (member == layout.field_count) return false;
             if (member != now) {
                 if (is_persistent_slot(s, told)) return false;
@@ -4794,6 +4807,14 @@ bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 de
         const TypeKind kind = e->cells != nullptr ? canonical_type(s, *type).kind : TypeKind::None;
         if (e->cells == nullptr || (e->member_use != kUseNamed && kind != TypeKind::Record && kind != TypeKind::Array)) return fail(e, Why::Constant);
         e->cells->out_of_union = true;
+        e->cells->named_object = holder.object;
+        e->cells->named_count = unions.count;
+        for (u32 i = 0; i < unions.count; ++i) {
+            e->cells->named_told[i] = static_cast<u32>(holder.bits) + unions.told_at[i];
+            e->cells->named_member[i] = unions.member[i];
+        }
+    } else if (unions.count != 0 && e->cells != nullptr) {
+        e->cells->named_count = 0;  // (a member its union has was named since)
     }
     *object = holder.object;
     *at = static_cast<u32>(holder.bits) + offset;
@@ -5625,6 +5646,16 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
     e->member_use = op == Tok::Equal && n.kind == NodeKind::Assign ? kUseAssigned : kUseRead;
     Value* place = place_of(e, n.first, depth + 1);
     e->member_use = use;
+    // ("g = 1;", "++g;" of a variable of a namespace: nothing a constant expression does.)
+    if (place == nullptr || is_persistent_slot(s, place)) {
+        const Node& target = s->p->nodes.data[n.first];
+        const Decl* const d = target.kind == NodeKind::Name && target.ref != 0 ? &s->p->decls.data[target.ref] : nullptr;
+        if (e->calls != 0 && d != nullptr && d->kind == DeclKind::Var && s->p->scopes.data[d->scope].kind == ScopeKind::Namespace && never_readable(s, target.ref, 0, false, 0)) {
+            e->never = kNeverConstant;
+            e->why = Why::Constant;  // (an answer: see call_failed)
+            return false;
+        }
+    }
     if (place == nullptr) return false;
     if (place->width == 0 && place->object == 0 && place->type == 0 && (op != Tok::Equal || n.kind != NodeKind::Assign)) {
         Value zero = *place;
@@ -8734,8 +8765,9 @@ static bool end_objects(Eval* e, u32 from, bool temporaries, u32 depth) {
         if (entry.state == kLivingGone || entry.state == kLivingResult || (temporaries && entry.state != kLivingTemporary)) continue;
         cells->living[i].state = kLivingGone;
         if (!cells->pointers) {
+            // (No pointer or reference exists, so what it writes is its own object's, which ends: nothing could see it.
+            // Not "missed": the objects made from here on still have their ends followed.)
             if (entry.run) return fail(e, Why::Constant);
-            cells->missed = true;
             continue;
         }
         Value object = make_value(entry.bits, 64, true);
@@ -18665,6 +18697,21 @@ static bool holds_no_constants(Sema* s, u32 variable, Env env) {
     return !declared_constant(s, variable);
 }
 
+// Whether all that the body of function `fn` does is give a member of its object, "int get() const { return v; }".
+static bool gives_a_member(const Parser* p, u32 fn) {
+    u32 at = p->decls.data[fn].init;
+    for (u32 steps = 0; at != 0 && steps < 4; ++steps) {
+        const Node& n = p->nodes.data[at];
+        if (n.kind == NodeKind::Return) {
+            const Node& given = p->nodes.data[n.first];
+            return n.first != 0 && given.kind == NodeKind::Name && given.ref != 0 && p->decls.data[given.ref].kind == DeclKind::Field;
+        }
+        if ((n.kind != NodeKind::Body && n.kind != NodeKind::Compound) || n.first == 0 || p->nodes.data[n.first].next != 0) return false;
+        at = n.first;
+    }
+    return false;
+}
+
 bool reads_runtime_object(Sema* s, u32 node, Env env, u32 depth) {
     const Parser* p = s->p;
     if (node == 0 || depth > 32 || p->lang_c) return false;
@@ -18675,6 +18722,15 @@ bool reads_runtime_object(Sema* s, u32 node, Env env, u32 depth) {
         return kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer;
     };
     if (n.kind == NodeKind::Paren || ((n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) && n.first == n.last)) return reads_runtime_object(s, n.first, env, depth + 1);
+    // ("s.get()" of an object that is not constant, where "get" gives a member of it.)
+    if (n.kind == NodeKind::Call && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Member && static_cast<Tok>(p->nodes.data[n.first].op) == Tok::Period) {
+        const u32 object = p->nodes.data[n.first].first;
+        const u32 variable = object != 0 ? variable_around(s, object, env, 0) : 0;
+        u32 fn = 0;
+        u32 inst = 0;
+        return variable != 0 && holds_no_constants(s, variable, env) && number(node) && operator_function(s, node, env, &fn, &inst, nullptr) && inst == 0 && fn != 0 &&
+               p->decls.data[fn].kind == DeclKind::Function && gives_a_member(p, fn);
+    }
     if (n.kind == NodeKind::Member || n.kind == NodeKind::Subscript) {
         const u32 variable = variable_around(s, node, env, 0);
         return variable != 0 && holds_no_constants(s, variable, env) && number(node);

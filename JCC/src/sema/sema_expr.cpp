@@ -31262,6 +31262,11 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
         // "T x(f())" and "T x{f()}" with a value of the class: the object is that value.
         if ((n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList || n.kind == NodeKind::MemInit) && argc == 1 && args[0].category == kPrvalue &&
             (canonical(s, args[0].type) & ~kQualMask) == self) {
+            // (Unless a constructor from a std::initializer_list takes the braces, "Q{Q()}": that one is called, CWG 2137.)
+            if (braces) {
+                OverloadResult listed = constructor_of_args(t, type, init, args, argc, copy_init, braces, depth);
+                if (listed.kind == Overload::Chosen && listed.list_element != 0) return listed;
+            }
             // "T x(T(a))": what makes that value makes the object. (With braces clang's tree
             // keeps the list, and no constructor shows.)
             if (n.kind != NodeKind::InitList && p->nodes.data[first_arg].kind == NodeKind::Construct) {

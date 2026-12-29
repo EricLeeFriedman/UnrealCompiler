@@ -22874,7 +22874,11 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
                 while (p->nodes.data[item].kind == NodeKind::Paren && p->nodes.data[item].first != 0) item = p->nodes.data[item].first;
                 const bool same = canonical(s, only.type & ~kQualMask) == canonical(s, type & ~kQualMask);
                 // ("T x = T{T()}": the one the item makes, by T's constructor.)
-                if (same ? only.category == kPrvalue && p->nodes.data[item].kind == NodeKind::Construct : layout->vbase_count != 0) {
+                // (Unless a constructor from a std::initializer_list takes the braces, CWG 2137.)
+                const OverloadResult listed = same && only.category == kPrvalue ? body_constructor(&e->typer, type, node, true) : OverloadResult{};
+                if (listed.kind == Overload::Chosen && listed.list_element != 0) {
+                    construct_into(e, type, node, true, to);
+                } else if (same ? only.category == kPrvalue && p->nodes.data[item].kind == NodeKind::Construct : layout->vbase_count != 0) {
                     construct_into(e, type, item, false, to);
                 } else {
                     e->direct_value = direct || n.kind == NodeKind::ParenInit;
@@ -23674,10 +23678,13 @@ static Val statement_expr(Emit* e, u32 node) {
         // expression. Either is a temporary of the expression the statement expression is in.)
         const RecordLayout* layout = plain_layout(s, typed.type);
         Val made = expr(e, last);
+        // (A prvalue's temporary, "({ a + b; })", is the value itself: no copy of it is made, as none is of any prvalue.)
+        const bool own_temporary = e->why == nullptr && made.text.len != 0 && body_expr(&e->typer, last).category == kPrvalue && needs_destruction(s, typed.type, 0) &&
+                                   e->temp_count > e->temp_floor && e->stacks.temp_flag[e->temp_count - 1].len == 0 && str_eq(e->stacks.temp_at[e->temp_count - 1], made.text);
         if (e->why != nullptr) {
         } else if (layout == nullptr) {
             fail(e, "a statement expression whose value is an object of this type");
-        } else if (made.is_lvalue) {
+        } else if (made.is_lvalue && !own_temporary) {
             result = {};
             result.text = temp_slot(e, layout->size, layout->align);
             result.type = typed.type;

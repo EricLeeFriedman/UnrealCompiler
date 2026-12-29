@@ -933,6 +933,9 @@ OTHER_ABI = {
 
 # clang's tests that are not counted as valid programs for another reason, each with it. (Their expected errors still are looked at.)
 NOT_COUNTED = {
+    "Layout/no-unique-address.cpp": "a Linux target's sizes: [[no_unique_address]] is ignored for Windows, where clang says its static_asserts are false too",
+    "CodeGenCXX/sanitize-dtor-zero-size-field.cpp": "sizes of a Linux target with [[no_unique_address]]: clang says its static_asserts are false for Windows too",
+    "Preprocessor/cxx_true.cpp": "a file for the preprocessor alone (-E): what it leaves is no C++, which clang says too",
     "Parser/if-scope-c90.c": "needs -std=c90, a mode clang-cl does not have",
     # "__assume(a != 0)" with no semicolon under _MSC_VER: clang-cl says "expected ';' after expression".
     "CodeGen/builtin-assume.c": "clang-cl rejects it",

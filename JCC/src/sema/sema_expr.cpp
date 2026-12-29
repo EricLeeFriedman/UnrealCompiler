@@ -13857,6 +13857,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
     }
     bool written_dependent = false;  // a template argument written names a parameter still unbound here
+    u32 from = t->function;
     auto resolve_now = [&]() -> OverloadResult {
         OverloadResult got = {};
         const u32 called = found != 0 ? p->decls.data[found].name : by_arguments;
@@ -13880,7 +13881,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 s->lookup_no_adl = with_adl && callee.kind == NodeKind::Paren;
                 s->contrived_object = qualified_member;
                 s->lookup_name_tok = target->kind == NodeKind::Name && target->extra != 0 && target->extra != target->tok ? target->tok : 0;
-                got = resolve_call(s, t->function, found, called, inst, object_or_null, args, argc, with_adl, written.data, written.count);
+                got = resolve_call(s, from, found, called, inst, object_or_null, args, argc, with_adl, written.data, written.count);
                 s->lookup_name_tok = 0;
             }
             temp_end(temp);
@@ -13929,6 +13930,31 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 object_or_null = &object;
                 if (t->this_known) object = lvalue((t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0)) | object_quals);
                 r = resolve_now();
+            }
+            // ("Cast<T>(x)" in a class that has a member function Cast, but no template: what is found is none that takes template arguments,
+            // and the arguments' namespaces are looked in as if nothing was, [temp.names]/2, as clang has it.)
+            if (r.kind == Overload::None && !with_adl && written_less != 0 && callee.kind == NodeKind::Name && target->kind == NodeKind::Name &&
+                (target->extra == 0 || target->extra == target->tok) && found != 0 &&
+                p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && !template_among(s, found, inst, target->tok)) {
+                const u32 member = found;
+                const u32 member_inst = inst;
+                const Expr* const member_of = object_or_null;
+                const OverloadResult of_member = r;
+                by_arguments = p->decls.data[found].name;
+                from = 0;
+                found = 0;
+                inst = 0;
+                object_or_null = nullptr;
+                with_adl = true;
+                r = resolve_now();
+                if (r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate)) {
+                    r = of_member;
+                    from = t->function;
+                    found = member;
+                    inst = member_inst;
+                    object_or_null = member_of;
+                    with_adl = false;
+                }
             }
         }
     } else {
@@ -14636,6 +14662,18 @@ void note_operator(Typer* t, u32 fn, u32 inst, u8 why, bool reversed = false) {
     if (t->op_key == 0) return;
     t->s->callees.put(t->op_key, fn != 0 ? (u64{inst} << 32) | fn : (u64{0xFFFFFFFFu} << 32) | why);
     if (fn != 0 && reversed) t->s->callees.put(reversed_key(t->op_key), 1);  // (kept beside it, under a key of its own)
+}
+
+// Whether `type` is a class, and not one of std's three comparison categories.
+static bool other_class_than_ordering(Sema* s, QualType type) {
+    if (canonical_type(s, type).kind != TypeKind::Record) return false;
+    const QualType got = canonical(s, type) & ~kQualMask;
+    const Str names[3] = {str_lit("strong_ordering"), str_lit("weak_ordering"), str_lit("partial_ordering")};
+    for (const Str name : names) {
+        const QualType category = std_ordering(s, name);
+        if (category != 0 && (canonical(s, category) & ~kQualMask) == got) return false;
+    }
+    return true;
 }
 
 // resolve_operator for the operator being typed, which finds what is declared before it.
@@ -15439,6 +15477,12 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             return unknown();
         }
         if (other.kind == Overload::Chosen && barred) t->invalid = invalid_before;
+        // "a < b" by an operator<=> of our own gives what "(a <=> b) < 0" does: for a class that is no comparison category, whatever
+        // the operator< of that class returns, which is not worked out here.
+        if (other.kind == Overload::Chosen && op != Tok::ExclaimEqual && op != Tok::EqualEqual && other.value.type != 0 && other_class_than_ordering(s, other.value.type)) {
+            note_operator(t, 0, 0, other.why);
+            return unknown();
+        }
         if (other.kind == Overload::Chosen) judge_result(t, other, operands, count);
         if (other.kind == Overload::Chosen && (op == Tok::ExclaimEqual || (op == Tok::EqualEqual && other.reversed))) report_rewritten_not_bool(t, other);
         // "a != b" by operator==, or "a == b" by the operator== of b: that function is called.
@@ -15513,15 +15557,6 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             // promotion: better than a function that takes none so ("8 * E" with an operator*
             // of a float and a class made from E).
             if (!any_class && possible == 1 && r.far) return builtin;
-            // Two of one enumeration compared: the built-in operator takes each as it is, so a template's function is no better, and
-            // what is no template is chosen before it, [over.match.best]/2.
-            if (!any_class && possible == 1 && count == 2 && (compares || op == Tok::Spaceship) && builtin.type != 0 &&
-                canonical_type(s, operands[0].type).kind == TypeKind::Enum &&
-                (canonical(s, operands[0].type) & ~kQualMask) == (canonical(s, operands[1].type) & ~kQualMask) &&
-                s->p->decls.data[s->p->decls.data[r.decl].parent].kind == DeclKind::FunctionTemplate) {
-                note_operator(t, 0, 0, kWhyNone);
-                return builtin;
-            }
             // "a != b" by an operator!= that needs a conversion for an operand, beside an
             // operator== that takes both exactly: that one, rewritten, is the better
             // (nlohmann::json's "j != 0" by its "template <class S> operator==(S) const" beside
@@ -15554,6 +15589,11 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                     note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
                     return prvalue(type_builtin(s, Builtin::Bool));
                 }
+            }
+            // (And a reversed "a <=> b" gives what "0 <=> (b <=> a)" does.)
+            if (r.reversed && op == Tok::Spaceship && r.value.type != 0 && other_class_than_ordering(s, r.value.type)) {
+                note_operator(t, 0, 0, r.why);
+                return unknown();
             }
             if (barred) t->invalid = invalid_before;
             judge_result(t, r, operands, count);
@@ -19155,6 +19195,12 @@ static void check_incomplete_object(Sema* s, u32 decl) {
     const Scope& home = p->scopes.data[d.scope];
     if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || (d.kind == DeclKind::Var && home.kind == ScopeKind::Class && !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_))) return;
     if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_))) return;
+    // ('extern "C" struct S x;': a linkage specification without braces is "extern".)
+    if (const DeclSyntax* x = d.kind == DeclKind::Var ? syntax_or_null(s, decl) : nullptr; x != nullptr) {
+        for (u32 tok = x->spec_first >= 2 ? x->spec_first - 2 : 0; tok <= x->spec_first; ++tok) {
+            if (kw_at(s, tok) == Kw::extern_ && tok_at(s, tok + 1).kind == Tok::StringLiteral) return;
+        }
+    }
     if (decl_is_dependent(s, decl)) return;
     // ("auto x = f();", "auto x(f());" and "auto x{f()};" of a function that returns nothing.)
     u32 value = d.init;
@@ -31551,6 +31597,11 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
         // "T x(f())" and "T x{f()}" with a value of the class: the object is that value.
         if ((n.kind == NodeKind::ParenInit || n.kind == NodeKind::InitList || n.kind == NodeKind::MemInit) && argc == 1 && args[0].category == kPrvalue &&
             (canonical(s, args[0].type) & ~kQualMask) == self) {
+            // (Unless a constructor from a std::initializer_list takes the braces, "Q{Q()}": that one is called, CWG 2137.)
+            if (braces) {
+                OverloadResult listed = constructor_of_args(t, type, init, args, argc, copy_init, braces, depth);
+                if (listed.kind == Overload::Chosen && listed.list_element != 0) return listed;
+            }
             // "T x(T(a))": what makes that value makes the object. (With braces clang's tree
             // keeps the list, and no constructor shows.)
             if (n.kind != NodeKind::InitList && p->nodes.data[first_arg].kind == NodeKind::Construct) {
@@ -39613,7 +39664,7 @@ static void check_names_declared(Sema* s) {
         if (text.len == 0 || text.data[0] == '_') continue;  // (the compiler's own names)
         if (kw_at(s, t - 2) == Kw::operator_ && tok_at(s, t - 1).kind == Tok::StringLiteral) continue;  // (a literal's suffix: "operator"" i")
         // ("using namespace std;" before any of it is declared: clang takes it, with a warning.)
-        if (str_eq(text, str_lit("std")) && kw_at(s, t - 1) == Kw::namespace_ && kw_at(s, t - 2) == Kw::using_) continue;
+        if (str_eq(text, str_lit("std")) && kw_at(s, t - 1) == Kw::namespace_ && kw_at(s, t - 2) == Kw::using_ && !tok_is(s, t + 1, Tok::ColonColon)) continue;
         const bool after_template = kw_at(s, t - 1) == Kw::template_;
         const u32 before = after_template ? t - 2 : t - 1;
         if (tok_is(s, before, Tok::Period) || tok_is(s, before, Tok::Arrow) || is_label(s, t) || kw_at(s, before) == Kw::goto_) continue;

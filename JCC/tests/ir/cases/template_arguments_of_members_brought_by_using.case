@@ -1,0 +1,31 @@
+// A static member of a base that a using-declaration brings into a class, given to a template: the base's own variable.
+struct Base {
+    struct Inner { int q; };
+    static int s;
+    static int a[2];
+    static Inner p;
+    static constexpr int c = 2;
+    static int f() { return 6; }
+    int m = 7;
+};
+int Base::s = 3;
+int Base::a[2] = {4, 5};
+Base::Inner Base::p = {8};
+struct Derived : Base { using Base::s; using Base::a; using Base::p; using Base::c; using Base::f; using Base::m; };
+template <class T> struct Of { static T s; };
+template <class T> T Of<T>::s = 9;
+template <class T> struct From : Of<T> { using Of<T>::s; };
+
+template <int* P> int pointed() { return *P; }
+template <int& R> int referred() { return R; }
+template <int (&R)[2]> int listed() { return R[1]; }
+template <Base::Inner& R> int object() { return R.q; }
+template <class T, int* P = &T::s> int by_default(int) { return *P; }
+template <class T> int by_default(...) { return 0; }
+template <class T, const int* P = &T::c, int (*F)() = T::f, int Base::*M = &T::m> int others(int) { return *P + F() * 10 + T{}.*M * 100; }
+template <class T> int others(...) { return 0; }
+
+int run() {
+    return pointed<&Derived::s>() + referred<Derived::s>() * 10 + listed<Derived::a>() * 100 + object<Derived::p>() * 1000 +
+           by_default<Derived>(0) * 10000 + by_default<From<int>>(0) * 100000 + pointed<Derived::a>() * 1000000 + others<Derived>(0) * 3;
+}

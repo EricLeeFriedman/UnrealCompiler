@@ -7097,7 +7097,9 @@ int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u3
     bool a_from_b = deducible_from(s, a, b, argc, false, a_inst, b_inst);
     bool b_from_a = deducible_from(s, b, a, argc, false, b_inst, a_inst);
     if (a_from_b != b_from_a) return b_from_a ? -1 : 1;
-    return 0;
+    if (!a_from_b) return 0;
+    const int order = type_reference_order(s, templated_type(s, a, a_inst), templated_type(s, b, b_inst), argc, false, 0, a, b);
+    return order == 2 ? 0 : order;
 }
 
 // The function type `f` as the one parameter of another function's type, a pointer to it, without a noexcept. Less its last parameter if
@@ -9918,6 +9920,18 @@ void packs_aside_end(Sema* s, const PacksAside& aside) {
 
 namespace {
 
+// resolve_name_node for the name of a class's member: the member itself where a using-declaration brings it from a base.
+bool resolve_static_member(Sema* s, u32 node, Env env, u32* decl, u32* inst) {
+    if (!resolve_name_node(s, node, env, decl, inst) || *decl == 0) return false;
+    if (s->p->decls.data[*decl].kind != DeclKind::UsingDecl) return true;
+    u32 found = 0;
+    u32 found_inst = 0;
+    if (used_base_member(s, *decl, *inst, &found, &found_inst) != Found::Yes) return false;
+    *decl = found;
+    *inst = found_inst;
+    return true;
+}
+
 // The variable of static storage that expression `node` names, "perm4", or whose address it
 // takes, "&x" (*address set): as a kArgVariable argument. False if it is neither. (A named
 // variable is taken so only where its type is an array or a class: a number named is its value.)
@@ -9934,7 +9948,7 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type) {
     if (decl == 0) {
         // "&C::flow" of a parameter C, where the class it is here has a static data member of that name.
         // ("C::flow" itself where a parameter that is a reference may take it.)
-        if ((!address && !any_type) || n.extra == 0 || n.extra == n.tok || !resolve_name_node(s, node, env, &decl, &inst) || decl == 0) return false;
+        if ((!address && !any_type) || n.extra == 0 || n.extra == n.tok || !resolve_static_member(s, node, env, &decl, &inst)) return false;
         if (p->decls.data[decl].kind != DeclKind::Var || p->scopes.data[p->decls.data[decl].scope].kind != ScopeKind::Class) return false;
     }
     const Decl& d = p->decls.data[decl];
@@ -9949,9 +9963,9 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type) {
                           variable_template_instance(s, template_key(s, n.ref), 0, written.data, written.count, &decl, &inst, &why);
         temp_end(temp);
         if (!made) return false;
-    } else if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && p->scopes.data[d.scope].kind == ScopeKind::Class) {
+    } else if ((d.kind == DeclKind::Var || d.kind == DeclKind::UsingDecl) && !(d.flags & kDeclLocal) && p->scopes.data[d.scope].kind == ScopeKind::Class) {
         // A static data member, "S::c" or "D<int>::c": in the instance of its class the name says.
-        if (!resolve_name_node(s, node, env, &decl, &inst)) return false;
+        if (!resolve_static_member(s, node, env, &decl, &inst) || p->decls.data[decl].kind != DeclKind::Var) return false;
     } else if (d.kind == DeclKind::Var && (d.flags & kDeclLocal) && !(d.flags & (kDeclTemplated | kDeclSpecialization)) && has_specifier(s, decl, Kw::static_) &&
                !has_specifier(s, decl, Kw::thread_local_)) {
         // A function's static local, "static constexpr Foo foo; X<foo> x;": in the instance of the
@@ -10166,7 +10180,6 @@ static bool address_of_no_object(Sema* s, u32 node, Env env) {
     return kind == DeclKind::Enumerator || kind == DeclKind::Typedef || kind == DeclKind::Class || kind == DeclKind::Enum;
 }
 
-// One argument written in tokens [first, end).
 // The expression whose address or function the one at `node` gives in more words: "static_cast<int*>(&v)" of an int v, "&*p" and
 // "true ? &v : nullptr". 0 where it is none of these.
 static u32 address_in_other_words(Sema* s, u32 node, Env env) {
@@ -10200,7 +10213,8 @@ static u32 address_in_other_words(Sema* s, u32 node, Env env) {
     return same ? second : 0;
 }
 
-// (`given`, unless 0: the expression itself, a parameter's default, which has no such tokens.)
+// One argument written in tokens [first, end). `given_node`, unless 0: the expression itself, a parameter's default, which has no such
+// tokens.
 bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why, u32 given_node) {
     const Parser* p = s->p;
     *out = {};
@@ -10464,8 +10478,6 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why, u32
     }
     return true;
 }
-
-namespace {}  // namespace
 
 // "I<const int&, n>" of "template <class T, T X>": a constant after a type that is a reference, whose argument at token `first` was
 // read as its value: the variable itself (convert_arg makes it its value for a parameter that is not a reference).

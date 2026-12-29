@@ -117,18 +117,16 @@ L0:
   %t37 = zext i1 %t36 to i32
   %t38 = mul nsw i32 %t37, 131072
   %t39 = add nsw i32 %t33, %t38
-  %t40 = call i32 @"??$k@W4A@y@@@y@@YAHXZ"()
-  %t41 = mul nsw i32 %t40, 262144
-  %t42 = add nsw i32 %t39, %t41
-  %t43 = call i32 @"??$k@W4B@y@@@y@@YAHXZ"()
-  %t44 = mul nsw i32 %t43, 4194304
-  %t45 = add nsw i32 %t42, %t44
+  %t40 = mul nsw i32 2, 262144
+  %t41 = add nsw i32 %t39, %t40
+  %t42 = mul nsw i32 2, 4194304
+  %t43 = add nsw i32 %t41, %t42
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 8, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 %m1, i8 0, i64 8, i1 false)
-  %t46 = call zeroext i1 @"??8S@y@@QEBA_NAEBU01@@Z"(ptr %m0, ptr %m1)
-  %t47 = zext i1 %t46 to i32
-  %t48 = add nsw i32 %t45, %t47
-  ret i32 %t48
+  %t44 = call zeroext i1 @"??8S@y@@QEBA_NAEBU01@@Z"(ptr %m0, ptr %m1)
+  %t45 = zext i1 %t44 to i32
+  %t46 = add nsw i32 %t43, %t45
+  ret i32 %t46
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -196,72 +194,6 @@ L0:
 }
 
 $"??$?NW4A@y@@H@y@@YAHW4A@0@H@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$k@W4A@y@@@y@@YAHXZ"() comdat {
-L0:
-  %v113 = alloca i32, align 4
-  %v114 = alloca i32, align 4
-  store i32 0, ptr %v113, align 4
-  store i32 0, ptr %v114, align 4
-  %t0 = load i32, ptr %v113, align 4
-  %t1 = load i32, ptr %v114, align 4
-  %t2 = icmp ne i32 %t0, %t1
-  %t3 = load i32, ptr %v113, align 4
-  %t4 = load i32, ptr %v114, align 4
-  %t5 = icmp eq i32 %t3, %t4
-  %t6 = zext i1 %t5 to i32
-  %t7 = mul nsw i32 %t6, 2
-  %t8 = zext i1 %t2 to i32
-  %t9 = add nsw i32 %t8, %t7
-  %t10 = load i32, ptr %v113, align 4
-  %t11 = load i32, ptr %v114, align 4
-  %t12 = icmp slt i32 %t10, %t11
-  %t13 = zext i1 %t12 to i32
-  %t14 = mul nsw i32 %t13, 4
-  %t15 = add nsw i32 %t9, %t14
-  %t16 = load i32, ptr %v113, align 4
-  %t17 = load i32, ptr %v114, align 4
-  %t18 = icmp sgt i32 %t16, %t17
-  %t19 = zext i1 %t18 to i32
-  %t20 = mul nsw i32 %t19, 8
-  %t21 = add nsw i32 %t15, %t20
-  ret i32 %t21
-}
-
-$"??$k@W4A@y@@@y@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$k@W4B@y@@@y@@YAHXZ"() comdat {
-L0:
-  %v113 = alloca i32, align 4
-  %v114 = alloca i32, align 4
-  store i32 0, ptr %v113, align 4
-  store i32 0, ptr %v114, align 4
-  %t0 = load i32, ptr %v113, align 4
-  %t1 = load i32, ptr %v114, align 4
-  %t2 = icmp ne i32 %t0, %t1
-  %t3 = load i32, ptr %v113, align 4
-  %t4 = load i32, ptr %v114, align 4
-  %t5 = icmp eq i32 %t3, %t4
-  %t6 = zext i1 %t5 to i32
-  %t7 = mul nsw i32 %t6, 2
-  %t8 = zext i1 %t2 to i32
-  %t9 = add nsw i32 %t8, %t7
-  %t10 = load i32, ptr %v113, align 4
-  %t11 = load i32, ptr %v114, align 4
-  %t12 = icmp slt i32 %t10, %t11
-  %t13 = zext i1 %t12 to i32
-  %t14 = mul nsw i32 %t13, 4
-  %t15 = add nsw i32 %t9, %t14
-  %t16 = load i32, ptr %v113, align 4
-  %t17 = load i32, ptr %v114, align 4
-  %t18 = icmp sgt i32 %t16, %t17
-  %t19 = zext i1 %t18 to i32
-  %t20 = mul nsw i32 %t19, 8
-  %t21 = add nsw i32 %t15, %t20
-  ret i32 %t21
-}
-
-$"??$k@W4B@y@@@y@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local zeroext i1 @"??8S@y@@QEBA_NAEBU01@@Z"(ptr %this, ptr %a0) comdat {
 L0:

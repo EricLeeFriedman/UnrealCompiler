@@ -566,6 +566,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->typedefs.init(&p->arena);
     p->outside_names.init(&p->arena);
     p->unfound_names.init(&p->arena);
+    p->late_defaults.init(&p->arena);
     p->guesses.init(&p->arena);
     p->tok_ref.data = push_array_zero<u32>(&p->ref_arena, p->toks.count);
     p->tok_ref.count = p->toks.count;

@@ -3493,6 +3493,10 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                                                      after.kind == Tok::Comma || after.kind == Tok::RParen || after.kind == Tok::Ellipsis)) {
                     is_type = true;
                     guessed = true;
+                } else if (p->in_type_default && ctx == DeclCtx::TypeOnly && !(n.flags & kNameQualified) && end == n.name_tok + 1 && after.kind != Tok::Less && !p->lang_c) {
+                    is_type = true;
+                    guessed = true;
+                    if (p->tentative == 0) p->late_defaults.push(UnfoundName{n.name_tok, p->scope});
                 }
                 break;
             default: break;
@@ -3637,7 +3641,10 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                     u64 key = (u64{head->scope} << 32) | name;
                     bool hide = decl != 0 && name != 0;
                     if (hide) p->names.put(key, p->decls.data[decl].prev_named);
+                    const bool around = p->in_type_default;
+                    p->in_type_default = true;
                     ok = parse_type_id(p, DeclCtx::TypeOnly);
+                    p->in_type_default = around;
                     if (hide) p->names.put(key, decl);
                     parent_end(p, inner);
                     if (!ok) break;
@@ -4434,6 +4441,16 @@ bool parse_translation_unit_tokens(Parser* p) {
             bump(p);
         }
         p->scope = top_scope;
+    }
+    // ("template <class T = B> struct A {}; struct B {};": the type that is declared by now.)
+    for (; p->late_from < p->late_defaults.count; ++p->late_from) {
+        const UnfoundName late = p->late_defaults.data[p->late_from];
+        const u32 around = p->scope;
+        p->scope = late.scope;
+        const u32 found = lookup_unqualified(p, p->toks.data[late.tok].ident);
+        p->scope = around;
+        const DeclKind kind = found != 0 ? p->decls.data[found].kind : DeclKind::None;
+        if (kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Typedef) p->tok_ref.data[late.tok] = found;
     }
     if (at(p, Tok::Eof) && p->error_count == 0) return true;
     if (p->error_count == 0) fail(p, "the declaration could not be parsed");

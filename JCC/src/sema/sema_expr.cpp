@@ -39964,6 +39964,10 @@ static void check_names_declared(Sema* s) {
             // a function may be found by the types of the arguments then.
             if (place.templated && (place.dependent_base || call)) continue;
         }
+        // ("template <class T = B>" of a B that nothing declares: an error only where the default is asked for.)
+        bool type_default = false;
+        for (const UnfoundName& late : p->late_defaults) type_default = type_default || late.tok == t;
+        if (type_default) continue;
         if (!error_reported_at(s, t)) sema_report(s, t, DiagSeverity::Error, code);
     }
     for (u32 i = 0; i < p->unfound_names.count; ++i) {

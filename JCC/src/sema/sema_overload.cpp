@@ -10895,7 +10895,8 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
         if (bases[i].decl == def || bases[i].decl == 0) continue;  // (a lambda's closure: to a pointer to a function only)
         u32 base_inst = 0;
         QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst) | (is_const ? kQualConst : 0u);
-        u32 found_in_base = conversion_search(s, rvalue || lvalue ? type_reference(s, base, rvalue) : base, to, &base_inst, explicit_too, ambiguous_out, whole);
+        u32 found_in_base =
+            conversion_search(s, rvalue || lvalue ? type_reference(s, base, rvalue) : base, to, &base_inst, explicit_too, ambiguous_out, whole);
         if (found_in_base != 0) {
             *inst = base_inst;
             return found_in_base;
@@ -11012,7 +11013,8 @@ static u32 unhidden_conversion(Sema* s, QualType from, u32 found, QualType to, u
     QualType record = type_record(s, tag_key(s, classes[hider].decl), classes[hider].inst) | (qt_quals(canonical(s, object)) & kQualConst);
     bool ambiguous = false;
     u32 other_inst = 0;
-    const u32 other = conversion_search(s, reference ? type_reference(s, record, outer.kind == TypeKind::RValueRef) : record, to, &other_inst, explicit_too, &ambiguous, from);
+    const u32 other = conversion_search(s, reference ? type_reference(s, record, outer.kind == TypeKind::RValueRef) : record, to, &other_inst,
+                                        explicit_too, &ambiguous, from);
     if (other == 0) return found;
     *inst = other_inst;
     // (That one may be hidden in turn, but not by one the search of its class passed over.)

@@ -1357,10 +1357,12 @@ static u32 conversion_function(Eval* e, OperandClass object, QualType target, bo
 static bool cast_by_function(Eval* e, const Value& v, u32 conv, u32 conv_inst, OperandClass object, QualType target, Value* out, u32 depth);
 static int place_by_conversion(Eval* e, const Value& v, u32 conv, u32 conv_inst, OperandClass object, QualType held, Value* entry, u32 depth);
 static bool names_same(Sema* s, u32 conv, u32 conv_inst, QualType held);
+static void object_told(Eval* e, u32 fn, const Value& v, u8 category);
+static void object_told_by(Eval* e, u32 fn, const Value& v, u32 node);
 static bool made_parameter(Eval* e, QualType param, u8 told, Value* arg, bool* made, u32 depth);
 static bool as_class(Eval* e, QualType type, u32 node, Value* v, bool* made, u32 depth);
 static bool other_class(Sema* s, QualType given, QualType wanted);
-static bool unary_operator(Eval* e, u32 fn, u32 fn_inst, const Value& operand, Value* out, u32 depth);
+static bool unary_operator(Eval* e, u32 fn, u32 fn_inst, const Value& operand, u32 node, Value* out, u32 depth);
 static bool cast_by_conversion(Eval* e, const Value& v, u32 node, QualType target, bool direct, Value* out, u32 depth);
 constexpr u32 kIntegerWanted = ~0u;
 // `node`, an operand of `op`, or `have`, its value, as the number or pointer its class's conversion function gives. `other`: the other operand of a
@@ -3188,6 +3190,17 @@ static u8 category_to_convert(Eval* e, u32 node, const Value& v) {
     return has_own_life(e->s, v.type) ? object_category(e, node, v) : value_expr(e->s, v).category;
 }
 
+// Before a call of member `fn` on object `v`, where that takes its object as a parameter, "int f(this C s)": how the expression it is called
+// on names the object, which is copied or moved by that. (Taken by the call run_function makes next.)
+static void object_told(Eval* e, u32 fn, const Value& v, u8 category) {
+    if (has_explicit_object_param(e->s->p, fn) && (is_record_value(e->s, v) || is_closure_value(e->s, v)))
+        e->object_category = static_cast<u8>(category + 1);
+}
+
+static void object_told_by(Eval* e, u32 fn, const Value& v, u32 node) {
+    if (node != 0 && has_explicit_object_param(e->s->p, fn)) object_told(e, fn, v, category_to_convert(e, node, v));
+}
+
 // value_expr, with the category expression `node` has if the value is an object of such a class.
 static Expr object_expr(Eval* e, u32 node, const Value& v) {
     Expr x = value_expr(e->s, v);
@@ -5001,6 +5014,7 @@ static Value* class_element(Eval* e, u32 node, u32 base_node, u32 index_node, u3
     Value given = {};
     Value** saved = e->returned_place;
     e->returned_place = &place;
+    object_told_by(e, chosen, object, base_node);
     const bool ran = run_operator_at(e, chosen, inst, fn_type, &index, &index_node, 1, object, &given, depth);
     e->returned_place = saved;
     if (!ran || place == nullptr) {
@@ -5761,7 +5775,9 @@ static bool returned_as_declared(Eval* e, u32 node, Value* result, u32 depth) {
     const bool pointer = !record && result->object != 0 && held == TypeKind::Pointer;
     if (!record && !number && !pointer) return true;
     if (e->closure == 0) fn_type = decl_type(s, e->env.of, e->env.inst);
-    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? e->closure != 0 ? canonical_type(s, fn_type) : conversion_gives(s, e->env.of, e->env.inst, canonical_type(s, fn_type)) : Type{};
+    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type)
+                        ? e->closure != 0 ? canonical_type(s, fn_type) : conversion_gives(s, e->env.of, e->env.inst, canonical_type(s, fn_type))
+                        : Type{};
     if (pointer && e->closure != 0) return true;
     if (pointer) return ft.kind != TypeKind::Function || move_for_void(e, node, ft.a, result, depth);
     QualType returned = ft.kind == TypeKind::Function && !is_unresolved(s, ft.a) ? canonical(s, ft.a) & ~kQualMask : 0;
@@ -6391,6 +6407,7 @@ static bool call_evaluated(Eval* e, u32 fn, u32 inst, const Value* operands, con
         given[i - member].bits = categories[i];
         any = true;
     }
+    if (member != 0) object_told(e, fn, operands[0], categories[0]);
     Value* place = nullptr;
     Value** wanted = e->returned_place;
     e->returned_place = named ? &place : nullptr;
@@ -6609,7 +6626,9 @@ static bool living_returned(Eval* e, Value* result) {
     } else if (e->env.of != 0 && s->p->decls.data[e->env.of].kind == DeclKind::Function) {
         function = decl_type(s, e->env.of, e->env.inst);
     }
-    const Type ft = function != 0 && !is_unresolved(s, function) ? e->closure != 0 ? canonical_type(s, function) : conversion_gives(s, e->env.of, e->env.inst, canonical_type(s, function)) : Type{};
+    const Type ft = function != 0 && !is_unresolved(s, function)
+                        ? e->closure != 0 ? canonical_type(s, function) : conversion_gives(s, e->env.of, e->env.inst, canonical_type(s, function))
+                        : Type{};
     if (ft.kind != TypeKind::Function || is_unresolved(s, ft.a)) return note_missed(cells);
     if (canonical_type(s, ft.a).kind != TypeKind::Record) return true;
     Living* entry = living_at(cells, *result, e->frame != nullptr ? e->frame->living : 0);
@@ -6714,7 +6733,8 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
             if (n.first != 0 && p->nodes.data[n.first].kind == NodeKind::InitList && e->env.of != 0 && p->decls.data[e->env.of].kind == DeclKind::Function) {
                 // "return {a, b};": an object of the function's class result, from those.
                 QualType fn_type = decl_type(s, e->env.of, e->env.inst);
-                const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? conversion_gives(s, e->env.of, e->env.inst, canonical_type(s, fn_type)) : Type{};
+                const Type ft =
+                    fn_type != 0 && !is_unresolved(s, fn_type) ? conversion_gives(s, e->env.of, e->env.inst, canonical_type(s, fn_type)) : Type{};
                 if (ft.kind != TypeKind::Function || is_unresolved(s, ft.a) || canonical_type(s, ft.a).kind != TypeKind::Record ||
                     !local_object(e, canonical(s, ft.a) & ~kQualMask, n.first, result, depth + 1)) {
                     fail(e, Why::Call);
@@ -8089,13 +8109,15 @@ static bool takes_own_class(Sema* s, const OverloadResult& r, QualType record) {
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     if (ft.kind != TypeKind::Function || ft.c == 0 || is_unresolved(s, s->type_lists.data[ft.b])) return false;
     const Type first = canonical_type(s, s->type_lists.data[ft.b]);
-    return (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && !is_unresolved(s, first.a) && (canonical(s, first.a) & ~kQualMask) == record;
+    return (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && !is_unresolved(s, first.a) &&
+           (canonical(s, first.a) & ~kQualMask) == record;
 }
 
 // "Other o = a;", "Other(a)": object `v`, which is `typed` as an expression, made one of class `record` by its conversion function. What
 // that returns by value is the object, no constructor copies it. `chosen`: the constructor found for it, null for a reference, which refers
 // to what a function that returns one gives.
-static bool made_by_conversion(Eval* e, QualType record, const Value& v, const Expr& typed, u32 site, const OverloadResult* chosen, Value* out, u32 depth) {
+static bool made_by_conversion(Eval* e, QualType record, const Value& v, const Expr& typed, u32 site, const OverloadResult* chosen, Value* out,
+                               u32 depth) {
     Sema* s = e->s;
     const QualType given = type_reference(s, canonical(s, typed.type), typed.category != kLvalue);
     u32 inst = 0;
@@ -8121,6 +8143,7 @@ static bool made_by_conversion(Eval* e, QualType record, const Value& v, const E
     Value object = v;
     part_of_base(s, canonical(s, typed.type) & ~kQualMask, &object);
     Value made = {};
+    object_told(e, fn, object, category_of(typed));
     if (!run_function(e, fn, inst, fn_type, nullptr, 0, object, &made, depth + 1)) return false;
     if (!is_record_value(s, made)) return fail(e, Why::Call);
     const Type gc = canonical_type(s, gives);
@@ -8223,7 +8246,8 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         }
         args = made;
     }
-    if (argc == 1 && r.kind == Overload::Chosen && is_record_value(s, args[0]) && other_class(s, typed[0].type, record) && takes_own_class(s, r, record)) {
+    if (argc == 1 && r.kind == Overload::Chosen && is_record_value(s, args[0]) && other_class(s, typed[0].type, record) &&
+        takes_own_class(s, r, record)) {
         return made_by_conversion(e, record, args[0], typed[0], site, &r, out, depth);
     }
     if (r.kind == Overload::Chosen && r.implicit == kImplicitNone) {
@@ -8243,7 +8267,8 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
                 args[i].object == 0 && told &&
                 (canonical_type(s, typed[i].type).kind == TypeKind::Builtin || canonical_type(s, typed[i].type).kind == TypeKind::Enum);
             const bool scalar = kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer;
-            const bool converted = object ? scalar || (kind == TypeKind::Record && other_class(s, typed[i].type, held)) : number && kind == TypeKind::Record;
+            const bool converted =
+                object ? scalar || (kind == TypeKind::Record && other_class(s, typed[i].type, held)) : number && kind == TypeKind::Record;
             if (!converted && (typed[i].type == args[i].type || taken_as_it_is(s, param, args[i]) || is_unresolved(s, typed[i].type))) continue;
             if (parts == nullptr) {
                 parts = push_array<Value>(&s->scratch, argc);
@@ -9238,7 +9263,8 @@ bool fill_slots(Eval* e, QualType type, u32 object, u32 at, u32* item, bool own_
             bool converted = false;
             u32 inst = 0;
             if (known && c.kind == TypeKind::Record && is_record_value(s, v) && other_class(s, v.type, type) &&
-                class_conversion_to(s, type_reference(s, canonical(s, v.type), object_category(e, *item, v) != kLvalue), canonical(s, type) & ~kQualMask, &inst, false) != 0 &&
+                class_conversion_to(s, type_reference(s, canonical(s, v.type), object_category(e, *item, v) != kLvalue),
+                                    canonical(s, type) & ~kQualMask, &inst, false) != 0 &&
                 !as_class(e, canonical(s, type) & ~kQualMask, *item, &v, &converted, depth)) {
                 return false;
             }
@@ -9634,6 +9660,8 @@ static bool run_operator_at(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Valu
     bool any_place = false;
     Value** wanted = e->returned_place;  // (of this call: not of those its operands make)
     e->returned_place = nullptr;
+    const u8 category = e->object_category;
+    e->object_category = 0;
     for (u32 i = 0; i < argc && i < 2 && i < ft.c; ++i) {
         const QualType param = s->type_lists.data[ft.b + i];
         if (!taken_as_it_is(s, param, args[i])) {
@@ -9652,6 +9680,7 @@ static bool run_operator_at(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Valu
     e->arg_places = any_place ? places : nullptr;
     e->returned_place = wanted;
     e->arg_converted = converted;
+    e->object_category = category;
     const bool ran = run_operator(e, fn, fn_inst, fn_type, args, argc, this_value, out, depth);
     e->arg_places = nullptr;
     e->arg_converted = nullptr;
@@ -10031,8 +10060,8 @@ static bool members_in_parentheses(Eval* e, QualType type, u32 first) {
     if (one.type == 0 || invalid || is_unresolved(s, one.type)) return false;
     if (canonical_type(s, one.type).kind != TypeKind::Record) return true;
     u32 inst = 0;
-    return other_class(s, one.type, type) &&
-           class_conversion_to(s, type_reference(s, canonical(s, one.type), one.category != kLvalue), canonical(s, type) & ~kQualMask, &inst, true) == 0;
+    return other_class(s, one.type, type) && class_conversion_to(s, type_reference(s, canonical(s, one.type), one.category != kLvalue),
+                                                                 canonical(s, type) & ~kQualMask, &inst, true) == 0;
 }
 
 static bool local_object_in(Eval* e, QualType type, u32 init, u32 site, Value* out, u32 depth, Value* args, Expr* typed) {
@@ -12792,6 +12821,7 @@ static bool named_conversion_call(Eval* e, const Node& callee, Value* out, u32 d
     if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
     if (fn_type == 0 || is_unresolved(s, fn_type) || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
     e->returned_place = wanted;
+    object_told(e, fn, object, category_of(of));
     return run_function(e, fn, inst, fn_type, nullptr, 0, object, out, depth + 1);
 }
 
@@ -13969,6 +13999,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     if (in_class && callee.kind == NodeKind::Member && has_explicit_object_param(p, chosen)) {
         e->object_category =
             static_cast<Tok>(callee.op) == Tok::Arrow ? u8{kLvalue + 1} : static_cast<u8>(category_to_convert(e, callee.first, this_value) + 1);
+    } else if (object_call) {
+        object_told_by(e, chosen, this_value, n.first);
     }
     const Eval before_call = *e;
     const bool ran = run_function(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
@@ -14366,6 +14398,7 @@ static bool pointer_of_object(Eval* e, u32 node, Value* v, u32 depth) {
     const QualType fn_type = fn != 0 ? decl_type(s, fn, inst) : 0;
     if (fn_type == 0 || is_unresolved(s, fn_type) || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Constant);
     Value given = {};
+    object_told(e, fn, *v, category_of(of));
     if (!run_function(e, fn, inst, fn_type, nullptr, 0, *v, &given, depth + 1)) return false;
     to_contents(s, &given);
     if (given.object == 0 || is_record_value(s, given)) return fail(e, Why::Constant);
@@ -14396,7 +14429,9 @@ static QualType operand_type(Eval* e, u32 node, u32 depth) {
     const Parser* p = e->s->p;
     while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
     const NodeKind kind = p->nodes.data[node].kind;
-    if (kind != NodeKind::Conditional && kind != NodeKind::NamedCast && kind != NodeKind::CStyleCast && kind != NodeKind::Unary && kind != NodeKind::Assign && kind != NodeKind::Comma) return 0;
+    if (kind != NodeKind::Conditional && kind != NodeKind::NamedCast && kind != NodeKind::CStyleCast && kind != NodeKind::Unary &&
+        kind != NodeKind::Assign && kind != NodeKind::Comma)
+        return 0;
     bool invalid = false;
     const QualType type = unevaluated_type(e->s, node, e->env, &invalid);
     return invalid ? 0 : type;
@@ -14475,6 +14510,7 @@ static bool subscript_call(Eval* e, u32 node, const Node& n, Value* out, u32 dep
         if (!ok) return fail(e, Why::Call);
         args[0] = converted;
     }
+    object_told_by(e, chosen, object, n.first);
     return run_operator_at(e, chosen, inst, fn_type, args, &index_node, 1, object, out, depth);
 }
 
@@ -14658,6 +14694,7 @@ static bool convert_operand(Eval* e, u32 node, const Value* have, Tok op, Value*
         if (layout == nullptr || !(layout->flags & kLayoutEmpty)) return fail(e, probe.why == Why::None ? Why::Constant : probe.why);
         if (!construct(e, type_record(s, c.a, c.d), nullptr, nullptr, 0, &object, depth)) return false;
     }
+    object_told_by(e, chosen, object, node);
     return run_function(e, chosen, inst, fn_type, nullptr, 0, object, out, depth);
 }
 
@@ -14828,6 +14865,7 @@ static bool class_assign(Eval* e, u32 node, const Node& n, Value* out, u32 depth
         if (ft.kind != TypeKind::Function || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
         Value result = {};
         if (ft.c == 1) {
+            object_told_by(e, fn, left, n.first);
             if (!run_operator_at(e, fn, fn_inst, fn_type, &given, &right, 1, left, &result, depth)) return false;
         } else {
             return fail(e, Why::Call);
@@ -15247,7 +15285,10 @@ static bool class_increment(Eval* e, u32 node, const Node& n, Value* out, u32 de
     bool member = s->p->scopes.data[s->p->decls.data[fn].scope].kind == ScopeKind::Class && !(s->p->decls.data[fn].flags & kDeclFriend);
     // (The postfix form's int is 0.)
     Value args[2] = {object, int_value(0)};
-    if (member) return run_function(e, fn, fn_inst, fn_type, args + 1, after_object(s->p, fn, ft).c, object, out, depth);
+    if (member) {
+        object_told_by(e, fn, object, n.first);
+        return run_function(e, fn, fn_inst, fn_type, args + 1, after_object(s->p, fn, ft).c, object, out, depth);
+    }
     return run_function(e, fn, fn_inst, fn_type, args, ft.c, Value{}, out, depth);
 }
 
@@ -15270,8 +15311,8 @@ static bool run_operator(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Value* 
     return ok;
 }
 
-// Operator function `fn` of one operand, run on `operand`.
-static bool unary_operator(Eval* e, u32 fn, u32 fn_inst, const Value& operand, Value* out, u32 depth) {
+// Operator function `fn` of one operand, run on `operand`, what the expression `node` gave (0 if that is not kept).
+static bool unary_operator(Eval* e, u32 fn, u32 fn_inst, const Value& operand, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     u32 defined = definition_of(s, fn, fn_inst);
     if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
@@ -15280,7 +15321,10 @@ static bool unary_operator(Eval* e, u32 fn, u32 fn_inst, const Value& operand, V
     if (ft.kind != TypeKind::Function || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
     bool member = s->p->scopes.data[s->p->decls.data[fn].scope].kind == ScopeKind::Class && !(s->p->decls.data[fn].flags & kDeclFriend);
     Value arg = operand;
-    if (member) return run_operator(e, fn, fn_inst, fn_type, nullptr, 0, operand, out, depth);
+    if (member) {
+        object_told_by(e, fn, operand, node);
+        return run_operator(e, fn, fn_inst, fn_type, nullptr, 0, operand, out, depth);
+    }
     return run_operator(e, fn, fn_inst, fn_type, &arg, 1, Value{}, out, depth);
 }
 
@@ -15304,7 +15348,7 @@ static int arrow_operator(Eval* e, u32 node, Value* pointer, QualType* pointee, 
     for (u32 i = 0; i < count && ok; ++i) {
         const Value object = *pointer;
         *pointer = {};
-        ok = unary_operator(e, fns[i], insts[i], object, pointer, depth + 1);
+        ok = unary_operator(e, fns[i], insts[i], object, 0, pointer, depth + 1);
     }
     e->returned_place = wanted;
     *pointee = to;
@@ -15341,7 +15385,7 @@ static bool class_unary(Eval* e, u32 node, const Value& object, Value* out, u32 
         if (ok && wanted != nullptr) *wanted = block_slots(e, pointer.object, &length) + pointer.bits;
         return ok;
     }
-    return unary_operator(e, fn, fn_inst, object, out, depth);
+    return unary_operator(e, fn, fn_inst, object, e->s->p->nodes.data[node].first, out, depth);
 }
 
 // Whether `v` is a value of an enumeration, which an operator function may take. (Not of the one whose enumerator is
@@ -15427,6 +15471,7 @@ static bool fold_step(Eval* e, Tok op, const FoldSide& left, const FoldSide& rig
         Value args[2] = {left.value, right.value};
         const u32 nodes[2] = {left.node, right.node};
         Value given = {};
+        if (ft.c == 1) object_told_by(e, fn, args[0], nodes[0]);
         const bool ran = ft.c == 1 ? run_operator_at(e, fn, r.inst, fn_type, args + 1, nodes + 1, 1, args[0], &given, depth)
                                    : run_operator_at(e, fn, r.inst, fn_type, args, nodes, 2, Value{}, &given, depth);
         if (!ran) return false;
@@ -15454,6 +15499,7 @@ static bool fold_step(Eval* e, Tok op, const FoldSide& left, const FoldSide& rig
         if (fn_type == 0 || is_unresolved(s, fn_type) || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn))
             return fail(e, Why::Constant);
         Value given = {};
+        object_told(e, fn, values[i], category_of(object));
         if (!run_function(e, fn, inst, fn_type, nullptr, 0, values[i], &given, depth + 1)) return false;
         if (is_record_value(s, given)) return fail(e, Why::Constant);
         values[i] = given;
@@ -15742,6 +15788,7 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
             converts = converts || (held.kind == TypeKind::Record && !is_record_value(s, args[i]));
         }
         if (!converts && !three_way) {
+            if (ft.c == 1) object_told_by(e, fn, args[0], nodes[0]);
             bool ran = ft.c == 1 ? run_operator_at(e, fn, fn_inst, fn_type, args + 1, nodes + 1, 1, args[0], out, depth, named + 1, named_types + 1) : run_operator_at(e, fn, fn_inst, fn_type, args, nodes, 2, Value{}, out, depth, named, named_types);
             if (ran && negated) *out = bool_value(s, !is_true(s, *out));
             return ran;
@@ -15765,6 +15812,7 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
             Expr typed = value_expr(s, from);
             ok = construct(e, cls, &from, &typed, 1, &args[i], depth + 1);
         }
+        if (ok && ft.c == 1) object_told_by(e, fn, args[0], nodes[0]);
         if (ok) ok = ft.c == 1 ? run_operator_at(e, fn, fn_inst, fn_type, args + 1, nodes + 1, 1, args[0], out, depth, named + 1, named_types + 1) : run_operator_at(e, fn, fn_inst, fn_type, args, nodes, 2, Value{}, out, depth, named, named_types);
         if (ok && negated) *out = bool_value(s, !is_true(s, *out));
         if (ok && three_way && !is_record_value(s, *out)) {
@@ -15909,6 +15957,8 @@ static bool cast_by_function(Eval* e, const Value& v, u32 conv, u32 conv_inst, O
     QualType conv_type = decl_type(s, conv, conv_inst);
     if (conv_type == 0 || is_unresolved(s, conv_type) || s->p->decls.data[conv].init == 0 || !is_constexpr_function(s, conv)) return fail(e, Why::Call);
     Value given = {};
+    if (object.category != kCategoryNotKept)
+        object_told(e, conv, v, static_cast<u8>(object.category | (qt_quals(object.type) & kQualConst ? kNamedConst : 0)));
     if (!run_function(e, conv, conv_inst, conv_type, nullptr, 0, v, &given, depth + 1)) return false;
     if (given.object != 0 && !is_record_value(s, given) && canonical_type(s, target).kind == TypeKind::Pointer) {
         *out = given;  // (an address: it keeps the type it was made with)
@@ -16702,7 +16752,8 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 // (By an operator! of the program's, where there is one.)
                 u32 own_fn = 0;
                 u32 own_inst = 0;
-                if (operator_function(s, node, e->env, &own_fn, &own_inst, nullptr)) return unary_operator(e, own_fn, own_inst, v, out, depth);
+                if (operator_function(s, node, e->env, &own_fn, &own_inst, nullptr))
+                    return unary_operator(e, own_fn, own_inst, v, n.first, out, depth);
             }
             if (static_cast<Tok>(n.op) == Tok::Exclaim && is_record_value(s, v)) {
                 // ("!std::is_same<V, ESkip>()": of the bool its conversion function gives.)
@@ -16779,7 +16830,8 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 u32 own_fn = 0;
                 u32 own_inst = 0;
                 bool reversed = false;
-                if (enum_operator(e, node, static_cast<Tok>(n.op), v, nullptr, &own_fn, &own_inst, &reversed)) return unary_operator(e, own_fn, own_inst, v, out, depth);
+                if (enum_operator(e, node, static_cast<Tok>(n.op), v, nullptr, &own_fn, &own_inst, &reversed))
+                    return unary_operator(e, own_fn, own_inst, v, n.first, out, depth);
             }
             // (A lambda's closure: "+[] {...}" is a pointer to its function, which is not a number
             // here, and "!" of it is of that pointer.)
@@ -17184,7 +17236,8 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 temp_end(temp);
                 return ok;
             }
-            if (e->cells != nullptr && made == TypeKind::Record && operand != 0 && (n.kind == NodeKind::CStyleCast || (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_)) &&
+            if (e->cells != nullptr && made == TypeKind::Record && operand != 0 &&
+                (n.kind == NodeKind::CStyleCast || (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_)) &&
                 filled_aggregate(s, type) && members_in_parentheses(e, type, operand)) {
                 return aggregate_object(e, canonical(s, type) & ~kQualMask, node, operand, out, depth);  // (as "T(3)" is, C++20)
             }
@@ -17243,7 +17296,8 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     (target_kind == TypeKind::Pointer && !stands_for_pointer(e, operand, v, depth)))
                     return cast_by_conversion(e, v, operand, target, true, out, depth);
                 const bool by_value = n.kind == NodeKind::CStyleCast && tc.kind == TypeKind::Record;
-                if (e->cells == nullptr || canonical_type(s, target).kind != TypeKind::Record || (n.kind == NodeKind::CStyleCast ? !by_value : kw_at(s, n.tok) != Kw::static_cast_)) {
+                if (e->cells == nullptr || canonical_type(s, target).kind != TypeKind::Record ||
+                    (n.kind == NodeKind::CStyleCast ? !by_value : kw_at(s, n.tok) != Kw::static_cast_)) {
                     return fail(e, Why::Constant);
                 }
                 const Type to = canonical_type(s, target);

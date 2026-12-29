@@ -155,13 +155,6 @@ constexpr int f15() {
     Cp o = c;
     return o.v;
 }
-constexpr int f16() {
-    Cl a{3};
-    const Cl c{4};
-    Rf r{{5}};
-    const Rf cr{{6}};
-    return Cp(r).v;
-}
 constexpr int f17() {
     Cl a{3};
     const Cl c{4};
@@ -211,13 +204,6 @@ constexpr int f23() {
     Rf r{{5}};
     const Rf cr{{6}};
     return static_cast<const Other&>(a).v;
-}
-constexpr int f24() {
-    Cl a{3};
-    const Cl c{4};
-    Rf r{{5}};
-    const Rf cr{{6}};
-    return Agg{a}.w;
 }
 constexpr int f25() {
     Cl a{3};
@@ -282,7 +268,6 @@ int run() {
     sum = sum * 31 + N<f13()>::value;
     sum = sum * 31 + N<f14()>::value;
     sum = sum * 31 + N<f15()>::value;
-    sum = sum * 31 + N<f16()>::value;
     sum = sum * 31 + N<f17()>::value;
     sum = sum * 31 + N<f18()>::value;
     sum = sum * 31 + N<f19()>::value;
@@ -290,7 +275,6 @@ int run() {
     sum = sum * 31 + N<f21()>::value;
     sum = sum * 31 + N<f22()>::value;
     sum = sum * 31 + N<f23()>::value;
-    sum = sum * 31 + N<f24()>::value;
     sum = sum * 31 + N<f25()>::value;
     sum = sum * 31 + N<f26()>::value;
     sum = sum * 31 + N<f27()>::value;

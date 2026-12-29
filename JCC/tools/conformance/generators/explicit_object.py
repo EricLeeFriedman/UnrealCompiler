@@ -10,11 +10,14 @@ template<class T>struct K{enum{n=0};};template<class T>struct K<T&>{enum{n=1};};
 template<class T>struct U{using t=T;};template<class T>struct U<T&>{using t=T;};template<class T>struct U<T&&>{using t=T;};
 template<class T>constexpr int kind(){using V=typename U<T>::t;return K<T>::n*2+__is_const(V)+(sizeof(V)<<4);}
 '''
-def cls_name(i): return f'C{i}'
+PLAIN = False
 FORMS = ['{C} s','{C} const s','{C}& s','{C} const& s','{C}&& s','{C} const&& s','S s','S& s','S const& s','S&& s','S const&& s','auto s','auto& s','auto const& s','auto&& s','M','Mc','M&','Mc&','M&&','Mc&&']
 W = [4,1,3,5,3,1,3,2,2,5,1,1,1,1,4,2,3,1,1,1,1]
 def fn(C, name, params, args_sum, ret, tag, cx):
     f = R.choices(FORMS, W)[0]
+    # (clang does not ask a conversion function template what built-in operator an object is an operand of)
+    while PLAIN and name in ('operator int', 'operator long', 'operator bool') and f[0] in 'Sa': f = R.choices(FORMS, W)[0]
+    while name == 'operator Other' and f in ('S& s', 'auto& s'): f = R.choices(FORMS, W)[0]
     member = f[0] == 'M'
     con = 'operator ' not in name and R.random() < .15 and ('S' in f or 'auto' in f)
     cat = {'M':'','Mc':' const','M&':'&','Mc&':' const&','M&&':'&&','Mc&&':' const&&'}.get(f)
@@ -35,6 +38,9 @@ def fn(C, name, params, args_sum, ret, tag, cx):
     sig = f'{f}|{params}' 
     return f'{tmpl}{cx}{ex}{rt}{name}({ps}){cat or ""}{req}{{{body}}}', sig, (f, params, bool(tmpl))
 def compat(prev, new):
+    # An object by value beside any other form is ambiguous most of the time.
+    by_value = ('{C} s', '{C} const s', 'S s', 'auto s')
+    if any(f in by_value or new[0] in by_value for (f, p, t) in prev): return False
     # members with and without ref-qualifiers, or alike, cannot be overloaded
     for (f, p, t) in prev:
         g, q, u = new
@@ -65,7 +71,9 @@ def case(n):
     calls = []
     def add(name, params, asum, ret, call, n):
         m.extend(group('C0', name, params, asum, ret, R.randint(1, 40), cx, n)); calls.append((call, ret))
+    global PLAIN
     kinds = R.sample(['f','g','call','sub','plus','conv','convl','convb','star','arrowless','inc','neg','other','eq'], R.randint(3, 6))
+    PLAIN = any(k in kinds for k in ('convb', 'neg', 'arrowless', 'star', 'plus', 'eq', 'sub', 'inc'))
     for k in kinds:
         c = R.choice([1, 1, 2, 2, 3])
         if k == 'f': add('f', 'int a', '+a', 'int', 'X.f(5)', c)

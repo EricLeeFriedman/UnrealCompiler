@@ -3029,6 +3029,39 @@ static bool is_bare_specifier(const PpToken& t) {
     }
 }
 
+// Whether the name at `name` is written as "V<T>::name", of a template other than the classes around, with an
+// argument that names a template parameter.
+static bool of_another_specialization(const Parser* p, u32 name) {
+    if (name < 4 || p->toks.data[name - 1].kind != Tok::ColonColon || (p->toks.data[name - 2].kind != Tok::Greater && p->toks.data[name - 2].kind != Tok::GreaterGreater)) return false;
+    u32 open = name - 2;
+    bool dependent = false;
+    for (u32 depth = 0, steps = 0; open > 1 && steps < 64; --open, ++steps) {
+        const Tok kind = p->toks.data[open].kind;
+        if (kind == Tok::Greater) ++depth;
+        if (kind == Tok::GreaterGreater) depth += 2;
+        if (kind == Tok::Less && --depth == 0) break;
+        if (kind == Tok::Semi || kind == Tok::LBrace) return false;
+        const u32 ref = kind == Tok::Identifier && open < p->tok_ref.count ? p->tok_ref.data[open] : 0;
+        if (ref != 0) {
+            const DeclKind of = p->decls.data[ref].kind;
+            dependent = dependent || of == DeclKind::TemplateTypeParam || of == DeclKind::TemplateValueParam || of == DeclKind::TemplateTemplateParam;
+        }
+    }
+    const PpToken& of = p->toks.data[open - 1];
+    if (!dependent || p->toks.data[open].kind != Tok::Less || of.kind != Tok::Identifier) return false;
+    // (Only where a statement begins: clang-cl reads "for (V<T>::iterator i = 0;;)" as a declaration.)
+    u32 first = open - 1;
+    while (first > 2 && p->toks.data[first - 1].kind == Tok::ColonColon && p->toks.data[first - 2].kind == Tok::Identifier) first -= 2;
+    if (first > 1 && p->toks.data[first - 1].kind == Tok::ColonColon) --first;
+    const Tok before = first > 0 ? p->toks.data[first - 1].kind : Tok::Semi;
+    if (before != Tok::Semi && before != Tok::LBrace && before != Tok::RBrace) return false;
+    for (u32 scope = p->scope, steps = 0; scope != 0 && steps < 64; scope = p->scopes.data[scope].parent, ++steps) {
+        const u32 owner = p->scopes.data[scope].owner;
+        if (p->scopes.data[scope].kind == ScopeKind::Class && owner != 0 && p->decls.data[owner].name == of.ident) return false;
+    }
+    return true;
+}
+
 bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
     ds->first_tok = p->pos;
     u32 body_close = 0;  // the "}" of a class or enum defined here
@@ -3452,6 +3485,11 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         } else if (!parse_name(p, &n, name_mode)) {
             ok = false;
             break;
+        }
+        // ("V<T>::iterator it;" in a function's body: of a member of a specialization that depends on a parameter,
+        // clang-cl wants "typename". Of "T::iterator" it does not.)
+        if (ctx == DeclCtx::Block && p->tentative == 0 && !p->lang_c && (n.flags & kNameQualified) && !ds->has_type && is_ident(after) && of_another_specialization(p, n.name_tok)) {
+            fail(p, "a dependent name needs 'typename' to be a type");  // (and read on)
         }
         if (guessed && p->tentative == 0) {
             ++p->stats.guessed_types;

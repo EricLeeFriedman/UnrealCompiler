@@ -993,6 +993,7 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
                 if (!parse_name(p, &n, kNameAfterDependent | kNameWantType)) return false;
             }
         } else {
+            if (at_kw(p, Kw::typename_) && p->tentative == 0) fail(p, "'typename' is not written before a base class");  // (and read on)
             eat_kw(p, Kw::typename_);
             NameInfo n = {};
             u32 name_first = p->pos;
@@ -1158,6 +1159,10 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         if (qualified && at(p, Tok::Semi) && !has_args && !ds->is_friend && n.template_qualifiers == 0 && p->head_count == 0 && p->explicit_instantiation == 0 && !p->lang_c && p->tentative == 0) {
             fail(p, "a class cannot be declared ahead by a qualified name");  // (and read on)
         }
+        // ("friend class Alias;": an elaborated name is a class's own.)
+        if (ds->is_friend && !qualified && !has_args && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef && n.name != 0 && tag_behind(p, n.name, false) == 0 && !p->lang_c && p->tentative == 0) {
+            fail(p, "an alias cannot be named as a class");  // (and read on)
+        }
         ds->type_decl = found != 0 ? found : n.decl;
         if (model_bits != 0 && found != 0 && p->tentative == 0) syntax_of(p, found)->extra |= model_bits;
         if (n.kind == NameKind::Dependent || n.dependent_scope) ds->is_dependent = true;
@@ -1258,6 +1263,11 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     u32 outer_scope = p->scope;
     u32 scope = c_tag_scope(p, scope_for_declaration(p, p->scope));
     u32 found = find_tag(p, n.decl, false);
+    // ("template <class T> struct T::A {};": a parameter names no class whose members are defined.)
+    if (qualified && !p->lang_c && n.name_tok >= 2 && p->toks.data[n.name_tok - 2].kind == Tok::Identifier && (n.name_tok == 2 || p->toks.data[n.name_tok - 3].kind != Tok::ColonColon)) {
+        const u32 qualifier = lookup_unqualified(p, p->toks.data[n.name_tok - 2].ident);
+        if (qualifier != 0 && p->decls.data[qualifier].kind == DeclKind::TemplateTypeParam) fail(p, "a template's parameter cannot qualify a class being defined");  // (and read on)
+    }
     if (qualified && n.scope != 0) {
         scope = n.scope;
         // The class is declared, and its body looked up as if written, inside the qualifying
@@ -1866,6 +1876,10 @@ bool parse_pointer_operators(Parser* p, bool* any) {
             // (What a pointer to a member of it is made of then depends on where one is first needed: see inheritance_model.)
             u32 cls = n.decl;
             if (cls != 0 && p->decls.data[cls].kind == DeclKind::Typedef) cls = p->decls.data[cls].target;
+            // ("int N::* p;" of a namespace N.)
+            if (cls != 0 && p->tentative == 0 && (p->decls.data[cls].kind == DeclKind::Namespace || p->decls.data[cls].kind == DeclKind::NamespaceAlias)) {
+                fail(p, "a pointer to a member needs a class before '::*'");  // (and read on)
+            }
             if (cls != 0 && p->decls.data[cls].kind == DeclKind::Class && p->decls.data[cls].own_scope == 0) p->early_members.push(PackChange{p->pos, cls});
             bump(p);
             bump(p);
@@ -2150,7 +2164,7 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     // a type by a name may be a function, "decltype(f) operator+;".)
     // ("typedef int N::X;", "typedef int operator!();".)
     if (kind == DeclKind::Typedef && !p->lang_c && p->tentative == 0 && d->name_tok > 0 &&
-        (p->toks.data[d->name_tok - 1].kind == Tok::ColonColon || kw_of(p->toks.data[d->name_tok]) == Kw::operator_)) {
+        (p->toks.data[d->name_tok - 1].kind == Tok::ColonColon || kw_of(p->toks.data[d->name_tok]) == Kw::operator_ || (d->flags & kNameIsDestructor))) {
         fail(p, "a typedef declares a plain name");  // (and read on)
     }
     if ((kind == DeclKind::Var || kind == DeclKind::Field) && ds->type_decl == 0 && ((name >= kNameConversion && name <= kNameOperatorCoAwait) || name >= kNameOperatorTok)) {
@@ -3800,6 +3814,21 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             }
             // ("operator int() -> int": the type converted to is the whole of it.)
             if (d.has_trailing_return && (d.flags & kNameIsConversion) && !p->lang_c && p->tentative == 0) fail(p, "a conversion function has no trailing return type");  // (and read on)
+            // ("if (int f());", not what comes before the condition: "if (int f(); f())".)
+            if (ctx == DeclCtx::Condition && d.is_function && at(p, Tok::RParen) && !p->lang_c && p->tentative == 0) fail(p, "a condition cannot declare a function");  // (and read on)
+            // ("void N::f();" among the statements of a function.)
+            if (ctx == DeclCtx::Block && d.is_function && !ds.is_typedef && !p->lang_c && p->tentative == 0 && d.name_tok > 0 && p->toks.data[d.name_tok - 1].kind == Tok::ColonColon) {
+                fail(p, "a qualified function cannot be declared inside a function");  // (and read on)
+            }
+            // ("extern" on a member.)
+            if (ctx == DeclCtx::Class && !p->lang_c && p->tentative == 0 && d.is_function) {
+                for (u32 t = ds.first_tok; t < ds.end_tok; ++t) {
+                    if (kw_of(p->toks.data[t]) == Kw::extern_ && p->toks.data[t + 1].kind != Tok::StringLiteral) {
+                        fail(p, "a member cannot be declared 'extern'");  // (and read on)
+                        break;
+                    }
+                }
+            }
             if (d.is_pack && !p->lang_c && p->tentative == 0) fail(p, "only a parameter of a function or of a template can be a pack");  // (and read on)
             if (d.has_trailing_return && d.is_function && ds.has_type && !ds.is_auto && !p->lang_c && p->tentative == 0)
                 fail(p, "a return type after '->' takes 'auto' as the type before the name");  // (and read on)

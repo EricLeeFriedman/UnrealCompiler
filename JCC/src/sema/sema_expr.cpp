@@ -18932,8 +18932,16 @@ static void check_reference_initialized(Sema* s, u32 decl) {
     // ("decltype(auto) x;": nothing to deduce from either, a static member's too.)
     if (d.tok > 4 && kw_at(s, d.tok - 4) == Kw::decltype_ && kw_at(s, d.tok - 2) == Kw::auto_) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoWithoutInitializer);
     // (A static member declared in its class is defined elsewhere, unless it is inline or its type is to be deduced.)
-    if (home.kind == ScopeKind::Class) {
-        if (tok_is(s, d.tok - 1, Tok::ColonColon) || !has_specifier(s, decl, Kw::static_)) return;
+    // ("int& S::r;" outside the class is a definition like any other.)
+    // (But one given its value in the class, "static constexpr int const& y = x;", has it already.)
+    if (home.kind == ScopeKind::Class && tok_is(s, d.tok - 1, Tok::ColonColon)) {
+        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+        for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+            if (x != decl && p->decls.data[x].scope == d.scope && p->decls.data[x].init != 0) return;
+        }
+    }
+    if (home.kind == ScopeKind::Class && !tok_is(s, d.tok - 1, Tok::ColonColon)) {
+        if (!has_specifier(s, decl, Kw::static_)) return;
         if (has_specifier(s, decl, Kw::auto_)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoWithoutInitializer);
         if (!has_specifier(s, decl, Kw::inline_)) return;
     }

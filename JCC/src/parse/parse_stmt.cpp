@@ -132,7 +132,7 @@ bool parse_for(Parser* p) {
                     bool valued = false;
                     for (u32 one = static_cast<u32>(first); one < p->decls.count; ++one) {
                         const Decl& d = p->decls.data[one];
-                        valued = valued || d.kind == DeclKind::Decomposition || (d.kind == DeclKind::Var && d.init != 0);
+                        valued = valued || d.kind == DeclKind::Decomposition || (d.kind == DeclKind::Var && d.init != 0 && p->toks.data[d.tok + 1].kind != Tok::LParen);
                     }
                     if (!valued) fail(p, "a for loop's condition that declares needs a value");  // (and read on)
                 }

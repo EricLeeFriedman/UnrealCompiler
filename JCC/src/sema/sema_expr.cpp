@@ -292,6 +292,9 @@ static bool may_be_unevaluated(Sema* s, u32 tok) {
     return false;
 }
 
+// How many declarations back an earlier one of a specialization is looked for.
+constexpr u32 kMostDeclsBack = 20000;
+
 // "sort(v); template<> void sort<String>(Array<String>&);": a specialization of a function template declared after a
 // call that already made the instance it specializes.
 static void report_specialized_after_call(Sema* s, u32 node, u32 fn, u32 inst) {
@@ -309,9 +312,11 @@ static void report_specialized_after_call(Sema* s, u32 node, u32 fn, u32 inst) {
     if (!(w.flags & kDeclSpecialization) || w.tok <= used || (p->scopes.data[w.scope].kind != ScopeKind::Namespace && !(w.tok > 1 && tok_is(s, w.tok - 1, Tok::ColonColon)))) return;
     if (may_be_unevaluated(s, used)) return;
     // (One declared before the call may be defined after it.)
-    for (u32 x = written - 1, steps = 0; x != 0 && steps < 20000; --x, ++steps) {
+    // (Not looked for any further back than this: nothing is said then, as a header far above may declare it.)
+    u32 steps = 0;
+    for (u32 x = written - 1; x != 0; --x, ++steps) {
         const Decl& o = p->decls.data[x];
-        if (o.name == w.name && o.scope == w.scope && o.kind == w.kind && (o.flags & kDeclSpecialization) && o.tok < used) return;
+        if (steps == kMostDeclsBack || (o.name == w.name && o.scope == w.scope && o.kind == w.kind && (o.flags & kDeclSpecialization) && o.tok < used)) return;
     }
     sema_report(s, w.tok, DiagSeverity::Error, DiagCode::SpecializedAfterUse);
 }
@@ -19299,8 +19304,10 @@ static void check_member_specialized_after(Sema* s, u32 decl) {
     const u32* used = s->first_called.find((u64{owner} << 32) | *named);
     if (used == nullptr || *used >= d.tok || may_be_unevaluated(s, *used)) return;
     // (One declared before the call may be defined after it.)
-    for (u32 x = decl - 1, steps = 0; x != 0 && steps < 20000; --x, ++steps) {
+    u32 steps = 0;
+    for (u32 x = decl - 1; x != 0; --x, ++steps) {
         const Decl& o = p->decls.data[x];
+        if (steps == kMostDeclsBack) return;
         if (o.name == d.name && o.scope == d.scope && o.kind == d.kind && o.tok < *used && o.tok > 1 && tok_is(s, o.tok - 1, Tok::ColonColon) && specialized_member_inst(s, x) == owner) return;
     }
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializedAfterUse);

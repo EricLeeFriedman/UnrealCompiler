@@ -6472,7 +6472,16 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                         Why base_why = Why::None;
                         const bool binds = given.kind == TypeKind::Record && ((given.a == made.a && given.d == made.d) ||
                                                                               !is_base_of(s, Entity{made.a, made.d}, Entity{given.a, given.d}, &derived, &base_why, 0) || derived);
-                        if (!binds) {
+                        // (Or to what a conversion function gives a reference to: no object is made, none ends.)
+                        u32 giver = 0;
+                        u32 giver_inst = 0;
+                        if (!binds && given.kind == TypeKind::Record) giver = class_conversion_to(s, types[1], target, &giver_inst, true);
+                        const QualType gives = giver != 0 ? conversion_target(s, giver, giver_inst) : 0;
+                        const TypeKind form = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives).kind : TypeKind::None;
+                        if (form == c0.kind || (form == TypeKind::RValueRef && (qt_quals(canonical(s, c0.a)) & kQualConst) != 0)) {
+                            const int no_throw = nothrow_in(s, giver, giver_inst);
+                            if (no_throw != 1) result = no_throw == 0 ? Answer::No : Answer::Unknown;
+                        } else if (!binds) {
                             const QualType object[2] = {target, types[1]};
                             Value quiet = {};
                             result = !trait_value(s, Trait::IsNothrowConstructible, object, 2, &quiet, why) ? Answer::Unknown : answer(quiet.bits != 0);

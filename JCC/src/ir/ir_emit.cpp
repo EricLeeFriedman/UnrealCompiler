@@ -12602,12 +12602,19 @@ static void fold_step(Emit* e, u32 node, Tok op, Expr* so_far, Val* made, const 
     OverloadResult r = {};
     if (!numbers) r = resolve_operator(s, e->typer.function, kNameOperatorTok + static_cast<u32>(op), operands, 2, false);
     const bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
-    if (numbers && compares) {
+    // (Of an enumeration that is not scoped too, and two of one enumeration or pointer type, where no function of the program's takes them.)
+    const TypeKind kinds[2] = {canonical_type(s, left.type).kind, canonical_type(s, right.type).kind};
+    const auto number = [&](u32 i) {
+        return kinds[i] == TypeKind::Builtin || (kinds[i] == TypeKind::Enum && !expr_is_scoped_enum(s, canonical_type(s, operands[i].type)));
+    };
+    const bool alike =
+        (kinds[0] == TypeKind::Enum || kinds[0] == TypeKind::Pointer) && ((canonical(s, left.type) ^ canonical(s, right.type)) & ~kQualMask) == 0;
+    if (compares && (numbers || (r.kind == Overload::None && (alike || (number(0) && number(1)))))) {
         // "(ts == ...)" of numbers: converted to their common type and compared.
         Val a = lv.is_lvalue ? load(e, lv) : lv;
         Val b = rv.is_lvalue ? load(e, rv) : rv;
         if (e->why != nullptr) return;
-        const Scalar sc = common_scalar(a.scalar, b.scalar);
+        const Scalar sc = kinds[0] == TypeKind::Pointer ? Scalar{kPointer, 64, false} : common_scalar(a.scalar, b.scalar);
         a.text = to_scalar(e, a, sc, false);
         a.scalar = sc;
         b.text = to_scalar(e, b, sc, false);
@@ -12664,7 +12671,8 @@ static void fold_step(Emit* e, u32 node, Tok op, Expr* so_far, Val* made, const 
         }
         if (e->why != nullptr) return;
         Expr result = expr_operator_builtin(s, op, operands);
-        if (result.type == 0 || canonical_type(s, result.type).kind != TypeKind::Builtin) {
+        if (result.type == 0 ||
+            (canonical_type(s, result.type).kind != TypeKind::Builtin && canonical_type(s, result.type).kind != TypeKind::Pointer)) {
             fail(e, "a fold of numbers of this type");
             return;
         }

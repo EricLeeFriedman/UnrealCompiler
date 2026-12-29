@@ -27410,7 +27410,8 @@ static int parameter_ending_throws(Sema* s, QualType param, const Expr& given) {
             u32 inst = 0;
             const u32 fn = class_conversion_to(s, given.type, canonical(s, object) & ~kQualMask, &inst, false);
             const QualType gives = fn != 0 ? conversion_target(s, fn, inst) : 0;
-            if (gives != 0 && !is_unresolved(s, gives) && canonical_type(s, gives).kind == TypeKind::LValueRef) return 0;
+            const TypeKind form = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives).kind : TypeKind::None;
+            if (form == TypeKind::LValueRef || form == TypeKind::RValueRef) return 0;
         }
     }
     return ending_throws(s, object);

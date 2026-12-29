@@ -349,12 +349,22 @@ def our_module(args, folder):
     return None, f"not generated: {m.group(2)}\nin {m.group(1)}" if m else out[-600:]
 
 
+def windows_runtime_stubs(folder, module):
+    """Off Windows, the files to link for what a module calls on the Windows runtime, which is not linked there."""
+    with open(os.path.join(folder, module), encoding="utf-8", errors="replace") as f:
+        if "@__std_terminate()" not in f.read():
+            return []
+    with open(os.path.join(folder, "terminate.c"), "w") as stub:  # (what a noexcept function calls)
+        stub.write("#include <stdlib.h>\nvoid __std_terminate(void) { abort(); }\n")
+    return ["terminate.c"]
+
+
 def link_and_run(clang, folder, module, exe):
     if os.name == "nt":
         rc, out = sh([clang, "-w", "-O0", module, "-o", exe + ".exe", *WINDOWS_LINK], folder)
     else:
         retarget(os.path.join(folder, module), os.path.join(folder, exe + ".host.ll"))
-        rc, out = sh([clang, "-w", "-no-pie", "-O0", exe + ".host.ll", "-o", exe, "-lm"], folder)
+        rc, out = sh([clang, "-w", "-no-pie", "-O0", exe + ".host.ll", *windows_runtime_stubs(folder, exe + ".host.ll"), "-o", exe, "-lm"], folder)
     if rc != 0:
         return "link", out[-1500:]
     rc, out = sh([os.path.join(folder, exe)], folder, PROGRAM_TIMEOUT)
@@ -369,7 +379,7 @@ def compile_and_run(clang, folder, module, exe, level="-O0"):
         rc, out = sh([clang, "-w", level, module, "-o", exe + ".exe", *WINDOWS_LINK], folder)
     else:
         retarget(os.path.join(folder, module), os.path.join(folder, exe + ".host.ll"))
-        rc, out = sh([clang, "-w", "-no-pie", level, exe + ".host.ll", "-o", exe, "-lm"], folder)
+        rc, out = sh([clang, "-w", "-no-pie", level, exe + ".host.ll", *windows_runtime_stubs(folder, exe + ".host.ll"), "-o", exe, "-lm"], folder)
     if rc != 0:
         return "link", out[-1500:]
     rc, out = sh([os.path.join(folder, exe)], folder, PROGRAM_TIMEOUT)

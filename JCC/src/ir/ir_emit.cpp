@@ -21247,6 +21247,39 @@ void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualTyp
     }
 }
 
+// Zeros for a base subobject of a class with virtual bases, "B()" in a mem-initializer: its own part alone, since its virtual bases
+// are the whole object's, and around the vbptrs, which the whole object's constructor has stored ([dcl.init]/8, as clang has it).
+static void zero_own_part(Emit* e, QualType type, Str to, const RecordLayout* layout) {
+    VbptrAt vbptrs[32] = {};
+    u32 count = 0;
+    if (!collect_vbptrs(e->s, layout, 0, Entity{}, vbptrs, &count, 0)) {
+        fail(e, "a base with virtual bases of this kind made of zeros");
+        return;
+    }
+    ensure_block(e);
+    u64 from = 0;
+    while (from < layout->nv_size) {
+        u64 until = layout->nv_size;
+        for (u32 i = 0; i < count; ++i) {
+            if (vbptrs[i].offset >= from && vbptrs[i].offset < until) until = vbptrs[i].offset;
+        }
+        if (until > from) {
+            Str at = from == 0 ? to : offset_address(e, to, from);
+            e->m->uses_memset = true;
+            putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %llu, i1 false)\n", from == 0 ? layout->align : 1, S(at), static_cast<unsigned long long>(until - from));
+        }
+        from = until + 8;
+    }
+    u64* offsets = nullptr;
+    u32 nulls = 0;
+    if (!member_nulls(e->s, type, 0, &offsets, &nulls)) return;
+    for (u32 i = 0; i < nulls; ++i) {
+        if (offsets[i] >= layout->nv_size) continue;
+        Str at = offset_address(e, to, offsets[i]);
+        putf(e->out, "  store i32 -1, ptr %.*s, align 4\n", S(at));
+    }
+}
+
 // An object of a plain class with no constructor called for it: its members that have
 // initializers get them, and those that are objects are made the same way. `zero` first fills
 // it with zeros ("T()" and "T{}").
@@ -21262,7 +21295,11 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
         fail(e, "an object of a class that is not plain");
         return;
     }
-    if (zero) copy_bytes(e, to, Str{}, layout);
+    if (zero && part && layout->vbase_count != 0) {
+        zero_own_part(e, type, to, layout);
+    } else if (zero) {
+        copy_bytes(e, to, Str{}, layout);
+    }
     if (layout->vbase_count != 0 && !body) {
         // (A class with virtual bases: by its default constructor, which makes them.)
         call_special(e, type, kSpecialDefault, to, Str{}, part);
@@ -30901,6 +30938,12 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         // clang-cl do: weak_odr. Another object file may call it having seen only the extern
         // declaration.)
         if (declared_extern_inline(s, decl)) return "weak_odr dso_local ";
+        // (So is a replacement of the global operator new or delete that says inline: a new or delete expression calls it by its
+        // name alone, so it is made whether or not anything here names it.)
+        if (s->p->scopes.data[d.scope].parent == 0 &&
+            (d.name == kNameOperatorNew || d.name == kNameOperatorDelete || d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray)) {
+            return "weak_odr dso_local ";
+        }
         return "linkonce_odr dso_local ";
     }
     return "dso_local ";
@@ -39440,9 +39483,9 @@ void declare_function(Module* m, const Used& used) {
     // (Or a class template instance's member one imports, "extern template CORE_API void
     // TSizedHeapAllocator<32, FMemory>::ForAnyElementType::ResizeAllocation(...);".)
     if (!imported && used.inst != 0 && d.kind == DeclKind::Function) imported = sema_member_imported(s, definition_of(s, used.decl, used.inst), used.inst);
-    // (A C function declared "__attribute__((weak))" or "weak_import" and defined nowhere here:
+    // (A function declared "__attribute__((weak))" or "weak_import" and defined nowhere here:
     // its address is null where the program has no definition, as clang has it.)
-    bool weak = !imported && s->p->lang_c && (gnu_attribute(s, used.decl, str_lit("weak")) || gnu_attribute(s, used.decl, str_lit("weak_import")));
+    bool weak = !imported && (gnu_attribute(s, used.decl, str_lit("weak")) || gnu_attribute(s, used.decl, str_lit("weak_import")));
     put(m->out, imported ? str_lit("declare dllimport ") : weak ? str_lit("declare extern_weak ") : str_lit("declare dso_local "));
     if (vectorcall) put(m->out, str_lit("x86_vectorcallcc "));
     if (d.name == kNameConstructor) {

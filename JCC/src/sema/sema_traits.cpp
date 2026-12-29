@@ -1128,6 +1128,47 @@ static bool declares_deleted_move(Sema* s, Entity cls, bool assign) {
     return false;
 }
 
+// Whether every copy constructor (or copy assignment operator, `assign`) class `cls` declares is declared to throw nothing, as the
+// "__has_nothrow_copy" and "__has_nothrow_assign" traits ask: templates are none of them. -1 where it declares none, or one of them is
+// not told by its declaration alone (defaulted, deleted or constrained).
+static int declared_copies_quiet(Sema* s, Entity cls, bool assign) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return -1;
+    int quiet = -1;
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& member = p->decls.data[c];
+        if (member.kind != DeclKind::Function) continue;
+        if (member.name != (assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : kNameConstructor)) continue;
+        u32 required = 0;
+        u32 count = 0;
+        for (u32 param = member.first_child; param != 0; param = p->decls.data[param].next) {
+            if (p->decls.data[param].kind != DeclKind::Param) continue;
+            ++count;
+            if (p->decls.data[param].init == 0) required = count;
+        }
+        if (count == 0 || required > 1) continue;
+        QualType type = decl_type(s, c, env);
+        const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        if (ft.kind != TypeKind::Function || ft.c < 1) return -1;
+        QualType first = s->type_lists.data[ft.b];
+        if (is_unresolved(s, first)) return -1;
+        const Type pt = canonical_type(s, first);
+        if (pt.kind == TypeKind::RValueRef || (pt.kind != TypeKind::LValueRef && !assign)) continue;
+        const Type target = pt.kind == TypeKind::LValueRef ? canonical_type(s, pt.a) : pt;
+        if (target.kind != TypeKind::Record || target.a != tag_key(s, cls.decl) || (target.d != cls.inst && target.d != env)) continue;
+        const DeclSyntax* sx = syntax_or_null(s, c);
+        if ((sx != nullptr && (sx->extra & (kSyntaxDeleted | kSyntaxDefaulted))) || has_trailing_requires(s, c)) return -1;
+        const int says = nothrow_in(s, c, env);
+        if (says < 0) return -1;
+        if (says == 0) return 0;
+        quiet = 1;
+    }
+    return quiet;
+}
+
 // Whether class `cls` declares a constructor template that may be called with nothing, "template <class... Ts> A(Ts&&...)": clang counts
 // it as a default constructor that is not trivial, whatever its requires-clause says, where the class itself is asked about.
 static bool default_constructor_template(Sema* s, u32 decl, u32 inst) {
@@ -1891,6 +1932,10 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
     bool trivial_default = has_default && !(facts & kClassNonTrivialDefault);
     if (trivial_default && (trait == Trait::IsTrivial || trait == Trait::IsPod || trait == Trait::HasTrivialConstructor)) trivial_default = !default_constructor_template(s, c.a, c.d);
     bool unknown = (facts & kClassUnknown) != 0;
+    // (An array of a class is not itself polymorphic or abstract, and has no destructor of its own to be virtual.)
+    if (whole.kind == TypeKind::Array && (trait == Trait::IsPolymorphic || trait == Trait::IsAbstract || trait == Trait::HasVirtualDestructor || trait == Trait::IsFinal)) {
+        return Answer::No;
+    }
     switch (trait) {
         case Trait::IsEmpty: {
             if (whole.kind != TypeKind::Record) return Answer::No;
@@ -7547,7 +7592,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             }
             if (whole.kind == TypeKind::Unresolved) break;
             if (whole.kind != TypeKind::Record) {
-                result = Answer::No;
+                result = answer(whole.kind == TypeKind::Vector);
                 break;
             }
             u32 facts = 0;
@@ -7686,6 +7731,13 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             if (result == Answer::Yes || is_ref || element.kind != TypeKind::Record) break;
             // (Of an array of classes, only the constructor is asked about.)
             if ((assigns && (q0 & kQualConst)) || (trait != Trait::HasNothrowConstructor && c0.kind == TypeKind::Array)) break;
+            if (trait != Trait::HasNothrowConstructor) {
+                const int own = declared_copies_quiet(s, Entity{element.a, element.d}, assigns);
+                if (own >= 0) {
+                    result = answer(own == 1);
+                    break;
+                }
+            }
             QualType cls = type_record(s, element.a, element.d);
             QualType from = type_reference(s, cls | kQualConst, false);
             QualType operands[2] = {assigns ? type_reference(s, cls, false) : cls, from};

@@ -1,0 +1,14 @@
+// An array of a polymorphic class is not polymorphic and has no virtual destructor; a vector is an
+// aggregate; "__has_nothrow_copy" and "__has_nothrow_assign" ask the copies a class declares, not its templates.
+struct V { virtual void f() {} virtual ~V() {} };
+typedef int Vec __attribute__((vector_size(16)));
+struct I { I& operator=(I&) noexcept(false) { return *this; } I& operator=(const I&) noexcept { return *this; } };
+struct K { K(K&) noexcept(false); K(const K&) noexcept; };
+struct B { B(B&) noexcept; template <class T> B(T) noexcept(false); };
+struct S { S(S&) noexcept; S(const S&, int) noexcept(false); };
+struct D { D(const D&, int = 0) noexcept(false); D(D&) noexcept; };
+int run() {
+    return __is_polymorphic(V[]) + __is_polymorphic(V[2]) * 2 + __has_virtual_destructor(V[]) * 4 + __is_aggregate(Vec) * 8 +
+           __has_nothrow_assign(I) * 16 + __has_nothrow_copy(K) * 32 + __has_nothrow_copy(B) * 64 + __has_nothrow_copy(S) * 128 +
+           __has_nothrow_copy(D) * 256 + __is_polymorphic(V) * 512;
+}

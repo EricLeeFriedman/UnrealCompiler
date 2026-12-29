@@ -7,6 +7,7 @@ template <class F>
 int operator~(F f) { return f(1); }
 void nothing() {}
 struct Holder {};
+struct S;
 template <class F>
 int operator==(F f, Holder) { return 7; }
 template <class X, class Y>
@@ -29,5 +30,10 @@ int run() {
     auto holds = [i] { return i; };
     auto made = [] {};
     if (asked(holds, nullptr) || asked(any, nullptr) || asked(i, made) || asked(nothing, i) || asked(made, nullptr) != 1 || asked(made, nothing) != 3) return 5;
+    // (A comma takes them as they are, and an array is a pointer.)
+    Holder other = {};
+    float real = 0;
+    int S::*member = nullptr;
+    if ((other, up)(1) != 2 || (up, 5) != 5 || asked(a, &real) || asked(nullptr, member) != 1 || asked(member, nullptr) != 1) return 6;
     return 0;
 }

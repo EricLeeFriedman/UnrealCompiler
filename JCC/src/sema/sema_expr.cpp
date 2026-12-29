@@ -15040,7 +15040,8 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         any_closure = any_closure || kind == TypeKind::Closure;
     }
     // (A lambda's closure is a class: an operator function may take it, "lambda >> lambda".)
-    if (any_closure && op != Tok::Equal && op != Tok::Comma && !(op == Tok::Amp && count == 1)) any_class = true;
+    const bool closure_operands = any_closure && op != Tok::Equal && op != Tok::Comma && !(op == Tok::Amp && count == 1);
+    if (closure_operands) any_class = true;
     bool postfix = count == 2 && (op == Tok::PlusPlus || op == Tok::MinusMinus);
     bool to_bool = op == Tok::Exclaim || op == Tok::AmpAmp || op == Tok::PipePipe;
     bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual ||
@@ -15054,7 +15055,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     // (Not the object assigned to: the built-in "=" takes a number or pointer there, and a class
     // is no such object whatever it converts to, "R = 1" of a class with operator bool.)
     for (u32 i = 0; i < count; ++i) {
-        if (any_class && canonical_type(s, operands[i].type).kind == TypeKind::Closure) {
+        if (closure_operands && canonical_type(s, operands[i].type).kind == TypeKind::Closure) {
             const int k = !to_bool && !compares ? 0 : closure_as_operand(t, operands[i], to_bool, count == 2 ? operands[1 - i] : Expr{}, &plain[i]);
             if (k == 0) possible = 0;
             if (k == 0) converts = false;
@@ -26090,9 +26091,12 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater ||
                                 op == Tok::LessEqual || op == Tok::GreaterEqual || op == Tok::Spaceship;
                 Expr right = compares ? type_expr(t, p->nodes.data[n.first].next, 0) : Expr{};
-                // (A function's name is its address.)
-                if (right.type != 0 && canonical_type(s, left.type).kind == TypeKind::Function) left = prvalue(decayed(s, left));
-                if (right.type != 0 && canonical_type(s, right.type).kind == TypeKind::Function) right = prvalue(decayed(s, right));
+                // (A function's name is its address, and an array's that of its first element.)
+                const auto address = [&](const Expr& x) {
+                    return canonical_type(s, x.type).kind == TypeKind::Function || canonical_type(s, x.type).kind == TypeKind::Array;
+                };
+                if (right.type != 0 && address(left)) left = prvalue(decayed(s, left));
+                if (right.type != 0 && address(right)) right = prvalue(decayed(s, right));
                 const Type lc = right.type != 0 ? canonical_type(s, left.type) : Type{};
                 const Type rc = right.type != 0 ? canonical_type(s, right.type) : Type{};
                 if (right.type != 0 && pointers_across_hidden(t, left.type, right.type)) return 0;
@@ -26253,6 +26257,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     };
                     if (two && (op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual) &&
                         ((e.type == 0 && lc.kind == TypeKind::MemberPointer && rc.kind != TypeKind::Record) ||
+                         (e.type == 0 && rc.kind == TypeKind::MemberPointer && lc.kind != TypeKind::Record) ||
                          ((null_left || left.is_null) && address(rc)) || ((null_right || right.is_null) && address(lc)) ||
                          ((null_left || null_right) && (null_left || left.is_null) && (null_right || right.is_null)))) {
                         return 0;

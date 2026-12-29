@@ -1,0 +1,23 @@
+// The type data that dynamic_cast reads says of a virtual base only whether it is itself private, as clang-cl writes it.
+#define _CPPRTTI 1
+struct P {
+    int p = 5;
+    virtual ~P() {}
+};
+struct Q {
+    char q = 3;
+    virtual int get() { return q; }
+};
+struct A : virtual Q {
+    int a = 1;
+};
+struct S : private A, P {};
+struct T : P, private virtual Q {};
+int run() {
+    S s;
+    T t;
+    P& p = s;
+    P& r = t;
+    Q* q = dynamic_cast<Q*>(&p);
+    return (q != nullptr ? q->get() : 0) * 10 + (dynamic_cast<Q*>(&r) != nullptr);
+}

@@ -7446,7 +7446,12 @@ bool inline_member_value(Sema* s, u32 decl, u32 inst, u64* bits) {
     const Decl& d = p->decls.data[decl];
     *bits = 0;
     if (d.kind != DeclKind::Var || p->scopes.data[d.scope].kind != ScopeKind::Class) return false;
-    if (!has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_)) return false;
+    if (!has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_)) {
+        // (Or a const number with its value there, "static const int N = 5;": as clang-cl has it, made by each object file that uses it.)
+        if (d.init == 0 || p->lang_c || d.parent != p->scopes.data[d.scope].owner || !has_specifier(s, decl, Kw::static_)) return false;
+        const QualType held = decl_type(s, decl, inst);
+        if (held == 0 || is_unresolved(s, held) || (canonical(s, held) & kQualMask) != kQualConst) return false;
+    }
     // (Declared "inline" with no value, "static inline int32 Count;": zero.)
     if (d.init == 0 && !has_specifier(s, decl, Kw::inline_)) return false;
     QualType type = decl_type(s, decl, inst);
@@ -40853,8 +40858,9 @@ static bool rtti_classes(Sema* s, const RecordLayout* layout, const RttiClass* p
             if (!found) return false;
             c.pdisp = parent->pdisp;
             c.vdisp = parent->vdisp;
+            // (Not of a virtual base, which clang takes as it is reached: whatever holds it may be private.)
+            if (parent->flags & kRttiPrivateOnPath) c.flags |= kRttiPrivateOnPath;
         }
-        if (parent->flags & kRttiPrivateOnPath) c.flags |= kRttiPrivateOnPath;
     }
     if (layout->decl == 0) {
         list[index] = c;  // (a lambda's closure, which has no bases)
@@ -41761,6 +41767,9 @@ static bool eh_may_throw(const Emit* e, const char* line, u64 len, u64 call_at) 
     // there, which longjmp's unwinding then leaves alone in this function.)
     if (open - name >= 8 && std::memcmp(name, "_setjmp\"", 8) == 0) return true;
     if (open - name >= 10 && std::memcmp(name, "_setjmpex\"", 10) == 0) return true;
+    // (std::bad_cast and std::bad_typeid, and what an object that is no object raises.)
+    if (eh_starts(name, static_cast<u64>(open - name), "__RTDynamicCast") || eh_starts(name, static_cast<u64>(open - name), "__RTtypeid"))
+        return true;
     if (e->m->unwind && name < open && name[0] != '?' && !(open - name >= 18 && std::memcmp(name, "_CxxThrowException", 18) == 0)) {
         // (A C function throws only if it says so, as longjmp does: "noexcept(false)".)
         u64 n = static_cast<u64>(open - name);

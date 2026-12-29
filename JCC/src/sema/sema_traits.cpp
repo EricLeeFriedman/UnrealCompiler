@@ -1653,8 +1653,16 @@ static Answer part_deletes_comparison(Sema* s, u32 fn, u32 inst, Tok op, QualTyp
         const int converts = expr_converts(s, made, ordering);
         return converts < 0 ? Answer::Unknown : answer(converts == 0);
     }
-    // (Made of its "==" and its "<".)
     if (!category(ordering)) return Answer::Yes;
+    if (c.kind == TypeKind::Record) {
+        // (A "<=>" that is chosen and may not be used, or two that are equally good: none at all is another matter.)
+        Expr operands[2] = {};
+        operands[0].type = operands[1].type = canonical(s, part) | kQualConst;
+        operands[0].category = operands[1].category = kLvalue;
+        const OverloadResult r = resolve_operator(s, fn, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), operands, 2, false);
+        if (r.kind == Overload::Chosen || (r.why == kWhyAmbiguous && r.surely_ambiguous)) return Answer::Yes;
+    }
+    // (Made of its "==" and its "<".)
     usable = part_compares(s, fn, inst, Tok::EqualEqual, part, &gives);
     if (usable == 1) usable = part_compares(s, fn, inst, Tok::Less, part, &gives);
     return usable < 0 ? Answer::Unknown : answer(usable == 0);

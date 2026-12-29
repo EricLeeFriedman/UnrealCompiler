@@ -1,0 +1,24 @@
+// "(Base&&)object" of a class that has the base twice is taken, as clang has it, and no other cast is.
+struct I {
+    int w;
+};
+struct A : I {
+    int a;
+};
+struct B : I, A {
+    int b;
+};
+struct C : A {};
+struct D : A {};
+struct E : C, D {};
+int taken(I&&) { return 1; }
+template <class T>
+int casts(T& x, I* i) {
+    return requires { static_cast<I&&>(x); } + 2 * requires { (I&&)x; } + 4 * requires { (I&)x; } + 8 * requires { static_cast<I*>(&x); } + 16 * requires { (T*)i; } +
+           32 * requires { (I*)&x; };
+}
+int run() {
+    E e{};
+    B b{};
+    return casts(e, &b) * 4 + taken((I&&)e) + taken(static_cast<I&&>(e));
+}

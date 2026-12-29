@@ -1,0 +1,48 @@
+// A reference to a constant that lasts as long as the program does has a value in a constant expression, [expr.const]/4: "const int& r = n;".
+struct P {
+    int a, b;
+    constexpr int sum() const { return a + b; }
+};
+struct Q : P {
+    int c;
+};
+struct S {
+    static const int c = 6;
+    static const int& r;
+    static constexpr const int& k = c;
+};
+const int& S::r = S::c;
+const int n = 5;
+const int& r = n;
+const int& again = r;
+const int& five = 5;
+const long& wide = n;
+constexpr P p{4, 7};
+const P& rp = p;
+constexpr Q q{{1, 2}, 3};
+const P& base = q;
+constexpr int list[3] = {1, 2, 3};
+const int& third = list[2];
+const int (&whole)[3] = list;
+enum { E = r + 1 };
+int bound[again];
+template <int N>
+int given() {
+    return N;
+}
+template <class T>
+int fits() {
+    static const T kept = 9;
+    const T& near = kept;
+    char c{near};
+    return requires { char{r}; } + 2 * requires { char{S::r}; } + 4 * requires { char{five}; } + 8 * requires { char{wide}; } + c * 16;
+}
+int run() {
+    int total = given<r>() + given<rp.sum()>() * 2 + given<base.b>() * 3 + given<third>() * 5 + given<whole[1]>() * 7 + given<S::k>() * 11;
+    switch (total % 1 + 5) {
+        case r: total += 100; break;
+        case third: total += 200; break;
+    }
+    if constexpr (r == 5) total += 1000;
+    return total + fits<int>() * 10000 + E + int(sizeof(bound)) + (&r == &n) * 3;
+}

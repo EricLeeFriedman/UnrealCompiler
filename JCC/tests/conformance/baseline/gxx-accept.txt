@@ -1122,6 +1122,7 @@ cpp0x/initlist2.C
 cpp0x/initlist20.C
 cpp0x/initlist23.C
 cpp0x/initlist3.C
+cpp0x/initlist30.C
 cpp0x/initlist32.C
 cpp0x/initlist34.C
 cpp0x/initlist35.C

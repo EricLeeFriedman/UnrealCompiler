@@ -5,6 +5,8 @@ import random, subprocess, sys, concurrent.futures as cf
 PRE = '''typedef unsigned long long u64; unsigned hash = 2166136261u; void note(int x) { hash = (hash ^ unsigned(x)) * 16777619u; }
 int alive = 0, serial = 0; inline void* operator new(u64, void* p) noexcept { return p; } inline void* operator new[](u64, void* p) noexcept { return p; }
 struct Arena { alignas(64) char mem[32768]; u64 used = 0; void* take(u64 n) { void* p = mem + used; used = (used + n + 63) & ~63ull; for (u64 i = 0; i < n; ++i) ((char*)p)[i] = 3; note(int(n)); return p; } };
+// (Memory for what a class with an alignment of its own holds: where it begins is kept before it.)
+inline void* aligned(void* p) { void** q = (void**)(((u64)p + 39) & ~31ull); q[-1] = p; return q; }
 inline void* operator new(u64 n, Arena& a) { return a.take(n); } inline void* operator new[](u64 n, Arena& a) { return a.take(n); }
 '''
 def make(seed):
@@ -25,7 +27,7 @@ def make(seed):
         if kind == 'ctor': b += f' {n}() : m0() {{ note(++serial); ++alive; }} {n}(int x) : m0() {{ note(x); ++alive; }} {n}(int x, int y) : m0() {{ note(x * y); ++alive; }}'
         if kind == 'explicit': b += f' {n}() = default; explicit {n}(int x) : m0() {{ note(x + 1); }}'
         if kind in ('dtor', 'ctor'): b += f' ~{n}() {{ note(--serial); --alive; }}'
-        if r.random() < .25: b += ' static void* operator new(u64 n) { note(int(n) + 1000); return ::operator new(n); } static void* operator new[](u64 n) { note(int(n) + 2000); return ::operator new[](n); } static void operator delete(void* p) { note(77); ::operator delete(p); } static void operator delete[](void* p, u64 n) { note(int(n) + 78); ::operator delete[](p); }'
+        if r.random() < .25: b += ' static void* operator new(u64 n) { note(int(n) + 1000); return aligned(::operator new(n + 64)); } static void* operator new[](u64 n) { note(int(n) + 2000); return aligned(::operator new[](n + 64)); } static void operator delete(void* p) { note(77); ::operator delete(((void**)p)[-1]); } static void operator delete[](void* p, u64 n) { note(int(n) + 78); ::operator delete[](((void**)p)[-1]); }'
         if r.random() < .12 and 'operator new' not in b: n2 = 'alignas(32) '  # (such an operator new gives memory aligned to 16)
         else: n2 = ''
         o += f'struct {n2}{n}{" : " + base if base else ""} {{{b} }};\n'; types.append(n)

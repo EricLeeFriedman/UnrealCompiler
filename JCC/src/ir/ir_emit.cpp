@@ -2585,7 +2585,9 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
             }
             return made;
         }
-        if (to.kind == kMember && (from.kind == kInt || from.kind == kPointer) && (str_eq(v.text, str_lit("0")) || str_eq(v.text, str_lit("null")))) {
+        // (Or from any value of std::nullptr_t, a variable or a call's result, which is one.)
+        const bool of_nullptr = from.kind == kPointer && v.type != 0 && canonical(e->s, v.type) != 0 && (canonical(e->s, v.type) & ~kQualMask) == type_builtin(e->s, Builtin::NullPtr);
+        if (to.kind == kMember && (from.kind == kInt || from.kind == kPointer) && (of_nullptr || str_eq(v.text, str_lit("0")) || str_eq(v.text, str_lit("null")))) {
             return zero_text(e->s, 0, to);
         }
         fail(e, "a conversion of a pointer to a member of this kind");
@@ -2603,7 +2605,9 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
             putf(e->out, "  %.*s = icmp ne ptr %.*s, null\n", S(made), S(function));
             return made;
         }
-        if (to.kind == kPair && (from.kind == kInt || from.kind == kPointer) && (str_eq(v.text, str_lit("0")) || str_eq(v.text, str_lit("null")))) return str_lit("zeroinitializer");
+        const bool null = str_eq(v.text, str_lit("0")) || str_eq(v.text, str_lit("null")) ||
+                          (from.kind == kPointer && v.type != 0 && (canonical(e->s, v.type) & ~kQualMask) == type_builtin(e->s, Builtin::NullPtr));
+        if (to.kind == kPair && (from.kind == kInt || from.kind == kPointer) && null) return str_lit("zeroinitializer");
         if (to.kind == kPair && from.kind == kPointer) {
             Str made = temp_name(e);
             putf(e->out, "  %.*s = insertvalue { ptr, i32 } zeroinitializer, ptr %.*s, 0\n", S(made), S(v.text));

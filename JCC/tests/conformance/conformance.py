@@ -1279,7 +1279,7 @@ GXX_TEST = "gcc/gcc/testsuite/g++.dg"
 # Folders of tests for tools and targets we do not have: sanitizers, OpenMP, plugins, modules, the
 # optimizers' dump checks, other targets.
 GXX_SKIP_DIRS = {"analyzer", "asan", "tsan", "ubsan", "gomp", "tm", "vect", "lto", "pch", "plugin", "debug", "gcov", "bprob", "tree-prof",
-                 "modules", "simulate-thread", "cilk-plus", "cpp0x/modules", "ipa", "opt", "guality", "other", "dfp", "ext/arm"}
+                 "modules", "simulate-thread", "cilk-plus", "cpp0x/modules", "ipa", "opt", "guality", "other", "dfp", "ext/arm", "ext/arm-fp16"}
 GXX_SOURCE = (".C", ".cc", ".cpp", ".cxx")
 GXX_STD = {"98": 98, "03": 98, "0x": 11, "11": 11, "1y": 14, "14": 14, "1z": 17, "17": 17, "2a": 20, "20": 20, "2b": 23, "23": 23, "2c": 26, "26": 26}
 GXX_DEFAULT_STD = 17  # (what GCC 14 compiles as without -std=)

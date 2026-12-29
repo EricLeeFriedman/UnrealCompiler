@@ -1808,6 +1808,7 @@ Str literal_suffix(Sema* s, u32 tok);
 // The suffix of a literal operator named "operator\"\"_x" or "operator\"\" _x", whose "operator" is at `tok`, on the
 // scratch arena; empty for another name.
 Str named_suffix(Sema* s, u32 tok);
+bool has_literal_suffix(Sema* s, u32 decl, Str suffix);
 // Whether type `t`, written with a template's parameters, names one where an argument's type
 // would be matched against it to deduce the parameter: "T", "const T*", "TFoo<T>". Not in
 // "TIdentity<T>::Type", where the parameter is only used.

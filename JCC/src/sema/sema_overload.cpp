@@ -2932,7 +2932,15 @@ static Rank part_rank(Sema* s, QualType type, bool has_init, ListPlace* in, u32 
         if (from->at < from->count && from->items[from->at].is_string && is_character(canonical_type(s, c.a))) {
             // (A string literal that fits.)
             const Type text = canonical_type(s, from->items[from->at].type);
-            if (text.kind != TypeKind::Array || (canonical(s, text.a) & ~kQualMask) != (canonical(s, c.a) & ~kQualMask)) return Rank::Unknown;
+            if (text.kind != TypeKind::Array) return Rank::Unknown;
+            if ((canonical(s, text.a) & ~kQualMask) != (canonical(s, c.a) & ~kQualMask)) {
+                // (No array takes a string of another width: "char16_t a[4]" none of "abc", "char a[4]" none of u"abc" [dcl.init.string].)
+                const auto wide = [s](QualType t) {
+                    const Type b = canonical_type(s, t);
+                    return b.kind == TypeKind::Builtin && (b.builtin == Builtin::Char16 || b.builtin == Builtin::Char32 || b.builtin == Builtin::WChar);
+                };
+                return wide(text.a) || wide(c.a) ? Rank::None : Rank::Unknown;
+            }
             ++from->at;
             return text.b > c.b || (one.is_list && own.at < own.count) ? Rank::None : Rank::Exact;
         }
@@ -4168,6 +4176,15 @@ struct Set {
     const Entity* friend_classes;  // while the arguments' classes' friends are found: those classes, as `friend_defs` has their definitions
 };
 
+}  // namespace
+
+// A literal's suffix with its universal character names as the characters they name, "_\\u0153" as "_œ": the one suffix both
+// are [lex.name].
+static Str cooked_suffix(Sema* s, Str raw) {
+    char* out = static_cast<char*>(arena_push(&s->scratch, 256, 1));
+    return ucn_identifier(raw, out, 256);
+}
+
 // Whether `decl`, a literal operator or a template of one, is declared with `suffix`:
 // operator""_x, where the suffix is part of the string's token, or operator"" _x.
 bool has_literal_suffix(Sema* s, u32 decl, Str suffix) {
@@ -4181,7 +4198,7 @@ bool has_literal_suffix(Sema* s, u32 decl, Str suffix) {
     Str spelling = pp_spelling(p->pp, &s->scratch, literal);
     bool same = false;
     if (spelling.len > 2) {
-        same = str_eq(Str{spelling.data + 2, spelling.len - 2}, suffix);
+        same = str_eq(cooked_suffix(s, Str{spelling.data + 2, spelling.len - 2}), suffix);
     } else {
         const PpToken& name = p->toks.data[tok + 2];
         same = name.kind == Tok::Identifier && str_eq(ident_text(s, name.ident), suffix);
@@ -4189,6 +4206,8 @@ bool has_literal_suffix(Sema* s, u32 decl, Str suffix) {
     temp_end(temp);
     return same;
 }
+
+namespace {
 
 // Whether literal operator `fn` has the parameters a literal of these types calls it with: the
 // very types, "operator\"\"_x(long double)" is not one for 5_x ([lex.ext]/3).
@@ -8369,7 +8388,7 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffi
 Str named_suffix(Sema* s, u32 tok) {
     if (kw_at(s, tok) != Kw::operator_ || tok_at(s, tok + 1).kind != Tok::StringLiteral) return Str{};
     const Str spelling = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok + 1));
-    if (spelling.len > 2) return Str{spelling.data + 2, spelling.len - 2};
+    if (spelling.len > 2) return cooked_suffix(s, Str{spelling.data + 2, spelling.len - 2});
     return tok_at(s, tok + 2).kind == Tok::Identifier ? ident_text(s, tok_at(s, tok + 2).ident) : Str{};
 }
 
@@ -8377,7 +8396,7 @@ Str literal_suffix(Sema* s, u32 tok) {
     Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok));
     u64 at = text.len;
     while (at != 0 && text.data[at - 1] != '"' && text.data[at - 1] != '\'') --at;
-    return Str{text.data + at, text.len - at};
+    return cooked_suffix(s, Str{text.data + at, text.len - at});
 }
 
 LiteralCall number_literal_call(Sema* s, u32 function, u32 tok) {

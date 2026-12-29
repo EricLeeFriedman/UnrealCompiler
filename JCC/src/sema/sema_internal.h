@@ -1172,6 +1172,8 @@ bool class_arguments_not_deducible_from_nothing(Sema* s, u32 tmpl);
 // of type `given`), as a function template's are: into `slots`, which keep what other
 // parameters told. False if they do not fit.
 bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots);
+// Whether a list in braces given to a parameter of type `param` that names what is to be deduced certainly deduces nothing.
+bool list_refused(Sema* s, QualType param, const Expr& list);
 
 // Whether deducing the class template's arguments from these certainly fails: no deduction guide
 // written for it, and no constructor, deduces them all. (`from_list`: they are the elements of a list in braces.)

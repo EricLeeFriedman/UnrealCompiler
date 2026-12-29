@@ -33561,11 +33561,11 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                 // (Nor does one of a type the written arguments tell, "operator()<long>(5)" of
                 // "(T v)": the argument converts to it.)
                 if ((args[count].type != 0 || args[count].is_list) && !deduce_own_params(s, own, own_count, declared, &args[count], 0, own_slots) &&
-                    explicit_count == 0 && !args[count].is_list) {
+                    explicit_count == 0 && (!args[count].is_list || list_refused(s, declared, args[count]))) {
                     // (Where nothing the lambda takes fits that argument, "[]<class U>(const
                     // optional<U>&) {}(obj)" of a class that is no optional: no call, as a
                     // requirement asks.)
-                    if (t->judging && !is_unresolved(s, args[count].type)) t->invalid = true;
+                    if (t->judging && (args[count].is_list || !is_unresolved(s, args[count].type))) t->invalid = true;
                     return 0;
                 }
             }

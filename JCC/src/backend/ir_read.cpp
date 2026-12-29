@@ -362,30 +362,9 @@ Str parse_quoted_raw(Reader* r) {
     return s;
 }
 
-inline int hex_digit(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
-
-// `raw` with its \xx escapes replaced, on scratch when it has any.
-Str unescape(Reader* r, Str raw) {
-    if (!memchr(raw.data, '\\', raw.len)) return raw;
-    char* out = push_array<char>(r->scratch, raw.len + 1);
-    u64 n = 0;
-    for (u64 i = 0; i < raw.len; i++) {
-        if (raw.data[i] == '\\' && i + 2 < raw.len + 0 && hex_digit(raw.data[i + 1]) >= 0 && hex_digit(raw.data[i + 2]) >= 0) {
-            out[n++] = static_cast<char>(hex_digit(raw.data[i + 1]) * 16 + hex_digit(raw.data[i + 2]));
-            i += 2;
-        } else if (raw.data[i] == '\\' && i + 1 < raw.len && raw.data[i + 1] == '\\') {
-            out[n++] = '\\';
-            i++;
-        } else {
-            out[n++] = raw.data[i];
-        }
-    }
-    return Str{out, n};
-}
-
 // The name after a sigil (@, %, $, !): bare or quoted, escapes replaced.
 Str parse_name(Reader* r) {
-    if (*r->p == '"') return unescape(r, parse_quoted_raw(r));
+    if (*r->p == '"') return md_string(r->scratch, parse_quoted_raw(r));
     u32 n = word_len(r->p);
     if (n == 0) fail(r, "expected a name");
     Str s = {r->p, n};
@@ -680,7 +659,7 @@ inline Local* local_find(Reader* r, const char* name, u32 len, bool is_block) {
 // At the name after '%' (or a label's name): its span. Quoted names keep their quotes out.
 inline const char* local_name(Reader* r, u32* len) {
     if (*r->p == '"') [[unlikely]] {
-        Str s = unescape(r, parse_quoted_raw(r));
+        Str s = md_string(r->scratch, parse_quoted_raw(r));
         *len = static_cast<u32>(s.len);
         return s.data;
     }
@@ -1315,17 +1294,7 @@ u64 parse_c_string(Reader* r, u64* size) {
     u64 start = m->data.count;
     u8* out = m->data.push_n(static_cast<u32>(raw.len));
     u64 n = 0;
-    for (u64 i = 0; i < raw.len; i++) {
-        if (raw.data[i] == '\\' && i + 2 < raw.len + 0 && hex_digit(raw.data[i + 1]) >= 0 && hex_digit(raw.data[i + 2]) >= 0) {
-            out[n++] = static_cast<u8>(hex_digit(raw.data[i + 1]) * 16 + hex_digit(raw.data[i + 2]));
-            i += 2;
-        } else if (raw.data[i] == '\\' && i + 1 < raw.len && raw.data[i + 1] == '\\') {
-            out[n++] = '\\';
-            i++;
-        } else {
-            out[n++] = static_cast<u8>(raw.data[i]);
-        }
-    }
+    for (u64 i = 0; i < raw.len;) out[n++] = static_cast<u8>(string_byte(raw, &i));
     m->data.truncate(static_cast<u32>(start + n));
     *size = n;
     return start;
@@ -1640,14 +1609,8 @@ void parse_init(Reader* r, TypeId type, u64 base, u64 offset) {
         Str raw = parse_quoted_raw(r);
         u8* out = m->data.data + base + offset;
         u64 n = 0;
-        for (u64 i = 0; i < raw.len; i++) {
-            u8 byte = static_cast<u8>(raw.data[i]);
-            if (raw.data[i] == '\\' && i + 2 < raw.len + 0 && hex_digit(raw.data[i + 1]) >= 0 && hex_digit(raw.data[i + 2]) >= 0) {
-                byte = static_cast<u8>(hex_digit(raw.data[i + 1]) * 16 + hex_digit(raw.data[i + 2]));
-                i += 2;
-            } else if (raw.data[i] == '\\' && i + 1 < raw.len && raw.data[i + 1] == '\\') {
-                i++;
-            }
+        for (u64 i = 0; i < raw.len;) {
+            const u8 byte = static_cast<u8>(string_byte(raw, &i));
             if (n >= t.size) {
                 fail(r, "a string constant longer than its type");
                 return;
@@ -3356,7 +3319,7 @@ void parse_body(Reader* r) {
                 u32 index = m->blocks.count - r->fn.first_block;
                 open_block();
                 if (c == '"') {
-                    Str unescaped = unescape(r, Str{name, len});
+                    Str unescaped = md_string(r->scratch, Str{name, len});
                     name = unescaped.data;
                     len = static_cast<u32>(unescaped.len);
                 }
@@ -3512,7 +3475,7 @@ void parse_function(Reader* r, bool define) {
         skip_inline(r);
         if (AT_WORD(r, "section")) {
             r->p += 7;
-            section = strtab_intern(&m->strings, unescape(r, parse_quoted_raw(r)));
+            section = strtab_intern(&m->strings, md_string(r->scratch, parse_quoted_raw(r)));
         } else if (AT_WORD(r, "comdat")) {
             r->p += 6;
             comdat = parse_comdat_ref(r, symbol);
@@ -3735,7 +3698,7 @@ void parse_global(Reader* r) {
         skip_inline(r);
         if (AT_WORD(r, "section")) {
             r->p += 7;
-            section = strtab_intern(&m->strings, unescape(r, parse_quoted_raw(r)));
+            section = strtab_intern(&m->strings, md_string(r->scratch, parse_quoted_raw(r)));
         } else if (AT_WORD(r, "comdat")) {
             r->p += 6;
             comdat = parse_comdat_ref(r, symbol);

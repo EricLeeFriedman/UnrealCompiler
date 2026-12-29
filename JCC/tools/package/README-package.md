@@ -46,6 +46,10 @@ Nothing to install: pass `"/p:ForceImportAfterCppTargets=<full path of this fold
 
    For one build only, pass `-Compiler=Jcc`.
 
+4. Build, start the editor, then cook once. The editor reads the compiler setting too, and a cook fails
+   where it doesn't know the name; a build doesn't show that. `JCC/docs/agent-install-jcc.md` in the JCC
+   repository lists every place that names the compiler.
+
 ## What it does
 
 With `Compiler=Jcc`, UBT prints which package it uses:
@@ -54,9 +58,9 @@ With `Compiler=Jcc`, UBT prints which package it uses:
 Compiler=Jcc: using D:\Dev\MyGame\ThirdParty\JCC (version 2026-12-14-abc1234)
 ```
 
-Our compiler compiles each C++ and C file to its object, machine code included. For Shipping and Test builds LLVM,
-shipped in this package, makes the machine code (`backend = llvm` in `Win64\toolchain\bin\jcc.cfg` has it do so for
-every build), and its linker links. Anything our frontend cannot compile yet goes to the package's own LLVM clang-cl, so the build always completes. Nothing comes
+Our compiler compiles each C++ and C file to its object, machine code included. That goes for
+every configuration, Shipping and Test too; `backend = llvm` in `Win64\toolchain\bin\jcc.cfg` has the LLVM shipped in this
+package make the machine code instead. LLVM's linker links. Anything our frontend cannot compile yet goes to the package's own LLVM clang-cl, so the build always completes. Nothing comes
 from an LLVM or Visual Studio compiler on the machine; MSVC's libraries and the Windows SDK do,
 as for every Windows build. `%LOCALAPPDATA%\JCC\frontend.log` says who compiled each
 file and why.

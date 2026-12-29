@@ -157,66 +157,32 @@ L8:
   call void @_Init_thread_footer(ptr @"static.27.6.guard")
   br label %L9
 L9:
-  %t19 = load atomic i32, ptr @"static.28.7.guard" unordered, align 4
+  %t19 = load atomic i32, ptr @"static.30.9.guard" unordered, align 4
   %t20 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t21 = load i32, ptr %t20, align 4
   %t22 = icmp sgt i32 %t19, %t21
   br i1 %t22, label %L10, label %L12
 L10:
-  call void @_Init_thread_header(ptr @"static.28.7.guard")
-  %t23 = load atomic i32, ptr @"static.28.7.guard" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.30.9.guard")
+  %t23 = load atomic i32, ptr @"static.30.9.guard" unordered, align 4
   %t24 = icmp eq i32 %t23, -1
   br i1 %t24, label %L11, label %L12
 L11:
-  %v28 = getelementptr inbounds i8, ptr @"static.28.7", i64 0
-  %t25 = load ptr, ptr @"static.25.4", align 8
-  store ptr %t25, ptr %v28, align 8
-  call void @_Init_thread_footer(ptr @"static.28.7.guard")
+  %v30 = getelementptr inbounds i8, ptr @"static.30.9", i64 0
+  %t25 = load ptr, ptr @"static.27.6", align 8
+  store ptr %t25, ptr %v30, align 8
+  call void @_Init_thread_footer(ptr @"static.30.9.guard")
   br label %L12
 L12:
-  %t26 = load atomic i32, ptr @"static.29.8.guard" unordered, align 4
-  %t27 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t28 = load i32, ptr %t27, align 4
-  %t29 = icmp sgt i32 %t26, %t28
-  br i1 %t29, label %L13, label %L15
-L13:
-  call void @_Init_thread_header(ptr @"static.29.8.guard")
-  %t30 = load atomic i32, ptr @"static.29.8.guard" unordered, align 4
-  %t31 = icmp eq i32 %t30, -1
-  br i1 %t31, label %L14, label %L15
-L14:
-  %v29 = getelementptr inbounds i8, ptr @"static.29.8", i64 0
-  %t32 = load ptr, ptr @"static.26.5", align 8
-  store ptr %t32, ptr %v29, align 8
-  call void @_Init_thread_footer(ptr @"static.29.8.guard")
-  br label %L15
-L15:
-  %t33 = load atomic i32, ptr @"static.30.9.guard" unordered, align 4
-  %t34 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t35 = load i32, ptr %t34, align 4
-  %t36 = icmp sgt i32 %t33, %t35
-  br i1 %t36, label %L16, label %L18
-L16:
-  call void @_Init_thread_header(ptr @"static.30.9.guard")
-  %t37 = load atomic i32, ptr @"static.30.9.guard" unordered, align 4
-  %t38 = icmp eq i32 %t37, -1
-  br i1 %t38, label %L17, label %L18
-L17:
-  %v30 = getelementptr inbounds i8, ptr @"static.30.9", i64 0
-  %t39 = load ptr, ptr @"static.27.6", align 8
-  store ptr %t39, ptr %v30, align 8
-  call void @_Init_thread_footer(ptr @"static.30.9.guard")
-  br label %L18
-L18:
-  %t40 = load ptr, ptr @"static.28.7", align 8
-  %t41 = load i32, ptr %t40, align 4
-  %t42 = load ptr, ptr @"static.29.8", align 8
-  %t43 = load i32, ptr %t42, align 4
-  %t44 = add nsw i32 %t41, %t43
-  %t45 = load ptr, ptr @"static.30.9", align 8
-  %t46 = load i32, ptr %t45, align 4
-  %t47 = add nsw i32 %t44, %t46
-  ret i32 %t47
+  %t26 = load ptr, ptr @"static.28.7", align 8
+  %t27 = load i32, ptr %t26, align 4
+  %t28 = load ptr, ptr @"static.29.8", align 8
+  %t29 = load i32, ptr %t28, align 4
+  %t30 = add nsw i32 %t27, %t29
+  %t31 = load ptr, ptr @"static.30.9", align 8
+  %t32 = load i32, ptr %t31, align 4
+  %t33 = add nsw i32 %t30, %t32
+  ret i32 %t33
 }
 
 define dso_local i32 @"?of_objects@@YAHXZ"() {
@@ -348,13 +314,9 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.27.6.guard" = internal global i32 0, align 4
 
-@"static.28.7" = internal global ptr null, align 8
+@"static.28.7" = internal global <{ ptr }> <{ ptr @"?y@@3HA" }>, align 8
 
-@"static.28.7.guard" = internal global i32 0, align 4
-
-@"static.29.8" = internal global ptr null, align 8
-
-@"static.29.8.guard" = internal global i32 0, align 4
+@"static.29.8" = internal global <{ ptr }> <{ ptr @"?y@@3HA" }>, align 8
 
 @"static.30.9" = internal global ptr null, align 8
 

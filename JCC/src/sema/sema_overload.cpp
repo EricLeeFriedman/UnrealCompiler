@@ -1326,7 +1326,14 @@ int closure_converts(Sema* s, QualType closure, QualType to) {
     // MSVC converts a pointer to a function. To any other number or pointer, none.)
     if (t.kind == TypeKind::Pointer) {
         const Type pointee = canonical_type(s, t.a);
-        if (pointee.kind == TypeKind::Function || (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void)) return -1;
+        const int generic = lambda_generic(s, cc.a, cc.d);
+        if (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) return generic == 1 ? 0 : generic == 0 ? 1 : -1;
+        if (pointee.kind == TypeKind::Function) {
+            if (generic == 1) return generic_lambda_gives(s, closure, t.a);
+            const QualType fn =
+                generic == 0 && !(pointee.flags & (kTypeNoexcept | kTypeVectorcall | kTypeVariadic)) ? closure_function_type(s, closure) : 0;
+            return fn == 0 ? -1 : (canonical(s, fn) & ~kQualMask) == (canonical(s, t.a) & ~kQualMask) ? 1 : 0;
+        }
     }
     return 0;
 }
@@ -7223,7 +7230,10 @@ static OverloadResult operator_result(Sema* s, u32 function, u32 name, const Exp
     bool members_only = name == kNameOperatorCall || name == kNameOperatorSubscript || name == kNameOperatorTok + static_cast<u32>(Tok::Equal) ||
                         name == kNameOperatorTok + static_cast<u32>(Tok::Arrow);
     bool any_class = false;
-    for (u32 i = 0; i < count; ++i) any_class = any_class || canonical_type(s, operands[i].type).kind == TypeKind::Record;
+    for (u32 i = 0; i < count; ++i) {
+        const TypeKind kind = canonical_type(s, operands[i].type).kind;
+        any_class = any_class || kind == TypeKind::Record || kind == TypeKind::Closure;
+    }
     set.no_class = !any_class;
     add_member_candidates(&set, name, &operands[0], operands + 1, count - 1, false);
     if (!members_only) add_nonmember_candidates(&set, function, name, operands, count, false);
@@ -11354,6 +11364,11 @@ static bool conversions_with_template_tied(Sema* s, const Expr& object, QualType
 }
 
 bool closure_is_no_base(Sema* s, const Type& cls, QualType closure) { return base_distance(s, Entity{cls.a, cls.d}, Entity{0, canonical(s, closure) & ~kQualMask}, 0) == -1; }
+
+int closure_is_base(Sema* s, const Type& cls, QualType closure) {
+    const int d = base_distance(s, Entity{cls.a, cls.d}, Entity{0, canonical(s, closure) & ~kQualMask}, 0);
+    return d > 0 ? 1 : d == -1 ? 0 : -1;
+}
 
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct) {
     const Type c = canonical_type(s, object.type);

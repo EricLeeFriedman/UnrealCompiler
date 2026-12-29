@@ -6538,6 +6538,12 @@ Val pointer_operand(Emit* e, Tok op, u32 node, u32 other, bool first) {
         if (pointer && bt.kind == TypeKind::Pointer) return through_conversion_to(e, v, beside.type, canonical_type(s, as).kind == TypeKind::RValueRef, false);
         return through_conversion(e, v, false, false, as, wanted);
     }
+    if (v.scalar.kind == kNone && canonical_type(s, v.type).kind == TypeKind::Closure) {
+        // (A lambda compared: the pointer to its function.)
+        Expr pointer = {};
+        if (closure_as_operand(&e->typer, body_expr(&e->typer, node), false, body_expr(&e->typer, other), &pointer) == 1)
+            return closure_pointer(e, node, pointer.type, v.type);
+    }
     return v.is_lvalue ? load(e, v) : v;
 }
 

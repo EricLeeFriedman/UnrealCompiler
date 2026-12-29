@@ -15039,6 +15039,8 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         any_enum = any_enum || kind == TypeKind::Enum;
         any_closure = any_closure || kind == TypeKind::Closure;
     }
+    // (A lambda's closure is a class: an operator function may take it, "lambda >> lambda".)
+    if (any_closure && op != Tok::Equal && op != Tok::Comma && !(op == Tok::Amp && count == 1)) any_class = true;
     bool postfix = count == 2 && (op == Tok::PlusPlus || op == Tok::MinusMinus);
     bool to_bool = op == Tok::Exclaim || op == Tok::AmpAmp || op == Tok::PipePipe;
     bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual ||
@@ -15052,6 +15054,13 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     // (Not the object assigned to: the built-in "=" takes a number or pointer there, and a class
     // is no such object whatever it converts to, "R = 1" of a class with operator bool.)
     for (u32 i = 0; i < count; ++i) {
+        if (any_class && canonical_type(s, operands[i].type).kind == TypeKind::Closure) {
+            const int k = !to_bool && !compares ? 0 : closure_as_operand(t, operands[i], to_bool, count == 2 ? operands[1 - i] : Expr{}, &plain[i]);
+            if (k == 0) possible = 0;
+            if (k == 0) converts = false;
+            if (k < 0 && possible != 0) possible = -1;
+            continue;
+        }
         if (canonical_type(s, operands[i].type).kind != TypeKind::Record) continue;
         if (op == Tok::Equal && i == 0) {
             possible = 0;
@@ -15152,8 +15161,8 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     if (!any_class && !any_enum && t->judging && count == 2 && op == Tok::Minus) {
         // (Judged, two pointers to different types: no difference, [expr.add]/2 wants similar types and no derived-to-base
         // conversion is made, "base* - derived*" keeps "sized_sentinel_for<base*, derived*>" false.)
-        const Type c0 = canonical_type(s, operands[0].type);
-        const Type c1 = canonical_type(s, operands[1].type);
+        const Type c0 = canonical_type(s, decayed(s, operands[0]));
+        const Type c1 = canonical_type(s, decayed(s, operands[1]));
         if (c0.kind == TypeKind::Pointer && c1.kind == TypeKind::Pointer && !is_unresolved(s, c0.a) && !is_unresolved(s, c1.a)) {
             const Type e0 = canonical_type(s, c0.a);
             const Type e1 = canonical_type(s, c1.a);
@@ -15187,7 +15196,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     }
     // ("b += p" of a bool and a pointer: the sum is a pointer, which becomes a bool.)
     const Type assigned = canonical_type(s, operands[0].type);
-    const Type added = count == 2 ? canonical_type(s, operands[1].type) : Type{};
+    const Type added = count == 2 ? canonical_type(s, decayed(s, operands[1])) : Type{};
     const Type added_to = added.kind == TypeKind::Pointer ? canonical_type(s, added.a) : Type{};
     const bool to_truth_value = op == Tok::PlusEqual && assigned.kind == TypeKind::Builtin && assigned.builtin == Builtin::Bool && added.kind == TypeKind::Pointer &&
                                 added_to.kind != TypeKind::Function && !(added_to.kind == TypeKind::Builtin && added_to.builtin == Builtin::Void);
@@ -26150,7 +26159,10 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     const Type rc = canonical_type(s, right.type);
                     const bool l_number = lc.kind == TypeKind::Enum || (lc.kind == TypeKind::Builtin && is_arithmetic(lc));
                     const bool r_number = rc.kind == TypeKind::Enum || (rc.kind == TypeKind::Builtin && is_arithmetic(rc));
-                    const auto address = [](const Type& c) { return c.kind == TypeKind::Pointer || c.kind == TypeKind::Array || c.kind == TypeKind::MemberPointer; };
+                    const auto address = [](const Type& c) {
+                        return c.kind == TypeKind::Pointer || c.kind == TypeKind::Array || c.kind == TypeKind::Function ||
+                               c.kind == TypeKind::MemberPointer;
+                    };
                     if ((l_number && address(rc)) || (r_number && address(lc))) return 0;
                     // (Nor a pointer beside a pointer to member.)
                     if ((lc.kind == TypeKind::MemberPointer && address(rc) && rc.kind != lc.kind) || (rc.kind == TypeKind::MemberPointer && address(lc) && lc.kind != rc.kind)) return 0;
@@ -26206,8 +26218,11 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     // (Nor is anything done with an array or a function but to step along it: "a % 2", "a & 1", "1 - a".)
                     const auto named = [](const Type& c) { return c.kind == TypeKind::Array || c.kind == TypeKind::Function; };
                     const bool class_left = lc.kind == TypeKind::Record || lc.kind == TypeKind::Closure || lc.kind == TypeKind::Enum;
+                    const auto real = [](const Type& c) { return c.kind == TypeKind::Builtin && is_floating(c.builtin); };
+                    const bool steps =
+                        (op == Tok::Plus || (op == Tok::Minus && (named(lc) || lc.kind == TypeKind::Pointer))) && !real(lc) && !real(rc);
                     if (e.type == 0 && two && arithmetic && plain_right && !class_left && rc.kind != TypeKind::Closure && (named(lc) || named(rc)) &&
-                        op != Tok::Plus && (op != Tok::Minus || (!named(lc) && lc.kind != TypeKind::Pointer))) {
+                        !steps) {
                         return 0;
                     }
                     // (Nor a pointer to member's, but in a comparison.)
@@ -26264,6 +26279,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         return pointee.kind != TypeKind::None && pointee.kind != TypeKind::Function && !(pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void);
                     };
                     const auto counted = [](const Type& c) { return c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer; };
+                    // (A lambda has no operator[], and gives neither.)
+                    if (e.type == 0 && (lc.kind == TypeKind::Closure || (rc.kind == TypeKind::Closure && lc.kind != TypeKind::Record))) return 0;
                     if ((lc.kind == TypeKind::Pointer && !objects(lc)) || (rc.kind == TypeKind::Pointer && !objects(rc) && counted(lc))) return 0;
                     // (Nor one to a class that is not defined, whose elements have no size: "t[u]" of a u that converts to a number too.)
                     const Type sides[2] = {lc, rc};
@@ -27060,6 +27077,11 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     const Type other = canonical_type(s, da.a).kind == TypeKind::Function ? canonical_type(s, db.a) : canonical_type(s, da.a);
                     if (!(other.kind == TypeKind::Builtin && other.builtin == Builtin::Void)) return 0;
                 }
+            }
+            // (A lambda and what is no class: only what its pointer to its function converts to.)
+            if ((ca.kind == TypeKind::Closure) != (cb.kind == TypeKind::Closure) && ca.kind != TypeKind::Record && cb.kind != TypeKind::Record) {
+                const Expr& lambda = ca.kind == TypeKind::Closure ? a : b;
+                if (expr_converts(s, lambda, decayed(s, ca.kind == TypeKind::Closure ? b : a) & ~kQualMask) == 0) return 0;
             }
             const Expr& null_side = ca.kind == TypeKind::Builtin && ca.builtin == Builtin::NullPtr ? a : b;
             const Expr& class_side = &null_side == &a ? b : a;
@@ -33781,6 +33803,32 @@ int generic_lambda_gives(Sema* s, QualType closure, QualType function) {
     const QualType returns = made.a;
     if (returns == 0 || is_unresolved(s, returns)) return -1;
     return (canonical(s, returns) & ~kQualMask) == (canonical(s, fn.a) & ~kQualMask) ? 1 : 0;
+}
+
+int closure_as_operand(Typer* t, const Expr& lambda, bool to_bool, const Expr& other, Expr* out) {
+    Sema* s = t->s;
+    const Type c = canonical_type(s, lambda.type);
+    if (c.kind != TypeKind::Closure || !lambda_captures_nothing(s, c.a)) return 0;
+    const int generic = lambda_generic(s, c.a, c.d);
+    if (generic < 0) return -1;
+    if (to_bool) {
+        if (generic == 0) *out = prvalue(type_builtin(s, Builtin::Bool));
+        return generic == 0 ? 1 : 0;
+    }
+    if (generic == 1) {
+        // (A template, which only the type of a pointer to a function beside it tells the parameters of.)
+        const QualType beside = other.type != 0 && !is_unresolved(s, other.type) ? decayed(s, other) : 0;
+        const Type bc = beside != 0 ? canonical_type(s, beside) : Type{};
+        if (bc.kind != TypeKind::Pointer || canonical_type(s, bc.a).kind != TypeKind::Function) return 0;
+        const int made = expr_converts(s, lambda, beside & ~kQualMask);
+        if (made == 1) *out = prvalue(canonical(s, beside) & ~kQualMask);
+        return made;
+    }
+    const Expr none[kMaxCallArgs] = {};
+    const QualType function = body_closure_function(t, lambda.type, none, s->p->nodes.data[c.a].op);
+    if (function == 0) return -1;
+    *out = prvalue(type_pointer(s, function));
+    return 1;
 }
 
 // What body_closure_copies has found.

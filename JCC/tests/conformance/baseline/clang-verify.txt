@@ -230,6 +230,7 @@ CXX/over/over.match/over.match.best/over.ics.rank/p3-0x.cpp
 CXX/over/over.match/over.match.best/p1-2a.cpp
 CXX/over/over.match/over.match.best/p1.cpp
 CXX/over/over.match/over.match.funcs/over.match.copy/p1.cpp
+CXX/over/over.match/over.match.funcs/over.match.oper/p3.cpp
 CXX/over/over.match/over.match.funcs/over.match.ref/p1.cpp
 CXX/over/over.match/over.match.funcs/p4-0x.cpp
 CXX/over/over.oper/over.literal/p7.cpp

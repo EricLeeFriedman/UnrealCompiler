@@ -2546,6 +2546,7 @@ Index/annotate-comments-preprocessor.c
 Integration/carbon.c
 Layout/dump-canonical.cpp
 Layout/dump-complete.cpp
+Layout/ms-aligned-array.c
 Layout/ms-no-unique-address.cpp
 Layout/ms-vtordisp-local.cpp
 Layout/ms-x86-alias-avoidance-padding.cpp

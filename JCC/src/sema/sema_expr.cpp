@@ -38703,7 +38703,7 @@ static void check_names_declared(Sema* s) {
             } else if ((kw == Kw::if_exists || kw == Kw::if_not_exists) && tok_is(s, t + 1, Tok::LParen)) {
                 // (Neither the name asked about nor what depends on it: the parser steps over both.)
                 t = closing_bracket(s, t + 1, end);
-                if (tok_is(s, t + 1, Tok::LBrace)) t = closing_bracket(s, t + 1, end);
+                if (t + 1 < end && tok_is(s, t + 1, Tok::LBrace)) t = closing_bracket(s, t + 1, end);
             }
             continue;
         }
@@ -40726,11 +40726,12 @@ static void check_auto_declarators(Sema* s, u32 decl, u32* before) {
 // The token after the statement at `tok`, an "if" with all of its branches; `end` where it is not told.
 static u32 statement_after(Sema* s, u32 tok, u32 end) {
     for (u32 steps = 0; steps < 1000; ++steps) {
+        if (tok >= end) return end;  // (a broken file's statement may be cut off)
         if (kw_at(s, tok) == Kw::if_) {
             while (tok < end && !tok_is(s, tok, Tok::LParen) && !tok_is(s, tok, Tok::LBrace)) ++tok;
             if (tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, end);
             tok = statement_after(s, tok, end);
-            if (kw_at(s, tok) != Kw::else_) return tok;
+            if (tok >= end || kw_at(s, tok) != Kw::else_) return tok;
             ++tok;
             continue;
         }

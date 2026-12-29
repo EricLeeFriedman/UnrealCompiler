@@ -9,6 +9,7 @@ inline void* operator new(u64 n, Arena& a) { return a.take(n); } inline void* op
 '''
 def make(seed):
     r = random.Random(seed); o = ''; types = []; loose = False
+    over, newed = set(), set()  # classes aligned to more than 16, and those with an operator new of their own or their base's
     prims = ['int', 'char', 'short', 'long long', 'double', 'float', 'bool', 'unsigned char', 'int*']
     for i in range(r.randint(2, 4)):
         n = f'T{i}'; b = ''; fields = []
@@ -17,7 +18,7 @@ def make(seed):
         loose = loose or (kind == 'agg' and not types)  # (T0's members may be left without a value: no base)
         if base == 'T0' and loose: base = None
         for f in range(r.randint(1, 4)):
-            t = r.choice(prims + types * 2); dims = r.choice(['', '', '', '[2]', '[3]', '[2][2]'])
+            t = r.choice(prims + [u for u in types if base not in newed or u not in over] * 2); dims = r.choice(['', '', '', '[2]', '[3]', '[2][2]'])
             init = f' = {r.randint(1, 99)}' if kind != 'agg' and not dims and t in prims[:8] and r.random() < .5 else ''
             if (kind != 'agg' or types) and not init and (f or kind != 'ctor'): init = '{}'  # (none left without a value: clang 18 forgets the zeros of an array's later elements)
             b += f' {t} m{f}{dims}{init};'; fields.append((t, f'm{f}', dims))
@@ -25,9 +26,12 @@ def make(seed):
         if kind == 'ctor': b += f' {n}() : m0() {{ note(++serial); ++alive; }} {n}(int x) : m0() {{ note(x); ++alive; }} {n}(int x, int y) : m0() {{ note(x * y); ++alive; }}'
         if kind == 'explicit': b += f' {n}() = default; explicit {n}(int x) : m0() {{ note(x + 1); }}'
         if kind in ('dtor', 'ctor'): b += f' ~{n}() {{ note(--serial); --alive; }}'
-        if r.random() < .25: b += ' static void* operator new(u64 n) { note(int(n) + 1000); return ::operator new(n); } static void* operator new[](u64 n) { note(int(n) + 2000); return ::operator new[](n); } static void operator delete(void* p) { note(77); ::operator delete(p); } static void operator delete[](void* p, u64 n) { note(int(n) + 78); ::operator delete[](p); }'
-        if r.random() < .12 and 'operator new' not in b: n2 = 'alignas(32) '  # (such an operator new gives memory aligned to 16)
+        wide = base in over or any(t in over for t, _, _ in fields)
+        if r.random() < .25 and not wide: b += ' static void* operator new(u64 n) { note(int(n) + 1000); return ::operator new(n); } static void* operator new[](u64 n) { note(int(n) + 2000); return ::operator new[](n); } static void operator delete(void* p) { note(77); ::operator delete(p); } static void operator delete[](void* p, u64 n) { note(int(n) + 78); ::operator delete[](p); }'
+        if r.random() < .12 and 'operator new' not in b and base not in newed: n2 = 'alignas(32) '  # (such an operator new gives memory aligned to 16)
         else: n2 = ''
+        if n2 or wide: over.add(n)
+        if 'operator new' in b or base in newed: newed.add(n)
         o += f'struct {n2}{n}{" : " + base if base else ""} {{{b} }};\n'; types.append(n)
         o += f'void look(const {n}& v) {{' + (f' look(static_cast<const {base}&>(v));' if base else '')
         for t, f, d in fields:

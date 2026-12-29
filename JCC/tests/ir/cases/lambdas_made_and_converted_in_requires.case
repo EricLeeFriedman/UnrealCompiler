@@ -1,0 +1,30 @@
+// What a template is told of a lambda's object: made from nothing only where it captures nothing, in "new", in braces and as a part of
+// an aggregate, made from its copy, and used as a condition by its conversion to a pointer to its function, which throws nothing.
+template <class T> struct Wrap { T t; };
+
+template <class T>
+constexpr int made() {
+    return requires { new T; } + 2 * requires { ::new T(1); } + 4 * requires { new T{}; } + 8 * requires { new T[2]; } + 16 * requires { new T[2]{}; } +
+           32 * requires { T(1); } + 64 * requires { T(); } + 128 * requires { Wrap<T>{}; } + 256 * requires { Wrap<T[2]>{}; } + 512 * requires { new Wrap<T>{}; };
+}
+template <class T>
+constexpr int from(T& t) {
+    return requires { T{t}; } + 2 * requires { T{T(t)}; } + 4 * requires { T{1}; } + 8 * requires { Wrap<T>{t}; } + 16 * requires { Wrap<T>{1}; } +
+           32 * requires { t ? 1 : 2; } + 64 * requires { !t; } + 128 * noexcept(T{t}) + 256 * noexcept(Wrap<T>{t}) + 512 * noexcept(&t);
+}
+template <class T>
+constexpr int quiet(T& t) {
+    return noexcept(T()) + 2 * noexcept(T{}) + 4 * noexcept(!t) + 8 * noexcept(t ? 1 : 2) + 16 * noexcept(t = t) + 32 * noexcept(*t) + 64 * noexcept(Wrap<T>{});
+}
+
+template <int M, int F, int Q> struct Told { static int value() { return M + F * 3 + Q * 5; } };
+int run() {
+    int n = 1;
+    auto none = [] {};
+    auto one = [n] { return n; };
+    auto all = [&] { return n; };
+    using None = decltype(none);
+    using One = decltype(one);
+    using All = decltype(all);
+    return Told<made<None>(), from(none), quiet(none)>::value() + Told<made<One>(), from(one), 0>::value() * 7 + Told<made<All>(), from(all), 0>::value() * 11;
+}

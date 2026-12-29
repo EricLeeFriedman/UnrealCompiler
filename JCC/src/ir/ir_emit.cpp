@@ -30287,7 +30287,11 @@ static void collect_label(Emit* e, u32 node, Scalar sc, u32* default_label, Case
         const u32 pushed = bind ? bind_auto_subs(&e->typer) : 0;
         // (An object of a class, "case umax:", is what it converts to of the switch's type.)
         const QualType wanted = type_builtin(e->s, sc.bits == 64 ? (sc.is_signed ? Builtin::LongLong : Builtin::ULongLong) : (sc.is_signed ? Builtin::Int : Builtin::UInt));
-        auto label_value = [&](u32 given, Value* out) { return eval_number_node(e->s, given, e->typer.env, out, &why) || (!e->s->p->lang_c && eval_object_as(e->s, given, e->typer.env, wanted, out)); };
+        auto label_value = [&](u32 given, Value* out) {
+            return eval_number_node(e->s, given, e->typer.env, out, &why) ||
+                   (!e->s->p->lang_c &&
+                    (eval_object_as(e->s, given, e->typer.env, wanted, out) || eval_arg_node(e->s, given, e->typer.env, out, &why)));
+        };
         const bool known = label_value(n.first, &value) && (n.op == 0 || label_value(high_node, &high));
         e->s->pack_subs.truncate(e->s->pack_subs.count - pushed);
         if (!known) {

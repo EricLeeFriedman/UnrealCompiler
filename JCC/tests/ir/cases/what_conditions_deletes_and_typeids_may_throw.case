@@ -1,0 +1,43 @@
+// "noexcept" of "a ? b : c", "!a", "delete p", "typeid(e)" and arrays from "new": the conversion to bool, the copy that makes the
+// result, the destructor, the class's own operator delete, and std::bad_typeid.
+namespace std { struct type_info { bool operator==(const type_info&) const noexcept; }; }
+struct Loud { Loud(); Loud(const Loud&); Loud(Loud&&) noexcept; };
+struct Quiet { Quiet() noexcept; Quiet(const Quiet&) noexcept; };
+struct Number { operator int() const; operator int*() const noexcept; };
+struct Both { operator int() const noexcept; explicit operator bool() const; };
+struct Flag { explicit operator bool() const noexcept; };
+struct FromLoud { FromLoud(const Loud&) noexcept; FromLoud(const FromLoud&); };
+struct ToLoud { operator Loud() const noexcept; };
+struct Any { template <class... T> Any(T&&...) noexcept(sizeof...(T) > 1); int m; };
+struct Ends { ~Ends() noexcept(false); };
+struct Owned { static void operator delete(void*) noexcept(false); };
+struct Virtual { virtual ~Virtual(); };
+struct Pointer { operator int*() const; };
+struct Held { const Quiet q; Held() = default; };
+extern Loud loud; extern Quiet quiet; extern Number number; extern Both both; extern Flag flag; extern FromLoud from; extern ToLoud to;
+extern Any any; extern Virtual virt; extern Pointer pointer;
+extern int* ip; extern Ends* ep; extern Owned* op; extern Virtual* vp;
+Loud make_loud() noexcept; int& number_ref() noexcept; int* get(); Virtual& get_virtual(); Quiet& get_quiet();
+void take(Any) noexcept; void dots(...) noexcept;
+
+constexpr int conditions = noexcept(number ? 1 : 2) + 2 * noexcept(both ? 1 : 2) + 4 * noexcept(flag ? 1 : 2) + 8 * noexcept(!both) +
+                           16 * noexcept(both + 1) + 32 * noexcept(flag && flag) + 64 * noexcept(both || true) + 128 * noexcept(!flag);
+constexpr int results = noexcept(true ? loud : make_loud()) + 2 * noexcept(true ? loud : loud) + 4 * noexcept(true ? make_loud() : make_loud()) +
+                        8 * noexcept(true ? static_cast<Loud&&>(loud) : make_loud()) + 16 * noexcept(true ? quiet : Quiet()) +
+                        32 * noexcept(true ? from : loud) + 64 * noexcept(true ? make_loud() : to) + 128 * noexcept(true ? number_ref() : 2) +
+                        256 * noexcept(true ? both : 1) + 512 * noexcept(true ? number : 1);
+constexpr int deletes = noexcept(delete ip) + 2 * noexcept(delete ep) + 4 * noexcept(delete op) + 8 * noexcept(::delete op) + 16 * noexcept(delete vp) +
+                        32 * noexcept(delete get()) + 64 * noexcept(delete[] ip) + 128 * noexcept(delete[] ep) + 256 * noexcept(delete pointer) +
+                        512 * noexcept(new int[3]) + 1024 * noexcept(new Quiet[2]);
+constexpr int types = noexcept(typeid(virt)) + 2 * noexcept(typeid(*vp)) + 4 * noexcept(typeid(Virtual)) + 8 * noexcept(typeid(quiet)) +
+                      16 * noexcept(typeid(get_quiet())) + 32 * noexcept(typeid(get_virtual())) + 64 * noexcept(typeid(vp[0])) +
+                      128 * noexcept(typeid(int) == typeid(virt)) + 256 * noexcept(typeid(vp));
+constexpr int others = noexcept(take(any)) + 2 * noexcept(dots(loud)) + 4 * noexcept(__builtin_addressof(loud)) + 8 * noexcept(Held()) +
+                       16 * __is_nothrow_constructible(Held);
+
+int run() { return conditions + results * 3 + deletes * 5 + types * 7 + others * 11; }
+int conditions_are() { return conditions; }
+int results_are() { return results; }
+int deletes_are() { return deletes; }
+int types_are() { return types; }
+int others_are() { return others; }

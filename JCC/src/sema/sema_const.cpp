@@ -115,6 +115,7 @@ struct Cells {
     Attempt* attempt;  // the innermost in progress
     u32 allocated;     // how many objects "new" made that "delete" has not ended
     bool for_image;    // for the bytes of an object in the function being generated, whose static variables have addresses (own_static)
+    bool any_variable;  // with for_image: for a number, whose evaluation may refer to any variable of the function it is in, a parameter too
     bool out_of_union; // a member was named that its union did not have: what pointers and references read is looked at (in_use)
     bool misused;      // "new" or "delete" was used as no constant evaluation may (misuses_heap)
     Living* living;    // room for kMostLiving, in the order they were begun
@@ -3512,6 +3513,7 @@ static bool own_static(const Eval* e, u32 decl) {
     const Parser* p = e->s->p;
     if (e->cells == nullptr || !e->cells->for_image || e->frame != nullptr || decl == 0) return false;
     const Decl& d = p->decls.data[decl];
+    if (e->cells->any_variable) return d.kind == DeclKind::Param || (d.kind == DeclKind::Var && (d.flags & kDeclLocal));
     return d.kind == DeclKind::Var && (d.flags & kDeclLocal) && has_specifier(e->s, decl, Kw::static_) && !has_specifier(e->s, decl, Kw::thread_local_);
 }
 
@@ -6389,6 +6391,10 @@ static bool declares_const(Sema* s, u32 decl) {
 // A copy of closure `v` with what it captured by copy its own: of a mutable lambda, whose calls
 // change that. `category` is how the closure copied is named (object_category).
 static bool copy_closure(Eval* e, Value* v, u8 category) {
+    // (A variable's that eval_beside_variables knows no captures of.)
+    if (is_closure_value(e->s, *v) && v->object == 0 && e->cells != nullptr && e->cells->any_variable &&
+        !lambda_captures_nothing(e->s, canonical_type(e->s, v->type).a))
+        return fail(e, Why::Constant);
     Sema* s = e->s;
     if (!is_closure_value(s, *v) || v->object == 0 || (v->object & kValuePersist) || !lambda_is_mutable(s, canonical_type(s, v->type).a)) return true;
     u64 length = 0;
@@ -9682,6 +9688,18 @@ static bool eval_argument(Eval* e, u32 node, Value* out, Value* place, QualType*
             e->why = why;
             e->never = never;
             return true;
+        }
+        if (e->cells != nullptr && e->cells->any_variable && e->frame == nullptr && n.kind == NodeKind::Name) {
+            // (A lambda's object, of which nothing is read.)
+            bool invalid = false;
+            const Expr x = unevaluated_expr(s, inside, e->env, &invalid);
+            if (x.type != 0 && !invalid && x.category == kLvalue && canonical_type(s, x.type).kind == TypeKind::Closure) {
+                *out = make_value(0, 64, true);
+                out->type = canonical(s, x.type) & ~kQualMask;
+                e->why = why;
+                e->never = never;
+                return true;
+            }
         }
         Eval quiet = *e;
         if (e->cells == nullptr || !e->cells->for_image || e->frame != nullptr || !variable_address(&quiet, node, out)) return false;
@@ -16361,7 +16379,7 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
             const Type dc = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
             if ((dc.kind != TypeKind::LValueRef && dc.kind != TypeKind::RValueRef) || (canonical(s, dc.a) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) return false;
         }
-        if (type == 0 || is_unresolved(s, type) || (own && (canonical(s, type) & kQualConst))) return false;
+        if (type == 0 || is_unresolved(s, type) || (own && (canonical(s, type) & kQualConst) && !e->cells->any_variable)) return false;
         TypeKind kind = canonical_type(s, type).kind;
         const bool whole = kind == TypeKind::Array && member_count == 0 && e->cells != nullptr && e->cells->for_image;  // ("&Buffer")
         if ((kind == TypeKind::Array && !whole) || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef || kind == TypeKind::Function) return false;
@@ -16505,10 +16523,12 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
         decl = value_decl(s, decl);
         const bool own = own_static(e, decl);
         const bool in_instance = !own && addressable_in_instance(e, decl, inst);
-        if (p->decls.data[decl].kind != DeclKind::Var || (!own && !in_instance && !addressable_array_var(s, decl, inst))) return false;
+        if ((p->decls.data[decl].kind != DeclKind::Var && !(own && e->cells->any_variable)) ||
+            (!own && !in_instance && !addressable_array_var(s, decl, inst)))
+            return false;
         *type = decl_type(s, decl, own || in_instance ? inst : 0);
         // (What is in a const one of the function's may be known.)
-        if (*type == 0 || is_unresolved(s, *type) || (own && (canonical(s, *type) & kQualConst))) return false;
+        if (*type == 0 || is_unresolved(s, *type) || (own && (canonical(s, *type) & kQualConst) && !e->cells->any_variable)) return false;
         const TypeKind kind = canonical_type(s, *type).kind;
         if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef)
             return opaque_referent(e, decl, own || in_instance ? inst : 0, *type, out, type, depth);
@@ -18329,9 +18349,36 @@ bool template_args_invalid(Sema* s, u32 less, Env env) {
     return invalid;
 }
 
+// The number that `node`, which calls a function, is where that function is given a reference to a variable whose contents are not known
+// and reads none of them, "Fixed<size_of(local)>" ([expr.const]/5). `why`: why it had no value without them.
+static bool eval_beside_variables(Sema* s, u32 node, Env env, Why why, Value* out) {
+    if (why != Why::Constant && why != Why::Call && why != Why::None) return false;
+    const Parser* p = s->p;
+    u32 inside = node;
+    while (p->nodes.data[inside].kind == NodeKind::Paren) inside = p->nodes.data[inside].first;
+    const NodeKind kind = p->nodes.data[inside].kind;
+    if (kind != NodeKind::Call && kind != NodeKind::Unary && kind != NodeKind::Binary && kind != NodeKind::Conditional &&
+        kind != NodeKind::NamedCast && kind != NodeKind::CStyleCast && kind != NodeKind::Construct)
+        return false;
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    cells_make(&own, &s->scratch, 4096);
+    own.for_image = true;
+    own.any_variable = true;
+    Eval e = {s, env, Why::None, nullptr, 0, &own};
+    Value v = {};
+    const bool ok = eval(&e, node, &v, 0) && v.object == 0 && (v.width == 32 || v.width == 64) && !own_kind(s, v);
+    temp_end(temp);
+    const TypeKind held = v.type != 0 && !is_unresolved(s, v.type) ? canonical_type(s, v.type).kind : TypeKind::Builtin;
+    if (!ok || (held != TypeKind::Builtin && held != TypeKind::Enum)) return false;
+    *out = v;
+    return true;
+}
+
 bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     Eval e = {s, env, Why::None, nullptr, 0};
     if (eval(&e, node, out, 0) && (is_floating(s, *out) || !own_kind(s, *out))) return true;
+    if (eval_beside_variables(s, node, env, e.why, out)) return true;
     *why = e.why == Why::None ? Why::Constant : e.why;
     return false;
 }
@@ -18595,6 +18642,10 @@ bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
 
 bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     if (!eval_node(s, node, env, out, why)) {
+        if (eval_beside_variables(s, node, env, *why, out)) {
+            *out = bool_value(s, is_true(s, *out));
+            return true;
+        }
         Eval of_object = {s, env, Why::None, nullptr, 0};
         return param_or_variable(s->p, s->p->nodes.data[node]) && convert_operand(&of_object, node, nullptr, Tok::Question, out, 0) && !own_kind(s, *out) && out->object == 0;
     }

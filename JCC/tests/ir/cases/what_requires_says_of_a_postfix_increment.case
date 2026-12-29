@@ -1,0 +1,22 @@
+struct A { int v; int operator++(int) const&& { return 1; } operator int() const { return 1; } };
+struct B { int v; operator int() const { return 1; } };
+struct C { int v; operator int&() { return v; } };
+struct D { int v; int operator++(int)&& { return 1; } operator int&() { return v; } };
+struct E { int v; int operator++(int)&& { return 1; } template <class T> operator T() const { return 1; } };
+struct F { int v; int operator++(int)&& { return 1; } operator int() const { return 1; } operator bool() const { return 1; } };
+struct Two { int i; long l; operator int&() { return i; } operator long&() { return l; } };
+struct Pt { int* p; operator int*&() { return p; } operator int*() const { return p; } };
+struct Fr { int i; operator int&() { return i; } friend int operator++(const Fr&, int) { return 50; } friend int operator--(Fr&&, int) { return 60; } };
+template <class T> constexpr int steps = requires(T& t) { t++; } + 10 * requires(T& t) { t--; } + 100 * requires(T& t) { static_cast<T&&>(t)++; } + 1000 * requires(T& t) { ++t; };
+template <int N> struct Is {};
+int run() {
+    int n[2] = {4, 5};
+    D d{3};
+    Pt p{n};
+    Fr f{6};
+    int h = 0;
+    const int all[] = {steps<A>, steps<B>, steps<C>, steps<D>, steps<E>, steps<F>, steps<Two>, steps<Pt>, steps<Fr>, steps<const C>};
+    for (int one : all) h = h * 7 + one;
+    d++;
+    return h + d.v + *p++ * 2 + *p.p * 3 + f++ + f--;
+}

@@ -7852,7 +7852,10 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
         return true;
     }
     const Tok assigned = count == 2 ? assigned_operator(op) : Tok::None;
-    const bool steps_by_one = count == 1 && (op == Tok::PlusPlus || op == Tok::MinusMinus);
+    const bool steps_by_one = op == Tok::PlusPlus || op == Tok::MinusMinus;
+    // (The postfix "++" has a second operand, the int that the language gives it.)
+    const QualType step_operand = steps_by_one && count == 2 ? type_builtin(s, Builtin::Int) : 0;
+    if (steps_by_one) count = 1;
     const bool assigns = assigned != Tok::None || steps_by_one;
     if (assigned != Tok::None) op = assigned;
     OperandTypes sides[2] = {};
@@ -7898,7 +7901,7 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
     const QualType distance = type_builtin(s, Builtin::LongLong);
     if (assigns) {
         // (A bit-field is assigned to as itself, which no reference is bound to.)
-        Expr assigned_to[2] = {operands[0], count == 2 ? operands[1] : Expr{}};
+        Expr assigned_to[2] = {operands[0], count == 2 || step_operand != 0 ? operands[1] : Expr{}};
         assigned_to[0].bit_width = 0;
         operands = assigned_to;
         // (A pointer steps by an integer: what a class gives as a floating type is not converted further, [over.match.oper]/7, nor is a number.)
@@ -7913,7 +7916,7 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
             const Type t = type_of(s, type);
             const bool truth_value = t.kind == TypeKind::Builtin && t.builtin == Builtin::Bool;
             if (steps_by_one) {
-                if ((number(type) && !truth_value) || objects(type)) add_built_in(set, operands, object, 0, false);
+                if ((number(type) && !truth_value) || objects(type)) add_built_in(set, operands, object, step_operand, false);
                 continue;
             }
             for (u32 k = 0; k < sides[1].count && number(type); ++k) {

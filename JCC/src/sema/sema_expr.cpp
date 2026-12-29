@@ -15186,7 +15186,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     const Type added_to = added.kind == TypeKind::Pointer ? canonical_type(s, added.a) : Type{};
     const bool to_truth_value = op == Tok::PlusEqual && assigned.kind == TypeKind::Builtin && assigned.builtin == Builtin::Bool && added.kind == TypeKind::Pointer &&
                                 added_to.kind != TypeKind::Function && !(added_to.kind == TypeKind::Builtin && added_to.builtin == Builtin::Void);
-    if (!any_class && !any_enum && t->judging && !postfix && !s->p->lang_c && assigns_result(op) && !to_truth_value &&
+    if (!any_class && !any_enum && t->judging && !s->p->lang_c && assigns_result(op) && !to_truth_value &&
         operator_fits(s, t->function, op, name, operands, count, nullptr) == 0) {
         // (Judged, "n += p" of a number and a pointer, "p *= 2" or "++k" of a const one: nothing takes them.)
         t->invalid = true;
@@ -15208,7 +15208,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     // (Judged: whether one of all the candidates is the best. Not asked where a function takes each operand as it is, which no built-in operator
     // does for a class; but one of "==" may do so with its operands swapped as well.)
     const bool surely_best = any_class && r.kind == Overload::Chosen && r.worst == 1 && op != Tok::EqualEqual && op != Tok::ExclaimEqual;
-    if (t->judging && !postfix && !surely_best) {
+    if (t->judging && !surely_best) {
         BestOperator best = {};
         const int fits = operator_fits(s, t->function, op, name, operands, count, &best);
         if (fits == 0) {
@@ -15288,7 +15288,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     if (op != Tok::Equal && possible == 0 && operators_tied(t, r) &&
         (rewritten == 0 || typed_operator(t, rewritten, operands, count, true).kind == Overload::None)) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
     // (Functions of which none is the best, and a built-in operator that is better than each.)
-    if ((r.kind == Overload::AllReturn || r.kind == Overload::Unknown) && r.why == kWhyAmbiguous && possible != 0 && any_class && !postfix && builtin.type != 0) {
+    if ((r.kind == Overload::AllReturn || r.kind == Overload::Unknown) && r.why == kWhyAmbiguous && possible != 0 && any_class && builtin.type != 0) {
         BestOperator best = {};
         if (operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.built_in) return builtin;
     }
@@ -15433,7 +15433,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                 if (better < 0) return builtin;
             }
             // (Also where it is not told by itself which of a class's conversions a built-in one takes the operand by.)
-            if (possible != 0 && any_class && !postfix) {
+            if (possible != 0 && any_class) {
                 BestOperator best = {};
                 const int fits = operator_fits(s, t->function, op, name, operands, count, &best);
                 if (fits == 0 && checked_here(t) && !s->p->lang_c) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);

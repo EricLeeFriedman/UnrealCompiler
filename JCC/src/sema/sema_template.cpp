@@ -160,7 +160,7 @@ u32 param_depth(Sema* s, u32 param) {
 u64 hash_args(const Sema* s, const TArg* args, u32 count, u64 h) {
     for (u32 i = 0; i < count; ++i) {
         const TArg& a = args[i];
-        h = hash_u64(h ^ (u64{static_cast<u8>(a.kind)} << 56) ^ a.type);
+        h = hash_u64(h ^ (u64{static_cast<u8>(a.kind)} << 56) ^ (u64{a.kind == ArgKind::Value ? a.reserved : u8{0}} << 48) ^ a.type);
         if (a.kind == ArgKind::Pack) {
             h = hash_args(s, s->targs.data + pack_first(a), pack_count(a), h ^ pack_count(a));
         } else if (a.kind == ArgKind::Expansion) {
@@ -9379,7 +9379,8 @@ bool args_equal(const Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb) {
                 break;
             case ArgKind::Value:
                 // The types are the parameter's on both sides, or not known on one. (But a parameter declared "auto" has the value's.)
-                if (a[i].value != b[i].value || (a[i].reserved == kArgFloating) != (b[i].reserved == kArgFloating)) return false;
+                // (What `value` is depends on `reserved`: a variable's declaration and an element's place may be one number.)
+                if (a[i].value != b[i].value || a[i].reserved != b[i].reserved) return false;
                 if ((a[i].reserved == 0 || a[i].reserved == kArgFloating) && (b[i].reserved == 0 || b[i].reserved == kArgFloating) && a[i].reserved2 == kArgAutoType &&
                     b[i].reserved2 == kArgAutoType && a[i].type != b[i].type) {
                     return false;

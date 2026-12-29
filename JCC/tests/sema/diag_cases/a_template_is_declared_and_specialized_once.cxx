@@ -44,6 +44,9 @@ template <class T> struct Out { template <class U> struct B; template <class U =
 template <class T> template <class U = int> struct Out<T>::B {}; // error
 template <class T> template <class U> struct Out<T>::E {};
 template <class T> template <class U = int> void Out<T>::h() {} // error
+template <> template <class U = int> void Out<char>::h() {}
+template <class T> requires requires(T t) { t + 1; } struct Req;
+template <class U> requires requires(U u) { u + 1; } struct Req {};
 
 template <class T> struct St { static int m; };
 template <class T> int St<T>::m = 0;

@@ -11846,7 +11846,7 @@ static void check_specializes_something(Sema* s, u32 decl, bool variable) {
 // requires clause and another has no constraint at all.
 // Whether two declarations of one template are constrained in other words: one of its parameters names another
 // concept than the other's, or their requires-clauses do not read alike. (A clause that qualifies a name may name one
-// thing in two ways: not told apart.)
+// thing in two ways, and a requires-expression's own parameters may have other names: not told apart.)
 static bool constraints_written_apart(Sema* s, u32 a, u32 b) {
     Temp temp = temp_begin(&s->scratch);
     Deduction* da = push_struct<Deduction>(&s->scratch);
@@ -11865,8 +11865,8 @@ static bool constraints_written_apart(Sema* s, u32 a, u32 b) {
         const u32 a_end = clause_expression_end(s, a_clause);
         const u32 b_end = clause_expression_end(s, b_clause);
         bool qualified = false;
-        for (u32 t = a_clause; t < a_end; ++t) qualified = qualified || tok_is(s, t, Tok::ColonColon);
-        for (u32 t = b_clause; t < b_end; ++t) qualified = qualified || tok_is(s, t, Tok::ColonColon);
+        for (u32 t = a_clause; t < a_end; ++t) qualified = qualified || tok_is(s, t, Tok::ColonColon) || (t != a_clause && kw_at(s, t) == Kw::requires_);
+        for (u32 t = b_clause; t < b_end; ++t) qualified = qualified || tok_is(s, t, Tok::ColonColon) || (t != b_clause && kw_at(s, t) == Kw::requires_);
         apart = !qualified && !clauses_alike(s, a_clause, a_end, *da, b_clause, b_end, *db);
     }
     temp_end(temp);
@@ -11904,6 +11904,10 @@ static void check_default_added_to_member(Sema* s, u32 decl) {
     if ((d.kind != DeclKind::ClassTemplate && d.kind != DeclKind::FunctionTemplate) || (d.flags & kDeclSpecialization) || d.tok < 2 || !tok_is(s, d.tok - 1, Tok::ColonColon) ||
         p->scopes.data[d.scope].kind != ScopeKind::Class || !scope_is_templated(p, d.scope)) {
         return;
+    }
+    // (Of an explicit specialization, "template<> template<class U = int> void A<char>::f() {}", they are its own.)
+    for (u32 t = d.tok, steps = 0; t > 2 && steps < 256 && !tok_is(s, t, Tok::Semi) && !tok_is(s, t, Tok::RBrace); --t, ++steps) {
+        if (kw_at(s, t - 2) == Kw::template_ && tok_is(s, t - 1, Tok::Less) && tok_is(s, t, Tok::Greater)) return;
     }
     u32 params[64];  // plain-data-ok: template_params fills what it counts
     const u32 n = template_params(s, decl, params, 64);

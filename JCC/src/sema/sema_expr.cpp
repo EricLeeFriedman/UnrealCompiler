@@ -18919,11 +18919,19 @@ static void check_reference_initialized(Sema* s, u32 decl) {
     }
     if (d.kind != DeclKind::Var || d.init != 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name == 0 || d.name >= kNameSpecial) return;
     const Scope& home = p->scopes.data[d.scope];
-    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || home.kind == ScopeKind::Class) return;
+    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams) return;
     if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_) || decl_is_dependent(s, decl)) return;
-    if (!tok_is(s, d.tok + 1, Tok::Semi) && !tok_is(s, d.tok + 1, Tok::Comma)) return;
-    // ("decltype(auto) x;": nothing to deduce from either.)
+    // ("extern "C" int& r;" without braces is a declaration as "extern" alone makes one, [dcl.link]/8.)
+    if (const DeclSyntax* x = syntax_or_null(s, decl); x != nullptr && x->spec_first >= 2 && tok_is(s, x->spec_first - 1, Tok::StringLiteral) && kw_at(s, x->spec_first - 2) == Kw::extern_) return;
+    // ("int (&r)[3];", "void (&f)();": the declarator goes on after the name.)
+    u32 after = d.tok + 1;
+    if (tok_is(s, after, Tok::RParen) && d.tok > 2 && tok_is(s, d.tok - 2, Tok::LParen) && (tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp))) {
+        for (++after; tok_is(s, after, Tok::LParen) || tok_is(s, after, Tok::LSquare);) after = skip_group(s, after, p->toks.count);
+    }
+    if (!tok_is(s, after, Tok::Semi) && !tok_is(s, after, Tok::Comma)) return;
+    // ("decltype(auto) x;": nothing to deduce from either, a static member's too.)
     if (d.tok > 4 && kw_at(s, d.tok - 4) == Kw::decltype_ && kw_at(s, d.tok - 2) == Kw::auto_) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoWithoutInitializer);
+    if (home.kind == ScopeKind::Class) return;
     QualType type = decl_type(s, decl, 0);
     // ("auto x;" has nothing to deduce its type from.)
     if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Auto && has_specifier(s, decl, Kw::auto_)) {

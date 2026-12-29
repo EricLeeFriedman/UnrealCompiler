@@ -998,7 +998,8 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
             if (!parse_name(p, &n, kNameWantType)) return false;
             // ("struct D : x {}", "struct D : N {}": a variable or a namespace, where no type has the name. (A type that one hides is
             // found all the same.))
-            if (p->tentative == 0 && !p->lang_c && n.decl != 0 && !n.dependent_scope && n.name != 0 && (n.kind == NameKind::Value || n.kind == NameKind::Namespace) && !names_a_type(p, n.name)) {
+            if (p->tentative == 0 && !p->lang_c && n.decl != 0 && !n.dependent_scope && n.name != 0 &&
+                (p->decls.data[n.decl].kind == DeclKind::TemplateValueParam || ((n.kind == NameKind::Value || n.kind == NameKind::Namespace) && !names_a_type(p, n.name)))) {
                 fail(p, "expected the name of a class to derive from");  // (and read on)
             }
             if (n.decl != 0 && class_scope != 0) {
@@ -1146,6 +1147,10 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             // from "struct X", which looks only for classes ("struct x a = {x};" with a
             // parameter x): the scopes around are searched for one.
             found = tag_behind(p, n.name, false);
+        }
+        // ("struct N::A;" declares nothing: a class is first declared by its own name.)
+        if (qualified && at(p, Tok::Semi) && !has_args && !ds->is_friend && n.template_qualifiers == 0 && p->head_count == 0 && p->explicit_instantiation == 0 && !p->lang_c && p->tentative == 0) {
+            fail(p, "a class cannot be declared ahead by a qualified name");  // (and read on)
         }
         ds->type_decl = found != 0 ? found : n.decl;
         if (model_bits != 0 && found != 0 && p->tentative == 0) syntax_of(p, found)->extra |= model_bits;

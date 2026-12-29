@@ -11885,7 +11885,7 @@ static void check_requires_agrees(Sema* s, u32 decl) {
     };
     for (u32 x = d.prev_named, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& e = p->decls.data[x];
-        if (e.scope != d.scope || e.kind != DeclKind::ClassTemplate) continue;
+        if (e.scope != d.scope || e.kind != d.kind) continue;
         if ((e.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden)) || (e.target != 0 && (p->decls.data[e.target].flags & (kDeclFriend | kDeclSpecialization)))) continue;
         bool mine_by_parameter = false;
         bool theirs_by_parameter = false;
@@ -12138,7 +12138,7 @@ void check_template_declaration(Sema* s, u32 decl) {
         check_partial_defined_again(s, decl);
         return;
     }
-    if (d.kind == DeclKind::ClassTemplate) check_requires_agrees(s, decl);
+    if (d.kind == DeclKind::ClassTemplate || (d.kind == DeclKind::VarTemplate && !(d.flags & kDeclSpecialization))) check_requires_agrees(s, decl);
     if (d.kind == DeclKind::ClassTemplate || d.kind == DeclKind::AliasTemplate || d.kind == DeclKind::VarTemplate) {
         if ((d.flags & kDeclSpecialization) || (d.target != 0 && (p->decls.data[d.target].flags & (kDeclFriend | kDeclSpecialization)))) return;
         check_template_parameters(s, decl);

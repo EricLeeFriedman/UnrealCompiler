@@ -121,6 +121,11 @@ bool parse_for(Parser* p) {
             u64 first = p->decls.count;
             ok = parse_simple_declaration(p, DeclCtx::Block, kEndFor, &range);
             u32 made = node_decls(p, tok, first);
+            // ("for (static int x : a)", and "for (; static int x = f();)": neither declares a static variable.)
+            if (ok && (range || part == 1) && p->tentative == 0 && !p->lang_c && first < p->decls.count) {
+                const Kw word = kw_of(p->toks.data[tok]);
+                if (word == Kw::static_ || word == Kw::extern_ || word == Kw::thread_local_) fail(p, "a loop's variable has no storage class");  // (and read on)
+            }
             if (range) {
                 range_decl = made;
                 range_first = static_cast<u32>(first);
@@ -156,7 +161,7 @@ bool parse_for(Parser* p) {
         // (An expression, commas and all, or a list in braces.)
         ok = at(p, Tok::LBrace) ? parse_initializer_clause(p) : parse_expression(p);
         hide_range_variables(p, range_first, range_end, false);
-        node_add(p, made, p->node);
+        if (ok) node_add(p, made, p->node);
     } else if (ok) {
         node_add(p, made, parts[0] != 0 ? parts[0] : node_new(p, NodeKind::None, for_tok));
         node_add(p, made, parts[1] != 0 ? parts[1] : node_new(p, NodeKind::None, for_tok));
@@ -166,7 +171,7 @@ bool parse_for(Parser* p) {
     }
     nest_end(p, saved_greater);
     ok = ok && expect(p, Tok::RParen, "expected ')' after the for statement's head") && parse_substatement(p);
-    node_add(p, made, p->node);
+    if (ok) node_add(p, made, p->node);
     p->node = made;
     return ok;
 }
@@ -200,6 +205,8 @@ bool parse_handlers(Parser* p, u32 parent) {
                     syntax->decl_first = d.first_tok;
                     syntax->decl_end = d.end_tok;
                     syntax->extra |= kSyntaxHandler;
+                    // ("catch (auto a)": a handler's type is written.)
+                    if (ds.is_auto && !p->lang_c && p->tentative == 0) fail(p, "'auto' is not allowed in an exception declaration");  // (and read on)
                 }
                 node_add(p, made, node_decls(p, tok, first));
             }
@@ -474,10 +481,10 @@ bool parse_statement(Parser* p) {
             bump(p);
             u32 saved = nest_begin(p);
             bool ok = parse_constant_expression(p);
-            node_add(p, made, p->node);
+            if (ok) node_add(p, made, p->node);
             if (ok && eat(p, Tok::Ellipsis)) {  // GNU: case 1 ... 3
                 ok = parse_constant_expression(p);
-                node_add(p, made, p->node);
+                if (ok) node_add(p, made, p->node);
                 if (made != 0) p->nodes.data[made].op = 1;
             }
             nest_end(p, saved);
@@ -503,7 +510,7 @@ bool parse_statement(Parser* p) {
                 form = eat(p, Tok::Exclaim) ? 3 : 2;
                 bump(p);  // consteval
                 ok = parse_compound_statement(p);
-                node_add(p, made, p->node);
+                if (ok) node_add(p, made, p->node);
             } else {
                 ok = expect(p, Tok::LParen, "expected '(' after if");
                 if (ok) {
@@ -559,7 +566,7 @@ bool parse_statement(Parser* p) {
             u32 saved = nest_begin(p);
             bool ok = parse_expression(p);
             nest_end(p, saved);
-            node_add(p, made, p->node);
+            if (ok) node_add(p, made, p->node);
             p->node = made;
             return ok && expect(p, Tok::RParen, "expected ')'") && expect(p, Tok::Semi, "expected ';' after the do statement");
         }
@@ -633,11 +640,13 @@ bool parse_statement(Parser* p) {
                 bump(p);
                 if (!expect(p, Tok::LParen, "expected '(' after __except")) return false;
                 u32 saved = nest_begin(p);
+                p->node = 0;
                 bool ok = parse_expression(p);
                 nest_end(p, saved);
-                node_add(p, handler, p->node);
+                // (A node that failed to parse is left out: what p->node holds then may be one already in the tree.)
+                if (ok) node_add(p, handler, p->node);
                 ok = ok && expect(p, Tok::RParen, "expected ')'") && parse_compound_statement(p);
-                node_add(p, handler, p->node);
+                if (ok) node_add(p, handler, p->node);
                 node_add(p, made, handler);
                 p->node = made;
                 return ok;
@@ -646,7 +655,7 @@ bool parse_statement(Parser* p) {
                 u32 handler = node_new(p, NodeKind::SehFinally, p->pos);
                 bump(p);
                 bool ok = parse_compound_statement(p);
-                node_add(p, handler, p->node);
+                if (ok) node_add(p, handler, p->node);
                 node_add(p, made, handler);
                 p->node = made;
                 return ok;

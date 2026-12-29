@@ -920,6 +920,31 @@ bool is_type_like(DeclKind kind) {
     }
 }
 
+// Whether "typename T::x", where `decl` of instance `inst` is what the class declares of the name x, certainly names no type: `member`
+// is what it was read as, `scoped` that a "::" follows, before which only what can stand there counts, and `args` that arguments do.
+static bool typename_names_none(Sema* s, const Named& member, u32 decl, u32 inst, u32 after, bool args) {
+    const Parser* p = s->p;
+    const bool scoped = tok_is(s, after, Tok::ColonColon);
+    if (member.kind == NamedKind::Template && !args) {
+        // (A template without its arguments. One whose arguments an initializer tells, "typename T::x{a}", stays.)
+        return !tok_is(s, after, Tok::LParen) && !tok_is(s, after, Tok::LBrace) && !tok_is(s, after, Tok::Identifier);
+    }
+    if (member.kind == NamedKind::Type && args && !is_unresolved(s, member.type)) return true;  // ("typename T::template x<int>" of a type)
+    u32 found = 0;
+    u32 found_inst = 0;
+    if (p->decls.data[decl].kind == DeclKind::UsingDecl && used_base_member(s, decl, inst, &found, &found_inst) == Found::Yes) decl = found;
+    bool other = false;
+    for (u32 x = decl, steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != p->decls.data[decl].scope) continue;
+        const bool value = d.kind == DeclKind::Field || d.kind == DeclKind::Var || d.kind == DeclKind::Function ||
+                           d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::VarTemplate || d.kind == DeclKind::Enumerator;
+        if (value && !scoped) return true;
+        other = other || !value;
+    }
+    return !other;
+}
+
 Named read_name(Reader* r, bool* single_param);
 Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args);
 
@@ -1466,6 +1491,10 @@ Named read_name(Reader* r, bool* single_param) {
                             case Found::Yes:
                                 member = resolve_decl(s, found, found_inst, name_tok, less != 0);
                                 if (member.late) member = named_none(s, Why::Template, first);
+                                // ("typename T::x" of an x that is a data member, a function or a template.)
+                                else if ((kw_at(s, first - 1) == Kw::typename_ || (tok_is(s, t, Tok::ColonColon) && r->env.inst != 0)) &&
+                                         typename_names_none(s, member, found, found_inst, t, less != 0))
+                                    member = named_none(s, Why::Substitution, first);
                                 // (A type that is not accessible where it is named: no such member for the name written, as in
                                 // "typename Traits::comparison_category" tried by a template that is not the class's own.)
                                 else if (member_type_hidden(s, r->env.of, found, Entity{cls, cls_inst})) member = named_none(s, Why::Substitution, first);

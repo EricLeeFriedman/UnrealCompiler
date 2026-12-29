@@ -397,7 +397,6 @@ UC_ASSERT_PLAIN_DATA(PacksAside);
 PacksAside packs_aside_begin(Sema* s);
 void packs_aside_end(Sema* s, const PacksAside& aside);
 
-inline const TArg* inst_args(const Sema* s, u32 inst) { return s->targs.data + s->insts.data[inst].first_arg; }
 inline u32 pack_first(const TArg& a) { return static_cast<u32>(a.value >> 32); }
 inline u32 pack_count(const TArg& a) { return static_cast<u32>(a.value); }
 bool args_equal(const Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb);
@@ -527,9 +526,6 @@ const Value* constant_object_slots(const Sema* s, u32 object, u32* length);
 // Whether `v` is the address of a function that is not null: its `bits` are the function and its instance << 32.
 bool constant_function_address(const Sema* s, const Value& v);
 u32 constant_address_of_variable(const Sema* s, const Value& pointer);
-// The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
-// makes the object its initializer does: by a constexpr constructor, say. False if it does not.
-bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size);
 // A pointer in such an object into a string literal's characters: where in the object it is,
 // the characters (`unit` bytes each, with the zero that ends them) and the element it points at.
 // (Or, where `function` is not 0, a pointer to that function, of instance `function_inst`.)
@@ -556,8 +552,10 @@ bool constant_pointer_address(Sema* s, const Value& v, QualType to, ConstString*
 // Pointer `v`, the value of the constant expression `node`, moved to the part of its object that the expression's type names where `to` is
 // a pointer to void, which names none. False where that is not known.
 bool constant_pointer_for_void(Sema* s, u32 node, Env env, QualType to, Value* v);
-// The same, with pointers into string literals too: up to `cap` of them in `strings`, their
-// characters copied into `keep`, and *count how many.
+// The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
+// makes the object its initializer does: by a constexpr constructor, say. False if it does not.
+// The pointers into string literals in it: up to `cap` of them in `strings`, their characters
+// copied into `keep`, and *count how many.
 bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
 // The same for the object of class type `type` that expression or initializer `node` makes, read
 // in `env`: "GetCapabilities<T>()", "MakeTuple(Funcs...)" given to a member of an aggregate.
@@ -581,6 +579,7 @@ constexpr u8 kNeverConstant = 1;
 constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
+bool value_refused(Sema* s, u32 node, Env env, QualType want, u32 depth);  // whether an expression a template asks the value of certainly has none
 u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0, bool* had = nullptr);  // *had: it gave a value
 u8 never_constant_object(Sema* s, u32 node, QualType type, Env env);  // the same of the object of a class that `node` makes
 // The same of the initializer of a constexpr number or (`pointer`) pointer that never_constant_node has no answer to: also one that is out
@@ -704,6 +703,9 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
 // namespace's, "I::Free" of overloaded Frees: *out a Dependent with kArgOverloads. False if not.
 // (`one_read`: the argument was read as one function already, which only those of other types beside it change.)
 bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out);
+bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why,
+                  u32 given_node = 0);                           // a template argument, of the tokens or the expression `given_node`
+bool default_as_written(Sema* s, u32 node, Env env, TArg* out);  // a template parameter's default that stands for a variable, a function or a member
 // Of the functions a kArgOverloads argument names, the one of function type `target` (with `member` of the member functions that are not static), as a Value
 // with kArgFunction. False if there is none of that type (*out a Dependent then) or if that is not
 // told (*out unchanged).
@@ -962,6 +964,9 @@ u32 sema_instantiated_here(Sema* s, u32 inst);
 // Whether class template instance `inst` is declared by an "extern template struct X<int>;": its
 // members defined outside the class, not inline, are made elsewhere.
 bool sema_instantiated_extern(Sema* s, u32 inst);
+// Whether the body of member function `decl` of instance `inst` is another object file's: the instance is declared by an "extern template",
+// the function is defined outside its class and is not inline. It is not looked at here, as clang has it.
+bool sema_body_made_elsewhere(Sema* s, u32 decl, u32 inst);
 // A function declared outside a class template and defined only as a friend in an instance this
 // translation unit explicitly instantiates: "friend R GetMember(Tag) { return Member; }" in
 // TShim, made by "template struct TShim<FTag, &A::x>;" for "friend R GetMember(FTag);" in FTag.
@@ -1472,6 +1477,8 @@ bool body_chosen(Typer* t, u32 node, u32* decl, u32* inst);
 bool expr_says_lifetimebound(Sema* s, u32 decl);
 // Whether a declaration of the function says "__attribute__((overloadable))".
 bool expr_says_overloadable(Sema* s, u32 decl);
+// Whether one says "__attribute__((exclude_from_explicit_instantiation))": "extern template" leaves it to be instantiated here.
+bool expr_says_instantiated_anyway(Sema* s, u32 decl);
 // "ns::A::A()", what __PRETTY_FUNCTION__ says of the constructor class `cls` is given without declaring one: empty for a
 // template's, a local or an unnamed class.
 Str implicit_constructor_text(Sema* s, u32 cls, u32 inst, Arena* arena);

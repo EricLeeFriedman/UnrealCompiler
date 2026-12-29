@@ -2063,7 +2063,7 @@ static bool eval_constraint(Sema* s, u32 node, Env env, Value* out, Why* why, u3
         if (told) return true;
         if (judged == Why::Substitution) inner = judged;
     }
-    if (inner == Why::Substitution) {
+    if (inner == Why::Substitution || value_refused(s, node, env, 0, 0)) {
         *out = bool_value(s, false);
         return true;
     }
@@ -2297,6 +2297,12 @@ int requirement_holds(Eval* e, const Node& r) {
     if (p->decls.data[decl].kind == DeclKind::FunctionTemplate) return 0;
     // (A type is no expression.)
     if (p->decls.data[decl].kind == DeclKind::Class || p->decls.data[decl].kind == DeclKind::Enum || p->decls.data[decl].kind == DeclKind::Typedef) return 0;
+    if (p->decls.data[decl].kind == DeclKind::ClassTemplate || p->decls.data[decl].kind == DeclKind::AliasTemplate) return 0;
+    if (p->decls.data[decl].kind == DeclKind::VarTemplate && !tok_is(s, n.tok + 1, Tok::Less)) return 0;
+    if (p->decls.data[decl].kind == DeclKind::UsingDecl) {
+        QualType brought = 0;
+        if (requirement_expr(s, r.first, e->env, &brought) == 0) return 0;
+    }
     // (Private, or found in a base that may be: judged as an expression.)
     if (const u8 access = p->decls.data[decl].reserved & kDeclAccessMask; access == kDeclPrivate || access == kDeclProtected || tag_key(s, p->scopes.data[p->decls.data[decl].scope].owner) != c.a) {
         QualType unused = 0;
@@ -4805,7 +4811,9 @@ bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 de
     // (An object or an array is named here and read later, by a member or an element of it.)
     if (unions.count != 0 && !union_members(e, holder, unions, e->member_use == kUseAssigned)) {
         const TypeKind kind = e->cells != nullptr ? canonical_type(s, *type).kind : TypeKind::None;
-        if (e->cells == nullptr || (e->member_use != kUseNamed && kind != TypeKind::Record && kind != TypeKind::Array)) return fail(e, Why::Constant);
+        if (e->cells == nullptr || (e->member_use != kUseNamed && kind != TypeKind::Record && kind != TypeKind::Array)) {
+            return fail(e, Why::Constant);
+        }
         e->cells->out_of_union = true;
         e->cells->named_object = holder.object;
         e->cells->named_count = unions.count;
@@ -11411,11 +11419,15 @@ static bool run_function_impl(Eval* e, u32 chosen, u32 body_inst, QualType fn_ty
     const u64 here = UC_STACK_HERE();
     if (s->eval_stack == 0) {
         s->eval_stack = here;
+        s->eval_cut = false;
         bool ok = run_function_body(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
         s->eval_stack = 0;
         return ok;
     }
-    if (s->eval_stack - here > kEvalStackBytes) return fail(e, Why::Call);
+    // (A function that calls itself without end by way of a requires-expression is otherwise run again at every level on the way
+    // back, which takes exponential time.)
+    s->eval_cut = s->eval_cut || s->eval_stack - here > kEvalStackBytes;
+    if (s->eval_cut) return fail(e, Why::Call);
     return run_function_body(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
 }
 
@@ -15789,6 +15801,24 @@ static void note_read(Eval* e, u32 node) {
     if (null_named(e, node, 0)) {
         e->never = kNeverConstant;
         return;
+    }
+    // ("return u.i;" in a function run as a constant, while the union has another member: no constant expression reads it.
+    // Only here, where the value itself is read: "std::addressof(u.i)" names the member to make it.)
+    if (e->cells != nullptr && e->calls != 0 && (kind == NodeKind::Member || kind == NodeKind::Name)) {
+        Eval quiet = *e;
+        quiet.why = Why::None;
+        quiet.member_use = kUseNamed;
+        const u32 named = e->cells->named_count;
+        e->cells->named_count = 0;
+        u32 object = 0;
+        u32 at = 0;
+        QualType type = 0;
+        const bool other = member_slot(&quiet, node, &object, &at, &type, 0, nullptr) && e->cells->named_count != 0;
+        if (!other) e->cells->named_count = named;
+        if (other && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin) {
+            e->never = kNeverConstant;
+            return;
+        }
     }
     if (e->cells != nullptr && (kind == NodeKind::Subscript || kind == NodeKind::Member || (kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Star))) {
         // (Or an element or a member of one.)
@@ -20494,11 +20524,6 @@ const Value* constant_object_slots(const Sema* s, u32 object, u32* length) {
     if (base >= s->const_cells.count) return nullptr;
     *length = static_cast<u32>(s->const_cells.data[base].bits);
     return s->const_cells.data + base + 1;
-}
-
-bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size) {
-    u32 count = 0;
-    return constant_variable_image(s, decl, inst, type, out, size, nullptr, nullptr, 0, &count);
 }
 
 bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count) {

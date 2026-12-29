@@ -155,6 +155,7 @@ NameKind classify(const Parser* p, u32 decl);
 // The scope `decl` stands for before "::". 0 if there is none to look in; `*dependent` then
 // says whether that is because it depends on template parameters.
 u32 qualifier_scope(Parser* p, u32 decl, bool* dependent);
+u32 integer_seq_scope(const Parser* p, u32 tok);
 // The scope of the definition of class `decl`, or 0.
 u32 class_scope_of(Parser* p, u32 decl);
 
@@ -246,7 +247,6 @@ struct DeclSpec {
     bool is_dependent;   // the type is not known here
     bool is_constexpr;
     bool defines_tag;    // a class or enum with a body
-    bool is_explicit_object;  // "this" parameter
     bool is_alias_target;     // set by the caller: the type after "using A ="
     bool is_virtual;
     u32 type_decl;       // the declaration the type's name refers to, if it is a single name
@@ -260,10 +260,8 @@ UC_ASSERT_PLAIN_DATA(DeclSpec);
 enum : u32 {
     kDeclaratorNamed = 1 << 0,     // a name is required
     kDeclaratorAbstract = 1 << 1,  // no name is allowed
-    kDeclaratorTypeOnlyParams = 1 << 2,  // parameters' dependent type names need no typename
     kDeclaratorConversion = 1 << 3,      // operator T: pointer operators only
     kDeclaratorNew = 1 << 4,             // new T: pointer operators and array bounds
-    kDeclaratorMember = 1 << 5,
     kDeclaratorMaybeInit = 1 << 6,  // "(" after the name may start an initializer
     kDeclaratorStrict = 1 << 7,     // ... and in deciding, dependent names are not types
     kDeclaratorParam = 1 << 8,      // a function's parameter: "[*]" is a bound
@@ -289,7 +287,6 @@ struct Declarator {
     bool has_template_args;
     bool qualifier_dependent;
     bool has_trailing_return;
-    bool is_binding;
     bool auto_params;     // a parameter's type is a placeholder: an abbreviated function template
     u32 first_bound;      // the Node of the first array bound that has one
     u32 star_bound;       // a parameter's "*" of "[*]", or 0

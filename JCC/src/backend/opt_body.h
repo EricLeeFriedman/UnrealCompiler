@@ -89,7 +89,7 @@ struct Opt {
     Module* m;
     Arena* scratch;      // of the function being rewritten
     OptOptions options;
-    OptStats* stats;
+    u32 changes;         // made so far, for `options.limit`
     u16* sym;            // by symbol: SYM_*
     u32 sym_count;       // there is room for MOST_MADE_SYMBOLS more
     FnInfo* info;        // by function
@@ -114,11 +114,11 @@ inline u64 mask_of(u32 bits) { return bits >= 64 ? ~u64{0} : (u64{1} << bits) - 
 // Whether a pass may make its next change. Counts it if so.
 inline bool opt_may(Opt* o, u32 pass) {
     if (o->options.off & pass) return false;
-    if (o->options.limit && o->stats->changes >= o->options.limit) return false;
-    o->stats->changes++;
+    if (o->options.limit && o->changes >= o->options.limit) return false;
+    o->changes++;
     return true;
 }
-inline bool opt_on(const Opt* o, u32 pass) { return !(o->options.off & pass) && !(o->options.limit && o->stats->changes >= o->options.limit); }
+inline bool opt_on(const Opt* o, u32 pass) { return !(o->options.off & pass) && !(o->options.limit && o->changes >= o->options.limit); }
 
 // ---- bodies ---------------------------------------------------------------------------------------
 

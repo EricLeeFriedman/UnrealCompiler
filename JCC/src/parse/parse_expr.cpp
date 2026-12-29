@@ -693,6 +693,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             u32 next_ctx = 0;
             if (decl != 0 && (kind == NameKind::Namespace || kind == NameKind::Type || kind == NameKind::ClassTemplate)) {
                 next_ctx = qualifier_scope(p, decl, &dep);
+                if (next_ctx == 0 && has_args && name == p->keywords->words[kWord_make_integer_seq]) next_ctx = integer_seq_scope(p, out->name_tok);
                 // ("int R<int>::N::f() { ... }" where only R<int>, or R<T*>, defines the N it has: such a one's. Which, the declaration says.)
                 const bool member = next_ctx == 0 && !dep && out->template_qualifiers != 0 && (mode & (kNameDeclarator | kNameTag)) != 0;
                 if (member && p->decls.data[decl].kind == (has_args ? DeclKind::ClassTemplate : DeclKind::Class)) next_ctx = specialized_member_scope(p, ctx, name);
@@ -1263,8 +1264,10 @@ bool parse_primary(Parser* p) {
             Str suffix = {};
             Tok prefixed = Tok::StringLiteral;  // the kind of the first literal with a prefix
             u32 length = 0;
+            // (Read once: it looks at all the literals, and there may be tens of thousands.)
+            const Tok joined = joined_kind(p);
             while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) {
-                if (is_string_literal(tk(p)) && !check_literal(p, prefixed != Tok::StringLiteral ? prefixed : joined_kind(p))) return false;
+                if (is_string_literal(tk(p)) && !check_literal(p, prefixed != Tok::StringLiteral ? prefixed : joined)) return false;
                 length += cur(p).length;
                 if (is_string_literal(tk(p)) && tk(p) != Tok::StringLiteral) {
                     if (prefixed != Tok::StringLiteral && prefixed != tk(p) && p->tentative == 0) fail(p, "adjacent string literals have different prefixes");
@@ -1384,6 +1387,8 @@ bool parse_primary(Parser* p) {
                 p->node = made;
                 return true;
             }
+            // ("auto x = x + 1;": its type is not known yet.)
+            if (p->auto_declaring != 0 && n.decl == p->auto_declaring && p->tentative == 0) fail(p, "a variable declared 'auto' is used in its own initializer");  // (and read on)
             u32 made = node_new(p, NodeKind::Name, n.name_tok);
             if (n.decl == 0 && n.kind == NameKind::Unknown && n.name_tok == first && p->tentative == 0 && !p->lang_c && p->toks.data[first].kind == Tok::Identifier && p->toks.data[first].reserved == 0) {
                 p->unfound_names.push(UnfoundName{first, p->scope});
@@ -1431,6 +1436,14 @@ bool parse_primary(Parser* p) {
         }
         case Kw::auto_:
             bump(p);
+            // ("auto(a, b)": what "auto" stands for is told by one value.)
+            if (p->tentative == 0 && !p->lang_c && (at(p, Tok::LParen) || at(p, Tok::LBrace))) {
+                Mark mark = look_begin(p);
+                bump(p);
+                const bool more = parse_initializer_clause(p) && at(p, Tok::Comma) && peek(p).kind != Tok::RBrace;
+                look_end(p, mark);
+                if (more) fail(p, "'auto' takes its type from one value");  // (and read on)
+            }
             return parse_functional_cast_tail(p, node_type(p, first));
         case Kw::decltype_: {
             // (The operand is parsed, and kept for the type: "decltype(x)(v)" in a body.)
@@ -2046,7 +2059,8 @@ bool parse_lambda(Parser* p) {
                 p->tok_ref.data[name_tok] = found;
                 // ("[T]" of a type, or a namespace.)
                 const NameKind kind = found != 0 ? classify(p, found) : NameKind::Unknown;
-                if (p->tentative == 0 && (kind == NameKind::Type || kind == NameKind::ClassTemplate || kind == NameKind::Namespace)) fail(p, "a lambda captures a variable");  // (and read on)
+                const DeclKind of = found != 0 ? p->decls.data[found].kind : DeclKind::Var;
+                if (p->tentative == 0 && (kind == NameKind::Type || kind == NameKind::ClassTemplate || kind == NameKind::Namespace || of == DeclKind::Field || of == DeclKind::Enumerator)) fail(p, "a lambda captures a variable");  // (and read on)
             }
             if (at(p, Tok::Equal) || at(p, Tok::LBrace) || at(p, Tok::LParen)) {
                 // An init-capture declares a variable, which its own initializer does not see:
@@ -2057,6 +2071,10 @@ bool parse_lambda(Parser* p) {
                 if (var != 0) {
                     p->parent = var;
                     p->orphans = nullptr;
+                }
+                // ("[x()]" and "[x{}]" give nothing to deduce the capture's type from.)
+                if (p->tentative == 0 && (at(p, Tok::LParen) || at(p, Tok::LBrace)) && peek(p).kind == (at(p, Tok::LParen) ? Tok::RParen : Tok::RBrace)) {
+                    fail(p, "a lambda's init-capture needs a value");  // (and read on)
                 }
                 if (eat(p, Tok::Equal)) {
                     ok = parse_initializer_clause(p);
@@ -2070,6 +2088,13 @@ bool parse_lambda(Parser* p) {
                     p->node = init;
                 }
                 if (ok && var != 0) p->decls.data[var].init = p->node;
+                // ("[x(1, 2)]": the capture's type is told by one value.)
+                if (ok && p->tentative == 0 && p->node != 0 && (p->nodes.data[p->node].kind == NodeKind::ParenInit || p->nodes.data[p->node].kind == NodeKind::InitList)) {
+                    const u32 value = p->nodes.data[p->node].first;
+                    if (value != 0 && p->nodes.data[value].next != 0 && p->nodes.data[value].kind != NodeKind::Pack && p->toks.data[p->nodes.data[p->node].tok - 1].kind != Tok::Equal) {
+                        fail(p, "a lambda's init-capture takes its type from one value");  // (and read on)
+                    }
+                }
                 // (Its name is the variable, which the closure holds whether or not the body
                 // names it: "[InternalData = InQueuedWork->InternalData, Deleter = ...]" keeps
                 // a reference count and runs a destructor.)

@@ -1,0 +1,38 @@
+// "typename T::x", "T::template x", "T::x" and what a name used without a call is, told to a template: x may be a type, a template, a data
+// member, a function or an enumerator, and only one of the kinds is meant.
+template <class...> using Void = void;
+template <template <class> class> struct Takes {};
+template <int... N> struct Count { template <class U> static constexpr int of(U u) { return u + sizeof...(N); } using type = int; };
+template <class T, T... N> struct Sequence { template <class U> struct in { U u; }; static constexpr int count = sizeof...(N); };
+
+struct Type { using x = int; };
+struct Template { template <class T> struct x {}; };
+struct Data { int x; };
+struct Method { void x(); };
+struct Static { static int x(); };
+struct Several { static int x(); static int x(int); };
+struct Number { static constexpr int x = 1; };
+struct Name { enum { x = 2 }; };
+
+template <class T, class = void> struct IsType { static constexpr int value = 0; };
+template <class T> struct IsType<T, Void<typename T::x>> { static constexpr int value = 1; };
+template <class T, class = void> struct IsTemplate { static constexpr int value = 0; };
+template <class T> struct IsTemplate<T, Void<Takes<T::template x>>> { static constexpr int value = 1; };
+template <class T, class = void> struct IsValue { static constexpr int value = 0; };
+template <class T> struct IsValue<T, decltype((void)T{}.x)> { static constexpr int value = 1; };
+template <class T, int = T::x> constexpr int is_constant(int) { return 1; }
+template <class T> constexpr int is_constant(...) { return 0; }
+template <class T, class = typename T::x> constexpr int has_type(int) { return 1; }
+template <class T> constexpr int has_type(...) { return 0; }
+template <class T> struct Larger { static constexpr int value = 0; };
+template <class T> requires(T::x > 0) struct Larger<T> { static constexpr int value = 1; };
+template <class T> constexpr int named() { return requires(T t) { sizeof(t.x); } + requires(T t) { t.x, 0; } * 2 + requires { (void)&T::x; } * 4 + requires { typename T::x; } * 8; }
+
+template <class T> constexpr int all = IsType<T>::value + IsTemplate<T>::value * 2 + IsValue<T>::value * 4 + is_constant<T>(0) * 8 + has_type<T>(0) * 16 + Larger<T>::value * 32 + named<T>() * 64;
+
+int run() {
+    constexpr int told[] = {all<Type>, all<Template>, all<Data>, all<Method>, all<Static>, all<Several>, all<Number>, all<Name>};
+    int sum = 0;
+    for (int one : told) sum = sum * 7 + one;
+    return sum % 100003 + __make_integer_seq<Sequence, int, 3>::in<int>{4}.u + __make_integer_seq<Sequence, int, 5>::count * 10;
+}

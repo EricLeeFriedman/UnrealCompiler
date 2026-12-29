@@ -2041,8 +2041,24 @@ u32 qualifier_names(const Parser* p, u32 name_tok, u32* out, u32 cap) {
     return count;
 }
 
+// The scope of the class template S of "__make_integer_seq<S, T, N>" at `tok`, or a few tokens after it: that is an S<T, 0, 1, ...>.
+u32 integer_seq_scope(const Parser* p, u32 tok) {
+    const u32 word = p->keywords->words[kWord_make_integer_seq];
+    const u32 stop = tok + 8 < p->toks.count ? tok + 8 : p->toks.count;
+    while (tok + 1 < stop && !(is_ident(p->toks.data[tok]) && p->toks.data[tok].ident == word && p->toks.data[tok + 1].kind == Tok::Less)) ++tok;
+    if (tok + 1 >= stop) return 0;
+    u32 last = tok + 2;
+    while (last + 1 < p->toks.count && (is_ident(p->toks.data[last]) || p->toks.data[last].kind == Tok::ColonColon) &&
+           p->toks.data[last + 1].kind != Tok::Comma)
+        ++last;
+    const u32 of = is_ident(p->toks.data[last]) ? p->tok_ref.data[last] : 0;
+    if (of == 0 || p->decls.data[of].kind != DeclKind::ClassTemplate || p->decls.data[of].target == 0) return 0;
+    return p->decls.data[p->decls.data[of].target].own_scope;
+}
+
 u32 qualifier_scope(Parser* p, u32 decl, bool* dependent) {
     *dependent = false;
+    u32 alias = 0;
     for (u32 steps = 0; decl != 0 && steps < 32; ++steps) {
         const Decl& d = p->decls.data[decl];
         switch (d.kind) {
@@ -2070,9 +2086,15 @@ u32 qualifier_scope(Parser* p, u32 decl, bool* dependent) {
                 }
                 decl = d.target;
                 continue;
-            case DeclKind::NamespaceAlias:
-            case DeclKind::ClassTemplate:
             case DeclKind::AliasTemplate:
+                alias = d.tok;
+                decl = d.target;
+                continue;
+            case DeclKind::ClassTemplate:
+                if (d.target == 0 && alias != 0 && (d.flags & kDeclHidden)) return integer_seq_scope(p, alias);
+                decl = d.target;
+                continue;
+            case DeclKind::NamespaceAlias:
                 decl = d.target;
                 continue;
             case DeclKind::UsingDecl:

@@ -939,14 +939,14 @@ u64 parse_fp_bits(Reader* r, TypeId type) {
     return bits;
 }
 
-bool parse_rel(Reader* r, TypeId type, Rel* out);
+bool parse_rel(Reader* r, Rel* out);
 
 // `type value` inside a constant expression, as a Rel.
 bool parse_typed_rel(Reader* r, Rel* out, TypeId* type_out = nullptr) {
     TypeId type = parse_type(r);
     if (type_out) *type_out = type;
     skip(r);
-    return parse_rel(r, type, out);
+    return parse_rel(r, out);
 }
 
 // The byte offset a constant getelementptr adds: indices after the first walk into `type`.
@@ -958,10 +958,10 @@ bool const_gep_offset(Reader* r, TypeId type, i64* offset) {
             fail(r, "an 'inrange' index");
             return false;
         }
-        TypeId index_type = parse_type(r);
+        parse_type(r);
         skip(r);
         Rel index = {};
-        if (!parse_rel(r, index_type, &index) || index.symbol || index.block_fn) {
+        if (!parse_rel(r, &index) || index.symbol || index.block_fn) {
             fail(r, "a getelementptr constant with an index that is not an integer");
             return false;
         }
@@ -991,7 +991,7 @@ bool const_gep_offset(Reader* r, TypeId type, i64* offset) {
 
 // At a constant that is an integer, an address or arithmetic on them. False (with nothing consumed
 // and no error) when what is there is something else.
-bool parse_rel(Reader* r, TypeId type, Rel* out) {
+bool parse_rel(Reader* r, Rel* out) {
     char c = *r->p;
     if (c == '@') {
         out->symbol = parse_symbol(r);
@@ -1051,10 +1051,10 @@ bool parse_rel(Reader* r, TypeId type, Rel* out) {
             r->p += len;
             expect(r, '(');
             r->space = 0;
-            TypeId from_type = parse_type(r);
+            parse_type(r);
             u32 from = r->space;
             skip(r);
-            if (!parse_rel(r, from_type, out)) {
+            if (!parse_rel(r, out)) {
                 fail(r, "a constant expression we do not read");
                 return false;
             }
@@ -1212,7 +1212,6 @@ bool parse_rel(Reader* r, TypeId type, Rel* out) {
         default:
             return false;
     }
-    (void)type;
 }
 
 u32 push_addr(Reader* r, const Rel& rel) {
@@ -1480,7 +1479,7 @@ Operand parse_operand(Reader* r, TypeId type, u32 loc) {
         }
         default: {
             Rel rel = {};
-            if (!parse_rel(r, type, &rel)) {
+            if (!parse_rel(r, &rel)) {
                 fail(r, "expected a value", Str{r->p, len});
                 return 0;
             }
@@ -1648,7 +1647,7 @@ void parse_init(Reader* r, TypeId type, u64 base, u64 offset) {
         return;
     }
     Rel rel = {};
-    if (!parse_rel(r, type, &rel)) {
+    if (!parse_rel(r, &rel)) {
         if (!r->failed) fail(r, "expected a constant", Str{r->p, min_of<u64>(static_cast<u64>(r->end - r->p), 24)});
         return;
     }
@@ -3623,11 +3622,10 @@ void parse_global(Reader* r) {
         expect(r, ',');
         skip(r);
         // (A constant expression carries its own type; a plain symbol has `ptr` before it.)
-        TypeId pointer = T_PTR;
-        if (!kw_find(r->p, word_len(r->p), KC_CONST)) pointer = parse_type(r);
+        if (!kw_find(r->p, word_len(r->p), KC_CONST)) parse_type(r);
         skip(r);
         Rel rel = {};
-        if (!parse_rel(r, pointer, &rel) || !rel.symbol || rel.minus || rel.block_fn) {
+        if (!parse_rel(r, &rel) || !rel.symbol || rel.minus || rel.block_fn) {
             fail(r, "an alias of something that is not a symbol");
             return;
         }

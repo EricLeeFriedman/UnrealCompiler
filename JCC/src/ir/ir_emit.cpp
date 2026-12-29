@@ -42718,18 +42718,7 @@ static void emit_constructor_closure(Module* m, u32 decl, IrStats* stats) {
         ensure_block(e);
         put(m->out, str_lit("  ret void\n}\n\n"));
     }
-    if (e->why == nullptr && e->slot_count != 0) {
-        u64 mark = arena_pos(e->scratch);
-        for (u32 i = 0; i < e->slot_count; ++i) {
-            putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
-            if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
-        }
-        u64 len = arena_pos(e->scratch) - mark;
-        u64 tail = arena_pos(e->out) - e->slots_at;
-        arena_push(e->out, len, 1);
-        std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
-        std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
-    }
+    put_temp_slots(e);
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
         putf(m->out, "; not generated: %.*s: %s\n\n", S(name), e->why);

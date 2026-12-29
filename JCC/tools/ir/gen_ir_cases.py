@@ -119,6 +119,8 @@ HOST_DIFFERENCES = {
     "try_blocks_in_members_templates_lambdas_and_overloads": "structured exceptions need the Windows runtime",
     "dynamic_cast_down_and_across_with_type_information": "dynamic_cast needs the Windows runtime",
     "typeid_of_expressions_with_type_information": "typeid needs the Windows runtime",
+    "a_dynamic_cast_of_a_reference_that_fails_is_caught": "dynamic_cast needs the Windows runtime",
+    "a_cast_across_to_a_virtual_base_of_a_private_one": "dynamic_cast needs the Windows runtime",
     "a_thrown_objects_base_with_a_protected_defaulted_copy": "throwing needs the Windows runtime",
     "a_thrown_object_with_a_virtual_base_is_destroyed_whole": "catching needs the Windows runtime",
     "typeid_and_dynamic_cast_of_a_class_whose_table_is_in_a_virtual_base": "typeid and dynamic_cast need the Windows runtime",

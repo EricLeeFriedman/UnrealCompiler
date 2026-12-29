@@ -1,0 +1,48 @@
+// The names of structured bindings where a constant expression is evaluated: an element of an array that one names, a bit-field, and an
+// array of objects that is copied.
+struct S {
+    int v;
+    constexpr S(int x) : v(x) {}
+    constexpr S(const S& o) : v(o.v + 10) {}
+    constexpr ~S() { v = 0; }
+};
+struct A {
+    int n;
+    S s[2];
+};
+struct B {
+    int a : 3;
+    unsigned b : 5;
+    unsigned long long c : 40;
+};
+constexpr int element() {
+    A o{3, {{9}, {4}}};
+    auto& [n, s] = o;
+    s[0].v += 1;
+    return n * 100 + s[1].v * 10 + o.s[0].v;
+}
+constexpr int copied() {
+    S o[2]{9, 4};
+    auto [x, y] = o;
+    o[1].v = 50;
+    return x.v * 100 + y.v;
+}
+constexpr int rows() {
+    A o[2]{{1, {2, 3}}, {4, {5, 6}}};
+    int r = 0;
+    for (auto [n, s] : o) r = r * 7 + n + s[1].v;
+    return r;
+}
+constexpr long long bits() {
+    B o{-3, 29, 1ull << 39};
+    auto& [a, b, c] = o;
+    a += 6;
+    b += 5;
+    c *= 2;
+    return o.a * 1000 + o.b * 10 + (b - 3 < 0) + (long long)c;
+}
+template <long long N>
+long long given() {
+    return N;
+}
+int run() { return int(given<element()>() + given<copied()>() * 3 + given<rows()>() * 5 + given<bits()>() * 7); }

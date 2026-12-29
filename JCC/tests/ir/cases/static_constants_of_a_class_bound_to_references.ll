@@ -165,21 +165,21 @@ $"?D@C@@2HB" = comdat any
 
 @"?m@@3HB" = internal constant [4 x i8] c"\04\00\00\00", align 4
 
-$"?L@?$W@H@@2HB" = comdat any
-
-@"?L@?$W@H@@2HB" = linkonce_odr dso_local constant [4 x i8] c"\02\00\00\00", comdat, align 4
-
-$"?L@?$W@D@@2HB" = comdat any
-
-@"?L@?$W@D@@2HB" = linkonce_odr dso_local constant [4 x i8] c"\02\00\00\00", comdat, align 4
-
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 
 $"?K@?$W@H@@2HB" = comdat any
 
 @"?K@?$W@H@@2HB" = linkonce_odr dso_local constant i32 4, comdat, align 4
 
+$"?L@?$W@H@@2HB" = comdat any
+
+@"?L@?$W@H@@2HB" = linkonce_odr dso_local constant i32 2, comdat, align 4
+
 $"?K@?$W@D@@2HB" = comdat any
 
 @"?K@?$W@D@@2HB" = linkonce_odr dso_local constant i32 1, comdat, align 4
+
+$"?L@?$W@D@@2HB" = comdat any
+
+@"?L@?$W@D@@2HB" = linkonce_odr dso_local constant i32 2, comdat, align 4
 

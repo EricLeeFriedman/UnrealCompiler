@@ -81,8 +81,6 @@ u32 tag_definition(Sema* s, u32 decl);
 // The definition of enumeration `decl` as instance `inst` of the class template it is a member of has it: one the
 // program writes for that instance alone ("template <> enum class A<char>::E : int { a };"), else the general one.
 u32 enum_definition_in(Sema* s, u32 decl, u32 inst);
-// The alignment an attribute before an enumeration's name asks, "enum __declspec(align(16)) E", or 0.
-u32 sema_enum_align(Sema* s, u32 decl, u32 inst);
 u32 enumerator_for_instance(Sema* s, u32 found, u32 inst);
 QualType instance_enum_type(Sema* s, u32 decl, u32 inst);
 QualType enum_number_type(Sema* s, u32 decl, u32 inst);
@@ -417,6 +415,7 @@ const RecordLayout* layout_of_base(Sema* s, const BasePlace& base);  // (a lambd
 u32 sema_required_align(Sema* s, QualType t);
 // The alignment an attribute on a typedef gives the type, or 0.
 u32 sema_typedef_align(Sema* s, QualType t);
+u32 enum_written_align(Sema* s, u32 decl, u32 inst, Why* why);  // what "enum __declspec(align(16)) E" writes, 0 if nothing
 // Whether `target` is certainly no base of class `cls`, nor one of theirs (sema_expr.cpp).
 bool certainly_not_a_base(Sema* s, u32 cls, u32 target, u32 depth);
 // Whether the field `decl`, named "S::field" for its value, has no object of S there (sema_expr.cpp).

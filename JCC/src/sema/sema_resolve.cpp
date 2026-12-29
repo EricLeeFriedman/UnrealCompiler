@@ -240,6 +240,8 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_
                     } else if (i + 3 < after && tok_is(s, i + 1, Tok::LParen) && attribute_arithmetic(s, &at, after - 1, env, &written, 0) && at < after - 1 && tok_is(s, at, Tok::RParen)) {
                         value = written;
                         i = at;
+                    } else if (i + 1 < after && tok_is(s, i + 1, Tok::LParen) && *why == Why::None) {
+                        *why = Why::Constant;  // (an operand that is not read here must not be taken for none)
                     }
                     align = max_of<u32>(align, static_cast<u32>(value));
                 }

@@ -453,7 +453,6 @@ u32 required_by_type(Sema* s, QualType t) {
             }
             case TypeKind::Written: t = ty.a; break;
             case TypeKind::Array: t = ty.a; break;
-            case TypeKind::Enum: return sema_enum_align(s, ty.a, ty.d);
             case TypeKind::Closure: {
                 // What its captures require, as the generator laid it out.
                 const u64* known = s->closure_sizes.find(closure_key(ty.a, ty.d, ty.b));
@@ -466,6 +465,10 @@ u32 required_by_type(Sema* s, QualType t) {
                 // AlignedAttr on the class: its declared alignment.
                 if (layout != nullptr && info_of(s, layout->decl, layout->inst)->align != 0) return layout->align;
                 return 0;
+            }
+            case TypeKind::Enum: {
+                Why why = Why::None;
+                return enum_written_align(s, ty.a, ty.d, &why);
             }
             default: return 0;
         }
@@ -861,6 +864,35 @@ bool requires_vtordisp(Sema* s, Entity base, const Array<Entity>& marked, u32 de
 
 }  // namespace
 
+// The alignment written for the enumeration `decl` of instance `inst`, "enum __declspec(align(16)) E { a };", where it is defined or at
+// the declaration that names it; 0 if none.
+u32 enum_written_align(Sema* s, u32 decl, u32 inst, Why* why) {
+    const Parser* p = s->p;
+    u32 align = 0;
+    const u32 defined = enum_definition_in(s, decl, inst);
+    for (u32 each = 0; each < (defined != decl ? 2u : 1u); ++each) {
+        const u32 at = each == 0 ? decl : defined;
+        const u32 tok = at != 0 ? p->decls.data[at].tok : 0;
+        if (tok == 0) continue;
+        // (Between "enum" and its name, or after "enum" where it has none.)
+        u32 key = tok;
+        for (u32 steps = 0; kw_at(s, key) != Kw::enum_ && key > 0 && steps < 256 && !tok_is(s, key, Tok::Semi) && !tok_is(s, key, Tok::RBrace); ++steps) --key;
+        if (kw_at(s, key) != Kw::enum_) continue;
+        u32 end = tok;
+        if (key == tok) {
+            for (end = key + 1; kw_at(s, end) == Kw::declspec || kw_at(s, end) == Kw::attribute;) end = skip_attribute(s, end, p->toks.count);
+        }
+        if (end > key + 2) align = max_of(align, read_align_attributes(s, key + 1, end, Env{inst, at}, nullptr, why));
+        // (And GNU attributes after its closing brace.)
+        const u32* closed = p->closers.find(key);
+        if (closed == nullptr) continue;
+        u32 after = *closed;
+        while (after < p->toks.count && kw_at(s, after) == Kw::attribute) after = skip_attribute(s, after, p->toks.count);
+        if (after > *closed) align = max_of(align, read_align_attributes(s, *closed, after, Env{inst, at}, nullptr, why));
+    }
+    return align;
+}
+
 u32 sema_required_align(Sema* s, QualType t) { return required_by_type(s, t); }
 
 u32 sema_typedef_align(Sema* s, QualType t) {
@@ -877,40 +909,6 @@ u32 sema_typedef_align(Sema* s, QualType t) {
         }
     }
     return 0;
-}
-
-// (Of one declaration: before the name, "enum __declspec(align(16)) E", and in GNU's words after the
-// body. A __declspec after the body is the declarator's.)
-static u32 enum_align_written(Sema* s, u32 decl, u32 inst) {
-    const Parser* p = s->p;
-    const u32 name = p->decls.data[decl].tok;
-    u32 key = name;
-    for (u32 steps = 0; kw_at(s, key) != Kw::enum_ && key > 0 && steps < 32; ++steps) --key;
-    if (kw_at(s, key) != Kw::enum_) return 0;
-    u32 head = key;  // the '{', ':' or ';' that ends the head
-    for (u32 parens = 0; head < p->toks.count; ++head) {
-        if (tok_is(s, head, Tok::LParen)) ++parens;
-        else if (tok_is(s, head, Tok::RParen) && parens != 0) --parens;
-        else if (parens == 0 && (tok_is(s, head, Tok::LBrace) || tok_is(s, head, Tok::Colon) || tok_is(s, head, Tok::Semi))) break;
-    }
-    Why why = Why::None;
-    u32 align = read_align_attributes(s, key, name != key ? name : head, Env{inst, decl}, nullptr, &why);
-    while (head < p->toks.count && !tok_is(s, head, Tok::LBrace) && !tok_is(s, head, Tok::Semi)) ++head;
-    if (head < p->toks.count && tok_is(s, head, Tok::LBrace)) {
-        u32 t = skip_group(s, head, p->toks.count);
-        while (t + 1 < p->toks.count && kw_at(s, t) == Kw::attribute && tok_is(s, t + 1, Tok::LParen)) {
-            const u32 after = skip_group(s, t + 1, p->toks.count);
-            align = max_of(align, read_align_attributes(s, t, after, Env{inst, decl}, nullptr, &why));
-            t = after;
-        }
-    }
-    return align;
-}
-
-u32 sema_enum_align(Sema* s, u32 decl, u32 inst) {
-    const u32 def = enum_definition_in(s, decl, inst);
-    const u32 align = enum_align_written(s, decl, inst);
-    return def != 0 && def != decl ? max_of(align, enum_align_written(s, def, inst)) : align;
 }
 
 bool sema_alignas_written(Sema* s, u32 decl) {

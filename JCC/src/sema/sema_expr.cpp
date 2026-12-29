@@ -291,6 +291,7 @@ static bool same_parameters(Sema* s, u32 a, u32 b) {
     }
     return true;
 }
+static void report_member_there_twice(Typer* t, const Node& n);
 
 // Whether the scope of function `fn` declares another function of its name that takes something else, or a template.
 static bool several_functions(Sema* s, u32 fn, u32 before) {
@@ -363,7 +364,8 @@ static bool pointers_across_hidden(Typer* t, QualType x, QualType y) {
             (derives_virtually(s, Entity{a.a, a.d}, Entity{b.a, b.d}) || derives_virtually(s, Entity{b.a, b.d}, Entity{a.a, a.d})))
             return true;
     }
-    return a.kind == TypeKind::Record && b.kind == TypeKind::Record && (base_barred(t, Entity{a.a, a.d}, Entity{b.a, b.d}) || base_barred(t, Entity{b.a, b.d}, Entity{a.a, a.d}));
+    if (a.kind != TypeKind::Record || b.kind != TypeKind::Record || (a.a == b.a && a.d == b.d)) return false;
+    return base_barred(t, Entity{a.a, a.d}, Entity{b.a, b.d}) || base_barred(t, Entity{b.a, b.d}, Entity{a.a, a.d});
 }
 
 // Whether converting `value` to `to` (with `direct`, as a cast does) certainly takes such a base, base_given.
@@ -9345,7 +9347,20 @@ static void report_auto_reference(Typer* t, u32 decl) {
     if (!simple_declarator(s, decl, &op) || (op != Tok::Amp && op != Tok::AmpAmp)) return;
     const bool to_const = has_specifier(s, decl, Kw::const_);
     const bool to_volatile = has_specifier(s, decl, Kw::volatile_);
-    if (op == Tok::AmpAmp ? !to_const && !to_volatile : to_const && !to_volatile) return;
+    if (op == Tok::AmpAmp && !to_const && !to_volatile) {
+        // ("auto&& r = s.bits;": an "int&", which no bit-field is bound to.)
+        u32 init = s->p->decls.data[decl].init;
+        while (init != 0 && (s->p->nodes.data[init].kind == NodeKind::Paren ||
+                             (s->p->nodes.data[init].kind == NodeKind::ParenInit && s->p->nodes.data[init].first == s->p->nodes.data[init].last)))
+            init = s->p->nodes.data[init].first;
+        if (init == 0 || (s->p->nodes.data[init].kind != NodeKind::Member && s->p->nodes.data[init].kind != NodeKind::Name)) return;
+        const Expr field = type_expr(t, init, 0);
+        if (field.type == 0 || field.bit_width == 0 || field.category != kLvalue || is_unresolved(s, field.type) ||
+            (qt_quals(canonical(s, field.type)) & kQualConst))
+            return;
+        return sema_report(s, s->p->decls.data[decl].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+    }
+    if (op != Tok::AmpAmp && to_const && !to_volatile) return;
     const Expr from = auto_source(t, decl, 0);
     if (from.type == 0 || from.is_list || from.address_set != 0 || is_unresolved(s, from.type)) return;
     const Type c = canonical_type(s, from.type);
@@ -14647,7 +14662,13 @@ static bool pointers_meet(Sema* s, QualType a, QualType b) {
     if ((canonical(s, left) & ~kQualMask) == (canonical(s, right) & ~kQualMask)) return true;
     bool found = false;
     Why why = Why::None;
-    // (Not told of a class that is not defined, or where the walk gives up.)
+    // (No pointer to a member goes to or from a virtual base's.)
+    if (x.kind == TypeKind::MemberPointer &&
+        (derives_virtually(s, Entity{l.a, l.d}, Entity{r.a, r.d}) || derives_virtually(s, Entity{r.a, r.d}, Entity{l.a, l.d})))
+        return false;
+    // (A class that is never defined is no base, and has none.)
+    if (never_defined_class(s, left) || never_defined_class(s, right)) return false;
+    // (Not told of any other that is not defined, or where the walk gives up.)
     if (!is_base_of(s, Entity{l.a, l.d}, Entity{r.a, r.d}, &found, &why, 0) || found) return true;
     return !is_base_of(s, Entity{r.a, r.d}, Entity{l.a, l.d}, &found, &why, 0) || found;
 }
@@ -14701,7 +14722,9 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
                     bad = true;
                 } else if (a == Scalar::Member || b == Scalar::Member) {
                     const Scalar other = a == Scalar::Member ? b : a;
-                    if (other == Scalar::Member) bad = !pointers_meet(s, operands[0].type, operands[1].type);
+                    if (other == Scalar::Member)
+                        bad = !pointers_meet(s, operands[0].type, operands[1].type) ||
+                              (typed_for_code(t) && pointers_across_hidden(t, operands[0].type, operands[1].type));
                     else bad = other != Scalar::Nullptr && !operands[a == Scalar::Member ? 1 : 0].is_null;
                 } else {
                     const Scalar other = a == Scalar::Nullptr ? b : a;
@@ -14710,7 +14733,8 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
             } else if (address(a) && address(b)) {
                 // (MSVC compares "void*" with a pointer to a function too.)
                 const bool voids = a == Scalar::Void || b == Scalar::Void;
-                bad = !voids && (a != b || !pointers_meet(s, operands[0].type, operands[1].type));
+                bad = !voids && (a != b || !pointers_meet(s, operands[0].type, operands[1].type) ||
+                                 (typed_for_code(t) && a == Scalar::Object && pointers_across_hidden(t, operands[0].type, operands[1].type)));
             } else {
                 // A pointer with a number that is not a null pointer constant, or one ordered against any number.
                 const Expr& other = address(a) ? operands[1] : operands[0];
@@ -15750,6 +15774,7 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                 return prvalue(type_member_pointer(s, member, canonical(s, qualifier) & ~kQualMask));
             }
         }
+        if (operand.kind == NodeKind::Name && operand.extra != 0 && operand.extra != operand.tok) report_member_there_twice(t, operand);
         if (operand.kind == NodeKind::Name && operand.extra != 0 && operand.extra != operand.tok && resolve_name(t, operand, &decl, &inst)) {
             // (A member a using-declaration names, "&FProxy::GetPickerMenu" of "using
             // FPicker::GetPickerMenu;": a pointer to the base's member, [namespace.udecl]/1.)
@@ -19057,8 +19082,24 @@ static bool names_no_one_function(Sema* s, u32 init) {
     const ScopeKind home = p->scopes.data[f.scope].kind;
     if (home != ScopeKind::Namespace && home != ScopeKind::Class) return false;
     if (f.kind == DeclKind::FunctionTemplate) return true;
-    if (f.kind != DeclKind::Function || (f.flags & (kDeclTemplated | kDeclLocal))) return false;
-    return !(p->scopes.data[f.scope].flags & kScopeTemplated) && several_functions(s, named.ref, named.tok);
+    if (p->scopes.data[f.scope].flags & kScopeTemplated) return false;
+    if (f.kind == DeclKind::UsingDecl && home == ScopeKind::Class) {
+        // ("&C::u" of "using B::u;": the functions of B, and those of C beside them.)
+        u32 brought = named.ref;
+        u32 inst = 0;
+        base_members_of_using(s, &brought, &inst);
+        const DeclKind kind = p->decls.data[brought].kind;
+        u32 one = named.ref;
+        inst = 0;
+        return kind == DeclKind::FunctionTemplate || (kind == DeclKind::Function && !using_member_function(s, &one, &inst));
+    }
+    if (f.kind != DeclKind::UsingDecl && (f.kind != DeclKind::Function || (f.flags & (kDeclTemplated | kDeclLocal)))) return false;
+    if (f.kind == DeclKind::Function && several_functions(s, named.ref, named.tok)) return true;
+    if (home == ScopeKind::Class) return brought_functions_differ(s, named.ref, 0);
+    // (And those a using-directive or a using-declaration brings.)
+    u32 fns[8] = {};
+    u32 count = 0;
+    return function_overloads(s, named.ref, fns, &count, true, name_place(named));
 }
 
 // Whether the variable named at token `name` has the type of what it is given, or of what that points or refers to: "auto x", "auto* x",
@@ -25570,6 +25611,17 @@ static u32 qualified_member(Typer* t, const Node& n, Entity* named = nullptr) {
     u32 member_inst = 0;
     if (named != nullptr && cls.kind == TypeKind::Record) *named = Entity{cls.a, cls.d};
     return cls.kind == TypeKind::Record && lookup_in_class(s, cls.a, cls.d, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) == Found::Yes ? member : 0;
+}
+
+// "&AB::n" where AB has the one class that declares n more than once: an error. (Of two classes' members, see check_name_rival.)
+static void report_member_there_twice(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    if (!typed_for_code(t) || s->p->lang_c) return;
+    Entity named = {};
+    const u32 member = qualified_member(t, n, &named);
+    if (member == 0) return;
+    if (member_in_unrelated_bases(s, named.decl, named.inst, tok_at(s, n.tok).ident))
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberInTwoBases);
 }
 
 // "T::name" of a lambda's class T: it has no member with an identifier for its name.

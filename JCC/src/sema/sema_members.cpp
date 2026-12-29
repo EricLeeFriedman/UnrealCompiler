@@ -290,19 +290,30 @@ bool copies_by_value_in_template(Sema* s, u32 fn) {
     ++t;
     if (tok_is(s, t, Tok::Less)) {
         // (Its parameters in their order, "<T, N, R...>": any other argument may name another class.)
-        if (p->decls.data[cls].flags & kDeclSpecialization) return false;
+        // (Of a specialization: its own arguments, word for word.)
+        const bool special = (p->decls.data[cls].flags & kDeclSpecialization) != 0;
+        const u32 head = p->decls.data[cls].tok + 1;
+        const u32 after = special && tok_is(s, head, Tok::Less) ? skip_template_args(s, head) : 0;
+        if (special && after <= head) return false;
+        for (u32 i = 0; special && head + i < after; ++i) {
+            const PpToken& a = tok_at(s, head + i);
+            const PpToken& b = tok_at(s, t + i);
+            if (a.kind != b.kind || (a.kind != Tok::Identifier && a.kind < Tok::LSquare) || (a.kind == Tok::Identifier && a.ident != b.ident))
+                return false;
+        }
+        if (special) t += after - head;
         const u32 tmpl = p->decls.data[cls].parent;
-        if (tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate) return false;
+        if (!special && (tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate)) return false;
         u32 params[64];  // plain-data-ok: filled by template_params
-        const u32 count = template_params(s, tmpl, params, 64);
-        if (count == 0 || count > 64) return false;
+        const u32 count = special ? 0 : template_params(s, tmpl, params, 64);
+        if (!special && (count == 0 || count > 64)) return false;
         for (u32 i = 0; i < count; ++i) {
             if (!tok_is(s, t, i == 0 ? Tok::Less : Tok::Comma) || tok_at(s, t + 1).kind != Tok::Identifier || tok_at(s, t + 1).ident != p->decls.data[params[i]].name) return false;
             t += 2;
             if (tok_is(s, t, Tok::Ellipsis)) ++t;
         }
-        if (!tok_is(s, t, Tok::Greater)) return false;
-        ++t;
+        if (!special && !tok_is(s, t, Tok::Greater)) return false;
+        if (!special) ++t;
     }
     while (kw_at(s, t) == Kw::const_ || kw_at(s, t) == Kw::volatile_) ++t;
     if (tok_at(s, t).kind == Tok::Identifier) ++t;
@@ -1360,7 +1371,9 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     }
     if (in_class && d.kind == DeclKind::Function && !p->lang_c) check_override_without_base(s, decl, x);
     if (d.kind == DeclKind::Field && x.extra != 0) check_bit_field(s, decl, x);
-    if (in_class && d.name == kNameConstructor && !p->lang_c && (p->scopes.data[d.scope].flags & kScopeTemplated) && copies_by_value_in_template(s, decl)) {
+    if (in_class && d.name == kNameConstructor && !p->lang_c &&
+        ((p->scopes.data[d.scope].flags & kScopeTemplated) || (p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclSpecialization)) &&
+        copies_by_value_in_template(s, decl)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
         return;
     }

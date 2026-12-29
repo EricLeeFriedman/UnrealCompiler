@@ -2484,10 +2484,10 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
     }
     bool aggregate = c.kind == TypeKind::Record && plain_aggregate(s, type);
     if (c.kind == TypeKind::Record && !aggregate) {
-        // (With bases, which come before the members.)
+        // (With bases, which come before the members, or with an unnamed struct or union.)
         Why why = Why::None;
         const RecordLayout* layout = sema_type_layout(s, type, &why);
-        aggregate = layout != nullptr && layout->base_count != 0 && layout->vbase_count == 0 && class_is_aggregate(s, type);
+        aggregate = layout != nullptr && layout->vbase_count == 0 && class_is_aggregate(s, type) && !class_not_aggregate(s, type);
     }
     if (aggregate && !clause_makes_whole(s, clause, env, type)) {
         Why why = Why::None;
@@ -2502,7 +2502,7 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
         }
         for (u32 f = 0; f < count && at->clause != 0; ++f) {
             const u32 field = s->field_decls.data[first + f];
-            const QualType held = decl_type(s, field, inst);
+            const QualType held = p->decls.data[field].kind == DeclKind::Class ? type_record(s, tag_key(s, field), inst) : decl_type(s, field, inst);
             // (An unnamed bit-field takes no initializer; an anonymous union or struct does.)
             if (p->decls.data[field].name == 0 && !is_unresolved(s, held) && canonical_type(s, held).kind != TypeKind::Record) continue;
             if (!read_clauses_for(s, at, env, held, depth + 1)) return false;
@@ -2510,7 +2510,7 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
         return true;
     }
     if (c.kind == TypeKind::Record) {
-        // (An aggregate of another kind, with bases or an unnamed union: what its elements take is not told. One that declares a
+        // (An aggregate of another kind: what its elements take is not told. One that declares a
         // constructor is made from the one clause.)
         u32 def = 0;
         u32 def_env = 0;
@@ -11269,12 +11269,17 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
     }
 }
 
-// Whether a call of allocation function `name` with `argc` arguments has the form of one declared in
+// Whether a call of allocation function `name` with the arguments `args` has the form of one declared in
 // every translation unit ([basic.stc.dynamic]/2), with no <new>: "operator new(n)", "operator
-// delete(p)" and "operator delete(p, size)", and their array forms.
-static bool implicit_allocation_form(u32 name, u32 argc) {
+// delete(p)" and "operator delete(p, size)", each with a std::align_val_t after these too, and their array forms.
+static bool implicit_allocation_form(Sema* s, u32 name, const Expr* args, u32 argc) {
     if (name < kNameOperatorNew || name > kNameOperatorDeleteArray) return false;
-    return argc == 1 || (argc == 2 && (name == kNameOperatorDelete || name == kNameOperatorDeleteArray));
+    if (argc > 1 && argc < 4 && args[argc - 1].type != 0 && !is_unresolved(s, args[argc - 1].type) && is_alignment_type(s, args[argc - 1].type))
+        --argc;
+    const bool frees = name == kNameOperatorDelete || name == kNameOperatorDeleteArray;
+    if (argc != 1 && !(argc == 2 && frees)) return false;
+    const QualType size = type_builtin(s, Builtin::ULongLong);
+    return expr_converts(s, args[0], frees ? type_pointer(s, type_builtin(s, Builtin::Void)) : size) != 0 && (argc == 1 || expr_converts(s, args[1], size) != 0);
 }
 
 static Expr implicit_allocation_call(Typer* t, u32 node, u32 name) {
@@ -11394,6 +11399,9 @@ static bool strings_untold(const Parser* p, u32 node) {
     return false;
 }
 
+// The name of several functions at `node`, an initializer of a list, as the argument *out that overload resolution takes one of them for.
+static bool functions_in_list(Typer* t, u32 node, Expr* out);
+
 static Expr list_argument(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -11402,6 +11410,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     bool uniform = true;
     u32 items = 0;
     u32 row_items = 0;  // of the inner lists: how many initializers were typed for list_rows
+    bool has_set = false;  // an initializer has no type of its own: it may name several functions
     bool rows_alike = true;
     QualType row_elems[kMaxListRowElems] = {};  // the inner lists' types, for list_row_elems
     u32 row_count = 0;                          // (how many lists, and how many each holds)
@@ -11518,6 +11527,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         list.list_lists = 0;
         Expr one = type_expr(t, item, depth + 1);
         if (one.is_string && items < 16) strings |= 1u << items;
+        has_set = has_set || (one.type == 0 && !one.is_list && !p->lang_c && !t->in_template);
         QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
         if (recorded == items && recorded < kMaxListElems && type != 0 && !one.is_list && one.bit_width == 0 && p->nodes.data[item].kind != NodeKind::Designator &&
             canonical_type(s, type).builtin != Builtin::Void) {
@@ -11578,13 +11588,14 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         list.list_rows = 0;
         list.list_mixed[1] = 0;
     }
-    if ((deep || list.list_lists != 0) && items <= kMaxNestedItems && depth < 32) {
+    if ((deep || list.list_lists != 0 || has_set) && items <= kMaxNestedItems && depth < 32) {
         Expr held[kMaxNestedItems] = {};
         u32 told = 0;
         for (u32 item = first; item != 0; item = p->nodes.data[item].next, ++told) {
             const NodeKind kind = p->nodes.data[item].kind;
             if (kind == NodeKind::Pack || kind == NodeKind::Designator) break;
-            const Expr one = kind == NodeKind::InitList ? list_argument(t, item, depth + 1) : type_expr(t, item, depth + 1);
+            Expr one = kind == NodeKind::InitList ? list_argument(t, item, depth + 1) : type_expr(t, item, depth + 1);
+            if (one.type == 0 && has_set && kind != NodeKind::InitList && !functions_in_list(t, item, &one)) break;
             if (one.type == 0 || is_unresolved(s, one.type) || (!one.is_list && canonical_type(s, one.type).builtin == Builtin::Void)) break;
             held[told] = one;
         }
@@ -11877,7 +11888,7 @@ static int item_converts_to_number(Typer* t, u32 item, QualType from, QualType t
                                                                  : es == fs && builtin_is_signed(e.builtin) == builtin_is_signed(f.builtin));
         if (fits) return 1;
     } else if (!from_int && !to_int) {
-        if (es >= fs) return 1;
+        if (es >= fs && f.builtin != Builtin::LongDouble) return 1;  // (a long double is as wide as a double, and yet narrows to it)
     } else if (to_int) {
         return 0;
     }
@@ -11885,16 +11896,20 @@ static int item_converts_to_number(Typer* t, u32 item, QualType from, QualType t
     if (s->p->nodes.data[item].kind == NodeKind::Pack) return -1;
     double number = 0;
     if (!from_int && !to_int && eval_floating_node(s, item, t->env, &number)) {
+        if (never_constant_node(s, item, t->env) != 0 || reads_runtime_object(s, item, t->env)) return 0;
         // (One in the range of the narrower type is no narrowing, exact or not.)
         const double size = number < 0 ? -number : number;
-        return e.builtin != Builtin::Float ? -1 : size > 3.4028235677973366e38 && size <= 1.7976931348623157e308 ? 0 : 1;
+        return e.builtin == Builtin::Float && size > 3.4028235677973366e38 && size <= 1.7976931348623157e308 ? 0 : 1;
     }
     Value v = {};
     Why why = Why::None;
     if (!eval_number_node(s, item, t->env, &v, &why)) return why == Why::Dependent ? -1 : 0;
+    // (A value that is known and yet no constant: of a member of a const object that is not constexpr.)
+    if (never_constant_node(s, item, t->env) != 0 || reads_runtime_object(s, item, t->env)) return 0;
     // (A constant: its value says whether it fits, "{1, 2}" for "const unsigned (&)[2]". One of a wider floating type fits a
     // narrower one's range, which is not looked at.)
-    if (!from_int) return -1;
+    if (!from_int || v.object != 0) return -1;
+    if (v.width == 0) return v.bits == 0 ? 1 : -1;  // (a member that "{}" made zero)
     const bool negative = !v.is_unsigned && (v.bits >> (v.width - 1) & 1) != 0;
     const u64 magnitude = negative ? (~v.bits + 1) & (v.width == 64 ? ~u64{0} : (u64{1} << v.width) - 1) : v.bits;
     if (!to_int) {
@@ -12198,6 +12213,8 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
         }
         OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, list_nodes[i], false, depth + 1) : OverloadResult{};
         made = pc.kind == TypeKind::Record && (how.kind == Overload::Chosen || how.kind == Overload::None);
+        // (Or member by member, as the conversion of the whole list says: "{f(), {.m = 1}}" for a class with a base.)
+        made = made || (pc.kind == TypeKind::Record && class_is_aggregate(s, param & ~kQualMask) && expr_converts(s, args[i], param) == 1);
     }
     return made;
 }
@@ -13349,12 +13366,17 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     } else {
         return call_object(t, node_key(t, node), n.first, argc, depth);
     }
-    if (const Decl& allocation = p->decls.data[found]; allocation.kind == DeclKind::Function && implicit_allocation_form(allocation.name, argc) &&
+    if (const Decl& allocation = p->decls.data[found]; allocation.kind == DeclKind::Function && allocation.name >= kNameOperatorNew &&
+                                                       allocation.name <= kNameOperatorDeleteArray && argc != 0 && argc <= 3 && listed == argc &&
                                                        p->scopes.data[allocation.scope].kind == ScopeKind::Namespace) {
         // "::operator new(n)" where the program declares another, "operator new(size_t, void*)".
-        Expr args[2] = {};
-        for (u32 i = 0; i < argc && i < listed; ++i) args[i] = arg_type(i);
-        if (listed == argc && args[0].type != 0 && args[argc - 1].type != 0 &&
+        Expr args[3] = {};
+        bool told = true;
+        for (u32 i = 0; i < argc; ++i) {
+            args[i] = arg_type(i);
+            told = told && args[i].type != 0;
+        }
+        if (told && implicit_allocation_form(s, allocation.name, args, argc) &&
             resolve_call(s, t->function, found, allocation.name, 0, nullptr, args, argc, false, nullptr, 0).kind == Overload::None) {
             return implicit_allocation_call(t, node, allocation.name);
         }
@@ -13927,7 +13949,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (instance_plain && in_pack_expansion(s, target->tok)) instance_plain = false;
         if (instance_plain && by_name && of_class && (!typed_for_code(t) || (found == 0 ? by_arguments == 0 : !only_functions_named(s, found)))) instance_plain = false;
     }
-    if (r.kind == Overload::None && by_arguments != 0 && implicit_allocation_form(by_arguments, argc)) return implicit_allocation_call(t, node, by_arguments);
+    if (r.kind == Overload::None && by_arguments != 0 && implicit_allocation_form(s, by_arguments, args, argc))
+        return implicit_allocation_call(t, node, by_arguments);
     if (r.kind == Overload::None && target->kind == NodeKind::Name && found != 0 && p->decls.data[found].name >= kNameOperatorNew &&
         p->decls.data[found].name <= kNameOperatorDeleteArray && p->scopes.data[p->decls.data[found].scope].kind != ScopeKind::Class) {
         // "::operator new(n)" beside the program's own "operator new(size_t, const Tag&)": the
@@ -13935,7 +13958,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         const u32 name = p->decls.data[found].name;
         const bool allocates = name == kNameOperatorNew || name == kNameOperatorNewArray;
         const bool first_fits = argc != 0 && args[0].type != 0 && (allocates ? is_arithmetic(canonical_type(s, args[0].type)) : canonical_type(s, args[0].type).kind == TypeKind::Pointer);
-        if (first_fits && (argc == 1 || (argc == 2 && !allocates && args[1].type != 0 && is_arithmetic(canonical_type(s, args[1].type))))) {
+        const u32 plain_args = argc > 1 && argc < 4 && args[argc - 1].type != 0 && is_alignment_type(s, args[argc - 1].type) ? argc - 1 : argc;
+        if (first_fits &&
+            (plain_args == 1 || (plain_args == 2 && !allocates && args[1].type != 0 && is_arithmetic(canonical_type(s, args[1].type))))) {
             s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);
             return allocates ? prvalue(type_pointer(s, type_builtin(s, Builtin::Void))) : prvalue(type_builtin(s, Builtin::Void));
         }
@@ -16097,6 +16122,11 @@ static bool functions_as_operand(Typer* t, u32 node, NamedFunctions* found, Expr
     s->type_lists.push(found->count);
     for (u32 i = 0; i < found->count; ++i) s->type_lists.push(found->pointers[i]);
     return true;
+}
+
+static bool functions_in_list(Typer* t, u32 node, Expr* out) {
+    NamedFunctions found = {};
+    return functions_as_operand(t, node, &found, out);
 }
 
 // Function `fn` of instance `inst` was chosen for the argument `arg`, its parameter `at`'s: notes which of the functions that parameter takes.
@@ -24572,7 +24602,8 @@ static int scalar_from(Typer* t, const Expr& from, u32 node, QualType to, bool b
         // (What the conversion function gives may not narrow either: a constant by its value, "std::size_t{std::integral_constant<int, 5>{}}".)
         if (!braces || canonical_type(s, value.type).kind == TypeKind::Record) return braces ? -1 : 1;
         const int made = scalar_from(t, value, 0, to, true, false);
-        if (made != 0) return made;
+        // (With no initializer to look at, a floating one that may narrow is not told.)
+        if (made > 0 || (made < 0 && !floating_type(s, value.type))) return made;
         bool deleted = false;
         bool ambiguous = false;
         const u32 fn = conversion_maker(s, from, canonical(s, to) & ~kQualMask, direct, &deleted, &ambiguous);
@@ -24581,15 +24612,20 @@ static int scalar_from(Typer* t, const Expr& from, u32 node, QualType to, bool b
         Value held = {};
         Why why = Why::None;
         const RecordLayout* layout = layout_of(s, fc.a, fc.d, &why);
-        // (Of a class with no data the object's value is not asked for: a parameter does.)
+        // (A function that reads none of the object's data gives a constant whatever that is: a parameter does.)
         const bool empty = layout != nullptr && (layout->flags & kLayoutEmpty) != 0;
-        if (!(empty && any_object_as(s, from.type, number, t->env, &held)) && (node == 0 || !eval_object_as(s, node, t->env, number, &held))) {
+        if (!any_object_as(s, from.type, number, t->env, &held, !empty) && (node == 0 || !eval_object_as(s, node, t->env, number, &held))) {
             const Node* n = node != 0 ? &s->p->nodes.data[node] : nullptr;
             const bool variable = n != nullptr && n->kind == NodeKind::Name && n->ref != 0 && !(canonical(s, from.type) & kQualConst) &&
                                   (s->p->decls.data[n->ref].kind == DeclKind::Var || s->p->decls.data[n->ref].kind == DeclKind::Param);
             return variable && !empty ? 0 : -1;
         }
-        return tc.kind == TypeKind::Builtin ? constant_fits(held, tc) : -1;
+        if (tc.kind != TypeKind::Builtin) return -1;
+        if (!floating_type(s, number)) return constant_fits(held, tc);
+        // (A whole number from a floating one always narrows; a float only from a value out of its range.)
+        if (builtin_is_integer(tc.builtin)) return 0;
+        const double size = number_double(s, held);
+        return tc.builtin != Builtin::Float || (size < 3.4028235677973366e38 && size > -3.4028235677973366e38) ? 1 : 0;
     }
     if (tc.kind == TypeKind::Enum && direct && braces && (fc.kind != TypeKind::Enum || (!is_scoped_enum(s, fc) && (tc.a != fc.a || tc.d != fc.d)))) {
         // (A number, or an enumerator that is one, for an enumeration with a type of its own, [dcl.init.list]/3.8.)
@@ -24653,7 +24689,9 @@ static int array_from(Typer* t, const Type& c, GivenAt* in, u32 depth) {
             ++in->at;
             return text.b <= c.b ? 1 : 0;
         }
-        if (element.kind == TypeKind::Array || element.kind == TypeKind::Record || is_character(element)) return -1;
+        // (It may begin an aggregate or an array of them whose braces are left out.)
+        const bool begins = element.kind == TypeKind::Record && class_is_aggregate(t->s, c.a) && !class_not_aggregate(t->s, c.a);
+        if ((element.kind == TypeKind::Record && !begins) || is_character(element)) return -1;
     }
     for (u32 i = 0; i < c.b; ++i) {
         const int one = aggregate_part(t, c.a, false, in, depth + 1);
@@ -24751,7 +24789,9 @@ static int designated_made(Typer* t, QualType self, u32 first, u32 depth) {
     const Type c = canonical_type(s, self);
     Why why = Why::None;
     const RecordLayout* found = layout_of(s, c.a, c.d, &why);
-    if (found == nullptr || (found->flags & kLayoutUnion)) return -1;
+    // (Of a union one member is made, and no other.)
+    const bool one_member = found != nullptr && (found->flags & kLayoutUnion) != 0;
+    if (found == nullptr || (one_member && (first == 0 || p->nodes.data[first].next != 0))) return -1;
     const RecordLayout layout = *found;
     // (Each names a member of the class; one of an unnamed struct or union in it is not followed, nor an order that is not the members'.)
     u32 at = 0;
@@ -24788,6 +24828,7 @@ static int designated_made(Typer* t, QualType self, u32 first, u32 depth) {
         const bool unnamed = d.kind == DeclKind::Class;
         const QualType member = unnamed ? type_record(s, tag_key(s, field), layout.inst) : decl_type(s, field, layout.inst);
         if (d.name == 0 && !unnamed && member != 0) continue;
+        if (one_member && (item == 0 || unnamed || d.name != tok_at(s, p->nodes.data[item].tok).ident)) continue;
         int one = 0;
         if (item != 0 && !unnamed && d.name == tok_at(s, p->nodes.data[item].tok).ident) {
             const u32 value = p->nodes.data[item].first;
@@ -29649,6 +29690,13 @@ static bool static_member_functions(Typer* t, const Node& nn, u32* fns, u32* ins
 static bool list_makes_object(Typer* t, u32 list, QualType type, u32 depth);
 static bool list_makes_scalar(Typer* t, u32 list, QualType type, u32 depth);
 
+// The initializer `item` of a list in braces, which may name several functions.
+static Expr initializer_expr(Typer* t, u32 item, u32 depth) {
+    Expr one = type_expr(t, item, depth);
+    if (one.type == 0 && !functions_in_list(t, item, &one)) return Expr{};
+    return one;
+}
+
 // Whether the list in braces at `list` makes an array of type `array` (a known bound): no more
 // initializers than it holds, each converting to the element type.
 static bool list_makes_array(Typer* t, u32 list, const Type& array, u32 depth) {
@@ -29683,7 +29731,7 @@ static bool list_makes_array(Typer* t, u32 list, const Type& array, u32 depth) {
             continue;
         }
         if (kind == NodeKind::Designator) return false;
-        Expr one = type_expr(t, item, depth + 1);
+        Expr one = initializer_expr(t, item, depth + 1);
         if (one.type == 0 || ++count > array.b || expr_converts(s, one, element) != 1) return false;
     }
     return true;
@@ -29706,7 +29754,7 @@ static bool list_makes_object(Typer* t, u32 list, QualType type, u32 depth) {
             } else if (kind == NodeKind::Pack || kind == NodeKind::Designator) {
                 all = false;
             } else {
-                const Expr one = type_expr(t, item, depth + 1);
+                const Expr one = initializer_expr(t, item, depth + 1);
                 all = one.type != 0 && expr_converts(s, one, element) == 1;
             }
         }
@@ -29857,7 +29905,7 @@ static bool list_makes_scalar(Typer* t, u32 list, QualType type, u32 depth) {
     if (item == 0) return true;
     const NodeKind kind = p->nodes.data[item].kind;
     if (p->nodes.data[item].next != 0 || kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return false;
-    const Expr one = type_expr(t, item, depth + 1);
+    const Expr one = initializer_expr(t, item, depth + 1);
     return one.type != 0 && expr_converts(s, one, type) == 1;
 }
 
@@ -30049,7 +30097,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                     if (how.kind != Overload::Chosen && how.kind != Overload::None) return unknown_result;
                     continue;
                 }
-                Expr one = type_expr(t, item, depth + 1);
+                Expr one = initializer_expr(t, item, depth + 1);
                 if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
             }
             r.list_element = element.type;
@@ -30167,7 +30215,11 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 bool all = ct.kind == TypeKind::Function;
                 u32 weight = 1;
                 for (u32 k = 0; k < set_total && all; ++k) {
-                    const u32 one = sets[k].at < ct.c ? function_of_set(s, args[sets[k].at], s->type_lists.data[ct.b + sets[k].at]) : 0;
+                    // (An element of the list that the constructor from a std::initializer_list is given.)
+                    const QualType taken = whole.list_element != 0 ? whole.list_element
+                                           : sets[k].at < ct.c     ? s->type_lists.data[ct.b + sets[k].at]
+                                                                   : 0;
+                    const u32 one = taken != 0 ? function_of_set(s, args[sets[k].at], taken) : 0;
                     all = one != 0;
                     if (all) picked += (one - 1) * weight;
                     weight *= sets[k].count;
@@ -30326,7 +30378,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                             if (canonical_type(s, element).kind != TypeKind::Record ? !list_makes_scalar(t, item, element, depth) : !list_makes_object(t, item, element, depth)) return unknown_result;
                             continue;
                         }
-                        Expr one = type_expr(t, item, depth + 1);
+                        Expr one = initializer_expr(t, item, depth + 1);
                         if (one.type == 0 || expr_converts(s, one, element) != 1) return unknown_result;
                     }
                     if (items == 0) return unknown_result;
@@ -30384,7 +30436,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                                 if (!list_makes_scalar(t, item, element.type, depth)) return unknown_result;
                                 continue;
                             }
-                            const Expr one = type_expr(t, item, depth + 1);
+                            const Expr one = initializer_expr(t, item, depth + 1);
                             if (one.type == 0 || expr_converts(s, one, element.type) != 1) return unknown_result;
                         }
                         if (argc != 1) continue;

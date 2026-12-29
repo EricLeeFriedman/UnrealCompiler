@@ -52,9 +52,9 @@ L0:
   call void @"??3@YAXPEAX@Z"(ptr %t30)
   %t31 = load ptr, ptr %v14, align 8
   call void @"??3@YAXPEAX_K@Z"(ptr %t31, i64 4)
-  %t32 = load ptr, ptr %v15, align 8
-  %t33 = sext i32 4 to i64
-  call void @"??_V@YAXPEAX_K@Z"(ptr %t32, i64 %t33)
+  %t32 = sext i32 4 to i64
+  %t33 = load ptr, ptr %v15, align 8
+  call void @"??_V@YAXPEAX_K@Z"(ptr %t33, i64 %t32)
   %t34 = load i32, ptr %v16, align 4
   ret i32 %t34
 }

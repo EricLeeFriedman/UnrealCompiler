@@ -687,11 +687,15 @@ double as_double(const Value& v) {
 }
 
 // What a value is as a double: a floating one's own, an integer's converted.
+}  // namespace
+
 double number_double(const Sema* s, const Value& v) {
     if (is_floating(s, v)) return as_double(v);
     if (v.width == 64) return v.is_unsigned ? static_cast<double>(v.bits) : static_cast<double>(static_cast<i64>(v.bits));
     return v.is_unsigned ? static_cast<double>(static_cast<u32>(v.bits)) : static_cast<double>(value_signed(v));
 }
+
+namespace {
 
 // The value `d` of floating type `type`: rounded to a float's precision if it is a float.
 Value floating_value(const Sema* s, double d, QualType type) {
@@ -17432,8 +17436,10 @@ static u32 variable_around(Sema* s, u32 node, Env env, u32 depth) {
     }
     if (n.kind != NodeKind::Name || n.ref == 0) return 0;
     const Decl& d = p->decls.data[n.ref];
-    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclPack))) return 0;
-    const QualType type = decl_type(s, n.ref, 0);
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclSpecialization | kDeclPack))) return 0;
+    // (A template's own, or a variable of its body.)
+    if ((d.flags & kDeclTemplated) && !(d.flags & kDeclLocal)) return 0;
+    const QualType type = decl_type(s, n.ref, env.inst);
     return type != 0 && !is_unresolved(s, type) ? n.ref : 0;
 }
 
@@ -17441,7 +17447,7 @@ static u32 variable_around(Sema* s, u32 node, Env env, u32 depth) {
 // constant.
 static bool in_passing_variable(Sema* s, u32 node, Env env, u32 depth) {
     const u32 variable = variable_around(s, node, env, depth);
-    if (variable == 0 || refers(s, decl_type(s, variable, 0))) return false;
+    if (variable == 0 || refers(s, decl_type(s, variable, env.inst))) return false;
     const Decl& d = s->p->decls.data[variable];
     if (d.kind == DeclKind::Param || has_specifier(s, variable, Kw::thread_local_)) return true;
     return (d.flags & kDeclLocal) && !has_specifier(s, variable, Kw::static_) && !has_specifier(s, variable, Kw::extern_);
@@ -17464,10 +17470,10 @@ static bool to_passing_variable(Sema* s, u32 node, Env env, u32 depth) {
 }
 
 // Whether what `variable` holds, an object or an array or a reference to one, is read by no constant expression: one that is not constexpr, const or not.
-static bool holds_no_constants(Sema* s, u32 variable) {
+static bool holds_no_constants(Sema* s, u32 variable, Env env) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[variable];
-    if (refers(s, decl_type(s, variable, 0))) return d.kind == DeclKind::Param;  // (another may name a constexpr variable)
+    if (refers(s, decl_type(s, variable, env.inst))) return d.kind == DeclKind::Param;  // (another may name a constexpr variable)
     if (d.kind == DeclKind::Param) return true;
     // (A static member's definition may be the one that says constexpr.)
     if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.init == 0) return false;
@@ -17486,13 +17492,13 @@ bool reads_runtime_object(Sema* s, u32 node, Env env, u32 depth) {
     if (n.kind == NodeKind::Paren || ((n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) && n.first == n.last)) return reads_runtime_object(s, n.first, env, depth + 1);
     if (n.kind == NodeKind::Member || n.kind == NodeKind::Subscript) {
         const u32 variable = variable_around(s, node, env, 0);
-        return variable != 0 && holds_no_constants(s, variable) && number(node);
+        return variable != 0 && holds_no_constants(s, variable, env) && number(node);
     }
     if (n.kind == NodeKind::Name) {
         // (A pointer that is const but not constexpr. never_readable has the numbers.)
         const u32 variable = variable_around(s, node, env, 0);
-        const QualType type = variable != 0 ? decl_type(s, variable, 0) : 0;
-        return type != 0 && canonical_type(s, type).kind == TypeKind::Pointer && holds_no_constants(s, variable);
+        const QualType type = variable != 0 ? decl_type(s, variable, env.inst) : 0;
+        return type != 0 && canonical_type(s, type).kind == TypeKind::Pointer && holds_no_constants(s, variable, env);
     }
     if (n.kind == NodeKind::Unary && n.first != 0) {
         const Tok op = static_cast<Tok>(n.op);
@@ -17504,7 +17510,7 @@ bool reads_runtime_object(Sema* s, u32 node, Env env, u32 depth) {
             const QualType whole = known_type(s, pointer, env);
             if (whole == 0 || canonical_type(s, whole).kind != TypeKind::Array) return false;
             const u32 variable = variable_around(s, pointer, env, 0);
-            return variable != 0 && holds_no_constants(s, variable) && number(node);
+            return variable != 0 && holds_no_constants(s, variable, env) && number(node);
         }
         return (op == Tok::Plus || op == Tok::Minus || op == Tok::Tilde || op == Tok::Exclaim) && number(n.first) && reads_runtime_object(s, n.first, env, depth + 1);
     }
@@ -17624,7 +17630,7 @@ bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out) {
     return true;
 }
 
-bool any_object_as(Sema* s, QualType type, QualType to, Env env, Value* out) {
+bool any_object_as(Sema* s, QualType type, QualType to, Env env, Value* out, bool data_unread) {
     Eval e = {s, env, Why::None, nullptr, 0};
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
@@ -17632,8 +17638,20 @@ bool any_object_as(Sema* s, QualType type, QualType to, Env env, Value* out) {
     e.cells = &own;
     Value object = {};
     Value result = {};
-    bool ok = local_object(&e, canonical(s, type) & ~kQualMask, 0, &object, 0) && is_record_value(s, object) &&
-              cast_by_conversion(&e, object, 0, to, true, &result, 0) && result.object == 0 && !own_kind(s, result);
+    const QualType cls = canonical(s, type) & ~kQualMask;
+    bool ok = false;
+    if (data_unread) {
+        // (Of slots that hold no value: reading one fails.)
+        const u32 count = slot_count(s, cls, 0);
+        u64 made = 0;
+        ok = count != 0 && new_block(&e, cls, count, &object);
+        Value* slots = ok ? block_slots(&e, object.object, &made) : nullptr;
+        for (u64 i = 0; slots != nullptr && i < made; ++i) slots[i] = unknown_value();
+        ok = slots != nullptr && is_record_value(s, object);
+    } else {
+        ok = local_object(&e, cls, 0, &object, 0) && is_record_value(s, object);
+    }
+    ok = ok && cast_by_conversion(&e, object, 0, to, true, &result, 0) && result.object == 0 && (is_floating(s, result) || !own_kind(s, result));
     if (ok) *out = result;
     temp_end(temp);
     return ok;
@@ -17641,7 +17659,7 @@ bool any_object_as(Sema* s, QualType type, QualType to, Env env, Value* out) {
 
 bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value) {
     Value held = {};
-    const bool ok = any_object_as(s, type, to, env, &held);
+    const bool ok = any_object_as(s, type, to, env, &held, false);
     if (ok) *value = held.bits != 0;
     return ok;
 }
@@ -18914,17 +18932,18 @@ bool sink_variable(Sema* s, PointerSink* sink, const Value& v, QualType to, u64 
     u32 element_align = 0;
     Why why = Why::None;
     if (each == 0 || v.bits / each > array.b || !sema_size_align(s, array.a, &element_size, &element_align, &why)) return false;
-    u64 inside = 0;  // (of an element's member)
-    if (v.bits % each != 0 && (v.type == 0 || is_unresolved(s, v.type) || canonical_type(s, v.type).kind != TypeKind::Pointer ||
-                               !byte_at_slot(s, array.a, v.bits % each, canonical(s, canonical_type(s, v.type).a) & ~kQualMask, &inside, 0))) {
-        return false;
+    // (Of an element's member or base: the first slot is not the first byte where a table of virtual functions is before it.)
+    u64 inside = 0;
+    const bool points = v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Pointer;
+    if (!points || !byte_at_slot(s, array.a, v.bits % each, canonical(s, canonical_type(s, v.type).a) & ~kQualMask, &inside, 0)) {
+        if (v.bits % each != 0) return false;
+        inside = 0;
     }
     // (Given to a pointer to a base of the class it points at: that base's place. The value itself stays at the derived object. An array
     // named whole points at its first element.)
-    const bool typed = v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Pointer;
-    QualType from = typed ? canonical_type(s, v.type).a : class_of_objects(s, head.type);
+    QualType from = points ? canonical_type(s, v.type).a : class_of_objects(s, head.type);
     const Type target = canonical_type(s, to);
-    if (!typed && from != 0 && target.kind == TypeKind::Pointer && !is_unresolved(s, target.a) && canonical_type(s, target.a).kind == TypeKind::Record) {
+    if (!points && from != 0 && target.kind == TypeKind::Pointer && !is_unresolved(s, target.a) && canonical_type(s, target.a).kind == TypeKind::Record) {
         from = class_at_slot(s, head.type, v.bits, canonical(s, target.a) & ~kQualMask, 0);
         if (from == 0) return false;
     }

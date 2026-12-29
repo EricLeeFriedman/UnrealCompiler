@@ -649,10 +649,11 @@ int noexcept_in(Sema* s, u32 fn, u32 inst);
 bool ends_trivially(Sema* s, QualType type);
 // The number that any object of class `type` converts to by its constexpr conversion function, where the
 // object is a variable or parameter that is not a constant and the function reads nothing of it
-// ("if constexpr (v)" of a generic lambda's "auto v"; a program that reads it is ill-formed).
-bool any_object_as(Sema* s, QualType type, QualType to, Env env, Value* out);
+// ("if constexpr (v)" of a generic lambda's "auto v"; a program that reads it is ill-formed). `data_unread`: not told where it reads some.
+bool any_object_as(Sema* s, QualType type, QualType to, Env env, Value* out, bool data_unread);
 // Whether it is not 0.
 bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value);
+double number_double(const Sema* s, const Value& v);
 int ending_throws(Sema* s, QualType type);
 // Whether an object of type `type` is copied and moved by the plain copy (no constructor that
 // could throw), and ended trivially. False where not told.

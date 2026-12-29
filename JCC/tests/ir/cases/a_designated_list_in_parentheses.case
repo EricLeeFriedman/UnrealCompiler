@@ -1,0 +1,21 @@
+// "T x({.m = 1})": the T that the list makes, or its first member where the list makes no T. A union takes one.
+struct A {
+    int m;
+};
+union U {
+    A a;
+    double d;
+};
+struct Two {
+    A a;
+    int k;
+};
+int first(U u) { return u.a.m; }
+int run() {
+    U x({.m = 4});
+    U y({.d = 3});
+    U z({.a = {5}});
+    Two t({.a = {1}, .k = 5});
+    Two v({.m = 7}, 6);
+    return x.a.m + 10 * (int)y.d + 100 * first({.a = {2}}) + 1000 * z.a.m + 10000 * (t.a.m + t.k) + 100000 * (v.a.m + v.k);
+}

@@ -1,0 +1,44 @@
+// The default arguments of a call are evaluated by it, and what they are given to is made: "noexcept" of the call says whether that throws.
+struct Loud {
+    int v;
+    Loud(int a) : v(a) {}
+    Loud(const Loud& o) noexcept : v(o.v) {}
+};
+struct P {
+    int x;
+    int y;
+};
+int throws() { return 1; }
+int never() noexcept { return 1; }
+struct K {
+    int v;
+    K(int a = throws()) noexcept : v(a) {}
+    K(char, int b = never()) noexcept : v(b) {}
+    int member(int a, int b = throws()) noexcept { return a + b; }
+    static int fixed(int a = never()) noexcept { return a; }
+    int operator()(int a = throws()) noexcept { return a; }
+};
+struct Holds {
+    K k;
+};
+struct Derived : K {};
+int called(int a = throws()) noexcept { return a; }
+int quiet(int a = never()) noexcept { return a; }
+int object(Loud a = 1) noexcept { return a.v; }
+int listed(P a = {throws(), 1}) noexcept { return a.x; }
+template <class T> int made(T a, T b = throws()) noexcept { return a + b; }
+int run() {
+    K k(1);
+    auto lambda = [](int a = throws()) noexcept { return a; };
+    const bool answers[] = {
+        noexcept(called()),   noexcept(called(1)),   noexcept(quiet()),     noexcept(object()),     noexcept(object(2)),
+        noexcept(listed()),   noexcept(made(1)),     noexcept(made(1, 2)),  noexcept(K()),          noexcept(K('a')),
+        noexcept(k.member(1)), noexcept(k.member(1, 2)), noexcept(K::fixed()), noexcept(k()),       noexcept(k(1)),
+        noexcept(Holds{}),    noexcept(Holds()),     noexcept(Derived{}),   noexcept(lambda()),     noexcept(lambda(1)),
+        __is_nothrow_constructible(K), __is_nothrow_constructible(K, int), __is_nothrow_constructible(Holds),
+        noexcept([](int a) noexcept { return a; }(1)),
+    };
+    int sum = 0;
+    for (bool one : answers) sum = (sum * 2 + one) % 1000003;
+    return sum;
+}

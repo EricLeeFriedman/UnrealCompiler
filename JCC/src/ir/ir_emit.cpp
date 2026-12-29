@@ -33714,7 +33714,7 @@ i32 generic_lambda_called(Emit* e, u32 node, u32 index, QualType closure, const 
                 fail(e, "a call with this many arguments");
                 return -1;
             }
-            given[given_count] = body_expr(&e->typer, arg);
+            given[given_count] = p->nodes.data[arg].kind == NodeKind::InitList ? body_list_argument(&e->typer, arg) : body_expr(&e->typer, arg);
             // ("&C::f" of several functions, given to "auto* (C::*Make)(int)": the one of
             // that form.)
             if (given[given_count].type == 0) {
@@ -33737,7 +33737,9 @@ i32 generic_lambda_called(Emit* e, u32 node, u32 index, QualType closure, const 
                 return -1;
             }
             u32 before = body_pack_begin(&e->typer, use, k);
-            given[given_count++] = body_expr(&e->typer, p->nodes.data[arg].first);
+            const u32 pattern = p->nodes.data[arg].first;
+            given[given_count++] =
+                p->nodes.data[pattern].kind == NodeKind::InitList ? body_list_argument(&e->typer, pattern) : body_expr(&e->typer, pattern);
             const bool made = argument_lambda_first(e, p->nodes.data[arg].first);
             body_pack_end(&e->typer, use, before);
             if (!made) return -1;

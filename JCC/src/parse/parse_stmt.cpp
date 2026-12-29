@@ -205,6 +205,8 @@ bool parse_handlers(Parser* p, u32 parent) {
                     syntax->decl_first = d.first_tok;
                     syntax->decl_end = d.end_tok;
                     syntax->extra |= kSyntaxHandler;
+                    // ("catch (auto a)": a handler's type is written.)
+                    if (ds.is_auto && !p->lang_c && p->tentative == 0) fail(p, "'auto' is not allowed in an exception declaration");  // (and read on)
                 }
                 node_add(p, made, node_decls(p, tok, first));
             }

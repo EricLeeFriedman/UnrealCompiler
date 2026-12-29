@@ -1681,6 +1681,14 @@ static bool names_void(Parser* p, const DeclSpec& ds) {
     return false;
 }
 
+// Whether "decltype(auto)" is among the specifiers. ("C<decltype(x)> auto" and "alignas(decltype(x)) auto" are no such thing.)
+static bool decltype_written(const Parser* p, const DeclSpec& ds) {
+    for (u32 t = ds.first_tok; t + 2 < ds.end_tok; ++t) {
+        if (kw_of(p->toks.data[t]) == Kw::decltype_ && kw_of(p->toks.data[t + 2]) == Kw::auto_) return true;
+    }
+    return false;
+}
+
 bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
     u32 open = p->pos;
     if (!expect(p, Tok::LParen, "expected '('")) return false;
@@ -1730,6 +1738,9 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
         skip_attributes(p);
         // ("auto (*p)() -> R" is a pointer to a function that returns R: its "auto" is no placeholder for a parameter.)
         if (ds.is_auto && !pd.has_trailing_return) d->auto_params = true;
+        // ("void (*x)(auto y)": only a function or a lambda takes such a parameter.)
+        if (pd.auto_params && !p->lang_c && p->tentative == 0) fail(p, "'auto' is not allowed in the parameters of a parameter");  // (and read on)
+        if (ds.is_auto && !pd.has_trailing_return && !p->lang_c && p->tentative == 0 && decltype_written(p, ds)) fail(p, "'decltype(auto)' is not allowed in a parameter");  // (and read on)
         u32 param = declare(p, DeclKind::Param, pd.has_name ? pd.name : 0, pd.has_name ? pd.name_tok : ds.first_tok, proto,
                             pd.is_pack ? kDeclPack : 0);
         adopt(p, &ds.orphans, param);
@@ -2434,14 +2445,6 @@ static bool specialized_head_before(const Parser* p, u32 first) {
         const Tok kind = p->toks.data[t - 1].kind;
         if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) break;
         if (kind == Tok::Greater && p->toks.data[t - 2].kind == Tok::Less && kw_of(p->toks.data[t - 3]) == Kw::template_) return true;
-    }
-    return false;
-}
-
-// Whether "decltype(auto)" is among the specifiers. ("C<decltype(x)> auto" and "alignas(decltype(x)) auto" are no such thing.)
-static bool decltype_written(const Parser* p, const DeclSpec& ds) {
-    for (u32 t = ds.first_tok; t + 2 < ds.end_tok; ++t) {
-        if (kw_of(p->toks.data[t]) == Kw::decltype_ && kw_of(p->toks.data[t + 2]) == Kw::auto_) return true;
     }
     return false;
 }
@@ -3805,6 +3808,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
         give(p, &ds.orphans);
         if (!ds.has_type && p->pos == ds.first_tok) return fail(p, "expected a declaration");
         if (p->tentative == 0 && !p->lang_c) note_declaring_nothing(p, ds);
+        // ("friend auto;" names no class.)
+        if (p->tentative == 0 && !p->lang_c && ds.is_friend && ds.is_auto) fail(p, "'auto' is not allowed in a friend declaration");  // (and read on)
         // (C23's "constexpr" is for an object: not for a tag alone, or nothing.)
         for (u32 tok = ds.first_tok; p->tentative == 0 && p->lang_c && p->c23 && tok < p->pos; ++tok) {
             if (kw_of(p->toks.data[tok]) != Kw::constexpr_) continue;
@@ -3912,6 +3917,12 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 !(p->decls.data[decl].flags & kDeclSpecialization) && !specialized_head_before(p, ds.first_tok)) {
                 fail(p, "a member declared outside its class must be defined there");  // (and read on)
             }
+            // ("auto a() -> int, b() -> int;".)
+            if (d.has_trailing_return && ctx != DeclCtx::Condition && !p->lang_c && p->tentative == 0 &&
+                (at(p, Tok::Comma) || (d.first_tok != 0 && p->toks.data[d.first_tok - 1].kind == Tok::Comma))) {
+                fail(p, "a declaration with a trailing return type declares one thing");  // (and read on)
+            }
+            if (d.auto_params && !d.is_function && !ds.is_typedef && !p->lang_c && p->tentative == 0) fail(p, "'auto' is not allowed in these parameters");  // (and read on)
             // ("typedef auto T;" gives T nothing to be.)
             if (ds.is_typedef && ds.is_auto && !d.has_trailing_return && !p->lang_c && p->tentative == 0) fail(p, "'auto' cannot be what a typedef names");  // (and read on)
             if (ds.is_auto && !p->lang_c && p->tentative == 0 && ds.end_tok < p->toks.count) {

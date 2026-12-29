@@ -29,7 +29,7 @@
 // are worked out here from the two types.
 //
 // Virtual functions. A call of one goes through the table the object points to, at the slot
-// semantic analysis gives the function (sema_vtable_slot). A class with virtual functions and
+// semantic analysis gives the function (sema_vtable_place). A class with virtual functions and
 // one table, no virtual destructor among them, is plain too: its objects are their bytes and
 // the pointer to the table, which whatever makes or copies one stores. The module defines the
 // table of each class it makes an object of.
@@ -24819,7 +24819,6 @@ static bool has_nodebug(Sema* s, u32 decl) {
 static Str debug_name(Sema* s, u32 fn, Arena* arena) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
-    u32 owner = p->scopes.data[d.scope].kind == ScopeKind::Class ? p->scopes.data[d.scope].owner : 0;
     u32 chain[32] = {};
     u32 count = 0;
     for (u32 sc = d.scope; sc != 0 && p->scopes.data[sc].parent != 0 && count < 32; sc = p->scopes.data[sc].parent) {
@@ -24837,7 +24836,6 @@ static Str debug_name(Sema* s, u32 fn, Arena* arena) {
             put(arena, str_lit("::"));
         }
     }
-    (void)owner;
     put_own_name(s, fn, arena);
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena_pos(arena) - start};
 }

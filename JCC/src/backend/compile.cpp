@@ -71,8 +71,7 @@ bool backend_prepare(Backend* b, BackendError* error) {
         return false;
     }
     if (!b->opt.optimize) return true;
-    OptStats stats = {};
-    opt_module(&b->module, b->opt.options, &b->scratch, &stats);
+    opt_module(&b->module, b->opt.options, &b->scratch);
     VerifyError verify_error = {};
     if (b->opt.check && !(ir_verify(&b->module, &b->scratch, &verify_error) && ir_verify_flow(&b->module, &b->scratch, &verify_error))) {
         snprintf(error->message, sizeof(error->message), "not valid once optimized: %s", verify_error.message);

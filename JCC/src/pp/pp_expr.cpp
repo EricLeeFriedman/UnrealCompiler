@@ -96,21 +96,18 @@ Value parse_number(Expr* e) {
         value.bits = next;
     }
     // The suffix: u, l, ll, z in any order and case, or Microsoft's i8 .. i64 and ui64.
-    bool microsoft = false;
     for (; at < length; ++at) {
         char c = text[at];
         if (c == 'u' || c == 'U') {
             value.is_unsigned = true;
         } else if (c == 'l' || c == 'L' || c == 'z' || c == 'Z') {
         } else if ((c == 'i' || c == 'I') && at + 1 < length && text[at + 1] >= '0' && text[at + 1] <= '9') {
-            microsoft = true;
             while (at + 1 < length && text[at + 1] >= '0' && text[at + 1] <= '9') ++at;
         } else {
             fail(e, "invalid number in preprocessor expression");
             break;
         }
     }
-    (void)microsoft;
     if (overflow) fail(e, "integer literal is too large to be represented in any integer type");
     // A literal too big for the signed type is unsigned.
     if (value.bits > 0x7FFFFFFFFFFFFFFFull) value.is_unsigned = true;

@@ -1176,7 +1176,7 @@ A file whose syntax is wrong is told what the preprocessor and the parser found;
 
 `jcc.exe` starts with those of the warnings below that clang has on without a flag. `jcc-frontend` starts with none. clang-cl style flags
 turn them on and off: `-W<name>`, `-Wno-<name>`, and the groups `-Wall`, `-Wextra` (`-Wall`, unused parameters,
-signed/unsigned comparisons and members left out of a list), `-Wunused` (unused variables, labels, values and results) and `-Weverything`. `jcc.exe` also takes
+signed/unsigned comparisons and members left out of a list), `-Wunused` (unused variables, functions, labels, values and results) and `-Weverything`. `jcc.exe` also takes
 clang-cl's levels: `/W1` to `/W3` are `-Wall`, `/W4` adds `-Wextra`, `/Wall` is `-Weverything`, and `/W0` and `/w` turn all off.
 `/wd<number>` and `#pragma warning(disable : <number>)` turn off the four of MSVC's that clang knows: 4005 (`-Wmacro-redefined`), 4018
 (`-Wsign-compare`), 4100 (`-Wunused-parameter`) and 4996 (`-Wdeprecated-declarations`). A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
@@ -1184,7 +1184,7 @@ compiler's own include directory, and so the MSVC STL), or included by a relativ
 header, gets no warnings, as in clang; errors there are still reported. The warnings so far:
 
 - **`-Wunused-variable`**: a local variable of scalar, enum, pointer or member-pointer type (or an array of one, or a reference
-  to what is named) that is never used
+  to what is named) that is never used, unless its own type is marked unused
   (lambdas, member functions and local classes included; not in templates). Not the variable of an `if`,
   `while`, `for` or `switch` condition; a range-for's is warned of.
 - **`-Wreorder-ctor`** (also under `-Wall`): member and base initializers not written in the order they run.
@@ -1195,7 +1195,7 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   other call, jump or branch), `-Wreturn-stack-address`, `-Wsizeof-pointer-memaccess`, `-Wdynamic-class-memaccess`,
   `-Wself-assign`, `-Wmismatched-new-delete` (a local's own initializer), `-Wrange-loop-construct` (a `const` copy of
   a class that is not trivially copyable), `-Woverloaded-virtual`, `-Wdivision-by-zero` and `-Wshift-count-overflow`
-  (a literal), `-Wstring-plus-int`, `-Wempty-body` (a `;` on the line of the `)`, of a `switch`, of an `if` with no `else`, or
+  (a literal), `-Wstring-plus-int`, `-Wempty-body` (a `;` on the line of the `)`, of a `switch`, of an `if` with no `else`, of a range-based `for`, or
   of a loop that a `{` or a statement set further in follows), and `-Wreturn-type` of a
   lambda that writes a built-in type or leaves its result to be deduced. A divisor may also be a `const` variable that is 0. Not in templates,
   but for the division and the shift, which are looked at in each instance and only where they can be reached.
@@ -1214,6 +1214,13 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `-Wshadow-field-in-constructor-modified` (with `-Wshadow`) and `-Wexceptions` (a handler after its base's, a `throw`
   out of a `noexcept` function).
 - Also not in templates: `-Wunknown-attributes` (in `[[ ]]`) and `-Wcall-to-pure-virtual-from-ctor-dtor`.
+- On with no flag, not in templates: `-Wfortify-source` (`memcpy` or `strcpy` of more than the variable holds), `-Wnonnull` (null for a
+  parameter, or from a function, declared not to take or give it) and
+  `-Wtautological-constant-out-of-range-compare` (`c == 300` of an `unsigned char`).
+- Also on with no flag: `-Winteger-overflow` (`1024 * 1024 * 4096`), C++20's `-Wdeprecated-enum-compare`,
+  `-Wdeprecated-enum-enum-conversion`, `-Wdeprecated-anon-enum-enum-conversion`, `-Wdeprecated-enum-compare-conditional` and
+  `-Wdeprecated-enum-float-conversion` (two enumerations, or one and a floating number, in one operator), and in C
+  `-Wpointer-integer-compare` (`p == 1`).
 - In the instances of a source file's function templates too: `-Wconstant-conversion` and `-Wliteral-conversion` (a constant
   that does not fit where it goes), `-Wimplicit-const-int-float-conversion` (`float f = 2147483647;`),
   `-Wunevaluated-expression` (`sizeof(x++)`), `-Wint-to-pointer-cast` and `-Wpointer-to-int-cast`,
@@ -1267,15 +1274,18 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `x++;`). A step or compound assignment of a volatile object reads it. Not in templates.
 - **`-Wunused-but-set-parameter`** (in `-Wextra` and `-Weverything`): the same of a parameter.
 - **`-Wunused-label`**: a label that no `goto` names.
+- **`-Wunused-function`** (also under `-Wunused` and `-Wall`): a `static` function, or one in an unnamed namespace, of the file
+  compiled, whose name stands nowhere else.
 - **`-Wformat`**: a printf-family call (or a function declared `format(printf, n, m)`) whose
   literal format has more or fewer conversions than arguments, or an argument whose type does
-  not fit its conversion; for scanf-family calls, the count and a non-pointer argument.
+  not fit its conversion; for scanf-family calls, the count and a non-pointer argument. A scoped enumeration given to
+  printf is told only under `-Wformat-pedantic`.
 - **`-Wignored-attributes`**: an attribute on a kind of declaration it does nothing for: a function-only one (`leaf`,
   `noduplicate`, `returns_twice`, `no_stack_protector`, `noinline`, `force_align_arg_pointer`, `malloc`) on a variable,
   `[[nodiscard]]` of a function that returns nothing, and others.
   Part of `-Weverything` only; the clang-verify harness passes it, as clang has it on by default.
-- **`-Wunused-value`** (also under `-Wunused` and `-Weverything`): in C only, an expression
-  statement made of names, literals and operators with no effect (`x + 1;`, `a ? : b;`,
+- **`-Wunused-value`** (also under `-Wunused` and `-Weverything`): an expression
+  statement made of names, literals and operators with no effect (`x + 1;`, `box->i;`, and in C `a ? : b;` and
   `(T *)0;`); not a volatile object, a call, an assignment, an increment or a cast to `void`.
   The clang-verify harness passes it, as clang has it on by default.
 - **`-Wunused-result`** (also under `-Wunused`, `-Wunused-value`, `-Wall` and
@@ -1303,9 +1313,8 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   variable, member or enumerator marked `[[deprecated]]`, `__attribute__((deprecated))` or `__declspec(deprecated)`,
   outside a deprecated function. `#pragma clang diagnostic` / `#pragma GCC diagnostic`
   `push`, `pop`, `ignored` and `warning`, and MSVC's `#pragma warning(push | pop | disable |
-  default : 4996)`, turn it off and on in a region. Members, enumerators, the function a
-  call chooses and a class named in a declaration are covered; an enumeration, and a function whose address is taken,
-  are not yet.
+  default : 4996)`, turn it off and on in a region. Members, enumerators, the function a call or an operator
+  chooses, a function whose address is taken, and a class, typedef, alias or enumeration named in a declaration are covered.
 
 One check is an error rather than a warning, as in clang: a list initializer of a number
 (`T x{e}`, `T x = {e}`, an array's elements) that narrows a variable, parameter or member of a
@@ -1411,9 +1420,9 @@ bodies wanted are now told apart by their arguments' canonical types.
 
 ### Tables of virtual functions
 
-`sema_vtable` gives the table of virtual functions an object of a class has at its start, the
-Microsoft way, and `sema_vtable_slot` the slot of one function in it. A virtual call needs the
-slot; the table itself is what a constructor stores in the object.
+`sema_vtable_at` gives a table of virtual functions of a class, the Microsoft way, by where its
+pointer is in an object, and `sema_vtable_place` the table and the slot of one function. A virtual
+call needs the slot; the table itself is what a constructor stores in the object.
 
 The table of a class begins as the table of its first base that has one (the layout's primary
 base), and the class's own virtual functions then change it: one that overrides a function
@@ -2946,7 +2955,7 @@ else. A static member of a class that is not a template is a variable like any o
 its definition outside the class is generated.
 
 Virtual functions. A call of one loads the object's pointer to its class's table, and the
-function from the slot `sema_vtable_slot` gives it; a function named with its class
+function from the slot `sema_vtable_place` gives it; a function named with its class
 (`Base::f()`) is called directly, and so is one called on a whole object, a variable, member or temporary
 that is no reference (`Local.f()`, `T().f()`), as nothing else can be there. A class with virtual functions is plain too if it has one
 table, at its start, and no destructor in it: an object is then its bytes and the pointer to

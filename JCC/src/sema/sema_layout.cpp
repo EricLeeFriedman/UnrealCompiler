@@ -1907,31 +1907,6 @@ static bool vtable_of(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out, u32 
     return ok && !unknown;
 }
 
-bool sema_vtable(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out) { return kept_vtable_at(s, class_decl, inst, 0, out, 0); }
-
-bool sema_vtable_slot(Sema* s, u32 fn, u32 inst, u32* index) {
-    const Parser* p = s->p;
-    u32 cls = p->decls.data[fn].parent;
-    if (cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return false;
-    Temp temp = temp_begin(&s->scratch);
-    Array<VSlot> slots = {};
-    slots.init(&s->scratch);
-    bool found = false;
-    if (vtable_of(s, cls, inst, &slots, 0)) {
-        bool destructor = p->decls.data[fn].name == kNameDestructor;
-        for (u32 i = 0; i < slots.count && !found; ++i) {
-            const VSlot& slot = slots.data[i];
-            bool same = destructor ? slot.kind == kSlotDestructor : slot.kind != kSlotDestructor && !(slot.flags & kSlotShadowed) && slot.decl == fn && slot.inst == inst;
-            if (same) {
-                *index = i;
-                found = true;
-            }
-        }
-    }
-    temp_end(temp);
-    return found;
-}
-
 // The tables in the part of an object of the class that is not its virtual bases, `at` bytes
 // into the whole object.
 static bool nv_vtables_of(Sema* s, u32 class_decl, u32 inst, u64 at, Array<VTableAt>* out, u32 depth) {

@@ -1491,7 +1491,7 @@ void gen_inst(FnCg* c, u32 i, const Inst& inst) {
             break;
         case OP_ALLOCA: gen_alloca(c, i, inst); break;
         case OP_LOAD: gen_load(c, i, inst); break;
-        case OP_STORE: gen_store(c, i, inst); break;
+        case OP_STORE: gen_store(c, inst); break;
         case OP_PTRADD: gen_ptradd(c, i, inst); break;
         case OP_GEP: gen_gep(c, i, inst); break;
         case OP_SELECT: gen_select(c, i, inst); break;

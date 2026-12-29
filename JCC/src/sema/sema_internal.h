@@ -393,7 +393,6 @@ UC_ASSERT_PLAIN_DATA(PacksAside);
 PacksAside packs_aside_begin(Sema* s);
 void packs_aside_end(Sema* s, const PacksAside& aside);
 
-inline const TArg* inst_args(const Sema* s, u32 inst) { return s->targs.data + s->insts.data[inst].first_arg; }
 inline u32 pack_first(const TArg& a) { return static_cast<u32>(a.value >> 32); }
 inline u32 pack_count(const TArg& a) { return static_cast<u32>(a.value); }
 bool args_equal(const Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb);
@@ -521,9 +520,6 @@ const Value* constant_object_slots(const Sema* s, u32 object, u32* length);
 // Whether `v` is the address of a function that is not null: its `bits` are the function and its instance << 32.
 bool constant_function_address(const Sema* s, const Value& v);
 u32 constant_address_of_variable(const Sema* s, const Value& pointer);
-// The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
-// makes the object its initializer does: by a constexpr constructor, say. False if it does not.
-bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size);
 // A pointer in such an object into a string literal's characters: where in the object it is,
 // the characters (`unit` bytes each, with the zero that ends them) and the element it points at.
 // (Or, where `function` is not 0, a pointer to that function, of instance `function_inst`.)
@@ -550,8 +546,10 @@ bool constant_pointer_address(Sema* s, const Value& v, QualType to, ConstString*
 // Pointer `v`, the value of the constant expression `node`, moved to the part of its object that the expression's type names where `to` is
 // a pointer to void, which names none. False where that is not known.
 bool constant_pointer_for_void(Sema* s, u32 node, Env env, QualType to, Value* v);
-// The same, with pointers into string literals too: up to `cap` of them in `strings`, their
-// characters copied into `keep`, and *count how many.
+// The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
+// makes the object its initializer does: by a constexpr constructor, say. False if it does not.
+// The pointers into string literals in it: up to `cap` of them in `strings`, their characters
+// copied into `keep`, and *count how many.
 bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
 // The same for the object of class type `type` that expression or initializer `node` makes, read
 // in `env`: "GetCapabilities<T>()", "MakeTuple(Funcs...)" given to a member of an aggregate.

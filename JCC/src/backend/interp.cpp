@@ -919,7 +919,7 @@ u64 is_fpclass(u64 bits, u32 width, u64 mask) {
 }
 
 // A math intrinsic on one scalar element. v: the arguments.
-u64 math_scalar(u16 kind, const u64* v, const InterpType& ti, u64 extra_arg) {
+u64 math_scalar(u16 kind, const u64* v, const InterpType& ti) {
     u32 bits = ti.bits;
     bool fp = ti.kind == TY_FLOAT || ti.kind == TY_DOUBLE;
     if (fp) {
@@ -989,7 +989,6 @@ u64 math_scalar(u16 kind, const u64* v, const InterpType& ti, u64 extra_arg) {
         case IX_PTRMASK: return x & y;
         default: break;
     }
-    (void)extra_arg;
     unsupported("an integer intrinsic (%u)", kind);
 }
 
@@ -1464,7 +1463,7 @@ bool big_intrinsic(const Act* a, const Call& c, u16 kind, const InterpType& ti) 
             u64 v[3] = {load_element(in, e, 0), 0, 0};
             for (u32 k = 1; k < e.count; k++) {
                 v[1] = load_element(in, e, k);
-                v[0] = kind < IX_REDUCE_SMAX ? int_binary(BINARY[kind - IX_REDUCE_ADD], v[0], v[1], e.ti->bits) : math_scalar(PICK[kind - IX_REDUCE_SMAX], v, *e.ti, 0);
+                v[0] = kind < IX_REDUCE_SMAX ? int_binary(BINARY[kind - IX_REDUCE_ADD], v[0], v[1], e.ti->bits) : math_scalar(PICK[kind - IX_REDUCE_SMAX], v, *e.ti);
             }
             store_u64(c.dst, mask_bits(v[0], rti.bits));
             return;
@@ -1480,7 +1479,7 @@ bool big_intrinsic(const Act* a, const Call& c, u16 kind, const InterpType& ti) 
     u64 v[3] = {};
     if (rti.cls == VC_SCALAR) {
         for (u32 i = 0; i < n; i++) v[i] = arg_scalar(a, c, i);
-        store_u64(c.dst, math_scalar(kind, v, rti, 0));
+        store_u64(c.dst, math_scalar(kind, v, rti));
         return;
     }
     if (rti.cls == VC_VECTOR) {
@@ -1499,7 +1498,7 @@ bool big_intrinsic(const Act* a, const Call& c, u16 kind, const InterpType& ti) 
             for (u32 i = 0; i < n; i++) {
                 if (is_vector[i]) v[i] = load_element(in[i], e, k);
             }
-            store_element(c.dst, e, k, math_scalar(kind, v, *e.ti, 0));
+            store_element(c.dst, e, k, math_scalar(kind, v, *e.ti));
         }
         return;
     }

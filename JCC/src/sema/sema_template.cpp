@@ -749,6 +749,8 @@ static bool step_to_offset(Sema* s, Subobject* at, u64 offset, QualType wanted) 
 static bool pointed_place(Sema* s, u32 node, Env env, i64 index, Subobject* at, QualType* type) {
     bool invalid = false;
     if (*type == 0) *type = unevaluated_type(s, node, env, &invalid);
+    if (*type != 0 && !invalid && !is_unresolved(s, *type) && canonical_type(s, *type).kind == TypeKind::Array)
+        *type = type_pointer(s, canonical(s, canonical_type(s, *type).a) | qt_quals(canonical(s, *type)));  // (an array: its first element)
     if (*type == 0 || invalid || is_unresolved(s, *type) || canonical_type(s, *type).kind != TypeKind::Pointer) return false;
     const QualType pointee = canonical(s, canonical_type(s, *type).a) & ~kQualMask;
     ConstString place = {};
@@ -940,12 +942,12 @@ static bool subobject_arg(Sema* s, u32 node, Env env, bool references, TArg* out
         }
         if (object ? !add_past_step(s, &at, by) : !add_element_step(s, &at, by, true)) return false;
     }
-    if (at.count == 0 && (star || kind == NodeKind::Subscript) && references && !address) {
-        // ("*P" and "P[0]": the variable P points to.)
+    if (at.count == 0 && (star || kind == NodeKind::Subscript) && (references || address)) {
+        // ("*P" and "P[0]": the variable P points to. "&*P" and "&P[0]": its address.)
         *out = {};
         out->kind = ArgKind::Value;
         out->reserved = kArgVariable;
-        out->type = at.type & ~kQualMask;
+        out->type = address ? type_pointer(s, at.type) : at.type & ~kQualMask;
         out->value = at.var;
         return true;
     }

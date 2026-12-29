@@ -791,6 +791,7 @@ enum class DiagCode : u16 {
     InstantiationUndefined,
     DestructorTemplate,
     GuideResult,
+    UsingClassMember,
     GuideForm,
     PartialSpecializesNothing,
     RequiresClauseDiffers,

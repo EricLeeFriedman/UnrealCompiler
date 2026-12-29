@@ -1433,6 +1433,14 @@ bool parse_primary(Parser* p) {
         }
         case Kw::auto_:
             bump(p);
+            // ("auto(a, b)": what "auto" stands for is told by one value.)
+            if (p->tentative == 0 && !p->lang_c && (at(p, Tok::LParen) || at(p, Tok::LBrace))) {
+                Mark mark = look_begin(p);
+                bump(p);
+                const bool more = parse_initializer_clause(p) && at(p, Tok::Comma) && peek(p).kind != Tok::RBrace;
+                look_end(p, mark);
+                if (more) fail(p, "'auto' takes its type from one value");  // (and read on)
+            }
             return parse_functional_cast_tail(p, node_type(p, first));
         case Kw::decltype_: {
             // (The operand is parsed, and kept for the type: "decltype(x)(v)" in a body.)
@@ -2077,6 +2085,13 @@ bool parse_lambda(Parser* p) {
                     p->node = init;
                 }
                 if (ok && var != 0) p->decls.data[var].init = p->node;
+                // ("[x(1, 2)]": the capture's type is told by one value.)
+                if (ok && p->tentative == 0 && p->node != 0 && (p->nodes.data[p->node].kind == NodeKind::ParenInit || p->nodes.data[p->node].kind == NodeKind::InitList)) {
+                    const u32 value = p->nodes.data[p->node].first;
+                    if (value != 0 && p->nodes.data[value].next != 0 && p->nodes.data[value].kind != NodeKind::Pack && p->toks.data[p->nodes.data[p->node].tok - 1].kind != Tok::Equal) {
+                        fail(p, "a lambda's init-capture takes its type from one value");  // (and read on)
+                    }
+                }
                 // (Its name is the variable, which the closure holds whether or not the body
                 // names it: "[InternalData = InQueuedWork->InternalData, Deleter = ...]" keeps
                 // a reference count and runs a destructor.)

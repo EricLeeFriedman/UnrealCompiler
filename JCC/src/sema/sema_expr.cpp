@@ -37388,6 +37388,13 @@ static void check_auto_from_list(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     Tok op = Tok::None;
+    // ("auto n(1, 2);", "auto p({1, 2});": "auto" takes its type from one expression.)
+    if (!p->lang_c && d.kind == DeclKind::Var && d.init != 0 && p->nodes.data[d.init].kind == NodeKind::ParenInit && !(d.flags & kDeclPack) && has_specifier(s, decl, Kw::auto_)) {
+        const u32 one = p->nodes.data[d.init].first;
+        if (one != 0 && (p->nodes.data[one].next != 0 || p->nodes.data[one].kind == NodeKind::InitList) && p->nodes.data[one].kind != NodeKind::Pack) {
+            return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
+        }
+    }
     if (p->lang_c || d.kind != DeclKind::Var || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::InitList || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclPack))) return;
     if ((p->scopes.data[d.scope].flags & kScopeTemplated) || !has_specifier(s, decl, Kw::auto_) || !simple_declarator(s, decl, &op) || op != Tok::None || decl_is_dependent(s, decl)) return;
     const u32 first = p->nodes.data[d.init].first;
@@ -41449,8 +41456,34 @@ static void check_using_typename(Sema* s, u32 decl) {
 }
 
 // "using Base::x;" in a class, of a member that is private in that base.
+// "using X::i;" outside a class, of a member of a class (or of an enumeration declared in one).
+static void check_using_class_member(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::UsingDecl || d.name == 0 || p->lang_c || d.scope == 0 || d.tok < 3 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclInheriting))) return;
+    const ScopeKind home = p->scopes.data[d.scope].kind;
+    if ((home != ScopeKind::Namespace && home != ScopeKind::Block && home != ScopeKind::Function) || scope_is_templated(p, d.scope) || !tok_is(s, d.tok - 1, Tok::ColonColon) ||
+        tok_at(s, d.tok - 2).kind != Tok::Identifier || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
+        return;
+    }
+    QualType type = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, d.tok - 2, d.tok - 1, Env{0, decl}, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) return;
+    const Type named = canonical_type(s, type);
+    if (named.kind != TypeKind::Record) return;
+    // (C++20 lets an enumerator be named from anywhere.)
+    u32 def = 0;
+    u32 env = 0;
+    if (!class_pattern(s, named.a, named.d, &def, &env, &why) || def == 0) return;
+    const u32* member = p->names.find((u64{p->decls.data[def].own_scope} << 32) | d.name);
+    if (member != nullptr && p->decls.data[*member].kind == DeclKind::Enumerator) return;
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingClassMember);
+}
+
 static void check_using_of_private(Sema* s, u32 decl) {
     check_using_typename(s, decl);
+    check_using_class_member(s, decl);
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::UsingDecl || d.name == 0 || d.name >= kNameSpecial || p->lang_c || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclInheriting))) return;

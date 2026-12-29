@@ -120,6 +120,7 @@ cpp0x/defaulted14.C
 cpp0x/defaulted18.C
 cpp0x/defaulted25.C
 cpp0x/defaulted47.C
+cpp0x/defaulted60.C
 cpp0x/defaulted7.C
 cpp0x/deleted1.C
 cpp0x/deleted11.C
@@ -375,12 +376,14 @@ cpp1y/constexpr-return2.C
 cpp1y/digit-sep-neg-2.C
 cpp1y/feat-sized-dealloc-neg.C
 cpp1y/lambda-deduce-mult-neg.C
+cpp1y/lambda-generic-85713-2.C
 cpp1y/lambda-generic-ice10.C
 cpp1y/lambda-generic-variadic18.C
 cpp1y/lambda-ice1.C
 cpp1y/lambda-init19.C
 cpp1y/lambda-init2.C
 cpp1y/lambda-init7.C
+cpp1y/pr58533.C
 cpp1y/pr59113.C
 cpp1y/pr59629.C
 cpp1y/pr59636.C
@@ -402,6 +405,7 @@ cpp1y/static_assert3.C
 cpp1y/udlit-enc-prefix-neg.C
 cpp1y/var-templ11.C
 cpp1y/var-templ13.C
+cpp1y/var-templ15.C
 cpp1y/var-templ32.C
 cpp1y/var-templ35.C
 cpp1y/var-templ44.C
@@ -419,6 +423,7 @@ cpp1z/class-deduction26.C
 cpp1z/class-deduction35.C
 cpp1z/class-deduction44.C
 cpp1z/class-deduction46.C
+cpp1z/class-deduction48.C
 cpp1z/class-deduction66.C
 cpp1z/class-deduction7.C
 cpp1z/class-deduction8.C

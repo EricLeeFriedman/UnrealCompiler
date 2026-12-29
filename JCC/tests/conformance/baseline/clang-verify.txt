@@ -518,6 +518,7 @@ Sema/array-declared-as-incorrect-type.c
 Sema/artificial.c
 Sema/assign-null.c
 Sema/attr-callback.c
+Sema/attr-deprecated-message.c
 Sema/attr-leaf.c
 Sema/attr-lifetimebound-no-crash.cpp
 Sema/attr-malloc.c
@@ -951,6 +952,7 @@ SemaTemplate/defaulted.cpp
 SemaTemplate/deferred-concept-inst.cpp
 SemaTemplate/dependent-base-member-init.cpp
 SemaTemplate/dependent-typos-recovery.cpp
+SemaTemplate/derived.cpp
 SemaTemplate/destructor-template.cpp
 SemaTemplate/diagnose-enable-if-t.cpp
 SemaTemplate/enum-argument.cpp

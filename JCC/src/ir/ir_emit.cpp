@@ -31013,6 +31013,26 @@ static bool file_owns_inline(Sema* s, u32 decl) {
     return in_unnamed_namespace(s, decl) || (p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Namespace && has_specifier(s, decl, Kw::static_));
 }
 
+// Whether global operator new or delete `decl` has the parameters of a replaceable one: after the first only a size, a
+// std::align_val_t and a "const std::nothrow_t&". (Others, "operator new(size_t, FMemStack&)", are named by each use.)
+static bool replaceable_signature(Sema* s, u32 decl, u32 inst) {
+    QualType type = decl_type(s, decl, inst);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type f = canonical_type(s, type);
+    if (f.kind != TypeKind::Function || (f.flags & kTypeVariadic) != 0) return false;
+    for (u32 i = 1; i < f.c; ++i) {
+        QualType param = s->type_lists.data[f.b + i];
+        Type t = canonical_type(s, param);
+        if (is_reference(s, param)) t = canonical_type(s, t.a);
+        if (t.kind == TypeKind::Builtin && t.builtin == Builtin::ULongLong) continue;
+        if (t.kind != TypeKind::Enum && t.kind != TypeKind::Record) return false;
+        StrId name = {};
+        const Str wanted = t.kind == TypeKind::Enum ? str_lit("align_val_t") : str_lit("nothrow_t");
+        if (!strtab_find(&s->p->pp->session->idents, wanted, &name) || s->p->decls.data[t.a].name != name.value) return false;
+    }
+    return true;
+}
+
 static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
@@ -31112,7 +31132,8 @@ static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_functio
         // (So is a replacement of the global operator new or delete that says inline: a new or delete expression calls it by its
         // name alone, so it is made whether or not anything here names it.)
         if (s->p->scopes.data[d.scope].parent == 0 &&
-            (d.name == kNameOperatorNew || d.name == kNameOperatorDelete || d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray)) {
+            (d.name == kNameOperatorNew || d.name == kNameOperatorDelete || d.name == kNameOperatorNewArray || d.name == kNameOperatorDeleteArray) &&
+            replaceable_signature(s, decl, inst)) {
             return "weak_odr dso_local ";
         }
         return "linkonce_odr dso_local ";

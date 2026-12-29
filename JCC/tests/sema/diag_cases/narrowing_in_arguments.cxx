@@ -15,7 +15,7 @@ void t15(M& m) { m({gi}); }  // error
 void t18() { M m({1.5}); }  // error
 void t22() { const int k = 5; c({k}); M n({k}); }
 void t23() { d({gi}); }  // error
-void ok() { i({}); i({1}); a({}); a({1}); a({1, 'b'}); f({1}); f({0.5}); f({gi > 0 ? 1 : 2}); b({true}); ri({gi}); ri({2}); d({1}); d({'x'}, 2); u({1}); fi({2}); }
+void ok() { i({}); i({1}); a({}); a({1}); a({1, 'b'}); f({1}); f({0.5}); b({true}); ri({gi}); ri({2}); d({1}); d({'x'}, 2); u({1}); fi({2}); }
 
 // What a conversion function gives is judged for a parameter by value, not for a reference's temporary.
 struct GivesInt { operator int() const; };
@@ -26,3 +26,4 @@ void converted(GivesInt g) {
     ByReference b{g, g};
     ByValue c{g};  // error
 }
+void chosen_at_run_time() { f({gi > 0 ? 1 : 2}); }  // error

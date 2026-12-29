@@ -9347,20 +9347,8 @@ static void report_auto_reference(Typer* t, u32 decl) {
     if (!simple_declarator(s, decl, &op) || (op != Tok::Amp && op != Tok::AmpAmp)) return;
     const bool to_const = has_specifier(s, decl, Kw::const_);
     const bool to_volatile = has_specifier(s, decl, Kw::volatile_);
-    if (op == Tok::AmpAmp && !to_const && !to_volatile) {
-        // ("auto&& r = s.bits;": an "int&", which no bit-field is bound to.)
-        u32 init = s->p->decls.data[decl].init;
-        while (init != 0 && (s->p->nodes.data[init].kind == NodeKind::Paren ||
-                             (s->p->nodes.data[init].kind == NodeKind::ParenInit && s->p->nodes.data[init].first == s->p->nodes.data[init].last)))
-            init = s->p->nodes.data[init].first;
-        if (init == 0 || (s->p->nodes.data[init].kind != NodeKind::Member && s->p->nodes.data[init].kind != NodeKind::Name)) return;
-        const Expr field = type_expr(t, init, 0);
-        if (field.type == 0 || field.bit_width == 0 || field.category != kLvalue || is_unresolved(s, field.type) ||
-            (qt_quals(canonical(s, field.type)) & kQualConst))
-            return;
-        return sema_report(s, s->p->decls.data[decl].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
-    }
-    if (op != Tok::AmpAmp && to_const && !to_volatile) return;
+    if (op == Tok::Amp && to_const && !to_volatile) return;
+    const bool forwards = op == Tok::AmpAmp && !to_const && !to_volatile;  // (it binds everything but a bit-field that is not const)
     const Expr from = auto_source(t, decl, 0);
     if (from.type == 0 || from.is_list || from.address_set != 0 || is_unresolved(s, from.type)) return;
     const Type c = canonical_type(s, from.type);
@@ -9370,7 +9358,9 @@ static void report_auto_reference(Typer* t, u32 decl) {
     const u32 quals = value ? 0 : qt_quals(canonical(s, from.type));
     const bool taken = to_const || (quals & kQualConst) != 0;
     const bool only_const = taken && !to_volatile && (quals & kQualVolatile) == 0;
-    const bool wrong = op == Tok::AmpAmp ? from.category == kLvalue : (from.category != kLvalue || from.bit_width != 0) && !only_const;
+    const bool wrong = forwards            ? from.category == kLvalue && from.bit_width != 0 && (quals & kQualConst) == 0
+                       : op == Tok::AmpAmp ? from.category == kLvalue
+                                           : (from.category != kLvalue || from.bit_width != 0) && !only_const;
     if (wrong) sema_report(s, s->p->decls.data[decl].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
 }
 
@@ -17532,7 +17522,8 @@ static bool number_fits(const Type& from, u32 from_bits, const Type& to) {
         if (to.builtin == Builtin::Bool) return from.builtin == Builtin::Bool;
         return from_signed == to_signed ? to_bits >= from_bits : (!from_signed && to_signed && to_bits > from_bits);
     }
-    if (!from_int && !to_int) return to_bits >= from_bits;
+    // (A long double is as wide as a double, and yet narrows to it.)
+    if (!from_int && !to_int) return to_bits >= from_bits && (from.builtin != Builtin::LongDouble || to.builtin == Builtin::LongDouble);
     return false;  // (an integer to a float, or a float to an integer)
 }
 
@@ -17586,7 +17577,8 @@ static void report_narrowing(Sema* s, Typer* t, QualType type, u32 node) {
             leaf = true;
         }
     }
-    if (!made && !leaf && !never_constant(t, node, 0)) return;
+    // (Nor is a value known and yet no constant one: of a member of a const object, or of a const double, that is not constexpr.)
+    if (!made && !leaf && !never_constant(t, node, 0) && never_constant_node(s, node, t->env) == 0 && !reads_runtime_object(s, node, t->env)) return;
     sema_report_types(s, n.tok, DiagCode::NarrowingConversion, value.type, type);
 }
 
@@ -38137,7 +38129,8 @@ static void check_conditions(Sema* s, Typer* t, u32 node, u32 depth) {
             case NodeKind::If:
                 if (n.op == 1 && !t->in_template) {
                     const u32 condition = (n.reserved & 1) && n.first != 0 ? p->nodes.data[n.first].next : n.first;
-                    if (condition != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt && never_constant_node(s, condition, t->env) != 0) {
+                    if (condition != 0 && p->nodes.data[condition].kind != NodeKind::DeclStmt &&
+                        (never_constant_node(s, condition, t->env) != 0 || reads_runtime_object(s, condition, t->env))) {
                         sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
                     }
                 }

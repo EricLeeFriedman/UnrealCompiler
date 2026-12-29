@@ -1,0 +1,112 @@
+// Which constructor and which operator an expression takes, and whether one does, asked in "requires" and by using it.
+namespace std { using size_t = decltype(sizeof(0)); template <class E> struct initializer_list { const E* first; size_t count; const E* begin() const { return first; } size_t size() const { return count; } }; }
+
+// "static_cast<const C&>(x)" makes a C as "const C& c = x;" does.
+struct Made {
+    int k;
+    explicit Made(double) : k(1) {}
+    Made(int) : k(2) {}
+};
+int made(double d) { return static_cast<const Made&>(d).k + static_cast<Made&&>(d).k * 10 + static_cast<Made>(d).k * 100; }
+
+// The name of several functions as an operand and as an argument.
+struct Out {
+    Out& operator<<(Out& (*f)(Out&)) { return f(*this); }
+    Out& operator<<(int) { return *this; }
+};
+template <class O> O& endl(O& o) { return o; }
+int two(int) { return 1; }
+int two(char) { return 2; }
+struct None {};
+template <class T> constexpr int kWritten = requires(T& t) { t << endl; } + requires(T& t) { t << 1 << endl; } * 2 + requires(T& t) { t << two; } * 4;
+struct Takes { int k; Takes(int (*)(int)) : k(1) {} Takes(...) : k(2) {} };
+struct TakesNone { TakesNone(long, int) {} };
+template <class T> constexpr int kMade = requires { T(two); } + requires { T{&two}; } * 2 + requires { T(two, 1); } * 4;
+
+// "b ? x : y" of a class that converts to several numbers.
+struct Numbers { operator unsigned() const { return 1; } operator wchar_t() const { return 2; } };
+struct Pointer { operator void*() const { return nullptr; } operator long double() const { return 1; } };
+bool b;
+const int* p;
+template <class T, class U> constexpr bool kMeet = requires(T t, U u) { b ? t : u; };
+
+// A 0 for a pointer to member, and a bit-field for an int.
+struct Bits { unsigned long long w : 20; } bits = {5};
+struct Assigned {
+    int k;
+    Assigned& operator=(int None::*) { k = 1; return *this; }
+};
+struct Widths {
+    int k;
+    Widths& operator=(long&) { k = 1; return *this; }
+    Widths& operator=(int) { k = 2; return *this; }
+    Widths& operator=(float) { k = 3; return *this; }
+};
+template <class T> int assigned() {
+    T t{};
+    if constexpr (requires { t = 0; }) t = 0;
+    int first = t.k;
+    if constexpr (requires { t = bits.w; }) t = bits.w;
+    return first + t.k * 10;
+}
+
+// A template from a std::initializer_list beside a constructor from one of another type.
+struct Listed {
+    int k;
+    template <class U> Listed(std::initializer_list<U>) : k(sizeof(U)) {}
+    Listed(std::initializer_list<long long>) : k(1) {}
+    Listed(const char*) : k(2) {}
+};
+int listed(Listed x) { return x.k; }
+
+// A constructor template with "..." and an object, from braces.
+struct Any {
+    int k;
+    template <class U> Any(U, ...) : k(3) {}
+    Any(const char*) : k(4) {}
+};
+int any(Any x) { return x.k; }
+
+enum Small : bool { small };
+struct ToSmall { operator Small() const { return small; } };
+int second(bool) { return 1; }
+int second(const int&) { return 2; }
+struct FromBool { FromBool(bool) {} };
+template <class T, class U> concept InBraces = requires(U u) { T{u}; };
+
+// An object that converts to any type, in braces: the std::initializer_list comes first.
+struct ToAny {
+    operator double() const { return 1; }
+    template <class T> operator T() const { return T(); }
+};
+int braced(std::initializer_list<int>) { return 1; }
+int braced(bool) { return 2; }
+
+// Each function the better for one argument, both by one conversion function for the other: no valid call.
+struct Base {};
+struct Mid : Base {};
+struct ToMid { operator Mid*() const { return nullptr; } };
+struct FromInt { FromInt(int) {} };
+struct Crossed {
+    static int f(FromInt, Mid*) { return 1; }
+    static int f(long double, const Base*) { return 2; }
+};
+struct Straight {
+    static int f(FromInt, Base*) { return 1; }
+    static int f(long double, Mid*) { return 2; }
+};
+template <class T> int crossed(ToMid m) {
+    if constexpr (requires { T::f(1, m); }) return T::f(1, m);
+    else return 3;
+}
+
+int run() {
+    unsigned v = 1;
+    ToSmall s;
+    int sum = made(2.5) + kWritten<Out> * 1000 + kWritten<None> * 10000 + kMade<Takes> * 100000 + kMade<TakesNone> * 1000000;
+    sum = sum * 3 + kMeet<Numbers, int*> + kMeet<Numbers, int> * 2 + kMeet<Pointer, const int*> * 4 + kMeet<Numbers, decltype(nullptr)> * 8;
+    sum = sum * 7 + assigned<Assigned>() + assigned<Widths>() * 100;
+    sum = sum * 7 + Listed{v}.k + listed({v, v}) * 10 + Listed{bits.w}.k * 100 + listed({1LL}) * 1000 + Takes(two).k * 10000;
+    sum = sum * 7 + braced({ToAny{}}) + crossed<Crossed>({}) * 10 + crossed<Straight>({}) * 100;
+    return sum * 7 + any({1, s}) + any({1, 2}) * 10 + second(s) * 100 + InBraces<FromBool, unsigned char> * 1000 + InBraces<FromBool, bool> * 2000;
+}

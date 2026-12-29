@@ -22855,7 +22855,8 @@ Val cast_expr(Emit* e, u32 node) {
             if (e->why != nullptr) return Val{};
             const u32 site_before = e->object_site;
             e->object_site = kSiteStart | node;
-            construct_here(e, canonical(s, typed.type) & ~kQualMask, operand_node, true, made.text);
+            // (By no explicit constructor, but for "const S&{0}".)
+            construct_here(e, canonical(s, typed.type) & ~kQualMask, operand_node, s->p->nodes.data[operand_node].kind == NodeKind::InitList, made.text);
             e->object_site = site_before;
             push_temp(e, made.text, canonical(s, typed.type) & ~kQualMask);
             return made;

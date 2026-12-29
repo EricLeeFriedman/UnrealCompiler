@@ -2621,6 +2621,14 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
             continue;
         }
         foreign = true;
+        // (A reference to a function or an array, or one that does not take every value: whether it binds is told by overload resolution.)
+        const bool refers = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+        const TypeKind held = type_of(s, taken).kind;
+        if (refers &&
+            (tc.kind == TypeKind::RValueRef || (taken & kQualMask) != kQualConst || held == TypeKind::Function || held == TypeKind::Array)) {
+            templates = true;
+            continue;
+        }
         Answer fits = converts(s, source, taken & ~kQualMask, why);
         if (fits == Answer::Yes) taken_by_one = true;
         if (fits == Answer::Unknown) unknown = true;

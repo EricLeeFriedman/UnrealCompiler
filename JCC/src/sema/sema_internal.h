@@ -647,9 +647,11 @@ int noexcept_in(Sema* s, u32 fn, u32 inst);
 // Whether ending an object of type `type` certainly throws nothing and calls nothing that
 // could: not a class, or a class whose destructor is trivial. False where not told.
 bool ends_trivially(Sema* s, QualType type);
-// The bool that an object of class `type` converts to by its constexpr conversion function, where the
+// The number that any object of class `type` converts to by its constexpr conversion function, where the
 // object is a variable or parameter that is not a constant and the function reads nothing of it
 // ("if constexpr (v)" of a generic lambda's "auto v"; a program that reads it is ill-formed).
+bool any_object_as(Sema* s, QualType type, QualType to, Env env, Value* out);
+// Whether it is not 0.
 bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value);
 int ending_throws(Sema* s, QualType type);
 // Whether an object of type `type` is copied and moved by the plain copy (no constructor that
@@ -2001,8 +2003,9 @@ bool class_has_no_conversions(Sema* s, const Type& c);  // certainly no conversi
 bool class_conversion_several_integers(Sema* s, const Expr& object);
 // Whether the class of `object` has certainly no conversion function to the enumeration `to`.
 bool class_gives_no(Sema* s, const Expr& object, QualType to);
-// Whether no implicit conversion function of its class gives `object` as a number or an enumeration, and all of them are known.
-bool class_gives_no_number(Sema* s, const Expr& object);
+// Whether no implicit conversion function of its class gives `object` as what has a type in common with `other`, a number, an enumeration
+// or a pointer, for "c ? a : b", and all of them are known.
+bool class_shares_no_type(Sema* s, const Expr& object, const Type& other);
 // Whether the field `decl` is a "__declspec(property(...))".
 bool field_is_property(Sema* s, u32 decl);
 // Whether "T x = object;" of a class T is ambiguous: a constructor of T and a conversion function of the object's class make it, and

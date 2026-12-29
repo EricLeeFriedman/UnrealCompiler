@@ -42,19 +42,10 @@ struct OptOptions {
 };
 UC_ASSERT_PLAIN_DATA(OptOptions);
 
-struct OptStats {
-    u32 changes;
-    u32 calls_inlined;
-    u32 slots_promoted;
-    u32 functions_dropped, variables_dropped;
-    u32 insts_before, insts_after;  // of the functions that are left
-};
-UC_ASSERT_PLAIN_DATA(OptStats);
-
 // Reads a string of the letters above into `off`. False when one is not a pass.
 bool opt_passes(const char* letters, u32* off);
 
 // Rewrites the functions of `m`, which ir_verify has accepted and whose coroutines are lowered.
-void opt_module(Module* m, const OptOptions& options, Arena* scratch, OptStats* stats);
+void opt_module(Module* m, const OptOptions& options, Arena* scratch);
 
 }  // namespace uc::be

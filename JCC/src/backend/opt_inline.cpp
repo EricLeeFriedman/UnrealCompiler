@@ -561,7 +561,6 @@ bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality) {
         }
     }
     if (!n->sites.count) return false;
-    o->stats->calls_inlined += n->sites.count;
     View like = in;
     for (const Site& site : n->sites) like.noted |= m->functions.data[site.callee].debug_var_count != 0;
     body_init(out, o->scratch, like);

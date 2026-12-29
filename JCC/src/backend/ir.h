@@ -549,8 +549,6 @@ inline u64 type_size(Module* m, TypeId t) { return type_get(m, t).size; }
 inline u64 type_align(Module* m, TypeId t) { return u64{1} << type_get(m, t).align_log2; }
 // Bytes a store writes: without the padding after an odd-sized integer.
 u64 type_store_size(Module* m, TypeId t);
-inline bool type_is_int(const Module* m, TypeId t) { return m->types.data[t].kind == TY_INT; }
-inline bool type_is_fp(const Module* m, TypeId t) { return m->types.data[t].kind == TY_FLOAT || m->types.data[t].kind == TY_DOUBLE || m->types.data[t].kind == TY_HALF; }
 inline bool type_is_aggregate(const Module* m, TypeId t) { return m->types.data[t].kind == TY_STRUCT || m->types.data[t].kind == TY_ARRAY; }
 // The type of member `index` of a struct, or the element type of an array or vector.
 TypeId type_member(Module* m, TypeId t, u64 index);

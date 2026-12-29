@@ -3978,6 +3978,23 @@ bool keep_result(Eval* e, Value* v, u32 keep) {
         cells_cut(e->cells, keep);
         return true;
     }
+    if (keep == ~0u && (v->object & kValuePersist) != 0 && is_record_value(s, *v) && variable_block(s, v->object) &&
+        !opaque_variable_block(s, v->object)) {
+        // (An object by value is what it holds, not whose it is.)
+        const u32 length = slot_count(s, v->type, 0);
+        u64 have = 0;
+        const Value* slots = block_slots(e, v->object, &have);
+        if (length == 0 || slots == nullptr || v->bits + length > have) return false;
+        Temp temp = temp_begin(&s->scratch);
+        Value* copy = push_array<Value>(&s->scratch, length);  // (keeping it may move the cells it is in)
+        std::memcpy(copy, slots + v->bits, length * sizeof(Value));
+        const u32 at = persist_block(s, canonical(s, v->type) & ~kQualMask, copy, length);
+        temp_end(temp);
+        if (at == 0) return false;
+        v->object = at;
+        v->bits = 0;
+        return true;
+    }
     if (v->object == 0 || (v->object & kValuePersist)) return true;
     // (A temporary of the expression that is being read: as in all_deleted.)
     if (keep == ~0u && is_record_value(s, *v) && !ends_trivially(s, v->type) && !ends_in_constants(s, v->type, 0)) return not_constant(e);
@@ -4512,6 +4529,11 @@ static void to_contents(Sema* s, Value* v) {
         held.bits = 0;
     }
     if (held.object == 0 || !(held.object & kValuePersist)) return;
+    if (kind == TypeKind::Record && held.bits == 0 && !variable_block(s, held.object)) {
+        // (The variable's own: what it shares with its equals does not say whose the address of a part of it is.)
+        const u32 own = persist_variable_contents(s, head.object, variable_block_inst(s, block), (held.object & ~kValuePersist) - 1);
+        if (own != 0) held.object = own;
+    }
     v->object = held.object;
     v->bits = held.bits + slot;
 }
@@ -4519,7 +4541,7 @@ static void to_contents(Sema* s, Value* v) {
 // Pointer `v` to the first element of an array that is a member of an object of a class, named by the member at `node`, "t.a" and "t.in.a": where
 // that object is a constexpr variable, a pointer into a block of the variable's own with the same contents (persist_variable_block). Objects of
 // equal contents share the block a constant is kept in, which does not say whose address the pointer is.
-static void in_own_variable(Eval* e, u32 node, Value* v) {
+static void in_own_variable(Eval* e, u32 node, Value* v, u32 steps = 0) {
     Sema* s = e->s;
     const Parser* p = s->p;
     u32 root = node;
@@ -4538,6 +4560,15 @@ static void in_own_variable(Eval* e, u32 node, Value* v) {
     if (!resolve_name(&probe, p->nodes.data[root], &decl, &inst)) return;
     decl = value_decl(s, decl);
     if (!addressable_array_var(s, decl, inst) || !has_specifier(s, decl, Kw::constexpr_)) return;
+    const QualType type = decl_type(s, decl, inst);
+    const TypeKind kind = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).kind : TypeKind::None;
+    if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
+        // (A reference: into what it is bound to.)
+        probe.env = Env{inst, decl};
+        probe.frame = nullptr;
+        if (p->decls.data[decl].init != 0 && steps < 8) in_own_variable(&probe, p->decls.data[decl].init, v, steps + 1);
+        return;
+    }
     Value whole = {};
     Why why = Why::None;
     if (!decl_value_any(s, decl, inst, &whole, &why) || !is_record_value(s, whole) || whole.object != v->object || whole.bits != 0) return;
@@ -5658,6 +5689,9 @@ static bool eval_referent(Eval* e, u32 node, Value* out, u32 depth) {
     const u32 addressed = node != 0 ? not_read(e, node) : e->addressed;
     const bool known = eval(e, node, out, depth);
     e->addressed = addressed;
+    // (What a reference is bound to is that variable, not what it shares with its equals.)
+    if (known && !for_image && node != 0 && (out->object & kValuePersist) != 0 && is_record_value(e->s, *out) && !variable_block(e->s, out->object))
+        in_own_variable(e, node, out);
     // (A constant's object is the variable's: a copy of it is what eval gives.)
     if (!for_image || (known && (!is_record_value(e->s, *out) || !(out->object & kValuePersist) || variable_block(e->s, out->object)))) return known;
     if (n.kind == NodeKind::Call) return known;  // (nothing more is to be had by calling it again)
@@ -10709,6 +10743,8 @@ static bool local_object_in(Eval* e, QualType type, u32 init, u32 site, Value* o
             // (An array, an address, a literal or 0: as given in parentheses.)
             const Expr typed_one = constructor_arg(e, init, v, depth);
             if (typed_one.type == 0) return fail(e, Why::Call);
+            // (An object: whose it is, for a pointer into it that the constructor keeps, "constexpr View v = table;".)
+            if ((v.object & kValuePersist) != 0 && is_record_value(s, v) && !variable_block(s, v.object)) in_own_variable(e, init, &v);
             Value place = {};
             place_number(e, init, v, &place, depth);
             e->made_from_places = place.width != 0 ? &place : nullptr;
@@ -14581,6 +14617,10 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     e->arg_converted = nullptr;
     e->returned_place = nullptr;
     if (!ran && !wants_variable) return false;
+    // (A pointer into what a constexpr variable holds, "return text;": into that variable's own, not into what equal constants share.)
+    if (ran && named_object != 0 && returned == TypeKind::Pointer && (out->object & kValuePersist) != 0 && out->object == this_value.object &&
+        !is_record_value(s, *out) && !is_closure_value(s, *out) && !variable_block(s, out->object))
+        in_own_variable(e, named_object, out);
     // (Or a pointer to one of its members, "return text;", or a reference to one, where an address is wanted.)
     const bool into_it = ran && for_image && named_object != 0 && out->object != 0 && out->object == this_value.object && (out->object & kValuePersist) != 0 && !variable_block(s, out->object);
     if (wants_variable || (named_object != 0 && !is_unresolved(s, ft.a) && ((is_record_value(s, *out) && returned == TypeKind::Pointer) || (into_it && (returned == TypeKind::Pointer || returned == TypeKind::LValueRef))))) {

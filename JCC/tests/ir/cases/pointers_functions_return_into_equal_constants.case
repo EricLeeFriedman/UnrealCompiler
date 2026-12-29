@@ -1,0 +1,38 @@
+// Constants of equal contents share what holds them while compiling. A pointer that a function returns, or that a view of one keeps, says whose
+// it is all the same.
+struct S {
+    int a[3];
+    int n;
+    constexpr const int* begin() const { return a; }
+};
+constexpr S t = {{1, 2, 3}, 3};
+constexpr S u = {{1, 2, 3}, 3};
+struct View {
+    const int* b;
+    const int* e;
+    constexpr View(const S& s) : b(s.a), e(s.a + s.n) {}
+    constexpr bool operator==(const View& o) const { return b == o.b; }
+};
+constexpr const int* of_reference(const S& s) { return s.a; }
+constexpr const int* of_pointer(const S* s) { return s->a + 1; }
+constexpr const S& pick(bool first) { return first ? t : u; }
+constexpr bool same(View a, View b) { return a.b == b.b; }
+constexpr const S& other = u;
+constexpr View v = t, w = u;
+constexpr S copy = u;
+template <const int* P> const void* place() {
+    static int here;
+    return &here;
+}
+
+int run() {
+    static_assert(t.begin() != u.begin() && t.begin() == t.a);
+    static_assert(of_reference(t) != of_reference(u) && of_reference(t) == t.a && of_reference(other) == u.a);
+    static_assert(of_pointer(&t) != of_pointer(&u) && of_pointer(&u) == u.a + 1);
+    static_assert(pick(true).a != pick(false).a && pick(true).a == t.a);
+    static_assert(!(v == w) && View(t) == v && v.b == t.a && w.e == u.a + 3);
+    static_assert(!same(t, u) && same(t, t) && copy.a != u.a && copy.begin() != u.begin());
+    if (place<of_reference(t)>() == place<of_reference(u)>() || place<t.begin()>() != place<v.b>()) return 1;
+    if (place<w.b>() != place<u.begin()>() || place<of_pointer(&t)>() == place<of_pointer(&u)>()) return 2;
+    return *of_pointer(&u) + w.e[-1];
+}

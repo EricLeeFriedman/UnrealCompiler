@@ -75,6 +75,7 @@ namespace uc {
 // How deep an object's bases and members are followed when it is copied, destroyed, made or
 // judged: an Eigen expression holds expressions by value, each with its chain of bases.
 enum : u32 { kMaxObjectNesting = 64 };
+enum : u32 { kMaxVbases = 128 };  // the virtual bases of one class that are followed
 
 // The special members a class declares itself, by kSpecial kind: the declaration (the last
 // one of a kind), and whether it is "= default" or "= delete". `any_constructor` for any
@@ -1947,11 +1948,11 @@ bool collect_vbases(Sema* s, const RecordLayout* layout, const RecordLayout** ou
         const BaseSpec b = bases[i];
         const RecordLayout* inner = layout_of_base(s, BasePlace{b.decl, b.inst});
         if (inner == nullptr) return false;
-        const RecordLayout* own[16] = {};
+        const RecordLayout* own[kMaxVbases] = {};
         u32 own_count = 0;
-        if (inner->vbase_count != 0 && !collect_vbases(s, inner, own, &own_count, 16, depth + 1)) return false;
+        if (inner->vbase_count != 0 && !collect_vbases(s, inner, own, &own_count, kMaxVbases, depth + 1)) return false;
         if (b.is_virtual) {
-            if (own_count == 16) return false;
+            if (own_count == kMaxVbases) return false;
             own[own_count++] = inner;
         }
         for (u32 k = 0; k < own_count; ++k) {
@@ -1970,20 +1971,20 @@ bool collect_vbases(Sema* s, const RecordLayout* layout, const RecordLayout** ou
 // then the rest in vbases() order. False if that cannot be told.
 bool vbtable_index(Sema* s, const RecordLayout* layout, const RecordLayout* vbase, u32* index, u32 depth) {
     if (depth > kClassDepth) return false;
-    const RecordLayout* order[32] = {};
+    const RecordLayout* order[kMaxVbases] = {};
     u32 count = 0;
     if (layout->shared_vbptr_base.decl != 0) {
         Why why = Why::None;
         const RecordLayout* shared = layout_of(s, layout->shared_vbptr_base.decl, layout->shared_vbptr_base.inst, &why);
-        if (shared == nullptr || !collect_vbases(s, shared, order, &count, 32, 0)) return false;
+        if (shared == nullptr || !collect_vbases(s, shared, order, &count, kMaxVbases, 0)) return false;
         // (The shared base's own numbering, which this class keeps: worked out the same way.)
         for (u32 i = 0; i < count; ++i) {
             if (order[i] == vbase) return vbtable_index(s, shared, vbase, index, depth + 1);
         }
     }
-    const RecordLayout* all[32] = {};
+    const RecordLayout* all[kMaxVbases] = {};
     u32 all_count = 0;
-    if (!collect_vbases(s, layout, all, &all_count, 32, 0)) return false;
+    if (!collect_vbases(s, layout, all, &all_count, kMaxVbases, 0)) return false;
     u32 next = 1 + count;
     for (u32 i = 0; i < all_count; ++i) {
         bool before = false;
@@ -2846,10 +2847,10 @@ Str virtual_member_moved(Emit* e, Val v, Scalar held, QualType from_class, QualT
     Why why = Why::None;
     const RecordLayout* from = layout_of(s, fc.a, fc.d, &why);
     const RecordLayout* to = layout_of(s, tc.a, tc.d, &why);
-    const RecordLayout* bases[32] = {};
+    const RecordLayout* bases[kMaxVbases] = {};
     u32 count = 0;
     u32 start = 0;
-    if (from == nullptr || to == nullptr || !collect_vbases(s, from, bases, &count, 32, 0) || !vbptr_maker_place(s, from_class, &start)) {
+    if (from == nullptr || to == nullptr || !collect_vbases(s, from, bases, &count, kMaxVbases, 0) || !vbptr_maker_place(s, from_class, &start)) {
         fail(e, "a pointer to a member of a class whose layout is not known");
         return v.text;
     }
@@ -3992,7 +3993,7 @@ static bool collect_vbptrs(Sema* s, const RecordLayout* layout, u64 at, Entity n
         bool have = false;
         for (u32 i = 0; i < *count && !have; ++i) have = out[i].offset == place;
         if (!have) {
-            if (*count == 32) return false;
+            if (*count == kMaxVbases) return false;
             // (Shared with a base: named as that base's is, by the first base on the way.)
             Entity name = named.decl != 0 ? named : layout->shared_vbptr_base.decl != 0 ? layout->shared_vbptr_base : self;
             out[(*count)++] = VbptrAt{place, layout, name};
@@ -4092,7 +4093,7 @@ void store_vbptrs(Emit* e, Str to, const RecordLayout* layout) {
     Sema* s = e->s;
     Module* m = e->m;
     if (e->why != nullptr) return;
-    VbptrAt vbptrs[32] = {};
+    VbptrAt vbptrs[kMaxVbases] = {};
     u32 count = 0;
     if (!object_vbptrs(s, layout, vbptrs, &count)) {
         fail(e, "an object with more virtual bases than are followed");
@@ -4120,9 +4121,9 @@ void store_vbptrs(Emit* e, Str to, const RecordLayout* layout) {
         Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
         // Its entries: the vbptr's place in its part, back; then each of the part's virtual
         // bases, in the part's own order, from the vbptr.
-        const RecordLayout* order[32] = {};
+        const RecordLayout* order[kMaxVbases] = {};
         u32 vbases = 0;
-        if (!collect_vbases(s, at.owner, order, &vbases, 32, 0)) {
+        if (!collect_vbases(s, at.owner, order, &vbases, kMaxVbases, 0)) {
             fail(e, "an object with more virtual bases than are followed");
             return;
         }
@@ -4229,7 +4230,7 @@ bool closures_in_args(Emit* e, QualType type, u32 depth);
 bool size_with_closures(Emit* e, QualType type, u64* size, u32* align);
 const LambdaInfo* closure_with_objects(const Module* m, Sema* s, QualType type);
 
-bool member_null_offsets(Sema* s, QualType type, u64 offset, u64* out, u32* count, u32 cap, u32 depth);
+bool member_null_offsets(Sema* s, QualType type, u64 offset, u64* out, u32* count, u32 cap, u32 depth, bool part = false);
 
 // Where the pointers to data members whose null is -1 are in an object of `type` at `offset`: *count places, on the scratch
 // arena. False where they are not known, as of a class whose base is a lambda's.
@@ -5047,10 +5048,10 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
     // (Where a destructor in it may throw, what is not yet ended is still destroyed.)
     const bool may_throw = ending_throws(s, type) == 1;
     const u32 whole = e->temp_count;
-    const RecordLayout* order[32];  // plain-data-ok: filled to vbases by collect_vbases, for a class with virtual bases only
-    u32 vbase_listed[32];           // plain-data-ok: where each is among the temporaries, filled where it is read
+    const RecordLayout* order[kMaxVbases];  // plain-data-ok: filled to vbases by collect_vbases, for a class with virtual bases only
+    u32 vbase_listed[kMaxVbases];           // plain-data-ok: where each is among the temporaries, filled where it is read
     u32 vbases = 0;
-    if (!part && layout.vbase_count != 0 && !collect_vbases(s, &layout, order, &vbases, 32, 0)) {
+    if (!part && layout.vbase_count != 0 && !collect_vbases(s, &layout, order, &vbases, kMaxVbases, 0)) {
         fail(e, "an object with more virtual bases than are followed");
         return;
     }
@@ -7605,7 +7606,7 @@ bool zero_object(Sema* s, QualType type, u32 depth) { return zero_object_but(s, 
 // as value-initialization makes it: each pointer to a data member, whose null is -1 (MSVC's, a
 // four-byte offset), and not 0. Its offsets go to `out` (at most `cap`, counted in `count`).
 // False if the type has one of another size, or more than `cap`.
-bool member_null_offsets(Sema* s, QualType type, u64 offset, u64* out, u32* count, u32 cap, u32 depth) {
+bool member_null_offsets(Sema* s, QualType type, u64 offset, u64* out, u32* count, u32 cap, u32 depth, bool part) {
     const Parser* p = s->p;
     if (depth > kMaxObjectNesting) return false;
     QualType q = canonical(s, type) & ~kQualMask;
@@ -7642,8 +7643,10 @@ bool member_null_offsets(Sema* s, QualType type, u64 offset, u64* out, u32* coun
     if (layout == nullptr) return false;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
+        // (The virtual bases of a base are the complete object's, listed with its own.)
+        if (part && base.is_virtual) continue;
         const RecordLayout* bl = layout_of_base(s, base);
-        if (bl == nullptr || !member_null_offsets(s, layout_type(s, bl), offset + base.offset, out, count, cap, depth + 1)) return false;
+        if (bl == nullptr || !member_null_offsets(s, layout_type(s, bl), offset + base.offset, out, count, cap, depth + 1, true)) return false;
     }
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
@@ -21254,7 +21257,7 @@ void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualTyp
 // Zeros for a base subobject of a class with virtual bases, "B()" in a mem-initializer: its own part alone, since its virtual bases
 // are the whole object's, and around the vbptrs, which the whole object's constructor has stored ([dcl.init]/8, as clang has it).
 static void zero_own_part(Emit* e, QualType type, Str to, const RecordLayout* layout) {
-    VbptrAt vbptrs[32] = {};
+    VbptrAt vbptrs[kMaxVbases] = {};
     u32 count = 0;
     if (!collect_vbptrs(e->s, layout, 0, Entity{}, vbptrs, &count, 0)) {
         fail(e, "a base with virtual bases of this kind made of zeros");
@@ -31550,9 +31553,9 @@ void member_initializers(Emit* e, u32 fn) {
     if (layout->vbase_count != 0) {
         // The virtual bases, if the constructor makes the whole object (an abstract class's
         // never does): the vbptrs, then each base from its initializer here if one is written.
-        const RecordLayout* order[32] = {};
+        const RecordLayout* order[kMaxVbases] = {};
         u32 vbases = 0;
-        if (!collect_vbases(s, layout, order, &vbases, 32, 0)) return fail(e, "an object with more virtual bases than are followed"), void();
+        if (!collect_vbases(s, layout, order, &vbases, kMaxVbases, 0)) return fail(e, "an object with more virtual bases than are followed"), void();
         bool abstract = class_abstract(s, layout);
         u32 rest = 0;
         if (!abstract) {
@@ -40598,9 +40601,9 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
         // The whole object's: its vbptrs, and its virtual bases, made as the constructor's kind
         // makes them, a copy's from where the other object's vbtable says they are.
         const RecordLayout whole = *layout;
-        const RecordLayout* order[32] = {};
+        const RecordLayout* order[kMaxVbases] = {};
         u32 vbases = 0;
-        if (!collect_vbases(s, &whole, order, &vbases, 32, 0)) fail(e, "an object with more virtual bases than are followed");
+        if (!collect_vbases(s, &whole, order, &vbases, kMaxVbases, 0)) fail(e, "an object with more virtual bases than are followed");
         put(e->out, str_lit("  %whole = icmp ne i32 %is_most_derived, 0\n  br i1 %whole, label %L1, label %L2\nL1:\n"));
         e->labels = 3;
         store_vbptrs(e, str_lit("%this"), &whole);

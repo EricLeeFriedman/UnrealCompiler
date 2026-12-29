@@ -1,0 +1,55 @@
+// Value-initialization of a class with a virtual base that holds pointers to data members, null as -1 where the complete
+// object has them, and an object with more than 32 virtual bases.
+struct W { int W::*p; int k; };
+struct B : virtual W { int B::*q; int m; };
+struct C : B { int c; };
+struct V0 { int x0 = 0; int f0() { return x0; } };
+struct V1 { int x1 = 1; int f1() { return x1; } };
+struct V2 { int x2 = 2; int f2() { return x2; } };
+struct V3 { int x3 = 3; int f3() { return x3; } };
+struct V4 { int x4 = 4; int f4() { return x4; } };
+struct V5 { int x5 = 5; int f5() { return x5; } };
+struct V6 { int x6 = 6; int f6() { return x6; } };
+struct V7 { int x7 = 7; int f7() { return x7; } };
+struct V8 { int x8 = 8; int f8() { return x8; } };
+struct V9 { int x9 = 9; int f9() { return x9; } };
+struct V10 { int x10 = 10; int f10() { return x10; } };
+struct V11 { int x11 = 11; int f11() { return x11; } };
+struct V12 { int x12 = 12; int f12() { return x12; } };
+struct V13 { int x13 = 13; int f13() { return x13; } };
+struct V14 { int x14 = 14; int f14() { return x14; } };
+struct V15 { int x15 = 15; int f15() { return x15; } };
+struct V16 { int x16 = 16; int f16() { return x16; } };
+struct V17 { int x17 = 17; int f17() { return x17; } };
+struct V18 { int x18 = 18; int f18() { return x18; } };
+struct V19 { int x19 = 19; int f19() { return x19; } };
+struct V20 { int x20 = 20; int f20() { return x20; } };
+struct V21 { int x21 = 21; int f21() { return x21; } };
+struct V22 { int x22 = 22; int f22() { return x22; } };
+struct V23 { int x23 = 23; int f23() { return x23; } };
+struct V24 { int x24 = 24; int f24() { return x24; } };
+struct V25 { int x25 = 25; int f25() { return x25; } };
+struct V26 { int x26 = 26; int f26() { return x26; } };
+struct V27 { int x27 = 27; int f27() { return x27; } };
+struct V28 { int x28 = 28; int f28() { return x28; } };
+struct V29 { int x29 = 29; int f29() { return x29; } };
+struct V30 { int x30 = 30; int f30() { return x30; } };
+struct V31 { int x31 = 31; int f31() { return x31; } };
+struct V32 { int x32 = 32; int f32() { return x32; } };
+struct V33 { int x33 = 33; int f33() { return x33; } };
+struct V34 { int x34 = 34; int f34() { return x34; } };
+struct V35 { int x35 = 35; int f35() { return x35; } };
+struct V36 { int x36 = 36; int f36() { return x36; } };
+struct V37 { int x37 = 37; int f37() { return x37; } };
+struct V38 { int x38 = 38; int f38() { return x38; } };
+struct V39 { int x39 = 39; int f39() { return x39; } };
+struct All : virtual V0, virtual V1, virtual V2, virtual V3, virtual V4, virtual V5, virtual V6, virtual V7, virtual V8, virtual V9, virtual V10, virtual V11, virtual V12, virtual V13, virtual V14, virtual V15, virtual V16, virtual V17, virtual V18, virtual V19, virtual V20, virtual V21, virtual V22, virtual V23, virtual V24, virtual V25, virtual V26, virtual V27, virtual V28, virtual V29, virtual V30, virtual V31, virtual V32, virtual V33, virtual V34, virtual V35, virtual V36, virtual V37, virtual V38, virtual V39 { int y = 100; };
+struct D : All { D() {} };
+int run() {
+    C x = C();
+    B b = B();
+    D d;
+    D e = d;
+    V7& a = d;
+    return !x.p + 2 * !x.q + 4 * !b.p + 8 * !b.q + 16 * (x.k + x.m + x.c + b.k + b.m == 0) + 100 * a.f7() + 1000 * e.f39();
+}

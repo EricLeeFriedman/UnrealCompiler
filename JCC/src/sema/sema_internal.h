@@ -81,6 +81,8 @@ u32 tag_definition(Sema* s, u32 decl);
 // The definition of enumeration `decl` as instance `inst` of the class template it is a member of has it: one the
 // program writes for that instance alone ("template <> enum class A<char>::E : int { a };"), else the general one.
 u32 enum_definition_in(Sema* s, u32 decl, u32 inst);
+// The alignment an attribute before an enumeration's name asks, "enum __declspec(align(16)) E", or 0.
+u32 sema_enum_align(Sema* s, u32 decl, u32 inst);
 u32 enumerator_for_instance(Sema* s, u32 found, u32 inst);
 QualType instance_enum_type(Sema* s, u32 decl, u32 inst);
 QualType enum_number_type(Sema* s, u32 decl, u32 inst);

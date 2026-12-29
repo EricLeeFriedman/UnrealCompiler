@@ -1095,6 +1095,7 @@ struct Sema {
     HashMap<u64, u32> static_templates;  // the first declaration of a namespace's function or variable template
                                          //   to 1 if one of its name there is declared static, else 2
                                          //   (sema_static_template)
+    u32 ending_ignored;  // a new-expression is being asked whether it may throw: what destroys the object is no part of it
     HashMap<u64, QualType> closure_results;  // a Lambda node | instance << 32 to what calling it returns;
                                              //   0 while that is worked out or if it is not known
     // The functions whose "auto" return type is being worked out, innermost last: deduction makes

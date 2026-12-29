@@ -10936,6 +10936,8 @@ u64 pointee_size(Emit* e, QualType pointer) {
 // pointer + index, the index counted in objects. `negate` for pointer - index.
 Str pointer_add(Emit* e, Val pointer, Val index, bool negate) {
     u64 size = pointee_size(e, pointer.type);
+    // (GNU C counts a void* in bytes.)
+    if (size == 0 && e->s->p->lang_c && canonical_type(e->s, pointer.type).kind == TypeKind::Pointer && (canonical(e->s, canonical_type(e->s, pointer.type).a) & ~kQualMask) == type_builtin(e->s, Builtin::Void)) size = 1;
     Str variable = {};
     if (size == 0 && canonical_type(e->s, pointer.type).kind == TypeKind::Pointer) {
         // (A pointer to a variable-length array, "int (*data)[width]": its size computed here.)
@@ -15693,6 +15695,146 @@ static Val address_argument(Emit* e, u32 node) {
     return convert(e, v, type_pointer(e->s, type_builtin(e->s, Builtin::Void)), false);
 }
 
+// The bytes from where `node` points to the end of the array it points into, where that is written: an array variable, "a + 4" of
+// one, "&a[4]" of one, or "&x" of a variable. clang folds "__builtin_object_size" of these before any optimization.
+static bool written_object_size(Emit* e, u32 node, u64* size) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u64 offset = 0;
+    u32 index = 0;
+    bool address = false;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    if (node == 0) return false;
+    Node n = p->nodes.data[node];
+    if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp && n.first != 0) {
+        address = true;
+        node = n.first;
+        n = p->nodes.data[node];
+        if (n.kind == NodeKind::Subscript && n.first != 0) {
+            index = p->nodes.data[n.first].next;
+            node = n.first;
+            n = p->nodes.data[node];
+        }
+    } else if (n.kind == NodeKind::Binary && static_cast<Tok>(n.op) == Tok::Plus && n.first != 0) {
+        index = p->nodes.data[n.first].next;
+        node = n.first;
+        n = p->nodes.data[node];
+    }
+    if (n.kind != NodeKind::Name || n.ref == 0 || n.ref >= p->decls.count || p->decls.data[n.ref].kind != DeclKind::Var) return false;
+    const QualType type = decl_type(s, n.ref, e->typer.body_inst);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type t = canonical_type(s, type);
+    const bool array = t.kind == TypeKind::Array;
+    if (t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef || (!array && !address)) return false;
+    u64 whole = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, type, &whole, &align, &why) || whole == 0) return false;
+    if (index != 0) {
+        u64 each = 0;
+        Value at = {};
+        if (!array || !sema_size_align(s, t.a, &each, &align, &why) || !scalar_node(s, index, e->typer.env, &at, &why) || at.object != 0 || at.bits > whole) return false;
+        offset = at.bits * each;
+    }
+    *size = offset < whole ? whole - offset : 0;
+    return true;
+}
+
+// The same of "__builtin_object_size(p, kind)" written as an argument.
+static bool size_of_object_call(Emit* e, u32 node, u64* size) {
+    const Parser* p = e->s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.kind != NodeKind::Call || n.first == 0 || p->nodes.data[n.first].next == 0) return false;
+    const Node& callee = p->nodes.data[n.first];
+    if (callee.kind != NodeKind::Name || !str_eq(ident_text(e->s, tok_at(e->s, callee.tok).ident), str_lit("__builtin_object_size"))) return false;
+    return written_object_size(e, callee.next, size);
+}
+
+// The fortified functions of the C library, which "__builtin___x_chk" calls as "__x_chk": 'p' a pointer, 'z' a size_t, 'i' an int,
+// '.' what follows is variadic.
+struct Fortified {
+    const char* name;
+    const char* result;
+    const char* parameters;
+};
+static const Fortified kFortified[] = {
+    {"__memcpy_chk", "ptr", "ppzz"},     {"__memmove_chk", "ptr", "ppzz"},   {"__memset_chk", "ptr", "pizz"},    {"__mempcpy_chk", "ptr", "ppzz"},
+    {"__strcpy_chk", "ptr", "ppz"},      {"__stpcpy_chk", "ptr", "ppz"},     {"__strcat_chk", "ptr", "ppz"},     {"__strncpy_chk", "ptr", "ppzz"},
+    {"__stpncpy_chk", "ptr", "ppzz"},    {"__strncat_chk", "ptr", "ppzz"},   {"__sprintf_chk", "i32", "pizp."},  {"__vsprintf_chk", "i32", "pizpp"},
+    {"__snprintf_chk", "i32", "pzizp."}, {"__vsnprintf_chk", "i32", "pzizpp"},
+    // (And the library's own, which "__builtin_x" calls where LLVM has nothing for it.)
+    {"mempcpy", "ptr", "ppz"}, {"stpcpy", "ptr", "pp"},  {"strchr", "ptr", "pi"},  {"strrchr", "ptr", "pi"},
+    {"index", "ptr", "pi"},    {"rindex", "ptr", "pi"},  {"bcopy", "void", "ppz"},
+};
+
+// "__builtin___strcpy_chk(d, s, object_size)" and its kind: the library's checked function. A copy or a fill of a constant number of
+// bytes that fits the object is LLVM's own, as clang makes it.
+static Val fortified_call(Emit* e, const Fortified& f, const u32* args, u32 argc) {
+    Sema* s = e->s;
+    const u32 fixed = static_cast<u32>(std::strlen(f.parameters));
+    const bool variadic = f.parameters[fixed - 1] == '.';
+    const u32 named = variadic ? fixed - 1 : fixed;
+    if (argc < named || (!variadic && argc != named) || argc > kMaxCallArgs) return fail(e, "a checked library function with other arguments");
+    Str texts[kMaxCallArgs] = {};
+    const char* types[kMaxCallArgs] = {};
+    for (u32 k = argc; k-- > 0;) {  // (last to first, as a call's arguments are)
+        const char kind = k < named ? f.parameters[k] : '.';
+        Val a = kind == 'p' ? address_argument(e, args[k]) : rvalue(e, args[k]);
+        if (e->why != nullptr) return Val{};
+        Scalar to = a.scalar;
+        if (kind == 'z') to = Scalar{kInt, 64, false};
+        else if (kind == 'i') to = Scalar{kInt, 32, true};
+        else if (kind == '.' && to.kind == kFloat && to.bits < 64) to = Scalar{kFloat, 64, false};
+        else if ((kind == '.' && (to.kind == kInt || to.kind == kBool) && to.bits < 32)) to = Scalar{kInt, 32, true};
+        texts[k] = kind == 'p' ? a.text : to_scalar(e, a, to, false);
+        if (e->why != nullptr) return Val{};
+        types[k] = kind == 'p' || to.kind == kPointer ? "ptr" : mem_type(to);
+    }
+    Val v = {};
+    v.scalar = f.result[0] == 'p' ? Scalar{kPointer, 64, false} : f.result[0] == 'v' ? Scalar{kVoid} : Scalar{kInt, 32, true};
+    ensure_block(e);
+    const bool copy = str_eq(str_from_cstr(f.name), str_lit("__memcpy_chk")), move = str_eq(str_from_cstr(f.name), str_lit("__memmove_chk")),
+               fill = str_eq(str_from_cstr(f.name), str_lit("__memset_chk"));
+    Value count = {}, room = {};
+    Why why = Why::None;
+    u64 written = 0;
+    if ((copy || move || fill) && scalar_node(s, args[2], e->typer.env, &count, &why) &&
+        ((scalar_node(s, args[3], e->typer.env, &room, &why) && count.bits <= room.bits) ||
+         (size_of_object_call(e, args[3], &written) && count.bits <= written))) {
+        if (copy) {
+            e->m->uses_memcpy = true;
+            putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr %.*s, ptr %.*s, i64 %.*s, i1 false)\n", S(texts[0]), S(texts[1]), S(texts[2]));
+        } else if (move) {
+            use_intrinsic(e, "void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)");
+            putf(e->out, "  call void @llvm.memmove.p0.p0.i64(ptr %.*s, ptr %.*s, i64 %.*s, i1 false)\n", S(texts[0]), S(texts[1]), S(texts[2]));
+        } else {
+            Str byte = temp_name(e);
+            putf(e->out, "  %.*s = trunc i32 %.*s to i8\n", S(byte), S(texts[1]));
+            use_intrinsic(e, "void @llvm.memset.p0.i64(ptr, i8, i64, i1)");
+            putf(e->out, "  call void @llvm.memset.p0.i64(ptr %.*s, i8 %.*s, i64 %.*s, i1 false)\n", S(texts[0]), S(byte), S(texts[2]));
+        }
+        v.text = texts[0];
+        return v;
+    }
+    char taken[64] = {};
+    int at = 0;
+    for (u32 k = 0; k < named; ++k) at += std::snprintf(taken + at, sizeof taken - at, "%s%s", k != 0 ? ", " : "", f.parameters[k] == 'p' ? "ptr" : f.parameters[k] == 'i' ? "i32" : "i64");
+    char declaration[128] = {};
+    std::snprintf(declaration, sizeof declaration, "%s @%s(%s%s)", f.result, f.name, taken, variadic ? ", ..." : "");
+    use_intrinsic(e, declaration);
+    if (f.result[0] != 'v') v.text = temp_name(e);
+    if (f.result[0] == 'v') {
+        putf(e->out, "  call void @%s(", f.name);
+    } else if (variadic) {
+        putf(e->out, "  %.*s = call %s (%s, ...) @%s(", S(v.text), f.result, taken, f.name);
+    } else {
+        putf(e->out, "  %.*s = call %s @%s(", S(v.text), f.result, f.name);
+    }
+    for (u32 k = 0; k < argc; ++k) putf(e->out, "%s%s %.*s", k != 0 ? ", " : "", types[k], S(texts[k]));
+    put(e->out, str_lit(")\n"));
+    return v;
+}
+
 // "__builtin_FILE()" and its kind: a string of the module's, `text` with its zero.
 Str place_text(Emit* e, Str text) {
     u64 start = arena_pos(e->scratch);
@@ -16051,15 +16193,26 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             Value kind = {};
             Why why = Why::None;
             if (!scalar_node(s, args[1], e->typer.env, &kind, &why)) return fail(e, "__builtin_object_size of a kind that is not a constant");
-            v.text = (kind.bits & 2) != 0 ? str_lit("0") : str_lit("-1");
+            u64 size = 0;
+            if (written_object_size(e, args[0], &size)) {
+                char* digits = static_cast<char*>(arena_push(e->scratch, 24, 1));
+                v.text = Str{digits, static_cast<u64>(std::snprintf(digits, 24, "%llu", static_cast<unsigned long long>(size)))};
+                return v;
+            }
+            Val pointer = address_argument(e, args[0]);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            use_intrinsic(e, "i64 @llvm.objectsize.i64.p0(ptr, i1, i1, i1)");
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = call i64 @llvm.objectsize.i64.p0(ptr %.*s, i1 %s, i1 true, i1 false)\n", S(v.text), S(pointer.text), (kind.bits & 2) != 0 ? "true" : "false");
             return v;
         }
-        // The fortified copies, "__builtin___memcpy_chk(d, s, n, object_size)": the copy, as the object's size is not
-        // known here to check against.
-        bool checked = str_eq(rest, str_lit("__memcpy_chk")) || str_eq(rest, str_lit("__memmove_chk"));
+        for (const Fortified& f : kFortified) {
+            if (rest.len > 0 && str_eq(rest, str_from_cstr(f.name))) return fortified_call(e, f, args, argc);
+        }
         // memcpy and memmove: LLVM's own, giving the destination.
-        bool memcpy = str_eq(rest, str_lit("memcpy")) || str_eq(rest, str_lit("__memcpy_chk"));
-        if ((memcpy || str_eq(rest, str_lit("memmove")) || checked) && argc == (checked ? 4u : 3u)) {
+        bool memcpy = str_eq(rest, str_lit("memcpy"));
+        if ((memcpy || str_eq(rest, str_lit("memmove"))) && argc == 3) {
             Val to = address_argument(e, args[0]);
             Val from = address_argument(e, args[1]);
             Val count = rvalue(e, args[2]);

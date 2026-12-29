@@ -1524,7 +1524,7 @@ Expr char_type(Sema* s, u32 tok) {
     const PpToken& t = tok_at(s, tok);
     switch (t.kind) {
         case Tok::WideCharConstant: return prvalue(type_builtin(s, Builtin::WChar));
-        case Tok::Utf8CharConstant: return prvalue(type_builtin(s, Builtin::Char8));
+        case Tok::Utf8CharConstant: return prvalue(type_builtin(s, s->p->before_cxx20 ? Builtin::Char : Builtin::Char8));
         case Tok::Utf16CharConstant: return prvalue(type_builtin(s, Builtin::Char16));
         case Tok::Utf32CharConstant: return prvalue(type_builtin(s, Builtin::Char32));
         default: break;
@@ -1665,7 +1665,7 @@ Expr string_type(Sema* s, const Node& n, u32* suffixed = nullptr) {
         switch (tok.kind) {
             case Tok::StringLiteral: break;
             case Tok::WideStringLiteral: element = Builtin::WChar; break;
-            case Tok::Utf8StringLiteral: element = Builtin::Char8; break;
+            case Tok::Utf8StringLiteral: element = s->p->before_cxx20 ? Builtin::Char : Builtin::Char8; break;
             case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
             case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
             default: return unknown();  // __FUNCTION__ and its kind
@@ -1969,7 +1969,7 @@ static Expr joined_name_type(Typer* t, const Node& n) {
     for (u32 at = n.tok; at < n.extra; ++at) {
         switch (tok_at(s, at).kind) {
             case Tok::WideStringLiteral: element = Builtin::WChar; break;
-            case Tok::Utf8StringLiteral: element = Builtin::Char8; break;
+            case Tok::Utf8StringLiteral: element = s->p->before_cxx20 ? Builtin::Char : Builtin::Char8; break;
             case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
             case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
             default: break;
@@ -10575,6 +10575,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__iso_volatile_store32", Builtin::Void}, {"__iso_volatile_store64", Builtin::Void},
         // What the standard library's strings and <cmath> are written with, for clang.
         {"__builtin_strlen", Builtin::ULongLong}, {"__builtin_wcslen", Builtin::ULongLong},
+        {"__builtin_bcopy", Builtin::Void},
         {"__builtin_memcmp", Builtin::Int},       {"__builtin_wmemcmp", Builtin::Int},
         {"__builtin_fabsl", Builtin::LongDouble},
         {"__builtin_rint", Builtin::Double},
@@ -10636,8 +10637,19 @@ Expr builtin_call(Sema* s, u32 tok) {
     if (str_eq(text, str_lit("__builtin_assume_aligned"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     // (They return the destination.)
     if (str_eq(text, str_lit("__builtin_memcpy")) || str_eq(text, str_lit("__builtin_memmove")) || str_eq(text, str_lit("__builtin___memcpy_chk")) ||
-        str_eq(text, str_lit("__builtin___memmove_chk"))) {
+        str_eq(text, str_lit("__builtin___memmove_chk")) || str_eq(text, str_lit("__builtin___mempcpy_chk")) || str_eq(text, str_lit("__builtin___memset_chk")) ||
+        str_eq(text, str_lit("__builtin_mempcpy"))) {
         return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
+    }
+    // (The rest of the C library's checked functions: what the function they check returns.)
+    if (str_eq(text, str_lit("__builtin_stpcpy")) || str_eq(text, str_lit("__builtin_strchr")) || str_eq(text, str_lit("__builtin_strrchr")) ||
+        str_eq(text, str_lit("__builtin_index")) || str_eq(text, str_lit("__builtin_rindex")) || str_eq(text, str_lit("__builtin___strcpy_chk")) || str_eq(text, str_lit("__builtin___stpcpy_chk")) || str_eq(text, str_lit("__builtin___strcat_chk")) ||
+        str_eq(text, str_lit("__builtin___strncpy_chk")) || str_eq(text, str_lit("__builtin___stpncpy_chk")) || str_eq(text, str_lit("__builtin___strncat_chk"))) {
+        return prvalue(type_pointer(s, type_builtin(s, Builtin::Char)));
+    }
+    if (str_eq(text, str_lit("__builtin___sprintf_chk")) || str_eq(text, str_lit("__builtin___vsprintf_chk")) || str_eq(text, str_lit("__builtin___snprintf_chk")) ||
+        str_eq(text, str_lit("__builtin___vsnprintf_chk"))) {
+        return prvalue(type_builtin(s, Builtin::Int));
     }
     // (The size of the object a pointer points into.)
     if (str_eq(text, str_lit("__builtin_object_size"))) return prvalue(type_builtin(s, Builtin::ULongLong));
@@ -13211,7 +13223,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             Why why = Why::None;
             OverloadResult r = {};
             if (!tok_is(s, list, Tok::Less) || read_template_args(s, list, t->env, &written, &why)) {
-                r = resolve_literal_operator(s, t->function, target->tok, named_suffix(s, target->tok), literal_args, argc, written.data, written.count);
+                r = resolve_literal_operator(s, t->function, target->tok, named_suffix(s, target->tok), literal_args, argc, written.count != 0 ? written.data : nullptr, written.count);
             } else {
                 r.kind = Overload::Unknown;
                 r.why = kWhyArgument;
@@ -27899,7 +27911,10 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 child(a);
             }
             if (canonical_type(s, object).kind == TypeKind::Record) {
+                // (What "new" makes is not destroyed by the expression.)
+                ++s->ending_ignored;
                 int r = constructing_throws(s, types, count);
+                --s->ending_ignored;
                 if (r == 1) return 1;
                 if (r < 0) result = -1;
             }
@@ -38746,6 +38761,8 @@ static void check_names_declared(Sema* s) {
         if (str_eq(text, str_lit("__builtin_has_attribute")) && tok_is(s, t + 1, Tok::LParen)) t = closing_bracket(s, t + 1, end);  // (an attribute's name)
         if (text.len == 0 || text.data[0] == '_') continue;  // (the compiler's own names)
         if (kw_at(s, t - 2) == Kw::operator_ && tok_at(s, t - 1).kind == Tok::StringLiteral) continue;  // (a literal's suffix: "operator"" i")
+        // ("using namespace std;" before any of it is declared: clang takes it, with a warning.)
+        if (str_eq(text, str_lit("std")) && kw_at(s, t - 1) == Kw::namespace_ && kw_at(s, t - 2) == Kw::using_) continue;
         const bool after_template = kw_at(s, t - 1) == Kw::template_;
         const u32 before = after_template ? t - 2 : t - 1;
         if (tok_is(s, before, Tok::Period) || tok_is(s, before, Tok::Arrow) || is_label(s, t) || kw_at(s, before) == Kw::goto_) continue;

@@ -3937,6 +3937,10 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                 return parse_namespace(p);
             case Kw::inline_:
                 if (kw_of(peek(p)) == Kw::namespace_) return parse_namespace(p);
+                if (kw_of(peek(p)) == Kw::template_ && p->toks.data[p->pos + 2].kind != Tok::Less) {  // (GNU's "inline template ...")
+                    bump(p);
+                    return parse_template_declaration(p, ctx);
+                }
                 break;
             case Kw::using_: return parse_using(p);
             case Kw::static_assert_: {
@@ -3980,6 +3984,13 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                 }
                 if (kw_of(peek(p)) == Kw::template_) {
                     if (p->tentative == 0) note_exported_declaration(p, p->pos);
+                    bump(p);
+                    return parse_template_declaration(p, ctx);
+                }
+                break;
+            case Kw::static_:
+                // ("static template struct A<int>;": GNU's explicit instantiation.)
+                if (kw_of(peek(p)) == Kw::template_ && p->toks.data[p->pos + 2].kind != Tok::Less) {
                     bump(p);
                     return parse_template_declaration(p, ctx);
                 }

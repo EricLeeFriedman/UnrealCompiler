@@ -323,7 +323,7 @@ enum : u32 {
 
 // Whether an object of a class of these facts, made in an expression, may throw when it ends: a trivial destructor is not called,
 // "~D() noexcept(false) = default;".
-static bool throws_when_ended(u32 facts) { return (facts & kClassThrowingDtor) != 0 && (facts & kClassNonTrivialDtor) != 0; }
+static bool throws_when_ended(const Sema* s, u32 facts) { return !s->ending_ignored && (facts & kClassThrowingDtor) != 0 && (facts & kClassNonTrivialDtor) != 0; }
 
 // DeclInfo::reserved of a class that declares a copy constructor for an object that is const beside one for an object that is not, "B(const
 // B&) = default; B(B&) {}": what its facts say of its copies is of the second alone. What holds a B copies it as a const one.
@@ -3827,7 +3827,7 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
         bool hidden = made == Answer::Unknown && r.kind == Overload::Chosen && r.decl != 0 && r.implicit == kImplicitNone;
         result = made == Answer::No ? Answer::No : hidden ? Answer::Unknown : Answer::Yes;
     }
-    if (result == Answer::Unknown && trait == Trait::IsNothrowConstructible && !(facts & (kClassUnknown | kClassDeletedDtor)) && !throws_when_ended(facts)) {
+    if (result == Answer::Unknown && trait == Trait::IsNothrowConstructible && !(facts & (kClassUnknown | kClassDeletedDtor)) && !throws_when_ended(s, facts)) {
         // Without throwing: the implicit one where it is trivial; one the class declares where
         // it is declared noexcept ("constexpr allocator() noexcept {}").
         if (!(facts & (kClassUserCtor | kClassDefaultCtor | kClassDeletedDefault | kClassReferenceOrConst | kClassNonTrivialDefault | kClassNonTrivialDtor))) {
@@ -6766,7 +6766,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                         // two const wchar_t*: no). (A member with a default member initializer
                         // or of a class's reference past the values is not followed.)
                         u32 facts = 0;
-                        Answer each_all = class_facts(s, c0.a, c0.d, &facts, why, 0) && !(facts & kClassUnknown) && !throws_when_ended(facts) ? Answer::Yes : Answer::Unknown;
+                        Answer each_all = class_facts(s, c0.a, c0.d, &facts, why, 0) && !(facts & kClassUnknown) && !throws_when_ended(s, facts) ? Answer::Yes : Answer::Unknown;
                         for (u32 i = 0; i < layout->field_count && each_all != Answer::No; ++i) {
                             u32 field = s->field_decls.data[layout->first_field + i];
                             QualType member = decl_type(s, field, layout->inst);
@@ -6995,13 +6995,13 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                                     converter_inst = other_inst;
                                 }
                             }
-                            if (converter_fn != 0 && !throws_when_ended(facts)) no_throw = nothrow_in(s, converter_fn, converter_inst);
+                            if (converter_fn != 0 && !throws_when_ended(s, facts)) no_throw = nothrow_in(s, converter_fn, converter_inst);
                             // ("T(const T&) = default;" or "T(T&&) = default;" with no noexcept
                             // written: as the one it would be given, [except.spec]/8. Which of the
                             // two by its parameter.)
                             const DeclSyntax* fx = no_throw == 0 ? syntax_or_null(s, chosen.decl) : nullptr;
                             if (fx != nullptr && (fx->extra & kSyntaxDefaulted) && !(fx->extra & kSyntaxDeleted) && noexcept_condition(s, chosen.decl) == 0 &&
-                                !throws_when_ended(facts)) {
+                                !throws_when_ended(s, facts)) {
                                 bool written = false;
                                 for (u32 tok = s->p->decls.data[chosen.decl].tok; tok < fx->decl_end && !written; ++tok) written = kw_at(s, tok) == Kw::noexcept_;
                                 QualType ctor = decl_type(s, chosen.decl, chosen.inst);
@@ -7024,13 +7024,13 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                             // (Else that copy throws nothing where each base's and member's copy
                             // does not: a base with a copy constructor of its own declared noexcept,
                             // _Iterator_base12 of MSVC's iterators.)
-                            if (no_throw < 0 && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && const_copy && !throws_when_ended(facts)) {
+                            if (no_throw < 0 && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && const_copy && !throws_when_ended(s, facts)) {
                                 Answer quiet = implicit_move_nothrow(s, c0.a, c0.d, 0, kPartsCopied);
                                 if (quiet != Answer::Unknown) no_throw = quiet == Answer::Yes ? 1 : 0;
                             }
                             // (The move it is given, from an rvalue of itself.)
                             bool moved = source.kind != TypeKind::LValueRef && !(qt_quals(canonical(s, types[1])) & kQualConst) && itself_or_derived;
-                            if (no_throw < 0 && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && moved && !throws_when_ended(facts)) {
+                            if (no_throw < 0 && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && moved && !throws_when_ended(s, facts)) {
                                 Answer quiet = implicit_move_nothrow(s, c0.a, c0.d, 0);
                                 if (quiet != Answer::Unknown) no_throw = quiet == Answer::Yes ? 1 : 0;
                             }
@@ -7918,7 +7918,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
         const Type c = type_of(s, made);
         u32 facts = 0;
         Why facts_why = Why::None;
-        if (c.kind == TypeKind::Record && class_facts(s, c.a, c.d, &facts, &facts_why, 0) && !(facts & kClassUnknown) && throws_when_ended(facts)) result = Answer::No;
+        if (c.kind == TypeKind::Record && class_facts(s, c.a, c.d, &facts, &facts_why, 0) && !(facts & kClassUnknown) && throws_when_ended(s, facts)) result = Answer::No;
     }
     if (result == Answer::Unknown) {
         if (*why == Why::None) *why = Why::Trait;

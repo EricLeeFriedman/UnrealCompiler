@@ -16959,6 +16959,47 @@ static bool may_be_function_of_type(Typer* t, u32 x, QualType wanted, const Expr
     return of == 0 || is_unresolved(s, of) || type_without_noexcept(s, canonical(s, of) & ~kQualMask) == wanted;
 }
 
+// Whether every declaration of the name of the function that `n` names, anywhere, is of a function, no template, that may
+// throw: no overload of it is the one a "noexcept" pointer could take.
+static bool none_is_noexcept(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    u32 found = 0;
+    u32 found_inst = 0;
+    if (!resolve_name(t, n, &found, &found_inst)) found = n.ref;
+    if (found == 0 || found_inst != 0 || p->decls.data[found].kind != DeclKind::Function || p->decls.data[found].name >= kNameSpecial) return false;
+    const u32 name = p->decls.data[found].name;
+    for (u32 x = 1; x < p->decls.count; ++x) {
+        const Decl& d = p->decls.data[x];
+        if (d.name != name) continue;
+        if (d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) return false;
+        const QualType of = expr_decl_type(s, x, 0);
+        if (of == 0 || is_unresolved(s, of) || (canonical_type(s, of).flags & kTypeNoexcept) || declared_nothrow_spec(s, x)) return false;
+    }
+    return true;
+}
+
+// Whether `node`, of function or function pointer type `from`, differs from the pointer type `to` by "noexcept" alone and is of a function that
+// throws nothing although its type here does not say so: one marked "__declspec(nothrow)", or a lambda's, "+[]() noexcept {}".
+static bool noexcept_not_in_type(Typer* t, u32 node, QualType from, const Type& to) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Type fc = canonical_type(s, from);
+    const QualType given = canonical(s, fc.kind == TypeKind::Pointer ? fc.a : from) & ~kQualMask;
+    if (to.kind != TypeKind::Pointer || canonical_type(s, given).kind != TypeKind::Function || !(canonical_type(s, to.a).flags & kTypeNoexcept) ||
+        type_without_noexcept(s, given) != type_without_noexcept(s, canonical(s, to.a) & ~kQualMask)) {
+        return false;
+    }
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Plus) return true;
+    const u32 named = n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp ? n.first : node;
+    u32 found = 0;
+    u32 found_inst = 0;
+    return p->nodes.data[named].kind == NodeKind::Name && resolve_name(t, p->nodes.data[named], &found, &found_inst) &&
+           p->decls.data[found].kind == DeclKind::Function && declared_nothrow_spec(s, found);
+}
+
 // "int (*p)(int) = N::Bar;": a function's name, "&" and parentheses around it, for a pointer or a reference to a function whose
 // type no function and no function template of that name anywhere has. (Anywhere, not only where lookup finds it, so that one a
 // using-directive or an inline namespace brings is not missed.) False wherever a type is not known.
@@ -17251,7 +17292,13 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
         if (!scalar) {
             // (A number in it may be made an enumeration; an object of a class is converted as without the list, explicitly too.)
             const Expr held = type_expr(t, only, 0);
-            if (p->lang_c || held.type == 0 || is_unresolved(s, held.type) || canonical_type(s, held.type).kind != TypeKind::Record) return;
+            if (p->lang_c || held.type == 0 || is_unresolved(s, held.type)) return;
+            // ("A x{O::o};" of another scoped enumeration: no number is made of one.)
+            const Type from = canonical_type(s, held.type);
+            if (from.kind == TypeKind::Enum && is_scoped_enum(s, from) && (canonical(s, held.type) & ~kQualMask) != (canonical(s, type) & ~kQualMask)) {
+                return sema_report_types(s, p->nodes.data[only].tok, DiagCode::InvalidConversion, held.type, type);
+            }
+            if (from.kind != TypeKind::Record) return;
             direct = true;
         }
         value_node = only;
@@ -17367,7 +17414,8 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
             if (!((around.kind == NodeKind::Paren || (around.kind == NodeKind::Unary && static_cast<Tok>(around.op) == Tok::Amp)) && around.first != 0)) break;
             named = around.first;
         }
-        if (p->nodes.data[named].kind == NodeKind::Name && !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less)) return;
+        if (p->nodes.data[named].kind == NodeKind::Name && !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) &&
+            !(!t->in_template && (canonical_type(s, to.a).flags & kTypeNoexcept) && none_is_noexcept(t, p->nodes.data[named]))) return;
     }
     bool from_pointer = from.kind == TypeKind::Pointer;
     bool from_floating = from.kind == TypeKind::Builtin && (from.builtin == Builtin::Float || from.builtin == Builtin::Double || from.builtin == Builtin::LongDouble);
@@ -17394,6 +17442,7 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
             if (limited_by_enable_if(s, x)) return;
         }
     }
+    if (!p->lang_c && noexcept_not_in_type(t, value_node, value.type, to)) return;
     sema_report_types(s, p->nodes.data[value_node].tok, DiagCode::InvalidConversion, value.type, type);
 }
 

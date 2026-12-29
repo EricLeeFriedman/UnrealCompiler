@@ -3516,6 +3516,9 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         if (guessed && p->tentative == 0) {
             ++p->stats.guessed_types;
             if (p->guesses.count < 64) p->guesses.push(ds->has_type ? p->pos : n.name_tok);
+            if (n.kind == NameKind::Unknown && !(n.flags & kNameQualified) && !p->lang_c && p->toks.data[n.name_tok].kind == Tok::Identifier && p->toks.data[n.name_tok].reserved == 0) {
+                p->unfound_names.push(UnfoundName{n.name_tok, p->scope, 1});
+            }
         }
         ds->has_type = true;
         if (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate) {

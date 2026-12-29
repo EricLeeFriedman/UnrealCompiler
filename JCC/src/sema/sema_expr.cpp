@@ -38543,7 +38543,7 @@ static void check_template_argument_counts(Sema* s) {
         const u32 named = t < p->tok_ref.count ? p->tok_ref.data[t] : 0;
         if (named == 0 || !tok_is(s, t + 1, Tok::Less)) continue;
         const DeclKind kind = p->decls.data[named].kind;
-        if ((kind != DeclKind::ClassTemplate && kind != DeclKind::AliasTemplate) || p->decls.data[named].name != tok_at(s, t).ident) continue;
+        if ((kind != DeclKind::ClassTemplate && kind != DeclKind::AliasTemplate && kind != DeclKind::VarTemplate && kind != DeclKind::Concept) || p->decls.data[named].name != tok_at(s, t).ident) continue;
         // (The compiler's own, "__make_integer_seq", are written with arguments that no parameter list tells.)
         const Str word = ident_text(s, tok_at(s, t).ident);
         if (word.len > 1 && word.data[0] == '_' && word.data[1] == '_') continue;
@@ -39002,15 +39002,17 @@ static void check_returns(Sema* s, u32 decl) {
     QualType ft = decl_type(s, decl, 0);
     if (ft == 0 || is_unresolved(s, ft)) return;
     const Type f = canonical_type(s, ft);
-    if (f.kind != TypeKind::Function || f.a == 0) return;
-    if (is_unresolved(s, f.a)) return;
-    const Type r = canonical_type(s, f.a);
+    if (f.kind != TypeKind::Function) return;
+    // (A conversion function's own type does not have what it converts to.)
+    const QualType gives = d.name == kNameConversion ? conversion_target(s, decl, 0) : f.a;
+    if (gives == 0 || is_unresolved(s, gives)) return;
+    const Type r = canonical_type(s, gives);
     if (r.kind != TypeKind::Record && r.kind != TypeKind::Enum && r.kind != TypeKind::Pointer && r.kind != TypeKind::LValueRef && r.kind != TypeKind::RValueRef && r.kind != TypeKind::MemberPointer &&
         !(r.kind == TypeKind::Builtin && r.builtin != Builtin::Void)) return;
     Typer t = {};
     typer_begin(s, &t, decl);
     if (t.in_template) return;
-    check_return_values(s, &t, f.a, d.init, false, 0);
+    check_return_values(s, &t, gives, d.init, false, 0);
 }
 
 // The name of the attribute at `tok`: "__x__" is "x". Empty where there is no identifier.
@@ -39293,7 +39295,7 @@ static void check_names_in_reach(Sema* s, u32 end) {
         if (tok_is(s, at.tok + 1, Tok::LParen) && ident_text(s, ident).data[0] == '_') continue;
         // ("&&name" may be the address of a label.)
         bool label = false;
-        for (u32 u = 1; u < end && !label && tok_is(s, at.tok - 1, Tok::AmpAmp); ++u) label = tok_at(s, u).kind == Tok::Identifier && tok_at(s, u).ident == ident && is_label(s, u);
+        for (u32 u = 1; u < end && !label && at.tok != 0 && tok_is(s, at.tok - 1, Tok::AmpAmp); ++u) label = tok_at(s, u).kind == Tok::Identifier && tok_at(s, u).ident == ident && is_label(s, u);
         if (!label && !error_reported_at(s, at.tok)) sema_report(s, at.tok, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
     }
 }

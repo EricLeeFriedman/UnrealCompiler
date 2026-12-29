@@ -343,6 +343,7 @@ UC_ASSERT_PLAIN_DATA(OutsideName);
 struct UnfoundName {
     u32 tok;
     u32 scope;
+    u32 type;  // 1: a declaration's type, taken for one though nothing had declared it
 };
 UC_ASSERT_PLAIN_DATA(UnfoundName);
 

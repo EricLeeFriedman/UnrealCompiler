@@ -34153,6 +34153,17 @@ int generic_lambda_gives(Sema* s, QualType closure, QualType function) {
     // (From the function's type an "auto" may be a reference, which no call's argument makes it.)
     const Type made = canonical_type(s, called);
     if (made.c != fn.c) return -1;
+    // ("auto&&" is an lvalue reference for a call's lvalue, but not for a function's "int&": clang-cl deduces nothing there.)
+    for (u32 i = 0; i < fn.c; ++i) {
+        if (canonical_type(s, s->type_lists.data[fn.b + i]).kind != TypeKind::LValueRef) continue;
+        args[i].category = kXvalue;
+        ++s->unevaluated;
+        const QualType moved = body_closure_function(&t, closure, args, fn.c);
+        --s->unevaluated;
+        args[i].category = kLvalue;
+        const Type mt = moved != 0 && !is_unresolved(s, moved) ? canonical_type(s, moved) : Type{};
+        if (mt.kind == TypeKind::Function && i < mt.c && canonical_type(s, s->type_lists.data[mt.b + i]).kind == TypeKind::RValueRef) return 0;
+    }
     for (u32 i = 0; i < fn.c; ++i) {
         const QualType wanted = canonical(s, s->type_lists.data[fn.b + i]);
         if ((canonical(s, s->type_lists.data[made.b + i]) & ~kQualMask) == (wanted & ~kQualMask)) continue;

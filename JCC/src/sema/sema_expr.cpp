@@ -14627,6 +14627,18 @@ void note_operator(Typer* t, u32 fn, u32 inst, u8 why, bool reversed = false) {
     if (fn != 0 && reversed) t->s->callees.put(reversed_key(t->op_key), 1);  // (kept beside it, under a key of its own)
 }
 
+// Whether `type` is a class, and not one of std's three comparison categories.
+static bool other_class_than_ordering(Sema* s, QualType type) {
+    if (canonical_type(s, type).kind != TypeKind::Record) return false;
+    const QualType got = canonical(s, type) & ~kQualMask;
+    const Str names[3] = {str_lit("strong_ordering"), str_lit("weak_ordering"), str_lit("partial_ordering")};
+    for (const Str name : names) {
+        const QualType category = std_ordering(s, name);
+        if (category != 0 && (canonical(s, category) & ~kQualMask) == got) return false;
+    }
+    return true;
+}
+
 // resolve_operator for the operator being typed, which finds what is declared before it.
 static OverloadResult typed_operator(Typer* t, u32 name, const Expr* operands, u32 count, bool with_reversed) {
     t->s->operator_tok = t->op_tok;
@@ -15406,6 +15418,12 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             return unknown();
         }
         if (other.kind == Overload::Chosen && barred) t->invalid = invalid_before;
+        // "a < b" by an operator<=> of our own gives what "(a <=> b) < 0" does: for a class that is no comparison category, whatever
+        // the operator< of that class returns, which is not worked out here.
+        if (other.kind == Overload::Chosen && op != Tok::ExclaimEqual && op != Tok::EqualEqual && other.value.type != 0 && other_class_than_ordering(s, other.value.type)) {
+            note_operator(t, 0, 0, other.why);
+            return unknown();
+        }
         if (other.kind == Overload::Chosen) judge_result(t, other, operands, count);
         if (other.kind == Overload::Chosen && (op == Tok::ExclaimEqual || (op == Tok::EqualEqual && other.reversed))) report_rewritten_not_bool(t, other);
         // "a != b" by operator==, or "a == b" by the operator== of b: that function is called.
@@ -15510,6 +15528,11 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                     note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
                     return prvalue(type_builtin(s, Builtin::Bool));
                 }
+            }
+            // (And a reversed "a <=> b" gives what "0 <=> (b <=> a)" does.)
+            if (r.reversed && op == Tok::Spaceship && r.value.type != 0 && other_class_than_ordering(s, r.value.type)) {
+                note_operator(t, 0, 0, r.why);
+                return unknown();
             }
             if (barred) t->invalid = invalid_before;
             judge_result(t, r, operands, count);
@@ -19188,6 +19211,12 @@ static void check_incomplete_object(Sema* s, u32 decl) {
     const Scope& home = p->scopes.data[d.scope];
     if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || (d.kind == DeclKind::Var && home.kind == ScopeKind::Class && !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_))) return;
     if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_))) return;
+    // ('extern "C" struct S x;': a linkage specification without braces is "extern".)
+    if (const DeclSyntax* x = d.kind == DeclKind::Var ? syntax_or_null(s, decl) : nullptr; x != nullptr) {
+        for (u32 tok = x->spec_first >= 2 ? x->spec_first - 2 : 0; tok <= x->spec_first; ++tok) {
+            if (kw_at(s, tok) == Kw::extern_ && tok_at(s, tok + 1).kind == Tok::StringLiteral) return;
+        }
+    }
     if (decl_is_dependent(s, decl)) return;
     // ("auto x = f();", "auto x(f());" and "auto x{f()};" of a function that returns nothing.)
     u32 value = d.init;

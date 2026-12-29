@@ -5933,6 +5933,7 @@ static Flow exec_range_for(Eval* e, u32 node, u32 first_kid, Value* result, u32 
         }
         var = d;
     }
+    const u32 living = e->cells->living_count;
     Value range = {};
     RangeFor rf = {};
     const bool listed = p->nodes.data[kids[1]].kind == NodeKind::InitList;
@@ -5964,7 +5965,6 @@ static Flow exec_range_for(Eval* e, u32 node, u32 first_kid, Value* result, u32 
             by_reference = tok_is(s, t, Tok::Amp) || tok_is(s, t, Tok::AmpAmp);
         }
     }
-    const u32 living = e->cells->living_count;
     // (A range whose type is not known here, "Forward<RangeType>(Range)": the object it is.)
     bool evaluated = listed;
     if (oc.kind == TypeKind::None && var != 0 && !listed) {
@@ -5986,6 +5986,8 @@ static Flow exec_range_for(Eval* e, u32 node, u32 first_kid, Value* result, u32 
         return Flow::Fail;
     }
     if (!listed && !living_bound(e, kids[1], range, living)) return Flow::Fail;
+    // (What else the range made ends before the first element is looked at; from C++23 on, when the loop does, [class.temporary]/7.)
+    if (!p->cxx23 && !end_objects(e, living, true, depth)) return Flow::Fail;
     if (of_class) as_expression_names(e, kids[1], 0, &range, depth);
     u64 elements = oc.b;
     QualType element_type = oc.a;
@@ -6561,7 +6563,8 @@ static bool living_bound(Eval* e, u32 init, const Value& v, u32 from) {
         holder->state = kLivingNamed;
         return true;
     }
-    if (!is_record_value(e->s, v)) return true;
+    const bool array = !is_record_value(e->s, v) && !is_unresolved(e->s, x.type) && canonical_type(e->s, x.type).kind == TypeKind::Array;
+    if (!is_record_value(e->s, v) && !(array && v.object != 0)) return true;
     Living* entry = living_at(cells, v, from);
     if (entry == nullptr) return note_missed(cells);
     entry->state = kLivingNamed;
@@ -6938,7 +6941,9 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                     // A reference to an array, "int (&row)[3] = a[1];": to its first element. Or to the one that braces make.
                     const bool listed = p->nodes.data[d.init].kind == NodeKind::InitList && (init == d.init || expression_type(e, init, depth + 1) == 0 || canonical_type(s, expression_type(e, init, depth + 1)).kind != TypeKind::Array);
                     if (!(listed ? listed_array(e, referred_type, d.init, &v, depth + 1) : eval(e, init, &v, depth + 1))) return Flow::Fail;
-                    if (v.object == 0 || is_record_value(s, v)) {
+                    // (The array that braces or a temporary make stays as long as the reference.)
+                    if (v.object == 0 || is_record_value(s, v) ||
+                        (e->cells != nullptr && !(listed ? living_named(e, v, referred_type) : living_bound(e, init, v, living)))) {
                         fail(e, Why::Call);
                         return Flow::Fail;
                     }

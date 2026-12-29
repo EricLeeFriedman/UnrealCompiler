@@ -1,0 +1,55 @@
+// Before C++23 what a loop's range made besides the range itself ends before the first turn, in a constant expression as at run time,
+// and an array that braces or a temporary make for a reference stays as long as the reference.
+struct Digit {
+    int& n;
+    int k;
+    constexpr Digit(int& number, int digit) : n(number), k(digit) { n = n * 10 + k; }
+    constexpr ~Digit() { n = n * 10 + k + 4; }
+};
+struct Two {
+    Digit d[2];
+    constexpr const Digit* begin() const { return d; }
+    constexpr const Digit* end() const { return d + 2; }
+};
+
+constexpr int over_an_object() {
+    int n = 0;
+    for (const Digit& x : Two{{{n, Digit{n, 1}.k}, {n, 3}}}) n = n * 10;
+    return n;
+}
+constexpr int over_its_array() {
+    int n = 0;
+    for (const Digit& x : Two{{{n, Digit{n, 1}.k}, {n, 3}}}.d) n = n * 10;
+    return n;
+}
+constexpr int of_braces() {
+    int n = 0;
+    {
+        const Digit(&a)[2] = {{n, Digit{n, 1}.k}, {n, 3}};
+        n = n * 10;
+    }
+    return n;
+}
+constexpr int of_a_temporary() {
+    int n = 0;
+    {
+        const Digit(&a)[2] = Two{{{n, 1}, {n, 3}}}.d;
+        n = n * 10;
+    }
+    return n;
+}
+
+template <int N>
+struct Is {
+    static constexpr int value = N;
+};
+
+extern "C" int printf(const char*, ...);
+
+int run() {
+    printf("%d %d\n", Is<over_an_object()>::value, over_an_object());
+    printf("%d %d\n", Is<over_its_array()>::value, over_its_array());
+    printf("%d %d\n", Is<of_braces()>::value, of_braces());
+    printf("%d %d\n", Is<of_a_temporary()>::value, of_a_temporary());
+    return 0;
+}

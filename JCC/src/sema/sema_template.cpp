@@ -10250,6 +10250,10 @@ static bool declared_for_instance(Sema* s, u32 x, u32 parent) {
         if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) break;
         --head;
     }
+    // ("struct __declspec(dllexport) A<int>::B": the qualifier follows the attributes.)
+    while (head < name - 1 && (kw_at(s, head) == Kw::declspec || kw_at(s, head) == Kw::attribute || kw_at(s, head) == Kw::alignas_ || tok_is(s, head, Tok::LSquare))) {
+        head = skip_attribute(s, head, name - 1);
+    }
     if (head == 0 || head >= name - 1) return false;
     QualType type = 0;
     bool is_namespace = false;

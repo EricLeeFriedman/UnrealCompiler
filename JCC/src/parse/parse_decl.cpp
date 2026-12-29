@@ -2011,6 +2011,13 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             // a namespace with an unqualified name takes a dependent name for a type only with
             // "typename". One followed by a name, "T::type x", is still read as a parameter.)
             if ((flags & kDeclaratorMaybeInit) && d->redirect_scope == 0 && p->head_count != 0 && at_lone_qualified_name(p)) strict = true;
+            // ("template <class T> X C<T>::value(T::value);": what was declared a variable is not declared again as a function,
+            // whatever stands between the parentheses.)
+            // (Right after the name: of "int (*S::fp)(int);" they are its type's.)
+            if ((flags & kDeclaratorMaybeInit) && top && d->redirect_scope != 0 && p->pos == d->name_tok + 1 && peek(p).kind != Tok::RParen) {
+                const u32 member = lookup_member(p, p->scopes.data[d->redirect_scope].parent, d->name);
+                if (member != 0 && p->decls.data[member].kind == DeclKind::Var) break;
+            }
             // (After the parameters of a pointer to function, "void (*f)(int)(g)": an initializer too, a function returning a function being none.)
             if ((flags & kDeclaratorMaybeInit) && top && d->has_name && !looks_like_parameters(p, strict)) break;
             // (After an array's bound, "char x[](\"hello\")": an initializer, there being no arrays

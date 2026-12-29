@@ -7934,9 +7934,7 @@ StaticName static_local_name(Emit* e, u32 decl, u32 number) {
         const u64* home = s->lambda_functions.find(canonical_type(s, type_closure(s, node, inst, 0)).a);
         const u32 variable = home != nullptr ? static_cast<u32>(*home) : 0;
         const DeclKind home_kind = variable != 0 ? p->decls.data[variable].kind : DeclKind::None;
-        // (A lambda of a member's default initializer is its class's, "<lambda_1>@k@Mstatic bool names_static_closure(Sema* s, u32 inst);
-
-        // Whether a type, or an instance's arguments, name the closure", one in
+        // (A lambda of a member's default initializer is its class's, "<lambda_1>@k@M@@", one in
         // every object file, as an inline variable's is.)
         if (home_kind == DeclKind::Var || home_kind == DeclKind::Field) {
             shared = home_kind == DeclKind::Field || (lambda != 0 && inst != 0) || (p->decls.data[variable].flags & kDeclTemplated) || has_specifier(s, variable, Kw::inline_) ||

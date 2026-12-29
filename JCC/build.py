@@ -521,6 +521,8 @@ def tests(bin_dir, info, out):
     t["sema.pch"] = ([py, str(REPO / "tests/sema/pch_test/pch_test.py"), b("jcc-frontend"), str(out / "tests" / "pch")],
                      {"skip": "SKIPPED:"})
     t["ir.debug_info"] = ([py, str(REPO / "tests/ir/debug_info_test.py"), b("jcc-frontend"), str(out / "tests" / "ir_debug_info")], {})
+    t["ir.two_files"] = ([py, str(REPO / "tests/ir/two_files_test.py"), b("jcc-frontend"), b("jcc-backend"), b("jcc-objrun"),
+                          str(out / "tests" / "ir_two_files")], {"skip": "SKIPPED:"})
     t["ir.many_cases"] = ([py, str(REPO / "tests/ir/many_cases_test.py"), b("jcc-frontend"), str(out / "tests" / "ir_many_cases")], {})
     t["sema.diag"] = ([py, str(REPO / "tests/sema/diag_test.py"), b("jcc-frontend")], {"timeout": 300})  # (with a sanitizer)
     t["sema.valid_near_errors"] = ([py, str(REPO / "tests/sema/valid_near_errors_test.py"), b("jcc-frontend")], {"timeout": 300})

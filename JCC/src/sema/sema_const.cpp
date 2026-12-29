@@ -196,6 +196,11 @@ struct Eval {
 // The bits of a pointer into a variable whose contents are not known, at a place that is not known either: a virtual base of it.
 constexpr u64 kLostPlace = u64{1} << 40;
 static bool opaque_variable_block(const Sema* s, u32 object);
+static bool variable_block(const Sema* s, u32 object);
+u32 persist_variable_block(Sema* s, u32 decl, QualType type, const Value* slots, u32 length, u32 inst);
+static bool address_in_variable(Eval* e, u32 node, Value* out, u32 depth);
+static bool addressable_array_var(Sema* s, u32 decl, u32 inst);
+static bool addressable_in_instance(const Eval* e, u32 decl, u32 inst);
 static void note_read(Eval* e, u32 node);
 
 constexpr u32 kNoSite = ~0u;  // Eval::call_site
@@ -1114,6 +1119,8 @@ bool eval_char(Sema* s, u32 tok, Value* out) {
 // constexpr constructor). Its bits are no number: it is compared, copied and written as an address,
 // and nothing else.
 static bool variable_address(Eval* e, u32 node, Value* out);
+static bool element_address(Eval* e, u32 node, Value* out, u32 depth);
+static bool opaque_place_address(Eval* e, u32 node, bool decays, Value* out, u32 depth);
 static bool opaque_array(Sema* s, u32 decl, u32 inst, Value* out, QualType* whole);
 
 bool function_address_value(const Sema* s, const Value& v) {
@@ -1573,7 +1580,7 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                 if (arg.reserved == kArgFloating || (arg.reserved == 0 && arg.reserved2 == kArgAutoType)) return arg.type;
                 if (arg.reserved != kArgVariable && arg.reserved != kArgSubobject) return 0;
                 if (canonical_type(s, arg.type).kind == TypeKind::LValueRef) return canonical_type(s, arg.type).a;
-                return canonical_type(s, arg.type).kind == TypeKind::Pointer ? 0 : arg.type;
+                return arg.type;
             }
             if (kind == DeclKind::VarTemplate) {
                 // ("table<char>.rows[i][0]": the type of the variable made with those arguments.)
@@ -2473,6 +2480,94 @@ static bool reference_value(Eval* e, u32 decl, u32 inst, Value* out, u32 depth) 
     return true;
 }
 
+// The address that `arg`, given to a template's pointer parameter, is: of a variable, "D == nullptr" with "&n" for D, or of an element or
+// a member of one. What the variable holds is known where the evaluator has it, unless `in_variable` asks for the place in the variable
+// (address_in_variable).
+static bool address_of_arg(Eval* e, const TArg& arg, bool in_variable, Value* out, u32 depth) {
+    Sema* s = e->s;
+    if (arg.reserved == kArgSubobject) {
+        // (From what was written, which is the place for "&arr[1]" and "&om.x", or the address, "arr + 1".)
+        const u64 written = s->targs.data[static_cast<u32>(arg.value) + 2].value;
+        const u32 node = static_cast<u32>(written);
+        const NodeKind kind = s->p->nodes.data[node].kind;
+        const Tok op = static_cast<Tok>(s->p->nodes.data[node].op);
+        const bool address = kind == NodeKind::Binary || kind == NodeKind::Call || kind == NodeKind::Conditional || kind == NodeKind::NamedCast ||
+                             kind == NodeKind::CStyleCast || (kind == NodeKind::Unary && op != Tok::Star);
+        const Env outer = e->env;
+        e->env = Env{static_cast<u32>(written >> 32), 0};
+        bool read = false;
+        if (in_variable) {
+            read = address ? address_in_variable(e, node, out, depth + 1)
+                           : variable_address(e, node, out) || opaque_place_address(e, node, false, out, depth);
+        } else {
+            read = address ? eval(e, node, out, depth + 1)
+                           : element_address(e, node, out, depth) ||
+                                 (e->why == Why::None && (variable_address(e, node, out) || opaque_place_address(e, node, false, out, depth)));
+        }
+        e->env = outer;
+        if (!read || out->object == 0 || is_record_value(s, *out)) return fail(e, Why::Constant);
+        out->type = canonical(s, arg.type) & ~kQualMask;
+        return true;
+    }
+    const u32 decl = static_cast<u32>(arg.value);
+    const u32 inst = static_cast<u32>(arg.value >> 32);
+    const QualType type = decl_type(s, decl, inst);
+    // (A static member of a class template's instance and a function's static variable: their addresses alone.)
+    const bool named = addressable_array_var(s, decl, inst);
+    if (type == 0 || is_unresolved(s, type) || has_specifier(s, decl, Kw::thread_local_) ||
+        (inst != 0 && (s->insts.data[inst].flags & (kInstDependent | kInstRaw)))) {
+        return fail(e, Why::Constant);
+    }
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return fail(e, Why::Constant);
+    const bool array = c.kind == TypeKind::Array && canonical_type(s, canonical_type(s, arg.type).a).kind != TypeKind::Array;
+    Value v = {};
+    Why why = Why::None;
+    QualType whole = 0;
+    if (named && (array || c.kind == TypeKind::Record) && decl_value_any(s, decl, inst, &v, &why) && variable_block(s, v.object)) {
+        // (Its block.)
+    } else if (named && array) {
+        if (!opaque_array(s, decl, inst, &v, &whole)) return fail(e, Why::Constant);
+    } else {
+        v = make_value(0, 64, true);
+        v.object = persist_variable_block(s, decl, canonical(s, type) & ~kQualMask, nullptr, 0, inst);
+        if (v.object == 0 || !opaque_variable_block(s, v.object)) return fail(e, Why::Constant);
+    }
+    v.type = canonical(s, arg.type) & ~kQualMask;
+    *out = v;
+    return true;
+}
+
+// The address that constexpr variable `decl` holds, "constexpr int* p = arr + 1;": of a variable whose contents are not known, or in one.
+static bool constexpr_pointer_value(Eval* e, u32 decl, u32 inst, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Decl& d = s->p->decls.data[decl];
+    if (d.init == 0 || !has_specifier(s, decl, Kw::constexpr_)) return false;
+    const ScopeKind where = s->p->scopes.data[d.scope].kind;
+    const Env env = where == ScopeKind::Namespace || where == ScopeKind::Class ? Env{inst, decl} : e->env;
+    const QualType type = decl_type(s, decl, env.inst);
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Pointer) return false;
+    u32 init = d.init;
+    while ((s->p->nodes.data[init].kind == NodeKind::Paren || s->p->nodes.data[init].kind == NodeKind::InitList ||
+            s->p->nodes.data[init].kind == NodeKind::ParenInit) &&
+           s->p->nodes.data[init].first != 0) {
+        init = s->p->nodes.data[init].first;
+    }
+    Eval of = *e;
+    of.env = env;
+    of.frame = nullptr;
+    of.this_value = {};
+    Value v = {};
+    bool fits = false;
+    if (!eval(&of, init, &v, depth + 1) || is_record_value(s, v) || !variable_block(s, v.object)) return false;
+    if (v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Array)
+        v.type = type_pointer(s, canonical_type(s, v.type).a);
+    v = convert_to(s, v, type, &fits);
+    if (!fits) return false;
+    *out = v;
+    return true;
+}
+
 // An id-expression: an enumerator, a constant variable, a template value parameter, or a
 // variable template's specialization.
 bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
@@ -2509,8 +2604,8 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                 if (arg.kind != ArgKind::Value) return fail(e, Why::Dependent);
                 if (arg.reserved == kArgUuid) return fail(e, Why::Constant);  // (an address: not held)
                 if (arg.reserved == kArgSubobject) {
-                    // An element or a member it refers to: as it was written. (Its address: not held.)
-                    if (canonical_type(s, arg.type).kind == TypeKind::Pointer) return fail(e, Why::Constant);
+                    // An element or a member it refers to: as it was written.
+                    if (canonical_type(s, arg.type).kind == TypeKind::Pointer) return address_of_arg(e, arg, false, out, depth);
                     const u64 written = s->targs.data[static_cast<u32>(arg.value) + 2].value;
                     const Env outer = e->env;
                     e->env = Env{static_cast<u32>(written >> 32), 0};
@@ -2519,8 +2614,8 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                     return read;
                 }
                 if (arg.reserved == kArgVariable) {
-                    // A variable it refers to: that variable. (Its address: not held.)
-                    if (canonical_type(s, arg.type).kind == TypeKind::Pointer) return fail(e, Why::Constant);
+                    // A variable it refers to: that variable.
+                    if (canonical_type(s, arg.type).kind == TypeKind::Pointer) return address_of_arg(e, arg, false, out, depth);
                     decl = static_cast<u32>(arg.value);
                     inst = static_cast<u32>(arg.value >> 32);
                     continue;
@@ -2554,7 +2649,22 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                     out->type = type_pointer(s, canonical(s, canonical_type(s, whole).a));
                     return true;
                 }
+                if (d.kind == DeclKind::Var && addressable_in_instance(e, decl, inst)) {
+                    // (The same of a static member of a class template's instance.)
+                    const QualType type = decl_type(s, decl, inst);
+                    const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                    const u32 at = c.kind == TypeKind::Array && !is_unresolved(s, c.a)
+                                       ? persist_variable_block(s, decl, canonical(s, type) & ~kQualMask, nullptr, 0, inst)
+                                       : 0;
+                    if (at != 0 && opaque_variable_block(s, at)) {
+                        *out = make_value(0, 64, true);
+                        out->object = at;
+                        out->type = type_pointer(s, canonical(s, c.a));
+                        return true;
+                    }
+                }
                 if (d.kind == DeclKind::Var && e->cells != nullptr && lambda_of_variable(s, decl, inst, out)) return true;
+                if (d.kind == DeclKind::Var && e->cells != nullptr && constexpr_pointer_value(e, decl, inst, out, depth)) return true;
                 if (d.kind == DeclKind::Var && reference_value(e, decl, inst, out, depth)) return true;
                 return fail(e, why == Why::None ? Why::Constant : why);
             }
@@ -4584,6 +4694,51 @@ static bool opaque_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
     return true;
 }
 
+// The address that the pointer at `node` is, as that of a variable whose contents are not known: "t.a + 1" of a constexpr object, whose value is
+// a pointer into what the object holds.
+static bool address_in_variable(Eval* e, u32 node, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    if (node == 0 || depth > 64) return false;
+    const Node n = p->nodes.data[node];
+    const Tok op = static_cast<Tok>(n.op);
+    Eval quiet = *e;
+    if (n.kind == NodeKind::Unary && op == Tok::Amp)
+        return n.first != 0 && !own_address_operator(s, node, e->env) &&
+               (variable_address(&quiet, n.first, out) || opaque_place_address(&quiet, n.first, false, out, depth));
+    if (n.kind == NodeKind::Binary && (op == Tok::Plus || op == Tok::Minus)) {
+        const u32 right = p->nodes.data[n.first].next;
+        Value pointer = {};
+        Value number = {};
+        if (address_in_variable(e, n.first, &pointer, depth + 1))
+            return eval(&quiet, right, &number, depth + 1) && number.object == 0 && opaque_binary(&quiet, op, pointer, number, out);
+        return op == Tok::Plus && address_in_variable(e, right, &pointer, depth + 1) && eval(&quiet, n.first, &number, depth + 1) &&
+               number.object == 0 && opaque_binary(&quiet, op, pointer, number, out);
+    }
+    if (n.kind == NodeKind::Name && n.ref != 0 && e->frame == nullptr) {
+        u32 decl = 0;
+        u32 inst = 0;
+        if (!resolve_name(&quiet, n, &decl, &inst)) return false;
+        decl = value_decl(s, decl);
+        const Decl& d = p->decls.data[decl];
+        const u32 init = d.kind == DeclKind::Var && d.init != 0 && has_specifier(s, decl, Kw::constexpr_) ? d.init : 0;
+        const QualType type = init != 0 ? decl_type(s, decl, inst) : 0;
+        if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Pointer) {
+            const ScopeKind where = p->scopes.data[d.scope].kind;
+            if (where == ScopeKind::Namespace || where == ScopeKind::Class) quiet.env = Env{inst, decl};
+            return address_in_variable(&quiet, init, out, depth + 1);
+        }
+        TArg arg = {};
+        if (d.kind == DeclKind::TemplateValueParam) {
+            return find_binding(s, e->env.inst, decl, &arg) && arg.kind == ArgKind::Value &&
+                   (arg.reserved == kArgVariable || arg.reserved == kArgSubobject) && canonical_type(s, arg.type).kind == TypeKind::Pointer &&
+                   address_of_arg(&quiet, arg, true, out, depth) && opaque_variable_block(s, out->object);
+        }
+    }
+    return opaque_place_address(&quiet, node, true, out, depth) && !is_record_value(s, *out) && opaque_variable_block(s, out->object);
+}
+
 // "a + b" and "a - b" and comparisons where a pointer to objects of a class is among them: an integer
 // moves it by whole objects, a difference counts objects, and it goes no further than the end.
 static bool class_pointer_binary(Eval* e, Tok op, u32 left, u32 right, Value a, Value b, Value* out, u32 depth) {
@@ -4591,6 +4746,24 @@ static bool class_pointer_binary(Eval* e, Tok op, u32 left, u32 right, Value a, 
     if (op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual) {
         QualType of_left = 0;
         QualType of_right = 0;
+        // (Pointers into what a constant object holds, which objects of equal contents share: which variable's they are.)
+        const auto held = [&](const Value& v) {
+            return (v.object & kValuePersist) != 0 && !is_record_value(s, v) && !is_closure_value(s, v) && !variable_block(s, v.object);
+        };
+        Value one = {};
+        Value other = {};
+        if (a.object != 0 && b.object != 0 && e->frame == nullptr && (held(a) || held(b))) {
+            Temp temp = temp_begin(&s->scratch);
+            Cells own = {};
+            cells_make(&own, &s->scratch, 4096);
+            own.for_image = true;
+            Eval there = {s, e->env, Why::None, nullptr, 0, &own};
+            if (address_in_variable(&there, left, &one, depth + 1) && address_in_variable(&there, right, &other, depth + 1)) {
+                a = one;
+                b = other;
+            }
+            temp_end(temp);
+        }
         if (!compared_pointer(e, left, &a, &of_left, depth) || !compared_pointer(e, right, &b, &of_right, depth)) return fail(e, Why::Constant);
         if (of_left != 0 && of_right != 0 && of_left != of_right) {
             // (Pointers to a class and to a base of it: both to the base.)
@@ -4965,6 +5138,15 @@ bool pointer_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
         Value y = make_value(b.bits, 64, false);
         return apply_binary(s, op, x, y, out) || fail(e, Why::Constant);
     }
+    if (a.object != 0 && b.object != 0 && a.object != b.object && variable_block(s, a.object) != variable_block(s, b.object) &&
+        (a.object & b.object & kValuePersist) != 0) {
+        // (What a constant object holds, and the storage of a variable of that class, which may be the one that holds it.)
+        const QualType one = s->const_cells.data[(a.object & ~kValuePersist) - 1].type;
+        const QualType other = s->const_cells.data[(b.object & ~kValuePersist) - 1].type;
+        if (one != 0 && other != 0 && !is_unresolved(s, one) && !is_unresolved(s, other) &&
+            (canonical(s, one) & ~kQualMask) == (canonical(s, other) & ~kQualMask))
+            return fail(e, Why::Constant);
+    }
     // Two arrays, or an array and the null pointer: never equal.
     if ((op == Tok::EqualEqual || op == Tok::ExclaimEqual) && (a.object != b.object) && (a.object != 0 || a.bits == 0) && (b.object != 0 || b.bits == 0)) {
         *out = bool_value(s, op == Tok::ExclaimEqual);
@@ -5175,7 +5357,6 @@ static bool class_operand(Eval* e, u32 node) {
 static bool class_unary(Eval* e, u32 node, const Value& object, Value* out, u32 depth);
 
 static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 depth);
-static bool opaque_place_address(Eval* e, u32 node, bool decays, Value* out, u32 depth);
 
 // The stand-in for the number or the pointer of type `type` at `at`, in a variable of static storage: the slot of what it holds, *known,
 // or, where that is null, a value that is not known. Null if it is of another type, or there is no room.
@@ -14940,16 +15121,20 @@ static bool makes_object(Sema* s, u32 node, Env env) {
         // less" of std::strong_ordering's. Not a local, whose type is not asked for here.)
         if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::Var && !(s->p->decls.data[n.ref].flags & (kDeclTemplated | kDeclLocal))) {
             const QualType type = decl_type(s, n.ref, 0);
-            return type != 0 && (is_unresolved(s, type) || canonical_type(s, canonical_type(s, type).kind == TypeKind::Array ? innermost_element(s, type) : type).kind == TypeKind::Record);
+            // (An array named by itself is its first element's address, "arr + 1", which may be of one whose elements are not known.)
+            const bool array = type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array;
+            return type != 0 && (is_unresolved(s, type) || (array && steps == 0) ||
+                                 canonical_type(s, array ? innermost_element(s, type) : type).kind == TypeKind::Record);
         }
         // (Of a variable template, or a member of an instance.)
         if (n.kind == NodeKind::Name && (n.ref == 0 ? n.extra != 0 && n.extra != n.tok : s->p->decls.data[n.ref].kind == DeclKind::VarTemplate)) return true;
         // (One of a function or a template that is constexpr: maybe of a class.)
         if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::Var && has_specifier(s, n.ref, Kw::constexpr_)) return true;
-        // (A template parameter of a class type, "v == w": the object it is, read into cells.)
+        // (A template parameter of a class type, "v == w": the object it is, read into cells. Or one that is a variable's address.)
         TArg arg = {};
-        if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::TemplateValueParam && find_binding(s, env.inst, n.ref, &arg) &&
-            arg.kind == ArgKind::Value && arg.reserved == kArgObject) {
+        if (n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::TemplateValueParam &&
+            find_binding(s, env.inst, n.ref, &arg) && arg.kind == ArgKind::Value &&
+            (arg.reserved == kArgObject || arg.reserved == kArgVariable || arg.reserved == kArgSubobject)) {
             return true;
         }
         // ("a <=> b", whose result is an object of a comparison category, even of numbers.)
@@ -14959,7 +15144,9 @@ static bool makes_object(Sema* s, u32 node, Env env) {
             u32 right = s->p->nodes.data[n.first].next;
             return makes_object(s, n.first, env) || (right != 0 && makes_object(s, right, env));
         }
-        if (n.kind != NodeKind::Member && n.kind != NodeKind::Subscript && n.kind != NodeKind::Paren) return false;
+        if (n.kind != NodeKind::Member && n.kind != NodeKind::Subscript && n.kind != NodeKind::Paren &&
+            !(n.kind == NodeKind::Unary && (static_cast<Tok>(n.op) == Tok::Star || static_cast<Tok>(n.op) == Tok::Amp)))
+            return false;
         node = n.first;
     }
     return false;
@@ -16780,8 +16967,38 @@ static bool eval_field(Eval* e, u32 node, u32 field, u32 inst, Value* out, u32 d
 static bool eval_new(Eval* e, u32 node, Value* out, u32 depth);
 static bool eval_delete(Eval* e, u32 node, Value* out, u32 depth);
 static bool eval_node(Eval* e, u32 node, Value* out, u32 depth);
+// "*q", "q[1]" and "p->k" of "constexpr const int* q = &t.a[1];", outside any call: with cells for what the pointer points into.
+static bool eval_through_pointer(Eval* e, u32 node, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[node];
+    if (n.first == 0 ||
+        !(n.kind == NodeKind::Subscript || n.kind == NodeKind::Member || (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star)))
+        return false;
+    u32 pointer = n.first;
+    while (s->p->nodes.data[pointer].kind == NodeKind::Paren && s->p->nodes.data[pointer].first != 0) pointer = s->p->nodes.data[pointer].first;
+    const NodeKind kind = s->p->nodes.data[pointer].kind;
+    if ((kind != NodeKind::Name && kind != NodeKind::Binary && kind != NodeKind::Member && kind != NodeKind::Unary) ||
+        !makes_object(s, pointer, e->env))
+        return false;
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    cells_make(&own, &s->scratch, eval_cells(s));
+    Eval there = *e;
+    there.cells = &own;
+    there.why = Why::None;
+    const bool ok = eval_node(&there, node, out, depth) && keep_result(&there, out, ~0u);
+    temp_end(temp);
+    return ok;
+}
+
 bool eval(Eval* e, u32 node, Value* out, u32 depth) {
-    if (e->cells == nullptr) return eval_node(e, node, out, depth);
+    if (e->cells == nullptr) {
+        const Why before = e->why;
+        if (eval_node(e, node, out, depth)) return true;
+        if ((e->why != Why::Constant && e->why != Why::Call && e->why != Why::None) || !eval_through_pointer(e, node, out, depth)) return false;
+        e->why = before;
+        return true;
+    }
     Cells* cells = e->cells;
     const u32 living = cells->living_count;
     if (eval_node(e, node, out, depth)) return true;
@@ -17076,9 +17293,12 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 if (enum_operator(e, node, static_cast<Tok>(n.op), v, nullptr, &own_fn, &own_inst, &reversed))
                     return unary_operator(e, own_fn, own_inst, v, n.first, out, depth);
             }
-            // (A lambda's closure: "+[] {...}" is a pointer to its function, which is not a number
-            // here, and "!" of it is of that pointer.)
-            if (is_closure_value(s, v)) return fail(e, Why::Constant);
+            // (A lambda's closure: "+[] {...}" is a pointer to its function, which the closure stands for, and "*" of that pointer the function.)
+            if (is_closure_value(s, v)) {
+                if (v.object != 0 || (static_cast<Tok>(n.op) != Tok::Plus && static_cast<Tok>(n.op) != Tok::Star)) return fail(e, Why::Constant);
+                *out = v;
+                return true;
+            }
             if (is_floating(s, v)) {
                 // (+x, -x and !x of a floating x.)
                 switch (static_cast<Tok>(n.op)) {
@@ -18761,14 +18981,41 @@ bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     return false;
 }
 
+// The truth of `node`, which compares or names addresses that only a variable's initializer has as values, "t.a + 1 == &t.a[1]": as
+// "constexpr bool b = ...;" of it would have. `why`: why it had no value without them.
+static bool truth_of_addresses(Sema* s, u32 node, Env env, Why why, Value* out) {
+    if (why != Why::Constant && why != Why::Call && why != Why::None) return false;
+    const Parser* p = s->p;
+    u32 inside = node;
+    while (p->nodes.data[inside].kind == NodeKind::Paren) inside = p->nodes.data[inside].first;
+    const NodeKind kind = p->nodes.data[inside].kind;
+    if (kind == NodeKind::Name ? !param_or_variable(p, p->nodes.data[inside]) : kind != NodeKind::Unary && kind != NodeKind::Binary) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    cells_make(&own, &s->scratch, 4096);
+    own.for_image = true;
+    Eval e = {s, env, Why::None, nullptr, 0, &own};
+    Value v = {};
+    const bool ok = eval(&e, node, &v, 0) && !is_record_value(s, v) && !is_closure_value(s, v) && (v.object != 0 || !own_kind(s, v));
+    temp_end(temp);
+    if (!ok) return false;
+    *out = bool_value(s, v.object != 0 || is_true(s, v));
+    return true;
+}
+
 bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     if (!eval_node(s, node, env, out, why)) {
+        if (truth_of_addresses(s, node, env, *why, out)) return true;
         if (eval_beside_variables(s, node, env, *why, out)) {
             *out = bool_value(s, is_true(s, *out));
             return true;
         }
         Eval of_object = {s, env, Why::None, nullptr, 0};
         return param_or_variable(s->p, s->p->nodes.data[node]) && convert_operand(&of_object, node, nullptr, Tok::Question, out, 0) && !own_kind(s, *out) && out->object == 0;
+    }
+    if (out->object != 0 && !is_record_value(s, *out) && !is_closure_value(s, *out)) {
+        *out = bool_value(s, true);  // (an address, whose bits are where in its variable it is)
+        return true;
     }
     if (!is_record_value(s, *out)) {
         // (A data member's offset may be 0, and -0.0's bits are not.)
@@ -20373,6 +20620,18 @@ bool constant_pointer_for_void(Sema* s, u32 node, Env env, QualType to, Value* v
 bool constant_pointer_address(Sema* s, const Value& v, QualType to, ConstString* out) {
     PointerSink sink = {nullptr, nullptr, out, 1, 0};
     return v.object != 0 && sink_variable(s, &sink, v, to, 0) && sink.count == 1;
+}
+
+bool constant_address_given(Sema* s, u32 node, Env env, QualType to, ConstString* out) {
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    cells_make(&own, &s->scratch, 4096);
+    own.for_image = true;
+    Eval e = {s, env, Why::None, nullptr, 0, &own};
+    Value v = {};
+    const bool ok = eval(&e, node, &v, 0) && v.object != 0 && !is_record_value(s, v) && all_deleted(&e, v) && constant_pointer_address(s, v, to, out);
+    temp_end(temp);
+    return ok;
 }
 
 bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size) {

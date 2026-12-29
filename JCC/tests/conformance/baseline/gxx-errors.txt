@@ -487,6 +487,7 @@ cpp2a/concepts-narrowing1.C
 cpp2a/concepts-noexcept1.C
 cpp2a/concepts-p2092.C
 cpp2a/concepts-p2113a.C
+cpp2a/concepts-partial-spec7.C
 cpp2a/concepts-placeholder2.C
 cpp2a/concepts-pr58535.C
 cpp2a/concepts-pr60377.C
@@ -972,6 +973,7 @@ parse/namespace6.C
 parse/new-placement1.C
 parse/new2.C
 parse/new3.C
+parse/no-type-defn1.C
 parse/non-dependent2.C
 parse/non-templ1.C
 parse/octal1.C
@@ -1172,6 +1174,7 @@ template/ptrmem4.C
 template/ptrmem6.C
 template/ptrmem7.C
 template/pure1.C
+template/qualttp19.C
 template/qualttp21.C
 template/qualttp5.C
 template/qualttp6.C

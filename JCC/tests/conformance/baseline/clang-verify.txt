@@ -231,6 +231,7 @@ CXX/over/over.match/over.match.best/over.ics.rank/p3-0x.cpp
 CXX/over/over.match/over.match.best/p1-2a.cpp
 CXX/over/over.match/over.match.best/p1.cpp
 CXX/over/over.match/over.match.funcs/over.match.copy/p1.cpp
+CXX/over/over.match/over.match.funcs/over.match.oper/p8-2a.cpp
 CXX/over/over.match/over.match.funcs/over.match.ref/p1.cpp
 CXX/over/over.match/over.match.funcs/p4-0x.cpp
 CXX/over/over.oper/over.literal/p7.cpp
@@ -332,6 +333,7 @@ CXX/temp/temp.res/temp.local/p7.cpp
 CXX/temp/temp.res/temp.local/p9.cpp
 CXX/temp/temp.spec/temp.expl.spec/p1.cpp
 CXX/temp/temp.spec/temp.expl.spec/p11.cpp
+CXX/temp/temp.spec/temp.expl.spec/p18.cpp
 CXX/temp/temp.spec/temp.expl.spec/p19.cpp
 CXX/temp/temp.spec/temp.expl.spec/p20-2.cpp
 CXX/temp/temp.spec/temp.expl.spec/p20.cpp

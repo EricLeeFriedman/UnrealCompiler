@@ -1,0 +1,66 @@
+// A conversion function whose object is a parameter of a deduced type, found in a base and called in a constant: S is the object's class, not
+// the base's. And a number that "operator bool" returns is true.
+template <int V>
+struct N {
+    enum { value = V };
+};
+struct Other {
+    int v;
+    constexpr explicit Other(int a) : v(a) {}
+};
+struct Base {
+    int v;
+    template <class S>
+    constexpr operator int(this S&& s) {
+        return s.v * 3 + 1 + sizeof(s) * 100;
+    }
+    constexpr explicit operator Other(this auto&& s) { return Other(s.v * 2 + 11 + sizeof(s) * 100); }
+};
+struct Derived : Base {
+    int w[2] = {1, 2};
+    constexpr Derived(int a) : Base{a} {}
+};
+struct Flag {
+    int v;
+    constexpr operator bool() const { return v; }
+};
+constexpr int named() {
+    Derived a(4);
+    return Other(a).v;
+}
+constexpr int constant() {
+    Derived a(4);
+    const Derived& b = a;
+    return Other(b).v;
+}
+constexpr int moved() {
+    Derived a(4);
+    return Other(static_cast<Derived&&>(a)).v;
+}
+constexpr int cast() {
+    Derived a(4);
+    return static_cast<Other>(a).v;
+}
+constexpr int made() { return Other(Derived(3)).v; }
+constexpr int variable() {
+    Derived a(4);
+    Other x(a);
+    return x.v;
+}
+constexpr int number() {
+    Derived a(4);
+    return int(a) + (a + 0);
+}
+constexpr int flag() {
+    Flag f{3};
+    return f + 10;
+}
+constexpr Flag four{4};
+constexpr int five = four ? 5 : four;
+static_assert(four + 1 == 2);
+
+int run() {
+    int sum = N<named()>::value + N<constant()>::value * 2 + N<moved()>::value * 3 + N<cast()>::value * 5;
+    sum += N<made()>::value * 7 + N<variable()>::value * 11 + N<number()>::value * 13;
+    return sum + N<flag()>::value * 100000 + five * 1000000;
+}

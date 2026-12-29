@@ -13,6 +13,8 @@ language, so a failure is made again from its generator and seed. A case starts 
     common lines, "%%A", "%%B"          two files of one program: every mix of our objects and clang's must run alike
     a program with its own main         (a generator whose output has no "%%" line prints one such case)
 
+A case with a line "// C++23" is compiled as C++23, the others as C++20.
+
 `run` goes round the generators (all of them, or those named), --count cases at a time with the next seed each round,
 until the time is up; with --seconds 0 it does one round. `check` compares the cases of the files given.
 
@@ -45,6 +47,7 @@ PREDEFINES = HERE.parent.parent / "tests" / "conformance" / "sysroot" / "predefi
 CLANG_VERSION = "20.1.8"
 TARGET = "--target=x86_64-pc-windows-msvc"
 CXX = [TARGET, "-std=c++20", "-mavx2", "-fexceptions", "-fcxx-exceptions", "-fsized-deallocation", "-w"]
+CXX23 = [option.replace("c++20", "c++23") for option in CXX]
 MAIN = '\nextern "C" int printf(const char*, ...);\nint main() { int r = run(); printf("\\nrun() gave %d\\n", r); return 0; }\n'
 TIMEOUT = 60
 
@@ -94,10 +97,15 @@ def check_case(tools, folder, files):
     names = [f"f{i}" for i in range(len(files))]
     for name, text in zip(names, files):
         (folder / f"{name}.cpp").write_text(text)
+    cxx23 = any(re.search(r"^// C\+\+23$", text, re.M) for text in files)
+    predefines = PREDEFINES
+    if cxx23:
+        predefines = folder / "predefines.h"
+        predefines.write_text(re.sub(r"^(#define (?:_MSVC_LANG|__cplusplus)) .*", r"\1 202302L", PREDEFINES.read_text(), flags=re.M))
     # clang's side first: a case it refuses is not ours to compile.
     for name in names:
         for level in "02":
-            code, _, err = run([tools.clang, *CXX, "-O" + level, "-c", f"{name}.cpp", "-o", f"{name}.c{level}.o"], cwd=folder)
+            code, _, err = run([tools.clang, *(CXX23 if cxx23 else CXX), "-O" + level, "-c", f"{name}.cpp", "-o", f"{name}.c{level}.o"], cwd=folder)
             if code != 0:
                 return "not counted", "clang: " + first_error(err)
 
@@ -110,7 +118,7 @@ def check_case(tools, folder, files):
         return "not counted", "clang's own builds crash, differ or do not end"
 
     for name in names:
-        (folder / f"{name}.job").write_text(f"cwd {folder}\nmain {name}.cpp\npredefines {PREDEFINES}\ndate Jan  1 2026\ntime 00:00:00\n")
+        (folder / f"{name}.job").write_text(f"cwd {folder}\nmain {name}.cpp\npredefines {predefines}\ndate Jan  1 2026\ntime 00:00:00\n")
     (folder / "jobs").write_text("".join(f"{folder / name}.job\t{folder / name}\n" for name in names))
     code, out, err = run([tools.jcc_frontend, "--jobs", folder / "jobs", "--ir", "--no-debug-info"], cwd=folder)
     said = out + err

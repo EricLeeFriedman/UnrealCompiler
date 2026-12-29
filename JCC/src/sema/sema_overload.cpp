@@ -10728,9 +10728,9 @@ u32 class_pointer_function(Sema* s, QualType cls, u32* inst) {
 // The type a conversion function converts to: what is written after "operator".
 // (`from` a reference to the class: the object is an rvalue or an lvalue, as for
 // scalar_conversion.)
-static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, bool* ambiguous_out) {
+static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, bool* ambiguous_out, QualType object) {
     const Parser* p = s->p;
-    const QualType whole = from;
+    const QualType whole = object != 0 ? object : from;
     TypeKind category = canonical_type(s, from).kind;
     bool rvalue = category == TypeKind::RValueRef;
     bool lvalue = category == TypeKind::LValueRef;
@@ -10895,7 +10895,7 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
         if (bases[i].decl == def || bases[i].decl == 0) continue;  // (a lambda's closure: to a pointer to a function only)
         u32 base_inst = 0;
         QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst) | (is_const ? kQualConst : 0u);
-        u32 found_in_base = conversion_search(s, rvalue || lvalue ? type_reference(s, base, rvalue) : base, to, &base_inst, explicit_too, ambiguous_out);
+        u32 found_in_base = conversion_search(s, rvalue || lvalue ? type_reference(s, base, rvalue) : base, to, &base_inst, explicit_too, ambiguous_out, whole);
         if (found_in_base != 0) {
             *inst = base_inst;
             return found_in_base;
@@ -11012,7 +11012,7 @@ static u32 unhidden_conversion(Sema* s, QualType from, u32 found, QualType to, u
     QualType record = type_record(s, tag_key(s, classes[hider].decl), classes[hider].inst) | (qt_quals(canonical(s, object)) & kQualConst);
     bool ambiguous = false;
     u32 other_inst = 0;
-    const u32 other = conversion_search(s, reference ? type_reference(s, record, outer.kind == TypeKind::RValueRef) : record, to, &other_inst, explicit_too, &ambiguous);
+    const u32 other = conversion_search(s, reference ? type_reference(s, record, outer.kind == TypeKind::RValueRef) : record, to, &other_inst, explicit_too, &ambiguous, from);
     if (other == 0) return found;
     *inst = other_inst;
     // (That one may be hidden in turn, but not by one the search of its class passed over.)
@@ -11023,7 +11023,7 @@ bool class_inherits_constructors(Sema* s, u32 def) { return inherits_constructor
 
 u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too) {
     bool ambiguous = false;
-    const u32 found = conversion_search(s, from, to, inst, explicit_too, &ambiguous);
+    const u32 found = conversion_search(s, from, to, inst, explicit_too, &ambiguous, 0);
     return found != 0 ? unhidden_conversion(s, from, found, to, inst, explicit_too) : 0;
 }
 
@@ -11999,7 +11999,7 @@ u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too,
 bool class_conversion_ambiguous(Sema* s, QualType from, QualType to) {
     u32 inst = 0;
     bool ambiguous = false;
-    conversion_search(s, from, to, &inst, true, &ambiguous);
+    conversion_search(s, from, to, &inst, true, &ambiguous, 0);
     return ambiguous;
 }
 

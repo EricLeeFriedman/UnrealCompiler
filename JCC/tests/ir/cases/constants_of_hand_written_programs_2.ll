@@ -156,10 +156,9 @@ L0:
 define dso_local i32 @"?run@n12@@YAHXZ"() {
 L0:
   %v320 = alloca i32, align 4
-  %t0 = call i32 @"?g@n12@@YAHXZ"()
-  store i32 %t0, ptr %v320, align 4
-  %t1 = load i32, ptr %v320, align 4
-  ret i32 %t1
+  store i32 1129, ptr %v320, align 4
+  %t0 = load i32, ptr %v320, align 4
+  ret i32 %t0
 }
 
 define dso_local i32 @"?run@n13@@YAHXZ"() {
@@ -729,48 +728,6 @@ L0:
 
 $"??$tell@HH@@YAXPEBDHH@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?g@n12@@YAHXZ"() comdat {
-L0:
-  %m0 = alloca [4 x i8], align 4
-  %v312 = alloca i32, align 4
-  %v313 = alloca i32, align 4
-  %v314 = alloca [3 x i32], align 4
-  %v315 = alloca ptr, align 8
-  %v316 = alloca ptr, align 8
-  %v317 = alloca i32, align 4
-  %v318 = alloca [8 x i8], align 8
-  store i32 1, ptr %v312, align 4
-  store i32 2, ptr %v313, align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %v314, i8 0, i64 12, i1 false)
-  store ptr %v314, ptr %v315, align 8
-  %t0 = load ptr, ptr %v315, align 8
-  store ptr %t0, ptr %v316, align 8
-  %t1 = call i32 @"??$k@H@n12@@YAHAEAH@Z"(ptr %v312)
-  store i32 %t1, ptr %v317, align 4
-  %t2 = load i32, ptr %v317, align 4
-  %t3 = mul nsw i32 %t2, 10
-  %t4 = call i32 @"??$k@$$CBH@n12@@YAHAEBH@Z"(ptr %v313)
-  %t5 = add nsw i32 %t3, %t4
-  store i32 %t5, ptr %v317, align 4
-  %t6 = load i32, ptr %v317, align 4
-  %t7 = mul nsw i32 %t6, 10
-  store i32 5, ptr %m0, align 4
-  %t8 = call i32 @"??$k@H@n12@@YAH$$QEBH@Z"(ptr %m0)
-  %t9 = add nsw i32 %t7, %t8
-  store i32 %t9, ptr %v317, align 4
-  call void @llvm.memset.p0.i64(ptr align 8 %v318, i8 0, i64 8, i1 false)
-  store ptr %v312, ptr %v318, align 8
-  %t10 = load ptr, ptr %v318, align 8
-  store i32 9, ptr %t10, align 4
-  %t11 = load i32, ptr %v317, align 4
-  %t12 = mul nsw i32 %t11, 10
-  %t13 = load i32, ptr %v312, align 4
-  %t14 = add nsw i32 %t12, %t13
-  ret i32 %t14
-}
-
-$"?g@n12@@YAHXZ" = comdat any
-
 define linkonce_odr dso_local i32 @"??$lb@H$$V@n20@@YAHXZ"() comdat {
 L0:
   %v520 = alloca i32, align 4
@@ -1112,33 +1069,6 @@ L0:
 }
 
 $"??$add@_J@@YAX_J@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$k@H@n12@@YAHAEAH@Z"(ptr %a0) comdat {
-L0:
-  %v295 = alloca ptr, align 8
-  store ptr %a0, ptr %v295, align 8
-  ret i32 1
-}
-
-$"??$k@H@n12@@YAHAEAH@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$k@$$CBH@n12@@YAHAEBH@Z"(ptr %a0) comdat {
-L0:
-  %v295 = alloca ptr, align 8
-  store ptr %a0, ptr %v295, align 8
-  ret i32 1
-}
-
-$"??$k@$$CBH@n12@@YAHAEBH@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$k@H@n12@@YAH$$QEBH@Z"(ptr %a0) comdat {
-L0:
-  %v299 = alloca ptr, align 8
-  store ptr %a0, ptr %v299, align 8
-  ret i32 2
-}
-
-$"??$k@H@n12@@YAH$$QEBH@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"%d \00", align 1
 

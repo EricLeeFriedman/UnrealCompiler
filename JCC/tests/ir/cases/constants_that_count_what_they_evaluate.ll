@@ -17,23 +17,9 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?value7@@3HB" = dso_local constant i32 11, align 4
 
-define internal void @"global.init.0"() {
-L0:
-  %t0 = call i32 @"?left_of_or@@YAHXZ"()
-  store i32 %t0, ptr @"?value8@@3HB", align 4
-  ret void
-}
+@"?value8@@3HB" = dso_local constant i32 11, align 4
 
-@"?value8@@3HB" = dso_local global [4 x i8] zeroinitializer, align 4
-
-define internal void @"global.init.1"() {
-L0:
-  %t0 = call i32 @"?left_of_and@@YAHXZ"()
-  store i32 %t0, ptr @"?value9@@3HB", align 4
-  ret void
-}
-
-@"?value9@@3HB" = dso_local global [4 x i8] zeroinitializer, align 4
+@"?value9@@3HB" = dso_local constant i32 10, align 4
 
 @"?value10@@3HB" = dso_local constant i32 434, align 4
 
@@ -147,64 +133,6 @@ L0:
   ret i32 %t69
 }
 
-define linkonce_odr dso_local i32 @"?left_of_or@@YAHXZ"() comdat {
-L0:
-  %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [4 x i8], align 4
-  %v74 = alloca i32, align 4
-  %v75 = alloca i8, align 1
-  store i32 0, ptr %v74, align 4
-  %t0 = call ptr @"??0Held@@QEAA@AEAH@Z"(ptr %m1, ptr %v74)
-  call void @"??BHeld@@QEBA?AUNum@@XZ"(ptr %m1, ptr sret([4 x i8]) align 4 %m0)
-  %t1 = load i32, ptr %m0, align 4
-  %t2 = icmp sgt i32 %t1, 5
-  br i1 %t2, label %L2, label %L1
-L1:
-  br label %L2
-L2:
-  %t3 = phi i1 [ true, %L0 ], [ true, %L1 ]
-  %t4 = zext i1 %t3 to i8
-  store i8 %t4, ptr %v75, align 1
-  %t5 = load i32, ptr %v74, align 4
-  %t6 = mul nsw i32 %t5, 10
-  %t7 = load i8, ptr %v75, align 1
-  %t8 = trunc i8 %t7 to i1
-  %t9 = zext i1 %t8 to i32
-  %t10 = add nsw i32 %t6, %t9
-  ret i32 %t10
-}
-
-$"?left_of_or@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?left_of_and@@YAHXZ"() comdat {
-L0:
-  %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [4 x i8], align 4
-  %v77 = alloca i32, align 4
-  %v78 = alloca i8, align 1
-  store i32 0, ptr %v77, align 4
-  %t0 = call ptr @"??0Held@@QEAA@AEAH@Z"(ptr %m1, ptr %v77)
-  call void @"??BHeld@@QEBA?AUNum@@XZ"(ptr %m1, ptr sret([4 x i8]) align 4 %m0)
-  %t1 = load i32, ptr %m0, align 4
-  %t2 = icmp ne i32 %t1, 0
-  br i1 %t2, label %L1, label %L2
-L1:
-  br label %L2
-L2:
-  %t3 = phi i1 [ false, %L0 ], [ false, %L1 ]
-  %t4 = zext i1 %t3 to i8
-  store i8 %t4, ptr %v78, align 1
-  %t5 = load i32, ptr %v77, align 4
-  %t6 = mul nsw i32 %t5, 10
-  %t7 = load i8, ptr %v78, align 1
-  %t8 = trunc i8 %t7 to i1
-  %t9 = zext i1 %t8 to i32
-  %t10 = add nsw i32 %t6, %t9
-  ret i32 %t10
-}
-
-$"?left_of_and@@YAHXZ" = comdat any
-
 define linkonce_odr dso_local i32 @"?inc@@YAHAEAH@Z"(ptr %a0) comdat {
 L0:
   %v36 = alloca ptr, align 8
@@ -243,48 +171,6 @@ L0:
 }
 
 $"??0Sum@@QEAA@UPair@@H@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0Held@@QEAA@AEAH@Z"(ptr %this, ptr %a0) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v33 = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v33, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load ptr, ptr %v33, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = add nsw i32 %t3, 1
-  store i32 %t4, ptr %t2, align 4
-  %t5 = load i32, ptr %t2, align 4
-  store i32 %t5, ptr %t1, align 4
-  %t6 = load ptr, ptr %this.addr, align 8
-  ret ptr %t6
-}
-
-$"??0Held@@QEAA@AEAH@Z" = comdat any
-
-define linkonce_odr dso_local void @"??BHeld@@QEBA?AUNum@@XZ"(ptr %this, ptr sret([4 x i8]) align 4 %ret) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  call void @llvm.memset.p0.i64(ptr align 4 %ret, i8 0, i64 4, i1 false)
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %t0, align 4
-  store i32 %t1, ptr %ret, align 4
-  ret void
-}
-
-$"??BHeld@@QEBA?AUNum@@XZ" = comdat any
-
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  call void @"global.init.1"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

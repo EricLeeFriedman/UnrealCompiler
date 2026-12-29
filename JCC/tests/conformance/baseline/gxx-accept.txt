@@ -16,7 +16,6 @@ DRs/dr2303.C
 DRs/dr2392.C
 DRs/dr2518.C
 DRs/dr2583.C
-DRs/dr2664.C
 Walloca1.C
 Walloca2.C
 Wattributes-3.C
@@ -495,7 +494,6 @@ cpp0x/constexpr-52282-1.C
 cpp0x/constexpr-52830.C
 cpp0x/constexpr-52830a.C
 cpp0x/constexpr-52892-2.C
-cpp0x/constexpr-53094-1.C
 cpp0x/constexpr-53094-2.C
 cpp0x/constexpr-53094-3.C
 cpp0x/constexpr-55432.C
@@ -580,7 +578,6 @@ cpp0x/constexpr-bitfield3.C
 cpp0x/constexpr-builtin1.C
 cpp0x/constexpr-builtin2.C
 cpp0x/constexpr-builtin3.C
-cpp0x/constexpr-builtin4.C
 cpp0x/constexpr-cache1.C
 cpp0x/constexpr-cast3.C
 cpp0x/constexpr-comma1.C
@@ -1052,6 +1049,7 @@ cpp0x/inh-ctor6.C
 cpp0x/inh-ctor7.C
 cpp0x/initlist-array1.C
 cpp0x/initlist-array10.C
+cpp0x/initlist-array12.C
 cpp0x/initlist-array13.C
 cpp0x/initlist-array14.C
 cpp0x/initlist-array16.C
@@ -1520,6 +1518,7 @@ cpp0x/pr53792.C
 cpp0x/pr54318.C
 cpp0x/pr54323.C
 cpp0x/pr56868.C
+cpp0x/pr57101.C
 cpp0x/pr57172.C
 cpp0x/pr57981.C
 cpp0x/pr58155.C
@@ -1788,7 +1787,6 @@ cpp0x/variadic-decltype1.C
 cpp0x/variadic-default.C
 cpp0x/variadic-ex11.C
 cpp0x/variadic-ex12.C
-cpp0x/variadic-ex14a.C
 cpp0x/variadic-ex5.C
 cpp0x/variadic-ex6.C
 cpp0x/variadic-ex7.C
@@ -2035,7 +2033,6 @@ cpp1y/constexpr-79639.C
 cpp1y/constexpr-79681-1.C
 cpp1y/constexpr-79681-2.C
 cpp1y/constexpr-80739.C
-cpp1y/constexpr-82218.C
 cpp1y/constexpr-83921-1.C
 cpp1y/constexpr-83921-2.C
 cpp1y/constexpr-84494.C
@@ -2346,6 +2343,7 @@ cpp1y/var-templ53.C
 cpp1y/var-templ54.C
 cpp1y/var-templ55.C
 cpp1y/var-templ56.C
+cpp1y/var-templ57.C
 cpp1y/var-templ58a.C
 cpp1y/var-templ6.C
 cpp1y/var-templ62.C
@@ -2421,7 +2419,6 @@ cpp1z/class-deduction29.C
 cpp1z/class-deduction3.C
 cpp1z/class-deduction30.C
 cpp1z/class-deduction31.C
-cpp1z/class-deduction32.C
 cpp1z/class-deduction33.C
 cpp1z/class-deduction34.C
 cpp1z/class-deduction36.C
@@ -2448,6 +2445,7 @@ cpp1z/class-deduction62.C
 cpp1z/class-deduction63.C
 cpp1z/class-deduction71.C
 cpp1z/class-deduction75.C
+cpp1z/class-deduction76.C
 cpp1z/class-deduction77.C
 cpp1z/class-deduction78.C
 cpp1z/class-deduction79.C
@@ -2615,6 +2613,7 @@ cpp1z/launder7.C
 cpp1z/launder8.C
 cpp1z/launder9.C
 cpp1z/maybe_unused1.C
+cpp1z/namespace-attribs.C
 cpp1z/nested-namespace-def3.C
 cpp1z/nodiscard-inh1.C
 cpp1z/nodiscard1.C
@@ -2706,23 +2705,20 @@ cpp23/auto-fncast4.C
 cpp23/auto-fncast8.C
 cpp23/auto-fncast9.C
 cpp23/charset1.C
-cpp23/consteval-if10.C
 cpp23/consteval-if11.C
 cpp23/consteval-if13.C
 cpp23/consteval-if6.C
 cpp23/consteval-if7.C
-cpp23/constexpr-nonlit10.C
-cpp23/constexpr-nonlit11.C
-cpp23/constexpr-nonlit14.C
 cpp23/constexpr-nonlit15.C
 cpp23/constexpr-nonlit16.C
 cpp23/constexpr-nonlit17.C
 cpp23/constexpr-nonlit7.C
-cpp23/constexpr-nonlit9.C
 cpp23/cplusplus.C
 cpp23/decltype2.C
 cpp23/elision1.C
 cpp23/explicit-obj-basic1.C
+cpp23/explicit-obj-basic3.C
+cpp23/explicit-obj-basic4.C
 cpp23/explicit-obj-basic6.C
 cpp23/explicit-obj-basic7.C
 cpp23/explicit-obj-conv-op.C
@@ -2756,7 +2752,6 @@ cpp23/subscript8.C
 cpp23/whitespace-splice1.C
 cpp26/cplusplus.C
 cpp26/name-independent-decl3.C
-cpp26/pr115754.C
 cpp26/trivial-infinite-loop1.C
 cpp26/trivial-infinite-loop2.C
 cpp26/trivial-infinite-loop3.C
@@ -2790,16 +2785,6 @@ cpp2a/class-deduction-aggr6.C
 cpp2a/class-deduction-aggr7.C
 cpp2a/class-deduction-aggr8.C
 cpp2a/class-deduction-aggr9.C
-cpp2a/class-deduction-alias10.C
-cpp2a/class-deduction-alias11.C
-cpp2a/class-deduction-alias14.C
-cpp2a/class-deduction-alias15.C
-cpp2a/class-deduction-alias17.C
-cpp2a/class-deduction-alias18.C
-cpp2a/class-deduction-alias21.C
-cpp2a/class-deduction-alias22.C
-cpp2a/class-deduction-alias6.C
-cpp2a/class-deduction-alias9.C
 cpp2a/comma2.C
 cpp2a/comma3.C
 cpp2a/comma4.C
@@ -2949,6 +2934,7 @@ cpp2a/concepts-throw1.C
 cpp2a/concepts-ttp1.C
 cpp2a/concepts-ttp2.C
 cpp2a/concepts-ttp3.C
+cpp2a/concepts-ttp5.C
 cpp2a/concepts-uneval1.C
 cpp2a/concepts-uneval2.C
 cpp2a/concepts-uneval4.C
@@ -3049,7 +3035,6 @@ cpp2a/constexpr-new8.C
 cpp2a/constexpr-new9.C
 cpp2a/constexpr-try4.C
 cpp2a/constexpr-typeid1.C
-cpp2a/constexpr-typeid2.C
 cpp2a/constexpr-typeid3.C
 cpp2a/constexpr-union1.C
 cpp2a/constexpr-virtual10.C
@@ -3118,7 +3103,6 @@ cpp2a/is-constant-evaluated4.C
 cpp2a/is-constant-evaluated6.C
 cpp2a/is-constant-evaluated7.C
 cpp2a/is-constant-evaluated9.C
-cpp2a/is-layout-compatible1.C
 cpp2a/lambda-generic-ttp1.C
 cpp2a/lambda-generic-ttp2.C
 cpp2a/lambda-generic-variadic20.C
@@ -3182,6 +3166,7 @@ cpp2a/nontype-class15.C
 cpp2a/nontype-class16.C
 cpp2a/nontype-class18.C
 cpp2a/nontype-class19.C
+cpp2a/nontype-class20.C
 cpp2a/nontype-class21.C
 cpp2a/nontype-class22.C
 cpp2a/nontype-class23.C
@@ -3243,7 +3228,6 @@ cpp2a/paren-init20.C
 cpp2a/paren-init21.C
 cpp2a/paren-init22.C
 cpp2a/paren-init25.C
-cpp2a/paren-init28.C
 cpp2a/paren-init3.C
 cpp2a/paren-init31.C
 cpp2a/paren-init35.C
@@ -3391,6 +3375,7 @@ expr/dtor2.C
 expr/dtor3.C
 expr/for2.C
 expr/incomplete1.C
+expr/overflow1.C
 expr/pmf-2.C
 expr/pmf-3.C
 expr/pr19355-1.C
@@ -3527,6 +3512,7 @@ ext/attrib43.C
 ext/attrib44.C
 ext/attrib47.C
 ext/attrib48.C
+ext/attrib49.C
 ext/attrib5.C
 ext/attrib50.C
 ext/attrib52.C
@@ -3591,7 +3577,6 @@ ext/complit6.C
 ext/complit9.C
 ext/cond1.C
 ext/cond5.C
-ext/constexpr-pr82781.C
 ext/construct1.C
 ext/desig1.C
 ext/desig11.C
@@ -3657,10 +3642,8 @@ ext/is_convertible1.C
 ext/is_convertible3.C
 ext/is_convertible4.C
 ext/is_convertible5.C
-ext/is_convertible6.C
 ext/is_enum2.C
 ext/is_final.C
-ext/is_function.C
 ext/is_literal_type1.C
 ext/is_literal_type2.C
 ext/is_literal_type3.C
@@ -3674,10 +3657,6 @@ ext/is_nothrow_constructible4.C
 ext/is_nothrow_constructible5.C
 ext/is_nothrow_constructible6.C
 ext/is_nothrow_constructible7.C
-ext/is_nothrow_convertible1.C
-ext/is_nothrow_convertible2.C
-ext/is_nothrow_convertible3.C
-ext/is_nothrow_convertible4.C
 ext/is_object.C
 ext/is_pod_incomplete.C
 ext/is_reference.C
@@ -3731,7 +3710,6 @@ ext/pr99508.C
 ext/pragmaweak1.C
 ext/pretty1.C
 ext/pretty3.C
-ext/reference_converts_from_temporary1.C
 ext/remove_cv.C
 ext/remove_cvref.C
 ext/remove_pointer.C
@@ -3804,7 +3782,6 @@ ext/vector18.C
 ext/vector2.C
 ext/vector21.C
 ext/vector22.C
-ext/vector24.C
 ext/vector25.C
 ext/vector27.C
 ext/vector29.C
@@ -4487,6 +4464,7 @@ parse/pr58898.C
 parse/pr61804.C
 parse/pr80866.C
 parse/pr81247-c.C
+parse/pr84263.C
 parse/pragma1.C
 parse/primary-expression-1.C
 parse/ptrmem1.C
@@ -5312,7 +5290,6 @@ template/partial-specialization11.C
 template/partial-specialization14.C
 template/partial-specialization5.C
 template/partial-specialization6.C
-template/partial-specialization9.C
 template/partial10.C
 template/partial12.C
 template/partial13.C
@@ -5523,8 +5500,6 @@ template/ttp11.C
 template/ttp13.C
 template/ttp14.C
 template/ttp15.C
-template/ttp16a.C
-template/ttp17a.C
 template/ttp18.C
 template/ttp19.C
 template/ttp2.C
@@ -5549,7 +5524,6 @@ template/ttp39.C
 template/ttp4.C
 template/ttp40.C
 template/ttp41.C
-template/ttp42.C
 template/ttp43.C
 template/ttp6.C
 template/ttp8.C
@@ -5615,7 +5589,6 @@ template/using15.C
 template/using19.C
 template/using20.C
 template/using21.C
-template/using23.C
 template/using24.C
 template/using26.C
 template/using27.C
@@ -6326,6 +6299,7 @@ warn/Wctad-maybe-unsupported4.C
 warn/Wctor-dtor.C
 warn/Wctor-dtor2.C
 warn/Wdangling-pointer-2.C
+warn/Wdangling-pointer-3.C
 warn/Wdangling-pointer-4.C
 warn/Wdangling-pointer-5.C
 warn/Wdangling-pointer-6.C
@@ -6926,6 +6900,7 @@ warn/oldcast1.C
 warn/overflow-warn-5.C
 warn/overflow-warn-6.C
 warn/pedantic2.C
+warn/permissive-1.C
 warn/pmf2.C
 warn/pr101219.C
 warn/pr101515.C

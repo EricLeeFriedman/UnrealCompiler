@@ -9743,8 +9743,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             if (other.scope != d.scope || x == decl) continue;
             // (A class or an enum of the same name, "struct stat" beside "stat()", is hidden by the function.)
             if (other.kind == DeclKind::Class || other.kind == DeclKind::Enum) continue;
-            // (A function declared in a block is seen from where it is declared on.)
-            if ((d.flags & kDeclLocal) && other.tok > p->nodes.data[node].tok) continue;
+            // (A function of a block or a namespace is seen from where it is declared on.)
+            if (other.tok > p->nodes.data[node].tok && ((d.flags & kDeclLocal) || p->scopes.data[d.scope].kind == ScopeKind::Namespace)) continue;
             // (A declaration through a typedef of the function's type, "static AesFunc F;", is
             // a variable to the parser: the same function.)
             bool same_kind = (other.kind == DeclKind::Function && !(other.flags & kDeclTemplated)) || (other.kind == DeclKind::Var && other.init == 0);
@@ -22855,7 +22855,8 @@ Val cast_expr(Emit* e, u32 node) {
             if (e->why != nullptr) return Val{};
             const u32 site_before = e->object_site;
             e->object_site = kSiteStart | node;
-            construct_here(e, canonical(s, typed.type) & ~kQualMask, operand_node, true, made.text);
+            // (By no explicit constructor, but for "const S&{0}".)
+            construct_here(e, canonical(s, typed.type) & ~kQualMask, operand_node, s->p->nodes.data[operand_node].kind == NodeKind::InitList, made.text);
             e->object_site = site_before;
             push_temp(e, made.text, canonical(s, typed.type) & ~kQualMask);
             return made;
@@ -31483,13 +31484,13 @@ void member_initializers(Emit* e, u32 fn) {
         if (base.decl == 0) {
             // A lambda's closure, "template <class T> struct invoker : T { invoker(T f) :
             // T(std::move(f)) {} }": from the initializer whose type is the closure, a copy of
-            // the closure it is given; one that holds nothing needs none.
+            // the closure it is given; one that holds nothing needs none. (T may be const, of "const auto f = []...": the base is not.)
             u32 init = 0;
             for (u32 child = p->nodes.data[body].first; child != 0 && init == 0; child = p->nodes.data[child].next) {
                 const Node& mi = p->nodes.data[child];
                 if (mi.kind != NodeKind::MemInit || (mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Field)) continue;
                 QualType meant = read_type_id(s, mi.tok, mi.extra, e->typer.env);
-                if (meant != 0 && !is_unresolved(s, meant) && canonical(s, meant) == canonical(s, base.inst)) init = child;
+                if (meant != 0 && !is_unresolved(s, meant) && (canonical(s, meant) & ~kQualMask) == canonical(s, base.inst)) init = child;
             }
             // "Fs(fs)..." for the closures a pack is: the initializer, with the pack's element
             // that names this closure.
@@ -31504,7 +31505,7 @@ void member_initializers(Emit* e, u32 fn) {
                     u32 before = body_pack_begin(&e->typer, each, k);
                     QualType meant = read_type_id(s, mi.tok, mi.extra, e->typer.env);
                     body_pack_end(&e->typer, each, before);
-                    if (meant != 0 && !is_unresolved(s, meant) && canonical(s, meant) == canonical(s, base.inst)) {
+                    if (meant != 0 && !is_unresolved(s, meant) && (canonical(s, meant) & ~kQualMask) == canonical(s, base.inst)) {
                         init = child;
                         element = k;
                         of_pack = true;
@@ -35445,7 +35446,7 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
             // (Of several by the name, an inline namespace's or a using-declaration's among them: the one of the pointer's type.)
             const QualType wanted = type_without_noexcept(s, canonical(s, pc.a) & ~kQualMask);
             u32 heads[kMostNamespaces] = {};
-            const u32 head_count = function_chains(s, declared, qualified_tok(fn_named), heads);
+            const u32 head_count = function_chains(s, declared, name_place(fn_named), heads);
             u32 matching = 0;
             u32 steps = 0;
             QualType only = 0;  // the type of all of them, where they have one: "(Fn*)f" takes a function of another type

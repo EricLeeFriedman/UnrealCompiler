@@ -825,6 +825,7 @@ SemaCXX/nothrow-as-noexcept-ctor.cpp
 SemaCXX/nullability-declspec.cpp
 SemaCXX/nullptr-98.cpp
 SemaCXX/out-of-line-def-mismatch.cpp
+SemaCXX/overload-0x.cpp
 SemaCXX/overload-bitint.cpp
 SemaCXX/overload-decl.cpp
 SemaCXX/overload-value-dep-arg.cpp

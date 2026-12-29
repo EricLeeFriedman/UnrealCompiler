@@ -276,6 +276,44 @@ bool copies_by_value(Sema* s, u32 fn, const Type& type) {
     return true;
 }
 
+// The same of a class template's constructor, whose types are known in no instance yet: "S(S);" and "S(S<T>);", by the tokens.
+bool copies_by_value_in_template(Sema* s, u32 fn) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.kind != DeclKind::Function || d.name != kNameConstructor || (d.flags & (kDeclFriend | kDeclTemplated)) || !tok_is(s, d.tok + 1, Tok::LParen)) return false;
+    const u32 cls = class_around(p, fn);
+    const u32 own = p->decls.data[cls].name;
+    if (own == 0 || own >= kNameSpecial) return false;
+    u32 t = d.tok + 2;
+    while (kw_at(s, t) == Kw::const_ || kw_at(s, t) == Kw::volatile_) ++t;
+    if (tok_at(s, t).kind != Tok::Identifier || tok_at(s, t).ident != own) return false;
+    ++t;
+    if (tok_is(s, t, Tok::Less)) {
+        // (Its parameters in their order, "<T, N, R...>": any other argument may name another class.)
+        if (p->decls.data[cls].flags & kDeclSpecialization) return false;
+        const u32 tmpl = p->decls.data[cls].parent;
+        if (tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate) return false;
+        u32 params[64];  // plain-data-ok: filled by template_params
+        const u32 count = template_params(s, tmpl, params, 64);
+        if (count == 0 || count > 64) return false;
+        for (u32 i = 0; i < count; ++i) {
+            if (!tok_is(s, t, i == 0 ? Tok::Less : Tok::Comma) || tok_at(s, t + 1).kind != Tok::Identifier || tok_at(s, t + 1).ident != p->decls.data[params[i]].name) return false;
+            t += 2;
+            if (tok_is(s, t, Tok::Ellipsis)) ++t;
+        }
+        if (!tok_is(s, t, Tok::Greater)) return false;
+        ++t;
+    }
+    while (kw_at(s, t) == Kw::const_ || kw_at(s, t) == Kw::volatile_) ++t;
+    if (tok_at(s, t).kind == Tok::Identifier) ++t;
+    if (!tok_is(s, t, Tok::RParen) && !tok_is(s, t, Tok::Comma) && !tok_is(s, t, Tok::Equal)) return false;
+    u32 at = 0;
+    for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
+        if (is_param_of(s, fn, c) && at++ != 0 && p->decls.data[c].init == 0) return false;
+    }
+    return at != 0;
+}
+
 void check_function_form(Sema* s, u32 fn, const DeclSyntax& x, const Specifiers& spec) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[fn];
@@ -1321,6 +1359,10 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     }
     if (in_class && d.kind == DeclKind::Function && !p->lang_c) check_override_without_base(s, decl, x);
     if (d.kind == DeclKind::Field && x.extra != 0) check_bit_field(s, decl, x);
+    if (in_class && d.name == kNameConstructor && !p->lang_c && (p->scopes.data[d.scope].flags & kScopeTemplated) && copies_by_value_in_template(s, decl)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
+        return;
+    }
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return;
     if (d.kind == DeclKind::Param && !param_checked_alone(s, decl)) return;
     const bool plain = (d.kind == DeclKind::Function || d.kind == DeclKind::Field) && plainly_right(s, d, x, spec, names);

@@ -1,0 +1,32 @@
+// Whether a class has a member of exactly one type, asked with a cast of its address; and which of several functions a name's address is.
+template <class T, class = void> struct has { static const int v = 1; };
+template <class T> struct has<T, decltype(void(static_cast<void (T::*)(int) const>(&T::m)))> { static const int v = 2; };
+template <class T, class = void> struct hasx { static const int v = 1; };
+template <class T> struct hasx<T, decltype(void(static_cast<int T::*>(&T::x)))> { static const int v = 2; };
+struct A { void m(int) const; void m(); int x; };
+struct B { void m(int); void m(char); long x; };
+struct C { static void m(int); static int x; };
+struct D { void m(int); const int x = 1; };
+struct E : A { };
+class F { void m(int) const; void m(); };
+struct G { template <class U> void m(U) const; };
+template <class T, class F> constexpr int q = requires { static_cast<F>(&T::m); };
+
+struct H { static int f(char) { return 1; } template <class T> int g(T) { return 2; } };
+struct I : H { template <class T> static int f(T) { return 3; } int f(char) { return 4; } using H::f; template <class T> static int g(T) { return 5; } using H::g; };
+struct S { };
+template <class T> int r(const T&) { return 6; }
+template <class T> int r(T&&) { return 7; }
+struct J { template <class T> int k(T) { return 8; } template <class T> static int k(T&&) { return 9; } };
+template <class R, class... X> int call(R (&f)(X...)) { return f(X(1)...); }
+
+int run() {
+    int n = has<A>::v * 100000 + has<B>::v * 10000 + has<C>::v * 1000 + has<D>::v * 100 + has<E>::v * 10 + has<F>::v;
+    n = n * 10 + has<G>::v;
+    int x = hasx<A>::v * 1000 + hasx<B>::v * 100 + hasx<C>::v * 10 + hasx<D>::v;
+    int p = q<A, void (E::*)()> * 100 + q<B, void (B::*)(long)> * 10 + q<C, void (*)(int)>;
+    int (*f)(char) = &I::f;
+    int (*g)(long) = &I::g;
+    int (*h)(const S&) = r;
+    return n % 9973 + x + p + f('a') * 1000 + g(1) * 100 + h(S()) * 10 + call(J::k<long>);
+}

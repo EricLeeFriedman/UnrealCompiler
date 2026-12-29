@@ -1,0 +1,68 @@
+// "requires { T{x} }" where x is an object that converts to a number: a constant is judged by its value, any other by its type.
+namespace std { using size_t = decltype(sizeof(0)); template <class E> struct initializer_list { const E* first; size_t count; const E* begin() const { return first; } size_t size() const { return count; } }; }
+
+template <int N> struct Constant { constexpr operator int() const noexcept { return N; } };
+struct Held { int v; constexpr operator int() const noexcept { return v; } };
+struct Runtime { operator int&() const { static int i; return i; } operator long long() { return 2; } };
+struct Taker { int k; Taker(char*) : k(1) {} Taker(unsigned long) : k(3) {} };
+int take(Taker x) { return x.k; }
+
+template <class T, class U> constexpr bool kOf = requires { T{U{}}; };
+template <class T, class U> int of_parameter(U u) {
+    if constexpr (requires { T{u}; }) return T{u};
+    else return 9;
+}
+template <class T> int of_constants() {
+    constexpr Held a{3};
+    constexpr Held b{-3};
+    Held c{3};
+    return requires { T{a}; } * 4 + requires { T{b}; } * 2 + requires { T{c}; };
+}
+const Runtime runtime{};
+template <class T> constexpr bool kBraced = requires { T{runtime}; };
+template <class T> int given() {
+    if constexpr (requires { take({T()}); }) return 1;
+    else return 2;
+}
+
+// A template from a std::initializer_list, which two values of different types do not make, and nothing else that takes them.
+struct Lists {
+    int k;
+    Lists(int*&, signed char) : k(1) {}
+    template <class U> Lists(std::initializer_list<U>) : k(2) {}
+};
+struct ListsToo {
+    int k;
+    ListsToo(int*, signed char) : k(1) {}
+    template <class U> ListsToo(std::initializer_list<U>) : k(2) {}
+    ListsToo(std::initializer_list<int>, int) : k(3) {}
+};
+template <class T, class U, class V> int listed(U u, V v) {
+    if constexpr (requires { T{u, v}; }) return T{u, v}.k;
+    else return 4;
+}
+
+// Two templates, neither the better: the one conversion function for both, and what follows it as good.
+struct Tied {
+    template <class U> static int f(unsigned long, const U&&) { return 1; }
+    template <class U> static int f(const char16_t&, const U&&) { return 2; }
+};
+struct Apart {
+    template <class U> static int f(int, const U&&) { return 1; }
+    template <class U> static int f(const char16_t&, const U&&) { return 2; }
+};
+struct Number { operator int() const { return 1; } };
+template <class T> int tied(Number n) {
+    if constexpr (requires { T::f(n, &n); }) return T::f(n, &n);
+    else return 3;
+}
+
+int run() {
+    int sum = kOf<std::size_t, Constant<5>> * 8 + kOf<std::size_t, Constant<-1>> * 4 + kOf<char, Constant<300>> * 2 + kOf<char, Constant<3>>;
+    sum = sum * 100 + of_parameter<unsigned>(Constant<5>()) * 10 + of_parameter<unsigned>(Held{2});
+    sum = sum * 100 + of_constants<unsigned>() * 10 + kBraced<Taker> * 2 + kBraced<int>;
+    sum = sum * 10 + given<Runtime>() + given<Number>();
+    int* p = nullptr;
+    sum = sum * 7 + listed<Lists>(1LL, 2ULL) + listed<Lists>(1, 2) * 10 + listed<ListsToo>(1, 2u) * 100 + listed<ListsToo>(p, 'a') * 1000;
+    return sum + tied<Tied>({}) * 10000 + tied<Apart>({}) * 100000;
+}

@@ -1,0 +1,43 @@
+// The arguments of an aggregate template deduced from a list whose initializers begin an array member without braces of its own: each
+// element takes one, an array among them as the pointer it becomes.
+template <class T> struct Two { T a; T b[2]; };
+template <class T> struct Three { T a; T b[2]; T c; };
+template <class T> struct Rows { T b[2][2]; };
+template <class T> struct Four { T b[4]; };
+template <class T, int N> struct Told { T b[N]; int c; };
+template <class T> struct Names { T a; const char* b[2]; T c; };
+template <class T> struct Lines { char b[2][4]; T c; };
+template <class T> struct Pointers { T* b[2]; };
+char text[2] = {};
+Two at_global{text, text};
+int twice(int x) { return x * 2; }
+
+int arrays() {
+    int m[2][3] = {};
+    Two w{m[0], m[1], m[0]};
+    static_assert(__is_same(decltype(at_global), Two<char*>) && __is_same(decltype(w), Two<int*>));
+    int a[2] = {4, 5};
+    Rows r{a, a, a + 1, a};
+    static_assert(__is_same(decltype(r), Rows<int*>));
+    Pointers p{a, a + 1};
+    static_assert(__is_same(decltype(p), Pointers<int>));
+    return (at_global.b[0] == text) + (at_global.b[1] == nullptr) * 2 + (w.b[0] == m[1]) * 4 + r.b[1][0][0] * 10 + p.b[1][0] * 100;
+}
+int numbers() {
+    Three w{1, 2, 3, 4};
+    Two v{1, {2, 3}};
+    return w.a + w.b[1] * 10 + w.c * 100 + v.b[1] * 1000;
+}
+int functions() {
+    Three f{twice, twice, twice, twice};
+    return f.b[1](3);
+}
+int texts() {
+    Four f{"ab", "cd"};
+    Told t{"abc", 5};
+    Names n{1, "ab", "cd", 4};
+    Lines l{"abc", "def", 7};
+    static_assert(__is_same(decltype(f), Four<const char*>) && __is_same(decltype(t), Told<char, 4>));
+    return f.b[1][0] + t.b[1] + t.c + n.b[1][1] + n.c + l.b[1][1] + l.c;
+}
+int run() { return arrays() + numbers() * 3 + functions() * 7 + texts() * 11; }

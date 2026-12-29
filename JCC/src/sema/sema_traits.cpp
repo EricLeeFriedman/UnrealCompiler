@@ -160,6 +160,7 @@ static bool declares_constructor_template(Sema* s, Entity cls);
 
 // Whether the default constructor that class `cls` declares is private or protected, and the class `user` may not use it for a member.
 static bool default_hidden(Sema* s, Entity cls, u32 user);
+static bool default_ambiguous(Sema* s, Entity cls);
 
 namespace {
 
@@ -824,7 +825,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 // member cannot be ended.)
                 if (inner & kClassDeletedDtor) facts |= kClassDeletedDefault | kClassDeletedCopy;
                 if ((inner & kClassReferenceOrConst) && member.init == 0) facts |= kClassDeletedDefault;
-                if ((inner & kClassDefaultCtor) && member.init == 0 && default_hidden(s, cls, def)) facts |= kClassDeletedDefault;
+                if ((inner & kClassDefaultCtor) && member.init == 0 && (default_hidden(s, cls, def) || default_ambiguous(s, cls)))
+                    facts |= kClassDeletedDefault;
             }
         } else if (member.kind == DeclKind::Function && !(member.flags & kDeclFriend)) {
             const DeclSyntax* fx = syntax_or_null(s, c);
@@ -2512,8 +2514,12 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
                 Entity seen[32] = {};
                 u32 seen_count = 0;
                 if (!base_subobjects(s, Entity{derived.a, derived.d}, Entity{base.a, base.d}, 0, &count, &hidden, seen, &seen_count, false)) return Answer::Unknown;
-                if (seen_count != 0) return Answer::Unknown;
-                return answer(count == 1 && !hidden);
+                // (A virtual base on the way to it, or elsewhere in the class.)
+                u32 paths = 0;
+                bool is_virtual = false;
+                if (seen_count != 0 && !base_subobjects(s, Entity{base.a, base.d}, Entity{derived.a, derived.d}, &paths, &is_virtual))
+                    return Answer::Unknown;
+                return answer(count == 1 && !hidden && !is_virtual);
             }
         case TypeKind::Closure: {
             // A lambda's closure to a pointer to a function, by the conversion a lambda that
@@ -2615,6 +2621,14 @@ Answer assignable_from_scalar(Sema* s, QualType cls, QualType source, bool rvalu
             continue;
         }
         foreign = true;
+        // (A reference to a function or an array, or one that does not take every value: whether it binds is told by overload resolution.)
+        const bool refers = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+        const TypeKind held = type_of(s, taken).kind;
+        if (refers &&
+            (tc.kind == TypeKind::RValueRef || (taken & kQualMask) != kQualConst || held == TypeKind::Function || held == TypeKind::Array)) {
+            templates = true;
+            continue;
+        }
         Answer fits = converts(s, source, taken & ~kQualMask, why);
         if (fits == Answer::Yes) taken_by_one = true;
         if (fits == Answer::Unknown) unknown = true;
@@ -3090,7 +3104,7 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         operands[1].type = (source != 0 ? source : cls) | (rvalue ? 0u : static_cast<u32>(kQualConst));
         operands[1].category = rvalue ? kXvalue : kLvalue;
         OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
-        if (r.kind == Overload::None) return Answer::No;
+        if (r.kind == Overload::None || (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous)) return Answer::No;
         if (r.kind != Overload::Chosen || r.decl == 0) {
             // (Undecided where "using Base::operator=;" brings in a base's, which that base may
             // only be given: from a const lvalue, its copy assignment, if it has one and takes
@@ -3497,7 +3511,7 @@ static Answer chosen_constructor(Sema* s, const OverloadResult& r, bool outside)
         if (access == kDeclPrivate || access == kDeclProtected) return outside ? Answer::No : s->access_inside != 0 ? Answer::Yes : Answer::Unknown;
         return Answer::Yes;
     }
-    if (r.kind == Overload::None) return Answer::No;
+    if (r.kind == Overload::None || (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous)) return Answer::No;
     if (r.kind != Overload::Chosen || r.decl == 0 || r.implicit != kImplicitNone) return Answer::Unknown;
     const DeclSyntax* fx = syntax_or_null(s, r.decl);
     if ((fx != nullptr && (fx->extra & kSyntaxDeleted)) || r.deleted_arg) return Answer::No;
@@ -3644,6 +3658,30 @@ static bool default_hidden(Sema* s, Entity cls, u32 user) {
     return hidden && (user == 0 || !class_may_use(s, cls, user));
 }
 
+// Whether class `cls` has two default constructors that their constraints alone tell apart, "K() requires A<T> = default; K() requires
+// B<T> = default;", neither of them the stricter: nothing makes one from no arguments.
+static bool default_ambiguous(Sema* s, Entity cls) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    u32 constrained = 0;
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& member = p->decls.data[c];
+        if (member.kind != DeclKind::Function || member.name != kNameConstructor || (member.flags & kDeclFriend)) continue;
+        bool takes = false;
+        for (u32 param = member.first_child; param != 0 && !takes; param = p->decls.data[param].next) {
+            const Decl& taken = p->decls.data[param];
+            takes = taken.kind == DeclKind::Param && taken.init == 0 && !(taken.flags & kDeclPack);
+        }
+        if (!takes && has_trailing_requires(s, c)) ++constrained;
+    }
+    if (constrained < 2) return false;
+    const OverloadResult r = constructors_for(s, type_record(s, cls.decl, cls.inst), nullptr, 0, false, false, true);
+    return r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous;
+}
+
 // Whether class `cls` (of `inst`, not a union) has a member that its implicit default constructor
 // cannot make, which deletes it ([class.default.ctor]/2): a reference, or a const one of a type that
 // is not a class ("const int32 ModelIndex;"), with no initializer, or a lambda that captures.
@@ -3725,6 +3763,7 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
         // among others: trivial where the implicit one would be. (Not one that is not public.)
         result = answer(!(facts & kClassNonTrivialDtor));
         if (outside && result == Answer::Yes && default_hidden(s, Entity{element.a, element.d}, 0)) result = Answer::No;
+        if (result == Answer::Yes && default_ambiguous(s, Entity{element.a, element.d})) result = Answer::No;
     } else if (trait == Trait::IsConstructible && (facts & kClassDefaultCtor) && !(facts & (kClassUnknown | kClassDeletedDefault | kClassDeletedDtor))) {
         // A default constructor of its own, "T() = default;" among others, unless it is not
         // public ("private: T();").
@@ -4074,6 +4113,7 @@ static Answer own_assignment(Sema* s, Trait trait, QualType cls, bool rvalue) {
         operands[1].category = rvalue ? kXvalue : kLvalue;
         for (u32 tries = 0; tries < 2; ++tries) {
             const OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+            if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) return Answer::No;
             const QualType type = r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
             const DeclSyntax* fx = type != 0 ? syntax_or_null(s, r.decl) : nullptr;
             if (fx == nullptr || is_unresolved(s, type) || (fx->extra & kSyntaxDeleted) || p->scopes.data[p->decls.data[r.decl].scope].owner != def) return Answer::Unknown;
@@ -7768,7 +7808,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             typed = values[i - 1].type != 0 && !is_unresolved(s, values[i - 1].type);
             Type given = typed ? canonical_type(s, values[i - 1].type) : Type{};
             if (given.kind == TypeKind::Pointer) given = canonical_type(s, given.a);
-            doubtful = doubtful || (given.kind == TypeKind::Record && (bases_doubtful(s, Entity{given.a, given.d}) || declares_conversion(s, given)));
+            doubtful = doubtful || given.kind == TypeKind::MemberPointer ||
+                       (given.kind == TypeKind::Record && (bases_doubtful(s, Entity{given.a, given.d}) || declares_conversion(s, given)));
         }
         if (typed && doubtful) {
             const OverloadResult r = constructors_for(s, t0 & ~kQualMask, values, count - 1, false, false, true);

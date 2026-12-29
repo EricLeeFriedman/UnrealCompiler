@@ -1,0 +1,73 @@
+// What an operator, an assignment or a constructor takes, asked by a trait or in "requires", and a class that converts to several types.
+namespace std { using size_t = decltype(sizeof(0)); template <class E> struct initializer_list { const E* first; size_t count; const E* begin() const { return first; } size_t size() const { return count; } }; }
+
+int quiet(int) noexcept { return 1; }
+int two(int) { return 1; }
+int two(char) { return 2; }
+
+// An operator= from a reference that does not take every value.
+struct FromFunction { int operator=(int (&)(int)) const { return 1; } };
+struct FromArray { int operator=(int (&)[2]) { return 1; } };
+struct FromLvalue { int operator=(int&) { return 1; } };
+struct FromRvalue { int operator=(int&&) { return 1; } };
+template <class T> constexpr int kFrom = __is_assignable(T&, int (&)(int)) + __is_assignable(T&, int (&)[2]) * 2 + __is_assignable(T&, int (&)[3]) * 4 +
+                                         __is_assignable(T&, int) * 8 + __is_assignable(T&, int&) * 16 + __is_assignable(T&, const int&) * 32;
+template <class T> int assigned() {
+    T t;
+    if constexpr (requires { t = quiet; }) return 2 + (t = quiet);
+    else return 0;
+}
+
+// Operator functions that take a const number, and a const enumeration.
+struct Added {};
+enum Level { low, high };
+const int number = 1;
+int operator+=(const signed char&, Added&) { return 3; }
+int operator++(const Level&) { return 4; }
+template <class T, class L> int added() {
+    T t{};
+    const L level{};
+    int sum = 0;
+    if constexpr (requires { number += t; }) sum += number += t;
+    if constexpr (requires { ++level; }) sum += (++level) * 10;
+    if constexpr (requires { level++; }) sum += 100;
+    return sum;
+}
+
+// A number and a pointer to a member: arithmetic takes the number, a comparison with a member's address the other.
+struct Held { int m; };
+struct Both {
+    using Member = int Held::*;
+    operator Member() { return &Held::m; }
+    operator int&() const& { static int i = 4; return i; }
+};
+int both() {
+    Both b;
+    return -b + b * 2 + (b < 5) * 100 + (b == &Held::m) * 1000;
+}
+
+// The name of several functions, and the address of one: no reference is bound to that.
+struct ByReference { ByReference(int (&)(int)) {} };
+struct ByPointer { ByPointer(int (*)(int)) {} };
+template <class T> constexpr int kMade = requires { T(&two); } + requires { T(two); } * 2 + requires { T{&two}; } * 4 + requires { T{two}; } * 8;
+struct Kept {
+    int k = 0;
+    Kept& operator=(int (*f)(char)) { k = f('a'); return *this; }
+};
+template <class T> int kept() {
+    T t;
+    if constexpr (requires { t = two; }) t = two;
+    return t.k;
+}
+
+// An enumeration's bit-field in braces: as wide as the bits it has.
+struct Bits { Level narrow : 3; Level wide : 9; } bits;
+template <class T> constexpr int kNarrow = requires { T{bits.narrow}; } + requires { T{bits.wide}; } * 2;
+
+int run() {
+    int sum = kFrom<FromFunction> * 3 + kFrom<FromArray> * 5 + kFrom<FromLvalue> * 7 + kFrom<FromRvalue> * 11;
+    sum = sum * 10 + assigned<FromFunction>() + assigned<FromArray>();
+    sum = sum * 100 + added<Added, Level>() + both();
+    sum = sum * 20 + kMade<ByReference> + kMade<ByPointer> + kept<Kept>();
+    return sum * 5 + kNarrow<signed char> + kNarrow<short> * 4;
+}

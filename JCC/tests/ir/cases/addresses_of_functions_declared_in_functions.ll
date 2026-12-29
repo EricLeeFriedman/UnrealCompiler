@@ -76,61 +76,57 @@ L0:
   %t12 = zext i1 false to i8
   store i8 %t12, ptr %t11, align 1
   %t13 = getelementptr inbounds i8, ptr %v62, i64 6
-  %t14 = call ptr @"?ov@@YA@XZ"()
-  %t15 = icmp eq ptr %t14, @"?over@@YAHJ@Z"
-  %t16 = zext i1 %t15 to i8
-  store i8 %t16, ptr %t13, align 1
-  %t17 = getelementptr inbounds i8, ptr %v62, i64 7
-  %t18 = call ptr @"?ov2@@YA@XZ"()
-  %t19 = icmp eq ptr %t18, @"?over@@YAHH@Z"
-  %t20 = zext i1 %t19 to i8
-  store i8 %t20, ptr %t17, align 1
-  %t21 = getelementptr inbounds i8, ptr %v62, i64 8
-  %t22 = zext i1 false to i8
-  store i8 %t22, ptr %t21, align 1
+  %t14 = zext i1 true to i8
+  store i8 %t14, ptr %t13, align 1
+  %t15 = getelementptr inbounds i8, ptr %v62, i64 7
+  %t16 = zext i1 true to i8
+  store i8 %t16, ptr %t15, align 1
+  %t17 = getelementptr inbounds i8, ptr %v62, i64 8
+  %t18 = zext i1 false to i8
+  store i8 %t18, ptr %t17, align 1
   store ptr %v62, ptr %m0, align 8
-  %t23 = getelementptr inbounds i8, ptr %v62, i64 9
-  store ptr %t23, ptr %m1, align 8
+  %t19 = getelementptr inbounds i8, ptr %v62, i64 9
+  store ptr %t19, ptr %m1, align 8
   br label %L1
 L1:
-  %t24 = load ptr, ptr %m0, align 8
-  %t25 = load ptr, ptr %m1, align 8
-  %t26 = icmp ne ptr %t24, %t25
-  br i1 %t26, label %L2, label %L4
+  %t20 = load ptr, ptr %m0, align 8
+  %t21 = load ptr, ptr %m1, align 8
+  %t22 = icmp ne ptr %t20, %t21
+  br i1 %t22, label %L2, label %L4
 L2:
-  %t27 = load ptr, ptr %m0, align 8
-  %t28 = load i8, ptr %t27, align 1
-  %t29 = trunc i8 %t28 to i1
-  %t30 = zext i1 %t29 to i8
-  store i8 %t30, ptr %v63, align 1
-  %t31 = load i32, ptr %v61, align 4
-  %t32 = mul nsw i32 %t31, 2
-  %t33 = load i8, ptr %v63, align 1
-  %t34 = trunc i8 %t33 to i1
-  %t35 = zext i1 %t34 to i32
-  %t36 = add nsw i32 %t32, %t35
-  store i32 %t36, ptr %v61, align 4
+  %t23 = load ptr, ptr %m0, align 8
+  %t24 = load i8, ptr %t23, align 1
+  %t25 = trunc i8 %t24 to i1
+  %t26 = zext i1 %t25 to i8
+  store i8 %t26, ptr %v63, align 1
+  %t27 = load i32, ptr %v61, align 4
+  %t28 = mul nsw i32 %t27, 2
+  %t29 = load i8, ptr %v63, align 1
+  %t30 = trunc i8 %t29 to i1
+  %t31 = zext i1 %t30 to i32
+  %t32 = add nsw i32 %t28, %t31
+  store i32 %t32, ptr %v61, align 4
   br label %L3
 L3:
-  %t37 = load ptr, ptr %m0, align 8
-  %t38 = getelementptr inbounds i8, ptr %t37, i64 1
-  store ptr %t38, ptr %m0, align 8
+  %t33 = load ptr, ptr %m0, align 8
+  %t34 = getelementptr inbounds i8, ptr %t33, i64 1
+  store ptr %t34, ptr %m0, align 8
   br label %L1
 L4:
-  %t39 = load i32, ptr @"?calls@@3HA", align 4
-  %t40 = srem i32 %t39, 10007
-  %t41 = mul nsw i32 %t40, 1000
-  %t42 = load i32, ptr %v61, align 4
-  %t43 = mul nsw i32 %t42, 100
-  %t44 = add nsw i32 %t41, %t43
-  %t45 = call ptr @"?ov@@YA@XZ"()
+  %t35 = load i32, ptr @"?calls@@3HA", align 4
+  %t36 = srem i32 %t35, 10007
+  %t37 = mul nsw i32 %t36, 1000
+  %t38 = load i32, ptr %v61, align 4
+  %t39 = mul nsw i32 %t38, 100
+  %t40 = add nsw i32 %t37, %t39
+  %t41 = call ptr @"?ov@@YA@XZ"()
+  %t42 = call i32 %t41(i32 1)
+  %t43 = mul nsw i32 %t42, 10
+  %t44 = add nsw i32 %t40, %t43
+  %t45 = call ptr @"?ov2@@YA@XZ"()
   %t46 = call i32 %t45(i32 1)
-  %t47 = mul nsw i32 %t46, 10
-  %t48 = add nsw i32 %t44, %t47
-  %t49 = call ptr @"?ov2@@YA@XZ"()
-  %t50 = call i32 %t49(i32 1)
-  %t51 = add nsw i32 %t48, %t50
-  ret i32 %t51
+  %t47 = add nsw i32 %t44, %t46
+  ret i32 %t47
 }
 
 define linkonce_odr dso_local void @"?r@?$V@$1?h@A@@YAXXZ@A@@SAXXZ"() comdat {

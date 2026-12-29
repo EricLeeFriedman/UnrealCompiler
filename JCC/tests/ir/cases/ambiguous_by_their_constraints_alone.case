@@ -1,0 +1,146 @@
+// Members, constructors, partial specializations and variable templates that only their constraints tell apart: which one is the stricter,
+// and where neither is, that naming them is not possible.
+template <class T, class U>
+constexpr bool is_same = false;
+template <class T>
+constexpr bool is_same<T, T> = true;
+template <class T>
+concept Any = sizeof(T) >= 1;
+template <class T>
+concept Wide = Any<T> && sizeof(T) >= 4;
+template <class T>
+concept Small = sizeof(T) < 100;
+template <class T>
+concept Yes = true;
+template <class T>
+concept YesToo = Yes<T*>;
+
+template <class T>
+struct Members {
+    int by_concept() const requires Any<T> { return 1; }
+    int by_concept() const requires Small<T> { return 2; }
+    int stricter() const requires Any<T> { return 1; }
+    int stricter() const requires Wide<T> { return 2; }
+    int condition() const requires(sizeof(T) >= 1) { return 1; }
+    int condition() const requires(sizeof(T) >= 0) { return 2; }
+    int denied() const requires(!is_same<T, long>) { return 1; }
+    int denied() const requires(!is_same<T, int>) { return 2; }
+    int asked() const requires requires(T t) { t + 1; } { return 1; }
+    int asked() const requires requires(T t) { t.x; } { return 2; }
+    int same_atom() const requires Yes<T> { return 1; }
+    int same_atom() const requires YesToo<T> { return 2; }
+    int twice() const requires Any<T> { return 1; }
+    int twice() const requires(Any<T> && (sizeof(T) >= 1)) { return 2; }
+    int written_out() requires Any<T>;
+    int written_out() requires Wide<T>;
+};
+template <class U>
+int Members<U>::written_out() requires Any<U> {
+    return 1;
+}
+template <class U>
+int Members<U>::written_out() requires Wide<U> {
+    return 2;
+}
+
+template <class T>
+struct Made {
+    int n;
+    Made(int) requires Any<T> : n(1) {}
+    Made(int) requires Small<T> : n(2) {}
+    Made(char) requires Any<T> : n(3) {}
+    Made(char) requires Wide<T> : n(4) {}
+};
+
+template <class T>
+constexpr int variable = 0;
+template <class T>
+    requires Any<T>
+constexpr int variable<T> = 1;
+template <class T>
+    requires Small<T>
+constexpr int variable<T> = 2;
+template <class T>
+constexpr int ordered = 0;
+template <class T>
+    requires Any<T>
+constexpr int ordered<T> = 1;
+template <class T>
+    requires Wide<T>
+constexpr int ordered<T> = 2;
+
+// The clause decides where the parameters are written alike, or one of them with more.
+template <class T, class U>
+struct Pair {
+    static constexpr int v = 0;
+};
+template <Yes T, Yes U>
+struct Pair<T, U> {
+    static constexpr int v = 1;
+};
+template <Yes T, class U>
+struct Pair<T, U> {
+    static constexpr int v = 2;
+};
+template <class T>
+struct Clause {
+    static constexpr int v = 0;
+};
+template <Any T>
+struct Clause<T> {
+    static constexpr int v = 1;
+};
+template <Small T>
+    requires Wide<T>
+struct Clause<T> {
+    static constexpr int v = 2;
+};
+
+struct X {
+    int x;
+};
+struct Large {
+    char x[200];
+};
+
+template <class T>
+int possible() {
+    using M = Members<T>;
+    int r = requires(M m) { m.by_concept(); };
+    r = r * 2 + requires(M m) { m.stricter(); };
+    r = r * 2 + requires(M m) { m.condition(); };
+    r = r * 2 + requires(M m) { m.denied(); };
+    r = r * 2 + requires(M m) { m.asked(); };
+    r = r * 2 + requires(M m) { m.same_atom(); };
+    r = r * 2 + requires(M m) { m.twice(); };
+    r = r * 2 + requires { Made<T>(1); };
+    r = r * 2 + requires { Made<T>('a'); };
+    r = r * 2 + requires { variable<T>; };
+    r = r * 2 + requires { ordered<T>; };
+    r = r * 2 + requires { Pair<T, int>::v; };
+    r = r * 2 + requires { Clause<T>::v; };
+    return r;
+}
+
+int run() {
+    Members<int> i;
+    Members<char> c;
+    int r = i.stricter() * 10 + c.stricter();
+    r = r * 10 + i.denied();
+    r = r * 10 + i.asked();
+    r = r * 10 + i.twice();
+    r = r * 10 + i.written_out();
+    r = r * 10 + c.written_out();
+    r = r * 10 + Made<int>('a').n;
+    r = r * 10 + Made<char>('a').n;
+    int q = ordered<int> * 10 + ordered<char>;
+    q = q * 10 + variable<Large>;
+    q = q * 10 + Clause<int>::v;
+    q = q * 10 + Members<X>().asked();
+    unsigned p = possible<int>();
+    p = p * 31 + possible<char>();
+    p = p * 31 + possible<X>();
+    p = p * 31 + possible<Large>();
+    p = p * 31 + possible<long>();
+    return static_cast<int>((p * 31 + r) * 31 + q) >> 1;
+}

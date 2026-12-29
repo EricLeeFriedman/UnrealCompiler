@@ -1,0 +1,987 @@
+// Lists in braces that leave out braces inside: around structs with unnamed bit-fields, unions and structs, with bases, and arrays of them and of
+// strings; for variables, for arrays without a bound and for parameters.
+namespace n0 {
+struct A1 {
+    int a : 6;
+    int : 0;
+};
+struct E {};
+struct A3 : A1 {
+    unsigned b[1];
+};
+int run() {
+    A3 x = {'a', {7u}};
+    return x.a + x.b[0];
+}
+}  // namespace n0
+namespace n1 {
+struct A1 {
+    int a : 6;
+    int : 0;
+};
+struct S {
+    A1 x;
+    int b;
+};
+int run() {
+    S x = {3, {7}};
+    return x.x.a * 10 + x.b;
+}
+}  // namespace n1
+namespace n2 {
+struct A1 {
+    int a : 6;
+    int : 0;
+};
+struct S {
+    A1 x;
+    int b;
+};
+int run() {
+    S x = {3, 7};
+    return x.x.a * 10 + x.b;
+}
+}  // namespace n2
+namespace n3 {
+struct A1 {
+    int : 3;
+    int a : 6;
+    int : 0;
+    int c;
+    int : 4;
+};
+struct S {
+    A1 x;
+    int b;
+};
+int run() {
+    S x = {3, 7, 4};
+    return x.x.a * 100 + x.x.c * 10 + x.b;
+}
+}  // namespace n3
+namespace n4 {
+struct A1 {
+    int : 3;
+    int a : 6;
+    int : 0;
+    int c;
+    int : 4;
+};
+int run() {
+    A1 x[2] = {3, 7, 4, 5};
+    return x[1].a * 10 + x[1].c;
+}
+}  // namespace n4
+namespace n5 {
+struct A1 {
+    int : 3;
+    int a : 6;
+    int : 0;
+    int c;
+    int : 4;
+};
+A1 x[2] = {3, 7, 4, 5};
+int run() { return x[1].a * 10 + x[1].c; }
+}  // namespace n5
+namespace n6 {
+struct A0 {
+    unsigned a;
+    int b;
+    int c;
+};
+struct A2 {
+    A0 x;
+    char s[3];
+};
+struct A3 {
+    A2 b;
+};
+int gi = 4;
+int run() {
+    A3 x = {{(unsigned)gi, {5}, gi, "ab"}};
+    return x.b.s[1];
+}
+}  // namespace n6
+namespace n7 {
+struct A0 {
+    unsigned a;
+    int b;
+    int c;
+};
+struct A2 {
+    A0 x;
+    char s[3];
+};
+int gi = 4;
+int run() {
+    A2 x = {(unsigned)gi, 5, gi, "ab"};
+    return x.s[1];
+}
+}  // namespace n7
+namespace n8 {
+struct A0 {
+    unsigned a;
+    int b;
+};
+struct A2 {
+    A0 x = {9, {3}};
+    char s[3];
+};
+int gi = 4;
+int run() {
+    A2 x = {(unsigned)gi, {5}, "ab"};
+    return x.s[1];
+}
+}  // namespace n8
+namespace n9 {
+struct A0 {
+    unsigned a;
+    int b;
+};
+template <class T>
+struct Q {
+    A0 x = {9, {3}};
+    char s[3];
+};
+using A2 = Q<int>;
+struct A3 : A2 {
+    bool c;
+};
+int gi = 4;
+int run() {
+    A3 x = {{(unsigned)gi, {5}, "ab"}};
+    return x.s[1];
+}
+}  // namespace n9
+namespace n10 {
+struct A0 {
+    char s[5];
+    int c;
+};
+struct A1 {
+    A0 a;
+    int d;
+};
+int f(A1 x, int n) { return x.a.s[1] + x.d * n; }
+int run() { return f({"ab", {3}, 4}, 2); }
+}  // namespace n10
+namespace n11 {
+struct A0 {
+    int s;
+    int c;
+};
+struct A1 {
+    A0 a;
+    int d;
+};
+int f(A1 x, int n) { return x.a.c + x.d * n; }
+int run() { return f({1, 2, 3}, 2); }
+}  // namespace n11
+namespace n12 {
+struct A0 {
+    int s;
+    int c;
+};
+struct A1 {
+    A0 a;
+    int d;
+};
+int f(A1 x) { return x.a.c + x.d; }
+int run() { return f({1, 2, 3}); }
+}  // namespace n12
+namespace n13 {
+struct A0 {
+    int s;
+    int c;
+};
+struct A1 {
+    A0 a;
+    int d;
+};
+int f(A1 x) { return x.a.c + x.d; }
+int f(int) { return 1; }
+int run() { return f({1, 2, 3}); }
+}  // namespace n13
+namespace n14 {
+struct A0 {
+    int s;
+    int c;
+};
+struct A1 {
+    A0 a;
+    int d;
+};
+int f(const A1& x) { return x.a.c + x.d; }
+int run() {
+    int n = 2;
+    return f({1, n, 3});
+}
+}  // namespace n14
+namespace n15 {
+struct A1 {
+    int a[3];
+    int d;
+};
+int f(const A1& x) { return x.a[2] + x.d; }
+int run() {
+    int n = 2;
+    return f({1, n, 3, 4});
+}
+}  // namespace n15
+namespace n16 {
+struct A1 {
+    int a[3];
+};
+int f(const A1& x) { return x.a[2]; }
+int run() {
+    int n = 2;
+    return f({1, n, 3});
+}
+}  // namespace n16
+namespace n17 {
+struct A0 {
+    union {
+        int s;
+        int u;
+    };
+    int c;
+};
+struct A1 {
+    A0 a;
+    int d;
+};
+int f(A1 x) { return x.a.c + x.d; }
+int run() { return f({1, 2, 3}); }
+}  // namespace n17
+namespace n18 {
+struct A0 {
+    union {
+        int s;
+        int u;
+    };
+    int c;
+};
+struct A1 {
+    A0 a;
+    int d;
+};
+int f(A1 x) { return x.a.c + x.d; }
+int run() { return f({{{1}, 2}, 3}); }
+}  // namespace n18
+namespace n19 {
+struct A0 {
+    union {
+        int s;
+        int u;
+    };
+    char t[5];
+    int c;
+};
+enum class Sc { s0, s1 };
+struct A1 {
+    A0 a;
+    Sc d;
+};
+int f(A1 x) { return x.a.c + (int)x.d; }
+int run() { return f({1, "ab", {2}, Sc::s1}); }
+}  // namespace n19
+namespace n20 {
+struct A {
+    char s[3];
+    int n;
+};
+struct B {
+    int k;
+    A a[1];
+};
+int f(B x) { return x.a[0].s[0] + x.a[0].n; }
+int run() { return f({1, {"a", 2}}); }
+}  // namespace n20
+namespace n21 {
+struct A {
+    char s[3];
+    int n;
+};
+struct B {
+    int k;
+    A a[1];
+};
+int f(B x) { return x.a[0].s[0] + x.a[0].n; }
+int run() { return f({1, {{"a", 2}}}); }
+}  // namespace n21
+namespace n22 {
+struct A {
+    char s[3];
+    int n;
+};
+struct B {
+    A a;
+    int k;
+};
+int f(B x) { return x.a.s[0] + x.a.n + x.k; }
+int run() { return f({{"a", 2}, 3}); }
+}  // namespace n22
+namespace n23 {
+struct A {
+    char s[3];
+    int n;
+};
+int f(A x) { return x.s[0] + x.n; }
+int run() { return f({"a", 2}); }
+}  // namespace n23
+namespace n24 {
+struct A {
+    int k;
+    char s[1][5];
+    int n;
+};
+struct B {
+    A a;
+    int k;
+};
+int f(B x) { return x.a.s[0][0] + x.a.n + x.k; }
+int run() { return f({{1, {"ab"}, 2}, 3}); }
+}  // namespace n24
+namespace n25 {
+struct A {
+    int k;
+    char s[5];
+    int n;
+};
+struct B {
+    A a;
+    int k;
+};
+int f(B x) { return x.a.s[0] + x.a.n + x.k; }
+int run() { return f({{1, {"ab"}, 2}, 3}); }
+}  // namespace n25
+namespace n26 {
+struct A {
+    int k;
+    char s[1][5];
+    int n;
+};
+int f(A x) { return x.s[0][0] + x.n; }
+int run() { return f({1, {"ab"}, 2}); }
+}  // namespace n26
+namespace n27 {
+enum E { e2 = 2 };
+struct A {
+    char s[2];
+    int n : 6;
+    int : 0;
+};
+struct B {
+    const int* p;
+    A a[1];
+};
+int f(B x) { return x.a[0].s[0] + x.a[0].n; }
+int run() { return f({nullptr, {"", e2}}); }
+}  // namespace n27
+namespace n28 {
+struct A {
+    char s[2];
+    int n : 6;
+};
+struct B {
+    const int* p;
+    A a[1];
+};
+int f(B x) { return x.a[0].s[0] + x.a[0].n; }
+int run() { return f({nullptr, {"", 2}}); }
+}  // namespace n28
+namespace n29 {
+struct A {
+    char s[2];
+    int n : 6;
+};
+struct B {
+    int p;
+    A a;
+};
+int f(B x) { return x.a.s[0] + x.a.n; }
+int run() { return f({1, {"", 2}}); }
+}  // namespace n29
+namespace n30 {
+struct A {
+    char s[2];
+    int n;
+};
+struct B {
+    A a[2];
+};
+int f(B x) { return x.a[1].s[0] + x.a[1].n; }
+int run() { return f({{{"a", 2}, {"b", 3}}}); }
+}  // namespace n30
+namespace n31 {
+struct A {
+    const char* s;
+    int n;
+};
+struct B {
+    A a[2];
+};
+int f(B x) { return x.a[1].s[0] + x.a[1].n; }
+int run() { return f({{{"a", 2}, {"b", 3}}}); }
+}  // namespace n31
+namespace n32 {
+struct A {
+    const char* s;
+    int n;
+};
+struct B {
+    int k;
+    A a[2];
+};
+int f(B x) { return x.a[1].s[0] + x.a[1].n; }
+int run() { return f({1, {"a", 2, "b", 3}}); }
+}  // namespace n32
+namespace n33 {
+struct A {
+    int k;
+    int b[1];
+    union {
+        char c;
+        int d;
+    };
+};
+int g = 1;
+int run() {
+    A x[] = {1, g, 'q', {2, {1}, 13}};
+    return sizeof(x) / sizeof(A) * 10 + x[1].k;
+}
+}  // namespace n33
+namespace n34 {
+struct A {
+    int k;
+    int b[1];
+    union {
+        char c;
+        int d;
+    };
+};
+int g = 1;
+int run() {
+    A x[] = {1, g, 'q', 2, 3, 4};
+    return sizeof(x) / sizeof(A) * 10 + x[1].k;
+}
+}  // namespace n34
+namespace n35 {
+struct A {
+    int k;
+    int b[1];
+    char c;
+};
+int g = 1;
+int run() {
+    A x[] = {1, g, 'q', {2, {1}, 13}};
+    return sizeof(x) / sizeof(A) * 10 + x[1].k;
+}
+}  // namespace n35
+namespace n36 {
+struct A {
+    int k;
+    int b[2];
+};
+int g = 1;
+int run() {
+    A x[] = {1, g, 3, 4};
+    return sizeof(x) / sizeof(A) * 10 + x[1].k;
+}
+}  // namespace n36
+namespace n37 {
+struct A {
+    int k : 4;
+    int b[2];
+};
+int g = 1;
+int run() {
+    A x[] = {1, g, 3, 4};
+    return sizeof(x) / sizeof(A) * 10 + x[1].k;
+}
+}  // namespace n37
+namespace n38 {
+struct A {
+    int k : 4;
+    int : 0;
+    int b;
+};
+int g = 1;
+int run() {
+    A x[] = {1, g, 3, 4, {}};
+    return sizeof(x) / sizeof(A) * 10 + x[1].k;
+}
+}  // namespace n38
+namespace n39 {
+struct A {
+    struct {
+        int k;
+        int b;
+    };
+    int c;
+};
+int g = 1;
+int run() {
+    A x[] = {1, g, 3, 4, {}};
+    return sizeof(x) / sizeof(A) * 10 + x[1].k;
+}
+}  // namespace n39
+namespace n40 {
+struct Z {
+    int z;
+};
+struct A : Z {
+    int c;
+};
+int g = 1;
+int run() {
+    A x[] = {1, g, 3, 4, {}};
+    return sizeof(x) / sizeof(A) * 10 + x[1].c;
+}
+}  // namespace n40
+namespace n41 {
+struct A {
+    char s[3];
+    int c;
+};
+int g = 1;
+int run() {
+    A x[] = {"ab", g, "c", 4, {}};
+    return sizeof(x) / sizeof(A) * 10 + x[1].c;
+}
+}  // namespace n41
+namespace n42 {
+union A {
+    int c;
+    char d;
+};
+int g = 1;
+int run() {
+    A x[] = {1, g, {}, 4};
+    return sizeof(x) / sizeof(A) * 10 + x[1].c;
+}
+}  // namespace n42
+namespace n43 {
+struct A {
+    int c;
+    char d;
+};
+int g = 1;
+int run() {
+    A x[][2] = {1, 'g', 2, 'b', 4};
+    return sizeof(x) / sizeof(A) * 10 + x[1][0].c;
+}
+}  // namespace n43
+namespace n44 {
+struct E {};
+struct A {
+    char s[2];
+    int n;
+};
+struct B : E {
+    A a[1];
+};
+int f(B x) { return x.a[0].s[0] + x.a[0].n; }
+int run() { return f({E(), {"a", 2}}); }
+}  // namespace n44
+namespace n45 {
+struct E {};
+struct A {
+    char s[2];
+    int n;
+};
+struct B : E {
+    int k;
+    A a;
+};
+int f(B x) { return x.a.s[0] + x.a.n; }
+int run() { return f({E(), 1, {"a", 2}}); }
+}  // namespace n45
+namespace n46 {
+struct E {};
+struct A {
+    int s;
+    int n;
+};
+struct B : E {
+    int k;
+    A a;
+};
+int f(B x) { return x.a.s + x.a.n; }
+int run() { return f({E(), 1, {5, 2}}); }
+}  // namespace n46
+namespace n47 {
+struct E {};
+struct A {
+    int s;
+    int n;
+};
+struct B : E {
+    int k;
+    A a;
+};
+int f(B x) { return x.a.s + x.a.n; }
+int run() { return f({{}, 1, {5, 2}}); }
+}  // namespace n47
+namespace n48 {
+struct E {};
+struct A {
+    char s[2];
+    int n;
+};
+struct B {
+    E e;
+    int k;
+    A a;
+};
+int f(B x) { return x.a.s[0] + x.a.n; }
+int run() { return f({E(), 1, {"a", 2}}); }
+}  // namespace n48
+namespace n49 {
+struct E {};
+struct A {
+    char s[2];
+    int n;
+};
+struct B {
+    E e;
+    A a[1];
+};
+int f(B x) { return x.a[0].s[0] + x.a[0].n; }
+int run() { return f({E(), {"a", 2}}); }
+}  // namespace n49
+namespace n50 {
+struct E {
+    int v;
+};
+struct A {
+    char s[2];
+    int n;
+};
+struct B {
+    E e;
+    A a[1];
+};
+int f(B x) { return x.a[0].s[0] + x.a[0].n; }
+int run() { return f({E{1}, {"a", 2}}); }
+}  // namespace n50
+namespace n51 {
+struct E {
+    int v;
+};
+struct A {
+    char s[2];
+    int n;
+};
+struct B {
+    E e;
+    A a;
+};
+int f(B x) { return x.a.s[0] + x.a.n; }
+int run() { return f({E{1}, {"a", 2}}); }
+}  // namespace n51
+namespace n52 {
+struct E {
+    int v;
+};
+struct A {
+    const char* s;
+    int n;
+};
+struct B {
+    E e;
+    A a;
+};
+int f(B x) { return x.a.s[0] + x.a.n; }
+int run() { return f({E{1}, {"a", 2}}); }
+}  // namespace n52
+namespace n53 {
+struct T {
+    int v;
+    T(int x) : v(x) {}
+    T(const T& o) : v(o.v) {}
+};
+struct A {
+    T t;
+    char m[1][5];
+    int n;
+};
+struct B {
+    A a;
+    T u;
+};
+int f(const B& x) { return x.a.m[0][0] + x.u.v; }
+int run() { return f({{T{3}, {"ab"}, 1}, {36}}); }
+}  // namespace n53
+namespace n54 {
+struct E {};
+struct A {
+    char s[1][3];
+    int n;
+};
+struct B {
+    E e;
+    A a;
+};
+int f(B x) { return x.a.s[0][0] + x.a.n; }
+int run() { return f({E(), {{"a"}, 2}}); }
+}  // namespace n54
+namespace n55 {
+struct E {};
+struct A {
+    char s[2][3];
+    int n;
+};
+struct B {
+    E e;
+    A a;
+};
+int f(B x) { return x.a.s[1][0] + x.a.n; }
+int run() { return f({E(), {{"a", "b"}, 2}}); }
+}  // namespace n55
+namespace n56 {
+struct E {};
+struct A {
+    char s[2][3];
+    int n;
+};
+struct B {
+    E e;
+    A a;
+};
+int f(B x) { return x.a.s[1][0] + x.a.n; }
+int run() { return f({E(), {"a", "b", 2}}); }
+}  // namespace n56
+namespace n57 {
+struct E {};
+struct A {
+    char s[2][3];
+    int n;
+};
+struct B {
+    E e;
+    A a;
+};
+int f(B x) { return x.a.s[1][0] + x.a.n; }
+int run() { return f({E(), {{{"a"}, {'c', 'd'}}, 2}}); }
+}  // namespace n57
+namespace n58 {
+struct E {};
+struct A {
+    char s[1][2];
+    char t[4];
+    int n;
+};
+struct B {
+    E e;
+    A a;
+};
+int f(B x) { return x.a.s[0][0] + x.a.t[0] + x.a.n; }
+int run() { return f({E(), {{"a"}, 'q', 'r', 's', 't', 2}}); }
+}  // namespace n58
+namespace n59 {
+struct E {};
+struct A {
+    char s[1][2];
+    char t[4];
+    int n;
+};
+struct B {
+    E e;
+    A a;
+};
+int f(B x) { return x.a.s[0][0] + x.a.t[0] + x.a.n; }
+int run() { return f({E(), {{"a"}, {'q', 'r'}, 2}}); }
+}  // namespace n59
+namespace n60 {
+struct A {
+    int m;
+    union {
+        int a;
+        int b;
+    };
+};
+struct B {
+    A a;
+    int k;
+};
+int f(B x) { return x.a.a + x.a.m; }
+int run() { return f({{.m = 1, .a = 2}, 3}); }
+}  // namespace n60
+namespace n61 {
+struct A {
+    int m;
+    int a;
+};
+struct B {
+    A a;
+    int k;
+};
+int f(B x) { return x.a.a + x.a.m; }
+int run() { return f({{.m = 1, .a = 2}, 3}); }
+}  // namespace n61
+namespace n62 {
+struct A {
+    int m;
+    union {
+        int a;
+        int b;
+    };
+};
+int f(A x) { return x.a + x.m; }
+int run() { return f({.m = 1, .a = 2}); }
+}  // namespace n62
+namespace n63 {
+struct A {
+    int m;
+    union {
+        int a;
+        int b;
+    };
+};
+struct B {
+    int k;
+    A a;
+};
+int f(B x) { return x.a.a + x.a.m; }
+int run() { return f({3, {.m = 1, .a = 2}}); }
+}  // namespace n63
+namespace n64 {
+struct E {};
+struct A {
+    int m;
+    union {
+        int a;
+        int b;
+    };
+};
+struct B {
+    E k;
+    A a;
+};
+int f(B x) { return x.a.a + x.a.m; }
+int run() { return f({E(), {.m = 1, .a = 2}}); }
+}  // namespace n64
+namespace n65 {
+struct E {};
+struct A {
+    int m;
+    int a;
+};
+struct B {
+    E k;
+    A a;
+};
+int f(B x) { return x.a.a + x.a.m; }
+int run() { return f({E(), {.m = 1, .a = 2}}); }
+}  // namespace n65
+namespace n66 {
+struct A {
+    int m;
+    int a;
+};
+struct B : A {
+    int k;
+};
+int run() {
+    B x({.m = 1, .a = 2});
+    return x.a + x.m + x.k;
+}
+}  // namespace n66
+namespace n67 {
+struct A {
+    int m;
+    int a;
+};
+struct B {
+    A b;
+    int k;
+};
+int run() {
+    B x({.m = 1, .a = 2}, 4);
+    return x.b.a + x.b.m + x.k;
+}
+}  // namespace n67
+namespace n68 {
+struct A {
+    int m;
+    int a;
+};
+int run() {
+    A x({.m = 1, .a = 2});
+    return x.a + x.m;
+}
+}  // namespace n68
+int run() {
+    unsigned h = 0;
+    h = h * 31 + (unsigned)n0::run();
+    h = h * 31 + (unsigned)n1::run();
+    h = h * 31 + (unsigned)n2::run();
+    h = h * 31 + (unsigned)n3::run();
+    h = h * 31 + (unsigned)n4::run();
+    h = h * 31 + (unsigned)n5::run();
+    h = h * 31 + (unsigned)n6::run();
+    h = h * 31 + (unsigned)n7::run();
+    h = h * 31 + (unsigned)n8::run();
+    h = h * 31 + (unsigned)n9::run();
+    h = h * 31 + (unsigned)n10::run();
+    h = h * 31 + (unsigned)n11::run();
+    h = h * 31 + (unsigned)n12::run();
+    h = h * 31 + (unsigned)n13::run();
+    h = h * 31 + (unsigned)n14::run();
+    h = h * 31 + (unsigned)n15::run();
+    h = h * 31 + (unsigned)n16::run();
+    h = h * 31 + (unsigned)n17::run();
+    h = h * 31 + (unsigned)n18::run();
+    h = h * 31 + (unsigned)n19::run();
+    h = h * 31 + (unsigned)n20::run();
+    h = h * 31 + (unsigned)n21::run();
+    h = h * 31 + (unsigned)n22::run();
+    h = h * 31 + (unsigned)n23::run();
+    h = h * 31 + (unsigned)n24::run();
+    h = h * 31 + (unsigned)n25::run();
+    h = h * 31 + (unsigned)n26::run();
+    h = h * 31 + (unsigned)n27::run();
+    h = h * 31 + (unsigned)n28::run();
+    h = h * 31 + (unsigned)n29::run();
+    h = h * 31 + (unsigned)n30::run();
+    h = h * 31 + (unsigned)n31::run();
+    h = h * 31 + (unsigned)n32::run();
+    h = h * 31 + (unsigned)n33::run();
+    h = h * 31 + (unsigned)n34::run();
+    h = h * 31 + (unsigned)n35::run();
+    h = h * 31 + (unsigned)n36::run();
+    h = h * 31 + (unsigned)n37::run();
+    h = h * 31 + (unsigned)n38::run();
+    h = h * 31 + (unsigned)n39::run();
+    h = h * 31 + (unsigned)n40::run();
+    h = h * 31 + (unsigned)n41::run();
+    h = h * 31 + (unsigned)n42::run();
+    h = h * 31 + (unsigned)n43::run();
+    h = h * 31 + (unsigned)n44::run();
+    h = h * 31 + (unsigned)n45::run();
+    h = h * 31 + (unsigned)n46::run();
+    h = h * 31 + (unsigned)n47::run();
+    h = h * 31 + (unsigned)n48::run();
+    h = h * 31 + (unsigned)n49::run();
+    h = h * 31 + (unsigned)n50::run();
+    h = h * 31 + (unsigned)n51::run();
+    h = h * 31 + (unsigned)n52::run();
+    h = h * 31 + (unsigned)n53::run();
+    h = h * 31 + (unsigned)n54::run();
+    h = h * 31 + (unsigned)n55::run();
+    h = h * 31 + (unsigned)n56::run();
+    h = h * 31 + (unsigned)n57::run();
+    h = h * 31 + (unsigned)n58::run();
+    h = h * 31 + (unsigned)n59::run();
+    h = h * 31 + (unsigned)n60::run();
+    h = h * 31 + (unsigned)n61::run();
+    h = h * 31 + (unsigned)n62::run();
+    h = h * 31 + (unsigned)n63::run();
+    h = h * 31 + (unsigned)n64::run();
+    h = h * 31 + (unsigned)n65::run();
+    h = h * 31 + (unsigned)n66::run();
+    h = h * 31 + (unsigned)n67::run();
+    h = h * 31 + (unsigned)n68::run();
+    return (int)h;
+}

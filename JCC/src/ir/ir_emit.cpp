@@ -6102,6 +6102,7 @@ Str static_member_of_temporary(Emit* e, u32 init, QualType referred_type, bool w
 void closure_into(Emit* e, u32 init, Str address, QualType type, bool part = false);
 Val closure_copied(Emit* e, u32 source, QualType closure);
 void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth);
+static bool first_of_union_made(Emit* e, const RecordLayout* layout, Str to);
 void make_elements(Emit* e, QualType element, Str array, u64 count, u64 element_size);
 void array_into(Emit* e, u32 list, Str to, QualType type);
 Val operator_call(Emit* e, u32 node);
@@ -9743,8 +9744,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             if (other.scope != d.scope || x == decl) continue;
             // (A class or an enum of the same name, "struct stat" beside "stat()", is hidden by the function.)
             if (other.kind == DeclKind::Class || other.kind == DeclKind::Enum) continue;
-            // (A function declared in a block is seen from where it is declared on.)
-            if ((d.flags & kDeclLocal) && other.tok > p->nodes.data[node].tok) continue;
+            // (A function of a block or a namespace is seen from where it is declared on.)
+            if (other.tok > p->nodes.data[node].tok && ((d.flags & kDeclLocal) || p->scopes.data[d.scope].kind == ScopeKind::Namespace)) continue;
             // (A declaration through a typedef of the function's type, "static AesFunc F;", is
             // a variable to the parser: the same function.)
             bool same_kind = (other.kind == DeclKind::Function && !(other.flags & kDeclTemplated)) || (other.kind == DeclKind::Var && other.init == 0);
@@ -18903,49 +18904,65 @@ Val call_expr(Emit* e, u32 node) {
         }
     }
     if (!chosen_found) {
-        // "operator new (n)", "operator delete (p)" and "operator delete (p, size)", and their
-        // array forms, with no declaration in sight that takes these arguments: the
-        // global allocation functions every translation unit has.
-        const u32 first_argument = p->nodes.data[n.first].next;
-        const u32 second_argument = first_argument != 0 ? p->nodes.data[first_argument].next : 0;
-        if (first_argument != 0 && (second_argument == 0 || p->nodes.data[second_argument].next == 0)) {
+        // "operator new (n)", "operator delete (p)" and "operator delete (p, size)", each with a std::align_val_t after these too, and their
+        // array forms, with no declaration in sight that takes these arguments: the global allocation functions every translation unit has.
+        u32 asked[3] = {};
+        u32 asked_count = 0;
+        for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next, ++asked_count) {
+            if (asked_count < 3) asked[asked_count] = arg;
+        }
+        if (asked_count != 0 && asked_count <= 3) {
             u32 target = n.first;
             while (p->nodes.data[target].kind == NodeKind::Paren && p->nodes.data[target].first != 0) target = p->nodes.data[target].first;
             u32 name_tok = p->nodes.data[target].tok;
             if (tok_is(s, name_tok, Tok::ColonColon)) ++name_tok;  // "::operator delete(p)"
-            u32 op = body_implicit_allocation(&e->typer, node) ? operator_function_name(s, name_tok) : 0;
+            const u32 op = body_implicit_allocation(&e->typer, node) ? operator_function_name(s, name_tok) : 0;
             const bool allocates = op == kNameOperatorNew || op == kNameOperatorNewArray;
             const bool frees = op == kNameOperatorDelete || op == kNameOperatorDeleteArray;
-            if ((allocates && second_argument == 0) || frees) {
+            const bool aligned = asked_count > 1 && (allocates || frees) && is_alignment_type(s, body_expr(&e->typer, asked[asked_count - 1]).type);
+            const bool sized = asked_count - (aligned ? 1 : 0) == 2;
+            if ((allocates && !sized && asked_count <= 2) || (frees && asked_count - (aligned ? 1 : 0) <= 2)) {
                 const bool array = op == kNameOperatorNewArray || op == kNameOperatorDeleteArray;
-                Val arg = rvalue(e, first_argument);
-                if (e->why != nullptr) return Val{};
+                // (From the last to the first, as the arguments of every call are.)
+                Str texts[3] = {};
+                for (u32 i = asked_count; i-- > 0;) {
+                    const Val arg = rvalue(e, asked[i]);
+                    if (e->why != nullptr) return Val{};
+                    texts[i] = i == 0 && frees ? arg.text : to_scalar(e, arg, Scalar{kInt, 64, false}, false);
+                    if (e->why != nullptr) return Val{};
+                }
+                ensure_block(e);
                 Val made = {};
                 if (allocates) {
-                    Str bytes = to_scalar(e, arg, Scalar{kInt, 64, false}, false);
-                    if (e->why != nullptr) return Val{};
-                    ensure_block(e);
                     made.text = temp_name(e);
-                    putf(e->out, "  %.*s = call noundef nonnull ptr @\"%s\"(i64 %.*s)\n", S(made.text), array ? "??_U@YAPEAX_K@Z" : "??2@YAPEAX_K@Z", S(bytes));
-                    (array ? e->m->uses_new_array : e->m->uses_new) = true;
+                    if (aligned) {
+                        putf(e->out, "  %.*s = call noundef nonnull ptr @\"%s\"(i64 %.*s, i64 %.*s)\n", S(made.text),
+                             array ? "??_U@YAPEAX_KW4align_val_t@std@@@Z" : "??2@YAPEAX_KW4align_val_t@std@@@Z", S(texts[0]), S(texts[1]));
+                        (array ? e->m->uses_new_array_aligned : e->m->uses_new_aligned) = true;
+                    } else {
+                        putf(e->out, "  %.*s = call noundef nonnull ptr @\"%s\"(i64 %.*s)\n", S(made.text),
+                             array ? "??_U@YAPEAX_K@Z" : "??2@YAPEAX_K@Z", S(texts[0]));
+                        (array ? e->m->uses_new_array : e->m->uses_new) = true;
+                    }
                     made.type = type_pointer(s, type_builtin(s, Builtin::Void));
                     made.scalar = Scalar{kPointer, 64, false};
                     return made;
                 }
-                Str size = {};
-                if (second_argument != 0) {
-                    Val given = rvalue(e, second_argument);
-                    if (e->why != nullptr) return Val{};
-                    size = to_scalar(e, given, Scalar{kInt, 64, false}, false);
-                    if (e->why != nullptr) return Val{};
-                }
-                ensure_block(e);
-                if (second_argument == 0) {
-                    putf(e->out, "  call void @\"%s\"(ptr %.*s)\n", array ? "??_V@YAXPEAX@Z" : "??3@YAXPEAX@Z", S(arg.text));
-                    (array ? e->m->uses_delete_array : e->m->uses_delete_plain) = true;
-                } else {
-                    putf(e->out, "  call void @\"%s\"(ptr %.*s, i64 %.*s)\n", array ? "??_V@YAXPEAX_K@Z" : "??3@YAXPEAX_K@Z", S(arg.text), S(size));
+                if (aligned && sized) {
+                    putf(e->out, "  call void @\"%s\"(ptr %.*s, i64 %.*s, i64 %.*s)\n",
+                         array ? "??_V@YAXPEAX_KW4align_val_t@std@@@Z" : "??3@YAXPEAX_KW4align_val_t@std@@@Z", S(texts[0]), S(texts[1]), S(texts[2]));
+                    (array ? e->m->uses_delete_array_sized_aligned : e->m->uses_delete_aligned) = true;
+                } else if (aligned) {
+                    putf(e->out, "  call void @\"%s\"(ptr %.*s, i64 %.*s)\n",
+                         array ? "??_V@YAXPEAXW4align_val_t@std@@@Z" : "??3@YAXPEAXW4align_val_t@std@@@Z", S(texts[0]), S(texts[1]));
+                    (array ? e->m->uses_delete_array_aligned : e->m->uses_delete_plain_aligned) = true;
+                } else if (sized) {
+                    putf(e->out, "  call void @\"%s\"(ptr %.*s, i64 %.*s)\n", array ? "??_V@YAXPEAX_K@Z" : "??3@YAXPEAX_K@Z", S(texts[0]),
+                         S(texts[1]));
                     (array ? e->m->uses_delete_array_sized : e->m->uses_delete) = true;
+                } else {
+                    putf(e->out, "  call void @\"%s\"(ptr %.*s)\n", array ? "??_V@YAXPEAX@Z" : "??3@YAXPEAX@Z", S(texts[0]));
+                    (array ? e->m->uses_delete_array : e->m->uses_delete_plain) = true;
                 }
                 made.type = type_builtin(s, Builtin::Void);
                 made.scalar = Scalar{kVoid, 0, false};
@@ -20282,7 +20299,13 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
     // (A union takes one initializer, for its first member.)
     u32 fields = (layout->flags & kLayoutUnion) && layout->field_count != 0 ? 1 : layout->field_count;
     u32 written = first_item;
-    for (u32 next = 0; written != 0 && e->why == nullptr && !(elided && index == fields); written = next, ++index) {
+    // (An unnamed bit-field takes none, "int : 0;" at the end neither.)
+    const auto unnamed_bits = [&](u32 at) {
+        const Decl& d = p->decls.data[s->field_decls.data[layout->first_field + at]];
+        return d.kind == DeclKind::Field && d.name == 0;
+    };
+    while (!(layout->flags & kLayoutUnion) && fields != 0 && unnamed_bits(fields - 1)) --fields;
+    for (u32 next = 0; written != 0 && e->why == nullptr && !(elided && index >= fields); written = next, ++index) {
         next = p->nodes.data[written].next;
         u32 item = written;
         if (p->nodes.data[written].kind == NodeKind::Pack) {
@@ -20504,7 +20527,8 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
     // The members the list does not reach have their own initializers, if any.
     // (Not a union's: the one member written is the one it holds.)
     bool given = first_item != 0;
-    for (; index < layout->field_count && e->why == nullptr && !((layout->flags & kLayoutUnion) && given); ++index) {
+    const bool first = !given && first_of_union_made(e, layout, to);
+    for (; index < layout->field_count && e->why == nullptr && !((layout->flags & kLayoutUnion) && (given || first)); ++index) {
         default_member(e, layout, index, to);
         made_member(e, layout, index, to);
     }
@@ -21019,7 +21043,29 @@ static u32 part_site(Emit* e, const RecordLayout& layout, bool* implicit) {
     return cls != 0 ? implicit_constructor_token(e->s, layout) : 0;
 }
 
-void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
+static void default_member_of(Emit* e, const RecordLayout* layout, u32 i, Str to, bool first_of_union);
+
+// Of the union laid out as `layout`, made from "{}" at `to`, no member of which has an initializer of its own: its first member is made from "{}" too
+// ([dcl.init.aggr]/5), which does something where that is an object with such members, "union { Handle h; long bits; } u = {};". False if none is
+// made so.
+static bool first_of_union_made(Emit* e, const RecordLayout* layout, Str to) {
+    Sema* s = e->s;
+    if (!(layout->flags & kLayoutUnion) || layout->field_count == 0) return false;
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        const Decl& d = s->p->decls.data[s->field_decls.data[layout->first_field + i]];
+        if (d.kind != DeclKind::Field ? i == 0 : d.init != 0) return false;
+    }
+    const QualType type = decl_type(s, s->field_decls.data[layout->first_field], layout->inst);
+    if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return false;
+    const RecordLayout copy = *layout;
+    if (default_does_nothing(e, type, 0)) return false;
+    default_member_of(e, &copy, 0, to, true);
+    return true;
+}
+
+void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) { default_member_of(e, layout, i, to, false); }
+
+static void default_member_of(Emit* e, const RecordLayout* layout, u32 i, Str to, bool first_of_union) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (e->why != nullptr) return;
@@ -21038,6 +21084,8 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         }
         const RecordLayout copy = *inner;
         Str at = offset_address(e, to, bits / 8);
+        // (In a class with a constructor of its own, that may make a member of the union.)
+        if (e->list_site != 0 && first_of_union_made(e, &copy, at)) return;
         for (u32 j = 0; j < copy.field_count && e->why == nullptr; ++j) default_member(e, &copy, j, at);
         return;
     }
@@ -21048,7 +21096,7 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
         return;
     }
     TypeKind kind = canonical_type(s, field_type).kind;
-    if (fd.init == 0 && kind == TypeKind::Array && !(layout->flags & kLayoutUnion)) {
+    if (fd.init == 0 && kind == TypeKind::Array && (first_of_union || !(layout->flags & kLayoutUnion))) {
         // An array of objects: each element made as one declared alone would be, in order.
         QualType element = field_type;
         u64 total = 1;
@@ -21079,7 +21127,7 @@ void default_member(Emit* e, const RecordLayout* layout, u32 i, Str to) {
     // (A union's members: only the one with an initializer of its own is made: a number, a
     // pointer or an array of them, "int ABC[3] = { InvalidID, InvalidID, InvalidID };".)
     // (An object with one is made by its constructor: "FSchemaView InnerSchema{NoInit};".)
-    if ((layout->flags & kLayoutUnion) && fd.init == 0) return;
+    if ((layout->flags & kLayoutUnion) && fd.init == 0 && !first_of_union) return;
     Str address = offset_address(e, to, bits / 8);
     // The initializer means what it does in the class (in a class template's instance, there:
     // "Index = kNull"), wherever the object is made: typed there, generated here.
@@ -21226,7 +21274,9 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
         layout = plain_layout(s, type);  // (making the base may have laid out more classes)
     }
     store_table(e, to, layout);
-    for (u32 i = 0; i < layout->field_count && e->why == nullptr; ++i) {
+    const bool first = class_is_aggregate(s, type) && first_of_union_made(e, layout, to);
+    layout = plain_layout(s, type);
+    for (u32 i = 0; i < layout->field_count && e->why == nullptr && !first; ++i) {
         default_member(e, layout, i, to);
         layout = plain_layout(s, type);
         if (i + 1 < layout->field_count) made_member(e, layout, i, to);
@@ -22855,7 +22905,8 @@ Val cast_expr(Emit* e, u32 node) {
             if (e->why != nullptr) return Val{};
             const u32 site_before = e->object_site;
             e->object_site = kSiteStart | node;
-            construct_here(e, canonical(s, typed.type) & ~kQualMask, operand_node, true, made.text);
+            // (By no explicit constructor, but for "const S&{0}".)
+            construct_here(e, canonical(s, typed.type) & ~kQualMask, operand_node, s->p->nodes.data[operand_node].kind == NodeKind::InitList, made.text);
             e->object_site = site_before;
             push_temp(e, made.text, canonical(s, typed.type) & ~kQualMask);
             return made;
@@ -31483,13 +31534,13 @@ void member_initializers(Emit* e, u32 fn) {
         if (base.decl == 0) {
             // A lambda's closure, "template <class T> struct invoker : T { invoker(T f) :
             // T(std::move(f)) {} }": from the initializer whose type is the closure, a copy of
-            // the closure it is given; one that holds nothing needs none.
+            // the closure it is given; one that holds nothing needs none. (T may be const, of "const auto f = []...": the base is not.)
             u32 init = 0;
             for (u32 child = p->nodes.data[body].first; child != 0 && init == 0; child = p->nodes.data[child].next) {
                 const Node& mi = p->nodes.data[child];
                 if (mi.kind != NodeKind::MemInit || (mi.ref != 0 && p->decls.data[mi.ref].kind == DeclKind::Field)) continue;
                 QualType meant = read_type_id(s, mi.tok, mi.extra, e->typer.env);
-                if (meant != 0 && !is_unresolved(s, meant) && canonical(s, meant) == canonical(s, base.inst)) init = child;
+                if (meant != 0 && !is_unresolved(s, meant) && (canonical(s, meant) & ~kQualMask) == canonical(s, base.inst)) init = child;
             }
             // "Fs(fs)..." for the closures a pack is: the initializer, with the pack's element
             // that names this closure.
@@ -31504,7 +31555,7 @@ void member_initializers(Emit* e, u32 fn) {
                     u32 before = body_pack_begin(&e->typer, each, k);
                     QualType meant = read_type_id(s, mi.tok, mi.extra, e->typer.env);
                     body_pack_end(&e->typer, each, before);
-                    if (meant != 0 && !is_unresolved(s, meant) && canonical(s, meant) == canonical(s, base.inst)) {
+                    if (meant != 0 && !is_unresolved(s, meant) && (canonical(s, meant) & ~kQualMask) == canonical(s, base.inst)) {
                         init = child;
                         element = k;
                         of_pack = true;
@@ -35445,7 +35496,7 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
             // (Of several by the name, an inline namespace's or a using-declaration's among them: the one of the pointer's type.)
             const QualType wanted = type_without_noexcept(s, canonical(s, pc.a) & ~kQualMask);
             u32 heads[kMostNamespaces] = {};
-            const u32 head_count = function_chains(s, declared, qualified_tok(fn_named), heads);
+            const u32 head_count = function_chains(s, declared, name_place(fn_named), heads);
             u32 matching = 0;
             u32 steps = 0;
             QualType only = 0;  // the type of all of them, where they have one: "(Fn*)f" takes a function of another type

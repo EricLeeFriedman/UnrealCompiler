@@ -1,0 +1,62 @@
+// The name of several functions inside a list in braces: each parameter, element or member takes the one it is given to.
+namespace std {
+template <class T>
+class initializer_list {
+    const T* first;
+    const T* last;
+
+public:
+    using size_type = decltype(sizeof 0);
+    constexpr const T* begin() const { return first; }
+    constexpr const T* end() const { return last; }
+    constexpr size_type size() const { return last - first; }
+};
+}  // namespace std
+int a(int) { return 1; }
+int a(char) { return 2; }
+int b(int) { return 7; }
+template <class T>
+int sized(T) {
+    return sizeof(T);
+}
+int scalar(int (*f)(int)) { return f(1); }
+int scalar(int) { return 5; }
+int listed(std::initializer_list<int (*)(int)> l) {
+    int r = 0;
+    for (auto f : l) r = r * 10 + f(1);
+    return r;
+}
+int listed(int*) { return 5; }
+int bound(int (&f)(char)) { return f(1); }
+int bound(int) { return 5; }
+int of_template(int (*f)(char)) { return f(1); }
+int of_template(int) { return 5; }
+struct Pair {
+    int (*f)(int);
+    int (*g)(char);
+};
+int member(Pair p) { return p.f(1) * 10 + p.g(1); }
+int member(int) { return 5; }
+template <class T>
+int deduced(T, std::initializer_list<int (*)(T)> l) {
+    return (*l.begin())(1);
+}
+struct Listed {
+    int r;
+    Listed(std::initializer_list<int (*)(char)> l) : r((*l.begin())(1) * 10 + int(l.size())) {}
+    Listed(int) : r(9) {}
+};
+struct Made {
+    int r;
+    Made(int (*f)(char)) : r(f(1)) {}
+    Made(int) : r(9) {}
+};
+int run() {
+    int r = scalar({a}) + 2 * listed({a, b, a}) + 3 * bound({a}) + 5 * of_template({sized}) + 7 * member({a, a});
+    r = r * 10 + deduced('a', {a}) + 3 * deduced(1, {a});
+    Listed one{a};
+    Listed two({a, a});
+    Listed three = {&a};
+    Made four({a});
+    return r * 3 + one.r + 2 * two.r + 3 * three.r + 5 * four.r + (new Listed{a, a, a})->r;
+}

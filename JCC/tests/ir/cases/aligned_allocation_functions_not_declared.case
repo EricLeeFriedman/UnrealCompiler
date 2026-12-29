@@ -1,0 +1,38 @@
+// "::operator new" and "operator delete", their array forms, and those that take a std::align_val_t: every translation unit has them, with no <new>.
+// Their arguments are worked out from the last to the first, as those of every call.
+namespace std { enum class align_val_t : unsigned long long {}; }
+struct Arena {};
+void* operator new(unsigned long long size, Arena& a);
+
+int order;
+int at(int k) { order = order * 10 + k; return k == 1 ? 8 : 64; }
+void* same(void* p) { order = order * 10 + 5; return p; }
+
+int plain() {
+    order = 0;
+    void* p = ::operator new(at(1));
+    operator delete(same(p), at(3));
+    void* q = operator new[](8);
+    operator delete[](q);
+    return order;
+}
+int aligned() {
+    order = 0;
+    void* p = ::operator new(at(1), std::align_val_t(at(2)));
+    int whole = reinterpret_cast<unsigned long long>(p) % 64 == 0;
+    ::operator delete(p, at(3), std::align_val_t(at(4)));
+    void* q = operator new[](8, std::align_val_t(64));
+    whole += reinterpret_cast<unsigned long long>(q) % 64 == 0;
+    operator delete[](q, std::align_val_t(64));
+    void* r = operator new[](8, std::align_val_t(32));
+    operator delete[](r, 8, std::align_val_t(32));
+    void* s = operator new(8, std::align_val_t(32));
+    operator delete(s, std::align_val_t(32));
+    return order * 10 + whole;
+}
+template <class T> int in_template() {
+    void* p = ::operator new(sizeof(T), std::align_val_t{alignof(T)});
+    ::operator delete(p, sizeof(T), std::align_val_t{alignof(T)});
+    return requires { ::operator new(sizeof(T), std::align_val_t(16)); } + 2 * requires(T* t) { ::operator delete(t, t); };
+}
+int run() { return plain() * 100000 + aligned() + in_template<int>(); }

@@ -687,11 +687,15 @@ double as_double(const Value& v) {
 }
 
 // What a value is as a double: a floating one's own, an integer's converted.
+}  // namespace
+
 double number_double(const Sema* s, const Value& v) {
     if (is_floating(s, v)) return as_double(v);
     if (v.width == 64) return v.is_unsigned ? static_cast<double>(v.bits) : static_cast<double>(static_cast<i64>(v.bits));
     return v.is_unsigned ? static_cast<double>(static_cast<u32>(v.bits)) : static_cast<double>(value_signed(v));
 }
+
+namespace {
 
 // The value `d` of floating type `type`: rounded to a float's precision if it is a float.
 Value floating_value(const Sema* s, double d, QualType type) {
@@ -16370,6 +16374,10 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 return true;
             }
             if (is_unresolved(s, type)) return fail(e, unresolved_why(s, type));
+            // ("static_cast<int (*)(int)>(f)": of several functions the one of that type.)
+            if (n.kind != NodeKind::Construct && operand != 0 && canonical_type(s, type).kind == TypeKind::Pointer &&
+                function_of_type(e, operand, canonical_type(s, type).a, out, depth))
+                return true;
             if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_ && !casts_up(e, operand, type, depth)) return fail(e, Why::Call);
             TypeKind made = canonical_type(s, type).kind;
             if (n.kind == NodeKind::Construct && e->cells != nullptr && (made == TypeKind::Record || made == TypeKind::Vector)) {
@@ -17428,8 +17436,10 @@ static u32 variable_around(Sema* s, u32 node, Env env, u32 depth) {
     }
     if (n.kind != NodeKind::Name || n.ref == 0) return 0;
     const Decl& d = p->decls.data[n.ref];
-    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclPack))) return 0;
-    const QualType type = decl_type(s, n.ref, 0);
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclSpecialization | kDeclPack))) return 0;
+    // (A template's own, or a variable of its body.)
+    if ((d.flags & kDeclTemplated) && !(d.flags & kDeclLocal)) return 0;
+    const QualType type = decl_type(s, n.ref, env.inst);
     return type != 0 && !is_unresolved(s, type) ? n.ref : 0;
 }
 
@@ -17437,7 +17447,7 @@ static u32 variable_around(Sema* s, u32 node, Env env, u32 depth) {
 // constant.
 static bool in_passing_variable(Sema* s, u32 node, Env env, u32 depth) {
     const u32 variable = variable_around(s, node, env, depth);
-    if (variable == 0 || refers(s, decl_type(s, variable, 0))) return false;
+    if (variable == 0 || refers(s, decl_type(s, variable, env.inst))) return false;
     const Decl& d = s->p->decls.data[variable];
     if (d.kind == DeclKind::Param || has_specifier(s, variable, Kw::thread_local_)) return true;
     return (d.flags & kDeclLocal) && !has_specifier(s, variable, Kw::static_) && !has_specifier(s, variable, Kw::extern_);
@@ -17460,10 +17470,10 @@ static bool to_passing_variable(Sema* s, u32 node, Env env, u32 depth) {
 }
 
 // Whether what `variable` holds, an object or an array or a reference to one, is read by no constant expression: one that is not constexpr, const or not.
-static bool holds_no_constants(Sema* s, u32 variable) {
+static bool holds_no_constants(Sema* s, u32 variable, Env env) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[variable];
-    if (refers(s, decl_type(s, variable, 0))) return d.kind == DeclKind::Param;  // (another may name a constexpr variable)
+    if (refers(s, decl_type(s, variable, env.inst))) return d.kind == DeclKind::Param;  // (another may name a constexpr variable)
     if (d.kind == DeclKind::Param) return true;
     // (A static member's definition may be the one that says constexpr.)
     if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.init == 0) return false;
@@ -17482,13 +17492,13 @@ bool reads_runtime_object(Sema* s, u32 node, Env env, u32 depth) {
     if (n.kind == NodeKind::Paren || ((n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) && n.first == n.last)) return reads_runtime_object(s, n.first, env, depth + 1);
     if (n.kind == NodeKind::Member || n.kind == NodeKind::Subscript) {
         const u32 variable = variable_around(s, node, env, 0);
-        return variable != 0 && holds_no_constants(s, variable) && number(node);
+        return variable != 0 && holds_no_constants(s, variable, env) && number(node);
     }
     if (n.kind == NodeKind::Name) {
         // (A pointer that is const but not constexpr. never_readable has the numbers.)
         const u32 variable = variable_around(s, node, env, 0);
-        const QualType type = variable != 0 ? decl_type(s, variable, 0) : 0;
-        return type != 0 && canonical_type(s, type).kind == TypeKind::Pointer && holds_no_constants(s, variable);
+        const QualType type = variable != 0 ? decl_type(s, variable, env.inst) : 0;
+        return type != 0 && canonical_type(s, type).kind == TypeKind::Pointer && holds_no_constants(s, variable, env);
     }
     if (n.kind == NodeKind::Unary && n.first != 0) {
         const Tok op = static_cast<Tok>(n.op);
@@ -17500,7 +17510,7 @@ bool reads_runtime_object(Sema* s, u32 node, Env env, u32 depth) {
             const QualType whole = known_type(s, pointer, env);
             if (whole == 0 || canonical_type(s, whole).kind != TypeKind::Array) return false;
             const u32 variable = variable_around(s, pointer, env, 0);
-            return variable != 0 && holds_no_constants(s, variable) && number(node);
+            return variable != 0 && holds_no_constants(s, variable, env) && number(node);
         }
         return (op == Tok::Plus || op == Tok::Minus || op == Tok::Tilde || op == Tok::Exclaim) && number(n.first) && reads_runtime_object(s, n.first, env, depth + 1);
     }
@@ -17620,7 +17630,7 @@ bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out) {
     return true;
 }
 
-bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value) {
+bool any_object_as(Sema* s, QualType type, QualType to, Env env, Value* out, bool data_unread) {
     Eval e = {s, env, Why::None, nullptr, 0};
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
@@ -17628,10 +17638,29 @@ bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value)
     e.cells = &own;
     Value object = {};
     Value result = {};
-    bool ok = local_object(&e, canonical(s, type) & ~kQualMask, 0, &object, 0) && is_record_value(s, object) &&
-              cast_by_conversion(&e, object, 0, to, true, &result, 0) && result.object == 0 && !own_kind(s, result);
-    if (ok) *value = result.bits != 0;
+    const QualType cls = canonical(s, type) & ~kQualMask;
+    bool ok = false;
+    if (data_unread) {
+        // (Of slots that hold no value: reading one fails.)
+        const u32 count = slot_count(s, cls, 0);
+        u64 made = 0;
+        ok = count != 0 && new_block(&e, cls, count, &object);
+        Value* slots = ok ? block_slots(&e, object.object, &made) : nullptr;
+        for (u64 i = 0; slots != nullptr && i < made; ++i) slots[i] = unknown_value();
+        ok = slots != nullptr && is_record_value(s, object);
+    } else {
+        ok = local_object(&e, cls, 0, &object, 0) && is_record_value(s, object);
+    }
+    ok = ok && cast_by_conversion(&e, object, 0, to, true, &result, 0) && result.object == 0 && (is_floating(s, result) || !own_kind(s, result));
+    if (ok) *out = result;
     temp_end(temp);
+    return ok;
+}
+
+bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value) {
+    Value held = {};
+    const bool ok = any_object_as(s, type, to, env, &held, false);
+    if (ok) *value = held.bits != 0;
     return ok;
 }
 
@@ -17687,12 +17716,12 @@ static bool operator_member_named(Sema* s, const Node& n, Env env, u32* decl, u3
 
 // "f" of "using N::f;" in a namespace or a block, where function templates of one namespace alone go by the name: that template, whose
 // instances are named as "N::f" names them. *decl and *inst are left alone otherwise.
-static void through_template_using(Sema* s, u32 name_tok, u32* decl, u32* inst) {
+static void through_template_using(Sema* s, u32 place, u32* decl, u32* inst) {
     const Parser* p = s->p;
     const u32 target = brought_function(p, *decl);
     if (target == 0 || p->decls.data[target].kind != DeclKind::FunctionTemplate) return;
     u32 heads[kMostNamespaces] = {};
-    const u32 count = function_chains(s, *decl, name_tok, heads);
+    const u32 count = function_chains(s, *decl, place, heads);
     for (u32 h = 0, steps = 0; h < count; ++h) {
         for (u32 x = heads[h]; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& d = p->decls.data[x];
@@ -17703,6 +17732,31 @@ static void through_template_using(Sema* s, u32 name_tok, u32* decl, u32* inst) 
     }
     *decl = target;
     *inst = 0;
+}
+
+// The one declaration that stands for function `fn` of a namespace as a template's argument, whichever its name found: the one with the body,
+// else the first. (Another's as it is.)
+static u32 one_declaration(Sema* s, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (inst != 0 || d.kind != DeclKind::Function || p->scopes.data[d.scope].kind != ScopeKind::Namespace || (d.flags & (kDeclTemplated | kDeclSpecialization))) return fn;
+    u32 one = definition_of(s, fn, inst);
+    if (p->decls.data[one].init != 0) return one;
+    const QualType type = decl_type(s, fn, 0);
+    for (u32 x = one, steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& other = p->decls.data[x];
+        if (other.scope == d.scope && other.kind == DeclKind::Function && !(other.flags & (kDeclTemplated | kDeclSpecialization)) && decl_type(s, x, 0) == type) one = x;
+    }
+    return one;
+}
+
+// The newest declaration of `name` in `scope` that a name at `place` finds (see name_place): of a namespace, one declared before it.
+static u32 latest_seen(const Parser* p, u32 scope, u32 name, u32 place) {
+    const u32* latest = p->names.find((u64{scope} << 32) | name);
+    u32 x = latest != nullptr ? *latest : 0;
+    if (place == 0 || p->scopes.data[scope].kind != ScopeKind::Namespace) return x;
+    while (x != 0 && (p->decls.data[x].tok >= (place & ~kPlaceUnqualified) || p->decls.data[x].scope != scope)) x = p->decls.data[x].prev_named;
+    return x;
 }
 
 // Whether functions `first` and `other` of one name are one function declared twice: of one scope and one type, neither a template's.
@@ -17741,7 +17795,7 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
     }
     // ("&D::f" where D has "using Base::f;" alone: the base's functions.)
     base_members_of_using(s, &decl, &inst);
-    through_template_using(s, qualified_tok(n), &decl, &inst);
+    through_template_using(s, name_place(n), &decl, &inst);
     if (written_args) {
         // ("h<f<short>>()" of several templates f: with the arguments written, which the set keeps after the template.)
         const DeclKind kind = p->decls.data[decl].kind;
@@ -17750,7 +17804,7 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
             // (Of one that ends in a pack, "f<int>" of "f(T...)": what the parameter's type goes on with.)
             u32 heads[kMostNamespaces] = {};
             u32 insts[kMostNamespaces] = {};
-            const u32 head_count = named_chains(s, decl, inst, qualified_tok(n), heads, insts);
+            const u32 head_count = named_chains(s, decl, inst, name_place(n), heads, insts);
             bool open = false;
             for (u32 h = 0; h < head_count && !open; ++h) {
                 for (u32 x = heads[h], steps = 0; x != 0 && steps < 4096 && !open; x = p->decls.data[x].prev_named, ++steps) {
@@ -17774,7 +17828,7 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
             only.kind = ArgKind::Value;
             only.reserved = kArgFunction;
             only.value = (u64{inst} << 32) | decl;
-            only.type = qualified_tok(n);
+            only.type = name_place(n);
             only.reserved2 = static_cast<u16>(1 + written.count);
             *out = {};
             out->kind = ArgKind::Dependent;
@@ -17792,8 +17846,7 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
         // float and double ones: one of those that are not templates stands for the set.)
         u32 scope = p->decls.data[decl].scope;
         u32 plain = 0;
-        const u32* named = p->names.find((u64{scope} << 32) | p->decls.data[decl].name);
-        for (u32 x = named != nullptr ? *named : 0; x != 0 && plain == 0; x = p->decls.data[x].prev_named) {
+        for (u32 x = latest_seen(p, scope, p->decls.data[decl].name, name_place(n)); x != 0 && plain == 0; x = p->decls.data[x].prev_named) {
             if (p->decls.data[x].scope == scope && p->decls.data[x].kind == DeclKind::Function && !(p->decls.data[x].flags & (kDeclTemplated | kDeclSpecialization))) plain = x;
         }
         if (plain == 0) {
@@ -17804,6 +17857,7 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
             only.kind = ArgKind::Value;
             only.reserved = kArgFunction;
             only.value = (u64{inst} << 32) | decl;
+            only.type = name_place(n);  // (for overload_of_type's lookup)
             *out = {};
             out->kind = ArgKind::Dependent;
             out->reserved = kArgOverloads;
@@ -17824,7 +17878,7 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
     // of the parameter's type is the static one, found by overload_of_type.)
     // (Of one name: those beside it are told apart by their types.)
     u32 heads[kMostNamespaces] = {};
-    const u32 head_count = function_chains(s, decl, qualified_tok(n), heads);
+    const u32 head_count = function_chains(s, decl, name_place(n), heads);
     u32 others = of_class ? decl : one_read ? 0 : brought;
     const u32 first = brought != 0 ? brought : decl;
     for (u32 h = 0; h < head_count; ++h) {
@@ -17838,7 +17892,7 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
     }
     if (others == 0) return false;
     TArg one = {};
-    one.type = qualified_tok(n);  // (for overload_of_type's lookup)
+    one.type = name_place(n);  // (for overload_of_type's lookup)
     one.kind = ArgKind::Value;
     one.reserved = kArgFunction;
     one.value = (u64{inst} << 32) | decl;
@@ -17925,11 +17979,17 @@ bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out
             return true;
         }
         if (d.kind != DeclKind::FunctionTemplate) return false;
+        if (member) {
+            // (None of that type, as below.)
+            *out = {};
+            out->kind = ArgKind::Dependent;
+            out->value = static_cast<u64>(Why::Substitution);
+            return false;
+        }
     }
     if (d.kind == DeclKind::FunctionTemplate) {
-        if (member) return false;
         // The templates of the name, the one specialization that the target type deduces.
-        const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
+        const u32 newest = latest_seen(p, d.scope, d.name, one.type);
         Expr to = {};
         to.type = target;
         u32 made = 0;
@@ -17941,7 +18001,7 @@ bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out
         Array<TArg> written = {};
         written.init(&s->scratch, 8);
         for (u32 i = 0; i + 1 < one.reserved2; ++i) written.push(s->targs.data[set.type + 1 + i]);
-        for (u32 x = named != nullptr ? *named : decl; x != 0; x = named != nullptr ? p->decls.data[x].prev_named : 0) {
+        for (u32 x = newest != 0 ? newest : decl; x != 0; x = newest != 0 ? p->decls.data[x].prev_named : 0) {
             if (p->decls.data[x].scope != d.scope) continue;
             if (p->decls.data[x].kind == DeclKind::Function && (p->decls.data[x].flags & kDeclSpecialization)) continue;  // (found by its template)
             if (p->decls.data[x].kind != DeclKind::FunctionTemplate || ++steps > 16) {
@@ -17949,13 +18009,14 @@ bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out
                 return false;
             }
             u32 got = 0;
-            int r = deduce_call(s, x, inst, written.data, written.count, &to, kDeduceAddress, &got);
+            const u32 newest_of_it = newest_declaration(s, x);
+            int r = deduce_call(s, newest_of_it, inst, written.data, written.count, &to, kDeduceAddress, &got);
             if (r < 0) {
                 temp_end(temp);
                 return false;
             }
-            u32 target_fn = p->decls.data[x].target;
-            if (r != 1 || target_fn == 0) continue;
+            u32 target_fn = p->decls.data[newest_of_it].target;
+            if (r != 1 || target_fn == 0 || target_fn == fn) continue;
             QualType type = decl_type(s, target_fn, got);
             const bool typed = type != 0 && !is_unresolved(s, type);
             type = typed ? canonical(s, type) & ~kQualMask : 0;
@@ -17970,7 +18031,7 @@ bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out
             }
         }
         temp_end(temp);
-        if (fn == 0 || made == 0) {
+        if (fn == 0 || made == 0 || !function_given_to(s, made_type, target)) {
             *out = {};
             out->kind = ArgKind::Dependent;
             out->value = static_cast<u64>(Why::Substitution);
@@ -18012,6 +18073,7 @@ bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out
             if ((canonical(s, type) & ~kQualMask) != wanted && type_without_noexcept(s, canonical(s, type) & ~kQualMask) != wanted) continue;
             // (Of one declared again, the one with the body. And a class's own hides one of its type that a using-declaration brings.)
             if (matching != 0 && (p->decls.data[x].init == 0 || (member || p->scopes.data[scope].kind == ScopeKind::Class))) continue;
+            if (h != 0 && chain_hides(s, heads, head_insts, h, x)) continue;
             matching = x;
             matching_inst = head_insts[h];
         }
@@ -18044,7 +18106,7 @@ bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out
     out->kind = ArgKind::Value;
     out->reserved = kArgFunction;
     out->type = type_pointer(s, canonical(s, target) & ~kQualMask);
-    out->value = (u64{matching_inst} << 32) | matching;
+    out->value = (u64{matching_inst} << 32) | one_declaration(s, matching, matching_inst);
     return true;
 }
 
@@ -18082,7 +18144,7 @@ static bool function_alone(Sema* s, u32 decl, u32 inst, u32 name_tok, TArg* out)
     out->kind = ArgKind::Value;
     out->reserved = kArgFunction;
     out->type = type_pointer(s, canonical(s, decl_type(s, found, found_inst)) & ~kQualMask);
-    out->value = (u64{found_inst} << 32) | found;
+    out->value = (u64{found_inst} << 32) | one_declaration(s, found, found_inst);
     return true;
 }
 
@@ -18170,13 +18232,12 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
     }
     // ("&D::m" where D has "using Base::m;": the base's member.)
     base_members_of_using(s, &decl, &inst);
-    through_template_using(s, qualified_tok(n), &decl, &inst);
+    through_template_using(s, name_place(n), &decl, &inst);
     if (p->decls.data[decl].kind == DeclKind::FunctionTemplate && target == 0 && !tok_is(s, n.tok + 1, Tok::Less)) {
         // (A function template named with no arguments, beside a function of that name: the
         // function, as nothing could deduce the template's arguments, [temp.deduct.funcaddr].)
-        const u32* latest = p->names.find((u64{p->decls.data[decl].scope} << 32) | p->decls.data[decl].name);
         u32 plain = 0;
-        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 32; x = p->decls.data[x].prev_named, ++steps) {
+        for (u32 x = latest_seen(p, p->decls.data[decl].scope, p->decls.data[decl].name, name_place(n)), steps = 0; x != 0 && steps < 32; x = p->decls.data[x].prev_named, ++steps) {
             const Decl& other = p->decls.data[x];
             if (other.scope != p->decls.data[decl].scope || other.name != p->decls.data[decl].name || other.kind != DeclKind::Function) continue;
             if (other.flags & (kDeclTemplated | kDeclSpecialization)) continue;
@@ -18235,13 +18296,12 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
     if (brought || (!written_args && d.kind == DeclKind::Function && !(d.flags & kDeclSpecialization) && (p->scopes.data[d.scope].kind != ScopeKind::Class || is_static_member(s, decl)))) {
         // "&T::Create" of a static member function, found through a parameter's class
         // ("Helper<F*, &T::Create>"): its address, where it is the only one of that name.
-        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
         if (target != 0 && canonical_type(s, target).kind == TypeKind::Function) {
             // (Given to a pointer to a function of `target`'s type: the one of that type, of
             // those of that name. "Check<void (*)(A&), &T::Free>" of overloaded Frees.)
             u32 matching = 0;
             u32 heads[kMostNamespaces] = {};
-            const u32 head_count = function_chains(s, decl, qualified_tok(n), heads);
+            const u32 head_count = function_chains(s, decl, name_place(n), heads);
             if (head_count == 0) return false;
             for (u32 h = 0, steps = 0; h < head_count; ++h) {
                 const u32 scope = p->decls.data[heads[h]].scope;
@@ -18266,13 +18326,13 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
             out->kind = ArgKind::Value;
             out->reserved = kArgFunction;
             out->type = type_pointer(s, canonical(s, decl_type(s, matching, inst)) & ~kQualMask);
-            out->value = (u64{inst} << 32) | matching;
+            out->value = (u64{inst} << 32) | one_declaration(s, matching, inst);
             return true;
         }
         // (Which of several is meant only a type says: those of an inline namespace or a using-declaration beside it too.)
         if (brought) {
             u32 all[kMostNamespaces] = {};
-            const u32 all_count = function_chains(s, decl, qualified_tok(n), all);
+            const u32 all_count = function_chains(s, decl, name_place(n), all);
             u32 only = 0;
             u32 functions = 0;
             for (u32 h = 0; h < all_count; ++h) {
@@ -18294,11 +18354,11 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
             out->kind = ArgKind::Value;
             out->reserved = kArgFunction;
             out->type = type_pointer(s, canonical(s, type) & ~kQualMask);
-            out->value = only;
+            out->value = one_declaration(s, only, 0);
             return true;
         }
         u32 all[kMostNamespaces] = {};
-        const u32 all_count = p->scopes.data[d.scope].kind == ScopeKind::Namespace ? function_chains(s, decl, qualified_tok(n), all) : 0;
+        const u32 all_count = p->scopes.data[d.scope].kind == ScopeKind::Namespace ? function_chains(s, decl, name_place(n), all) : 0;
         for (u32 h = 0; h < all_count; ++h) {
             const u32 scope = p->decls.data[all[h]].scope;
             for (u32 x = all[h], steps = 0; scope != d.scope && x != 0 && steps < 16; x = p->decls.data[x].prev_named, ++steps) {
@@ -18309,7 +18369,7 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         }
         QualType type = decl_type(s, decl, inst);
         if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;
-        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+        for (u32 x = latest_seen(p, d.scope, d.name, name_place(n)), steps = 0; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& other = p->decls.data[x];
             if (x == decl || other.scope != d.scope) continue;
             // (A function template of that name, "template <bool> static const char*
@@ -18325,7 +18385,7 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         out->kind = ArgKind::Value;
         out->reserved = kArgFunction;
         out->type = type_pointer(s, canonical(s, type) & ~kQualMask);
-        out->value = (u64{inst} << 32) | decl;
+        out->value = (u64{inst} << 32) | one_declaration(s, decl, inst);
         return true;
     }
     if (!written_args && d.kind == DeclKind::Function && address_of && n.extra != 0 && n.extra != n.tok && p->scopes.data[d.scope].kind == ScopeKind::Class &&
@@ -18872,17 +18932,18 @@ bool sink_variable(Sema* s, PointerSink* sink, const Value& v, QualType to, u64 
     u32 element_align = 0;
     Why why = Why::None;
     if (each == 0 || v.bits / each > array.b || !sema_size_align(s, array.a, &element_size, &element_align, &why)) return false;
-    u64 inside = 0;  // (of an element's member)
-    if (v.bits % each != 0 && (v.type == 0 || is_unresolved(s, v.type) || canonical_type(s, v.type).kind != TypeKind::Pointer ||
-                               !byte_at_slot(s, array.a, v.bits % each, canonical(s, canonical_type(s, v.type).a) & ~kQualMask, &inside, 0))) {
-        return false;
+    // (Of an element's member or base: the first slot is not the first byte where a table of virtual functions is before it.)
+    u64 inside = 0;
+    const bool points = v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Pointer;
+    if (!points || !byte_at_slot(s, array.a, v.bits % each, canonical(s, canonical_type(s, v.type).a) & ~kQualMask, &inside, 0)) {
+        if (v.bits % each != 0) return false;
+        inside = 0;
     }
     // (Given to a pointer to a base of the class it points at: that base's place. The value itself stays at the derived object. An array
     // named whole points at its first element.)
-    const bool typed = v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Pointer;
-    QualType from = typed ? canonical_type(s, v.type).a : class_of_objects(s, head.type);
+    QualType from = points ? canonical_type(s, v.type).a : class_of_objects(s, head.type);
     const Type target = canonical_type(s, to);
-    if (!typed && from != 0 && target.kind == TypeKind::Pointer && !is_unresolved(s, target.a) && canonical_type(s, target.a).kind == TypeKind::Record) {
+    if (!points && from != 0 && target.kind == TypeKind::Pointer && !is_unresolved(s, target.a) && canonical_type(s, target.a).kind == TypeKind::Record) {
         from = class_at_slot(s, head.type, v.bits, canonical(s, target.a) & ~kQualMask, 0);
         if (from == 0) return false;
     }

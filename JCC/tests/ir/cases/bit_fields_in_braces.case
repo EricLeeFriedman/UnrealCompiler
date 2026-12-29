@@ -1,0 +1,29 @@
+// A bit-field alone in braces: whether its width fits the number it makes, and that it is promoted by its width as it is without the braces.
+struct Wide32 { long long u : 32; }; struct Wide33 { long long u : 33; }; struct U32 { unsigned u : 32; }; struct U31 { unsigned u : 31; };
+struct I32 { int u : 32; }; struct I17 { int u : 17; }; struct I16 { int u : 16; }; struct U16 { unsigned u : 16; }; struct U15 { unsigned u : 15; };
+template <class T, class B> concept Makes = requires(B b) { T{b.u}; };
+constexpr int kInt = Makes<int, Wide32> + Makes<int, Wide33> * 2 + Makes<int, U32> * 4 + Makes<int, U31> * 8 + Makes<int, I32> * 16;
+constexpr int kUnsigned = Makes<unsigned, Wide32> + Makes<unsigned, U32> * 2 + Makes<unsigned, U31> * 4 + Makes<unsigned, I32> * 8;
+constexpr int kShort = Makes<short, I17> + Makes<short, I16> * 2 + Makes<short, U16> * 4 + Makes<short, U15> * 8;
+
+struct Bits { unsigned u : 3; long long l : 20; unsigned w : 32; } b;
+int number(int) { return 1; }
+char number(short) { return 2; }
+int longs(int) { return 1; }
+char longs(long long) { return 2; }
+int whole(int) { return 1; }
+char whole(unsigned) { return 2; }
+int bound(const int&) { return 1; }
+char bound(const short&) { return 2; }
+int elements(const int (&)[2]) { return 1; }
+char elements(const short (&)[2]) { return 2; }
+int any(const int (&)[]) { return 1; }
+char any(short) { return 2; }
+int beside(const int (&)[1]) { return 1; }
+char beside(long) { return 2; }
+int run() {
+    b.u = 5;
+    short s{b.u};
+    int calls = number({b.u}) + longs({b.l}) * 10 + whole({b.w}) * 100 + bound({b.u}) * 1000 + elements({b.u}) * 10000 + any({b.u}) * 100000 + beside({b.u}) * 1000000;
+    return calls + (kInt + kUnsigned * 100 + kShort * 10000 + s) * 3;
+}

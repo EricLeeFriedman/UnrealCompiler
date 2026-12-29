@@ -1,0 +1,63 @@
+// What "requires { T{x} }" says of x that has a value the compiler knows and is yet no constant: a member of a const object that is not
+// constexpr, an element of such an array, in a namespace or in a function, a template's too; and of a long double for a double, as wide.
+// A list in braces for a class whose explicit constructor from a std::initializer_list is the one it chooses makes no parameter, whatever
+// other constructors would.
+namespace std {
+template <class E> class initializer_list {
+    const E* first;
+    const E* last;
+
+public:
+    constexpr const E* begin() const { return first; }
+    constexpr const E* end() const { return last; }
+    constexpr unsigned long long size() const { return static_cast<unsigned long long>(last - first); }
+};
+}  // namespace std
+
+struct S { int m; int n : 4; };
+const S plain = {3, 1};
+constexpr S known = {3, 1};
+struct D { static const int k = 3; static constexpr S s = {}; };
+const D of_class = {};
+long double wide = 2;
+constexpr long double two = 2;
+
+template <class T> int members() {
+    return requires { T{plain.m}; } + requires { T{known.m}; } * 2 + requires { T{of_class.k}; } * 4 + requires { T{of_class.s.m}; } * 8 +
+           requires { T{plain.n}; } * 16 + requires { T{(plain).m + 0}; } * 32 + requires { T{-known.m + 9}; } * 64;
+}
+
+template <class T> int locals() {
+    const S a = {3, 1};
+    constexpr S b = {3, 1};
+    const int c = 3;
+    int d = 3;
+    const int e[2] = {1, 2};
+    constexpr int f[2] = {1, 2};
+    static const S g = {3, 1};
+    return requires { T{a.m}; } + requires { T{b.m}; } * 2 + requires { T{c}; } * 4 + requires { T{d}; } * 8 + requires { T{e[1]}; } * 16 +
+           requires { T{f[1]}; } * 32 + requires { T{g.m}; } * 64;
+}
+
+template <class T> int floats() { return requires { T{wide}; } + requires { T{two}; } * 2 + requires { T{2.0L}; } * 4 + requires { T{two + 1}; } * 8; }
+
+struct Any { int k; template <class U> explicit Any(std::initializer_list<U>) : k(1) {} Any(int) : k(2) {} };
+struct One { int k; explicit One(std::initializer_list<int>) : k(1) {} One(int) : k(2) {} };
+struct Open { int k; template <class U> Open(std::initializer_list<U>) : k(1) {} explicit Open(int) : k(2) {} };
+int take(Any a) { return a.k; }
+int take_one(One a) { return a.k; }
+int take_open(Open a) { return a.k; }
+
+template <class T> int lists() {
+    T h = 1;
+    int r = requires { take({h}); } + requires { take_one({h}); } * 2 + requires { take_open({h}); } * 4 + requires { take(h); } * 8 + requires { Any{h}; } * 16;
+    if constexpr (requires { take_open({h}); }) r += 100 * take_open({h});
+    return r + 1000 * take(h) + 10000 * Any{h}.k;
+}
+
+int run() {
+    int r = members<char>() + 3 * members<unsigned>() + 5 * members<int>();
+    r = r * 7 + locals<char>() + 3 * locals<unsigned>() + 5 * locals<long long>();
+    r = r * 7 + floats<float>() + 3 * floats<double>() + 5 * floats<long double>();
+    return r + lists<int>();
+}

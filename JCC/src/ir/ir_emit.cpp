@@ -7152,6 +7152,7 @@ Val constant_object(Emit* e, u32 node, QualType type) {
 }
 
 static Str object_value_text(Emit* e, const Value& object, u64 size);
+static bool own_file_arg(Sema* s, const TArg& arg);
 
 // The template parameter object `arg` is, of class `type`, as the module's own constant with the name MSVC gives it
 // ("??__N" and its value), one for every translation unit that uses it: the object's address is the same in all.
@@ -7174,7 +7175,12 @@ Val parameter_object_global(Emit* e, u32 node, QualType type, const TArg& arg) {
     if (!m->used.data[index].defined) {
         m->used.data[index].defined = true;
         u64 at = arena_pos(m->scratch);
-        putf(m->scratch, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local constant %.*s, comdat, align %u\n\n", S(name), S(name), S(value), align);
+        if (own_file_arg(s, arg)) {
+            putf(m->scratch, "@\"%.*s\" = internal constant %.*s, align %u\n\n", S(name), S(value), align);
+        } else {
+            putf(m->scratch, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr dso_local constant %.*s, comdat, align %u\n\n", S(name), S(name),
+                 S(value), align);
+        }
         m->static_definitions.push(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
     }
     char* text = static_cast<char*>(arena_push(e->scratch, name.len + 4, 1));
@@ -30988,9 +30994,6 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
 // ---- functions and the module ----------------------------------------------------------------
 
 // How a function or a variable is seen from other object files.
-// Whether an instance's arguments name the closure of a lambda written in the initializer of
-// a variable declared static, or an enum with no name: a type another object file may name too
-// for another. (Or a variable this object file has alone.)
 // Whether `fn` is a function of a namespace declared static: one another object file may have
 // a function of the same name for, with other lambdas and classes in it.
 static bool static_namespace_function(Sema* s, u32 fn) {
@@ -31006,53 +31009,118 @@ static bool static_namespace_function(Sema* s, u32 fn) {
 
 static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
 
-static bool static_closure_walk(Sema* s, u32 inst, u32 depth) {
-    for (u32 i = inst; i != 0 && depth < 4; i = s->insts.data[i].parent) {
-        const Inst& in = s->insts.data[i];
-        for (u32 k = 0; k < in.arg_count + in.bind_count; ++k) {
-            const TArg& arg = s->targs.data[k < in.arg_count ? in.first_arg + k : in.first_bind + (k - in.arg_count)];
-            if (arg.kind == ArgKind::Value && (arg.reserved == kArgVariable || arg.reserved == kArgSubobject)) {
-                const u64 var = arg.reserved == kArgVariable ? arg.value : s->targs.data[static_cast<u32>(arg.value)].value;
-                // (A variable this object file has alone, "constexpr int perm4[][4]", or its
-                // address: another object file's of that name is another.)
-                bool comdat = false;
-                if (plain_linkage_of(s, static_cast<u32>(var), static_cast<u32>(var >> 32), false, &comdat)[0] == 'i') return true;
-                continue;
+static bool names_static_closure(Sema* s, u32 inst);
+
+// Whether a type, or an instance's arguments, name the closure of a lambda written in the initializer of
+// a variable declared static, or an enum with no name: a type another object file may name too
+// for another. (Or a variable or function this object file has alone.)
+static bool own_file_type(Sema* s, QualType type, u32 depth) {
+    if (type == 0 || depth > 16 || is_unresolved(s, type)) return false;
+    const Type c = type_of(s, canonical(s, type));
+    switch (c.kind) {
+        case TypeKind::Pointer:
+        case TypeKind::LValueRef:
+        case TypeKind::RValueRef:
+        case TypeKind::Array:
+            return own_file_type(s, c.a, depth + 1);
+        case TypeKind::MemberPointer:
+            return own_file_type(s, c.a, depth + 1) || own_file_type(s, c.b, depth + 1);
+        case TypeKind::Function: {
+            if (own_file_type(s, c.a, depth + 1)) return true;
+            for (u32 i = 0; i < c.c; ++i) {
+                if (own_file_type(s, s->type_lists.data[c.b + i], depth + 1)) return true;
             }
-            if (arg.kind != ArgKind::Type || arg.type == 0 || is_unresolved(s, arg.type)) continue;
-            QualType t = canonical(s, arg.type);
-            for (u32 steps = 0; steps < 8; ++steps) {
-                const Type c = type_of(s, t);
-                if (c.kind != TypeKind::Pointer && c.kind != TypeKind::LValueRef && c.kind != TypeKind::RValueRef) break;
-                t = canonical(s, c.a);
+            return false;
+        }
+        case TypeKind::Closure: {
+            const u64* site = s->lambda_functions.find(c.a);
+            const u32 owner = site != nullptr ? static_cast<u32>(*site & 0xFFFFFFFFu) : 0;
+            // (Not of a class's static member, which every object file has alike.)
+            if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Var &&
+                s->p->scopes.data[s->p->decls.data[owner].scope].kind == ScopeKind::Namespace && has_specifier(s, owner, Kw::static_)) {
+                return true;
             }
-            const Type c = type_of(s, t);
-            if (c.kind == TypeKind::Closure) {
-                const u64* site = s->lambda_functions.find(c.a);
-                u32 owner = site != nullptr ? static_cast<u32>(*site & 0xFFFFFFFFu) : 0;
-                // (Not of a class's static member, which every object file has alike.)
-                if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Var && s->p->scopes.data[s->p->decls.data[owner].scope].kind == ScopeKind::Namespace &&
-                    has_specifier(s, owner, Kw::static_)) {
-                    return true;
-                }
-                // (Or a lambda of an alias template: named by a number of this object file's own.)
-                if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Typedef && (s->p->decls.data[owner].flags & kDeclTemplated)) return true;
-                // (Or a lambda in a static function: the same name in another object file is another.)
-                if (static_namespace_function(s, owner)) return true;
-            } else if (c.kind == TypeKind::Record && (s->p->decls.data[c.a].flags & kDeclLocal)) {
+            // (Or a lambda of an alias template: named by a number of this object file's own.)
+            if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Typedef && (s->p->decls.data[owner].flags & kDeclTemplated)) return true;
+            // (Or a lambda in a static function: the same name in another object file is another.)
+            return static_namespace_function(s, owner);
+        }
+        case TypeKind::Record:
+            if (s->p->decls.data[c.a].flags & kDeclLocal) {
                 // A class declared in a static function, likewise.
                 u32 fn = s->p->decls.data[c.a].parent;
                 for (u32 steps = 0; fn != 0 && s->p->decls.data[fn].kind != DeclKind::Function && steps < 64; ++steps) fn = s->p->decls.data[fn].parent;
                 if (static_namespace_function(s, fn)) return true;
-                if (c.d != 0 && static_closure_walk(s, c.d, depth + 1)) return true;
-            } else if (c.kind == TypeKind::Enum && s->p->decls.data[c.a].name == 0 && !(s->p->decls.data[c.a].flags & kDeclTypedefName)) {
-                // (An enum with no name, which another object file names alike for another:
-                // clang's too. One that is a class's member is the class's, "Traits<T>::Flag".)
-                if (s->p->scopes.data[s->p->decls.data[c.a].scope].kind != ScopeKind::Class) return true;
-                if (c.d != 0 && static_closure_walk(s, c.d, depth + 1)) return true;
-            } else if (c.kind == TypeKind::Record && c.d != 0 && static_closure_walk(s, c.d, depth + 1)) {
-                return true;
             }
+            return c.d != 0 && names_static_closure(s, c.d);
+        case TypeKind::Enum:
+            if (s->p->decls.data[c.a].name != 0 || (s->p->decls.data[c.a].flags & kDeclTypedefName)) return false;
+            // (An enum with no name, which another object file names alike for another:
+            // clang's too. One that is a class's member is the class's, "Traits<T>::Flag".)
+            return s->p->scopes.data[s->p->decls.data[c.a].scope].kind != ScopeKind::Class || (c.d != 0 && names_static_closure(s, c.d));
+        default:
+            return false;
+    }
+}
+
+// Whether the object `object` in Sema::const_cells, an argument of class type, holds the address of something this object file has alone.
+static bool own_file_object(Sema* s, u32 object) {
+    u32 length = 0;
+    const Value* slots = constant_object_slots(s, object, &length);
+    for (u32 i = 0; slots != nullptr && i < length; ++i) {
+        const Value v = s->const_cells.data[(object & ~kValuePersist) + i];  // (asking about one may add to the cells)
+        u32 decl = 0;
+        u32 inst = 0;
+        QualType closure = 0;
+        bool comdat = false;
+        if (!constant_address_named(s, v, &decl, &inst, &closure)) continue;
+        if (closure != 0 ? own_file_type(s, closure, 0)
+                         : plain_linkage_of(s, decl, inst, s->p->decls.data[decl].kind == DeclKind::Function, &comdat)[0] == 'i')
+            return true;
+    }
+    return false;
+}
+
+static bool own_file_arg(Sema* s, const TArg& arg) {
+    if (arg.kind == ArgKind::Type) return own_file_type(s, arg.type, 0);
+    if (arg.kind == ArgKind::Pack) {
+        const u32 first = static_cast<u32>(arg.value >> 32);
+        const u32 count = static_cast<u32>(arg.value);
+        for (u32 i = 0; i < count; ++i) {
+            const TArg one = s->targs.data[first + i];
+            if (own_file_arg(s, one)) return true;
+        }
+        return false;
+    }
+    if (arg.kind != ArgKind::Value) return false;
+    bool comdat = false;
+    switch (arg.reserved) {
+        // (A variable or a function this object file has alone, "constexpr int perm4[][4]", "static int Compare(...)", or its
+        // address: another object file's of that name is another.)
+        case kArgVariable:
+            return plain_linkage_of(s, static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32), false, &comdat)[0] == 'i';
+        case kArgSubobject: {
+            const u64 var = s->targs.data[static_cast<u32>(arg.value)].value;
+            return plain_linkage_of(s, static_cast<u32>(var), static_cast<u32>(var >> 32), false, &comdat)[0] == 'i';
+        }
+        case kArgFunction:
+            return plain_linkage_of(s, static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32), true, &comdat)[0] == 'i';
+        case kArgLambda:
+            return own_file_type(s, static_cast<QualType>(arg.value & 0xFFFFFFFFu), 0);
+        case kArgObject:
+        case kArgParamObject:
+            return own_file_type(s, arg.type, 0) || own_file_object(s, static_cast<u32>(arg.value));
+        default:
+            return false;
+    }
+}
+
+static bool static_closure_walk(Sema* s, u32 inst) {
+    for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
+        const Inst in = s->insts.data[i];
+        for (u32 k = 0; k < in.arg_count + in.bind_count; ++k) {
+            const TArg arg = s->targs.data[k < in.arg_count ? in.first_arg + k : in.first_bind + (k - in.arg_count)];
+            if (own_file_arg(s, arg)) return true;
         }
     }
     return false;
@@ -31060,11 +31128,11 @@ static bool static_closure_walk(Sema* s, u32 inst, u32 depth) {
 
 // (The answer is kept for each instance, while no more lambdas are known: the generator asks
 // again for every function and local it names.)
-bool names_static_closure(Sema* s, u32 inst) {
+static bool names_static_closure(Sema* s, u32 inst) {
     u64 known = s->lambda_functions.count;
     const u64* kept = s->static_closures.find(inst);
     if (kept != nullptr && (*kept >> 1) == known) return (*kept & 1) != 0;
-    bool named = static_closure_walk(s, inst, 0);
+    const bool named = static_closure_walk(s, inst);
     s->static_closures.put(inst, (known << 1) | (named ? 1 : 0));
     return named;
 }
@@ -31201,11 +31269,12 @@ static bool in_unnamed_namespace(Sema* s, u32 decl) {
 }
 
 // Whether variable `decl`, an inline one or a variable template, is each object file's own all the
-// same: "static inline int s = f();", or one of an unnamed namespace. The program does not keep
+// same: "static inline int s = f();", one of an unnamed namespace, or one of an instance given what only this file has. The program does not keep
 // one of them for all files that define it, as it does of other inline variables.
-static bool file_owns_inline(Sema* s, u32 decl) {
+static bool file_owns_inline(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
-    return in_unnamed_namespace(s, decl) || (p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Namespace && has_specifier(s, decl, Kw::static_));
+    return in_unnamed_namespace(s, decl) || (inst != 0 && names_static_closure(s, inst)) ||
+           (p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Namespace && has_specifier(s, decl, Kw::static_));
 }
 
 // Whether global operator new or delete `decl` has the parameters of a replaceable one: after the first only a size, a
@@ -36764,7 +36833,9 @@ static Str lambda_function_text(Emit* e, u32 node, QualType pointer, QualType cl
     // (The lambda's function, defined now if it was not: written whole, before the
     // global. With debug information it starts at debug_begin's line.)
     const Str written = Str{reinterpret_cast<const char*>(e->out->base) + before, arena_pos(e->out) - before};
-    const bool defined_only = written.len == 0 || (written.len > 7 && (std::memcmp(written.data, "define ", 7) == 0 || std::memcmp(written.data, ";dbgfn ", 7) == 0));
+    // (Of a closure's type alone no instruction is written; in a function being generated the lambda's own goes before that one, whose text moves.)
+    const bool defined_only = node == 0 || written.len == 0 ||
+                              (written.len > 7 && (std::memcmp(written.data, "define ", 7) == 0 || std::memcmp(written.data, ";dbgfn ", 7) == 0));
     if (e->why != nullptr || v.text.len == 0 || v.text.data[0] != '@' || !defined_only) return Str{};
     return v.text;
 }
@@ -39285,7 +39356,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     if (p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner && has_specifier(s, var, Kw::constexpr_)) is_inline = true;
     if (d.init == 0 && zero_object(s, type, 0) && !is_inline && !specialized_template) return;  // (defined above, as zero)
     // (An inline one that is this object file's alone is a variable like any other.)
-    const bool own_inline = is_inline && !specialized && file_owns_inline(s, var);
+    const bool own_inline = is_inline && !specialized && file_owns_inline(s, var, inst);
     if (own_inline) {
         is_inline = false;
         shared_linkage = "internal ";
@@ -39313,7 +39384,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         // that is not an instance's.
         m->used.data[index].defined = true;
         bool comdat = is_inline;
-        const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, specialized_template ? 0 : inst, false, &comdat);
+        const char* linkage = is_inline || own_inline ? shared_linkage : linkage_of(s, var, specialized_template ? 0 : inst, false, &comdat);
         if (specialized_template && !has_specifier(s, var, Kw::static_) && !in_unnamed_namespace(s, var) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";  // (const ones too)
         bool is_const = (qt_quals(canonical(s, type)) & kQualConst) != 0;
         putf(m->out, "@\"%.*s\" = %s%s [1 x i8] zeroinitializer%s, align 1\n\n", S(name), linkage, is_const ? "constant" : "global", comdat ? ", comdat" : "");
@@ -39373,7 +39444,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         QualType element = hc.kind == TypeKind::Array ? canonical(s, hc.a) : canonical(s, type);
         bool is_constant = !destroyed && ((qt_quals(canonical(s, type)) | qt_quals(element)) & kQualConst) != 0 && !has_mutable_member(s, held, 0);
         bool comdat = is_inline;
-        const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
+        const char* linkage = is_inline || own_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
         if (specialized_template && !has_specifier(s, var, Kw::static_) && !in_unnamed_namespace(s, var) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";  // (const ones too)
         // (An array of such objects too, "inline FConfigLayer GConfigLayers[] = {...}" of a class
         // with a "const FString" member: its bytes, and each element ended when the program ends.)
@@ -39609,7 +39680,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             // its address.)
             take_back(m, start, order);
             bool comdat = is_inline;
-            const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
+            const char* linkage = is_inline || own_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
             const u64 byte_at = arena_pos(m->scratch);
             putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(name.len - 1), name.data + 1);
             const Str byte = Str{reinterpret_cast<const char*>(m->scratch->base) + byte_at, arena_pos(m->scratch) - byte_at};
@@ -39662,7 +39733,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
                 if (cut + header_len > arena_pos(m->out)) cut = start;
                 arena_reset_to(m->out, cut);
                 bool comdat = is_inline;
-                const char* linkage = is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
+                const char* linkage = is_inline || own_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
                 if (specialized_template && !has_specifier(s, var, Kw::static_) && !in_unnamed_namespace(s, var) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";
                 if (is_inline) putf(m->out, "$%.*s = comdat any\n\n", static_cast<int>(temporary.len - 1), temporary.data + 1);
                 putf(m->out, "%.*s = %sglobal %.*s%s, align %u\n\n", S(temporary), is_inline ? "linkonce_odr dso_local " : "internal ", S(value_text), is_inline ? ", comdat" : "", temporary_align);
@@ -39720,7 +39791,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             // object file's initializer that reads it before then would find null.)
             take_back(m, start, order);
             bool comdat = is_inline;
-            const char* linkage = own_copy ? "internal " : is_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
+            const char* linkage = own_copy ? "internal " : is_inline || own_inline ? shared_linkage : linkage_of(s, var, explicit_member && !specialized_template ? inst : 0, false, &comdat);
             if (specialized_template && !has_specifier(s, var, Kw::static_) && !in_unnamed_namespace(s, var) && std::strcmp(linkage, "internal ") == 0) linkage = "dso_local ";  // (const ones too)
             if (comdat) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
             putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s%s, align 8\n\n", S(name), linkage, S(bound), comdat ? ", comdat" : "");
@@ -39839,7 +39910,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     // copy, made as constant bytes there, this one's function is dropped with this copy and
     // does not write to that one.)
     bool comdat = false;
-    const char* linkage = own_copy || is_inline ? "internal " : linkage_of(s, var, 0, false, &comdat);
+    const char* linkage = own_copy || is_inline || own_inline ? "internal " : linkage_of(s, var, 0, false, &comdat);
     if (per_thread) comdat = false;
     if (per_thread) {
         m->thread_init_names.push(init_name);
@@ -44541,7 +44612,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // (Exported from each file that makes it where its class is, as clang-cl has it.)
         const char* shared = inline_member && used.inst != 0 && member_declared_exported(s, used.decl, used.inst) ? "weak_odr dso_local dllexport " : "linkonce_odr dso_local ";
         // (This object file's alone in an unnamed namespace, or where the template says "static".)
-        const bool own_file = (inline_member || var_template) && file_owns_inline(s, used.decl);
+        const bool own_file = (inline_member || var_template) && file_owns_inline(s, used.decl, used.inst);
         if (own_file) shared = "internal ";
         const char* in_comdat = own_file ? "" : ", comdat";
         if (!own_file && (var_template || inline_member)) putf(out, "$\"%.*s\" = comdat any\n\n", S(used.name));

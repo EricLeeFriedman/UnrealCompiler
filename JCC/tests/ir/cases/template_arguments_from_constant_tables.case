@@ -1,0 +1,67 @@
+// Pointers that a constexpr table or list holds, given to templates: the variable, element or function each points to, not the table's own
+// element. (With a template that has a reference parameter in the program, which is given the element itself.)
+struct Node {
+    const Node* next;
+    int value;
+};
+struct Row {
+    int* number;
+    int (*call)();
+    const char* name;
+};
+int one() { return 1; }
+int numbers[3] = {4, 5, 6};
+int single = 3;
+constexpr int fixed[3] = {7, 8, 9};
+constexpr const int* places[] = {numbers, numbers + 1, fixed + 1, &single, nullptr};
+constexpr Row rows[] = {{&single, one, nullptr}, {nullptr, [] { return 2; }, "x"}};
+constexpr Node third = {nullptr, 3}, second = {&third, 2}, first = {&second, 1};
+
+template <const int& R>
+int refer() {
+    return R;
+}
+template <const int* const& R>
+int held() {
+    return R != nullptr ? *R : 0;
+}
+template <const int* P>
+int which() {
+    if constexpr (P == nullptr) {
+        return 1;
+    } else if constexpr (P == numbers + 1) {
+        return 2;
+    } else if constexpr (P == &fixed[1]) {
+        return *P;
+    } else {
+        return 3;
+    }
+}
+template <int* P>
+int read() {
+    return P != nullptr ? *P : 9;
+}
+template <int (*F)()>
+int call() {
+    return F();
+}
+template <const char* C>
+int named() {
+    if constexpr (C == nullptr) return 1;
+    return 0;
+}
+template <const Node* N>
+constexpr int sum() {
+    if constexpr (N == nullptr) {
+        return 0;
+    } else {
+        return N->value + sum<N->next>();
+    }
+}
+
+int run() {
+    int total = which<places[0]>() + which<places[1]>() * 10 + which<places[2]>() * 100 + which<places[4]>() * 1000 + which<places[3]>() * 10000;
+    total = total * 3 + refer<fixed[1]>() + refer<numbers[2]>() * 10 + held<places[3]>() * 100 + held<places[4]>() * 1000;
+    total = total * 3 + read<rows[0].number>() + read<rows[1].number>() * 10 + call<rows[0].call>() * 100 + call<rows[1].call>() * 1000 + named<rows[0].name>() * 10000;
+    return total * 3 + sum<&first>() + sum<first.next>() * 10 + sum<third.next>() * 100;
+}

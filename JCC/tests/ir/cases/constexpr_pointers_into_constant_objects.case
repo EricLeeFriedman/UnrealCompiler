@@ -1,0 +1,57 @@
+// Constexpr pointers into constexpr objects: what they point to is a constant wherever one is wanted, and two of them are equal where they
+// are one place, not where two objects hold the same.
+struct Table {
+    int values[3];
+    int last;
+    constexpr const int* begin() const { return values; }
+};
+struct Entry {
+    const char* name;
+    int id;
+};
+constexpr Table first = {{1, 2, 3}, 4};
+constexpr Table second = {{1, 2, 3}, 4};
+constexpr Entry entries[] = {{"a", 1}, {nullptr, 2}};
+constexpr const int* middle = first.values + 1;
+int plain[4];
+constexpr int* inside = plain + 1;
+constexpr bool set = inside != nullptr;
+enum { kMiddle = *middle, kNext = middle[1], kBefore = *(middle - 1), kLast = *&first.values[2] };
+char sized[middle[1]];
+
+template <bool B>
+int told() {
+    return B ? 5 : 7;
+}
+template <int N>
+int number() {
+    return N;
+}
+
+int run() {
+    constexpr const int* q = &first.values[1];
+    constexpr const Table* p = &first;
+    constexpr int* here = plain + 1;
+    char a[*q];
+    char b[q[1] + 1];
+    char c[p->values[2]][2];
+    char d[here - plain + 1];
+    int total = sizeof a + sizeof b * 10 + sizeof c * 100 + sizeof d * 1000 + sizeof sized * 10000;
+    total = total * 2 + kMiddle + kNext * 10 + kBefore * 100 + kLast * 1000;
+    total = total * 2 + number<*q>() + number<p->last>() * 10 + told<(here != nullptr)>() * 100 + told<set>() * 1000 + told<(here == plain)>() * 10000;
+    if constexpr (first.values + 1 == &first.values[1]) total += 1;
+    if constexpr (first.values == second.values) total += 2;
+    if constexpr (q == first.values + 1 && q[1] == 3 && &first.last != q) total += 4;
+    if constexpr (&first == &second) total += 8;
+    if constexpr (entries->name) total += 16;
+    if constexpr (entries[1].name) total += 32;
+    if constexpr (set) total += 64;
+    if constexpr (inside) total += 128;
+    if constexpr (here - plain == 1 && here == &plain[1]) total += 256;
+    constexpr bool same = first.values == second.values;
+    constexpr bool one = middle == q;
+    switch (total & 0 | 3) {
+        case *(q + 1): total += 512;
+    }
+    return total * 4 + same * 2 + one;
+}

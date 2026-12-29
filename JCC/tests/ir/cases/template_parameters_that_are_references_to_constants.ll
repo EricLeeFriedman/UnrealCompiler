@@ -232,13 +232,9 @@ L0:
 
 $"??$fits@$0?0@@YAHJ@Z" = comdat any
 
-$"?count@?$T@$1?k@@3HB@@2HA" = comdat any
+@"?count@?$T@$1?k@@3HB@@2HA" = internal global [4 x i8] c"\00\00\00\00", align 4
 
-@"?count@?$T@$1?k@@3HB@@2HA" = linkonce_odr dso_local global [4 x i8] c"\00\00\00\00", comdat, align 4
-
-$"?count@?$T@$1?m@@3HB@@2HA" = comdat any
-
-@"?count@?$T@$1?m@@3HB@@2HA" = linkonce_odr dso_local global [4 x i8] c"\00\00\00\00", comdat, align 4
+@"?count@?$T@$1?m@@3HB@@2HA" = internal global [4 x i8] c"\00\00\00\00", align 4
 
 @"?k@@3HB" = internal constant [4 x i8] c"\07\00\00\00", align 4
 

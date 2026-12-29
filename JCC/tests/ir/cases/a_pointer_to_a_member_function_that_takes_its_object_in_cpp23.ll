@@ -6,8 +6,8 @@ L0:
   %v19 = alloca ptr, align 8
   %v20 = alloca ptr, align 8
   %v21 = alloca [4 x i8], align 4
-  store ptr @"?f@S@@SAHAEAU1@@Z", ptr %v19, align 8
-  store ptr @"?f@S@@SAHAEAU1@@Z", ptr %v20, align 8
+  store ptr @"?f@S@@SAH_VAEAU1@@Z", ptr %v19, align 8
+  store ptr @"?f@S@@SAH_VAEAU1@@Z", ptr %v20, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v21, i8 0, i64 4, i1 false)
   store i32 42, ptr %v21, align 4
   %t0 = load ptr, ptr %v19, align 8
@@ -19,7 +19,7 @@ L0:
   ret i32 %t5
 }
 
-define linkonce_odr dso_local i32 @"?f@S@@SAHAEAU1@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"?f@S@@SAH_VAEAU1@@Z"(ptr %a0) comdat {
 L0:
   %v14 = alloca ptr, align 8
   store ptr %a0, ptr %v14, align 8
@@ -28,7 +28,7 @@ L0:
   ret i32 %t1
 }
 
-$"?f@S@@SAHAEAU1@@Z" = comdat any
+$"?f@S@@SAH_VAEAU1@@Z" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

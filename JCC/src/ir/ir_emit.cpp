@@ -136,6 +136,7 @@ struct Val {
     u8 bit_shift;   // of the byte its lowest bit is in, where it is this many bits up
     bool rvalue;    // an object in memory that the expression gives as an rvalue: what its "&&" conversion functions convert
     bool made_for;  // an object just made, listed with no temporaries: a parameter of its class is that object, no copy
+    bool prvalue;   // an object the expression has just made, listed with the temporaries (told only where a conversion may take it)
 };
 UC_ASSERT_PLAIN_DATA(Val);
 
@@ -6502,12 +6503,19 @@ static QualType referred_by(Sema* s, const Expr& of);
 Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue, bool direct);
 Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target);
 
+// The value `v` of the expression at `node`, with whether that has just made it where it is an object of a class.
+static Val told_made(Emit* e, u32 node, Val v) {
+    if (e->why != nullptr || !v.is_lvalue || v.scalar.kind != kNone || canonical_type(e->s, v.type).kind != TypeKind::Record) return v;
+    v.prvalue = body_expr(&e->typer, node).category == kPrvalue;
+    return v;
+}
+
 // An operand of the built-in operator `op` at `node`, beside the one at `other` (`first`: it is the left one): where it is an object of a
 // class and the other is a pointer or nullptr, the class's conversion to a pointer, the one
 // the built-in comparison of pointers takes ("Ref == nullptr" beside Ref's operator bool).
 Val pointer_operand(Emit* e, Tok op, u32 node, u32 other, bool first) {
     Sema* s = e->s;
-    Val v = expr(e, node);
+    Val v = told_made(e, node, expr(e, node));
     if (e->why != nullptr) return Val{};
     if (v.is_lvalue && v.scalar.kind == kNone && canonical_type(s, v.type).kind == TypeKind::Record) {
         Expr beside = body_expr(&e->typer, other);
@@ -6529,7 +6537,7 @@ Val pointer_operand(Emit* e, Tok op, u32 node, u32 other, bool first) {
 }
 
 Val rvalue(Emit* e, u32 node, OperandWanted wanted) {
-    Val v = expr(e, node);
+    Val v = told_made(e, node, expr(e, node));
     // An object where a number or a pointer is wanted: what its conversion function gives.
     if (e->why == nullptr && v.is_lvalue && v.scalar.kind == kNone && canonical_type(e->s, v.type).kind == TypeKind::Record) return through_conversion(e, v, false, false, object_as(e, node, v), wanted);
     return v.is_lvalue ? load(e, v) : v;
@@ -8775,11 +8783,14 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
                                       scalar_of(s, canonical_type(s, made).a).kind != kVoid && p->decls.data[converter].kind == DeclKind::Function &&
                                       (told || (p->decls.data[converter].flags & kDeclTemplated) != 0);
         if (made != 0 && (!is_reference(s, made) || gives_scalar_reference)) {
-            Val object = expr(e, node);
+            Val object = told_made(e, node, expr(e, node));
             if (e->why != nullptr) return Val{};
             if (object.is_lvalue && object.scalar.kind == kNone) {
-                object.text = reference_to(e, object, holder);
-                object.type = holder;
+                // (The whole object, for a parameter that is the object: "operator int(this S s)" of a class derived from its own.)
+                if (!has_explicit_object_param(p, converter)) {
+                    object.text = reference_to(e, object, holder);
+                    object.type = holder;
+                }
                 if (e->why != nullptr) return Val{};
                 Val result = member_result(e, object, converter, converter_inst, made);
                 if (gives_scalar_reference && e->why == nullptr && result.is_lvalue) result = load(e, result);
@@ -11331,7 +11342,7 @@ Val comparison(Emit* e, Tok op, Val a, Val b, QualType type) {
 
 // An expression as a condition: one bit.
 Str condition(Emit* e, u32 node) {
-    Val v = expr(e, node);
+    Val v = told_made(e, node, expr(e, node));
     if (e->why != nullptr) return Str{};
     if (v.scalar.kind == kNone && (canonical_type(e->s, v.type).kind == TypeKind::Record || canonical_type(e->s, v.type).kind == TypeKind::Closure)) {
         // An object as a condition: its conversion function, an explicit one too ("explicit operator bool").
@@ -11515,7 +11526,7 @@ Val binary_expr(Emit* e, u32 node) {
             wanted.member = true;
             const Val converted = expr(e, n.last);
             if (e->why != nullptr) return Val{};
-            offset = through_conversion(e, converted, false, false, object_as(e, n.last, converted), wanted);
+            offset = through_conversion(e, told_made(e, n.last, converted), false, false, object_as(e, n.last, converted), wanted);
             held.type = offset.type;
             if (offset.is_lvalue) offset = load(e, offset);
             if (e->why != nullptr) return Val{};
@@ -12349,7 +12360,9 @@ Val unary_expr(Emit* e, u32 node) {
             Val pointer = expr(e, n.first);
             if (e->why != nullptr) return Val{};
             const bool object = pointer.is_lvalue && pointer.scalar.kind == kNone && canonical_type(s, pointer.type).kind == TypeKind::Record;
-            if (object) pointer = through_conversion(e, pointer, false, false, object_as(e, n.first, pointer), OperandWanted{0, true, false});
+            if (object)
+                pointer = through_conversion(e, told_made(e, n.first, pointer), false, false, object_as(e, n.first, pointer),
+                                             OperandWanted{0, true, false});
             if (e->why == nullptr && pointer.is_lvalue) pointer = load(e, pointer);
             if (e->why != nullptr) return Val{};
             if (pointer.scalar.kind != kPointer) return fail(e, "an indirection through this");
@@ -12622,24 +12635,6 @@ static void fold_step(Emit* e, u32 node, Tok op, Expr* so_far, Val* made, const 
     OverloadResult r = {};
     if (!numbers) r = resolve_operator(s, e->typer.function, kNameOperatorTok + static_cast<u32>(op), operands, 2, false);
     const bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
-    if (numbers && compares) {
-        // "(ts == ...)" of numbers: converted to their common type and compared.
-        Val a = lv.is_lvalue ? load(e, lv) : lv;
-        Val b = rv.is_lvalue ? load(e, rv) : rv;
-        if (e->why != nullptr) return;
-        const Scalar sc = common_scalar(a.scalar, b.scalar);
-        a.text = to_scalar(e, a, sc, false);
-        a.scalar = sc;
-        b.text = to_scalar(e, b, sc, false);
-        b.scalar = sc;
-        ensure_block(e);
-        *made = comparison(e, op, a, b, type_builtin(s, Builtin::Bool));
-        Expr result = {};
-        result.type = type_builtin(s, Builtin::Bool);
-        result.category = kPrvalue;
-        *so_far = result;
-        return;
-    }
     if (numbers && is_assignment(op)) {
         // "(ts += ...)" of numbers: the left one is assigned, and is what is made.
         if (!lv.is_lvalue || lv.scalar.kind == kNone || is_atomic(e, lv)) {
@@ -12669,13 +12664,15 @@ static void fold_step(Emit* e, u32 node, Tok op, Expr* so_far, Val* made, const 
         *so_far = left;
         return;
     }
-    if (arith && (numbers || r.kind == Overload::None)) {
+    if ((arith || compares) && (numbers || r.kind == Overload::None)) {
         // Numbers, or objects their conversion functions make numbers of ("(vals * ...)" of
         // proxies of an int): the built-in operator, as "a op b" is.
+        const Expr given[2] = {left, right};
         Val sides[2] = {lv, rv};
         for (u32 i = 0; i < 2; ++i) {
             if (sides[i].is_lvalue && sides[i].scalar.kind == kNone && canonical_type(s, sides[i].type).kind == TypeKind::Record) {
-                sides[i] = through_conversion(e, sides[i], false);
+                sides[i] = through_conversion(e, sides[i], false, false, type_reference(s, given[i].type, given[i].category != kLvalue),
+                                              operand_wanted(s, op, given[i], given[1 - i], i == 0));
             }
             if (e->why != nullptr) return;
             if (sides[i].is_lvalue) sides[i] = load(e, sides[i]);
@@ -12683,8 +12680,34 @@ static void fold_step(Emit* e, u32 node, Tok op, Expr* so_far, Val* made, const 
             operands[i].category = kPrvalue;
         }
         if (e->why != nullptr) return;
+        if (compares) {
+            // "(ts == ...)": numbers and enumerations that are not scoped are converted to their common type, two of one enumeration or pointer type
+            // compared.
+            const TypeKind kinds[2] = {canonical_type(s, operands[0].type).kind, canonical_type(s, operands[1].type).kind};
+            const auto number = [&](u32 i) {
+                return kinds[i] == TypeKind::Builtin || (kinds[i] == TypeKind::Enum && !expr_is_scoped_enum(s, canonical_type(s, operands[i].type)));
+            };
+            const bool alike = (kinds[0] == TypeKind::Enum || kinds[0] == TypeKind::Pointer) &&
+                               ((canonical(s, operands[0].type) ^ canonical(s, operands[1].type)) & ~kQualMask) == 0;
+            if (!alike && !(number(0) && number(1))) {
+                fail(e, "a fold that compares these");
+                return;
+            }
+            const Scalar sc = kinds[0] == TypeKind::Pointer ? Scalar{kPointer, 64, false} : common_scalar(sides[0].scalar, sides[1].scalar);
+            for (Val& side : sides) {
+                side.text = to_scalar(e, side, sc, false);
+                side.scalar = sc;
+            }
+            ensure_block(e);
+            *made = comparison(e, op, sides[0], sides[1], type_builtin(s, Builtin::Bool));
+            *so_far = Expr{};
+            so_far->type = type_builtin(s, Builtin::Bool);
+            so_far->category = kPrvalue;
+            return;
+        }
         Expr result = expr_operator_builtin(s, op, operands);
-        if (result.type == 0 || canonical_type(s, result.type).kind != TypeKind::Builtin) {
+        if (result.type == 0 ||
+            (canonical_type(s, result.type).kind != TypeKind::Builtin && canonical_type(s, result.type).kind != TypeKind::Pointer)) {
             fail(e, "a fold of numbers of this type");
             return;
         }
@@ -14928,7 +14951,7 @@ QualType object_as(Emit* e, u32 node, const Val& object) {
 Val arrow_star_object(Emit* e, u32 node) {
     Expr typed = body_expr(&e->typer, node);
     if (typed.type == 0 || canonical_type(e->s, typed.type).kind != TypeKind::Record) return rvalue(e, node);
-    Val object = expr(e, node);
+    Val object = told_made(e, node, expr(e, node));
     if (e->why != nullptr) return Val{};
     return through_conversion(e, object, false, false, object_as(e, node, object), OperandWanted{0, true, false});
 }
@@ -14975,12 +14998,35 @@ Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue, bool di
     return member_result(e, object, fn, inst, conversion_target(s, fn, inst));
 }
 
+// `object`, which the conversion function `fn` is called for: where that takes its object by value and the object was just made, it is the
+// parameter itself, and no longer one of the temporaries.
+static Val made_parameter(Emit* e, Val object, u32 fn, u32 inst) {
+    Sema* s = e->s;
+    if (!object.prvalue || !has_explicit_object_param(s->p, fn)) return object;
+    const QualType declared = decl_type(s, fn, inst);
+    const Type ft = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c == 0 ||
+        (canonical(s, s->type_lists.data[ft.b]) & ~kQualMask) != (canonical(s, object.type) & ~kQualMask))
+        return object;
+    for (u32 i = e->temp_count; i-- > 0;) {
+        const Str at = e->stacks.temp_at[i];
+        if (at.len != object.text.len || std::memcmp(at.data, object.text.data, at.len) != 0) continue;
+        const Str flag = e->stacks.temp_flag[i];
+        if (flag.len != 0) putf(e->out, "  store i8 0, ptr %.*s, align 1\n", S(flag));
+        remove_temp(e, i);
+        break;
+    }
+    object.made_for = true;
+    return object;
+}
+
 // What the member function `fn` of the object `object`, which takes no arguments and returns
 // `target`, a number or a pointer or a reference to one, or a class object, gives when called.
 Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (target == 0 || is_unresolved(s, target)) return fail(e, "a value of this type");
+    object = made_parameter(e, object, fn, inst);
     bool by_reference = is_reference(s, target);
     QualType value_type = by_reference ? canonical_type(s, target).a : target;
     if (by_reference && canonical_type(s, value_type).kind == TypeKind::Function) {
@@ -15004,8 +15050,8 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     bool unknown = false;
     const bool is_virtual = (function_facts(s, fn, inst, &unknown) & kFactVirtual) != 0;
     if (unknown) return fail(e, "a conversion function that may be virtual");
-    if (is_virtual) {
-        // (Called through the object's table, as any virtual function is.)
+    if (is_virtual || has_explicit_object_param(p, fn)) {
+        // (Called through the object's table, as any virtual function is; or given the object as its parameter, "operator int(this S s)".)
         Val made = call_given(e, 0, fn, inst, target, &object, 1, Str{});
         if (e->why != nullptr || makes_object || refers_to_object || !made.is_lvalue) return made;
         return load(e, made);
@@ -18498,7 +18544,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         const bool of_functions = untyped_function(first) && (sc.kind == kPointer || sc.kind == kMember);
         Val given = of_functions ? rvalue_for(e, in.first, made, true) : expr(e, in.first);
         if (e->why == nullptr && given.is_lvalue && given.scalar.kind == kNone && canonical_type(s, given.type).kind == TypeKind::Record) {
-            given = through_conversion_to(e, given, made, body_expr(&e->typer, in.first).category != kLvalue, true);
+            given = through_conversion_to(e, told_made(e, in.first, given), made, body_expr(&e->typer, in.first).category != kLvalue, true);
         } else if (given.is_lvalue) {
             given = load(e, given);
         }
@@ -22429,6 +22475,8 @@ void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualTy
         object.is_lvalue = true;
         object_into(e, node, object.text, from);
         push_temp(e, object.text, from);
+        object.prvalue = true;
+        object = made_parameter(e, object, converter, converter_inst);
     } else {
         object = expr(e, node);
     }
@@ -23149,7 +23197,8 @@ Val cast_expr(Emit* e, u32 node) {
     if (e->why != nullptr) return Val{};
     if (operand.is_lvalue && operand.scalar.kind == kNone && canonical_type(s, operand.type).kind == TypeKind::Record) {
         // An object cast to a number or a pointer: its conversion function, an explicit one too.
-        operand = through_conversion_to(e, operand, typed.type, body_expr(&e->typer, operand_node).category != kLvalue, true);
+        operand =
+            through_conversion_to(e, told_made(e, operand_node, operand), typed.type, body_expr(&e->typer, operand_node).category != kLvalue, true);
     } else if (operand.is_lvalue) {
         operand = load(e, operand);
     }
@@ -23227,7 +23276,8 @@ Val subscript_expr(Emit* e, u32 node) {
             return fail(e, "a subscript of an object of a class with no conversion to a pointer");
         } else {
             a = expr(e, n.first);
-            if (e->why == nullptr) a = through_conversion(e, a, false, false, object_as(e, n.first, a), OperandWanted{0, true, false});
+            if (e->why == nullptr)
+                a = through_conversion(e, told_made(e, n.first, a), false, false, object_as(e, n.first, a), OperandWanted{0, true, false});
             if (e->why == nullptr && a.scalar.kind != kPointer) a = convert(e, a, converted.type, false);
         }
     } else {
@@ -24469,6 +24519,7 @@ static Val expr_here(Emit* e, u32 node) {
                 if (packed) body_pack_end(&e->typer, one_pack, before);
                 if (e->why != nullptr) return Val{};
                 if (value.is_lvalue && value.scalar.kind == kNone && canonical_type(s, value.type).kind == TypeKind::Record) {
+                    if (!packed) value = told_made(e, operand, value);
                     value = through_conversion_to(e, value, typed.type, rvalue, true);
                 } else if (value.is_lvalue) {
                     value = load(e, value);

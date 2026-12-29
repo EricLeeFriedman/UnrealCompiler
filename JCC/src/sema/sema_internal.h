@@ -2043,7 +2043,8 @@ u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_cons
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member
 // in `parent`, with its arguments deduced from the class `to` that is wanted. 1 with the
 // instance, 0 if it does not convert to that, -1 if that is not decided. (Or from a reference to it, with its qualifiers.)
-int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out);
+int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out, QualType object = 0);
+u32 conversion_for_object(Sema* s, u32 fn, u32 inst, QualType object);
 // Of the function templates named as function template `found` is (in instance `found_inst`),
 // the one instance whose function is of type `wanted`, the address given to a pointer to it.
 // (With `written`: "&f<short>", the arguments written, which functions that are no templates do not take.)

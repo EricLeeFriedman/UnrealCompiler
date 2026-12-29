@@ -49,7 +49,7 @@ L7:
   store i32 %t13, ptr %v29, align 4
   br label %L8
 L8:
-  %t14 = call zeroext i1 @"??BD3@@SA_NAEBU0@@Z"(ptr @"?d3@@3UD3@@B")
+  %t14 = call zeroext i1 @"??BD3@@SA_N_VAEBU0@@Z"(ptr @"?d3@@3UD3@@B")
   %t15 = xor i1 %t14, true
   br i1 %t15, label %L9, label %L10
 L9:
@@ -58,7 +58,7 @@ L9:
   store i32 %t17, ptr %v29, align 4
   br label %L10
 L10:
-  %t18 = call zeroext i1 @"??BD3@@SA_N$$QEBU0@@Z"(ptr %m2)
+  %t18 = call zeroext i1 @"??BD3@@SA_N_V$$QEBU0@@Z"(ptr %m2)
   br i1 %t18, label %L11, label %L12
 L11:
   %t19 = load i32, ptr %v29, align 4
@@ -66,7 +66,7 @@ L11:
   store i32 %t20, ptr %v29, align 4
   br label %L12
 L12:
-  %t21 = call zeroext i1 @"??BD3@@SA_N$$QEBU0@@Z"(ptr %m3)
+  %t21 = call zeroext i1 @"??BD3@@SA_N_V$$QEBU0@@Z"(ptr %m3)
   br i1 %t21, label %L13, label %L14
 L13:
   %t22 = load i32, ptr %v29, align 4
@@ -114,21 +114,21 @@ L0:
 
 $"??BD2@@QEHBA_NXZ" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??BD3@@SA_NAEBU0@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local zeroext i1 @"??BD3@@SA_N_VAEBU0@@Z"(ptr %a0) comdat {
 L0:
   %v21 = alloca ptr, align 8
   store ptr %a0, ptr %v21, align 8
   ret i1 true
 }
 
-$"??BD3@@SA_NAEBU0@@Z" = comdat any
+$"??BD3@@SA_N_VAEBU0@@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??BD3@@SA_N$$QEBU0@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local zeroext i1 @"??BD3@@SA_N_V$$QEBU0@@Z"(ptr %a0) comdat {
 L0:
   %v23 = alloca ptr, align 8
   store ptr %a0, ptr %v23, align 8
   ret i1 false
 }
 
-$"??BD3@@SA_N$$QEBU0@@Z" = comdat any
+$"??BD3@@SA_N_V$$QEBU0@@Z" = comdat any
 

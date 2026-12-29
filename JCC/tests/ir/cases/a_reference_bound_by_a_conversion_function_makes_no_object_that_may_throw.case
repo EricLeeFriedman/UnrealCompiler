@@ -1,0 +1,28 @@
+// Whether a reference is bound without throwing where a conversion function gives what it refers to: as that function says. No object is made, so
+// the destructor of its class, which may throw, is not asked. It is where the function gives an object.
+struct Ends {
+    ~Ends() noexcept(false) {}
+};
+struct ByLvalue {
+    operator Ends&() noexcept;
+};
+struct ByXvalue {
+    operator Ends&&() noexcept;
+};
+struct ByValue {
+    operator Ends() noexcept;
+};
+struct MayThrow {
+    operator const Ends&();
+};
+void take_const(const Ends&) noexcept;
+void take_rvalue(Ends&&) noexcept;
+ByLvalue& lvalue() noexcept;
+
+int run() {
+    int r = __is_nothrow_constructible(const Ends&, ByLvalue&) + __is_nothrow_constructible(Ends&, ByLvalue&) * 2;
+    r += __is_nothrow_constructible(Ends&&, ByXvalue) * 4 + __is_nothrow_constructible(const Ends&, ByXvalue&) * 8;
+    r += __is_nothrow_constructible(const Ends&, ByValue) * 16 + __is_nothrow_constructible(const Ends&, MayThrow&) * 32;
+    r += noexcept(take_const(lvalue())) * 64 + noexcept(take_rvalue(ByXvalue())) * 128;
+    return r + noexcept(take_const(ByValue())) * 256 + noexcept(take_const(MayThrow())) * 512;
+}

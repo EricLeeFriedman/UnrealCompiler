@@ -24258,7 +24258,9 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 }
                 // ("sizeof a" of "extern int a[];", or of what a pointer or reference to such an array gives.)
                 const Node& sized_as = p->nodes.data[inner];
-                if ((sized_as.kind == NodeKind::Name || sized_as.kind == NodeKind::Member || (sized_as.kind == NodeKind::Unary && tok_is(s, sized_as.tok, Tok::Star))) && !t->in_template && t->body_inst == 0) {
+                // (A variable's array with an initializer has the bound that gives it, "{}" for none and "{a...}" for a pack's.)
+                const bool counted = sized_as.kind == NodeKind::Name && sized_as.ref != 0 && p->decls.data[sized_as.ref].kind == DeclKind::Var && p->decls.data[sized_as.ref].init != 0;
+                if (!counted && (sized_as.kind == NodeKind::Name || sized_as.kind == NodeKind::Member || (sized_as.kind == NodeKind::Unary && tok_is(s, sized_as.tok, Tok::Star))) && !t->in_template && t->body_inst == 0) {
                     ++s->unevaluated;
                     const QualType got = type_expr(t, inner, depth + 1).type;
                     --s->unevaluated;
@@ -41840,6 +41842,9 @@ static void report_initializers_of_no_member(Sema* s, u32 decl) {
     if (d.name != kNameConstructor || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
     const u32 owner = p->scopes.data[d.scope].owner;
     if (owner == 0) return;
+    // ("template <> S<char*>::S(int) : z(5) {}": z may be a member that only a specialization declares.)
+    const u32 tmpl = p->decls.data[owner].parent;
+    if (d.tok != 0 && tok_is(s, d.tok - 1, Tok::ColonColon) && tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate && (p->decls.data[tmpl].reserved & kTemplateSpecialized)) return;
     for (u32 tok = p->decls.data[owner].tok, steps = 0; tok < p->toks.count && !tok_is(s, tok, Tok::LBrace); ++tok, ++steps) {
         if (steps == 64 || tok_is(s, tok, Tok::Colon) || tok_is(s, tok, Tok::Semi)) return;  // (a base clause, or no definition)
     }

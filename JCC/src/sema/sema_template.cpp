@@ -12189,13 +12189,21 @@ static bool specializes_no_member(Sema* s, u32 decl, u32 owner) {
     return member;
 }
 
+// Whether `owner` is the class of a template that has specializations: a member written outside one of them, "template <> A<int*>::x",
+// may be one that only the specialization declares.
+static bool of_specialized_template(const Parser* p, u32 owner) {
+    const u32 tmpl = p->decls.data[owner].parent;
+    return tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::ClassTemplate && (p->decls.data[tmpl].reserved & kTemplateSpecialized);
+}
+
 // "template <class T> class A<T>::C {};" where A declares no C.
 static void check_defined_member_class(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     const Scope& home = p->scopes.data[d.scope];
     if ((d.kind != DeclKind::Class && d.kind != DeclKind::ClassTemplate) || home.kind != ScopeKind::Class || home.owner == 0 || !(d.flags & kDeclDefinition) || (d.flags & kDeclSpecialization) ||
-        !(p->decls.data[home.owner].flags & kDeclTemplated) || d.parent == home.owner || d.name == 0 || d.name >= kNameSpecial || d.tok == 0 || !tok_is(s, d.tok - 1, Tok::ColonColon)) {
+        !(p->decls.data[home.owner].flags & kDeclTemplated) || d.parent == home.owner || d.name == 0 || d.name >= kNameSpecial || d.tok == 0 || !tok_is(s, d.tok - 1, Tok::ColonColon) ||
+        of_specialized_template(p, home.owner)) {
         return;
     }
     const u32* named = p->names.find((u64{d.scope} << 32) | d.name);

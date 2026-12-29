@@ -15890,22 +15890,11 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                 // (The class written in a class template's own body, "&STableRow::GetBorder", is
                 // the instance being typed: the one "this" points to.)
                 u32 class_inst = specialized != 0 ? specialized : inst;
-                u32 class_key = tag_key(s, parent);
                 if (class_inst == 0 && (p->decls.data[parent].flags & kDeclTemplated)) {
                     if (t->cls_inst == 0 || t->cls != parent) return unknown();
                     class_inst = t->cls_inst;
                 }
-                // (That instance's class is named as "this" names it: by the template's first
-                // declaration, which a declaration before the definition may be.)
-                if (class_inst != 0 && class_inst == t->cls_inst && t->cls == parent) class_key = tag_key(s, t->cls);
-                // (So is a class template's instance named from outside it: "&STableRow<T>::IsSelected",
-                // where the template is declared before its definition.)
-                u32 class_tmpl = class_inst != 0 ? s->insts.data[class_inst].tmpl : 0;
-                if (class_tmpl != 0 && p->decls.data[class_tmpl].kind == DeclKind::ClassTemplate && p->decls.data[class_tmpl].name == p->decls.data[parent].name &&
-                    p->decls.data[class_tmpl].scope == p->decls.data[parent].scope) {
-                    u32 first = p->decls.data[template_key(s, class_tmpl)].target;
-                    if (first != 0) class_key = first;
-                }
+                const u32 class_key = class_key_in(s, parent, class_inst);
                 // (Not of a class nested in it, "&In::Priority" in Q<T>, which shares its instance.)
                 if (class_inst != 0 && class_inst == t->cls_inst && t->cls != 0 && tag_key(s, t->cls) == tag_key(s, parent) && t->this_type != 0) {
                     return with_open_arguments(prvalue(type_member_pointer(s, member_type.type, canonical(s, t->this_type) & ~kQualMask)), member_type);

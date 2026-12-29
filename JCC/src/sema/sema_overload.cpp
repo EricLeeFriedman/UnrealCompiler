@@ -2252,7 +2252,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
             bool outside = false;
             const u32 of = owner != 0 ? owner_inst(s, decl, inst, &outside) : 0;
             if (owner == 0 || outside) return conv_of(Rank::Exact);
-            pointer.type = type_member_pointer(s, canonical(s, given) & ~kQualMask, type_record(s, tag_key(s, owner), of));
+            pointer.type = type_member_pointer(s, canonical(s, given) & ~kQualMask, type_record(s, class_key_in(s, owner, of), of));
         }
         pointer.category = kPrvalue;
         return convert_value(s, pointer, to, false, false, depth);

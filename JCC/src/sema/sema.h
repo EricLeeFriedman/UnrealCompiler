@@ -790,6 +790,8 @@ enum class DiagCode : u16 {
     FunctionPartialSpecialization,
     InstantiationUndefined,
     DestructorTemplate,
+    GuideResult,
+    GuideForm,
     PartialSpecializesNothing,
     RequiresClauseDiffers,
     StaticInAnonymousUnion,

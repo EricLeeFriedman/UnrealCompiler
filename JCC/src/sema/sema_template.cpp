@@ -11559,7 +11559,7 @@ static void check_specializes_something(Sema* s, u32 decl, bool variable);
 static void check_requires_agrees(Sema* s, u32 decl);
 static void check_instantiated_member(Sema* s, u32 decl);
 static void check_default_added_to_member(Sema* s, u32 decl);
-static void check_guide_again(Sema* s, u32 decl);
+static void check_guide(Sema* s, u32 decl);
 static bool written_alike(Sema* s, u32 a, u32 a_end, u32 b, u32 b_end);
 static bool specializes_no_member(Sema* s, u32 decl, u32 owner);
 
@@ -11918,19 +11918,73 @@ static void check_default_added_to_member(Sema* s, u32 decl) {
     }
 }
 
-// "A() -> A<int>;" written twice.
-static void check_guide_again(Sema* s, u32 decl) {
+// A deduction guide, "A(int) -> A<int>;": what it returns, where it stands, its template parameters, and that it is
+// written once.
+static void check_guide(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::Function || d.name != kNameDeductionGuide) return;
-    u32 end = d.tok;
-    while (end < p->toks.count && end < d.tok + 256 && !tok_is(s, end, Tok::Semi)) ++end;
-    for (u32 x = d.prev_named, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
-        const Decl& o = p->decls.data[x];
-        if (o.scope != d.scope || o.kind != d.kind || o.name != d.name) continue;
+    if (d.kind != DeclKind::Function || d.name != kNameDeductionGuide || tok_at(s, d.tok).kind != Tok::Identifier || !tok_is(s, d.tok + 1, Tok::LParen)) return;
+    const u32 named = tok_at(s, d.tok).ident;
+    u32 close = skip_group(s, d.tok + 1, p->toks.count);
+    u32 end = close;
+    while (end < p->toks.count && end < d.tok + 512 && !tok_is(s, end, Tok::Semi)) ++end;
+    // "template <...> explicit A(T) -> A<T>": where it begins.
+    u32 head = d.tok;
+    for (u32 steps = 0; head > 1 && steps < 128 && !tok_is(s, head - 1, Tok::Semi) && !tok_is(s, head - 1, Tok::RBrace) && !tok_is(s, head - 1, Tok::LBrace) && !tok_is(s, head - 1, Tok::Colon); ++steps) --head;
+    // ("template<> A(char) -> A<char>;": a guide is not specialized.)
+    for (u32 t = head; t + 2 < d.tok; ++t) {
+        if (kw_at(s, t) == Kw::template_ && tok_is(s, t + 1, Tok::Less) && tok_is(s, t + 2, Tok::Greater)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::GuideForm);
+    }
+    // Its class template is declared in the same scope.
+    const u32 home = p->scopes.data[d.scope].kind == ScopeKind::TemplateParams ? p->scopes.data[d.scope].parent : d.scope;
+    const u32* found = p->names.find((u64{home} << 32) | named);
+    bool here = false;
+    for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        here = here || p->decls.data[x].kind == DeclKind::ClassTemplate || p->decls.data[x].kind == DeclKind::UsingDecl;
+    }
+    if (!here) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::GuideForm);
+    u32 arrow = close;
+    while (arrow < end && !tok_is(s, arrow, Tok::Arrow)) ++arrow;
+    if (arrow + 2 < end) {
+        // (A qualified result, "N::A<int>", is left alone.)
+        const bool qualified = tok_is(s, arrow + 2, Tok::ColonColon) || tok_is(s, arrow + 1, Tok::ColonColon);
+        if (!qualified && !(tok_at(s, arrow + 1).kind == Tok::Identifier && tok_at(s, arrow + 1).ident == named && tok_is(s, arrow + 2, Tok::Less))) {
+            return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::GuideResult);
+        }
+    }
+    // (Every parameter of its head stands in its parameters' types, or has a default.)
+    if (d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate) {
+        u32 params[64];  // plain-data-ok: template_params fills what it counts
+        const u32 n = template_params(s, d.parent, params, 64);
+        for (u32 i = 0; i < n && i < 64; ++i) {
+            const Decl& param = p->decls.data[params[i]];
+            if (param.name == 0 || param.name >= kNameSpecial || (param.flags & kDeclPack) || parameter_has_default(s, params[i])) continue;
+            bool used = false;
+            for (u32 t = d.tok + 2; t < close && !used; ++t) used = tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == param.name;
+            if (!used) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::GuideForm);
+        }
+    }
+    // (A template's guide is listed by the template.)
+    const u32 self = d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate ? d.parent : decl;
+    for (u32 x = p->decls.data[self].prev_named, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const bool templated = p->decls.data[x].kind == DeclKind::FunctionTemplate;
+        if (templated != (self != decl) || p->decls.data[x].scope != p->decls.data[self].scope || p->decls.data[x].name != d.name) continue;
+        // (The function a template declares follows it.)
+        u32 function = x;
+        for (u32 next = x + 1; templated && next < decl && next < x + 128; ++next) {
+            if (p->decls.data[next].kind == DeclKind::Function && p->decls.data[next].parent == x) {
+                function = next;
+                break;
+            }
+        }
+        if (templated && function == x) continue;
+        const Decl& o = p->decls.data[function];
+        u32 other_head = o.tok;
+        for (u32 k = 0; other_head > 1 && k < 128 && !tok_is(s, other_head - 1, Tok::Semi) && !tok_is(s, other_head - 1, Tok::RBrace) && !tok_is(s, other_head - 1, Tok::LBrace) &&
+                        !tok_is(s, other_head - 1, Tok::Colon); ++k) --other_head;
         u32 other = o.tok;
-        while (other < p->toks.count && other < o.tok + 256 && !tok_is(s, other, Tok::Semi)) ++other;
-        if (written_alike(s, d.tok, end, o.tok, other)) return sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined, o.tok, Str{});
+        while (other < p->toks.count && other < o.tok + 512 && !tok_is(s, other, Tok::Semi)) ++other;
+        if (written_alike(s, head, end, other_head, other)) return sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined, o.tok, Str{});
     }
 }
 
@@ -12103,7 +12157,7 @@ void check_template_declaration(Sema* s, u32 decl) {
     }
     check_instantiated_member(s, decl);
     check_default_added_to_member(s, decl);
-    check_guide_again(s, decl);
+    check_guide(s, decl);
     check_specialized_where_declared(s, decl);
     check_member_headers(s, decl);
     check_defined_member_class(s, decl);

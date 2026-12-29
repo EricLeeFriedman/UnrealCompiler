@@ -1444,6 +1444,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PartialParameterUnused: return "a partial specialization's parameter that its arguments do not use can never be deduced";
         case DiagCode::FunctionPartialSpecialization: return "a function template cannot be partially specialized";
         case DiagCode::DestructorTemplate: return "a destructor cannot be a template";
+        case DiagCode::GuideResult: return "a deduction guide returns a specialization of the template it is named by";
+        case DiagCode::GuideForm: return "a deduction guide is declared once, with its template, and every template parameter of it must be deducible";
         case DiagCode::PartialSpecializesNothing: return "this partial specialization takes the template's own arguments, and specializes nothing";
         case DiagCode::RequiresClauseDiffers: return "the requires clause differs from that of an earlier declaration of the template";
         case DiagCode::MemberTypeNotFormed: return "the template's argument makes no type of this member: a pointer to a reference, or a reference, array or object of void";

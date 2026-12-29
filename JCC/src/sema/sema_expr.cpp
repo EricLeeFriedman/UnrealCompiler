@@ -6778,7 +6778,7 @@ static bool token_in_lambda(Sema* s, u32 lambda, u32 tok) {
 }
 
 // A local variable or parameter used in a lambda declared inside its scope that neither names
-// it in its captures nor has a capture default ([expr.prim.lambda.capture]/7). Not one that
+// it in its captures nor has a capture default ([expr.prim.lambda.capture]/7). Not a variable that
 // may be usable in a constant expression (const, constexpr, a reference), which needs no capture.
 static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
     Sema* s = t->s;
@@ -6794,6 +6794,8 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
         captured_by_all = capture_mode(s, lambda, d.name) != 0 || !token_in_lambda(s, lambda, n.tok);
     }
     if (captured_by_all || in_unevaluated_words(s, n.tok)) return;
+    // (A parameter is in no constant expression, whatever its type: a reference and a const one are captured too.)
+    if (d.kind == DeclKind::Param) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured);
     if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_) ||
                                     has_specifier(s, decl, Kw::constexpr_) || has_specifier(s, decl, Kw::const_))) return;
     const QualType type = decl_type(s, decl, 0);
@@ -39017,6 +39019,89 @@ static void check_returns(Sema* s, u32 decl) {
     check_return_values(s, &t, gives, d.init, false, 0);
 }
 
+// What a function's body has that bears on whether it may be a coroutine.
+struct CoroutineWords {
+    Sema* s;
+    u32 first;     // the first "co_await", "co_return" or "co_yield" of the function's own
+    u32 returned;  // its first plain "return"
+    u32 barred;    // the first "co_await" or "co_yield" in a handler or an operand that is not evaluated
+    u32 lambdas;   // the first of the three in a lambda's body
+};
+
+static void find_coroutine_words(CoroutineWords* w, u32 node, bool in_lambda, bool barred, u32 depth) {
+    const Parser* p = w->s->p;
+    if (node == 0 || depth > 200) return;
+    const Node& n = p->nodes.data[node];
+    const bool awaits = n.kind == NodeKind::CoAwait || n.kind == NodeKind::CoYield;
+    if (awaits || n.kind == NodeKind::CoReturn) {
+        u32* first = in_lambda ? &w->lambdas : &w->first;
+        if (*first == 0) *first = n.tok;
+        if (awaits && barred && w->barred == 0) w->barred = n.tok;
+    } else if (n.kind == NodeKind::Return && !in_lambda && w->returned == 0) {
+        w->returned = n.tok;
+    }
+    // (A declaration statement has no children: what its variables are given is theirs.)
+    if (n.kind == NodeKind::DeclStmt && n.op == 0) {
+        for (u32 i = n.ref; i < n.extra && i < p->decls.count; ++i) {
+            if (p->decls.data[i].kind == DeclKind::Var && p->decls.data[i].parent == n.last) find_coroutine_words(w, p->decls.data[i].init, in_lambda, barred, depth + 1);
+        }
+    }
+    in_lambda = in_lambda || n.kind == NodeKind::Lambda;
+    barred = n.kind != NodeKind::Lambda && (barred || n.kind == NodeKind::Handler || n.kind == NodeKind::Sizeof || n.kind == NodeKind::Noexcept || n.kind == NodeKind::Requires);
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) find_coroutine_words(w, child, in_lambda, barred, depth + 1);
+}
+
+// Where "co_await", "co_return" or "co_yield" cannot be: with no std::coroutine_traits, in "main", a constructor, a destructor, a
+// constexpr, consteval or variadic function, one whose return type is to be deduced or has no promise, beside a plain "return", in
+// a handler or in an operand that is not evaluated ([dcl.fct.def.coroutine], [expr.await]).
+static void check_coroutine_places(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || p->lang_c) return;
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    // (Most files have none of the three words, and most bodies of those that do have none either.)
+    u32 ids[3] = {};
+    const Str words[3] = {str_lit("co_await"), str_lit("co_return"), str_lit("co_yield")};
+    bool any = false;
+    for (u32 i = 0; i < 3; ++i) {
+        StrId id = {};
+        if (strtab_find(&p->pp->session->idents, words[i], &id)) ids[i] = id.value, any = true;
+    }
+    if (!any || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    const Node& outer = p->nodes.data[d.init];
+    const Node& block = p->nodes.data[outer.last];
+    u32 tok = block.tok;
+    for (; tok < block.extra && tok < p->toks.count; ++tok) {
+        const PpToken& word = p->toks.data[tok];
+        if (word.kind == Tok::Identifier && (word.ident == ids[0] || word.ident == ids[1] || word.ident == ids[2])) break;
+    }
+    if (tok >= block.extra || tok >= p->toks.count || decl_is_dependent(s, decl)) return;
+    CoroutineWords w = {};
+    w.s = s;
+    for (u32 child = outer.first; child != 0; child = p->nodes.data[child].next) find_coroutine_words(&w, child, false, false, 0);
+    if (w.first == 0 && w.lambdas == 0) return;
+    if (std_class_template(s, str_lit("coroutine_traits")) == 0) return sema_report(s, w.first != 0 ? w.first : w.lambdas, DiagSeverity::Error, DiagCode::NoCoroutineTraits);
+    if (w.barred != 0) sema_report(s, w.barred, DiagSeverity::Error, DiagCode::AwaitNotAllowed);
+    if (w.first == 0) return;
+    if (w.returned != 0) sema_report(s, w.returned, DiagSeverity::Error, DiagCode::ReturnInCoroutine);
+    bool deduced = d.tok != 0 && kw_at(s, d.tok - 1 - stars_before(s, d.tok)) == Kw::auto_;
+    for (u32 t = d.tok + 1; deduced && t < outer.tok; ++t) deduced = !tok_is(s, t, Tok::Arrow);
+    const u32 declared = member_declaration(s, decl, 0);
+    const bool constant = has_specifier(s, decl, Kw::constexpr_) || has_specifier(s, decl, Kw::consteval_) || has_specifier(s, declared, Kw::constexpr_) || has_specifier(s, declared, Kw::consteval_);
+    const QualType type = decl_type(s, decl, 0);
+    const Type f = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    bool never = d.name == kNameConstructor || d.name == kNameDestructor || (d.scope == 1 && d.name < kNameSpecial && str_eq(ident_text(s, d.name), str_lit("main"))) || constant ||
+                 deduced || (f.kind == TypeKind::Function && (f.flags & kTypeVariadic));
+    // ("int f() { co_return; }": a type that is no class has no promise_type, unless the traits are specialized for it.)
+    if (!never && f.kind == TypeKind::Function && d.name != kNameConversion && !is_unresolved(s, f.a) && canonical_type(s, f.a).kind == TypeKind::Builtin && canonical_type(s, f.a).builtin != Builtin::Void) {
+        Typer t = {};
+        typer_begin_body(s, &t, decl);
+        Coroutine co = {};
+        never = !t.in_template && !body_coroutine(&t, &co);
+    }
+    if (never) sema_report(s, w.first, DiagSeverity::Error, DiagCode::NotACoroutine);
+}
+
 // The name of the attribute at `tok`: "__x__" is "x". Empty where there is no identifier.
 static Str attribute_name(Sema* s, u32 tok) {
     const PpToken& word = tok_at(s, tok);
@@ -41551,6 +41636,36 @@ static void type_expansions(Typer* t, u32 node, bool siblings, u32 depth) {
     }
 }
 
+// "template <class T> struct I { const T& m; I(const T&) {} };", made: a member that is const or a reference and that the
+// constructor gives no value, as of a class that is no template.
+static void check_instance_members_given(Sema* s, u32 ctor, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[ctor];
+    if (d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
+    const u32 cls = p->scopes.data[d.scope].owner;
+    if (cls == 0 || (p->decls.data[cls].flags & kDeclUnion)) return;
+    // (One that leaves it to another initializes no member.)
+    for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& n = p->nodes.data[child];
+        if (n.kind == NodeKind::MemInit && (n.ref == 0 || p->decls.data[n.ref].kind != DeclKind::Field)) {
+            const QualType named = read_type_id(s, n.tok, n.extra, Env{inst, ctor});
+            if (named == 0 || is_unresolved(s, named) || canonical_type(s, named).kind != TypeKind::Record || canonical_type(s, named).a == cls) return;
+        }
+    }
+    for (u32 m = p->decls.data[cls].first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl& field = p->decls.data[m];
+        if (field.kind != DeclKind::Field || field.init != 0 || field.name == 0) continue;
+        const QualType type = objects_in(s, decl_type(s, m, inst));
+        if (type == 0 || is_unresolved(s, type)) continue;
+        bool given = false;
+        for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) given = given || (p->nodes.data[child].kind == NodeKind::MemInit && p->nodes.data[child].ref == m);
+        const TypeKind kind = canonical_type(s, type).kind;
+        if (!given && (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef || ((canonical(s, type) & kQualConst) && const_default_inits(s, type, 0) == 0))) {
+            return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberWithoutValue);
+        }
+    }
+}
+
 // The conditions and the returned values of the body of instance `inst` of function `fn`: as check_function_conditions and check_returns
 // judge those of a function that is no template.
 static void check_instance_statements(Annotation* a, u32 fn, u32 inst) {
@@ -41573,6 +41688,7 @@ static void check_instance_statements(Annotation* a, u32 fn, u32 inst) {
         const Node& n = p->nodes.data[child];
         if (n.kind == NodeKind::MemInit && n.extra == n.tok + 1 && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Field) check_member_value(s, t, n, inst);
     }
+    if (f.name == kNameConstructor) check_instance_members_given(s, fn, inst);
     if (f.name == kNameConstructor || f.name == kNameDestructor) return;
     const u32 stars = stars_before(s, f.tok);
     if (f.tok != 0 && kw_at(s, f.tok - 1 - stars) == Kw::auto_) {
@@ -42291,6 +42407,20 @@ static void check_bases_accessible(Sema* s, u32 decl) {
     }
 }
 
+// "A() : A(1, 2) {}": the constructor that constructor `ctor` leaves its work to, named by its member initializer `node`.
+static void check_delegation(Sema* s, u32 ctor, u32 node) {
+    const Parser* p = s->p;
+    const Node& init = p->nodes.data[node];
+    Typer t = {};
+    typer_begin_body(s, &t, ctor);
+    if (t.in_template) return;
+    const u32 cls = p->scopes.data[p->decls.data[ctor].scope].owner;
+    const bool braces = init.first != 0 && p->nodes.data[init.first].kind == NodeKind::InitList && p->nodes.data[init.first].next == 0 && !tok_is(s, p->nodes.data[init.first].tok - 1, Tok::LParen);
+    const OverloadResult r = constructor_for(&t, canonical(s, type_record(s, cls, 0)) & ~kQualMask, braces ? init.first : node, true, 0);
+    report_no_constructor(s, &t, init.tok, r);
+    report_constructor_called(s, &t, init.tok, braces ? init.first : node, r);
+}
+
 // What constructor `decl` makes without saying so, the bases and members that neither it nor the class gives an initializer: an error
 // where they have no default constructor, or it or their destructor is not one it may use, and where a member must be given a value.
 static void check_parts_made(Sema* s, u32 decl) {
@@ -42306,6 +42436,8 @@ static void check_parts_made(Sema* s, u32 decl) {
         if (init.kind != NodeKind::MemInit || (init.ref != 0 && p->decls.data[init.ref].kind == DeclKind::Field)) continue;
         // (Not one that leaves it to another constructor. Which base an initializer is of is not looked at.)
         const u32 named = p->tok_ref.data[init.tok];
+        // (One that leaves it to another constructor makes nothing itself: only that one is looked for, "A() : A(1, 2) {}".)
+        if (named != 0 && p->decls.data[named].kind == DeclKind::Class && p->decls.data[named].name == p->decls.data[cls].name && (tok_is(s, init.tok + 1, Tok::LParen) || tok_is(s, init.tok + 1, Tok::LBrace))) return check_delegation(s, decl, child);
         if (named == 0 || p->decls.data[named].kind != DeclKind::Class || p->decls.data[named].name == p->decls.data[cls].name || !(tok_is(s, init.tok + 1, Tok::LParen) || tok_is(s, init.tok + 1, Tok::LBrace))) return;
         bases_given = true;
     }
@@ -42928,6 +43060,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_const_variable_given_value(s, decl);
     for (u32 decl : checked.decls) check_constexpr_call(s, decl);
     for (u32 decl : checked.decls) check_returns(s, decl);
+    for (u32 decl : checked.decls) check_coroutine_places(s, decl);
     for (u32 decl : checked.decls) check_function_conditions(s, decl);
     for (u32 decl : checked.decls) check_definition_complete(s, decl);
     for (u32 decl : checked.decls) check_c_function_bodies(s, decl);

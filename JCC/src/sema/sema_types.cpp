@@ -1345,6 +1345,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ReturnTypesDiffer: return "this 'return' deduces another type than an earlier one does";
         case DiagCode::MemberOfFunction: return "a function has no members; to use what it returns, call it";
         case DiagCode::MemberNotCalled: return "a member function is named and not called";
+        case DiagCode::NoCoroutineTraits: return "a coroutine needs std::coroutine_traits; include <coroutine>";
+        case DiagCode::NotACoroutine: return "this function cannot be a coroutine";
+        case DiagCode::ReturnInCoroutine: return "a coroutine cannot use 'return'; use 'co_return'";
+        case DiagCode::AwaitNotAllowed: return "'co_await' and 'co_yield' cannot be used here";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
         case DiagCode::NoRange: return "there is no \"begin\" for a range-based for over this";
         case DiagCode::AutoArray: return "an array cannot be declared with 'auto'";

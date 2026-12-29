@@ -10,3 +10,8 @@ template <typename T> X C<T>::size(sizeof(T));
 template <typename T> void C<T>::f(typename T::type);  // error
 struct S { static void f(int); };
 void S::f(int);  // error
+struct M { template <typename T> static X value; };
+template <typename T> X M::value(T::a, T::b);
+template <typename T> struct D { static int type_only; static X made; };
+template <typename T> int D<T>::type_only(decltype(D::type_only));  // error
+template <typename T> X D<T>::made(typename T::type(3));

@@ -39188,6 +39188,28 @@ static u32 report_unexpanded_in(Sema* s, u32 tok, u32 end) {
 // may have said so.)
 static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool values);
 static bool error_reported_at(const Sema* s, u32 tok);
+
+// Whether the template named at `tok` may be another one in an instance: a member named after an object or a class that depends on a
+// template's parameters, "typename Traits<N>::template bind<int, int>". The parser's guess is a member of the primary template or of any
+// specialization of it, and the one meant may have other parameters.
+static bool may_name_another_template(Sema* s, u32 tok) {
+    const Parser* p = s->p;
+    if (tok > 0 && kw_at(s, tok - 1) == Kw::template_) --tok;
+    if (tok > 0 && (tok_is(s, tok - 1, Tok::Period) || tok_is(s, tok - 1, Tok::Arrow))) return true;
+    while (tok > 1 && tok_is(s, tok - 1, Tok::ColonColon)) {
+        tok -= 2;
+        if (tok_at(s, tok).kind != Tok::Identifier) return tok_is(s, tok, Tok::Greater) || tok_is(s, tok, Tok::GreaterGreater) || tok_is(s, tok, Tok::RParen);
+        const u32 ref = p->tok_ref.data[tok];
+        if (ref == 0) return true;
+        const Decl& d = p->decls.data[ref];
+        if (d.kind == DeclKind::Namespace) return false;
+        if (d.kind != DeclKind::Class && d.kind != DeclKind::Typedef) return true;
+        const QualType type = decl_type(s, ref, 0);
+        if (type == 0 || is_unresolved(s, type)) return true;
+    }
+    return false;
+}
+
 static void check_template_argument_counts(Sema* s) {
     const Parser* p = s->p;
     if (p->lang_c) return;
@@ -39234,7 +39256,7 @@ static void check_template_argument_counts(Sema* s) {
         }
         u32 params[32];  // plain-data-ok: template_params fills `count`
         const u32 count = template_params(s, named, params, 32);
-        if (expanded || arguments <= count || count >= 32) continue;
+        if (expanded || arguments <= count || count >= 32 || may_name_another_template(s, t)) continue;
         bool pack = false;
         for (u32 i = 0; i < count; ++i) pack = pack || (p->decls.data[params[i]].flags & kDeclPack);
         if (!pack) sema_report(s, t, DiagSeverity::Error, DiagCode::TemplateArguments);

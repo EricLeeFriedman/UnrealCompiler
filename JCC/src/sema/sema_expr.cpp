@@ -39097,7 +39097,7 @@ static void check_coroutine_places(Sema* s, u32 decl) {
         Typer t = {};
         typer_begin_body(s, &t, decl);
         Coroutine co = {};
-        never = !t.in_template && !body_coroutine(&t, &co);
+        never = !t.in_template && f.c <= 30 && !body_coroutine(&t, &co) && co.promise == 0;
     }
     if (never) sema_report(s, w.first, DiagSeverity::Error, DiagCode::NotACoroutine);
 }

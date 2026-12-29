@@ -1,0 +1,40 @@
+// "static int* p = &r;" where r is a static "auto&": the address of what r is bound to, not of the pointer that r is.
+struct Pair {
+    int a;
+    int* p;
+};
+int x = 7;
+int y = 8;
+int& bound(int& to) { return to; }
+int by_call() {
+    static auto& r = bound(x);
+    static int* p = &r;
+    static Pair pair = {1, &r};
+    static int* list[2] = {nullptr, &r};
+    return *p + *pair.p * 10 + *list[1] * 100;
+}
+int by_name() {
+    static auto&& r = y;
+    static const auto& c = y;
+    static decltype(auto) d = bound(y);
+    static int* p = &r;
+    static const int* q = &c;
+    static int* o = &d;
+    return *p + *q + *o;
+}
+int of_objects() {
+    static auto value = 5;
+    static auto* pointer = &value;
+    static int* p = &value;
+    static int** pp = &pointer;
+    return *p + **pp;
+}
+template <class T>
+int in_template(T& to) {
+    static auto& r = bound(to);
+    static T* p = &r;
+    static auto value = r;
+    static T* q = &value;
+    return *p * 10 + *q;
+}
+int run() { return by_call() + by_name() * 1000 + of_objects() * 100000 + in_template(y); }

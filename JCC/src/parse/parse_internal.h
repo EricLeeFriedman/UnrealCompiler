@@ -155,6 +155,7 @@ NameKind classify(const Parser* p, u32 decl);
 // The scope `decl` stands for before "::". 0 if there is none to look in; `*dependent` then
 // says whether that is because it depends on template parameters.
 u32 qualifier_scope(Parser* p, u32 decl, bool* dependent);
+u32 integer_seq_scope(const Parser* p, u32 tok);
 // The scope of the definition of class `decl`, or 0.
 u32 class_scope_of(Parser* p, u32 decl);
 

@@ -94,6 +94,7 @@ cpp0x/constexpr-84449.C
 cpp0x/constexpr-99.C
 cpp0x/constexpr-array-ptr7.C
 cpp0x/constexpr-array5.C
+cpp0x/constexpr-cleanup.C
 cpp0x/constexpr-condition.C
 cpp0x/constexpr-delete2.C
 cpp0x/constexpr-ice11.C
@@ -377,8 +378,10 @@ cpp1y/digit-sep-neg-2.C
 cpp1y/feat-sized-dealloc-neg.C
 cpp1y/lambda-deduce-mult-neg.C
 cpp1y/lambda-generic-85713-2.C
+cpp1y/lambda-generic-cfun.C
 cpp1y/lambda-generic-ice10.C
 cpp1y/lambda-generic-variadic18.C
+cpp1y/lambda-generic-xcfun.C
 cpp1y/lambda-ice1.C
 cpp1y/lambda-init19.C
 cpp1y/lambda-init2.C
@@ -591,6 +594,7 @@ diagnostic/no-type-1.C
 diagnostic/no-type-2.C
 diagnostic/nullptr.C
 diagnostic/out-of-class-redeclaration.C
+diagnostic/param-type-mismatch-3.C
 diagnostic/param-type-mismatch.C
 diagnostic/pr100716-1.C
 diagnostic/pr100716.C
@@ -783,6 +787,7 @@ lookup/hidden-temp-class2.C
 lookup/hidden-var1.C
 lookup/missing-std-include-2.C
 lookup/missing-std-include-5.C
+lookup/missing-std-include-7.C
 lookup/missing-std-include.C
 lookup/name-clash5.C
 lookup/name-clash6.C

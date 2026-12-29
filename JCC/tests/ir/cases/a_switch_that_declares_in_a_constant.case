@@ -1,0 +1,57 @@
+// A "switch" that declares its variable, has an init statement, or has one labelled statement as its body, in constant expressions.
+struct Ends {
+    int* n;
+    int k;
+    constexpr ~Ends() { *n = *n * 10 + k; }
+    constexpr operator int() const { return k; }
+};
+
+constexpr int declared(int q) {
+    switch (int k = q) {
+        case 2: return k;
+        case 3: k += 5;
+        default: return k * 10;
+    }
+    return 9;
+}
+constexpr int with_init(int q) {
+    int n = 0;
+    for (int i = 0; i < 4; ++i) {
+        switch (int k = q + i; int m = k) {
+            case 2: n += k; continue;
+            case 3: {
+                n += 5;
+                break;
+            }
+            default: n += m * 100;
+        }
+        n *= 2;
+    }
+    return n;
+}
+constexpr int ended(int q) {
+    int n = 0;
+    switch (Ends a{&n, q}; Ends b{&n, 3}) {
+        case 3: Ends c{&n, a}; n = 5;
+    }
+    return n * 10 + 7;
+}
+constexpr int one_statement(int q) {
+    switch (q) case 1: return 5;
+    switch (q) default: q = 7;
+    return q;
+}
+
+template <int N>
+struct Is {
+    static constexpr int value = N;
+};
+
+extern "C" int printf(const char*, ...);
+
+int run() {
+    printf("%d %d %d\n", Is<declared(2)>::value, Is<declared(3)>::value, Is<with_init(1)>::value);
+    printf("%d %d %d\n", Is<ended(4)>::value, Is<one_statement(1)>::value, Is<one_statement(2)>::value);
+    printf("%d %d %d\n", declared(3), with_init(1), ended(4));
+    return 0;
+}

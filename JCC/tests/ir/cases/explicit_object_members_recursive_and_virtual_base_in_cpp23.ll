@@ -18,11 +18,11 @@ L0:
   %t4 = add nsw i32 %t1, %t3
   %t5 = call i32 @"?g@W@@QEAAHH@Z"(ptr %v43, i32 3)
   %t6 = add nsw i32 %t4, %t5
-  %t7 = call i32 @"?f@V@@SAHAEBU1@H@Z"(ptr %v42, i32 1)
+  %t7 = call i32 @"?f@V@@SAH_VAEBU1@H@Z"(ptr %v42, i32 1)
   %t8 = add nsw i32 %t6, %t7
   %t9 = call i32 @"?use@R@@QEAAHXZ"(ptr %v44)
   %t10 = add nsw i32 %t8, %t9
-  %t11 = call ptr @"??$it@AEAUR@@@R@@SAAEAHAEAU0@@Z"(ptr %v44)
+  %t11 = call ptr @"??$it@AEAUR@@@R@@SAAEAH_VAEAU0@@Z"(ptr %v44)
   %t12 = load i32, ptr %t11, align 4
   %t13 = add nsw i32 %t10, %t12
   ret i32 %t13
@@ -55,7 +55,7 @@ L0:
   store i32 %a0, ptr %v20, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %v20, align 4
-  %t2 = call i32 @"?f@V@@SAHAEAU1@H@Z"(ptr %t0, i32 %t1)
+  %t2 = call i32 @"?f@V@@SAH_VAEAU1@H@Z"(ptr %t0, i32 %t1)
   ret i32 %t2
 }
 
@@ -69,7 +69,7 @@ L0:
   store i32 %a0, ptr %v22, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %v22, align 4
-  %t2 = call i32 @"?f@V@@SAHAEBU1@H@Z"(ptr %t0, i32 %t1)
+  %t2 = call i32 @"?f@V@@SAH_VAEBU1@H@Z"(ptr %t0, i32 %t1)
   ret i32 %t2
 }
 
@@ -88,7 +88,7 @@ L0:
   %t4 = sext i32 %t3 to i64
   %t5 = getelementptr inbounds i8, ptr %t0, i64 %t4
   %t6 = load i32, ptr %v27, align 4
-  %t7 = call i32 @"?f@V@@SAHAEAU1@H@Z"(ptr %t5, i32 %t6)
+  %t7 = call i32 @"?f@V@@SAH_VAEAU1@H@Z"(ptr %t5, i32 %t6)
   %t8 = load ptr, ptr %this.addr, align 8
   %t9 = load ptr, ptr %t8, align 8
   %t10 = getelementptr inbounds i8, ptr %t9, i64 4
@@ -96,14 +96,14 @@ L0:
   %t12 = sext i32 %t11 to i64
   %t13 = getelementptr inbounds i8, ptr %t8, i64 %t12
   %t14 = load i32, ptr %v27, align 4
-  %t15 = call i32 @"?f@V@@SAHAEAU1@H@Z"(ptr %t13, i32 %t14)
+  %t15 = call i32 @"?f@V@@SAH_VAEAU1@H@Z"(ptr %t13, i32 %t14)
   %t16 = add nsw i32 %t7, %t15
   ret i32 %t16
 }
 
 $"?g@W@@QEAAHH@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?f@V@@SAHAEBU1@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"?f@V@@SAH_VAEBU1@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %v17 = alloca ptr, align 8
   %v18 = alloca i32, align 4
@@ -116,28 +116,28 @@ L0:
   ret i32 %t3
 }
 
-$"?f@V@@SAHAEBU1@H@Z" = comdat any
+$"?f@V@@SAH_VAEBU1@H@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"?use@R@@QEAAHXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = call ptr @"??$it@AEAUR@@@R@@SAAEAHAEAU0@@Z"(ptr %t0)
+  %t1 = call ptr @"??$it@AEAUR@@@R@@SAAEAH_VAEAU0@@Z"(ptr %t0)
   store i32 4, ptr %t1, align 4
   %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = call ptr @"??$it@AEAUR@@@R@@SAAEAHAEAU0@@Z"(ptr %t2)
+  %t3 = call ptr @"??$it@AEAUR@@@R@@SAAEAH_VAEAU0@@Z"(ptr %t2)
   %t4 = load i32, ptr %t3, align 4
   %t5 = add nsw i32 %t4, 2
   store i32 %t5, ptr %t3, align 4
   %t6 = load ptr, ptr %this.addr, align 8
-  %t7 = call i32 @"?fac@R@@SAHAEBU1@H@Z"(ptr %t6, i32 3)
+  %t7 = call i32 @"?fac@R@@SAH_VAEBU1@H@Z"(ptr %t6, i32 3)
   ret i32 %t7
 }
 
 $"?use@R@@QEAAHXZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??$it@AEAUR@@@R@@SAAEAHAEAU0@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local ptr @"??$it@AEAUR@@@R@@SAAEAH_VAEAU0@@Z"(ptr %a0) comdat {
 L0:
   %v35 = alloca ptr, align 8
   store ptr %a0, ptr %v35, align 8
@@ -145,9 +145,9 @@ L0:
   ret ptr %t0
 }
 
-$"??$it@AEAUR@@@R@@SAAEAHAEAU0@@Z" = comdat any
+$"??$it@AEAUR@@@R@@SAAEAH_VAEAU0@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?f@V@@SAHAEAU1@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"?f@V@@SAH_VAEAU1@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %v14 = alloca ptr, align 8
   %v15 = alloca i32, align 4
@@ -160,9 +160,9 @@ L0:
   ret i32 %t3
 }
 
-$"?f@V@@SAHAEAU1@H@Z" = comdat any
+$"?f@V@@SAH_VAEAU1@H@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?fac@R@@SAHAEBU1@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"?fac@R@@SAH_VAEBU1@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %v32 = alloca ptr, align 8
   %v33 = alloca i32, align 4
@@ -180,7 +180,7 @@ L2:
   %t5 = load ptr, ptr %v32, align 8
   %t6 = load i32, ptr %v33, align 4
   %t7 = sub nsw i32 %t6, 1
-  %t8 = call i32 @"?fac@R@@SAHAEBU1@H@Z"(ptr %t5, i32 %t7)
+  %t8 = call i32 @"?fac@R@@SAH_VAEBU1@H@Z"(ptr %t5, i32 %t7)
   %t9 = mul nsw i32 %t4, %t8
   br label %L3
 L3:
@@ -188,7 +188,7 @@ L3:
   ret i32 %t10
 }
 
-$"?fac@R@@SAHAEBU1@H@Z" = comdat any
+$"?fac@R@@SAH_VAEBU1@H@Z" = comdat any
 
 $"??_8W@@7B@" = comdat any
 

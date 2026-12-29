@@ -334,7 +334,9 @@ bool inheritance_model_by_bases(Sema* s, u32 decl, u32 inst, u32* model, u32 dep
     u32 count = 0;
     if (depth > 64 || !class_pattern(s, decl, inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
     for (u32 i = 0; i < count; ++i) {
-        if (bases[i].is_virtual) {
+        // (One it names "virtual", or one that a base it names has, "struct C : A, B" with "B : virtual V".)
+        const RecordLayout* base = bases[i].is_virtual ? nullptr : layout_of(s, bases[i].decl, bases[i].inst, &why);
+        if (bases[i].is_virtual || (base != nullptr && base->vbase_count != 0)) {
             *model = 2;
             return true;
         }

@@ -1,0 +1,43 @@
+// Fold expressions over a pointer and numbers, over two pointers, over enumerations with the language's own operators, and over objects that convert.
+struct Pair {
+    long long x, y;
+};
+enum Plain { one = 1, two = 2 };
+enum class Scoped : char { three = 3 };
+struct Both {
+    int v;
+    const int* p;
+    operator int() const { return v; }
+    operator const int*() const { return p; }
+};
+
+template <class... T>
+Pair* moved(Pair* p, T... n) { return (p + ... + n); }
+template <class... T>
+Pair* moved_right(Pair* p, T... n) { return (n + ... + p); }
+template <class... T>
+long long apart(T... p) { return (p - ...); }
+template <class... T>
+int in_array(T... n) {
+    int a[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+    return *(a + ... + n);
+}
+template <class... T>
+int by_objects(const int* p, T... n) { return *(p + ... + n); }
+template <class... T>
+int numbers(T... n) { return (n + ...) * 100 + (n | ...) * 10 + (... * n); }
+template <class... T>
+bool equal(T... n) { return (n == ...); }
+template <class... T>
+bool less(T... n) { return (... < n); }
+
+int run() {
+    Pair a[9] = {};
+    const int b[5] = {1, 2, 3, 4, 5};
+    int r = static_cast<int>(moved(a, 1, 2, 3) - a) * 10 + static_cast<int>(moved_right(a, 1, 2) - a);
+    r = r * 31 + static_cast<int>(apart(a + 5, a + 2)) + in_array(1, 2, 3);
+    r = r * 31 + by_objects(b, Both{1, b}, Both{2, b});
+    r = r * 31 + numbers(one, two, 'a') + numbers(true, two);
+    r = r * 31 + equal(one, one, true) + equal(Scoped::three, Scoped::three) * 2 + equal(&a[0], &a[1]) * 4;
+    return r * 31 + less(one, two, 2.5) + less(&a[0], &a[1]) * 2;
+}

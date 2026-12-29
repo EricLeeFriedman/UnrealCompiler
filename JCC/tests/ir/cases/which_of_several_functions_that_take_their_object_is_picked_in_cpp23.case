@@ -1,0 +1,45 @@
+// Which conversion function or operator is picked where some of them take their object as a parameter: by value, by reference, deduced, and of a base.
+struct ByRef {
+    int v;
+    constexpr operator long(this ByRef const& s) { return s.v + 1; }
+    constexpr operator int(this ByRef& s) { return s.v + 2; }
+    constexpr operator int(this ByRef&& s) { return s.v + 3; }
+};
+struct Deduced {
+    int v;
+    constexpr operator long(this Deduced const& s) { return s.v + 1; }
+    constexpr operator bool(this auto&& s) { return s.v != 0; }
+};
+struct Mixed {
+    int v;
+    constexpr operator int() const { return v + 10; }
+    template <class S>
+    constexpr operator int(this S&& s) { return s.v + 20; }
+    constexpr int get(this Mixed const& s) { return s.v + 30; }
+    template <class S>
+    constexpr int get(this S&& s) { return s.v + 40; }
+};
+struct Below : Mixed {};
+struct Value {
+    int v;
+    constexpr operator int(this Value s) { return s.v + 50; }
+    constexpr operator char(this Value const& s) { return char(s.v + 60); }
+};
+
+int of_ref(ByRef& a, const ByRef& b) { return int(a) * 100 + int(b) + int(ByRef{3}); }
+int of_deduced(const Deduced& c) { return int(c) + static_cast<int>(c); }
+int of_mixed(Mixed& a, const Mixed& b, Below& c) { return int(a) + int(b) * 100 + int(c) + a.get() + b.get() * 100 + c.get(); }
+int of_value(Value& a) {
+    int k = a;
+    char c = a;
+    return k * 100 + c;
+}
+
+int run() {
+    ByRef r{1};
+    Deduced d{5};
+    Mixed m{1};
+    Below b{{2}};
+    Value v{3};
+    return of_ref(r, r) + of_deduced(d) * 7 + of_mixed(m, m, b) * 11 + of_value(v) * 13;
+}

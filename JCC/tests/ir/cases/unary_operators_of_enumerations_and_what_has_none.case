@@ -1,0 +1,27 @@
+enum class A { z, y };
+enum B { p, q };
+struct K { int n; };
+K operator*(A a) { return {10 + static_cast<int>(a)}; }
+template <class T>
+K operator*(const T&) requires __is_same(T, B) { return {20}; }
+void f() {}
+template <class X>
+int minus(X&& x) { if constexpr (requires { -static_cast<X&&>(x); }) return 1; else return 0; }
+template <class X>
+int flipped(X&& x) { if constexpr (requires { ~static_cast<X&&>(x); }) return 1; else return 0; }
+template <class X>
+int stepped(X&& x) { if constexpr (requires { x++; }) return 1; else return 0; }
+template <class X>
+int below(X&& x) { if constexpr (requires { x < 0; }) return 1; else return 0; }
+int run() {
+    A a = A::y;
+    B b = q;
+    int n[3] = {1, 2, 3};
+    int* at = n;
+    if ((*a).n != 11 || (*A::z).n != 10 || (*b).n != 20 || *n != 1) return 1;
+    if (minus(n) || minus("x") || minus(f) || minus(a) || !minus(b) || minus(at)) return 2;
+    if (flipped(n) || flipped("x") || flipped(f) || flipped(a) || !flipped(b) || flipped(at)) return 3;
+    if (stepped(n) || stepped(f) || stepped(b) || !stepped(at)) return 4;
+    if (below(n) || below(f) || below(at) || !below(b) || !below(n[0])) return 5;
+    return 0;
+}

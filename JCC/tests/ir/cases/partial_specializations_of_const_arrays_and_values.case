@@ -1,0 +1,46 @@
+// Which partial specialization is used: "const T[N]" before "const T", through references and pointers too, and a template whose value parameter
+// is "T V" for no template template parameter of "auto" or "int" ones.
+template <class T, T V> struct Ic {};
+template <class T, int V> struct Ar {};
+template <class T, auto V> struct Au {};
+template <class T, unsigned V> struct Un {};
+template <class T, T* V> struct Pt {};
+template <class T, T... V> struct Sq {};
+int g;
+
+template <class T> constexpr int by = 0;
+template <class T> constexpr int by<const T> = 1;
+template <class T, unsigned long long N> constexpr int by<const T[N]> = 2;
+template <class T> constexpr int by<const T&> = 3;
+template <class T, unsigned long long N> constexpr int by<const T (&)[N]> = 4;
+template <class T> constexpr int by<const T*> = 5;
+template <class T, int N> constexpr int by<const T (*)[N]> = 6;
+template <class T> struct Of { static constexpr int value = 0; };
+template <class T> struct Of<volatile T> { static constexpr int value = 1; };
+template <class T, unsigned long long N> struct Of<volatile T[N]> { static constexpr int value = 2; };
+template <class T> struct Of<const T> { static constexpr int value = 3; };
+template <class T> struct Of<const T[]> { static constexpr int value = 4; };
+
+template <class> constexpr int any = 0;
+template <template <class, auto> class C, class T, auto V> constexpr int any<C<T, V>> = 1;
+template <class> constexpr int whole = 0;
+template <template <class, int> class C, class T, int V> constexpr int whole<C<T, V>> = 1;
+template <class> constexpr int typed = 0;
+template <template <class T, T> class C, class T, T V> constexpr int typed<C<T, V>> = 1;
+template <class> constexpr int some = 0;
+template <template <class, auto...> class C, class T, auto... V> constexpr int some<C<T, V...>> = 1;
+template <class T, T... V> constexpr int some<Sq<T, V...>> = 2;
+template <class T> constexpr int all = any<T> + 2 * whole<T> + 4 * typed<T> + 8 * some<T>;
+
+template <template <class, auto> class C> int takes(C<int, 3>) { return 1; }
+int takes(...) { return 2; }
+
+int run() {
+    const int arrays[] = {by<const int>, by<const int[3]>, by<const int[3][4]>, by<const int (&)[3]>, by<const int&>, by<const int (*)[3]>, by<const int*>, by<int[3]>,
+                          Of<volatile int[3]>::value, Of<const int[3]>::value, Of<const int[]>::value, Of<volatile int>::value};
+    const int values[] = {all<Ic<int, 3>>, all<Ic<char, 'a'>>, all<Ar<int, 3>>, all<Au<int, 3>>, all<Un<int, 3>>, all<Pt<int, &g>>, all<Sq<int, 1, 2>>};
+    unsigned sum = 0;
+    for (int v : arrays) sum = sum * 7 + v;
+    for (int v : values) sum = sum * 31 + v;
+    return static_cast<int>((sum * 9 + takes(Ic<int, 3>{}) * 3 + takes(Ar<int, 3>{})) & 0x7fffffff);
+}

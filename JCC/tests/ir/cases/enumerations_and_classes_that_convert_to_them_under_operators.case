@@ -1,0 +1,16 @@
+template<int N>struct K{};template<int N>int show(K<N>){return N;}template<class T>int show(T){return -(int)sizeof(T);}
+enum class A{z,y};enum B{p,q};enum class D{z};enum C:unsigned char{c0};
+struct M{M(A){}operator B()const{return p;}};struct N{operator B()const{return p;}};struct S1{operator char*()const{return 0;}operator C()const{return {};}};struct S2{operator bool()const{return 0;}};struct M2{M2(int){}};
+struct S3{operator long long()const{return 0;}operator const char*()const{return 0;}};
+template<int I>struct tag{};
+namespace n1{K<12> operator==(bool,B&&){return {};}template<class X,class Y>int t(X x,Y&y){if constexpr(requires{x==y;})return show(x==y);else return -100;}}
+namespace n2{K<11> operator==(D,const S1){return {};}K<12> operator==(const bool&,M){return {};}template<class T>K<13> operator==(T,T){return {};}template<class X,class Y>int t(X x,Y&y){if constexpr(requires{x==y;})return show(x==y);else return -100;}}
+namespace n3{template<class T>K<11> operator==(const T,B&&){return {};}template<class X,class Y>int t(X x,Y&y){if constexpr(requires{x==y;})return show(x==y);else return -100;}}
+namespace n4{K<15> operator|(const M2&,bool){return {};}template<class X,class Y>int t(X x,Y&&y){if constexpr(requires{x|y;})return show(x|y);else return -100;}}
+namespace n5{template<class T>K<19> operator-(T,T){return {};}K<20> operator-(const bool&,const M){return {};}template<class T,class U>K<21> operator-(T&,U&){return {};}template<class X,class Y>int t(X&&x,Y&&y){if constexpr(requires{x-static_cast<Y&&>(y);})return show(x-static_cast<Y&&>(y));else return -100;}}
+int run() {
+    B b{};const B cb{};A a{};M m{a};N n;S1 s1;S2 s2;C c{};const S3 s3{};
+    const int got[] = {n1::t(m,b),n1::t(n,b),n1::t(n,cb), n2::t(b,s1),n2::t(c,s1),n2::t(cb,s1), n3::t(n,cb),n3::t(n,b), n4::t(a,s2),n4::t(a,true), n5::t(s3,nullptr)};
+    const int want[] = {-1, -1, -1, -1, -1, -1, -1, -1, -100, -100, -100};
+    for (int i = 0; i < 11; ++i) if (got[i] != want[i]) return i + 1;
+    return sizeof(got) != sizeof(want); }

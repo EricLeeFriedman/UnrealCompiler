@@ -1,0 +1,32 @@
+// A constexpr function given an element of a parameter pack, a structured binding, a generic lambda's parameter or an object that
+// converts, none a constant: its result, which reads nothing of them, is one.
+template <int... N> struct Sum { static constexpr int of = (N + ... + 0); };
+template <int N> struct Told { static int value() { return N; } };
+template <class T> constexpr int size_of(const T&) { return sizeof(T); }
+template <class T> constexpr bool wide(const T& t) { return size_of(t) > 1; }
+struct Three { constexpr operator int() const { return 3; } constexpr int more(int by) const { return 3 + by; } };
+struct Pair { Three three; double wide; };
+
+template <class... T>
+int all(T... t) {
+    constexpr int sum = (size_of(t) + ...);
+    if constexpr ((wide(t) && ...)) return sum;
+    return Sum<size_of(t)...>::of * 100 + (Told<size_of(t)>::value() * ...) + Sum<(size_of(t) + sizeof(T))...>::of * 1000;
+}
+template <class... T>
+int nested(int a, T... t) {
+    auto inner = [=](auto... u) { return Sum<size_of(t)...>::of * 10 + Sum<size_of(u)..., size_of(a)>::of; };
+    return inner(1, 'c') + inner(2.0) * 1000;
+}
+
+int run() {
+    Pair pair{};
+    auto [three, number] = pair;
+    int numbers[2] = {1, 2};
+    auto [first, second] = numbers;
+    Three local{};
+    int sum = Told<size_of(number)>::value() + Told<three.more(1)>::value() * 10 + Told<size_of(first) + size_of(second)>::value() * 100;
+    sum += Told<local>::value() + Told<local + 1>::value() * 7 + Told<int(local) * 2>::value() * 11 + Told<local.more(2)>::value() * 13;
+    sum += [](auto... t) { return Sum<size_of(t)...>::of; }('c', 2.0, 1) * 17 + [](auto t) { return Sum<size_of(t)>::of; }('c') * 19;
+    return sum + all('c', 2.0, 1) + all(1, 2.0) * 3 + nested(1, 'c', 2.0);
+}

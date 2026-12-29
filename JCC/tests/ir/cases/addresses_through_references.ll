@@ -60,23 +60,9 @@ L0:
 
 @"?b2@@3AEAUB2@@EA" = dso_local constant ptr getelementptr (i8, ptr @"?dd@@3UD@@A", i64 4), align 8
 
-define internal void @"global.init.1"() {
-L0:
-  %t0 = load ptr, ptr @"?b2@@3AEAUB2@@EA", align 8
-  store ptr %t0, ptr @"?pb2@@3PEAUB2@@EA", align 8
-  ret void
-}
+@"?pb2@@3PEAUB2@@EA" = dso_local global <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @"?dd@@3UD@@A", i64 4) }>, align 8
 
-@"?pb2@@3PEAUB2@@EA" = dso_local global [8 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.2"() {
-L0:
-  %t0 = load ptr, ptr @"?b2@@3AEAUB2@@EA", align 8
-  store ptr %t0, ptr @"?pw@@3PEAHEA", align 8
-  ret void
-}
-
-@"?pw@@3PEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?pw@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @"?dd@@3UD@@A", i64 4) }>, align 8
 
 @"?v@@3PEAXEA" = dso_local global <{ ptr }> <{ ptr @"?base@@3HA" }>, align 8
 
@@ -262,8 +248,6 @@ L44:
 define internal void @"global.init.ordered"() {
 L0:
   call void @"global.init.0"()
-  call void @"global.init.1"()
-  call void @"global.init.2"()
   ret void
 }
 

@@ -7,36 +7,15 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?cb@@3AEBUB2@@EB" = dso_local constant ptr getelementptr (i8, ptr @"?dd@@3UD@@A", i64 4), align 8
 
-define internal void @"global.init.0"() {
-L0:
-  %t0 = load ptr, ptr @"?b2@@3AEAUB2@@EA", align 8
-  store ptr %t0, ptr @"?pb2@@3PEAUB2@@EA", align 8
-  ret void
-}
+@"?pb2@@3PEAUB2@@EA" = dso_local global <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @"?dd@@3UD@@A", i64 4) }>, align 8
 
-@"?pb2@@3PEAUB2@@EA" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?pw@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr getelementptr inbounds (i8, ptr @"?dd@@3UD@@A", i64 4) }>, align 8
 
-define internal void @"global.init.1"() {
-L0:
-  %t0 = load ptr, ptr @"?b2@@3AEAUB2@@EA", align 8
-  store ptr %t0, ptr @"?pw@@3PEAHEA", align 8
-  ret void
-}
-
-@"?pw@@3PEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.2"() {
-L0:
-  %t0 = load ptr, ptr @"?b2@@3AEAUB2@@EA", align 8
-  store ptr %t0, ptr @"?rw@@3AEAHEA", align 8
-  ret void
-}
-
-@"?rw@@3AEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?rw@@3AEAHEA" = dso_local constant ptr getelementptr inbounds (i8, ptr @"?dd@@3UD@@A", i64 4), align 8
 
 @"?ro@@3AEAHEA" = dso_local constant ptr getelementptr (i8, ptr @"?dd@@3UD@@A", i64 8), align 8
 
-define internal void @"global.init.3"() {
+define internal void @"global.init.0"() {
 L0:
   %t0 = call ptr @"??0M@@QEAA@XZ"(ptr @"?vm@@3UM@@A", i32 1)
   ret void
@@ -44,7 +23,7 @@ L0:
 
 @"?vm@@3UM@@A" = dso_local global [24 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.4"() {
+define internal void @"global.init.1"() {
 L0:
   %t0 = load ptr, ptr @"?vm@@3UM@@A", align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 4
@@ -57,7 +36,7 @@ L0:
 
 @"?vr@@3AEAUV@@EA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.5"() {
+define internal void @"global.init.2"() {
 L0:
   %t0 = load ptr, ptr @"?vr@@3AEAUV@@EA", align 8
   store ptr %t0, ptr @"?vp@@3PEAUV@@EA", align 8
@@ -68,7 +47,7 @@ L0:
 
 @"?mix@@3UMix@@A" = dso_local global <{ ptr, [16 x i8] }> <{ ptr @"??_7Mix@@6B@", [16 x i8] c"\05\00\00\00\00\00\00\00\00\00\00\00\06\00\00\00" }>, align 8
 
-define internal void @"global.init.6"() {
+define internal void @"global.init.3"() {
 L0:
   %t0 = call i32 @atexit(ptr @"static.end.0")
   ret void
@@ -278,9 +257,6 @@ L0:
   call void @"global.init.1"()
   call void @"global.init.2"()
   call void @"global.init.3"()
-  call void @"global.init.4"()
-  call void @"global.init.5"()
-  call void @"global.init.6"()
   ret void
 }
 

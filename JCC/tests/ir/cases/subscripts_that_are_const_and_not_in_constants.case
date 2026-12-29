@@ -1,0 +1,6 @@
+struct S{int a[3];constexpr int&operator[](int i){return a[i];}constexpr int operator[](int i)const{return a[i]*10;}}; struct W{S s;constexpr int m(){return s[1];}constexpr int c()const{return s[1];}constexpr int l(){return [&]{return s[2];}()+[=,this]{return s[0];}();}constexpr int l2(){return [t=s]{return t[2];}()+[t=s]()mutable{return t[1];}();}};
+constexpr int f(){S s{{1,2,3}};s[1]+=5;s[2]++;auto&r=s;const auto&c=s;int t=s[1]+r[2]+c[0];for(int i=0;i<3;++i)s[i]=s[i]+1;return t*100+s[0]+s[1]+s[2];}
+constexpr W w{{{1,2,3}}}; constexpr int g(){W v{{{1,2,3}}};return v.m()+v.c()*100+v.l()*10000+v.l2()*100000;}
+template<class T>constexpr int h(){T s{{1,2,3}};const T c{{1,2,3}};T*p=&s;return s[1]+c[1]*100+(*p)[2]*10000+T{{4,5,6}}[1]*100000;}
+constexpr int k=f(),k2=g(),k3=h<S>(),k4=w.c();
+int run() { return k != f() || k2 != g() || k3 != h<S>() || k != 2115 || k2 != 3242002 || k3 != 532002 || w.c() != k4 || k4 != 20; }

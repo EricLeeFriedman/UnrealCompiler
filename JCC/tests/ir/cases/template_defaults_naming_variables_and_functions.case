@@ -1,0 +1,32 @@
+// A template parameter's default that names a variable, a function or a member: the address of that, for function and class templates.
+struct S {
+    int m;
+    static int s;
+    static int g();
+    static int over();
+    static int over(int);
+    int f() { return m; }
+};
+int S::s = 4;
+int S::g() { return 6; }
+int S::over() { return 7; }
+int S::over(int) { return 8; }
+int global = 11;
+int function() { return 12; }
+struct Pair { int a, b; };
+inline Pair pair{13, 14};
+
+template <class T, int* P = &T::s, int (*G)() = T::g, int (T::*F)() = &T::f, int T::*M = &T::m, int& R = global>
+int told(T t) { return *P + G() * 3 + (t.*F)() * 5 + t.*M * 7 + R * 11; }
+template <class T, int* P = &global, int (*G)() = function, auto F = &T::f, auto M = &T::m, int (*O)() = T::over>
+struct Told {
+    static int of(T t) { return *P + G() * 3 + (t.*F)() * 5 + t.*M * 7 + O() * 11; }
+};
+template <class T, auto P = &pair.b, auto G = &T::g, int T::*None = nullptr, int* Null = nullptr>
+int deduced(T) { return *P + G() * 3 + (None == nullptr) * 100 + (Null == nullptr) * 200; }
+
+template <int* P, int (*F)() = nullptr> struct Held { static int of() { return *P + (F == nullptr ? 1 : F()); } };
+template <int N> struct Number { static constexpr int of = N; };
+
+int run() { int held = Held<static_cast<int*>(&global)>::of() + Held<&(S::s), &function>::of() * 3 + Held<true ? &global : nullptr, &*function>::of() * 5 + Number<{}>::of + Number<{7}>::of;
+    return held + told(S{2}) + Told<S>::of(S{3}) * 2 + deduced(S{}) * 3; }

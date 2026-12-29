@@ -2355,6 +2355,138 @@ static bool vbase_vtable(Sema* s, const RecordLayout* layout, const RecordLayout
     return apply_overriders(s, copy.decl, copy.inst, out, start);
 }
 
+// A way from a class to a virtual base of it: the direct base it starts with, and so on to that virtual base.
+struct BaseWay {
+    Entity classes[16];
+    u32 count;
+    bool dropped;  // every class of it is on another way
+};
+UC_ASSERT_PLAIN_DATA(BaseWay);
+
+static bool on_way(const BaseWay& way, Entity cls) {
+    for (u32 i = 0; i < way.count; ++i) {
+        if (same_entity(way.classes[i], cls)) return true;
+    }
+    return false;
+}
+
+// The ways from `cls` to `vbase`, in the order the bases are written. False where there are too many.
+static bool ways_to_base(Sema* s, const RecordLayout* cls, const RecordLayout* vbase, BaseWay* way, Array<BaseWay>* out) {
+    if (cls == vbase) {
+        if (out->count == 64) return false;
+        out->push(*way);
+        return true;
+    }
+    const RecordLayout layout = *cls;
+    Why why = Why::None;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_pattern(s, layout.decl, layout.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 b = 0; b < count; ++b) {
+        const RecordLayout* bl = layout_of_base(s, BasePlace{bases[b].decl, bases[b].inst});
+        if (bl == nullptr) return false;
+        if (bl != vbase && !has_virtual_base(s, bl, vbase)) continue;
+        if (way->count == sizeof(way->classes) / sizeof(way->classes[0])) return false;
+        way->classes[way->count++] = Entity{bl->decl, bl->inst};
+        const bool ok = ways_to_base(s, bl, vbase, way, out);
+        --way->count;
+        if (!ok) return false;
+    }
+    return true;
+}
+
+// Of the table `offset` bytes into virtual base `vbase` of `layout`'s class, out[start..]: the slots added for results that are moved
+// (kSlotExtra) that are not of a class on the way to that base that clang-cl takes, left out. It takes the first way on which the
+// overriders of the way's first class move the most results; a class on another way adds none.
+static void keep_slots_of_one_way(Sema* s, const RecordLayout* layout, const RecordLayout* vbase, u64 offset, Array<VSlot>* out, u32 start, u32 depth) {
+    bool added = false;
+    for (u32 i = start; i < out->count; ++i) added = added || (out->data[i].flags & kSlotExtra) != 0;
+    if (!added || layout->base_count < 2) return;
+    const RecordLayout* introducer = vbase;
+    for (u64 at = offset; at != 0 || !(introducer->flags & kLayoutOwnVfptr);) {
+        const RecordLayout one = *introducer;
+        const RecordLayout* inner = nullptr;
+        for (u32 i = 0; i + one.vbase_count < one.base_count && inner == nullptr; ++i) {
+            const BasePlace base = s->bases.data[one.first_base + i];
+            const RecordLayout* bl = layout_of_base(s, base);
+            if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || base.offset > at || at - base.offset >= (bl->vbase_count != 0 ? bl->nv_size : bl->size)) continue;
+            inner = bl;
+            at -= base.offset;
+        }
+        if (inner == nullptr) return;
+        introducer = inner;
+    }
+    const Entity root = {introducer->decl, introducer->inst};
+    Temp temp = temp_begin(&s->scratch);
+    Array<BaseWay> ways = {};
+    ways.init(&s->scratch);
+    BaseWay way = {};
+    if (!ways_to_base(s, layout, vbase, &way, &ways) || ways.count < 2) {
+        if (out->arena != &s->scratch) temp_end(temp);
+        return;
+    }
+    for (u32 i = 0; i < ways.count; ++i) {
+        for (u32 k = 0; k < ways.count && !ways.data[i].dropped; ++k) {
+            if (k == i || ways.data[k].dropped) continue;
+            bool all = true;
+            for (u32 c = 0; c < ways.data[i].count && all; ++c) all = on_way(ways.data[k], ways.data[i].classes[c]);
+            ways.data[i].dropped = all;
+        }
+    }
+    u32 best = ways.count;
+    Entity last[64] = {};  // what moves results on the best way so far
+    u32 last_count = 0;
+    bool known = true;
+    for (u32 i = 0; i < ways.count && known; ++i) {
+        if (ways.data[i].dropped) continue;
+        if (best == ways.count) best = i;
+        const RecordLayout* top = layout_of_base(s, BasePlace{ways.data[i].classes[0].decl, ways.data[i].classes[0].inst});
+        Array<VSlot> slots = {};
+        slots.init(&s->scratch);
+        known = top != nullptr && vbase_vtable(s, top, vbase, offset, &slots, depth + 1);
+        Entity moving[64] = {};
+        u32 count = 0;
+        for (u32 k = 0; k < slots.count && known; ++k) {
+            const VSlot slot = slots.data[k];
+            if (slot.kind == kSlotDestructor || (slot.flags & kSlotExtra) || slot.sig_decl == 0) continue;
+            const Entity of = Entity{s->p->scopes.data[s->p->decls.data[slot.sig_decl].scope].owner, slot.sig_inst};
+            if (!same_entity(of, root) || !moves_result(s, slot.decl, slot.inst, slot.sig_decl, slot.sig_inst) || !on_way(ways.data[i], slot_class(s, slot))) continue;
+            if (count == 64) known = false;
+            else moving[count++] = Entity{slot.decl, slot.inst};
+        }
+        const auto has = [](const Entity* list, u32 n, Entity x) {
+            for (u32 k = 0; k < n; ++k) {
+                if (same_entity(list[k], x)) return true;
+            }
+            return false;
+        };
+        bool gains = false;
+        bool loses = false;
+        for (u32 k = 0; k < count; ++k) gains = gains || !has(last, last_count, moving[k]);
+        for (u32 k = 0; k < last_count; ++k) loses = loses || !has(moving, count, last[k]);
+        if (!known || !gains || loses) continue;
+        best = i;
+        last_count = count;
+        for (u32 k = 0; k < count; ++k) last[k] = moving[k];
+    }
+    if (known && best < ways.count) {
+        const BaseWay taken = ways.data[best];
+        u32 kept = start;
+        for (u32 i = start; i < out->count; ++i) {
+            const VSlot slot = out->data[i];
+            const Entity of = slot.sig_decl != 0 ? Entity{s->p->scopes.data[s->p->decls.data[slot.sig_decl].scope].owner, slot.sig_inst} : slot_class(s, slot);
+            bool elsewhere = false;
+            for (u32 k = 0; k < ways.count && (slot.flags & kSlotExtra); ++k) elsewhere = elsewhere || on_way(ways.data[k], of);
+            if (elsewhere && !on_way(taken, of)) continue;
+            out->data[kept++] = slot;
+        }
+        out->count = kept;
+    }
+    if (out->arena != &s->scratch) temp_end(temp);
+}
+
 static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out, u32 depth) {
     const Parser* p = s->p;
     if (offset == 0) return vtable_of(s, class_decl, inst, out, depth);
@@ -2366,7 +2498,10 @@ static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot
         const BasePlace base = s->bases.data[layout.first_base + i];
         const RecordLayout* bl = layout_of_base(s, base);
         if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || base.offset > offset || offset - base.offset >= bl->nv_size) continue;
-        return vbase_vtable(s, found, bl, offset - base.offset, out, depth + 1);
+        const u32 from = out->count;
+        if (!vbase_vtable(s, found, bl, offset - base.offset, out, depth + 1)) return false;
+        keep_slots_of_one_way(s, found, bl, offset - base.offset, out, from, depth);
+        return true;
     }
     // The base the table is in: the one that has a table that far into it.
     u32 start = out->count;

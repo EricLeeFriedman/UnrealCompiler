@@ -1,0 +1,6 @@
+int next; int enroll() { return ++next; } struct S { int v; S(int n) : v(n + ++next) {} };
+inline const int first = enroll(); inline const int second = enroll() + first; inline const S third(10); namespace N { inline const int fourth = enroll(); }
+int given = 7; inline const int* const at = &given; inline const int fixed = 4; inline const int* where() { return &first; }
+struct M { static inline const int fifth = enroll(); static inline const S& sixth = third; static inline const int& seventh = given; static inline const S&& eighth = static_cast<const S&&>(third); static int all() { return sixth.v + seventh + eighth.v; } };
+int run() { if (first != 1 || second != 3 || third.v != 13 || N::fourth != 4 || M::fifth != 5 || next != 5) return 1;
+  if (where() != &first || *at != 7 || fixed != 4) return 2; if (&M::sixth != &third || M::all() != 33 || &M::seventh != &given) return 3; return 0; }

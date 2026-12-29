@@ -1,0 +1,7 @@
+// "typedef struct S __declspec(align(16)) T;" aligns T; before the name, where a struct is only
+// named, it says nothing.
+struct S { char c[16]; };
+typedef struct S __declspec(align(16)) A;
+typedef struct __declspec(align(16)) S Ignored;
+struct B { char b; A a[1]; };
+int run() { return static_cast<int>(__alignof(A) * 10000 + sizeof(B) * 100 + __alignof(Ignored)); }

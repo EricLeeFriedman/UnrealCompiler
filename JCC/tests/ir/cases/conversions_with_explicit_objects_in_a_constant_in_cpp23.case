@@ -1,0 +1,94 @@
+// A conversion function whose object is a parameter of a deduced type, found in a base and called in a constant: S is the object's class, not
+// the base's. An object taken by value is moved from where the call names it as an rvalue, by operators and conversion functions too. And a number that "operator bool" returns is true.
+template <int V>
+struct N {
+    enum { value = V };
+};
+struct Other {
+    int v;
+    constexpr explicit Other(int a) : v(a) {}
+};
+struct Base {
+    int v;
+    template <class S>
+    constexpr operator int(this S&& s) {
+        return s.v * 3 + 1 + sizeof(s) * 100;
+    }
+    constexpr explicit operator Other(this auto&& s) { return Other(s.v * 2 + 11 + sizeof(s) * 100); }
+};
+struct Derived : Base {
+    int w[2] = {1, 2};
+    constexpr Derived(int a) : Base{a} {}
+};
+struct Flag {
+    int v;
+    constexpr operator bool() const { return v; }
+};
+constexpr int named() {
+    Derived a(4);
+    return Other(a).v;
+}
+constexpr int constant() {
+    Derived a(4);
+    const Derived& b = a;
+    return Other(b).v;
+}
+constexpr int moved() {
+    Derived a(4);
+    return Other(static_cast<Derived&&>(a)).v;
+}
+constexpr int cast() {
+    Derived a(4);
+    return static_cast<Other>(a).v;
+}
+constexpr int made() { return Other(Derived(3)).v; }
+constexpr int variable() {
+    Derived a(4);
+    Other x(a);
+    return x.v;
+}
+constexpr int number() {
+    Derived a(4);
+    return int(a) + (a + 0);
+}
+constexpr int flag() {
+    Flag f{3};
+    return f + 10;
+}
+struct Moves {
+    int v;
+    int copies = 0;
+    constexpr Moves(int a) : v(a) {}
+    constexpr Moves(const Moves& o) : v(o.v), copies(o.copies + 1) {}
+    constexpr Moves(Moves&& o) : v(o.v), copies(o.copies + 10) { o.v = -1; }
+    constexpr ~Moves() {}
+    constexpr int operator()(this Moves s, int a) { return s.v + s.copies * 10 + a; }
+    constexpr int operator[](this Moves s, int a) { return s.v + s.copies * 10 + a; }
+    constexpr int operator~(this Moves s) { return s.v + s.copies * 10; }
+    constexpr int operator+(this Moves s, int a) { return s.v + s.copies * 10 + a; }
+    constexpr operator int(this Moves s) { return s.v + s.copies * 10; }
+};
+constexpr int taken(int a) { return a; }
+template <int K>
+constexpr int by_value() {
+    Moves m(3);
+    int r = 0;
+    if (K == 0) r = static_cast<Moves&&>(m)(1);
+    if (K == 1) r = static_cast<Moves&&>(m)[1];
+    if (K == 2) r = ~static_cast<Moves&&>(m);
+    if (K == 3) r = static_cast<Moves&&>(m) + 1;
+    if (K == 4) r = taken(static_cast<Moves&&>(m));
+    if (K == 5) r = ~m + m(1) + m[2];
+    return r * 100 + m.v;
+}
+constexpr Flag four{4};
+constexpr int five = four ? 5 : four;
+static_assert(four + 1 == 2);
+
+int run() {
+    int sum = N<named()>::value + N<constant()>::value * 2 + N<moved()>::value * 3 + N<cast()>::value * 5;
+    sum += N<made()>::value * 7 + N<variable()>::value * 11 + N<number()>::value * 13;
+    sum += N<by_value<0>()>::value * 17 + N<by_value<1>()>::value * 19 + N<by_value<2>()>::value * 23;
+    sum += N<by_value<3>()>::value * 29 + N<by_value<4>()>::value * 31 + N<by_value<5>()>::value * 37;
+    return sum + N<flag()>::value * 100000 + five * 1000000;
+}

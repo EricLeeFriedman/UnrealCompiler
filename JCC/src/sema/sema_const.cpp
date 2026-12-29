@@ -1355,6 +1355,8 @@ UC_ASSERT_PLAIN_DATA(OperandClass);
 static OperandClass operand_class(Eval* e, const Value& v, u32 node);
 static u32 conversion_function(Eval* e, OperandClass object, QualType target, bool direct, u32* inst);
 static bool cast_by_function(Eval* e, const Value& v, u32 conv, u32 conv_inst, OperandClass object, QualType target, Value* out, u32 depth);
+static int place_by_conversion(Eval* e, const Value& v, u32 conv, u32 conv_inst, OperandClass object, QualType held, Value* entry, u32 depth);
+static bool names_same(Sema* s, u32 conv, u32 conv_inst, QualType held);
 static bool made_parameter(Eval* e, QualType param, u8 told, Value* arg, bool* made, u32 depth);
 static bool as_class(Eval* e, QualType type, u32 node, Value* v, bool* made, u32 depth);
 static bool other_class(Sema* s, QualType given, QualType wanted);
@@ -6241,6 +6243,12 @@ static bool bind_temporary(Eval* e, u32 node, QualType type, Value* out, u32 dep
     Value v = int_value(0);
     if (kind == NodeKind::InitList ? p->nodes.data[one].first != 0 : given.kind == TypeKind::None || !eval(e, one, &v, depth + 1)) return false;
     Value converted = {};
+    if (is_record_value(s, v)) {
+        // (Not a copy of what a conversion function that returns a reference names.)
+        u32 inst = 0;
+        const u32 by = conversion_function(e, operand_class(e, v, one), to & ~kQualMask, false, &inst);
+        if (by != 0 && names_same(s, by, inst, to)) return false;
+    }
     bool ok = scalar_value(e, v, kind == NodeKind::InitList ? kNodeUnknown : one, to & ~kQualMask, false, &converted, depth + 1);
     if (!ok && c.kind == TypeKind::Pointer && v.object != 0 && !is_record_value(s, v) && !loses_class(s, to, v)) {
         converted = v;  // (an address the evaluator holds)
@@ -6685,7 +6693,13 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                 const Why why = e->why;
                 const u8 never = e->never;
                 Value* place = !returns_temporary(e, n.first) ? place_of(e, n.first, depth + 1) : nullptr;
-                if (place == nullptr && (needed || may_write(p, n.first, 0))) {
+                // (A constant has its value, wherever it is.)
+                u32 one = n.first;
+                while (p->nodes.data[one].kind == NodeKind::Paren) one = p->nodes.data[one].first;
+                const Node& named = p->nodes.data[one];
+                const bool constant = named.kind == NodeKind::Name && named.ref != 0 && p->decls.data[named.ref].kind == DeclKind::Var &&
+                                      has_specifier(s, named.ref, Kw::constexpr_);
+                if (place == nullptr && ((needed && !constant) || may_write(p, n.first, 0))) {
                     fail(e, Why::Call);
                     return Flow::Fail;
                 }
@@ -7021,6 +7035,19 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                     }
                     bool ok = false;
                     Value converted = v;
+                    if (reference != Tok::None && is_record_value(s, v)) {
+                        // ("const int& r = a;" by "operator const int&()": what that names.)
+                        u32 inst = 0;
+                        const OperandClass object = operand_class(e, v, init);
+                        const u32 fn = conversion_function(e, object, canonical(s, type) & ~kQualMask, direct_initialized(s, d.init), &inst);
+                        const int bound = fn != 0 ? place_by_conversion(e, v, fn, inst, object, type, &converted, depth + 1) : 0;
+                        if (bound < 0) return Flow::Fail;
+                        if (bound > 0) {
+                            e->frame->decls[e->frame->count] = decl;
+                            e->frame->values[e->frame->count++] = converted;
+                            continue;
+                        }
+                    }
                     if (!kept) ok = scalar_value(e, v, init, type, direct_initialized(s, d.init), &converted, depth + 1);
                     if (!ok && (ct.kind == TypeKind::MemberPointer || (ct.kind == TypeKind::Pointer && !kept))) {
                         fail(e, Why::Call);
@@ -10561,7 +10588,9 @@ static bool made_parameter(Eval* e, QualType param, u8 told, Value* arg, bool* m
         u32 inst = 0;
         const u32 fn = conversion_function(e, object, target, false, &inst);
         *made = true;
-        return fn != 0 ? cast_by_function(e, from, fn, inst, object, target, arg, depth + 1) : fail(e, Why::Call);
+        if (fn == 0) return fail(e, Why::Call);
+        const int bound = held != param ? place_by_conversion(e, from, fn, inst, object, held, arg, depth + 1) : 0;
+        return bound != 0 ? bound > 0 : cast_by_function(e, from, fn, inst, object, target, arg, depth + 1);
     }
     if (kind != TypeKind::Record) return true;
     const TypeKind given = arg->type != 0 ? canonical_type(s, arg->type).kind : TypeKind::Builtin;
@@ -13879,9 +13908,18 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             args[i] = bool_value(s, true);
         } else if (number && is_record_value(s, args[i])) {
             const Value object = args[i];
-            if (!scalar_value(e, object, arg_nodes[i], param, false, &args[i], depth + 1)) return fail(e, Why::Call);
             places[i] = {};
             placed &= ~(1u << i);
+            if (const TypeKind by = canonical_type(s, s->type_lists.data[ft.b + i]).kind; by == TypeKind::LValueRef || by == TypeKind::RValueRef) {
+                // (What a function that returns a reference names.)
+                u32 made_inst = 0;
+                const OperandClass from = operand_class(e, object, arg_nodes[i]);
+                const u32 fn = !stands_for_pointer(e, arg_nodes[i], object, depth) ? conversion_function(e, from, param, false, &made_inst) : 0;
+                const int bound = fn != 0 ? place_by_conversion(e, object, fn, made_inst, from, param, &args[i], depth + 1) : 0;
+                if (bound < 0) return false;
+                if (bound > 0) continue;
+            }
+            if (!scalar_value(e, object, arg_nodes[i], param, false, &args[i], depth + 1)) return fail(e, Why::Call);
         } else if (kind == TypeKind::Pointer && !move_for_void(e, arg_nodes[i], param, &args[i], depth)) {
             return fail(e, Why::Call);
         }
@@ -15689,6 +15727,12 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
                 stands_for_pointer(e, nodes[i], args[i], depth))
                 continue;
             const Value object = args[i];
+            if (held != param && is_record_value(s, args[1 - i])) {
+                // (Not a copy of what a function that returns a reference names, which the other operand may change.)
+                u32 inst = 0;
+                const u32 by = conversion_function(e, operand_class(e, object, nodes[i]), canonical(s, held) & ~kQualMask, false, &inst);
+                if (by != 0 && names_same(s, by, inst, held)) return fail(e, Why::Call);
+            }
             if (!scalar_value(e, object, nodes[i], held, false, &args[i], depth + 1)) return fail(e, Why::Call);
             nodes[i] = 0;
         }
@@ -15821,6 +15865,36 @@ static bool cast_by_conversion(Eval* e, const Value& v, u32 node, QualType targe
     u32 inst = 0;
     const u32 fn = conversion_function(e, object, target, direct, &inst);
     return fn != 0 ? cast_by_function(e, v, fn, inst, object, target, out, depth) : fail(e, Why::Constant);
+}
+
+// Whether conversion function `conv` returns a reference that one to `held`, a number or a pointer, is bound to as it is.
+static bool names_same(Sema* s, u32 conv, u32 conv_inst, QualType held) {
+    const QualType gives = conversion_target(s, conv, conv_inst);
+    if (gives == 0 || is_unresolved(s, gives)) return false;
+    const Type gc = canonical_type(s, gives);
+    return (gc.kind == TypeKind::LValueRef || gc.kind == TypeKind::RValueRef) &&
+           (canonical(s, gc.a) & ~kQualMask) == (canonical(s, held) & ~kQualMask);
+}
+
+// A reference to `held`, a number or a pointer, bound to what conversion function `conv` of object `v` names: 1, and *entry is that place as a
+// frame's entry says it, or its value where a constant holds it. 0 where it makes a number for the reference, -1 having failed.
+static int place_by_conversion(Eval* e, const Value& v, u32 conv, u32 conv_inst, OperandClass object, QualType held, Value* entry, u32 depth) {
+    Sema* s = e->s;
+    if (!names_same(s, conv, conv_inst, held)) return 0;
+    Value* place = nullptr;
+    Value** wanted = e->returned_place;
+    Value given = {};
+    e->returned_place = &place;
+    const bool ran = cast_by_function(e, v, conv, conv_inst, object, canonical(s, held) & ~kQualMask, &given, depth);
+    e->returned_place = wanted;
+    if (!ran) return -1;
+    if (place == nullptr) {
+        *entry = given;
+    } else if (!place_entry(e, place, entry)) {
+        if (!is_persistent_slot(s, place)) return fail(e, Why::Call) ? 1 : -1;
+        *entry = *place;
+    }
+    return 1;
 }
 
 // `v`, an object that is `object` as an expression, made a `target` by its conversion function `conv`.

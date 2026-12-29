@@ -1,0 +1,69 @@
+// A lambda, or null, assigned to a pointer to a function while a constant is worked out: the pointer is to that lambda's function from then on,
+// as in libc++'s std::format_string, whose table of parsers is made so.
+struct Context {
+    int n;
+    constexpr void to(int k) { n = k; }
+};
+void unset(Context&) {}
+struct Handle {
+    void (*parse_)(Context&);
+    constexpr Handle() : parse_([](Context& c) { unset(c); }) {}
+    template <class T> constexpr void enable() {
+        parse_ = [](Context& c) { c.to(static_cast<int>(sizeof(T))); };
+    }
+    constexpr void parse(Context& c) const { parse_(c); }
+};
+template <class... A> struct Checked {
+    static constexpr Handle handles[sizeof...(A)]{[] {
+        Handle h;
+        h.enable<A>();
+        return h;
+    }()...};
+    int sum;
+    consteval Checked(int from) : sum(0) {
+        for (const Handle& h : handles) {
+            Context c{from};
+            h.parse(c);
+            sum = sum * 10 + c.n;
+        }
+    }
+};
+constexpr int by_turns(int n) {
+    int (*p)(int) = nullptr;
+    int s = 0;
+    for (int i = 0; i < n; ++i) {
+        if (i % 2) p = [](int a) { return a * 2; };
+        else p = [](int a) { return a + 1; };
+        s = s * 10 + p(i);
+    }
+    return s;
+}
+int six() { return 6; }
+constexpr int nulls() {
+    int (*p)() = [] { return 9; };
+    p = nullptr;
+    int (*q)() = six;
+    q = nullptr;
+    int r = (p == nullptr) + !q * 2;
+    p = q = [] { return 4; };
+    return r + (p == q) * 4 + (p != nullptr) * 8 + p() * 100;
+}
+struct V {
+    int (*p)(int);
+    int (*q)(int) = p;
+};
+constexpr V make(bool b) {
+    V v{[](int a) { return a; }};
+    V w = v;
+    if (b) w.p = [](int a) { return a * 3; };
+    return w;
+}
+constexpr V x = make(true), y = make(false);
+
+int run() {
+    static_assert(by_turns(4) == 1236 && nulls() == 415);
+    static_assert(x.p(2) == 6 && x.q(2) == 2 && y.p(4) == 4);
+    if (x.p(2) != 6 || x.q(2) != 2 || y.p(4) != 4) return 1;
+    Checked<int, char, short> c(3);
+    return c.sum;
+}

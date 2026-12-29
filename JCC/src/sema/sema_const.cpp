@@ -2115,11 +2115,8 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
                 if (sx == nullptr || sx->spec_first == 0) return fail(e, Why::Constraint);
                 QualType type = read_type_id(s, sx->spec_first, sx->spec_end, env);
                 // (A default that cannot be formed, "class R = typename A::type" of a class with
-                // no such member: the concept-id is not satisfied, [temp.deduct]/8.)
-                if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution) {
-                    *out = bool_value(s, false);
-                    return true;
-                }
+                // no such member: as an argument that cannot be, so "!C<A>" is false too.)
+                if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution) return fail(e, Why::Substitution);
                 if (type == 0 || is_unresolved(s, type)) return fail(e, Why::Constraint);
                 filled[i].kind = ArgKind::Type;
                 filled[i].type = type;
@@ -2204,6 +2201,10 @@ int type_constraint_holds(Eval* e, const Node& r, QualType of_expression) {
     bool evaluated = ok && eval_concept(e, concept_decl, args.data, args.count, &v);
     temp_end(temp);
     if (!ok) fail(e, why == Why::None ? Why::Constraint : why);
+    if (!evaluated && ok && e->why == Why::Substitution) {
+        e->why = Why::None;  // (an answer: a default of the concept's cannot be formed)
+        return 0;
+    }
     if (!evaluated) return -1;
     return v.bits != 0 ? 1 : 0;
 }
@@ -6122,9 +6123,9 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
         if (place->width == kWidthUnknown || !apply_binary(s, plain, held, value, &combined)) return fail(e, Why::Call);
         note_overflow(e, plain, held, value, combined);
         value = combined;
-    } else if (function_address_value(s, value)) {
-        // A function's address, "Funcs[A][B] = &F<A, B>" of PCG's FBroadcastableTypes: as it is,
-        // with the type that says it is one (stored_as would take the place's).
+    } else if (function_address_value(s, value) || is_closure_value(s, value) || function_address_value(s, *place) || is_closure_value(s, *place)) {
+        // A function's address, "Funcs[A][B] = &F<A, B>" of PCG's FBroadcastableTypes, or the lambda that one is converted from: as it is,
+        // with the type that says which it is (stored_as would take the place's). Or null, to a pointer that was one.
         *place = value;
         *out = *place;
         return true;

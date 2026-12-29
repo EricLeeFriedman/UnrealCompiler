@@ -28349,6 +28349,14 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                         return r == 1 || (r < 0 && result == 0) ? r : result;
                     }
                 }
+                // (CWG 2137: "X{X()}" of a class with an initializer_list constructor that takes it calls that one.)
+                if (braces && same_class) {
+                    const OverloadResult listed = resolve_constructor(s, types[0], given, 1, false, true);
+                    if (listed.kind == Overload::Chosen && listed.list_element != 0) {
+                        const int r = list_throws(t, typed.type, p->nodes.data[n.first].next, 0);
+                        return r == 1 || (r < 0 && result == 0) ? r : result;
+                    }
+                }
                 // (A value of the class already: it is the result itself, nothing made.)
                 bool itself = count == 2 && given[0].category == kPrvalue && canonical(s, types[1]) == types[0];
                 int r = itself ? 0 : constructing_throws(s, types, count);
@@ -29107,7 +29115,11 @@ static int list_throws(Typer* t, QualType type, u32 list, u32 depth) {
     }
     if (items.count == 1 && !designated && items.pack[0] == 0 && p->nodes.data[items.nodes[0]].kind != NodeKind::InitList) {
         const Expr given = type_expr(t, items.nodes[0], 0);
-        if ((canonical(s, given.type) & ~kQualMask) == self) return one_throws(t, type, items.nodes[0], given);
+        if ((canonical(s, given.type) & ~kQualMask) == self) {
+            // (CWG 2137: unless an initializer_list constructor takes the object as its element.)
+            const OverloadResult listed = class_not_aggregate(s, self) ? constructor_for(t, self, list, true, 0) : OverloadResult{};
+            if (listed.kind != Overload::Chosen || listed.list_element == 0) return one_throws(t, type, items.nodes[0], given);
+        }
     }
     if (class_is_aggregate(s, self)) {
         parts_throw(&items, self, 0);

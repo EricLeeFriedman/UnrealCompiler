@@ -120,6 +120,7 @@ cpp0x/enum16.C
 cpp0x/enum18.C
 cpp0x/enum2.C
 cpp0x/enum20.C
+cpp0x/enum26.C
 cpp0x/enum27.C
 cpp0x/enum7.C
 cpp0x/enum_base4.C
@@ -464,6 +465,8 @@ cpp2a/concepts3.C
 cpp2a/concepts6.C
 cpp2a/consteval36.C
 cpp2a/constexpr-init3.C
+cpp2a/constinit18.C
+cpp2a/constinit19.C
 cpp2a/decomp4.C
 cpp2a/desig11.C
 cpp2a/desig20.C
@@ -650,6 +653,7 @@ inherit/crash4.C
 inherit/crash5.C
 inherit/crash6.C
 inherit/error5.C
+inherit/namespace-as-base.C
 inherit/template-as-base.C
 inherit/union2.C
 inherit/union3.C
@@ -832,6 +836,7 @@ parse/enum3.C
 parse/enum4.C
 parse/error-column.C
 parse/error13.C
+parse/error16.C
 parse/error18.C
 parse/error19.C
 parse/error2.C
@@ -930,6 +935,7 @@ parse/typespec1.C
 parse/undefined2.C
 parse/undefined4.C
 parse/undefined5.C
+parse/unnamed1.C
 parse/unnamed2.C
 parse/using1.C
 parse/using2.C
@@ -1026,12 +1032,14 @@ template/error50.C
 template/error52.C
 template/error53.C
 template/error56.C
+template/error58.C
 template/error59.C
 template/error6.C
 template/error60.C
 template/error60a.C
 template/error9.C
 template/explicit6.C
+template/fn.C
 template/fnspec1.C
 template/friend47.C
 template/friend57.C

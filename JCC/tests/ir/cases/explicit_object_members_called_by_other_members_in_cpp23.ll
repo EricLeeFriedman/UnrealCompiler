@@ -29,7 +29,7 @@ L0:
   store i32 %a0, ptr %v27, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %v27, align 4
-  %t2 = call i32 @"?f@base@@SAHAEAU1@H@Z"(ptr %t0, i32 %t1)
+  %t2 = call i32 @"?f@base@@SAH_VAEAU1@H@Z"(ptr %t0, i32 %t1)
   ret i32 %t2
 }
 
@@ -43,7 +43,7 @@ L0:
   store i32 %a0, ptr %v29, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %v29, align 4
-  %t2 = call i32 @"??$F@Ubase@@@base@@SAHAEAU0@H@Z"(ptr %t0, i32 %t1)
+  %t2 = call i32 @"??$F@Ubase@@@base@@SAH_VAEAU0@H@Z"(ptr %t0, i32 %t1)
   ret i32 %t2
 }
 
@@ -57,7 +57,7 @@ L0:
   store i32 %a0, ptr %v31, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %v31, align 4
-  %t2 = call i32 @"?f@base@@SAHAEAU1@H@Z"(ptr %t0, i32 %t1)
+  %t2 = call i32 @"?f@base@@SAH_VAEAU1@H@Z"(ptr %t0, i32 %t1)
   ret i32 %t2
 }
 
@@ -71,7 +71,7 @@ L0:
   store i32 %a0, ptr %v33, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %v33, align 4
-  %t2 = call i32 @"??$F@Ubase@@@base@@SAHAEAU0@H@Z"(ptr %t0, i32 %t1)
+  %t2 = call i32 @"??$F@Ubase@@@base@@SAH_VAEAU0@H@Z"(ptr %t0, i32 %t1)
   ret i32 %t2
 }
 
@@ -85,7 +85,7 @@ L0:
   store i32 %a0, ptr %v35, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %v35, align 4
-  %t2 = call i32 @"??$F@Ubase@@@base@@SAHAEAU0@H@Z"(ptr %t0, i32 %t1)
+  %t2 = call i32 @"??$F@Ubase@@@base@@SAH_VAEAU0@H@Z"(ptr %t0, i32 %t1)
   ret i32 %t2
 }
 
@@ -99,7 +99,7 @@ L0:
   store i32 %a0, ptr %v37, align 4
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load i32, ptr %v37, align 4
-  %t2 = call i32 @"??$G@AEBUbase@@@base@@SAHAEBU0@H@Z"(ptr %t0, i32 %t1)
+  %t2 = call i32 @"??$G@AEBUbase@@@base@@SAH_VAEBU0@H@Z"(ptr %t0, i32 %t1)
   ret i32 %t2
 }
 
@@ -115,17 +115,17 @@ L0:
   store i32 %a1, ptr %v40, align 4
   %t0 = load ptr, ptr %v39, align 8
   %t1 = load i32, ptr %v40, align 4
-  %t2 = call i32 @"??$F@Ubase@@@base@@SAHAEAU0@H@Z"(ptr %t0, i32 %t1)
+  %t2 = call i32 @"??$F@Ubase@@@base@@SAH_VAEAU0@H@Z"(ptr %t0, i32 %t1)
   %t3 = load ptr, ptr %v39, align 8
   %t4 = load i32, ptr %v40, align 4
-  %t5 = call i32 @"?f@base@@SAHAEAU1@H@Z"(ptr %t3, i32 %t4)
+  %t5 = call i32 @"?f@base@@SAH_VAEAU1@H@Z"(ptr %t3, i32 %t4)
   %t6 = add nsw i32 %t2, %t5
   ret i32 %t6
 }
 
 $"?h@base@@QEBAHPEAU1@H@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?f@base@@SAHAEAU1@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"?f@base@@SAH_VAEAU1@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %v14 = alloca ptr, align 8
   %v15 = alloca i32, align 4
@@ -138,9 +138,9 @@ L0:
   ret i32 %t3
 }
 
-$"?f@base@@SAHAEAU1@H@Z" = comdat any
+$"?f@base@@SAH_VAEAU1@H@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$F@Ubase@@@base@@SAHAEAU0@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"??$F@Ubase@@@base@@SAH_VAEAU0@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %v18 = alloca ptr, align 8
   %v19 = alloca i32, align 4
@@ -153,9 +153,9 @@ L0:
   ret i32 %t3
 }
 
-$"??$F@Ubase@@@base@@SAHAEAU0@H@Z" = comdat any
+$"??$F@Ubase@@@base@@SAH_VAEAU0@H@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$G@AEBUbase@@@base@@SAHAEBU0@H@Z"(ptr %a0, i32 %a1) comdat {
+define linkonce_odr dso_local i32 @"??$G@AEBUbase@@@base@@SAH_VAEBU0@H@Z"(ptr %a0, i32 %a1) comdat {
 L0:
   %v23 = alloca ptr, align 8
   %v24 = alloca i32, align 4
@@ -168,5 +168,5 @@ L0:
   ret i32 %t3
 }
 
-$"??$G@AEBUbase@@@base@@SAHAEBU0@H@Z" = comdat any
+$"??$G@AEBUbase@@@base@@SAH_VAEBU0@H@Z" = comdat any
 

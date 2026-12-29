@@ -1,0 +1,24 @@
+// "!c" and "c ? a : b" of a class with a template "operator bool" beside a declared explicit one, and beside one to a number.
+struct Both {
+    int v;
+    operator long() const { return v + 1; }
+    template <class = void>
+    operator bool() const { return v > 100; }
+    explicit operator bool() const { return v != 0; }
+};
+struct One {
+    int v;
+    operator long() const { return v + 1; }
+    template <class = void>
+    operator bool() const { return v != 0; }
+};
+
+int negated(const Both& c) { return !c; }
+int chosen(const Both& c) { return c ? 1 : 2; }
+int number(const One& c) { return int(c) + static_cast<int>(c) * 10; }
+
+int run() {
+    Both a{5}, b{0};
+    One c{5};
+    return negated(a) + negated(b) * 2 + chosen(a) * 4 + chosen(b) * 16 + number(c) * 64;
+}

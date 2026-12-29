@@ -251,75 +251,27 @@ $"??$of_instance@UData@@@@YAHXZ" = comdat any
 
 define internal zeroext i1 @"lambda.1"(ptr %closure) {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v89 = getelementptr inbounds i8, ptr @"?of@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4U?$Of@H@@B", i64 0
-  %t6 = call ptr @"??0?$Of@H@@QEAA@AEAH@Z"(ptr %v89, ptr @"?own@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4HA")
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4HA")
-  br label %L3
-L3:
-  %t7 = load ptr, ptr @"?of@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4U?$Of@H@@B", align 8
-  %t8 = icmp eq ptr %t7, @"?own@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4HA"
-  ret i1 %t8
+  %t0 = load ptr, ptr @"?of@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4U?$Of@H@@B", align 8
+  %t1 = icmp eq ptr %t0, @"?own@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4HA"
+  ret i1 %t1
 }
 
 define linkonce_odr dso_local i32 @"??$of_instance@H@@YAHXZ"() comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v87 = alloca [1 x i8], align 1
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$of_instance@H@@YAHXZ@4HA" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$of_instance@H@@YAHXZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$of_instance@H@@YAHXZ@4HA" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v86 = getelementptr inbounds i8, ptr @"?of@?1???$of_instance@H@@YAHXZ@4U?$Of@H@@B", i64 0
-  %t6 = call ptr @"??0?$Of@H@@QEAA@AEAH@Z"(ptr %v86, ptr @"?data@?1???$of_instance@H@@YAHXZ@4HA")
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$of_instance@H@@YAHXZ@4HA")
-  br label %L3
-L3:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v87, ptr align 1 %m0, i64 1, i1 false)
-  %t7 = load ptr, ptr @"?of@?1???$of_instance@H@@YAHXZ@4U?$Of@H@@B", align 8
-  %t8 = icmp eq ptr %t7, @"?data@?1???$of_instance@H@@YAHXZ@4HA"
-  %t9 = call zeroext i1 @"lambda.1"(ptr %v87)
-  %t10 = zext i1 %t9 to i32
-  %t11 = mul nsw i32 2, %t10
-  %t12 = zext i1 %t8 to i32
-  %t13 = add nsw i32 %t12, %t11
-  ret i32 %t13
+  %t0 = load ptr, ptr @"?of@?1???$of_instance@H@@YAHXZ@4U?$Of@H@@B", align 8
+  %t1 = icmp eq ptr %t0, @"?data@?1???$of_instance@H@@YAHXZ@4HA"
+  %t2 = call zeroext i1 @"lambda.1"(ptr %v87)
+  %t3 = zext i1 %t2 to i32
+  %t4 = mul nsw i32 2, %t3
+  %t5 = zext i1 %t1 to i32
+  %t6 = add nsw i32 %t5, %t4
+  ret i32 %t6
 }
 
 $"??$of_instance@H@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$Of@H@@QEAA@AEAH@Z"(ptr %this, ptr %a0) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v73 = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v73, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load ptr, ptr %v73, align 8
-  store ptr %t2, ptr %t1, align 8
-  %t3 = load ptr, ptr %this.addr, align 8
-  ret ptr %t3
-}
-
-$"??0?$Of@H@@QEAA@AEAH@Z" = comdat any
 
 @_Init_thread_epoch = external thread_local global i32, align 4
 
@@ -379,11 +331,7 @@ $"?data@?1???$of_instance@H@@YAHXZ@4HA" = comdat any
 
 $"?of@?1???$of_instance@H@@YAHXZ@4U?$Of@H@@B" = comdat any
 
-@"?of@?1???$of_instance@H@@YAHXZ@4U?$Of@H@@B" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 8
-
-$"?$TSS0@?1???$of_instance@H@@YAHXZ@4HA" = comdat any
-
-@"?$TSS0@?1???$of_instance@H@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?of@?1???$of_instance@H@@YAHXZ@4U?$Of@H@@B" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @"?data@?1???$of_instance@H@@YAHXZ@4HA" }>, comdat, align 8
 
 $"?own@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4HA" = comdat any
 
@@ -391,11 +339,7 @@ $"?own@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4HA" = comdat any
 
 $"?of@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4U?$Of@H@@B" = comdat any
 
-@"?of@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4U?$Of@H@@B" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 8
-
-$"?$TSS0@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4HA" = comdat any
-
-@"?$TSS0@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?of@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4U?$Of@H@@B" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @"?own@?1???R<lambda_1>@?1???$of_instance@H@@YAHXZ@QEBA@XZ@4HA" }>, comdat, align 8
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

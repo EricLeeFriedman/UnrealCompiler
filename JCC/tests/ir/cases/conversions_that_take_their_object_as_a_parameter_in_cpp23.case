@@ -1,0 +1,96 @@
+// Conversion functions with an explicit object parameter: by value (a copy, a moved object, or the temporary itself), by reference, and
+// deduced by a template, which is of the class the object has. In built-in operators, conditions, casts and direct-initialization.
+int trace = 0;
+
+struct Held {
+    int v;
+    Held(int a) : v(a) {}
+    Held(const Held& o) : v(o.v) { trace = trace * 3 + 1; }
+    Held(Held&& o) : v(o.v + 1) { trace = trace * 3 + 2; }
+    ~Held() { trace += v; }
+};
+
+struct Other {
+    int v;
+    Other(int a) : v(a) {}
+    Other(const Other& o) : v(o.v) {}
+};
+
+struct ByValue {
+    Held h;
+    ByValue(int a) : h(a) {}
+    operator int(this ByValue s) { return s.h.v; }
+    explicit operator bool(this ByValue s) { return s.h.v > 1; }
+    operator int*(this ByValue s) {
+        static int kept;
+        kept = s.h.v;
+        return &kept;
+    }
+    operator Other(this ByValue s) { return Other(s.h.v + 50); }
+};
+
+struct Deduced {
+    int v;
+    template <class S>
+    operator int(this S&& s) { return s.v * 100 + sizeof(S); }
+    template <class S>
+    explicit operator Other(this S&& s) { return Other(s.v + sizeof(S)); }
+};
+struct Wider : Deduced {
+    int more[3];
+};
+
+struct Same {
+    int v;
+    template <class S>
+    operator int(this S s) { return s.v; }
+    template <class T>
+    operator T*(this const Same& s) {
+        static T kept;
+        kept = T(s.v + 1);
+        return &kept;
+    }
+};
+
+struct Which {
+    int v;
+    operator int(this const Which& w) { return w.v; }
+    operator int(this Which&& w) { return w.v + 100; }
+    operator int(this Which& w) { return w.v + 200; }
+};
+
+int take(int a) { return a; }
+int number(int part, int v) { return part * 7 + v; }
+
+int run() {
+    int r = 0;
+    ByValue named(3);
+    r = number(r, take(named));
+    r = number(r, take(ByValue(4)));
+    r = number(r, take(static_cast<ByValue&&>(named)));
+    r = number(r, static_cast<int>(ByValue(5)) + int(ByValue(6)));
+    r = number(r, *ByValue(7));
+    r = number(r, ByValue(1) ? 1 : 2);
+    if (ByValue(2)) r += 3;
+    r = number(r, ByValue(0) || ByValue(3));
+    int* made = new int(ByValue(8));
+    r = number(r, *made);
+    delete made;
+    Other o = named;
+    Other p(ByValue(9));
+    r = number(r, o.v + p.v);
+    Deduced d{1};
+    const Deduced c{2};
+    Wider w{{3}, {}};
+    r = number(r, take(d) + take(c) + take(w) + take(Wider{{4}, {}}));
+    Other q(w);
+    Other u = static_cast<Other>(d);
+    r = number(r, q.v * 3 + u.v);
+    Same s{5};
+    double* t = s;
+    r = number(r, s + static_cast<int>(*t));
+    Which x{1};
+    const Which y{2};
+    r = number(r, take(x) + take(y) * 2 + take(Which{3}) * 3);
+    return r * 31 + trace;
+}

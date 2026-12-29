@@ -146,15 +146,11 @@ L0:
 
 $"??0?$Tup@P6AHHH@Z@@QEAA@P6AHHH@Z@Z" = comdat any
 
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"??__E?$Instance@US@@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@3U?$Table@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@B@@YAXXZ"()
-  ret void
-}
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?$Instance@US@@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@3U?$Table@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@B@@YAXXZ", ptr @"??$Instance@US@@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@3U?$Table@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@B" }]
 
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
+@llvm.used = appending global [1 x ptr] [ptr @"??$Instance@US@@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@3U?$Table@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@B"], section "llvm.metadata"
 
-define internal void @"??__E?$Instance@US@@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@3U?$Table@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@B@@YAXXZ"() {
+define linkonce_odr dso_local void @"??__E?$Instance@US@@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@3U?$Table@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@B@@YAXXZ"() comdat {
 L0:
   call void @llvm.memset.p0.i64(ptr align 8 @"??$Instance@US@@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@3U?$Table@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@B", i8 0, i64 32, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 @"??$Instance@US@@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@3U?$Table@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@B", i8 0, i64 8, i1 false)
@@ -168,7 +164,11 @@ L0:
   ret void
 }
 
-@"??$Instance@US@@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@3U?$Table@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@B" = internal global [32 x i8] zeroinitializer, align 8
+$"??__E?$Instance@US@@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@3U?$Table@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@B@@YAXXZ" = comdat any
+
+$"??$Instance@US@@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@3U?$Table@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@B" = comdat any
+
+@"??$Instance@US@@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@3U?$Table@$MP6AHH@Z1??$FA@US@@@@YAHH@Z$MP6AHHH@Z1??$FC@US@@@@YAHHH@Z@@B" = linkonce_odr dso_local global [32 x i8] zeroinitializer, comdat, align 8
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

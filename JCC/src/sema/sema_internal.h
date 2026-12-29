@@ -100,6 +100,8 @@ bool same_explicit_specialization(Sema* s, u32 a, u32 b);
 QualType read_type_id(Sema* s, u32 first, u32 end, Env env);
 // The function type a captureless lambda's closure type converts to a pointer to; 0 if not known.
 QualType closure_function_type(Sema* s, QualType closure);  // (never noexcept: lambda_noexcept says that)
+QualType closure_pointed_function(Sema* s, QualType closure);  // the same, noexcept where the lambda says "noexcept"
+int closure_noexcept(Sema* s, QualType closure);  // the same of a closure's type, a condition worked out where it depends on no "auto" parameter
 int lambda_noexcept(Sema* s, u32 lambda);  // whether it is declared noexcept: 1, 0, or -1 for a condition
 QualType std_list_element(Sema* s, QualType type);
 bool is_character(const Type& c);
@@ -573,6 +575,7 @@ constexpr u8 kNeverConstant = 1;
 constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
+bool value_refused(Sema* s, u32 node, Env env, QualType want, u32 depth);  // whether an expression a template asks the value of certainly has none
 u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0, bool* had = nullptr);  // *had: it gave a value
 u8 never_constant_object(Sema* s, u32 node, QualType type, Env env);  // the same of the object of a class that `node` makes
 // The same of the initializer of a constexpr number or (`pointer`) pointer that never_constant_node has no answer to: also one that is out
@@ -643,6 +646,8 @@ bool declared_may_throw(Sema* s, u32 fn);
 bool function_never_throws(Sema* s, u32 fn, u32 inst);
 bool allocation_is_global(const Sema* s, u32 node);
 bool declared_nothrow_spec(Sema* s, u32 fn);
+bool nothrow_before(Sema* s, u32 decl, u32 inst, QualType type);  // whether a declaration before `decl`, of its scope and type, says so
+bool noexcept_narrows(Sema* s, QualType from, QualType to);
 // The concept that `decl` names: itself, or the concept a using-declaration brings in. 0 when
 // it names no concept.
 u32 named_concept(const Parser* p, u32 decl);
@@ -694,6 +699,9 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
 // namespace's, "I::Free" of overloaded Frees: *out a Dependent with kArgOverloads. False if not.
 // (`one_read`: the argument was read as one function already, which only those of other types beside it change.)
 bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out);
+bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why,
+                  u32 given_node = 0);                           // a template argument, of the tokens or the expression `given_node`
+bool default_as_written(Sema* s, u32 node, Env env, TArg* out);  // a template parameter's default that stands for a variable, a function or a member
 // Of the functions a kArgOverloads argument names, the one of function type `target` (with `member` of the member functions that are not static), as a Value
 // with kArgFunction. False if there is none of that type (*out a Dependent then) or if that is not
 // told (*out unchanged).
@@ -1018,7 +1026,7 @@ struct PackUse {
     u32 found;
     u32 count;     // the elements
     u32 param;     // the function parameter pack named, or 0
-    bool lambda;   // a lambda is written in the pattern
+    bool lambda;   // a lambda is written in the pattern, or the parameter pack is named in a template's arguments
 };
 UC_ASSERT_PLAIN_DATA(PackUse);
 // False if the node is not such an argument, or its packs have no arguments here.
@@ -1034,6 +1042,12 @@ bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth);
 // body is for that call, its result and its parameters. For a lambda with "auto" parameters
 // each call with other types is another function. 0 if that is not known.
 QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32 argc);
+// The number or pointer that a lambda is as an operand of a built-in operator, beside `other`: the pointer to its function, or a bool
+// for "!", "&&" and "||" (`to_bool`). 1 and `out`, 0 where it is none, -1 if that is not told.
+int closure_as_operand(Typer* t, const Expr& lambda, bool to_bool, const Expr& other, Expr* out);
+// Whether the generic lambda of `closure`, which captures nothing, converts to a pointer to `function`: whether its call for those
+// parameters returns what the function does. 1, 0, or -1 if that is not told.
+int generic_lambda_gives(Sema* s, QualType closure, QualType function);
 // The type argument `arg`, "&C::f" of several functions, has given to parameter `index` of the
 // lambda of `closure` declared with "auto" inside, "auto* (C::*Make)(int)": the pointer to the one
 // of that form. 0 if not one.
@@ -1415,6 +1429,8 @@ struct BindingOf {
 UC_ASSERT_PLAIN_DATA(BindingOf);
 // False if the binding is not one that is followed.
 bool binding_of(Typer* t, u32 binding, BindingOf* out);
+// The address of what "get<i>" gives a reference to for the name `b` of a structured binding of static storage, where that is a constant.
+bool constant_binding_address(Sema* s, const BindingOf& b, Env env, Arena* keep, ConstString* out);
 // The same without a body being generated: `node` is an expression where the structured binding is, evaluated in `env`.
 bool unevaluated_binding(Sema* s, u32 binding, u32 node, Env env, BindingOf* out);
 // The class template std::`name`; 0 if there is none.
@@ -1819,6 +1835,7 @@ Str literal_suffix(Sema* s, u32 tok);
 // The suffix of a literal operator named "operator\"\"_x" or "operator\"\" _x", whose "operator" is at `tok`, on the
 // scratch arena; empty for another name.
 Str named_suffix(Sema* s, u32 tok);
+bool has_literal_suffix(Sema* s, u32 decl, Str suffix);
 // Whether type `t`, written with a template's parameters, names one where an argument's type
 // would be matched against it to deduce the parameter: "T", "const T*", "TFoo<T>". Not in
 // "TIdentity<T>::Type", where the parameter is only used.
@@ -2009,6 +2026,8 @@ bool conversion_templates_tied(Sema* s, const Expr& object, QualType to);
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct);
 // Whether the lambda's closure of type `closure` is certainly no base of class `cls`.
 bool closure_is_no_base(Sema* s, const Type& cls, QualType closure);
+// Whether it is one: 1, 0, or -1 if that is not known.
+int closure_is_base(Sema* s, const Type& cls, QualType closure);
 // How many explicit conversion functions of the class of `object` give a reference that a reference `to` binds to directly.
 u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
 // The same of "delete object", which takes whichever pointer the class converts to: it converts to more than one, [conv]/5.
@@ -2051,7 +2070,8 @@ u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_cons
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member
 // in `parent`, with its arguments deduced from the class `to` that is wanted. 1 with the
 // instance, 0 if it does not convert to that, -1 if that is not decided. (Or from a reference to it, with its qualifiers.)
-int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out);
+int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out, QualType object = 0);
+u32 conversion_for_object(Sema* s, u32 fn, u32 inst, QualType object);
 // Of the function templates named as function template `found` is (in instance `found_inst`),
 // the one instance whose function is of type `wanted`, the address given to a pointer to it.
 // (With `written`: "&f<short>", the arguments written, which functions that are no templates do not take.)

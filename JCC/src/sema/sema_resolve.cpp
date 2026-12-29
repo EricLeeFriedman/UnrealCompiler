@@ -251,7 +251,17 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_
             // A class defined in the specifiers: its own attributes are its own.
             const u32* after = s->p->closers.find(t);
             if (after != nullptr && *after > t && *after <= end) {
-                t = *after;
+                bool body = false;
+                for (u32 i = t + 1; i < *after && !body; ++i) body = tok_is(s, i, Tok::LBrace);
+                if (body) {
+                    t = *after;
+                    continue;
+                }
+                // (One only named, "typedef struct S __declspec(align(16)) T;": what stands after the name is the declaration's.
+                // What stands before it says nothing, as clang ignores it.)
+                ++t;
+                while (t + 1 < end && (kw_at(s, t) == Kw::declspec || kw_at(s, t) == Kw::attribute) && tok_is(s, t + 1, Tok::LParen)) t = skip_group(s, t + 1, end);
+                ++t;
                 continue;
             }
         }
@@ -910,6 +920,31 @@ bool is_type_like(DeclKind kind) {
     }
 }
 
+// Whether "typename T::x", where `decl` of instance `inst` is what the class declares of the name x, certainly names no type: `member`
+// is what it was read as, `scoped` that a "::" follows, before which only what can stand there counts, and `args` that arguments do.
+static bool typename_names_none(Sema* s, const Named& member, u32 decl, u32 inst, u32 after, bool args) {
+    const Parser* p = s->p;
+    const bool scoped = tok_is(s, after, Tok::ColonColon);
+    if (member.kind == NamedKind::Template && !args) {
+        // (A template without its arguments. One whose arguments an initializer tells, "typename T::x{a}", stays.)
+        return !tok_is(s, after, Tok::LParen) && !tok_is(s, after, Tok::LBrace) && !tok_is(s, after, Tok::Identifier);
+    }
+    if (member.kind == NamedKind::Type && args && !is_unresolved(s, member.type)) return true;  // ("typename T::template x<int>" of a type)
+    u32 found = 0;
+    u32 found_inst = 0;
+    if (p->decls.data[decl].kind == DeclKind::UsingDecl && used_base_member(s, decl, inst, &found, &found_inst) == Found::Yes) decl = found;
+    bool other = false;
+    for (u32 x = decl, steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != p->decls.data[decl].scope) continue;
+        const bool value = d.kind == DeclKind::Field || d.kind == DeclKind::Var || d.kind == DeclKind::Function ||
+                           d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::VarTemplate || d.kind == DeclKind::Enumerator;
+        if (value && !scoped) return true;
+        other = other || !value;
+    }
+    return !other;
+}
+
 Named read_name(Reader* r, bool* single_param);
 Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args);
 
@@ -1456,6 +1491,10 @@ Named read_name(Reader* r, bool* single_param) {
                             case Found::Yes:
                                 member = resolve_decl(s, found, found_inst, name_tok, less != 0);
                                 if (member.late) member = named_none(s, Why::Template, first);
+                                // ("typename T::x" of an x that is a data member, a function or a template.)
+                                else if ((kw_at(s, first - 1) == Kw::typename_ || (tok_is(s, t, Tok::ColonColon) && r->env.inst != 0)) &&
+                                         typename_names_none(s, member, found, found_inst, t, less != 0))
+                                    member = named_none(s, Why::Substitution, first);
                                 // (A type that is not accessible where it is named: no such member for the name written, as in
                                 // "typename Traits::comparison_category" tried by a template that is not the class's own.)
                                 else if (member_type_hidden(s, r->env.of, found, Entity{cls, cls_inst})) member = named_none(s, Why::Substitution, first);
@@ -3015,6 +3054,22 @@ bool enum_type_written(const Sema* s, u32 decl) {
 // Whether the enumeration `decl` has a type of its own and not by its values. (Microsoft's int, outside templates, is one.)
 bool enum_type_is_fixed(Sema* s, u32 decl, u32 inst) { return !in_instance_of_template(s, decl, inst) || enum_type_written(s, decl); }
 
+// Whether function `decl` of type `type` was declared before, in its scope, with an attribute that says it does not throw: "__declspec(nothrow) void
+// f(); void f() {}".
+bool nothrow_before(Sema* s, u32 decl, u32 inst, QualType type) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclTemplated | kDeclSpecialization))) return false;
+    u32 steps = 0;
+    for (u32 x = d.prev_named; x != 0 && steps < 32; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (o.kind != DeclKind::Function || o.scope != d.scope || (o.flags & (kDeclTemplated | kDeclSpecialization)) || !declared_nothrow_spec(s, x)) continue;
+        const QualType other = decl_type(s, x, inst);
+        if (other != 0 && !is_unresolved(s, other) && type_without_noexcept(s, other) == type_without_noexcept(s, type)) return true;
+    }
+    return false;
+}
+
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
     if (inst == 0 || decl == 0 || decl >= s->p->decls.count) return read_decl_type_in(s, decl, inst, as_written);
     if (!instance_begin(s, decl)) return type_unresolved(s, Why::Cycle, s->p->decls.data[decl].tok);
@@ -3358,6 +3413,14 @@ static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) 
                         bytes = sema_size_align(s, result, &element, &element_align, &why) ? static_cast<u32>(element * size) : 0;
                     }
                     result = bytes != 0 ? type_vector(s, result, bytes) : type_unresolved(s, Why::Syntax, d.tok);
+                }
+            }
+            if (d.kind == DeclKind::Function && !p->lang_c && result != 0 && !is_unresolved(s, result)) {
+                // ("__declspec(nothrow) void f();": of the type "noexcept" gives it, [except.spec] as clang has it.)
+                const Type made = canonical_type(s, result);
+                if (made.kind == TypeKind::Function && !(made.flags & (kTypeNoexcept | kTypeNoexceptParam)) &&
+                    (declared_nothrow_spec(s, decl) || nothrow_before(s, decl, inst, result))) {
+                    result = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeNoexcept));
                 }
             }
             if (d.kind == DeclKind::Function && result != 0 && !is_unresolved(s, result) && canonical_type(s, result).kind == TypeKind::Function) {

@@ -1,0 +1,81 @@
+// What "requires" and "noexcept" say of casts and of braces around one value: references a C cast reads the operand as, bit-fields,
+// functions, pointers to members, and references bound to what a list makes.
+struct S {};
+struct B {};
+struct D : B {};
+struct Bits { int x : 3; unsigned y : 4; };
+struct Number { Number(int) {} operator int() const { return 1; } };
+struct Two { operator const char*() const { return nullptr; } operator long() const noexcept { return 1; } };
+struct Pair { int a; double b; };
+struct Outer { Pair p; int c; };
+enum class E : int { zero };
+void f();
+
+template <class T, class U>
+constexpr int cast_c = [] { if constexpr (requires(U u) { (T)static_cast<U>(u); }) return 1 + noexcept((T) static_cast<U>(*(__remove_reference_t(U)*)nullptr)); else return 0; }();
+template <class T, class U>
+constexpr int cast_static = [] { if constexpr (requires(U u) { static_cast<T>(static_cast<U>(u)); }) return 1 + noexcept(static_cast<T>(static_cast<U>(*(__remove_reference_t(U)*)nullptr))); else return 0; }();
+template <class T, class U>
+constexpr int cast_reinterpret = requires(U u) { reinterpret_cast<T>(static_cast<U>(u)); };
+template <class T, class U>
+constexpr int cast_const = requires(U u) { const_cast<T>(static_cast<U>(u)); };
+template <class T, class U>
+constexpr int braces = [] { if constexpr (requires(U u) { T{static_cast<U>(u)}; }) return 1 + noexcept(T{static_cast<U>(*(__remove_reference_t(U)*)nullptr)}); else return 0; }();
+
+template <class T, class U>
+constexpr int all = cast_c<T, U> * 10000 + cast_static<T, U> * 1000 + cast_reinterpret<T, U> * 100 + cast_const<T, U> * 10 + braces<T, U>;
+
+template <class T>
+constexpr int fields = requires(Bits b) { (T)b.x; } + 2 * requires(Bits b) { reinterpret_cast<T>(b.x); } + 4 * requires(Bits b) { const_cast<T>(b.x); };
+
+using Member = int S::*;
+using MemberFn = int (S::*)();
+using Fn = void (*)();
+template <class P, class M>
+constexpr int zeros_as = requires { const_cast<P>(0); } + 2 * requires { reinterpret_cast<P>(0); } + 4 * requires { dynamic_cast<M>(M()); };
+constexpr int zeros = zeros_as<int*, Member>;
+constexpr int lists[] = {
+    all<const int&, int&>, all<const int&, char&>, all<const int&, double&>, all<int&&, unsigned&>, all<int&, double&>, all<const S&, int&>,
+    all<S&&, Number&>, all<const Number&, int&>, all<const Number&, S&>, all<int&, Number&>, all<const int&, Number&>, all<int, Two&>, all<const int&, Two&>,
+    all<const B&, D&>, all<D&&, B&>, all<B&, D&>, all<const E&, int&>, all<const E&, E&>, all<int* const&, int*&>, all<const int* const&, int*&>, all<int* const&, Two&>,
+    all<const int* const&, int (&)[2]>, all<int* const&, const int*>, all<Member, int*>, all<MemberFn, Member>, all<bool, Member>, all<decltype(nullptr), Member>,
+    all<Fn&, S&>, all<void (&)(), int&>, all<void (&)(), const int&>, all<const int (&)[2], int&>};
+constexpr int of_fields[] = {fields<int>, fields<int&>, fields<const int&>, fields<int&&>, fields<const long&>, fields<S&>, fields<const S&>, fields<S*>};
+template <class M, class F, class C, class N>
+constexpr int function_as = requires { static_cast<M>(f); } + 2 * requires { const_cast<F>(f); } + 4 * requires { (void (&)())f; } +
+                            8 * requires { (const C&)f; } + 16 * requires { static_cast<const C&>(f); } + 32 * requires { reinterpret_cast<C>(f); } +
+                            64 * requires { static_cast<N>(f); };
+constexpr int of_function = function_as<Member, Fn, B, decltype(nullptr)>;
+
+// By the best of a class's conversion functions, which may throw or not.
+template <class T, class U>
+constexpr int quietly = __is_nothrow_constructible(T, U) + 2 * __is_nothrow_convertible(T, U) + 4 * __is_constructible(T, U);
+constexpr int by_the_best[] = {quietly<int, Two&>, quietly<long, Two>, quietly<bool, const Two&>, quietly<const int&, Two&>, quietly<const char*, Two>, quietly<const void*, Two&>};
+
+void takes(void (*)()) {}
+void takes_any(const void*) {}
+int which(int (*)(int)) { return 1; }
+int which(void (*)()) { return 2; }
+struct Holds { void (*p)(); int i; };
+int holds(Holds h) { return h.i; }
+struct Made { Made(void (*)()) {} };
+int makes(Made) { return 3; }
+int outer(Outer o) { return o.p.a; }
+template <class T>
+int asks_outer(T c) { return requires { outer({c}); } + 2 * requires { outer({c, c, c}); }; }
+
+// A lambda in braces for a pointer to a function, and an object whose conversion makes the first member of a member.
+int run() {
+    unsigned sum = 0;
+    for (int v : lists) sum = sum * 31 + v;
+    for (int v : of_fields) sum = sum * 31 + v;
+    for (int v : by_the_best) sum = sum * 31 + v;
+    auto l = [] {};
+    takes({[] {}});
+    takes({l});
+    takes_any({l});
+    sum = sum * 31 + which({[](int x) { return x; }}) * 4 + which({l});
+    sum = sum * 31 + holds({l, 2}) * 8 + makes({l});
+    sum = sum * 31 + outer({Number(1)}) * 4 + asks_outer(Number(1));
+    return static_cast<int>((sum * 31 + zeros * 128 + of_function) & 0x7fffffff);
+}

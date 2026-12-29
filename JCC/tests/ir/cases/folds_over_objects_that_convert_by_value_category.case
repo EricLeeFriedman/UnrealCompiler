@@ -1,0 +1,31 @@
+// The operands of a fold are lvalues or rvalues as the pattern has them, so another conversion function may be called.
+struct Two {
+    int v;
+    operator int() const& { return v; }
+    operator int() && { return v + 100; }
+};
+
+template <class... T>
+int named(T... n) {
+    return (0 + ... + n);
+}
+template <class... T>
+int moved(T... n) {
+    return (0 + ... + static_cast<T&&>(n));
+}
+template <class... T>
+int made(T... n) {
+    return (T(n) + ... + 0);
+}
+template <class... T>
+int compared(T... n) {
+    return (n < ... < 50) * 2 + (static_cast<T&&>(n) < ... < 50);
+}
+
+extern "C" int printf(const char*, ...);
+
+int run() {
+    printf("%d %d %d\n", named(Two{1}, Two{2}), moved(Two{1}, Two{2}), made(Two{1}, Two{2}));
+    printf("%d\n", compared(Two{70}));
+    return 0;
+}

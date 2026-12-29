@@ -32,25 +32,9 @@ L0:
 
 @"?ex@@3PAHA" = dso_local global [2 x i32] [i32 3, i32 4], align 4
 
-define internal void @"global.init.1"() {
-L0:
-  %t0 = sext i32 0 to i64
-  %t1 = mul i64 %t0, 12
-  %t2 = getelementptr inbounds i8, ptr @"?table@@3PAUE@@A", i64 %t1
-  store ptr %t2, ptr @"?rv@@3$$QEAHEA", align 8
-  ret void
-}
+@"?rv@@3$$QEAHEA" = dso_local constant ptr @"?table@@3PAUE@@A", align 8
 
-@"?rv@@3$$QEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
-
-define internal void @"global.init.2"() {
-L0:
-  %t0 = load ptr, ptr @"?rv@@3$$QEAHEA", align 8
-  store ptr %t0, ptr @"?prv@@3PEAHEA", align 8
-  ret void
-}
-
-@"?prv@@3PEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?prv@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr @"?table@@3PAUE@@A" }>, align 8
 
 @"?str@@3AEAY03$$CBDEA" = dso_local constant ptr @.str.0, align 8
 
@@ -62,7 +46,7 @@ L0:
 
 @"?cond@@3AEAHEA" = dso_local constant ptr @"?table@@3PAUE@@A", align 8
 
-define internal void @"global.init.3"() {
+define internal void @"global.init.1"() {
 L0:
   %t0 = sext i32 0 to i64
   %t1 = mul i64 %t0, 12
@@ -80,7 +64,7 @@ L0:
 
 @"?pt@@3PEAHEA" = dso_local global <{ ptr }> <{ ptr getelementptr (i8, ptr @"?table@@3PAUE@@A", i64 12) }>, align 8
 
-define internal void @"global.init.4"() {
+define internal void @"global.init.2"() {
 L0:
   %t0 = load ptr, ptr @"?pt@@3PEAHEA", align 8
   store ptr %t0, ptr @"?dp@@3AEAHEA", align 8
@@ -89,7 +73,7 @@ L0:
 
 @"?dp@@3AEAHEA" = dso_local global [8 x i8] zeroinitializer, align 8
 
-define internal void @"global.init.5"() {
+define internal void @"global.init.3"() {
 L0:
   %t0 = load ptr, ptr @"?pt@@3PEAHEA", align 8
   %t1 = sext i32 1 to i64
@@ -259,8 +243,6 @@ L0:
   call void @"global.init.1"()
   call void @"global.init.2"()
   call void @"global.init.3"()
-  call void @"global.init.4"()
-  call void @"global.init.5"()
   ret void
 }
 

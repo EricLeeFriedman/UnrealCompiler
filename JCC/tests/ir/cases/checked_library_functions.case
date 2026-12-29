@@ -1,0 +1,11 @@
+// The checked C library builtins, "__builtin___memcpy_chk" and the like, call the library; one with a
+// constant count that fits is an ordinary copy.
+extern "C" int strcmp(const char*, const char*);
+int run() {
+    char b[16];
+    __builtin___memcpy_chk(b, "abcdef", 7, __builtin_object_size(b, 0));
+    char* e = static_cast<char*>(__builtin___mempcpy_chk(b, "xy", 2, __builtin_object_size(b, 0)));
+    char* s = __builtin___stpcpy_chk(e, "zw", __builtin_object_size(b, 0));
+    int n = __builtin___snprintf_chk(s, 8, 0, __builtin_object_size(b, 0), "%d%d", 1, 2);
+    return static_cast<int>(s - b) * 10 + n + (strcmp(b, "xyzw12") == 0) * 100;
+}

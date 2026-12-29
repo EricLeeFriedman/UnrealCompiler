@@ -1,0 +1,88 @@
+// What a lambda copies because its body names it is copied in the order the body comes to it, and "(pattern op ...)" comes to the last
+// element of its packs first. And a lambda that a lambda returns, both of which capture a pack.
+unsigned hash = 17;
+void note(int x) { hash = (hash ^ (unsigned)x) * 16777619u; }
+struct S {
+    int v;
+    S(int x) : v(x) {}
+    S(const S& o) : v(o.v) { note(v + 100); }
+    ~S() { note(v + 200); }
+};
+void use(const S& s) { note(s.v); }
+template <class... T>
+void right(T... a) {
+    auto m = [=] { (use(a), ...); };
+    m();
+}
+template <class... T>
+void left(T... a) {
+    auto m = [=](auto) { (..., use(a)); };
+    m(1);
+}
+template <class... T>
+void with_first(T... a) {
+    S k(9);
+    auto m = [=] { (use(a), ..., use(k)); };
+    m();
+}
+template <class... T>
+void two_names(T... a) {
+    S k(9);
+    auto m = [=] { ((use(k), use(a)), ...); };
+    m();
+}
+template <class... T>
+struct Two {
+    template <class... U>
+    static void go(T... t, U... u) {
+        auto m = [=] { ((use(t), use(u)), ...); };
+        m();
+        auto n = [=] { ((use(u), ...), (..., use(t))); };
+        n();
+    }
+};
+template <class... T>
+void inside(T... a) {
+    auto l = [... b = a] {
+        auto m = [=] { (use(b), ...); };
+        m();
+    };
+    l();
+    auto each = [=] { (([a] { use(a); }()), ...); };
+    each();
+}
+template <class... T>
+void returned(T... a) {
+    auto m = [=] { return [=] { (use(a), ...); }; };
+    m()();
+    auto n = [a...] { return [a...](int x) { return x + (a.v + ...); }; };
+    note(n()(3));
+    auto r = [&] { return [&] { return (a.v * ... * 2); }; };
+    note(r()());
+}
+template <class... T>
+auto twice(T... a) {
+    return [=] { return [=] { return (a + ...); }; };
+}
+// (Returned by address: neither closure can be assigned to, though they hold nothing.)
+inline auto names_nothing(int) {
+    return [=] { return 4; };
+}
+template <class... T>
+auto of_none(T... a) {
+    return [=](int x) { return x + (a + ... + 0); };
+}
+
+int run() {
+    S x(1), y(2), z(3);
+    right(x, y, z);
+    left(x, y, z);
+    with_first(x, y, z);
+    two_names(x, y);
+    Two<S, S>::go(x, y, z, x);
+    inside(x, y, z);
+    returned(x, y, z);
+    note(twice(1, 2, 3)()());
+    note(names_nothing(1)() + of_none()(5));
+    return (int)(hash & 0x7fffffff);
+}

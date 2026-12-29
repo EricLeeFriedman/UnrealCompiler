@@ -1,0 +1,25 @@
+// Functions whose results are moved, overridden on two ways to one virtual base: the table of the whole class has the entries of the way clang takes.
+struct A { int a = 1; virtual A* self() { return this; } virtual int f() { return a; } virtual ~A() {} };
+struct B : virtual A { int b = 2; };
+struct C : virtual A { int c = 3; C* self() override { return this; } int f() override { return c; } };
+struct D : virtual B, virtual C { int d = 4; D* self() override { return this; } int f() override { return d + b; } };
+struct E : D { int e = 5; E* self() override { return this; } virtual int g() { return e; } };
+struct F : virtual E { int f0 = 6; F* self() override { return this; } int f() override { return f0 * a; } };
+struct G : F { int g0 = 7; };
+struct L : virtual C, virtual B { int l = 8; L* self() override { return this; } };
+struct M : L { int m = 9; M* self() override { return this; } int f() override { return m; } };
+struct N : virtual A { int n = 1; };
+struct O : B, N, C { int o = 2; };
+struct P : O { int p = 3; P* self() override { return this; } int f() override { return p; } };
+int by_base(A& x) { return x.self()->f() * 10 + x.a; }
+int run() {
+    E e;
+    F f;
+    G g;
+    M m;
+    P p;
+    L l;
+    int r = by_base(e) + by_base(f) * 2 + by_base(g) * 3 + by_base(m) * 5 + by_base(p) * 7 + by_base(l) * 11;
+    r = r * 3 + e.self()->e + f.self()->f0 + g.self()->f0 + m.self()->m + p.self()->p + l.self()->l;
+    return r * 3 + static_cast<A*>(&p)->self()->a;
+}

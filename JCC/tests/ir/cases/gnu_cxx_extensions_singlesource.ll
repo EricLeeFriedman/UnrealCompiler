@@ -24,7 +24,6 @@ L0:
 define dso_local void @"?pick@@YA?AUA@@H@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [4 x i8], align 4
   %v29 = alloca i32, align 4
   store i32 %a0, ptr %v29, align 4
   %t0 = load i32, ptr %v29, align 4
@@ -37,10 +36,8 @@ L2:
   %t3 = call ptr @"??0A@@QEAA@H@Z"(ptr %m0, i32 0)
   br label %L3
 L3:
-  %t4 = call ptr @"??0A@@QEAA@AEBU0@@Z"(ptr %m1, ptr %m0)
+  %t4 = call ptr @"??0A@@QEAA@AEBU0@@Z"(ptr %ret, ptr %m0)
   call void @"??1A@@QEAA@XZ"(ptr %m0)
-  %t5 = call ptr @"??0A@@QEAA@AEBU0@@Z"(ptr %ret, ptr %m1)
-  call void @"??1A@@QEAA@XZ"(ptr %m1)
   ret void
 }
 

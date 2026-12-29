@@ -1,0 +1,136 @@
+// A reference bound to an object that a conversion function which returns a reference converts: it names what the function returns, in a
+// constant too, and is no copy of it.
+template <int V>
+struct N {
+    enum { value = V };
+};
+struct Read {
+    int v;
+    constexpr operator const int&() const { return v; }
+    friend constexpr int operator+(const int& x, Read& r) {
+        r.v = 6;
+        return x;
+    }
+};
+struct Write {
+    int v;
+    constexpr operator int&() { return v; }
+};
+struct Move {
+    int v;
+    constexpr operator int&&() { return static_cast<int&&>(v); }
+};
+struct Pointer {
+    int* p;
+    constexpr operator int*&() { return p; }
+};
+struct Fixed {
+    static constexpr int k = 5;
+    constexpr operator const int&() const { return k; }
+};
+struct Derived : Write {
+    int z;
+};
+struct Holds {
+    const int& r;
+    constexpr Holds(const int& x) : r(x) {}
+};
+constexpr int increment(int& x) { return ++x; }
+constexpr int changes(const int& x, Write& w) {
+    w.v = 5;
+    return x;
+}
+constexpr int two(int& a, int& b) {
+    a = 1;
+    b = 2;
+    return a * 10 + b;
+}
+constexpr int points(int*& p, int* q) {
+    p = q;
+    return *p;
+}
+constexpr int read(const int& x) { return x; }
+
+constexpr int constant() {
+    Read a{3};
+    const int& r = a;
+    a.v = 8;
+    return r;
+}
+constexpr int lvalue() {
+    Write a{3};
+    int& r = a;
+    r = 9;
+    const int& c = a;
+    a.v += 2;
+    return c;
+}
+constexpr int rvalue() {
+    Move a{3};
+    int&& r = a;
+    a.v = 8;
+    return r;
+}
+constexpr int base() {
+    Derived a{{3}, 4};
+    int& r = a;
+    r += 4;
+    return a.v * 10 + a.z;
+}
+constexpr int parameters() {
+    Write a{3}, b{4};
+    const int first = increment(a) * 10 + a.v;
+    const int second = changes(b, b);
+    return first * 100 + second * 10 + two(a, a) % 10;
+}
+constexpr int pointer() {
+    int x = 1, y = 2;
+    Pointer p{&x};
+    const int k = points(p, &y);
+    y = 7;
+    return k * 10 + *p.p;
+}
+constexpr int member() {
+    Read a{3};
+    Holds h(a);
+    a.v = 6;
+    return h.r;
+}
+constexpr int lambda() {
+    Read a{3};
+    auto l = [&](const int& x) {
+        a.v = 6;
+        return x;
+    };
+    return l(a);
+}
+constexpr int elements() {
+    Write a[2] = {{1}, {2}};
+    int sum = 0;
+    for (Write& w : a) {
+        int& r = w;
+        r *= 3;
+        sum = sum * 10 + w.v;
+    }
+    return sum;
+}
+constexpr int fixed() {
+    Fixed f;
+    const int& r = f;
+    return r * 10 + read(f);
+}
+
+int run() {
+    unsigned sum = 0;
+    sum = sum * 31 + N<constant()>::value;
+    sum = sum * 31 + N<lvalue()>::value;
+    sum = sum * 31 + N<rvalue()>::value;
+    sum = sum * 31 + N<base()>::value;
+    sum = sum * 31 + N<parameters()>::value;
+    sum = sum * 31 + N<pointer()>::value;
+    sum = sum * 31 + N<member()>::value;
+    sum = sum * 31 + N<lambda()>::value;
+    sum = sum * 31 + N<elements()>::value;
+    sum = sum * 31 + N<fixed()>::value;
+    return static_cast<int>(sum & 0x7fffffff);
+}

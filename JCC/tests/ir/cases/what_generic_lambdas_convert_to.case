@@ -1,0 +1,22 @@
+// A generic lambda converts to a pointer to a function: what a trait and requires say of it. "auto&&" does not take a function's "int&" there.
+auto by_reference = [](auto& x) { return x + 1; };
+auto forwarding = [](auto&&) { return 2; };
+auto constant = [](const auto& x) -> const int& { return x; };
+auto second = [](int, auto x) { return x; };
+template <class From, class To>
+constexpr bool converts = __is_convertible_to(From, To);
+int plain(int) { return 1; }
+template <class T>
+constexpr bool const_casts = requires(T& x) { const_cast<T&>(x); };
+int run() {
+    int bits = 0;
+    const bool said[] = {
+        converts<decltype(by_reference), int (*)(int&)>,          !converts<decltype(by_reference), int (*)(int)>,
+        !converts<decltype(forwarding), int (*)(int&)>,           converts<decltype(forwarding), int (*)(int&&)>,
+        converts<decltype(constant), const int& (*)(const int&)>, !converts<decltype(constant), int (*)(const int&)>,
+        converts<decltype(second), char (*)(int, char)>,          !converts<decltype(second), char (*)(int)>,
+        !const_casts<int(int)>,                                   const_casts<int[2]>,
+    };
+    for (bool one : said) bits = bits * 2 + one;
+    return bits;
+}

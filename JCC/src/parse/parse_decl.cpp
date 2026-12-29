@@ -2196,6 +2196,7 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     } else if (kind == DeclKind::Function && !ds->has_type && name < kNameSpecial && classify(p, d->name_decl) == NameKind::ClassTemplate) {
         guide_for = name;
         name = kNameDeductionGuide;
+        if (ds->is_static && p->tentative == 0) fail(p, "a deduction guide cannot be 'static'");  // (and read on)
         // At the first guide, clang makes the class's implicit guides from its latest
         // declaration that is not a friend, and that declaration's template parameters become
         // theirs: they are listed without the class's name. (clang does the same at the first
@@ -2387,6 +2388,14 @@ bool constructor_follows(Parser* p, u32 open) {
                    (n.kind == NameKind::Unknown && is_ident(cur(p))));
     look_end(p, mark);
     return result;
+}
+
+// Whether "decltype(auto)" is among the specifiers. ("C<decltype(x)> auto" and "alignas(decltype(x)) auto" are no such thing.)
+static bool decltype_written(const Parser* p, const DeclSpec& ds) {
+    for (u32 t = ds.first_tok; t + 2 < ds.end_tok; ++t) {
+        if (kw_of(p->toks.data[t]) == Kw::decltype_ && kw_of(p->toks.data[t + 2]) == Kw::auto_) return true;
+    }
+    return false;
 }
 
 bool at_binding(const Parser* p, const DeclSpec* ds) {
@@ -2600,6 +2609,7 @@ bool parse_namespace(Parser* p) {
         if (is_inline && name_tok == key_tok + 1) fail(p, "a nested namespace definition cannot be inline");
         bump(p);
         is_inline = eat_kw(p, Kw::inline_);
+        if (!at_ident(p) && p->tentative == 0) fail(p, "expected a namespace's name after '::'");  // (and read on)
     }
     bool ok = expect(p, Tok::LBrace, "expected '{' after the namespace's name");
     while (ok && !at(p, Tok::RBrace)) {
@@ -3766,7 +3776,13 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 *range = true;
                 return true;
             }
+            // ("auto [a, b] = x;" stands alone, and its type is written "auto".)
+            if (p->tentative == 0) {
+                if (decltype_written(p, ds)) fail(p, "a structured binding's type is written 'auto'");  // (and read on)
+                if (declarator_tok > 0 && p->toks.data[declarator_tok - 1].kind == Tok::Comma) fail(p, "a structured binding is declared alone");  // (and read on)
+            }
             if (!parse_initializer(p, whole)) return false;
+            if (p->tentative == 0 && at(p, Tok::Comma)) fail(p, "a structured binding is declared alone");  // (and read on)
         } else if (ctx == DeclCtx::Class && at(p, Tok::Colon)) {
             // An unnamed bit-field.
             if ((ds.is_static || ds.is_typedef) && !p->lang_c && p->tentative == 0) fail(p, "only a data member can be a bit-field");  // (and read on)
@@ -3820,6 +3836,14 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             }
             // ("typedef auto T;" gives T nothing to be.)
             if (ds.is_typedef && ds.is_auto && !d.has_trailing_return && !p->lang_c && p->tentative == 0) fail(p, "'auto' cannot be what a typedef names");  // (and read on)
+            if (ds.is_auto && !p->lang_c && p->tentative == 0 && ds.end_tok < p->toks.count) {
+                const bool deduced = decltype_written(p, ds);
+                // ("decltype(auto)* f();", "decltype(auto) f() -> int;".)
+                if (deduced && (p->toks.data[ds.end_tok].kind == Tok::Star || d.has_trailing_return)) fail(p, "nothing is added to 'decltype(auto)'");  // (and read on)
+                for (u32 t = ds.first_tok; d.is_function && !d.has_trailing_return && t < ds.end_tok; ++t) {
+                    if (kw_of(p->toks.data[t]) == Kw::virtual_) fail(p, "a virtual function's return type cannot be deduced");  // (and read on)
+                }
+            }
             // ("operator int() -> int": the type converted to is the whole of it.)
             if (d.has_trailing_return && (d.flags & kNameIsConversion) && !p->lang_c && p->tentative == 0) fail(p, "a conversion function has no trailing return type");  // (and read on)
             // ("if (int f());", not what comes before the condition: "if (int f(); f())".)
@@ -3906,6 +3930,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     if (ctx == DeclCtx::Block) fail(p, "a function cannot be defined inside another function");  // (and read on)
                     // ("void f() : x(0) {}": a constructor has no type written, and only it initializes members.)
                     if (at(p, Tok::Colon) && ds.has_type && !p->lang_c && p->tentative == 0) fail(p, "only a constructor takes member initializers");  // (and read on)
+                    if (decl != 0 && p->decls.data[decl].name == kNameDeductionGuide && p->tentative == 0) fail(p, "a deduction guide has no body");  // (and read on)
                     ok = function_definition(p, &d, decl, ctx);
                     declarator_leave(p, &d);
                     return ok;

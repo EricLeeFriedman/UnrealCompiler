@@ -2058,6 +2058,10 @@ bool parse_lambda(Parser* p) {
                     p->parent = var;
                     p->orphans = nullptr;
                 }
+                // ("[x()]" and "[x{}]" give nothing to deduce the capture's type from.)
+                if (p->tentative == 0 && (at(p, Tok::LParen) || at(p, Tok::LBrace)) && peek(p).kind == (at(p, Tok::LParen) ? Tok::RParen : Tok::RBrace)) {
+                    fail(p, "a lambda's init-capture needs a value");  // (and read on)
+                }
                 if (eat(p, Tok::Equal)) {
                     ok = parse_initializer_clause(p);
                 } else if (at(p, Tok::LBrace)) {

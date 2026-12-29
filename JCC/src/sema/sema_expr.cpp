@@ -41344,8 +41344,8 @@ static void check_using_repeated(Sema* s, u32 decl) {
     if (d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
     // (The plain "using B::a;".)
     const auto plain = [&](u32 tok) {
-        return tok >= 3 && tok_at(s, tok).kind == Tok::Identifier && tok_is(s, tok - 1, Tok::ColonColon) && tok_at(s, tok - 2).kind == Tok::Identifier && kw_at(s, tok - 3) == Kw::using_ &&
-               (tok_is(s, tok + 1, Tok::Semi));
+        return tok >= 3 && tok_at(s, tok).kind == Tok::Identifier && tok_is(s, tok - 1, Tok::ColonColon) && tok_at(s, tok - 2).kind == Tok::Identifier && (kw_at(s, tok - 3) == Kw::using_ || tok_is(s, tok - 3, Tok::Comma)) &&
+               (tok_is(s, tok + 1, Tok::Semi) || tok_is(s, tok + 1, Tok::Comma));
     };
     if (!plain(d.tok)) return;
     const u32 owner = p->scopes.data[d.scope].owner;

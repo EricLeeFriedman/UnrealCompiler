@@ -3868,7 +3868,7 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
                 // ("T() = default;" with no noexcept written: as the implicit one would be,
                 // [except.spec]/8.)
                 const DeclSyntax* fx = syntax_or_null(s, r.decl);
-                if (no_throw == 0 && fx != nullptr && (fx->extra & kSyntaxDefaulted) && noexcept_condition(s, r.decl) == 0 && !(facts & kClassReferenceOrConst)) {
+                if (no_throw == 0 && fx != nullptr && (fx->extra & kSyntaxDefaulted) && noexcept_condition(s, r.decl) == 0) {
                     bool written = false;
                     for (u32 t = s->p->decls.data[r.decl].tok; t < fx->decl_end && !written; ++t) written = kw_at(s, t) == Kw::noexcept_;
                     Answer quiet = written ? Answer::No : implicit_default_nothrow(s, element.a, element.d, 0);

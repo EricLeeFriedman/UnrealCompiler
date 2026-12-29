@@ -9495,8 +9495,9 @@ static bool expanded_by_decltype(Sema* s, u32 t, u32 end) {
 }
 
 // `whole`: the pack's own arguments are read, past the element an expansion around this one has
-// it bound to.
-static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count, bool skip_inner, bool whole = false) {
+// it bound to. `values`: of a template's arguments, where a call may be given the function's own parameters, "size_of(ts)...".
+static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 cap, u32* found, u32* count, bool skip_inner, bool whole = false,
+                          bool values = false) {
     const Parser* p = s->p;
     *found = 0;
     *count = 0;
@@ -9521,8 +9522,7 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         bool function_pack = false;
         // (And "sizeof(ts)", whose element's type is all that is read.)
         const bool sized = t >= 2 && kw_at(s, t - 2) == Kw::sizeof_ && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t + 1, Tok::RParen);
-        if (!bound_pack && env.inst != 0 && is_function_template_pack(s, decl) &&
-            (sized || expanded_by_decltype(s, t, end))) {
+        if (!bound_pack && env.inst != 0 && is_function_template_pack(s, decl) && (sized || values || expanded_by_decltype(s, t, end))) {
             u32 at = 0;
             u32 types = 0;
             u32 length = 0;
@@ -9573,7 +9573,7 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
     }
     // ("p<T, list<T...>>...": the inner expansion names only a pack the outer one has bound to
     // an element, and expands the whole of it.)
-    if (*found == 0 && bound_to_element && !whole) return find_packs_in(s, first, end, env, out, cap, found, count, skip_inner, true);
+    if (*found == 0 && bound_to_element && !whole) return find_packs_in(s, first, end, env, out, cap, found, count, skip_inner, true, values);
     return ok && *found != 0;
 }
 
@@ -10142,7 +10142,7 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
         u32 count = 0;
         // (Not the packs an expansion inside opens: "_Meta_push_front<_List1<_Lists...>, _Items>..."
         // expands _Items alone.)
-        if (find_packs_in(s, first, stop, env, packs, 8, &found, &count, true)) {
+        if (find_packs_in(s, first, stop, env, packs, 8, &found, &count, true, false, true)) {
             for (u32 i = 0; i < count; ++i) {
                 pack_begin(s, packs, found, env, i);
                 TArg one = {};

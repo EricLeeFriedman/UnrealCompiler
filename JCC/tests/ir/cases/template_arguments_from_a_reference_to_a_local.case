@@ -1,0 +1,39 @@
+// A constexpr function given a reference to a variable that is no constant, and reads nothing of it: its result is a constant, as a
+// template's argument, the condition of an "if constexpr", a case and an array's bound.
+template <int N> struct Told { static int value() { return N; } };
+template <int N> int twice() { return N * 2; }
+template <class T> constexpr int size_of(T&) { return sizeof(T); }
+template <class T> constexpr int through(const T& t) { return size_of(t); }
+constexpr int five(const int&) { return 5; }
+struct Room { char seats[12]; int used; constexpr int seats_in_all() const { return 12; } };
+constexpr int seats(const Room& r) { return r.seats_in_all(); }
+struct Sizer { template <class T> constexpr int operator()(const T&) const { return sizeof(T); } };
+inline constexpr Sizer sizer{};
+Room hall;
+
+template <class T>
+int generic(T t) {
+    T local = t;
+    if constexpr (through(t) == 1) return Told<size_of(local)>::value() + 100;
+    return Told<size_of(t) + 1>::value();
+}
+int of_parameters(Room r, const char c, double* p) { return Told<seats(r)>::value() + Told<through(c)>::value() * 3 + Told<size_of(p)>::value() * 5; }
+
+int run() {
+    int n = 1;
+    const int fixed = hall.used;
+    Room room{};
+    room.used = n;
+    static Room kept{};
+    auto by_copy = [n] { return n; };
+    auto by_reference = [&] { return n + room.used; };
+    int bound[five(n)];
+    int all = Told<five(n)>::value() + Told<size_of(room)>::value() * 3 + twice<seats(room)>() + Told<five(fixed)>::value() + Told<size_of(kept)>::value();
+    all += Told<size_of(by_copy)>::value() * 7 + Told<through(by_reference)>::value() * 11 + Told<sizer(room.used) + Sizer{}(room)>::value() + Told<seats(hall)>::value();
+    switch (n * 5) {
+        case five(n): all += 1000; break;
+        default: all += 1;
+    }
+    if constexpr (size_of(by_copy) == 4) all += 10000;
+    return all + sizeof(bound) + generic('c') + generic(2.0) * 13 + of_parameters(room, 'c', nullptr) * 17 + by_copy() + by_reference();
+}

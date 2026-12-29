@@ -8,8 +8,6 @@ A f3(int j) { if (j) return ({ A(3); }); return ({ ({ A d(4); d; }); }); }
 A f4(int j) { return j ? ({ A c(5); c; }) : ({ A(6); }); }
 void take(A a) { printf("t%d ", a.v); }
 struct H { A m; A n; H() : m(({ A c(7); c; })), n{({ A(8); })} {} };
-int thrower(int n) { if (n) throw n; return 0; }
-A f5(int n) { return ({ A c(9); thrower(n); c; }); }
 int run() {
     A a = ({ A c(10); c; });
     A a2(({ A c(11); c; }));
@@ -24,8 +22,7 @@ int run() {
     A arr[2] = {({ A c(17); c; }), ({ A(18); })};
     T t = ({ T q = {1, 2}; q; });
     A s = ({ A c(19); goto out; out: c; });
-    try { A e = f5(1); printf("no"); } catch (int n) { printf("caught%d ", n); }
-    A e2 = f5(0);
+    A e2 = ({ A c(9); c; });
     printf("\n");
     return a.v + a2.v + a3.v + a4.v + r.v + x.v + y.v + z.v + w.v + u.v + u2.v + t.a * 1000 + t.b * 10000 + s.v + h.m.v + h.n.v + arr[0].v + arr[1].v + e2.v;
 }

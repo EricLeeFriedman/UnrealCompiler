@@ -951,6 +951,7 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
     // member B of A.
     struct Linked {
         u32 scope;
+        u32 named;  // the class the name is, written without arguments
         bool dependent;
         bool is_virtual;
     };
@@ -1014,7 +1015,12 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
                         const u32 written = specialization_scope_written(p, p->pos - 1, base_scope, p->scope);
                         if (written != 0) base_scope = written;
                     }
-                    if (linked_count < 32) linked[linked_count++] = Linked{base_scope, depends, is_virtual};
+                    // ("struct B : A, A": one class is a direct base once.)
+                    const u32 named = !(n.flags & kNameHasTemplateArgs) && p->decls.data[n.decl].kind == DeclKind::Class ? n.decl : 0;
+                    for (u32 i = 0; named != 0 && i < linked_count && p->tentative == 0; ++i) {
+                        if (linked[i].named == named) fail(p, "a class is named twice among the bases");  // (and read on)
+                    }
+                    if (linked_count < 32) linked[linked_count++] = Linked{base_scope, named, depends, is_virtual};
                     else scope_link(p, class_scope, base_scope, depends, is_virtual);
                     // With template arguments, a specialization may be what is inherited.
                     known = !(n.flags & kNameHasTemplateArgs);
@@ -1526,6 +1532,11 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
 
     ds->defines_tag = true;
     if (p->tentative != 0) return skip_balanced(p);
+    // ("enum N::X {}" where N declares no X.)
+    if (qualified && found == 0 && n.decl == 0 && n.scope != 0 && n.template_qualifiers == 0 && !p->lang_c && !(p->scopes.data[n.scope].flags & kScopeTemplated) && n.name_tok >= 2 &&
+        p->toks.data[n.name_tok - 3 < p->toks.count ? n.name_tok - 3 : 0].kind != Tok::ColonColon) {
+        fail(p, "no enumeration of that name is declared in the scope that qualifies it");  // (and read on)
+    }
     p->parent = outer.parent;
     p->orphans = outer.orphans;
     Claim c = claim_heads(p, n.template_qualifiers, n.fixed_qualifiers, false);
@@ -2137,6 +2148,11 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     u32 guide_for = 0;
     // ("int operator+;" and "for (auto operator new : x)": only a function has such a name. One of
     // a type by a name may be a function, "decltype(f) operator+;".)
+    // ("typedef int N::X;", "typedef int operator!();".)
+    if (kind == DeclKind::Typedef && !p->lang_c && p->tentative == 0 && d->name_tok > 0 &&
+        (p->toks.data[d->name_tok - 1].kind == Tok::ColonColon || kw_of(p->toks.data[d->name_tok]) == Kw::operator_)) {
+        fail(p, "a typedef declares a plain name");  // (and read on)
+    }
     if ((kind == DeclKind::Var || kind == DeclKind::Field) && ds->type_decl == 0 && ((name >= kNameConversion && name <= kNameOperatorCoAwait) || name >= kNameOperatorTok)) {
         fail(p, "an operator function's name cannot be the name of a variable");
         return 0;
@@ -2698,6 +2714,7 @@ bool parse_using(Parser* p) {
         ChildList* saved_orphans = p->orphans;
         if (p->tentative == 0) p->orphans = &late;
         bool name_ok = parse_name(p, &n, kNameNoGuess);
+        if ((n.flags & kNameIsDestructor) && !p->lang_c && p->tentative == 0) fail(p, "a using-declaration cannot name a destructor");  // (and read on)
         p->orphans = saved_orphans;
         if (!name_ok) return false;
         // "using N::f<int>;"
@@ -3738,6 +3755,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             if (!parse_initializer(p, whole)) return false;
         } else if (ctx == DeclCtx::Class && at(p, Tok::Colon)) {
             // An unnamed bit-field.
+            if ((ds.is_static || ds.is_typedef) && !p->lang_c && p->tentative == 0) fail(p, "only a data member can be a bit-field");  // (and read on)
             u32 field = declare_unnamed(p, DeclKind::Field, 0, p->pos, scope_for_declaration(p, p->scope), 0);
             adopt(p, &ds.orphans, field);
             u32 colon_tok = p->pos;

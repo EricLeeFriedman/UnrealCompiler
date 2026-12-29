@@ -955,6 +955,7 @@ bool parse_new(Parser* p) {
             // Placement arguments.
             u32 placement = node_new(p, NodeKind::NewPlacement, p->pos);
             bump(p);
+            if (at(p, Tok::RParen) && p->tentative == 0) fail(p, "expected a type or placement arguments in the parentheses after 'new'");  // (and read on)
             ok = parse_expression_list(p, Tok::RParen);
             if (ok) {
                 node_add(p, placement, p->node);

@@ -1242,6 +1242,7 @@ struct Sema {
                                         // question, and whatever asked was left out for it
     u32 comparison_depth;               // how many defaulted comparisons are being asked about, each by the one before (comparison_deleted)
     u64 eval_stack;                     // where the stack was when the outermost constexpr call being run
+    bool eval_cut;                      // that call's calls went too deep: every further one in it fails at once
                                         //   began (an address), 0 outside one: how deep its calls go
     TArg explicit_own[kMaxExplicitOwn]; // the template arguments written for a call of a lambda with template parameters
     u32 explicit_own_count;             //   of its own, "f.operator()<T>()", while that call is typed: how many (bind_auto_params)

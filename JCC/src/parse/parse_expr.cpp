@@ -1263,8 +1263,10 @@ bool parse_primary(Parser* p) {
             Str suffix = {};
             Tok prefixed = Tok::StringLiteral;  // the kind of the first literal with a prefix
             u32 length = 0;
+            // (Read once: it looks at all the literals, and there may be tens of thousands.)
+            const Tok joined = joined_kind(p);
             while (is_string_literal(tk(p)) || at_kw(p, Kw::func_name)) {
-                if (is_string_literal(tk(p)) && !check_literal(p, prefixed != Tok::StringLiteral ? prefixed : joined_kind(p))) return false;
+                if (is_string_literal(tk(p)) && !check_literal(p, prefixed != Tok::StringLiteral ? prefixed : joined)) return false;
                 length += cur(p).length;
                 if (is_string_literal(tk(p)) && tk(p) != Tok::StringLiteral) {
                     if (prefixed != Tok::StringLiteral && prefixed != tk(p) && p->tentative == 0) fail(p, "adjacent string literals have different prefixes");

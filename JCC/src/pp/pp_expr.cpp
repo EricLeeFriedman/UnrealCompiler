@@ -195,7 +195,7 @@ Value parse_char(Expr* e) {
         fail(e, "empty character constant");
         return value;
     }
-    if (kind == Tok::CharConstant) {
+    if (kind == Tok::CharConstant || (kind == Tok::Utf8CharConstant && pp_before_cxx20(e->pp->options))) {  // (u8'x' is a char before C++20)
         if (count == 1) {
             value.bits = static_cast<u64>(static_cast<i64>(static_cast<i8>(single)));  // char is signed
         } else {

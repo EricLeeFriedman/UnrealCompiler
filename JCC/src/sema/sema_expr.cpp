@@ -1526,7 +1526,7 @@ Expr char_type(Sema* s, u32 tok) {
     const PpToken& t = tok_at(s, tok);
     switch (t.kind) {
         case Tok::WideCharConstant: return prvalue(type_builtin(s, Builtin::WChar));
-        case Tok::Utf8CharConstant: return prvalue(type_builtin(s, Builtin::Char8));
+        case Tok::Utf8CharConstant: return prvalue(type_builtin(s, s->p->before_cxx20 ? Builtin::Char : Builtin::Char8));
         case Tok::Utf16CharConstant: return prvalue(type_builtin(s, Builtin::Char16));
         case Tok::Utf32CharConstant: return prvalue(type_builtin(s, Builtin::Char32));
         default: break;
@@ -1667,7 +1667,7 @@ Expr string_type(Sema* s, const Node& n, u32* suffixed = nullptr) {
         switch (tok.kind) {
             case Tok::StringLiteral: break;
             case Tok::WideStringLiteral: element = Builtin::WChar; break;
-            case Tok::Utf8StringLiteral: element = Builtin::Char8; break;
+            case Tok::Utf8StringLiteral: element = s->p->before_cxx20 ? Builtin::Char : Builtin::Char8; break;
             case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
             case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
             default: return unknown();  // __FUNCTION__ and its kind
@@ -1971,7 +1971,7 @@ static Expr joined_name_type(Typer* t, const Node& n) {
     for (u32 at = n.tok; at < n.extra; ++at) {
         switch (tok_at(s, at).kind) {
             case Tok::WideStringLiteral: element = Builtin::WChar; break;
-            case Tok::Utf8StringLiteral: element = Builtin::Char8; break;
+            case Tok::Utf8StringLiteral: element = s->p->before_cxx20 ? Builtin::Char : Builtin::Char8; break;
             case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
             case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
             default: break;
@@ -4509,6 +4509,20 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
 int expr_valid(Typer* t, u32 node, u32 depth);
 const QualType kClosureRefused = 0xFFFFFFFFu;
 
+// The token after a lambda's template parameter list, whose "<" is `less`; 0 where it is not told. (The parser notes the end of a
+// list of arguments, which this is not: one followed by "requires", "[]<class T> requires C<T> (T x)", or with a default in braces,
+// "<Pt V = Pt{6, 1}>", whose brace is not the body's, is found by its brackets.)
+static u32 lambda_head_end(Sema* s, u32 less) {
+    u32 after = skip_template_args(s, less);
+    if (after == 0) {
+        const u32 end = lambda_list_end(s, less);
+        bool told = end != 0 && kw_at(s, end) == Kw::requires_;
+        for (u32 x = less; end != 0 && x < end && !told; ++x) told = tok_is(s, x, Tok::LBrace);
+        if (told) after = end;
+    }
+    return after;
+}
+
 // Whether the constraints of the lambda at Node `lambda` certainly do not hold for a call's types, which are Sema::pack_subs from
 // `first_sub` on: those of its template parameters, "[]<C T>", the clause after them, those of its "C auto" parameters, whose types
 // in the call are `bound`, and the clause after the parameters (at token `clause`, or 0).
@@ -4521,7 +4535,7 @@ static bool closure_constraints_refuse(Sema* s, u32 lambda, u32 clause, Env env,
         if (p->decls.data[sub.param].kind == DeclKind::TemplateTypeParam && param_constraint_holds(s, sub.param, sub.arg, env) == 0) return true;
     }
     const u32 less = skip_group(s, n.tok, p->toks.count);
-    const u32 head_end = less < p->toks.count && tok_is(s, less, Tok::Less) ? skip_template_args(s, less) : 0;
+    const u32 head_end = less < p->toks.count && tok_is(s, less, Tok::Less) ? lambda_head_end(s, less) : 0;
     if (head_end != 0 && kw_at(s, head_end) == Kw::requires_ && requires_clause_holds(s, head_end, env) == 0) return true;
     u32 i = 0;
     for (u32 param = n.ref; param != 0 && i < n.op && i < bound_count; param = p->decls.data[param].next, ++i) {
@@ -4600,14 +4614,7 @@ static QualType closure_result_typed(Typer* t, u32 lambda, const QualType* bound
     if (tok < limit && tok_is(s, tok, Tok::Less)) {
         // "[]<class T>(T x)": a template, unless this call's types are given for its parameters.
         if (bound == nullptr) generic = true;
-        u32 after = skip_template_args(s, tok);
-        if (after == 0) {
-            // (A default in braces, "<Pt V = Pt{6, 1}>", whose brace is not the body's.)
-            const u32 end = lambda_list_end(s, tok);
-            bool braces = false;
-            for (u32 x = tok; end != 0 && x < end; ++x) braces = braces || tok_is(s, x, Tok::LBrace);
-            if (braces) after = end;
-        }
+        const u32 after = lambda_head_end(s, tok);
         if (after != 0) tok = after;
     }
     if (tok < limit && kw_at(s, tok) == Kw::requires_) {
@@ -7414,7 +7421,7 @@ u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals, u8 c
         const Type& ft = type_of(s, types[i]);
         u32 least = 0;
         while (least < 32 && (required[i] >> least) != 0) ++least;  // the last parameter with no default
-        if (argc >= least && (argc <= ft.c || (ft.flags & (kTypeVariadic | kTypeNoProto)) != 0)) fits[fit_count++] = i;
+        if ((argc >= least || (s->p->lang_c && (ft.flags & kTypeNoProto) != 0)) && (argc <= ft.c || (ft.flags & (kTypeVariadic | kTypeNoProto)) != 0)) fits[fit_count++] = i;
     }
     if (fit_count == 0) return 0;
     if (fit_count == 1) return decls[fits[0]];
@@ -10480,7 +10487,8 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         if (t->judging && (c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Pointer || c.kind == TypeKind::Array)) t->invalid = true;
         return unknown();
     }
-    if (argc < c.c || (argc > c.c && !(c.flags & (kTypeVariadic | kTypeNoProto)))) {
+    // (In C, a function with no prototype, a K&R definition among them, takes any number.)
+    if ((argc < c.c && !(s->p->lang_c && (c.flags & kTypeNoProto))) || (argc > c.c && !(c.flags & (kTypeVariadic | kTypeNoProto)))) {
         // ("p(1, 2)" of an "int (*p)(int)": said where the code is written.)
         if (says_wrong_count(t, callee, canonical_type(s, object.type).kind == TypeKind::Pointer, function)) {
             sema_report(s, s->p->nodes.data[callee].tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
@@ -10659,6 +10667,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__iso_volatile_store32", Builtin::Void}, {"__iso_volatile_store64", Builtin::Void},
         // What the standard library's strings and <cmath> are written with, for clang.
         {"__builtin_strlen", Builtin::ULongLong}, {"__builtin_wcslen", Builtin::ULongLong},
+        {"__builtin_bcopy", Builtin::Void},
         {"__builtin_memcmp", Builtin::Int},       {"__builtin_wmemcmp", Builtin::Int},
         {"__builtin_fabsl", Builtin::LongDouble},
         {"__builtin_rint", Builtin::Double},
@@ -10720,8 +10729,19 @@ Expr builtin_call(Sema* s, u32 tok) {
     if (str_eq(text, str_lit("__builtin_assume_aligned"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     // (They return the destination.)
     if (str_eq(text, str_lit("__builtin_memcpy")) || str_eq(text, str_lit("__builtin_memmove")) || str_eq(text, str_lit("__builtin___memcpy_chk")) ||
-        str_eq(text, str_lit("__builtin___memmove_chk"))) {
+        str_eq(text, str_lit("__builtin___memmove_chk")) || str_eq(text, str_lit("__builtin___mempcpy_chk")) || str_eq(text, str_lit("__builtin___memset_chk")) ||
+        str_eq(text, str_lit("__builtin_mempcpy"))) {
         return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
+    }
+    // (The rest of the C library's checked functions: what the function they check returns.)
+    if (str_eq(text, str_lit("__builtin_stpcpy")) || str_eq(text, str_lit("__builtin_stpncpy")) || str_eq(text, str_lit("__builtin_strchr")) || str_eq(text, str_lit("__builtin_strrchr")) ||
+        str_eq(text, str_lit("__builtin_index")) || str_eq(text, str_lit("__builtin_rindex")) || str_eq(text, str_lit("__builtin___strcpy_chk")) || str_eq(text, str_lit("__builtin___stpcpy_chk")) || str_eq(text, str_lit("__builtin___strcat_chk")) ||
+        str_eq(text, str_lit("__builtin___strncpy_chk")) || str_eq(text, str_lit("__builtin___stpncpy_chk")) || str_eq(text, str_lit("__builtin___strncat_chk"))) {
+        return prvalue(type_pointer(s, type_builtin(s, Builtin::Char)));
+    }
+    if (str_eq(text, str_lit("__builtin___sprintf_chk")) || str_eq(text, str_lit("__builtin___vsprintf_chk")) || str_eq(text, str_lit("__builtin___snprintf_chk")) ||
+        str_eq(text, str_lit("__builtin___vsnprintf_chk"))) {
+        return prvalue(type_builtin(s, Builtin::Int));
     }
     // (The size of the object a pointer points into.)
     if (str_eq(text, str_lit("__builtin_object_size"))) return prvalue(type_builtin(s, Builtin::ULongLong));
@@ -13279,14 +13299,27 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (target->ref == 0 && kw_at(s, target->tok) == Kw::operator_ && tok_is(s, target->tok + 1, Tok::StringLiteral)) {
             // "operator\"\"_x(\"a\")", a literal operator called by its name, which the parser
             // looks nothing up for: the one with that suffix.
-            if (argc == 0 || argc > kMaxCallArgs || listed != argc) return unknown();
+            if (argc > kMaxCallArgs || listed != argc) return unknown();
             Expr literal_args[kMaxCallArgs] = {};
             for (u32 i = 0; i < argc; ++i) {
                 literal_args[i] = arg_type(i);
                 if (literal_args[i].type == 0) return unknown();
             }
             Temp temp = temp_begin(&s->scratch);
-            OverloadResult r = resolve_literal_operator(s, t->function, target->tok, named_suffix(s, target->tok), literal_args, argc);
+            // ("operator\"\"_x<'1','2'>()", of a template of characters.)
+            Array<TArg> written = {};
+            written.init(&s->scratch, 8);
+            u32 list = target->tok + 1;
+            while (tok_at(s, list).kind == Tok::StringLiteral) ++list;
+            if (tok_at(s, list).kind == Tok::Identifier) ++list;
+            Why why = Why::None;
+            OverloadResult r = {};
+            if (!tok_is(s, list, Tok::Less) || read_template_args(s, list, t->env, &written, &why)) {
+                r = resolve_literal_operator(s, t->function, target->tok, named_suffix(s, target->tok), literal_args, argc, written.count != 0 ? written.data : nullptr, written.count);
+            } else {
+                r.kind = Overload::Unknown;
+                r.why = kWhyArgument;
+            }
             temp_end(temp);
             if (r.kind == Overload::None) t->invalid = true;
             if (r.kind == Overload::Chosen) judge_result(t, r);
@@ -23356,7 +23389,14 @@ UC_OUT_OF_LINE static Expr subscript_of_any_count(Typer* t, u32 node, const Node
     Expr args[kMaxCallArgs] = {};
     u32 at = 0;
     for (u32 a = index_node; a != 0; a = p->nodes.data[a].next) {
-        if (p->nodes.data[a].kind == NodeKind::InitList || !typed_arguments(t, a, args, &at, depth)) return unknown();
+        // ("s[{0}, {3, 1}]": a list, as a call's argument.)
+        if (p->nodes.data[a].kind == NodeKind::InitList) {
+            if (at == kMaxCallArgs) return unknown();
+            args[at] = list_argument(t, a, depth + 1);
+            if (args[at++].type == 0 && !args[at - 1].is_list) return unknown();
+        } else if (!typed_arguments(t, a, args, &at, depth)) {
+            return unknown();
+        }
     }
     u32 found = 0;
     u32 inst = 0;
@@ -28205,7 +28245,10 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 child(a);
             }
             if (canonical_type(s, object).kind == TypeKind::Record) {
+                // (What "new" makes is not destroyed by the expression.)
+                ++s->ending_ignored;
                 int r = constructing_throws(s, types, count);
+                --s->ending_ignored;
                 if (r == 1) return 1;
                 if (r < 0) result = -1;
             }
@@ -36151,6 +36194,16 @@ u32 specialized_variable(Sema* s, u32 spec) {
     return made && pattern == spec ? inst : 0;
 }
 
+// Where the template arguments of an explicit specialization begin: after its name, which for "operator\"\"_x<'6'>" is the string
+// and, written apart, the suffix.
+static u32 specialization_list_tok(Sema* s, const Decl& d) {
+    u32 at = d.tok + 1;
+    if (d.name != kNameLiteralOperator) return at;
+    while (tok_at(s, at).kind == Tok::StringLiteral) ++at;
+    if (tok_at(s, at).kind == Tok::Identifier) ++at;
+    return at;
+}
+
 u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[spec];
@@ -36166,7 +36219,9 @@ u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
     Array<TArg> written = {};
     written.init(&s->scratch, 8);
     Why why = Why::None;
-    bool read = !tok_is(s, d.tok + 1, Tok::Less) || read_template_args(s, d.tok + 1, Env{owner, spec}, &written, &why);
+    const u32 list = specialization_list_tok(s, d);
+    const Str suffix = d.name == kNameLiteralOperator ? named_suffix(s, d.tok) : Str{};
+    bool read = !tok_is(s, list, Tok::Less) || read_template_args(s, list, Env{owner, spec}, &written, &why);
     Expr args[32] = {};
     for (u32 i = 0; i < ft.c; ++i) args[i] = of_declared(s, s->type_lists.data[ft.b + i], false);
     u32 found = 0;
@@ -36193,6 +36248,8 @@ u32 specialized_member_template(Sema* s, u32 spec, u32 owner, u32* inst) {
         for (u32 x = latest != nullptr ? *latest : 0; read && x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
             const Decl& xd = p->decls.data[x];
             if (xd.scope != homes[i] || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
+            // (Every literal operator has one name: theirs are told apart by the suffix.)
+            if (d.name == kNameLiteralOperator && !has_literal_suffix(s, x, suffix)) continue;
             u32 key = x;
             u32 made = 0;
             if (deduce_call(s, key, owner, written.data, written.count, args, ft.c, &made) != 1 || made == 0) {
@@ -36236,7 +36293,8 @@ bool specializes_no_template(Sema* s, u32 spec) {
     Array<TArg> written = {};
     written.init(&s->scratch, 8);
     Why why = Why::None;
-    bool none = !tok_is(s, d.tok + 1, Tok::Less) || read_template_args(s, d.tok + 1, Env{0, spec}, &written, &why);
+    const u32 list = specialization_list_tok(s, d);
+    bool none = !tok_is(s, list, Tok::Less) || read_template_args(s, list, Env{0, spec}, &written, &why);
     Expr args[32] = {};
     for (u32 i = 0; i < ft.c; ++i) args[i] = of_declared(s, s->type_lists.data[ft.b + i], false);
     const auto same = [s](QualType a, QualType b) { return (canonical(s, a) & ~kQualMask) == (canonical(s, b) & ~kQualMask); };
@@ -39176,6 +39234,8 @@ static void check_names_declared(Sema* s) {
         if (str_eq(text, str_lit("__builtin_has_attribute")) && tok_is(s, t + 1, Tok::LParen)) t = closing_bracket(s, t + 1, end);  // (an attribute's name)
         if (text.len == 0 || text.data[0] == '_') continue;  // (the compiler's own names)
         if (kw_at(s, t - 2) == Kw::operator_ && tok_at(s, t - 1).kind == Tok::StringLiteral) continue;  // (a literal's suffix: "operator"" i")
+        // ("using namespace std;" before any of it is declared: clang takes it, with a warning.)
+        if (str_eq(text, str_lit("std")) && kw_at(s, t - 1) == Kw::namespace_ && kw_at(s, t - 2) == Kw::using_) continue;
         const bool after_template = kw_at(s, t - 1) == Kw::template_;
         const u32 before = after_template ? t - 2 : t - 1;
         if (tok_is(s, before, Tok::Period) || tok_is(s, before, Tok::Arrow) || is_label(s, t) || kw_at(s, before) == Kw::goto_) continue;

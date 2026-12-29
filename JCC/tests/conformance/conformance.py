@@ -271,7 +271,9 @@ def std_defines(run, cxx):
         lines += f"#undef _MSVC_LANG\n#define _MSVC_LANG {number}L\n"
         # (A C++20 language feature the predefines name, which the frontend has from that standard on.)
         if number < 202002:
-            lines += "#undef __cpp_aggregate_paren_init\n"
+            lines += "#undef __cpp_aggregate_paren_init\n#undef __cpp_char8_t\n"
+        if int(value.rstrip("L")) < 201703:
+            lines += "#undef __cpp_fold_expressions\n#undef __cpp_enumerator_attributes\n#undef __cpp_nontype_template_args\n"
     return lines
 
 
@@ -351,12 +353,22 @@ def our_module(args, folder):
     return None, f"not generated: {m.group(2)}\nin {m.group(1)}" if m else out[-600:]
 
 
+def windows_runtime_stubs(folder, module):
+    """Off Windows, the files to link for what a module calls on the Windows runtime, which is not linked there."""
+    with open(os.path.join(folder, module), encoding="utf-8", errors="replace") as f:
+        if "@__std_terminate()" not in f.read():
+            return []
+    with open(os.path.join(folder, "terminate.c"), "w") as stub:  # (what a noexcept function calls)
+        stub.write("#include <stdlib.h>\nvoid __std_terminate(void) { abort(); }\n")
+    return ["terminate.c"]
+
+
 def link_and_run(clang, folder, module, exe):
     if os.name == "nt":
         rc, out = sh([clang, "-w", "-O0", module, "-o", exe + ".exe", *WINDOWS_LINK], folder)
     else:
         retarget(os.path.join(folder, module), os.path.join(folder, exe + ".host.ll"))
-        rc, out = sh([clang, "-w", "-no-pie", "-O0", exe + ".host.ll", "-o", exe, "-lm"], folder)
+        rc, out = sh([clang, "-w", "-no-pie", "-O0", exe + ".host.ll", *windows_runtime_stubs(folder, exe + ".host.ll"), "-o", exe, "-lm"], folder)
     if rc != 0:
         return "link", out[-1500:]
     rc, out = sh([os.path.join(folder, exe)], folder, PROGRAM_TIMEOUT)
@@ -371,7 +383,7 @@ def compile_and_run(clang, folder, module, exe, level="-O0"):
         rc, out = sh([clang, "-w", level, module, "-o", exe + ".exe", *WINDOWS_LINK], folder)
     else:
         retarget(os.path.join(folder, module), os.path.join(folder, exe + ".host.ll"))
-        rc, out = sh([clang, "-w", "-no-pie", level, exe + ".host.ll", "-o", exe, "-lm"], folder)
+        rc, out = sh([clang, "-w", "-no-pie", level, exe + ".host.ll", *windows_runtime_stubs(folder, exe + ".host.ll"), "-o", exe, "-lm"], folder)
     if rc != 0:
         return "link", out[-1500:]
     rc, out = sh([os.path.join(folder, exe)], folder, PROGRAM_TIMEOUT)
@@ -394,8 +406,8 @@ def single_source_includes(args, path):
 # Programs whose output says nothing about the compiler.
 SINGLE_SOURCE_NOT_COUNTED = {
     "Benchmarks/Misc/flops.c": "not a test of the compiler: it runs as many loops as fit in a time, and prints the sign of a rounding error",
-    "UnitTests/Integer/sign.c": "not a test of the compiler: with no argument it prints a string it never set",
-    "UnitTests/Integer/trunc.c": "not a test of the compiler: with no argument it prints a string it never set",
+    "UnitTests/Integer/sign.c": "not a test of the compiler: with no argument it uses a number (num) that it never sets, and what it prints is computed from it",
+    "UnitTests/Integer/trunc.c": "not a test of the compiler: with no argument it uses a number (num) that it never sets, and what it prints is computed from it",
 }
 
 
@@ -1271,7 +1283,7 @@ GXX_TEST = "gcc/gcc/testsuite/g++.dg"
 # Folders of tests for tools and targets we do not have: sanitizers, OpenMP, plugins, modules, the
 # optimizers' dump checks, other targets.
 GXX_SKIP_DIRS = {"analyzer", "asan", "tsan", "ubsan", "gomp", "tm", "vect", "lto", "pch", "plugin", "debug", "gcov", "bprob", "tree-prof",
-                 "modules", "simulate-thread", "cilk-plus", "cpp0x/modules", "ipa", "opt", "guality", "other", "dfp", "ext/arm"}
+                 "modules", "simulate-thread", "cilk-plus", "cpp0x/modules", "ipa", "opt", "guality", "other", "dfp", "ext/arm", "ext/arm-fp16"}
 GXX_SOURCE = (".C", ".cc", ".cpp", ".cxx")
 GXX_STD = {"98": 98, "03": 98, "0x": 11, "11": 11, "1y": 14, "14": 14, "1z": 17, "17": 17, "2a": 20, "20": 20, "2b": 23, "23": 23, "2c": 26, "26": 26}
 GXX_DEFAULT_STD = 17  # (what GCC 14 compiles as without -std=)
@@ -2165,6 +2177,7 @@ PROGRAMS_NOT_COUNTED = (
     ("lang/cpp/dynamic-value/anonymous-b.cpp", "std::auto_ptr, which C++17 took away: clang rejects it too"),
     ("lang/cpp/dynamic-value/pass-to-base.cpp", "std::auto_ptr, which C++17 took away: clang rejects it too"),
     ("tools/lldb-server/register-reading/main.cpp", "64-bit values in a list of uint64_t, which the machine's C library says is unsigned long, 4 bytes in Windows's data model: they narrow, which clang for our target rejects too"),
+    ("test/tsan/Linux/epoll_norace.cpp", "EPOLLIN | EPOLLET in the braced initializer of a uint32_t: with Windows's data model an enumeration is an int, so the value is negative and narrows, which clang for our target rejects too"),
     ("test/asan/TestCases/copy_container_annotations.cpp", "reinterpret_cast<uintptr_t> of a size_t, with uintptr_t as above: two integer types, which clang for our target rejects too"),
 )
 

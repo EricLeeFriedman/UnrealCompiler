@@ -435,6 +435,8 @@ bool pp_enter_main(Pp* pp, const PpOptions& options);
 // The token's spelling: its text with backslash-newlines removed. Points into the file or
 // scratch text when it can; otherwise the cleaned copy is pushed on `arena`.
 Str pp_spelling(const Pp* pp, Arena* arena, const PpToken& token);
+// An identifier written with universal character names as its UTF-8 spelling, written into `out`; `spelling` itself if it has none.
+Str ucn_identifier(Str spelling, char* out, u32 capacity);
 
 // Where `loc` is: the file as __FILE__ would name it and the 1-based line, both after #line.
 // Returns false for scratch locations.

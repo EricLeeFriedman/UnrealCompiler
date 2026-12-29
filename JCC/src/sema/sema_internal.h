@@ -575,6 +575,8 @@ bool floating_at(Sema* s, u32 tok, double* out);
 // The same for a template's argument, which may be a floating number too; `v` as the argument it is; and argument `in`, a
 // floating number, as a parameter of type `type` holds it (false if either is no floating one).
 bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+bool may_be_narrow(const Parser* p, u32 node);     // whether a value that says no type may be of a small one
+bool number_as(Sema* s, QualType type, Value* v);  // number *v as one of type `type`, which it says then; false if it is none
 void note_lambdas_of_object(Sema* s, u32 object, Env env, u32 first, u32 end);
 TArg arg_of_value(Sema* s, const Value& v);
 bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out);

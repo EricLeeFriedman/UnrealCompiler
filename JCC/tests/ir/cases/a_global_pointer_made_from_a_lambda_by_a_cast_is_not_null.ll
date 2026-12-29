@@ -10,14 +10,7 @@ L0:
   ret i32 %t1
 }
 
-define internal void @"global.init.0"() {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  store ptr @"lambda.0.invoke", ptr @"?s@@3P6AHH@ZEA", align 8
-  ret void
-}
-
-@"?s@@3P6AHH@ZEA" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?s@@3P6AHH@ZEA" = dso_local global <{ ptr }> <{ ptr @"lambda.0.invoke" }>, align 8
 
 define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
 L0:
@@ -28,14 +21,7 @@ L0:
   ret i32 %t1
 }
 
-define internal void @"global.init.1"() {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  store ptr @"lambda.1.invoke", ptr @"?t@@3P6AHH@ZEA", align 8
-  ret void
-}
-
-@"?t@@3P6AHH@ZEA" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?t@@3P6AHH@ZEA" = dso_local global <{ ptr }> <{ ptr @"lambda.1.invoke" }>, align 8
 
 define internal i32 @"lambda.2"(ptr %closure, i32 %a0) {
 L0:
@@ -46,14 +32,7 @@ L0:
   ret i32 %t1
 }
 
-define internal void @"global.init.2"() {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  store ptr @"lambda.2.invoke", ptr @"?u@@3P6AHH@ZEA", align 8
-  ret void
-}
-
-@"?u@@3P6AHH@ZEA" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?u@@3P6AHH@ZEA" = dso_local global <{ ptr }> <{ ptr @"lambda.2.invoke" }>, align 8
 
 define internal i32 @"lambda.3"(ptr %closure, i32 %a0) {
 L0:
@@ -66,7 +45,7 @@ L0:
 
 @"?v@@3P6AHH@ZEA" = dso_local global <{ ptr }> <{ ptr @"lambda.3.invoke" }>, align 8
 
-define internal void @"global.init.3"() {
+define internal void @"global.init.0"() {
 L0:
   %t0 = load ptr, ptr @"?s@@3P6AHH@ZEA", align 8
   store ptr %t0, ptr @"?w@@3P6AHH@ZEA", align 8
@@ -84,15 +63,7 @@ L0:
   ret i32 %t1
 }
 
-define internal void @"global.init.4"() {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  call void @llvm.memset.p0.i64(ptr align 8 @"?arr@@3PAP6AHH@ZA", i8 0, i64 8, i1 false)
-  store ptr @"lambda.4.invoke", ptr @"?arr@@3PAP6AHH@ZA", align 8
-  ret void
-}
-
-@"?arr@@3PAP6AHH@ZA" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?arr@@3PAP6AHH@ZA" = dso_local global <{ ptr }> <{ ptr @"lambda.4.invoke" }>, align 8
 
 define internal i32 @"lambda.5"(ptr %closure, i32 %a0) {
 L0:
@@ -223,11 +194,6 @@ L0:
 define internal void @"global.init.ordered"() {
 L0:
   call void @"global.init.0"()
-  call void @"global.init.1"()
-  call void @"global.init.2"()
-  call void @"global.init.3"()
-  call void @"global.init.4"()
-  call void @"global.init.5"()
   ret void
 }
 
@@ -290,14 +256,7 @@ L0:
   ret i32 %t1
 }
 
-define internal void @"global.init.5"() {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  store ptr @"lambda.7.invoke", ptr @"?x@@3Q6AHH@ZEA", align 8
-  ret void
-}
-
-@"?x@@3Q6AHH@ZEA" = internal global [8 x i8] zeroinitializer, align 8
+@"?x@@3Q6AHH@ZEA" = internal constant <{ ptr }> <{ ptr @"lambda.7.invoke" }>, align 8
 
 define internal i32 @"lambda.8.invoke"(i32 %a0) {
 L0:
@@ -322,6 +281,4 @@ L0:
   %r = call i32 @"lambda.11"(ptr null, i32 %a0)
   ret i32 %r
 }
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

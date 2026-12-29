@@ -1,0 +1,51 @@
+// A pointer worked out in a constant expression, given to a function whose parameter is a class made from it, or to a template: the place it
+// points to, a base's part of an object too, and an element of a string.
+struct First {
+    char pad = 1;
+};
+struct S {
+    int a = 3, b = 5;
+};
+struct M : First, S {
+    int d = 8;
+};
+constexpr M cm{};
+M gm{};
+constexpr int nums[5] = {4, 8, 15, 16, 23};
+constexpr const char* text = "abcd";
+
+template <auto V>
+int at() {
+    if constexpr (requires { V->a; })
+        return V->a;
+    else
+        return *V;
+}
+constexpr const S* to_part = &cm;
+constexpr const S* to_other = &gm;
+
+struct View {
+    const char* p;
+    int second;
+    constexpr View(const char* x) : p(x), second(x[1]) {}
+};
+struct Ip {
+    const int* p;
+    constexpr Ip(const int* x) : p(x) {}
+};
+constexpr int second(View v) { return v.second; }
+constexpr int second_of(const char* p) { return p[1]; }
+constexpr int first(const Ip& v) { return v.p ? *v.p : 7; }
+
+constexpr Ip through_cast() {
+    Ip w{static_cast<const int*>(nums + 3)};
+    return w;
+}
+
+int run() {
+    constexpr const int* local = &cm.b;
+    constexpr int z = second_of(&text[1]);
+    static_assert(&text[4] == text + 4 && &text[1] != text);
+    return at<to_part>() + at<to_other>() * 2 + at<local>() * 3 + at<through_cast().p>() * 5 + sizeof(char[z]) + sizeof(char[second(&text[0])]) + sizeof(char[first(&nums[2])]) * 7 +
+           sizeof(char[first(nullptr)]) * 11;
+}

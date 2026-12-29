@@ -97,7 +97,7 @@ steps to convert a build system.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/build-flow-dark.svg">
-  <img src="docs/images/build-flow.svg" width="800" alt="CMake's build.ninja goes to jcc-ninja.exe. Unreal Build Tool, and any other build system that writes a build plan, goes to jcc-build.exe. Both programs are the same build scheduler. Visual Studio's MSBuild runs the compiler itself. Each compile runs as jcc.exe in driver mode, which picks a route. C++ and C files go to jcc.exe in frontend mode (parse, analyze, emit IR) and then to our backend: an optimizer with a short, fixed list of passes, code generation that writes x64 machine code in one pass, and an object writer for COFF, unwind tables and CodeView. Two fallback routes remain: the LLVM backend takes Unreal's Shipping and Test builds and any module our backend can't take, and the bundled clang-cl compiles files the frontend can't finish. All routes produce .obj files, which lld-link links into DLLs and EXEs.">
+  <img src="docs/images/build-flow.svg" width="800" alt="CMake's build.ninja goes to jcc-ninja.exe. Unreal Build Tool, and any other build system that writes a build plan, goes to jcc-build.exe. Both programs are the same build scheduler. Visual Studio's MSBuild runs the compiler itself. Each compile runs as jcc.exe in driver mode, which picks a route. C++ and C files go to jcc.exe in frontend mode (parse, analyze, emit IR) and then to our backend: an optimizer with a short, fixed list of passes, code generation that writes x64 machine code in one pass, and an object writer for COFF, unwind tables and CodeView. Two fallback routes remain: the LLVM backend takes any module our backend can't take, and the bundled clang-cl compiles files the frontend can't finish. All routes produce .obj files, which lld-link links into DLLs and EXEs.">
 </picture>
 
 1. **The build system** decides what the build consists of. MSBuild then runs the compiler itself. For the others, our scheduler takes it as a `build.ninja` (`jcc-ninja.exe`) or as a
@@ -111,8 +111,7 @@ steps to convert a build system.
    writes the COFF object with its unwind tables and CodeView debug information.
 5. **The linker** is LLVM's `lld-link.exe`, from the same package. Visual Studio projects keep MSVC's `link.exe` unless told otherwise.
 
-LLVM steps in for two things. Its backend makes the code of Unreal's Shipping and Test builds, and of any module ours can't
-take. Its clang-cl compiles any file our frontend can't finish or finds an error in, and an error that both find is told in our words. One line in `jcc.cfg` gives
+LLVM steps in for two things. Its backend makes the code of any module ours can't take. Its clang-cl compiles any file our frontend can't finish or finds an error in, and an error that both find is told in our words. One line in `jcc.cfg` gives
 the machine code of every build back to LLVM ([docs/self-host.md](docs/self-host.md#the-switch)).
 
 ## What is tested

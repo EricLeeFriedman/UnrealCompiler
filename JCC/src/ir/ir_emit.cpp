@@ -9558,8 +9558,18 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         char* text = static_cast<char*>(arena_push(e->scratch, 40, 1));
         int len = std::snprintf(text, 40, "%%v%u", local);
         if (p->decls.data[local].reserved & kClassAnonymousGlobal) {
-            // (Of a namespace, "static union { int i; };": the program's one object of it, in this
-            // module, zero until written.)
+            // (Of a namespace, or static in a block, "static union { int i; };": the program's one object of it,
+            // in this module, zero until written.)
+            const ScopeKind home = p->scopes.data[p->decls.data[local].scope].kind;
+            if (home == ScopeKind::Block || home == ScopeKind::Function) {
+                // (One for each instance of a template, or one that other object files have too: not made.)
+                bool comdat = false;
+                const char* linkage = e->fn != 0 ? linkage_of(s, e->fn, e->inst, true, &comdat) : "l";
+                const bool generic = e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0;
+                if (linkage[0] == 'l' || linkage[0] == 'w' || generic || (p->decls.data[local].flags & kDeclTemplated)) {
+                    return fail(e, "an unnamed static union of an inline function or a template");
+                }
+            }
             QualType whole = type_record(s, tag_key(s, local), 0);
             Why why = Why::None;
             u64 size = 0;

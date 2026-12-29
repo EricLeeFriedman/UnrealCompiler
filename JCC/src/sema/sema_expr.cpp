@@ -6844,6 +6844,11 @@ static void report_this_uncaptured(Typer* t, const Node& n, u32 decl) {
         const u32 open = p->nodes.data[lambda].tok;
         if (!token_in_lambda(s, lambda, n.tok)) continue;
         if (owner == 0 || p->decls.data[owner].tok > open) return;  // (a class of the lambda's own)
+        if (d.kind == DeclKind::Field) {
+            // (Of a static unnamed union, "static union { int a; };": there is nothing to capture.)
+            const u32 whole = local_anonymous_class(p, decl);
+            if (whole != 0 && (p->decls.data[whole].reserved & kClassAnonymousGlobal)) return;
+        }
         bool captured = capture_mode(s, lambda, 0) != 0;
         for (u32 tok = open + 1, end = skip_group(s, open, p->toks.count); tok < end && !captured; ++tok) captured = kw_at(s, tok) == Kw::this_;
         if (captured) continue;

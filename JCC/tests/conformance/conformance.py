@@ -1906,7 +1906,7 @@ def backend_module(args, folder, path, flags):
             return "not-counted", "clang: " + out[-800:]
         return None, os.path.join(folder, "clang.ll")
     write_job(folder, path, "c++" if cxx else "c", includes=[os.path.dirname(path)], library=cxx, predefines_extra=std_defines("-std=c++14", True) if cxx else "")
-    rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
+    rc, out = run_frontend(args.jcc_frontend, folder, ir=True, warn_flags=() if cxx else TORTURE_OFF)
     errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
     counts = re.search(r"functions (\d+) generated (\d+)", out)
     if rc is None or errors or (counts and counts.group(1) != counts.group(2)):

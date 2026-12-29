@@ -17716,6 +17716,12 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     if (of.kind == TypeKind::MemberPointer && canonical_type(s, of.a).kind != TypeKind::Function) align = 8;
                 }
             }
+            // (A typedef declared with an alignment has that one, lower too: "typedef __declspec(align(2)) long long T;",
+            // of which a class's member is still placed as of a long long.)
+            if (n.kind == NodeKind::Alignof) {
+                const u32 written = sema_typedef_align(s, type);
+                if (written != 0) align = written;
+            }
             // (GNU's "__alignof__(x)" of a variable or a function: as it is declared.)
             if (n.kind == NodeKind::Alignof && c.kind != NodeKind::Type) align = declared_align_of(e, child, align);
             // (An alignment attribute on a typedef: "typedef int T __attribute__((aligned(16)));".)

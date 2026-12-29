@@ -659,6 +659,7 @@ struct Emit {
     InheritedCall* inherited;  // set for one call of a constructor an object's class inherits: the bases made before it
     bool part_call;        // set for one call of a constructor: of a base's part (its last argument 0)
     bool handed_on;        // construct_into is asked for the object a constructor hands on to another one
+    Str made_by_statement;  // where the statement expression about to be generated makes its value, an object of a class
     bool delegate;         // set for one object made: by the constructor that hands it to another,
                            //   which is told the object is whole as this one was ("%is_most_derived")
     bool delegate_call;    // set for one call of a constructor: as `delegate`, for that call
@@ -4294,6 +4295,8 @@ static u64 address_key(Emit* e, Str address) { return hash_str(address, (u64{e->
 // The alignment to claim for the object of alignment `align` at `address`: less where the address
 // came from a cast of one known to be aligned less (pointer_through_cast).
 u32 address_align(Emit* e, Str address, u32 align) {
+    // (Nothing is claimed of 16 or more where a packed class may hold the object: an aligned SSE load would fault.)
+    if (e->s->parts_under_aligned && align >= 16) return 1;
     if (address.len == 0 || e->m->under_aligned.count == 0) return align;
     const u32* known = e->m->under_aligned.find(address_key(e, address));
     return known != nullptr && *known < align ? *known : align;
@@ -5552,7 +5555,7 @@ static void copy_members(Emit* e, Str to, Str from, QualType type, const RecordL
             }
             ensure_block(e);
             e->m->uses_memcpy = true;
-            putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", align, S(a), align, S(b),
+            putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", address_align(e, a, align), S(a), address_align(e, b, align), S(b),
                  static_cast<unsigned long long>(size));
         } else {
             Val source = {};
@@ -21869,6 +21872,7 @@ static bool inherited_into(Emit* e, QualType type, const OverloadResult& r, cons
 
 
 static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to);
+static Val statement_expr(Emit* e, u32 node);
 
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     const u32 site_before = e->object_site;
@@ -21983,6 +21987,15 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
         if (p->nodes.data[comma].kind != NodeKind::InitList || body_constructor(&e->typer, type, comma, direct).list_element == 0) comma = p->nodes.data[comma].first;
     }
     while (comma != 0 && p->nodes.data[comma].kind == NodeKind::Paren && p->nodes.data[comma].first != 0) comma = p->nodes.data[comma].first;
+    // ("return ({ b ? A(1) : A(2); });", "A a = ({ A c; c; });": the statement expression's value is made in the object.)
+    if (comma != 0 && !part && p->nodes.data[comma].kind == NodeKind::StmtExpr && stmt_expr_value(p, comma) != 0) {
+        const Expr value = body_expr(&e->typer, comma);
+        if (value.type != 0 && canonical(s, value.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
+            e->made_by_statement = to;
+            statement_expr(e, comma);
+            return;
+        }
+    }
     if (comma != 0 && p->nodes.data[comma].kind == NodeKind::Comma && is_builtin_comma(e, comma)) {
         const Expr whole = body_expr(&e->typer, comma);
         if (whole.type != 0 && whole.category == kPrvalue && canonical(s, whole.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
@@ -23639,6 +23652,8 @@ static Val statement_expr(Emit* e, u32 node) {
     u32 block = p->nodes.data[node].first;
     u32 last = stmt_expr_value(p, node);
     Expr typed = body_expr(&e->typer, node);
+    const Str into = e->made_by_statement;
+    e->made_by_statement = Str{};
     if (block == 0 || typed.type == 0) return fail(e, "a statement expression with no type");
     // (Its statements end the temporaries made inside them, as each full expression does, not
     // those of the expression it is in: they wait below temp_floor.)
@@ -23678,6 +23693,8 @@ static Val statement_expr(Emit* e, u32 node) {
     if (last != 0 && e->why == nullptr) ensure_block(e);
     if (last != 0 && e->why == nullptr && sc.kind != kNone && sc.kind != kVoid) {
         result = rvalue_for(e, last, typed.type);
+    } else if (last != 0 && e->why == nullptr && sc.kind == kNone && into.len != 0) {
+        construct_into(e, typed.type & ~kQualMask, last, false, into);
     } else if (last != 0 && e->why == nullptr && sc.kind == kNone) {
         // (An object, "({ struct large t; t.x = 2; t; }).x": a copy of it, made before the
         // block's variables end; or the temporary it is, kept past the end of its own
@@ -35888,6 +35905,10 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         e->body = block;
         find_named_returns(e, block);
         put_local_slots(e, block, 0);
+        // (What a statement expression in a member initializer declares, "m(({ A c; c; }))".)
+        for (u32 child = p->nodes.data[d.init].first; is_constructor && child != 0; child = p->nodes.data[child].next) {
+            if (p->nodes.data[child].kind == NodeKind::MemInit) put_local_slots(e, child, 1);
+        }
         if (function_try) {
             for (u32 handler = p->nodes.data[block].next; handler != 0; handler = p->nodes.data[handler].next) put_local_slots(e, handler, 0);
         }

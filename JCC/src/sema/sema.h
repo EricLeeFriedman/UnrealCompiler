@@ -1035,6 +1035,7 @@ struct Sema {
     bool asked_early;             // that static_assert asks about a class that is defined after it
     u32 assert_at;                // the first token of the static_assert that is looked at, 0 for none
     bool describing;              // debug information is asking: see kLayoutDescribed
+    bool parts_under_aligned;     // a packed class holds a member or a base of 16 bytes' alignment or more at less than that
     u32 assert_scope;             // while the condition of a static_assert between a class's members is evaluated: that class's scope
     bool print_limited;           // a type's name is being printed: print_budget more types in it, then nothing
     u32 print_budget;

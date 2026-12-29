@@ -628,6 +628,7 @@ bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out);
 // "noexcept(e)": 1 if evaluating `operand` certainly throws nothing, 0 if it may throw, -1 if
 // that is not told here. Read where `env` is, as a decltype's operand is.
 int noexcept_operand(Sema* s, u32 operand, Env env);
+int default_arguments_throw(Sema* s, u32 fn, u32 inst, u32 given);
 // A function's exception specification: 1 for "noexcept" and "noexcept(true)", 0 for none (or
 // "noexcept(false)"), -1 for a condition (see noexcept_condition).
 int declared_noexcept(Sema* s, u32 fn);
@@ -1028,6 +1029,8 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
 // lambda of `closure` declared with "auto" inside, "auto* (C::*Make)(int)": the pointer to the one
 // of that form. 0 if not one.
 QualType body_closure_overload_arg(Typer* t, QualType closure, u32 arg, u32 index);
+// The list in braces at `node`, given as an argument: its initializers and what they are.
+Expr body_list_argument(Typer* t, u32 node);
 // Whether call `call` is "f.operator()(args)" or "f.operator()<T>(args)" of a lambda's closure:
 // then *object_node is f, and the template arguments written (types, up to 4) are set.
 bool body_closure_member_call(Typer* t, u32 call, u32* object_node, TArg* explicit_args, u32* explicit_count);
@@ -1169,6 +1172,8 @@ bool class_arguments_not_deducible_from_nothing(Sema* s, u32 tmpl);
 // of type `given`), as a function template's are: into `slots`, which keep what other
 // parameters told. False if they do not fit.
 bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots);
+// Whether a list in braces given to a parameter of type `param` that names what is to be deduced certainly deduces nothing.
+bool list_refused(Sema* s, QualType param, const Expr& list);
 
 // Whether deducing the class template's arguments from these certainly fails: no deduction guide
 // written for it, and no constructor, deduces them all. (`from_list`: they are the elements of a list in braces.)

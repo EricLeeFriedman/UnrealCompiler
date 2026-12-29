@@ -72,6 +72,9 @@ QualType decl_type(Sema* s, u32 decl, u32 inst);
 QualType decl_type_written(Sema* s, u32 decl);
 // The declaration that stands for a class or enum as a type: its first declaration in its scope.
 u32 tag_key(Sema* s, u32 decl);
+// The same of class `cls` as instance `inst` has it (0: none). A class template's own class, or a partial specialization's, is named by the
+// template's first declaration, which may stand before the definition.
+u32 class_key_in(Sema* s, u32 cls, u32 inst);
 bool surely_independent(Sema* s, u32 node, u32 depth);
 // The definition of the class or enum `key` names, or 0.
 u32 tag_definition(Sema* s, u32 decl);

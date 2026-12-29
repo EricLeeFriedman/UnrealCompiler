@@ -4127,7 +4127,7 @@ void store_vbptrs(Emit* e, Str to, const RecordLayout* layout) {
             fail(e, "an object with more virtual bases than are followed");
             return;
         }
-        i64 entries[33] = {};
+        i64 entries[kMaxVbases + 1] = {};
         // (Its place in the class it was made for: a class derived from that one shares it, with the same entry, which a pointer
         // to a member of the first class reads as no way at all.)
         const RecordLayout* maker = vbptr_maker(s, at.owner);
@@ -15778,7 +15778,20 @@ static Val fortified_call(Emit* e, const Fortified& f, const u32* args, u32 argc
     if (argc < named || (!variadic && argc != named) || argc > kMaxCallArgs) return fail(e, "a checked library function with other arguments");
     Str texts[kMaxCallArgs] = {};
     const char* types[kMaxCallArgs] = {};
-    for (u32 k = argc; k-- > 0;) {  // (last to first, as a call's arguments are)
+    const bool copy = str_eq(str_from_cstr(f.name), str_lit("__memcpy_chk")), move = str_eq(str_from_cstr(f.name), str_lit("__memmove_chk")),
+               fill = str_eq(str_from_cstr(f.name), str_lit("__memset_chk"));
+    Value count = {}, room = {};
+    Why why = Why::None;
+    u64 written = 0;
+    // (A constant count that fits is an ordinary copy, move or fill.)
+    const bool ordinary = (copy || move || fill) && scalar_node(s, args[2], e->typer.env, &count, &why) &&
+        ((scalar_node(s, args[3], e->typer.env, &room, &why) && count.bits <= room.bits) ||
+         (size_of_object_call(e, args[3], &written) && count.bits <= written));
+    // (A call's arguments are evaluated last to first; an intrinsic's in the order they are written.)
+    // (The room an ordinary one has, a constant, is not asked for again.)
+    const u32 taken_count = ordinary ? 3 : argc;
+    for (u32 step = 0; step < taken_count; ++step) {
+        const u32 k = ordinary ? step : argc - 1 - step;
         const char kind = k < named ? f.parameters[k] : '.';
         Val a = kind == 'p' ? address_argument(e, args[k]) : rvalue(e, args[k]);
         if (e->why != nullptr) return Val{};
@@ -15797,14 +15810,7 @@ static Val fortified_call(Emit* e, const Fortified& f, const u32* args, u32 argc
     const bool of_bytes = std::strstr(f.name, "mem") != nullptr;
     v.type = f.result[0] == 'p' ? type_pointer(s, type_builtin(s, of_bytes ? Builtin::Void : Builtin::Char)) : type_builtin(s, f.result[0] == 'v' ? Builtin::Void : Builtin::Int);
     ensure_block(e);
-    const bool copy = str_eq(str_from_cstr(f.name), str_lit("__memcpy_chk")), move = str_eq(str_from_cstr(f.name), str_lit("__memmove_chk")),
-               fill = str_eq(str_from_cstr(f.name), str_lit("__memset_chk"));
-    Value count = {}, room = {};
-    Why why = Why::None;
-    u64 written = 0;
-    if ((copy || move || fill) && scalar_node(s, args[2], e->typer.env, &count, &why) &&
-        ((scalar_node(s, args[3], e->typer.env, &room, &why) && count.bits <= room.bits) ||
-         (size_of_object_call(e, args[3], &written) && count.bits <= written))) {
+    if (ordinary) {
         if (copy) {
             e->m->uses_memcpy = true;
             putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr %.*s, ptr %.*s, i64 %.*s, i1 false)\n", S(texts[0]), S(texts[1]), S(texts[2]));

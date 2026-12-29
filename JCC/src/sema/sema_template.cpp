@@ -1131,6 +1131,25 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
             QualType type = value_param_type(s, tmpl, parent, param, bound, count);
             if (in.reserved == kArgSubobject) return subobject_variable_arg(s, tmpl, parent, param, bound, count, type, in, out, why);
             if (in.reserved == kArgVariable || in.reserved == kArgUuid) return variable_arg(s, tmpl, parent, param, bound, count, type, in, out, why);
+            if (const TypeKind scalar =
+                    in.reserved == kArgBraced && type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).kind : TypeKind::None;
+                scalar == TypeKind::Builtin || scalar == TypeKind::Enum || scalar == TypeKind::Pointer) {
+                // ("X<{}>" and "X<{7}>" for a number: 0 and that value.)
+                const u32 only = s->p->nodes.data[static_cast<u32>(in.value & 0xFFFFFFFFu)].first;
+                if (only != 0 && s->p->nodes.data[only].next != 0) {
+                    *why = Why::Substitution;
+                    return false;
+                }
+                TArg one = {};
+                one.kind = ArgKind::Value;
+                one.type = canonical(s, type) & ~kQualMask;
+                if (only != 0 && !read_one_arg(s, 0, 0, Env{static_cast<u32>(in.value >> 32), 0}, &one, why, only)) return false;
+                if (only == 0) {
+                    *out = one;
+                    return true;
+                }
+                return convert_arg(s, tmpl, parent, param, bound, count, one, out, why);
+            }
             if (in.reserved == kArgBraced) {
                 // A list in braces for a parameter of class type: the object its constructor makes of the elements.
                 TArg made = {};
@@ -1242,9 +1261,25 @@ bool default_arg(Sema* s, const TemplateInfo* ti, u32 parent, u32 index, const T
             if (declared_reference(s, param, 0) && static_variable_arg(s, pd.init, Env{temp, param}, &variable, true)) {
                 return convert_arg(s, ti->key, parent, param, bound, count, variable, out, why);
             }
+            // ("int* P = &T::s", "int (*F)() = T::f", "auto M = &T::m": as an argument written there.)
+            const QualType value_type = value_param_type(s, ti->key, parent, param, bound, count);
+            const TypeKind value_kind = value_type != 0 && !is_unresolved(s, value_type) ? canonical_type(s, value_type).kind : TypeKind::None;
+            const bool of_auto = declared_auto(s, param);
+            if (of_auto || value_kind == TypeKind::Pointer || value_kind == TypeKind::MemberPointer || value_kind == TypeKind::LValueRef) {
+                TArg written = {};
+                if (default_as_written(s, pd.init, Env{temp, param}, &written) && written.kind == ArgKind::Value && written.reserved != 0)
+                    return convert_arg(s, ti->key, parent, param, bound, count, written, out, why);
+                if (written.kind == ArgKind::Dependent && written.reserved != 0 && !of_auto)
+                    return convert_arg(s, ti->key, parent, param, bound, count, written, out, why);
+            }
             Value v = {};
             Why w = Why::None;
             bool evaluated = eval_arg_node(s, pd.init, Env{temp, param}, &v, &w);
+            // (The address of something, which is not told here.)
+            if (evaluated && v.object != 0 && value_kind == TypeKind::Pointer) {
+                *out = dependent_arg(Why::Constant);
+                return true;
+            }
             TArg object = {};
             const bool made = evaluated && (v.object != 0 || (v.type != 0 && canonical_type(s, v.type).kind == TypeKind::Record));
             if (((!evaluated || made) && w != Why::Dependent && object_value_arg(s, pd.init, Env{temp, param}, &object)) || closure_value_arg(s, pd.init, Env{temp, param}, &object)) {
@@ -3465,7 +3500,7 @@ static int constraint_holds(Sema* s, u32 node, Env env, u32 depth) {
         ++s->judged_operands;
         const bool told = eval_truth_node(s, node, env, &v, &why);
         --s->judged_operands;
-        if (!told) return why == Why::Substitution ? 0 : -1;
+        if (!told) return why == Why::Substitution || value_refused(s, node, env, 0, 0) ? 0 : -1;
     }
     return v.bits != 0 ? 1 : 0;
 }
@@ -7131,12 +7166,27 @@ static bool whole_class_asked(Sema* s, u32 node, Env env) {
     return c.kind == TypeKind::Record && class_pattern(s, c.a, c.d, &def, &member_inst, &why) && def != 0;
 }
 
+bool template_name_refused(Sema* s, u32 first, u32 end, Env env);
+
+// A parameter's default at `node`, which stands for a variable, a function or a member, as an argument. False where it is not told.
+bool default_as_written(Sema* s, u32 node, Env env, TArg* out) {
+    Why why = Why::None;
+    *out = {};
+    if (!read_one_arg(s, 0, 0, env, out, &why, node)) return false;
+    if (out->kind == ArgKind::Dependent) {
+        TArg set = {};
+        if (overloads_arg(s, node, env, false, &set)) *out = set;
+    }
+    return out->kind == ArgKind::Value || out->kind == ArgKind::Dependent;
+}
+
 // Whether the default argument of the value parameter `param`, whose type is `type` here, certainly gives no value of it: "T = 1" of
 // a T that is void, a class or a pointer.
 static bool default_value_refused(Sema* s, u32 param, QualType type, Env env) {
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) return true;
     const u32 init = s->p->decls.data[param].init;
+    if (value_refused(s, init, env, type, 0)) return true;
     // (A number for a number: number_fits.)
     if (c.kind == TypeKind::Builtin || s->p->nodes.data[init].kind == NodeKind::InitList) return false;
     bool invalid = false;
@@ -7198,10 +7248,13 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
                     raw.reserved = kArgBraced;
                     raw.value = u64{pd.init} | (u64{env.inst} << 32);
                 } else if (!closure_value_arg(s, pd.init, env, &raw) && !object_value_arg(s, pd.init, env, &raw)) {
-                    if (!is_unresolved(s, value_type) && default_value_refused(s, param, value_type, env)) return 0;
-                    if (!eval_arg_node(s, pd.init, env, &v, &w)) return w == Why::Substitution ? 0 : -1;
-                    if (v.object != 0) return -1;
-                    raw = arg_of_value(s, v);
+                    if (is_unresolved(s, value_type) ? value_refused(s, pd.init, env, 0, 0) : default_value_refused(s, param, value_type, env))
+                        return 0;
+                    if (!eval_arg_node(s, pd.init, env, &v, &w) || v.object != 0) {
+                        if (!default_as_written(s, pd.init, env, &raw)) return w == Why::Substitution ? 0 : -1;
+                    } else {
+                        raw = arg_of_value(s, v);
+                    }
                 }
                 TArg given = {};
                 if (!convert_arg(s, tmpl, parent, param, d->slots, i, raw, &given, &w)) return w == Why::Substitution ? 0 : -1;
@@ -7211,6 +7264,21 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
             }
             if (is_unresolved(s, value_type)) return unresolved_why(s, value_type) == Why::Substitution ? 0 : -1;
             if (default_value_refused(s, param, value_type, env)) return 0;
+            const TypeKind value_kind = canonical_type(s, value_type).kind;
+            if ((value_kind == TypeKind::Pointer || value_kind == TypeKind::MemberPointer || value_kind == TypeKind::LValueRef) &&
+                (p->nodes.data[pd.init].kind != NodeKind::Nullptr || value_kind == TypeKind::MemberPointer)) {
+                // ("int* P = &T::s", "int (*F)() = T::f", "int T::*M = &T::m": as an argument written there.)
+                TArg given = {};
+                Why w = Why::None;
+                const bool written = default_as_written(s, pd.init, env, &given);
+                if (written && given.kind == ArgKind::Dependent && given.reserved == 0 && given.value == static_cast<u64>(Why::Substitution))
+                    return 0;
+                if (written && convert_arg(s, tmpl, parent, param, d->slots, i, given, &given, &w) && !arg_is_dependent(s, given)) {
+                    d->slots[i] = given;
+                    continue;
+                }
+                if (w == Why::Substitution) return 0;
+            }
             Value v = {};
             Why w = Why::None;
             if (s->only_checking && pd.name == 0 && whole_class_asked(s, pd.init, env)) {
@@ -7229,6 +7297,7 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
                 s->unsure = s->unsure || w == Why::Call;  // (no constant perhaps, "int = deref(P)" of a null P)
                 return -1;
             }
+            if (v.object != 0 && value_kind == TypeKind::Pointer) return -1;  // (the address of something, which is not told here)
             if (!number_fits(s, v, value_type)) return 0;
             TArg value = {};
             value.kind = ArgKind::Value;
@@ -7241,7 +7310,8 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
             if (sx == nullptr || sx->spec_first == 0) return 0;
             u32 named = 0;
             u32 named_parent = 0;
-            if (!read_template_name(s, sx->spec_first, sx->spec_end, env, &named, &named_parent)) return -1;
+            if (!read_template_name(s, sx->spec_first, sx->spec_end, env, &named, &named_parent))
+                return template_name_refused(s, sx->spec_first, sx->spec_end, env) ? 0 : -1;
             TArg given = {};
             given.kind = ArgKind::Template;
             given.value = (u64{named_parent} << 32) | named;
@@ -9691,6 +9761,7 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type) {
     while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
     bool address = p->nodes.data[node].kind == NodeKind::Unary && p->nodes.data[node].op == static_cast<u16>(Tok::Amp);
     if (address) node = p->nodes.data[node].first;
+    while (address && p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;  // ("&(v)")
     const Node& n = p->nodes.data[node];
     if (node == 0 || n.kind != NodeKind::Name) return false;
     u32 decl = n.ref;
@@ -9787,8 +9858,9 @@ static bool member_refused_as_arg(Sema* s, const Node& n, bool address, Env env)
     if (member_in_unrelated_bases(s, cls.a, cls.d, name)) return true;
     if (lookup_in_class(s, cls.a, cls.d, name, &member, &inst, &why, 0) != Found::Yes) return false;
     const Decl& d = p->decls.data[member];
+    if (d.kind == DeclKind::Enumerator) return address;
     if (d.kind == DeclKind::Field) {
-        if (!address) return false;
+        if (!address) return true;
         bool bits = false;
         field_bit_width(s, member, inst, &bits);
         const QualType type = decl_type(s, member, inst);
@@ -9807,6 +9879,114 @@ static bool member_refused_as_arg(Sema* s, const Node& n, bool address, Env env)
     return hidden || on_object;
 }
 
+// What the class or enumeration before the "::" of the name `n` declares of that name; 0 if that is not told.
+static u32 qualified_decl(Sema* s, const Node& n, Env env) {
+    const Parser* p = s->p;
+    if (n.kind != NodeKind::Name || n.extra == 0 || n.tok < n.extra + 2 || !tok_is(s, n.tok, Tok::Identifier) ||
+        !tok_is(s, n.tok - 1, Tok::ColonColon))
+        return 0;
+    QualType qualifier = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, n.extra, n.tok - 1, env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 || is_unresolved(s, qualifier))
+        return 0;
+    const Type cls = canonical_type(s, qualifier);
+    u32 member = 0;
+    u32 inst = 0;
+    if (cls.kind != TypeKind::Record || lookup_in_class(s, cls.a, cls.d, tok_at(s, n.tok).ident, &member, &inst, &why, 0) != Found::Yes) return 0;
+    u32 brought = 0;
+    u32 brought_inst = 0;
+    return p->decls.data[member].kind == DeclKind::UsingDecl && used_base_member(s, member, inst, &brought, &brought_inst) == Found::Yes ? brought
+                                                                                                                                         : member;
+}
+
+}  // namespace
+
+// Whether the expression at `node`, whose value a template asks for, certainly has none with env's arguments: it names a data member without
+// an object, a type or a template ("T::x" of an x that is one). `want`, unless 0: the type the value is for.
+bool value_refused(Sema* s, u32 node, Env env, QualType want, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 16 || env.inst == 0) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Paren:
+            return value_refused(s, n.first, env, want, depth + 1);
+        case NodeKind::Binary:
+        case NodeKind::Comma:
+        case NodeKind::Conditional:
+        case NodeKind::Unary: {
+            const bool address = n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp;
+            if (address && member_refused_as_arg(s, p->nodes.data[n.first], true, env)) return true;
+            if (address) {
+                const u32 named = qualified_decl(s, p->nodes.data[n.first], env);
+                if (named == 0) return false;
+                const Decl& d = p->decls.data[named];
+                const bool untold = want == 0 || is_unresolved(s, want);  // ("auto": of several functions, none is meant)
+                if (d.kind == DeclKind::FunctionTemplate) return untold && !tok_is(s, p->nodes.data[n.first].tok + 1, Tok::Less);
+                if (d.kind != DeclKind::Function)
+                    return d.kind == DeclKind::VarTemplate ? !tok_is(s, p->nodes.data[n.first].tok + 1, Tok::Less)
+                                                           : d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::UsingDecl;
+                const QualType own = decl_type(s, named, env.inst);
+                for (u32 x = d.prev_named, steps = 0; untold && x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+                    const Decl& other = p->decls.data[x];
+                    if (other.scope != d.scope) continue;
+                    if (other.kind == DeclKind::FunctionTemplate) return true;
+                    const QualType type = other.kind == DeclKind::Function ? decl_type(s, x, env.inst) : 0;
+                    if (type != 0 && own != 0 && !is_unresolved(s, type) && !is_unresolved(s, own) && canonical(s, type) != canonical(s, own))
+                        return true;
+                }
+                return false;
+            }
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (value_refused(s, child, env, 0, depth + 1)) return true;
+            }
+            return false;
+        }
+        case NodeKind::Name: {
+            if (member_refused_as_arg(s, n, false, env)) return true;
+            const u32 named = qualified_decl(s, n, env);
+            if (named == 0) return false;
+            const DeclKind kind = p->decls.data[named].kind;
+            if (kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Typedef || kind == DeclKind::ClassTemplate ||
+                kind == DeclKind::AliasTemplate)
+                return true;
+            if (kind == DeclKind::VarTemplate) return !tok_is(s, n.tok + 1, Tok::Less);
+            // (A function is no number.)
+            const TypeKind wanted = want != 0 && !is_unresolved(s, want) ? canonical_type(s, want).kind : TypeKind::None;
+            return (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate) && (wanted == TypeKind::Builtin || wanted == TypeKind::Enum);
+        }
+        default:
+            return false;
+    }
+}
+
+// Whether "T::template x" at `first` to `end`, which stands for a template, certainly names none.
+bool template_name_refused(Sema* s, u32 first, u32 end, Env env) {
+    if (env.inst == 0 || end < first + 3 || !tok_is(s, end - 1, Tok::Identifier)) return false;
+    const u32 before = kw_at(s, end - 2) == Kw::template_ ? end - 2 : end - 1;
+    if (before < first + 2 || !tok_is(s, before - 1, Tok::ColonColon)) return false;
+    QualType qualifier = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, first, before - 1, env, &qualifier, &is_namespace, &why)) return why == Why::Substitution;
+    if (is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return false;
+    const Type cls = canonical_type(s, qualifier);
+    if (cls.kind != TypeKind::Record)
+        return cls.kind == TypeKind::Builtin || cls.kind == TypeKind::Pointer || cls.kind == TypeKind::Enum || cls.kind == TypeKind::Array;
+    u32 member = 0;
+    u32 inst = 0;
+    const Found found = lookup_in_class(s, cls.a, cls.d, tok_at(s, end - 1).ident, &member, &inst, &why, 0);
+    if (found != Found::Yes) return found == Found::No;
+    u32 brought = 0;
+    u32 brought_inst = 0;
+    if (s->p->decls.data[member].kind == DeclKind::UsingDecl && used_base_member(s, member, inst, &brought, &brought_inst) == Found::Yes)
+        member = brought;
+    const DeclKind kind = s->p->decls.data[member].kind;
+    if (kind == DeclKind::UsingDecl) return false;
+    return kind != DeclKind::ClassTemplate && kind != DeclKind::AliasTemplate &&
+           !(kind == DeclKind::Class && (s->p->decls.data[member].flags & kDeclHidden));
+}
+
 // Whether `node` is "&T::m" where m is an enumerator or a type: nothing that has an address.
 static bool address_of_no_object(Sema* s, u32 node, Env env) {
     const Parser* p = s->p;
@@ -9822,14 +10002,48 @@ static bool address_of_no_object(Sema* s, u32 node, Env env) {
 }
 
 // One argument written in tokens [first, end).
-bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
+// The expression whose address or function the one at `node` gives in more words: "static_cast<int*>(&v)" of an int v, "&*p" and
+// "true ? &v : nullptr". 0 where it is none of these.
+static u32 address_in_other_words(Sema* s, u32 node, Env env) {
+    const Parser* p = s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    if (n.first == 0) return 0;
+    const u32 second = p->nodes.data[n.first].next;
+    if (n.kind == NodeKind::Unary) {
+        u32 inside = n.first;
+        while (p->nodes.data[inside].kind == NodeKind::Paren && p->nodes.data[inside].first != 0) inside = p->nodes.data[inside].first;
+        const Node& operand = p->nodes.data[inside];
+        return static_cast<Tok>(n.op) == Tok::Amp && operand.kind == NodeKind::Unary && static_cast<Tok>(operand.op) == Tok::Star ? operand.first : 0;
+    }
+    if (n.kind == NodeKind::Conditional && second != 0) {
+        Value v = {};
+        Why why = Why::None;
+        if (!eval_truth_node(s, n.first, env, &v, &why)) return 0;
+        return v.bits != 0 ? second : p->nodes.data[second].next;
+    }
+    if ((n.kind != NodeKind::NamedCast && n.kind != NodeKind::CStyleCast) || second == 0) return 0;
+    const Node& type = p->nodes.data[n.first];
+    if (type.kind != NodeKind::Type) return 0;
+    const QualType to = read_type_id(s, type.tok, type.extra, env);
+    if (to == 0 || is_unresolved(s, to) || canonical_type(s, to).kind != TypeKind::Pointer) return 0;
+    bool invalid = false;
+    const Expr given = unevaluated_expr(s, second, env, &invalid);
+    if (invalid || given.type == 0 || is_unresolved(s, given.type)) return 0;
+    const bool same = (canonical(s, given.type) & ~kQualMask) == (canonical(s, to) & ~kQualMask) ||
+                      canonical(s, canonical_type(s, to).a) == canonical(s, given.type);  // (or a function given by name)
+    return same ? second : 0;
+}
+
+// (`given`, unless 0: the expression itself, a parameter's default, which has no such tokens.)
+bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why, u32 given_node) {
     const Parser* p = s->p;
     *out = {};
-    if (first >= end) {
+    if (given_node == 0 && first >= end) {
         *why = Why::Syntax;
         return false;
     }
-    const u32* node = p->targ_nodes.find(first);
+    const u32* node = given_node != 0 ? &given_node : p->targ_nodes.find(first);
     if (node != nullptr) {
         // An expression.
         if (*node == 0) {
@@ -9882,6 +10096,10 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 out->value = (u64{parent} << 32) | tmpl;
                 return true;
             }
+            if (template_name_refused(s, first, end, env)) {
+                *out = dependent_arg(Why::Substitution);
+                return true;
+            }
         }
         // A list in braces, "X<{1, 2}>": made into the parameter's class once that is known (convert_arg).
         if (p->nodes.data[*node].kind == NodeKind::InitList) {
@@ -9903,6 +10121,10 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
         Value v = {};
         Why w = Why::None;
         bool evaluated = eval_arg_node(s, *node, env, &v, &w);
+        if ((!evaluated && w != Why::Dependent) || (evaluated && v.object != 0)) {
+            const u32 same = address_in_other_words(s, *node, env);
+            if (same != 0) return read_one_arg(s, first, end, env, out, why, same);
+        }
         if (evaluated && v.object != 0) {
             // An object of a class kept in Sema::const_cells: a parameter's argument passed on.
             if ((v.object & kValuePersist) && v.bits == 0 && v.type != 0) {
@@ -9919,7 +10141,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             *out = arg_of_value(s, v);
             return true;
         }
-        if (kw_at(s, first) == Kw::decltype_) {
+        if (given_node == 0 && kw_at(s, first) == Kw::decltype_) {
             // "decltype(x)::ElementType", read as an expression where the parser could not
             // tell that the name is a type: the type, when it names one.
             QualType named = read_type_id(s, first, end, env);
@@ -9928,7 +10150,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
                 return true;
             }
         }
-        if (w != Why::Dependent && p->nodes.data[*node].kind == NodeKind::Name) {
+        if (given_node == 0 && w != Why::Dependent && p->nodes.data[*node].kind == NodeKind::Name) {
             // A qualified name of a specialization that is written out, where the parser could
             // not tell that the name is a type (a member the specialization takes from a base
             // that is a template's own specialization): "allocator_traits<allocator<int>>::pointer".
@@ -10048,6 +10270,10 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
             return true;
         }
     }
+    if (!is_template && end - first >= 3 && kw_at(s, end - 2) == Kw::template_ && template_name_refused(s, first, end, env)) {
+        *out = dependent_arg(Why::Substitution);
+        return true;
+    }
     QualType type = read_type_id(s, first, end, env);
     if (type == 0) {
         *why = Why::Syntax;
@@ -10062,7 +10288,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why) {
     return true;
 }
 
-}  // namespace
+namespace {}  // namespace
 
 // "I<const int&, n>" of "template <class T, T X>": a constant after a type that is a reference, whose argument at token `first` was
 // read as its value: the variable itself (convert_arg makes it its value for a parameter that is not a reference).
@@ -10118,7 +10344,9 @@ bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why) 
                 // (Functions of several types by one name: kept, for the parameter given them.)
                 const u32* named = s->p->targ_nodes.find(first);
                 TArg set = {};
-                if (named != nullptr && *named != 0 && overloads_arg(s, *named, env, one.kind == ArgKind::Value, &set)) one = set;
+                if (named != nullptr && *named != 0 && !(stop - first >= 3 && kw_at(s, stop - 2) == Kw::template_) &&
+                    overloads_arg(s, *named, env, one.kind == ArgKind::Value, &set))
+                    one = set;
             }
             if (one.kind == ArgKind::Dependent && out->count > first_out && out->data[out->count - 1].kind == ArgKind::Type) {
                 // ("template <typename T, T> struct Helper;" given "Helper<void (C::*)(int), &C::f>":

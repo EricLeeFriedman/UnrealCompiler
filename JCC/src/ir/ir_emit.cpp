@@ -4593,6 +4593,7 @@ bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
 }
 u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function);
 static void emit_binding_reference(Module* m, u32 whole, u32 name);
+static Str constant_binding(Emit* e, const BindingOf& b);
 static void insert_slots(Emit* e);
 void emit_variable(Module* m, u32 var);
 Val load(Emit* e, Val lvalue);
@@ -6083,6 +6084,8 @@ i32 namespace_lambda(Emit* e, const Type& c);
 Val constant_expr(Emit* e, u32 node, QualType type);
 struct Temporaries;
 static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* address);
+static u32 reference_cast_of_temporary(Emit* e, u32 node);
+static bool holds_lambda(const Parser* p, u32 node, u32 depth);
 bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text, Temporaries* temporaries);
 static void type_lambdas_in(Emit* e, u32 node, u32 depth);
 void object_into(Emit* e, u32 node, Str to, QualType type);
@@ -7963,6 +7966,43 @@ StaticName static_local_name(Emit* e, u32 decl, u32 number) {
     return StaticName{name, function_linkage, shared};
 }
 
+// The value of the temporary that static local `decl`, a reference, is bound to, where that is a constant: a number, or an object whose
+// class ends trivially. Empty for one bound to anything else.
+static Str constant_temporary(Emit* e, u32 decl, u32* align) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const QualType type = canonical(s, declared_type(e, decl));
+    const QualType referred = canonical(s, canonical_type(s, type).a) & ~kQualMask;
+    u32 node = p->decls.data[decl].init;
+    while (node != 0 && (p->nodes.data[node].kind == NodeKind::Paren || p->nodes.data[node].kind == NodeKind::ParenInit ||
+                         p->nodes.data[node].kind == NodeKind::InitList)) {
+        if (p->nodes.data[node].first != p->nodes.data[node].last) return Str{};
+        node = p->nodes.data[node].first;
+    }
+    if (node == 0 || !calls_something(s, node, 0)) return Str{};  // (any other is the same value, made when the program runs)
+    const Expr given = body_expr(&e->typer, node);
+    if (given.type == 0 || is_unresolved(s, given.type) || reference_cast_of_temporary(e, node) != 0) return Str{};
+    const QualType from = canonical(s, given.type) & ~kQualMask;
+    const Type rc = canonical_type(s, referred);
+    const Type gc = canonical_type(s, from);
+    const Scalar held = scalar_of(s, referred);
+    const bool number = held.kind == kInt || held.kind == kBool || held.kind == kFloat;
+    const bool of_number = gc.kind == TypeKind::Builtin || gc.kind == TypeKind::Enum;
+    if (number ? !of_number || (given.category != kPrvalue && from == referred)
+               : rc.kind != TypeKind::Record || from != referred || given.category != kPrvalue)
+        return Str{};
+    if (rc.kind == TypeKind::Record && (plain_layout(s, referred) == nullptr || needs_destruction(s, referred, 0) || holds_lambda(p, node, 0)))
+        return Str{};
+    u64 size = 0;
+    Why why = Why::None;
+    Str text = {};
+    const char* before = e->why;
+    if (!sema_size_align(s, referred, &size, align, &why) || size == 0) return Str{};
+    const bool made = constant_value_text(e, false, referred, decl, e->inst, size, false, &text, nullptr);
+    e->why = before;
+    return made ? text : Str{};
+}
+
 Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bool* made = nullptr) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -8232,6 +8272,14 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
             return per_thread ? thread_address(e, m->static_names.data[i]) : m->static_names.data[i];
         }
     }
+    // ("static const int& r = f(2);": what it is bound to, where that is a constant, is in the module too.)
+    Str bound_text = {};
+    u32 bound_align = 0;
+    if (!ok && reference && !per_thread) bound_text = constant_temporary(e, decl, &bound_align);
+    if (bound_text.len != 0) {
+        ok = true;
+        is_constant = true;
+    }
     bool guarded = ok && destroyed;
     if (!ok && per_thread && e->thread_bits >= 32) {
         fail(e, "a thread_local local variable made the first time through, of this type");
@@ -8321,6 +8369,23 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         }
         guard_name = Str{reinterpret_cast<const char*>(e->scratch->base) + guard_at, arena_pos(e->scratch) - guard_at};
         ++e->guards;
+    }
+    if (bound_text.len != 0) {
+        const u64 kept_at = arena_pos(e->scratch);
+        if (shared) {
+            putf(e->scratch, "@\"?$RT1@%.*s", static_cast<int>(name.len - 3), name.data + 3);
+        } else {
+            putf(e->scratch, "%.*s.kept\"", static_cast<int>(name.len - 1), name.data);
+        }
+        const Str kept = Str{reinterpret_cast<const char*>(e->scratch->base) + kept_at, arena_pos(e->scratch) - kept_at};
+        const u64 kept_text = arena_pos(e->scratch);
+        if (shared) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(kept.len - 1), kept.data + 1);
+        putf(e->scratch, "%.*s = %s global %.*s%s, align %u\n\n", S(kept), shared ? "linkonce_odr dso_local" : "internal", S(bound_text),
+             shared ? ", comdat" : "", bound_align);
+        m->static_definitions.push(Str{reinterpret_cast<const char*>(e->scratch->base) + kept_text, arena_pos(e->scratch) - kept_text});
+        const u64 address_at = arena_pos(e->scratch);
+        putf(e->scratch, "ptr %.*s", S(kept));
+        constant_text = Str{reinterpret_cast<const char*>(e->scratch->base) + address_at, arena_pos(e->scratch) - address_at};
     }
     u64 text_at = arena_pos(e->scratch);
     if (shared) putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(name.len - 1), name.data + 1);
@@ -10071,7 +10136,10 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             }
             // (One defined here as a variable of plain bytes is defined with the module, by its
             // address: read as one defined elsewhere is.)
-            u32 referred_to = defined_here ? reference_target(s, decl) : 0;
+            // (One with its value in its class, "static inline const T& Default = x;": no variable of a namespace,
+            // which the module goes through, so it is made with the first that reads it.)
+            const bool within = p->scopes.data[d.scope].kind == ScopeKind::Class && d.init != 0 && d.parent == p->scopes.data[d.scope].owner;
+            u32 referred_to = defined_here && !within ? reference_target(s, decl) : 0;
             if (defined_here && referred_to == 0) {
                 // One bound when the program starts: by the module's "global.init" functions, or
                 // an inline one (a static member declared "inline" in its class too) by a function
@@ -26785,7 +26853,9 @@ static bool holds_lambda(const Parser* p, u32 node, u32 depth);
 // a reference is bound to, or the variable or the function that a pointer points to (empty for a string or null).
 static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* address) {
     const TypeKind kind = canonical_type(e->s, type).kind;
-    if (e->s->p->lang_c || (kind != TypeKind::LValueRef && kind != TypeKind::Pointer) || !calls_something(e->s, e->s->p->decls.data[var].init, 0)) return false;
+    if (e->s->p->lang_c || (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef && kind != TypeKind::Pointer) ||
+        !calls_something(e->s, e->s->p->decls.data[var].init, 0))
+        return false;
     Str text = {};
     const char* why = e->why;
     const bool made = constant_value_text(e, true, canonical(e->s, type) & ~kQualMask, var, inst, 8, true, &text, nullptr);
@@ -27997,6 +28067,33 @@ static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
         m->static_definitions.push(Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at});
         return name;
     };
+    // (Those bound to a constant place are in the module as they stand, and nothing is done for them here.)
+    u32 names = 0;
+    while (whole + 1 + names < p->decls.count && p->decls.data[whole + 1 + names].kind == DeclKind::Binding) ++names;
+    Str* constants = push_array_zero<Str>(e->scratch, names + 1);
+    u32 known = 0;
+    for (u32 i = 0; i < names; ++i) {
+        BindingOf b = {};
+        if (!binding_of(&e->typer, whole + 1 + i, &b)) continue;
+        constants[i] = constant_binding(e, b);
+        known += constants[i].len != 0 ? 1u : 0u;
+    }
+    const auto bind_slots = [&]() {
+        for (u32 i = 0; i < names; ++i) {
+            Str address = constants[i];
+            if (address.len == 0) {
+                const Str held = named("ptr", i);
+                address = temp_name(e);
+                putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(address), S(held));
+            }
+            putf(e->out, "  store ptr %.*s, ptr %%v%u, align 8\n", S(address), whole + 1 + i);
+        }
+    };
+    if (known == names) {
+        ensure_block(e);
+        bind_slots();
+        return;
+    }
     Str guard = global("guard", 0, "i32 0", 4);
     m->uses_guards = true;
     ensure_block(e);
@@ -28026,6 +28123,7 @@ static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
     for (u32 name = whole + 1; name < p->decls.count && p->decls.data[name].kind == DeclKind::Binding && e->why == nullptr; ++name, ++index) {
         BindingOf b = {};
         if (!binding_of(&e->typer, name, &b) || b.kind != kBindTuple) return (void)fail(e, "a structured binding that is not followed");
+        if (constants[index].len != 0) continue;
         Str held = global("ptr", index, "ptr null", 8);
         Val object = {};
         object.is_lvalue = true;
@@ -28079,13 +28177,7 @@ static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
     putf(e->out, "  call void @_Init_thread_footer(ptr %.*s)\n", S(guard));
     branch(e, done);
     begin_block(e, done);
-    index = 0;
-    for (u32 name = whole + 1; name < p->decls.count && p->decls.data[name].kind == DeclKind::Binding; ++name, ++index) {
-        Str held = named("ptr", index);
-        Str address = temp_name(e);
-        putf(e->out, "  %.*s = load ptr, ptr %.*s, align 8\n", S(address), S(held));
-        putf(e->out, "  store ptr %.*s, ptr %%v%u, align 8\n", S(address), name);
-    }
+    bind_slots();
 }
 
 // The temporary what "get<i>" gives by value is in, [dcl.struct.bind]/4: ended with the scope.
@@ -35952,6 +36044,11 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
     u64 start = arena_pos(m->out);
     bool comdat = false;
     const char* linkage = linkage_of(s, whole, 0, false, &comdat);
+    if (const Str constant = constant_binding(e, b); constant.len != 0) {
+        putf(m->out, "@\"%.*s\" = %sconstant ptr %.*s, align 8\n\n", S(variable), linkage, S(constant));
+        return;
+    }
+    e->why = nullptr;
     // (The initializer's function.)
     u64 name_at = arena_pos(m->scratch);
     putf(m->scratch, "global.init.%u", m->global_inits);
@@ -36355,7 +36452,9 @@ static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64
 static Str variable_address_text(Emit* e, u32 target) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    if (target == 0 || p->decls.data[target].kind != DeclKind::Var || (p->decls.data[target].flags & (kDeclTemplated | kDeclLocal))) return Str{};
+    if (target == 0 || (p->decls.data[target].kind != DeclKind::Var && p->decls.data[target].kind != DeclKind::Decomposition) ||
+        (p->decls.data[target].flags & (kDeclTemplated | kDeclLocal)))
+        return Str{};
     const Decl& td = p->decls.data[target];
     ScopeKind home = p->scopes.data[td.scope].kind;
     bool static_member = home == ScopeKind::Class && has_specifier(s, member_declaration(s, target, 0), Kw::static_) && !decl_is_dependent(s, td.parent);
@@ -37805,6 +37904,19 @@ static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u
     return true;
 }
 
+// The address of what name `b` of a structured binding of static storage is bound to, where that is a constant: the name is bound before
+// the program starts then ([basic.start.static]/2). Empty where it is not.
+static Str constant_binding(Emit* e, const BindingOf& b) {
+    ConstString at = {};
+    ConstImage image = {};
+    if (b.kind != kBindTuple || b.got.category == kPrvalue || has_specifier(e->s, b.whole, Kw::thread_local_) ||
+        !constant_binding_address(e->s, b, Env{e->inst, b.whole}, e->scratch, &at))
+        return Str{};
+    image.address_at.init(e->scratch, 1);
+    image.address_of.init(e->scratch, 1);
+    return at.variable != 0 && image_sunk(e, &image, &at, 1, 0) ? image.address_of.data[0] : Str{};
+}
+
 // Member `type` of an object at `offset` of `image`, made by expression `node` that is no list:
 // "GetCapabilities<T>()", "MakeTuple(Funcs...)". Its bytes as the evaluator works them out.
 static bool image_value(Emit* e, ConstImage* image, QualType type, u32 node, u64 offset, u32 depth);
@@ -39042,14 +39154,13 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         }
         init_name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
     }
-    // An inline constant of a namespace ("inline constexpr VectorRegister4Float FloatOne = ...;",
-    // "inline const TCHAR* const COLOR_RED = ..."): the translation unit's own copy, made by a function of its
-    // own that no comdat ties to the variable. Then LLVM's GlobalOpt runs that function while
-    // compiling and makes the variable a constant, as clang makes it in the first place; an
-    // inline variable shared by the program, as such a constant would be, is not one it may
+    // An inline constant of a namespace ("inline constexpr VectorRegister4Float FloatOne = ...;"): the translation unit's own copy, made by a
+    // function of its own that no comdat ties to the variable. Then LLVM's GlobalOpt runs that function while compiling and makes the variable a
+    // constant, as clang makes it in the first place; an inline variable shared by the program, as such a constant would be, is not one it may
     // change. (Its initializer has no effect but its value: copies in other object files are
     // the same.)
-    bool own_copy = !constant_made && is_inline && p->scopes.data[d.scope].kind == ScopeKind::Namespace && (has_specifier(s, var, Kw::constexpr_) || (d.init != 0 && (qt_quals(canonical(s, type)) & kQualConst) != 0)) &&
+    // (Not of one that is only const, "inline const int Id = Register();": the program has one, made once.)
+    bool own_copy = !constant_made && is_inline && p->scopes.data[d.scope].kind == ScopeKind::Namespace && has_specifier(s, var, Kw::constexpr_) &&
                     !needs_destruction(s, held, 0);
     if (own_copy) is_inline = false;
     if (specialized_template && d.init == 0 && zero_object(s, type, 0)) {

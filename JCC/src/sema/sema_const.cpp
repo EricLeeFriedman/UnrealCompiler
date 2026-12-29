@@ -97,6 +97,7 @@ struct Living {
     u32 bits;
     QualType type;
     u32 state;
+    bool run;  // a destructor it runs is not constexpr: no constant ends it
 };
 UC_ASSERT_PLAIN_DATA(Living);
 constexpr u32 kMostLiving = 256;
@@ -109,6 +110,7 @@ struct Cells {
     u32 steps;  // statements run in loops, to stop one that does not end
     bool pointers;     // a pointer to a local variable or to an object made here was asked for
     bool missed;       // an object ended whose destructor does something, and that was not run
+    bool run;          // one of those is not constexpr (Living::run)
     bool spoiled;      // something is written that the evaluation would not have written (attempt_again): its value is not known
     Attempt* attempt;  // the innermost in progress
     u32 allocated;     // how many objects "new" made that "delete" has not ended
@@ -407,13 +409,57 @@ static bool note_pointer(Eval* e) {
     return !e->cells->missed;
 }
 
+bool is_constexpr_function(const Sema* s, u32 fn);
+static QualType member_type(Sema* s, const RecordLayout* layout, u32 field);
+
+// Whether an object of `type`, which does not end trivially, can end in a constant: no destructor it runs is one that is not constexpr
+// ([expr.const]/5: the program runs that one, and what it does is seen).
+static bool ends_in_constants(Sema* s, QualType type, u32 depth) {
+    const Parser* p = s->p;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+    u32 def = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || depth > 16 || !class_pattern(s, c.a, c.d, &def, &inst, &why)) return true;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* named = scope != 0 ? p->names.find((u64{scope} << 32) | kNameDestructor) : nullptr;
+    for (u32 x = named != nullptr ? *named : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.parent != def || d.kind != DeclKind::Function) continue;
+        if (is_constexpr_function(s, x)) return true;  // (then its members' are too)
+        const DeclSyntax* sx = syntax_or_null(s, x);
+        const u32 defined = d.init != 0 ? x : definition_of(s, x, inst);
+        if (sx == nullptr || !(sx->extra & kSyntaxDefaulted) || (defined != 0 && defined != x)) return false;
+    }
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr || (layout->flags & kLayoutUnion)) return true;
+    for (u32 i = 0; i < layout->base_count; ++i) {
+        const BasePlace b = s->bases.data[layout->first_base + i];
+        const QualType base = type_record(s, b.decl, b.inst);
+        if (!ends_trivially(s, base) && !ends_in_constants(s, base, depth + 1)) return false;
+    }
+    for (u32 i = 0; i < layout->field_count; ++i) {
+        const QualType held = member_type(s, layout, s->field_decls.data[layout->first_field + i]);
+        if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind != TypeKind::Closure && !ends_trivially(s, held) &&
+            !ends_in_constants(s, held, depth + 1))
+            return false;
+    }
+    return true;
+}
+
 // `object`, of type `type`, is being made: its destructor is to run.
 static bool note_object(Eval* e, QualType type, u32 object) {
     Cells* cells = e->cells;
-    if (cells->missed && !cells->pointers) return true;  // (no destructor matters any more)
     if (ends_trivially(e->s, type)) return true;
-    if (cells->living_count == kMostLiving || canonical_type(e->s, type).kind == TypeKind::Closure) return note_missed(cells);
+    const bool run = canonical_type(e->s, type).kind != TypeKind::Closure && !ends_in_constants(e->s, type, 0);
+    if (cells->missed && !cells->pointers && !run) return true;  // (that destructor does not matter any more)
+    if (cells->living_count == kMostLiving || canonical_type(e->s, type).kind == TypeKind::Closure) {
+        cells->run |= run;
+        return note_missed(cells);
+    }
     Living entry = {};
+    entry.run = run;
     entry.object = object;
     entry.type = type;
     cells->living[cells->living_count++] = entry;
@@ -442,6 +488,7 @@ static bool living_moved(Eval* e, const Value& from, const Value& to) {
         const Living& around = cells->living[i];
         if (around.state != kLivingGone && around.object == to.object && around.bits <= to.bits) return true;
     }
+    cells->run |= entry->run;
     note_missed(cells);  // (part of something that is not known to end)
     return true;
 }
@@ -451,6 +498,7 @@ static void living_lost(Eval* e, const Value& v) {
     Living* entry = e->cells != nullptr ? living_at(e->cells, v, 0) : nullptr;
     if (entry == nullptr) return;
     entry->state = kLivingGone;
+    e->cells->run |= entry->run;
     note_missed(e->cells);
 }
 
@@ -460,7 +508,10 @@ static void cells_cut(Cells* cells, u32 count) {
     while (cells->living_count != 0) {
         const Living& last = cells->living[cells->living_count - 1];
         if (last.state != kLivingGone && last.object - 1 < count) return;
-        if (last.state != kLivingGone) note_missed(cells);
+        if (last.state != kLivingGone) {
+            cells->run |= last.run;
+            note_missed(cells);
+        }
         --cells->living_count;
     }
 }
@@ -3618,8 +3669,15 @@ static bool keep_list_array(Eval* e, QualType list, Value* slots, u32 depth) {
 // Whether the evaluation, which is done and gave `v`, has deleted what "new" made: with the destructors of its temporaries at
 // the latest. One that has not gives no constant.
 static bool all_deleted(Eval* e, const Value& v) {
-    if (e->cells->allocated == 0) return true;
     if (Living* entry = living_at(e->cells, v, 0)) entry->state = kLivingResult;
+    // (A temporary whose destructor is not constexpr: it is the program that makes it.)
+    bool run = e->cells->run;
+    for (u32 i = 0; i < e->cells->living_count; ++i) {
+        const Living& entry = e->cells->living[i];
+        run |= entry.run && entry.state != kLivingGone && entry.state != kLivingResult;
+    }
+    if (run) return not_constant(e);
+    if (e->cells->allocated == 0) return true;
     return end_objects(e, 0, false, 0) && e->cells->allocated == 0 && !e->cells->spoiled;
 }
 
@@ -3684,6 +3742,8 @@ bool keep_result(Eval* e, Value* v, u32 keep) {
         return true;
     }
     if (v->object == 0 || (v->object & kValuePersist)) return true;
+    // (A temporary of the expression that is being read: as in all_deleted.)
+    if (keep == ~0u && is_record_value(s, *v) && !ends_trivially(s, v->type) && !ends_in_constants(s, v->type, 0)) return not_constant(e);
     if (is_closure_value(s, *v)) return keep != ~0u ? keep_closure(e, v, keep) : !e->cells->spoiled && persist_closure(e, v, 0);
     if (!is_record_value(s, *v)) return false;  // a pointer into the call's own arrays: gone
     u32 length = slot_count(s, v->type, 0);
@@ -5102,6 +5162,7 @@ static bool class_operand(Eval* e, u32 node) {
 static bool class_unary(Eval* e, u32 node, const Value& object, Value* out, u32 depth);
 
 static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 depth);
+static bool opaque_place_address(Eval* e, u32 node, bool decays, Value* out, u32 depth);
 
 // The stand-in for the number or the pointer of type `type` at `at`, in a variable of static storage: the slot of what it holds, *known,
 // or, where that is null, a value that is not known. Null if it is of another type, or there is no room.
@@ -5142,6 +5203,7 @@ static Value* stand_in(Eval* e, u32 node, const Value* known, u32 depth) {
     const NodeKind form = s->p->nodes.data[node].kind;
     if (form != NodeKind::Name && form != NodeKind::Member && form != NodeKind::Subscript && form != NodeKind::Unary) return nullptr;
     Eval probe = *e;
+    probe.why = Why::None;  // (what stopped the ones before is not in its way)
     Value at = {};
     QualType type = 0;
     if (!opaque_place(&probe, node, &at, &type, depth + 1)) {
@@ -5149,6 +5211,7 @@ static Value* stand_in(Eval* e, u32 node, const Value* known, u32 depth) {
         const u32 first = s->p->nodes.data[node].first;
         Value by = {};
         probe = *e;
+        probe.why = Why::None;
         if (known == nullptr) return nullptr;
         if (form == NodeKind::Subscript || form == NodeKind::Unary) {
             if (!eval(&probe, first, &at, depth + 1) || is_record_value(s, at)) return nullptr;
@@ -5169,6 +5232,7 @@ static Value* stand_in(Eval* e, u32 node, const Value* known, u32 depth) {
     }
     Value held = {};
     probe = *e;
+    probe.why = Why::None;
     if (known == nullptr && (form == NodeKind::Name || form == NodeKind::Member) && eval(&probe, node, &held, depth + 1)) known = &held;
     return make_stand_in(e, at, type, known);
 }
@@ -5197,9 +5261,11 @@ static bool eval_referent(Eval* e, u32 node, Value* out, u32 depth) {
     probe.why = Why::None;
     Value at = {};
     QualType type = 0;
-    if (!opaque_place(&probe, node, &at, &type, depth + 1) || canonical_type(e->s, type).kind != TypeKind::Record) return known;
+    if (!opaque_place(&probe, node, &at, &type, depth + 1)) return known;
+    const Type c = canonical_type(e->s, type);
+    if (c.kind != TypeKind::Record && (c.kind != TypeKind::Array || is_unresolved(e->s, c.a))) return known;
     *out = at;
-    out->type = canonical(e->s, type) & ~kQualMask;
+    out->type = c.kind == TypeKind::Array ? type_pointer(e->s, c.a) : canonical(e->s, type) & ~kQualMask;  // (an array: its first element)
     e->why = why;
     e->never = never;
     return true;
@@ -6255,6 +6321,9 @@ static bool bind_member(Eval* e, u32 node, QualType type, Value* out, u32 depth)
             }
         }
     }
+    // (An array in a variable whose contents are not known, however it is named: "int (&r)[3] = id(a);".)
+    if (e->cells->for_image && type_of(s, to).kind == TypeKind::Array)
+        return binds_directly(s, type, x.type) && opaque_place_address(e, node, false, out, depth);
     if (type_of(s, to).kind != TypeKind::Record) return binds_directly(s, type, x.type) && scalar_address(e, node, out, depth);
     Value v = {};
     if (canonical_type(s, x.type).kind != TypeKind::Record || !eval_referent(e, node, &v, depth + 1) || !is_record_value(s, v)) return false;
@@ -6791,7 +6860,8 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
             }
             const TypeKind returned = returned_kind(e);
             const u32 addressed = returned == TypeKind::RValueRef ? not_read(e, n.first) : e->addressed;
-            const bool known = returned == TypeKind::LValueRef ? eval_referent(e, n.first, result, depth + 1) : eval(e, n.first, result, depth + 1);
+            const bool names = returned == TypeKind::LValueRef || (returned == TypeKind::RValueRef && e->cells != nullptr && e->cells->for_image);
+            const bool known = names ? eval_referent(e, n.first, result, depth + 1) : eval(e, n.first, result, depth + 1);
             e->addressed = addressed;
             if (!known) {
                 if (e->cells != nullptr && e->never != kNeverConstant && returned != TypeKind::LValueRef && returned != TypeKind::RValueRef) {
@@ -8603,6 +8673,7 @@ static bool end_objects(Eval* e, u32 from, bool temporaries, u32 depth) {
         if (entry.state == kLivingGone || entry.state == kLivingResult || (temporaries && entry.state != kLivingTemporary)) continue;
         cells->living[i].state = kLivingGone;
         if (!cells->pointers) {
+            if (entry.run) return fail(e, Why::Constant);
             cells->missed = true;
             continue;
         }
@@ -13142,6 +13213,12 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             // that reads none of it, returning its address, "return this;".)
             this_value = object_value;
             this_value.type = canonical(s, object_type) & ~kQualMask;
+        } else if (QualType referred = 0; oc.kind == TypeKind::Record &&
+                                          opaque_place(&(quiet = *e), callee.first, &object_value, &referred, depth + 1) &&
+                                          canonical_type(s, referred).kind == TypeKind::Record) {
+            // (Or what a reference of static storage is bound to.)
+            this_value = object_value;
+            this_value.type = canonical(s, referred) & ~kQualMask;
         }
         part_of_base(s, qualifier, &this_value);
     } else {
@@ -14130,7 +14207,7 @@ bool string_of_text(Eval* e, Str text, Value* out) {
         cells_make(&own, &s->scratch, eval_cells(s));
         e->cells = &own;
         bool ok = string_of_text(e, text, out);
-        if (ok && (is_record_value(s, *out) || own.allocated != 0) && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
+        if (ok && (is_record_value(s, *out) || own.allocated != 0 || own.living_count != 0) && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
         e->cells = nullptr;
         temp_end(temp);
         return ok;
@@ -14159,7 +14236,7 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
         cells_make(&own, &s->scratch, eval_cells(s));
         e->cells = &own;
         bool ok = eval_string(e, n, out, depth);
-        if (ok && (is_record_value(s, *out) || own.allocated != 0) && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
+        if (ok && (is_record_value(s, *out) || own.allocated != 0 || own.living_count != 0) && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
         e->cells = nullptr;
         temp_end(temp);
         return ok;
@@ -16396,6 +16473,40 @@ static bool function_value(Eval* e, u32 node, Value* out) {
     return true;
 }
 
+// What reference `decl` of static storage, in instance `inst`, of type `type`, is bound to, "static S& Default = find(Table, 2);", where that is an
+// lvalue in a variable whose contents are not known: as opaque_place gives one.
+static bool opaque_referent(Eval* e, u32 decl, u32 inst, QualType type, Value* out, QualType* named, u32 depth) {
+    Sema* s = e->s;
+    u32 init = s->p->decls.data[decl].init;
+    if (e->cells == nullptr || !e->cells->for_image || init == 0 || is_unresolved(s, canonical_type(s, type).a)) return false;
+    if (s->p->nodes.data[init].kind == NodeKind::ParenInit) init = s->p->nodes.data[init].first;
+    if (init == 0) return false;
+    // (A few references deep, each read more than once: and one may be bound to itself.)
+    if (depth >= 48) return false;
+    Eval of = {s, Env{inst, decl}, Why::None, nullptr, 0, e->cells};
+    of.named_at = s->p->decls.data[decl].tok;
+    Value block = {};
+    if (!new_block(&of, canonical(s, type) & ~kQualMask, 1, &block) ||
+        !fill_slots(&of, canonical(s, type) & ~kQualMask, block.object, 0, &init, false, depth + 12) || init != 0)
+        return false;
+    u64 length = 0;
+    const Value* slots = block_slots(&of, block.object, &length);
+    if (slots == nullptr || length == 0 || is_record_value(s, slots[0]) || !opaque_variable_block(s, slots[0].object)) return false;
+    *out = slots[0];
+    *named = canonical_type(s, type).a;
+    // (The base of the object that it is bound to, "B& b = derived;".)
+    const Type held = out->type != 0 && !is_unresolved(s, out->type) ? canonical_type(s, out->type) : Type{};
+    const QualType from = held.kind == TypeKind::Pointer && !is_unresolved(s, held.a) ? canonical(s, held.a) & ~kQualMask : 0;
+    const QualType to = canonical(s, *named) & ~kQualMask;
+    if (canonical_type(s, to).kind == TypeKind::Record && from != to) {
+        u32 part = 0;
+        if (from == 0 || canonical_type(s, from).kind != TypeKind::Record || !base_slot_of(s, from, to, &part, 0, true)) return false;
+        out->bits += part;
+        out->type = type_pointer(s, to);
+    }
+    return true;
+}
+
 // The lvalue at `node` in a variable whose contents are not known, "Pairs[1].Inner.Row[2]" or "P->Row": the variable's block and how
 // many bytes into it, in *out, and in *type its type. False if it is none, or outside of an array it goes through.
 static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 depth) {
@@ -16432,18 +16543,29 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
         for (u32 i = e->frame != nullptr && n.ref != 0 ? e->frame->count : 0; i-- > 0;) {
             if (e->frame->decls[i] != n.ref) continue;
             const Value* held = referred(e, &e->frame->values[i]);
-            if (held == nullptr || !is_record_value(s, *held) || !opaque_variable_block(s, held->object)) return false;
+            if (held == nullptr || !opaque_variable_block(s, held->object)) return false;
             *out = *held;
-            *type = held->type;
-            return true;
+            if (is_record_value(s, *held)) {
+                *type = held->type;
+                return true;
+            }
+            // (Or an array, "T (&r)[N]", which is held as a pointer to its first element.)
+            *type =
+                p->decls.data[n.ref].kind == DeclKind::Var || p->decls.data[n.ref].kind == DeclKind::Param ? array_type_of(e, node, depth + 1) : 0;
+            return *type != 0;
         }
         if (n.ref == 0 || !resolve_name(e, n, &decl, &inst)) return false;
         decl = value_decl(s, decl);
-        if (p->decls.data[decl].kind != DeclKind::Var || !addressable_array_var(s, decl, inst)) return false;
-        *type = decl_type(s, decl, 0);
-        if (*type == 0 || is_unresolved(s, *type)) return false;
+        const bool own = own_static(e, decl);
+        const bool in_instance = !own && addressable_in_instance(e, decl, inst);
+        if (p->decls.data[decl].kind != DeclKind::Var || (!own && !in_instance && !addressable_array_var(s, decl, inst))) return false;
+        *type = decl_type(s, decl, own || in_instance ? inst : 0);
+        // (What is in a const one of the function's may be known.)
+        if (*type == 0 || is_unresolved(s, *type) || (own && (canonical(s, *type) & kQualConst))) return false;
         const TypeKind kind = canonical_type(s, *type).kind;
-        const u32 at = kind == TypeKind::LValueRef || kind == TypeKind::RValueRef ? 0 : persist_variable_block(s, decl, canonical(s, *type) & ~kQualMask, nullptr, 0);
+        if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef)
+            return opaque_referent(e, decl, own || in_instance ? inst : 0, *type, out, type, depth);
+        const u32 at = persist_variable_block(s, decl, canonical(s, *type) & ~kQualMask, nullptr, 0, in_instance ? inst : 0);
         *out = make_value(0, 64, true);
         out->object = at;
         return at != 0 && opaque_variable_block(s, at);
@@ -16477,6 +16599,25 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
         *type = canonical_type(s, out->type).a;
         return true;
     }
+    if ((n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_) || n.kind == NodeKind::CStyleCast) {
+        // ("static_cast<S&&>(s)": the object itself, or its base's part.)
+        bool invalid = false;
+        const Expr x = n.last != 0 ? unevaluated_expr(s, node, e->env, &invalid) : Expr{};
+        if (x.type == 0 || invalid || x.category == kPrvalue || is_unresolved(s, x.type) || !opaque_place(e, n.last, out, type, depth + 1))
+            return false;
+        const QualType to = canonical(s, x.type) & ~kQualMask;
+        const QualType from = canonical(s, *type) & ~kQualMask;
+        u32 part = 0;
+        if (to != from) {
+            if (canonical_type(s, to).kind != TypeKind::Record || canonical_type(s, from).kind != TypeKind::Record ||
+                !base_slot_of(s, from, to, &part, 0, true))
+                return false;
+            out->bits += part;
+        }
+        out->type = to;
+        *type = canonical(s, x.type);
+        return true;
+    }
     if (n.kind == NodeKind::Call) {
         // (The object a function returns a reference to. It has been run before to no use, perhaps: so not for a long chain of
         // calls, "log.a().b().c()", where each would run all before it twice.)
@@ -16486,9 +16627,9 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
             if (kind != NodeKind::Call && kind != NodeKind::Member && kind != NodeKind::Subscript && kind != NodeKind::Paren) break;
             if (kind == NodeKind::Call && ++calls > 4) return false;
         }
-        if (!eval(e, node, out, depth + 1) || !is_record_value(s, *out) || !opaque_variable_block(s, out->object)) return false;
-        *type = out->type;
-        return true;
+        if (!eval(e, node, out, depth + 1) || !opaque_variable_block(s, out->object)) return false;
+        *type = is_record_value(s, *out) ? out->type : array_type_of(e, node, depth + 1);  // (of an array: a pointer to its first element)
+        return *type != 0;
     }
     if (n.kind != NodeKind::Member || n.first == 0) return false;
     if (n.op == static_cast<u16>(Tok::Arrow) ? !pointed(n.first) : !opaque_place(e, n.first, out, type, depth + 1)) return false;
@@ -16743,6 +16884,10 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     Value index = {};
                     if (!eval(e, n.first, &base, depth + 1) || !eval(e, s->p->nodes.data[n.first].next, &index, depth + 1)) return false;
                     if (index.object != 0) return fail(e, Why::Constant);
+                    // (A row of an array whose contents are not known, "(&a)[0]": its first element.)
+                    if (e->cells != nullptr && canonical_type(s, element).kind == TypeKind::Array && !is_record_value(s, base) &&
+                        opaque_variable_block(s, base.object))
+                        return opaque_place_address(e, node, true, out, depth) || fail(e, Why::Constant);
                     base.bits += scaled(index, stride).bits;
                     return (canonical_type(s, element).kind == TypeKind::Array ? row_at(e, base, stride, out) : object_at(e, base, element, stride, out)) || fail(e, Why::Constant);
                 }
@@ -16868,6 +17013,9 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 to_contents(s, &v);
                 QualType element = 0;
                 const u64 stride = v.object != 0 && !is_record_value(s, v) ? pointed_stride(e, n.first, &element, nullptr, true, depth) : 0;
+                // (An array whose contents are not known: its first element.)
+                if (stride != 0 && e->cells != nullptr && canonical_type(s, element).kind == TypeKind::Array && opaque_variable_block(s, v.object))
+                    return opaque_place_address(e, node, true, out, depth) || fail(e, Why::Constant);
                 if (stride != 0) return (canonical_type(s, element).kind == TypeKind::Array ? row_at(e, v, stride, out) : object_at(e, v, element, stride, out)) || fail(e, Why::Constant);
                 // What a pointer into an array points to.
                 u64 length = 0;
@@ -20148,7 +20296,8 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     const TypeKind of = kind == TypeKind::Array && !is_unresolved(s, innermost_element(s, record)) ? canonical_type(s, innermost_element(s, record)).kind : TypeKind::None;
     bool array = d.init != 0 ? kind == TypeKind::Array && (s->p->nodes.data[d.init].kind == NodeKind::InitList || s->p->nodes.data[d.init].kind == NodeKind::ParenInit) : of == TypeKind::Record;
     // (Or a pointer that a function gives, "constexpr int* P = find(1);", or a pointer to a member: held as an object's only member would be.)
-    const bool alone = d.init != 0 && keep != nullptr && (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer || kind == TypeKind::LValueRef);
+    const bool alone = d.init != 0 && keep != nullptr &&
+                       (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef);
     if (kind != TypeKind::Record && kind != TypeKind::Vector && !array && !alone) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
@@ -20178,6 +20327,81 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
         *count = sink.count;
     } else {
         ok = false;
+    }
+    temp_end(temp);
+    return ok;
+}
+
+bool constant_binding_address(Sema* s, const BindingOf& b, Env env, Arena* keep, ConstString* out) {
+    const Parser* p = s->p;
+    const Type whole = canonical_type(s, b.whole_type);
+    const bool refers = whole.kind == TypeKind::LValueRef || whole.kind == TypeKind::RValueRef;
+    const u32 defined = b.get_fn != 0 ? definition_of(s, b.get_fn, b.get_inst) : 0;
+    const u32 fn = defined != 0 && p->decls.data[defined].init != 0 ? defined : b.get_fn;
+    const QualType fn_type = fn != 0 ? decl_type(s, fn, b.get_inst) : 0;
+    const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+    if (ft.kind != TypeKind::Function || is_unresolved(s, ft.a) || p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return false;
+    const Type rc = canonical_type(s, ft.a);
+    if ((rc.kind != TypeKind::LValueRef && rc.kind != TypeKind::RValueRef) || is_unresolved(s, rc.a)) return false;
+    const QualType referred = canonical(s, rc.a);
+    const TypeKind kind = canonical_type(s, referred).kind;
+    const bool number = kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer;
+    if (!number && kind != TypeKind::Record) return false;
+    // (Bound to it, and not to what is made of it.)
+    const Type ec = canonical_type(s, b.element);
+    const QualType element = canonical(s, ec.kind == TypeKind::LValueRef || ec.kind == TypeKind::RValueRef ? ec.a : b.element);
+    if (((element ^ referred) & ~kQualMask) != 0) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Cells own = {};
+    cells_make(&own, &s->scratch, eval_cells(s));
+    own.for_image = true;
+    Eval e = {s, env, Why::None, nullptr, 0, &own};
+    e.named_at = p->decls.data[b.whole].tok;
+    // The object: the variable, whose contents are not asked for, or what it is a reference to.
+    const QualType object_type = canonical(s, refers ? whole.a : b.whole_type);
+    Value object = make_value(0, 64, true);
+    object.type = object_type & ~kQualMask;
+    bool ok = canonical_type(s, object_type).kind == TypeKind::Record;
+    if (ok && refers) {
+        u32 init = p->decls.data[b.whole].init;
+        while (init != 0 && (p->nodes.data[init].kind == NodeKind::ParenInit || p->nodes.data[init].kind == NodeKind::InitList))
+            init = p->nodes.data[init].first;
+        ok = init != 0 && eval_referent(&e, init, &object, 1) && is_record_value(s, object) && variable_block(s, object.object) &&
+             (canonical(s, object.type) & ~kQualMask) == (object_type & ~kQualMask);
+    } else if (ok) {
+        object.object = persist_variable_block(s, b.whole, object.type, nullptr, 0);
+        ok = object.object != 0;
+    }
+    if (ok) {
+        const u8 category = static_cast<u8>((whole.kind == TypeKind::LValueRef ? u32{kLvalue} : u32{kXvalue}) |
+                                            ((qt_quals(object_type) & kQualConst) != 0 ? u32{kNamedConst} : 0u));
+        const bool member = p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Class && !(p->decls.data[fn].flags & kDeclFriend) &&
+                            !has_explicit_object_param(p, fn);
+        Value given = {};
+        given.width = kWidthNamedObject;
+        given.bits = category;
+        if (member) object_told(&e, fn, object, category);
+        Value* place = nullptr;
+        e.returned_place = number ? &place : nullptr;
+        e.arg_places = member ? nullptr : &given;
+        Value got = {};
+        ok = ft.c == (member ? 0u : 1u) &&
+             run_function(&e, fn, b.get_inst, fn_type, member ? nullptr : &object, member ? 0 : 1,
+                          member && !is_static_member(s, fn) ? object : Value{}, &got, 1) &&
+             all_deleted(&e, got);
+        if (ok && number) {
+            // (An element or a member of the variable, which a cell stands in for.)
+            const bool in_cells =
+                place != nullptr && place >= own.data && place < own.data + own.end && cell_in_use(&own, static_cast<u32>(place - own.data));
+            const u32 block = in_cells ? block_of(&own, static_cast<u32>(place - own.data)) : 0;
+            ok = block != 0 && is_stand_in(&own, block);
+            if (ok) got = own.data[block + 1];
+        } else if (ok) {
+            ok = is_record_value(s, got) && variable_block(s, got.object) && (canonical(s, got.type) & ~kQualMask) == (referred & ~kQualMask);
+            got.type = type_pointer(s, referred);
+        }
+        PointerSink sink = {&own, keep, out, 1, 0};
+        ok = ok && sink_variable(s, &sink, got, type_pointer(s, referred), 0) && sink.count == 1;
     }
     temp_end(temp);
     return ok;

@@ -747,6 +747,7 @@ struct Emit {
     u32 scanned_count;
     u32 capture_named;             // the token that names what is captured
     u32 capture_element;           // of the lambda whose captures are looked for, written in "pattern...": the element it is for, + 1
+    u32 capture_step;              // of the "..." or fold gone through for captures: the element of its packs that is come to, + 1
     u32 this_named;                // the token where names_this found the first use of "this"
     bool scans_dependent;          // (and what is gone through depends on an "auto" parameter of one of them)
     const ClosureCall* closure;  // set for one call: it is of a closure, not of a declared function
@@ -3525,7 +3526,8 @@ Passing result_passing(const Module* m, Sema* s, QualType type, bool with_this) 
     Passing pass = param_passing(m, s, type);
     if (pass.how != kPassCoerced) return pass;
     const Type c = canonical_type(s, type);
-    bool captures = with_this;
+    // ("[=]" and "[&]" too, whatever they come to capture: a closure of theirs cannot be assigned to.)
+    bool captures = with_this || body_capture_mode(s, c.a, 0) != 0;
     for (u32 i = 0; i < m->lambdas.count && !captures; ++i) {
         const LambdaInfo& info = m->lambdas.data[i];
         if (info.node == c.a && info.inst == c.d && info.bind == c.b && !info.remote) captures = info.capture_count != 0 || info.this_offset != kNoThis || info.pack_count != 0;
@@ -32189,6 +32191,30 @@ static u32 discarded_branch(Emit* e, u32 lambda, u32 node) {
     return then != taken ? then : p->nodes.data[then].next;
 }
 
+// What "pattern..." and a fold expression name: for each element of their packs in turn, as clang goes through them, a fold "(pattern op ...)"
+// from the last one.
+static void capture_elements(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
+    const Node& n = e->s->p->nodes.data[node];
+    const u32 around = e->capture_step;
+    e->capture_step = 0;
+    FoldUse f = {};
+    const u32 outside = typed_inside_begin(e, lambda);
+    bool known = n.kind == NodeKind::Fold ? body_fold_use(&e->typer, node, &f) : body_pack_use(&e->typer, node, &f.use);
+    e->typer.lambda_count = outside;
+    if (n.kind == NodeKind::Pack) {
+        f.pattern = n.first;
+        f.left = true;
+    }
+    known = known && f.use.count <= kMaxCallArgs;
+    if (known && f.first != 0) find_captures(e, lambda, f.first, first, depth + 1);
+    for (u32 i = 0; known && i < f.use.count && e->why == nullptr; ++i) {
+        e->capture_step = f.left ? i + 1 : f.use.count - i;
+        find_captures(e, lambda, f.pattern, first, depth + 1);
+    }
+    e->capture_step = around;
+    for (u32 child = n.first; child != 0 && !known; child = e->s->p->nodes.data[child].next) find_captures(e, lambda, child, first, depth + 1);
+}
+
 void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -32216,6 +32242,10 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     if (n.kind == NodeKind::Name && n.ref != 0) {
         e->capture_named = n.tok;
         capture_decl(e, lambda, n.ref, first, depth);
+        return;
+    }
+    if ((n.kind == NodeKind::Pack || n.kind == NodeKind::Fold) && n.first != 0) {
+        capture_elements(e, lambda, node, first, depth);
         return;
     }
     if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp) capture_places(e, lambda, n.first, first, depth);
@@ -32538,13 +32568,16 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
                 fail(e, "a lambda that captures a parameter pack whose elements are not known");
                 return;
             }
-            for (u32 i = first; i < e->m->captures.count; ++i) {
-                if (e->m->captures.data[i].decl == decl) return;
-            }
             bool by_ref = body_capture_mode(s, lambda, d.name) == 2;
+            const bool whole = listed && tok_is(s, e->capture_named + 1, Tok::Ellipsis);
             // (A lambda that is itself expanded, "g([&a]{ return a; }...)", captures its own element alone.)
             for (u32 k = 0; k < (bound ? bound_count : e->pack_count); ++k) {
                 if (e->capture_element != 0 && k + 1 != e->capture_element) continue;
+                if (e->capture_step != 0 && k + 1 != e->capture_step && !whole) continue;
+                bool held = false;
+                for (u32 i = first; i < e->m->captures.count && !held; ++i)
+                    held = e->m->captures.data[i].decl == decl && e->m->captures.data[i].element == k + 1;
+                if (held) continue;
                 QualType type = s->type_lists.data[(bound ? bound_types : e->pack_type_at) + k];
                 if (type == 0 || is_unresolved(s, type)) {
                     fail(e, "a lambda that captures a variable with no type");
@@ -32956,7 +32989,9 @@ i32 lambda_info(Emit* e, u32 lambda) {
     info.bind = bind;
     info.first_capture = m->captures.count;
     const u32 outer_element = e->capture_element;
+    const u32 outer_step = e->capture_step;
     e->capture_element = 0;
+    e->capture_step = 0;
     if (bind != 0 && s->closure_bind_list.data[bind - 1].pack_at != 0) {
         // (Not where it expands a pack inside itself, "f(a...)": what that names is captured whole.)
         const u32 end = skip_group(s, p->nodes.data[ln.last].tok, p->toks.count);
@@ -32968,6 +33003,7 @@ i32 lambda_info(Emit* e, u32 lambda) {
     const u32 listed = m->captures.count - info.first_capture;
     find_captures(e, lambda, ln.last, info.first_capture, 0);
     e->capture_element = outer_element;
+    e->capture_step = outer_step;
     if (e->why != nullptr) return -1;
     info.capture_count = m->captures.count - info.first_capture;
     info.align = 1;
@@ -33099,9 +33135,8 @@ i32 lambda_info(Emit* e, u32 lambda) {
         for (u32 k = i; k < info.capture_count; ++k) {
             const Capture& c = m->captures.data[info.first_capture + k];
             if (c.element == 0 || c.decl != held) continue;
-            for (; info.pack_count + 1 < c.element; ++info.pack_count) s->type_lists.push(0);  // (one of them alone, in an expansion around the lambda)
-            s->type_lists.push(c.type);
-            ++info.pack_count;
+            for (; info.pack_count < c.element; ++info.pack_count) s->type_lists.push(0);  // (one of them alone, in an expansion around the lambda)
+            s->type_lists.data[info.pack_type_at + c.element - 1] = c.type;
         }
         while (i + 1 < info.capture_count && m->captures.data[info.first_capture + i + 1].decl == held) ++i;
     }
@@ -34095,6 +34130,31 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         e->typer.lambda_returns = ft.a;
         // (One of "pattern..." generated at its calls: the template's packs stand for its element.)
         element_packs = info.remote && e->typer.pack_at != 0 ? element_packs_begin(s, info.node, e->typer.env, e->typer.pack_at - 1) : 0;
+        // (The other packs it captures, their slots after the first's.)
+        for (u32 i = 0, slots = info.pack_count; i < info.capture_count && e->why == nullptr; ++i) {
+            const Capture& c = m->captures.data[info.first_capture + i];
+            if (c.element == 0 || c.decl == info.pack_param || info.pack_param == 0) continue;
+            bool registered = false;
+            for (u32 h = 0; h < e->held_packs; ++h) registered = registered || e->held[h].param == c.decl;
+            if (registered) continue;
+            if (e->held_packs == 3) {
+                fail(e, "a lambda that captures this many parameter packs");
+                break;
+            }
+            HeldPack held = {};
+            held.param = c.decl;
+            held.first_slot = p->decls.count + 1 + slots;
+            held.type_at = s->type_lists.count;
+            for (u32 k = i; k < info.capture_count; ++k) {
+                const Capture& other = m->captures.data[info.first_capture + k];
+                if (other.element == 0 || other.decl != c.decl) continue;
+                // (By element: an expanded lambda captures one alone, and a fold may come to the last one first.)
+                for (; held.count < other.element; ++held.count) s->type_lists.push(0);
+                s->type_lists.data[held.type_at + other.element - 1] = other.type;
+            }
+            slots += held.count;
+            e->held[e->held_packs++] = held;
+        }
         e->this_class = info.this_offset != kNoThis ? info.this_class : 0;
         e->result = ft.a;
         if (ft.a != 0 && !is_unresolved(s, ft.a)) {
@@ -34102,7 +34162,16 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             // closure laid out now, for how it is returned.)
             const Type rc = canonical_type(s, ft.a);
             const u64* site = rc.kind == TypeKind::Closure && rc.d == e->typer.body_inst ? s->lambda_functions.find(rc.a) : nullptr;
-            if (site != nullptr && (*site >> 32) == info.node) lambda_info(e, rc.a);
+            if (site != nullptr && (*site >> 32) == info.node) {
+                // (It may capture the pack this one does.)
+                e->pack_param = info.pack_param;
+                e->pack_count = info.pack_param != 0 ? info.pack_count : 0;
+                e->pack_type_at = info.pack_param != 0 ? info.pack_type_at : 0;
+                lambda_info(e, rc.a);
+                e->pack_param = 0;
+                e->pack_count = 0;
+                e->pack_type_at = 0;
+            }
             // (Or a class made from one, "return make_continuable<T>([this](auto&& p) {...});"
             // in a continuation's lambda: its closures laid out, as for a function's result.)
             Why size_why = Why::None;
@@ -34205,35 +34274,6 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             debug_var(e, 0, type_pointer(s, e->this_class), 1, false);
         }
         const u32 own_pack = e->pack_param;
-        // (The other packs it captures, their slots after the first's.)
-        for (u32 i = 0, slots = info.pack_count; i < info.capture_count && e->why == nullptr; ++i) {
-            const Capture& c = m->captures.data[info.first_capture + i];
-            if (c.element == 0 || c.decl == info.pack_param || info.pack_param == 0) continue;
-            bool registered = false;
-            for (u32 h = 0; h < e->held_packs; ++h) registered = registered || e->held[h].param == c.decl;
-            if (registered) continue;
-            if (e->held_packs == 3) {
-                fail(e, "a lambda that captures this many parameter packs");
-                break;
-            }
-            HeldPack held = {};
-            held.param = c.decl;
-            held.first_slot = p->decls.count + 1 + slots;
-            held.type_at = s->type_lists.count;
-            for (u32 k = i; k < info.capture_count; ++k) {
-                const Capture& other = m->captures.data[info.first_capture + k];
-                if (other.element == 0 || other.decl != c.decl) continue;
-                // (By element: an expanded lambda captures one alone.)
-                while (held.count + 1 < other.element) {
-                    s->type_lists.push(0);
-                    ++held.count;
-                }
-                s->type_lists.push(other.type);
-                ++held.count;
-            }
-            slots += held.count;
-            e->held[e->held_packs++] = held;
-        }
         for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
             if (e->captured_count == 64) {
                 fail(e, "a lambda that captures this many variables");

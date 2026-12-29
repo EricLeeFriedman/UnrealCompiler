@@ -24,8 +24,7 @@ L0:
 define internal void @"global.init.2"() {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %t0 = call i8 @"??$List@$$V@@YA?A_PXZ"()
-  store i8 %t0, ptr %m0, align 1
+  call void @"??$List@$$V@@YA?A_PXZ"(ptr sret([1 x i8]) align 1 %m0)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 @"?l0@@3V<lambda_1>@?1???$List@$$V@@YA?A_PXZ@A", ptr align 1 %m0, i64 1, i1 false)
   ret void
 }
@@ -228,13 +227,11 @@ L0:
 
 $"??$List@HND@@YA?A_PHND@Z" = comdat any
 
-define linkonce_odr dso_local i8 @"??$List@$$V@@YA?A_PXZ"() comdat {
+define linkonce_odr dso_local void @"??$List@$$V@@YA?A_PXZ"(ptr sret([1 x i8]) align 1 %ret) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [1 x i8], align 1
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
-  %t0 = load i8, ptr %m0, align 1
-  ret i8 %t0
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
+  ret void
 }
 
 $"??$List@$$V@@YA?A_PXZ" = comdat any
@@ -277,15 +274,15 @@ $"??$List@UG@@U1@@@YA?A_PUG@@0@Z" = comdat any
 
 define internal i32 @"lambda.4"(ptr %closure, i32 %a0) {
 L0:
-  %v61 = alloca ptr, align 8
   %v62 = alloca ptr, align 8
+  %v61 = alloca ptr, align 8
   %v34 = alloca i32, align 4
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   %r0 = load ptr, ptr %c0, align 8
-  store ptr %r0, ptr %v61, align 8
+  store ptr %r0, ptr %v62, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 8
   %r1 = load ptr, ptr %c1, align 8
-  store ptr %r1, ptr %v62, align 8
+  store ptr %r1, ptr %v61, align 8
   store i32 %a0, ptr %v34, align 4
   %t0 = load ptr, ptr %v61, align 8
   %t1 = load ptr, ptr %v62, align 8
@@ -304,10 +301,10 @@ L0:
   %v62 = alloca ptr, align 8
   store ptr %a0, ptr %v61, align 8
   store ptr %a1, ptr %v62, align 8
-  %t0 = load ptr, ptr %v61, align 8
+  %t0 = load ptr, ptr %v62, align 8
   store ptr %t0, ptr %m0, align 8
   %t1 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t2 = load ptr, ptr %v62, align 8
+  %t2 = load ptr, ptr %v61, align 8
   store ptr %t2, ptr %t1, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %m0, i64 16, i1 false)
   ret void

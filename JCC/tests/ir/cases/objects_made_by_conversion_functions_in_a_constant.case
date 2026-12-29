@@ -1,0 +1,285 @@
+// Objects made ones of another class by their conversion functions in constants: arguments, members, elements, references.
+template <int V>
+struct N {
+    enum { value = V };
+};
+struct Other {
+    int v;
+    constexpr explicit Other(int a) : v(a) {}
+};
+struct Agg {
+    int v, w;
+};
+struct Cp {
+    int v;
+    constexpr Cp(int a) : v(a) {}
+    constexpr Cp(const Cp& o) : v(o.v + 100) {}
+    constexpr Cp(Cp&& o) : v(o.v + 1000) {}
+};
+struct Cl {
+    int v;
+    constexpr operator Other() const { return Other(v * 2); }
+    constexpr operator Agg() const { return {v, v + 1}; }
+    constexpr operator Cp() const { return Cp(v); }
+};
+struct Rf {
+    Cp c;
+    constexpr operator const Cp&() const { return c; }
+    constexpr operator Cp&&() { return static_cast<Cp&&>(c); }
+};
+struct Two {
+    Other a;
+    Agg b;
+    constexpr Two(const Cl& c) : a(c), b(c) {}
+    constexpr Two(const Cl& c, int) : a{c}, b(c) {}
+};
+constexpr int tk(Other o) { return o.v; }
+constexpr int ta(const Agg& o) { return o.w; }
+constexpr int tc(Cp o) { return o.v; }
+constexpr int f0() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return Other(a).v;
+}
+constexpr int f1() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return static_cast<Other>(a).v;
+}
+constexpr int f2() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return ((Other)a).v;
+}
+constexpr int f3() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    Other o = a;
+    return o.v;
+}
+constexpr int f4() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    Other o(a);
+    return o.v;
+}
+constexpr int f5() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    Other o{a};
+    return o.v;
+}
+constexpr int f6() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return tk(a);
+}
+constexpr int f7() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return Agg(a).w;
+}
+constexpr int f8() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return static_cast<Agg>(a).w;
+}
+constexpr int f9() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    Agg o = a;
+    return o.w;
+}
+constexpr int f10() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    Agg o(a);
+    return o.w;
+}
+constexpr int f11() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return ta(a);
+}
+constexpr int f12() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return Cp(a).v;
+}
+constexpr int f13() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return tc(a);
+}
+constexpr int f14() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    Cp o(c);
+    return o.v;
+}
+constexpr int f15() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    Cp o = c;
+    return o.v;
+}
+constexpr int f17() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return Cp(cr).v;
+}
+constexpr int f18() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return static_cast<Cp>(cr).v;
+}
+constexpr int f19() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    Cp o = cr;
+    return o.v;
+}
+constexpr int f20() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return tc(cr);
+}
+constexpr int f21() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return Two(a).a.v + Two(a).b.w * 10;
+}
+constexpr int f22() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return Two(a, 1).a.v + Two(a, 1).b.w * 10;
+}
+constexpr int f23() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return static_cast<const Other&>(a).v;
+}
+constexpr int f25() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return Other{a}.v;
+}
+constexpr int f26() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    const Cp& o = cr;
+    return o.v;
+}
+constexpr int f27() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    const Other& o = a;
+    return o.v;
+}
+constexpr int f28() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return (true ? a : Agg{1, 2}).w;
+}
+constexpr int f29() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    return [](Other o) { return o.v; }(a);
+}
+constexpr int f30() {
+    Cl a{3};
+    const Cl c{4};
+    Rf r{{5}};
+    const Rf cr{{6}};
+    Other o[2] = {a, c};
+    return o[1].v;
+}
+int run() {
+    unsigned sum = 0;
+    sum = sum * 31 + N<f0()>::value;
+    sum = sum * 31 + N<f1()>::value;
+    sum = sum * 31 + N<f2()>::value;
+    sum = sum * 31 + N<f3()>::value;
+    sum = sum * 31 + N<f4()>::value;
+    sum = sum * 31 + N<f5()>::value;
+    sum = sum * 31 + N<f6()>::value;
+    sum = sum * 31 + N<f7()>::value;
+    sum = sum * 31 + N<f8()>::value;
+    sum = sum * 31 + N<f9()>::value;
+    sum = sum * 31 + N<f10()>::value;
+    sum = sum * 31 + N<f11()>::value;
+    sum = sum * 31 + N<f12()>::value;
+    sum = sum * 31 + N<f13()>::value;
+    sum = sum * 31 + N<f14()>::value;
+    sum = sum * 31 + N<f15()>::value;
+    sum = sum * 31 + N<f17()>::value;
+    sum = sum * 31 + N<f18()>::value;
+    sum = sum * 31 + N<f19()>::value;
+    sum = sum * 31 + N<f20()>::value;
+    sum = sum * 31 + N<f21()>::value;
+    sum = sum * 31 + N<f22()>::value;
+    sum = sum * 31 + N<f23()>::value;
+    sum = sum * 31 + N<f25()>::value;
+    sum = sum * 31 + N<f26()>::value;
+    sum = sum * 31 + N<f27()>::value;
+    sum = sum * 31 + N<f28()>::value;
+    sum = sum * 31 + N<f29()>::value;
+    sum = sum * 31 + N<f30()>::value;
+    return (int)(sum & 0x7fffffff);
+}

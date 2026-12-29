@@ -207,10 +207,9 @@ L0:
 define dso_local i32 @"?run@n15@@YAHXZ"() {
 L0:
   %v360 = alloca i32, align 4
-  %t0 = call i32 @"?g@n15@@YAHXZ"()
-  store i32 %t0, ptr %v360, align 4
-  %t1 = load i32, ptr %v360, align 4
-  ret i32 %t1
+  store i32 1129, ptr %v360, align 4
+  %t0 = load i32, ptr %v360, align 4
+  ret i32 %t0
 }
 
 define dso_local i32 @"?run@n16@@YAHXZ"() {
@@ -703,48 +702,6 @@ L0:
 
 $"??$tell@HH@@YAXPEBDHH@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?g@n15@@YAHXZ"() comdat {
-L0:
-  %m0 = alloca [4 x i8], align 4
-  %v352 = alloca i32, align 4
-  %v353 = alloca i32, align 4
-  %v354 = alloca [3 x i32], align 4
-  %v355 = alloca ptr, align 8
-  %v356 = alloca ptr, align 8
-  %v357 = alloca i32, align 4
-  %v358 = alloca [8 x i8], align 8
-  store i32 1, ptr %v352, align 4
-  store i32 2, ptr %v353, align 4
-  call void @llvm.memset.p0.i64(ptr align 4 %v354, i8 0, i64 12, i1 false)
-  store ptr %v354, ptr %v355, align 8
-  %t0 = load ptr, ptr %v355, align 8
-  store ptr %t0, ptr %v356, align 8
-  %t1 = call i32 @"??$k@H@n15@@YAHAEAH@Z"(ptr %v352)
-  store i32 %t1, ptr %v357, align 4
-  %t2 = load i32, ptr %v357, align 4
-  %t3 = mul nsw i32 %t2, 10
-  %t4 = call i32 @"??$k@$$CBH@n15@@YAHAEBH@Z"(ptr %v353)
-  %t5 = add nsw i32 %t3, %t4
-  store i32 %t5, ptr %v357, align 4
-  %t6 = load i32, ptr %v357, align 4
-  %t7 = mul nsw i32 %t6, 10
-  store i32 5, ptr %m0, align 4
-  %t8 = call i32 @"??$k@H@n15@@YAH$$QEBH@Z"(ptr %m0)
-  %t9 = add nsw i32 %t7, %t8
-  store i32 %t9, ptr %v357, align 4
-  call void @llvm.memset.p0.i64(ptr align 8 %v358, i8 0, i64 8, i1 false)
-  store ptr %v352, ptr %v358, align 8
-  %t10 = load ptr, ptr %v358, align 8
-  store i32 9, ptr %t10, align 4
-  %t11 = load i32, ptr %v357, align 4
-  %t12 = mul nsw i32 %t11, 10
-  %t13 = load i32, ptr %v352, align 4
-  %t14 = add nsw i32 %t12, %t13
-  ret i32 %t14
-}
-
-$"?g@n15@@YAHXZ" = comdat any
-
 define linkonce_odr dso_local void @"??$add@_J@@YAX_J@Z"(i64 %a0) comdat {
 L0:
   %v17 = alloca i64, align 8
@@ -1210,33 +1167,6 @@ L0:
 }
 
 $"??$h@US@n7@@@n7@@YAHAEAUS@0@AEA_J@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$k@H@n15@@YAHAEAH@Z"(ptr %a0) comdat {
-L0:
-  %v335 = alloca ptr, align 8
-  store ptr %a0, ptr %v335, align 8
-  ret i32 1
-}
-
-$"??$k@H@n15@@YAHAEAH@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$k@$$CBH@n15@@YAHAEBH@Z"(ptr %a0) comdat {
-L0:
-  %v335 = alloca ptr, align 8
-  store ptr %a0, ptr %v335, align 8
-  ret i32 1
-}
-
-$"??$k@$$CBH@n15@@YAHAEBH@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$k@H@n15@@YAH$$QEBH@Z"(ptr %a0) comdat {
-L0:
-  %v339 = alloca ptr, align 8
-  store ptr %a0, ptr %v339, align 8
-  ret i32 2
-}
-
-$"??$k@H@n15@@YAH$$QEBH@Z" = comdat any
 
 declare { i32, i1 } @llvm.smul.with.overflow.i32(i32, i32)
 

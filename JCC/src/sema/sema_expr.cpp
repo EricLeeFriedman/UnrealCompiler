@@ -20946,9 +20946,15 @@ static bool lambda_captures(Sema* s, u32 lambda, u32 hidden) {
     const u32 mode = capture_mode(s, lambda, name);
     if (mode == 0) return false;
     if (mode != capture_mode(s, lambda, 0xFFFFFFFFu)) return true;  // (not only by the default: the list names it)
+    // (A default captures no variable of static storage, and a constant may be read without being captured: nothing is said there.)
+    if (p->decls.data[hidden].kind == DeclKind::Var &&
+        (has_specifier(s, hidden, Kw::static_) || has_specifier(s, hidden, Kw::extern_) || has_specifier(s, hidden, Kw::thread_local_) ||
+         has_specifier(s, hidden, Kw::constexpr_) || (decl_type(s, hidden, 0) & kQualConst) != 0)) {
+        return false;
+    }
     for (u32 n = lambda + 1; n < p->nodes.count; ++n) {
         const Node& node = p->nodes.data[n];
-        if (node.kind == NodeKind::Name && node.ref == hidden && token_in_lambda(s, lambda, node.tok)) return true;
+        if (node.kind == NodeKind::Name && node.ref == hidden && token_in_lambda(s, lambda, node.tok) && !in_unevaluated_words(s, node.tok)) return true;
     }
     return false;
 }
@@ -20965,7 +20971,7 @@ static bool lambda_captures_this(Sema* s, u32 lambda, u32 cls) {
     if (capture_mode(s, lambda, 0xFFFFFFFFu) == 0) return false;
     for (u32 n = lambda + 1; n < p->nodes.count; ++n) {
         const Node& node = p->nodes.data[n];
-        if (!token_in_lambda(s, lambda, node.tok)) continue;
+        if (!token_in_lambda(s, lambda, node.tok) || in_unevaluated_words(s, node.tok)) continue;
         if (kw_at(s, node.tok) == Kw::this_) return true;
         if (node.kind != NodeKind::Name || node.ref == 0 || node.ref >= p->decls.count) continue;
         const Decl& used = p->decls.data[node.ref];
@@ -21035,14 +21041,14 @@ static void check_shadowed_declaration(Sema* s, u32 decl) {
             if (around.kind == ScopeKind::Class) {
                 if (o.kind != DeclKind::Field && o.kind != DeclKind::Var) continue;
                 if (o.kind == DeclKind::Field && is_static) continue;
-                if (past_lambda && (o.kind != DeclKind::Field || !lambda_captures_this(s, lambda, scope))) continue;
+                if (past_lambda && (o.kind != DeclKind::Field || !lambda_captures_this(s, lambda, scope))) return;
                 code = DiagCode::ShadowedMember;
             } else if (around.kind == ScopeKind::Namespace) {
                 if (past_lambda || (o.kind != DeclKind::Var && o.kind != DeclKind::Binding) || o.tok > d.tok) continue;
                 code = DiagCode::ShadowedGlobal;
             } else {
                 if (past_class || (o.kind != DeclKind::Var && o.kind != DeclKind::Param && o.kind != DeclKind::Binding) || o.tok > d.tok) continue;
-                if (past_lambda && !lambda_captures(s, lambda, x)) continue;
+                if (past_lambda && !lambda_captures(s, lambda, x)) return;  // (nor is one further out hidden by it, but by that one)
             }
             sema_report_more(s, d.tok, DiagSeverity::Warning, code, o.tok, Str{});
             return;

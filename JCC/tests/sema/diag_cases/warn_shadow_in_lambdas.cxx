@@ -26,3 +26,19 @@ class A {
         f2++;  // error
     }
 };
+
+// Not where a default captures nothing of that name: only its type is asked, a constant is read, or it is static.
+void use(int);
+void not_captured(int v) {
+    const int k = 3;
+    static int s = 4;
+    auto typed = [=] { decltype(v) q = 1; int v = 2; use(q + v); };
+    auto constant = [=] { int q = k; int k = 2; use(q + k); };
+    auto kept = [=] { int q = s; int s = 2; use(q + s); };
+}
+struct T {
+    int a;
+    void f(int a) {  // error
+        auto l = [this] { int a = 2; use(a); };  // (hides the parameter, which is not captured)
+    }
+};

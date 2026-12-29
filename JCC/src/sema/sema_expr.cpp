@@ -14485,7 +14485,10 @@ static OverloadResult equal_beats_unequal(Typer* t, const OverloadResult& unequa
     if (unequal.kind == Overload::None || unequal.kind == Overload::Unknown || t->s->p->before_cxx20) return none;
     OverloadResult other = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::EqualEqual), operands, count, true);
     if (other.kind != Overload::Chosen) return none;
-    if (unequal.kind == Overload::Chosen && (other.user_operands & ~unequal.user_operands) == 0 && other.user_operands != unequal.user_operands) {
+    bool any_enum = false;  // (the built-in operator may be the better one then)
+    for (u32 i = 0; i < count; ++i) any_enum = any_enum || canonical_type(t->s, operands[i].type).kind == TypeKind::Enum;
+    if (unequal.kind == Overload::Chosen && !any_enum && (other.user_operands & ~unequal.user_operands) == 0 &&
+        other.user_operands != unequal.user_operands) {
         return other;
     }
     BestOperator best = {};
@@ -15007,6 +15010,14 @@ static u32 own_given_equality(Sema* s, QualType type, u32* inst, QualType* self,
     return 0;
 }
 
+// The value of a call of the operator function `r`, chosen before each built-in operator.
+static Expr function_called(Typer* t, Tok op, const OverloadResult& r) {
+    if (r.reversed && op == Tok::EqualEqual) report_rewritten_not_bool(t, r);  // ("1 == x" by the operator== of x)
+    want_body(t->s, r.decl, r.inst);
+    note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
+    return r.value;
+}
+
 static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
     // A comma with an operand of type void, "(f(), Result)": no operator function takes one, so
@@ -15216,6 +15227,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     if (op == Tok::ExclaimEqual && rewritten != 0) {
         OverloadResult other = equal_beats_unequal(t, r, operands, count);
         if (other.kind == Overload::Chosen) {
+            report_rewritten_not_bool(t, other);
             judge_result(t, other, operands, count);
             note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
             return prvalue(type_builtin(s, Builtin::Bool));
@@ -15282,7 +15294,8 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     if (op != Tok::Equal && possible == 0 && operators_tied(t, r) &&
         (rewritten == 0 || typed_operator(t, rewritten, operands, count, true).kind == Overload::None)) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
     // (Functions of which none is the best, and a built-in operator that is better than each.)
-    if ((r.kind == Overload::AllReturn || r.kind == Overload::Unknown) && r.why == kWhyAmbiguous && possible != 0 && any_class && !postfix && builtin.type != 0) {
+    if ((r.kind == Overload::AllReturn || r.kind == Overload::Unknown) && r.why == kWhyAmbiguous && possible != 0 &&
+        (any_class || (any_enum && count == 2)) && !postfix && builtin.type != 0) {
         BestOperator best = {};
         if (operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.built_in) return builtin;
     }
@@ -15338,14 +15351,15 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                     worse = worse || mine > theirs;
                 }
                 BestOperator best = {};
-                const bool beaten = possible != 0 && any_class && other.kind == Overload::Chosen && better && !worse && builtin.type != 0 &&
-                                    operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.built_in;
+                const bool beaten = possible != 0 && (any_class || any_enum) && other.kind == Overload::Chosen && better && !worse &&
+                                    builtin.type != 0 && operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.built_in;
                 if (beaten) return builtin;
                 // (As good by those: by the rest of what tells two conversions apart, a nearer base.)
                 if (other.kind == Overload::Chosen && any_class && !better && !worse) {
                     better = operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.rewritten && best.decl == other.decl;
                 }
                 if (other.kind == Overload::Chosen && better && !worse) {
+                    if (op == Tok::ExclaimEqual || (op == Tok::EqualEqual && other.reversed)) report_rewritten_not_bool(t, other);
                     judge_result(t, other, operands, count);
                     want_body(s, other.decl, other.inst);
                     note_operator(t, other.decl, other.inst, kWhyNone, other.reversed);
@@ -15355,7 +15369,6 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             if (barred) t->invalid = invalid_before;
             judge_result(t, r, operands, count);
             judge_operands(t, t->op_tok, r, operands, count);
-            if (r.reversed && op == Tok::EqualEqual) report_rewritten_not_bool(t, r);  // ("1 == x" by the operator== of x)
             if (typed_for_code(t) && r.inst == 0 && !r.reversed && r.worst == 1 &&
                 s->p->decls.data[r.decl].kind == DeclKind::Function && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
                 const DeclSyntax* dx = syntax_or_null(s, r.decl);
@@ -15367,14 +15380,10 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             // (For "," and a unary "&" there is no built-in candidate beside a function that
             // takes the operands, [over.match.oper]/3.3, whatever it converts them by.)
             if (possible == 0 || r.worst == 1 || (any_class && r.worst < 3) || op == Tok::Comma || (op == Tok::Amp && count == 1)) {
-                want_body(s, r.decl, r.inst);
-                note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
-                return r.value;
+                return function_called(t, op, r);
             }
             if (possible == -1 && count == 2 && function_beats_builtin(s, r, operands)) {
-                want_body(s, r.decl, r.inst);
-                note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
-                return r.value;
+                return function_called(t, op, r);
             }
             // Each operand not of a class made into the function's parameter by a constructor,
             // and each of a class through a conversion function either way: the built-in
@@ -15408,9 +15417,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                         if (canonical_type(s, operands[i].type).kind != TypeKind::Record) others_classes = false;
                     }
                     if (exact_class && others_classes) {
-                        want_body(s, r.decl, r.inst);
-                        note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
-                        return r.value;
+                        return function_called(t, op, r);
                     }
                 }
             }
@@ -15422,23 +15429,19 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             if (!any_class && possible == 1 && count == 2) {
                 int better = operator_against_builtin(s, r, operands, compares);
                 if (better > 0) {
-                    want_body(s, r.decl, r.inst);
-                    note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
-                    return r.value;
+                    return function_called(t, op, r);
                 }
                 if (better < 0) return builtin;
             }
             // (Also where it is not told by itself which of a class's conversions a built-in one takes the operand by.)
-            if (possible != 0 && any_class && !postfix) {
+            if (possible != 0 && (any_class || any_enum) && !postfix) {
                 BestOperator best = {};
                 const int fits = operator_fits(s, t->function, op, name, operands, count, &best);
                 if (fits == 0 && checked_here(t) && !s->p->lang_c) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
                 if (fits == 1) {
                     if (best.built_in) return builtin;
                     if (!best.rewritten && best.decl == r.decl && best.inst == r.inst) {
-                        want_body(s, r.decl, r.inst);
-                        note_operator(t, r.decl, r.inst, kWhyNone, r.reversed);
-                        return r.value;
+                        return function_called(t, op, r);
                     }
                 }
             }

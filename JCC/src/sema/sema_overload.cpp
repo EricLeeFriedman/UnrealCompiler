@@ -7790,6 +7790,26 @@ static bool assigned_types(Sema* s, const Expr& operand, OperandTypes* out) {
     return true;
 }
 
+// Whether a function that is no template, among the candidates, compares two of enumeration `type`: the built-in operator that does so is
+// then no candidate, [over.match.oper]/3.
+static bool compared_by_function(const Set* set, QualType type) {
+    const Sema* s = set->s;
+    for (const Candidate& c : set->list) {
+        if (c.state != kViable || c.built_in || c.is_template || c.decl == 0 || c.conv_count != 2) continue;
+        const QualType function = decl_type(set->s, c.decl, c.inst);
+        const Type ft = function != 0 && !is_unresolved(s, function) ? canonical_type(s, function) : Type{};
+        if (ft.kind != TypeKind::Function || ft.c != 2) continue;
+        bool same = true;
+        for (u32 i = 0; i < 2; ++i) {
+            const QualType param = s->type_lists.data[ft.b + i];
+            if (is_unresolved(s, param)) return false;
+            same = same && ((canonical(s, param) ^ type) & ~kQualMask) == 0;  // (by value: one that takes references is beside it)
+        }
+        if (same) return true;
+    }
+    return false;
+}
+
 // The built-in operators `op` that may take the operands, [over.built], of each kind those that no other of the kind beats: they take a
 // number as it is promoted, and a class as what one of its conversion functions gives. False where they are not all known.
 static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
@@ -7798,6 +7818,7 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
     if (op == Tok::Exclaim || op == Tok::AmpAmp || op == Tok::PipePipe) {
         for (u32 i = 0; i < count; ++i) {
             const Type c = canonical_type(s, operands[i].type);
+            if (expr_is_scoped_enum(s, c)) return true;  // (no bool is made of one)
             if (c.kind != TypeKind::Record) continue;
             // (An explicit conversion function counts here only if it gives a bool, [over.match.conv]/1.)
             ConversionFound found[kConversionsKept] = {};
@@ -7811,7 +7832,8 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
                 const Type to = canonical_type(s, found[k].target);
                 const Type given = to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef ? canonical_type(s, to.a) : to;
                 if (!takes_object(found[k], qt_quals(canonical(s, operands[i].type)), operands[i].category)) continue;
-                usable = usable || (!found[k].is_explicit && given.kind != TypeKind::Record) || (given.kind == TypeKind::Builtin && given.builtin == Builtin::Bool);
+                usable = usable || (!found[k].is_explicit && given.kind != TypeKind::Record && !expr_is_scoped_enum(s, given)) ||
+                         (given.kind == TypeKind::Builtin && given.builtin == Builtin::Bool);
             }
             if (!usable) return true;
         }
@@ -7947,6 +7969,7 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
             only_functions = only_functions || (functions != 0 && functions == side.count);
         }
         if (only_functions && to.kind == TypeKind::Builtin && to.builtin == Builtin::Void) continue;
+        if (compares && t.kind == TypeKind::Enum && compared_by_function(set, type)) continue;
         if (compares && !(no_order && t.kind == TypeKind::Pointer) && (t.kind == TypeKind::Pointer || t.kind == TypeKind::Enum || (equal && (null || t.kind == TypeKind::MemberPointer)))) add_built_in(set, operands, type, type, false);
         if (op == Tok::Minus && objects(type)) add_built_in(set, operands, type, type, false);
         // (A pointer that the operand itself is or is made, as clang-cl has it: not the 0 of "k[0]".)

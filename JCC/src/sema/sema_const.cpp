@@ -1131,6 +1131,7 @@ bool eval_char(Sema* s, u32 tok, Value* out) {
 static bool variable_address(Eval* e, u32 node, Value* out);
 static bool element_address(Eval* e, u32 node, Value* out, u32 depth);
 static bool address_of_pointed(Eval* e, u32 node, Value* out, u32 depth);
+static QualType array_type_of(Eval* e, u32 node, u32 depth);
 static bool opaque_place_address(Eval* e, u32 node, bool decays, Value* out, u32 depth);
 static bool opaque_array(Sema* s, u32 decl, u32 inst, Value* out, QualType* whole);
 
@@ -2511,12 +2512,11 @@ static bool address_of_arg(Eval* e, const TArg& arg, bool in_variable, Value* ou
                            : variable_address(e, node, out) || opaque_place_address(e, node, false, out, depth);
         } else {
             Eval probe = *e;  // (what of a variable is not known is not in the way of its address)
+            read = address ? eval(e, node, out, depth + 1)
+                           : element_address(&probe, node, out, depth) || address_of_pointed(e, node, out, depth) || variable_address(e, node, out) ||
+                                 opaque_place_address(e, node, false, out, depth);
             // (An array given to a pointer, "cv[0].a": its value is where its first element is.)
-            const QualType place = canonical(s, s->targs.data[static_cast<u32>(arg.value)].type) & ~kQualMask;
-            const bool decays = canonical_type(s, place).kind == TypeKind::Array && (canonical(s, canonical_type(s, arg.type).a) & ~kQualMask) != place;
-            read = address || decays ? eval(address ? e : &probe, node, out, depth + 1)
-                                     : element_address(&probe, node, out, depth) || address_of_pointed(e, node, out, depth) || variable_address(e, node, out);
-            read = read || (!address && opaque_place_address(e, node, false, out, depth));
+            read = read || (!address && array_type_of(e, node, depth + 1) != 0 && eval(e, node, out, depth + 1));
         }
         e->env = outer;
         if (!read || out->object == 0 || is_record_value(s, *out)) return fail(e, Why::Constant);
@@ -2607,8 +2607,14 @@ static bool constexpr_pointer_value(Eval* e, u32 decl, u32 inst, Value* out, u32
     if (!eval(&of, init, &v, depth + 1) || is_record_value(s, v) || !variable_block(s, v.object)) return false;
     if (v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Array)
         v.type = type_pointer(s, canonical_type(s, v.type).a);
-    v = convert_to(s, v, type, &fits);
-    if (!fits) return false;
+    const Type held = v.type != 0 && !is_unresolved(s, v.type) ? canonical_type(s, v.type) : Type{};
+    const QualType pointee = canonical(s, canonical_type(s, type).a) & ~kQualMask;
+    if (held.kind == TypeKind::Pointer && !is_unresolved(s, held.a) && (canonical(s, held.a) & ~kQualMask) == pointee) {
+        v.type = canonical(s, type) & ~kQualMask;  // (the same place, in a pointer to const perhaps)
+    } else {
+        v = convert_to(s, v, type, &fits);
+        if (!fits) return false;
+    }
     *out = v;
     return true;
 }
@@ -4229,6 +4235,16 @@ static u32 pointed_stride(Eval* e, u32 node, QualType* element, TypeKind* as, bo
     if (node != 0 && p->nodes.data[node].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Amp) {
         // ("&t[1]": a pointer to what is named.)
         QualType named = expression_type(e, p->nodes.data[node].first, depth + 1);
+        if (named == 0 && depth < 16) {
+            // ("&*p" and "&p[1]" of a pointer that only a call or another "&" gives: what p points to.)
+            u32 place = p->nodes.data[node].first;
+            while (place != 0 && p->nodes.data[place].kind == NodeKind::Paren) place = p->nodes.data[place].first;
+            const Node& of = p->nodes.data[place];
+            const bool pointed = (of.kind == NodeKind::Unary && static_cast<Tok>(of.op) == Tok::Star) || of.kind == NodeKind::Subscript;
+            const u32 stride = pointed ? pointed_stride(e, of.first, element, as, rows, depth + 1) : 0;
+            if (stride != 0 && as != nullptr) *as = TypeKind::Pointer;
+            return stride;
+        }
         if (named == 0 || is_unresolved(s, named)) return 0;
         Type nc = canonical_type(s, named);
         if (nc.kind == TypeKind::LValueRef || nc.kind == TypeKind::RValueRef) {
@@ -4543,7 +4559,8 @@ static bool bytes_into_variable(Sema* s, u32 object, u64 bits, QualType pointee,
     u32 align = 0;
     Why why = Why::None;
     *bytes = 0;
-    if (each == 0 || bits < each || !byte_at_slot(s, whole, bits - each, pointee, bytes, 0) || !sema_size_align(s, pointee, &size, &align, &why)) return false;
+    if (each == 0 || bits < each || !byte_at_slot(s, whole, bits - each, pointee, bytes, 0) || !sema_size_align(s, pointee, &size, &align, &why))
+        return false;
     *bytes += size;
     return true;
 }
@@ -17050,6 +17067,10 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
     const auto pointed = [&](u32 pointer) {
         if (!eval(e, pointer, out, depth + 1) || out->object == 0 || is_record_value(s, *out) || is_closure_value(s, *out) || !opaque_variable_block(s, out->object)) return false;
         if (out->type == 0) out->type = expression_type(e, pointer, depth + 1);  // (what a function returned)
+        if (out->type == 0) {
+            bool invalid = false;
+            out->type = unevaluated_expr(s, pointer, e->env, &invalid).type;
+        }
         if (out->type == 0 || is_unresolved(s, out->type) || canonical_type(s, out->type).kind != TypeKind::Pointer) return false;
         *type = canonical_type(s, out->type).a;
         return !is_unresolved(s, *type);
@@ -19290,8 +19311,10 @@ static bool truth_of_addresses(Sema* s, u32 node, Env env, Why why, Value* out) 
     u32 inside = node;
     while (p->nodes.data[inside].kind == NodeKind::Paren) inside = p->nodes.data[inside].first;
     const NodeKind kind = p->nodes.data[inside].kind;
-    const bool given = kind == NodeKind::Name && p->nodes.data[inside].ref != 0 && p->decls.data[p->nodes.data[inside].ref].kind == DeclKind::TemplateValueParam;
-    if (kind == NodeKind::Name ? !given && !param_or_variable(p, p->nodes.data[inside]) : kind != NodeKind::Unary && kind != NodeKind::Binary) return false;
+    const bool given =
+        kind == NodeKind::Name && p->nodes.data[inside].ref != 0 && p->decls.data[p->nodes.data[inside].ref].kind == DeclKind::TemplateValueParam;
+    if (kind == NodeKind::Name ? !given && !param_or_variable(p, p->nodes.data[inside]) : kind != NodeKind::Unary && kind != NodeKind::Binary)
+        return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     cells_make(&own, &s->scratch, 4096);
@@ -20678,11 +20701,14 @@ bool sink_variable(Sema* s, PointerSink* sink, const Value& v, QualType to, u64 
     const Type target = canonical_type(s, to);
     const bool points = v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Pointer;
     const QualType pointee = points ? canonical_type(s, v.type).a : target.kind == TypeKind::Pointer ? target.a : 0;
-    // (Into the contents of an object of a class, in_own_variable, or of an array of them, "cv[0].a", which has no type of its own.)
-    if (array.kind == TypeKind::Record || (!points && pointee != 0 && !is_unresolved(s, pointee) && canonical_type(s, pointee).kind != TypeKind::Record &&
-                                           array.kind == TypeKind::Array && class_of_objects(s, head.type) != 0)) {
+    // (Into the contents of an object of a class, in_own_variable, or of an array of them or of arrays, "cv[0].a", which has no type of its own.)
+    if (array.kind == TypeKind::Record ||
+        (!points && pointee != 0 && !is_unresolved(s, pointee) && canonical_type(s, pointee).kind != TypeKind::Record &&
+         array.kind == TypeKind::Array && !is_unresolved(s, array.a) && canonical_type(s, array.a).kind != TypeKind::Builtin)) {
         u64 bytes = 0;
-        if (pointee == 0 || is_unresolved(s, pointee) || !bytes_into_variable(s, v.object, v.bits, pointee, &bytes) || !base_place_added(s, pointee, to, &bytes)) return false;
+        if (pointee == 0 || is_unresolved(s, pointee) || !bytes_into_variable(s, v.object, v.bits, pointee, &bytes) ||
+            !base_place_added(s, pointee, to, &bytes))
+            return false;
         ConstString& made = sink->strings[sink->count++];
         made = {};
         made.at = offset;

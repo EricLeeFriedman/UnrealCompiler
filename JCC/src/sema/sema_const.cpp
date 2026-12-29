@@ -16616,6 +16616,26 @@ static bool opaque_referent(Eval* e, u32 decl, u32 inst, QualType type, Value* o
     return true;
 }
 
+// The type of static variable `decl` in instance `inst`, "static auto& r = x;" or "static const auto&& r = f();", by its initializer. 0 where
+// it is no reference or that is not told.
+static QualType auto_reference_type(Sema* s, u32 decl, u32 inst) {
+    const Decl& d = s->p->decls.data[decl];
+    const Tok reference = d.kind == DeclKind::Var && d.init != 0 ? declared_reference(s, decl, 0) : Tok::None;
+    if (reference == Tok::None) return 0;
+    u32 init = d.init;
+    if (s->p->nodes.data[init].kind == NodeKind::ParenInit) init = s->p->nodes.data[init].first;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    // (Only "auto" itself, whose type is the initializer's: "auto (&r)[2]" and "decltype(auto)" say more.)
+    if (init == 0 || s->p->nodes.data[init].kind == NodeKind::InitList || sx == nullptr || !has_specifier(s, decl, Kw::auto_)) return 0;
+    if (sx->decl_first + 1 != d.tok || !tok_is(s, sx->decl_first, reference)) return 0;
+    bool invalid = false;
+    const Expr x = unevaluated_expr(s, init, Env{inst, decl}, &invalid);
+    if (invalid || x.type == 0 || is_unresolved(s, x.type) || x.bit_width != 0) return 0;
+    if (reference == Tok::Amp && x.category == kPrvalue) return 0;
+    const bool is_const = declares_const(s, decl);
+    return type_reference(s, canonical(s, x.type) | (is_const ? u32{kQualConst} : 0u), reference == Tok::AmpAmp && (is_const || x.category != kLvalue));
+}
+
 // The lvalue at `node` in a variable whose contents are not known, "Pairs[1].Inner.Row[2]" or "P->Row": the variable's block and how
 // many bytes into it, in *out, and in *type its type. False if it is none, or outside of an array it goes through.
 static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 depth) {
@@ -16673,6 +16693,7 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
         *type = decl_type(s, decl, own || in_instance ? inst : 0);
         const bool any = own && e->cells->any_variable;
         if (any) *type = any_variable_type(e, decl, node, *type);
+        if (!any && (own || in_instance) && (*type == 0 || is_unresolved(s, *type))) *type = auto_reference_type(s, decl, inst);
         // (What is in a const one of the function's may be known.)
         if (*type == 0 || is_unresolved(s, *type) || (own && (canonical(s, *type) & kQualConst) && !e->cells->any_variable)) return false;
         const TypeKind kind = canonical_type(s, *type).kind;

@@ -1,0 +1,82 @@
+// An object of a class that converts to a number or a pointer, in constant expressions: assigned, given to variables and to a lambda's
+// parameters, as the operand of a built-in operator that says which of several functions is called, and as the condition of a "switch".
+template <int N>
+struct I {
+    static constexpr int n = N;
+};
+struct Both {
+    int v;
+    const int* p;
+    constexpr operator int() const { return v; }
+    constexpr operator const int*() const { return p; }
+};
+struct ByKind {
+    int v;
+    constexpr operator int() && { return v + 100; }
+    constexpr operator int() const& { return v; }
+    constexpr operator int() & { return v + 10; }
+};
+struct Real {
+    double d;
+    constexpr operator double() const { return d; }
+};
+struct Large {
+    int v;
+    constexpr operator int() const { return v; }
+};
+
+constexpr int assigned() {
+    int a[3] = {4, 5, 6};
+    Both b{1, a};
+    int x;
+    x = b;
+    x += b;
+    x <<= b;
+    const int* p;
+    p = b;
+    p += b;
+    const int* q = b;
+    double d = 1;
+    d = Real{2.5};
+    d *= Real{2};
+    return x * 100 + *p * 10 + q[2] + static_cast<int>(d);
+}
+constexpr int operators() {
+    int a[3] = {4, 5, 6};
+    Both b{1, a};
+    int r = (b == a) + (b != nullptr) * 2 + (b == 1) * 4;
+    r = r * 10 + *b + b[2] + (5 + b) + -b + ~b;
+    r = r * 10 + static_cast<const int*>(b)[1] + a[b];
+    a[b] = b;
+    return r * 10 + a[1] + (true ? b : 7) + static_cast<int>(-Real{2.5} * 4);
+}
+constexpr int switched(int v) {
+    switch (Both{v, nullptr}) {
+        case 1: return 5;
+        case 2: return 6;
+        default: return 7;
+    }
+}
+constexpr int by_kind() {
+    ByKind k{1};
+    const ByKind c{2};
+    int x = k;
+    x += c;
+    x += ByKind{3};
+    x = x * 1000 + (true ? c : 0) + (true ? k : 0);
+    return x + [](int n) { return n; }(c) + [](int n) { return n; }(ByKind{4}) + [](int n) { return n; }(k);
+}
+constexpr int to_lambdas() {
+    int a[3] = {4, 5, 6};
+    Both b{1, a};
+    const int narrowed = [](unsigned char n) { return n * 2; }(Large{300});
+    return narrowed + [](const int* p, int n) { return ++p, p[n]; }(b, b) + [](int n) { n = n + 1; return n * 3; }(b);
+}
+
+int run() {
+    int r = I<assigned()>::n;
+    r = r * 31 + I<operators()>::n;
+    r = r * 31 + I<switched(1) * 100 + switched(2) * 10 + switched(3)>::n;
+    r = r * 31 + I<by_kind()>::n;
+    return r * 31 + I<to_lambdas()>::n;
+}

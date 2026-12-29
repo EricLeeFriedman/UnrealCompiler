@@ -1,0 +1,45 @@
+// "noexcept" of a call or an operator whose parameter, or the object made for a reference, has a destructor that may throw.
+struct D {
+    int v;
+    D(int a = 0) noexcept : v(a) {}
+    D(const D& o) noexcept : v(o.v) {}
+    ~D() noexcept(false) {}
+};
+struct Derived : D {};
+struct Converts {
+    operator D() noexcept { return D(3); }
+};
+struct Holds {
+    Holds(D) noexcept {}
+};
+struct M {
+    int member(D) noexcept { return 0; }
+    int operator+(D) noexcept { return 0; }
+    int operator[](const D&) noexcept { return 0; }
+    int operator()(D) noexcept { return 0; }
+};
+struct Row {
+    D a[2];
+};
+int value(D) noexcept { return 0; }
+int refers(const D&) noexcept { return 0; }
+int holds(Holds) noexcept { return 0; }
+int rows(const D (&)[2]) noexcept { return 0; }
+int run() {
+    D d;
+    Derived derived;
+    Converts converts;
+    M m;
+    auto lambda = [](D) noexcept { return 0; };
+    const bool answers[] = {
+        noexcept(value(d)),        noexcept(value(1)),        noexcept(value(derived)),   noexcept(value(converts)),
+        noexcept(refers(d)),       noexcept(refers(derived)), noexcept(refers(1)),        noexcept(refers(converts)),
+        noexcept(m.member(1)),     noexcept(m + 1),           noexcept(m[d]),             noexcept(m[1]),
+        noexcept(m(1)),            noexcept(lambda(1)),       noexcept(holds(d)),         noexcept(holds({d})),
+        noexcept(rows({1, 2})),    noexcept((void)d),         noexcept((void)D()),        noexcept(static_cast<const D&>(d)),
+        noexcept(static_cast<const D&>(1)), noexcept(Row{{1, 2}}),
+    };
+    int sum = 0;
+    for (bool one : answers) sum = (sum * 2 + one) % 1000003;
+    return sum;
+}

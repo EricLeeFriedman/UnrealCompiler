@@ -1,0 +1,36 @@
+// a_member_templates_address_where_its_class_is_declared_ahead: "&Proxy::add" of a member function template is a pointer to a member of the class as its template's first
+// declaration names it, which may stand before the definition: the call that takes one had no type.
+template <bool B> struct When {};
+template <> struct When<true> { typedef void Type; };
+struct Ctx { int n; };
+template <class C, class F> struct MemberOf;
+template <class C, class R, class A> struct MemberOf<C, R(A)> { typedef R (C::*Type)(A); };
+struct Calls {
+    int sum = 0;
+    template <class U> void bind(U* o, typename MemberOf<U, void(Ctx&)>::Type f) { Ctx c = {3}; (o->*f)(c); sum += o->sum; }
+};
+// Declared before its definition, and a partial specialization of it.
+template <class A> struct Proxy;
+template <class A> struct Traits { static constexpr bool kAdds = true; };
+template <> struct Traits<float> { static constexpr bool kAdds = false; };
+template <class A> struct Proxy {
+    int sum = 0;
+    template <class T = Traits<A>> typename When<T::kAdds>::Type add(Ctx& c) { sum += c.n; }
+    template <class T = Traits<A>> typename When<!T::kAdds>::Type add(Ctx& c) { sum -= c.n; }
+    void plain(Ctx& c) { sum += 10 * c.n; }
+    void all(Calls& d) { d.bind(this, &Proxy::add); d.bind(this, &Proxy::plain); }
+};
+template <class A> struct Proxy<A*> {
+    int sum = 0;
+    template <class T = Traits<A>> typename When<T::kAdds>::Type add(Ctx& c) { sum += 100 * c.n; }
+    void all(Calls& d) { d.bind(this, &Proxy::add); }
+};
+struct Derived : Proxy<int> {};
+int run() {
+    Calls a, b, c, d;
+    Proxy<int> p; p.all(a);         // 3, then 33
+    Proxy<float> q; q.all(b);       // -3, then 27
+    Proxy<int*> r; r.all(c);        // 300
+    Derived e; d.bind(&e, &Proxy<int>::add);  // 3
+    return a.sum == 36 && b.sum == 24 && c.sum == 300 && d.sum == 3;
+}

@@ -208,12 +208,7 @@ cpp1z/init-statement7.C
 cpp1z/lambda-this2.C
 cpp1z/launder3.C
 cpp1z/launder4.C
-cpp23/attr-assume1.C
-cpp23/attr-assume3.C
-cpp23/attr-assume5.C
-cpp23/attr-assume6.C
 cpp23/charlit-encoding1.C
-cpp23/consteval-if1.C
 cpp23/consteval-if3.C
 cpp23/explicit-obj-basic2.C
 cpp23/explicit-obj-basic5.C
@@ -244,7 +239,6 @@ cpp2a/array-conv5.C
 cpp2a/array-conv8.C
 cpp2a/bitfield1.C
 cpp2a/concepts-explicit-spec1.C
-cpp2a/concepts-explicit-spec4.C
 cpp2a/concepts-fn2.C
 cpp2a/concepts-memfun.C
 cpp2a/concepts-pr84140.C
@@ -422,7 +416,6 @@ init/value7.C
 init/value9.C
 lookup/anon1.C
 lookup/friend8.C
-lookup/pr87531.C
 lookup/template1.C
 lookup/using25.C
 lookup/using27.C
@@ -514,6 +507,7 @@ torture/pr44492.C
 torture/pr46149.C
 torture/pr47541.C
 torture/pr49039.C
+torture/pr49519.C
 torture/pr49644.C
 torture/pr49770.C
 torture/pr50189.C

@@ -410,7 +410,7 @@ struct Module {
     Array<QualType> static_end_types;  //   and its type
     Array<u32> making_globals;     // the variables being made by made_at_start now (their index in `used`): one that names itself
     u32 only_if_computed;  // a static member being made though unused: not where its value is a constant
-    Array<u32> anonymous_unions;   // the unnamed unions of namespaces whose object this module has defined
+    Array<u32> anonymous_unions;   // the unnamed unions of namespaces and static ones of blocks this module has defined, each with its function's instance
     Array<u32> failed_globals;     // the variables of namespaces whose value is computed when the program
                                    //   starts and could not be: what names them is not generated
     u32 global_inits;              // how many functions there are that llvm.global_ctors runs when the program starts:
@@ -9568,46 +9568,69 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // (Of a namespace, or static in a block, "static union { int i; };": the program's one object of it,
             // in this module, zero until written.)
             const ScopeKind home = p->scopes.data[p->decls.data[local].scope].kind;
+            QualType whole = type_record(s, tag_key(s, local), 0);
+            Str object = {};   // its name
+            bool shared = false;  // other object files have it too
+            u32 whose_inst = 0;
             if (home == ScopeKind::Block || home == ScopeKind::Function) {
-                // (One for each instance of a template, or one that other object files have too: not made.)
+                const u32 around = in_another_function(e, local);  // (of a local class's member, "struct L { int m() { return i; } };")
+                const u32 fn = around != 0 ? around : e->fn;
+                const bool templated = e->inst != 0 || e->typer.body_inst != 0;
                 bool comdat = false;
-                const char* linkage = e->fn != 0 ? linkage_of(s, e->fn, e->inst, true, &comdat) : "l";
+                const char* linkage = fn != 0 ? linkage_of(s, fn, around != 0 ? 0 : e->inst, true, &comdat) : "l";
                 const bool generic = e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0;
-                if (linkage[0] == 'l' || linkage[0] == 'w' || generic || (p->decls.data[local].flags & kDeclTemplated)) {
-                    return fail(e, "an unnamed static union of an inline function or a template");
+                shared = linkage[0] == 'l' || linkage[0] == 'w';
+                if (generic || ((shared || templated) && (e->typer.lambda_count != 0 || (templated && around != 0)))) {
+                    return fail(e, "an unnamed static union in or around a lambda of an inline function or a template");
+                }
+                if (shared || templated) {
+                    // One for the program, or for each instance: named by the function, and by where in it the union is written, which is
+                    // the same in every object file. (clang numbers them through the file, "?$S3@?1??f@@...", so its names differ between files.)
+                    whose_inst = around != 0 ? 0 : e->inst;
+                    if (templated) whole = body_local_class(&e->typer, local);
+                    const Str function = mangled(e, fn, whose_inst);
+                    if (function.len == 0) return fail(e, "an unnamed static union of a function with no mangled name yet");
+                    const u64 at = arena_pos(e->scratch);
+                    putf(e->scratch, "@\"anonymous.union.%u.%.*s\"", p->decls.data[local].tok - p->decls.data[fn].tok, S(function));
+                    object = Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
                 }
             }
-            QualType whole = type_record(s, tag_key(s, local), 0);
             Why why = Why::None;
             u64 size = 0;
             u32 align = 0;
             if (!sema_size_align(s, whole, &size, &align, &why) || size == 0) return fail(e, "an unnamed union of a namespace whose size is not known");
-            len = std::snprintf(text, 40, "@\"anonymous.union.%u\"", local);
+            if (object.len == 0) {
+                len = std::snprintf(text, 40, "@\"anonymous.union.%u\"", local);
+                object = Str{text, static_cast<u64>(len)};
+            }
+            Array<u32>* made = &e->m->anonymous_unions;
             bool defined = false;
-            for (u32 i = 0; i < e->m->anonymous_unions.count; ++i) defined = defined || e->m->anonymous_unions.data[i] == local;
+            for (u32 i = 0; i < made->count; i += 2) defined = defined || (made->data[i] == local && made->data[i + 1] == whose_inst);
             if (!defined) {
-                e->m->anonymous_unions.push(local);
-                char* made = static_cast<char*>(arena_push(e->m->scratch, 160, 1));
                 // (With its members' default initializers, "static union { int i = 7; };": their constant bytes.)
                 u8* bytes = static_cast<u8*>(arena_push(e->scratch, size, 1));
                 std::memset(bytes, 0, size);
-                const RecordLayout* layout = layout_of(s, local, 0, &why);
+                const RecordLayout* layout = layout_of(s, local, canonical_type(s, whole).d, &why);
                 if (!anonymous_member_defaults(s, layout, 0, bytes, size, 0)) return fail(e, "an unnamed union of a namespace whose default member initializer is not a constant number");
+                made->push(local);
+                made->push(whose_inst);
                 bool any = false;
                 for (u64 i = 0; i < size; ++i) any = any || bytes[i] != 0;
-                int made_len = 0;
+                Arena* out = e->m->scratch;
+                const u64 at = arena_pos(out);
+                if (shared) putf(out, "$%.*s = comdat any\n\n", static_cast<int>(object.len - 1), object.data + 1);
+                putf(out, "%.*s = %s global [%llu x i8] ", S(object), shared ? "linkonce_odr dso_local" : "internal", static_cast<unsigned long long>(size));
                 if (!any) {
-                    made_len = std::snprintf(made, 160, "@\"anonymous.union.%u\" = internal global [%llu x i8] zeroinitializer, align %u\n\n", local, static_cast<unsigned long long>(size), align);
-                    e->m->static_definitions.push(Str{made, static_cast<u64>(made_len)});
+                    put(out, str_lit("zeroinitializer"));
                 } else {
-                    char* long_text = static_cast<char*>(arena_push(e->m->scratch, 128 + size * 3, 1));
-                    int at = std::snprintf(long_text, 128, "@\"anonymous.union.%u\" = internal global [%llu x i8] c\"", local, static_cast<unsigned long long>(size));
-                    for (u64 i = 0; i < size; ++i) at += std::snprintf(long_text + at, 4, "\\%02X", bytes[i]);
-                    at += std::snprintf(long_text + at, 40, "\", align %u\n\n", align);
-                    e->m->static_definitions.push(Str{long_text, static_cast<u64>(at)});
+                    put(out, str_lit("c\""));
+                    for (u64 i = 0; i < size; ++i) putf(out, "\\%02X", bytes[i]);
+                    put(out, str_lit("\""));
                 }
+                putf(out, "%s, align %u\n\n", shared ? ", comdat" : "", align);
+                e->m->static_definitions.push(Str{reinterpret_cast<const char*>(out->base) + at, arena_pos(out) - at});
             }
-            return field_of(e, Str{text, static_cast<u64>(len)}, whole, decl, typed.type, typed.bit_width);
+            return field_of(e, object, whole, decl, typed.type, typed.bit_width);
         }
         return field_of(e, Str{text, static_cast<u64>(len)}, body_local_class(&e->typer, local), decl, typed.type, typed.bit_width);
     }

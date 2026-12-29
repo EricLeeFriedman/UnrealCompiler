@@ -6338,7 +6338,11 @@ bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
     temp_end(temp);
     // (Arguments it cannot take, "static_query_v<E>" whose default argument is no type for E:
     // no variable, as substitution fails.)
-    if (!ok && why == Why::Substitution) t->invalid = true;
+    if (!ok && why == Why::Substitution) {
+        t->invalid = true;
+        // (Where no template is around, nothing was to be substituted: the arguments are wrong.)
+        if (!t->in_template && t->body_inst == 0 && t->env.inst == 0 && s->unevaluated == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::TemplateArguments);
+    }
     return ok;
 }
 

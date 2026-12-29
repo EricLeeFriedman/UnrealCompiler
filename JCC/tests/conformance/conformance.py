@@ -404,8 +404,8 @@ def single_source_includes(args, path):
 # Programs whose output says nothing about the compiler.
 SINGLE_SOURCE_NOT_COUNTED = {
     "Benchmarks/Misc/flops.c": "not a test of the compiler: it runs as many loops as fit in a time, and prints the sign of a rounding error",
-    "UnitTests/Integer/sign.c": "not a test of the compiler: with no argument it prints a string it never set",
-    "UnitTests/Integer/trunc.c": "not a test of the compiler: with no argument it prints a string it never set",
+    "UnitTests/Integer/sign.c": "not a test of the compiler: with no argument it uses a number (num) that it never sets, and what it prints is computed from it",
+    "UnitTests/Integer/trunc.c": "not a test of the compiler: with no argument it uses a number (num) that it never sets, and what it prints is computed from it",
 }
 
 
@@ -2175,6 +2175,7 @@ PROGRAMS_NOT_COUNTED = (
     ("lang/cpp/dynamic-value/anonymous-b.cpp", "std::auto_ptr, which C++17 took away: clang rejects it too"),
     ("lang/cpp/dynamic-value/pass-to-base.cpp", "std::auto_ptr, which C++17 took away: clang rejects it too"),
     ("tools/lldb-server/register-reading/main.cpp", "64-bit values in a list of uint64_t, which the machine's C library says is unsigned long, 4 bytes in Windows's data model: they narrow, which clang for our target rejects too"),
+    ("test/tsan/Linux/epoll_norace.cpp", "EPOLLIN | EPOLLET in the braced initializer of a uint32_t: with Windows's data model an enumeration is an int, so the value is negative and narrows, which clang for our target rejects too"),
     ("test/asan/TestCases/copy_container_annotations.cpp", "reinterpret_cast<uintptr_t> of a size_t, with uintptr_t as above: two integer types, which clang for our target rejects too"),
 )
 

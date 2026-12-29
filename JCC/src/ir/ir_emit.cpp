@@ -14415,7 +14415,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         passed[argc] = vectorcall_param(s, ft, argc, takes_this, param_passing(e->m, s, s->type_lists.data[ft.b + argc]));
         ++argc;
     }
-    if (argc < ft.c) return fail(e, "a call that leaves arguments to their defaults");
+    // (A function with no prototype may be called with fewer than it declares.)
+    if (argc < ft.c && !(s->p->lang_c && (ft.flags & kTypeNoProto) != 0)) return fail(e, "a call that leaves arguments to their defaults");
     if (!is_virtual && closure == nullptr) note_used(e->m, name, callee, callee_inst, true);
     if (!is_virtual && closure == nullptr) {
         // A function only this module can define is generated only if it is called: now it is.
@@ -15764,7 +15765,7 @@ static const Fortified kFortified[] = {
     {"__snprintf_chk", "i32", "pzizp."}, {"__vsnprintf_chk", "i32", "pzizpp"},
     // (And the library's own, which "__builtin_x" calls where LLVM has nothing for it.)
     {"mempcpy", "ptr", "ppz"}, {"stpcpy", "ptr", "pp"},  {"strchr", "ptr", "pi"},  {"strrchr", "ptr", "pi"},
-    {"index", "ptr", "pi"},    {"rindex", "ptr", "pi"},  {"bcopy", "void", "ppz"},
+    {"index", "ptr", "pi"},    {"rindex", "ptr", "pi"},  {"bcopy", "void", "ppz"}, {"stpncpy", "ptr", "ppz"},
 };
 
 // "__builtin___strcpy_chk(d, s, object_size)" and its kind: the library's checked function. A copy or a fill of a constant number of
@@ -15792,6 +15793,9 @@ static Val fortified_call(Emit* e, const Fortified& f, const u32* args, u32 argc
     }
     Val v = {};
     v.scalar = f.result[0] == 'p' ? Scalar{kPointer, 64, false} : f.result[0] == 'v' ? Scalar{kVoid} : Scalar{kInt, 32, true};
+    // (What sema types the call as: a void*, a char* or an int.)
+    const bool of_bytes = std::strstr(f.name, "mem") != nullptr;
+    v.type = f.result[0] == 'p' ? type_pointer(s, type_builtin(s, of_bytes ? Builtin::Void : Builtin::Char)) : type_builtin(s, f.result[0] == 'v' ? Builtin::Void : Builtin::Int);
     ensure_block(e);
     const bool copy = str_eq(str_from_cstr(f.name), str_lit("__memcpy_chk")), move = str_eq(str_from_cstr(f.name), str_lit("__memmove_chk")),
                fill = str_eq(str_from_cstr(f.name), str_lit("__memset_chk"));
@@ -16208,7 +16212,14 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             return v;
         }
         for (const Fortified& f : kFortified) {
-            if (rest.len > 0 && str_eq(rest, str_from_cstr(f.name))) return fortified_call(e, f, args, argc);
+            if (rest.len > 0 && str_eq(rest, str_from_cstr(f.name))) {
+                // (A checked "snprintf" takes more than the arguments kept above.)
+                u32 all[kMaxCallArgs] = {};
+                u32 count = 0;
+                for (u32 arg = p->nodes.data[n.first].next; arg != 0 && count < kMaxCallArgs; arg = p->nodes.data[arg].next) all[count++] = arg;
+                if (count != argc) return fail(e, "a checked library function with more arguments than are passed");
+                return fortified_call(e, f, all, argc);
+            }
         }
         // memcpy and memmove: LLVM's own, giving the destination.
         bool memcpy = str_eq(rest, str_lit("memcpy"));

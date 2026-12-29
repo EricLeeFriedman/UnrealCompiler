@@ -7372,7 +7372,7 @@ u32 pick_function(Sema* s, u32 first, u32 inst, u32 argc, u32 object_quals, u8 c
         const Type& ft = type_of(s, types[i]);
         u32 least = 0;
         while (least < 32 && (required[i] >> least) != 0) ++least;  // the last parameter with no default
-        if (argc >= least && (argc <= ft.c || (ft.flags & (kTypeVariadic | kTypeNoProto)) != 0)) fits[fit_count++] = i;
+        if ((argc >= least || (s->p->lang_c && (ft.flags & kTypeNoProto) != 0)) && (argc <= ft.c || (ft.flags & (kTypeVariadic | kTypeNoProto)) != 0)) fits[fit_count++] = i;
     }
     if (fit_count == 0) return 0;
     if (fit_count == 1) return decls[fits[0]];
@@ -10396,7 +10396,8 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         if (t->judging && (c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Pointer || c.kind == TypeKind::Array)) t->invalid = true;
         return unknown();
     }
-    if (argc < c.c || (argc > c.c && !(c.flags & (kTypeVariadic | kTypeNoProto)))) {
+    // (In C, a function with no prototype, a K&R definition among them, takes any number.)
+    if ((argc < c.c && !(s->p->lang_c && (c.flags & kTypeNoProto))) || (argc > c.c && !(c.flags & (kTypeVariadic | kTypeNoProto)))) {
         // ("p(1, 2)" of an "int (*p)(int)": said where the code is written.)
         if (says_wrong_count(t, callee, canonical_type(s, object.type).kind == TypeKind::Pointer, function)) {
             sema_report(s, s->p->nodes.data[callee].tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
@@ -10642,7 +10643,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     }
     // (The rest of the C library's checked functions: what the function they check returns.)
-    if (str_eq(text, str_lit("__builtin_stpcpy")) || str_eq(text, str_lit("__builtin_strchr")) || str_eq(text, str_lit("__builtin_strrchr")) ||
+    if (str_eq(text, str_lit("__builtin_stpcpy")) || str_eq(text, str_lit("__builtin_stpncpy")) || str_eq(text, str_lit("__builtin_strchr")) || str_eq(text, str_lit("__builtin_strrchr")) ||
         str_eq(text, str_lit("__builtin_index")) || str_eq(text, str_lit("__builtin_rindex")) || str_eq(text, str_lit("__builtin___strcpy_chk")) || str_eq(text, str_lit("__builtin___stpcpy_chk")) || str_eq(text, str_lit("__builtin___strcat_chk")) ||
         str_eq(text, str_lit("__builtin___strncpy_chk")) || str_eq(text, str_lit("__builtin___stpncpy_chk")) || str_eq(text, str_lit("__builtin___strncat_chk"))) {
         return prvalue(type_pointer(s, type_builtin(s, Builtin::Char)));

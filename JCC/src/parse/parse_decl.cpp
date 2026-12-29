@@ -948,6 +948,11 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
         bool is_virtual = false;
         bool has_access = false;
         for (;;) {
+            // ("[[x]]" may only begin a base: not after its "virtual" or access specifier. And no base is "[[noreturn]]".)
+            if (at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare && p->tentative == 0 &&
+                (has_access || is_virtual || (is_ident(peek(p, 2)) && str_eq(pp_spelling(p->pp, &p->arena, peek(p, 2)), str_lit("noreturn"))))) {
+                fail(p, "an attribute list cannot appear here");  // (and read on)
+            }
             if (skip_attributes(p)) continue;
             Kw k = kw(p);
             if (k != Kw::virtual_ && k != Kw::public_ && k != Kw::protected_ && k != Kw::private_) break;
@@ -2714,6 +2719,16 @@ static bool member_of_template_follows(const Parser* p) {
     return false;
 }
 
+// Whether the "enum" here declares an enumeration by its own name, "enum E {" or "enum class E : int;": not one of a class
+// template defined outside it, "enum A<T>::E : int {", nor one a function returns, "enum E f()".
+static bool enum_declared_here(Parser* p) {
+    u32 i = 1;
+    if (kw_of(peek(p, i)) == Kw::class_ || kw_of(peek(p, i)) == Kw::struct_) ++i;
+    if (is_ident(peek(p, i))) ++i;
+    const Tok next = peek(p, i).kind;
+    return next == Tok::LBrace || next == Tok::Colon || next == Tok::Semi;
+}
+
 bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     // ("template <class T> struct A;" and "template struct A<int>;" in a function, and the first of them with C linkage.)
     if (ctx == DeclCtx::Block && p->tentative == 0) fail(p, "a template can only be declared in namespace or class scope");
@@ -2786,6 +2801,8 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
             if (!is_ident(peek(p)) || (kind != Tok::Equal && kind != Tok::LSquare && word != Kw::attribute && word != Kw::declspec))
                 fail(p, "a using directive or using declaration cannot be a template");
         }
+        if (at_kw(p, Kw::typedef_) && p->tentative == 0) fail(p, "a typedef cannot be a template");  // (and read on)
+        if (at_kw(p, Kw::enum_) && p->tentative == 0 && enum_declared_here(p)) fail(p, "an enumeration cannot be a template");  // (and read on)
         ok = parse_declaration(p, ctx);
     }
     --p->template_depth;
@@ -3770,6 +3787,10 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     const bool deleted = kw_of(peek(p)) == Kw::delete_;
                     bump(p);
                     bump(p);
+                    // ("int f() = delete, g;": one that is deleted or defaulted is a definition, and stands alone.)
+                    if (!pure && p->tentative == 0 && !p->lang_c && (at(p, Tok::Comma) || (d.first_tok != 0 && p->toks.data[d.first_tok - 1].kind == Tok::Comma))) {
+                        fail(p, "'= delete' or '= default' defines a function, which is declared alone");  // (and read on)
+                    }
                     if (at(p, Tok::LParen) && p->tentative == 0 && (!deleted || peek(p).kind != Tok::StringLiteral)) fail(p, deleted ? "expected a message in quotes after '= delete('" : "expected ';' after this");  // (and read on)
                     if (at(p, Tok::LParen) && !skip_balanced(p)) ok = fail(p, "expected ')'");
                     // (MSVC, and clang-cl with it, lets a pure function be defined where it is declared, "virtual void F() = 0 {}".)

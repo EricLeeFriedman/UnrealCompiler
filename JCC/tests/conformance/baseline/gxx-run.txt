@@ -343,6 +343,7 @@ ext/has_trivial_destructor-1.C
 ext/is_abstract.C
 ext/is_base_of.C
 ext/is_class.C
+ext/is_empty.C
 ext/is_enum.C
 ext/is_pod.C
 ext/is_pod_98.C

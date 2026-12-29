@@ -171,6 +171,8 @@ abi/mangle69.C
 abi/mangle7.C
 abi/mangle70.C
 abi/mangle71.C
+abi/mangle72.C
+abi/mangle73.C
 abi/mangle74.C
 abi/mangle75.C
 abi/mangle76.C
@@ -3160,6 +3162,7 @@ cpp2a/nontype-class1.C
 cpp2a/nontype-class11.C
 cpp2a/nontype-class12.C
 cpp2a/nontype-class15.C
+cpp2a/nontype-class16.C
 cpp2a/nontype-class18.C
 cpp2a/nontype-class19.C
 cpp2a/nontype-class20.C
@@ -3409,6 +3412,8 @@ ext/always_inline-3.C
 ext/always_inline-4.C
 ext/always_inline-5.C
 ext/anon-struct10.C
+ext/arm-bf16/bf16-mangle-1.C
+ext/arm-bf16/bf16-mangle-aarch64-1.C
 ext/array2.C
 ext/array3.C
 ext/array4.C

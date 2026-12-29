@@ -276,7 +276,6 @@ compiler-rt/test/dfsan/fast8labels.c
 compiler-rt/test/dfsan/flush.c
 compiler-rt/test/dfsan/fncall.c
 compiler-rt/test/dfsan/fork.cpp
-compiler-rt/test/dfsan/gep.c
 compiler-rt/test/dfsan/interceptors.c
 compiler-rt/test/dfsan/libatomic.c
 compiler-rt/test/dfsan/lookup_table.c
@@ -305,7 +304,6 @@ compiler-rt/test/dfsan/pair.cpp
 compiler-rt/test/dfsan/propagate.c
 compiler-rt/test/dfsan/pthread.c
 compiler-rt/test/dfsan/release_shadow_space.c
-compiler-rt/test/dfsan/sigaction.c
 compiler-rt/test/dfsan/sigaction_stress_test.c
 compiler-rt/test/dfsan/sscanf.c
 compiler-rt/test/dfsan/stack_trace.c
@@ -654,7 +652,6 @@ compiler-rt/test/msan/sigaltstack.cpp
 compiler-rt/test/msan/sigwait.cpp
 compiler-rt/test/msan/sigwaitinfo.cpp
 compiler-rt/test/msan/strcmp.c
-compiler-rt/test/msan/strerror_r-non-gnu.c
 compiler-rt/test/msan/strndup.cpp
 compiler-rt/test/msan/strsignal.cpp
 compiler-rt/test/msan/strxfrm.cpp
@@ -1776,7 +1773,6 @@ lldb/test/API/functionalities/type_get_module/compile_unit1.c
 lldb/test/API/functionalities/type_get_module/compile_unit2.c
 lldb/test/API/functionalities/type_get_module/main.c
 lldb/test/API/functionalities/type_types/main.cpp
-lldb/test/API/functionalities/ubsan/basic/main.c
 lldb/test/API/functionalities/ubsan/user-expression/main.c
 lldb/test/API/functionalities/unused-inlined-parameters/main.c
 lldb/test/API/functionalities/unwind/aarch64_unwind_pac/main.c

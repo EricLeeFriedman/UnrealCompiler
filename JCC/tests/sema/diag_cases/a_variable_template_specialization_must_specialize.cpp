@@ -1,0 +1,13 @@
+template <class T> bool a = false;
+template <class T> bool a<T> = true; // error
+template <class... T> bool p = false;
+template <class... T> bool p<T...> = true; // error
+template <class T, class U> bool two = false;
+template <class T> bool two<T, int> = true;
+template <class T, class U> bool two<U, T*> = true;
+template <class T, class... U> bool p<T, U...> = true;
+template <class T> concept Big = sizeof(T) > 1;
+template <class T> bool c = false;
+template <Big T> bool c<T> = true;
+template <class T> bool d = false;
+template <class T> requires Big<T> bool d<T> = true;

@@ -467,7 +467,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     cc.rest = to_slice(rest);
 
     // ("-w" silences C's errors that are warnings turned into errors, too.)
-    if (quiet && (as_c || ends_with_nocase(cc.source, ".c"))) cc.warnings_more = kMoreImplicitFunctionOff | kMoreFunctionPointerOff;
+    if (quiet && (as_c || ends_with_nocase(cc.source, ".c"))) cc.warnings_more = kMoreErrorsOff;
 
     if (sources == 1) cc.object = object_path(arena, cc.object, cc.source);
 

@@ -1169,6 +1169,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::CastNotAllowed: return "this cast is not allowed between these types";
         case DiagCode::UndeclaredIdentifier: return "a name that is not declared";
         case DiagCode::UnknownTypeName: return "a type name that is not declared";
+        case DiagCode::CMemberFunction: return "C has no member functions";
+        case DiagCode::CArrayOfFunctions: return "there is no array of functions";
+        case DiagCode::CBlockExternInitialized: return "a block's \"extern\" declaration cannot have a value";
+        case DiagCode::CNotStaticAfterStatic: return "an object declared \"static\" is declared again without it";
         case DiagCode::NoLiteralOperator: return "no literal operator with this suffix can take this literal";
         case DiagCode::NoMatchingFunction: return "no function of this name can take these arguments";
         case DiagCode::ConstexprNotConstant: return "a constexpr variable is not given a constant value";
@@ -1408,6 +1412,11 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UsingRepeated: return "the same using-declaration is written twice in a class";
         case DiagCode::PartialParameterUnused: return "a partial specialization's parameter that its arguments do not use can never be deduced";
         case DiagCode::FunctionPartialSpecialization: return "a function template cannot be partially specialized";
+        case DiagCode::DestructorTemplate: return "a destructor cannot be a template";
+        case DiagCode::PartialSpecializesNothing: return "this partial specialization takes the template's own arguments, and specializes nothing";
+        case DiagCode::RequiresClauseDiffers: return "the requires clause differs from that of an earlier declaration of the template";
+        case DiagCode::UsingNotAType: return "'typename' is written for a member that is no type";
+        case DiagCode::StaticInAnonymousUnion: return "an anonymous union cannot have a static data member";
         case DiagCode::InstantiationUndefined: return "an explicit instantiation of a template that is not defined";
         case DiagCode::MemberWithoutTemplateArguments: return "a member of a class template is defined with the template's parameters, \"A<T>::\"";
         case DiagCode::MemberHeadDiffers: return "the template parameters do not match the class template's";
@@ -1455,6 +1464,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PartialSpecializationFriend: return "a partial specialization cannot be a friend";
         case DiagCode::FriendTypeElaborated: return "a friend that is a type of a template needs \"class\", \"struct\" or \"union\"";
         case DiagCode::ConversionReturnType: return "a conversion function cannot write part of a return type after \"operator auto\"";
+        case DiagCode::IncompleteTypeid: return "\"typeid\" of a class that is only declared";
         case DiagCode::IncompleteTrait: return "a type trait asks about a class that is only declared";
         case DiagCode::ClassDefinedInType: return "a class cannot be defined in a parameter or a result type (is a ';' missing after it?)";
         case DiagCode::EnumDefinedInType: return "an enumeration cannot be defined in a parameter or a result type";
@@ -1487,7 +1497,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FallthroughOutsideSwitch: return "'fallthrough' is only allowed inside a switch";
         case DiagCode::FallthroughOnDeclaration: return "'fallthrough' is written on an empty statement, not on a declaration";
         case DiagCode::AttributeBeforeFriend: return "an attribute list cannot stand before 'friend' unless the friend is defined";
-        case DiagCode::AlignasCannotBeWritten: return "'alignas' cannot be written on an enumeration, a parameter, a handler's variable or a bit-field";
+        case DiagCode::AlignasCannotBeWritten: return "'alignas' cannot be written on an enumeration, a typedef, a function, a parameter, a handler's variable or a bit-field";
         case DiagCode::FallthroughNotBeforeCase: return "'fallthrough' must come right before a case or default label";
         case DiagCode::AlignasTooSmall: return "'alignas' asks for less alignment than the type has";
         case DiagCode::DllImportDefinition: return "a 'dllimport' static data member cannot be defined here";

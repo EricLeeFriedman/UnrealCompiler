@@ -36865,10 +36865,10 @@ static Str written_address(Emit* e, u32 node, QualType pointer) {
         u32 target = operand != 0 && p->nodes.data[operand].kind == NodeKind::Name ? p->nodes.data[operand].ref : 0;
         if (target != 0 && p->decls.data[target].kind == DeclKind::Var && (p->decls.data[target].flags & kDeclLocal) && has_specifier(s, target, Kw::static_) &&
             !has_specifier(s, target, Kw::thread_local_)) {
-            QualType of = decl_type(s, target, e->inst);
+            const QualType of = declared_type(e, target);  // ("static auto& r = f();" too)
             const Type oc = of != 0 && !is_unresolved(s, of) ? canonical_type(s, of) : Type{};
             // (Not a reference, which holds the address of what it is bound to.)
-            if ((address_of && oc.kind != TypeKind::LValueRef && oc.kind != TypeKind::RValueRef) || oc.kind == TypeKind::Array) {
+            if ((address_of && oc.kind != TypeKind::None && oc.kind != TypeKind::LValueRef && oc.kind != TypeKind::RValueRef) || oc.kind == TypeKind::Array) {
                 u64 base_at = 0;
                 if (!pointed_base(s, address_of ? of : oc.a, pointer, &base_at)) return Str{};
                 Str name = static_local(e, target);

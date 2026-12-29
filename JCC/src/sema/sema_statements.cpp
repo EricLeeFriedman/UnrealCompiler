@@ -729,10 +729,15 @@ void check_returned_temporary(BugWalk* w, u32 node, TypeKind kind) {
     w->leaving = false;
 }
 
+bool is_null_constant(BugWalk* w, u32 node);
+
 void check_returned_address(BugWalk* w, u32 value) {
     Sema* s = w->s;
     const Parser* p = s->p;
     check_closure_captures(w, value, w->result, 0);
+    if ((s->options.warnings_more & kMoreNonnull) && !w->unreached && w->lambda == 0 && w->function != 0 && value != 0 && w->result != 0 && w->t->body_inst == 0 && canonical_type(s, w->result).kind == TypeKind::Pointer &&
+        is_null_constant(w, value) && (nonnull_of(s, w->function) & kNonnullResult))
+        sema_report(s, p->nodes.data[value].tok, DiagSeverity::Warning, DiagCode::NullReturned);
     if (!(s->options.warnings & kWarnReturnStackAddress) || (w->result == 0 && !w->deduces) || value == 0) return;
     // (What "auto" deduces from "&x" or an array is a pointer.)
     const TypeKind kind = w->result != 0 ? canonical_type(s, w->result).kind : TypeKind::Pointer;
@@ -842,6 +847,164 @@ void check_memory_call(BugWalk* w, const Node& call) {
             return;
         }
     }
+}
+
+// "memcpy(d, s, 8)" or "strcpy(d, "longer")" into a variable `d` that is smaller, of the C library's functions.
+void check_buffer_size(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreFortifySource) || w->unreached || w->t->body_inst != 0 || w->t->in_template) return;
+    const Node& call = p->nodes.data[node];
+    const u32 callee = unparenthesized(p, call.first);
+    if (callee == 0 || p->nodes.data[callee].kind != NodeKind::Name) return;
+    const PpToken& name = p->toks.data[p->nodes.data[callee].tok];
+    if (name.kind != Tok::Identifier) return;
+    Str text = ident_text(s, name.ident);
+    const bool builtin = text.len > 10 && std::memcmp(text.data, "__builtin_", 10) == 0;
+    if (builtin) text = Str{text.data + 10, text.len - 10};
+    const bool copies_string = str_eq(text, str_lit("strcpy"));
+    u32 size_at = 0;  // the argument that says how many bytes
+    if (str_eq(text, str_lit("memcpy")) || str_eq(text, str_lit("memmove")) || str_eq(text, str_lit("memset")) || str_eq(text, str_lit("strncpy"))) size_at = 2;
+    else if (str_eq(text, str_lit("snprintf")) || str_eq(text, str_lit("vsnprintf"))) size_at = 1;
+    else if (!copies_string) return;
+    const u32 named = p->nodes.data[callee].ref;
+    if (!builtin && (named == 0 || named >= p->decls.count || !(p->decls.data[named].reserved & kDeclCLinkage))) return;  // (the program's own)
+    u32 args[3] = {};
+    u32 count = 0;
+    for (u32 arg = p->nodes.data[call.first].next; arg != 0 && count < 3; arg = p->nodes.data[arg].next) args[count++] = arg;
+    if (count <= (copies_string ? 1u : size_at)) return;
+    // The destination: a variable's array, or a variable's address.
+    u32 to = unparenthesized(p, args[0]);
+    const bool address = to != 0 && p->nodes.data[to].kind == NodeKind::Unary && tok_is(s, p->nodes.data[to].tok, Tok::Amp);
+    if (address) to = unparenthesized(p, p->nodes.data[to].first);
+    if (to == 0 || p->nodes.data[to].kind != NodeKind::Name) return;
+    // (What a reference is bound to may be of any size.)
+    const u32 declared = p->nodes.data[to].ref;
+    const QualType written = declared != 0 && declared < p->decls.count && (p->decls.data[declared].kind == DeclKind::Var || p->decls.data[declared].kind == DeclKind::Param) ? decl_type(s, declared, 0) : 0;
+    if (written == 0 || is_unresolved(s, written)) return;
+    const TypeKind written_kind = canonical_type(s, written).kind;
+    if (written_kind == TypeKind::LValueRef || written_kind == TypeKind::RValueRef) return;
+    const Expr held = body_expr(w->t, to);
+    if (held.type == 0 || is_unresolved(s, held.type) || held.category == kPrvalue) return;
+    const Type type = canonical_type(s, held.type);
+    if (!address && type.kind != TypeKind::Array) return;
+    const u64 room = bytes_of(s, held.type);
+    if (room == 0) return;
+    if (copies_string) {
+        const u32 from = unparenthesized(p, args[1]);
+        if (from == 0 || p->nodes.data[from].kind != NodeKind::String) return;
+        // (With a NUL written inside, less is copied than the literal holds.)
+        for (u32 tok = p->nodes.data[from].tok; tok < p->toks.count && p->toks.data[tok].kind == Tok::StringLiteral; ++tok) {
+            const Str spelled = pp_spelling(p->pp, &s->scratch, p->toks.data[tok]);
+            for (u64 i = 0; i + 1 < spelled.len; ++i) {
+                if (spelled.data[i] == '\\' && (spelled.data[i + 1] == '0' || spelled.data[i + 1] == 'x' || spelled.data[i + 1] == 'u')) return;
+            }
+        }
+        const Type literal = canonical_type(s, body_expr(w->t, from).type);
+        if (literal.kind == TypeKind::Array && bytes_of(s, body_expr(w->t, from).type) > room) sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Warning, DiagCode::BufferOverflow);
+        return;
+    }
+    Value v = {};
+    Why why = Why::None;
+    if (!eval_number_node(s, args[size_at], w->t->env, &v, &why) || v.object != 0) return;
+    const u64 bytes = v.width < 64 ? v.bits & ((u64{1} << v.width) - 1) : v.bits;
+    if (bytes > room && (v.is_unsigned || static_cast<i64>(v.bits) >= 0)) sema_report(s, p->nodes.data[callee].tok, DiagSeverity::Warning, DiagCode::BufferOverflow);
+}
+
+// "f(0)" where the parameter is declared "nonnull".
+void check_null_arguments(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreNonnull) || w->unreached || w->t->body_inst != 0 || w->t->in_template) return;
+    const u32 callee = p->nodes.data[node].first;
+    if (callee == 0) return;
+    bool null = false;
+    for (u32 arg = p->nodes.data[callee].next; arg != 0 && !null; arg = p->nodes.data[arg].next) null = is_null_constant(w, arg);
+    u32 decl = 0;
+    u32 inst = 0;
+    if (!null || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count || inst != 0 || p->decls.data[decl].kind != DeclKind::Function) return;
+    const u32 mask = nonnull_of(s, decl) & ~kNonnullResult;
+    const QualType made = mask != 0 ? decl_type(s, decl, 0) : 0;
+    const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
+    if (function.kind != TypeKind::Function) return;
+    u32 at = 0;
+    for (u32 arg = p->nodes.data[callee].next; arg != 0 && at < function.c && at < 30; arg = p->nodes.data[arg].next, ++at) {
+        if (!(mask & (kNonnullAll | (1u << at))) || !is_null_constant(w, arg) || canonical_type(s, s->type_lists.data[function.b + at]).kind != TypeKind::Pointer) continue;
+        sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Warning, DiagCode::NullToNonnull);
+    }
+}
+
+// "c == 300" of an unsigned char: a constant that the other side's type cannot hold.
+void check_out_of_range(BugWalk* w, const Node& n, u32 left, u32 right) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings_more & kMoreOutOfRangeCompare) || w->unreached || w->t->in_template || w->t->body_inst != 0 || !written_here(p, n.tok)) return;
+    for (u32 side = 0; side < 2; ++side) {
+        const u32 held = side == 0 ? left : right;
+        const u32 constant = side == 0 ? right : left;
+        const Expr e = body_expr(w->t, held);
+        if (e.type == 0 || is_unresolved(s, e.type) || e.bit_width != 0) continue;
+        const Type t = canonical_type(s, e.type);
+        if (t.kind != TypeKind::Builtin || !builtin_is_integer(t.builtin)) continue;
+        const u64 size = builtin_size(t.builtin);
+        const Expr o = body_expr(w->t, constant);
+        if (o.type == 0 || is_unresolved(s, o.type)) continue;
+        const Type ot = canonical_type(s, o.type);
+        if (ot.kind != TypeKind::Builtin || !builtin_is_integer(ot.builtin)) continue;
+        // (Only a narrow type, or a constant of a wider one, can be out of range: the rest is not asked for.)
+        if (size >= 4 && builtin_size(ot.builtin) <= size) continue;
+        Value v = {};
+        Value own = {};
+        Why why = Why::None;
+        if (!eval_number_node(s, constant, w->t->env, &v, &why) || v.object != 0) continue;
+        if (eval_number_node(s, held, w->t->env, &own, &why)) return;
+        const u64 bits = widened(v);
+        const bool negative = !v.is_unsigned && static_cast<i64>(bits) < 0;
+        const u32 width = t.builtin == Builtin::Bool ? 1 : static_cast<u32>(size * 8);
+        const bool is_signed = t.builtin != Builtin::Bool && builtin_is_signed(t.builtin);
+        bool outside;
+        // (A negative value beside an unsigned constant of the usual width or wider is converted to it, "c == 0xffffffffu".)
+        const u32 other_bits = static_cast<u32>(builtin_size(ot.builtin) * 8);
+        if (v.is_unsigned && is_signed && width < other_bits && other_bits >= 32 && other_bits <= 64 && !negative && bits >= (other_bits == 64 ? u64{0} : u64{1} << other_bits) - (u64{1} << (width - 1))) return;
+        if (negative) outside = !is_signed ? size < 4 || t.builtin == Builtin::Bool : width < 64 && static_cast<i64>(bits) < -(i64{1} << (width - 1));
+        else outside = width < 64 ? bits > (u64{1} << (is_signed ? width - 1 : width)) - 1 : false;
+        // (An "int" beside a larger unsigned constant is converted, not held to its own range.)
+        if (size >= 4 && (v.is_unsigned != !is_signed) && builtin_size(ot.builtin) <= size) continue;
+        if (outside) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::OutOfRangeCompare);
+        return;
+    }
+}
+
+bool integer_literal(BugWalk* w, u32 node, u64* value);
+
+// "200" and less fits every integer type but "bool".
+bool may_be_out_of_range(BugWalk* w, u32 node) {
+    const Parser* p = w->s->p;
+    node = unparenthesized(p, node);
+    bool negated = false;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Unary && tok_is(w->s, p->nodes.data[node].tok, Tok::Minus)) {
+        negated = true;
+        node = unparenthesized(p, p->nodes.data[node].first);
+    }
+    u64 value = 0;
+    return node != 0 && integer_literal(w, node, &value) && (negated ? value != 0 : value > 127);
+}
+
+// The warning of what a comparison is given, where no function of the program's is the operator.
+void check_binary_types(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (!(s->options.warnings_more & kMoreOutOfRangeCompare) || n.first == 0) return;
+    const u32 right = p->nodes.data[n.first].next;
+    const Tok op = static_cast<Tok>(n.op);
+    if (op != Tok::EqualEqual && op != Tok::ExclaimEqual && op != Tok::Less && op != Tok::Greater && op != Tok::LessEqual && op != Tok::GreaterEqual) return;
+    // (Only beside a number written here that some type could not hold: typing the sides costs too much to ask of every comparison.)
+    if (!may_be_out_of_range(w, n.first) && !may_be_out_of_range(w, right)) return;
+    u32 decl = 0;
+    u32 inst = 0;
+    if (body_callee(w->t, node, &decl, &inst) && decl != 0) return;
+    check_out_of_range(w, n, n.first, right);
 }
 
 // "new const char*(value)": what is made keeps the pointer.
@@ -1526,7 +1689,9 @@ void check_empty_loops(BugWalk* w, const Node& block) {
     if (!(s->options.warnings & kWarnEmptyBody)) return;
     for (u32 child = block.first; child != 0; child = p->nodes.data[child].next) {
         const Node& n = p->nodes.data[child];
-        if ((n.kind == NodeKind::While || n.kind == NodeKind::For || n.kind == NodeKind::RangeFor) && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Null) {
+        // (A range-for's empty body is told as an "if"'s is, however what follows is indented.)
+        if (n.kind == NodeKind::RangeFor && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Null && written_here(p, n.tok)) check_empty_body(w, n.last);
+        if ((n.kind == NodeKind::While || n.kind == NodeKind::For) && n.last != 0 && p->nodes.data[n.last].kind == NodeKind::Null) {
             const u32 after = p->nodes.data[n.last].tok + 1;
             u32 loop = 0, next = 0;
             // (What a macro writes is left alone: its column is the definition's, not the one it is used at.)
@@ -1582,14 +1747,6 @@ bool leaves(BugWalk* w, u32 node, u32 depth) {
 }
 
 // Whether the token is in the file compiled, and not in one it includes. (Where that file is not known, all are.)
-static bool in_main_file(const Sema* s, u32 tok) {
-    const Str main_file = s->p->pp != nullptr ? s->p->pp->options.main_file : Str{};
-    Str file = {};
-    u32 line = 0;
-    parse_token_use(s->p, tok, &file, &line);
-    return main_file.len == 0 || str_eq(file, main_file);
-}
-
 // The first statement of a block that follows one that leaves it: -Wunreachable-code. clang says nothing of what a macro writes,
 // nor of anything outside the file compiled: the .cpp files a unity file includes get none.
 void check_unreachable(BugWalk* w, const Node& block) {
@@ -1757,7 +1914,7 @@ void check_operators(BugWalk* w, const Node& n) {
         const QualType element = canonical(s, type.a) & ~kQualMask;
         if (type.kind == TypeKind::Pointer) {
             if ((canonical(s, measured) & ~kQualMask) == element) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SizeofPointerDiv);
-        } else if (type.kind == TypeKind::Array && of.kind == NodeKind::Type) {
+        } else if (type.kind == TypeKind::Array) {
             // (An array of arrays, or of bytes, is divided by all sorts of types that are meant.)
             const Type each = canonical_type(s, element);
             if (each.kind != TypeKind::Array && bytes_of(s, element) > 1 && bytes_of(s, measured) != bytes_of(s, element)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SizeofArrayDiv);
@@ -2371,7 +2528,7 @@ bool is_bool(Sema* s, QualType type) {
 }
 
 // Whether "unreached" is worth working out: something says nothing of what is not reached.
-bool minds_reach(const Sema* s) { return (s->options.warnings & (kWarnArrayBounds | kWarnDivisionByZero | kWarnShiftCountOverflow)) || (s->options.warnings_more & (kMoreConstantConversion | kMoreExceptions | kMoreNullDereference | kMoreUnsequenced | kMoreShiftCountNegative | kMoreTransposedMemset)); }
+bool minds_reach(const Sema* s) { return (s->options.warnings & (kWarnArrayBounds | kWarnDivisionByZero | kWarnShiftCountOverflow)) || (s->options.warnings_more & (kMoreConstantConversion | kMoreExceptions | kMoreNullDereference | kMoreUnsequenced | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreFortifySource | kMoreNonnull | kMoreOutOfRangeCompare)); }
 
 // The bytes of a number of type `type`, with whether it is signed; 0 of what is not one, or is a truth value.
 u32 number_size(Sema* s, QualType type, bool* is_signed) {
@@ -3084,7 +3241,13 @@ void check_truth_values(BugWalk* w, u32 node) {
             check_truth(w, condition);
             break;
         }
-        case NodeKind::Conditional: check_truth(w, n.first); check_constant_beside_float(w, node); break;
+        case NodeKind::Conditional:
+            check_truth(w, n.first); check_constant_beside_float(w, node);
+            if (w->s->options.warnings_more & (kMoreEnumCompareConditional | kMoreAnonEnumConversion)) {
+                const u32 then = w->s->p->nodes.data[n.first].next;
+                if (then != 0 && then != n.last) check_enum_mix(w->s, n.tok, body_expr(w->t, then), body_expr(w->t, n.last), false, true);
+            }
+            break;
         case NodeKind::Unary:
             if (tok_is(s, n.tok, Tok::Exclaim)) check_truth(w, n.first);
             break;
@@ -3788,6 +3951,8 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         check_listed_arguments(w, node);
         check_pure_call(w, node);
         check_std_cast_call(w, node);
+        check_buffer_size(w, node);
+        check_null_arguments(w, node);
         check_library_call(w, node);
     }
     if (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe))) check_logical_constant(w, n);
@@ -3924,9 +4089,11 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Binary:
             check_bitwise_of_truths(w, n); check_constant_beside_float(w, node); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n);
+            check_binary_types(w, node);
             check_null_dereference(w, n.first); check_null_dereference(w, n.last);
             break;
-        case NodeKind::Assign: if (tok_is(s, n.tok, Tok::Equal) && value_type(w, n.first).kind == TypeKind::Builtin && value_type(w, n.first).builtin == Builtin::Bool) check_truth(w, n.last);
+        case NodeKind::Assign:
+            if (tok_is(s, n.tok, Tok::Equal) && value_type(w, n.first).kind == TypeKind::Builtin && value_type(w, n.first).builtin == Builtin::Bool) check_truth(w, n.last);
             if (tok_is(s, n.tok, Tok::Equal)) check_volatile_value(w, n.last);
             check_arithmetic(w, n); check_self_assignment(w, n); check_self_move(w, n); check_self_assignment_of_class(w, n); check_changed_parameter(w, n.first, n.tok);
             check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last);

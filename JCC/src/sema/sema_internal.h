@@ -72,6 +72,9 @@ QualType decl_type(Sema* s, u32 decl, u32 inst);
 QualType decl_type_written(Sema* s, u32 decl);
 // The declaration that stands for a class or enum as a type: its first declaration in its scope.
 u32 tag_key(Sema* s, u32 decl);
+// The same of class `cls` as instance `inst` has it (0: none). A class template's own class, or a partial specialization's, is named by the
+// template's first declaration, which may stand before the definition.
+u32 class_key_in(Sema* s, u32 cls, u32 inst);
 bool surely_independent(Sema* s, u32 node, u32 depth);
 // The definition of the class or enum `key` names, or 0.
 u32 tag_definition(Sema* s, u32 decl);
@@ -125,6 +128,11 @@ bool read_template_name(Sema* s, u32 first, u32 end, Env env, u32* tmpl, u32* pa
 // *why is set if there is an alignas whose operand could not be evaluated.
 u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_address, Why* why);
 const DeclSyntax* syntax_or_null(const Sema* s, u32 decl);
+inline constexpr u32 kNonnullAll = 1u << 30;     // every pointer parameter
+inline constexpr u32 kNonnullResult = 1u << 31;  // "returns_nonnull"
+u32 nonnull_of(Sema* s, u32 decl);
+void check_enum_mix(Sema* s, u32 at, const Expr& left, const Expr& right, bool compares, bool conditional);
+bool in_main_file(const Sema* s, u32 tok);  // whether the token stands in the file compiled; true where that is not known
 // Where the attributes written before the token `key` begin ("__declspec(align(16))", "alignas(16)").
 u32 leading_attributes(const Sema* s, u32 key);
 // The token after a type's name written at `tok`: its qualifiers, components and template arguments.

@@ -3420,9 +3420,11 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             if (tc.kind != TypeKind::LValueRef || (target_quals & kQualConst) != 0) element.bit_width = arg.list_bits;
             return convert(s, element, to, false, false, 0);
         }
-        if (arg.list_count == 1 && arg.list_nested == 0 && arg.designated == 0 && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record &&
-            (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer || target_kind == TypeKind::Enum)) {
-            // One object of a class for a number, a pointer or an enumeration, or for a reference
+        if (arg.list_count == 1 && arg.list_nested == 0 && arg.designated == 0 && arg.type != 0 && !is_unresolved(s, arg.type) &&
+            (canonical_type(s, arg.type).kind == TypeKind::Record || canonical_type(s, arg.type).kind == TypeKind::Closure) &&
+            (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer ||
+             target_kind == TypeKind::Enum)) {
+            // One object of a class, or a lambda, for a number, a pointer or an enumeration, or for a reference
             // to one: the conversion of that object, by a conversion function of its class, [over.ics.list].
             Conv c = convert(s, list_element(s, arg), target & ~kQualMask, true, false, 0);
             if (c.rank != Rank::None) {
@@ -3883,7 +3885,6 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 c.list_class = kListAggregate;
                 c.list_told = true;
                 c.ref_quals = static_cast<u8>(is_ref ? target_quals : 0);
-                if (list_not_constructed(s, arg, target, is_ref)) c.deleted_copy = true;
                 return c;
             }
         }

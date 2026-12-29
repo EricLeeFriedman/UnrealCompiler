@@ -1,0 +1,62 @@
+// Constant pointers and references to a base, a member or a member's base of one element of an array: a base that is not the first, and a
+// first member that the table of virtual functions is before.
+struct A {
+    int a = 1;
+};
+struct B {
+    int b = 2;
+};
+struct C : A, B {
+    int c = 3;
+};
+struct E : C {
+    int e = 4;
+};
+struct S {
+    virtual int f() const { return 1; }
+    int x = 5;
+    int y = 6;
+};
+struct T {
+    S s;
+    int k = 3;
+};
+struct V {
+    int k = 7;
+    constexpr virtual int f() const { return k; }
+};
+struct D : A, V {
+    int m = 9;
+    constexpr int f() const override { return m + a; }
+};
+struct Held {
+    int z = 8;
+    C c[2];
+};
+struct Both {
+    const B* x;
+    const B& y;
+};
+static constexpr E e[3]{};
+static constexpr T t[3]{};
+static constexpr D d[3]{};
+static constexpr Held h[2]{};
+static constexpr const B* base = &e[1];
+static constexpr const C* nearer = &e[2];
+static constexpr const B* through = nearer;
+static constexpr const B* several[] = {&e[0], &e[1], nearer};
+static constexpr Both both = {&e[1], e[0]};
+static constexpr const int* member = &t[1].s.x;
+static constexpr const S* whole = &t[2].s;
+static constexpr const A* first = &d[1];
+static constexpr const V* second = &d[2];
+static constexpr const B* inner = &h[1].c[1];
+const B* get(int i) { return i == 0 ? base : i == 1 ? through : several[i - 2]; }
+int run() {
+    int r = 0;
+    for (int i = 0; i < 5; ++i) r = r * 3 + get(i)->b;
+    r = r * 7 + both.x->b + 3 * both.y.b;
+    r = r * 7 + *member + 3 * whole->y;
+    r = r * 7 + first->a + 3 * second->f() + 5 * inner->b;
+    return r;
+}

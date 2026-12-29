@@ -18832,6 +18832,23 @@ bool sink_string(Sema* s, PointerSink* sink, const Value& v, u64 offset) {
     return true;
 }
 
+// Adds to *bytes where in the class that pointer type `from` points at the base is that pointer type `to` does. False where that is not told.
+static bool base_given(Sema* s, QualType from, QualType to, u64* bytes) {
+    const Type target = canonical_type(s, to);
+    if (target.kind != TypeKind::Pointer) return true;
+    const QualType from_class = canonical(s, canonical_type(s, from).a) & ~kQualMask;
+    const QualType to_class = canonical(s, target.a) & ~kQualMask;
+    if (from_class == to_class || canonical_type(s, from_class).kind != TypeKind::Record || canonical_type(s, to_class).kind != TypeKind::Record)
+        return true;
+    Why why = Why::None;
+    const RecordLayout* derived = sema_type_layout(s, from_class, &why);
+    const RecordLayout* base = sema_type_layout(s, to_class, &why);
+    u64 at = 0;
+    if (derived == nullptr || base == nullptr || !plain_base_offset(s, derived, base, &at, 0)) return false;
+    *bytes += at;
+    return true;
+}
+
 // A pointer `v` into the storage of an array variable (persist_variable_block), at an element:
 // put in `sink` at `offset` as that variable's address and the element's byte offset. False if
 // it is no such pointer.
@@ -18846,20 +18863,11 @@ bool sink_variable(Sema* s, PointerSink* sink, const Value& v, QualType to, u64 
         // (Another variable's address, or a member's in it, `bits` bytes on: variable_address.
         // Given to a pointer to a base of the class it points at, that base's.)
         u64 bytes = v.bits;
-        Why why = Why::None;
         if (v.bits >= kLostPlace) return false;
         // (An array named whole, opaque_array_name: its first element.)
         bool whole = v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Array;
         if (v.type == 0 || is_unresolved(s, v.type) || (canonical_type(s, v.type).kind != TypeKind::Pointer && !whole) || canonical_type(s, to).kind != TypeKind::Pointer) return false;
-        QualType from_class = canonical(s, canonical_type(s, v.type).a) & ~kQualMask;
-        QualType to_class = canonical(s, canonical_type(s, to).a) & ~kQualMask;
-        if (from_class != to_class && canonical_type(s, from_class).kind == TypeKind::Record && canonical_type(s, to_class).kind == TypeKind::Record) {
-            const RecordLayout* derived = sema_type_layout(s, from_class, &why);
-            const RecordLayout* to_layout = sema_type_layout(s, to_class, &why);
-            u64 base_at = 0;
-            if (derived == nullptr || to_layout == nullptr || !plain_base_offset(s, derived, to_layout, &base_at, 0)) return false;
-            bytes += base_at;
-        }
+        if (!base_given(s, v.type, to, &bytes)) return false;
         ConstString& made = sink->strings[sink->count++];
         made = {};
         made.at = offset;
@@ -18875,9 +18883,13 @@ bool sink_variable(Sema* s, PointerSink* sink, const Value& v, QualType to, u64 
     u32 element_align = 0;
     Why why = Why::None;
     if (each == 0 || v.bits / each > array.b || !sema_size_align(s, array.a, &element_size, &element_align, &why)) return false;
-    u64 inside = 0;  // (of an element's member)
-    if (v.bits % each != 0 && (v.type == 0 || is_unresolved(s, v.type) || canonical_type(s, v.type).kind != TypeKind::Pointer ||
-                               !byte_at_slot(s, array.a, v.bits % each, canonical(s, canonical_type(s, v.type).a) & ~kQualMask, &inside, 0))) {
+    // (Of an element's member or base: the first slot is not the first byte where a table of virtual functions is before it.)
+    u64 inside = 0;
+    const bool points = v.type != 0 && !is_unresolved(s, v.type) && canonical_type(s, v.type).kind == TypeKind::Pointer;
+    if (!points || !byte_at_slot(s, array.a, v.bits % each, canonical(s, canonical_type(s, v.type).a) & ~kQualMask, &inside, 0)) {
+        if (v.bits % each != 0) return false;
+        inside = 0;
+    } else if (!base_given(s, v.type, to, &inside)) {
         return false;
     }
     ConstString& made = sink->strings[sink->count++];

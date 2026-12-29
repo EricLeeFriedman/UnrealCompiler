@@ -1113,6 +1113,39 @@ static u32 c_tag_scope(const Parser* p, u32 scope) {
     return scope;
 }
 
+// The declarations of a class's or a namespace's braces. After one fails, the next is read, past the ";" or the braces that end the
+// failed one (counted from its start, and not less far than where it failed): only the failed declaration is lost, and the "}" that
+// follows still closes what it did.
+static bool parse_braced_declarations(Parser* p, DeclCtx ctx, const char* missing) {
+    const u32 scope = p->scope, parent = p->parent, head_first = p->head_first, head_count = p->head_count, class_depth = p->class_depth;
+    u32 recoveries = 0;
+    while (!at(p, Tok::RBrace)) {
+        if (at(p, Tok::Eof)) return fail(p, missing);
+        const u32 start = p->pos, errors = p->error_count;
+        if (parse_declaration(p, ctx)) continue;
+        if (p->tentative != 0 || p->error_count == errors || ++recoveries > 16) return false;
+        const u32 failed = p->pos;
+        u32 depth = 0;
+        for (p->pos = start; !at(p, Tok::Eof); bump(p)) {
+            if (at(p, Tok::LBrace)) ++depth;
+            else if (at(p, Tok::RBrace)) {
+                if (depth == 0) break;
+                if (--depth == 0 && p->pos >= failed) { bump(p); break; }
+            } else if (at(p, Tok::Semi) && depth == 0 && p->pos >= failed) {
+                bump(p);
+                break;
+            }
+        }
+        p->scope = scope;
+        p->parent = parent;
+        p->head_first = head_first;
+        p->head_count = head_count;
+        p->class_depth = class_depth;
+        p->orphans = nullptr;
+    }
+    return true;
+}
+
 bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, bool standalone, bool in_statement) {
     u32 key_tok = p->pos;
     bool is_union = at_kw(p, Kw::union_);
@@ -1427,13 +1460,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     u32 saved_greater = nest_begin(p);
     u32 deferred_from = p->deferred.count;
     ++p->class_depth;
-    while (ok && !at(p, Tok::RBrace)) {
-        if (at(p, Tok::Eof)) {
-            ok = fail(p, "expected '}' to end the class");
-            break;
-        }
-        ok = parse_declaration(p, DeclCtx::Class);
-    }
+    ok = ok && parse_braced_declarations(p, DeclCtx::Class, "expected '}' to end the class");
     --p->class_depth;
     if (ok) {
         bump(p);
@@ -2633,13 +2660,7 @@ bool parse_namespace(Parser* p) {
         if (!at_ident(p) && p->tentative == 0) fail(p, "expected a namespace's name after '::'");  // (and read on)
     }
     bool ok = expect(p, Tok::LBrace, "expected '{' after the namespace's name");
-    while (ok && !at(p, Tok::RBrace)) {
-        if (at(p, Tok::Eof)) {
-            ok = fail(p, "expected '}' to end the namespace");
-            break;
-        }
-        ok = parse_declaration(p, DeclCtx::Namespace);
-    }
+    ok = ok && parse_braced_declarations(p, DeclCtx::Namespace, "expected '}' to end the namespace");
     if (ok) bump(p);
     p->scope = outer_scope;
     parent_end(p, outer_parent);
@@ -3013,7 +3034,7 @@ static bool at_member_pointer(const Parser* p) {
 
 static bool semicolon_missing_after(Parser* p, u32 body_close) {
     u32 saved = p->pos;
-    p->pos = body_close;
+    p->pos = body_close + 1;  // (a missing ';' is reported after the token before it: the '}')
     fail(p, "expected ';' after the class or enum definition");
     p->pos = saved;
     return false;

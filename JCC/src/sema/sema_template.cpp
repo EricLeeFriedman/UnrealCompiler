@@ -9137,6 +9137,20 @@ bool sema_instantiated_extern(Sema* s, u32 inst) {
     return false;
 }
 
+bool sema_body_made_elsewhere(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (inst == 0 || d.kind != DeclKind::Function || (d.flags & kDeclSpecialization) || d.parent == 0 || p->decls.data[d.parent].kind == DeclKind::FunctionTemplate) return false;
+    const Scope& home = p->scopes.data[d.scope];
+    if (home.owner != s->insts.data[inst].pattern || d.parent == home.owner || !sema_instantiated_extern(s, inst) || sema_instantiated_here(s, inst) != 0) return false;
+    u32 all[16] = {};  // plain-data-ok: a function's redeclarations
+    const u32 count = sema_redeclarations(s, decl, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        if (has_specifier(s, all[i], Kw::inline_) || has_specifier(s, all[i], Kw::forceinline) || has_specifier(s, all[i], Kw::consteval_) || has_specifier(s, all[i], Kw::constexpr_) || has_specifier(s, all[i], Kw::auto_)) return false;
+    }
+    return !expr_says_instantiated_anyway(s, decl);
+}
+
 u32 sema_friend_definition(Sema* s, u32 fn, u32* inst) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];

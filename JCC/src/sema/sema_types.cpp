@@ -890,6 +890,7 @@ void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType
     const QualType types[] = {first, second};
     for (u32 i = 0; i < 2; ++i) {
         if (types[i] == 0) continue;
+        sema_print_type(s, types[i], &s->arena);  // (once for the types that printing it makes, which are in the arena too)
         const u64 start = arena_pos(&s->arena);
         sema_print_type(s, types[i], &s->arena);
         char* made = reinterpret_cast<char*>(s->arena.base) + start;

@@ -11334,6 +11334,8 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
         bool ok = true;
         // (An unscoped enumeration is promoted to an integer; a scoped one is passed as it is, no integer.)
         const bool scoped = is_scoped_enum(s, a);
+        // (clang 20 says what a scoped enumeration does not fit under -Wformat-pedantic alone.)
+        if (scoped && !(s->options.warnings_more & kMoreFormatPedantic)) continue;
         switch (v.kind) {
             case 'd': case 'i': case 'u': case 'o': case 'x': case 'X': {
                 if (a.kind == TypeKind::Enum) { ok = !scoped; break; }
@@ -36720,6 +36722,18 @@ bool expr_says_overloadable(Sema* s, u32 decl) {
     return false;
 }
 
+bool expr_says_instantiated_anyway(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    // (The declaration itself, and those of its name in its class: an out-of-class definition's declaration is one of them.)
+    const u32 cls = p->scopes.data[p->decls.data[decl].scope].owner;
+    for (u32 x = decl, next = cls != 0 ? p->decls.data[cls].first_child : 0; x != 0; x = next, next = x != 0 ? p->decls.data[x].next : 0) {
+        if (p->decls.data[x].kind != DeclKind::Function || p->decls.data[x].name != p->decls.data[decl].name) continue;
+        const DeclSyntax* sx = syntax_or_null(s, x);
+        if (sx != nullptr && attribute_names(s, leading_attributes(s, sx->spec_first), sx->decl_end, str_lit("exclude_from_explicit_instantiation"), str_lit("__exclude_from_explicit_instantiation__"))) return true;
+    }
+    return false;
+}
+
 bool expr_says_lifetimebound(Sema* s, u32 decl) {
     const Parser* p = s->p;
     for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
@@ -40109,7 +40123,14 @@ static void gather_made_names(Sema* s, HashMap<u32, u32>* names, Array<MadeName>
         const DeclKind kind = p->decls.data[d].kind;
         if (kind == DeclKind::Enum || kind == DeclKind::Var || kind == DeclKind::Field || kind == DeclKind::Typedef || kind == DeclKind::Function || kind == DeclKind::AliasTemplate) keep_member_names(s, names, kept, cls, d);
         // (A member template's declaration is made with the class too, what it says of the class's arguments.)
-        if (kind == DeclKind::FunctionTemplate && p->decls.data[d].target != 0) keep_member_names(s, names, kept, cls, p->decls.data[d].target);
+        if (kind != DeclKind::FunctionTemplate) continue;
+        u32 made = p->decls.data[d].target;
+        if (p->decls.data[d].name == kNameDeductionGuide) {
+            // (A guide's template says the name of the class it is for there.)
+            made = p->decls.data[d].first_child;
+            while (made != 0 && p->decls.data[made].kind != DeclKind::Function) made = p->decls.data[made].next;
+        }
+        if (made != 0) keep_member_names(s, names, kept, cls, made);
     }
     u32 open = c.tok;
     while (open < p->toks.count && !tok_is(s, open, Tok::LBrace) && !tok_is(s, open, Tok::Semi) && !tok_is(s, open, Tok::Colon)) ++open;
@@ -42210,6 +42231,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
             }
         }
         if (body.decl < p->decls.count && !checked.here[body.decl]) continue;
+        if (body.inst != 0 && sema_body_made_elsewhere(s, body.decl, body.inst)) continue;
         QualType type = decl_type(s, body.decl, body.inst);
         // (A function whose "auto" nothing could be deduced for is looked into: what fails is in its "return".)
         if (type == 0 || (is_unresolved(s, type) && !written_deduced(s, body.decl))) continue;

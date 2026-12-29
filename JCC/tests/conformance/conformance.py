@@ -980,8 +980,9 @@ def verify_prefixes(run):
 
 
 def runs_for_our_targets(runs):
-    """The RUN lines but those for another processor written "-triple=...", where the file has more: its other runs still count."""
-    ours = [r for r in runs if not re.search(r"-triple=(?!x86_64|i[3-6]86|%)", r)]
+    """The RUN lines but those for another processor written "-triple=..." or for an older clang's ABI: the file's
+    other runs still count."""
+    ours = [r for r in runs if not re.search(r"-triple=(?!x86_64|i[3-6]86|%)|-fclang-abi-compat", r)]
     return ours
 
 

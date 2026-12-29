@@ -1665,6 +1665,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->overload_list.init(&s->arena);
     s->callees.init(&s->arena, 1 << 10);
     s->bad_template_ids.init(&s->arena, 64);
+    s->first_called.init(&s->arena, 64);
     s->range_vars.init(&s->arena, 1 << 8);
     s->inst_exprs.init(&s->arena, 1 << 10);
     s->unequal_told.init(&s->arena, 1 << 6);

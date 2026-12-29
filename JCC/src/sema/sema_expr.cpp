@@ -259,10 +259,36 @@ u64 node_key(const Typer* t, u32 node) {
 // Notes that a Call (by its node_key) means function `fn` in `inst`. If that is a function in
 // a template's instance and its body is here, the body is wanted in that instance.
 void want_body(Sema* s, u32 fn, u32 inst);
+static void report_specialized_after_call(Sema* s, u32 node, u32 fn, u32 inst);
+u32 function_definition(Sema* s, u32 fn, u32 inst);
 
 void note_callee(Sema* s, u64 call, u32 fn, u32 inst) {
     s->callees.put(call, (u64{inst} << 32) | fn);
     want_body(s, fn, inst);
+    if (inst != 0 && (call >> 32) == 0 && s->in_pattern == 0 && s->unevaluated == 0) report_specialized_after_call(s, static_cast<u32>(call), fn, inst);
+}
+
+// "sort(v); template<> void sort<String>(Array<String>&);": a specialization of a function template declared after a
+// call that already made the instance it specializes.
+static void report_specialized_after_call(Sema* s, u32 node, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (p->lang_c || node >= p->nodes.count) return;
+    const u32 used = p->nodes.data[node].tok;
+    u32* first = s->first_called.find_or_add((u64{inst} << 32) | fn, used);
+    if (*first > used) *first = used;
+    if (d.parent == 0 || p->decls.data[d.parent].kind != DeclKind::FunctionTemplate) return;
+    const u32 written = function_definition(s, fn, inst);
+    if (written == fn || written == 0) return;
+    const Decl& w = p->decls.data[written];
+    // (In its class it may be written after a body that calls it: the class is complete there.)
+    if (!(w.flags & kDeclSpecialization) || w.tok <= used || (p->scopes.data[w.scope].kind != ScopeKind::Namespace && !(w.tok > 1 && tok_is(s, w.tok - 1, Tok::ColonColon)))) return;
+    // (One declared before the call may be defined after it.)
+    for (u32 x = written - 1, steps = 0; x != 0 && steps < 20000; --x, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (o.name == w.name && o.scope == w.scope && o.kind == w.kind && (o.flags & kDeclSpecialization) && o.tok < used) return;
+    }
+    sema_report(s, w.tok, DiagSeverity::Error, DiagCode::SpecializedAfterUse);
 }
 
 // Where validity is judged: a function chosen that is deleted makes the expression ill-formed.
@@ -5940,6 +5966,7 @@ static bool super_member(Typer* t, u32 ident, u32* decl, u32* inst) {
 }
 
 static bool specialized_after(Sema* s, u32 inst, u32 used);
+static void check_member_specialized_after(Sema* s, u32 decl);
 
 // The same of a member named in code that is in no template, "A<int>::v" and "a.f()": its class's instance was made there.
 static void report_member_before_specialization(Typer* t, u32 inst, u32 tok) {
@@ -18989,6 +19016,28 @@ static bool specialized_after(Sema* s, u32 inst, u32 used) {
     if (s->p->scopes.data[s->p->decls.data[written].scope].kind != ScopeKind::Namespace) return false;
     sema_report(s, s->p->decls.data[written].tok, DiagSeverity::Error, DiagCode::SpecializedAfterUse);
     return true;
+}
+
+// "x.f(); template<> void X<int>::f() {}": a member of a class template's instance specialized after it was called.
+static void check_member_specialized_after(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Function || d.scope == 0 || d.tok < 2 || !tok_is(s, d.tok - 1, Tok::ColonColon) || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
+    const u32 owner = specialized_member_inst(s, decl);
+    if (owner == 0 || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    // ("template<> ..." is what specializes it.)
+    bool headed = false;
+    for (u32 t = d.tok, steps = 0; t > 2 && steps < 48 && !headed && !tok_is(s, t, Tok::Semi) && !tok_is(s, t, Tok::RBrace); --t, ++steps) {
+        headed = kw_at(s, t) == Kw::template_ && tok_is(s, t + 1, Tok::Less) && tok_is(s, t + 2, Tok::Greater);
+    }
+    if (!headed) return;
+    // (The one member of the name: which of several is specialized is not asked.)
+    const u32 pattern = s->insts.data[owner].pattern;
+    const u32 scope = pattern != 0 ? p->decls.data[pattern].own_scope : 0;
+    const u32* named = scope != 0 ? p->names.find((u64{scope} << 32) | d.name) : nullptr;
+    if (named == nullptr || p->decls.data[*named].kind != DeclKind::Function || p->decls.data[*named].prev_named != 0) return;
+    const u32* used = s->first_called.find((u64{owner} << 32) | *named);
+    if (used != nullptr && *used < d.tok) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializedAfterUse);
 }
 
 // The same of a base class, "struct B : A<int> {};", and of an explicit instantiation, "template struct A<int>;".
@@ -42199,6 +42248,8 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) value_constexpr_member(s, decl);
     check_never_values(s);
     check_names_declared(s);  // (last: what a check above says about a name says more)
+    // (Only now is it known what was called.)
+    for (u32 decl : checked.decls) check_member_specialized_after(s, decl);
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 

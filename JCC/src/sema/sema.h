@@ -1074,6 +1074,8 @@ struct Sema {
     bool range_vars_filled;       //   from every such statement, the first time one is asked for
     HashMap<u64, u64> callees;    // a Call node (| the instance its body is typed in << 32) to the function it
                                   //   was resolved to: instance << 32 | declaration
+    HashMap<u64, u32> first_called;  // a function and the instance it was called in, "instance << 32 | declaration", to
+                                     //   the token of the first such call that no template is around
     HashMap<u64, u64> inst_exprs; // an expression's Node | the instance its body is typed in << 32, to what
                                   //   expr_types, expr_info and expr_bits hold for a body outside every instance
     HashMap<u32, u32> closure_layouts;  // a lambda's closure type to its layout as a base in `layouts`, + 1: that one has no `decl`,

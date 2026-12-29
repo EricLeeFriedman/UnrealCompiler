@@ -18447,6 +18447,12 @@ static bool eval_beside_variables(Sema* s, u32 node, Env env, Why why, Value* ou
     temp_end(temp);
     const TypeKind held = v.type != 0 && !is_unresolved(s, v.type) ? canonical_type(s, v.type).kind : TypeKind::Builtin;
     if (!ok || (held != TypeKind::Builtin && held != TypeKind::Enum)) return false;
+    if (kind == NodeKind::Binary && !is_true(s, v)) {
+        // (That two addresses differ is not told: a function of the library the compiler knows may be written to give another variable's.)
+        bool invalid = false;
+        const Expr left = unevaluated_expr(s, p->nodes.data[inside].first, env, &invalid);
+        if (left.type != 0 && !is_unresolved(s, left.type) && canonical_type(s, left.type).kind == TypeKind::Pointer) return false;
+    }
     *out = v;
     return true;
 }

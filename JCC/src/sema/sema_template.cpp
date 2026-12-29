@@ -1547,6 +1547,36 @@ static bool never_takes_value_of(Sema* s, QualType give, QualType want) {
     return (from_signed && !to_signed) || from_bits > to_bits;
 }
 
+// Whether value parameter `own[at]` of the template given, whose own parameters are the first `own_count` of `own`, never takes one of the type
+// of `wanted[w]` of a template template parameter, whose parameters are the first `wanted_count` of `wanted`: "template <class T, T V>" for
+// "template <class, auto>" or "template <class, int>", whose value is of no type T may be there, or an "unsigned V" for an int.
+static bool never_takes_param(Sema* s, const u32* own, u32 own_count, u32 at, const u32* wanted, u32 wanted_count, u32 w) {
+    const Parser* p = s->p;
+    if (p->decls.data[own[at]].kind != DeclKind::TemplateValueParam || auto_part(s, own[at]) != 0) return false;
+    const QualType give = decl_type_written(s, own[at]);
+    if (give == 0) return false;
+    const auto place = [&](QualType type, const u32* params, u32 count) -> u32 {
+        const Type c = type_of(s, canonical(s, type));
+        for (u32 i = 0; i < count; ++i) {
+            if (c.kind == TypeKind::Param && params[i] == c.a) return i;
+        }
+        return ~0u;
+    };
+    const QualType want = auto_part(s, wanted[w]) != 0 ? 0 : decl_type_written(s, wanted[w]);
+    if (!is_unresolved(s, give)) return never_takes_value_of(s, give, want);
+    // ("T V" and "T* V" of its own parameter T.)
+    QualType named = give;
+    const TypeKind kind = type_of(s, canonical(s, give)).kind;
+    if (kind == TypeKind::Pointer || kind == TypeKind::LValueRef) named = type_of(s, canonical(s, give)).a;
+    const u32 own_place = place(named, own, own_count);
+    if (own_place == ~0u) return false;
+    if (auto_part(s, wanted[w]) != 0) return true;
+    if (want == 0) return false;
+    if (!is_unresolved(s, want)) return true;
+    const u32 wanted_place = place(want, wanted, wanted_count);
+    return wanted_place != ~0u && (named != give || wanted_place != own_place);
+}
+
 // The template that template template parameters are of whose types depend on it, with the arguments so far.
 struct OuterArgs {
     u32 tmpl;
@@ -1576,11 +1606,13 @@ static bool template_takes(Sema* s, u32 param, u32 given, bool ordering, u32 fir
             // (Each parameter left takes the pack's pattern. Where none is left the pack may be empty, but not for an order.)
             if (ordering && at == own_count) return false;
             for (; at < own_count; ++at) {
-                if (p->decls.data[own[at]].kind != to.kind) return false;
+                if (p->decls.data[own[at]].kind != to.kind || (!ordering && never_takes_param(s, own, own_count, at, wanted, wanted_count, w)))
+                    return false;
             }
             return true;
         }
         if (at == own_count || p->decls.data[own[at]].kind != to.kind) return false;
+        if (!ordering && never_takes_param(s, own, own_count, at, wanted, wanted_count, w)) return false;
         if (to.kind == DeclKind::TemplateValueParam && outer != nullptr && auto_part(s, wanted[w]) == 0 && auto_part(s, own[at]) == 0) {
             QualType want = decl_type_written(s, wanted[w]);
             if (want != 0 && is_unresolved(s, want)) want = value_param_type(s, outer->tmpl, outer->parent, wanted[w], outer->bound, outer->count);
@@ -1768,15 +1800,16 @@ void flatten_args(Sema* s, const TArg* args, u32 count, Array<TArg>* out) {
     }
 }
 
-// The array "a" with the qualifiers "remove" taken off its innermost element (through arrays of
+// The array "a", another template's "U[N]" too, with the qualifiers "remove" taken off its innermost element (through arrays of
 // arrays); *all gets every qualifier on the way.
 static QualType array_without(Sema* s, QualType a, u32 remove, u32* all) {
     QualType element = canonical(s, type_of(s, a).a);
     const Type et = type_of(s, element);
     *all |= qt_quals(element);
-    QualType inner = et.kind == TypeKind::Array ? array_without(s, element, remove, all) : (element & ~kQualMask) | (qt_quals(element) & ~remove);
+    QualType inner = et.kind == TypeKind::Array || et.kind == TypeKind::DependentArray ? array_without(s, element, remove, all)
+                                                                                       : (element & ~kQualMask) | (qt_quals(element) & ~remove);
     const Type at = type_of(s, a);
-    return type_array(s, inner, at.b, (at.flags & kTypeIncomplete) != 0);
+    return at.kind == TypeKind::DependentArray ? type_dependent_array(s, inner, at.b) : type_array(s, inner, at.b, (at.flags & kTypeIncomplete) != 0);
 }
 
 // The template's parameter `bound_param` is the bound of an array, "T (&)[N]", that is given one of `count` elements. (0, or another
@@ -1982,7 +2015,7 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 const auto elements_qualified = [&](QualType t) { return canonical(s, add_quals(s, t & ~kQualMask, qt_quals(t))); };
                 return elements_qualified(canonical(s, add_quals(s, type, pq))) == elements_qualified(ca);
             }
-            if (pq != 0 && at.kind == TypeKind::Array) {
+            if (pq != 0 && (at.kind == TypeKind::Array || (at.kind == TypeKind::DependentArray && at.b != 0))) {
                 // An array's qualifiers are its elements': "const T" takes an array of const
                 // elements, and T is then the array of elements without it (whether the
                 // qualifier is written on the array as well or not: "const T&" given a

@@ -466,6 +466,10 @@ u32 required_by_type(Sema* s, QualType t) {
                 if (layout != nullptr && info_of(s, layout->decl, layout->inst)->align != 0) return layout->align;
                 return 0;
             }
+            case TypeKind::Enum: {
+                Why why = Why::None;
+                return enum_written_align(s, ty.a, ty.d, &why);
+            }
             default: return 0;
         }
     }
@@ -859,6 +863,35 @@ bool requires_vtordisp(Sema* s, Entity base, const Array<Entity>& marked, u32 de
 }
 
 }  // namespace
+
+// The alignment written for the enumeration `decl` of instance `inst`, "enum __declspec(align(16)) E { a };", where it is defined or at
+// the declaration that names it; 0 if none.
+u32 enum_written_align(Sema* s, u32 decl, u32 inst, Why* why) {
+    const Parser* p = s->p;
+    u32 align = 0;
+    const u32 defined = enum_definition_in(s, decl, inst);
+    for (u32 each = 0; each < (defined != decl ? 2u : 1u); ++each) {
+        const u32 at = each == 0 ? decl : defined;
+        const u32 tok = at != 0 ? p->decls.data[at].tok : 0;
+        if (tok == 0) continue;
+        // (Between "enum" and its name, or after "enum" where it has none.)
+        u32 key = tok;
+        for (u32 steps = 0; kw_at(s, key) != Kw::enum_ && key > 0 && steps < 256 && !tok_is(s, key, Tok::Semi) && !tok_is(s, key, Tok::RBrace); ++steps) --key;
+        if (kw_at(s, key) != Kw::enum_) continue;
+        u32 end = tok;
+        if (key == tok) {
+            for (end = key + 1; kw_at(s, end) == Kw::declspec || kw_at(s, end) == Kw::attribute;) end = skip_attribute(s, end, p->toks.count);
+        }
+        if (end > key + 2) align = max_of(align, read_align_attributes(s, key + 1, end, Env{inst, at}, nullptr, why));
+        // (And GNU attributes after its closing brace.)
+        const u32* closed = p->closers.find(key);
+        if (closed == nullptr) continue;
+        u32 after = *closed;
+        while (after < p->toks.count && kw_at(s, after) == Kw::attribute) after = skip_attribute(s, after, p->toks.count);
+        if (after > *closed) align = max_of(align, read_align_attributes(s, *closed, after, Env{inst, at}, nullptr, why));
+    }
+    return align;
+}
 
 u32 sema_required_align(Sema* s, QualType t) { return required_by_type(s, t); }
 

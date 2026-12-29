@@ -28605,11 +28605,13 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 // ("T{t}" of an object of the class itself: as "T(t)", [dcl.init.list]/3.2 and 3.7,
                 // an aggregate's included.)
                 bool same_class = count == 2 && given[0].type != 0 && !is_unresolved(s, given[0].type) && (canonical(s, given[0].type) & ~kQualMask) == types[0];
-                if (braces && count > 1 && !same_class) {
+                if (braces && count > 1 && !(same_class && class_is_aggregate(s, typed.type))) {
                     OverloadResult listed = resolve_constructor(s, types[0], given, count - 1, false, true);
                     OverloadResult plain = resolve_constructor(s, types[0], given, count - 1, false, false);
-                    if (listed.kind != Overload::Chosen || plain.kind != Overload::Chosen || listed.decl != plain.decl ||
-                        listed.implicit != plain.implicit || listed.decl == 0) {
+                    // (Of an object of the class itself: only where a constructor from a std::initializer_list takes it.)
+                    if (same_class ? listed.kind == Overload::Chosen && listed.list_element != 0
+                                   : listed.kind != Overload::Chosen || plain.kind != Overload::Chosen || listed.decl != plain.decl ||
+                                         listed.implicit != plain.implicit || listed.decl == 0) {
                         const int r = list_throws(t, typed.type, p->nodes.data[n.first].next, 0);
                         return r == 1 || (r < 0 && result == 0) ? r : result;
                     }
@@ -29372,7 +29374,9 @@ static int list_throws(Typer* t, QualType type, u32 list, u32 depth) {
     }
     if (items.count == 1 && !designated && items.pack[0] == 0 && p->nodes.data[items.nodes[0]].kind != NodeKind::InitList) {
         const Expr given = type_expr(t, items.nodes[0], 0);
-        if ((canonical(s, given.type) & ~kQualMask) == self) return one_throws(t, type, items.nodes[0], given);
+        // (Unless a constructor from a std::initializer_list takes the braces, "Q{Q()}", CWG 2137.)
+        const bool listed = class_not_aggregate(s, self) && constructor_for(t, self, list, true, 0).list_element != 0;
+        if (!listed && (canonical(s, given.type) & ~kQualMask) == self) return one_throws(t, type, items.nodes[0], given);
     }
     if (class_is_aggregate(s, self)) {
         parts_throw(&items, self, 0);

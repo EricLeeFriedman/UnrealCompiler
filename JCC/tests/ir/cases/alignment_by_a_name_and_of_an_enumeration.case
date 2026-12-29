@@ -1,0 +1,37 @@
+// "__declspec(align(N))" of a named constant, of a template's parameter and of an expression, on classes, members, unions and enumerations.
+// An enumeration may be aligned as a class is: its size stays that of its integers.
+constexpr int line = 64;
+struct __declspec(align(line)) Named { char c; };
+struct __declspec(align(line * 2)) Twice { char c; };
+struct Member { __declspec(align(line)) char c; };
+template <class T> struct __declspec(align(alignof(T) * 2)) Of { char c; };
+template <int N> struct Around {
+    static constexpr int half = N / 2;
+    struct __declspec(align(N)) Inner { char c; };
+    union __declspec(align(half)) Either { char c; };
+    enum __declspec(align(N)) Kind { none };
+    char c;
+    Kind kind;
+};
+enum __declspec(align(16)) Aligned { first, second };
+enum class __declspec(align(8)) Small : char { only };
+enum After { after } __attribute__((aligned(8)));
+struct Holds { char c; Aligned a; int d; };
+Holds held = {1, second, 5};
+#pragma pack(push, 1)
+struct Packed { char c; Aligned a; char d; };
+#pragma pack(pop)
+template <int N> int local() { __declspec(align(N)) char a[N]; a[0] = 1; return (int)((unsigned long long)a % N) + (int)sizeof(a) + a[0]; }
+// Which constructor "X{X()}" calls, and so whether that may throw.
+namespace std { template <class T> struct initializer_list { const T* first; unsigned long long count; }; }
+struct Lists { Lists() noexcept {} Lists(const Lists&) noexcept {} Lists(std::initializer_list<Lists>) {} };
+struct Numbers { Numbers() noexcept {} Numbers(const Numbers&) noexcept {} Numbers(std::initializer_list<int>) {} };
+
+int run() {
+    Holds h = held;
+    int sum = sizeof(Named) + sizeof(Twice) * 3 + sizeof(Member) * 5 + sizeof(Of<int>) * 7 + sizeof(Of<double>) * 11;
+    sum += sizeof(Around<4>::Inner) * 13 + sizeof(Around<32>::Inner) * 17 + sizeof(Around<32>::Either) * 19 + sizeof(Around<32>) * 23 + sizeof(Around<8>) * 29;
+    sum += sizeof(Aligned) * 31 + __alignof(Aligned) * 37 + __alignof(Small) * 41 + sizeof(Small) * 43 + __alignof(After) * 47;
+    sum += sizeof(Holds) * 53 + sizeof(Packed) * 59 + alignof(Packed) * 61 + h.d + h.a + local<64>() + local<128>();
+    return sum * 4 + noexcept(Lists{Lists()}) * 2 + noexcept(Numbers{Numbers()});
+}

@@ -413,6 +413,7 @@ const RecordLayout* layout_of_base(Sema* s, const BasePlace& base);  // (a lambd
 // The alignment a field of type `t` requires whatever "#pragma pack" says (an alignment attribute on
 // its typedef or class, or what a closure's captures require), 0 if none; ~0u if not known yet.
 u32 sema_required_align(Sema* s, QualType t);
+u32 enum_written_align(Sema* s, u32 decl, u32 inst, Why* why);  // what "enum __declspec(align(16)) E" writes, 0 if nothing
 // Whether `target` is certainly no base of class `cls`, nor one of theirs (sema_expr.cpp).
 bool certainly_not_a_base(Sema* s, u32 cls, u32 target, u32 depth);
 // Whether the field `decl`, named "S::field" for its value, has no object of S there (sema_expr.cpp).

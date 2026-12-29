@@ -38461,6 +38461,64 @@ static u32 report_unexpanded_in(Sema* s, u32 tok, u32 end) {
     return tok;
 }
 
+// "V<int, int>" of "template<class T> using V = T;", in a template too, where nothing may instantiate it: more arguments than the
+// template has parameters, none of which is a pack. By the tokens. (Where the template is no template's part, check_template_id
+// may have said so.)
+static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool values);
+static bool error_reported_at(const Sema* s, u32 tok);
+static void check_template_argument_counts(Sema* s) {
+    const Parser* p = s->p;
+    if (p->lang_c) return;
+    u32 end = p->toks.count;
+    for (u32 i = 0; i < p->diags.count; ++i) end = p->diags.data[i].tok < end ? p->diags.data[i].tok : end;
+    for (u32 t = checks_begin_tokens(s); t + 2 < end; ++t) {
+        const Kw word_here = kw_at(s, t);
+        if ((word_here == Kw::if_exists || word_here == Kw::if_not_exists) && tok_is(s, t + 1, Tok::LParen)) {
+            t = closing_bracket(s, t + 1, end);  // (asks whether there is such a member)
+            continue;
+        }
+        const u32 named = t < p->tok_ref.count ? p->tok_ref.data[t] : 0;
+        if (named == 0 || !tok_is(s, t + 1, Tok::Less)) continue;
+        const DeclKind kind = p->decls.data[named].kind;
+        if ((kind != DeclKind::ClassTemplate && kind != DeclKind::AliasTemplate) || p->decls.data[named].name != tok_at(s, t).ident) continue;
+        // (The compiler's own, "__make_integer_seq", are written with arguments that no parameter list tells.)
+        const Str word = ident_text(s, tok_at(s, t).ident);
+        if (word.len > 1 && word.data[0] == '_' && word.data[1] == '_') continue;
+        const u32 close = template_args_end(s, t + 1);
+        // ("S<int>::v" of a class that has no v, which typing the expression does not say.)
+        // (Not where the name is qualified already, "B<A>::Inner<int>::foo": the qualifier is not read from here.)
+        if (kind == DeclKind::ClassTemplate && close != 0 && close + 1 < end && tok_is(s, close + 1, Tok::ColonColon) && !error_reported_at(s, t) &&
+            !(t > 0 && (tok_is(s, t - 1, Tok::ColonColon) || kw_at(s, t - 1) == Kw::template_)) &&
+            !pp_in_system_header(p->pp, p->toks.data[t].loc)) {
+            check_qualified_name(s, Env{}, t, false, true);
+        }
+        if (close <= t + 2 || close >= end || pp_in_system_header(p->pp, p->toks.data[t].loc)) continue;
+        u32 arguments = 1;
+        bool expanded = false;
+        bool lambda = false;  // (in the parameters of "[]<class T, class U>(T, U) {}")
+        for (u32 at = t + 2; at < close; ++at) {
+            const u32 after = tok_is(s, at, Tok::Less) ? skip_template_args(s, at) : 0;
+            if (after == 0 && tok_is(s, at, Tok::Less) && tok_is(s, at - 1, Tok::RSquare)) lambda = true;
+            if (lambda && tok_is(s, at, Tok::LParen)) lambda = false;
+            if (after > at && after <= close + 1) {
+                at = after - 1;
+            } else if (tok_is(s, at, Tok::LParen) || tok_is(s, at, Tok::LSquare) || tok_is(s, at, Tok::LBrace)) {
+                at = skip_group(s, at, close) - 1;
+            } else if (tok_is(s, at, Tok::Comma)) {
+                arguments += lambda ? 0 : 1;
+            } else if (tok_is(s, at, Tok::Ellipsis)) {
+                expanded = true;
+            }
+        }
+        u32 params[32];  // plain-data-ok: template_params fills `count`
+        const u32 count = template_params(s, named, params, 32);
+        if (expanded || arguments <= count || count >= 32) continue;
+        bool pack = false;
+        for (u32 i = 0; i < count; ++i) pack = pack || (p->decls.data[params[i]].flags & kDeclPack);
+        if (!pack) sema_report(s, t, DiagSeverity::Error, DiagCode::TemplateArguments);
+    }
+}
+
 // The statements of a function's body, and a member or an alias, that name a pack and do not expand it.
 static void check_unexpanded_packs(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -40524,7 +40582,7 @@ static bool holds_assert(Sema* s, const HashMap<u32, u32>& first, Entity cls, u3
     return false;
 }
 
-static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types = false);
+static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types = false, bool values = false);
 
 // Each "T::x" among the tokens [tok, end) that is read with the class they are in.
 static void check_qualified_names(Sema* s, Env env, u32 tok, u32 end) {
@@ -41320,14 +41378,14 @@ static bool names_parameter_without_argument(Sema* s, Env env, u32 tok, u32 end)
 }
 
 // The name at `tok` where it begins a "T::x" or "C<T>::x" whose class in `env` has no x. Returns the last token looked at.
-static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types) {
+static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool values) {
     const Parser* p = s->p;
     const u32 end = p->toks.count;
     const u32 ref = p->tok_ref.data[tok];
     const DeclKind kind = ref != 0 ? p->decls.data[ref].kind : DeclKind::None;
     u32 at = tok + 1;
     // ("C<T>::x" without "typename" is a value, which typing the expression looks for.)
-    if (kind == DeclKind::ClassTemplate && tok_is(s, at, Tok::Less) && kw_at(s, tok - 1) == Kw::typename_) at = skip_template_args(s, at);
+    if (kind == DeclKind::ClassTemplate && tok_is(s, at, Tok::Less) && (values || kw_at(s, tok - 1) == Kw::typename_)) at = skip_template_args(s, at);
     else if (kind != DeclKind::TemplateTypeParam && !((kind == DeclKind::Typedef || kind == DeclKind::Class) && decl_is_dependent(s, ref))) return tok;
     u32 looked_at = tok + 1;
     while (at != 0 && at < end && tok_is(s, at, Tok::ColonColon)) {
@@ -42869,6 +42927,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     check_class_asserts(s, checked.decls);
     for (u32 decl : checked.decls) value_constexpr_member(s, decl);
     check_never_values(s);
+    check_template_argument_counts(s);
     check_names_declared(s);  // (last: what a check above says about a name says more)
     // (Only now is it known what was called.)
     for (u32 decl : checked.decls) check_member_specialized_after(s, decl);

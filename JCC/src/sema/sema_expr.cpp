@@ -15358,6 +15358,13 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                 const DeclSyntax* dx = syntax_or_null(s, r.decl);
                 if (dx != nullptr && (dx->extra & kSyntaxDeleted)) t->deleted_operator = true;
             }
+            // (Two of one enumeration compared: the built-in operator takes them as they are, and goes before a template that does,
+            // "template <class T> bool operator==(T, T)", as a function that is none does.)
+            if (!any_class && any_enum && possible == 1 && compares && count == 2 && r.inst != 0 &&
+                (canonical(s, operands[0].type) & ~kQualMask) == (canonical(s, operands[1].type) & ~kQualMask)) {
+                BestOperator best = {};
+                if (operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.built_in) return builtin;
+            }
             // Against the built-in operator: a function that takes the operands exactly wins,
             // and so does one that needs no constructor or conversion function where the
             // built-in operator would need one for a class operand.

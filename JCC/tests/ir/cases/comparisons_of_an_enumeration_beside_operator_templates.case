@@ -1,0 +1,29 @@
+// Two of one enumeration compared: the built-in operator goes before a template that takes them as well, and after a function that is none.
+enum class Mode { off, on };
+enum Plain { low, high };
+template <class T> int operator==(const Mode&, const T&) { return 7; }
+template <class T> int operator<=(T, T) { return 5; }
+template <class T, class U> int operator>(const T&, const U&) { return 9; }
+template <class T> int operator|(T, T) { return 4; }
+template <class T> int operator+(Plain, T) { return 3; }
+enum class Own { a, b };
+int operator<(Own, Own) { return 6; }
+template <class T> int operator<(T, T) { return 8; }
+Mode& mode() {
+    static Mode m;
+    return m;
+}
+int run() {
+    const Mode off = Mode::off;
+    Plain p = low;
+    const Plain q = high;
+    int n = mode() == off;                           // 1
+    n = n * 10 + (Mode::off <= Mode::on);            // 1
+    n = n * 10 + (mode() > off);                     // 0
+    n = n * 10 + (q > p);                            // 1
+    n = n * 10 + (q > 0);                            // 9: of two types
+    n = n * 10 + (p | q);                            // 4: the built-in one takes numbers
+    n = n * 10 + (p + q);                            // 3
+    n = n * 10 + (Own::a < Own::b);                  // 6
+    return n * 10 + (Mode::off < Mode::on);          // 1
+}

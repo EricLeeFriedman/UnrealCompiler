@@ -54,14 +54,29 @@ u32 find_tag(const Parser* p, u32 decl, bool want_enum) {
     return 0;
 }
 
+// The class or enum `name` in the bases of the class of `scope`, "struct I" where the class has a member I of its own and the base
+// a class I. (A base that depends on a template parameter is not looked in, [temp.dep]/3.)
+static u32 tag_in_bases(Parser* p, u32 scope, u32 name, bool want_enum, u32 depth) {
+    for (u32 l = p->scopes.data[scope].first_link; l != 0 && depth < 32; l = p->links.data[l].next) {
+        const u32 base = p->links.data[l].scope;
+        if (p->links.data[l].dependent || p->scopes.data[base].kind != ScopeKind::Class) continue;
+        const u32* latest = p->names.find((u64{base} << 32) | name);
+        u32 found = latest != nullptr ? find_tag(p, *latest, want_enum) : 0;
+        if (found == 0) found = tag_in_bases(p, base, name, want_enum, depth + 1);
+        if (found != 0) return found;
+    }
+    return 0;
+}
+
 // The class or enum "struct X" names where ordinary lookup finds a function or a variable: in the scopes
-// around, and in the namespaces their using-directives name.
+// around, the bases of the classes among them, and in the namespaces their using-directives name.
 static u32 tag_behind(Parser* p, u32 name, bool want_enum) {
     const u32 from = p->scope;
     u32 found = 0;
     for (u32 sc = from; sc != 0 && found == 0; sc = sc > 1 ? p->scopes.data[sc].parent : 0) {
         const u32* latest = p->names.find((u64{sc} << 32) | name);
         if (latest != nullptr) found = find_tag(p, *latest, want_enum);
+        if (found == 0 && p->scopes.data[sc].kind == ScopeKind::Class) found = tag_in_bases(p, sc, name, want_enum, 0);
         if (found != 0 || p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
         p->scope = sc;
         found = find_tag(p, lookup_unqualified(p, name), want_enum);

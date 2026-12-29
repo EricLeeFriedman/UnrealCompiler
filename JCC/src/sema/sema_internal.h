@@ -513,6 +513,9 @@ const Value* constant_object_slots(const Sema* s, u32 object, u32* length);
 // Whether `v` is the address of a function that is not null: its `bits` are the function and its instance << 32.
 bool constant_function_address(const Sema* s, const Value& v);
 u32 constant_address_of_variable(const Sema* s, const Value& pointer);
+// What the address `v` in a constant object is of: a function or a variable (or a part of it), `decl` in `inst`, or the function a lambda
+// converts to, by its `closure`. False if `v` is no such address.
+bool constant_address_named(const Sema* s, const Value& v, u32* decl, u32* inst, QualType* closure);
 // The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
 // makes the object its initializer does: by a constexpr constructor, say. False if it does not.
 bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size);
@@ -555,6 +558,7 @@ bool floating_at(Sema* s, u32 tok, double* out);
 // The same for a template's argument, which may be a floating number too; `v` as the argument it is; and argument `in`, a
 // floating number, as a parameter of type `type` holds it (false if either is no floating one).
 bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+void note_lambdas_of_object(Sema* s, u32 object, Env env, u32 first, u32 end);
 TArg arg_of_value(Sema* s, const Value& v);
 bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out);
 bool number_fits(Sema* s, const Value& v, QualType type);

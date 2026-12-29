@@ -10124,6 +10124,7 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why, u32
                 out->reserved = kArgObject;
                 out->type = v.type;
                 out->value = v.object;
+                note_lambdas_of_object(s, v.object, env, first, end);
             } else {
                 *out = dependent_arg(Why::Constant);
             }
@@ -10163,7 +10164,10 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why, u32
         // "A<n>" of "template <int& V>": the variable itself.
         if (w != Why::Dependent && static_variable_arg(s, *node, env, out, true)) return true;
         // An object of a class made here, "V{3}": kept in Sema::const_cells.
-        if (w != Why::Dependent && object_value_arg(s, *node, env, out)) return true;
+        if (w != Why::Dependent && object_value_arg(s, *node, env, out)) {
+            note_lambdas_of_object(s, static_cast<u32>(out->value), env, first, end);
+            return true;
+        }
         const Node& n = p->nodes.data[*node];
         if (w == Why::Dependent && n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::TemplateValueParam &&
             n.extra == n.tok) {

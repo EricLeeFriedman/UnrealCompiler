@@ -1,0 +1,65 @@
+// A constexpr pointer to the function a lambda converts to, alone or in an object of a class, as a template argument and in a comparison;
+// and "struct Item" where a member of the class has the name of a class of its base.
+using Fn = int (*)(int);
+struct Step {
+    Fn call;
+    int times;
+};
+struct Named {
+    const char* name;
+    int (*call)(int, int);
+};
+struct Order {
+    bool (*less)(int, int) = [](int a, int b) { return a < b; };
+    int depth = 1;
+};
+template <Step S>
+int apply(int x) {
+    return S.call(x) * S.times;
+}
+template <Fn F>
+int plain(int x) {
+    return F(x);
+}
+template <int (*F)(int, int)>
+int pair(int a, int b) {
+    return F(a, b);
+}
+template <Order O = Order{}>
+int first(int a, int b) {
+    return O.less(a, b) ? a : b * O.depth;
+}
+template <class T>
+int inside(T v) {
+    constexpr Fn grow = [](int x) { return x + static_cast<int>(sizeof(T)); };
+    return plain<grow>(static_cast<int>(v));
+}
+struct Base {
+    struct Item {
+        int value = 2;
+    };
+    enum Kind { kSmall = 3 };
+};
+struct Derived : Base {
+    int Item = 7;
+    int Kind = 1;
+    struct Item item;
+    int sum() {
+        struct Item local;
+        enum Kind kind = kSmall;
+        return local.value + item.value + Item + kind;
+    }
+};
+int run() {
+    static constexpr Step less_seven = {[](int q) { return q - 7; }, 2};
+    static constexpr Step less_nine = {[](int q) { return q - 9; }, 2};
+    static constexpr Fn alone = less_seven.call;
+    static constexpr Fn copy = alone;
+    static constexpr Named table[] = {{"add", [](int a, int b) { return a + b; }}, {"mul", [](int a, int b) { return a * b; }}};
+    static_assert(alone == copy && copy != nullptr && less_seven.call == alone && less_seven.call != less_nine.call && alone(9) == 2);
+    constexpr Order most = {[](int a, int b) { return a > b; }, 5};
+    int sum = apply<less_seven>(20) + apply<less_nine>(20) * 10 + plain<copy>(8) * 100 + apply<Step{[](int q) { return q * q; }, 3}>(4) * 1000;
+    sum += pair<table[0].call>(3, 4) + pair<table[1].call>(3, 4) + first<>(1, 2) + first<most>(1, 2) + inside(1) + inside('\1');
+    Derived d;
+    return sum * 10 + d.sum();
+}

@@ -57,3 +57,6 @@ template float pi<float> = 1.0; // error
 template <class T> using Alias = T;
 void takes(Alias a); // error
 void takes(Alias<int> a);
+
+template <class U> requires true extern int later;
+template <class U> requires (!bool(U())) int later = 0; // error

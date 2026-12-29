@@ -7029,32 +7029,53 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
         case NodeKind::Switch: {
             // The statements of the body from the label that matches, or from "default", to a
             // break. Only labels that are statements of the body itself are looked at.
-            u32 cond = n.first;
-            u32 body = cond != 0 ? p->nodes.data[cond].next : 0;
-            if ((n.reserved & 1) != 0 || body == 0 || p->nodes.data[body].kind != NodeKind::Compound) {
+            const bool has_init = (n.reserved & 1) != 0;
+            const u32 cond = has_init && n.first != 0 ? p->nodes.data[n.first].next : n.first;
+            const u32 body = cond != 0 ? p->nodes.data[cond].next : 0;
+            const bool declares = cond != 0 && p->nodes.data[cond].kind == NodeKind::DeclStmt;
+            if (body == 0 || ((has_init || declares) && (e->frame == nullptr || e->seek != 0))) {
                 fail(e, Why::Call);
                 return Flow::Fail;
             }
+            // (What the init statement and the condition declare is gone when the switch is done.)
+            const u32 declared = e->frame != nullptr ? e->frame->count : 0;
+            if (has_init) {
+                const Flow flow = exec(e, n.first, result, depth + 1);
+                if (flow != Flow::Next) return flow == Flow::Return ? flow : Flow::Fail;
+            }
             Value on = {};
             const u32 living = e->cells != nullptr ? e->cells->living_count : 0;
-            if (!eval(e, cond, &on, depth + 1)) return Flow::Fail;
+            if (declares) {
+                // "switch (int k = f())": what the variable holds.
+                const u32 before = e->frame->count;
+                if (exec(e, cond, result, depth + 1) != Flow::Next || e->frame->count != before + 1) {
+                    fail(e, Why::Call);
+                    return Flow::Fail;
+                }
+                const Value* held = referred(e, &e->frame->values[before]);
+                on = held != nullptr ? *held : Value{};
+            } else if (!eval(e, cond, &on, depth + 1)) {
+                return Flow::Fail;
+            }
             // (An object of a class: the number its conversion function gives.)
-            if (is_record_value(s, on) && !number_of_object(e, on, cond, Tok::None, &on, depth + 1)) return Flow::Fail;
+            if (is_record_value(s, on) && !number_of_object(e, on, declares ? 0 : cond, Tok::None, &on, depth + 1)) return Flow::Fail;
             if (e->cells != nullptr && !end_objects(e, living, true, depth)) return Flow::Fail;
             u64 wanted = on.is_unsigned || on.width == 64 ? on.bits : static_cast<u64>(value_signed(on));
             bool failed = false;
-            u32 label = switch_label(e, body, wanted, 0, &failed, 0);
-            if (label == 0 && !failed) label = switch_label(e, body, wanted, 1, &failed, 0);
+            // (A body that is one labelled statement, "switch (x) case 1: return 2;": looked for from the switch down.)
+            const u32 within = p->nodes.data[body].kind == NodeKind::Compound ? body : node;
+            u32 label = switch_label(e, within, wanted, 0, &failed, 0);
+            if (label == 0 && !failed) label = switch_label(e, within, wanted, 1, &failed, 0);
             if (failed || e->seek != 0) {
                 fail(e, Why::Call);
                 return Flow::Fail;
             }
-            if (label == 0) return Flow::Next;
             // The body from that label, to a break.
             e->seek = label;
-            Flow flow = exec(e, body, result, depth + 1);
+            Flow flow = label != 0 ? exec(e, body, result, depth + 1) : Flow::Next;
             e->seek = 0;
-            if (flow == Flow::Break) return Flow::Next;
+            if (flow == Flow::Break) flow = Flow::Next;
+            if (flow == Flow::Next && e->frame != nullptr) e->frame->count = declared;
             return flow;
         }
         case NodeKind::For:

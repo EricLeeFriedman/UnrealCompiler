@@ -1326,7 +1326,14 @@ int closure_converts(Sema* s, QualType closure, QualType to) {
     // MSVC converts a pointer to a function. To any other number or pointer, none.)
     if (t.kind == TypeKind::Pointer) {
         const Type pointee = canonical_type(s, t.a);
-        if (pointee.kind == TypeKind::Function || (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void)) return -1;
+        const int generic = lambda_generic(s, cc.a, cc.d);
+        if (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) return generic == 1 ? 0 : generic == 0 ? 1 : -1;
+        if (pointee.kind == TypeKind::Function) {
+            if (generic == 1) return generic_lambda_gives(s, closure, t.a);
+            const QualType fn =
+                generic == 0 && !(pointee.flags & (kTypeNoexcept | kTypeVectorcall | kTypeVariadic)) ? closure_function_type(s, closure) : 0;
+            return fn == 0 ? -1 : (canonical(s, fn) & ~kQualMask) == (canonical(s, t.a) & ~kQualMask) ? 1 : 0;
+        }
     }
     return 0;
 }
@@ -1795,9 +1802,21 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
                 // converted to.)
                 const Type pointee = type_of(s, canonical(s, t.a));
                 if (!(pointee.flags & kTypeVariadic)) return conv_of(Rank::None);
+            } else if (lambda_generic(s, f.a, f.d) == 1 && lambda_pack_param(s, f.a) == 0 && !(type_of(s, canonical(s, t.a)).flags & kTypeVariadic) &&
+                       type_of(s, canonical(s, t.a)).c != s->p->nodes.data[f.a].op) {
+                // (A generic one makes a pointer to a function of as many parameters as it has.)
+                return conv_of(Rank::None);
+            } else if (const int made = generic_lambda_gives(s, from, t.a); made >= 0) {
+                Conv c = conv_of(made != 0 ? Rank::User : Rank::None);
+                c.second_rank = made != 0 ? Rank::Exact : Rank::None;
+                c.from_closure = made != 0;
+                return c;
             }
         }
-        if (may && t.kind == TypeKind::Pointer && type_of(s, canonical(s, t.a)).kind == TypeKind::Builtin && lambda_generic(s, f.a, f.d) == 0) {
+        const bool to_void = may && t.kind == TypeKind::Pointer && type_of(s, canonical(s, t.a)).kind == TypeKind::Builtin;
+        // (A generic one's conversion is a template, which deduces nothing for a "void*".)
+        if (to_void && lambda_generic(s, f.a, f.d) == 1) return conv_of(Rank::None);
+        if (to_void && lambda_generic(s, f.a, f.d) == 0) {
             // To "void*", from the pointer to its function, before to "const void*".
             Conv c = conv_of(Rank::User);
             c.second_rank = Rank::Conversion;
@@ -7244,7 +7263,10 @@ static OverloadResult operator_result(Sema* s, u32 function, u32 name, const Exp
     bool members_only = name == kNameOperatorCall || name == kNameOperatorSubscript || name == kNameOperatorTok + static_cast<u32>(Tok::Equal) ||
                         name == kNameOperatorTok + static_cast<u32>(Tok::Arrow);
     bool any_class = false;
-    for (u32 i = 0; i < count; ++i) any_class = any_class || canonical_type(s, operands[i].type).kind == TypeKind::Record;
+    for (u32 i = 0; i < count; ++i) {
+        const TypeKind kind = canonical_type(s, operands[i].type).kind;
+        any_class = any_class || kind == TypeKind::Record || kind == TypeKind::Closure;
+    }
     set.no_class = !any_class;
     add_member_candidates(&set, name, &operands[0], operands + 1, count - 1, false);
     if (!members_only) add_nonmember_candidates(&set, function, name, operands, count, false);
@@ -7823,6 +7845,26 @@ static bool assigned_types(Sema* s, const Expr& operand, OperandTypes* out) {
     return true;
 }
 
+// Whether a function that is no template, among the candidates, compares two of enumeration `type`: the built-in operator that does so is
+// then no candidate, [over.match.oper]/3.
+static bool compared_by_function(const Set* set, QualType type) {
+    const Sema* s = set->s;
+    for (const Candidate& c : set->list) {
+        if (c.state != kViable || c.built_in || c.is_template || c.decl == 0 || c.conv_count != 2) continue;
+        const QualType function = decl_type(set->s, c.decl, c.inst);
+        const Type ft = function != 0 && !is_unresolved(s, function) ? canonical_type(s, function) : Type{};
+        if (ft.kind != TypeKind::Function || ft.c != 2) continue;
+        bool same = true;
+        for (u32 i = 0; i < 2; ++i) {
+            const QualType param = s->type_lists.data[ft.b + i];
+            if (is_unresolved(s, param)) return false;
+            same = same && ((canonical(s, param) ^ type) & ~kQualMask) == 0;  // (by value: one that takes references is beside it)
+        }
+        if (same) return true;
+    }
+    return false;
+}
+
 // The built-in operators `op` that may take the operands, [over.built], of each kind those that no other of the kind beats: they take a
 // number as it is promoted, and a class as what one of its conversion functions gives. False where they are not all known.
 static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
@@ -7831,6 +7873,7 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
     if (op == Tok::Exclaim || op == Tok::AmpAmp || op == Tok::PipePipe) {
         for (u32 i = 0; i < count; ++i) {
             const Type c = canonical_type(s, operands[i].type);
+            if (expr_is_scoped_enum(s, c)) return true;  // (no bool is made of one)
             if (c.kind != TypeKind::Record) continue;
             // (An explicit conversion function counts here only if it gives a bool, [over.match.conv]/1.)
             ConversionFound found[kConversionsKept] = {};
@@ -7844,7 +7887,8 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
                 const Type to = canonical_type(s, found[k].target);
                 const Type given = to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef ? canonical_type(s, to.a) : to;
                 if (!takes_object(found[k], qt_quals(canonical(s, operands[i].type)), operands[i].category)) continue;
-                usable = usable || (!found[k].is_explicit && given.kind != TypeKind::Record) || (given.kind == TypeKind::Builtin && given.builtin == Builtin::Bool);
+                usable = usable || (!found[k].is_explicit && given.kind != TypeKind::Record && !expr_is_scoped_enum(s, given)) ||
+                         (given.kind == TypeKind::Builtin && given.builtin == Builtin::Bool);
             }
             if (!usable) return true;
         }
@@ -7983,6 +8027,7 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
             only_functions = only_functions || (functions != 0 && functions == side.count);
         }
         if (only_functions && to.kind == TypeKind::Builtin && to.builtin == Builtin::Void) continue;
+        if (compares && t.kind == TypeKind::Enum && compared_by_function(set, type)) continue;
         if (compares && !(no_order && t.kind == TypeKind::Pointer) && (t.kind == TypeKind::Pointer || t.kind == TypeKind::Enum || (equal && (null || t.kind == TypeKind::MemberPointer)))) add_built_in(set, operands, type, type, false);
         if (op == Tok::Minus && objects(type)) add_built_in(set, operands, type, type, false);
         // (A pointer that the operand itself is or is made, as clang-cl has it: not the 0 of "k[0]".)
@@ -11355,6 +11400,11 @@ static bool conversions_with_template_tied(Sema* s, const Expr& object, QualType
 }
 
 bool closure_is_no_base(Sema* s, const Type& cls, QualType closure) { return base_distance(s, Entity{cls.a, cls.d}, Entity{0, canonical(s, closure) & ~kQualMask}, 0) == -1; }
+
+int closure_is_base(Sema* s, const Type& cls, QualType closure) {
+    const int d = base_distance(s, Entity{cls.a, cls.d}, Entity{0, canonical(s, closure) & ~kQualMask}, 0);
+    return d > 0 ? 1 : d == -1 ? 0 : -1;
+}
 
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct) {
     const Type c = canonical_type(s, object.type);

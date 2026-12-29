@@ -1,0 +1,19 @@
+template<int N>struct K{};template<int N>int show(K<N>){return N;}template<class T>int show(T){return -(int)sizeof(T);}
+enum class A{z,y};enum B{p,q};struct M{M(B){}};struct S{operator bool()const{return 0;}};struct M2{M2(int){}};struct M3{M3(A){}};
+#define T_ template<class X,class Y>int t(X x,Y y){if constexpr(requires{x OP y;})return show(x OP y);else return -100;}
+#define OP !=
+namespace n1{template<class T>K<11> operator!=(T,M){return {};}template<class T>K<12> operator==(const T&,const T&){return {};}T_}
+namespace n2{K<11> operator!=(M,B){return {};}template<class T>K<12> operator==(const T&,const T&){return {};}T_}
+namespace n3{template<class T>K<11> operator!=(T,M){return {};}T_}
+#undef OP
+#define OP |
+namespace n4{K<15> operator|(const M&,bool){return {};}T_}
+namespace n5{K<14> operator|(const S&,const A&){return {};}K<15> operator|(const M2&,bool){return {};}T_}
+namespace n6{K<14> operator|(const S&,const A&){return {};}K<15> operator|(const M3&,bool){return {};}T_}
+namespace n7{K<14> operator|(const M&,const A&){return {};}T_}
+int run() {
+    B b{};A a{};S s;
+    const int got[] = {n1::t(b,b),n2::t(b,b),n3::t(b,b), n4::t(b,s),n4::t(a,s), n5::t(a,s),n5::t(b,s), n6::t(a,s),n6::t(b,s), n7::t(b,a),n7::t(a,a)};
+    const int want[] = {-1, -1, -1, -100, -100, -100, -100, 15, -4, 14, -100};
+    for (int i = 0; i < 11; ++i) if (got[i] != want[i]) return i + 1;
+    return sizeof(got) != sizeof(want); }

@@ -1037,6 +1037,12 @@ bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth);
 // body is for that call, its result and its parameters. For a lambda with "auto" parameters
 // each call with other types is another function. 0 if that is not known.
 QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32 argc);
+// The number or pointer that a lambda is as an operand of a built-in operator, beside `other`: the pointer to its function, or a bool
+// for "!", "&&" and "||" (`to_bool`). 1 and `out`, 0 where it is none, -1 if that is not told.
+int closure_as_operand(Typer* t, const Expr& lambda, bool to_bool, const Expr& other, Expr* out);
+// Whether the generic lambda of `closure`, which captures nothing, converts to a pointer to `function`: whether its call for those
+// parameters returns what the function does. 1, 0, or -1 if that is not told.
+int generic_lambda_gives(Sema* s, QualType closure, QualType function);
 // The type argument `arg`, "&C::f" of several functions, has given to parameter `index` of the
 // lambda of `closure` declared with "auto" inside, "auto* (C::*Make)(int)": the pointer to the one
 // of that form. 0 if not one.
@@ -2012,6 +2018,8 @@ bool conversion_templates_tied(Sema* s, const Expr& object, QualType to);
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct);
 // Whether the lambda's closure of type `closure` is certainly no base of class `cls`.
 bool closure_is_no_base(Sema* s, const Type& cls, QualType closure);
+// Whether it is one: 1, 0, or -1 if that is not known.
+int closure_is_base(Sema* s, const Type& cls, QualType closure);
 // How many explicit conversion functions of the class of `object` give a reference that a reference `to` binds to directly.
 u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
 // The same of "delete object", which takes whichever pointer the class converts to: it converts to more than one, [conv]/5.

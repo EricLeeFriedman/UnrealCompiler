@@ -15652,7 +15652,16 @@ static void report_invalid_unary_operand(Typer* t, const Node& n, Tok op, const 
         const bool number = c.kind == TypeKind::Builtin && (builtin_is_integer(c.builtin) || c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble);
         // ("*p" of a "void*" too, in code as written.)
         const bool of_void = c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Builtin && canonical_type(s, c.a).builtin == Builtin::Void;
-        if (number || (c.kind == TypeKind::Enum && !s->p->lang_c) || (of_void && (t->body_inst == 0 ? !t->in_template && !s->p->lang_c : typed_for_code(t)))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+        // (An enumeration neither, unless an operator function of the program's own takes it.)
+        bool enumeration = c.kind == TypeKind::Enum && !s->p->lang_c;
+        if (enumeration) {
+            const u32 outer_tok = t->op_tok;
+            t->op_tok = n.tok;
+            enumeration = typed_operator(t, kNameOperatorTok + static_cast<u32>(op), &operand, 1, false).kind == Overload::None;
+            t->op_tok = outer_tok;
+        }
+        if (number || enumeration || (of_void && (t->body_inst == 0 ? !t->in_template && !s->p->lang_c : typed_for_code(t))))
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
         return;
     }
     if (c.kind != TypeKind::Pointer && is_unresolved(s, operand.type)) return;
@@ -22261,7 +22270,12 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
     if (fc.kind == TypeKind::Function && tc.kind == TypeKind::Pointer && canonical_type(s, tc.a).kind == TypeKind::Function) {
         return is_static ? expr_converts(s, from, to) : word == Kw::reinterpret_cast_ ? 1 : 0;
     }
-    if ((fc.kind == TypeKind::Function && (!is_static || (tc.kind != TypeKind::LValueRef && tc.kind != TypeKind::RValueRef))) ||
+    // (To a number or a pointer: as its address.)
+    if (fc.kind == TypeKind::Function && (is_arithmetic(tc) || tc.kind == TypeKind::Enum || tc.kind == TypeKind::Pointer))
+        return named_cast_judged(s, word, to, prvalue(decayed(s, from)));
+    if (fc.kind == TypeKind::MemberPointer && word == Kw::reinterpret_cast_ && is_arithmetic(tc)) return 0;
+    if ((fc.kind == TypeKind::Function &&
+         (word == Kw::const_cast_ || word == Kw::dynamic_cast_ || (tc.kind != TypeKind::LValueRef && tc.kind != TypeKind::RValueRef))) ||
         tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::Array)
         return -1;
     if (fc.kind == TypeKind::MemberPointer && tc.kind != TypeKind::LValueRef && tc.kind != TypeKind::RValueRef) return -1;
@@ -22277,6 +22291,12 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         if (!glvalue && target.kind != TypeKind::Function && (word == Kw::reinterpret_cast_ || (word == Kw::const_cast_ && fc.kind != TypeKind::Record && fc.kind != TypeKind::Array))) return 0;
         if (is_static && target.kind == TypeKind::Function && fc.kind == TypeKind::Function)
             return function_given_to(s, from.type, canonical(s, tc.a)) ? 1 : 0;
+        if (fc.kind == TypeKind::Function && target.kind != TypeKind::Function) {
+            // (A function as an object: read as one, or by static_cast what its address converts to, "const bool&".)
+            if (!is_static) return word == Kw::reinterpret_cast_ ? 1 : 0;
+            if (target.kind == TypeKind::Array) return 0;
+            if (target.kind != TypeKind::Record) return expr_converts(s, prvalue(decayed(s, from)), to);
+        }
         if (target.kind == TypeKind::Function || !glvalue) return -1;
         if (!is_static) return word == Kw::const_cast_ && tc.kind == TypeKind::LValueRef && from.category != kLvalue ? 0 : 1;
         const bool taken = tc.kind == TypeKind::RValueRef || from.category == kLvalue || (object_qualifiers(s, tc.a) & kQualMask) == kQualConst;
@@ -26138,7 +26158,9 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 const Type operand = canonical_type(s, left.type);
                 Tok op = static_cast<Tok>(n.op);
                 if (operand.kind == TypeKind::Builtin && (builtin_is_integer(operand.builtin) || is_floating(operand.builtin)) && op == Tok::Star) return 0;
-                if (operand.kind == TypeKind::Pointer && (op == Tok::Minus || op == Tok::Tilde)) return 0;
+                if ((operand.kind == TypeKind::Pointer || operand.kind == TypeKind::Array || operand.kind == TypeKind::Function) &&
+                    (op == Tok::Minus || op == Tok::Tilde))
+                    return 0;
                 if (operand.kind == TypeKind::Builtin && (operand.builtin == Builtin::Float || operand.builtin == Builtin::Double || operand.builtin == Builtin::LongDouble) && op == Tok::Tilde) return 0;
                 // (Nor "+x" of a pointer to member, UE's ResolveFuncPtrTypeIfPossible test of a
                 // functor: only "!x" takes one.)
@@ -26148,6 +26170,11 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // (".*", which no class overloads: of an object of a class alone.)
                 const TypeKind kind = canonical_type(s, left.type).kind;
                 if (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer || kind == TypeKind::Array || kind == TypeKind::MemberPointer) return 0;
+            }
+            if (e.type == 0 && n.kind == NodeKind::Postfix && left.type != 0) {
+                // ("a++" of an array or a function: neither can be written to.)
+                const TypeKind kind = canonical_type(s, left.type).kind;
+                if (kind == TypeKind::Array || kind == TypeKind::Function) return 0;
             }
             if ((n.kind == NodeKind::Unary || n.kind == NodeKind::Postfix || n.kind == NodeKind::Binary) && left.type != 0 &&
                 !is_unresolved(s, left.type)) {
@@ -26173,6 +26200,13 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         (rc.kind == TypeKind::Pointer || rc.kind == TypeKind::Array)) {
                         return 0;
                     }
+                    // (Nor is anything done with an array or a function but to step along it: "a % 2", "a & 1", "1 - a".)
+                    const auto named = [](const Type& c) { return c.kind == TypeKind::Array || c.kind == TypeKind::Function; };
+                    const bool class_left = lc.kind == TypeKind::Record || lc.kind == TypeKind::Closure || lc.kind == TypeKind::Enum;
+                    if (e.type == 0 && two && arithmetic && plain_right && !class_left && rc.kind != TypeKind::Closure && (named(lc) || named(rc)) &&
+                        op != Tok::Plus && (op != Tok::Minus || (!named(lc) && lc.kind != TypeKind::Pointer))) {
+                        return 0;
+                    }
                     // (Nor a pointer to member's, but in a comparison.)
                     const bool member_left = lc.kind == TypeKind::MemberPointer;
                     const bool member_right = two && rc.kind == TypeKind::MemberPointer;
@@ -26195,10 +26229,14 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         // [expr.spaceship]/4.1.)
                         if (e.type == 0 || three_way_narrows(t, n, left, right)) return 0;
                     }
-                    // (Members' addresses have no order, nor has a pointer beside nullptr.)
+                    // (Members' addresses have no order, nor has a pointer beside nullptr or 0.)
+                    const auto address = [](const Type& c) {
+                        return c.kind == TypeKind::Pointer || c.kind == TypeKind::Array || c.kind == TypeKind::Function;
+                    };
                     if (two && (op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual) &&
-                        ((e.type == 0 && lc.kind == TypeKind::MemberPointer && rc.kind != TypeKind::Record) || (null_left && rc.kind == TypeKind::Pointer) ||
-                         (null_right && lc.kind == TypeKind::Pointer))) {
+                        ((e.type == 0 && lc.kind == TypeKind::MemberPointer && rc.kind != TypeKind::Record) ||
+                         ((null_left || left.is_null) && address(rc)) || ((null_right || right.is_null) && address(lc)) ||
+                         ((null_left || null_right) && (null_left || left.is_null) && (null_right || right.is_null)))) {
                         return 0;
                     }
                     if (!two && op == Tok::Amp && left.bit_width != 0) return 0;  // (a bit-field has no address)

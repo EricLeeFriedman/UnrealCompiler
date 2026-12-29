@@ -17,3 +17,12 @@ struct S {
         auto nothing = [] { int a = 1; return a; };
     }
 };
+
+// A constructor's parameter that hides a member and is changed, with no other warning turned on.
+class A {
+    int f1, f2;
+    A(int f1, int f2) : f1(f1) {
+        f1 = 3;  // error
+        f2++;  // error
+    }
+};

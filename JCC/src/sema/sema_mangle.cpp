@@ -1699,6 +1699,7 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
         u32 declared = fn != 0 ? p->decls.data[fn].first_child : 0;
         const QualType as_declared = fn != 0 ? decl_type(s, fn, m->inst) : 0;
         const Type dt = as_declared != 0 ? type_of(s, as_declared) : Type{};
+        if (fn != 0 && has_explicit_object_param(p, fn)) put(m, str_lit("_V"));  // ("int f(this S s)": what tells it from a static "int f(S s)")
         for (u32 i = 0; i < ft.c; ++i) {
             // The parameter's own declaration, in order, if the function has them.
             while (declared != 0 && (p->decls.data[declared].kind != DeclKind::Param || p->scopes.data[p->decls.data[declared].scope].owner != fn)) {

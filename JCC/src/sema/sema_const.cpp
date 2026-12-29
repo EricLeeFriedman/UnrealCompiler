@@ -177,6 +177,7 @@ struct Eval {
     u8 followed;  // how many constants' initializers never_constant_node has followed to here
     const u8* arg_converted;  // for a call: beside each argument that a parameter of another class is made from, its category_to_convert plus 1, else 0
     const Value* arg_places;  // for a call: a frame's entry for the place each argument has, or nothing (Value{})
+    u8 object_category;  // for a call of a function that takes its object as a parameter: the object's category plus 1, or 0 where it is not known
     u32 named_at;              // for local_object, which takes it: the token that names the object, or 0
     u32 made_at;               // for construct, which takes it: where the object is made (as call_site, for the constructor's defaults), or 0
     const Value* made_from_places;  // the same for the constructor `construct` is about to run
@@ -3049,6 +3050,15 @@ static bool fill_slots_of(Eval* e, QualType type, u32 object, u32 at, u32 list, 
 // Whether it matters which object of class `type` one is: a class with a copy or a move constructor of its own, or a destructor.
 static bool has_own_life(Sema* s, QualType type) { return copies_by_constructor(s, type) || !ends_trivially(s, type); }
 
+// Function type `ft` of `fn`, called on an object that is told apart from its arguments: with the parameters those are for, all but the
+// first of a function that takes its object as that, "int get(this const S& s, int i)".
+static Type after_object(const Parser* p, u32 fn, Type ft) {
+    if (ft.kind != TypeKind::Function || ft.c == 0 || !has_explicit_object_param(p, fn)) return ft;
+    ++ft.b;
+    --ft.c;
+    return ft;
+}
+
 // Beside an object's category: named const.
 enum : u8 { kNamedConst = 4 };
 
@@ -4835,7 +4845,7 @@ static Value* member_element(Eval* e, u32 array_node, u32 index_node, u32 depth,
     return nullptr;
 }
 
-static bool subscript_operator(Sema* s, u32 found, u32 inst, bool reading, u32* chosen, QualType* fn_type);
+static bool subscript_operator(Sema* s, u32 found, u32* inst, bool reading, u32 node, Env env, u32* chosen, QualType* fn_type);
 bool run_function(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth);
 static bool run_function_impl(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth);
 
@@ -4845,7 +4855,7 @@ static bool run_operator_at(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Valu
 // reference: where that function's return statement points, "return data[i];". Null, having
 // failed, if it is not that. `handled` is false if the base is no such object. (Out of
 // place_of, as member_element is.)
-static Value* class_element(Eval* e, u32 base_node, u32 index_node, u32 depth, bool* handled) {
+static Value* class_element(Eval* e, u32 node, u32 base_node, u32 index_node, u32 depth, bool* handled) {
     Sema* s = e->s;
     Value object = {};
     Eval probe = *e;
@@ -4869,12 +4879,13 @@ static Value* class_element(Eval* e, u32 base_node, u32 index_node, u32 depth, b
     QualType fn_type = 0;
     Why why = Why::None;
     Value index = {};
-    if (lookup_in_class(s, bc.a, bc.d, kNameOperatorSubscript, &found, &inst, &why, 0) != Found::Yes || !subscript_operator(s, found, inst, false, &chosen, &fn_type) ||
+    if (lookup_in_class(s, bc.a, bc.d, kNameOperatorSubscript, &found, &inst, &why, 0) != Found::Yes ||
+        !subscript_operator(s, found, &inst, false, node, e->env, &chosen, &fn_type) ||
         canonical_type(s, canonical_type(s, fn_type).a).kind != TypeKind::LValueRef || !eval(e, index_node, &index, depth + 1) || index.object != 0) {
         fail(e, Why::Call);
         return nullptr;
     }
-    QualType pt = s->type_lists.data[canonical_type(s, fn_type).b];
+    QualType pt = s->type_lists.data[after_object(s->p, chosen, canonical_type(s, fn_type)).b];
     if (!is_unresolved(s, pt)) {
         const Type ct = canonical_type(s, pt);
         bool ok = false;
@@ -5074,7 +5085,7 @@ static Value* find_place(Eval* e, u32 node, u32 depth) {
         }
         if (index_node != 0 && p->nodes.data[index_node].next == 0) {
             bool handled = false;
-            Value* element = class_element(e, n.first, index_node, depth, &handled);
+            Value* element = class_element(e, node, n.first, index_node, depth, &handled);
             if (handled) return element;
         }
         Value base = {};
@@ -6227,7 +6238,10 @@ static bool call_evaluated(Eval* e, u32 fn, u32 inst, const Value* operands, con
     const QualType fn_type = decl_type(s, fn, inst);
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
     if (count > 2 || ft.kind != TypeKind::Function || is_unresolved(s, ft.a) || p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return false;
-    const u32 member = p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Class && !(p->decls.data[fn].flags & kDeclFriend) ? 1u : 0u;
+    const u32 member = p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Class && !(p->decls.data[fn].flags & kDeclFriend) &&
+                               !has_explicit_object_param(p, fn)
+                           ? 1u
+                           : 0u;
     // (Default arguments would be the call's to evaluate.)
     if (count < member || ft.c != count - member || (member != 0 && !is_record_value(s, operands[0]))) return false;
     const Type returned = canonical_type(s, ft.a);
@@ -9323,7 +9337,8 @@ static bool run_operator(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Value* 
 // null: what name_argument gave for an operand (nothing for one it was not asked of).
 static bool run_operator_at(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Value* args, const u32* nodes, u32 argc, Value this_value, Value* out, u32 depth, const Value* named, const QualType* named_types) {
     Sema* s = e->s;
-    const Type ft = canonical_type(s, fn_type);
+    const bool on_object = is_record_value(s, this_value) || is_closure_value(s, this_value);
+    const Type ft = on_object ? after_object(s->p, fn, canonical_type(s, fn_type)) : canonical_type(s, fn_type);
     Value places[2] = {};
     Value given[2] = {};
     u8 converted[2] = {};
@@ -10726,10 +10741,40 @@ static bool whole_unknown_object(const Sema* s, const Value& v) {
     return ((canonical(s, type) ^ canonical(s, v.type)) & ~kQualMask) == 0;
 }
 
+// run_function of a function that takes its object as its first parameter: `object` is given to that, before the arguments.
+static bool run_with_object(Eval* e, u32 fn, u32 inst, QualType fn_type, Value* args, u32 argc, const Value& object, Value* out, u32 depth) {
+    Value all[17];     // plain-data-ok: filled below up to `argc`
+    Value places[17];  // plain-data-ok: filled below up to `argc`
+    u8 converted[17] = {};
+    if (argc > 16) return fail(e, Why::Call);
+    all[0] = object;
+    places[0] = {};
+    if (e->object_category != kPrvalue + 1) {
+        places[0].width = kWidthNamedObject;
+        places[0].bits = e->object_category != 0 ? static_cast<u32>(e->object_category - 1) : kLvalue | u32{kNamedConst};
+    }
+    for (u32 i = 0; i < argc; ++i) {
+        all[i + 1] = args[i];
+        places[i + 1] = e->arg_places != nullptr ? e->arg_places[i] : Value{};
+        converted[i + 1] = e->arg_converted != nullptr ? e->arg_converted[i] : u8{0};
+    }
+    e->arg_places = places;
+    e->arg_converted = converted;
+    e->object_category = 0;
+    const bool ran = run_function(e, fn, inst, fn_type, all, argc + 1, Value{}, out, depth);
+    e->arg_places = nullptr;
+    e->arg_converted = nullptr;
+    for (u32 i = 0; i < argc && ran; ++i) args[i] = all[i + 1];
+    return ran;
+}
+
 bool run_function(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth) {
     Sema* s = e->s;
     const bool by_name = e->by_name;
     e->by_name = false;
+    if ((is_record_value(s, this_value) || is_closure_value(s, this_value)) && has_explicit_object_param(s->p, chosen)) {
+        return run_with_object(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
+    }
     if (is_record_value(s, this_value) && canonical_type(s, this_value.type).kind == TypeKind::Record && !by_name) {
         if (is_virtual_function(s, chosen, body_inst) && !whole_unknown_object(s, this_value) && !final_overrider(e, &chosen, &body_inst, &fn_type, &this_value)) {
             return fail(e, Why::Call);
@@ -12234,6 +12279,15 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Val
     u32 argc = 0;
     // (Braces with items that write are made in their turn, objects of the class the parameter is of.)
     u32 param = ct.kind == TypeKind::Closure && list_in_turn(e, first_arg) ? p->nodes.data[ct.a].ref : 0;
+    const u32 object_param = ct.kind == TypeKind::Closure ? p->nodes.data[ct.a].ref : 0;
+    if (object_param != 0 && (p->decls.data[object_param].reserved & kParamExplicitObject) != 0) {
+        // (Its closure is its first argument, "[](this auto self, int n)".)
+        args[0] = closure;
+        typed[0].type = canonical(e->s, closure.type) & ~kQualMask;
+        typed[0].category = kLvalue;
+        argc = 1;
+        if (param != 0) param = p->decls.data[param].next;
+    }
     for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
             const u32 before = argc;
@@ -12959,6 +13013,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     bool unweighed = (empty_args | one_args) != 0;
     bool undecided = false;  // a template whose arguments could not all be told
     bool zero_to_pointer = false;  // one of them takes a number of value 0 as a pointer
+    const bool in_class = !by_address && is_record_value(s, this_value) && p->scopes.data[scope].kind == ScopeKind::Class;
+    bool takes_object = false;
     // (Called by its address: that function alone, not others of its name.)
     for (u32 x = found; x != 0 && steps < 256; x = by_address || named_by_types != 0 ? 0 : p->decls.data[x].prev_named, ++steps) {
         const Decl d = p->decls.data[x];
@@ -12967,6 +13023,11 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) continue;
         if (d.kind != DeclKind::FunctionTemplate && written.count != 0 && fn != typed_choice) continue;
         ++candidates;
+        if (d.scope == scope && in_class && has_explicit_object_param(p, fn)) {
+            // (One that takes its object as a parameter, "int get(this const S& s)": as the call was typed.)
+            takes_object = true;
+            continue;
+        }
         u32 params = 0;
         bool pack = false;
         bool defaulted = true;  // each parameter past the arguments has a default argument
@@ -13358,11 +13419,12 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     }
     temp_end(args_temp);
     undecided = undecided && candidates > 1;
+    if (takes_object) chosen = 0;
     if (chosen == 0 && !by_address && call_node != 0) {
         // (One that is not among those looked at, of a base that a using-declaration names, or found by its arguments alone: as the call was typed.)
         u32 fn = 0;
         u32 fn_inst = 0;
-        if (operator_function(s, call_node, e->env, &fn, &fn_inst, nullptr) && p->decls.data[fn].scope != scope) {
+        if (operator_function(s, call_node, e->env, &fn, &fn_inst, nullptr) && (takes_object || p->decls.data[fn].scope != scope)) {
             const u32 defined = definition_of(s, fn, fn_inst);
             chosen = defined != 0 ? defined : fn;
             body_inst = fn_inst;
@@ -13405,8 +13467,13 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     if (chosen == 0 || ambiguous || !is_constexpr_function(s, chosen)) return fail(e, Why::Call);
     // The default arguments of the parameters past those given, each in the function's own
     // instance.
+    bool past_object = !(in_class && has_explicit_object_param(p, chosen));
     for (u32 c = p->decls.data[chosen].first_child, i = 0; c != 0; c = p->decls.data[c].next) {
         if (p->decls.data[c].kind != DeclKind::Param || foreign_param(p, c)) continue;
+        if (!past_object) {
+            past_object = true;
+            continue;
+        }
         if (i++ < argc) continue;
         // (A parameter pack given nothing, "invoke(f, x)" of "invoke(F&&, T1&&, T2&&...)": empty.)
         if (p->decls.data[c].flags & kDeclPack) continue;
@@ -13415,7 +13482,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         arg_nodes[argc] = 0;
         ++argc;
     }
-    const Type ft = canonical_type(s, fn_type);
+    const Type ft = in_class ? after_object(p, chosen, canonical_type(s, fn_type)) : canonical_type(s, fn_type);
     for (u32 i = 0; i < argc; ++i) {
         if (!(list_args & (1u << i))) continue;
         QualType param = i < ft.c ? s->type_lists.data[ft.b + i] : 0;
@@ -13534,6 +13601,10 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     e->returned_place = wanted;
     e->by_name = !object_call && !by_address && ((callee.kind == NodeKind::Name && callee.extra != 0 && callee.extra != callee.tok) || (callee.kind == NodeKind::Member && tok_is(s, callee.tok - 1, Tok::ColonColon)));
     e->arg_converted = converted;
+    if (in_class && callee.kind == NodeKind::Member && has_explicit_object_param(p, chosen)) {
+        e->object_category =
+            static_cast<Tok>(callee.op) == Tok::Arrow ? u8{kLvalue + 1} : static_cast<u8>(category_to_convert(e, callee.first, this_value) + 1);
+    }
     const Eval before_call = *e;
     const bool ran = run_function(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
     // (A constant's object has no address of its own to give, "return text;" and "return &size;" of its members: with the variable's.)
@@ -13840,7 +13911,7 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
 // The operator[] a class declares, `found` among them, in instance `inst`: the only one, or of
 // a const one and one that is not, the const one to read an element and the other to write
 // one (both give the same element in a constant).
-static bool subscript_operator(Sema* s, u32 found, u32 inst, bool reading, u32* chosen, QualType* fn_type) {
+static bool own_subscript_operator(Sema* s, u32 found, u32 inst, bool reading, u32* chosen, QualType* fn_type) {
     const Parser* p = s->p;
     u32 scope = p->decls.data[found].scope;
     u32 count = 0;
@@ -13848,7 +13919,7 @@ static bool subscript_operator(Sema* s, u32 found, u32 inst, bool reading, u32* 
     for (u32 x = found, steps = 0; x != 0 && steps < 16; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope || d.name != kNameOperatorSubscript) continue;
-        if (d.kind != DeclKind::Function || d.init == 0) return false;
+        if (d.kind != DeclKind::Function || d.init == 0 || has_explicit_object_param(p, x)) return false;
         QualType type = decl_type(s, x, inst);
         const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
         if (ft.kind != TypeKind::Function || ft.c != 1 || ++count > 2) return false;
@@ -13862,6 +13933,24 @@ static bool subscript_operator(Sema* s, u32 found, u32 inst, bool reading, u32* 
         *fn_type = type;
     }
     return *chosen != 0 && is_constexpr_function(s, *chosen);
+}
+
+// The operator[] that an object's "a[i]" at `node` calls, where that is one of the class's functions found at `found` in instance *inst.
+static bool subscript_operator(Sema* s, u32 found, u32* inst, bool reading, u32 node, Env env, u32* chosen, QualType* fn_type) {
+    if (own_subscript_operator(s, found, *inst, reading, chosen, fn_type)) return true;
+    // (A template, or one of several: as the expression at `node` was typed.)
+    u32 fn = 0;
+    u32 fn_inst = 0;
+    if (node == 0 || !operator_function(s, node, env, &fn, &fn_inst, nullptr) || s->p->decls.data[fn].name != kNameOperatorSubscript) return false;
+    const u32 defined = definition_of(s, fn, fn_inst);
+    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    const QualType type = decl_type(s, fn, fn_inst);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? after_object(s->p, fn, canonical_type(s, type)) : Type{};
+    if (ft.kind != TypeKind::Function || ft.c != 1 || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return false;
+    *chosen = fn;
+    *inst = fn_inst;
+    *fn_type = type;
+    return true;
 }
 
 // ("bool Values[N][N]"): the row, a pointer to its first element. False, with nothing failed,
@@ -13937,7 +14026,7 @@ static bool read_pointed(Eval* e, const Value& v, Value* out) {
 // "o[i]" of an object held here whose class has one constexpr operator[] of one parameter
 // ("constexpr const bool* operator[](int i) const"): that function, run on it. False, with
 // nothing failed, where the object is no class.
-static bool subscript_call(Eval* e, const Node& n, Value* out, u32 depth) {
+static bool subscript_call(Eval* e, u32 node, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (e->cells == nullptr) {
@@ -13947,7 +14036,7 @@ static bool subscript_call(Eval* e, const Node& n, Value* out, u32 depth) {
         Cells own = {};
         cells_make(&own, &s->scratch, eval_cells(s));
         e->cells = &own;
-        bool ok = subscript_call(e, n, out, depth);
+        bool ok = subscript_call(e, node, n, out, depth);
         if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
         e->cells = nullptr;
         temp_end(temp);
@@ -13990,13 +14079,13 @@ static bool subscript_call(Eval* e, const Node& n, Value* out, u32 depth) {
     if (own != Found::Yes) return fail(e, Why::Call);
     u32 chosen = 0;
     QualType fn_type = 0;
-    if (!subscript_operator(s, found, inst, true, &chosen, &fn_type)) return fail(e, Why::Call);
+    if (!subscript_operator(s, found, &inst, true, node, e->env, &chosen, &fn_type)) return fail(e, Why::Call);
     Value object = made;
     Value args[1] = {};
     if (!is_record_value(s, object) && (!eval(e, n.first, &object, depth + 1) || !is_record_value(s, object))) return fail(e, Why::Call);
     if (!eval(e, index_node, &args[0], depth + 1)) return false;
     // (The index as the parameter holds it.)
-    QualType pt = s->type_lists.data[canonical_type(s, fn_type).b];
+    QualType pt = s->type_lists.data[after_object(s->p, chosen, canonical_type(s, fn_type)).b];
     if (!is_unresolved(s, pt) && args[0].object == 0) {
         const Type ct = canonical_type(s, pt);
         bool ok = false;
@@ -14280,7 +14369,7 @@ static bool class_assign(Eval* e, u32 node, const Node& n, Value* out, u32 depth
     bool defaulted = fx != nullptr && (fx->extra & kSyntaxDefaulted) != 0;
     if (chosen && !defaulted && p->decls.data[fn].init != 0) {
         QualType fn_type = decl_type(s, fn, fn_inst);
-        const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
+        const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? after_object(p, fn, canonical_type(s, fn_type)) : Type{};
         if (ft.kind != TypeKind::Function || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
         Value result = {};
         if (ft.c == 1) {
@@ -14703,7 +14792,7 @@ static bool class_increment(Eval* e, u32 node, const Node& n, Value* out, u32 de
     bool member = s->p->scopes.data[s->p->decls.data[fn].scope].kind == ScopeKind::Class && !(s->p->decls.data[fn].flags & kDeclFriend);
     // (The postfix form's int is 0.)
     Value args[2] = {object, int_value(0)};
-    if (member) return run_function(e, fn, fn_inst, fn_type, args + 1, ft.c, object, out, depth);
+    if (member) return run_function(e, fn, fn_inst, fn_type, args + 1, after_object(s->p, fn, ft).c, object, out, depth);
     return run_function(e, fn, fn_inst, fn_type, args, ft.c, Value{}, out, depth);
 }
 
@@ -15918,7 +16007,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 e->call_node = node;
                 return eval_call(e, n, out, depth);
             }
-            if (subscript_call(e, n, out, depth)) return true;
+            if (subscript_call(e, node, n, out, depth)) return true;
             if (e->why != Why::None) return false;
             if (n.first != 0) {
                 // "p[i]" of a pointer to objects of a class.

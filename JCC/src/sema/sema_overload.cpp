@@ -1012,6 +1012,16 @@ static u32 object_flags(Sema* s, u32 fn, const Type& ft) {
     const QualType self = canonical(s, s->type_lists.data[ft.b]);
     const Type sc = type_of(s, self);
     if (sc.kind != TypeKind::LValueRef && sc.kind != TypeKind::RValueRef) return kTypeConst;
+    if (s->p->decls.data[fn].flags & kDeclTemplated) {
+        // (One the template deduces: "this S&& s" is any object, "this S& s" a named one, const or not.)
+        const QualType written = decl_type_written(s, fn);
+        const Type wt = written != 0 ? canonical_type(s, written) : Type{};
+        const Type rt = wt.kind == TypeKind::Function && wt.c != 0 ? canonical_type(s, s->type_lists.data[wt.b]) : Type{};
+        if ((rt.kind == TypeKind::LValueRef || rt.kind == TypeKind::RValueRef) && canonical_type(s, rt.a).kind == TypeKind::Param) {
+            if (rt.kind == TypeKind::LValueRef) return kTypeRefLValue | kTypeConst;
+            return qt_quals(canonical(s, rt.a)) == 0 ? kTypeConst : kTypeRefRValue | kTypeConst;
+        }
+    }
     const u32 quals = qt_quals(canonical(s, sc.a));
     u32 flags = kTypeRefRValue;
     if (sc.kind == TypeKind::LValueRef) flags = kTypeRefLValue;
@@ -8754,7 +8764,7 @@ static int add_conversions(Set* set, const Expr& arg, QualType self, bool copy_i
         made.implicit = kImplicitConversion;
         made.loses_ties = value_only;
         made.decl = f.fn;
-        made.inst = f.inst;
+        made.inst = conversion_for_object(s, f.fn, f.inst, type_reference(s, arg.type, !lvalue));
         made.is_template = f.is_template;
         const Type gives = canonical_type(s, f.gives);
         const QualType whole = canonical(s, gives.kind == TypeKind::LValueRef || gives.kind == TypeKind::RValueRef ? gives.a : f.gives) & ~kQualMask;
@@ -9745,6 +9755,7 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
     const bool truth = only == kConvertTruth;
     if (truth) only = kConvertAny;
     const Parser* p = s->p;
+    const QualType whole = object;
     TypeKind category = canonical_type(s, object).kind;
     bool rvalue = category == TypeKind::RValueRef;
     bool lvalue = category == TypeKind::LValueRef;
@@ -9847,7 +9858,8 @@ static int scalar_conversion(Sema* s, QualType object, bool explicit_too, u8 onl
                 // "template <class = void> operator bool() const": that type is what it converts
                 // to, as a function that is no template does.)
                 u32 made = 0;
-                if (pattern != 0 && !is_unresolved(s, pattern) && written.kind != TypeKind::Param && deduce_conversion(s, x, env, pattern, &made) == 1) {
+                if (pattern != 0 && !is_unresolved(s, pattern) && written.kind != TypeKind::Param &&
+                    deduce_conversion(s, x, env, pattern, &made, whole) == 1) {
                     fn_decl = d.target;
                     fn_env = made;
                 } else {
@@ -10079,8 +10091,7 @@ static bool gather_conversions(Sema* s, const Type& fc, QualType to, bool direct
                     continue;
                 }
                 const int made = deduce_conversion(s, x, env, to, &one.inst);
-                // ("operator bool(this auto&& self)": its object is not deduced here.)
-                if (made < 0 || (made == 0 && has_explicit_object_param(p, one.fn))) {
+                if (made < 0) {
                     known = false;
                     break;
                 }
@@ -10303,6 +10314,7 @@ static int value_conversion_after(Sema* s, QualType from, QualType to, bool dire
     if (answer == 1) {
         *fn_out = list[best].fn;
         *inst_out = reference ? deduced_for_reference(s, list[best].fn, list[best].inst, type_reference(s, bound, !lvalue_wanted)) : list[best].inst;
+        if (rvalue || lvalue) *inst_out = conversion_for_object(s, *fn_out, *inst_out, type_reference(s, from, rvalue));
         *holder_out = type_record(s, tag_key(s, list[best].cls.decl), list[best].cls.inst);
         if (second_out != nullptr) *second_out = after;
     }
@@ -10655,6 +10667,7 @@ u32 class_pointer_function(Sema* s, QualType cls, u32* inst) {
 // scalar_conversion.)
 static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too, bool* ambiguous_out) {
     const Parser* p = s->p;
+    const QualType whole = from;
     TypeKind category = canonical_type(s, from).kind;
     bool rvalue = category == TypeKind::RValueRef;
     bool lvalue = category == TypeKind::LValueRef;
@@ -10692,19 +10705,20 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
             // operator O() const = delete".)
             const DeclSyntax* template_syntax = syntax_or_null(s, d.target);
             if (template_syntax != nullptr && (template_syntax->extra & kSyntaxDeleted)) {
-                if (deleted_template == 0 && deduce_conversion(s, x, env, to, &made) == 1 && (explicit_too || !never_implicit(s, d.target, made))) {
+                if (deleted_template == 0 && deduce_conversion(s, x, env, to, &made, whole) == 1 &&
+                    (explicit_too || !never_implicit(s, d.target, made))) {
                     deleted_template = d.target;
                     deleted_template_inst = made;
                 }
                 continue;
             }
-            if (chosen == 0 && deduce_conversion(s, x, env, to, &made) == 1 && (explicit_too || !never_implicit(s, d.target, made))) {
+            if (chosen == 0 && deduce_conversion(s, x, env, to, &made, whole) == 1 && (explicit_too || !never_implicit(s, d.target, made))) {
                 // (For an rvalue, not "operator T() &" and for an lvalue, not "operator T() &&",
                 // as the functions that are not templates are chosen: the instance's own type
                 // holds the qualifier.)
                 QualType made_type = decl_type(s, d.target, made);
                 const Type made_function = made_type != 0 && !is_unresolved(s, made_type) ? canonical_type(s, made_type) : Type{};
-                const u32 made_flags = made_function.flags;
+                const u32 made_flags = made_function.kind == TypeKind::Function ? object_flags(s, d.target, made_function) : 0;
                 if (rvalue && (made_flags & kTypeRefLValue) && (!(made_flags & kTypeConst) || (made_flags & kTypeVolatile))) continue;
                 if (lvalue && (made_flags & kTypeRefRValue)) continue;
                 if (is_const && made_function.kind == TypeKind::Function && !(made_flags & kTypeConst) && !has_explicit_object_param(p, d.target)) continue;
@@ -10996,7 +11010,7 @@ static Giver giver_of_mutable(Sema* s, const Expr& value, QualType to, bool expl
     if (best != kMostConversions) {
         chosen->cls = fit[best].cls;
         chosen->decl = fit[best].fn;
-        chosen->inst = fit[best].inst;
+        chosen->inst = conversion_for_object(s, fit[best].fn, fit[best].inst, type_reference(s, value.type, value.category != kLvalue));
         chosen->target = canonical(s, fit[best].gives);
         *derived = ups[best] != 0;
     }

@@ -7354,6 +7354,17 @@ static bool written_value_refused(Sema* s, u32 param, QualType type, const TArg&
            decl_value(s, static_cast<u32>(in.value), static_cast<u32>(in.value >> 32), &number, &unknown) && number.object == 0 && value_does_not_fit(s, type, arg_of_value(s, number));
 }
 
+// The type of `fn`, the function of template `tmpl`, a member of instance `parent` where that is not 0, with the template's own parameters still in it
+// and the instance's arguments in place.
+static QualType type_to_deduce(Sema* s, u32 tmpl, u32 fn, u32 parent) {
+    if (parent == 0) return decl_type_written(s, fn);
+    const u64 key = (u64{tmpl} << 32) | parent;
+    const u32* known = s->deduction_insts.find(key);
+    const u32 open = known != nullptr ? *known : temp_inst(s, tmpl, parent, nullptr, 0);
+    if (known == nullptr) s->deduction_insts.put(key, open);
+    return decl_type(s, fn, open);
+}
+
 static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out);
 
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst) {
@@ -7525,18 +7536,7 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
             if (fits != 1) return fits;
         }
     }
-    // The function's type with the template's own parameters still in it. For a member of a
-    // class template's instance, the instance's arguments are in place.
-    QualType type = 0;
-    if (parent == 0) {
-        type = decl_type_written(s, fn);
-    } else {
-        u64 key = (u64{tmpl} << 32) | parent;
-        const u32* known = s->deduction_insts.find(key);
-        u32 open = known != nullptr ? *known : temp_inst(s, tmpl, parent, nullptr, 0);
-        if (known == nullptr) s->deduction_insts.put(key, open);
-        type = decl_type(s, fn, open);
-    }
+    const QualType type = type_to_deduce(s, tmpl, fn, parent);
     const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
     if (ft.kind != TypeKind::Function) return -1;
     bool from_target = address && args != nullptr && args[0].type != 0 && !is_unresolved(s, args[0].type);
@@ -8353,7 +8353,7 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
     return 1;
 }
 
-int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out) {
+int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out, QualType object) {
     const Parser* p = s->p;
     u32 fn = p->decls.data[tmpl].target;
     if (p->decls.data[tmpl].kind != DeclKind::FunctionTemplate || fn == 0) return -1;
@@ -8411,6 +8411,20 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
         const int slot = named.kind == TypeKind::Param ? slot_of(&d, named.a) : -1;
         if (slot >= 0 && d.slots[slot].kind == ArgKind::Type) d.slots[slot].type = canonical(s, d.slots[slot].type) | (qt_quals(canonical(s, to)) & ~qt_quals(referred));
     }
+    if (has_explicit_object_param(p, fn)) {
+        // ("template <class S> operator int(this S&& s)": S by the object, the class's own named one where it is not told.)
+        const QualType declared = type_to_deduce(s, tmpl, fn, parent);
+        const Type ft = declared != 0 ? canonical_type(s, declared) : Type{};
+        if (ft.kind != TypeKind::Function || ft.c == 0) return -1;
+        const QualType self = s->type_lists.data[ft.b];
+        if (object == 0) object = type_record(s, tag_key(s, p->scopes.data[p->decls.data[tmpl].scope].owner), parent);
+        const Type oc = canonical_type(s, object);
+        const bool refers_to_it = oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef;
+        Expr given = {};
+        given.type = refers_to_it ? oc.a : object;
+        given.category = oc.kind == TypeKind::RValueRef ? kXvalue : kLvalue;
+        if (is_unresolved(s, self) && !deduce_from_argument(&d, self, given)) return 0;
+    }
     // (A parameter only a non-deduced context names, "TArray<typename T::Type>&": its default.)
     if (int filled = deduce_defaults(s, &d, tmpl, parent); filled != 1) return filled;
     u32 inst = shared_temp_inst(s, tmpl, parent, d.slots, d.count);
@@ -8441,6 +8455,18 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
     }
     *inst_out = inst;
     return 1;
+}
+
+// The instance of conversion function `fn`, `inst` as it is chosen for any object of its class, that `object` (its type, or a reference to
+// it that tells its category) is given to: another where the function is a template that deduces its object, "operator int(this S&& s)".
+u32 conversion_for_object(Sema* s, u32 fn, u32 inst, QualType object) {
+    const Parser* p = s->p;
+    if (inst == 0 || !(p->decls.data[fn].flags & kDeclTemplated) || !has_explicit_object_param(p, fn)) return inst;
+    const Inst& in = s->insts.data[inst];
+    if (p->decls.data[in.tmpl].kind != DeclKind::FunctionTemplate || p->decls.data[in.tmpl].target != fn) return inst;
+    const QualType gives = conversion_target(s, fn, inst);
+    u32 made = 0;
+    return gives != 0 && deduce_conversion(s, in.tmpl, in.parent, gives, &made, object) == 1 ? made : inst;
 }
 
 // ---- the tables -----------------------------------------------------------------------------

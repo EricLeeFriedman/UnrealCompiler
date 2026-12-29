@@ -79,7 +79,7 @@ L0:
   store ptr %a0, ptr %v73, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v73, align 8
-  call void @"??$F@U?$base@HUless@@@@D@?$base@HUless@@@@CA?A_PAEAU0@AEBD@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t0, ptr %t1)
+  call void @"??$F@U?$base@HUless@@@@D@?$base@HUless@@@@CA?A_P_VAEAU0@AEBD@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t0, ptr %t1)
   ret void
 }
 
@@ -93,7 +93,7 @@ L0:
   store ptr %a0, ptr %v68, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v68, align 8
-  call void @"??$F@U?$base@HUless@@@@H@?$base@HUless@@@@CA?A_PAEAU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t0, ptr %t1)
+  call void @"??$F@U?$base@HUless@@@@H@?$base@HUless@@@@CA?A_P_VAEAU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t0, ptr %t1)
   ret void
 }
 
@@ -107,7 +107,7 @@ L0:
   store ptr %a0, ptr %v70, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v70, align 8
-  call void @"??$F@$$CBU?$base@HUless@@@@H@?$base@HUless@@@@CA?A_PAEBU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t0, ptr %t1)
+  call void @"??$F@$$CBU?$base@HUless@@@@H@?$base@HUless@@@@CA?A_P_VAEBU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t0, ptr %t1)
   ret void
 }
 
@@ -121,13 +121,13 @@ L0:
   store ptr %a0, ptr %v73, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v73, align 8
-  call void @"??$F@U?$base@HUless@@@@J@?$base@HUless@@@@CA?A_PAEAU0@AEBJ@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t0, ptr %t1)
+  call void @"??$F@U?$base@HUless@@@@J@?$base@HUless@@@@CA?A_P_VAEAU0@AEBJ@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t0, ptr %t1)
   ret void
 }
 
 $"??$find@J@?$base@HUless@@@@QEAA?AUIt@prov@@AEBJ@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$F@U?$base@HUless@@@@D@?$base@HUless@@@@CA?A_PAEAU0@AEBD@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$F@U?$base@HUless@@@@D@?$base@HUless@@@@CA?A_P_VAEAU0@AEBD@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v82 = alloca ptr, align 8
@@ -142,7 +142,7 @@ L0:
 L1:
   %t4 = load ptr, ptr %v82, align 8
   store i32 3, ptr %m0, align 4
-  call void @"??$from@U?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@prov@@AEAU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t4, ptr %m0)
+  call void @"??$from@U?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@prov@@_VAEAU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t4, ptr %m0)
   ret void
 L2:
   %t5 = load ptr, ptr %v82, align 8
@@ -152,9 +152,9 @@ L3:
   unreachable
 }
 
-$"??$F@U?$base@HUless@@@@D@?$base@HUless@@@@CA?A_PAEAU0@AEBD@Z" = comdat any
+$"??$F@U?$base@HUless@@@@D@?$base@HUless@@@@CA?A_P_VAEAU0@AEBD@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$F@U?$base@HUless@@@@H@?$base@HUless@@@@CA?A_PAEAU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$F@U?$base@HUless@@@@H@?$base@HUless@@@@CA?A_P_VAEAU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v82 = alloca ptr, align 8
@@ -168,7 +168,7 @@ L0:
 L1:
   %t3 = load ptr, ptr %v82, align 8
   store i32 3, ptr %m0, align 4
-  call void @"??$from@U?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@prov@@AEAU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t3, ptr %m0)
+  call void @"??$from@U?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@prov@@_VAEAU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t3, ptr %m0)
   ret void
 L2:
   %t4 = load ptr, ptr %v82, align 8
@@ -178,9 +178,9 @@ L3:
   unreachable
 }
 
-$"??$F@U?$base@HUless@@@@H@?$base@HUless@@@@CA?A_PAEAU0@AEBH@Z" = comdat any
+$"??$F@U?$base@HUless@@@@H@?$base@HUless@@@@CA?A_P_VAEAU0@AEBH@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$F@$$CBU?$base@HUless@@@@H@?$base@HUless@@@@CA?A_PAEBU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$F@$$CBU?$base@HUless@@@@H@?$base@HUless@@@@CA?A_P_VAEBU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v82 = alloca ptr, align 8
@@ -194,7 +194,7 @@ L0:
 L1:
   %t3 = load ptr, ptr %v82, align 8
   store i32 3, ptr %m0, align 4
-  call void @"??$from@$$CBU?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@cprov@@AEBU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t3, ptr %m0)
+  call void @"??$from@$$CBU?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@cprov@@_VAEBU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t3, ptr %m0)
   ret void
 L2:
   %t4 = load ptr, ptr %v82, align 8
@@ -204,9 +204,9 @@ L3:
   unreachable
 }
 
-$"??$F@$$CBU?$base@HUless@@@@H@?$base@HUless@@@@CA?A_PAEBU0@AEBH@Z" = comdat any
+$"??$F@$$CBU?$base@HUless@@@@H@?$base@HUless@@@@CA?A_P_VAEBU0@AEBH@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$F@U?$base@HUless@@@@J@?$base@HUless@@@@CA?A_PAEAU0@AEBJ@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$F@U?$base@HUless@@@@J@?$base@HUless@@@@CA?A_P_VAEAU0@AEBJ@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v82 = alloca ptr, align 8
@@ -220,7 +220,7 @@ L0:
 L1:
   %t3 = load ptr, ptr %v82, align 8
   store i32 3, ptr %m0, align 4
-  call void @"??$from@U?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@prov@@AEAU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t3, ptr %m0)
+  call void @"??$from@U?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@prov@@_VAEAU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t3, ptr %m0)
   ret void
 L2:
   %t4 = load ptr, ptr %v82, align 8
@@ -230,9 +230,9 @@ L3:
   unreachable
 }
 
-$"??$F@U?$base@HUless@@@@J@?$base@HUless@@@@CA?A_PAEAU0@AEBJ@Z" = comdat any
+$"??$F@U?$base@HUless@@@@J@?$base@HUless@@@@CA?A_P_VAEAU0@AEBJ@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$from@U?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@prov@@AEAU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$from@U?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@prov@@_VAEAU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v87 = alloca ptr, align 8
@@ -251,7 +251,7 @@ L0:
   ret void
 }
 
-$"??$from@U?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@prov@@AEAU0@AEBH@Z" = comdat any
+$"??$from@U?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@prov@@_VAEAU0@AEBH@Z" = comdat any
 
 define linkonce_odr dso_local void @"?end@?$base@HUless@@@@QEAA?AUIt@prov@@XZ"(ptr %this, ptr sret([4 x i8]) align 4 %ret) comdat {
 L0:
@@ -263,7 +263,7 @@ L0:
 
 $"?end@?$base@HUless@@@@QEAA?AUIt@prov@@XZ" = comdat any
 
-define linkonce_odr dso_local void @"??$from@$$CBU?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@cprov@@AEBU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$from@$$CBU?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@cprov@@_VAEBU0@AEBH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v87 = alloca ptr, align 8
@@ -282,7 +282,7 @@ L0:
   ret void
 }
 
-$"??$from@$$CBU?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@cprov@@AEBU0@AEBH@Z" = comdat any
+$"??$from@$$CBU?$base@HUless@@@@@?$base@HUless@@@@CA?AUIt@cprov@@_VAEBU0@AEBH@Z" = comdat any
 
 define linkonce_odr dso_local void @"?end@?$base@HUless@@@@QEBA?AUIt@cprov@@XZ"(ptr %this, ptr sret([4 x i8]) align 4 %ret) comdat {
 L0:

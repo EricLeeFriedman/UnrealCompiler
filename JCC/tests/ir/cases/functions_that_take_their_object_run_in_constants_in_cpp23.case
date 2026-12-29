@@ -1,0 +1,129 @@
+// Functions with an explicit object parameter called in constant expressions: members, operators, conversions, templates, those of a base
+// and lambdas, which are given the object before the arguments.
+template <long long N>
+struct Constant {
+    static constexpr long long value = N;
+};
+
+struct Number {
+    int v;
+    constexpr int get(this Number n) { return n.v; }
+    constexpr int plus(this const Number& n, int a, int b = 2) { return n.v + a * b; }
+    constexpr Number& set(this Number& n, int a) {
+        n.v = a;
+        return n;
+    }
+    constexpr int spend(this Number n) {
+        n.v *= 3;
+        return n.v++;
+    }
+    constexpr void count(this Number& n, int& to) { to += ++n.v; }
+    constexpr operator int(this Number n) { return n.v; }
+    constexpr int operator()(this const Number& n, int k) { return n.v * k; }
+    constexpr int operator[](this Number n, int k) { return n.v - k; }
+    constexpr Number operator+(this Number a, Number b) { return Number{a.v + b.v}; }
+    constexpr Number& operator+=(this Number& n, int k) {
+        n.v += k;
+        return n;
+    }
+    constexpr Number operator++(this Number& n, int) {
+        Number old = n;
+        n.v++;
+        return old;
+    }
+};
+
+struct Row {
+    int a[4]{1, 2, 3, 4};
+    template <class S>
+    constexpr auto&& operator[](this S&& s, int i) { return s.a[i]; }
+    template <int K, class S>
+    constexpr auto& at(this S& s) { return s.a[K]; }
+};
+
+template <class D>
+struct Base {
+    template <class S>
+    constexpr int twice(this const S& s) { return s.id() * 2; }
+};
+struct First : Base<First> {
+    constexpr int id() const { return 5; }
+};
+struct Second : First {
+    constexpr int id() const { return 9; }
+};
+
+struct Moved {
+    int v;
+    int* log;
+    constexpr Moved(int a, int* l) : v(a), log(l) {}
+    constexpr Moved(const Moved& o) : v(o.v + 100), log(o.log) { ++*log; }
+    constexpr Moved(Moved&& o) : v(o.v + 1000), log(o.log) { o.v = 0; }
+    constexpr int value(this Moved m, int k = 2) { return m.v += k; }
+};
+
+constexpr long long numbers() {
+    Number n{3};
+    n.set(4).set(5).v += 2;
+    n += 1;
+    Number old = n++;
+    int total = 0;
+    n.count(total);
+    Number* p = &n;
+    p->count(total);
+    long long r = n.get();
+    r = r * 20 + old.spend();
+    r = r * 20 + old.v;
+    r = r * 100 + total;
+    r = r * 20 + n.plus(1);
+    r = r * 20 + p->plus(1, 1);
+    r = r * 100 + n(3);
+    r = r * 20 + n[4];
+    return r * 20 + (n + old).v;
+}
+
+constexpr int rows() {
+    Row r;
+    r[1] = 7;
+    r.at<2>() += 3;
+    const Row c = r;
+    int total = 0;
+    for (int i = 0; i < 4; i++) total = total * 10 + c[i];
+    return total;
+}
+
+constexpr long long moves() {
+    int log = 0;
+    Moved m(1, &log);
+    long long r = m.value();
+    r = r * 10000 + m.value(3);
+    r = r * 10000 + static_cast<Moved&&>(m).value();
+    r = r * 10 + m.v;
+    r = r * 100 + Moved(5, &log).value(7);
+    return r * 10 + log;
+}
+
+constexpr int lambdas() {
+    int k = 3;
+    auto steps = [&k](this const auto& self, int n) -> int {
+        k++;
+        return n <= 0 ? k : self(n - 1) + n;
+    };
+    auto times = [k](this auto self, int a, int b = 4) { return a * b + k; };
+    return steps(4) * 100 + times(2);
+}
+
+int run() {
+    constexpr auto fib = [](this auto self, int n) -> int { return n < 2 ? n : self(n - 1) + self(n - 2); };
+    constexpr Number four{4};
+    constexpr First first;
+    constexpr Second second;
+    static_assert(four == 4 && Number{5}.get() == 5 && Constant<four>::value == 4);
+    static_assert(numbers() == Constant<numbers()>::value);
+    long long r = Constant<numbers()>::value % 1000003 + numbers() % 1009;
+    r = r * 3 + Constant<rows()>::value + rows();
+    r = r * 3 + Constant<moves()>::value % 1000003 + moves() % 1009;
+    r = r * 3 + Constant<lambdas()>::value + lambdas() + Constant<fib(10)>::value;
+    r = r * 3 + Constant<first.twice() * 100 + second.twice()>::value;
+    return static_cast<int>(r % 100000007);
+}

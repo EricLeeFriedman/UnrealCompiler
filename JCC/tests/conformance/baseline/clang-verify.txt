@@ -972,6 +972,7 @@ SemaTemplate/instantiate-partial-spec.cpp
 SemaTemplate/instantiate-requires-clause.cpp
 SemaTemplate/instantiate-static-local.cpp
 SemaTemplate/instantiate-template-argument.cpp
+SemaTemplate/instantiate-typedef.cpp
 SemaTemplate/instantiation-default-3.cpp
 SemaTemplate/instantiation-depth-default.cpp
 SemaTemplate/issue150.cpp

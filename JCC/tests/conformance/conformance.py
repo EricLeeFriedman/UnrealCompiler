@@ -116,6 +116,8 @@ VERIFY_DIRS = ("Lexer", "Preprocessor", "Parser", "Sema", "SemaCXX", "SemaTempla
 # Flags llvm-test-suite compiles the torture tests with: they are old C.
 TORTURE_FLAGS = ["-w", "-Wno-implicit-int", "-Wno-int-conversion", "-Wno-implicit-function-declaration",
                  "-Wno-error=incompatible-pointer-types", "-Wno-return-type"]
+# The ones of them our frontend takes: its errors that are warnings turned into errors.
+TORTURE_OFF = [f for f in TORTURE_FLAGS if f.startswith("-Wno-")]
 
 
 def host_clang_major(clang="clang"):
@@ -427,7 +429,7 @@ def run_single_source_test(args, path):
         write_job(folder, path, "c", defines, includes=single_source_includes(args, path))
         with open(os.path.join(folder, "t.job"), "a") as f:  # (the intrinsics' headers, after the sysroot's)
             f.write(f"S {os.path.join(args.cache, 'llvm-project', 'clang', 'lib', 'Headers')}\n")
-        rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
+        rc, out = run_frontend(args.jcc_frontend, folder, ir=True, warn_flags=TORTURE_OFF)
         if rc is None:
             return "crash", out[-800:]
         errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -631,7 +633,7 @@ def run_multi_source_test(args, folder_path):
             os.mkdir(folder)
             shutil.copy(os.path.join(work, "defs.h"), folder)
             write_job(folder, path, "c", predefines_extra="\n" + defines, includes=[folder_path, *includes])
-            rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
+            rc, out = run_frontend(args.jcc_frontend, folder, ir=True, warn_flags=TORTURE_OFF)
             if rc is None:
                 return "crash", f"{name}: {out[-600:]}"
             errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -719,7 +721,7 @@ def run_torture_files_test(args, sources):
             folder = os.path.join(work, f"f{number}")
             os.mkdir(folder)
             write_job(folder, path, "c")
-            rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
+            rc, out = run_frontend(args.jcc_frontend, folder, ir=True, warn_flags=TORTURE_OFF)
             if rc is None:
                 return "crash", out[-800:]
             errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -760,7 +762,7 @@ def run_torture_test(args, path):
                     return "not-counted", "needs Windows to run: it reads variable arguments, which are laid out differently here"
             return "not-counted", f"clang's program: {status} {detail}"
         write_job(folder, path, "c")
-        rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
+        rc, out = run_frontend(args.jcc_frontend, folder, ir=True, warn_flags=TORTURE_OFF)
         if rc is None:
             return "crash", out[-800:]
         errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
@@ -1904,7 +1906,7 @@ def backend_module(args, folder, path, flags):
             return "not-counted", "clang: " + out[-800:]
         return None, os.path.join(folder, "clang.ll")
     write_job(folder, path, "c++" if cxx else "c", includes=[os.path.dirname(path)], library=cxx, predefines_extra=std_defines("-std=c++14", True) if cxx else "")
-    rc, out = run_frontend(args.jcc_frontend, folder, ir=True)
+    rc, out = run_frontend(args.jcc_frontend, folder, ir=True, warn_flags=() if cxx else TORTURE_OFF)
     errors = [line.strip() for line in out.splitlines() if line.strip().startswith("error ")]
     counts = re.search(r"functions (\d+) generated (\d+)", out)
     if rc is None or errors or (counts and counts.group(1) != counts.group(2)):

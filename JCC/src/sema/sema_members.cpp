@@ -134,11 +134,13 @@ bool specifiers_fit(Sema* s, u32 decl, const Specifiers& spec) {
     const Decl& d = p->decls.data[decl];
     const u32 w = spec.words;
     if (!type_words_fit(spec)) return false;
+    if ((w & kSpecConsteval) && (w & kSpecConstexpr)) return false;
     const bool in_class = d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class;
     const bool written_in_class = in_class && d.parent != 0 && p->decls.data[d.parent].kind != DeclKind::Namespace;
     if (d.kind == DeclKind::Function) {
         if (w & (kSpecMutable | kSpecThreadLocal | kSpecRegister | kSpecTypedef)) return false;
         if (p->lang_c) return true;
+        if (has_specifier(s, decl, Kw::constinit_)) return false;  // (only a variable is initialized)
         if ((w & kSpecVirtual) && (!written_in_class || (w & (kSpecStatic | kSpecFriend)))) return false;
         if ((w & kSpecExplicit) && d.name != kNameDeductionGuide && (!written_in_class || (w & kSpecFriend) || (d.name != kNameConstructor && d.name != kNameConversion))) return false;
         return !((w & kSpecStatic) && (w & (kSpecExtern | kSpecFriend)));
@@ -153,6 +155,7 @@ bool specifiers_fit(Sema* s, u32 decl, const Specifiers& spec) {
     if (written_in_class && (w & kSpecThreadLocal) && !(w & kSpecStatic) && !p->lang_c) return false;
     if (!in_class) return !(w & kSpecMutable);
     if (d.kind != DeclKind::Field || p->lang_c) return true;
+    if (has_specifier(s, decl, Kw::constinit_)) return false;
     if (w & (kSpecExtern | kSpecRegister | kSpecThreadLocal | kSpecConstexpr | kSpecAuto)) return false;
     if (!(w & kSpecMutable)) return true;
     // (A mutable member is not const. A reference may be one, as MSVC and clang for Windows have it.)
@@ -413,6 +416,7 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
         const bool hides = overridden.count != 0 && !unknown;
         temp_end(temp);
         if (hides) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticOverride);
+        else if (x.extra & (kSyntaxOverride | kSyntaxFinal)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
         return;
     }
     if (overridden.count == 0 && !unknown && ((x.extra & kSyntaxOverride) || (asks != 0 && !(x.extra & kSyntaxVirtual)))) code = DiagCode::NotVirtual;
@@ -525,6 +529,8 @@ void check_member_again(Sema* s, u32 decl) {
             const Decl& other = p->decls.data[x];
             if (other.scope != scope || other.parent != owner || (other.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda))) continue;
             const bool both_functions = d.kind == DeclKind::Function && other.kind == DeclKind::Function;
+            // ("operator auto" and "operator int" that both give an int are two functions: what is deduced is no part of the name.)
+            if (both_functions && d.name == kNameConversion && (kw_at(s, d.tok + 1) == Kw::auto_ || kw_at(s, d.tok + 1) == Kw::decltype_ || kw_at(s, other.tok + 1) == Kw::auto_ || kw_at(s, other.tok + 1) == Kw::decltype_)) continue;
             const bool clash = both_functions ? functions_clash(s, decl, x)
                                               : (is_data_or_type(d.kind) && (is_data_or_type(other.kind) || other.kind == DeclKind::Function || other.kind == DeclKind::FunctionTemplate)) ||
                                                     (d.kind == DeclKind::Function && is_data_or_type(other.kind));

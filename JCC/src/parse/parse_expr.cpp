@@ -955,6 +955,7 @@ bool parse_new(Parser* p) {
             // Placement arguments.
             u32 placement = node_new(p, NodeKind::NewPlacement, p->pos);
             bump(p);
+            if (at(p, Tok::RParen) && p->tentative == 0) fail(p, "expected a type or placement arguments in the parentheses after 'new'");  // (and read on)
             ok = parse_expression_list(p, Tok::RParen);
             if (ok) {
                 node_add(p, placement, p->node);
@@ -1598,8 +1599,13 @@ bool parse_primary(Parser* p) {
             const u32 control_first = p->pos;
             bool ok = of_type ? parse_type_id(p, DeclCtx::TypeOnly) : parse_assignment_expression(p);
             if (ok) node_add(p, made, of_type ? node_type(p, control_first) : p->node);
+            // ("_Generic(x)": there is something to choose among.)
+            if (ok && p->tentative == 0 && !at(p, Tok::Comma)) fail(p, "expected ',' and an association after _Generic's controlling expression");  // (and read on)
+            bool has_default = false;
             while (ok && eat(p, Tok::Comma)) {
                 if (kw(p) == Kw::default_) {
+                    if (has_default && p->tentative == 0) fail(p, "_Generic has one default association");  // (and read on)
+                    has_default = true;
                     node_add(p, made, node_new(p, NodeKind::None, p->pos));
                     bump(p);
                 } else {
@@ -1618,6 +1624,8 @@ bool parse_primary(Parser* p) {
         default: break;
     }
     if (is_builtin_type_keyword(kw_of(t))) {
+        // ("int x = int;": C has no "int(1)".)
+        if (p->lang_c && p->tentative == 0) fail(p, "expected an expression");  // (and read on)
         bool bit_precise = false;
         for (u32 q = p->pos; q < p->toks.count && is_builtin_type_keyword(kw_of(p->toks.data[q])); ++q) bit_precise = bit_precise || kw_of(p->toks.data[q]) == Kw::bitint;
         if (bit_precise) {

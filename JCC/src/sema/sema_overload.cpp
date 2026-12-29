@@ -7625,7 +7625,7 @@ u32 namespace_overload_heads(Sema* s, u32 scope, u32 name, u32* heads, u32 cap) 
     }
 }
 
-OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
+static OverloadResult resolve_operator_functions(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
     const u32 operator_at = s->operator_tok;
     const bool adl_all = s->operator_adl_all;
     s->operator_tok = 0;
@@ -7643,6 +7643,23 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     // (Where no operator function is chosen there, clang-cl looks again in the instance.)
     if (in_whole || !adl_all || settled.kind != Overload::None) return settled;
     return operator_result(s, function, name, operands, count, with_reversed, operator_at, operator_at, true);
+}
+
+OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
+    const OverloadResult r = resolve_operator_functions(s, function, name, operands, count, with_reversed);
+    // Two values of one enumeration compared: the built-in operator, which is no template, is better than a function template
+    // that takes them as they are ([over.match.best], [over.built]). So "a == b" of an enumeration beside a "template <class T>
+    // bool operator==(const T&, const T&)" of its namespace is the built-in one.
+    if (r.kind != Overload::Chosen || count != 2 || r.worst != 1 || r.decl == 0 || name < kNameOperatorTok ||
+        s->p->decls.data[s->p->decls.data[r.decl].parent].kind != DeclKind::FunctionTemplate) {
+        return r;
+    }
+    const Tok op = static_cast<Tok>(name - kNameOperatorTok);
+    if (op != Tok::EqualEqual && op != Tok::ExclaimEqual && op != Tok::Less && op != Tok::Greater && op != Tok::LessEqual && op != Tok::GreaterEqual && op != Tok::Spaceship) return r;
+    if (canonical_type(s, operands[0].type).kind != TypeKind::Enum || (canonical(s, operands[0].type) & ~kQualMask) != (canonical(s, operands[1].type) & ~kQualMask)) return r;
+    OverloadResult none = {};
+    none.kind = Overload::None;
+    return none;
 }
 
 static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr* args, u32 argc, u32 base_depth, const QualType* hidden,

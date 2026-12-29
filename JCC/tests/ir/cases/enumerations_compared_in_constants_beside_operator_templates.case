@@ -1,0 +1,23 @@
+// Two values of one enumeration compared, in constants too: the built-in operator comes before a template's function that takes them as they are,
+// but not before a friend function of a class template, which is no template itself.
+template <class U> struct S { enum E { a, b }; friend constexpr bool operator==(E, E) { return false; } friend constexpr bool operator<(E, E) { return true; }
+  enum class C { a }; friend constexpr bool operator!=(C, C) { return true; } };
+using E = S<int>::E; using C = S<int>::C;
+constexpr bool k1 = E::a == E::a, k2 = E::a < E::a, k3 = C::a != C::a;
+namespace n { enum class G { a, b }; enum class H { a };
+template <class T> constexpr bool operator==(T, G) { return false; }
+template <class T, class U> constexpr bool operator<(T&&, U&&) { return true; }
+template <class T> constexpr int operator<=>(T, T) { return 5; }
+template <class T> constexpr bool operator!=(H, T) { return true; }
+struct M { constexpr operator G() const { return G::a; } }; }
+using n::G; using n::H;
+constexpr bool k4 = G::a == G::a, k5 = G::a < G::a, k6 = n::M() == G::a, k7 = H::a == G::a, k8 = G::a > G::a, k9 = n::M() < G::a, k10 = G::a <= G::b;
+int run() {
+    E e = E::a, f = E::a;
+    C c = C::a;
+    G g = G::a;
+    n::M m;
+    int r = k1 + k2 * 2 + k3 * 4 + k4 * 8 + k5 * 16 + k6 * 32 + k7 * 64 + k8 * 128 + k9 * 256 + k10 * 512;
+    int q = (e == f) + (e < f) * 2 + (c != c) * 4 + (g == g) * 8 + (g < g) * 16 + (m == g) * 32 + (H::a == g) * 64 + (g > g) * 128 + (m < g) * 256 + (g <= G::b) * 512;
+    return r * 1024 + q;
+}

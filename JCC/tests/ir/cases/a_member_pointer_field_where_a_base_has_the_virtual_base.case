@@ -1,0 +1,9 @@
+// A pointer to a member of the class being defined is as large as one of a class with virtual
+// bases where a base it names has them, though it names none itself "virtual".
+struct V { int v; };
+struct S : virtual V { int k; };
+struct C : V, S { int C::* p; int x; };
+int run() {
+    C c = C();
+    return (c.p == nullptr) * 1000 + static_cast<int>(sizeof(C)) * 10 + (c.x == 0);
+}

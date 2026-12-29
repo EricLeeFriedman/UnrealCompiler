@@ -1,0 +1,13 @@
+// A constructor from a std::initializer_list takes "Q{Q()}" (CWG 2137), and a statement
+// expression's prvalue is its value itself, with no copy made of it.
+namespace std { template <class E> struct initializer_list { const E* a; const E* b; }; }
+static int h = 0;
+struct Q { Q() = default; Q(Q const&) = default; Q(Q&&) = default; Q(std::initializer_list<Q>) { h += 1; } };
+struct A { int I; A(int i) : I(i) { h = h * 13 + 1; } ~A() { h = h * 13 + 2; } A(const A& a) : I(a.I) { h = h * 13 + 3; } A operator+(A const& a) const { return A(I + a.I); } };
+int run() {
+    Q x = Q{ Q() };
+    Q y{Q()};
+    int lists = h;
+    ({ A(10) + A(11); });
+    return h * 10 + lists;
+}

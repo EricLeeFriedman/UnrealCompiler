@@ -7951,6 +7951,23 @@ StaticName static_local_name(Emit* e, u32 decl, u32 number) {
             const u32 call = lambda_call_instance(s, decl, inst);
             s->pack_subs.truncate(subs);
             if (call != 0) lambda_inst = call;
+        } else if (lambda == 0 && (function_linkage[0] == 'l' || function_linkage[0] == 'w')) {
+            // (A generic lambda of a function that other object files may have too: one variable
+            // for each call's types, and the program's one, as a plain lambda's is.)
+            for (u32 i = 0; i < m->lambdas.count; ++i) {
+                const LambdaInfo& one = m->lambdas.data[i];
+                if (one.node != node || one.inst != e->typer.body_inst || !one.generic || one.remote || one.bind != bind) continue;
+                const u32 subs = s->pack_subs.count;
+                bind_auto_subs(&e->typer);
+                const u32 call = lambda_call_instance(s, decl, one.inst);
+                s->pack_subs.truncate(subs);
+                if (call != 0) {
+                    lambda = node;
+                    lambda_inst = call;
+                    shared = true;
+                }
+                break;
+            }
         }
     }
     // (This module's own is numbered by the order the module makes them in, not by its instance:

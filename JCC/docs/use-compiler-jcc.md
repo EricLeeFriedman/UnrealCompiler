@@ -110,10 +110,12 @@ distributes through Horde, one file per C++ file in `frontend-uba` beside it ins
 
 - `ours` means our frontend compiled the file. The line then says who made the machine code: `backend: ours`, or
   `backend: LLVM:` and why.
-- Any other line means the package's own LLVM compiled it, and the line says why. A file our
+- `clang-cl` means the package's own LLVM compiled it, and the line says why. A file our
   frontend can't handle yet still compiles, so the build completes either way. A source file in which our
-  frontend finds an error goes to that LLVM too, so the errors you see are clang's. So does one with a warning that `-Werror`
-  or `/WX` makes an error. Other warnings are our own, in the same form, with clang's flag name behind them.
+  frontend finds an error goes to that LLVM too, which decides whether it is one. So does one with a warning that `-Werror`
+  or `/WX` makes an error. An error that both find is told in our words, and one that only clang has in clang's. Other
+  warnings are our own, in the same form, with clang's flag name behind them.
+- `error` means that nothing compiled it, for example because the machine ran out of memory. The line says why.
 
 If you suspect our machine code of a fault, build once with `JCC_BACKEND=llvm` set in the environment, or set
 `backend = llvm` in the package's `Win64\toolchain\bin\jcc.cfg`: LLVM then makes all of it, and Unreal Build Tool recompiles.

@@ -12213,6 +12213,8 @@ static bool lists_make_parameters(Typer* t, const OverloadResult& r, const Expr*
         }
         OverloadResult how = pc.kind == TypeKind::Record ? constructor_for(t, param & ~kQualMask, list_nodes[i], false, depth + 1) : OverloadResult{};
         made = pc.kind == TypeKind::Record && (how.kind == Overload::Chosen || how.kind == Overload::None);
+        // (Or member by member, as the conversion of the whole list says: "{f(), {.m = 1}}" for a class with a base.)
+        made = made || (pc.kind == TypeKind::Record && class_is_aggregate(s, param & ~kQualMask) && expr_converts(s, args[i], param) == 1);
     }
     return made;
 }

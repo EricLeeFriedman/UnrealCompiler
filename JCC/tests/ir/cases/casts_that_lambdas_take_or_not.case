@@ -1,0 +1,21 @@
+// What a template is told when it asks whether a lambda converts to a number or a pointer: the pointer to its function, and what that converts to.
+enum class E { q };
+template <class L, class F>
+constexpr unsigned asked = unsigned(__is_convertible_to(L, F)) | unsigned(requires(L l) { static_cast<F>(l); }) << 1 | unsigned(requires(L l) { (F)l; }) << 2 |
+                           unsigned(requires(L l) { reinterpret_cast<F>(l); }) << 3;
+template <class L>
+constexpr unsigned all = asked<L, void (*)()> | asked<L, int (*)(int)> << 4 | asked<L, int (*)(int, int)> << 8 | asked<L, void*> << 12 | asked<L, bool> << 16 | asked<L, int> << 20 |
+                         asked<L, E> << 24 | asked<L, int*> << 28;
+int run() {
+    int q = 0;
+    auto none = [] {};
+    auto one = [](int x) { return x; };
+    auto holds = [q] { return q; };
+    auto any = [](auto x) { return x; };
+    auto pack = [](auto... x) { return static_cast<int>(sizeof...(x)); };
+    auto two = []<class T>(T a, int b) { return a + b; };
+    const unsigned got[] = {all<decltype(none)>, all<decltype(one)>, all<decltype(holds)>, all<decltype(any)>, all<decltype(pack)>, all<decltype(two)>};
+    const unsigned want[] = {0x77007u, 0x77070u, 0x0u, 0x70u, 0x770u, 0x700u};
+    for (int i = 0; i < 6; ++i) if (got[i] != want[i]) return i + 1;
+    return 0;
+}

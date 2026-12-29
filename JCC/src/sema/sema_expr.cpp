@@ -25109,6 +25109,9 @@ static int scalar_cast(Typer* t, const Expr& from, QualType to) {
         const bool scalar = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::Enum || (tc.kind == TypeKind::Builtin && tc.builtin != Builtin::Void);
         return scalar ? scalar_from(t, from, 0, to, false, true) : -1;
     }
+    // (A lambda: what it converts to by itself, as the pointer to its function.)
+    if (fc.kind == TypeKind::Closure)
+        return is_arithmetic(tc) || tc.kind == TypeKind::Enum || tc.kind == TypeKind::Pointer ? expr_converts(s, from, to) : -1;
     const auto number = [](const Type& c) { return c.kind == TypeKind::Builtin && c.builtin > Builtin::Void && c.builtin < Builtin::NullPtr; };
     const auto null_type = [](const Type& c) { return c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr; };
     const bool from_whole = fc.kind == TypeKind::Enum || (number(fc) && builtin_is_integer(fc.builtin));
@@ -26319,6 +26322,10 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     if (nc.kind == TypeKind::LValueRef || nc.kind == TypeKind::RValueRef) nc = canonical_type(s, nc.a);
                     if (!moved && nc.kind == TypeKind::Record && base_hidden(t, canonical_type(s, from.type), nc)) return 0;
                 }
+                const Type taken = named != 0 && !is_unresolved(s, named) ? canonical_type(s, named) : Type{};
+                if (canonical_type(s, from.type).kind == TypeKind::Closure &&
+                    (is_arithmetic(taken) || taken.kind == TypeKind::Enum || taken.kind == TypeKind::Pointer))
+                    return kw_at(s, n.tok) == Kw::static_cast_ ? expr_converts(s, from, named) : 0;
                 const int judged = named != 0 && !is_unresolved(s, named) ? named_cast_judged(s, kw_at(s, n.tok), named, from) : -1;
                 if (judged >= 0) return judged;
                 // (Between a class and a base of it that is not public: whether the code may use it.)
@@ -33741,6 +33748,40 @@ bool body_closure_member_call(Typer* t, u32 call, u32* object_node, TArg* explic
 }
 
 bool body_closure_site(Sema* s, Typer* t, QualType closure) { return closure_site(s, t, closure); }
+
+int generic_lambda_gives(Sema* s, QualType closure, QualType function) {
+    const Type c = canonical_type(s, closure);
+    const Type fn = canonical_type(s, function);
+    if (c.kind != TypeKind::Closure || lambda_generic(s, c.a, c.d) != 1 || fn.kind != TypeKind::Function || fn.c > kMaxCallArgs ||
+        (fn.flags & (kTypeVariadic | kTypeNoexcept)))
+        return -1;
+    Expr args[kMaxCallArgs] = {};
+    for (u32 i = 0; i < fn.c; ++i) {
+        const QualType param = s->type_lists.data[fn.b + i];
+        if (param == 0 || is_unresolved(s, param)) return -1;
+        args[i] = of_declared(s, param, false);
+        if (canonical_type(s, param).kind != TypeKind::RValueRef)
+            args[i].category = kLvalue;  // (taken by an "auto&" too, whose type then is another)
+    }
+    Typer t = {};
+    t.s = s;
+    ++s->unevaluated;
+    const QualType called = body_closure_function(&t, closure, args, fn.c);
+    --s->unevaluated;
+    if (called == 0 || is_unresolved(s, called)) return -1;
+    // (From the function's type an "auto" may be a reference, which no call's argument makes it.)
+    const Type made = canonical_type(s, called);
+    if (made.c != fn.c) return -1;
+    for (u32 i = 0; i < fn.c; ++i) {
+        const QualType wanted = canonical(s, s->type_lists.data[fn.b + i]);
+        if ((canonical(s, s->type_lists.data[made.b + i]) & ~kQualMask) == (wanted & ~kQualMask)) continue;
+        const TypeKind kind = canonical_type(s, wanted).kind;
+        return kind == TypeKind::LValueRef || kind == TypeKind::RValueRef ? -1 : 0;
+    }
+    const QualType returns = made.a;
+    if (returns == 0 || is_unresolved(s, returns)) return -1;
+    return (canonical(s, returns) & ~kQualMask) == (canonical(s, fn.a) & ~kQualMask) ? 1 : 0;
+}
 
 // What body_closure_copies has found.
 struct ClosureCopies {

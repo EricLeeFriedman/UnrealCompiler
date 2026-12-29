@@ -1025,6 +1025,9 @@ bool certainly_differs(Sema* s, QualType pattern, QualType given, u32 depth);
 // body is for that call, its result and its parameters. For a lambda with "auto" parameters
 // each call with other types is another function. 0 if that is not known.
 QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32 argc);
+// Whether the generic lambda of `closure`, which captures nothing, converts to a pointer to `function`: whether its call for those
+// parameters returns what the function does. 1, 0, or -1 if that is not told.
+int generic_lambda_gives(Sema* s, QualType closure, QualType function);
 // The type argument `arg`, "&C::f" of several functions, has given to parameter `index` of the
 // lambda of `closure` declared with "auto" inside, "auto* (C::*Make)(int)": the pointer to the one
 // of that form. 0 if not one.

@@ -1762,9 +1762,21 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
                 // converted to.)
                 const Type pointee = type_of(s, canonical(s, t.a));
                 if (!(pointee.flags & kTypeVariadic)) return conv_of(Rank::None);
+            } else if (lambda_generic(s, f.a, f.d) == 1 && lambda_pack_param(s, f.a) == 0 && !(type_of(s, canonical(s, t.a)).flags & kTypeVariadic) &&
+                       type_of(s, canonical(s, t.a)).c != s->p->nodes.data[f.a].op) {
+                // (A generic one makes a pointer to a function of as many parameters as it has.)
+                return conv_of(Rank::None);
+            } else if (const int made = generic_lambda_gives(s, from, t.a); made >= 0) {
+                Conv c = conv_of(made != 0 ? Rank::User : Rank::None);
+                c.second_rank = made != 0 ? Rank::Exact : Rank::None;
+                c.from_closure = made != 0;
+                return c;
             }
         }
-        if (may && t.kind == TypeKind::Pointer && type_of(s, canonical(s, t.a)).kind == TypeKind::Builtin && lambda_generic(s, f.a, f.d) == 0) {
+        const bool to_void = may && t.kind == TypeKind::Pointer && type_of(s, canonical(s, t.a)).kind == TypeKind::Builtin;
+        // (A generic one's conversion is a template, which deduces nothing for a "void*".)
+        if (to_void && lambda_generic(s, f.a, f.d) == 1) return conv_of(Rank::None);
+        if (to_void && lambda_generic(s, f.a, f.d) == 0) {
             // To "void*", from the pointer to its function, before to "const void*".
             Conv c = conv_of(Rank::User);
             c.second_rank = Rank::Conversion;

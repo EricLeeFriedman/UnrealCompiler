@@ -37337,7 +37337,14 @@ static void check_global_initializer(Sema* s, u32 decl) {
         if (type == 0 || is_unresolved(s, type)) return;
         const u32 only = p->nodes.data[d.init].first;
         if (canonical_type(s, type).kind == TypeKind::RValueRef && only != 0 && p->nodes.data[only].next == 0) return report_invalid_conversion(s, &t, type, only, true);
-        if (canonical_type(s, type).kind != TypeKind::Record) return report_several_values(s, &t, type, only);
+        if (canonical_type(s, type).kind != TypeKind::Record) {
+            // ("int n(\"s\");" at namespace scope: the value must convert, as of a variable in a block.)
+            const NodeKind held = only != 0 && p->nodes.data[only].next == 0 ? p->nodes.data[only].kind : NodeKind::Pack;
+            if (d.kind != DeclKind::Var || held == NodeKind::Pack || held == NodeKind::InitList) return report_several_values(s, &t, type, only);
+            type_expr(&t, only, 0);
+            if (!report_list_for_scalar(s, &t, type, only)) report_invalid_conversion(s, &t, type, only, true);
+            return;
+        }
         OverloadResult r = constructor_for(&t, type, d.init, true, 0);
         // ("C g(c);" at namespace scope: a copy.)
         const bool copy = d.kind == DeclKind::Var && only != 0 && p->nodes.data[only].kind != NodeKind::InitList && said_as_deleted_copy(&t, type, only);

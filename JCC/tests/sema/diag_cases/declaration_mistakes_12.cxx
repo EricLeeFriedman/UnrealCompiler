@@ -37,3 +37,16 @@ void enums(Tool given) {
     Fixed f{one};
     Fixed g{two};
 }
+
+// The same of a variable at namespace scope given its value in parentheses.
+int text("s"); // error
+int* number(1); // error
+Fruit wrong(Tool::saw); // error
+struct Empty {};
+Empty nothing;
+int of_object(nothing); // error
+int right(1);
+int* none(nullptr);
+Fruit fruit(Fruit::apple);
+const char* word("s");
+double wide(1.5f);

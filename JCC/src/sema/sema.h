@@ -792,6 +792,7 @@ enum class DiagCode : u16 {
     DestructorTemplate,
     GuideResult,
     UsingClassMember,
+    DefaultedDefinitionDeleted,
     GuideForm,
     PartialSpecializesNothing,
     RequiresClauseDiffers,

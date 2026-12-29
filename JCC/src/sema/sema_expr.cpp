@@ -41904,7 +41904,10 @@ static void check_defaulted_deleted(Sema* s, HashMap<u64, u32>* asked, u32 decl)
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr || !(x->extra & kSyntaxDefaulted)) return;
     const u32 cls = p->scopes.data[d.scope].owner;
-    if (cls == 0 || d.parent != cls || p->decls.data[cls].kind != DeclKind::Class || (p->decls.data[cls].flags & (kDeclUnion | kDeclTemplated | kDeclLambda)) || decl_is_dependent(s, cls)) return;
+    // ("C::C(const C&) = default;" outside the class: where that would delete it, the definition is an error.)
+    const bool outside = d.parent != cls;
+    if (outside != (d.tok > 0 && tok_is(s, d.tok - 1, Tok::ColonColon))) return;
+    if (cls == 0 || p->decls.data[cls].kind != DeclKind::Class || (p->decls.data[cls].flags & (kDeclUnion | kDeclTemplated | kDeclLambda)) || decl_is_dependent(s, cls)) return;
     const bool assigns = d.name == kNameOperatorTok + static_cast<u32>(Tok::Equal);
     if (d.name != kNameConstructor && d.name != kNameDestructor && !assigns) return;
     const QualType own = decl_type(s, decl, 0);
@@ -41957,7 +41960,7 @@ static void check_defaulted_deleted(Sema* s, HashMap<u64, u32>* asked, u32 decl)
     // (A base's private constructor is its friend's to call, and which classes those are is not all told: nothing is said.)
     for (u32 i = 0; makes && deleted && i < base_parts; ++i) deleted = !has_hidden_special(s, parts.data[i], 0);
     temp_end(temp);
-    if (deleted) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::DefaultedDeleted);
+    if (deleted) sema_report(s, d.tok, outside ? DiagSeverity::Error : DiagSeverity::Warning, outside ? DiagCode::DefaultedDefinitionDeleted : DiagCode::DefaultedDeleted);
 }
 
 // The functions that the instance `inst` of the class `cls` has are used where an explicit instantiation, "template class X<int>;", makes
@@ -42049,10 +42052,14 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         for (u32 decl : checked.decls) check_vexing_parse(s, decl);
     }
     if (s->options.warnings_more & kMoreMismatchedTags) check_mismatched_tags(s);
-    if (s->options.warnings_more & kMoreDefaultedDeleted) {
+    {
         HashMap<u64, u32> asked = {};
         asked.init(arena, 64);
-        for (u32 decl : checked.decls) check_defaulted_deleted(s, &asked, decl);
+        const bool warned = (s->options.warnings_more & kMoreDefaultedDeleted) != 0;
+        for (u32 decl : checked.decls) {
+            const Decl& d = p->decls.data[decl];
+            if (warned || (d.kind == DeclKind::Function && d.tok > 0 && tok_is(s, d.tok - 1, Tok::ColonColon))) check_defaulted_deleted(s, &asked, decl);
+        }
     }
     if (s->options.warnings_more & kMoreUnqualifiedFriend) {
         for (u32 k = 0; k < p->unqualified_friend_count; ++k) sema_report(s, p->unqualified_friends[k], DiagSeverity::Warning, DiagCode::UnqualifiedFriend);

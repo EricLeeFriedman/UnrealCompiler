@@ -20938,10 +20938,46 @@ static void check_unused_variables(Sema* s, const VariableUses& uses, const u8* 
     }
 }
 
+// Whether the lambda at Node `lambda` captures the variable `hidden`: its captures name it, or it has a default capture and
+// its body names the variable.
+static bool lambda_captures(Sema* s, u32 lambda, u32 hidden) {
+    const Parser* p = s->p;
+    const u32 name = p->decls.data[hidden].name;
+    const u32 mode = capture_mode(s, lambda, name);
+    if (mode == 0) return false;
+    if (mode != capture_mode(s, lambda, 0xFFFFFFFFu)) return true;  // (not only by the default: the list names it)
+    for (u32 n = lambda + 1; n < p->nodes.count; ++n) {
+        const Node& node = p->nodes.data[n];
+        if (node.kind == NodeKind::Name && node.ref == hidden && token_in_lambda(s, lambda, node.tok)) return true;
+    }
+    return false;
+}
+
+// Whether the lambda captures "this": "[this]", "[*this]", or a default capture and a body that says "this" or names a
+// member of class scope `cls`.
+static bool lambda_captures_this(Sema* s, u32 lambda, u32 cls) {
+    const Parser* p = s->p;
+    const u32 open = p->nodes.data[lambda].tok;
+    for (u32 tok = open + 1, end = skip_group(s, open, p->toks.count); tok + 1 < end; ++tok) {
+        if (kw_at(s, tok) == Kw::this_ && (tok_is(s, tok - 1, Tok::Comma) || tok_is(s, tok - 1, Tok::LSquare) || tok_is(s, tok - 1, Tok::Star)) &&
+            (tok_is(s, tok + 1, Tok::Comma) || tok_is(s, tok + 1, Tok::RSquare))) return true;
+    }
+    if (capture_mode(s, lambda, 0xFFFFFFFFu) == 0) return false;
+    for (u32 n = lambda + 1; n < p->nodes.count; ++n) {
+        const Node& node = p->nodes.data[n];
+        if (!token_in_lambda(s, lambda, node.tok)) continue;
+        if (kw_at(s, node.tok) == Kw::this_) return true;
+        if (node.kind != NodeKind::Name || node.ref == 0 || node.ref >= p->decls.count) continue;
+        const Decl& used = p->decls.data[node.ref];
+        if (used.scope == cls && (used.kind == DeclKind::Field || used.kind == DeclKind::Function) && !has_specifier(s, node.ref, Kw::static_)) return true;
+    }
+    return false;
+}
+
 // -Wshadow: a local variable or parameter with the name of one of an enclosing block or function, of a member of the
 // class its function is a member of, or of a variable of an enclosing namespace. As clang has it without the further
-// -Wshadow-* flags: not a constructor's parameter, not what a lambda's body hides outside the lambda (that is
-// -Wshadow-uncaptured-local where it is not captured), and not in templates.
+// -Wshadow-* flags: not a constructor's parameter, outside a lambda only what the innermost one captures (the rest is
+// -Wshadow-uncaptured-local), and not in templates.
 static void check_shadowed_declaration(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -20963,16 +20999,21 @@ static void check_shadowed_declaration(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Var && has_specifier(s, decl, Kw::extern_)) return;
     // (An init-capture, "[x = x]", stands in the captures' scope and hides nothing for clang.)
     if (d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Function) return;
-    if (d.kind == DeclKind::Param && d.parent != function) return;  // (a parameter of a function type written in another)
+    if (d.kind == DeclKind::Param && d.parent != function && p->scopes.data[d.scope].reserved != kScopeOfLambda) return;  // (a parameter of a function type written in another)
 
-    bool past_lambda = false;
+    u32 lambda = 0;             // the innermost lambda the declaration is in
+    bool past_lambda = false;   // the scope looked in is outside that one
     bool past_class = false;
     bool is_static = false;  // the function is a static member, which sees no fields
     bool member_of_known = false;
     u32 scope = d.scope;
     for (u32 steps = 0; steps < 64; ++steps) {
         const Scope& at = p->scopes.data[scope];
-        past_lambda = past_lambda || at.reserved == kScopeOfLambda || p->lambda_scopes.find(scope) != nullptr;
+        // (A lambda's outermost scope is its captures', what the body declares standing in it or in the parameters' inside it.)
+        const u32* made = p->lambda_scopes.find(scope);
+        if (made != nullptr && lambda == 0) lambda = *made;
+        const bool parameters = at.reserved == kScopeOfLambda;
+        past_lambda = past_lambda || (lambda != 0 && !parameters && (made != nullptr || (at.parent != 0 && at.kind == ScopeKind::Function && at.owner == 0)));
         scope = at.parent;
         if (scope == 0) return;
         const Scope& around = p->scopes.data[scope];
@@ -20992,14 +21033,16 @@ static void check_shadowed_declaration(Sema* s, u32 decl) {
             if (o.scope != scope || x == decl || (o.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization))) continue;
             DiagCode code = DiagCode::ShadowedLocal;
             if (around.kind == ScopeKind::Class) {
-                if (past_lambda || (o.kind != DeclKind::Field && o.kind != DeclKind::Var)) continue;
+                if (o.kind != DeclKind::Field && o.kind != DeclKind::Var) continue;
                 if (o.kind == DeclKind::Field && is_static) continue;
+                if (past_lambda && (o.kind != DeclKind::Field || !lambda_captures_this(s, lambda, scope))) continue;
                 code = DiagCode::ShadowedMember;
             } else if (around.kind == ScopeKind::Namespace) {
                 if (past_lambda || (o.kind != DeclKind::Var && o.kind != DeclKind::Binding) || o.tok > d.tok) continue;
                 code = DiagCode::ShadowedGlobal;
             } else {
-                if (past_lambda || past_class || (o.kind != DeclKind::Var && o.kind != DeclKind::Param && o.kind != DeclKind::Binding) || o.tok > d.tok) continue;
+                if (past_class || (o.kind != DeclKind::Var && o.kind != DeclKind::Param && o.kind != DeclKind::Binding) || o.tok > d.tok) continue;
+                if (past_lambda && !lambda_captures(s, lambda, x)) continue;
             }
             sema_report_more(s, d.tok, DiagSeverity::Warning, code, o.tok, Str{});
             return;

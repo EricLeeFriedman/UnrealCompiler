@@ -1,0 +1,7 @@
+%% b
+struct A { int v; A(int v):v(v){} A(const A& o):v(o.v*3+1){} ~A(){ } };
+A pick(int j) { return ({ j ? A(1) : A(2); }); }
+int run() { A a = pick(1); A b = ({ A c(1); A d(2); d; c; }); A e = ({ j: ; A(5); }); return a.v * 10000 + b.v * 100 + e.v + pick(0).v*1000000; }
+
+extern "C" int printf(const char*, ...);
+int main() { int r = run(); printf("\nrun() gave %d\n", r); return 0; }

@@ -1,0 +1,64 @@
+// noexcept of a call through a pointer to a member function is told by that pointer's type, by its operands, and by what makes
+// each parameter from its argument.
+struct Q {
+    int n;
+    int s() const noexcept { return n; }
+    int g() const { return n + 1; }
+    int t(int by) noexcept { return n += by; }
+};
+struct Throwing {
+    Throwing() noexcept {}
+    Throwing(const Throwing&) {}
+};
+struct Quiet {
+    Quiet(int) noexcept {}
+    Quiet(const Quiet&) noexcept {}
+};
+struct FromInt {
+    FromInt(int) {}
+};
+template <class T>
+T dv() noexcept;
+int may_throw();
+void by_value(FromInt) noexcept;
+void quiet_by_reference(const Quiet&) noexcept;
+
+struct Invoker {
+    template <class P, class C, class... A>
+    static auto call(P p, C&& c, A&&... a) noexcept(noexcept((static_cast<C&&>(c).*p)(static_cast<A&&>(a)...)))
+        -> decltype((static_cast<C&&>(c).*p)(static_cast<A&&>(a)...)) {
+        return (static_cast<C&&>(c).*p)(static_cast<A&&>(a)...);
+    }
+};
+template <bool B>
+struct Constant {
+    static constexpr bool value = B;
+};
+template <class P, class C, class... A>
+struct Told : Constant<noexcept(Invoker::call(dv<P>(), dv<C>(), dv<A>()...))> {};
+
+extern Q q;
+extern Q* w;
+extern Throwing th;
+extern int (Q::*tp)(int) noexcept;
+extern void (*takes_throwing)(Throwing) noexcept;
+extern void (*takes_quiet)(Quiet) noexcept;
+
+static_assert(noexcept((q.*&Q::s)()));
+static_assert(!noexcept((q.*&Q::g)()));
+static_assert(noexcept((w->*tp)(3)));
+static_assert(!noexcept((w->*tp)(may_throw())));
+static_assert(!noexcept(takes_throwing(th)));
+static_assert(noexcept(takes_throwing(Throwing())));
+static_assert(noexcept(takes_quiet(3)));
+static_assert(!noexcept(by_value(3)));
+static_assert(noexcept(quiet_by_reference(3)));
+
+int run() {
+    Q o = {5};
+    int result = Told<decltype(&Q::s), Q&>::value ? 1 : 0;
+    result += Told<decltype(&Q::g), Q&>::value ? 0 : 10;
+    result += Told<decltype(&Q::t), Q&, int>::value ? 100 : 0;
+    result += noexcept((o.*&Q::s)()) ? 1000 : 0;
+    return result + Invoker::call(&Q::t, o, 2) * 10000;
+}

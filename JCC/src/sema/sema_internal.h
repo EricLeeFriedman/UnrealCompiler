@@ -80,6 +80,7 @@ u32 enumerator_for_instance(Sema* s, u32 found, u32 inst);
 QualType instance_enum_type(Sema* s, u32 decl, u32 inst);
 QualType enum_number_type(Sema* s, u32 decl, u32 inst);
 bool enum_type_is_fixed(Sema* s, u32 decl, u32 inst);
+bool enum_type_written(const Sema* s, u32 decl);  // "enum E : int"
 bool says_packed(Sema* s, u32 def);
 QualType member_class_type(Sema* s, u32 cls, u32 inst);
 u32 specialized_member_class(Sema* s, u32 cls, u32 inst);
@@ -207,6 +208,8 @@ u32 function_template_inst(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 
 // many arguments, a parameter that cannot be deduced, a substitution failure), -1 if that is
 // not decided here.
 int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst);
+// The same, each answer kept (sema_overload.cpp): for calls, where the same one is asked again and again.
+int deduce_call_remembered(Sema* s, u32 decl, u32 inst, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* made);
 // For deduce_call's `argc`: the function's address is taken with its arguments written, "&f<A>".
 // deduce_call's argc where a function's address is taken: nothing is deduced from a call. With
 // args, args[0].type is the function type the address is given to, which deduces too.
@@ -263,7 +266,7 @@ bool converts_to_any(Sema* s, u32 tmpl, u32 inst);
 // Whether two functions, or two function templates, certainly take parameters of the same types, whatever they return and whatever object
 // they are called on.
 bool takes_alike(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst);
-bool qualifiers_hide(u32 own, u32 brought);
+bool qualifiers_hide(u32 own, u32 brought, bool one_static);
 // Whether they are certainly one template, so that defining both is a redefinition.
 bool function_template_redefined(Sema* s, u32 a, u32 b);
 // Whether two function templates are written alike, but for the names of their parameters, and so are the same one. No type is read.
@@ -339,7 +342,7 @@ u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads);
 u32 brought_function(const Parser* p, u32 decl);
 bool brings_functions(const Parser* p, u32 decl);
 // The name token of `n` where it is qualified, "A::f", else 0.
-inline u32 qualified_tok(const Node& n) { return n.extra != 0 && n.extra != n.tok ? n.tok : 0; }
+inline u32 qualified_tok(const Node& n) { return n.kind != NodeKind::Member && n.extra != 0 && n.extra != n.tok ? n.tok : 0; }
 // Whether `decl` is a member of an explicit specialization of a class template, and the declaration `of` is not in that one.
 // The parser looks in every specialization of the template that a class inherits from, "struct D : A<char> { type x; };", so
 // that a name it found there may be another specialization's: it is to be looked up again in the bases as they are.
@@ -388,6 +391,7 @@ bool arg_is_dependent(const Sema* s, const TArg& a);
 bool count_initialized(Sema* s, u32 first, Env env, QualType element, u64* count);
 
 const RecordLayout* layout_of(Sema* s, u32 class_decl, u32 inst, Why* why);
+const RecordLayout* layout_of_base(Sema* s, const BasePlace& base);  // (a lambda's closure among them)
 // The alignment a field of type `t` requires whatever "#pragma pack" says (an alignment attribute on
 // its typedef or class, or what a closure's captures require), 0 if none; ~0u if not known yet.
 u32 sema_required_align(Sema* s, QualType t);
@@ -497,6 +501,8 @@ bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size);
 // is not one kept there.
 const Value* constant_object_slots(const Sema* s, u32 object, u32* length);
 // The variable whose start `pointer`, a slot of such an object, is the address of ("P{&n}"): 0 for any other pointer.
+// Whether `v` is the address of a function that is not null: its `bits` are the function and its instance << 32.
+bool constant_function_address(const Sema* s, const Value& v);
 u32 constant_address_of_variable(const Sema* s, const Value& pointer);
 // The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
 // makes the object its initializer does: by a constexpr constructor, say. False if it does not.
@@ -519,6 +525,8 @@ struct ConstString {
     QualType pointer;  // and the type of the pointer
 };
 UC_ASSERT_PLAIN_DATA(ConstString);
+// The bytes of an object (constant_object_bytes) that may hold addresses: each is put in `strings` (room for `cap`, characters copied to `keep`) with where it goes.
+bool constant_object_image(Sema* s, const Value& object, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
 // A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's
 // address (or an element's or a member's in it): that address, in *out. False if it is not one.
 bool constant_pointer_address(Sema* s, const Value& v, QualType to, ConstString* out);
@@ -551,6 +559,7 @@ constexpr u8 kNeverArithmetic = 2;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
 u8 never_constant_node(Sema* s, u32 node, Env env, u32 followed = 0, bool* had = nullptr);  // *had: it gave a value
+u8 never_constant_object(Sema* s, u32 node, QualType type, Env env);  // the same of the object of a class that `node` makes
 // The same of the initializer of a constexpr number or (`pointer`) pointer that never_constant_node has no answer to: also one that is out
 // of its array, reads an element of a variable, or is into a variable that lives only while its function runs.
 enum class Answer : u8 { No, Yes, Unknown };
@@ -598,6 +607,7 @@ void check_used_static(Sema* s, u32 var, u32 inst);
 // The declaration and class instance a name node names, as a constant expression reads it.
 bool resolve_name_node(Sema* s, u32 node, Env env, u32* decl, u32* inst);
 u32 init_capture_source(const Parser* p, u32 decl);
+bool capture_pack_count(Sema* s, u32 decl, Env env, u32* count);
 // The same, of a variable or parameter of a class with one constexpr conversion function to a
 // number: what that function gives.
 bool eval_node_converted(Sema* s, u32 node, Env env, Value* out, Why* why);
@@ -669,6 +679,9 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out);
 // with kArgFunction. False if there is none of that type (*out a Dependent then) or if that is not
 // told (*out unchanged).
 bool overload_of_type(Sema* s, TArg set, QualType target, bool member, TArg* out);
+// For a parameter declared "auto", which says no type: the one function that a kArgOverloads argument with template arguments written names. False if
+// it is not one.
+bool overload_alone(Sema* s, TArg set, TArg* out);
 // The value as a number of the given integer type's width and sign.
 Value value_convert(const Sema* s, Value v, QualType to);
 // The value of an enumerator or constant variable in an instance.
@@ -857,6 +870,7 @@ struct Typer {
     QualType lambda_returns;  //   (a coroutine's promise is found from it, its parameters bound or not)
     bool judging;       // whether what is typed is only being asked if it is valid (expr_valid)
     bool deducing;      // an instance's body is looked at for what it returns: checked once the body itself is typed (typed_for_code)
+    bool where_used;    // the default argument of a parameter or a member's initializer is typed: evaluated where it is used, [expr.const]
     bool in_decltype;   //   and is what a decltype is written with, not what a sizeof or noexcept in it is
     bool called_all_the_same;  // judging the initializer of a variable: a function whose list has too many braces, or a value that narrows, is called (an error at most)
     bool deleted_operator;  // set by operator_expr when the operator function it chose is declared "= delete" and certainly the one meant
@@ -1188,6 +1202,9 @@ bool class_is_dynamic(Sema* s, u32 decl, u32 inst);
 // The virtual function of a base that function `method` of class definition `cls` hides: one of its name that no function of
 // the class overrides. 0 where there is none, or that cannot be told.
 u32 hides_virtual(Sema* s, u32 cls, u32 method);
+
+// The class whose arguments local variable `decl`'s initializer, which `node` stands in, deduces in `env`, "pair p{1, 2};". 0 if that is not told.
+QualType unevaluated_class_variable(Sema* s, u32 decl, u32 node, Env env);
 
 // A range-based for, "for (T x : r) body", as the statements it stands for:
 //   auto&& range = r; auto it = begin; auto end = end;
@@ -1961,6 +1978,8 @@ bool class_conversion_ambiguous(Sema* s, QualType from, QualType to);
 // (`direct`: "T x(object)" and a condition, which take an explicit function to that type too.)
 bool conversion_templates_tied(Sema* s, const Expr& object, QualType to);
 bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct);
+// Whether the lambda's closure of type `closure` is certainly no base of class `cls`.
+bool closure_is_no_base(Sema* s, const Type& cls, QualType closure);
 // How many explicit conversion functions of the class of `object` give a reference that a reference `to` binds to directly.
 u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
 // The same of "delete object", which takes whichever pointer the class converts to: it converts to more than one, [conv]/5.
@@ -2010,6 +2029,11 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
 // (`wanted` may be a pointer to that type, which takes no non-static member function, or a pointer to a member, which takes no other.)
 // What it is for a parameter or a variable of type `type`, a pointer or a reference to a function; 0 for any other type.
 QualType function_wanted(Sema* s, QualType type);
+// The functions that `written`, arguments written after a name found as `decl` of `inst`, say all of: each template's that takes them and has no
+// parameter left (at most 4), of two of one type the more specialized. *none: no template takes them. *maybe, where given: whether one does is
+// not known. False if that is not told. (`name_tok`: where the name was looked up, for those beside it; 0: not said.)
+bool written_template_functions(Sema* s, u32 decl, u32 inst, u32 name_tok, const TArg* written, u32 written_count, u32* fns, u32* insts, u32* count,
+                                bool* none, bool* maybe);
 // template_function_for, for an argument that names function templates (Expr::address_set).
 bool template_argument_for(Sema* s, const Expr& arg, QualType wanted, u32* decl, u32* inst);
 
@@ -2068,6 +2092,8 @@ inline bool tok_is(const Sema* s, u32 tok, Tok kind) { return s->p->toks.data[to
 // Whether the lambda at node `lambda` is written "[]": its closure holds nothing, an empty class
 // of one byte, known before the generator lays it out.
 inline bool lambda_captures_nothing(const Sema* s, u32 lambda) { return tok_is(s, s->p->nodes.data[lambda].tok + 1, Tok::RSquare); }
+// Whether it writes a capture, "[x]" or "[&, x]": not "[&]" or "[=]", which capture what the body uses, nor a pack, which may be empty.
+bool lambda_captures_something(const Sema* s, u32 lambda);
 // At ( [ or {: the token after the matching closer, not beyond `end`.
 u32 skip_group(const Sema* s, u32 tok, u32 end);
 // At a template argument list's "<": the token after it, from what the parser recorded, or 0.
@@ -2081,6 +2107,7 @@ bool has_specifier(Sema* s, u32 decl, Kw kw);
 void check_vexing_parse(Sema* s, u32 decl);
 bool has_hidden_special(Sema* s, QualType type, u32 what, bool private_only = false);
 bool part_refuses_special(Sema* s, QualType type, u32 what, u32 source_quals);
+bool closure_has_special(Sema* s, QualType closure, u32 kind, bool trivial);
 // What the constant or constexpr variable `decl` is worth, in the instance `inst` of its class (sema_const.cpp).
 bool named_constant_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 // Whether an object of `type` has a member declared mutable (sema_const.cpp).

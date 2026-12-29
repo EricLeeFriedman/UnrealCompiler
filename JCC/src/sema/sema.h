@@ -88,8 +88,10 @@ enum : u16 {
 inline constexpr u64 kClosureHasObjects = u64{1} << 63;
 // And one whose class has a destructor that does something, so that ending the closure does.
 inline constexpr u64 kClosureEndsObjects = u64{1} << 62;
+// And: it captures nothing, "[&](int a) { return a; }".
+inline constexpr u64 kClosureHoldsNothing = u64{1} << 61;
 // (closure_sizes: the size in bits 0-31, the alignment in bits 32-47, the alignment its
-// captures require whatever "#pragma pack" says in bits 48-61.)
+// captures require whatever "#pragma pack" says in bits 48-60.)
 inline constexpr u64 kClosureAlignMask = 0xFFFF;
 inline constexpr u32 kClosureRequiredShift = 48;
 
@@ -377,14 +379,17 @@ enum : u8 {
 
 // What sema knows about a declaration, or about a declaration in an instance.
 // DeclInfo::reserved of a constant Var.
-enum : u8 { kInfoValueObject = 1 };  // `value` is a Value's object << 32 | its bits, `value_type` its type
+enum : u8 {
+    kInfoValueObject = 1,  // `value` is a Value's object << 32 | its bits, `value_type` its type
+    kInfoValueNever = 2,   // what works out its object or array does what no constant expression does: a throw, an overflow
+};
 
 struct DeclInfo {
     QualType type;    // Var, Field, Function, Typedef: the declared type. Enum: the underlying type.
     u32 layout;       // Class: its RecordLayout + 1, or 0
     u16 state;
     u8 facts;         // kFact
-    u8 reserved;      // a constant Var: kInfoValueObject
+    u8 reserved;      // a constant Var: kInfoValueObject, kInfoValueNever
     Why why;          // Class: why there is no layout. A value: why it is not known.
     Why base_why;     // Class: why its bases are not known
     u32 align;        // Field, Typedef, Class: alignas / __declspec(align) / aligned, in bytes
@@ -858,6 +863,7 @@ enum class DiagCode : u16 {
     LeaveOutsideTry,
     TypeDefinedInAlias,
     NewAutoList,
+    AutoNotDeduced,
     EnumNotDefinedHere,
     TemplateTemplateWithoutParams,
     SpecializationInFriend,
@@ -1054,8 +1060,10 @@ struct Sema {
                                   //   was resolved to: instance << 32 | declaration
     HashMap<u64, u64> inst_exprs; // an expression's Node | the instance its body is typed in << 32, to what
                                   //   expr_types, expr_info and expr_bits hold for a body outside every instance
+    HashMap<u32, u32> closure_layouts;  // a lambda's closure type to its layout as a base in `layouts`, + 1: that one has no `decl`,
+                                        //   and its type as its `inst`
     HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
-                                        //   as the generator lays the closure out (| kClosureHasObjects, | kClosureEndsObjects)
+                                        //   as the generator lays the closure out (| kClosureHasObjects, | kClosureEndsObjects, | kClosureHoldsNothing)
     HashMap<u64, u32> plain_classes;    // a class definition | instance << 32 the generator has found plain
                                         //   (plain_class in ir_emit.cpp): asked again for every object made
     HashMap<u64, u32> vtables_kept;     // a class definition | instance << 32 to its first table in
@@ -1096,8 +1104,10 @@ struct Sema {
     u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to
                                         //   read it (a constexpr function, one whose return type is deduced)
     HashMap<u64, u8> branch_values;  // the condition of an "if constexpr" << 32 | the instance whose body it is in, to 1 if it holds, 2 if not, 0 if that is not told
+    HashMap<u64, u8> branches_run;   // the same key to the same 1 or 2, of those that constant evaluation ran into
     HashMap<u32, u8> moves_fine;     // the class types whose move constructor, or the copy that stands for it, was found usable where it was first asked
     Array<u32> virtual_asked;    // the members of class templates with a base clause that say "override", or "final" without "virtual"
+    Array<Entity> never_values;   // the variables whose values are worked out by what no constant expression does (kInfoValueNever)
     Array<Entity> looked_into;    // the class template instances that code needs whole, for their static_asserts (needs_whole): some more than once
     u32 looked_into_last[kLookedInto];  // the instance added last, by its number
     u32 deducing;                 // not 0 while a function template is weighed for a call: what its declaration names may not be instantiated
@@ -1222,11 +1232,13 @@ struct Sema {
     u32 copied_depth;             // while it is being answered (a constructor that takes the class by value) has no answer
     bool makers_judged;           // whether a constructor or a conversion function makes an object for a "T&&" is being told: not told again within
     u32 copied_cut;               // how many had none: a conversion judged by one is not kept
+    u32 taken_depth;                    // how many taken_without_throwing ask one another: two classes made of each other never end
     u32 access_inside;                  // inside constructing_throws: a private constructor may be reachable (the code's own
                                         //   class or friends), not the outside's
     DefaultSite default_site;           // the default member initializer the generator puts in an object's image
     u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
     u32 judged_operands;                // inside this many nested requirements of a function body: a "decltype" or "sizeof" operand is judged by the rules for calls
+    bool types_default_argument;        // while a default argument is typed for a call of its function, whose type is known
     HashMap<u64, u32> unequal_told;     // instance << 32 | operator== at namespace scope: whether an operator!= is beside it (unequal_beside)
     HashMap<u64, u32> no_conversions;   // instance << 32 | class: those with no conversion function (all_conversion_functions)
     u32 static_asked;                   // the function declared_static was asked about last, and what it told

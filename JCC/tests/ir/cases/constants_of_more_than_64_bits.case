@@ -1,0 +1,25 @@
+// Numbers of 128 bits in constants, some of which need more than 64.
+constexpr __int128 a9 = static_cast<__int128>(0x7fffffffffffffff) + 1;
+constexpr __int128 a8 = static_cast<__int128>(0x7fffffffffffffff) * 2;
+constexpr __int128 am = -static_cast<__int128>(-0x7fffffffffffffff - 1);
+constexpr unsigned __int128 um = static_cast<unsigned __int128>(0) - 1;
+constexpr __int128 sh = static_cast<__int128>(1) << 100;
+constexpr __int128 fu = static_cast<__int128>(0xffffffffffffffffull);
+constexpr bool k1 = a9 > 0;
+constexpr bool k2 = fu < 0;
+constexpr bool k3 = static_cast<__int128>(-1) < 0;
+int run() {
+    int r = 0;
+    if (a9 > 0) r |= 1;
+    if (a8 > 0) r |= 2;
+    if (am > 0) r |= 4;
+    if ((um >> 64) != 0) r |= 8;
+    if ((sh >> 90) == 1024) r |= 16;
+    if (fu > 0) r |= 32;
+    if (k1) r |= 64;
+    if (k2) r |= 128;
+    if (k3) r |= 256;
+    static const __int128 loc = a9 * 2;
+    if (loc > a9) r |= 1 << 13;
+    return r;
+}

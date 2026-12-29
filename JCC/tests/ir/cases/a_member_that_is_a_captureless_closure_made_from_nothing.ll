@@ -54,7 +54,6 @@ L0:
   call void @"lambda.0"(ptr %v56, ptr %t6)
   call void @"??1?$owner@H$$CBV<lambda_1>@deleter@@@@QEAA@XZ"(ptr %v54)
   call void @llvm.memset.p0.i64(ptr align 4 %v57, i8 0, i64 8, i1 false)
-  store i8 0, ptr %v58, align 1
   %t7 = getelementptr inbounds i8, ptr %v58, i64 4
   store i32 3, ptr %t7, align 4
   %t8 = load i32, ptr @"?ended@@3HA", align 4
@@ -94,7 +93,6 @@ L0:
   store ptr %a1, ptr %v26, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  store i8 0, ptr %t1, align 1
   %t2 = getelementptr inbounds i8, ptr %t1, i64 8
   %t3 = load ptr, ptr %v26, align 8
   store ptr %t3, ptr %t2, align 8
@@ -148,7 +146,6 @@ L0:
   store ptr %a0, ptr %v19, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  store i8 0, ptr %t1, align 1
   %t2 = getelementptr inbounds i8, ptr %t1, i64 8
   %t3 = load ptr, ptr %v19, align 8
   store ptr %t3, ptr %t2, align 8

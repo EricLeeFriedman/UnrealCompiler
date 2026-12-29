@@ -15,10 +15,25 @@
 
 namespace uc {
 
+bool lambda_captures_something(const Sema* s, u32 lambda) {
+    const u32 open = s->p->nodes.data[lambda].tok;
+    if (tok_is(s, open + 1, Tok::RSquare)) return false;
+    if ((tok_is(s, open + 1, Tok::Amp) || tok_is(s, open + 1, Tok::Equal)) && tok_is(s, open + 2, Tok::RSquare)) return false;
+    u32 depth = 0;
+    for (u32 t = open; t < s->p->toks.count; ++t) {
+        const Tok kind = tok_at(s, t).kind;
+        if (kind == Tok::Ellipsis) return false;
+        if (kind == Tok::LSquare || kind == Tok::LParen || kind == Tok::LBrace) ++depth;
+        if ((kind == Tok::RSquare || kind == Tok::RParen || kind == Tok::RBrace) && --depth == 0) return true;
+    }
+    return false;
+}
+
 bool closure_is_empty(Sema* s, QualType closure) {
     const Type c = canonical_type(s, closure);
-    u32 open = s->p->nodes.data[c.a].tok;
-    return tok_is(s, open, Tok::LSquare) && tok_is(s, open + 1, Tok::RSquare);
+    if (lambda_captures_nothing(s, c.a)) return true;
+    const u64* known = s->closure_sizes.find(closure_key(c.a, c.d, c.b));
+    return known != nullptr && (*known & kClosureHoldsNothing);
 }
 
 
@@ -441,7 +456,7 @@ u32 required_by_type(Sema* s, QualType t) {
             case TypeKind::Closure: {
                 // What its captures require, as the generator laid it out.
                 const u64* known = s->closure_sizes.find(closure_key(ty.a, ty.d, ty.b));
-                u32 required = known != nullptr ? static_cast<u32>((*known & ~(kClosureHasObjects | kClosureEndsObjects)) >> kClosureRequiredShift) : 0;
+                u32 required = known != nullptr ? static_cast<u32>((*known & ~(kClosureHasObjects | kClosureEndsObjects | kClosureHoldsNothing)) >> kClosureRequiredShift) : 0;
                 return required > 1 ? required : 0;
             }
             case TypeKind::Record: {
@@ -709,6 +724,18 @@ const RecordLayout* layout_of_entity(Sema* s, u32 decl, u32 inst) {
     return layout_of(s, decl, inst, &why);
 }
 
+const RecordLayout* closure_base_layout(Sema* s, QualType closure, Why* why);
+
+}  // namespace
+
+// The layout of a base, a lambda's closure among them.
+const RecordLayout* layout_of_base(Sema* s, const BasePlace& base) {
+    Why why = Why::None;
+    return base.decl != 0 ? layout_of(s, base.decl, base.inst, &why) : closure_base_layout(s, base.inst, &why);
+}
+
+namespace {
+
 // The class of a field of `layout` if its type is a class or an array of one, with the number
 // of elements (1 for a class) and the size of each.
 const RecordLayout* field_class(Sema* s, const RecordLayout* layout, u32 index, u64* count, u64* element_size) {
@@ -723,8 +750,9 @@ const RecordLayout* field_class(Sema* s, const RecordLayout* layout, u32 index, 
         elements *= c.b;
         c = canonical_type(s, c.a);
     }
-    if (c.kind != TypeKind::Record) return nullptr;
-    const RecordLayout* cls = layout_of_entity(s, c.a, c.d);
+    if (c.kind != TypeKind::Record && c.kind != TypeKind::Closure) return nullptr;
+    Why why = Why::None;
+    const RecordLayout* cls = c.kind == TypeKind::Record ? layout_of_entity(s, c.a, c.d) : closure_base_layout(s, type_closure(s, c.a, c.d, c.b), &why);
     if (cls == nullptr) return nullptr;
     *count = elements;
     *element_size = cls->size;
@@ -736,13 +764,13 @@ bool empty_map_can_place(EmptyMap* map, const RecordLayout* cls, u64 offset, boo
     if (depth > 64 || offset > map->max_offset || map->entries.count == 0) return true;
     if (cls->flags & kLayoutEmpty) {
         for (const EmptyAt& e : map->entries) {
-            if (e.cls == cls && e.offset == offset) return false;
+            if (e.offset == offset && e.cls == cls) return false;
         }
     }
     u32 base_count = most_derived ? cls->base_count : cls->base_count - cls->vbase_count;
     for (u32 i = 0; i < base_count; ++i) {
         const BasePlace base = s->bases.data[cls->first_base + i];
-        const RecordLayout* base_layout = layout_of_entity(s, base.decl, base.inst);
+        const RecordLayout* base_layout = layout_of_base(s, base);
         if (base_layout != nullptr && !empty_map_can_place(map, base_layout, offset + base.offset, false, depth + 1)) return false;
     }
     for (u32 i = 0; i < cls->field_count; ++i) {
@@ -770,7 +798,7 @@ void empty_map_add(EmptyMap* map, const RecordLayout* cls, u64 offset, bool over
     u32 base_count = most_derived ? cls->base_count : cls->base_count - cls->vbase_count;
     for (u32 i = 0; i < base_count; ++i) {
         const BasePlace base = s->bases.data[cls->first_base + i];
-        const RecordLayout* base_layout = layout_of_entity(s, base.decl, base.inst);
+        const RecordLayout* base_layout = layout_of_base(s, base);
         if (base_layout != nullptr) empty_map_add(map, base_layout, offset + base.offset, overlapping, false, depth + 1);
     }
     for (u32 i = 0; i < cls->field_count; ++i) {
@@ -936,23 +964,28 @@ bool in_specialization(const Sema* s, u32 decl) {
     return false;
 }
 
-// The layout of a lambda's closure `closure` as a base, on the scratch arena: none until the
+// The layout of a lambda's closure `closure` as a base, one for each closure: none until the
 // generator has laid the closure out.
 const RecordLayout* closure_base_layout(Sema* s, QualType closure, Why* why) {
+    const QualType type = canonical(s, closure) & ~kQualMask;
+    if (const u32* known = s->closure_layouts.find(type)) return &s->layouts.data[*known - 1];
     u64 size = 0;
     u32 align = 0;
     if (!sema_size_align(s, closure, &size, &align, why)) return nullptr;
     bool empty = closure_is_empty(s, closure);
-    RecordLayout* made = push_struct_zero<RecordLayout>(&s->scratch);
-    made->size = static_cast<u32>(size);
-    made->align = align;
+    RecordLayout made = {};
+    made.size = static_cast<u32>(size);
+    made.align = align;
     u32 required = required_by_type(s, closure);
-    made->required_align = required > 1 ? required : 1;
-    made->nv_size = empty ? 0 : static_cast<u32>(size);
-    made->data_size = made->nv_size;
-    made->vbptr_offset = ~0u;
-    if (empty) made->flags = kLayoutEmpty | kLayoutEndsWithZeroSized | kLayoutLeadsWithZeroSized;
-    return made;
+    made.required_align = required > 1 ? required : 1;
+    made.nv_size = empty ? 0 : static_cast<u32>(size);
+    made.data_size = made.nv_size;
+    made.vbptr_offset = ~0u;
+    made.inst = type;
+    if (empty) made.flags = kLayoutEmpty | kLayoutEndsWithZeroSized | kLayoutLeadsWithZeroSized;
+    const u32 index = s->layouts.push(made);
+    s->closure_layouts.put(type, index + 1);
+    return &s->layouts.data[index];
 }
 
 bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* why) {
@@ -1027,7 +1060,13 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
                 break;
             }
             f.record = record_of(s, f.type, why);
-            f.is_record = canonical_type(s, f.type).kind == TypeKind::Record;
+            // (A lambda's closure is a class like any other.)
+            if (f.record == nullptr) {
+                QualType element = canonical(s, f.type) & ~kQualMask;
+                while (canonical_type(s, element).kind == TypeKind::Array) element = canonical(s, canonical_type(s, element).a) & ~kQualMask;
+                if (canonical_type(s, element).kind == TypeKind::Closure) f.record = closure_base_layout(s, element, why);
+            }
+            f.is_record = f.record != nullptr && canonical_type(s, f.type).kind != TypeKind::Array;
             if (member.kind == DeclKind::Field && f.record != nullptr && (info_of(s, c, inst)->facts & kFactNoUniqueAddress)) {
                 f.no_unique_address = true;
                 // clang's FieldDecl::isPotentiallyOverlapping, and what its Microsoft layout asks
@@ -1694,8 +1733,7 @@ static bool nv_part_place(Sema* s, const RecordLayout* layout, const RecordLayou
     if (depth > kMostLevels) return false;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = layout_of_base(s, base);
         u64 within = 0;
         if (inner != nullptr && nv_part_place(s, inner, target, &within, depth + 1)) {
             *offset = base.offset + within;
@@ -1730,13 +1768,13 @@ static bool moves_result(Sema* s, u32 f, u32 f_inst, u32 o, u32 o_inst) {
     // (A base of the class's own before the same class inside another base, as MSVC chooses.)
     for (u32 i = 0; i < lf->base_count; ++i) {
         const BasePlace base = s->bases.data[lf->first_base + i];
-        if (layout_of(s, base.decl, base.inst, &why) == lo) return i + lf->vbase_count >= lf->base_count || base.offset != 0;
+        if (layout_of_base(s, base) == lo) return i + lf->vbase_count >= lf->base_count || base.offset != 0;
     }
     u64 offset = 0;
     if (nv_part_place(s, lf, lo, &offset, 0)) return offset != 0;
     for (u32 i = lf->base_count - lf->vbase_count; i < lf->base_count; ++i) {
         const BasePlace base = s->bases.data[lf->first_base + i];
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = layout_of_base(s, base);
         if (inner != nullptr && nv_part_place(s, inner, lo, &offset, 0)) return true;
     }
     return false;
@@ -1897,8 +1935,7 @@ bool sema_vtable_slot(Sema* s, u32 fn, u32 inst, u32* index) {
 // The tables in the part of an object of the class that is not its virtual bases, `at` bytes
 // into the whole object.
 static bool nv_vtables_of(Sema* s, u32 class_decl, u32 inst, u64 at, Array<VTableAt>* out, u32 depth) {
-    Why why = Why::None;
-    const RecordLayout* found = depth < 64 ? layout_of(s, class_decl, inst, &why) : nullptr;
+    const RecordLayout* found = depth < 64 ? layout_of_base(s, BasePlace{class_decl, inst}) : nullptr;
     if (found == nullptr) return false;
     const RecordLayout layout = *found;
     if (!(layout.flags & kLayoutPolymorphic)) return true;
@@ -1918,8 +1955,7 @@ static bool nv_vtables_of(Sema* s, u32 class_decl, u32 inst, u64 at, Array<VTabl
 }
 
 static bool vtables_of(Sema* s, u32 class_decl, u32 inst, u64 at, Array<VTableAt>* out, u32 depth) {
-    Why why = Why::None;
-    const RecordLayout* found = depth < 64 ? layout_of(s, class_decl, inst, &why) : nullptr;
+    const RecordLayout* found = depth < 64 ? layout_of_base(s, BasePlace{class_decl, inst}) : nullptr;
     if (found == nullptr) return false;
     const RecordLayout layout = *found;
     if (!(layout.flags & kLayoutPolymorphic)) return true;
@@ -1979,7 +2015,7 @@ static bool vptr_paths(Sema* s, u32 class_decl, u32 inst, bool vb, Array<VPtrPat
     };
     for (u32 b = 0; b < count; ++b) {
         const BaseSpec spec = bases[b];
-        const RecordLayout* bl = layout_of(s, spec.decl, spec.inst, &why);
+        const RecordLayout* bl = layout_of_base(s, BasePlace{spec.decl, spec.inst});
         if (bl == nullptr) return false;
         const RecordLayout base = *bl;
         Entity be = {base.decl, base.inst};
@@ -1989,7 +2025,7 @@ static bool vptr_paths(Sema* s, u32 class_decl, u32 inst, bool vb, Array<VPtrPat
             bool placed = spec.is_virtual;
             for (u32 i = 0; i + layout.vbase_count < layout.base_count && !placed; ++i) {
                 const BasePlace bp = s->bases.data[layout.first_base + i];
-                const RecordLayout* pl = layout_of(s, bp.decl, bp.inst, &why);
+                const RecordLayout* pl = layout_of_base(s, bp);
                 if (pl == nullptr || pl->decl != base.decl || pl->inst != base.inst) continue;
                 base_offset = bp.offset;
                 placed = true;
@@ -2018,7 +2054,7 @@ static bool vptr_paths(Sema* s, u32 class_decl, u32 inst, bool vb, Array<VPtrPat
         // (Past a base, its virtual bases are seen too.)
         for (u32 i = base.base_count - base.vbase_count; i < base.base_count && seen_count < 64; ++i) {
             const BasePlace& vbp = s->bases.data[base.first_base + i];
-            const RecordLayout* vl = layout_of(s, vbp.decl, vbp.inst, &why);
+            const RecordLayout* vl = layout_of_base(s, vbp);
             if (vl != nullptr && !was_seen(Entity{vl->decl, vl->inst})) seen[seen_count++] = Entity{vl->decl, vl->inst};
         }
     }
@@ -2069,7 +2105,7 @@ static bool named_pointers(Sema* s, u32 class_decl, u32 inst, bool vb, Array<VTa
             bool placed = false;
             for (u32 k = layout.base_count - layout.vbase_count; k < layout.base_count && !placed; ++k) {
                 const BasePlace bp = s->bases.data[layout.first_base + k];
-                const RecordLayout* pl = layout_of(s, bp.decl, bp.inst, &why);
+                const RecordLayout* pl = layout_of_base(s, bp);
                 if (pl == nullptr || pl->decl != path.vbases[0].decl || pl->inst != path.vbases[0].inst) continue;
                 offset += bp.offset;
                 placed = true;
@@ -2136,8 +2172,7 @@ static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot
 static bool has_virtual_base(Sema* s, const RecordLayout* layout, const RecordLayout* target) {
     for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
-        Why why = Why::None;
-        if (layout_of(s, base.decl, base.inst, &why) == target) return true;
+        if (layout_of_base(s, base) == target) return true;
     }
     return false;
 }
@@ -2151,7 +2186,7 @@ static bool in_virtual_base_of(Sema* s, Entity base, Entity derived, bool* resul
     if (layout == nullptr) return false;
     for (u32 i = layout->base_count - layout->vbase_count; i < layout->base_count && !*result; ++i) {
         const BasePlace place = s->bases.data[layout->first_base + i];
-        const RecordLayout* inner = layout_of(s, place.decl, place.inst, &why);
+        const RecordLayout* inner = layout_of_base(s, place);
         u64 at = 0;
         *result = inner != nullptr && nv_part_place(s, inner, target, &at, 0);
     }
@@ -2292,8 +2327,7 @@ static bool vbase_vtable(Sema* s, const RecordLayout* layout, const RecordLayout
     u32 count = out->count - start;
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
-        Why why = Why::None;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* bl = layout_of_base(s, base);
         // (Only a base that has this virtual base overrides in it: one derived from the same class
         // without "virtual" has a part of its own.)
         if (bl == nullptr || bl == vbase || !has_virtual_base(s, bl, vbase)) continue;
@@ -2302,7 +2336,7 @@ static bool vbase_vtable(Sema* s, const RecordLayout* layout, const RecordLayout
         bool dominated = false;
         for (u32 k = 0; i + copy.vbase_count >= copy.base_count && k < copy.base_count && !dominated; ++k) {
             const BasePlace other = s->bases.data[copy.first_base + k];
-            const RecordLayout* ol = layout_of(s, other.decl, other.inst, &why);
+            const RecordLayout* ol = layout_of_base(s, other);
             dominated = ol != nullptr && ol != bl && has_virtual_base(s, ol, bl);
         }
         if (dominated) continue;
@@ -2349,14 +2383,13 @@ static bool vbase_vtable(Sema* s, const RecordLayout* layout, const RecordLayout
 static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out, u32 depth) {
     const Parser* p = s->p;
     if (offset == 0) return vtable_of(s, class_decl, inst, out, depth);
-    Why why = Why::None;
-    const RecordLayout* found = depth < 64 ? layout_of(s, class_decl, inst, &why) : nullptr;
+    const RecordLayout* found = depth < 64 ? layout_of_base(s, BasePlace{class_decl, inst}) : nullptr;
     if (found == nullptr) return false;
     const RecordLayout layout = *found;
     for (u32 i = layout.base_count - layout.vbase_count; i < layout.base_count; ++i) {
         // In a virtual base: that base's table, as the class and its bases override it.
         const BasePlace base = s->bases.data[layout.first_base + i];
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* bl = layout_of_base(s, base);
         if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || base.offset > offset || offset - base.offset >= bl->nv_size) continue;
         return vbase_vtable(s, found, bl, offset - base.offset, out, depth + 1);
     }
@@ -2366,7 +2399,7 @@ static bool vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot
     for (u32 i = 0; i + layout.vbase_count < layout.base_count && !placed; ++i) {
         const BasePlace base = s->bases.data[layout.first_base + i];
         if (base.offset > offset) continue;
-        const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* bl = layout_of_base(s, base);
         // (Not in the base's virtual bases: those are elsewhere in this object.)
         if (bl == nullptr || !(bl->flags & kLayoutPolymorphic) || offset - base.offset >= (bl->vbase_count != 0 ? bl->nv_size : bl->size)) continue;
         u32 before = out->count;
@@ -2463,8 +2496,7 @@ Str sema_print_vtables(Sema* s, Arena* arena) {
         }
         for (u32 b = 0; b < layout.base_count && one; ++b) {
             const BasePlace base = s->bases.data[layout.first_base + b];
-            Why why = Why::None;
-            const RecordLayout* bl = layout_of(s, base.decl, base.inst, &why);
+            const RecordLayout* bl = layout_of_base(s, base);
             if (bl == nullptr) {
                 one = false;
             } else if ((bl->flags & kLayoutPolymorphic) && !(base.offset == 0 && bl->decl == primary.decl && bl->inst == primary.inst)) {

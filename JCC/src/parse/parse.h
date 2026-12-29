@@ -669,6 +669,7 @@ struct Parser {
     bool lang_c;        // the translation unit is C (PpOptions::lang_c)
     bool c23;           // C, and __STDC_VERSION__ is C23's or later: its keywords are on
     bool before_cxx20;  // C++17 or earlier: no operator is rewritten to another, [over.match.oper]/3
+    bool cxx23;         // C++23 or later: what a range-based for's range is made from lives as long as the loop, [class.temporary]/7
     bool cxx26;         // C++26: fold expressions over constraints are ordered by what they repeat, [temp.constr.order]/2
     u32 class_depth;    // classes being defined around the current token
     bool body_again;    // C: the structure read next is read again for a member of its type with no name, "INFO;", so has none itself

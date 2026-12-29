@@ -1,0 +1,520 @@
+// Compile-time values with lambdas as members, variable templates of tables, and packs handed to constructors.
+unsigned told = 0;
+void add(const char* s) {
+    while (*s) told = told * 31 + (unsigned)*s++;
+}
+void add(double d) { told = told * 31 + (unsigned)(long long)(d * 8); }
+template <class T>
+void add(T v) {
+    told = told * 31 + (unsigned)v;
+}
+template <class... T>
+void tell(const char*, T... values) {
+    (add(values), ...);
+}
+
+namespace n1 {
+template <class T>
+struct Tab {
+    T d[10][2];
+    constexpr Tab() noexcept {
+        for (int i = 0; i < 10; ++i) {
+            d[i][0] = static_cast<T>('0' + i);
+            d[i][1] = static_cast<T>('a' + i);
+        }
+    }
+};
+template <class T>
+constexpr Tab<T> tab{};
+constexpr int g(int n) {
+    char b[6]{};
+    char* p = b + 6;
+    const auto k = static_cast<unsigned long>(n % 10);
+    p -= 2;
+    p[0] = tab<char>.d[k][0];
+    p[1] = tab<char>.d[k][1];
+    return p[0] * 1000 + p[1];
+}
+int run() {
+    constexpr int x = g(6), y = g(5);
+    return x + y;
+}
+}  // namespace n1
+
+namespace n2 {
+struct Tab {
+    char d[10][2];
+    constexpr Tab() noexcept : d() {
+        for (int i = 0; i < 10; ++i) {
+            d[i][0] = static_cast<char>('0' + i);
+            d[i][1] = static_cast<char>('a' + i);
+        }
+    }
+};
+constexpr Tab tab{};
+constexpr Tab tt[2]{};
+constexpr int g(int n) { return tab.d[n][0] * 1000 + tab.d[n][1] + tt[1].d[n][1]; }
+int run() {
+    constexpr int x = g(6), y = g(5);
+    return x + y;
+}
+}  // namespace n2
+
+namespace n3 {
+template <class T>
+struct Tab {
+    T d[10][2];
+    constexpr explicit Tab() : d{} {
+        for (int i = 0; i != 10; ++i) {
+            d[i][0] = static_cast<T>('0' + i);
+            d[i][1] = static_cast<T>('a' + i);
+        }
+    }
+    Tab(const Tab&) = delete;
+    Tab& operator=(const Tab&) = delete;
+};
+template <class T>
+constexpr Tab<T> tab{};
+template <class R>
+constexpr int g(R n) {
+    char b[6]{};
+    char* p = b + 6;
+    do {
+        const auto k = static_cast<unsigned long>(n % 10);
+        n /= 10;
+        p -= 2;
+        p[0] = tab<char>.d[k][0];
+        p[1] = tab<char>.d[k][1];
+    } while (n > 10);
+    return p[0] * 1000 + p[1];
+}
+int run() {
+    constexpr int x = g(6), y = g(543);
+    return x + y;
+}
+}  // namespace n3
+
+namespace n4 {
+template <class T>
+struct Tab {
+    T d[10][2];
+    constexpr explicit Tab() : d{} {
+        for (int i = 0; i != 10; ++i) {
+            d[i][0] = static_cast<T>('0' + i);
+            d[i][1] = static_cast<T>('a' + i);
+        }
+    }
+};
+template <class T>
+constexpr Tab<T> tab{};
+constexpr int g(int k) { return tab<char>.d[k][0]; }
+int run() {
+    constexpr int x = g(6);
+    return x;
+}
+}  // namespace n4
+
+namespace n5 {
+struct Tab {
+    char d[10][2];
+    constexpr explicit Tab() : d{} {
+        for (int i = 0; i != 10; ++i) {
+            d[i][0] = static_cast<char>('0' + i);
+            d[i][1] = static_cast<char>('a' + i);
+        }
+    }
+    Tab(const Tab&) = delete;
+};
+constexpr Tab tab{};
+constexpr int g(int k) { return tab.d[k][0]; }
+int run() {
+    constexpr int x = g(6);
+    return x;
+}
+}  // namespace n5
+
+namespace n6 {
+template <class T>
+struct Tab {
+    T d[100][2];
+    constexpr explicit Tab() : d{} {
+        for (int i = 0; i != 100; ++i) {
+            d[i][0] = static_cast<T>('0' + i / 10);
+            d[i][1] = static_cast<T>('0' + i % 10);
+        }
+    }
+};
+template <class T>
+constexpr Tab<T> tab{};
+constexpr int g(int k) { return tab<char>.d[k][0]; }
+int run() {
+    constexpr int x = g(33);
+    return x;
+}
+}  // namespace n6
+
+namespace n7 {
+template <class T>
+struct Tab {
+    T d[60][2];
+    constexpr explicit Tab() : d{} {
+        for (int i = 0; i != 60; ++i) {
+            d[i][0] = static_cast<T>('0' + i / 10);
+            d[i][1] = static_cast<T>('0' + i % 10);
+        }
+    }
+};
+template <class T>
+constexpr Tab<T> tab{};
+constexpr int g(int k) { return tab<char>.d[k][0]; }
+int run() {
+    constexpr int x = g(33);
+    return x;
+}
+}  // namespace n7
+
+namespace n8 {
+template <class T>
+struct Tab {
+    T d[10][2];
+    constexpr explicit Tab() : d{} {
+        for (int i = 0; i != 10; ++i) {
+            d[i][0] = static_cast<T>('0' + i / 10);
+            d[i][1] = static_cast<T>('0' + i % 10);
+        }
+    }
+};
+template <class T>
+constexpr Tab<T> tab{};
+constexpr int g(int k) { return tab<char>.d[k][0]; }
+int run() {
+    constexpr int x = g(3);
+    return x;
+}
+}  // namespace n8
+
+namespace n9 {
+int run() {
+    int k = 1;
+    auto l = [k](int x) { return x + k; };
+    struct W {
+        decltype(l) f;
+    };
+    W w{l};
+    return w.f(2);
+}
+}  // namespace n9
+
+namespace n10 {
+int run() {
+    auto l = [](int x) { return x + 1; };
+    struct W {
+        decltype(l) f;
+    } w{l};
+    return w.f(2);
+}
+}  // namespace n10
+
+namespace n11 {
+struct S {
+    int r = [] {
+        auto l = [](int x) { return x + 1; };
+        struct W {
+            decltype(l) f;
+        } w{l};
+        return w.f(2);
+    }();
+};
+int run() {
+    S s;
+    return s.r;
+}
+}  // namespace n11
+
+namespace n12 {
+extern const int r1 = [] {
+    auto l = [](int x) { return x + 1; };
+    struct W {
+        decltype(l) f;
+    } w{l};
+    return w.f(2);
+}();
+int run() { return r1; }
+}  // namespace n12
+
+namespace n13 {
+template <class T>
+int g(T t) {
+    auto l = [t](int x) { return x + t; };
+    struct W {
+        decltype(l) f;
+    } w{l};
+    return w.f(2);
+}
+int run() { return g(1) + g(2L); }
+}  // namespace n13
+
+namespace n14 {
+int run() {
+    return [] {
+        auto l = [](int x) { return x + 1; };
+        struct W {
+            decltype(l) f;
+        } w{l};
+        return w.f(2);
+    }();
+}
+}  // namespace n14
+
+namespace n15 {
+extern const int r1 = [] {
+    auto l = 3;
+    struct W {
+        decltype(l) f;
+    } w{l};
+    return w.f + 2;
+}();
+int run() { return r1; }
+}  // namespace n15
+
+namespace n16 {
+extern const int r1 = [] {
+    auto l = [](int x) { return x + 1; };
+    struct W {
+        decltype(l) f;
+    } w{l};
+    return sizeof(w.f);
+}();
+int run() { return r1; }
+}  // namespace n16
+
+namespace n17 {
+extern const int r1 = [] {
+    auto l = [](int x) { return x + 1; };
+    struct W {
+        decltype(l) f;
+    } w{l};
+    auto z = w.f;
+    return z(2);
+}();
+int run() { return r1; }
+}  // namespace n17
+
+namespace n18 {
+extern const int r1 = [] {
+    auto l = [](int x) { return x + 1; };
+    struct W {
+        decltype(l) f;
+    } w{l};
+    return w.f.operator()(2);
+}();
+int run() { return r1; }
+}  // namespace n18
+
+namespace n19 {
+int run() {
+    static int r = [] {
+        auto l = [](int x) { return x + 1; };
+        struct W {
+            decltype(l) f;
+        } w{l};
+        return w.f(2);
+    }();
+    return r;
+}
+}  // namespace n19
+
+namespace n20 {
+auto g = [] {
+    auto l = [](int x) { return x + 1; };
+    struct W {
+        decltype(l) f;
+    } w{l};
+    return w.f(2);
+};
+int run() { return g(); }
+}  // namespace n20
+
+namespace n21 {
+constexpr auto l = [](int x) { return x + 1; };
+struct W {
+    int a;
+    decltype(l) f;
+    int b;
+};
+constexpr W w{5, l, 7};
+W v{5, l, 8};
+extern const W z = {1, l, 2};
+int run() { return v.a + w.b * 10 + z.b * 100 + w.f(3) + sizeof(W); }
+}  // namespace n21
+
+namespace n22 {
+template <class F>
+struct C {
+    F f;
+    char c;
+    constexpr C(F f, char c) : f(f), c(c) {}
+};
+constexpr C c([](int x) { return x + 1; }, 'c');
+C d([](int x) { return x + 1; }, 'd');
+int run() {
+    constexpr int r = c.f(3);
+    static_assert(r == 4);
+    return c.c + d.c + r;
+}
+}  // namespace n22
+
+namespace n23 {
+template <class F>
+struct C {
+    [[msvc::no_unique_address]] F f;
+    int c;
+};
+template <class F>
+C(F, int) -> C<F>;
+constexpr C c{[](int x) { return x + 1; }, 6};
+C d{[](int x) { return x + 1; }, 7};
+int run() { return c.c + d.c * 10 + sizeof(c); }
+}  // namespace n23
+
+namespace n24 {
+template <class F>
+struct C : F {
+    int c;
+    using F::operator();
+};
+template <class F>
+C(F, int) -> C<F>;
+constexpr C c{[](int x) { return x + 1; }, 6};
+C d{[](int x) { return x + 1; }, 7};
+int run() {
+    constexpr int r = c(1);
+    return c.c + d.c * 10 + sizeof(c) + r;
+}
+}  // namespace n24
+
+namespace n25 {
+template <class F, class G>
+struct C {
+    F f;
+    G g;
+    constexpr int operator()(int x) const { return g(f(x)); }
+};
+template <class F, class G>
+C(F, G) -> C<F, G>;
+constexpr C c{[](int x) { return x + 1; }, [](int x) { return x * 3; }};
+C d = c;
+constexpr C e{c, c};
+int run() {
+    constexpr int r = e(1);
+    static_assert(r == 21);
+    return r + d(4) + sizeof(e);
+}
+}  // namespace n25
+
+namespace n26 {
+template <class F>
+struct A {
+    F f[2];
+    int n;
+};
+constexpr auto l = [](int x) { return x + 1; };
+constexpr A<decltype(l)> a{{l, l}, 3};
+int run() {
+    constexpr int r = a.f[1](a.n);
+    return r + a.n;
+}
+}  // namespace n26
+
+namespace n27 {
+template <class F>
+union U {
+    int i;
+    F f;
+    constexpr U(F f) : f(f) {}
+};
+constexpr U u([](int x) { return x + 1; });
+int run() {
+    constexpr int r = u.f(3);
+    return r;
+}
+}  // namespace n27
+
+namespace n28 {
+template <class F>
+struct C {
+    F f = {};
+    int n = 3;
+};
+constexpr auto l = [](int x) { return x + 1; };
+constexpr C<decltype(l)> c;
+constexpr C<decltype(l)> d{};
+int run() {
+    constexpr int r = c.f(3) + d.f(4);
+    static_assert(r == 9);
+    return r + c.n;
+}
+}  // namespace n28
+
+namespace n29 {
+template <class T>
+struct rr {
+    using type = T;
+};
+template <class T>
+struct rr<T&> {
+    using type = T;
+};
+template <class T>
+constexpr T&& fw(typename rr<T>::type& t) {
+    return static_cast<T&&>(t);
+}
+template <class T>
+struct Val {
+    T v;
+    constexpr Val() : v() {}
+    template <class U>
+    constexpr Val(U&& u, int) : v(fw<U>(u)) {}
+};
+struct Ex {};
+template <class T, class U>
+concept notsame = !__is_same(T, U);
+template <class...>
+struct Tup;
+template <>
+struct Tup<> {
+    constexpr Tup() {}
+    constexpr Tup(Ex) {}
+};
+template <class T, class... R>
+struct Tup<T, R...> : Tup<R...> {
+    Val<T> v;
+    template <class Tag, class T2, class... R2>
+        requires __is_same
+    (Tag, Ex) constexpr Tup(Tag, T2&& a, R2&&... r) : Tup<R...>(Ex{}, fw<R2>(r)...), v(fw<T2>(a), 1) {}
+    template <class T2, class... R2>
+        requires(!__is_same(T2, Ex))
+    constexpr Tup(T2&& a, R2&&... r) : Tup(Ex{}, fw<T2>(a), fw<R2>(r)...) {}
+};
+constexpr int f() {
+    int a = 3;
+    Tup<int, int> t{2, a};
+    Tup<int> u{a};
+    Tup<int, int> v{a, 2};
+    Tup<int, int> w(Ex{}, a, 2);
+    Tup<int, int> x(Ex{}, 2, a);
+    Tup<int, int, int> y(5, a, 7);
+    return t.v.v * 100000 + u.v.v * 10000 + v.v.v * 1000 + w.v.v * 100 + x.v.v * 10 + y.Tup<int, int>::v.v;
+}
+extern const int r = f();
+int run() { return r; }
+}  // namespace n29
+
+int run() {
+    unsigned h = 0;
+    const int all[] = {n1::run(),  n2::run(),  n3::run(),  n4::run(),  n5::run(),  n6::run(),  n7::run(),  n8::run(),  n9::run(),  n10::run(),
+                       n11::run(), n12::run(), n13::run(), n14::run(), n15::run(), n16::run(), n17::run(), n18::run(), n19::run(), n20::run(),
+                       n21::run(), n22::run(), n23::run(), n24::run(), n25::run(), n26::run(), n27::run(), n28::run(), n29::run()};
+    for (int v : all) h = h * 31 + (unsigned)v;
+    return (int)(h * 31 + told);
+}

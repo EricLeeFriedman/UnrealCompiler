@@ -1,0 +1,57 @@
+// A class with conversions to pointers to a base and to a class derived from it, given to a "void*": the one to the base is better.
+
+struct A {
+    int a = 1;
+};
+struct B : A {
+    int b = 2;
+};
+struct C : B {
+    int c = 3;
+};
+A ga;
+B gb;
+C gc;
+int gi;
+struct E1 {
+    operator A*() { return &ga; }
+    operator B*() { return &gb; }
+};
+struct E2 {
+    operator C*() { return &gc; }
+    operator B*() { return &gb; }
+};
+struct E3 {
+    operator C*() { return &gc; }
+    operator B*() { return &gb; }
+    operator A*() { return &ga; }
+};
+struct E4 {
+    operator A&() { return ga; }
+    operator B&() { return gb; }
+};
+void* h(void* p) { return p; }
+const void* k(const void* p) { return p; }
+int run() {
+    E1 e;
+    E2 e2;
+    E3 e3;
+    int r = 0;
+    void* p = e;
+    r = r * 3 + (p == &ga) + 2 * (p == &gb);
+    p = e2;
+    r = r * 3 + (p == &gb) + 2 * (p == &gc);
+    p = e3;
+    r = r * 3 + (p == &ga) + 2 * (p == &gb);
+    p = h(e3);
+    r = r * 3 + (p == &ga) + 2 * (p == &gb);
+    const void* q = k(e2);
+    r = r * 3 + (q == &gb) + 2 * (q == &gc);
+    q = e;
+    r = r * 3 + (q == &ga);
+    A* a = e2;
+    r = r * 3 + (a == &gb) + 2 * (a == &gc);
+    a = e3;
+    r = r * 3 + (a == &ga);
+    return r;
+}

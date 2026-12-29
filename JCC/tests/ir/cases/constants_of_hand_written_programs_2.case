@@ -1,0 +1,860 @@
+// Compile-time values that whole small programs work out: objects that own memory, lambdas handed on, strings in packs.
+unsigned told = 0;
+void add(const char* s) {
+    while (*s) told = told * 31 + (unsigned)*s++;
+}
+void add(double d) { told = told * 31 + (unsigned)(long long)(d * 8); }
+template <class T>
+void add(T v) {
+    told = told * 31 + (unsigned)v;
+}
+template <class... T>
+void tell(const char*, T... values) {
+    (add(values), ...);
+}
+
+namespace n1 {
+template <class T>
+constexpr int f(T&&) {
+    return __is_same(T, int&) + 2 * __is_same(T, int) + 4 * __is_same(T, const int&);
+}
+struct S {
+    int a = 1;
+    constexpr int& r() { return a; }
+    constexpr const int& c() { return a; }
+    constexpr int v() { return a; }
+};
+constexpr int g() {
+    int i = 3;
+    int& r = i;
+    S s;
+    const int k = 2;
+    return f(i) + 10 * f(r) + 100 * f(3) + 1000 * f(s.r()) + 10000 * f(s.c()) + 100000 * f(s.v()) + 1000000 * f(k) +
+           10000000 * f(static_cast<int&&>(i));
+}
+int run() {
+    constexpr int x = g();
+    return x == g();
+}
+}  // namespace n1
+
+namespace n2 {
+struct A {
+    int n;
+};
+template <class T>
+constexpr int f(T&&) {
+    return __is_same(T, A&) + 2 * __is_same(T, A) + 4 * __is_same(T, const A&);
+}
+struct S {
+    A a{1};
+    constexpr A& r() { return a; }
+    constexpr const A& c() const { return a; }
+    constexpr A v() { return a; }
+};
+constexpr int g() {
+    A i{3};
+    A& r = i;
+    S s;
+    const A k{2};
+    A* p = &i;
+    return f(i) + 10 * f(r) + 100 * f(A{1}) + 1000 * f(s.r()) + 10000 * f(s.c()) + 100000 * f(s.v()) + 1000000 * f(k) +
+           10000000 * f(static_cast<A&&>(i)) + 100000000 * f(*p);
+}
+int run() {
+    constexpr int x = g();
+    return x == g();
+}
+}  // namespace n2
+
+namespace n3 {
+template <class T>
+constexpr int f(T&) {
+    return 1;
+}
+template <class T>
+constexpr int f(T&&)
+    requires(!__is_lvalue_reference(T))
+{
+    return 2;
+}
+struct S {
+    int a = 1;
+    constexpr int& r() { return a; }
+    constexpr S& s() { return *this; }
+    constexpr S t() { return *this; }
+};
+constexpr int g() {
+    S s;
+    int i = 0;
+    return f(s.r()) + 10 * f(s.s()) + 100 * f(s.t()) + 1000 * f(i) + 10000 * f(1) + 100000 * f(++i) + 1000000 * f(i++);
+}
+int run() {
+    constexpr int x = g();
+    tell("%d ", x);
+    return x == g();
+}
+}  // namespace n3
+
+namespace n4 {
+template <class T>
+constexpr int f(T& x) {
+    x += 1;
+    return 1;
+}
+struct S {
+    int a = 1;
+    long long b = 5;
+    constexpr int& r() { return a; }
+    constexpr long long& l() { return b; }
+    constexpr S& s() { return *this; }
+};
+template <class T>
+constexpr int h(T& x, long long& y) {
+    x.a += 4;
+    y += 2;
+    return 1;
+}
+constexpr int g() {
+    S s;
+    f(s.r());
+    f(s.l());
+    h(s.s(), s.l());
+    h(s.s(), s.s().b);
+    return s.a * 100 + (int)s.b;
+}
+int run() {
+    constexpr int x = g();
+    return x;
+}
+}  // namespace n4
+
+namespace n5 {
+struct A {
+    int n;
+};
+template <class T>
+constexpr int cat(T&&) {
+    return __is_lvalue_reference(T) ? 1 : 2;
+}
+constexpr int g() {
+    A a[2]{{1}, {2}};
+    A* p = a;
+    bool b = p != a;
+    return cat(a[1]) + 10 * cat(*p) + 100 * cat(b ? a[0] : a[1]) + 1000 * cat((a[0], a[1])) + 10000 * cat(p[1].n) + 100000 * cat(A{2}.n) +
+           1000000 * cat(a[0] = a[1]) + 10000000 * cat(p->n = 3);
+}
+int run() {
+    constexpr int x = g();
+    return x;
+}
+}  // namespace n5
+
+namespace n6 {
+constexpr int f(int&) { return 1; }
+constexpr int f(const int&) { return 2; }
+constexpr int f(int&&) { return 3; }
+struct S {
+    int a = 1;
+    constexpr int& r() { return a; }
+    constexpr const int& c() { return a; }
+    constexpr int v() { return a; }
+};
+constexpr int g() {
+    int i = 3;
+    int& r = i;
+    S s;
+    const int k = 2;
+    const S q;
+    return f(i) + 10 * f(r) + 100 * f(3) + 1000 * f(s.r()) + 10000 * f(s.c()) + 100000 * f(s.v()) + 1000000 * f(k) +
+           10000000 * f(static_cast<int&&>(i)) + 100000000 * f(q.a);
+}
+int run() {
+    constexpr int x = g();
+    return x;
+}
+}  // namespace n6
+
+namespace n7 {
+struct A {
+    int n;
+};
+constexpr int f(A&) { return 1; }
+constexpr int f(const A&) { return 2; }
+constexpr int f(A&&) { return 3; }
+struct S {
+    A a{1};
+    constexpr A& r() { return a; }
+    constexpr const A& c() { return a; }
+    constexpr A v() { return a; }
+};
+constexpr int g() {
+    A i{3};
+    A& r = i;
+    S s;
+    const A k{2};
+    const S q;
+    A* p = &i;
+    const A* z = p;
+    return f(i) + 10 * f(r) + 100 * f(A{3}) + 1000 * f(s.r()) + 10000 * f(s.c()) + 100000 * f(s.v()) + 1000000 * f(k) +
+           10000000 * f(static_cast<A&&>(i)) + 100000000 * f(q.a) + f(*p) + f(*z) * 10;
+}
+int run() {
+    constexpr int x = g();
+    return x;
+}
+}  // namespace n7
+
+namespace n8 {
+struct A {
+    int n;
+};
+struct F {
+    int k;
+    template <class T>
+    constexpr F(T&&) : k(__is_same(T, A&) + 2 * __is_same(T, A) + 4 * __is_same(T, const A&) + 5 * __is_same(T, int&) + 6 * __is_same(T, int)) {}
+};
+struct S {
+    A a{1};
+    int n = 2;
+    constexpr A& r() { return a; }
+    constexpr const A& c() { return a; }
+    constexpr A v() { return a; }
+    constexpr int& i() { return n; }
+};
+constexpr long long g() {
+    A i{3};
+    S s;
+    const A k{2};
+    A* p = &i;
+    int n = 3;
+    return F(i).k + 10 * F(s.r()).k + 100 * F(s.c()).k + 1000 * F(s.v()).k + 10000 * F(k).k + 100000 * F(*p).k + 1000000 * F(n).k +
+           10000000 * F(s.i()).k + 100000000 * F(3).k + 1000000000ll * F{s.n}.k;
+}
+int run() {
+    constexpr long long x = g();
+    tell("%lld", x);
+    return 0;
+}
+}  // namespace n8
+
+namespace n9 {
+struct A {
+    int n;
+};
+struct W {
+    template <class T>
+    constexpr int operator+(T&&) const {
+        return __is_lvalue_reference(T) ? 1 : 2;
+    }
+    template <class T>
+    constexpr int operator[](T&&) const {
+        return __is_lvalue_reference(T) ? 1 : 2;
+    }
+    template <class T>
+    constexpr int operator()(T&&) const {
+        return __is_lvalue_reference(T) ? 1 : 2;
+    }
+    template <class T>
+    constexpr int m(T&&) const {
+        return __is_lvalue_reference(T) ? 1 : 2;
+    }
+};
+struct S {
+    A a{1};
+    int n = 2;
+    constexpr A& r() { return a; }
+    constexpr A v() { return a; }
+    constexpr int& i() { return n; }
+};
+constexpr int g() {
+    W w;
+    S s;
+    A x{1};
+    int k = 1;
+    int r = 0;
+    r = r * 10 + (w + x);
+    r = r * 10 + (w + s.r());
+    r = r * 10 + (w + s.v());
+    r = r * 10 + (w + k);
+    r = r * 10 + (w + 3);
+    r = r * 10 + w[x];
+    r = r * 10 + w[s.i()];
+    r = r * 10 + w[4];
+    r = r * 10 + w(s.r());
+    return r;
+}
+constexpr int h() {
+    W w;
+    S s;
+    A x{1};
+    int k = 1;
+    int r = 0;
+    r = r * 10 + w(x);
+    r = r * 10 + w(k);
+    r = r * 10 + w(5);
+    r = r * 10 + w.m(s.r());
+    r = r * 10 + w.m(s.v());
+    r = r * 10 + w.m(k);
+    r = r * 10 + w.m(s.i());
+    return r;
+}
+int run() {
+    constexpr int x = g();
+    constexpr int y = h();
+    tell("%d %d", x, y);
+    return 0;
+}
+}  // namespace n9
+
+namespace n10 {
+struct A {
+    int n;
+};
+struct S {
+    A a{1};
+    int n = 2;
+    constexpr A& r() { return a; }
+    constexpr const A& c() const { return a; }
+    constexpr A v() { return a; }
+    constexpr int& i() { return n; }
+};
+constexpr int g() {
+    auto l = [](auto&& x) { return __is_lvalue_reference(decltype(x)) ? 1 : 2; };
+    S s;
+    A x{1};
+    int k = 1;
+    int r = 0;
+    r = r * 10 + l(x);
+    r = r * 10 + l(s.r());
+    r = r * 10 + l(s.v());
+    r = r * 10 + l(k);
+    r = r * 10 + l(s.i());
+    r = r * 10 + l(3);
+    r = r * 10 + l(s.c());
+    r = r * 10 + l(s.a);
+    r = r * 10 + l(S().a);
+    return r;
+}
+int run() {
+    constexpr int x = g();
+    return x;
+}
+}  // namespace n10
+
+namespace n11 {
+struct S {
+    int n = 1;
+    constexpr int q() & { return 1; }
+    constexpr int q() const& { return 2; }
+    constexpr int q() && { return 3; }
+    constexpr int q() const&& { return 4; }
+    constexpr S& me() { return *this; }
+    constexpr const S& cme() const { return *this; }
+    constexpr S v() const { return *this; }
+};
+constexpr int g() {
+    S s;
+    const S c;
+    S* p = &s;
+    const S* z = &c;
+    S a[2];
+    int r = s.q();
+    r = r * 10 + c.q();
+    r = r * 10 + S().q();
+    r = r * 10 + p->q();
+    r = r * 10 + z->q();
+    r = r * 10 + s.me().q();
+    r = r * 10 + s.cme().q();
+    r = r * 10 + s.v().q();
+    r = r * 10 + static_cast<S&&>(s).q();
+    return r + (static_cast<const S&&>(s).q()) * 0;
+}
+constexpr int h() {
+    S s;
+    S a[2];
+    const S b[1]{};
+    return static_cast<const S&&>(s).q() + 10 * a[1].q() + 100 * b[0].q() + 1000 * (*&s).q() + 10000 * (s, S()).q();
+}
+int run() {
+    constexpr int x = g();
+    constexpr int y = h();
+    tell("%d %d", x, y);
+    return 0;
+}
+}  // namespace n11
+
+namespace n12 {
+template <class T>
+struct D {
+    T t;
+};
+template <class T>
+D(T&&) -> D<T>;
+template <class T>
+constexpr int k(T&) {
+    return 1;
+}
+template <class T>
+constexpr int k(const T&&) {
+    return 2;
+}
+template <class T>
+constexpr int k(T*) {
+    return 3;
+}
+template <class T, int N>
+constexpr int k(T (&)[N]) {
+    return 4 + N;
+}
+constexpr int g() {
+    int i = 1;
+    const int c = 2;
+    int a[3]{};
+    int* p = a;
+    const int* q = p;
+    int r = k(i);
+    r = r * 10 + k(c);
+    r = r * 10 + k(5);
+    D d(i);
+    d.t = 9;
+    return r * 10 + i;
+}
+int run() {
+    constexpr int x = g();
+    return x;
+}
+}  // namespace n12
+
+namespace n13 {
+template <class T>
+struct RR {
+    using type = T;
+};
+template <class T>
+struct RR<T&> {
+    using type = T;
+};
+template <class T>
+struct RR<T&&> {
+    using type = T;
+};
+template <class T>
+constexpr T&& fwd(typename RR<T>::type& t) {
+    return static_cast<T&&>(t);
+}
+constexpr int leaf(int&) { return 1; }
+constexpr int leaf(int&&) { return 2; }
+constexpr int leaf(const int&) { return 3; }
+template <class... T>
+constexpr int all(T&&... t) {
+    int r = 0;
+    ((r = r * 10 + leaf(fwd<T>(t))), ...);
+    return r;
+}
+template <class... T>
+constexpr int two(T&&... t) {
+    return all(fwd<T>(t)..., 5, t...);
+}
+struct S {
+    int n = 1;
+    constexpr int& i() { return n; }
+};
+constexpr int g() {
+    int i = 1;
+    const int c = 1;
+    S s;
+    return two(i, c, s.i(), s.n);
+}
+int run() {
+    constexpr int x = g();
+    return x;
+}
+}  // namespace n13
+
+namespace n14 {
+template <class T>
+struct RR {
+    using type = T;
+};
+template <class T>
+struct RR<T&> {
+    using type = T;
+};
+template <class T>
+constexpr T&& fwd(typename RR<T>::type& t) {
+    return static_cast<T&&>(t);
+}
+constexpr int leaf(int&) { return 1; }
+constexpr int leaf(int&&) { return 2; }
+constexpr int leaf(const int&) { return 3; }
+template <class T>
+constexpr int one(T&& t) {
+    return leaf(fwd<T>(t)) * 10 + leaf(t);
+}
+constexpr int g() {
+    int i = 1;
+    const int c = 1;
+    return one(i) * 10000 + one(c) * 100 + one(2);
+}
+int run() {
+    constexpr int x = g();
+    return x;
+}
+}  // namespace n14
+
+namespace n15 {
+constexpr int leaf(int&) { return 1; }
+constexpr int leaf(int&&) { return 2; }
+constexpr int leaf(const int&) { return 3; }
+template <class... T>
+constexpr int all(T&&... t) {
+    int r = 0;
+    ((r = r * 10 + leaf(t)), ...);
+    return r;
+}
+template <class... T>
+constexpr int al2(T&&... t) {
+    int r = 0;
+    ((r = r * 10 + leaf(static_cast<T&&>(t))), ...);
+    return r;
+}
+constexpr int g() {
+    int i = 1;
+    const int c = 1;
+    return all(i, c, 3) * 1000 + al2(i, c, 3);
+}
+int run() {
+    constexpr int x = g();
+    return x;
+}
+}  // namespace n15
+
+namespace n16 {
+constexpr int leaf(int&) { return 1; }
+constexpr int leaf(int&&) { return 2; }
+constexpr int leaf(const int&) { return 3; }
+template <class... T>
+constexpr int al2(T&&... t) {
+    return (leaf(static_cast<T&&>(t)) + ... + 0);
+}
+constexpr int g() {
+    int i = 1;
+    const int c = 1;
+    return al2(i) * 100 + al2(c) * 10 + al2(3);
+}
+int run() {
+    constexpr int x = g();
+    return x;
+}
+}  // namespace n16
+
+namespace n17 {
+constexpr int leaf(int&) { return 1; }
+constexpr int leaf(int&&) { return 2; }
+constexpr int leaf(const int&) { return 3; }
+template <class... T>
+constexpr int al2(T&&... t) {
+    int a[] = {leaf(static_cast<T&&>(t))...};
+    int r = 0;
+    for (int x : a) r = r * 10 + x;
+    return r;
+}
+template <class... T>
+constexpr int al3(T&&... t) {
+    return al2(static_cast<T&&>(t)...) * 1000 + al2(t...);
+}
+constexpr int g() {
+    int i = 1;
+    const int c = 1;
+    return al3(i, c, 3);
+}
+int run() {
+    constexpr int x = g();
+    return x;
+}
+}  // namespace n17
+
+namespace n18 {
+template <class T>
+struct B {
+    T v;
+    int n;
+    template <class... A>
+    constexpr B(int k, A&&... a) : v(static_cast<A&&>(a)...), n(k) {}
+};
+int f(int) { return 0; }
+constexpr int x = 7;
+int run() {
+    constexpr B<int> a(1, 5);
+    constexpr B<int> b(2);
+    constexpr B<double> c(3, 2.5f);
+    constexpr B<const int*> d(4, &x);
+    constexpr B<int (*)(int)> h(5, f);
+    constexpr B<bool> g(4, 3);
+    static_assert(a.v == 5 && b.v == 0 && c.v == 2.5 && *d.v == 7 && g.v);
+    return a.v + b.v + (int)c.v + *d.v + h.v(1);
+}
+}  // namespace n18
+
+namespace n19 {
+template <class T>
+struct B {
+    T v;
+    int n;
+    template <class... A>
+    constexpr B(int k, A&&... a) : v{static_cast<A&&>(a)...}, n{k} {}
+};
+struct C {
+    short s;
+    constexpr operator int() const { return s + 1; }
+};
+int run() {
+    constexpr B<int> a(1, 5);
+    constexpr B<int> b(2);
+    constexpr B<long long> c(3, 2);
+    constexpr B<int> d(3, C{4});
+    static_assert(a.v == 5 && b.v == 0 && c.v == 2 && d.v == 5);
+    return a.v + b.v + (int)c.v + d.v;
+}
+}  // namespace n19
+
+namespace n20 {
+template <class T, class... A>
+constexpr T mk(A... a) {
+    return T(a...);
+}
+template <class T, class... A>
+constexpr T mb(A... a) {
+    return T{a...};
+}
+template <class T, class... A>
+constexpr T lo(A... a) {
+    T t(a...);
+    return t;
+}
+template <class T, class... A>
+constexpr T lb(A... a) {
+    T t{a...};
+    return t;
+}
+template <class T, class... A>
+constexpr T sc(A... a) {
+    return static_cast<T>((a, ...));
+}
+struct P {
+    int a = 1, b = 2;
+    constexpr P() {}
+    constexpr P(int x) : a(x) {}
+    constexpr P(int x, int y) : a(x), b(y) {}
+};
+int run() {
+    constexpr int a = mk<int>(3), b = mk<int>(), c = mb<int>(4), d = mb<int>(), e = lo<int>(5), f = lb<int>(6), g = lb<int>(), h = sc<int>(7.0);
+    constexpr P p = mk<P>(), q = mk<P>(4), r = mk<P>(5, 6), s = lo<P>(7), t = lb<P>(8, 9);
+    return a + b * 2 + c * 3 + d + e * 5 + f * 7 + g + h + p.a + q.a * 11 + r.b * 13 + s.a * 17 + t.b * 19;
+}
+}  // namespace n20
+
+namespace n21 {
+struct Bs {
+    int k;
+    constexpr Bs(int a, int b) : k(a * 10 + b) {}
+    constexpr Bs() : k(3) {}
+};
+template <class... A>
+struct D : Bs {
+    int z;
+    constexpr D(A... a) : Bs(a...), z(sizeof...(a)) {}
+};
+template <class... T>
+struct M : T... {
+    int q;
+    constexpr M(T... t) : T(t)..., q(1) {}
+};
+struct X {
+    int x;
+};
+struct Y {
+    int y;
+};
+int run() {
+    constexpr D<int, int> d(1, 2);
+    constexpr D<> e;
+    constexpr M<X, Y> m(X{4}, Y{5});
+    return d.k * 100 + d.z + e.k + e.z + m.x * 7 + m.y;
+}
+}  // namespace n21
+
+namespace n22 {
+template <class... T>
+constexpr int f(T... t) {
+    int a[] = {t...};
+    int b[sizeof...(t) + 1]{t...};
+    int s = 0;
+    for (int x : a) s = s * 10 + x;
+    auto l = [&](auto... u) { return (u + ... + s); };
+    int r = 0;
+    if (int k(sizeof...(t)); k > 1) r = k;
+    return l(t...) + b[1] + r;
+}
+int run() {
+    constexpr int x = f(1, 2, 3);
+    return x;
+}
+}  // namespace n22
+
+namespace n23 {
+template <class T>
+struct RR {
+    using type = T;
+};
+template <class T>
+struct RR<T&> {
+    using type = T;
+};
+template <class T>
+constexpr T&& fwd(typename RR<T>::type& t) {
+    return static_cast<T&&>(t);
+}
+template <class F, class T>
+constexpr decltype(auto) impl(F&& f, T&& t) {
+    return fwd<F>(f)(fwd<T>(t), 2);
+}
+template <class F, class T>
+constexpr decltype(auto) app(F&& f, T&& t) {
+    return impl(fwd<F>(f), fwd<T>(t));
+}
+constexpr int g() {
+    int k = 3;
+    return app([](auto... a) { return (a + ...); }, k) + app([k](auto... a) { return (a + ... + k); }, k) * 10;
+}
+int run() {
+    constexpr int x = g();
+    return x;
+}
+}  // namespace n23
+
+namespace n24 {
+template <class T>
+struct Tab {
+    T d[4][2];
+    static constexpr T s[2][3] = {{1, 2, 3}, {4, 5, 6}};
+};
+template <class T>
+constexpr Tab<T> tab{{{'0', '1'}, {'2', '3'}, {'4', '5'}, {'6', '7'}}};
+constexpr int g(int n) {
+    char b[6]{};
+    char* p = b + 6;
+    int i = n % 4;
+    const int k = n % 2;
+    p -= 2;
+    p[0] = tab<char>.d[i][0];
+    p[1] = tab<char>.d[i][1];
+    *--p = Tab<char>::s[k][i];
+    return p[0] * 10000 + p[1] * 100 + p[2];
+}
+int run() {
+    constexpr int x = g(6), y = g(5);
+    return x + y;
+}
+}  // namespace n24
+
+namespace n25 {
+struct S {
+    int* p = nullptr;
+    int n = 0;
+    constexpr S(int k) : p(new int[k]{}), n(k) {
+        for (int i = 0; i < k; ++i) p[i] = i;
+    }
+    constexpr S(S&& o) noexcept : p(o.p), n(o.n) { o.p = nullptr; }
+    constexpr S(const S& o) : S(o.n) {}
+    constexpr ~S() { delete[] p; }
+    constexpr int sum() const {
+        int s = 0;
+        for (int i = 0; i < n; ++i) s += p[i];
+        return s;
+    }
+};
+template <class T>
+struct Opt {
+    union {
+        char d;
+        T v;
+    };
+    bool h;
+    constexpr Opt() : d(0), h(false) {}
+    template <class U>
+    constexpr Opt(U&& u) : v(static_cast<U&&>(u)), h(true) {}
+    constexpr ~Opt() {
+        if (h) v.~T();
+    }
+};
+constexpr int g() {
+    Opt<S> o = 4;
+    S s(5);
+    Opt<S> q(static_cast<S&&>(s));
+    Opt<S> z;
+    return o.v.sum() + q.v.sum() * 10 + z.h;
+}
+int run() {
+    constexpr int x = g();
+    return x;
+}
+}  // namespace n25
+
+namespace n26 {
+struct S {
+    int* p;
+    constexpr S(int k) : p(new int(k)) {}
+    constexpr S(const S& o) : p(new int(*o.p)) {}
+    constexpr ~S() { delete p; }
+};
+template <int I, class... T>
+struct V;
+template <int I>
+struct V<I> {
+    constexpr V() {}
+};
+struct ip {};
+template <int I, class T, class... R>
+struct V<I, T, R...> {
+    union {
+        T h;
+        V<I + 1, R...> t;
+    };
+    constexpr V() {}
+    constexpr ~V() {}
+    template <class... A>
+    constexpr V(char (*)[1], A&&... a) : h(static_cast<A&&>(a)...) {}
+    template <int N, class... A>
+    constexpr V(char (*)[N], A&&... a) : t((char (*)[N - 1]) nullptr, static_cast<A&&>(a)...) {}
+};
+template <class... T>
+struct Var {
+    V<0, T...> v;
+    int idx;
+    template <int N, class A>
+    constexpr Var(char (*c)[N], A&& a) : v(c, static_cast<A&&>(a)), idx(N - 1) {}
+    constexpr ~Var() {
+        if (idx == 0) v.h.~S();
+    }
+};
+constexpr int g() {
+    Var<S, int> a((char(*)[1]) nullptr, 5);
+    Var<S, int> b((char(*)[2]) nullptr, 6);
+    return *a.v.h.p * 100 + b.v.t.h * 10 + b.idx;
+}
+int run() {
+    constexpr int x = g();
+    return x;
+}
+}  // namespace n26
+
+int run() {
+    unsigned h = 0;
+    const int all[] = {n1::run(),  n2::run(),  n3::run(),  n4::run(),  n5::run(),  n6::run(),  n7::run(),  n8::run(),  n9::run(),
+                       n10::run(), n11::run(), n12::run(), n13::run(), n14::run(), n15::run(), n16::run(), n17::run(), n18::run(),
+                       n19::run(), n20::run(), n21::run(), n22::run(), n23::run(), n24::run(), n25::run(), n26::run()};
+    for (int v : all) h = h * 31 + (unsigned)v;
+    return (int)(h * 31 + told);
+}

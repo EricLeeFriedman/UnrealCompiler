@@ -89,6 +89,7 @@ class P:
               '{ int (*p)({a}) = {f}; printf("%d ", p({v})); }','{ int (&p)({a}) = {f}; printf("%d ", p({v})); }','{ int (*p)({a}) = nullptr; p = {f}; printf("%d ", p({v})); }','{ int (*p)({a}, {b}) = {f}; printf("%d ", p({v}, val<{b}>())); }','{ int (*const p[])({a}) = {{f}, {g}}; printf("%d ", p[0]({v}) + p[1]({v})); }','{ Ag g{{f}, {g}, 3}; printf("%d ", g.f(1) + g.g(2)); }','{ Fn x = {f}; printf("%d ", x.k); }','{ Fn x{{f}}; printf("%d ", x.k); }','{ const Fn& x = {f}; printf("%d ", x.k); }','{ FnE x({f}); printf("%d ", x.k); }','{ auto p = {f}; printf("%d ", p({v})); }','{ auto* p = {f}; printf("%d ", p({v})); }',
               '{ struct L { static int d(int (*p)({a}) = {f}) { return p({v}); } }; printf("%d ", L::d()); }','{ struct L { int (*p)({a}) = {f}; } x; printf("%d ", x.p({v})); }','{ struct L { int (*p)({a}); L() : p({f}) {} } x; printf("%d ", x.p({v})); }','{ auto l = []() -> int (*)({a}) { return {f}; }; printf("%d ", l()({v})); }','{ int (*p)({a}) = {f}; printf("%d ", p == {f}); }','{ int (*p)({a}) = x0 ? {f} : nullptr; printf("%d ", p({v})); }','{ int (*p)({a}) = x0 ? {f} : {g}; printf("%d ", p({v})); }','{ auto* p = new (int (*)({a}))({f}); printf("%d ", (*p)({v})); }','{ auto l = [p = static_cast<int (*)({a})>({f})] { return p({v}); }; printf("%d ", l()); }','printf("%d ", (int)Same<decltype({f}), int (*)({a})>::value)','{ using {u}; printf("%d ", {w}({v})); }','{ using {u}; printf("%d ", call({w})); }','{ using {u}; int (*p)({a}) = {w}; printf("%d ", p({v})); }','(int)noexcept({f}({v}))','{f}({v})'])
             u=r.choice([x for x in s.free if '::' in x[0] and x[0][0]!=':'])
+            if '{f}>' in q or 'decltype({f})' in q: f=re.sub(r'\((\w+)\(\)\)\.',r'\1::',f)  # (no member of an object as a template argument, nor its decltype, a reference for clang)
             q=q.replace('{f}',f).replace('{g}',s.ref()).replace('{a}',a).replace('{b}',b).replace('{v}',v).replace('{u}',u[0]).replace('{w}',u[1])
         if not q.startswith('{') and not q.startswith('printf'): q=f'printf("%d ", {q})'
         z=r.random()
@@ -101,7 +102,7 @@ class P:
 def valid(o,U):
     for _ in range(8):
         L=[PRE.rstrip('\n')]+o; base=PRE.count('\n')+len(o); src='\n'.join(L+[a for a,b in U]+['int run() { '+' '.join(b for a,b in U)+' return 0; }'])
-        e=subprocess.run(['clang++','-target','x86_64-pc-windows-msvc','-std=c++20','-w','-ferror-limit=0','-fsyntax-only','-x','c++','-'],input=src,capture_output=True,text=True)
+        e=subprocess.run(['clang++','-target','x86_64-pc-windows-msvc','-std=c++20','-Wno-everything','-Werror=cast-function-type-strict','-ferror-limit=0','-fsyntax-only','-x','c++','-'],input=src,capture_output=True,text=True)
         if e.returncode==0: return src
         bad=set()
         for m in re.finditer(r'^<stdin>:(\d+):\d+: (\w+)',e.stderr,re.M):

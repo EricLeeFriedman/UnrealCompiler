@@ -1,0 +1,467 @@
+// Pointers to members where static and other functions, and templates, go by one name, and which of them hides one brought in by "using".
+namespace c0 {
+struct B {
+    template <class T>
+    int m(T) {
+        return 1;
+    }
+};
+struct C : B {
+    static int m(double) { return 2; }
+    using B::m;
+};
+int run() {
+    C x;
+    int (C::*p)(double) = &C::m;
+    int (C::*q)(double);
+    q = &C::m;
+    return (x.*static_cast<int (C::*)(double)>(&C::m))(1.0) + 10 * (x.*p)(1.0) + 100 * (x.*q)(1.0);
+}
+}  // namespace c0
+namespace c1 {
+struct C {
+    template <class T>
+    int m(T) {
+        return 1;
+    }
+    static int m(double) { return 2; }
+    int m(double, int) { return 3; }
+};
+int g(int (C::*p)(double)) { return (C().*p)(1.0); }
+int h(int (*p)(double)) { return p(1.0); }
+int run() { return g(&C::m) + 10 * h(&C::m) + 100 * h(C::m); }
+}  // namespace c1
+namespace c2 {
+struct C {
+    int m(double) const { return 1; }
+    static int m(double, int) { return 3; }
+    static int m(char) { return 4; }
+    int m(char, int) { return 5; }
+};
+template <class A>
+int g(int (C::*p)(A)) {
+    return 7;
+}
+template <class... A>
+int g2(int (C::*p)(A...) const) {
+    return 8 + sizeof...(A);
+}
+int run() { return g2(&C::m); }
+}  // namespace c2
+namespace c3 {
+struct Mf {
+    int k;
+    template <class C>
+    Mf(int (C::*m)(int)) {
+        C c;
+        k = (c.*m)(3) + 27;
+    }
+};
+struct C0 {
+    int k(int) { return 8; }
+    static int k(short) { return 10; }
+};
+int run() {
+    Mf x(&C0::k);
+    return x.k;
+}
+}  // namespace c3
+namespace c4 {
+struct Mf {
+    int k;
+    template <class C>
+    Mf(int (C::*m)(int)) {
+        C c;
+        k = (c.*m)(3) + 27;
+    }
+};
+struct C0 {
+    static int k(short) { return 10; }
+    int k(int) { return 8; }
+};
+int run() { return Mf{&C0::k}.k; }
+}  // namespace c4
+namespace c5 {
+struct C0 {
+    int k(int) { return 8; }
+    static int k(short) { return 10; }
+};
+int run() {
+    int (C0::*m)(int) = &C0::k;
+    int (*n)(short) = &C0::k;
+    C0 c;
+    return (c.*m)(3) + n(1);
+}
+}  // namespace c5
+namespace c6 {
+struct C0 {
+    static int s(int) { return 17; }
+};
+struct C1 : public C0 {
+    using C0::s;
+};
+int run() {
+    auto q = C1::s;
+    auto& r = C1::s;
+    auto* p = &C1::s;
+    return q(1) + r(1) + p(2) + sizeof(q);
+}
+}  // namespace c6
+namespace c7 {
+template <class Q>
+struct C0 {
+    static int s(int) { return 17; }
+    int m(int) { return 2; }
+};
+template <class Q>
+struct C1 : public C0<Q> {
+    using C0<Q>::s;
+    using C0<Q>::m;
+    int go() {
+        auto q = s;
+        auto* p = &s;
+        auto h = &C1::m;
+        return q(1) + p(2) + (this->*h)(1);
+    }
+};
+int run() { return C1<int>().go(); }
+}  // namespace c7
+namespace c8 {
+template <class T>
+concept N = requires(T t) { t * 2; };
+struct A {
+    template <N T>
+    T m(T) {
+        return 5;
+    }
+};
+struct B : A {
+    template <N T>
+    int m(T) {
+        return 11;
+    }
+    using A::m;
+};
+int run() {
+    B b;
+    return b.m(1);
+}
+}  // namespace c8
+namespace c9 {
+template <class T>
+concept N = requires(T t) { t * 2; };
+struct A {
+    template <class T>
+        requires N<T>
+    T m(T) {
+        return 5;
+    }
+};
+struct B : A {
+    template <class T>
+        requires N<T>
+    int m(T) {
+        return 11;
+    }
+    using A::m;
+};
+int run() {
+    B b;
+    return b.m(1);
+}
+}  // namespace c9
+namespace c10 {
+template <class T>
+concept N = requires(T t) { t * 2; };
+struct A {
+    template <N T>
+    static int m(T) {
+        return 5;
+    }
+};
+struct B : A {
+    template <N T>
+    static int m(T) {
+        return 11;
+    }
+    using A::m;
+};
+int run() {
+    B b;
+    return b.m(1);
+}
+}  // namespace c10
+namespace c11 {
+template <class T>
+concept N = requires(T t) { t * 2; };
+struct A {
+    template <class T>
+    static int m(T) {
+        return 5;
+    }
+};
+struct B : A {
+    template <N T>
+    int m(T) const {
+        return 11;
+    }
+    using A::m;
+};
+int run() {
+    B b;
+    return b.m(1);
+}
+}  // namespace c11
+namespace c12 {
+template <class T>
+concept N = requires(T t) { t * 2; };
+struct A {
+    template <class T>
+    static int m(T)
+        requires N<T>
+    {
+        return 5;
+    }
+};
+struct B : A {
+    template <class T>
+    int m(T) const
+        requires N<T>
+    {
+        return 11;
+    }
+    using A::m;
+};
+int run() {
+    B b;
+    return b.m(1);
+}
+}  // namespace c12
+namespace c13 {
+struct A {
+    static int m(int) { return 5; }
+};
+struct B : A {
+    int m(int) & { return 11; }
+    using A::m;
+};
+int run() {
+    B b;
+    return b.m(1);
+}
+}  // namespace c13
+namespace c14 {
+struct A {
+    int m(int, ...) & { return 5; }
+};
+struct B : A {
+    static int m(int, ...) { return 11; }
+    using A::m;
+};
+int run() {
+    B b;
+    return b.m(1);
+}
+}  // namespace c14
+namespace c15 {
+struct A {
+    static int m(int) { return 5; }
+    static int m(char) { return 6; }
+};
+struct B : A {
+    int m(int) const { return 11; }
+    using A::m;
+};
+int run() {
+    B b;
+    int (*p)(char) = B::m;
+    return b.m(1) + b.m('a') * 100 + p(1) * 10000;
+}
+}  // namespace c15
+namespace c16 {
+struct A {
+    static int m(int) { return 5; }
+};
+struct B : A {
+    int m(int) const { return 11; }
+    using A::m;
+};
+int run() {
+    B b;
+    int (B::*p)(int) const = &B::m;
+    return (b.*p)(1);
+}
+}  // namespace c16
+namespace c17 {
+template <class T>
+concept N = requires(T t) { t * 2; };
+struct A {
+    template <N T>
+    static T m(T t) {
+        return t;
+    }
+};
+struct B : A {
+    template <N T>
+    int m(T) const {
+        return 11;
+    }
+    using A::m;
+};
+int run() {
+    B b;
+    const B c;
+    return b.m(1) + c.m(1) * 100;
+}
+}  // namespace c17
+namespace c18 {
+struct A {
+    template <class T>
+    static T m(T t) {
+        return t;
+    }
+};
+struct B : A {
+    template <class T>
+    int m(T) const {
+        return 11;
+    }
+    using A::m;
+};
+int run() {
+    B b;
+    return b.m(1);
+}
+}  // namespace c18
+namespace c19 {
+struct A {
+    template <class T>
+    static T m(T t) {
+        return t;
+    }
+};
+struct B : A {
+    template <class T>
+    int m(T) {
+        return 11;
+    }
+    using A::m;
+};
+int run() {
+    B b;
+    return b.m(1);
+}
+}  // namespace c19
+namespace c20 {
+struct A {
+    template <class T>
+    int m(T t) {
+        return 5;
+    }
+};
+struct B : A {
+    template <class T>
+    static int m(T) {
+        return 11;
+    }
+    using A::m;
+};
+int run() {
+    B b;
+    return b.m(1);
+}
+}  // namespace c20
+namespace c21 {
+struct A {
+    static int m(int t) { return 5; }
+};
+struct B : A {
+    int m(int) const { return 11; }
+    using A::m;
+};
+int run() {
+    B b;
+    return b.m(1);
+}
+}  // namespace c21
+namespace c22 {
+struct A {
+    int m(int t) const { return 5; }
+};
+struct B : A {
+    static int m(int) { return 11; }
+    using A::m;
+};
+int run() {
+    B b;
+    return b.m(1);
+}
+}  // namespace c22
+namespace c23 {
+struct A {
+    template <class T>
+    int m(T t) {
+        return 5;
+    }
+};
+struct B : A {
+    template <class T>
+    int m(T) const {
+        return 11;
+    }
+    using A::m;
+};
+int run() {
+    B b;
+    const B c;
+    return b.m(1) + c.m(1) * 100;
+}
+}  // namespace c23
+namespace c24 {
+struct A {
+    template <class T>
+    static int m(T t) {
+        return 5;
+    }
+};
+struct B : A {
+    template <class T, int = 3>
+    int m(T) const {
+        return 11;
+    }
+    using A::m;
+};
+int run() {
+    B b;
+    return b.m(1);
+}
+}  // namespace c24
+int run() {
+    int sum = 0;
+    sum = sum * 31 + c0::run();
+    sum = sum * 31 + c1::run();
+    sum = sum * 31 + c2::run();
+    sum = sum * 31 + c3::run();
+    sum = sum * 31 + c4::run();
+    sum = sum * 31 + c5::run();
+    sum = sum * 31 + c6::run();
+    sum = sum * 31 + c7::run();
+    sum = sum * 31 + c8::run();
+    sum = sum * 31 + c9::run();
+    sum = sum * 31 + c10::run();
+    sum = sum * 31 + c11::run();
+    sum = sum * 31 + c12::run();
+    sum = sum * 31 + c13::run();
+    sum = sum * 31 + c14::run();
+    sum = sum * 31 + c15::run();
+    sum = sum * 31 + c16::run();
+    sum = sum * 31 + c17::run();
+    sum = sum * 31 + c18::run();
+    sum = sum * 31 + c19::run();
+    sum = sum * 31 + c20::run();
+    sum = sum * 31 + c21::run();
+    sum = sum * 31 + c22::run();
+    sum = sum * 31 + c23::run();
+    sum = sum * 31 + c24::run();
+    return sum;
+}

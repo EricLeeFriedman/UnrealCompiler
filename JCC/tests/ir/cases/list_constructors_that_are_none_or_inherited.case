@@ -1,0 +1,219 @@
+// Constructors from a std::initializer_list: one whose requires-clause fails or that takes a pack beside the list is none of them, and inherited ones
+// are weighed beside the class's own.
+namespace std {
+using size_t = decltype(sizeof(0));
+template <class E>
+struct initializer_list {
+    const E* b;
+    const E* e;
+    const E* begin() const { return b; }
+    const E* end() const { return e; }
+    size_t size() const { return e - b; }
+};
+}  // namespace std
+namespace n0 {
+template <class T>
+struct S {
+    int w = 0;
+    S(std::initializer_list<T>)
+        requires(sizeof(T) < 8)
+    {
+        w = 1;
+    }
+    S(T&) { w = 3; }
+};
+double d;
+int run() { return S<double>{d}.w; }
+}  // namespace n0
+namespace n1 {
+template <class T>
+struct S {
+    int w = 0;
+    S(std::initializer_list<T>)
+        requires(sizeof(T) < 8)
+    {
+        w = 1;
+    }
+    S(T&) { w = 3; }
+};
+double d;
+int run() {
+    S<double> s{d};
+    return s.w;
+}
+}  // namespace n1
+namespace n2 {
+template <class T>
+struct S {
+    int w = 0;
+    S(std::initializer_list<T>)
+        requires(sizeof(T) < 8)
+    {
+        w = 1;
+    }
+    S(T, T) { w = 3; }
+    S() { w = 2; }
+};
+double d;
+int run() {
+    S<double> s = {d, d};
+    S<double> t{};
+    S<double>* p = new S<double>{d, d};
+    return s.w * 100 + t.w * 10 + p->w;
+}
+}  // namespace n2
+namespace n3 {
+template <class T>
+struct S {
+    int w = 0;
+    S(std::initializer_list<T>)
+        requires(sizeof(T) < 8)
+    {
+        w = 1;
+    }
+    S(T, T) { w = 3; }
+    S() { w = 2; }
+};
+double d;
+int f(S<double> s) { return s.w; }
+S<double> g() { return {d, d}; }
+struct M {
+    S<double> s{d, d};
+    S<double> t;
+    M() : t{d, d} {}
+};
+int run() {
+    M m;
+    return f({d, d}) * 1000 + g().w * 100 + m.s.w * 10 + m.t.w;
+}
+}  // namespace n3
+namespace n4 {
+struct V {
+    int w = 0;
+    template <class T>
+        requires(sizeof(T) < 8)
+    V(std::initializer_list<T>) {
+        w = 1;
+    }
+    template <class T>
+    V(T, T) {
+        w = 3;
+    }
+};
+double d;
+int run() { return V{d, d}.w * 10 + V{1, 2}.w; }
+}  // namespace n4
+namespace n5 {
+struct V {
+    int n;
+    template <class... B>
+    V(std::initializer_list<int>, B...) : n(1) {}
+    V(int, int) : n(2) {}
+};
+int run() { return V{1, 2}.n * 10 + V{{1, 2}}.n; }
+}  // namespace n5
+namespace n6 {
+struct V {
+    int n;
+    template <class T, class... B>
+    V(std::initializer_list<T>, B...) : n(1 + sizeof...(B)) {}
+    V(int, int) : n(5) {}
+};
+int run() { return V{1, 2}.n * 100 + V{{1, 2}}.n * 10 + V{{1, 2}, 3}.n; }
+}  // namespace n6
+namespace n7 {
+template <class T>
+struct V {
+    int n;
+    V(std::initializer_list<T>, int = 0) : n(1) {}
+    V(T, T) : n(5) {}
+};
+int run() {
+    V a{1, 2};
+    V b{{1, 2}, 3};
+    V c{{1, 2}, 3u};
+    return a.n * 100 + b.n * 10 + c.n + sizeof(c);
+}
+}  // namespace n7
+namespace n8 {
+struct B {
+    int n;
+    B(std::initializer_list<int> l) : n(1) {}
+    B(std::initializer_list<int> l, int) : n(8) {}
+};
+struct M : B {
+    using B::B;
+    int k = 0;
+    M(std::initializer_list<int> l) : B({1}, 1) {}
+};
+struct D : M {
+    using M::M;
+};
+struct E : M {
+    using M::M;
+    E(std::initializer_list<double>) : M({1}) { n = 5; }
+};
+int run() {
+    M m{1};
+    D d{1, 2};
+    E e{1, 2}, f{1.5};
+    E g = {1};
+    return m.n * 10000 + d.n * 1000 + e.n * 100 + f.n * 10 + g.n;
+}
+}  // namespace n8
+namespace n9 {
+struct B {
+    int n;
+    template <class T>
+    B(std::initializer_list<T> l) : n(sizeof(T)) {}
+};
+struct D : B {
+    using B::B;
+    D(std::initializer_list<char>) : B({1}) { n = 7; }
+};
+int run() {
+    D d{'a', 'b'};
+    D e = {'c'};
+    return d.n * 10 + e.n;
+}
+}  // namespace n9
+namespace n10 {
+struct B {
+    int n;
+    explicit B(std::initializer_list<int> l) : n(2) {}
+};
+struct D : B {
+    using B::B;
+    D(std::initializer_list<char>) : B{1} { n = 7; }
+    D(const char*) : B{1} { n = 3; }
+};
+int f(D d) { return d.n; }
+int run() {
+    D d{1, 2};
+    D e{'a'};
+    return d.n * 100 + e.n * 10 + f({'a'});
+}
+}  // namespace n10
+namespace n11 {
+struct B {
+    int n;
+    B(std::initializer_list<int> l) : n(2) {}
+};
+struct C {
+    int m;
+    C(std::initializer_list<char> l) : m(4) {}
+    C() : m(0) {}
+};
+struct D : B, C {
+    using B::B;
+    using C::C;
+};
+int run() { return 1; }
+}  // namespace n11
+int run() {
+    int all[] = {n0::run(), n1::run(), n2::run(), n3::run(), n4::run(),  n5::run(),
+                 n6::run(), n7::run(), n8::run(), n9::run(), n10::run(), n11::run()};
+    unsigned h = 0;
+    for (int v : all) h = h * 31 + (unsigned)v;
+    return (int)h;
+}

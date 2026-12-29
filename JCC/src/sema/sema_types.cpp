@@ -1439,6 +1439,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AttributeArgumentCount: return "this attribute does not take that number of arguments";
         case DiagCode::ListForEllipsis: return "a list in braces cannot be passed to \"...\"";
         case DiagCode::OverloadedNameForEllipsis: return "the name of an overloaded function passed to \"...\" does not say which one";
+        case DiagCode::AutoNotDeduced: return "what \"auto\" stands for cannot be told from this initializer";
         case DiagCode::NewAutoList: return "\"new auto\" takes no list in braces";
         case DiagCode::EnumNotDefinedHere: return "an enumeration with no name is declared here and not defined before";
         case DiagCode::TemplateTemplateWithoutParams: return "a template template parameter needs parameters of its own";
@@ -1627,6 +1628,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->no_conversions.init(&s->arena, 1 << 8);
     s->closure_results.init(&s->arena, 1 << 8);
     s->closure_sizes.init(&s->arena, 1 << 6);
+    s->closure_layouts.init(&s->arena, 1 << 6);
     s->plain_classes.init(&s->arena, 1 << 8);
     s->vtables_kept.init(&s->arena, 1 << 8);
     s->vtables_kept_list.init(&s->arena);
@@ -1637,9 +1639,11 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->static_closures.init(&s->arena, 1 << 8);
     s->static_templates.init(&s->arena, 1 << 8);
     s->branch_values.init(&s->arena);
+    s->branches_run.init(&s->arena);
     s->moves_fine.init(&s->arena);
     s->virtual_asked.init(&s->arena, 16);
     s->looked_into.init(&s->arena, 64);
+    s->never_values.init(&s->arena, 4);
     s->body_insts.init(&s->arena, 64);
     s->body_inst_index.init(&s->arena, 1 << 8);
     s->body_inst_next.init(&s->arena, 64);

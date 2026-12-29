@@ -1,0 +1,31 @@
+template <int N>
+struct Num {};
+template <auto N>
+struct Any {};
+int numbers[3];
+// "auto N" takes a bound or a value of any type, "int N" none of "auto N": the latter is the more specialized.
+template <class T, int N>
+int bound(T (&)[N]) {
+    return 1;
+}
+template <class T, auto N>
+int bound(T (&)[N]) {
+    return 2;
+}
+template <class T, int N>
+int value(Any<N>, T) {
+    return 3;
+}
+template <class T, auto N>
+int value(Any<N>, T) {
+    return 4;
+}
+template <class T, unsigned long long N>
+int size(const T (&)[N]) {
+    return 5;
+}
+template <class T, auto N>
+int size(const T (&)[N]) {
+    return 6;
+}
+int run() { return bound(numbers) + value(Any<3>{}, 1) * 10 + size(numbers) * 100; }

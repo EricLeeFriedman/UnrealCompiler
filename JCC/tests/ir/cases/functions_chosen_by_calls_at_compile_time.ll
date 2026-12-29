@@ -214,8 +214,7 @@ L0:
 
 define dso_local i32 @"?run@n23@@YAHXZ"() {
 L0:
-  %t0 = call i32 @"?f@n23@@YAHXZ"()
-  ret i32 %t0
+  ret i32 433020
 }
 
 define dso_local i32 @"?run@n24@@YAHXZ"() {
@@ -519,52 +518,6 @@ L0:
 
 $"??A?$Arr@H$04@n17@@QEBAAEBHH@Z" = comdat any
 
-define internal i32 @"lambda.0"(ptr %closure, ptr %a0, i32 %a1) {
-L0:
-  %v489 = alloca ptr, align 8
-  %v490 = alloca i32, align 4
-  store ptr %a0, ptr %v489, align 8
-  store i32 %a1, ptr %v490, align 4
-  %t0 = load i32, ptr %v490, align 4
-  %t1 = load ptr, ptr %v489, align 8
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = add nsw i32 %t2, %t0
-  store i32 %t3, ptr %t1, align 4
-  %t4 = load ptr, ptr %v489, align 8
-  %t5 = load i32, ptr %t4, align 4
-  ret i32 %t5
-}
-
-define linkonce_odr dso_local i32 @"?f@n23@@YAHXZ"() comdat {
-L0:
-  %m0 = alloca [1 x i8], align 1
-  %m1 = alloca [1 x i8], align 1
-  %v486 = alloca i32, align 4
-  %v487 = alloca i32, align 4
-  %v488 = alloca i32, align 4
-  store i32 1, ptr %v486, align 4
-  store i32 2, ptr %v487, align 4
-  %t0 = load i32, ptr %v487, align 4
-  %t1 = add nsw i32 %t0, 1
-  store i32 %t1, ptr %v487, align 4
-  %t2 = call i32 @"??$inv@UAd@n23@@AEAHAEAHAEAH@n23@@YA?A_T$$QEAUAd@0@AEAH11@Z"(ptr %m0, ptr %v486, ptr %v487, ptr %v487)
-  store i32 %t2, ptr %v488, align 4
-  %t3 = load i32, ptr %v488, align 4
-  %t4 = mul nsw i32 %t3, 1000
-  %t5 = load i32, ptr %v486, align 4
-  %t6 = add nsw i32 %t5, 1
-  store i32 %t6, ptr %v486, align 4
-  %t7 = call i32 @"??$inv@V<lambda_1>@?1??f@n23@@YAHXZ@AEAHAEAH@n23@@YA?A_T$$QEAV<lambda_1>@?1??f@0@YAHXZ@AEAH1@Z"(ptr %m1, ptr %v486, ptr %v486)
-  %t8 = add nsw i32 %t4, %t7
-  store i32 %t8, ptr %v488, align 4
-  %t9 = load i32, ptr %v488, align 4
-  %t10 = load i32, ptr %v486, align 4
-  %t11 = add nsw i32 %t9, %t10
-  ret i32 %t11
-}
-
-$"?f@n23@@YAHXZ" = comdat any
-
 define linkonce_odr dso_local double @"??$w@$02@?$M@N@n27@@SANXZ"() comdat {
 L0:
   %t0 = sitofp i32 3 to double
@@ -639,52 +592,6 @@ L0:
 
 $"??BS@n11@@QEAAAEAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$inv@UAd@n23@@AEAHAEAHAEAH@n23@@YA?A_T$$QEAUAd@0@AEAH11@Z"(ptr %a0, ptr %a1, ptr %a2, ptr %a3) comdat {
-L0:
-  %v475 = alloca ptr, align 8
-  %v577 = alloca ptr, align 8
-  %v578 = alloca ptr, align 8
-  %v579 = alloca ptr, align 8
-  store ptr %a0, ptr %v475, align 8
-  store ptr %a1, ptr %v577, align 8
-  store ptr %a2, ptr %v578, align 8
-  store ptr %a3, ptr %v579, align 8
-  %t0 = load ptr, ptr %v475, align 8
-  %t1 = call ptr @"??$fwd@UAd@n23@@@n23@@YA$$QEAUAd@0@AEAU10@@Z"(ptr %t0)
-  %t2 = load ptr, ptr %v579, align 8
-  %t3 = call ptr @"??$fwd@AEAH@n23@@YAAEAHAEAH@Z"(ptr %t2)
-  %t4 = load i32, ptr %t3, align 4
-  %t5 = load ptr, ptr %v578, align 8
-  %t6 = call ptr @"??$fwd@AEAH@n23@@YAAEAHAEAH@Z"(ptr %t5)
-  %t7 = load ptr, ptr %v577, align 8
-  %t8 = call ptr @"??$fwd@AEAH@n23@@YAAEAHAEAH@Z"(ptr %t7)
-  %t9 = call i32 @"??RAd@n23@@QEBAHAEAHAEBHH@Z"(ptr %t1, ptr %t8, ptr %t6, i32 %t4)
-  ret i32 %t9
-}
-
-$"??$inv@UAd@n23@@AEAHAEAHAEAH@n23@@YA?A_T$$QEAUAd@0@AEAH11@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$inv@V<lambda_1>@?1??f@n23@@YAHXZ@AEAHAEAH@n23@@YA?A_T$$QEAV<lambda_1>@?1??f@0@YAHXZ@AEAH1@Z"(ptr %a0, ptr %a1, ptr %a2) comdat {
-L0:
-  %v475 = alloca ptr, align 8
-  %v577 = alloca ptr, align 8
-  %v578 = alloca ptr, align 8
-  store ptr %a0, ptr %v475, align 8
-  store ptr %a1, ptr %v577, align 8
-  store ptr %a2, ptr %v578, align 8
-  %t0 = load ptr, ptr %v475, align 8
-  %t1 = call ptr @"??$fwd@V<lambda_1>@?1??f@n23@@YAHXZ@@n23@@YA$$QEAV<lambda_1>@?1??f@0@YAHXZ@AEAV1?1??20@YAHXZ@@Z"(ptr %t0)
-  %t2 = load ptr, ptr %v578, align 8
-  %t3 = call ptr @"??$fwd@AEAH@n23@@YAAEAHAEAH@Z"(ptr %t2)
-  %t4 = load i32, ptr %t3, align 4
-  %t5 = load ptr, ptr %v577, align 8
-  %t6 = call ptr @"??$fwd@AEAH@n23@@YAAEAHAEAH@Z"(ptr %t5)
-  %t7 = call i32 @"lambda.0"(ptr %t1, ptr %t6, i32 %t4)
-  ret i32 %t7
-}
-
-$"??$inv@V<lambda_1>@?1??f@n23@@YAHXZ@AEAHAEAH@n23@@YA?A_T$$QEAV<lambda_1>@?1??f@0@YAHXZ@AEAH1@Z" = comdat any
-
 define linkonce_odr dso_local double @"?h@?$M@N@n27@@SANN@Z"(double %a0) comdat {
 L0:
   %v558 = alloca double, align 8
@@ -696,66 +603,6 @@ L0:
 }
 
 $"?h@?$M@N@n27@@SANN@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$fwd@UAd@n23@@@n23@@YA$$QEAUAd@0@AEAU10@@Z"(ptr %a0) comdat {
-L0:
-  %v470 = alloca ptr, align 8
-  store ptr %a0, ptr %v470, align 8
-  %t0 = load ptr, ptr %v470, align 8
-  ret ptr %t0
-}
-
-$"??$fwd@UAd@n23@@@n23@@YA$$QEAUAd@0@AEAU10@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$fwd@AEAH@n23@@YAAEAHAEAH@Z"(ptr %a0) comdat {
-L0:
-  %v470 = alloca ptr, align 8
-  store ptr %a0, ptr %v470, align 8
-  %t0 = load ptr, ptr %v470, align 8
-  ret ptr %t0
-}
-
-$"??$fwd@AEAH@n23@@YAAEAHAEAH@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??RAd@n23@@QEBAHAEAHAEBHH@Z"(ptr %this, ptr %a0, ptr %a1, i32 %a2) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v481 = alloca ptr, align 8
-  %v482 = alloca ptr, align 8
-  %v483 = alloca i32, align 4
-  store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v481, align 8
-  store ptr %a1, ptr %v482, align 8
-  store i32 %a2, ptr %v483, align 4
-  %t0 = load ptr, ptr %v482, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = load ptr, ptr %v481, align 8
-  %t3 = load i32, ptr %t2, align 4
-  %t4 = add nsw i32 %t3, %t1
-  store i32 %t4, ptr %t2, align 4
-  %t5 = load ptr, ptr %v481, align 8
-  %t6 = load i32, ptr %t5, align 4
-  %t7 = mul nsw i32 %t6, 100
-  %t8 = load ptr, ptr %v482, align 8
-  %t9 = load i32, ptr %t8, align 4
-  %t10 = mul nsw i32 %t9, 10
-  %t11 = add nsw i32 %t7, %t10
-  %t12 = load i32, ptr %v483, align 4
-  %t13 = add nsw i32 %t11, %t12
-  ret i32 %t13
-}
-
-$"??RAd@n23@@QEBAHAEAHAEBHH@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$fwd@V<lambda_1>@?1??f@n23@@YAHXZ@@n23@@YA$$QEAV<lambda_1>@?1??f@0@YAHXZ@AEAV1?1??20@YAHXZ@@Z"(ptr %a0) comdat {
-L0:
-  %v470 = alloca ptr, align 8
-  store ptr %a0, ptr %v470, align 8
-  %t0 = load ptr, ptr %v470, align 8
-  ret ptr %t0
-}
-
-$"??$fwd@V<lambda_1>@?1??f@n23@@YAHXZ@@n23@@YA$$QEAV<lambda_1>@?1??f@0@YAHXZ@AEAV1?1??20@YAHXZ@@Z" = comdat any
 
 define internal void @"global.init.ordered"() {
 L0:

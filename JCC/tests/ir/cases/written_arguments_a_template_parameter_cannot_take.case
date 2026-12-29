@@ -1,0 +1,108 @@
+// Values and templates written for a parameter that cannot take them: the call is of the other function template.
+enum Plain { p0, p1 };
+enum class Scoped { s0, s1 };
+struct Made {
+    int k;
+    constexpr Made(int a) : k(a) {}
+};
+struct Held {
+    int m;
+};
+int object;
+int function(int x) { return x; }
+template <int v>
+struct Num {};
+template <int* v>
+struct Ptr {};
+template <long* v>
+struct Lptr {};
+
+template <int v>
+int number() {
+    return 1;
+}
+template <int* v>
+int number() {
+    return 2;
+}
+template <int Held::*v>
+int number() {
+    return 3;
+}
+template <Scoped v>
+int number() {
+    return 4;
+}
+template <int (*v)(int)>
+int number() {
+    return 5;
+}
+template <double v>
+int number() {
+    return 7;
+}
+
+template <int... v>
+int several() {
+    return 1;
+}
+template <int*... v>
+int several() {
+    return 2;
+}
+template <Scoped... v>
+int several() {
+    return 3;
+}
+
+struct Members {
+    template <class T, T v>
+    int depends() {
+        return 1;
+    }
+    template <class T, T* v>
+    int depends() {
+        return 2;
+    }
+    template <bool v>
+    int truth() {
+        return 3;
+    }
+    template <Made v>
+    int truth() {
+        return 4;
+    }
+    template <class T, template <T> class C>
+    int of() {
+        return 5;
+    }
+    template <class T, template <T*> class C>
+    int of() {
+        return 6;
+    }
+};
+template <class T, template <T> class C>
+int of() {
+    return 1;
+}
+template <class T, template <T*> class C>
+int of() {
+    return 2;
+}
+template <template <int> class C>
+int same() {
+    return 3;
+}
+template <template <long*> class C>
+int same() {
+    return 4;
+}
+
+int run() {
+    Members m;
+    int r = number<3>() + number<&object>() * 2 + number<&Held::m>() * 3 + number<Scoped::s1>() * 5 + number<function>() * 7 + number<1.5>() * 13;
+    r = r * 3 + several<1, 2>() + several<&object, nullptr>() * 10 + several<Scoped::s0, Scoped::s1>() * 100;
+    r = r * 3 + m.depends<int, 3>() + m.depends<int, 0>() * 3 + m.depends<int, &object>() * 9 + m.truth<7>() * 81;
+    r = r * 3 + m.of<int, Num>() + m.of<int, Ptr>() * 7;
+    return r * 3 + of<int, Num>() + of<int, Ptr>() * 3 + same<Num>() * 9 + same<Lptr>() * 27;
+}

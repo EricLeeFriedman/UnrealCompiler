@@ -787,7 +787,7 @@ static u32 find_tag_definition(Sema* s, u32 decl) {
 
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written);
 static bool in_instance_of_template(const Sema* s, u32 decl, u32 inst);
-static bool enum_type_written(const Sema* s, u32 decl);
+
 
 // Whether the expression is made of numbers and operators alone, no name: what does not depend on
 // anything, and so is told the same wherever it is.
@@ -1026,10 +1026,18 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                         bool plain = count != 0 && count <= 16;
                         for (u32 i = 0; i < count && plain; ++i) {
                             const Decl& pd = p->decls.data[params[i]];
-                            plain = !(pd.flags & kDeclPack) && (pd.kind == DeclKind::TemplateTypeParam || pd.kind == DeclKind::TemplateValueParam);
+                            const bool pack = (pd.flags & kDeclPack) != 0;
+                            plain = pd.kind == DeclKind::TemplateTypeParam || (pd.kind == DeclKind::TemplateValueParam && !pack);
                             if (pd.kind == DeclKind::TemplateTypeParam) {
                                 own[i].kind = ArgKind::Type;
                                 own[i].type = type_param(s, params[i]);
+                                if (pack) {  // ("Tuple<T...>")
+                                    TArg expansion = {};
+                                    expansion.kind = ArgKind::Expansion;
+                                    expansion.value = s->targs.count;
+                                    s->targs.push(own[i]);
+                                    own[i] = expansion;
+                                }
                             } else {
                                 own[i].kind = ArgKind::ValueParam;
                                 own[i].value = params[i];
@@ -2988,7 +2996,7 @@ static bool in_instance_of_template(const Sema* s, u32 decl, u32 inst) {
 }
 
 // Whether the enumeration `decl` is written with a type, or is an "enum class", which has one (int) all the same.
-static bool enum_type_written(const Sema* s, u32 decl) {
+bool enum_type_written(const Sema* s, u32 decl) {
     const DeclSyntax* syntax = syntax_or_null(s, decl);
     return (s->p->decls.data[decl].flags & kDeclScoped) != 0 || (syntax != nullptr && syntax->spec_first != 0);
 }

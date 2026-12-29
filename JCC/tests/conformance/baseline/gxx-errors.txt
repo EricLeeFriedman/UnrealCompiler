@@ -333,6 +333,8 @@ cpp0x/vt-35026.C
 cpp0x/vt-57397-1.C
 cpp0x/vt-57397-2.C
 cpp1y/auto-fn2.C
+cpp1y/auto-fn37.C
+cpp1y/constexpr-return2.C
 cpp1y/digit-sep-neg-2.C
 cpp1y/feat-sized-dealloc-neg.C
 cpp1y/lambda-deduce-mult-neg.C
@@ -377,7 +379,6 @@ cpp1z/class-deduction90.C
 cpp1z/decomp-bitfield1.C
 cpp1z/decomp25.C
 cpp1z/decomp26.C
-cpp1z/decomp32.C
 cpp1z/decomp43.C
 cpp1z/fold12.C
 cpp1z/inh-ctor32.C

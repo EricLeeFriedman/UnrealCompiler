@@ -1,0 +1,25 @@
+// A class that derives from a lambda's closure and calls it through a pointer or a reference to that base, as a smart pointer's
+// deleter is kept where it holds nothing.
+template <class D, bool Empty = __is_empty(D)> struct Holder : private D {
+    explicit Holder(D&& given) : D(static_cast<D&&>(given)) {}
+    template <class O> int by_pointer(O* o) { return (*static_cast<D*>(this))(o); }
+    template <class O> int by_reference(O* o) { return static_cast<D&>(*this)(o); }
+    template <class O> int by_const(O* o) const { return (*static_cast<const D*>(this))(o); }
+    static Holder* down(D* d) { return static_cast<Holder*>(d); }
+};
+template <class D> struct Holder<D, false> {
+    D held;
+    explicit Holder(D&& given) : held(static_cast<D&&>(given)) {}
+    template <class O> int by_pointer(O* o) { return held(o); }
+    template <class O> int by_reference(O* o) { return held(o) * 2; }
+    template <class O> int by_const(O* o) const { return held(o) * 3; }
+};
+template <class D> int all(D&& d, int* p) {
+    Holder<D> h(static_cast<D&&>(d));
+    return h.by_pointer(p) + 10 * h.by_reference(p) + 100 * h.by_const(p) + 1000 * static_cast<int>(sizeof(h));
+}
+int run() {
+    int x = 3;
+    int y = 2;
+    return all([](int* p) { return *p; }, &x) + all([](auto* p) { return *p + 1; }, &x) + all([&y](int* p) { return *p + y; }, &x);
+}

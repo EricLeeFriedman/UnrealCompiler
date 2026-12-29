@@ -1,0 +1,338 @@
+// Which guide class template argument deduction chooses: "..." is the worst there is, a list in braces tells a parameter that is no list nothing, and
+// a class's whole initializer goes to constructors from a std::initializer_list alone.
+namespace std {
+using size_t = decltype(sizeof(0));
+template <class E>
+struct initializer_list {
+    const E* b;
+    const E* e;
+    const E* begin() const { return b; }
+    const E* end() const { return e; }
+    size_t size() const { return e - b; }
+};
+}  // namespace std
+template <class A, class B>
+inline constexpr bool same = false;
+template <class A>
+inline constexpr bool same<A, A> = true;
+int i;
+int* pi;
+struct Cv {
+    operator int() const { return 1; }
+};
+template <class T>
+struct Box {
+    T v;
+};
+Box<int> bi;
+struct Any {
+    template <class T>
+    Any(T&&) {}
+};
+namespace n0 {
+template <class T>
+struct S {
+    template <class W>
+    S(W*) {}
+};
+S(...) -> S<short>;
+template <class A>
+S(A&&) -> S<A>;
+static_assert(same<decltype(S("abc")), S<const char (&)[4]>>);
+int f() { return sizeof(S("abc")); }
+}  // namespace n0
+namespace n1 {
+template <class T, class U = T>
+struct S {
+    template <class W>
+    S(W*) {}
+};
+S(...) -> S<int, short>;
+template <class A>
+S(A&&) -> S<A, A>;
+static_assert(same<decltype(S(pi)), S<int*&>>);
+int f() { return sizeof(S(pi)); }
+}  // namespace n1
+namespace n2 {
+template <class T>
+struct S {
+    template <class W>
+    S(W*) {}
+};
+S(...) -> S<short>;
+template <class A>
+S(A&&) -> S<A>;
+template <class A>
+S(A (*)(int)) -> S<A>;
+static_assert(same<decltype(S(pi)), S<int*&>>);
+int f() { return sizeof(S(pi)); }
+}  // namespace n2
+namespace n3 {
+template <class T, class U = T>
+struct S {
+    template <class W>
+    S(W*) {}
+};
+S(...) -> S<int, short>;
+template <class A>
+S(A&&) -> S<A, A>;
+template <class A>
+S(A (*)(int)) -> S<A, A>;
+static_assert(same<decltype(S(pi)), S<int*&>>);
+int f() { return sizeof(S(pi)); }
+}  // namespace n3
+namespace n4 {
+template <class T>
+struct S {
+    template <class W>
+    S(W*) {}
+};
+S(...) -> S<short>;
+template <class A>
+S(const A*) -> S<A>;
+static_assert(same<decltype(S(pi)), S<int>>);
+int f() { return sizeof(S(pi)); }
+}  // namespace n4
+namespace n5 {
+template <class T>
+struct S {
+    template <class W>
+    S(W*) {}
+    template <class W>
+    S(Box<W>) {}
+};
+S(...) -> S<short>;
+template <class A>
+S(A&&) -> S<A>;
+static_assert(same<decltype(S(bi)), S<Box<int>&>>);
+int f() { return sizeof(S(bi)); }
+}  // namespace n5
+namespace n6 {
+template <class T>
+struct S {
+    template <class W>
+    S(Box<W>) {}
+};
+template <class A>
+S(A&&) -> S<A>;
+static_assert(same<decltype(S(bi)), S<Box<int>&>>);
+int f() { return sizeof(S(bi)); }
+}  // namespace n6
+namespace n7 {
+template <class T>
+struct S {
+    template <class W>
+    S(W) {}
+};
+S(...) -> S<short>;
+template <class A>
+S(A) -> S<A>;
+static_assert(same<decltype(S(1)), S<int>>);
+int f() { return sizeof(S(1)); }
+}  // namespace n7
+namespace n8 {
+template <class T>
+struct S {
+    template <class W>
+    S(W) {}
+};
+S(...) -> S<short>;
+template <class A>
+S(const A (&)[4]) -> S<A>;
+static_assert(same<decltype(S("abc")), S<char>>);
+int f() { return sizeof(S("abc")); }
+}  // namespace n8
+namespace n9 {
+template <class T, class U = char>
+struct S {
+    template <class W>
+    S(W*) {}
+};
+S(...) -> S<short>;
+template <class A, class... B>
+S(const A (&)[4], B...) -> S<A, A>;
+static_assert(same<decltype(S("abc")), S<char>>);
+int f() { return sizeof(S("abc")); }
+}  // namespace n9
+namespace n10 {
+template <class T>
+struct S {
+    template <class W>
+    S(W*) {}
+};
+S(...) -> S<short>;
+template <class A, class... B>
+S(A*, B...) -> S<A>;
+static_assert(same<decltype(S(pi)), S<int>>);
+int f() { return sizeof(S(pi)); }
+}  // namespace n10
+namespace n11 {
+template <class T>
+struct S {
+    template <class W>
+    S(const W&) {}
+    S(const T (&)[4], int) {}
+    template <class W>
+    S(W, W) {}
+};
+S(...) -> S<short>;
+static_assert(same<decltype(S({1, 2, 3}, 2)), S<int>>);
+int f() { return sizeof(S({1, 2, 3}, 2)); }
+}  // namespace n11
+namespace n12 {
+template <class T>
+struct S {
+    S(T (&)[3]) {}
+    template <class W>
+    S(W) {}
+    template <class W>
+    S(Box<T>) {}
+};
+S(...) -> S<short>;
+static_assert(same<decltype(S{i}), S<short>>);
+int f() { return sizeof(S{i}); }
+}  // namespace n12
+namespace n13 {
+template <class T>
+struct S {
+    template <class W>
+    S(T*, T = T()) {}
+    S(T&&) {}
+    S(T*) {}
+    S(Box<T>) {}
+};
+S(long) -> S<short>;
+static_assert(same<decltype(S{Cv()}), S<Cv>>);
+int f() { return sizeof(S{Cv()}); }
+}  // namespace n13
+namespace n14 {
+template <class T>
+struct S {
+    S(T*, ...) {}
+};
+static_assert(same<decltype(S(pi, pi)), S<int>>);
+int f() { return sizeof(S(pi, pi)); }
+}  // namespace n14
+namespace n15 {
+template <class T, class U = char>
+struct S {
+    S(T*, ...) {}
+};
+template <class A>
+S(const A (&)[4], int) -> S<A>;
+template <class A>
+explicit S(const A*) -> S<A, A>;
+static_assert(same<decltype(S(pi, pi)), S<int>>);
+int f() { return sizeof(S(pi, pi)); }
+}  // namespace n15
+namespace n16 {
+template <class T>
+struct S {
+    S(T&&, ...) {}
+};
+static_assert(same<decltype(S(1.5, pi)), S<double>>);
+int f() { return sizeof(S(1.5, pi)); }
+}  // namespace n16
+namespace n17 {
+template <class T>
+struct S {
+    S(const S<T>&, ...) {}
+    S(int) {}
+};
+S(int) -> S<float>;
+static_assert(same<decltype(S(S<char>(1), "abc")), S<char>>);
+int f() { return sizeof(S(S<char>(1), "abc")); }
+}  // namespace n17
+namespace n18 {
+template <class T>
+struct S {
+    S(const Box<T>&) {}
+    S(S<T>, T) {}
+    S(T) {}
+    S(T&&, T&&) {}
+};
+static_assert(same<decltype(S({1, 2}, 1)), S<int>>);
+int f() { return sizeof(S({1, 2}, 1)); }
+}  // namespace n18
+namespace n19 {
+template <class T>
+struct S {
+    S(const Box<T>&) {}
+    S(S<T>, T) {}
+    S(T) {}
+    S(T&&, T&&) {}
+};
+static_assert(same<decltype(S({}, 2.5)), S<double>>);
+int f() { return sizeof(S({}, 2.5)); }
+}  // namespace n19
+namespace n20 {
+template <class T, class U = T>
+struct S {
+    template <class W>
+    S(Box<W>) {}
+    template <class W>
+    S(W*) {}
+};
+S(...) -> S<int, short>;
+template <class A>
+S(A&&) -> S<A, A>;
+static_assert(same<decltype(S{pi}), S<int*&>>);
+int f() { return sizeof(S{pi}); }
+}  // namespace n20
+namespace n21 {
+template <class T>
+struct S {
+    S(Any) {}
+    template <class W>
+    S(const T*) {}
+    S(std::initializer_list<T>) {}
+    template <class W>
+    S(W, W&&) {}
+};
+static_assert(same<decltype(S{1L, {i}}), S<long>>);
+int f() { return sizeof(S{1L, {i}}); }
+}  // namespace n21
+namespace n22 {
+template <class T>
+struct S {
+    S(std::initializer_list<T>) {}
+    S(T&&, const T*) {}
+};
+static_assert(same<decltype(S{{}, bi}), S<Box<int>>>);
+int f() { return sizeof(S{{}, bi}); }
+}  // namespace n22
+namespace n23 {
+template <class T>
+struct S {
+    explicit S(std::initializer_list<T>, char = 0) {}
+    S(const T*) {}
+};
+static_assert(same<decltype(S{{1, 2, 3}, 2u}), S<int>>);
+int f() { return sizeof(S{{1, 2, 3}, 2u}); }
+}  // namespace n23
+namespace n24 {
+template <class T, class U = char>
+struct S {
+    S(int, const Box<U>&) {}
+    S(S<T>) {}
+};
+template <class A, class... B>
+S(std::initializer_list<A>, B...) -> S<A, char>;
+static_assert(same<decltype(S{{i}, Box<char>()}), S<int>>);
+int f() { return sizeof(S{{i}, Box<char>()}); }
+}  // namespace n24
+namespace n25 {
+template <class T, class U = T>
+struct S {
+    S(const U&, S<T>) {}
+    S(std::initializer_list<T>, Box<T>) {}
+    S(std::initializer_list<T>) {}
+};
+static_assert(same<decltype(S{{1, 2, 3, 4}, Box<int>{}}), S<int>>);
+int f() { return sizeof(S{{1, 2, 3, 4}, Box<int>{}}); }
+}  // namespace n25
+int run() {
+    return n0::f() + n1::f() + n2::f() + n3::f() + n4::f() + n5::f() + n6::f() + n7::f() + n8::f() + n9::f() + n10::f() + n11::f() + n12::f() +
+           n13::f() + n14::f() + n15::f() + n16::f() + n17::f() + n18::f() + n19::f() + n20::f() + n21::f() + n22::f() + n23::f() + n24::f() +
+           n25::f();
+}

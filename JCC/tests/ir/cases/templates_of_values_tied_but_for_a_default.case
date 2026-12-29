@@ -1,0 +1,18 @@
+// Two templates alike but for a parameter the call does not give: neither is chosen, with "auto" value parameters too, so a requires-expression with the call is false.
+template <int... V> struct List {};
+template <template <auto...> class C, auto... V> constexpr int f(const C<V...>&) { return 2; }
+template <template <auto...> class C, auto... V> constexpr int f(const C<V...>&, int = 0) { return 4; }
+template <auto V> struct One {};
+template <auto V> int g(One<V>) { return 2; }
+template <auto V> int g(One<V>, int = 0) { return 4; }
+template <auto V> int h(One<V>, char) { return 5; }
+template <auto V> int h(One<V>, int = 0) { return 6; }
+template <class T, class I> T made(I) { return T(); }
+template <class T> int all(T i) {
+    int a = -1, b = -1, c = -1;
+    if constexpr (requires { f(made<List<1>>(i)); }) a = f(made<List<1>>(i));
+    if constexpr (requires { g(made<One<1>>(i)); }) b = g(made<One<1>>(i));
+    if constexpr (requires { h(made<One<1>>(i)); }) c = h(made<One<1>>(i), 'a');
+    return a * 100 + b * 10 + c;
+}
+int run() { return all(0); }

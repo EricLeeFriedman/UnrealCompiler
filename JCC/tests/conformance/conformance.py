@@ -267,6 +267,9 @@ def std_defines(run, cxx):
         # (What the frontend reads the standard from, as clang-cl defines it; nothing before C++14 there.)
         number = max(int(value.rstrip("L")), 201402)
         lines += f"#undef _MSVC_LANG\n#define _MSVC_LANG {number}L\n"
+        # (A C++20 language feature the predefines name, which the frontend has from that standard on.)
+        if number < 202002:
+            lines += "#undef __cpp_aggregate_paren_init\n"
     return lines
 
 

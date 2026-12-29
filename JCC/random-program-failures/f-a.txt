@@ -1,8 +1,0 @@
-%% a
-namespace std { template <class E> struct initializer_list { const E* a; const E* b; }; }
-static int h = 0;
-struct Q { Q() = default; Q(Q const&) = default; Q(Q&&) = default; Q(std::initializer_list<Q>) { h += 1; } };
-int run() { h = 0; Q x = Q{ Q() }; int a = h; Q y{Q()}; int b = h; Q z = {x}; int c = h; Q w{x}; return a*1000+b*100+c*10+h; }
-
-extern "C" int printf(const char*, ...);
-int main() { int r = run(); printf("\nrun() gave %d\n", r); return 0; }

@@ -1,8 +1,0 @@
-%% b
-static int h = 0;
-static void c(int t) { h = h*13 + t; }
-struct A { int I; A(int i) : I(i) { c(1); } ~A() { c(2); } A(const A& a) : I(a.I) { c(3); } A operator+(A const& a) const { return A(I + a.I); } };
-int run() { h = 0; ({ A(10) + A(11); }); return h; }
-
-extern "C" int printf(const char*, ...);
-int main() { int r = run(); printf("\nrun() gave %d\n", r); return 0; }

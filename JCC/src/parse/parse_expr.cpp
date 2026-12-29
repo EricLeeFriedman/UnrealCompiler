@@ -1384,6 +1384,8 @@ bool parse_primary(Parser* p) {
                 p->node = made;
                 return true;
             }
+            // ("auto x = x + 1;": its type is not known yet.)
+            if (p->auto_declaring != 0 && n.decl == p->auto_declaring && p->tentative == 0) fail(p, "a variable declared 'auto' is used in its own initializer");  // (and read on)
             u32 made = node_new(p, NodeKind::Name, n.name_tok);
             if (n.decl == 0 && n.kind == NameKind::Unknown && n.name_tok == first && p->tentative == 0 && !p->lang_c && p->toks.data[first].kind == Tok::Identifier && p->toks.data[first].reserved == 0) {
                 p->unfound_names.push(UnfoundName{first, p->scope});
@@ -2046,7 +2048,8 @@ bool parse_lambda(Parser* p) {
                 p->tok_ref.data[name_tok] = found;
                 // ("[T]" of a type, or a namespace.)
                 const NameKind kind = found != 0 ? classify(p, found) : NameKind::Unknown;
-                if (p->tentative == 0 && (kind == NameKind::Type || kind == NameKind::ClassTemplate || kind == NameKind::Namespace)) fail(p, "a lambda captures a variable");  // (and read on)
+                const DeclKind of = found != 0 ? p->decls.data[found].kind : DeclKind::Var;
+                if (p->tentative == 0 && (kind == NameKind::Type || kind == NameKind::ClassTemplate || kind == NameKind::Namespace || of == DeclKind::Field || of == DeclKind::Enumerator)) fail(p, "a lambda captures a variable");  // (and read on)
             }
             if (at(p, Tok::Equal) || at(p, Tok::LBrace) || at(p, Tok::LParen)) {
                 // An init-capture declares a variable, which its own initializer does not see:
@@ -2057,6 +2060,10 @@ bool parse_lambda(Parser* p) {
                 if (var != 0) {
                     p->parent = var;
                     p->orphans = nullptr;
+                }
+                // ("[x()]" and "[x{}]" give nothing to deduce the capture's type from.)
+                if (p->tentative == 0 && (at(p, Tok::LParen) || at(p, Tok::LBrace)) && peek(p).kind == (at(p, Tok::LParen) ? Tok::RParen : Tok::RBrace)) {
+                    fail(p, "a lambda's init-capture needs a value");  // (and read on)
                 }
                 if (eat(p, Tok::Equal)) {
                     ok = parse_initializer_clause(p);

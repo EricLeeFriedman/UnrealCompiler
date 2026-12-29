@@ -954,6 +954,9 @@ u32 sema_instantiated_here(Sema* s, u32 inst);
 // Whether class template instance `inst` is declared by an "extern template struct X<int>;": its
 // members defined outside the class, not inline, are made elsewhere.
 bool sema_instantiated_extern(Sema* s, u32 inst);
+// Whether the body of member function `decl` of instance `inst` is another object file's: the instance is declared by an "extern template",
+// the function is defined outside its class and is not inline. It is not looked at here, as clang has it.
+bool sema_body_made_elsewhere(Sema* s, u32 decl, u32 inst);
 // A function declared outside a class template and defined only as a friend in an instance this
 // translation unit explicitly instantiates: "friend R GetMember(Tag) { return Member; }" in
 // TShim, made by "template struct TShim<FTag, &A::x>;" for "friend R GetMember(FTag);" in FTag.
@@ -1456,6 +1459,8 @@ bool body_chosen(Typer* t, u32 node, u32* decl, u32* inst);
 bool expr_says_lifetimebound(Sema* s, u32 decl);
 // Whether a declaration of the function says "__attribute__((overloadable))".
 bool expr_says_overloadable(Sema* s, u32 decl);
+// Whether one says "__attribute__((exclude_from_explicit_instantiation))": "extern template" leaves it to be instantiated here.
+bool expr_says_instantiated_anyway(Sema* s, u32 decl);
 // "ns::A::A()", what __PRETTY_FUNCTION__ says of the constructor class `cls` is given without declaring one: empty for a
 // template's, a local or an unnamed class.
 Str implicit_constructor_text(Sema* s, u32 cls, u32 inst, Arena* arena);

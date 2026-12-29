@@ -12602,31 +12602,6 @@ static void fold_step(Emit* e, u32 node, Tok op, Expr* so_far, Val* made, const 
     OverloadResult r = {};
     if (!numbers) r = resolve_operator(s, e->typer.function, kNameOperatorTok + static_cast<u32>(op), operands, 2, false);
     const bool compares = op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual;
-    // (Of an enumeration that is not scoped too, and two of one enumeration or pointer type, where no function of the program's takes them.)
-    const TypeKind kinds[2] = {canonical_type(s, left.type).kind, canonical_type(s, right.type).kind};
-    const auto number = [&](u32 i) {
-        return kinds[i] == TypeKind::Builtin || (kinds[i] == TypeKind::Enum && !expr_is_scoped_enum(s, canonical_type(s, operands[i].type)));
-    };
-    const bool alike =
-        (kinds[0] == TypeKind::Enum || kinds[0] == TypeKind::Pointer) && ((canonical(s, left.type) ^ canonical(s, right.type)) & ~kQualMask) == 0;
-    if (compares && (numbers || (r.kind == Overload::None && (alike || (number(0) && number(1)))))) {
-        // "(ts == ...)" of numbers: converted to their common type and compared.
-        Val a = lv.is_lvalue ? load(e, lv) : lv;
-        Val b = rv.is_lvalue ? load(e, rv) : rv;
-        if (e->why != nullptr) return;
-        const Scalar sc = kinds[0] == TypeKind::Pointer ? Scalar{kPointer, 64, false} : common_scalar(a.scalar, b.scalar);
-        a.text = to_scalar(e, a, sc, false);
-        a.scalar = sc;
-        b.text = to_scalar(e, b, sc, false);
-        b.scalar = sc;
-        ensure_block(e);
-        *made = comparison(e, op, a, b, type_builtin(s, Builtin::Bool));
-        Expr result = {};
-        result.type = type_builtin(s, Builtin::Bool);
-        result.category = kPrvalue;
-        *so_far = result;
-        return;
-    }
     if (numbers && is_assignment(op)) {
         // "(ts += ...)" of numbers: the left one is assigned, and is what is made.
         if (!lv.is_lvalue || lv.scalar.kind == kNone || is_atomic(e, lv)) {
@@ -12656,13 +12631,15 @@ static void fold_step(Emit* e, u32 node, Tok op, Expr* so_far, Val* made, const 
         *so_far = left;
         return;
     }
-    if (arith && (numbers || r.kind == Overload::None)) {
+    if ((arith || compares) && (numbers || r.kind == Overload::None)) {
         // Numbers, or objects their conversion functions make numbers of ("(vals * ...)" of
         // proxies of an int): the built-in operator, as "a op b" is.
+        const Expr given[2] = {left, right};
         Val sides[2] = {lv, rv};
         for (u32 i = 0; i < 2; ++i) {
             if (sides[i].is_lvalue && sides[i].scalar.kind == kNone && canonical_type(s, sides[i].type).kind == TypeKind::Record) {
-                sides[i] = through_conversion(e, sides[i], false);
+                sides[i] = through_conversion(e, sides[i], false, false, type_reference(s, given[i].type, given[i].category != kLvalue),
+                                              operand_wanted(s, op, given[i], given[1 - i], i == 0));
             }
             if (e->why != nullptr) return;
             if (sides[i].is_lvalue) sides[i] = load(e, sides[i]);
@@ -12670,6 +12647,31 @@ static void fold_step(Emit* e, u32 node, Tok op, Expr* so_far, Val* made, const 
             operands[i].category = kPrvalue;
         }
         if (e->why != nullptr) return;
+        if (compares) {
+            // "(ts == ...)": numbers and enumerations that are not scoped are converted to their common type, two of one enumeration or pointer type
+            // compared.
+            const TypeKind kinds[2] = {canonical_type(s, operands[0].type).kind, canonical_type(s, operands[1].type).kind};
+            const auto number = [&](u32 i) {
+                return kinds[i] == TypeKind::Builtin || (kinds[i] == TypeKind::Enum && !expr_is_scoped_enum(s, canonical_type(s, operands[i].type)));
+            };
+            const bool alike = (kinds[0] == TypeKind::Enum || kinds[0] == TypeKind::Pointer) &&
+                               ((canonical(s, operands[0].type) ^ canonical(s, operands[1].type)) & ~kQualMask) == 0;
+            if (!alike && !(number(0) && number(1))) {
+                fail(e, "a fold that compares these");
+                return;
+            }
+            const Scalar sc = kinds[0] == TypeKind::Pointer ? Scalar{kPointer, 64, false} : common_scalar(sides[0].scalar, sides[1].scalar);
+            for (Val& side : sides) {
+                side.text = to_scalar(e, side, sc, false);
+                side.scalar = sc;
+            }
+            ensure_block(e);
+            *made = comparison(e, op, sides[0], sides[1], type_builtin(s, Builtin::Bool));
+            *so_far = Expr{};
+            so_far->type = type_builtin(s, Builtin::Bool);
+            so_far->category = kPrvalue;
+            return;
+        }
         Expr result = expr_operator_builtin(s, op, operands);
         if (result.type == 0 ||
             (canonical_type(s, result.type).kind != TypeKind::Builtin && canonical_type(s, result.type).kind != TypeKind::Pointer)) {

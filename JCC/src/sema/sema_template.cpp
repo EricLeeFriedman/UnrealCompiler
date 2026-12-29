@@ -3154,6 +3154,11 @@ static int deduce_list_elements(Deduction* d, QualType of, const Expr& list) {
         for (u32 i = 0; i < list.list_count; ++i) {
             const Expr one = s->list_items.data[list.list_items - 1 + i];
             if (one.is_list && (inner == 0 || one.list_count == 0)) continue;
+            if (one.address_set != 0) {
+                // (The name of several functions: from the one that fits, or nothing.)
+                if (!deduce_from_argument(d, of, one)) return 0;
+                continue;
+            }
             const QualType held = one.is_list ? 0 : one.category != kPrvalue ? type_reference(s, canonical(s, one.type), one.category == kXvalue) : canonical(s, one.type);
             const int made = one.is_list ? deduce_list_elements(d, inner, one) : deduce_list_element(d, of, held);
             if (made == 0) return 0;

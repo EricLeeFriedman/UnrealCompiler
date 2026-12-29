@@ -1,0 +1,473 @@
+// A union made from "{}", or left out of a list, no member of which has an initializer: its first member is made from "{}" too, [dcl.init.aggr]/5,
+// so one whose class gives its members values has them.
+namespace n0 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    double d;
+};
+struct S {
+    U u;
+    int b;
+};
+int run() {
+    S s = {.b = 2};
+    return s.u.x.a * 10 + s.b;
+}
+}  // namespace n0
+namespace n1 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    double d;
+};
+struct S {
+    U u;
+    int b;
+};
+int run() {
+    S s = {};
+    return s.u.x.a * 10 + s.b;
+}
+}  // namespace n1
+namespace n2 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    double d;
+};
+int run() {
+    U s = {};
+    return s.x.a * 10;
+}
+}  // namespace n2
+namespace n3 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    double d;
+};
+int run() {
+    U s = U{};
+    return s.x.a * 10;
+}
+}  // namespace n3
+namespace n4 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    double d;
+};
+int run() {
+    U s{{}};
+    return s.x.a * 10;
+}
+}  // namespace n4
+namespace n5 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    double d;
+};
+int run() {
+    U* s = new U{};
+    return s->x.a * 10;
+}
+}  // namespace n5
+namespace n6 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    double d;
+};
+int run() {
+    U s[2] = {};
+    return s[1].x.a * 10;
+}
+}  // namespace n6
+namespace n7 {
+struct A {
+    int a = 5;
+};
+struct S {
+    union {
+        A x;
+        double d;
+    };
+    int b;
+};
+int run() {
+    S s = {};
+    return s.x.a * 10;
+}
+}  // namespace n7
+namespace n8 {
+struct A {
+    int a = 5;
+};
+struct S {
+    union {
+        A x;
+        double d;
+    };
+    int b;
+};
+int run() {
+    S s = {.b = 3};
+    return s.x.a * 10;
+}
+}  // namespace n8
+namespace n9 {
+struct A {
+    int a = 5;
+};
+struct S {
+    union {
+        double d;
+        A x;
+    };
+    int b;
+};
+int run() {
+    S s = {.b = 3};
+    return s.x.a * 10;
+}
+}  // namespace n9
+namespace n10 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    double d;
+};
+U g = {};
+int run() { return g.x.a * 10; }
+}  // namespace n10
+namespace n11 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    double d;
+};
+int f(U u = {}) { return u.x.a; }
+int run() { return f() + f({}) * 10; }
+}  // namespace n11
+namespace n12 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    double d;
+};
+struct H {
+    U u;
+    H() : u{} {}
+};
+struct H2 {
+    U u;
+    H2() : u({}) {}
+};
+int run() {
+    H h;
+    H2 h2;
+    return h.u.x.a + h2.u.x.a * 10;
+}
+}  // namespace n12
+namespace n13 {
+int n = 1;
+int nx() { return ++n; }
+struct A {
+    int a = nx();
+};
+union U {
+    A x;
+    double d;
+};
+struct S {
+    U u;
+    int b;
+};
+int run() {
+    S s = {.b = 2};
+    return s.u.x.a * 10 + s.b;
+}
+}  // namespace n13
+namespace n14 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x[2];
+    double d;
+};
+struct S {
+    U u;
+    int b;
+};
+int run() {
+    S s = {.b = 2};
+    return s.u.x[1].a * 10 + s.b;
+}
+}  // namespace n14
+namespace n15 {
+struct A {
+    int a = 5;
+};
+union U {
+    double d;
+    A x;
+};
+struct S {
+    U u;
+    int b;
+};
+int run() {
+    S s = {.b = 2};
+    return s.u.x.a * 10 + s.b;
+}
+}  // namespace n15
+namespace n16 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    int d = 3;
+};
+struct S {
+    U u;
+    int b;
+};
+int run() {
+    S s = {.b = 2};
+    return s.u.x.a * 10 + s.b;
+}
+}  // namespace n16
+namespace n17 {
+struct A {
+    int a = 5;
+};
+struct S {
+    union {
+        A x;
+        int d;
+    };
+    int b;
+    S() : b(1) { d = 9; }
+};
+int run() {
+    S s = {};
+    return s.d * 10 + s.b;
+}
+}  // namespace n17
+namespace n18 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    int d;
+    U() : d(4) {}
+};
+struct S {
+    U u;
+    int b;
+};
+int run() {
+    S s = {};
+    return s.u.d * 10 + s.b;
+}
+}  // namespace n18
+namespace n19 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    int d;
+};
+struct S {
+    U u;
+    int b;
+};
+int run() {
+    constexpr S s = {};
+    static_assert(s.u.x.a == 5);
+    return s.u.x.a * 10 + s.b;
+}
+}  // namespace n19
+namespace n20 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    int d;
+};
+struct S {
+    U u;
+    int b;
+};
+constexpr S s = {.b = 1};
+int run() {
+    constexpr int k = s.u.x.a;
+    return k * 10 + s.b;
+}
+}  // namespace n20
+namespace n21 {
+struct A {
+    int a = 5;
+};
+union U {
+    struct {
+        A x;
+        int y;
+    };
+    int d;
+};
+struct S {
+    U u;
+    int b;
+};
+int run() {
+    S s = {.b = 2};
+    return s.u.x.a * 10 + s.b;
+}
+}  // namespace n21
+namespace n22 {
+struct A {
+    int a = 5;
+};
+union V {
+    A x;
+    int d;
+};
+union U {
+    V v;
+    int d;
+};
+struct S {
+    U u;
+    int b;
+};
+int run() {
+    S s = {.b = 2};
+    return s.u.v.x.a * 10 + s.b;
+}
+}  // namespace n22
+namespace n23 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    int d;
+};
+struct B {
+    U u;
+};
+struct S : B {
+    int b;
+};
+int run() {
+    S s = {};
+    return s.u.x.a;
+}
+}  // namespace n23
+namespace n24 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    int d;
+};
+template <class T>
+int f() {
+    T t{};
+    T u = T{};
+    return t.x.a + u.x.a * 10;
+}
+int run() { return f<U>(); }
+}  // namespace n24
+namespace n25 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    int d;
+};
+int run() {
+    auto l = [u = U{}] { return u.x.a; };
+    return l();
+}
+}  // namespace n25
+namespace n26 {
+struct A {
+    int a = 5;
+};
+union U {
+    A x;
+    int d;
+};
+struct S {
+    U u = {};
+    int b;
+};
+int run() {
+    S s;
+    s.b = 1;
+    S t = {};
+    return s.u.x.a * 10 + t.u.x.a;
+}
+}  // namespace n26
+int run() {
+    unsigned h = 0;
+    h = h * 31 + (unsigned)n0::run();
+    h = h * 31 + (unsigned)n1::run();
+    h = h * 31 + (unsigned)n2::run();
+    h = h * 31 + (unsigned)n3::run();
+    h = h * 31 + (unsigned)n4::run();
+    h = h * 31 + (unsigned)n5::run();
+    h = h * 31 + (unsigned)n6::run();
+    h = h * 31 + (unsigned)n7::run();
+    h = h * 31 + (unsigned)n8::run();
+    h = h * 31 + (unsigned)n9::run();
+    h = h * 31 + (unsigned)n10::run();
+    h = h * 31 + (unsigned)n11::run();
+    h = h * 31 + (unsigned)n12::run();
+    h = h * 31 + (unsigned)n13::run();
+    h = h * 31 + (unsigned)n14::run();
+    h = h * 31 + (unsigned)n15::run();
+    h = h * 31 + (unsigned)n16::run();
+    h = h * 31 + (unsigned)n17::run();
+    h = h * 31 + (unsigned)n18::run();
+    h = h * 31 + (unsigned)n19::run();
+    h = h * 31 + (unsigned)n20::run();
+    h = h * 31 + (unsigned)n21::run();
+    h = h * 31 + (unsigned)n22::run();
+    h = h * 31 + (unsigned)n23::run();
+    h = h * 31 + (unsigned)n24::run();
+    h = h * 31 + (unsigned)n25::run();
+    h = h * 31 + (unsigned)n26::run();
+    return (int)h;
+}

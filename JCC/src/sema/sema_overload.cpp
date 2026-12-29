@@ -2956,8 +2956,10 @@ static Rank part_rank(Sema* s, QualType type, bool has_init, ListPlace* in, u32 
         return rank_told(one.is_list ? convert_argument(s, one, reference ? type : plain) : convert(s, one, type, true, false, 0));
     }
     if (c.kind != TypeKind::Record) return Rank::Unknown;
-    const Rank whole = rank_told(convert(s, one, plain, true, false, 0));
-    if (whole == Rank::None && class_is_aggregate(s, plain) && !class_not_aggregate(s, plain)) {
+    const bool aggregate = class_is_aggregate(s, plain) && !class_not_aggregate(s, plain);
+    // (A string literal makes no aggregate, only its first member.)
+    const Rank whole = one.is_string && aggregate ? Rank::None : rank_told(convert(s, one, plain, true, false, 0));
+    if (whole == Rank::None && aggregate) {
         const u32 first = in->at;
         const Rank members = aggregate_rank(s, plain, in, depth + 1);
         return members == Rank::Exact && in->at == first ? Rank::None : members;
@@ -2982,7 +2984,16 @@ static Rank aggregate_rank(Sema* s, QualType cls, ListPlace* in, u32 depth) {
     for (u32 i = 0; i < layout.field_count; ++i) {
         const u32 field = s->field_decls.data[layout.first_field + i];
         const Decl d = s->p->decls.data[field];
-        if (d.kind != DeclKind::Field) return Rank::Unknown;  // (an unnamed struct or union)
+        if (d.kind != DeclKind::Field) {
+            // (An unnamed struct or union takes its own, as a member with a name does. One of a named type, "struct A;" in Microsoft's mode, is not
+            // told.)
+            if (d.kind != DeclKind::Class || !(d.reserved & kClassAnonymousMember) || d.name != 0) return Rank::Unknown;
+            if (in->at == in->count) continue;
+            const Rank inner = part_rank(s, type_record(s, tag_key(s, field), layout.inst), true, in, depth + 1);
+            if (inner != Rank::Exact) return inner;
+            if (layout.flags & kLayoutUnion) break;
+            continue;
+        }
         const QualType member = decl_type(s, field, layout.inst);
         if (d.name == 0) continue;  // ("int : 8;")
         const Rank one = part_rank(s, member, d.init != 0, in, depth + 1);
@@ -3134,7 +3145,8 @@ static bool list_not_constructed(Sema* s, const Expr& arg, QualType target, bool
     // (A constructor that takes the list itself, "X(std::initializer_list<T>)", makes it whatever the others do. An explicit one that is
     // chosen, [over.match.list], is ill-formed.)
     const OverloadResult made = constructors_for(s, made_class, &element, 1, false, true, false);
-    if (made.kind == Overload::Chosen && made.implicit == kImplicitNone) none = made.list_element == 0 && (none || explicit_in(s, made.decl, made.inst) == 1);
+    if (made.kind == Overload::Chosen && made.implicit == kImplicitNone)
+        none = (none && made.list_element == 0) || explicit_in(s, made.decl, made.inst) == 1;
     --s->copy_probe;
     return none || (arg.list_zero && made.kind == Overload::None);
 }
@@ -3235,6 +3247,12 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         if (related) {
             Expr element = list_element(s, arg);
             return convert(s, element, to, false, false, 0);
+        }
+        if (const TypeKind kind = type_of(s, target).kind;
+            arg.list_count == 1 && arg.list_items != 0 && kind != TypeKind::Record && kind != TypeKind::Array) {
+            // (The name of several functions: that name's own conversion.)
+            const Expr one = s->list_items.data[arg.list_items - 1];
+            if (one.address_set != 0) return convert(s, one, to, false, false, 0);
         }
         // (To an array of unknown bound, "int (&&)[]": the list's own count of elements the array has, [dcl.init.list]/4.)
         if (type_of(s, target).kind == TypeKind::Array && type_of(s, target).b == 0 && (type_of(s, target).flags & kTypeIncomplete) && arg.list_count != 0 &&

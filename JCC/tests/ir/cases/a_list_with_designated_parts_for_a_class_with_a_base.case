@@ -1,0 +1,16 @@
+// A list given to a parameter whose class has a base: the base from a call, the members from lists that name theirs.
+struct Text {
+    char c[4];
+};
+struct One : Text {
+    Text m;
+};
+struct Two : Text {
+    Text m;
+    short s;
+    const char* t;
+};
+Text make() { return {"xy"}; }
+int one(const One& o) { return o.c[1] + 2 * o.m.c[0]; }
+int two(Two o) { return o.c[0] + 3 * o.m.c[1] + 5 * o.s + 7 * o.t[0]; }
+int run() { return one({make(), {.c = "a"}}) + two({make(), {.c = "bc"}, 51, "l"}) * 1000; }

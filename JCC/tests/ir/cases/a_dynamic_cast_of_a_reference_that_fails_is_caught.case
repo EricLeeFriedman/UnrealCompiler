@@ -1,0 +1,49 @@
+// "dynamic_cast<T&>(x)" of an object that is no T throws std::bad_cast: a handler takes it, and what is alive ends. None other throws, as
+// noexcept has it.
+#define _CPPRTTI 1
+int gone;
+struct P {
+    virtual ~P() {}
+};
+struct Q {
+    virtual ~Q() {}
+};
+struct S : P {};
+struct Both : P, Q {};
+struct G {
+    ~G() { ++gone; }
+};
+struct M {
+    G g;
+    Q& q;
+    M(P& p) : q(dynamic_cast<Q&>(p)) {}
+};
+int caught(P& p) {
+    try {
+        G g;
+        (void)dynamic_cast<Q&>(p);
+        return 1;
+    } catch (...) {
+        return 2;
+    }
+}
+int member(P& p) {
+    try {
+        M m(p);
+        return 1;
+    } catch (...) {
+        return 2;
+    }
+}
+P& get();
+int run() {
+    S s;
+    Both b;
+    P& p = s;
+    int r = caught(s) + caught(b) * 3 + member(s) * 9 + member(b) * 27 + gone * 100;
+    r = r * 2 + noexcept(dynamic_cast<Q&>(p));
+    r = r * 2 + noexcept(dynamic_cast<Q*>(&p));
+    r = r * 2 + noexcept(dynamic_cast<P&>(s));
+    r = r * 2 + noexcept(dynamic_cast<void*>(&p));
+    return r * 2 + noexcept(dynamic_cast<P&>(get()));
+}

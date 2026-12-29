@@ -1,0 +1,47 @@
+// A defaulted "<=>" with its type written is made of "==" and "<" where a member has no "<=>" at all, not where the one it has is deleted:
+// it is deleted then, [class.spaceship]/1.
+namespace std {
+struct partial_ordering {
+    signed char value;
+    static const partial_ordering less, equivalent, greater, unordered;
+};
+inline constexpr partial_ordering partial_ordering::less{-1}, partial_ordering::equivalent{0}, partial_ordering::greater{1}, partial_ordering::unordered{-128};
+struct weak_ordering {
+    signed char value;
+    static const weak_ordering less, equivalent, greater;
+    constexpr operator partial_ordering() const { return partial_ordering{value}; }
+    friend constexpr bool operator<(weak_ordering o, int) { return o.value < 0; }
+    friend constexpr bool operator==(weak_ordering o, int) { return o.value == 0; }
+};
+inline constexpr weak_ordering weak_ordering::less{-1}, weak_ordering::equivalent{0}, weak_ordering::greater{1};
+struct strong_ordering {
+    signed char value;
+    static const strong_ordering less, equal, greater, equivalent;
+    constexpr operator partial_ordering() const { return partial_ordering{value}; }
+    constexpr operator weak_ordering() const { return weak_ordering{value}; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::greater{1}, strong_ordering::equivalent{0};
+}  // namespace std
+struct None {
+    bool operator<(const None&) const { return true; }
+    bool operator==(const None&) const { return false; }
+};
+struct Base {
+    std::partial_ordering operator<=>(const Base&) const = delete;
+};
+struct Deleted : Base {
+    bool operator<(const Deleted&) const { return true; }
+    bool operator==(const Deleted&) const { return false; }
+};
+template <class T>
+struct Holds {
+    T t;
+    std::weak_ordering operator<=>(const Holds&) const = default;
+};
+template <class T>
+int less() {
+    Holds<T> a{}, b{};
+    if constexpr (requires { a < b; }) return a < b;
+    else return 7;
+}
+int run() { return less<None>() * 10 + less<Deleted>(); }

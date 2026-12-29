@@ -17,5 +17,5 @@ L0:
 
 $"?value@?$Size@_J@@2IB" = comdat any
 
-@"?value@?$Size@_J@@2IB" = linkonce_odr dso_local constant [4 x i8] c"\08\00\00\00", comdat, align 4
+@"?value@?$Size@_J@@2IB" = linkonce_odr dso_local constant i32 8, comdat, align 4
 

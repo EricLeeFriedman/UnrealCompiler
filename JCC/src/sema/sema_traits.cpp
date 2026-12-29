@@ -1653,8 +1653,16 @@ static Answer part_deletes_comparison(Sema* s, u32 fn, u32 inst, Tok op, QualTyp
         const int converts = expr_converts(s, made, ordering);
         return converts < 0 ? Answer::Unknown : answer(converts == 0);
     }
-    // (Made of its "==" and its "<".)
     if (!category(ordering)) return Answer::Yes;
+    if (c.kind == TypeKind::Record) {
+        // (A "<=>" that is chosen and may not be used, or two that are equally good: none at all is another matter.)
+        Expr operands[2] = {};
+        operands[0].type = operands[1].type = canonical(s, part) | kQualConst;
+        operands[0].category = operands[1].category = kLvalue;
+        const OverloadResult r = resolve_operator(s, fn, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), operands, 2, false);
+        if (r.kind == Overload::Chosen || (r.why == kWhyAmbiguous && r.surely_ambiguous)) return Answer::Yes;
+    }
+    // (Made of its "==" and its "<".)
     usable = part_compares(s, fn, inst, Tok::EqualEqual, part, &gives);
     if (usable == 1) usable = part_compares(s, fn, inst, Tok::Less, part, &gives);
     return usable < 0 ? Answer::Unknown : answer(usable == 0);
@@ -4367,10 +4375,14 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
             }
             if (t.kind != TypeKind::Record) continue;
             // (One that declares a move and no copy: its deleted copy is the best for a const object, before any constructor template.
-            // A mutable member is no const object: a template may copy it.)
+            // A mutable member is no const object, nor is any part of one copied from a "C&": a template may copy it.)
             u32 part_facts = 0;
             Why part_why = Why::None;
-            if (!mutable_field && class_facts(s, t.a, t.d, &part_facts, &part_why, 0) && (part_facts & kClassMoveNoCopy) && !(part_facts & kClassUnknown)) return Answer::No;
+            u32 part_quals = given;
+            element_type(s, type, &part_quals);
+            if (!mutable_field && (part_quals & kQualConst) && class_facts(s, t.a, t.d, &part_facts, &part_why, 0) &&
+                (part_facts & kClassMoveNoCopy) && !(part_facts & kClassUnknown))
+                return Answer::No;
             // (One copied only from an object that is not const: "C(const C&) = default;" is deleted, whatever template would copy it.)
             if (given != 0 && class_facts(s, t.a, t.d, &part_facts, &part_why, 0) && (part_facts & (kClassCopyNonConst | kClassUnknown)) == kClassCopyNonConst) return Answer::No;
             // (A base that cannot be ended leaves it none either, [class.copy.ctor]/10.)

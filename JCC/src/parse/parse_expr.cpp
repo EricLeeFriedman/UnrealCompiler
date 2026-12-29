@@ -2041,7 +2041,13 @@ bool parse_lambda(Parser* p) {
             bump(p);
             eat(p, Tok::Ellipsis);
             // (A variable captured by name: what lookup finds, for its place in the closure.)
-            if (!at(p, Tok::Equal) && !at(p, Tok::LBrace) && !at(p, Tok::LParen)) p->tok_ref.data[name_tok] = lookup_unqualified(p, name);
+            if (!at(p, Tok::Equal) && !at(p, Tok::LBrace) && !at(p, Tok::LParen)) {
+                const u32 found = lookup_unqualified(p, name);
+                p->tok_ref.data[name_tok] = found;
+                // ("[T]" of a type, or a namespace.)
+                const NameKind kind = found != 0 ? classify(p, found) : NameKind::Unknown;
+                if (p->tentative == 0 && (kind == NameKind::Type || kind == NameKind::ClassTemplate || kind == NameKind::Namespace)) fail(p, "a lambda captures a variable");  // (and read on)
+            }
             if (at(p, Tok::Equal) || at(p, Tok::LBrace) || at(p, Tok::LParen)) {
                 // An init-capture declares a variable, which its own initializer does not see:
                 // "[x = x + 1]" reads the x around the lambda. It is named once that is read.

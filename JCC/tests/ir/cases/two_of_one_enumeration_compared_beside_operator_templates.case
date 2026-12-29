@@ -1,0 +1,16 @@
+namespace x {
+enum class A0{z,y};enum U{p,q};namespace n{enum class B{z,y}; template<class T>int operator==(const B&,const T&){return 7;}inline int g(){B b{},c{};return (b==c)+((const B&)b==c)*10+(b==(const B&)c)*100;}}
+template<class T>int operator==(const A0&,const T&){return 7;} template<class T>int operator==(const T&,const U&){return 7;}
+template<class T>int operator<(T,T){return 7;}template<class T>int operator&(T,A0){return 7;}template<class T>int operator!=(A0,T){return 7;}
+int ra(){A0 a{},b{};const A0 c{};U u{},v{};return (a==b)+(a==c)*10+(c==c)*100+(u==v)*1000+(a<b)*10000+(u<v)*100000+(a!=b)*1000000;}
+}
+namespace y {
+enum class A{z,y};enum B{p,q};
+template<class T>int operator==(const T&,const T&){return 0;}template<class T>constexpr bool operator<(T,T){return true;}template<class T>struct W{T t;friend int operator>(const T&,const T&){return 7;}};
+bool operator>=(A,A){return false;}template<class T>bool operator>=(const T&,const T&){return true;}template<class T>int operator|(T,T){return 5;}template<class T>int operator+(T,int){return 9;}template<class T,class U>int operator<=(T,U){return 8;}
+template<class T>constexpr int k(){T a{},b{};return (a!=b)+(a==b)*2+(a<b)*4+(a>b)*8;} constexpr int c1=k<A>(),c2=k<B>();
+template<class T>bool r(T a,T b){W<T> w{a};return a>b;}
+struct S{A a;B b;bool operator==(const S&)const=default;};
+int re(){A a{},b{};B u{},v{};return (a>=b)+(a|b)*2+(u|v)*16+(u+1)*128+(a<=0)*1024+(a<=b)*8192+(a==b)*65536+(a!=b)*131072+c1*262144+c2*4194304+(S{}==S{});}
+}
+int run() { return x::ra() != 1111 || x::n::g() != 111 || y::re() != 8996059; }

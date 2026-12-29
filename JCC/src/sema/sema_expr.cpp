@@ -15311,6 +15311,15 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             // promotion: better than a function that takes none so ("8 * E" with an operator*
             // of a float and a class made from E).
             if (!any_class && possible == 1 && r.far) return builtin;
+            // Two of one enumeration compared: the built-in operator takes each as it is, so a template's function is no better, and
+            // what is no template is chosen before it, [over.match.best]/2.
+            if (!any_class && possible == 1 && count == 2 && (compares || op == Tok::Spaceship) && builtin.type != 0 &&
+                canonical_type(s, operands[0].type).kind == TypeKind::Enum &&
+                (canonical(s, operands[0].type) & ~kQualMask) == (canonical(s, operands[1].type) & ~kQualMask) &&
+                s->p->decls.data[s->p->decls.data[r.decl].parent].kind == DeclKind::FunctionTemplate) {
+                note_operator(t, 0, 0, kWhyNone);
+                return builtin;
+            }
             // "a != b" by an operator!= that needs a conversion for an operand, beside an
             // operator== that takes both exactly: that one, rewritten, is the better
             // (nlohmann::json's "j != 0" by its "template <class S> operator==(S) const" beside

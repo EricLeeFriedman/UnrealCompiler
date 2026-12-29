@@ -18,7 +18,12 @@ struct Whole : Part {
 template <class T> constexpr T& same(T& x) { return x; }
 Part part{3};
 Whole whole;
+int early();
+int before = early();
 int row[3] = {7, 8, 9};
+int& second = *(row + 1);
+int& third = row[2];
+int early() { return second * 10 + third; }
 template <int N> int in_template() {
     static auto& a = whole.ref();
     static auto& b = same(part);
@@ -41,4 +46,4 @@ int plain() {
     static Held two = {&b, told(2)};
     return *one.at + one.how + *two.at + two.how;
 }
-int run() { return in_template<1>() * 100 + plain(); }
+int run() { return in_template<1>() * 100 + plain() + before * 100000; }

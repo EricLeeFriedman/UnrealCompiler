@@ -5,41 +5,46 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?whole@@3UWhole@@A" = dso_local global [16 x i8] c"\01\00\00\00\04\00\00\00\05\00\00\00\06\00\00\00", align 4
 
+define internal void @"global.init.0"() {
+L0:
+  %t0 = call i32 @"?early@@YAHXZ"()
+  store i32 %t0, ptr @"?before@@3HA", align 4
+  ret void
+}
+
+@"?before@@3HA" = dso_local global [4 x i8] zeroinitializer, align 4
+
 @"?row@@3PAHA" = dso_local global [3 x i32] [i32 7, i32 8, i32 9], align 4
+
+@"?second@@3AEAHEA" = dso_local constant ptr getelementptr inbounds (i8, ptr @"?row@@3PAHA", i64 4), align 8
+
+@"?third@@3AEAHEA" = dso_local constant ptr getelementptr (i8, ptr @"?row@@3PAHA", i64 8), align 8
+
+define dso_local i32 @"?early@@YAHXZ"() {
+L0:
+  %t0 = load ptr, ptr @"?second@@3AEAHEA", align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = mul nsw i32 %t1, 10
+  %t3 = load ptr, ptr @"?third@@3AEAHEA", align 8
+  %t4 = load i32, ptr %t3, align 4
+  %t5 = add nsw i32 %t2, %t4
+  ret i32 %t5
+}
 
 define dso_local i32 @"?plain@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"static.53.1.guard" unordered, align 4
-  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t2 = load i32, ptr %t1, align 4
-  %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
-L1:
-  call void @_Init_thread_header(ptr @"static.53.1.guard")
-  %t4 = load atomic i32, ptr @"static.53.1.guard" unordered, align 4
-  %t5 = icmp eq i32 %t4, -1
-  br i1 %t5, label %L2, label %L3
-L2:
-  %v53 = getelementptr inbounds i8, ptr @"static.53.1", i64 0
-  %t6 = sext i32 2 to i64
-  %t7 = mul i64 %t6, 4
-  %t8 = getelementptr inbounds i8, ptr @"?row@@3PAHA", i64 %t7
-  store ptr %t8, ptr %v53, align 8
-  call void @_Init_thread_footer(ptr @"static.53.1.guard")
-  br label %L3
-L3:
-  %t9 = load ptr, ptr @"static.54.2", align 8
-  %t10 = load i32, ptr %t9, align 4
-  %t11 = getelementptr inbounds i8, ptr @"static.54.2", i64 8
-  %t12 = load i32, ptr %t11, align 4
-  %t13 = add nsw i32 %t10, %t12
-  %t14 = load ptr, ptr @"static.55.3", align 8
-  %t15 = load i32, ptr %t14, align 4
-  %t16 = add nsw i32 %t13, %t15
-  %t17 = getelementptr inbounds i8, ptr @"static.55.3", i64 8
-  %t18 = load i32, ptr %t17, align 4
-  %t19 = add nsw i32 %t16, %t18
-  ret i32 %t19
+  %t0 = load ptr, ptr @"static.59.2", align 8
+  %t1 = load i32, ptr %t0, align 4
+  %t2 = getelementptr inbounds i8, ptr @"static.59.2", i64 8
+  %t3 = load i32, ptr %t2, align 4
+  %t4 = add nsw i32 %t1, %t3
+  %t5 = load ptr, ptr @"static.60.3", align 8
+  %t6 = load i32, ptr %t5, align 4
+  %t7 = add nsw i32 %t4, %t6
+  %t8 = getelementptr inbounds i8, ptr @"static.60.3", i64 8
+  %t9 = load i32, ptr %t8, align 4
+  %t10 = add nsw i32 %t7, %t9
+  ret i32 %t10
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
@@ -48,7 +53,10 @@ L0:
   %t1 = mul nsw i32 %t0, 100
   %t2 = call i32 @"?plain@@YAHXZ"()
   %t3 = add nsw i32 %t1, %t2
-  ret i32 %t3
+  %t4 = load i32, ptr @"?before@@3HA", align 4
+  %t5 = mul nsw i32 %t4, 100000
+  %t6 = add nsw i32 %t3, %t5
+  ret i32 %t6
 }
 
 define linkonce_odr dso_local i32 @"??$in_template@$00@@YAHXZ"() comdat {
@@ -64,8 +72,8 @@ L1:
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v43 = getelementptr inbounds i8, ptr @"?e@?1???$in_template@$00@@YAHXZ@4AEAY02HEA", i64 0
-  store ptr @"?row@@3PAHA", ptr %v43, align 8
+  %v48 = getelementptr inbounds i8, ptr @"?e@?1???$in_template@$00@@YAHXZ@4AEAY02HEA", i64 0
+  store ptr @"?row@@3PAHA", ptr %v48, align 8
   call void @_Init_thread_footer(ptr @"?$TSS0@?1???$in_template@$00@@YAHXZ@4HA")
   br label %L3
 L3:
@@ -115,17 +123,23 @@ declare dso_local void @_Init_thread_header(ptr)
 
 declare dso_local void @_Init_thread_footer(ptr)
 
+define internal void @"global.init.ordered"() {
+L0:
+  call void @"global.init.0"()
+  ret void
+}
+
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
+
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
-@"static.52.0" = internal constant ptr getelementptr inbounds (i8, ptr @"?whole@@3UWhole@@A", i64 4), align 8
+@"static.57.0" = internal constant ptr getelementptr inbounds (i8, ptr @"?whole@@3UWhole@@A", i64 4), align 8
 
-@"static.53.1" = internal global ptr null, align 8
+@"static.58.1" = internal constant ptr getelementptr inbounds (i8, ptr @"?row@@3PAHA", i64 8), align 8
 
-@"static.53.1.guard" = internal global i32 0, align 4
+@"static.59.2" = internal global <{ ptr, [8 x i8] }> <{ ptr getelementptr inbounds (i8, ptr @"?whole@@3UWhole@@A", i64 4), [8 x i8] c"\01\00\00\00\00\00\00\00" }>, align 8
 
-@"static.54.2" = internal global <{ ptr, [8 x i8] }> <{ ptr getelementptr inbounds (i8, ptr @"?whole@@3UWhole@@A", i64 4), [8 x i8] c"\01\00\00\00\00\00\00\00" }>, align 8
-
-@"static.55.3" = internal global <{ ptr, [8 x i8] }> <{ ptr getelementptr inbounds (i8, ptr @"?row@@3PAHA", i64 8), [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 8
+@"static.60.3" = internal global <{ ptr, [8 x i8] }> <{ ptr getelementptr inbounds (i8, ptr @"?row@@3PAHA", i64 8), [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 8
 
 $"?a@?1???$in_template@$00@@YAHXZ@4AEAHEA" = comdat any
 

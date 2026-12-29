@@ -27069,13 +27069,19 @@ static bool list_makes_referred(Emit* e, u32 first, QualType referred) {
 
 static bool holds_lambda(const Parser* p, u32 node, u32 depth);
 
-// Whether variable `var`, a reference or a pointer of type `type`, has an initializer that is constant and calls a function; and in *address what
-// a reference is bound to, or the variable or the function that a pointer points to (empty for a string or null).
+// Whether variable `var`, a reference or a pointer of type `type`, has an initializer that is constant and calls a function or names an
+// element; and in *address what a reference is bound to, or the variable or the function that a pointer points to (empty for a string or null).
 static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* address) {
     const TypeKind kind = canonical_type(e->s, type).kind;
-    if (e->s->p->lang_c || (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef && kind != TypeKind::Pointer) ||
-        !calls_something(e->s, e->s->p->decls.data[var].init, 0))
-        return false;
+    const Parser* p = e->s->p;
+    if (p->lang_c || (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef && kind != TypeKind::Pointer)) return false;
+    // (Or a reference bound to an element, "int& r = *(row + 1);".)
+    u32 init = p->decls.data[var].init;
+    while (init != 0 && p->nodes.data[init].kind == NodeKind::Paren) init = p->nodes.data[init].first;
+    const Node n = p->nodes.data[init];
+    const bool element = kind != TypeKind::Pointer && init != 0 &&
+                         (n.kind == NodeKind::Subscript || (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star));
+    if (!element && !calls_something(e->s, p->decls.data[var].init, 0)) return false;
     Str text = {};
     const char* why = e->why;
     const bool made = constant_value_text(e, true, canonical(e->s, type) & ~kQualMask, var, inst, 8, true, &text, nullptr);

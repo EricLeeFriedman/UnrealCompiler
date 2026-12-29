@@ -1,0 +1,47 @@
+// Friend templates that two class templates define are ordered by the qualifiers of their references too, and "f<int>(x)" in a class with a
+// member function f that is no template calls the template of x's namespace.
+namespace a {
+template <class Q> struct One { template <class T> friend int g(T&) { return 2; } };
+}
+namespace b {
+template <class Q> struct Two { template <class T> friend int g(const T&) { return 3; } };
+struct Arg { int v; };
+template <class T> int f(Arg& x) { return x.v + sizeof(T); }
+template <int N> int h(Arg& x, int y) { return x.v * N + y; }
+}
+struct Both : a::One<char>, b::Two<int> {};
+template <class T> int in_template(T& t) { return g(t); }
+struct Base {
+    int f(int x) { return x; }
+    int h;
+};
+struct Plain : Base {
+    int f(int x) { return x + 1; }
+    int go(b::Arg& x) { return f<int>(x) * 10 + f(1); }
+};
+struct Inherits : Base {
+    int go(b::Arg& x) { return f<char>(x) + f(5); }
+};
+template <class T> struct Dependent : Base {
+    int go(T& x) { return f<short>(x); }
+};
+// Of two references to what one conversion function gives, the pointer it converts to nearer or less qualified comes before "&&".
+struct Derived : Base {};
+struct Gives { operator Derived*() const { return nullptr; } };
+int one(void* const&) { return 1; }
+int one(const void*&&) { return 2; }
+int two(void*&&) { return 1; }
+int two(Base* const&) { return 2; }
+int three(bool&&) { return 1; }
+int three(void* const&) { return 2; }
+int four(const volatile void*&&) { return 1; }
+int four(const void*) { return 2; }
+int run() {
+    const Both both;
+    b::Arg x = {7};
+    int r = g(both) + in_template(both) * 10;
+    r = r * 100 + Plain().go(x);
+    r = r * 100 + Inherits().go(x);
+    r = r * 100 + Dependent<b::Arg>().go(x);
+    return r * 16 + one(Gives()) + two(Gives()) * 2 + three(Gives()) * 4 + four(Gives());
+}

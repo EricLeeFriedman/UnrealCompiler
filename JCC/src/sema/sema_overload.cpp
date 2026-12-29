@@ -115,6 +115,8 @@ struct Conv {
     bool from_closure;  // Rank User by a lambda's conversion to a pointer to its function: one conversion function too
     Rank second_rank;
     bool second_qualifies;
+    bool second_pointee_told;  // `pointee_told` and `pointee_quals` of it
+    u16 second_pointee_quals;
     bool second_to_bool;
     u8 second_depth;     // derived-to-base after it: how many classes up, 0 if none
     bool second_to_void;
@@ -143,6 +145,8 @@ void note_user_function(Conv* c, u32 fn, const Conv& after) {
     c->second_rank = after.rank;
     c->promotes_to_underlying = after.promotes_to_underlying;
     c->second_qualifies = after.qualifies;
+    c->second_pointee_told = after.pointee_told;
+    c->second_pointee_quals = after.pointee_quals;
     c->second_to_bool = after.to_bool;
     c->second_depth = after.depth;
     c->second_to_void = after.to_void;
@@ -186,8 +190,11 @@ int compare_conv(const Conv& a, const Conv& b) {
     // (Nor is one through a conversion function told from one through another, whatever each binds.)
     if (a.rank == Rank::User && b.rank == Rank::User && a.user_fn != 0 && b.user_fn != 0 && a.user_fn != b.user_fn) return 0;
     const bool one_function = a.rank == Rank::User && b.rank == Rank::User && ((a.user_fn != 0 && a.user_fn == b.user_fn) || (a.from_closure && b.from_closure));
-    // (To the nearer of two bases of what it gives comes before that too, as for an object given itself.)
-    const bool nearer = one_function && (a.second_rank != b.second_rank || (a.second_depth != 0 && b.second_depth != 0 && a.second_depth != b.second_depth));
+    // (What the conversion after it makes comes before that too, as for an object given itself: a pointer before bool, the nearer of two bases,
+    // a base before void*, and a "void*" before a "const void*".)
+    const bool nearer = one_function && (a.second_rank != b.second_rank || a.second_to_bool != b.second_to_bool || a.second_qualifies != b.second_qualifies ||
+                                         (a.second_depth != 0 && b.second_depth != 0 && a.second_depth != b.second_depth) ||
+                                         (a.second_to_void != b.second_to_void && (a.second_depth != 0 || b.second_depth != 0)));
     if (a.rank == Rank::User && a.is_ref && b.is_ref && a.rref != b.rref && !nearer) return a.rref ? -1 : 1;
     if (one_function) {
         // (One conversion function for both: the conversion after it, "operator void*()" to a
@@ -205,6 +212,11 @@ int compare_conv(const Conv& a, const Conv& b) {
         if (a.is_ref && b.is_ref && a.rref == b.rref && a.ref_quals != b.ref_quals) {
             if ((a.ref_quals | b.ref_quals) == b.ref_quals) return -1;
             if ((a.ref_quals | b.ref_quals) == a.ref_quals) return 1;
+        }
+        // (Two that qualify what a pointer points to: "const void*" before "const volatile void*", [over.ics.rank]/3.2.5.)
+        if (a.second_qualifies && a.second_pointee_told && b.second_pointee_told && a.second_pointee_quals != b.second_pointee_quals) {
+            if ((a.second_pointee_quals | b.second_pointee_quals) == b.second_pointee_quals) return -1;
+            if ((a.second_pointee_quals | b.second_pointee_quals) == a.second_pointee_quals) return 1;
         }
         return 0;
     }
@@ -1884,15 +1896,7 @@ Conv convert_value(Sema* s, const Expr& arg, QualType to, bool user_ok, bool con
             value_conversion_after(s, type_reference(s, arg.type, arg.category != kLvalue), to, contextual, &told, &told_inst, &holder, &pick) == 1) {
             pick_fn = told;
         }
-        if (made.rank == Rank::User && pick_fn != 0 && pick_fn != ~0u) {
-            made.user_fn = pick_fn;
-            made.second_rank = pick.rank;
-            made.promotes_to_underlying = pick.promotes_to_underlying;
-            made.second_qualifies = pick.qualifies;
-            made.second_to_bool = pick.to_bool;
-            made.second_depth = pick.depth;
-            made.second_to_void = pick.to_void;
-        }
+        if (made.rank == Rank::User) note_user_function(&made, pick_fn, pick);
         if (made.rank == Rank::User && pick_fn == ~0u) made.user_several = true;
         return made;
     }
@@ -7621,7 +7625,7 @@ u32 namespace_overload_heads(Sema* s, u32 scope, u32 name, u32* heads, u32 cap) 
     }
 }
 
-OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
+static OverloadResult resolve_operator_functions(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
     const u32 operator_at = s->operator_tok;
     const bool adl_all = s->operator_adl_all;
     s->operator_tok = 0;
@@ -7639,6 +7643,23 @@ OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* ope
     // (Where no operator function is chosen there, clang-cl looks again in the instance.)
     if (in_whole || !adl_all || settled.kind != Overload::None) return settled;
     return operator_result(s, function, name, operands, count, with_reversed, operator_at, operator_at, true);
+}
+
+OverloadResult resolve_operator(Sema* s, u32 function, u32 name, const Expr* operands, u32 count, bool with_reversed) {
+    const OverloadResult r = resolve_operator_functions(s, function, name, operands, count, with_reversed);
+    // Two values of one enumeration compared: the built-in operator, which is no template, is better than a function template
+    // that takes them as they are ([over.match.best], [over.built]). So "a == b" of an enumeration beside a "template <class T>
+    // bool operator==(const T&, const T&)" of its namespace is the built-in one.
+    if (r.kind != Overload::Chosen || count != 2 || r.worst != 1 || r.decl == 0 || name < kNameOperatorTok ||
+        s->p->decls.data[s->p->decls.data[r.decl].parent].kind != DeclKind::FunctionTemplate) {
+        return r;
+    }
+    const Tok op = static_cast<Tok>(name - kNameOperatorTok);
+    if (op != Tok::EqualEqual && op != Tok::ExclaimEqual && op != Tok::Less && op != Tok::Greater && op != Tok::LessEqual && op != Tok::GreaterEqual && op != Tok::Spaceship) return r;
+    if (canonical_type(s, operands[0].type).kind != TypeKind::Enum || (canonical(s, operands[0].type) & ~kQualMask) != (canonical(s, operands[1].type) & ~kQualMask)) return r;
+    OverloadResult none = {};
+    none.kind = Overload::None;
+    return none;
 }
 
 static bool add_surrogates(Set* set, Entity cls, const Expr& object, const Expr* args, u32 argc, u32 base_depth, const QualType* hidden,

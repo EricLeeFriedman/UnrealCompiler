@@ -5018,7 +5018,9 @@ bool member_slot(Eval* e, u32 node, u32* object, u32* at, QualType* type, u32 de
     // (An object or an array is named here and read later, by a member or an element of it.)
     if (unions.count != 0 && !union_members(e, holder, unions, e->member_use == kUseAssigned)) {
         const TypeKind kind = e->cells != nullptr ? canonical_type(s, *type).kind : TypeKind::None;
-        if (e->cells == nullptr || (e->member_use != kUseNamed && kind != TypeKind::Record && kind != TypeKind::Array)) return fail(e, Why::Constant);
+        if (e->cells == nullptr || (e->member_use != kUseNamed && kind != TypeKind::Record && kind != TypeKind::Array)) {
+            return fail(e, Why::Constant);
+        }
         e->cells->out_of_union = true;
         e->cells->named_object = holder.object;
         e->cells->named_count = unions.count;
@@ -16016,6 +16018,24 @@ static void note_read(Eval* e, u32 node) {
     if (null_named(e, node, 0)) {
         e->never = kNeverConstant;
         return;
+    }
+    // ("return u.i;" in a function run as a constant, while the union has another member: no constant expression reads it.
+    // Only here, where the value itself is read: "std::addressof(u.i)" names the member to make it.)
+    if (e->cells != nullptr && e->calls != 0 && (kind == NodeKind::Member || kind == NodeKind::Name)) {
+        Eval quiet = *e;
+        quiet.why = Why::None;
+        quiet.member_use = kUseNamed;
+        const u32 named = e->cells->named_count;
+        e->cells->named_count = 0;
+        u32 object = 0;
+        u32 at = 0;
+        QualType type = 0;
+        const bool other = member_slot(&quiet, node, &object, &at, &type, 0, nullptr) && e->cells->named_count != 0;
+        if (!other) e->cells->named_count = named;
+        if (other && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin) {
+            e->never = kNeverConstant;
+            return;
+        }
     }
     if (e->cells != nullptr && (kind == NodeKind::Subscript || kind == NodeKind::Member || (kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Star))) {
         // (Or an element or a member of one.)

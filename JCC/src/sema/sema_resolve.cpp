@@ -251,7 +251,17 @@ u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_
             // A class defined in the specifiers: its own attributes are its own.
             const u32* after = s->p->closers.find(t);
             if (after != nullptr && *after > t && *after <= end) {
-                t = *after;
+                bool body = false;
+                for (u32 i = t + 1; i < *after && !body; ++i) body = tok_is(s, i, Tok::LBrace);
+                if (body) {
+                    t = *after;
+                    continue;
+                }
+                // (One only named, "typedef struct S __declspec(align(16)) T;": what stands after the name is the declaration's.
+                // What stands before it says nothing, as clang ignores it.)
+                ++t;
+                while (t + 1 < end && (kw_at(s, t) == Kw::declspec || kw_at(s, t) == Kw::attribute) && tok_is(s, t + 1, Tok::LParen)) t = skip_group(s, t + 1, end);
+                ++t;
                 continue;
             }
         }

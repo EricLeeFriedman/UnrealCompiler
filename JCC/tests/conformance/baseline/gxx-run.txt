@@ -1,3 +1,4 @@
+DRs/dr2137-1.C
 abi/align1.C
 abi/arm_cxa_vec2.C
 abi/bitfield2.C
@@ -373,6 +374,7 @@ ext/label13.C
 ext/label13a.C
 ext/oper1.C
 ext/pretty2.C
+ext/stmtexpr2.C
 ext/stmtexpr6.C
 ext/stmtexpr8.C
 ext/temp-extend1.C

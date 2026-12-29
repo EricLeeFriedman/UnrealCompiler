@@ -3050,6 +3050,11 @@ QualType auto_list_variable(Typer* t, u32 decl) {
     const Parser* p = s->p;
     u32 init = p->decls.data[decl].init;
     Tok op = Tok::None;
+    // ("auto x = {x};", which is refused: what its list is made of cannot be asked of the list.)
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && t->use_tok > p->nodes.data[init].tok &&
+        t->use_tok < skip_group(s, p->nodes.data[init].tok, p->toks.count)) {
+        return 0;
+    }
     // ("auto x{a};" without "=" is an x of a's type, [dcl.type.auto.deduct].)
     if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && simple_declarator(s, decl, &op) && op != Tok::Star &&
         p->nodes.data[init].tok != 0 && tok_is(s, p->nodes.data[init].tok - 1, Tok::Equal)) {
@@ -18877,6 +18882,14 @@ static void check_decl_attributes(Sema* s, u32 decl) {
         if (d.kind == DeclKind::Var) {
             const QualType caught = decl_type(s, decl, 0);
             if (caught != 0 && !is_unresolved(s, caught) && canonical_type(s, caught).kind == TypeKind::RValueRef) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CatchRValueReference);
+        }
+        // ("catch (A e)" of an abstract class: no object of it is made.)
+        if (d.kind == DeclKind::Var) {
+            const QualType caught = decl_type(s, decl, 0);
+            const Type c = caught != 0 && !is_unresolved(s, caught) ? canonical_type(s, caught) : Type{};
+            if (c.kind == TypeKind::Record && c.a != 0 && c.d == 0 && !decl_is_dependent(s, decl) && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), 0)) & ~kQualMask)) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
+            }
         }
         if (sema_alignas_written(s, decl)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AlignasCannotBeWritten);
     } else

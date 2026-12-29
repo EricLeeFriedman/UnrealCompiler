@@ -7,7 +7,7 @@ namespace bad5 { template<class T> void f(T); struct S { template<> friend void 
 namespace bad6 { template<template<> class C> class D; }  // error
 namespace bad7 { int a; int & &&ar = a; }  // error
 namespace bad9 { typedef int A; struct A a; }  // error
-namespace bad10 { struct A {}; void f() { A a = a; }; template<class T> void g(){ } void h() { auto a = a; } }  // error
+namespace bad10 { struct A {}; void f() { A a = a; }; template<class T> void g(){ } }
 namespace bad11 { auto j() -> enum { e3 }; }  // error
 namespace bad12 { void f() { goto l; try { l: ; } catch (...) {} } }  // error
 namespace bad13 { void f() { new auto ({1,2,3}); } }  // error

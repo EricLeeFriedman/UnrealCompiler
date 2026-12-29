@@ -576,6 +576,7 @@ struct Parser {
     Array<u32> typedefs;            // every declaration that is a Typedef or an AliasTemplate, in order
     Array<OutsideName> outside_names;
     Array<UnfoundName> unfound_names;  // (not one that a base which depends on a template's parameters may have; may hold one twice)
+    u32 auto_declaring;  // 0, or the 'auto' variable whose initializer is being read
     u32 lookup_unseen;              // the innermost class with kScopeUnseenMember the last unqualified lookup left without finding the name
     Array<u32> guesses;             // the first tokens a guess was made at, for looking into them
     // For semantic analysis:

@@ -1384,6 +1384,8 @@ bool parse_primary(Parser* p) {
                 p->node = made;
                 return true;
             }
+            // ("auto x = x + 1;": its type is not known yet.)
+            if (p->auto_declaring != 0 && n.decl == p->auto_declaring && p->tentative == 0) fail(p, "a variable declared 'auto' is used in its own initializer");  // (and read on)
             u32 made = node_new(p, NodeKind::Name, n.name_tok);
             if (n.decl == 0 && n.kind == NameKind::Unknown && n.name_tok == first && p->tentative == 0 && !p->lang_c && p->toks.data[first].kind == Tok::Identifier && p->toks.data[first].reserved == 0) {
                 p->unfound_names.push(UnfoundName{first, p->scope});

@@ -3980,7 +3980,12 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 }
                 if (ok && ctx == DeclCtx::Condition && p->tentative == 0 && at_condition_end(p))
                     fail(p, "a variable declared in a condition needs '=' or braces before its value");  // (and read on)
-                if (ok && !ds.is_typedef) ok = parse_initializer(p, decl);
+                if (ok && !ds.is_typedef) {
+                    const u32 outer_auto = p->auto_declaring;
+                    if (ds.is_auto && !d.has_trailing_return && !p->lang_c) p->auto_declaring = decl;  // ("auto (*f)(int) -> int" has its type)
+                    ok = parse_initializer(p, decl);
+                    p->auto_declaring = outer_auto;
+                }
                 // ("if (static int x = f())". Before a ';' it is the statement's own first part, which may be static.)
                 if (ok && ctx == DeclCtx::Condition && (ds.is_static || ds.is_typedef || (ds.first_tok < p->toks.count && kw_of(p->toks.data[ds.first_tok]) == Kw::thread_local_)) && !p->lang_c && p->tentative == 0 && at(p, Tok::RParen)) fail(p, "a variable declared in a condition has no storage class");  // (and read on)
             }

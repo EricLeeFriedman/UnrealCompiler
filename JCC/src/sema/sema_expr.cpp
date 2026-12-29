@@ -24789,7 +24789,9 @@ static int designated_made(Typer* t, QualType self, u32 first, u32 depth) {
     const Type c = canonical_type(s, self);
     Why why = Why::None;
     const RecordLayout* found = layout_of(s, c.a, c.d, &why);
-    if (found == nullptr || (found->flags & kLayoutUnion)) return -1;
+    // (Of a union one member is made, and no other.)
+    const bool one_member = found != nullptr && (found->flags & kLayoutUnion) != 0;
+    if (found == nullptr || (one_member && (first == 0 || p->nodes.data[first].next != 0))) return -1;
     const RecordLayout layout = *found;
     // (Each names a member of the class; one of an unnamed struct or union in it is not followed, nor an order that is not the members'.)
     u32 at = 0;
@@ -24826,6 +24828,7 @@ static int designated_made(Typer* t, QualType self, u32 first, u32 depth) {
         const bool unnamed = d.kind == DeclKind::Class;
         const QualType member = unnamed ? type_record(s, tag_key(s, field), layout.inst) : decl_type(s, field, layout.inst);
         if (d.name == 0 && !unnamed && member != 0) continue;
+        if (one_member && (item == 0 || unnamed || d.name != tok_at(s, p->nodes.data[item].tok).ident)) continue;
         int one = 0;
         if (item != 0 && !unnamed && d.name == tok_at(s, p->nodes.data[item].tok).ident) {
             const u32 value = p->nodes.data[item].first;

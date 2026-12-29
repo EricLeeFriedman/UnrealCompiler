@@ -1063,7 +1063,7 @@ static bool gives_truth(BugWalk* w, u32 node) {
     node = unparenthesized(p, node);
     if (node == 0) return false;
     const Node& n = p->nodes.data[node];
-    if (n.kind == NodeKind::Name) {
+    if (n.kind == NodeKind::Name || n.kind == NodeKind::Member) {
         const Expr held = body_expr(w->t, node);  // (a "bool" variable or member)
         if (held.type == 0 || is_unresolved(s, held.type) || held.bit_width != 0) return false;
         const Type t = canonical_type(s, held.type);

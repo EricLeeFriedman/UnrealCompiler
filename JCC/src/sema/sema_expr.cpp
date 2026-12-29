@@ -40294,11 +40294,30 @@ static void report_member_of_temporary(Typer* t, QualType type, u32 first) {
 static void check_member_value(Sema* s, Typer* t, const Node& n, u32 inst) {
     const Parser* p = s->p;
     const Decl& field = p->decls.data[n.ref];
+    // ("r()" or "r{}" of a member that is a reference: nothing to bind it to.)
+    if (!p->lang_c && !t->in_template && !(field.flags & (kDeclTemplated | kDeclPack)) && !decl_is_dependent(s, n.ref) &&
+        ((tok_is(s, n.extra, Tok::LParen) && tok_is(s, n.extra + 1, Tok::RParen)) || (tok_is(s, n.extra, Tok::LBrace) && tok_is(s, n.extra + 1, Tok::RBrace)))) {
+        const QualType reference = decl_type(s, n.ref, inst);
+        if (reference != 0 && !is_unresolved(s, reference) && (canonical_type(s, reference).kind == TypeKind::LValueRef || canonical_type(s, reference).kind == TypeKind::RValueRef)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ReferenceWithoutInitializer);
+    }
     if (p->lang_c || n.first == 0 || p->nodes.data[n.first].kind == NodeKind::Pack || (inst == 0 && (decl_is_dependent(s, n.ref) || (field.flags & kDeclTemplated))) || (field.flags & kDeclPack)) return;
     const QualType type = decl_type(s, n.ref, inst);
     if (type == 0 || is_unresolved(s, type)) return;
     if (t->in_template) return;
     report_member_of_temporary(t, type, n.first);
+    // ("a(other)" of an array: one array is no value for another.)
+    u32 bare = n.first;
+    while (p->nodes.data[bare].kind == NodeKind::Paren && p->nodes.data[bare].first != 0) bare = p->nodes.data[bare].first;
+    if (tok_is(s, n.extra, Tok::LParen) && p->nodes.data[n.first].next == 0 && p->nodes.data[bare].kind != NodeKind::String && p->nodes.data[bare].kind != NodeKind::InitList &&
+        canonical_type(s, type).kind == TypeKind::Array) {
+        const Expr given = type_expr(t, n.first, 0);
+        const QualType element = canonical(s, canonical_type(s, type).a) & ~kQualMask;
+        // (It may be the first element's value, "void* a[1]" or a class made from the array.)
+        if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind == TypeKind::Array &&
+            (canonical_type(s, element).kind == TypeKind::Array || expr_converts(s, given, element) == 0)) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+        }
+    }
     if (!tok_is(s, n.extra, Tok::LParen)) {
         // ("c{x}" of a class without list constructors: a copy of x.)
         const u32 item = p->nodes.data[n.first].kind == NodeKind::InitList ? p->nodes.data[n.first].first : n.first;

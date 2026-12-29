@@ -526,9 +526,6 @@ u32 constant_address_of_variable(const Sema* s, const Value& pointer);
 // What the address `v` in a constant object is of: a function or a variable (or a part of it), `decl` in `inst`, or the function a lambda
 // converts to, by its `closure`. False if `v` is no such address.
 bool constant_address_named(const Sema* s, const Value& v, u32* decl, u32* inst, QualType* closure);
-// The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
-// makes the object its initializer does: by a constexpr constructor, say. False if it does not.
-bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size);
 // A pointer in such an object into a string literal's characters: where in the object it is,
 // the characters (`unit` bytes each, with the zero that ends them) and the element it points at.
 // (Or, where `function` is not 0, a pointer to that function, of instance `function_inst`.)

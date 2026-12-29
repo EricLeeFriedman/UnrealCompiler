@@ -13819,6 +13819,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
     }
     bool written_dependent = false;  // a template argument written names a parameter still unbound here
+    u32 from = t->function;
     auto resolve_now = [&]() -> OverloadResult {
         OverloadResult got = {};
         const u32 called = found != 0 ? p->decls.data[found].name : by_arguments;
@@ -13842,7 +13843,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 s->lookup_no_adl = with_adl && callee.kind == NodeKind::Paren;
                 s->contrived_object = qualified_member;
                 s->lookup_name_tok = target->kind == NodeKind::Name && target->extra != 0 && target->extra != target->tok ? target->tok : 0;
-                got = resolve_call(s, t->function, found, called, inst, object_or_null, args, argc, with_adl, written.data, written.count);
+                got = resolve_call(s, from, found, called, inst, object_or_null, args, argc, with_adl, written.data, written.count);
                 s->lookup_name_tok = 0;
             }
             temp_end(temp);
@@ -13891,6 +13892,31 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 object_or_null = &object;
                 if (t->this_known) object = lvalue((t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0)) | object_quals);
                 r = resolve_now();
+            }
+            // ("Cast<T>(x)" in a class that has a member function Cast, but no template: what is found is none that takes template arguments,
+            // and the arguments' namespaces are looked in as if nothing was, [temp.names]/2, as clang has it.)
+            if (r.kind == Overload::None && !with_adl && written_less != 0 && callee.kind == NodeKind::Name && target->kind == NodeKind::Name &&
+                (target->extra == 0 || target->extra == target->tok) && found != 0 &&
+                p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && !template_among(s, found, inst, target->tok)) {
+                const u32 member = found;
+                const u32 member_inst = inst;
+                const Expr* const member_of = object_or_null;
+                const OverloadResult of_member = r;
+                by_arguments = p->decls.data[found].name;
+                from = 0;
+                found = 0;
+                inst = 0;
+                object_or_null = nullptr;
+                with_adl = true;
+                r = resolve_now();
+                if (r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate)) {
+                    r = of_member;
+                    from = t->function;
+                    found = member;
+                    inst = member_inst;
+                    object_or_null = member_of;
+                    with_adl = false;
+                }
             }
         }
     } else {
@@ -39515,7 +39541,7 @@ static void check_names_declared(Sema* s) {
         if (text.len == 0 || text.data[0] == '_') continue;  // (the compiler's own names)
         if (kw_at(s, t - 2) == Kw::operator_ && tok_at(s, t - 1).kind == Tok::StringLiteral) continue;  // (a literal's suffix: "operator"" i")
         // ("using namespace std;" before any of it is declared: clang takes it, with a warning.)
-        if (str_eq(text, str_lit("std")) && kw_at(s, t - 1) == Kw::namespace_ && kw_at(s, t - 2) == Kw::using_) continue;
+        if (str_eq(text, str_lit("std")) && kw_at(s, t - 1) == Kw::namespace_ && kw_at(s, t - 2) == Kw::using_ && !tok_is(s, t + 1, Tok::ColonColon)) continue;
         const bool after_template = kw_at(s, t - 1) == Kw::template_;
         const u32 before = after_template ? t - 2 : t - 1;
         if (tok_is(s, before, Tok::Period) || tok_is(s, before, Tok::Arrow) || is_label(s, t) || kw_at(s, before) == Kw::goto_) continue;

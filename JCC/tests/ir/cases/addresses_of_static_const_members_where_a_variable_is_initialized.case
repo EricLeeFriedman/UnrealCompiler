@@ -1,0 +1,21 @@
+// "static const int c = 5;" in a class, named where a variable of a namespace is given its address or refers to it: made by the object file
+// that does.
+enum class K { a, b = 4 };
+struct S {
+    static const int c = 5;
+    static const bool t = true;
+    static const K k = K::b;
+    struct In {
+        static const char x = 'x';
+    };
+};
+struct D {
+    static const int o = 9;
+};
+const int D::o;
+const int* pointer = &S::c;
+const bool& refers = S::t;
+const K* list[] = {&S::k, &S::k};
+const char& inner = S::In::x;
+const int* defined = &D::o;
+int run() { return *pointer + refers * 10 + int(*list[1]) * 100 + (inner == 'x') * 1000 + *defined * 10000; }

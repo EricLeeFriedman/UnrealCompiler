@@ -12417,9 +12417,10 @@ static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType
     if (c.kind == TypeKind::Pointer && f.kind == TypeKind::Pointer) from = f.a;
     if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && f.kind == TypeKind::Record) from = value.type;
     if (from == 0 || is_unresolved(s, from) || is_unresolved(s, c.a)) return false;
-    // (clang does not ask whether the base may be used of "static_cast<Base&&>(object)".)
+    // (clang asks neither whether the base may be used nor which one it is of "static_cast<Base&&>(object)": the first one is taken.)
     const bool moved = cast && !dynamic && c.kind == TypeKind::RValueRef && value.category != kPrvalue;
-    return report_base_not_told(t, tok, from, c.a, false, true, any_access || moved) || (cast && !dynamic && report_base_not_told(t, tok, from, c.a, true, false, any_access));
+    return (!moved && report_base_not_told(t, tok, from, c.a, false, true, any_access)) ||
+           (cast && !dynamic && report_base_not_told(t, tok, from, c.a, true, false, any_access));
 }
 
 // A value converted to `to`, a class or a reference to one, by a constructor that takes a base of its class: see report_base_not_told.
@@ -25043,13 +25044,13 @@ static int scalar_cast(Typer* t, const Expr& from, QualType to) {
         return builtin_size(canonical_type(s, underlying).builtin) >= 8 ? 1 : 0;
     }
     if (tc.kind == TypeKind::Pointer && fc.kind == TypeKind::Pointer) {
-        // (Down from a virtual base: no cast does, [expr.cast]/4.)
+        // (Down from a virtual base, or from one that is there twice: no cast does, [expr.cast]/4.)
         const Type tp = canonical_type(s, tc.a);
         const Type fp = canonical_type(s, fc.a);
         u32 down = 0;
         bool is_virtual = false;
         if (tp.kind != TypeKind::Record || fp.kind != TypeKind::Record) return 1;
-        if (base_subobjects(s, Entity{fp.a, fp.d}, Entity{tp.a, tp.d}, &down, &is_virtual) && down != 0 && is_virtual) return 0;
+        if (base_subobjects(s, Entity{fp.a, fp.d}, Entity{tp.a, tp.d}, &down, &is_virtual) && (down > 1 || (down != 0 && is_virtual))) return 0;
         // (Nor to a base that is there twice.)
         u32 up = 0;
         return base_subobjects(s, Entity{tp.a, tp.d}, Entity{fp.a, fp.d}, &up, &is_virtual) && up > 1 && !is_direct_base(s, Entity{fp.a, fp.d}, Entity{tp.a, tp.d}) ? 0 : 1;
@@ -25089,7 +25090,10 @@ static int reference_cast(Typer* t, const Expr& from, QualType to, bool any) {
         // An xvalue is made a "T&" too, as clang and cl have it.)
         const bool temporary = !any && records && !same && up == 0 && down == 0 && (!to_lvalue || (object_qualifiers(s, tc.a) & (kQualConst | kQualVolatile)) == kQualConst);
         if (!any && !temporary) return -1;
-        if (any) return up > 1 || down > 1 || (down != 0 && is_virtual) ? -1 : 1;
+        if (down > 1 || (down != 0 && is_virtual)) return 0;
+        // (To a base that is there twice: "(Base&&)object" is the first one, and no reference to an lvalue is told which.)
+        if (up > 1 && to_lvalue && !is_direct_base(s, Entity{fc.a, fc.d}, Entity{target.a, target.d})) return from.category == kLvalue ? 0 : -1;
+        if (any) return 1;
     }
     if (to_lvalue && (object_qualifiers(s, tc.a) & (kQualConst | kQualVolatile)) != kQualConst) {
         // (Only an lvalue is bound to it: what a conversion function returns.)
@@ -27522,6 +27526,9 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                     Type oc = canonical_type(s, operand.type);
                     if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
                     if (oc.kind == TypeKind::Closure) return -1;
+                    if (oc.kind == TypeKind::Record && n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Amp &&
+                        typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Amp), &operand, 1, false).kind == Overload::None)
+                        continue;  // (its address)
                     if (oc.kind == TypeKind::Record) {
                         // (A class operand of the built-in operator: by its conversion function to
                         // a number or a pointer, "1.0 + proxy" of "operator const double&()".)
@@ -27552,8 +27559,18 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
         case NodeKind::Construct: {
             // To a reference, a pointer or a number, of a value that is not a class: no call.
             // ("bool(x)" is a cast too, of its one argument.)
-            if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) return -1;
             Type to = canonical_type(s, typed.type);
+            if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) {
+                // (Only one to a reference throws, std::bad_cast, and none to the class itself or a base of it.)
+                if (typed.category != kPrvalue) {
+                    const Expr from = type_expr(t, n.last, 0);
+                    const Type fc = from.type != 0 && !is_unresolved(s, from.type) ? canonical_type(s, from.type) : Type{};
+                    if (fc.kind != TypeKind::Record || to.kind != TypeKind::Record) return -1;
+                    if ((fc.a != to.a || fc.d != to.d) && !class_reaches_base(s, fc.a, fc.d, to.a, to.d, false, 0)) return 1;
+                }
+                child(n.last);
+                return result;
+            }
             if (typed.category == kPrvalue && to.kind == TypeKind::Closure) {
                 // "(L)l" and "L(l)": the closure copied or moved.
                 u32 source = n.kind == NodeKind::Construct && n.first != 0 ? p->nodes.data[n.first].next : n.last;

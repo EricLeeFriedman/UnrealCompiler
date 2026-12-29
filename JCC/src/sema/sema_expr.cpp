@@ -6175,7 +6175,8 @@ static bool resolve_name_of(Typer* t, const Node& n, u32* decl, u32* inst) {
     s->pack_subs.truncate(s->pack_subs.count - pushed);
     // (Or a member of a union with no name that it declares, named alone.)
     if (const u32 home = s->p->decls.data[n.ref].parent; s->p->decls.data[n.ref].kind == DeclKind::Field && t->variant != 0 && *inst == 0 &&
-        s->p->decls.data[home].kind == DeclKind::Class && (s->p->decls.data[home].reserved & kClassAnonymousLocal)) {
+        s->p->decls.data[home].kind == DeclKind::Class && (s->p->decls.data[home].reserved & (kClassAnonymousLocal | kClassAnonymousGlobal)) &&
+        s->p->scopes.data[s->p->decls.data[home].scope].kind != ScopeKind::Namespace) {
         *inst = type_of(s, body_local_class(t, home)).d;
     }
     *decl = n.ref;

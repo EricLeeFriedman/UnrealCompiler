@@ -492,7 +492,8 @@ void check_member_again(Sema* s, u32 decl) {
             if (other.scope != scope || other.parent != owner || (other.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda))) continue;
             const bool both_functions = d.kind == DeclKind::Function && other.kind == DeclKind::Function;
             // ("operator auto" and "operator int" that both give an int are two functions: what is deduced is no part of the name.)
-            if (both_functions && d.name == kNameConversion && (kw_at(s, d.tok + 1) == Kw::auto_ || kw_at(s, d.tok + 1) == Kw::decltype_ || kw_at(s, other.tok + 1) == Kw::auto_ || kw_at(s, other.tok + 1) == Kw::decltype_)) continue;
+            if (both_functions && d.name == kNameConversion && kw_at(s, d.tok + 1) != kw_at(s, other.tok + 1) &&
+                (kw_at(s, d.tok + 1) == Kw::auto_ || kw_at(s, d.tok + 1) == Kw::decltype_ || kw_at(s, other.tok + 1) == Kw::auto_ || kw_at(s, other.tok + 1) == Kw::decltype_)) continue;
             const bool clash = both_functions ? functions_clash(s, decl, x)
                                               : (is_data_or_type(d.kind) && (is_data_or_type(other.kind) || other.kind == DeclKind::Function || other.kind == DeclKind::FunctionTemplate)) ||
                                                     (d.kind == DeclKind::Function && is_data_or_type(other.kind));

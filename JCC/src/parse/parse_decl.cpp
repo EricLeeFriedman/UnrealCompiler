@@ -3812,6 +3812,12 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 !(d.flags & (kNameIsConstructor | kNameIsDestructor | kNameIsConversion)) && !d.has_trailing_return && !(p->decls.data[decl].flags & kDeclFriend)) {
                 syntax_of(p, decl)->extra |= kSyntaxNoType;
             }
+            // ("void A::f();" outside class A declares nothing new.)
+            if (ctx == DeclCtx::Namespace && d.is_function && !ds.is_typedef && !ds.is_friend && !p->lang_c && p->tentative == 0 && p->explicit_instantiation == 0 && decl != 0 &&
+                p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class && d.name_tok > 0 && p->toks.data[d.name_tok - 1].kind == Tok::ColonColon && (at(p, Tok::Semi) || at(p, Tok::Comma)) &&
+                !(p->decls.data[decl].flags & kDeclSpecialization) && !(ds.first_tok > 0 && (p->toks.data[ds.first_tok - 1].kind == Tok::Greater || p->toks.data[ds.first_tok - 1].kind == Tok::GreaterGreater))) {
+                fail(p, "a member declared outside its class must be defined there");  // (and read on)
+            }
             // ("operator int() -> int": the type converted to is the whole of it.)
             if (d.has_trailing_return && (d.flags & kNameIsConversion) && !p->lang_c && p->tentative == 0) fail(p, "a conversion function has no trailing return type");  // (and read on)
             // ("if (int f());", not what comes before the condition: "if (int f(); f())".)

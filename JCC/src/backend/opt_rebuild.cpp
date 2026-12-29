@@ -616,7 +616,6 @@ void settle_parts(Rebuild* r) {
         s.first_part = r->part_types.count;
         for (const Part& p : s.parts) r->part_types.push(p.type);
         for (u32 k = 0; r->var_in && k < s.parts.count; k++) r->slot_of.push(static_cast<u32>(&s - r->slots.data));
-        r->o->stats->slots_promoted++;
     }
 }
 
@@ -1391,7 +1390,7 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
             Inst before = out->insts.data[at];
             value = fold_inst(r->o, out, &out->insts.data[at]);
             if (!value && memcmp(&before, &out->insts.data[at], sizeof(Inst)) == 0) break;
-            r->o->stats->changes++;
+            r->o->changes++;
         }
     }
     if (!value && opt_on(r->o, OPT_FORWARD) && out->insts.data[at].op == OP_OR) {
@@ -1458,7 +1457,7 @@ Operand choose_lanes(Rebuild* r, const Inst& inst) {
     LaneChoice of = {};
     const TypeId type = inst.type;
     if (!find_lane_choice(r->m, r->out, inst, &of)) return 0;
-    r->o->stats->changes++;
+    r->o->changes++;
     alignas(8) u64 yes[2] = {}, no[2] = {};
     if (!is_value(of.yes) && !is_value(of.no) && number_bytes(r->m, of.yes, of.yes_type, reinterpret_cast<u8*>(yes)) &&
         number_bytes(r->m, of.no, of.no_type, reinterpret_cast<u8*>(no))) {
@@ -1747,18 +1746,18 @@ Operand load(Rebuild* r, TypeId type, Operand address, u16 flags) {
                 r->known[k].kept = 0;
                 return op_value(at + 1);
             }
-            r->o->stats->changes++;
+            r->o->changes++;
             return known_now(r, convert(r, known.value, known.type, type));
         }
         if (zero_there(r, w)) {
-            r->o->stats->changes++;
+            r->o->changes++;
             return zero_of(m, type);
         }
         if (op_kind(w.object) == OPK_GLOBAL && (w.base == w.object || op_kind(w.base) == OPK_CONST)) {
             i64 offset = w.offset;
             if (op_kind(w.base) == OPK_CONST) offset += m->addrs.data[m->consts.data[op_payload(w.base)].bits].addend;
             if (Operand k = constant_at(r, op_payload(w.object), offset, type)) {
-                r->o->stats->changes++;
+                r->o->changes++;
                 return k;
             }
         }
@@ -1811,7 +1810,7 @@ void store(Rebuild* r, TypeId type, Operand value, Operand address, u16 flags) {
             there = known.base == w.base && known.offset == w.offset && known.type == type && known.value == value;
         }
         if (there) {
-            r->o->stats->changes++;
+            r->o->changes++;
             return;
         }
     }
@@ -2527,7 +2526,7 @@ bool write_copy(Rebuild* r, u32 i) {
         if (args[1].type != T_PTR) return false;
         moved = load(r, type, get(r, args[1].value), align_flags(m, args[1].attrs, 0));
     }
-    r->o->stats->changes++;
+    r->o->changes++;
     auto in_slot = [&](Operand o) { return is_value(o) && r->root[op_payload(o) - 1] != 0; };
     if (is_value(args[2].value)) r->found_more |= in_slot(args[0].value) || (!is_set && in_slot(args[1].value));
     store(r, type, moved, get(r, args[0].value), align_flags(m, args[0].attrs, 0));
@@ -2695,7 +2694,7 @@ void write_call(Rebuild* r, u32 i) {
     }
     if ((flags & SYM_LENGTH) && call->arg_count == 1 && opt_on(r->o, OPT_FOLD)) {
         if (const Operand known = length_of(r, get(r, args[0].value), symbol_name(m, op_payload(call->callee)).data[0] == 'w', 0)) {
-            r->o->stats->changes++;
+            r->o->changes++;
             r->map[i] = known;
             return;
         }
@@ -2717,7 +2716,7 @@ void write_call(Rebuild* r, u32 i) {
         }
         if (intrinsic == I_OTHER && (flags & SYM_PURE) && opt_on(r->o, OPT_FOLD)) {
             if (const Operand known = count_bits(r, inst, symbol)) {
-                r->o->stats->changes++;
+                r->o->changes++;
                 r->map[i] = known;
                 return;
             }
@@ -2792,13 +2791,13 @@ void write_condbr(Rebuild* r, Operand condition, u32 yes, u32 no, u16 flags) {
         i64 when = 0;
         bool known = int_value(r->m, condition, T_I1, &when);
         if (known || yes == no || is_undef(r->m, condition)) {
-            r->o->stats->changes++;
+            r->o->changes++;
             write_br(r, known && when ? yes : no);
             return;
         }
         if (is_never(r, yes) || is_never(r, no)) {
             const u32 to = is_never(r, no) ? yes : no;
-            r->o->stats->changes++;
+            r->o->changes++;
             write_br(r, to);
             if (u32 s = r->g.place[to]; s > r->here && has_one_way_in(r, s)) r->facts[s] = Fact{condition, condition, to == yes ? u8{2} : u8{1}};
             return;
@@ -2816,7 +2815,7 @@ void write_condbr(Rebuild* r, Operand condition, u32 yes, u32 no, u16 flags) {
         tested = known_now(r, settle(r, put(r, test), before));
         i64 when = 0;
         if (opt_on(r->o, OPT_BRANCH) && int_value(r->m, tested, T_I1, &when)) {
-            r->o->stats->changes++;
+            r->o->changes++;
             write_br(r, when ? yes : no);
             return;
         }
@@ -2857,7 +2856,7 @@ void write_switch(Rebuild* r, u32 i) {
             to = x[3 + 2 * k];
             break;
         }
-        r->o->stats->changes++;
+        r->o->changes++;
         write_br(r, to);
         return;
     }
@@ -2873,7 +2872,7 @@ void write_switch(Rebuild* r, u32 i) {
         y[3 + 2 * left++] = y[3 + 2 * k];
     }
     if (left == y[1] && left != 1) return;
-    r->o->stats->changes++;
+    r->o->changes++;
     y[1] = left;
     if (left > 1) return;
     const u32 others = y[0], number = y[2], to = y[3];

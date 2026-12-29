@@ -445,6 +445,8 @@ bool collect_args(Pp* pp, const PpToken& name, const Directive& d, MacroArgs* ar
         for (;;) {
             pp_lex(pp, &t, false);
             if (t.kind == Tok::Eof || t.kind == Tok::Eod || t.kind == Tok::ArgEnd) {
+                // (The end of an argument that is being expanded is left for pre_expand to find.)
+                if (t.kind == Tok::ArgEnd && top_context(pp)->kind == kPpCtxArg) --top_context(pp)->cur;
                 pp_error(pp, name.loc, "unterminated function-like macro invocation");
                 return false;
             }

@@ -548,6 +548,7 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::SelfAssign: return str_lit("self-assign");
         case DiagCode::SelfAssignOverloaded: return str_lit("self-assign-overloaded");
         case DiagCode::SelfAssignField: return str_lit("self-assign-field");
+        case DiagCode::ConstantOverflow: return str_lit("integer-overflow");
         case DiagCode::MismatchedNewDelete: return str_lit("mismatched-new-delete");
         case DiagCode::RangeLoopConstruct: return str_lit("range-loop-construct");
         case DiagCode::OverloadedVirtual: return str_lit("overloaded-virtual");

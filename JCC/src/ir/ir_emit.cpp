@@ -29,7 +29,7 @@
 // are worked out here from the two types.
 //
 // Virtual functions. A call of one goes through the table the object points to, at the slot
-// semantic analysis gives the function (sema_vtable_slot). A class with virtual functions and
+// semantic analysis gives the function (sema_vtable_place). A class with virtual functions and
 // one table, no virtual destructor among them, is plain too: its objects are their bytes and
 // the pointer to the table, which whatever makes or copies one stores. The module defines the
 // table of each class it makes an object of.
@@ -25167,7 +25167,6 @@ static bool has_nodebug(Sema* s, u32 decl) {
 static Str debug_name(Sema* s, u32 fn, Arena* arena) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
-    u32 owner = p->scopes.data[d.scope].kind == ScopeKind::Class ? p->scopes.data[d.scope].owner : 0;
     u32 chain[32] = {};
     u32 count = 0;
     for (u32 sc = d.scope; sc != 0 && p->scopes.data[sc].parent != 0 && count < 32; sc = p->scopes.data[sc].parent) {
@@ -25185,7 +25184,6 @@ static Str debug_name(Sema* s, u32 fn, Arena* arena) {
             put(arena, str_lit("::"));
         }
     }
-    (void)owner;
     put_own_name(s, fn, arena);
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena_pos(arena) - start};
 }
@@ -43184,18 +43182,7 @@ static void emit_constructor_closure(Module* m, u32 decl, IrStats* stats) {
         ensure_block(e);
         put(m->out, str_lit("  ret void\n}\n\n"));
     }
-    if (e->why == nullptr && e->slot_count != 0) {
-        u64 mark = arena_pos(e->scratch);
-        for (u32 i = 0; i < e->slot_count; ++i) {
-            putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
-            if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
-        }
-        u64 len = arena_pos(e->scratch) - mark;
-        u64 tail = arena_pos(e->out) - e->slots_at;
-        arena_push(e->out, len, 1);
-        std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
-        std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
-    }
+    put_temp_slots(e);
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
         putf(m->out, "; not generated: %.*s: %s\n\n", S(name), e->why);

@@ -731,10 +731,75 @@ void check_returned_temporary(BugWalk* w, u32 node, TypeKind kind) {
 
 bool is_null_constant(BugWalk* w, u32 node);
 
+// A local that "return [&] { return x; };" leaves a reference to: the token that names it in the closure's capture list, or in
+// the body of one that captures by default; 0 if there is none. `open` is the closure's "[".
+static u32 returned_capture(BugWalk* w, u32 open) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const u32 count = p->toks.count;
+    const auto left_behind = [&](u32 tok) {
+        const u32 ref = p->toks.data[tok].kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+        if (ref == 0 || ref >= p->decls.count) return false;
+        const Decl& d = p->decls.data[ref];
+        if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || d.scope == 0 || d.tok >= open) return false;
+        const ScopeKind home = p->scopes.data[d.scope].kind;
+        if (home != ScopeKind::Function && home != ScopeKind::Block) return false;
+        if (has_specifier(s, ref, Kw::static_) || has_specifier(s, ref, Kw::extern_) || has_specifier(s, ref, Kw::thread_local_) || has_specifier(s, ref, Kw::constexpr_)) return false;
+        const QualType type = decl_type(s, ref, 0);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        const TypeKind kind = canonical_type(s, type).kind;
+        // (A constant of a number's type is read without being captured.)
+        if ((canonical(s, type) & kQualConst) && (kind == TypeKind::Builtin || kind == TypeKind::Enum)) return false;
+        return kind != TypeKind::LValueRef && kind != TypeKind::RValueRef;
+    };
+    const bool by_reference = open + 2 < count && tok_is(s, open + 1, Tok::Amp) && (tok_is(s, open + 2, Tok::RSquare) || tok_is(s, open + 2, Tok::Comma));
+    u32 tok = open + 1;
+    for (u32 depth = 0; tok < count && !(depth == 0 && tok_is(s, tok, Tok::RSquare)); ++tok) {
+        if (tok_is(s, tok, Tok::LSquare) || tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::LBrace)) ++depth;
+        else if (tok_is(s, tok, Tok::RSquare) || tok_is(s, tok, Tok::RParen) || tok_is(s, tok, Tok::RBrace)) --depth;
+        else if (depth == 0 && tok_is(s, tok - 1, Tok::Amp) && !tok_is(s, tok + 1, Tok::Equal) && left_behind(tok)) return tok;
+    }
+    if (!by_reference) return 0;
+    const u32 listed_end = tok;
+    while (tok < count && !tok_is(s, tok, Tok::LBrace)) ++tok;
+    const u32 body = tok;
+    const u32 end = skip_group(s, body, count);
+    // (What is copied in the list, "[&, x]", or may be another thing of the name, declared in the body, is not told apart by its token.)
+    const auto may_be_another = [&](u32 name) {
+        for (u32 at = open + 1; at < listed_end; ++at) {
+            if (tok_at(s, at).kind == Tok::Identifier && tok_at(s, at).ident == name) return true;
+        }
+        for (u32 at = body; at < end; ++at) {
+            const u32 ref = tok_at(s, at).kind == Tok::Identifier && tok_at(s, at).ident == name && at < p->tok_ref.count ? p->tok_ref.data[at] : 0;
+            if (ref != 0 && ref < p->decls.count && p->decls.data[ref].tok > open) return true;
+        }
+        for (u32 at = 1; at < p->decls.count; ++at) {
+            if (p->decls.data[at].name == name && p->decls.data[at].tok > open && p->decls.data[at].tok < end) return true;
+        }
+        return false;
+    };
+    for (; tok < end; ++tok) {
+        const Kw word = kw_at(s, tok);
+        if ((word == Kw::sizeof_ || word == Kw::decltype_ || word == Kw::noexcept_ || word == Kw::alignof_ || word == Kw::typeid_) && tok_is(s, tok + 1, Tok::LParen)) {
+            tok = skip_group(s, tok + 1, end) - 1;  // (not used there)
+        } else if (!tok_is(s, tok - 1, Tok::Period) && !tok_is(s, tok - 1, Tok::Arrow) && !tok_is(s, tok - 1, Tok::ColonColon) && left_behind(tok) && !may_be_another(tok_at(s, tok).ident)) {
+            return kw_at(s, tok - 1) == Kw::sizeof_ ? 0 : tok;
+        }
+    }
+    return 0;
+}
+
 void check_returned_address(BugWalk* w, u32 value) {
     Sema* s = w->s;
     const Parser* p = s->p;
     check_closure_captures(w, value, w->result, 0);
+    // (A closure returned as itself, by "auto".)
+    if ((s->options.warnings & kWarnReturnStackAddress) && w->deduces && w->lambda == 0 && !w->unreached && value != 0) {
+        const u32 closure = unparenthesized(p, value);
+        if (closure != 0 && p->nodes.data[closure].kind == NodeKind::Lambda && tok_is(s, p->nodes.data[closure].tok, Tok::LSquare)) {
+            if (returned_capture(w, p->nodes.data[closure].tok) != 0) sema_report(s, p->nodes.data[closure].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
+        }
+    }
     if ((s->options.warnings_more & kMoreNonnull) && !w->unreached && w->lambda == 0 && w->function != 0 && value != 0 && w->result != 0 && w->t->body_inst == 0 && canonical_type(s, w->result).kind == TypeKind::Pointer &&
         is_null_constant(w, value) && (nonnull_of(s, w->function) & kNonnullResult))
         sema_report(s, p->nodes.data[value].tok, DiagSeverity::Warning, DiagCode::NullReturned);
@@ -1113,12 +1178,69 @@ bool parameter_value(BugWalk* w, u32 node, u64* out) {
 }
 
 // "/", "%", "<<", ">>" and "+", with the assignments they make.
+// Whether `node` is written with number literals and operators alone, "4608 * 1024 * 1024".
+static bool of_literals(const Parser* p, u32 node, u32 depth) {
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Number || n.kind == NodeKind::Char) return true;
+    if (n.kind == NodeKind::Paren || n.kind == NodeKind::Unary) return of_literals(p, n.first, depth + 1);
+    return n.kind == NodeKind::Binary && of_literals(p, n.first, depth + 1) && of_literals(p, n.last, depth + 1);
+}
+
+// The value of `v`, the bits of a value of the integer type `b`, which is no unsigned one of 64 bits.
+static i64 as_read(const Value& v, Builtin b) {
+    const u64 bytes = builtin_size(b);
+    if (bytes >= 8) return static_cast<i64>(v.bits);
+    const u64 bits = v.bits & ((u64{1} << (bytes * 8)) - 1);
+    const u64 sign = u64{1} << (bytes * 8 - 1);
+    return static_cast<i64>(bits) - (builtin_is_signed(b) && (bits & sign) != 0 ? static_cast<i64>(sign * 2) : 0);
+}
+
+// Whether "x op y", a "+", "-" or "*", is no value of 64 bits with a sign; `out` is the value where it is one.
+static bool leaves_64_bits(i64 x, i64 y, Tok op, i64* out) {
+    const u64 a = static_cast<u64>(x);
+    const u64 b = static_cast<u64>(y);
+    const u64 r = op == Tok::Plus ? a + b : op == Tok::Minus ? a - b : a * b;
+    *out = static_cast<i64>(r);
+    if (op == Tok::Plus) return ((a ^ r) & (b ^ r)) >> 63 != 0;
+    if (op == Tok::Minus) return ((a ^ b) & (a ^ r)) >> 63 != 0;
+    const u64 left = x < 0 ? 0 - a : a;
+    const u64 right = y < 0 ? 0 - b : b;
+    const u64 most = (x < 0) != (y < 0) ? u64{1} << 63 : (u64{1} << 63) - 1;
+    return left != 0 && right > most / left;
+}
+
+// "1024 * 1024 * 4096": a constant "+", "-" or "*" whose result its signed type does not hold. (Said at the operation that
+// overflows; what is made of its result is no constant, and is not said again.)
+static void check_constant_overflow(BugWalk* w, const Node& n, Tok op) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (w->unreached) return;  // ("0 ? 65536 * 65536 : 1")
+    const u32 node = static_cast<u32>(&n - p->nodes.data);
+    if (!of_literals(p, n.first, 0) || !of_literals(p, n.last, 0)) return;
+    const Type type = value_type(w, node);
+    if (type.kind != TypeKind::Builtin || (type.builtin != Builtin::Int && type.builtin != Builtin::Long && type.builtin != Builtin::LongLong)) return;
+    Value a = {};
+    Value b = {};
+    Why why = Why::None;
+    if (!eval_number_node(s, n.first, w->t->env, &a, &why) || !eval_number_node(s, n.last, w->t->env, &b, &why)) return;
+    // (Each operand as its own type reads its bits: an "int"'s are its low 32.)
+    const Type left = value_type(w, n.first);
+    const Type right = value_type(w, n.last);
+    if (left.kind != TypeKind::Builtin || right.kind != TypeKind::Builtin) return;
+    i64 r = 0;
+    const bool lost = leaves_64_bits(as_read(a, left.builtin), as_read(b, right.builtin), op, &r);
+    const i64 limit = i64{1} << 31;
+    if (lost || (type.builtin != Builtin::LongLong && (r >= limit || r < -limit))) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ConstantOverflow);
+}
+
 void check_arithmetic(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const Tok op = static_cast<Tok>(n.op);
     if (!written_here(p, n.tok)) return;
     const u32 right = n.last;
+    if ((op == Tok::Star || op == Tok::Plus || op == Tok::Minus) && n.kind == NodeKind::Binary && (s->options.warnings_more & kMoreIntegerOverflow)) check_constant_overflow(w, n, op);
     if (op == Tok::Slash || op == Tok::Percent || op == Tok::SlashEqual || op == Tok::PercentEqual) {
         u64 divisor = 1;
         if (w->unreached || !(s->options.warnings & kWarnDivisionByZero)) return;
@@ -1623,18 +1745,28 @@ void check_bitfield_member(BugWalk* w, u32 field, u32 init) {
     check_bitfield_value(w, width.bits, decl_type(s, field, 0), init, s->p->nodes.data[init].tok);
 }
 
+// What one side of "x = x" names: the variable or member of "x", or the member of "this->x"; 0 for anything else.
+static u32 assigned_side(BugWalk* w, u32 node) {
+    const Parser* p = w->s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name) return written_here(p, n.tok) ? n.ref : 0;
+    if (n.kind != NodeKind::Member || n.first == 0 || p->nodes.data[n.first].kind != NodeKind::This || !written_here(p, n.tok)) return 0;
+    u32 field = 0;
+    u32 inst = 0;
+    return body_member(w->t, node, &field, &inst) && p->decls.data[field].kind == DeclKind::Field ? field : 0;
+}
+
 // "x = x" of a variable of a number's, enumeration's or pointer's type.
 void check_self_assignment(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
     if (!(s->options.warnings & (kWarnSelfAssign | kWarnSelfAssignField)) || !tok_is(s, n.tok, Tok::Equal) || !written_here(p, n.tok)) return;
-    const Node& left = p->nodes.data[n.first];
-    const Node& right = p->nodes.data[n.last];
     // (Nothing is said of a side a macro writes.)
-    if (left.kind != NodeKind::Name || right.kind != NodeKind::Name || left.ref == 0 || left.ref != right.ref || !written_here(p, left.tok) || !written_here(p, right.tok)) return;
-    const DeclKind kind = p->decls.data[left.ref].kind;
+    const u32 named = assigned_side(w, n.first);
+    if (named == 0 || named != assigned_side(w, n.last)) return;
+    const DeclKind kind = p->decls.data[named].kind;
     if (kind != DeclKind::Var && kind != DeclKind::Param && kind != DeclKind::Field) return;
-    const QualType type = decl_type(s, left.ref, 0);
+    const QualType type = decl_type(s, named, 0);
     if (type == 0 || is_unresolved(s, type) || (canonical(s, type) & kQualVolatile)) return;
     const Type declared = canonical_type(s, type);
     if ((declared.kind == TypeKind::LValueRef || declared.kind == TypeKind::RValueRef) && (canonical(s, declared.a) & kQualVolatile)) return;
@@ -2528,7 +2660,7 @@ bool is_bool(Sema* s, QualType type) {
 }
 
 // Whether "unreached" is worth working out: something says nothing of what is not reached.
-bool minds_reach(const Sema* s) { return (s->options.warnings & (kWarnArrayBounds | kWarnDivisionByZero | kWarnShiftCountOverflow)) || (s->options.warnings_more & (kMoreConstantConversion | kMoreExceptions | kMoreNullDereference | kMoreUnsequenced | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreFortifySource | kMoreNonnull | kMoreOutOfRangeCompare)); }
+bool minds_reach(const Sema* s) { return (s->options.warnings & (kWarnArrayBounds | kWarnDivisionByZero | kWarnShiftCountOverflow)) || (s->options.warnings_more & (kMoreConstantConversion | kMoreExceptions | kMoreNullDereference | kMoreUnsequenced | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreFortifySource | kMoreIntegerOverflow | kMoreNonnull | kMoreOutOfRangeCompare)); }
 
 // The bytes of a number of type `type`, with whether it is signed; 0 of what is not one, or is a truth value.
 u32 number_size(Sema* s, QualType type, bool* is_signed) {
@@ -3125,18 +3257,18 @@ void check_handlers(BugWalk* w, const Node& n) {
 void check_self_assignment_of_class(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (!(s->options.warnings & kWarnSelfAssign) || !tok_is(s, n.tok, Tok::Equal) || !written_here(p, n.tok) || n.first == 0 || n.last == 0) return;
-    const Node& left = p->nodes.data[unparenthesized(p, n.first)];
-    const Node& right = p->nodes.data[unparenthesized(p, n.last)];
-    if (left.kind != NodeKind::Name || right.kind != NodeKind::Name || left.ref == 0 || left.ref != right.ref || left.ref >= p->decls.count || !written_here(p, left.tok) || !written_here(p, right.tok)) return;
-    const DeclKind kind = p->decls.data[left.ref].kind;
-    if (kind != DeclKind::Var && kind != DeclKind::Param) return;
-    QualType type = decl_type(s, left.ref, 0);
+    if (!(s->options.warnings & (kWarnSelfAssign | kWarnSelfAssignField)) || !tok_is(s, n.tok, Tok::Equal) || !written_here(p, n.tok) || n.first == 0 || n.last == 0) return;
+    const u32 named = assigned_side(w, unparenthesized(p, n.first));
+    if (named == 0 || named != assigned_side(w, unparenthesized(p, n.last)) || named >= p->decls.count) return;
+    const DeclKind kind = p->decls.data[named].kind;
+    if (kind != DeclKind::Var && kind != DeclKind::Param && kind != DeclKind::Field) return;
+    if (!(s->options.warnings & (kind == DeclKind::Field ? kWarnSelfAssignField : kWarnSelfAssign))) return;
+    QualType type = decl_type(s, named, 0);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type held = canonical_type(s, type);
     if (held.kind == TypeKind::LValueRef || held.kind == TypeKind::RValueRef) type = held.a;
     if (is_unresolved(s, type) || (canonical(s, type) & kQualVolatile) || canonical_type(s, type).kind != TypeKind::Record) return;
-    sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SelfAssignOverloaded);
+    sema_report(s, n.tok, DiagSeverity::Warning, kind == DeclKind::Field ? DiagCode::SelfAssignField : DiagCode::SelfAssignOverloaded);
 }
 
 // A constructor's parameter that has a member's name, assigned or stepped in the body.
@@ -4567,6 +4699,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
         case NodeKind::Binary:
             check_constant_beside_float(w, node);
             if (static_cast<Tok>(n.op) != Tok::Plus) check_arithmetic(w, n);
+            else if ((w->s->options.warnings_more & kMoreIntegerOverflow) && written_here(p, n.tok)) check_constant_overflow(w, n, Tok::Plus);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;
         case NodeKind::Assign:
             check_arithmetic(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last);
@@ -4648,7 +4781,7 @@ void check_initializer_moves(Sema* s, u32 decl) {
         return;
     }
     const ScopeKind home = p->scopes.data[d.scope].kind;
-    const bool arithmetic = (s->options.warnings & (kWarnDivisionByZero | kWarnShiftCountOverflow)) != 0;
+    const bool arithmetic = (s->options.warnings & (kWarnDivisionByZero | kWarnShiftCountOverflow)) != 0 || (s->options.warnings_more & kMoreIntegerOverflow) != 0;
     Typer t = {};
     BugWalk w = {};
     w.s = s;

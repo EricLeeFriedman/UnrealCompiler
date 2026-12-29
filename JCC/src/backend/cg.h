@@ -598,7 +598,7 @@ void zero_mem(FnCg* c, const Mem& to, u32 size);
 // A variable's register is about to change: who still needs what it holds gets a copy.
 void break_aliases(FnCg* c, u32 var);
 void gen_load(FnCg* c, u32 i, const Inst& inst);
-void gen_store(FnCg* c, u32 i, const Inst& inst);
+void gen_store(FnCg* c, const Inst& inst);
 // Whether the operand is a load that waits for this use, and then the memory it reads. `consume` is as for any value.
 bool is_memory(FnCg* c, Operand o);
 bool is_deferred(FnCg* c, Operand o, u8 op);  // whether `o` is an instruction of this kind that its use makes

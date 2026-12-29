@@ -1,0 +1,380 @@
+// "Has the class a member of exactly this type?", asked of 15 classes in the ways such questions are written: each class answers with
+// one bit, from A, the lowest, to O.
+struct A { void m(int) const; int x; static int s(int); };
+struct B { void m(int); void m(char); long x; static int s(int); static int s(long); };
+struct C { static void m(int); static int x; void s(int); };
+struct D { int m; const int x = 1; int (*s)(int); };
+struct E : A {};
+struct F : B { using B::m; void m(int) const; };
+struct G {
+private:
+    void m(int) const; int x; static int s(int);
+};
+struct H { template <class U> void m(U) const; template <class U> static U s(U); int x(); };
+struct I {};
+struct J { virtual void m(int) const; int x : 3; static long s(int); };
+struct K { void m(int) const noexcept; int& x; static int s(int) noexcept; };
+struct L { void m(int) const&; volatile int x; static int s(int, int = 0); };
+struct M : A, I {};
+struct N : A, C {};
+struct O { void m(int) const; void m(int); int x[2]; static int s(...); };
+
+// &T::m of type "void (T::*)(int) const" (a cast)
+template <class T, class = void> struct Has1 { static const bool v = false; };
+template <class T> struct Has1<T, decltype(void(static_cast<void (T::*)(int) const>(&T::m)))> { static const bool v = true; };
+// &T::x of type "int T::*" (a cast)
+template <class T, class = void> struct Has2 { static const bool v = false; };
+template <class T> struct Has2<T, decltype(void(static_cast<int T::*>(&T::x)))> { static const bool v = true; };
+// &T::s of type "int (*)(int)" (a cast)
+template <class T, class = void> struct Has3 { static const bool v = false; };
+template <class T> struct Has3<T, decltype(void(static_cast<int (*)(int)>(&T::s)))> { static const bool v = true; };
+// T::s of type "int (*)(int)" (a cast)
+template <class T, class = void> struct Has4 { static const bool v = false; };
+template <class T> struct Has4<T, decltype(void(static_cast<int (*)(int)>(T::s)))> { static const bool v = true; };
+// &T::m of type "void (T::*)(int)" (a cast)
+template <class T, class = void> struct Has5 { static const bool v = false; };
+template <class T> struct Has5<T, decltype(void(static_cast<void (T::*)(int)>(&T::m)))> { static const bool v = true; };
+// &T::x of type "const int T::*" (a cast)
+template <class T, class = void> struct Has6 { static const bool v = false; };
+template <class T> struct Has6<T, decltype(void(static_cast<const int T::*>(&T::x)))> { static const bool v = true; };
+// &T::s of type "int (*)(int) noexcept" (a cast)
+template <class T, class = void> struct Has7 { static const bool v = false; };
+template <class T> struct Has7<T, decltype(void(static_cast<int (*)(int) noexcept>(&T::s)))> { static const bool v = true; };
+// &T::m of type "void (T::*)(int) const noexcept" (a cast)
+template <class T, class = void> struct Has8 { static const bool v = false; };
+template <class T> struct Has8<T, decltype(void(static_cast<void (T::*)(int) const noexcept>(&T::m)))> { static const bool v = true; };
+// &T::x of type "int *" (a cast)
+template <class T, class = void> struct Has9 { static const bool v = false; };
+template <class T> struct Has9<T, decltype(void(static_cast<int *>(&T::x)))> { static const bool v = true; };
+// &T::m of type "void (*)(int)" (a cast)
+template <class T, class = void> struct Has10 { static const bool v = false; };
+template <class T> struct Has10<T, decltype(void(static_cast<void (*)(int)>(&T::m)))> { static const bool v = true; };
+// &T::x of type "long T::*" (a cast)
+template <class T, class = void> struct Has11 { static const bool v = false; };
+template <class T> struct Has11<T, decltype(void(static_cast<long T::*>(&T::x)))> { static const bool v = true; };
+// &T::m of type "void (T::*)(char)" (a cast)
+template <class T, class = void> struct Has12 { static const bool v = false; };
+template <class T> struct Has12<T, decltype(void(static_cast<void (T::*)(char)>(&T::m)))> { static const bool v = true; };
+// &T::s of type "int (*)(long)" (a cast)
+template <class T, class = void> struct Has13 { static const bool v = false; };
+template <class T> struct Has13<T, decltype(void(static_cast<int (*)(long)>(&T::s)))> { static const bool v = true; };
+// &T::m of type "void (A::*)(int) const" (a cast)
+template <class T, class = void> struct Has14 { static const bool v = false; };
+template <class T> struct Has14<T, decltype(void(static_cast<void (A::*)(int) const>(&T::m)))> { static const bool v = true; };
+// &T::x of type "int A::*" (a cast)
+template <class T, class = void> struct Has15 { static const bool v = false; };
+template <class T> struct Has15<T, decltype(void(static_cast<int A::*>(&T::x)))> { static const bool v = true; };
+// T::x of type "int &" (a cast)
+template <class T, class = void> struct Has16 { static const bool v = false; };
+template <class T> struct Has16<T, decltype(void(static_cast<int &>(T::x)))> { static const bool v = true; };
+// &T::m of type "void (T::*)(int) const" (a template argument)
+template <class T, void (T::*N)(int) const> struct Has17Holds {};
+template <class T> char Has17_test(Has17Holds<T, &T::m>*);
+template <class T> long Has17_test(...);
+template <class T> struct Has17 { static const bool v = sizeof(Has17_test<T>(0)) == 1; };
+// &T::x of type "int T::*" (a template argument)
+template <class T, int T::* N> struct Has18Holds {};
+template <class T> char Has18_test(Has18Holds<T, &T::x>*);
+template <class T> long Has18_test(...);
+template <class T> struct Has18 { static const bool v = sizeof(Has18_test<T>(0)) == 1; };
+// &T::s of type "int (*)(int)" (a template argument)
+template <class T, int (*N)(int)> struct Has19Holds {};
+template <class T> char Has19_test(Has19Holds<T, &T::s>*);
+template <class T> long Has19_test(...);
+template <class T> struct Has19 { static const bool v = sizeof(Has19_test<T>(0)) == 1; };
+// T::s of type "int (*)(int)" (a template argument)
+template <class T, int (*N)(int)> struct Has20Holds {};
+template <class T> char Has20_test(Has20Holds<T, T::s>*);
+template <class T> long Has20_test(...);
+template <class T> struct Has20 { static const bool v = sizeof(Has20_test<T>(0)) == 1; };
+// &T::m of type "void (T::*)(int)" (a template argument)
+template <class T, void (T::*N)(int)> struct Has21Holds {};
+template <class T> char Has21_test(Has21Holds<T, &T::m>*);
+template <class T> long Has21_test(...);
+template <class T> struct Has21 { static const bool v = sizeof(Has21_test<T>(0)) == 1; };
+// &T::x of type "const int T::*" (a template argument)
+template <class T, const int T::* N> struct Has22Holds {};
+template <class T> char Has22_test(Has22Holds<T, &T::x>*);
+template <class T> long Has22_test(...);
+template <class T> struct Has22 { static const bool v = sizeof(Has22_test<T>(0)) == 1; };
+// &T::s of type "int (*)(int) noexcept" (a template argument)
+template <class T, int (*N)(int) noexcept> struct Has23Holds {};
+template <class T> char Has23_test(Has23Holds<T, &T::s>*);
+template <class T> long Has23_test(...);
+template <class T> struct Has23 { static const bool v = sizeof(Has23_test<T>(0)) == 1; };
+// &T::m of type "void (T::*)(int) const noexcept" (a template argument)
+template <class T, void (T::*N)(int) const noexcept> struct Has24Holds {};
+template <class T> char Has24_test(Has24Holds<T, &T::m>*);
+template <class T> long Has24_test(...);
+template <class T> struct Has24 { static const bool v = sizeof(Has24_test<T>(0)) == 1; };
+// &T::x of type "int *" (a template argument)
+template <class T, int * N> struct Has25Holds {};
+template <class T> char Has25_test(Has25Holds<T, &T::x>*);
+template <class T> long Has25_test(...);
+template <class T> struct Has25 { static const bool v = sizeof(Has25_test<T>(0)) == 1; };
+// &T::m of type "void (*)(int)" (a template argument)
+template <class T, void (*N)(int)> struct Has26Holds {};
+template <class T> char Has26_test(Has26Holds<T, &T::m>*);
+template <class T> long Has26_test(...);
+template <class T> struct Has26 { static const bool v = sizeof(Has26_test<T>(0)) == 1; };
+// &T::x of type "long T::*" (a template argument)
+template <class T, long T::* N> struct Has27Holds {};
+template <class T> char Has27_test(Has27Holds<T, &T::x>*);
+template <class T> long Has27_test(...);
+template <class T> struct Has27 { static const bool v = sizeof(Has27_test<T>(0)) == 1; };
+// &T::m of type "void (T::*)(char)" (a template argument)
+template <class T, void (T::*N)(char)> struct Has28Holds {};
+template <class T> char Has28_test(Has28Holds<T, &T::m>*);
+template <class T> long Has28_test(...);
+template <class T> struct Has28 { static const bool v = sizeof(Has28_test<T>(0)) == 1; };
+// &T::s of type "int (*)(long)" (a template argument)
+template <class T, int (*N)(long)> struct Has29Holds {};
+template <class T> char Has29_test(Has29Holds<T, &T::s>*);
+template <class T> long Has29_test(...);
+template <class T> struct Has29 { static const bool v = sizeof(Has29_test<T>(0)) == 1; };
+// &T::m of type "void (A::*)(int) const" (a template argument)
+template <class T, void (A::*N)(int) const> struct Has30Holds {};
+template <class T> char Has30_test(Has30Holds<T, &T::m>*);
+template <class T> long Has30_test(...);
+template <class T> struct Has30 { static const bool v = sizeof(Has30_test<T>(0)) == 1; };
+// &T::x of type "int A::*" (a template argument)
+template <class T, int A::* N> struct Has31Holds {};
+template <class T> char Has31_test(Has31Holds<T, &T::x>*);
+template <class T> long Has31_test(...);
+template <class T> struct Has31 { static const bool v = sizeof(Has31_test<T>(0)) == 1; };
+// T::x of type "int &" (a template argument)
+template <class T, int & N> struct Has32Holds {};
+template <class T> char Has32_test(Has32Holds<T, T::x>*);
+template <class T> long Has32_test(...);
+template <class T> struct Has32 { static const bool v = sizeof(Has32_test<T>(0)) == 1; };
+// &T::m of type "void (T::*)(int) const" (an argument)
+template <class T> void Has33_take(void (T::*p)(int) const);
+template <class T, class = void> struct Has33 { static const bool v = false; };
+template <class T> struct Has33<T, decltype(Has33_take<T>(&T::m))> { static const bool v = true; };
+// &T::x of type "int T::*" (an argument)
+template <class T> void Has34_take(int T::* p);
+template <class T, class = void> struct Has34 { static const bool v = false; };
+template <class T> struct Has34<T, decltype(Has34_take<T>(&T::x))> { static const bool v = true; };
+// &T::s of type "int (*)(int)" (an argument)
+template <class T> void Has35_take(int (*p)(int));
+template <class T, class = void> struct Has35 { static const bool v = false; };
+template <class T> struct Has35<T, decltype(Has35_take<T>(&T::s))> { static const bool v = true; };
+// T::s of type "int (*)(int)" (an argument)
+template <class T> void Has36_take(int (*p)(int));
+template <class T, class = void> struct Has36 { static const bool v = false; };
+template <class T> struct Has36<T, decltype(Has36_take<T>(T::s))> { static const bool v = true; };
+// &T::m of type "void (T::*)(int)" (an argument)
+template <class T> void Has37_take(void (T::*p)(int));
+template <class T, class = void> struct Has37 { static const bool v = false; };
+template <class T> struct Has37<T, decltype(Has37_take<T>(&T::m))> { static const bool v = true; };
+// &T::x of type "const int T::*" (an argument)
+template <class T> void Has38_take(const int T::* p);
+template <class T, class = void> struct Has38 { static const bool v = false; };
+template <class T> struct Has38<T, decltype(Has38_take<T>(&T::x))> { static const bool v = true; };
+// &T::s of type "int (*)(int) noexcept" (an argument)
+template <class T> void Has39_take(int (*p)(int) noexcept);
+template <class T, class = void> struct Has39 { static const bool v = false; };
+template <class T> struct Has39<T, decltype(Has39_take<T>(&T::s))> { static const bool v = true; };
+// &T::m of type "void (T::*)(int) const noexcept" (an argument)
+template <class T> void Has40_take(void (T::*p)(int) const noexcept);
+template <class T, class = void> struct Has40 { static const bool v = false; };
+template <class T> struct Has40<T, decltype(Has40_take<T>(&T::m))> { static const bool v = true; };
+// &T::x of type "int *" (an argument)
+template <class T> void Has41_take(int * p);
+template <class T, class = void> struct Has41 { static const bool v = false; };
+template <class T> struct Has41<T, decltype(Has41_take<T>(&T::x))> { static const bool v = true; };
+// &T::m of type "void (*)(int)" (an argument)
+template <class T> void Has42_take(void (*p)(int));
+template <class T, class = void> struct Has42 { static const bool v = false; };
+template <class T> struct Has42<T, decltype(Has42_take<T>(&T::m))> { static const bool v = true; };
+// &T::x of type "long T::*" (an argument)
+template <class T> void Has43_take(long T::* p);
+template <class T, class = void> struct Has43 { static const bool v = false; };
+template <class T> struct Has43<T, decltype(Has43_take<T>(&T::x))> { static const bool v = true; };
+// &T::m of type "void (T::*)(char)" (an argument)
+template <class T> void Has44_take(void (T::*p)(char));
+template <class T, class = void> struct Has44 { static const bool v = false; };
+template <class T> struct Has44<T, decltype(Has44_take<T>(&T::m))> { static const bool v = true; };
+// &T::s of type "int (*)(long)" (an argument)
+template <class T> void Has45_take(int (*p)(long));
+template <class T, class = void> struct Has45 { static const bool v = false; };
+template <class T> struct Has45<T, decltype(Has45_take<T>(&T::s))> { static const bool v = true; };
+// &T::m of type "void (A::*)(int) const" (an argument)
+template <class T> void Has46_take(void (A::*p)(int) const);
+template <class T, class = void> struct Has46 { static const bool v = false; };
+template <class T> struct Has46<T, decltype(Has46_take<T>(&T::m))> { static const bool v = true; };
+// &T::x of type "int A::*" (an argument)
+template <class T> void Has47_take(int A::* p);
+template <class T, class = void> struct Has47 { static const bool v = false; };
+template <class T> struct Has47<T, decltype(Has47_take<T>(&T::x))> { static const bool v = true; };
+// T::x of type "int &" (an argument)
+template <class T> void Has48_take(int & p);
+template <class T, class = void> struct Has48 { static const bool v = false; };
+template <class T> struct Has48<T, decltype(Has48_take<T>(T::x))> { static const bool v = true; };
+// &T::m of type "void (T::*)(int) const" (an initializer)
+template <class T> using Has49To = void (T::*)(int) const;
+template <class T> struct Has49 { static const bool v = requires { Has49To<T>{&T::m}; }; };
+// &T::x of type "int T::*" (an initializer)
+template <class T> using Has50To = int T::*;
+template <class T> struct Has50 { static const bool v = requires { Has50To<T>{&T::x}; }; };
+// &T::s of type "int (*)(int)" (an initializer)
+template <class T> using Has51To = int (*)(int);
+template <class T> struct Has51 { static const bool v = requires { Has51To<T>{&T::s}; }; };
+// T::s of type "int (*)(int)" (an initializer)
+template <class T> using Has52To = int (*)(int);
+template <class T> struct Has52 { static const bool v = requires { Has52To<T>{T::s}; }; };
+// &T::m of type "void (T::*)(int)" (an initializer)
+template <class T> using Has53To = void (T::*)(int);
+template <class T> struct Has53 { static const bool v = requires { Has53To<T>{&T::m}; }; };
+// &T::x of type "const int T::*" (an initializer)
+template <class T> using Has54To = const int T::*;
+template <class T> struct Has54 { static const bool v = requires { Has54To<T>{&T::x}; }; };
+// &T::s of type "int (*)(int) noexcept" (an initializer)
+template <class T> using Has55To = int (*)(int) noexcept;
+template <class T> struct Has55 { static const bool v = requires { Has55To<T>{&T::s}; }; };
+// &T::m of type "void (T::*)(int) const noexcept" (an initializer)
+template <class T> using Has56To = void (T::*)(int) const noexcept;
+template <class T> struct Has56 { static const bool v = requires { Has56To<T>{&T::m}; }; };
+// &T::x of type "int *" (an initializer)
+template <class T> using Has57To = int *;
+template <class T> struct Has57 { static const bool v = requires { Has57To<T>{&T::x}; }; };
+// &T::m of type "void (*)(int)" (an initializer)
+template <class T> using Has58To = void (*)(int);
+template <class T> struct Has58 { static const bool v = requires { Has58To<T>{&T::m}; }; };
+// &T::x of type "long T::*" (an initializer)
+template <class T> using Has59To = long T::*;
+template <class T> struct Has59 { static const bool v = requires { Has59To<T>{&T::x}; }; };
+// &T::m of type "void (T::*)(char)" (an initializer)
+template <class T> using Has60To = void (T::*)(char);
+template <class T> struct Has60 { static const bool v = requires { Has60To<T>{&T::m}; }; };
+// &T::s of type "int (*)(long)" (an initializer)
+template <class T> using Has61To = int (*)(long);
+template <class T> struct Has61 { static const bool v = requires { Has61To<T>{&T::s}; }; };
+// &T::m of type "void (A::*)(int) const" (an initializer)
+template <class T> using Has62To = void (A::*)(int) const;
+template <class T> struct Has62 { static const bool v = requires { Has62To<T>{&T::m}; }; };
+// &T::x of type "int A::*" (an initializer)
+template <class T> using Has63To = int A::*;
+template <class T> struct Has63 { static const bool v = requires { Has63To<T>{&T::x}; }; };
+// T::x of type "int &" (an initializer)
+template <class T> using Has64To = int &;
+template <class T> struct Has64 { static const bool v = requires { Has64To<T>{T::x}; }; };
+// &T::m of type "void (T::*)(int) const" (an assignment)
+template <class T> struct Has65 { static const bool v = requires(void (T::*p)(int) const) { p = &T::m; }; };
+// &T::x of type "int T::*" (an assignment)
+template <class T> struct Has66 { static const bool v = requires(int T::* p) { p = &T::x; }; };
+// &T::s of type "int (*)(int)" (an assignment)
+template <class T> struct Has67 { static const bool v = requires(int (*p)(int)) { p = &T::s; }; };
+// T::s of type "int (*)(int)" (an assignment)
+template <class T> struct Has68 { static const bool v = requires(int (*p)(int)) { p = T::s; }; };
+// &T::m of type "void (T::*)(int)" (an assignment)
+template <class T> struct Has69 { static const bool v = requires(void (T::*p)(int)) { p = &T::m; }; };
+// &T::x of type "const int T::*" (an assignment)
+template <class T> struct Has70 { static const bool v = requires(const int T::* p) { p = &T::x; }; };
+// &T::s of type "int (*)(int) noexcept" (an assignment)
+template <class T> struct Has71 { static const bool v = requires(int (*p)(int) noexcept) { p = &T::s; }; };
+// &T::m of type "void (T::*)(int) const noexcept" (an assignment)
+template <class T> struct Has72 { static const bool v = requires(void (T::*p)(int) const noexcept) { p = &T::m; }; };
+// &T::x of type "int *" (an assignment)
+template <class T> struct Has73 { static const bool v = requires(int * p) { p = &T::x; }; };
+// &T::m of type "void (*)(int)" (an assignment)
+template <class T> struct Has74 { static const bool v = requires(void (*p)(int)) { p = &T::m; }; };
+// &T::x of type "long T::*" (an assignment)
+template <class T> struct Has75 { static const bool v = requires(long T::* p) { p = &T::x; }; };
+// &T::m of type "void (T::*)(char)" (an assignment)
+template <class T> struct Has76 { static const bool v = requires(void (T::*p)(char)) { p = &T::m; }; };
+// &T::s of type "int (*)(long)" (an assignment)
+template <class T> struct Has77 { static const bool v = requires(int (*p)(long)) { p = &T::s; }; };
+// &T::m of type "void (A::*)(int) const" (an assignment)
+template <class T> struct Has78 { static const bool v = requires(void (A::*p)(int) const) { p = &T::m; }; };
+// &T::x of type "int A::*" (an assignment)
+template <class T> struct Has79 { static const bool v = requires(int A::* p) { p = &T::x; }; };
+
+template <class Asked, int Bit>
+constexpr int bit = Asked::v ? 1 << Bit : 0;
+#define UC_MASK(Has) \
+    (bit<Has<A>, 0> | bit<Has<B>, 1> | bit<Has<C>, 2> | bit<Has<D>, 3> | bit<Has<E>, 4> | bit<Has<F>, 5> | bit<Has<G>, 6> | bit<Has<H>, 7> | \
+     bit<Has<I>, 8> | bit<Has<J>, 9> | bit<Has<K>, 10> | bit<Has<L>, 11> | bit<Has<M>, 12> | bit<Has<N>, 13> | bit<Has<O>, 14>)
+int run() {
+    unsigned r = 0;
+    r = r * 31 + UC_MASK(Has1);
+    r = r * 31 + UC_MASK(Has2);
+    r = r * 31 + UC_MASK(Has3);
+    r = r * 31 + UC_MASK(Has4);
+    r = r * 31 + UC_MASK(Has5);
+    r = r * 31 + UC_MASK(Has6);
+    r = r * 31 + UC_MASK(Has7);
+    r = r * 31 + UC_MASK(Has8);
+    r = r * 31 + UC_MASK(Has9);
+    r = r * 31 + UC_MASK(Has10);
+    r = r * 31 + UC_MASK(Has11);
+    r = r * 31 + UC_MASK(Has12);
+    r = r * 31 + UC_MASK(Has13);
+    r = r * 31 + UC_MASK(Has14);
+    r = r * 31 + UC_MASK(Has15);
+    r = r * 31 + UC_MASK(Has16);
+    r = r * 31 + UC_MASK(Has17);
+    r = r * 31 + UC_MASK(Has18);
+    r = r * 31 + UC_MASK(Has19);
+    r = r * 31 + UC_MASK(Has20);
+    r = r * 31 + UC_MASK(Has21);
+    r = r * 31 + UC_MASK(Has22);
+    r = r * 31 + UC_MASK(Has23);
+    r = r * 31 + UC_MASK(Has24);
+    r = r * 31 + UC_MASK(Has25);
+    r = r * 31 + UC_MASK(Has26);
+    r = r * 31 + UC_MASK(Has27);
+    r = r * 31 + UC_MASK(Has28);
+    r = r * 31 + UC_MASK(Has29);
+    r = r * 31 + UC_MASK(Has30);
+    r = r * 31 + UC_MASK(Has31);
+    r = r * 31 + UC_MASK(Has32);
+    r = r * 31 + UC_MASK(Has33);
+    r = r * 31 + UC_MASK(Has34);
+    r = r * 31 + UC_MASK(Has35);
+    r = r * 31 + UC_MASK(Has36);
+    r = r * 31 + UC_MASK(Has37);
+    r = r * 31 + UC_MASK(Has38);
+    r = r * 31 + UC_MASK(Has39);
+    r = r * 31 + UC_MASK(Has40);
+    r = r * 31 + UC_MASK(Has41);
+    r = r * 31 + UC_MASK(Has42);
+    r = r * 31 + UC_MASK(Has43);
+    r = r * 31 + UC_MASK(Has44);
+    r = r * 31 + UC_MASK(Has45);
+    r = r * 31 + UC_MASK(Has46);
+    r = r * 31 + UC_MASK(Has47);
+    r = r * 31 + UC_MASK(Has48);
+    r = r * 31 + UC_MASK(Has49);
+    r = r * 31 + UC_MASK(Has50);
+    r = r * 31 + UC_MASK(Has51);
+    r = r * 31 + UC_MASK(Has52);
+    r = r * 31 + UC_MASK(Has53);
+    r = r * 31 + UC_MASK(Has54);
+    r = r * 31 + UC_MASK(Has55);
+    r = r * 31 + UC_MASK(Has56);
+    r = r * 31 + UC_MASK(Has57);
+    r = r * 31 + UC_MASK(Has58);
+    r = r * 31 + UC_MASK(Has59);
+    r = r * 31 + UC_MASK(Has60);
+    r = r * 31 + UC_MASK(Has61);
+    r = r * 31 + UC_MASK(Has62);
+    r = r * 31 + UC_MASK(Has63);
+    r = r * 31 + UC_MASK(Has64);
+    r = r * 31 + UC_MASK(Has65);
+    r = r * 31 + UC_MASK(Has66);
+    r = r * 31 + UC_MASK(Has67);
+    r = r * 31 + UC_MASK(Has68);
+    r = r * 31 + UC_MASK(Has69);
+    r = r * 31 + UC_MASK(Has70);
+    r = r * 31 + UC_MASK(Has71);
+    r = r * 31 + UC_MASK(Has72);
+    r = r * 31 + UC_MASK(Has73);
+    r = r * 31 + UC_MASK(Has74);
+    r = r * 31 + UC_MASK(Has75);
+    r = r * 31 + UC_MASK(Has76);
+    r = r * 31 + UC_MASK(Has77);
+    r = r * 31 + UC_MASK(Has78);
+    r = r * 31 + UC_MASK(Has79);
+    return static_cast<int>(r >> 1);
+}

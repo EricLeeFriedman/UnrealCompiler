@@ -149,6 +149,14 @@ QualType type_without_noexcept(Sema* s, QualType type) {
     return canonical(s, type_function(s, f.a, s->type_lists.data + f.b, f.c, static_cast<u16>(f.flags & ~(kTypeNoexcept | kTypeVectorcall))));
 }
 
+bool function_given_to(Sema* s, QualType given, QualType wanted) {
+    const QualType has = canonical(s, given) & ~kQualMask;
+    wanted = canonical(s, wanted) & ~kQualMask;
+    if (has == wanted) return true;
+    const bool more = (type_of(s, wanted).flags & kTypeNoexcept) != 0 && (type_of(s, has).flags & (kTypeNoexcept | kTypeUnresolvedPart)) == 0;
+    return !more && type_without_noexcept(s, has) == type_without_noexcept(s, wanted);
+}
+
 QualType type_record(Sema* s, u32 class_decl, u32 inst) {
     // (A base that is a lambda's closure has no class: BaseSpec and BasePlace hold the closure's
     // type in place of the instance, which is the base's type.)

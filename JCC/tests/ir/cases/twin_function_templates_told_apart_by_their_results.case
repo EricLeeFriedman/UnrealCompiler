@@ -1,0 +1,90 @@
+// The name of a function template with template arguments, where a second template of the name takes no such arguments, or is told
+// apart by what its result is written as alone.
+template <bool B, typename T = int>
+struct EnableIf {};
+template <typename T>
+struct EnableIf<true, T> {
+    using type = T;
+};
+template <typename T>
+struct Is {
+    static const bool value = false;
+};
+template <>
+struct Is<char> {
+    static const bool value = true;
+};
+
+struct Taker {
+    int n = 0;
+    template <typename F>
+    void operator=(F f) {
+        n = f();
+    }
+};
+template <typename F>
+int call(F f) {
+    return f();
+}
+template <typename F>
+int call_with(F f) {
+    return f(1);
+}
+
+// One without a condition, one that is not for int.
+template <typename>
+int one() {
+    return 1;
+}
+template <typename T>
+typename EnableIf<Is<T>::value>::type one();
+template <typename T>
+typename T::type one();
+
+// Two of opposite conditions, both defined.
+template <typename T>
+typename EnableIf<Is<T>::value>::type of() {
+    return 2;
+}
+template <typename T>
+typename EnableIf<!Is<T>::value>::type of() {
+    return 3;
+}
+template <typename T>
+typename EnableIf<sizeof(T) == 1>::type sized(T) {
+    return 4;
+}
+template <typename T>
+typename EnableIf<sizeof(T) == 4>::type sized(T) {
+    return 5;
+}
+
+// One, declared again and defined after it is used.
+template <typename T>
+static typename EnableIf<!Is<T>::value>::type later(T);
+int before() {
+    int (*p)(int) = later<int>;
+    return p(1) + call_with(later<int>);
+}
+template <typename U>
+typename EnableIf<!Is<U>::value>::type later(U) {
+    return 6;
+}
+
+int run() {
+    Taker t;
+    t = one<int>;
+    int r = t.n;
+    r = r * 10 + call(one<int>);
+    r = r * 10 + call(&one<int>);
+    auto p = one<int>;
+    r = r * 10 + p();
+    r = r * 10 + call(of<int>);
+    r = r * 10 + call(of<char>);
+    int (*q)(int) = sized;
+    int (*c)(char) = &sized<char>;
+    r = r * 10 + q(1);
+    r = r * 10 + c('a');
+    r = r * 10 + call_with(sized<int>);
+    return r % 1000003 * 100 + before();
+}

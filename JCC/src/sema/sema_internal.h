@@ -33,6 +33,8 @@ QualType type_array(Sema* s, QualType element, u64 bound, bool incomplete);
 QualType without_quals(Sema* s, QualType type, u32 remove);
 QualType type_function(Sema* s, QualType ret, const QualType* params, u32 count, u16 flags, u32 d = 0);
 QualType type_without_noexcept(Sema* s, QualType type);  // the canonical function type with its noexcept dropped; any other type canonical
+// Whether the address of a function of type `given` is given to a pointer to one of the canonical type `wanted`: the same, or less its noexcept.
+bool function_given_to(Sema* s, QualType given, QualType wanted);
 QualType type_record(Sema* s, u32 class_decl, u32 inst);
 QualType type_enum(Sema* s, u32 enum_decl, u32 inst);
 QualType type_typedef(Sema* s, u32 typedef_decl, QualType underlying, u32 inst);
@@ -136,6 +138,8 @@ bool same_type_as_written(Sema* s, QualType a, QualType b, u32 depth);
 void templates_begin(Sema* s);
 // The first declaration of the template `decl` declares: what stands for the template.
 u32 template_key(Sema* s, u32 decl);
+// The newest declaration of function template `tmpl`, the one whose instances every use of its name as a value shares.
+u32 newest_declaration(Sema* s, u32 tmpl);
 // The operator a name of kNameOperatorTok stands for, as written after "operator": "+=", "[]"; nullptr
 // for one not followed.
 const char* operator_spelling(Tok tok);
@@ -329,20 +333,25 @@ Found lookup_super(Sema* s, Env env, u32 name, Entity* found, u32 cap, u32* coun
 // not among them.
 constexpr u32 kMostNamespaces = 32;
 u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out);
-// The chains of declarations that make up what a function's name stands for, `decl` what was found and `name_tok` the name's
-// token where it is qualified (else 0): a head for each scope, the ones using-declarations name among them. Walk a head by
-// prev_named, taking the declarations of its scope. How many, 0 where `decl` is no member of a namespace or a class.
+// The chains of declarations that make up what a function's name stands for, `decl` what was found and `place` where the
+// name is (see name_place): a head for each scope, the ones using-declarations name among them. Walk a head by prev_named, taking
+// the declarations of its scope. How many, 0 where `decl` is no member of a namespace or a class. Of a namespace only what is
+// declared before `place`, unless that is 0: a function's name used as a value is no call, and nothing declared after it is meant.
 // As function_chains of the class functions found as `decl` of instance `inst`: what the using-declarations there bring from bases too,
 // each with the instance of its class. 0 where that is not told.
 u32 member_chains(Sema* s, u32 decl, u32 inst, u32* heads, u32* insts);
-u32 named_chains(Sema* s, u32 decl, u32 inst, u32 name_tok, u32* heads, u32* insts);  // the one of the two that `decl` calls for
-u32 function_chains(Sema* s, u32 decl, u32 name_tok, u32* heads);
+u32 named_chains(Sema* s, u32 decl, u32 inst, u32 place, u32* heads, u32* insts);  // the one of the two that `decl` calls for
+// Whether `x`, one of the chain heads[head] of those a class's name stands for (named_chains), is hidden by a function that a class
+// whose using-declaration brings it declares itself, [namespace.udecl]/14: a static one hides one that is not, and the other way about.
+bool chain_hides(Sema* s, const u32* heads, const u32* insts, u32 head, u32 x);
+u32 function_chains(Sema* s, u32 decl, u32 place, u32* heads);
 // The function or function template that `decl` names where it is a using-declaration of a namespace or a block, "using N::f;", perhaps
 // through another. 0 where it is anything else; brings_functions says whether there is one.
 u32 brought_function(const Parser* p, u32 decl);
 bool brings_functions(const Parser* p, u32 decl);
-// The name token of `n` where it is qualified, "A::f", else 0.
-inline u32 qualified_tok(const Node& n) { return n.kind != NodeKind::Member && n.extra != 0 && n.extra != n.tok ? n.tok : 0; }
+// Where the name of `n` is, for function_chains: its token, with kPlaceUnqualified where it is not qualified, "A::f". 0 for a member's, "x.f".
+constexpr u32 kPlaceUnqualified = 1u << 31;
+inline u32 name_place(const Node& n) { return n.kind == NodeKind::Member ? 0 : n.extra != 0 && n.extra != n.tok ? n.tok : n.tok | kPlaceUnqualified; }
 // Whether `decl` is a member of an explicit specialization of a class template, and the declaration `of` is not in that one.
 // The parser looks in every specialization of the template that a class inherits from, "struct D : A<char> { type x; };", so
 // that a name it found there may be another specialization's: it is to be looked up again in the bases as they are.
@@ -638,9 +647,11 @@ int noexcept_in(Sema* s, u32 fn, u32 inst);
 // Whether ending an object of type `type` certainly throws nothing and calls nothing that
 // could: not a class, or a class whose destructor is trivial. False where not told.
 bool ends_trivially(Sema* s, QualType type);
-// The bool that an object of class `type` converts to by its constexpr conversion function, where the
+// The number that any object of class `type` converts to by its constexpr conversion function, where the
 // object is a variable or parameter that is not a constant and the function reads nothing of it
 // ("if constexpr (v)" of a generic lambda's "auto v"; a program that reads it is ill-formed).
+bool any_object_as(Sema* s, QualType type, QualType to, Env env, Value* out);
+// Whether it is not 0.
 bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value);
 int ending_throws(Sema* s, QualType type);
 // Whether an object of type `type` is copied and moved by the plain copy (no constructor that
@@ -1190,7 +1201,7 @@ bool defined_later(Sema* s, QualType type, u32 depth);  // after the static_asse
 // Of two functions' trailing requires-clauses, which subsumes the other, written as a conjunction
 // of parts token for token the same in each: -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither is seen
 // to ("requires random_access_range<B> && is_reference_v<R>" over "requires random_access_range<B>").
-int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn);
+int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn, bool* tied = nullptr);  // (`tied`: whether certainly neither is the stricter)
 // Whether class `type` has a pure virtual function that is not overridden.
 bool class_is_abstract(Sema* s, QualType type);
 bool has_virtual_destructor(Sema* s, u32 decl, u32 inst);  // (false where that is not known)
@@ -1621,6 +1632,7 @@ struct OverloadResult {
     QualType hidden_from;  // the type of that argument
     Entity base_from;  // Chosen, by constructors_for: a class that some argument is converted from to its base `base_to`, which is
     Entity base_to;    // private or protected in it, or in it more than once (decl 0: none)
+    bool base_of_member;    // ... and it is a pointer to a member of `base_to` that is converted, which may also be a virtual base
     QualType list_element;  // Chosen, by resolve_constructor for braces: not 0 if it is the constructor
                             // that takes a std::initializer_list of this type, which the arguments fill
     bool surely_none;  // by resolve_constructor, kind not Chosen: a class that declares constructors, all seen, none
@@ -1991,8 +2003,9 @@ bool class_has_no_conversions(Sema* s, const Type& c);  // certainly no conversi
 bool class_conversion_several_integers(Sema* s, const Expr& object);
 // Whether the class of `object` has certainly no conversion function to the enumeration `to`.
 bool class_gives_no(Sema* s, const Expr& object, QualType to);
-// Whether no implicit conversion function of its class gives `object` as a number or an enumeration, and all of them are known.
-bool class_gives_no_number(Sema* s, const Expr& object);
+// Whether no implicit conversion function of its class gives `object` as what has a type in common with `other`, a number, an enumeration
+// or a pointer, for "c ? a : b", and all of them are known.
+bool class_shares_no_type(Sema* s, const Expr& object, const Type& other);
 // Whether the field `decl` is a "__declspec(property(...))".
 bool field_is_property(Sema* s, u32 decl);
 // Whether "T x = object;" of a class T is ambiguous: a constructor of T and a conversion function of the object's class make it, and
@@ -2025,7 +2038,7 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out)
 // Of the function templates named as function template `found` is (in instance `found_inst`),
 // the one instance whose function is of type `wanted`, the address given to a pointer to it.
 // (With `written`: "&f<short>", the arguments written, which functions that are no templates do not take.)
-bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 name_tok = 0, const TArg* written = nullptr, u32 written_count = 0);
+bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, u32* decl, u32* inst, u32 place = 0, const TArg* written = nullptr, u32 written_count = 0);
 // (`wanted` may be a pointer to that type, which takes no non-static member function, or a pointer to a member, which takes no other.)
 // What it is for a parameter or a variable of type `type`, a pointer or a reference to a function; 0 for any other type.
 QualType function_wanted(Sema* s, QualType type);

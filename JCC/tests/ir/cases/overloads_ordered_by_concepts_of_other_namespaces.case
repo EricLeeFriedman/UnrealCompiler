@@ -1,0 +1,149 @@
+// Which of two function templates is the more constrained, where the concepts are named through a using-directive or a
+// using-declaration, are given an argument that ends in ">>", or leave an argument to its default; and that neither is.
+namespace lib {
+template <class T, class U>
+concept SameHalf = __is_same(T, U);
+template <class T, class U>
+concept Same = SameHalf<T, U> && SameHalf<U, T>;
+template <class T>
+concept Any = sizeof(T) >= 1;
+template <class T>
+concept Wide = Any<T> && sizeof(T) >= 4;
+template <class T>
+struct Box {
+    using type = T;
+};
+template <class T>
+using Id = typename Box<T>::type;
+template <class T, class U = Id<T>>
+concept AnyPair = sizeof(T) >= 1 && sizeof(U) >= 1;
+template <class T>
+concept WidePair = AnyPair<T> && sizeof(T) >= 4;
+}  // namespace lib
+
+namespace by_directive {
+using namespace lib;
+template <class T>
+    requires Any<T>
+int f(T) {
+    return 1;
+}
+template <class T>
+    requires Wide<T>
+int f(T) {
+    return 2;
+}
+template <class T, class U>
+    requires Same<T, U>
+int same(T, U) {
+    return 1;
+}
+template <class T, class U>
+    requires Same<U, T> && (sizeof(T) >= 4)
+int same(T, U) {
+    return 2;
+}
+template <Any T>
+int g(T) {
+    return 1;
+}
+template <Wide T>
+int g(T) {
+    return 2;
+}
+}  // namespace by_directive
+
+namespace by_declaration {
+using lib::Any;
+using lib::Wide;
+template <class T>
+    requires Any<T>
+int f(T) {
+    return 1;
+}
+template <class T>
+    requires Wide<T>
+int f(T) {
+    return 2;
+}
+}  // namespace by_declaration
+
+using namespace lib;
+
+// Arguments that end in ">>".
+template <class T>
+    requires Any<Id<T>>
+int nested(T) {
+    return 1;
+}
+template <class T>
+    requires Wide<Id<T>>
+int nested(T) {
+    return 2;
+}
+template <class T, class U>
+concept FirstAny = sizeof(U) >= 1;
+template <class T, class U>
+concept FirstWide = FirstAny<T, U> && sizeof(U) >= 4;
+template <class T, FirstAny<Id<Id<T>>> U>
+int nested_head(T, U) {
+    return 1;
+}
+template <class T, FirstWide<Id<Id<T>>> U>
+int nested_head(T, U) {
+    return 2;
+}
+
+// Default arguments of the concept.
+template <class T>
+    requires AnyPair<Id<T>>
+int defaulted(T) {
+    return 1;
+}
+template <class T>
+    requires WidePair<Id<T>>
+int defaulted(T) {
+    return 2;
+}
+template <AnyPair T>
+int defaulted_head(T) {
+    return 1;
+}
+template <WidePair T>
+int defaulted_head(T) {
+    return 2;
+}
+
+// Neither the more constrained: the call is ambiguous.
+template <class T>
+concept Either = requires { requires Any<T> || Wide<T>; };
+template <class T, class U>
+    requires(sizeof(U) >= 1)
+bool tie(const T&, const U&);
+template <class T, class U>
+    requires Same<T, T> && AnyPair<Id<U>>
+bool tie(const T&, const U&);
+template <class T>
+    requires(sizeof(T) >= 2)
+bool other_tie(const T&);
+template <class T>
+    requires Either<T>
+bool other_tie(const T&);
+template <class T>
+constexpr bool ties = !requires(T t) { tie(t, nullptr); };
+template <class T>
+constexpr bool other_ties = !requires(T t) { other_tie(t); };
+static_assert(ties<int> && ties<Box<int>>);
+static_assert(other_ties<int> && !other_ties<char>);
+
+int run() {
+    int r = by_directive::f(1) * 10 + by_directive::f('a');
+    r = r * 100 + by_directive::same(1, 1) * 10 + by_directive::same('a', 'a');
+    r = r * 100 + by_directive::g(1) * 10 + by_directive::g('a');
+    r = r * 100 + by_declaration::f(1) * 10 + by_declaration::f('a');
+    int q = nested(1) * 10 + nested('a');
+    q = q * 100 + nested_head('a', 1) * 10 + nested_head(1, 'a');
+    q = q * 100 + defaulted(1) * 10 + defaulted('a');
+    q = q * 100 + defaulted_head(1) * 10 + defaulted_head('a');
+    return r - q + 7;
+}

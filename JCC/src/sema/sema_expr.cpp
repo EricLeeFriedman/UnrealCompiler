@@ -26359,7 +26359,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // too, "static_cast<strong_ordering>(weird)" of "explicit operator Ordering()".)
                 u32 made_inst = 0;
                 if (made == Overload::None && canonical_type(s, from.type).kind == TypeKind::Record &&
-                    class_conversion_to(s, from.type, target, &made_inst, true) != 0) {
+                    class_conversion_to(s, type_reference(s, from.type, from.category != kLvalue), target, &made_inst, true) != 0) {
                     return 1;
                 }
                 if (made == Overload::None) return 0;

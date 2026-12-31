@@ -84,12 +84,20 @@ for i in range(count):
     print('%%%% s%d\n%s'%(i,PRE)); n=0; p=P(); out=[]
     for _ in range(R.randint(3,8)):
         n+=1;out.append(var(p,n,'ns'))
-    if R.random()<.5:
-        q=P();q.cons=list(p.cons);q.ints=list(p.ints);q.objs=list(p.objs);q.aggs=list(p.aggs);q.arrs=list(p.arrs);t=R.random()<.5
+    for j in range(R.choice([0,0,1,1,1,2])):
+        m='M%d'%j; q=P();q.cons=list(p.cons);q.ints=list(p.ints);q.objs=list(p.objs);q.aggs=list(p.aggs);q.arrs=list(p.arrs)
+        # (A class, a template, one given anew for int; and one with a class in it, or that nothing names.)
+        kind=R.choice(['','','template','template','anew','anew','within'])
         b='';
-        for _ in range(R.randint(1,4)): n+=1;b+=var(q,n,'ct' if t else 'cl')  # (a template's constants are made before its others)
-        out.append(('template<class X>' if t else '')+'struct M{%sstatic void show(){%s}};'%(b,''.join('printf("%%d ",int(%s));'%e for e in q.shown)))
-        p.shown.append('(M%s::show(),0)'%('<int>' if t else ''))
+        for _ in range(R.randint(1,4)): n+=1;b+=var(q,n,'ct' if kind=='template' else 'cl')  # (a template's constants are made before its others)
+        if kind in('within','anew') and R.random()<.6:
+            inner=P();c=''
+            for _ in range(R.randint(1,3)): n+=1;c+=var(inner,n,'cl')
+            b=R.choice(['%s struct I{%s};'%(b,c),'struct I{%s};%s'%(c,b)])
+        head={'':'','within':'','template':'template<class X>','anew':'template<class X>struct %s;template<>'%m}[kind]
+        out.append('%sstruct %s{%sstatic void show(){%s}};'%(head,m+('<int>' if kind=='anew' else ''),b,''.join('printf("%%d ",int(%s));'%e for e in q.shown)))
+        if R.random()<.75: p.shown.append('(%s%s::show(),0)'%(m,'<int>' if kind in('template','anew') else ''))
+        if R.random()<.5: n+=1;out.append(var(p,n,'ns'))
     for j in range(R.randint(1,2)):
         q=P();q.cons=list(p.cons);q.ints=list(p.ints);q.objs=list(p.objs);q.aggs=list(p.aggs);q.arrs=list(p.arrs);b=''
         for _ in range(R.randint(1,4)): n+=1;b+=var(q,n,'fn')

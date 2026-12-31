@@ -1,0 +1,21 @@
+// hints_which_way_a_branch_goes: "__builtin_expect" in a condition, under "!", parentheses, "&&" and "?:", "[[unlikely]]" on a statement, and the guard of a static
+// local say in the module which way a branch goes; the value is the same.
+#define LIKELY(x) __builtin_expect(!!(x), 1)
+#define UNLIKELY(x) __builtin_expect(!!(x), 0)
+int failed = 0;
+bool report() { ++failed; return true; }
+struct Made { int n; Made(int k) : n(k) {} ~Made() {} };
+int made(int k) { static Made m(k); return m.n; }
+int one(int x) {
+    if (UNLIKELY(!(x > 0))) { report(); return -1; }
+    if (!LIKELY(x < 100)) return 100;
+    int r = (LIKELY(x != 7) || report()) ? x : 0;
+    if (x == 9) [[unlikely]] { r += 1000; } else if (x == 8) [[likely]] { r += 10; }
+    r += UNLIKELY(x == 5) ? 500 : 1;
+    return r;
+}
+template <class T> T most(T a, T b) { if (LIKELY(a > b)) return a; return b; }
+int run() {
+    return one(0) == -1 && one(200) == 100 && one(7) == 8 && one(9) == 1010 && one(8) == 19 && one(5) == 505 && failed == 2 && most(3, 4) == 4 && most(2.5, 1.0) == 2.5 &&
+           made(6) == 6 && made(8) == 6;
+}

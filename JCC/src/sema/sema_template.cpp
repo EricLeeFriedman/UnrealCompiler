@@ -19,6 +19,8 @@
 
 namespace uc {
 
+static u32 member_class_template_specialization(Sema* s, u32 tmpl, u32 parent);
+
 namespace {
 
 const u32 kMaxParams = 64;
@@ -2949,6 +2951,21 @@ static u32 member_class_qualifier(Sema* s, u32 member) {
     return c.kind == TypeKind::Record ? c.d : 0;
 }
 
+// Whether the program writes the member template `ti`, of classes or of variables by `kind`, anew for instance `parent` of the class around
+// it: "template <> template <class U> struct A<int>::B {...};".
+static bool written_anew(Sema* s, const TemplateInfo* ti, u32 parent, DeclKind kind) {
+    if (kind == DeclKind::Class) return member_class_template_specialization(s, ti->key, parent) != 0;
+    const Parser* p = s->p;
+    for (u32 x = ti->first_decl; x != 0; x = s->link.data[x]) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != DeclKind::VarTemplate || xd.target == 0 || p->scopes.data[xd.scope].kind != ScopeKind::Class ||
+            xd.parent == p->scopes.data[xd.scope].owner)
+            continue;
+        if (member_template_specialization_inst(s, xd.target) == parent) return true;
+    }
+    return false;
+}
+
 // choose_spec, with no pack element bound.
 static Found choose_spec_here(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, bool* ambiguous, Why* why) {
     const Parser* p = s->p;
@@ -2967,6 +2984,8 @@ static Found choose_spec_here(Sema* s, const TemplateInfo* ti, u32 parent, const
     // An explicit specialization for exactly these arguments is the definition, and the partial
     // specializations are then not looked at: matching one can instantiate other templates,
     // which must not happen for a specialization that is written out.
+    bool anew = false;
+    bool anew_asked = false;
     for (u32 pass = 0; pass < 2 && n == 0; ++pass) {
         for (u32 spec = ti->first_spec; spec != 0; spec = s->link.data[spec]) {
             if (p->decls.data[spec].kind != kind || has_own_params(s, spec) != (pass == 1)) continue;
@@ -2981,9 +3000,16 @@ static Found choose_spec_here(Sema* s, const TemplateInfo* ti, u32 parent, const
             // (One written outside the class for one instance, "template <> template <> int S<long>::v<int>", is
             // that instance's alone.)
             const Decl& sd = p->decls.data[spec];
+            u32 named = 0;
             if (parent != 0 && p->scopes.data[sd.scope].kind == ScopeKind::Class && sd.parent != p->scopes.data[sd.scope].owner) {
-                const u32 named = kind == DeclKind::Class ? member_class_qualifier(s, spec) : specialized_member_inst(s, spec);
+                named = kind == DeclKind::Class ? member_class_qualifier(s, spec) : specialized_member_inst(s, spec);
                 if (named != 0 && named != parent) continue;
+            }
+            // (The general template's partial specializations are not those of one written anew for this instance, [temp.spec.partial.member]/2.)
+            if (parent != 0 && pass == 1 && named == 0) {
+                if (!anew_asked) anew = written_anew(s, ti, parent, kind);
+                anew_asked = true;
+                if (anew) continue;
             }
             Match m = {};
             Why w = Why::None;

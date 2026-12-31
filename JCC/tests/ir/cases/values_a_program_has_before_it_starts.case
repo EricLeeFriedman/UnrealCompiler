@@ -1,0 +1,197 @@
+// A variable whose initializer asks whether it is a constant evaluation, and is none: what it gives where that is
+// false is there from the start. A static reference to a part of a temporary, to an element of the function's own
+// array, or after constants and a comma: bound before the program starts.
+namespace n0 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+constexpr bool ce(){return __builtin_is_constant_evaluated();}
+void early();
+struct First{First(){early();}}first;
+int one(){return 1;}
+static const int z=one();
+int x8[3]={int(27),int((ce()?z:15)),int(82)};
+struct P { int a, b; const char* s; };
+P p = {1, ce() ? z : 7, "x"};
+P q[2] = {{1, 2, "a"}, {ce() ? z : 5, 3, nullptr}};
+int w = ce() ? z : 9;
+int w2 = {ce() ? z : 9};
+void early(){printf("%d %d %d|%d %d|%d %d|%d %d|", x8[0],x8[1],x8[2],p.a,p.b,q[1].a,q[1].b,w,w2);}
+int run() { return 0; }
+}
+namespace n1 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+constexpr bool ce(){return __builtin_is_constant_evaluated();}
+void early();
+struct First{First(){early();}}first;
+int one(){return 1;}
+static const int z=one();
+struct S { int v; constexpr S(int x) : v(x + ce()) {} ~S() {} };
+struct T { int v; const char* s; constexpr T(int x) : v(x), s(ce() ? "c" : "r") {} };
+S a(ce() ? z : 5);
+T b(ce() ? z : 6);
+const int c = ce() ? z : 7;
+inline int d = ce() ? z : 8;
+template <class X> int e = ce() ? z : sizeof(X);
+struct M { static inline int f = ce() ? z : 9; static inline const T g{ce() ? z : 10}; };
+const int& h = ce() ? z : 11;
+int k = one() + (ce() ? z : 3);
+T t2[2] = {ce() ? z : 1, 2};
+double q = ce() ? z : 2.5;
+void early() { printf("%d %d %s %d %d %d %d %d %d %d %d %s %g|", a.v, b.v, b.s ? b.s[0] : 0, c, d, e<char>, M::f, M::g.v, k, t2[0].v, t2[1].v, t2[1].s ? t2[1].s[0] : 0, int(q * 2)); }
+int run() { printf("%d %d %s %d %d %d %d %d %d %d %d %d %s %g\n", a.v, b.v, b.s[0], c, d, e<char>, M::f, M::g.v, h, k, t2[0].v, t2[1].v, t2[1].s[0], int(q * 2)); return 0; }
+}
+namespace n2 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+constexpr bool ce(){return __builtin_is_constant_evaluated();}
+int one(){return 1;}
+static const int z=one();
+struct S { int v; constexpr S(int x) : v(x + ce()) {} ~S() {} };
+template <class X> constexpr int kk() { if constexpr (ce()) return 1 + (ce() ? 10 : 20); else return 2; }
+constexpr int in() { if consteval { return 4; } else { return 5; } }
+int l0 = (ce() ? z : 1) + kk<int>() + in();
+int l1 = kk<int>() * 100 + in();
+int l2 = (ce() ? z : 1) + l1;
+int run() { static int a = ce() ? z : 5; static S b(ce() ? z : 6); static S c[2] = {ce() ? z : 7, 8}; static const int d = ce() ? z : 9; int e = ce() ? z : 4; const int f = ce() ? z : 3; printf("%d %d %d %d %d %d %d %d %d %d\n", a, b.v, c[0].v, c[1].v, d, e, f, l0, l1, l2); return 0; }
+}
+namespace n3 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+constexpr bool ce(){return __builtin_is_constant_evaluated();}
+constexpr int T(int n){if(!ce())printf("%d.",n);return n;}
+struct V { int q = 3; int a[2] = {1, 2}; constexpr V(int x) : q(T(x)) {} };
+int run() { static const int& r = V(5).q; static const int& s = V(T(6)).a[1]; static const V& t = V(7); static int&& u = V(8).q; printf("%d %d %d %d\n", r, s, t.q, u); return 0; }
+}
+namespace n4 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+constexpr bool ce(){return __builtin_is_constant_evaluated();}
+constexpr int T(int n){if(!ce())printf("%d.",n);return n;}
+struct V { int q = 3; virtual int f() const { return q; } constexpr V(int x) : q(T(x)) {} };
+const int& g = V(4).q;
+template <int K> int fn() { static const int& r = V(T(5)).q; printf("%d %d|", r, g); return 0; }
+int run() { return fn<1>() + fn<1>(); }
+}
+namespace n5 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+constexpr bool ce(){return __builtin_is_constant_evaluated();}
+constexpr int T(int n){if(!ce())printf("%d.",n);return n;}
+template<class X>constexpr X&&mv(X&x){T(2);return static_cast<X&&>(x);}
+template<class X>constexpr X&id(X&x){T(1);return x;}
+int rt() { return 7; }
+int run() { static int a[3] = {4, rt(), 7}; static int&& r = mv(*(a + 1)); static int& s = id(a[2]); static int&& t = mv(a[0]); static int& u = id(*(a + 2)); static int* const v = &id(*(a + 1)); printf("%d %d %d %d %d\n", r, s, t, u, *v); return 0; }
+}
+namespace n6 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+constexpr bool ce(){return __builtin_is_constant_evaluated();}
+constexpr int T(int n){if(!ce())printf("%d.",n);return n;}
+struct V { int q = 3; int a[2] = {1, 2}; constexpr V(int x) : q(T(x)) {} };
+int g = 9;
+const int& a = (T(14), g);
+const int& b = (T(14), V((T(15), 91)).q);
+const int& c = (T(16), V(5).a[1]);
+const V& d = (T(17), V(6));
+int&& e = (T(18), 5);
+int* f = (T(19), &g);
+V h = (T(20), V(7));
+int run() { static const int& l = (T(1), g); static const int& m = (T(2), V((T(3), 91)).q); static const V& n = (T(4), V(8)); static int&& o = (T(5), 6); static int* p = (T(6), &g); printf("%d %d %d %d %d %d %d %d %d %d %d %d\n", a, b, c, d.q, e, *f, h.q, l, m, n.q, o, *p); return 0; }
+}
+namespace n7 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+constexpr bool ce(){return __builtin_is_constant_evaluated();}
+constexpr int T(int n){if(!ce())printf("%d.",n);return n;}
+struct V { int q = 3; int a[2] = {1, 2}; constexpr V(int x) : q(T(x)) {} };
+const int& g = V([](int x) { return T(x) + 6; }(52)).q;
+template <int K> int fn() { static const int& r = V([](int x) { return T(x) + K; }(52)).q; static const V& s = V([](int x) { return T(x) + 7; }(52)); static const int& t = [](int x) { return T(x) + 8; }(1); printf("%d %d %d|", r, s.q, t); return 0; }
+int fm() { static const int& r = V([](int x) { return T(x) + 5; }(52)).q; static const V& s = V([] { return [](int x) { return T(x) + 7; }; }()(52)); static const int& t = [](auto x) { return T(x) + 8; }(1); printf("%d %d %d|", r, s.q, t); return 0; }
+int run() { return fn<1>() + fn<2>() + fm() + g * 0; }
+}
+namespace n8 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+constexpr bool ce(){return __builtin_is_constant_evaluated();}
+constexpr int T(int n){if(!ce())printf("%d.",n);return n;}
+struct V { int q = 3; int a[2] = {1, 2}; constexpr V(int x) : q(T(x)) {} };
+int run() { static const int& c = V(5).a[1]; static const int& d = (V(6).a[1]); static const int& e = (3, V(7).a[1]); static const int& f = ((V(8).a)[0]);  printf("%d %d %d %d\n", c, d, e, f); return 0; }
+}
+namespace n9 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+constexpr bool ce(){return __builtin_is_constant_evaluated();}
+constexpr int T(int n){if(!ce())printf("%d.",n);return n;}
+template<class X>constexpr X&id(X&x){T(1);return x;}
+template<class X>constexpr X&&mv(X&x){T(2);return static_cast<X&&>(x);}
+int rt() { return 7; }
+int g[3] = {4, rt(), 7};
+int&& r0 = mv(*(g + 1));
+int& r1 = id(*(g + 1));
+int run() { static int a[3] = {4, rt(), 7}; int n = 0; static int& s = id(*(a + 2)); static int&& r = mv(*(a + 1)); static int& t = id(*(g + 1)); static int& u = id(*(1 + a)); static int& v = id(*a); static int&& w = mv(a[1]); static int& x = id(*&a[1]); printf("%d %d %d %d %d %d %d\n", s, r, t, u, v, w, x); return n; }
+}
+namespace n10 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+constexpr bool ce(){return __builtin_is_constant_evaluated();}
+constexpr int T(int n){if(!ce())printf("%d.",n);return n;}
+template<class X>constexpr X&id(X&x){T(1);return x;}
+const int G = 5;
+const int& g1 = (T(3), G);
+const int& g2 = id(G);
+int run() { static const int a = 74; static const int& r = id(a); static const int& s = (T(2), a); static const int& t = (T(4), G); static int b = 6; static const int& u = (T(5), b); static const int c[2] = {1, 2}; static const int& v = (T(6), c[1]); static const int& w = id(c[1]); printf("%d %d %d %d %d %d %d %d | %d %d %d %d\n", g1, g2, r, s, t, u, v, w, &r == &a, &s == &a, &t == &G, &w == &c[1]); return 0; }
+}
+namespace n11 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+constexpr bool ce(){return __builtin_is_constant_evaluated();}
+constexpr int T(int n){if(!ce())printf("%d.",n);return n;}
+int rt(int n) { printf("r%d.", n); return n; }
+struct V { int q = 3; int a[2] = {1, 2}; constexpr V(int x) : q(T(x)) {} };
+struct E { int w; constexpr E(int x) : w(T(x)) {} ~E() { printf("~%d.", w); } };
+const int& a = (T(1), E(2).w);
+const int& b = (T(3), V(rt(4)).q);
+const int& c = (rt(5), V(6).a[1]);
+int run() { static const int& a = (T(11), E(12).w); static const int& b = (T(13), V(rt(14)).q); static const int& c = (rt(15), V(16).a[1]); printf("%d %d %d|", a, b, c); return 0; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n0::said;
+    h = h * 31 + n1::run();
+    h = h * 31 + n1::said;
+    h = h * 31 + n2::run();
+    h = h * 31 + n2::said;
+    h = h * 31 + n3::run();
+    h = h * 31 + n3::said;
+    h = h * 31 + n4::run();
+    h = h * 31 + n4::said;
+    h = h * 31 + n5::run();
+    h = h * 31 + n5::said;
+    h = h * 31 + n6::run();
+    h = h * 31 + n6::said;
+    h = h * 31 + n7::run();
+    h = h * 31 + n7::said;
+    h = h * 31 + n8::run();
+    h = h * 31 + n8::said;
+    h = h * 31 + n9::run();
+    h = h * 31 + n9::said;
+    h = h * 31 + n10::run();
+    h = h * 31 + n10::said;
+    h = h * 31 + n11::run();
+    h = h * 31 + n11::said;
+    return static_cast<int>(h);
+}

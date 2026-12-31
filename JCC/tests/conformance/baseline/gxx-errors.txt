@@ -987,6 +987,7 @@ parse/operator5.C
 parse/operator6.C
 parse/operator7.C
 parse/operator9.C
+parse/parser-pr14875.C
 parse/pr113929.C
 parse/pr16696.C
 parse/pr18770.C

@@ -1,11 +1,11 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?G@@3USV@@B" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
+@"?G@@3USV@@B" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.2, [8 x i8] c"\03\00\00\00\00\00\00\00" }>, align 8
 
-@"?W@@3UWV@@B" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.1, [8 x i8] c"\04\00\00\00\00\00\00\00" }>, align 8
+@"?W@@3UWV@@B" = internal constant <{ ptr, [8 x i8] }> <{ ptr @.str.3, [8 x i8] c"\04\00\00\00\00\00\00\00" }>, align 8
 
-@"?P@@3UPair@@B" = internal constant <{ ptr, [8 x i8], ptr, [16 x i8] }> <{ ptr @.str.2, [8 x i8] c"\03\00\00\00\00\00\00\00", ptr @.str.3, [16 x i8] c"\03\00\00\00\00\00\00\00\07\00\00\00\00\00\00\00" }>, align 8
+@"?P@@3UPair@@B" = internal constant <{ ptr, [8 x i8], ptr, [16 x i8] }> <{ ptr @.str.4, [8 x i8] c"\03\00\00\00\00\00\00\00", ptr @.str.5, [16 x i8] c"\03\00\00\00\00\00\00\00\07\00\00\00\00\00\00\00" }>, align 8
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -68,23 +68,23 @@ L0:
   ret i32 %t55
 }
 
-@.str.0 = private unnamed_addr constant [4 x i8] c"xyz\00", align 1
+@.str.0 = private unnamed_addr constant [5 x i8] c"null\00", align 1
 
-@.str.1 = private unnamed_addr constant [5 x i16] [i16 119, i16 105, i16 100, i16 101, i16 0], align 2
+@.str.1 = private unnamed_addr constant [6 x i8] c"hello\00", align 1
 
-@.str.2 = private unnamed_addr constant [4 x i8] c"one\00", align 1
+@.str.2 = private unnamed_addr constant [4 x i8] c"xyz\00", align 1
 
-@.str.3 = private unnamed_addr constant [4 x i8] c"two\00", align 1
+@.str.3 = private unnamed_addr constant [5 x i16] [i16 119, i16 105, i16 100, i16 101, i16 0], align 2
 
-@.str.4 = private unnamed_addr constant [5 x i8] c"null\00", align 1
+@.str.4 = private unnamed_addr constant [4 x i8] c"one\00", align 1
 
-@.str.5 = private unnamed_addr constant [6 x i8] c"hello\00", align 1
+@.str.5 = private unnamed_addr constant [4 x i8] c"two\00", align 1
 
 $"?Null@?$K@D@@2USV@@B" = comdat any
 
-@"?Null@?$K@D@@2USV@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @.str.4, [8 x i8] c"\04\00\00\00\00\00\00\00" }>, comdat, align 8
+@"?Null@?$K@D@@2USV@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @.str.0, [8 x i8] c"\04\00\00\00\00\00\00\00" }>, comdat, align 8
 
 $"?Tail@?$K@D@@2USV@@B" = comdat any
 
-@"?Tail@?$K@D@@2USV@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr getelementptr inbounds (i8, ptr @.str.5, i64 2), [8 x i8] c"\03\00\00\00\00\00\00\00" }>, comdat, align 8
+@"?Tail@?$K@D@@2USV@@B" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr getelementptr inbounds (i8, ptr @.str.1, i64 2), [8 x i8] c"\03\00\00\00\00\00\00\00" }>, comdat, align 8
 

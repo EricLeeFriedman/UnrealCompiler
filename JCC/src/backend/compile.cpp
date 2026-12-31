@@ -57,10 +57,20 @@ bool backend_opt_argument(OptSettings* opt, const char* argument) {
     if (strcmp(argument, "--opt") == 0) opt->optimize = 1;
     else if (strcmp(argument, "--opt-check") == 0) opt->check = 1;
     else if (strcmp(argument, "--twice") == 0) opt->twice = 1;
+    else if (strcmp(argument, "--random-hints") == 0) opt->random_hints = 1;
     else if (strncmp(argument, passes, strlen(passes)) == 0) return opt_passes(argument + strlen(passes), &opt->options.off);
     else if (strncmp(argument, limit, strlen(limit)) == 0) opt->options.limit = static_cast<u32>(strtoul(argument + strlen(limit), nullptr, 10));
     else return false;
     return true;
+}
+
+// Says of about half the conditional branches that the program seldom goes one of their ways. No program does anything else for it.
+static void put_random_hints(Module* m) {
+    for (u32 i = 0; i < m->insts.count; i++) {
+        Inst* inst = &m->insts.data[i];
+        const u32 pick = i * 2654435761u >> 30;
+        if (inst->op == OP_CONDBR && pick < 2) inst->flags = pick ? BR_SELDOM_YES : BR_SELDOM_NO;
+    }
 }
 
 bool backend_prepare(Backend* b, BackendError* error) {
@@ -70,6 +80,7 @@ bool backend_prepare(Backend* b, BackendError* error) {
         error->function = symbol_name(&b->module, b->module.functions[coro_error.function].symbol);
         return false;
     }
+    if (b->opt.random_hints) put_random_hints(&b->module);
     if (!b->opt.optimize) return true;
     opt_module(&b->module, b->opt.options, &b->scratch);
     VerifyError verify_error = {};

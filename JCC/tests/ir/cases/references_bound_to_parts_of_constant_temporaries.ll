@@ -152,46 +152,25 @@ L12:
 L13:
   ret i32 3
 L14:
-  %t30 = load atomic i32, ptr @"static.52.0.guard" unordered, align 4
-  %t31 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
-  %t32 = load i32, ptr %t31, align 4
-  %t33 = icmp sgt i32 %t30, %t32
-  br i1 %t33, label %L15, label %L17
+  %t30 = load ptr, ptr @"static.52.0", align 8
+  %t31 = load i32, ptr %t30, align 4
+  %t32 = icmp eq i32 %t31, 12
+  br i1 %t32, label %L15, label %L16
 L15:
-  call void @_Init_thread_header(ptr @"static.52.0.guard")
-  %t34 = load atomic i32, ptr @"static.52.0.guard" unordered, align 4
-  %t35 = icmp eq i32 %t34, -1
-  br i1 %t35, label %L16, label %L17
+  %t33 = load ptr, ptr @"?whole_part@@3AEBHEB", align 8
+  %t34 = load i32, ptr %t33, align 4
+  %t35 = icmp eq i32 %t34, 2
+  br label %L16
 L16:
-  %v52 = getelementptr inbounds i8, ptr @"static.52.0", i64 0
-  %t36 = call ptr @"??0V@@QEAA@H@Z"(ptr @"static.52.0.rt1", i32 9)
-  %t37 = getelementptr inbounds i8, ptr @"static.52.0.rt1", i64 20
-  %t38 = sext i32 1 to i64
-  %t39 = mul i64 %t38, 4
-  %t40 = getelementptr inbounds i8, ptr %t37, i64 %t39
-  store ptr %t40, ptr %v52, align 8
-  call void @_Init_thread_footer(ptr @"static.52.0.guard")
-  br label %L17
+  %t36 = phi i1 [ false, %L14 ], [ %t35, %L15 ]
+  br i1 %t36, label %L17, label %L18
 L17:
-  %t41 = load ptr, ptr @"static.52.0", align 8
-  %t42 = load i32, ptr %t41, align 4
-  %t43 = icmp eq i32 %t42, 12
-  br i1 %t43, label %L18, label %L19
+  br label %L19
 L18:
-  %t44 = load ptr, ptr @"?whole_part@@3AEBHEB", align 8
-  %t45 = load i32, ptr %t44, align 4
-  %t46 = icmp eq i32 %t45, 2
   br label %L19
 L19:
-  %t47 = phi i1 [ false, %L17 ], [ %t46, %L18 ]
-  br i1 %t47, label %L20, label %L21
-L20:
-  br label %L22
-L21:
-  br label %L22
-L22:
-  %t48 = phi i32 [ 0, %L20 ], [ 4, %L21 ]
-  ret i32 %t48
+  %t37 = phi i32 [ 0, %L17 ], [ 4, %L18 ]
+  ret i32 %t37
 }
 
 define internal void @"static.end.0"() {
@@ -281,12 +260,6 @@ L0:
 
 $"?f@V@@UEBAHXZ" = comdat any
 
-@_Init_thread_epoch = external thread_local global i32, align 4
-
-declare dso_local void @_Init_thread_header(ptr)
-
-declare dso_local void @_Init_thread_footer(ptr)
-
 define internal void @"global.init.ordered"() {
 L0:
   call void @"global.init.0"()
@@ -298,8 +271,6 @@ L0:
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare dso_local i32 @atexit(ptr)
-
-declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"?$RT1@of_ended@@3AEBHEB" = internal global [4 x i8] zeroinitializer, align 4
 
@@ -313,11 +284,9 @@ $"?held@Holder@@2AEBHEB" = comdat any
 
 @"?held@Holder@@2AEBHEB" = linkonce_odr dso_local constant ptr getelementptr (i8, ptr @"?$RT1@held@Holder@@2AEBHEB", i64 20), comdat, align 8
 
-@"static.52.0" = internal global ptr null, align 8
+@"static.52.0.kept" = internal global <{ ptr, [24 x i8] }> <{ ptr @"??_7V@@6B@", [24 x i8] c"\09\00\00\00\09\00\00\00\0A\00\00\00\0B\00\00\00\0C\00\00\00\00\00\00\00" }>, align 8
 
-@"static.52.0.guard" = internal global i32 0, align 4
-
-@"static.52.0.rt1" = internal global [32 x i8] zeroinitializer, align 8
+@"static.52.0" = internal constant ptr getelementptr inbounds (i8, ptr @"static.52.0.kept", i64 24), align 8
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

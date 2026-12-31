@@ -9667,7 +9667,7 @@ static bool checked_here(Typer* t);
 static void report_member_of_non_class(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     // (Nor in a generic lambda: its body is read for a call's types, where "if constexpr (requires { x.m; })" asks.)
-    for (u32 i = 0; i < t->lambda_count; ++i) {
+    for (u32 i = s->lambdas_of_call; i < t->lambda_count; ++i) {
         if (lambda_generic(s, t->lambdas[i], 0) != 0) return;
     }
     if (!checked_here(t) || n.tok == 0 || tok_at(s, n.tok).kind != Tok::Identifier ||
@@ -26826,6 +26826,9 @@ struct Annotation {
     u32 inst;      // if not 0: the instance the body is typed in
     bool quiet;      // nothing is written: only what is reported matters
     bool undecided;  // an "if constexpr" of the body could not be decided: both branches are printed, one of them not taken, so nothing in the rest of it is reported
+    bool of_call;    // the body of a generic lambda for one call's types: `lambdas` are the ones around what is visited
+    u32 around_count;
+    u32 around[kMaxLambdaDepth];
 };
 
 // Whether the expression at `node` is well-formed with the typer's template arguments, as far
@@ -34696,7 +34699,7 @@ static int annotate_branch(void* context, u32 node, u32 function) {
     Sema* s = a->s;
     const Parser* p = s->p;
     annotation_begin(a, function);
-    const bool plain = a->inst == 0;
+    const bool plain = a->inst == 0 && !a->of_call;
     if (plain && a->typer.in_template) return 0;
     const Node& n = p->nodes.data[node];
     u32 condition = n.first;
@@ -34809,8 +34812,9 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
     Annotation* a = static_cast<Annotation*>(context);
     Sema* s = a->s;
     annotation_begin(a, function);
-    a->typer.lambda_count = min_of<u32>(lambda_count, 8);
-    for (u32 i = 0; i < a->typer.lambda_count; ++i) a->typer.lambdas[i] = lambdas[i];
+    a->typer.lambda_count = a->around_count;
+    for (u32 i = 0; i < a->around_count; ++i) a->typer.lambdas[i] = a->around[i];
+    for (u32 i = 0; i < lambda_count && a->typer.lambda_count < kMaxLambdaDepth; ++i) a->typer.lambdas[a->typer.lambda_count++] = lambdas[i];
     if (node & kBodyCondition) {
         report_ambiguous_condition(&a->typer, node & ~kBodyCondition);
         return Str{};
@@ -36430,6 +36434,14 @@ static bool names_generic(Sema* s, u32 inner, u32 outer) {
     return false;
 }
 
+static void note_generic_call(Sema* s, QualType closure, QualType function) {
+    const u64 call = (u64{closure} << 32) | function;
+    // (A lambda that calls itself with another type each time has no end of them.)
+    if (s->generic_calls.count >= 256 || s->generic_call_index.find(hash_u64(call) | 1) != nullptr) return;
+    s->generic_call_index.put(hash_u64(call) | 1, 1);
+    s->generic_calls.push(call);
+}
+
 // The typer where the lambda `closure` is the class of is written.
 static bool closure_site(Sema* s, Typer* there, QualType closure) {
     const Type c = canonical_type(s, closure);
@@ -36920,6 +36932,11 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
         return 0;
     }
     if (result == 0) return 0;
+    if (generic && explicit_count == 0 && typed_for_code(t)) {
+        const QualType function = type_function(s, result, params, count, 0);
+        note_generic_call(s, closure, function);
+        return function;
+    }
     return type_function(s, result, params, count, 0);
 }
 
@@ -46069,6 +46086,34 @@ static void check_instance_members_given(Sema* s, u32 ctor, u32 inst) {
 
 // The conditions and the returned values of the body of instance `inst` of function `fn`: as check_function_conditions and check_returns
 // judge those of a function that is no template.
+// The body of a generic lambda for the types of one call, typed as an instance of a template's is: for its errors.
+static void check_generic_call(Sema* s, u64 call) {
+    const Parser* p = s->p;
+    const QualType closure = static_cast<QualType>(call >> 32);
+    const Type c = canonical_type(s, closure);
+    const u64* site = c.kind == TypeKind::Closure ? s->lambda_functions.find(c.a) : nullptr;
+    if (site == nullptr) return;
+    const u32 function = static_cast<u32>(*site & 0xFFFFFFFFu);
+    const Node n = p->nodes.data[c.a];
+    if (n.last == 0 || p->nodes.data[n.last].kind != NodeKind::Compound || pp_in_system_header(p->pp, p->toks.data[n.tok].loc)) return;
+    Annotation a = {};
+    a.s = s;
+    a.function = function;
+    a.inst = c.d;
+    a.quiet = true;
+    a.of_call = true;
+    const u32 subs = s->pack_subs.count;
+    if (body_closure_begin(s, &a.typer, closure, static_cast<QualType>(call)) && !a.typer.in_template) {
+        for (u32 i = 0; i < a.typer.lambda_count; ++i) a.around[i] = a.typer.lambdas[i];
+        a.around_count = a.typer.lambda_count;
+        bind_auto_subs(&a.typer);
+        s->lambdas_of_call = a.around_count;
+        parse_visit_node(s->p, function, n.last, annotate_expression, &a, annotate_branch);
+        s->lambdas_of_call = 0;
+    }
+    s->pack_subs.truncate(subs);
+}
+
 static void check_instance_statements(Annotation* a, u32 fn, u32 inst) {
     Sema* s = a->s;
     const Parser* p = s->p;
@@ -47704,7 +47749,10 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     want_instantiated(s, checked.decls);
     u32 chain_length = 0;
     u32 chain_end = s->body_insts.count;
-    for (u32 i = 0; i < s->body_insts.count && !s->instances_too_deep; ++i) {
+    u32 next_call = 0;
+    for (u32 i = 0;; ++i) {
+        while (i == s->body_insts.count && next_call < s->generic_calls.count) check_generic_call(s, s->generic_calls.data[next_call++]);
+        if (i >= s->body_insts.count || s->instances_too_deep) break;
         Entity body = s->body_insts.data[i];
         if (i == chain_end) {
             chain_end = s->body_insts.count;

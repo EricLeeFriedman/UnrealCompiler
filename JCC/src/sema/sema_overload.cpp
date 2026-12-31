@@ -3295,6 +3295,10 @@ static bool only_explicit_list_constructors(Sema* s, QualType cls, const Expr& g
         for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 64; x = s->p->decls.data[x].prev_named, ++steps) {
             const Decl& d = s->p->decls.data[x];
             if (d.scope != scope) continue;
+            // (An explicit template makes no argument either, whatever it takes.)
+            if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && has_specifier(s, d.target, Kw::explicit_) &&
+                explicit_in(s, d.target, of_env) == 1)
+                continue;
             if (d.kind != DeclKind::Function) return false;
             const QualType type = decl_type(s, x, of_env);
             if (type == 0 || is_unresolved(s, type)) return false;
@@ -7769,8 +7773,10 @@ static void add_operand_type(OperandTypes* out, QualType type) {
 
 // The conversion function templates of class `cls` and its bases: how many are written "operator T()" of any type, into `*to_any`, and
 // "operator T*()", into `*to_pointer`. False where one is written another way or has more than its one plain parameter. An explicit one
-// is left out, or with `contextual` not told. *to_lvalue is set where one returns an lvalue.
-static bool conversion_templates(Sema* s, Entity cls, bool contextual, u32* to_any, u32* to_pointer, u32 depth, bool* to_lvalue = nullptr) {
+// is left out, or with `contextual` counts where it may give a bool. *to_lvalue is set where one returns an lvalue. With `not_to_class`,
+// one to a class that names no parameter, "template <class S> operator Other(this S&&)", is left out too: no number or pointer is made of it.
+static bool conversion_templates(Sema* s, Entity cls, bool contextual, u32* to_any, u32* to_pointer, u32 depth, bool* to_lvalue = nullptr,
+                                 bool not_to_class = false) {
     const Parser* p = s->p;
     u32 def = 0;
     u32 env = 0;
@@ -7783,8 +7789,8 @@ static bool conversion_templates(Sema* s, Entity cls, bool contextual, u32* to_a
         if (d.scope != scope || d.kind != DeclKind::FunctionTemplate) continue;
         if (d.target == 0 || p->decls.data[d.target].kind != DeclKind::Function || has_trailing_requires(s, d.target)) return false;
         const int is_explicit = explicit_in(s, d.target, env);
-        if (is_explicit < 0 || (is_explicit == 1 && contextual)) return false;
-        if (is_explicit == 1) continue;
+        if (is_explicit < 0) return false;
+        if (is_explicit == 1 && !contextual) continue;
         const DeclSyntax* syntax = syntax_or_null(s, d.target);
         if (syntax == nullptr || (syntax->extra & kSyntaxDeleted)) return false;
         const QualType target = conversion_target(s, d.target, env);
@@ -7794,12 +7800,15 @@ static bool conversion_templates(Sema* s, Entity cls, bool contextual, u32* to_a
         const bool lvalue = canonical_type(s, target).kind == TypeKind::LValueRef;
         const bool pointer = written.kind == TypeKind::Pointer;
         if (pointer) written = canonical_type(s, written.a);
+        if (not_to_class && written.kind == TypeKind::Record && !is_unresolved(s, target)) continue;
         if (written.kind != TypeKind::Param) return false;
         if (lvalue && to_lvalue != nullptr) *to_lvalue = true;
         // ("<class T>": no other parameter, no default argument and no constraint.)
         const u32 named = p->decls.data[written.a].tok;
         if (named < 2 || !tok_is(s, named - 2, Tok::Less) || !tok_is(s, named + 1, Tok::Greater) || kw_at(s, named + 2) == Kw::requires_) return false;
         if (kw_at(s, named - 1) != Kw::class_ && kw_at(s, named - 1) != Kw::typename_) return false;
+        // (An explicit one counts for a condition only as it gives the bool itself.)
+        if (is_explicit == 1 && pointer) continue;
         ++*(pointer ? to_pointer : to_any);
     }
     const BaseSpec* bases = nullptr;
@@ -7807,7 +7816,7 @@ static bool conversion_templates(Sema* s, Entity cls, bool contextual, u32* to_a
     if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
     for (u32 i = 0; i < base_count; ++i) {
         const Entity base = {bases[i].decl, bases[i].inst};
-        if (base.decl == 0 || !conversion_templates(s, base, contextual, to_any, to_pointer, depth + 1, to_lvalue)) return false;
+        if (base.decl == 0 || !conversion_templates(s, base, contextual, to_any, to_pointer, depth + 1, to_lvalue, not_to_class)) return false;
     }
     return true;
 }
@@ -7819,8 +7828,8 @@ bool may_convert_by_template(Sema* s, QualType type) {
     return c.kind == TypeKind::Record && (!conversion_templates(s, Entity{c.a, c.d}, false, &to_any, &to_pointer, 0) || to_any + to_pointer != 0);
 }
 
-// False where they are not all known.
-static bool operand_types(Sema* s, const Expr& operand, OperandTypes* out) {
+// False where they are not all known. *to_any_type is set where its class has a template "operator T()".
+static bool operand_types(Sema* s, const Expr& operand, OperandTypes* out, bool* to_any_type) {
     const Type c = canonical_type(s, operand.type);
     ConversionFound found[kConversionsKept] = {};
     u32 count = 0;
@@ -7832,13 +7841,9 @@ static bool operand_types(Sema* s, const Expr& operand, OperandTypes* out) {
         u32 env = 0;
         Why why = Why::None;
         if (c.a != 0 && !class_pattern(s, c.a, c.d, &def, &env, &why) && why == Why::Incomplete) return true;
-        if (!conversion_templates(s, Entity{c.a, c.d}, false, &to_any, &to_pointer, 0) || to_any + to_pointer > 1) return false;
+        if (!conversion_templates(s, Entity{c.a, c.d}, false, &to_any, &to_pointer, 0, nullptr, true) || to_any + to_pointer > 1) return false;
         if (!all_conversion_functions(s, Entity{c.a, c.d}, true, found, &count)) return false;
-        // (One to any type gives each number alike, for which two stand. The pointers and enumerations it is asked for are the other operand's.)
-        if (to_any != 0) {
-            add_operand_type(out, canonical(s, type_builtin(s, Builtin::Int)));
-            add_operand_type(out, canonical(s, type_builtin(s, Builtin::Long)));
-        }
+        *to_any_type = to_any != 0;
     } else if (c.kind == TypeKind::Closure) {
         // (A lambda: a pointer to its function. None of one that captures something, nor of a generic one, whose conversion function is a template.)
         if (!tok_is(s, s->p->nodes.data[c.a].tok + 1, Tok::RSquare)) return true;
@@ -7952,7 +7957,7 @@ static bool assigned_types(Sema* s, const Expr& operand, OperandTypes* out) {
         u32 to_any = 0;
         u32 to_pointer = 0;
         bool to_lvalue = false;
-        if (!conversion_templates(s, Entity{c.a, c.d}, false, &to_any, &to_pointer, 0, &to_lvalue) || to_lvalue) return false;
+        if (!conversion_templates(s, Entity{c.a, c.d}, false, &to_any, &to_pointer, 0, &to_lvalue, true) || to_lvalue) return false;
         if (!all_conversion_functions(s, Entity{c.a, c.d}, true, found, &count)) return false;
     } else if (operand.category == kLvalue) {
         found[count++].target = type_reference(s, canonical(s, operand.type), false);
@@ -7996,15 +8001,17 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
     const QualType truth = type_builtin(s, Builtin::Bool);
     if (op == Tok::Exclaim || op == Tok::AmpAmp || op == Tok::PipePipe) {
         for (u32 i = 0; i < count; ++i) {
+            if (expr_is_scoped_enum(s, canonical_type(s, operands[i].type))) return true;  // (no bool is made of one)
+        }
+        for (u32 i = 0; i < count; ++i) {
             const Type c = canonical_type(s, operands[i].type);
-            if (expr_is_scoped_enum(s, c)) return true;  // (no bool is made of one)
             if (c.kind != TypeKind::Record) continue;
             // (An explicit conversion function counts here only if it gives a bool, [over.match.conv]/1.)
             ConversionFound found[kConversionsKept] = {};
             u32 found_count = 0;
             u32 to_any = 0;
             u32 to_pointer = 0;
-            if (!conversion_templates(s, Entity{c.a, c.d}, true, &to_any, &to_pointer, 0) || to_any + to_pointer > 1) return false;
+            if (!conversion_templates(s, Entity{c.a, c.d}, true, &to_any, &to_pointer, 0, nullptr, true) || to_any + to_pointer > 1) return false;
             if (!all_conversion_functions(s, Entity{c.a, c.d}, true, found, &found_count)) return false;
             bool usable = to_any != 0;
             for (u32 k = 0; k < found_count; ++k) {
@@ -8027,8 +8034,23 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
     const bool assigns = assigned != Tok::None || steps_by_one;
     if (assigned != Tok::None) op = assigned;
     OperandTypes sides[2] = {};
+    bool to_any[2] = {};
+    bool any_number = false;
     for (u32 i = 0; i < count; ++i) {
-        if (!(i == 0 && assigns ? assigned_types(s, operands[i], &sides[i]) : operand_types(s, operands[i], &sides[i]))) return false;
+        if (!(i == 0 && assigns ? assigned_types(s, operands[i], &sides[i]) : operand_types(s, operands[i], &sides[i], &to_any[i]))) return false;
+        if (i == 0 && assigns && sides[0].count == 0) return true;
+        for (u32 k = 0; k < sides[i].count; ++k) {
+            const Type t = type_of(s, sides[i].types[k]);
+            any_number = any_number || t.kind == TypeKind::Enum || (t.kind == TypeKind::Builtin && t.builtin != Builtin::NullPtr);
+        }
+    }
+    // (One to any type gives each number alike, for which two stand, but the operators on numbers are there only where an operand is a number or
+    // an enumeration, or has a conversion function to one that is no template. The pointers and enumerations it is asked for are the other
+    // operand's.)
+    for (u32 i = 0; i < count && any_number; ++i) {
+        if (!to_any[i]) continue;
+        add_operand_type(&sides[i], canonical(s, type_builtin(s, Builtin::Int)));
+        add_operand_type(&sides[i], canonical(s, type_builtin(s, Builtin::Long)));
     }
     const bool equal = op == Tok::EqualEqual || op == Tok::ExclaimEqual;
     const bool compares = equal || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual || op == Tok::Spaceship;
@@ -11801,6 +11823,7 @@ BuiltInChoice built_in_choice(Sema* s, Tok op, const Expr* operands, u32 count) 
     ConversionFound found[2][kConversionsKept] = {};
     u32 found_count[2] = {};
     BuiltInTypes held = {};
+    bool to_pointers = false;  // an operand's class has a template "operator T*()"
     const Builtin promoted_numbers[kBuiltInNumbers] = {Builtin::Int, Builtin::UInt, Builtin::Long, Builtin::ULong, Builtin::LongLong, Builtin::ULongLong, Builtin::Float, Builtin::Double, Builtin::LongDouble};
     const u32 counted = 4;  // (long long, the type a pointer is counted on by)
     for (Builtin number : promoted_numbers) held.types[held.count++] = type_builtin(s, number);
@@ -11813,8 +11836,9 @@ BuiltInChoice built_in_choice(Sema* s, Tok op, const Expr* operands, u32 count) 
         if (!is_class && (qt_quals(own) & kQualVolatile)) return none;
         u32 to_any = 0;
         u32 to_pointer = 0;
-        // (A template that is explicit is no matter.)
-        const bool templates = is_class && (!conversion_templates(s, Entity{c.a, c.d}, false, &to_any, &to_pointer, 0) || to_any + to_pointer != 0);
+        // (A template that is explicit is no matter, nor is "operator T*()" where only numbers are taken.)
+        const bool templates = is_class && (!conversion_templates(s, Entity{c.a, c.d}, false, &to_any, &to_pointer, 0, nullptr, true) || to_any != 0);
+        to_pointers = to_pointers || to_pointer != 0;
         if (is_class && !all_conversion_functions(s, Entity{c.a, c.d}, !templates, found[i], &found_count[i])) return none;
         for (u32 k = 0; k < (is_class ? found_count[i] : 1); ++k) {
             if (is_class && found[i][k].is_explicit) continue;
@@ -11839,6 +11863,12 @@ BuiltInChoice built_in_choice(Sema* s, Tok op, const Expr* operands, u32 count) 
                 }
             }
         }
+    }
+    for (u32 i = kBuiltInNumbers; i < held.count && to_pointers; ++i) {
+        if (type_of(s, held.types[i]).kind == TypeKind::Pointer) return none;
+    }
+    for (u32 i = 0; i < held.place_count && to_pointers; ++i) {
+        if (type_of(s, held.places[i]).kind == TypeKind::Pointer) return none;
     }
     // (Two pointers are compared, subtracted and chosen from as "const T*" too where one is to T and another to something const: "const void*" for a
     // "void*" and what a class gives as a "const int*".)

@@ -1311,6 +1311,10 @@ Operand constant_of_bytes(Reader* r, TypeId type, const u8* bytes) {
         // (Its elements are numbers, which add nothing to const_elems themselves.)
         c.kind = CK_AGG;
         c.bits = m->const_elems.count;
+        if (m->types.data[t.elem].kind == TY_INT && m->types.data[t.elem].count == 1) {  // (truth values, a bit each)
+            for (u64 i = 0; i < t.count; i++) m->const_elems.push(int_operand(r, static_cast<TypeId>(t.elem), (bytes[i / 8] >> (i % 8)) & 1, 1));
+            return op_const(m->consts.push(c));
+        }
         const u64 each = type_size(m, static_cast<TypeId>(t.elem));
         for (u64 i = 0; i < t.count && !r->failed; i++) {
             m->const_elems.push(constant_of_bytes(r, static_cast<TypeId>(t.elem), bytes + i * each));

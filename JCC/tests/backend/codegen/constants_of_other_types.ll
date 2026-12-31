@@ -3,6 +3,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc19.33.0"
 
+@one = internal global i64 1, align 8
 @out = internal global <2 x i64> zeroinitializer, align 16
 @made = internal global [2 x <2 x i64>] [<2 x i64> bitcast (<4 x i32> <i32 1, i32 2, i32 3, i32 4> to <2 x i64>), <2 x i64> bitcast (<4 x float> <float 1.0, float 2.0, float 0.0, float -1.0> to <2 x i64>)], align 16
 
@@ -43,7 +44,27 @@ sixth:
   store double bitcast (<2 x i32> <i32 0, i32 1072693248> to double), ptr @out, align 16
   %f = load volatile double, ptr @out, align 16
   %f.ok = fcmp oeq double %f, 1.0
-  br i1 %f.ok, label %good, label %bad6
+  br i1 %f.ok, label %seventh, label %bad6
+; (Truth values, a bit each, the lowest first: LLVM -O2 writes them so where a program looks at single bits of a vector.)
+seventh:
+  %first = load volatile i64, ptr @one, align 8
+  %some = icmp eq i64 %first, 1
+  br i1 %some, label %left, label %right
+left:
+  br label %eighth
+right:
+  br label %eighth
+eighth:
+  %bits = phi <16 x i1> [ bitcast (<2 x i8> <i8 34, i8 -4> to <16 x i1>), %left ], [ zeroinitializer, %right ]
+  %g = bitcast <16 x i1> %bits to i16
+  %g.ok = icmp eq i16 %g, -990
+  br i1 %g.ok, label %ninth, label %bad7
+ninth:
+  %bit9 = extractelement <16 x i1> %bits, i32 9
+  %bit10 = extractelement <16 x i1> %bits, i32 10
+  %not9 = xor i1 %bit9, true
+  %h.ok = and i1 %not9, %bit10
+  br i1 %h.ok, label %good, label %bad8
 good:
   ret i32 0
 bad1:
@@ -58,4 +79,8 @@ bad5:
   ret i32 5
 bad6:
   ret i32 6
+bad7:
+  ret i32 7
+bad8:
+  ret i32 8
 }

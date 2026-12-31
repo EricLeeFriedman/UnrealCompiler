@@ -680,6 +680,7 @@ enum class DiagCode : u16 {
     SwitchBool,
     SelfMove,
     SelfAssignField,
+    ConstantOverflow,
     FormatSecurity,
     PessimizingMove,
     BitfieldTruncated,
@@ -790,6 +791,10 @@ enum class DiagCode : u16 {
     FunctionPartialSpecialization,
     InstantiationUndefined,
     DestructorTemplate,
+    GuideResult,
+    UsingClassMember,
+    DefaultedDefinitionDeleted,
+    GuideForm,
     PartialSpecializesNothing,
     RequiresClauseDiffers,
     StaticInAnonymousUnion,
@@ -1030,6 +1035,7 @@ struct Sema {
     bool asked_early;             // that static_assert asks about a class that is defined after it
     u32 assert_at;                // the first token of the static_assert that is looked at, 0 for none
     bool describing;              // debug information is asking: see kLayoutDescribed
+    bool parts_under_aligned;     // a packed class holds a member or a base of 16 bytes' alignment or more at less than that
     u32 assert_scope;             // while the condition of a static_assert between a class's members is evaluated: that class's scope
     bool print_limited;           // a type's name is being printed: print_budget more types in it, then nothing
     u32 print_budget;
@@ -1074,6 +1080,8 @@ struct Sema {
     bool range_vars_filled;       //   from every such statement, the first time one is asked for
     HashMap<u64, u64> callees;    // a Call node (| the instance its body is typed in << 32) to the function it
                                   //   was resolved to: instance << 32 | declaration
+    HashMap<u64, u32> first_called;  // a function and the instance it was called in, "instance << 32 | declaration", to
+                                     //   the token of the first such call that no template is around
     HashMap<u64, u64> inst_exprs; // an expression's Node | the instance its body is typed in << 32, to what
                                   //   expr_types, expr_info and expr_bits hold for a body outside every instance
     HashMap<u32, u32> closure_layouts;  // a lambda's closure type to its layout as a base in `layouts`, + 1: that one has no `decl`,
@@ -1236,6 +1244,7 @@ struct Sema {
                                         // question, and whatever asked was left out for it
     u32 comparison_depth;               // how many defaulted comparisons are being asked about, each by the one before (comparison_deleted)
     u64 eval_stack;                     // where the stack was when the outermost constexpr call being run
+    bool eval_cut;                      // that call's calls went too deep: every further one in it fails at once
                                         //   began (an address), 0 outside one: how deep its calls go
     TArg explicit_own[kMaxExplicitOwn]; // the template arguments written for a call of a lambda with template parameters
     u32 explicit_own_count;             //   of its own, "f.operator()<T>()", while that call is typed: how many (bind_auto_params)
@@ -1427,15 +1436,6 @@ u32 sema_print_declarator_to(Sema* s, QualType t, Str declarator, char* out, u32
 // "*** Not laid out <reason> <name>". The records of template specializations follow the others.
 Str sema_print_layouts(Sema* s, Arena* arena);
 
-// The table of virtual functions an object of class `class_decl` (in `inst`) has at its start,
-// the Microsoft way: the slots, in order, pushed on `out`. Nothing is pushed for a class with
-// no virtual functions. False if it is not worked out: a virtual base, a base or a signature
-// that is not known. Only the table at the object's start: a class with several bases that
-// have tables has others, which this does not give.
-bool sema_vtable(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out);
-// The slot of virtual member function `fn` (its declaration in its class, in `inst`) in the
-// table at the start of an object of its class. False if it has none there or it is not known.
-bool sema_vtable_slot(Sema* s, u32 fn, u32 inst, u32* index);
 // A table of virtual functions in an object of a class: how far into the object its pointer
 // is, and the class that brought that pointer in (whose name the table's mangled name carries
 // where the object has several tables: "??_7C@@6BB@@@").
@@ -1454,8 +1454,10 @@ UC_ASSERT_PLAIN_DATA(VTableAt);
 bool sema_vtables(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out);
 // Its vbtables: where each vbptr is, and the name's classes. False if they are not worked out.
 bool sema_vbtables(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out);
-// The slots of the table whose pointer is `offset` bytes into an object of the class: the one
-// at its start is sema_vtable's; another is a base's, with the class's overriders in place.
+// The slots of the table whose pointer is `offset` bytes into an object of the class, in order, the Microsoft way,
+// pushed on `out`: the table at its start is the class's own; another is a base's, with the class's overriders in place.
+// Nothing is pushed for a class with no virtual functions. False if it is not worked out, for a base or
+// a signature that is not known, or if the functions are all in virtual bases' tables and there is none at the start.
 bool sema_vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<VSlot>* out);
 // Where virtual member function `fn` (its declaration in its class, in `inst`) has its slot:
 // the offset of the table in an object of its class, which is also where its "this" points

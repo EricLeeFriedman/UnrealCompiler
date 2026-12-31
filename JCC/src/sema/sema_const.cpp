@@ -11855,11 +11855,15 @@ static bool run_function_impl(Eval* e, u32 chosen, u32 body_inst, QualType fn_ty
     const u64 here = UC_STACK_HERE();
     if (s->eval_stack == 0) {
         s->eval_stack = here;
+        s->eval_cut = false;
         bool ok = run_function_body(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
         s->eval_stack = 0;
         return ok;
     }
-    if (s->eval_stack - here > kEvalStackBytes) return fail(e, Why::Call);
+    // (A function that calls itself without end by way of a requires-expression is otherwise run again at every level on the way
+    // back, which takes exponential time.)
+    s->eval_cut = s->eval_cut || s->eval_stack - here > kEvalStackBytes;
+    if (s->eval_cut) return fail(e, Why::Call);
     return run_function_body(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
 }
 
@@ -18040,6 +18044,12 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     if (of.kind == TypeKind::MemberPointer && canonical_type(s, of.a).kind != TypeKind::Function) align = 8;
                 }
             }
+            // (A typedef declared with an alignment has that one, lower too: "typedef __declspec(align(2)) long long T;",
+            // of which a class's member is still placed as of a long long.)
+            if (n.kind == NodeKind::Alignof) {
+                const u32 written = sema_typedef_align(s, type);
+                if (written != 0) align = written;
+            }
             // (GNU's "__alignof__(x)" of a variable or a function: as it is declared.)
             if (n.kind == NodeKind::Alignof && c.kind != NodeKind::Type) align = declared_align_of(e, child, align);
             // (An alignment attribute on a typedef: "typedef int T __attribute__((aligned(16)));".)
@@ -21281,11 +21291,6 @@ const Value* constant_object_slots(const Sema* s, u32 object, u32* length) {
     if (base >= s->const_cells.count) return nullptr;
     *length = static_cast<u32>(s->const_cells.data[base].bits);
     return s->const_cells.data + base + 1;
-}
-
-bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size) {
-    u32 count = 0;
-    return constant_variable_image(s, decl, inst, type, out, size, nullptr, nullptr, 0, &count);
 }
 
 bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count) {

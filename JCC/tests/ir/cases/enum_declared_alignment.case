@@ -1,0 +1,14 @@
+enum __declspec(align(16)) E { e };
+enum class __declspec(align(32)) F : char { f };
+enum __attribute__((aligned(16))) G { g };
+enum H { h } __attribute__((aligned(8)));
+typedef enum __declspec(align(16)) { i } I;
+struct S { char c; E x; char d; };
+struct T { char c; F x; };
+template<class V> struct W { enum __declspec(align(16)) J { j }; char c; J x; };
+int run() {
+    S s = {1, e, 2};
+    S a[2] = {s, s};
+    return (int)(sizeof(S) * 1000000 + __builtin_offsetof(S, x) * 10000 + sizeof(T) * 100 + alignof(G) + alignof(H) + alignof(I)
+                 + sizeof(W<int>)) + (int)((char*)&a[1].d - (char*)a) * 3 + (int)sizeof(E);
+}

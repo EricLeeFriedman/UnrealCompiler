@@ -1081,6 +1081,7 @@ TEST(format_warnings_of_printf_calls) {
                   "    printf(\"%d\\0x\", i);\n    printf(\"%Lf\", d);\n    printf(\"%d\", E::a);\n"
                   "    printf(\"%hs %lf %I64d %-05.2f %+i\", s, d, 1LL, d, i);\n}\n"));
     f.sema.options.warnings = kWarnFormat;
+    f.sema.options.warnings_more = kMoreFormatPedantic;  // (a scoped enumeration is said under it alone)
     sema_print_expression_types(&f.sema, &f.out_arena);
     const DiagCode wanted[] = {DiagCode::FormatInvalidSpecifier, DiagCode::FormatIncompleteSpecifier, DiagCode::FormatMeaninglessModifier, DiagCode::FormatStarNotInt,
                                DiagCode::FormatEmbeddedNul, DiagCode::FormatArgumentType, DiagCode::FormatArgumentType};

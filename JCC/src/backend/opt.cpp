@@ -1120,7 +1120,6 @@ void drop_unused(Driver* d) {
     for (u32 s = 1; s < symbols; s++) {
         Symbol* symbol = &m->symbols.data[s];
         if (live[s] || symbol->kind == SYM_FUNCTION || !(symbol->kind == SYM_ALIAS || (symbol->flags & SF_DEFINED))) continue;
-        o->stats->variables_dropped++;
         drop(symbol);
         if (symbol->kind == SYM_ALIAS) symbol->kind = SYM_NONE;
     }
@@ -1129,7 +1128,6 @@ void drop_unused(Driver* d) {
         Function f = m->functions.data[i];
         Symbol* s = &m->symbols.data[f.symbol];
         if (!live[f.symbol]) {
-            o->stats->functions_dropped++;
             drop(s);
             s->body = 0;
             continue;
@@ -1228,8 +1226,7 @@ bool opt_passes(const char* letters, u32* off) {
     return true;
 }
 
-void opt_module(Module* m, const OptOptions& options, Arena* scratch, OptStats* stats) {
-    *stats = {};
+void opt_module(Module* m, const OptOptions& options, Arena* scratch) {
     if (m->functions.count <= 1) return;
     Temp temp = temp_begin(scratch);
     Driver driver = {};
@@ -1238,15 +1235,12 @@ void opt_module(Module* m, const OptOptions& options, Arena* scratch, OptStats* 
     d->opt.m = m;
     d->opt.scratch = scratch;
     d->opt.options = options;
-    d->opt.stats = stats;
     d->opt.info = push_array_zero<FnInfo>(scratch, m->functions.count);
-    for (u32 i = 1; i < m->functions.count; i++) stats->insts_before += m->functions.data[i].inst_count;
     find_symbols(d);
     d->opt.slots.init(scratch, 256);
     d->opt.block_slots.init(scratch, 64);
     order_functions(d);
     for (u32 index : d->order) optimize_function(d, index);
-    for (u32 i = 1; i < m->functions.count; i++) stats->insts_after += m->functions.data[i].inst_count;
     drop_unused(d);  // (first, as most functions are gone when they are copied into all their callers)
     d->opt.slots.init(scratch, 256);
     for (u32 i = 1; i < m->functions.count; i++) {

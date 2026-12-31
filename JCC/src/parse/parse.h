@@ -343,6 +343,7 @@ UC_ASSERT_PLAIN_DATA(OutsideName);
 struct UnfoundName {
     u32 tok;
     u32 scope;
+    u32 type;  // 1: a declaration's type, taken for one though nothing had declared it
 };
 UC_ASSERT_PLAIN_DATA(UnfoundName);
 
@@ -576,6 +577,11 @@ struct Parser {
     Array<u32> typedefs;            // every declaration that is a Typedef or an AliasTemplate, in order
     Array<OutsideName> outside_names;
     Array<UnfoundName> unfound_names;  // (not one that a base which depends on a template's parameters may have; may hold one twice)
+    Array<UnfoundName> late_defaults;  // names that nothing declared yet in the default of a template's type parameter, "template <class T = B>":
+                                       //   Microsoft's extension, a type declared further on (parse_translation_unit_tokens finds it)
+    u32 late_from;                     // those before it were looked for already, with the prefix they are in
+    bool in_type_default;              // such a default is being parsed
+    u32 auto_declaring;  // 0, or the 'auto' variable whose initializer is being read
     u32 lookup_unseen;              // the innermost class with kScopeUnseenMember the last unqualified lookup left without finding the name
     Array<u32> guesses;             // the first tokens a guess was made at, for looking into them
     // For semantic analysis:

@@ -1,0 +1,13 @@
+namespace std { template<class E> class initializer_list { const E* b; const E* e; public: constexpr initializer_list() noexcept : b(0), e(0) {} constexpr const E* begin() const noexcept { return b; } constexpr const E* end() const noexcept { return e; } constexpr unsigned long long size() const noexcept { return e - b; } }; }
+struct X { int k; X() noexcept : k(1) {} X(const X&) noexcept : k(4) {} X(X&&) noexcept : k(2) {} X(std::initializer_list<X>) : k(3) {} };
+struct Y { int k; Y() noexcept : k(1) {} Y(Y&&) noexcept : k(2) {} Y(std::initializer_list<Y>) noexcept : k(3) {} };
+struct Z { int k; Z() noexcept : k(1) {} Z(Z&&) noexcept : k(2) {} Z(std::initializer_list<int>) : k(3) {} };
+struct A { int k; };
+struct Any { int k = 0; Any() {} Any(const Any&) = default; template<class U> Any(std::initializer_list<U>) { k = 4; } };
+template<class T> bool ne() { return noexcept(T{T()}); }
+int run() {
+    X x; Y y;
+    return noexcept(X{X()}) + noexcept(Y{Y()}) * 2 + noexcept(Z{Z()}) * 4 + noexcept(A{A()}) * 8 + ne<X>() * 16 + ne<Y>() * 32 + ne<Z>() * 64
+        + noexcept(X{x}) * 128 + noexcept(X(X())) * 512 + noexcept(X{}) * 1024 + noexcept(Any{Any()}) * 2048
+        + (X{x}.k) * 10000 + Any{Any()}.k * 100000 + ne<Any>() * 1000000;
+}

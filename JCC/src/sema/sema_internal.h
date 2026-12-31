@@ -396,7 +396,6 @@ UC_ASSERT_PLAIN_DATA(PacksAside);
 PacksAside packs_aside_begin(Sema* s);
 void packs_aside_end(Sema* s, const PacksAside& aside);
 
-inline const TArg* inst_args(const Sema* s, u32 inst) { return s->targs.data + s->insts.data[inst].first_arg; }
 inline u32 pack_first(const TArg& a) { return static_cast<u32>(a.value >> 32); }
 inline u32 pack_count(const TArg& a) { return static_cast<u32>(a.value); }
 bool args_equal(const Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb);
@@ -415,6 +414,9 @@ const RecordLayout* layout_of_base(Sema* s, const BasePlace& base);  // (a lambd
 // The alignment a field of type `t` requires whatever "#pragma pack" says (an alignment attribute on
 // its typedef or class, or what a closure's captures require), 0 if none; ~0u if not known yet.
 u32 sema_required_align(Sema* s, QualType t);
+// The alignment an attribute on a typedef gives the type, or 0.
+u32 sema_typedef_align(Sema* s, QualType t);
+u32 enum_written_align(Sema* s, u32 decl, u32 inst, Why* why);  // what "enum __declspec(align(16)) E" writes, 0 if nothing
 // Whether `target` is certainly no base of class `cls`, nor one of theirs (sema_expr.cpp).
 bool certainly_not_a_base(Sema* s, u32 cls, u32 target, u32 depth);
 // Whether the field `decl`, named "S::field" for its value, has no object of S there (sema_expr.cpp).
@@ -527,9 +529,6 @@ u32 constant_address_of_variable(const Sema* s, const Value& pointer);
 // What the address `v` in a constant object is of: a function or a variable (or a part of it), `decl` in `inst`, or the function a lambda
 // converts to, by its `closure`. False if `v` is no such address.
 bool constant_address_named(const Sema* s, const Value& v, u32* decl, u32* inst, QualType* closure);
-// The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
-// makes the object its initializer does: by a constexpr constructor, say. False if it does not.
-bool constant_variable_bytes(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size);
 // A pointer in such an object into a string literal's characters: where in the object it is,
 // the characters (`unit` bytes each, with the zero that ends them) and the element it points at.
 // (Or, where `function` is not 0, a pointer to that function, of instance `function_inst`.)
@@ -563,8 +562,10 @@ bool constant_address_given(Sema* s, u32 node, Env env, QualType to, ConstString
 // Pointer `v`, the value of the constant expression `node`, moved to the part of its object that the expression's type names where `to` is
 // a pointer to void, which names none. False where that is not known.
 bool constant_pointer_for_void(Sema* s, u32 node, Env env, QualType to, Value* v);
-// The same, with pointers into string literals too: up to `cap` of them in `strings`, their
-// characters copied into `keep`, and *count how many.
+// The bytes of variable `decl` (of class type `type`, `size` bytes), where constant evaluation
+// makes the object its initializer does: by a constexpr constructor, say. False if it does not.
+// The pointers into string literals in it: up to `cap` of them in `strings`, their characters
+// copied into `keep`, and *count how many.
 bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
 // The same for the object of class type `type` that expression or initializer `node` makes, read
 // in `env`: "GetCapabilities<T>()", "MakeTuple(Funcs...)" given to a member of an aggregate.
@@ -978,6 +979,9 @@ u32 sema_instantiated_here(Sema* s, u32 inst);
 // Whether class template instance `inst` is declared by an "extern template struct X<int>;": its
 // members defined outside the class, not inline, are made elsewhere.
 bool sema_instantiated_extern(Sema* s, u32 inst);
+// Whether the body of member function `decl` of instance `inst` is another object file's: the instance is declared by an "extern template",
+// the function is defined outside its class and is not inline. It is not looked at here, as clang has it.
+bool sema_body_made_elsewhere(Sema* s, u32 decl, u32 inst);
 // A function declared outside a class template and defined only as a friend in an instance this
 // translation unit explicitly instantiates: "friend R GetMember(Tag) { return Member; }" in
 // TShim, made by "template struct TShim<FTag, &A::x>;" for "friend R GetMember(FTag);" in FTag.
@@ -1488,6 +1492,8 @@ bool body_chosen(Typer* t, u32 node, u32* decl, u32* inst);
 bool expr_says_lifetimebound(Sema* s, u32 decl);
 // Whether a declaration of the function says "__attribute__((overloadable))".
 bool expr_says_overloadable(Sema* s, u32 decl);
+// Whether one says "__attribute__((exclude_from_explicit_instantiation))": "extern template" leaves it to be instantiated here.
+bool expr_says_instantiated_anyway(Sema* s, u32 decl);
 // "ns::A::A()", what __PRETTY_FUNCTION__ says of the constructor class `cls` is given without declaring one: empty for a
 // template's, a local or an unnamed class.
 Str implicit_constructor_text(Sema* s, u32 cls, u32 inst, Arena* arena);

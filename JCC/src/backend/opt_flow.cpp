@@ -871,7 +871,7 @@ bool opt_split(Opt* o, const View& in, Body* out) {
         any |= todo[b] != 0;
     }
     if (!any) return false;
-    o->stats->changes++;
+    o->changes++;
 
     body_init(out, o->scratch, in);
     Split split = {};

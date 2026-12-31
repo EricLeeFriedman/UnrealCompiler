@@ -85,6 +85,7 @@ CXX/class/class.local/p2.cpp
 CXX/class/class.local/p3.cpp
 CXX/class/class.local/p4.cpp
 CXX/class/class.mem/p5-0x.cpp
+CXX/class/class.mem/p8-0x.cpp
 CXX/class/class.nest/p1-cxx0x.cpp
 CXX/class/class.nest/p3.cpp
 CXX/class/class.nested.type/p1.cpp
@@ -231,12 +232,14 @@ CXX/over/over.match/over.match.best/p1-2a.cpp
 CXX/over/over.match/over.match.best/p1.cpp
 CXX/over/over.match/over.match.funcs/over.match.copy/p1.cpp
 CXX/over/over.match/over.match.funcs/over.match.oper/p3.cpp
+CXX/over/over.match/over.match.funcs/over.match.oper/p8-2a.cpp
 CXX/over/over.match/over.match.funcs/over.match.ref/p1.cpp
 CXX/over/over.match/over.match.funcs/p4-0x.cpp
 CXX/over/over.oper/over.literal/p7.cpp
 CXX/over/over.oper/over.oper.general/p1.cpp
 CXX/over/over.over/p2.cpp
 CXX/special/class.conv/class.conv.ctor/p1.cpp
+CXX/special/class.copy/p12-0x.cpp
 CXX/special/class.copy/p15-0x.cpp
 CXX/special/class.copy/p18-cxx11.cpp
 CXX/special/class.copy/p20.cpp
@@ -328,8 +331,10 @@ CXX/temp/temp.param/p11.cpp
 CXX/temp/temp.param/p13.cpp
 CXX/temp/temp.param/p8.cpp
 CXX/temp/temp.res/temp.local/p7.cpp
+CXX/temp/temp.res/temp.local/p9.cpp
 CXX/temp/temp.spec/temp.expl.spec/p1.cpp
 CXX/temp/temp.spec/temp.expl.spec/p11.cpp
+CXX/temp/temp.spec/temp.expl.spec/p18.cpp
 CXX/temp/temp.spec/temp.expl.spec/p19.cpp
 CXX/temp/temp.spec/temp.expl.spec/p20-2.cpp
 CXX/temp/temp.spec/temp.expl.spec/p20.cpp
@@ -340,6 +345,7 @@ CXX/temp/temp.spec/temp.expl.spec/p9.cpp
 CXX/temp/temp.spec/temp.explicit/p12.cpp
 CXX/temp/temp.spec/temp.explicit/p3-0x.cpp
 CXX/temp/temp.spec/temp.explicit/p6.cpp
+CXX/temp/temp.spec/temp.explicit/p9.cpp
 FixIt/fixit-cxx-init-order.cpp
 FixIt/fixit-nullability-declspec.cpp
 FixIt/fixit-static-assert.cpp
@@ -347,6 +353,7 @@ FixIt/fixit-unrecoverable.c
 FixIt/fixit-unrecoverable.cpp
 FixIt/fixit-vexing-parse-cxx0x.cpp
 FixIt/format-darwin-enum-class.cpp
+FixIt/format.cpp
 FixIt/member-mismatch.cpp
 FixIt/no-typo.c
 FixIt/typo-crash.cpp
@@ -391,6 +398,7 @@ Parser/cxx-bool.cpp
 Parser/cxx-concept-declaration.cpp
 Parser/cxx-concepts-ambig-constraint-expr.cpp
 Parser/cxx-declarator-attribute-crash.cpp
+Parser/cxx-default-args.cpp
 Parser/cxx-extern-c-array.cpp
 Parser/cxx-extra-virtual-specifiers.cpp
 Parser/cxx-in-c.c
@@ -411,6 +419,7 @@ Parser/declspec-supported.c
 Parser/diag-crash.c
 Parser/ext-int.cpp
 Parser/for.cpp
+Parser/friend-concept.cpp
 Parser/gh30908-scope-balance-on-invalid-var-direct-init-2.cpp
 Parser/if-scope-c90.c
 Parser/if-scope-c99.c
@@ -435,7 +444,9 @@ Parser/top-level-semi-cxx0x.cpp
 Parser/traditional_arg_scope.c
 Parser/typeof.c
 Parser/types.c
+Parser/using-template.cpp
 Parser/while-loop-outside-function.c
+Parser/while-loop-outside-function.cpp
 Parser/x64-windows-calling-convention-handling.c
 Preprocessor/_Pragma-in-macro-arg.cpp
 Preprocessor/c17.c
@@ -510,6 +521,7 @@ Sema/array-declared-as-incorrect-type.c
 Sema/artificial.c
 Sema/assign-null.c
 Sema/attr-callback.c
+Sema/attr-deprecated-message.c
 Sema/attr-leaf.c
 Sema/attr-lifetimebound-no-crash.cpp
 Sema/attr-malloc.c
@@ -733,6 +745,7 @@ SemaCXX/coroutine-no-move-ctor.cpp
 SemaCXX/crash-GH10518.cpp
 SemaCXX/crash-GH121274.cpp
 SemaCXX/crash-GH76228.cpp
+SemaCXX/crash-lambda-12645424.cpp
 SemaCXX/ctad-copy-init-list-narrowing.cpp
 SemaCXX/ctad.cpp
 SemaCXX/cv-unqual-rvalues.cpp
@@ -767,6 +780,7 @@ SemaCXX/dllimport-memptr.cpp
 SemaCXX/do-while-scope.cpp
 SemaCXX/dynamic-cast.cpp
 SemaCXX/empty-class-layout.cpp
+SemaCXX/enum-bitfield.cpp
 SemaCXX/enum-increment.cpp
 SemaCXX/err-missing-noreturn-2.cpp
 SemaCXX/err_reference_bind_drops_quals.cpp
@@ -942,6 +956,7 @@ SemaTemplate/defaulted.cpp
 SemaTemplate/deferred-concept-inst.cpp
 SemaTemplate/dependent-base-member-init.cpp
 SemaTemplate/dependent-typos-recovery.cpp
+SemaTemplate/derived.cpp
 SemaTemplate/destructor-template.cpp
 SemaTemplate/diagnose-enable-if-t.cpp
 SemaTemplate/enum-argument.cpp
@@ -973,6 +988,7 @@ SemaTemplate/instantiate-partial-spec.cpp
 SemaTemplate/instantiate-requires-clause.cpp
 SemaTemplate/instantiate-static-local.cpp
 SemaTemplate/instantiate-template-argument.cpp
+SemaTemplate/instantiate-type.cpp
 SemaTemplate/instantiate-typedef.cpp
 SemaTemplate/instantiation-default-3.cpp
 SemaTemplate/instantiation-depth-default.cpp

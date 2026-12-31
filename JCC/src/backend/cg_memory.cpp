@@ -657,8 +657,7 @@ void store_part(FnCg* c, const Inst& store) {
     consume_address(c, store.b);
 }
 
-void gen_store(FnCg* c, u32 i, const Inst& inst) {
-    (void)i;
+void gen_store(FnCg* c, const Inst& inst) {
     if (inst.sub) return;
     Asm* a = &c->a;
     const TyInfo ti = type_info(c, inst.type);

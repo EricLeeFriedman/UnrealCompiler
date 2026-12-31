@@ -629,11 +629,8 @@ static bool lambda_scope_walk(const Parser* p, u32 node, u32 lambda, u32* counte
                 for (u32 k = 0; k + (has_else ? 2 : 1) < count; ++k) then_at = p->nodes.data[then_at].next;
                 // The condition (and its init statement) first.
                 for (u32 c = n.first; c != 0 && c != then_at; c = p->nodes.data[c].next) {
-                    Node saved = p->nodes.data[c];
-                    (void)saved;
-                    u32 only = c;
-                    const Node& cn = p->nodes.data[only];
-                    if (only == lambda) {
+                    const Node& cn = p->nodes.data[c];
+                    if (c == lambda) {
                         *found = scope;
                         return true;
                     }

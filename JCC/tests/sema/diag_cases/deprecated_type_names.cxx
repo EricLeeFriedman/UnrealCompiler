@@ -23,3 +23,6 @@ T q;
 struct Same { int T; T* U; } same; // error
 struct Own { int T; const char* U; } own;
 int named(int T, const char* U = nullptr);
+struct [[deprecated]] Bad {};
+void g2(struct Bad* p, int Bad); // error
+void g3(Bad*, int (*Bad)(int)); // error

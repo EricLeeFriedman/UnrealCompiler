@@ -566,6 +566,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->typedefs.init(&p->arena);
     p->outside_names.init(&p->arena);
     p->unfound_names.init(&p->arena);
+    p->late_defaults.init(&p->arena);
     p->guesses.init(&p->arena);
     p->tok_ref.data = push_array_zero<u32>(&p->ref_arena, p->toks.count);
     p->tok_ref.count = p->toks.count;
@@ -654,6 +655,13 @@ bool parse_name_still_unfound(Parser* p, const UnfoundName& at) {
     const u32 found = lookup_unqualified(p, p->toks.data[at.tok].ident);
     p->scope = scope;
     if (p->lookup_dependent || p->lookup_unseen != 0) return false;
+    if (at.type != 0) {
+        // ("B b; struct B {};": a type of a namespace, declared only further on, or only where it is not looked for, "template <class T> struct S {}; T v;".)
+        if (found == 0) return true;
+        const Decl& t = p->decls.data[found];
+        return (t.kind == DeclKind::Class || t.kind == DeclKind::ClassTemplate || t.kind == DeclKind::Typedef || t.kind == DeclKind::Enum || t.kind == DeclKind::AliasTemplate) &&
+               p->scopes.data[t.scope].kind == ScopeKind::Namespace && t.tok > at.tok && !(t.flags & (kDeclHidden | kDeclFriend));
+    }
     if (found == 0) return true;
     // (A variable or an enumerator of a namespace that is declared after it is used; of a class, a member function sees what comes later.)
     const Decl& d = p->decls.data[found];
@@ -1184,6 +1192,7 @@ bool skip_attributes(Parser* p) {
             if (!at(p, Tok::LParen) || !skip_balanced(p)) return any;
             if (gnu && p->pos >= start + 4) parse_aligned_operands(p, start + 2, p->pos - 2);
             if (gnu && p->pos >= start + 4 && p->toks.data[start + 1].kind == Tok::LParen) check_attribute_list(p, start + 2, p->pos - 2, false);
+            if (declspec && p->pos >= start + 3) parse_aligned_operands(p, start + 1, p->pos - 1);
             if (declspec) note_property_clause(p, start, p->pos);
             // (__declspec(empty_bases(1)): the names in it are read as an attribute list, without the second pair of parentheses.)
             if (declspec && p->pos >= start + 3) check_attribute_list(p, start + 1, p->pos - 1, false);
@@ -1194,7 +1203,7 @@ bool skip_attributes(Parser* p) {
     }
 }
 
-// GNU's aligned(operand) among the tokens [first, last) of an __attribute__ list, when its operand
+// GNU's aligned(operand) among the tokens [first, last) of an __attribute__ list, or __declspec's align(operand), when its operand
 // is not a number ("aligned(__alignof(T) * 2)"): parsed as alignas's is and kept in
 // Parser::bounds under the "aligned" token, so that its names are found and semantic analysis can
 // evaluate it. An operand this cannot parse is only stepped over.
@@ -1206,7 +1215,7 @@ static void parse_aligned_operands(Parser* p, u32 first, u32 last) {
         // (The size of a vector too, "ext_vector_type(N)" of an alias template. A name alone is the
         // template's parameter or a constant.)
         bool vector = str_eq(name, str_lit("vector_size")) || str_eq(name, str_lit("__vector_size__")) || str_eq(name, str_lit("ext_vector_type")) || str_eq(name, str_lit("__ext_vector_type__"));
-        if (!vector && !str_eq(name, str_lit("aligned")) && !str_eq(name, str_lit("__aligned__"))) continue;
+        if (!vector && !str_eq(name, str_lit("align")) && !str_eq(name, str_lit("aligned")) && !str_eq(name, str_lit("__aligned__"))) continue;
         if (p->toks.data[i + 3].kind == Tok::RParen && p->toks.data[i + 2].kind != Tok::Identifier) continue;  // (a number alone: read from its token)
         u32 saved_pos = p->pos;
         p->pos = i + 2;

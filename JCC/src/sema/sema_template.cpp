@@ -2516,7 +2516,7 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
                 // type, [temp.deduct.type]/9. A value of another kind of type, "S<0>", matches neither.)
                 QualType declared = decl_type_written(s, static_cast<u32>(pattern.value));
                 const TypeKind kind = declared != 0 && is_unresolved(s, declared) ? canonical_type(s, declared).kind : TypeKind::Builtin;
-                if (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer) return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
+                if (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer) return deduce_type(d, declared & ~kQualMask, canonical(s, arg.type) & ~kQualMask, 0);  // ("T* const P": its own "const" says nothing)
                 // (And "template <class T, T V>" given the number of a parameter declared "auto", whose type is its
                 // own: T is that type.)
                 if (kind == TypeKind::Param) return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
@@ -4520,6 +4520,27 @@ static bool constructor_guides(Sema* s, u32 tmpl, u32 parent, u32 cls, u32 scope
         if (made == 0 || is_unresolved(s, made)) return false;
         ClassGuide guide = {};
         QualType own_bound = 0;  // of a constructor template, with its own parameters deduced
+        if (d.kind == DeclKind::FunctionTemplate && argc != 0) {
+            // (A constructor template whose own parameters fail for that class, "template <enable_if_t<is_allocator<A>, int> = 0>
+            // list(size_type, const T&, const A&)", is no guide; nor one with a parameter an argument certainly does not convert to.)
+            // (Asked before the parameters are read in that class: "typename traits<A>::size_type" of an A that is no allocator is an error there.)
+            const Type mt = canonical_type(s, made);
+            u32 def = 0;
+            u32 member_inst = 0;
+            u32 deduced = 0;
+            Why why = Why::None;
+            if (mt.kind == TypeKind::Record && class_pattern(s, mt.a, mt.d, &def, &member_inst, &why) && def == p->scopes.data[scope].owner) {
+                const int taken = deduce_call(s, x, member_inst, nullptr, 0, args, argc, &deduced);
+                const QualType type = taken == 1 ? decl_type(s, fn, deduced) : 0;
+                const Type it = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                bool refused = taken == 0;
+                for (u32 i = 0; it.kind == TypeKind::Function && i < argc && i < it.c && !refused; ++i) {
+                    refused = expr_converts(s, args[i], s->type_lists.data[it.b + i]) == 0;
+                }
+                if (refused) continue;
+                if (it.kind == TypeKind::Function) own_bound = type;
+            }
+        }
         if (!pack && argc != 0) {
             // (A parameter the arguments deduce nothing for, "const size_type _Count" of a
             // vector's, judged once the class's arguments are known: not this guide if an
@@ -4539,26 +4560,6 @@ static bool constructor_guides(Sema* s, u32 tmpl, u32 parent, u32 cls, u32 scope
                     refused = !is_unresolved(s, param) && expr_converts(s, args[i], param) == 0;
                 }
                 if (refused) continue;
-            }
-        }
-        if (d.kind == DeclKind::FunctionTemplate && argc != 0) {
-            // (A constructor template whose own parameters fail for that class, "template <enable_if_t<is_allocator<A>, int> = 0>
-            // list(size_type, const T&, const A&)", is no guide; nor one with a parameter an argument certainly does not convert to.)
-            const Type mt = canonical_type(s, made);
-            u32 def = 0;
-            u32 member_inst = 0;
-            u32 deduced = 0;
-            Why why = Why::None;
-            if (mt.kind == TypeKind::Record && class_pattern(s, mt.a, mt.d, &def, &member_inst, &why) && def == p->scopes.data[scope].owner) {
-                const int taken = deduce_call(s, x, member_inst, nullptr, 0, args, argc, &deduced);
-                const QualType type = taken == 1 ? decl_type(s, fn, deduced) : 0;
-                const Type it = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-                bool refused = taken == 0;
-                for (u32 i = 0; it.kind == TypeKind::Function && i < argc && i < it.c && !refused; ++i) {
-                    refused = expr_converts(s, args[i], s->type_lists.data[it.b + i]) == 0;
-                }
-                if (refused) continue;
-                if (it.kind == TypeKind::Function) own_bound = type;
             }
         }
         // (Its parameters as the class made has them, for which binds the arguments better.)
@@ -4644,6 +4645,9 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     if (names == nullptr) {
         const bool converting_only = s->deducing_copy;
         s->deducing_copy = false;
+        // (A class made only to see whether a guide takes the arguments, the basic_string<int, ..., int> of "basic_string(sv, 1, 2)", is none
+        // the program uses.)
+        ++s->deducing;
         Temp temp = temp_begin(&s->scratch);
         Array<ClassGuide> guides = {};
         guides.init(&s->scratch, 16);
@@ -4673,6 +4677,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             made = guides.data[i].made;
             if (taken_by != nullptr && guides.data[i].bound != 0) *taken_by = canonical_type(s, guides.data[i].bound);
         }
+        --s->deducing;
         const bool none = guides.count == 0;
         temp_end(temp);
         if (!known || !none) return made;
@@ -7698,6 +7703,26 @@ static bool written_value_refused(Sema* s, u32 param, QualType type, const TArg&
     Why unknown = Why::None;
     return in.reserved == kArgVariable && !declared_reference(s, param, type) && canonical_type(s, in.type).kind != TypeKind::Pointer &&
            decl_value(s, static_cast<u32>(in.value), static_cast<u32>(in.value >> 32), &number, &unknown) && number.object == 0 && value_does_not_fit(s, type, arg_of_value(s, number));
+}
+
+// Whether a value argument written for class template `tmpl`, whose arguments are all known, is certainly none of its parameter's
+// values, "C<-1>" of an unsigned N or "C<1.5>" of an int.
+bool template_value_refused(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count) {
+    u32 params[32];  // plain-data-ok: template_params fills `known`
+    const u32 known = template_params(s, tmpl, params, 32);
+    for (u32 i = 0, at = 0; i < count && at < known; ++i) {
+        const u32 param = params[at];
+        const bool pack = s->p->decls.data[param].flags & kDeclPack;
+        at += pack ? 0 : 1;
+        if (s->p->decls.data[param].kind != DeclKind::TemplateValueParam || args[i].kind != ArgKind::Value) continue;
+        // (A number, or a constant variable's: of another argument even asking for the parameter's type may make something.)
+        if (args[i].reserved != 0 && args[i].reserved != kArgVariable) continue;
+        const TypeKind written = args[i].type != 0 && !is_unresolved(s, args[i].type) ? canonical_type(s, args[i].type).kind : TypeKind::Builtin;
+        if (written != TypeKind::Builtin && written != TypeKind::Enum) continue;
+        const QualType type = value_param_type(s, tmpl, parent, param, args, i);
+        if (written_value_refused(s, param, type, args[i])) return true;
+    }
+    return false;
 }
 
 // The type of `fn`, the function of template `tmpl`, a member of instance `parent` where that is not 0, with the template's own parameters still in it

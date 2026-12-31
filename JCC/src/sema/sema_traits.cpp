@@ -8333,6 +8333,16 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
     return told;
 }
 
+bool certainly_no_literal_type(Sema* s, QualType type) {
+    // (A class with a base may inherit a constexpr constructor, which the trait does not look for.)
+    const Type c = canonical_type(s, type);
+    const u32 definition = c.kind == TypeKind::Record ? tag_definition(s, c.a) : 0;
+    if (definition == 0 || s->p->decls.data[definition].own_scope == 0 || s->p->scopes.data[s->p->decls.data[definition].own_scope].first_link != 0) return false;
+    Value literal = {};
+    Why why = Why::None;
+    return trait_value(s, Trait::IsLiteral, &type, 1, &literal, &why) && literal.bits == 0;
+}
+
 bool ends_trivially(Sema* s, QualType type) {
     if (type == 0 || is_unresolved(s, type)) return false;
     Type c = canonical_type(s, type);

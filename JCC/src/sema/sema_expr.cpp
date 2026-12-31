@@ -44989,6 +44989,11 @@ static void check_member_value(Sema* s, Typer* t, const Node& n, u32 inst) {
     if (p->nodes.data[n.first].next != 0) return report_several_values(s, t, type, n.first);
     if (report_list_for_scalar(s, t, type, n.first)) return;
     report_invalid_conversion(s, t, type, n.first, true);
+    // (In an instance of a template, "t(1)" of a member whose class has constructors and none that takes it.)
+    if (inst != 0 && typed_for_code(t) && canonical_type(s, type).kind == TypeKind::Record && class_not_aggregate(s, type) && std_list_element(s, type) == 0) {
+        const u32 written = static_cast<u32>(&n - p->nodes.data);
+        report_no_constructor(s, t, n.tok, constructor_for(t, canonical(s, type) & ~kQualMask, written, true, 0));
+    }
     // ("c(x)" from a "const C&" of a class that cannot be copied.)
     if (canonical_type(s, type).kind == TypeKind::Record) report_deleted_copy(t, n.tok, type, type_expr(t, n.first, 0));
 }

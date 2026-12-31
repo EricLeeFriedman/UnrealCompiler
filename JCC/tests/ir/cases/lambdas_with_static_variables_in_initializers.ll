@@ -102,8 +102,9 @@ L0:
   %t6 = mul nsw i32 %t5, 10
   %t7 = add nsw i32 %t4, %t6
   %t8 = load i32, ptr @"?known@@3HA", align 4
-  %t9 = add nsw i32 %t7, %t8
-  ret i32 %t9
+  %t9 = mul nsw i32 %t8, 3
+  %t10 = add nsw i32 %t7, %t9
+  ret i32 %t10
 }
 
 define internal void @"global.init.ordered"() {

@@ -7832,8 +7832,9 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                     return Flow::Fail;
                 }
                 // ("[] { static int calls = 0; return ++calls; }": it lives on from call to call, so that no call is a constant.)
-                if ((has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_)) && !has_specifier(s, decl, Kw::const_) &&
-                    !has_specifier(s, decl, Kw::constexpr_)) {
+                // (Not "extern thread_local int t;", which only declares one.)
+                if (!has_specifier(s, decl, Kw::extern_) && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_)) &&
+                    !has_specifier(s, decl, Kw::const_) && !has_specifier(s, decl, Kw::constexpr_)) {
                     not_constant(e);
                     return Flow::Fail;
                 }

@@ -4,4 +4,7 @@ int first = next() * 10 + next();
 int inner = [](int v) { auto add = [v](auto w) { static int calls = 5; return calls++ + v + w; }; return add(1) + add(2) + add('a'); }(10);
 auto fixed = [] { static constexpr int size = 4; static const int more = 2; return size + more; };
 int known = fixed();
-int run() { return next() * 1000000 + first * 10000 + inner * 10 + known; }
+// (One that is only declared does not stop a function from being a constant.)
+constexpr int declares() { extern thread_local int elsewhere; return 3; }
+constexpr int three = declares();
+int run() { return next() * 1000000 + first * 10000 + inner * 10 + known * three; }

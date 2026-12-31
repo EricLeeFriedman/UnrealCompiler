@@ -8895,6 +8895,10 @@ static bool c_never_converts(Typer* t, QualType type, u32 value_node, bool eleme
     }
     if (int_conversions && (from.kind == TypeKind::Pointer || from.kind == TypeKind::Array || from.kind == TypeKind::Function) &&
         (to.kind == TypeKind::Enum || (to.kind == TypeKind::Builtin && to.builtin != Builtin::Bool && builtin_is_integer(to.builtin)))) return true;
+    // (A pointer and a floating-point number never convert.)
+    const bool address = from.kind == TypeKind::Pointer || from.kind == TypeKind::Array || from.kind == TypeKind::Function;
+    if (to.kind == TypeKind::Pointer && from.kind == TypeKind::Builtin && is_floating(from.builtin)) return true;
+    if (address && to.kind == TypeKind::Builtin && is_floating(to.builtin)) return true;
     return from.kind == TypeKind::Record;
 }
 
@@ -39210,6 +39214,11 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
             }
             return;
         case NodeKind::Call: {
+            // (A struct that is only declared cannot be passed, with a prototype or without one.)
+            for (u32 arg = n.first != 0 ? p->nodes.data[n.first].next : 0; arg != 0; arg = p->nodes.data[arg].next) {
+                const QualType given = type_expr(t, arg, 0).type;
+                if (given != 0 && !is_unresolved(s, given) && canonical_type(s, given).kind == TypeKind::Record && never_defined_class(s, given)) sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::IncompleteType);
+            }
             Type function = {};
             if (n.first == 0 || !c_prototype(t, n.first, &function)) break;
             u32 count = 0;

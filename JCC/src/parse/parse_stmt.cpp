@@ -126,6 +126,19 @@ bool parse_for(Parser* p) {
                 const Kw word = kw_of(p->toks.data[tok]);
                 if (word == Kw::static_ || word == Kw::extern_ || word == Kw::thread_local_) fail(p, "a loop's variable has no storage class");  // (and read on)
             }
+            // (C: the first part of a "for" declares variables, "auto" or "register", and the condition declares nothing.)
+            if (ok && p->lang_c && p->tentative == 0) {
+                const Kw word = kw_of(p->toks.data[tok]);
+                bool variable = false;
+                bool other = part == 1 || word == Kw::static_ || word == Kw::extern_ || word == Kw::thread_local_;
+                for (u32 one = static_cast<u32>(first); one < p->decls.count; ++one) {
+                    const Decl& d = p->decls.data[one];
+                    if (d.scope != p->scope) continue;
+                    variable = variable || d.kind == DeclKind::Var;
+                    other = other || d.kind == DeclKind::Function || d.kind == DeclKind::Typedef;
+                }
+                if (other || !variable) fail(p, "a for loop declares only variables");  // (and read on)
+            }
             if (range) {
                 range_decl = made;
                 range_first = static_cast<u32>(first);

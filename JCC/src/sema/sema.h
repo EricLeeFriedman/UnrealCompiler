@@ -628,6 +628,7 @@ enum class DiagCode : u16 {
     TemplateArguments,
     BadCapture,
     CaptureOfTemporary,
+    TypeAsValue,
     StaticOverride,
     StaticOutsideClass,
     AutoWithoutInitializer,

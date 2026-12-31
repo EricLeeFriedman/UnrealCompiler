@@ -23848,6 +23848,23 @@ UC_OUT_OF_LINE static Expr subscript_of_any_count(Typer* t, u32 node, const Node
     return r.value;
 }
 
+// Whether the token is written among the arguments of a built-in, "__builtin_bit_cast(T, x)", which may take types.
+static bool builtin_argument(Sema* s, u32 tok) {
+    u32 open = 0;
+    for (u32 t = tok - 1, steps = 0; t > 1 && steps < 256; --t, ++steps) {
+        if (tok_is(s, t, Tok::Semi) || tok_is(s, t, Tok::LBrace) || tok_is(s, t, Tok::RBrace)) return false;
+        if (tok_is(s, t, Tok::RParen)) ++open;
+        if (!tok_is(s, t, Tok::LParen)) continue;
+        if (open != 0) {
+            --open;
+            continue;
+        }
+        const PpToken& callee = tok_at(s, t - 1);
+        if (callee.kind == Tok::Identifier && ident_text(s, callee.ident).len > 1 && ident_text(s, callee.ident).data[0] == '_' && ident_text(s, callee.ident).data[1] == '_') return true;
+    }
+    return false;
+}
+
 Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -24695,6 +24712,14 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::Noexcept:
         case NodeKind::Requires:  // (a requires-expression, "requires(T& t) { t.fetch_add(p); }")
             return prvalue(type_builtin(s, Builtin::Bool));
+        case NodeKind::Type:
+            // ("int x = A;", "g(E)": a type where a value should be, which the parser lets pass.)
+            if (!t->judging && t->body_inst == 0 && !s->p->lang_c && n.extra == n.tok + 1 && tok_at(s, n.tok).kind == Tok::Identifier && kw_at(s, n.tok) == Kw::none) {
+                const u32 named = s->p->tok_ref.data[n.tok];
+                const DeclKind kind = named != 0 && named < s->p->decls.count ? s->p->decls.data[named].kind : DeclKind::None;
+                if ((kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Typedef) && !builtin_argument(s, n.tok)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::TypeAsValue);
+            }
+            return unknown();
         case NodeKind::TypeTrait:
             report_trait_of_incomplete(t, n);
             return prvalue(type_builtin(s, trait_is_a_number(s, n.tok) ? Builtin::ULongLong : Builtin::Bool));

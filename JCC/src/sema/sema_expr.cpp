@@ -48684,7 +48684,6 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_using_in_template_class(s, decl);
     for (u32 decl : checked.decls) check_using_repeated(s, decl);
     for (u32 decl : checked.decls) check_template_declaration(s, decl);
-    for (u32 decl : checked.decls) check_incomplete_object(s, decl);
     for (u32 decl : checked.decls) check_specialized_after(s, decl);
     for (u32 decl : checked.decls) check_template_id(s, decl);
     for (u32 decl : checked.decls) check_unexpanded_packs(s, decl);
@@ -48795,6 +48794,9 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         if (d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param) parse_visit_initializer(s->p, decl, annotate_expression, &a, annotate_branch);
     }
     for (u32 decl : checked.decls) check_declared_expressions(s, decl);
+    // (After the bodies are typed: it asks what an "auto" initializer gives, and what is asked here first is kept, with nothing said
+    // of what is wrong in the call.)
+    for (u32 decl : checked.decls) check_incomplete_object(s, decl);
     for (u32 decl : checked.decls) check_parts_made(s, decl);
     for (u32 decl : checked.decls) check_parts_destroyed(s, decl);
     for (u32 decl : checked.decls) check_delegation(s, decl, 0);

@@ -26459,6 +26459,9 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
     if (e.address_count != 0) return e;
     if ((e.type == 0 || is_unresolved(s, e.type)) && cut_short(s, cuts)) return e;
     if (s->report_muted != 0 && (e.type == 0 || is_unresolved(s, e.type))) return e;
+    // (The whole call typed to judge or to deduce a type, "auto x = f(1);", is typed again where it is written, to say what is wrong with it.
+    // Not those among its arguments: "f(f(f(1)))" would be typed twice as often with each.)
+    if (t->judging && depth == 0 && s->p->nodes.data[node].kind == NodeKind::Call) return e;
     if (node < s->expr_types.count) {
         s->expr_types.data[node] = e.type != 0 ? e.type : 1;
         s->expr_info.data[node] = static_cast<u8>(e.category | (e.is_null ? 4 : 0) | (e.is_string ? 8 : 0));

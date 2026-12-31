@@ -8989,6 +8989,8 @@ static void report_declared_returns(Typer* t, Typer* body, u32 lambda);
 
 namespace {
 
+static bool written_before(Sema* s, u32 tok, Str word, bool of_class);
+
 // Whether the template arguments written at `less` are those of instance `inst`, as far as they go.
 static bool arguments_of_instance(Typer* t, u32 less, u32 inst) {
     Sema* s = t->s;
@@ -9178,7 +9180,7 @@ static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* q
         // (In an instance of a template: where the class is known whole, not a placeholder of arguments not known.)
         bool in_instance = t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
                            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)));
-        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && (class_defined(s, cls.decl, cls.inst) || (cls.inst == 0 && never_defined_class(s, type_record(s, cls.decl, 0)) && !sema_member_imported(s, t->function, t->body_inst))) && (t->pack_at != 0 || !in_pack_expansion(s, n.tok)))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
+        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && (class_defined(s, cls.decl, cls.inst) || (cls.inst == 0 && never_defined_class(s, type_record(s, cls.decl, 0)) && !(t->cls != 0 && written_before(s, s->p->decls.data[t->cls].tok, str_lit("dllimport"), true)))) && (t->pack_at != 0 || !in_pack_expansion(s, n.tok)))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
         }
     }

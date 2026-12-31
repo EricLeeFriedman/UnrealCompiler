@@ -14945,7 +14945,8 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
     // (C steps a "void*" and a pointer to a function by bytes, a GNU extension.)
     // (And "p -= q" of two pointers or "n += p", made with a warning.)
     if (s->p->lang_c && (op == Tok::Plus || op == Tok::PlusEqual || op == Tok::Minus || op == Tok::MinusEqual) &&
-        (a == Scalar::Void || a == Scalar::Function || b == Scalar::Void || b == Scalar::Function || ((op == Tok::PlusEqual || op == Tok::MinusEqual) && (a == Scalar::Object || b == Scalar::Object) && !(a == Scalar::Object && b == Scalar::Floating)))) return;
+        (a == Scalar::Void || a == Scalar::Function || b == Scalar::Void || b == Scalar::Function || ((op == Tok::PlusEqual || op == Tok::MinusEqual) && (a == Scalar::Object || b == Scalar::Object) && !(a == Scalar::Object && b == Scalar::Floating) &&
+         !(op == Tok::PlusEqual && a == Scalar::Object && b == Scalar::Object)))) return;
     bool bad = false;
     switch (op) {
         case Tok::Percent: case Tok::LessLess: case Tok::GreaterGreater: case Tok::Amp: case Tok::Pipe: case Tok::Caret:
@@ -14967,8 +14968,11 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
                   (address(a) && !address(b) && (a != Scalar::Object || b != Scalar::Integer));
             break;
         case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual: {
-            // (C++: errors. C only warns.)
-            if (s->p->lang_c) return;
+            // (C++: errors. C only warns, but of a pointer beside a floating-point number.)
+            if (s->p->lang_c) {
+                bad = (address(a) && b == Scalar::Floating) || (address(b) && a == Scalar::Floating);
+                break;
+            }
             const bool equality = op == Tok::EqualEqual || op == Tok::ExclaimEqual;
             if (number(a) && number(b)) return;
             if (apart(a) || apart(b)) {
@@ -16441,8 +16445,6 @@ static void check_pointer_integer(Typer* t, const Node& n, const Expr* operands)
         const Type one = canonical_type(s, operands[i].type);
         const Type other = canonical_type(s, operands[1 - i].type);
         if (one.kind != TypeKind::Pointer && one.kind != TypeKind::Array) continue;
-        // ("p == 1.0": no comparison at all.)
-        if (other.kind == TypeKind::Builtin && !builtin_is_integer(other.builtin) && is_arithmetic(other)) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
         if (!(other.kind == TypeKind::Enum || (other.kind == TypeKind::Builtin && builtin_is_integer(other.builtin)))) continue;
         Value v = {};
         Why why = Why::None;
@@ -21948,6 +21950,16 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     };
     if (pointer(a) && null_by_value(t, no, b)) b.is_null = true;
     if (pointer(b) && null_by_value(t, yes, a)) a.is_null = true;
+    // (C: "c ? s : 1" of a structure, "c ? p : 1.0" of a pointer and a floating-point number.)
+    if (s->p->lang_c && a.type != 0 && b.type != 0 && !is_unresolved(s, a.type) && !is_unresolved(s, b.type) && checked_here(t)) {
+        const Type ca = canonical_type(s, a.type);
+        const Type cb = canonical_type(s, b.type);
+        const auto nothing = [](const Type& x) { return x.kind == TypeKind::Builtin && x.builtin == Builtin::Void; };
+        const auto floating = [](const Type& x) { return x.kind == TypeKind::Builtin && is_arithmetic(x) && !builtin_is_integer(x.builtin); };
+        if (((ca.kind == TypeKind::Record) != (cb.kind == TypeKind::Record) && !nothing(ca) && !nothing(cb)) || (pointer(a) && floating(cb)) || (pointer(b) && floating(ca))) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+        }
+    }
     bool invalid = false;
     Expr e = conditional_of(s, a, b, &invalid);
     if (e.type != 0 && depth < 48 && generic_to_pointer_fails(t, a, b, e.type)) {

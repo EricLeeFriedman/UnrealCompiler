@@ -478,6 +478,7 @@ struct ConstCall {
     u32 fn;
     u32 inst;
     u32 next;  // the one before it with the same hash, + 1
+    bool asks;  // Sema::asked_whether_constant when it was made
     Value value;
 };
 UC_ASSERT_PLAIN_DATA(ConstCall);
@@ -644,6 +645,9 @@ enum class DiagCode : u16 {
     FieldWithoutObject,
     CaseRepeated,
     CaseNotConstant,
+    CaseNotInteger,
+    CaseNarrowed,
+    JumpIntoConstexprIf,
     CaseBypassesVariable,
     SwitchNotOnInteger,
     HandlerAfterAll,
@@ -703,7 +707,7 @@ enum class DiagCode : u16 {
     HandlerOfBaseFirst,
     ThrowFromNoexcept, UnqualifiedStdCast, SwitchMissesValue, MissingOverride, BufferOverflow, EnumCompare, AnonEnumConversion, EnumEnumConversion, EnumCompareConditional, EnumFloatConversion, OutOfRangeCompare, NullToNonnull, NullReturned, UnusedFunction, PointerIntegerCompare, SwitchValueNotListed, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
     ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
-    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, FloatPrecision, FloatToInteger, IntegerPrecision, Shorten64, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString,
+    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, FloatPrecision, FloatToInteger, IntegerPrecision, Shorten64, IntToFloat, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,
@@ -859,6 +863,7 @@ enum class DiagCode : u16 {
     SubscriptEmpty,
     DefaultArgumentNotOfFunction,
     DefaultArgumentAddedOutside,
+    DefaultArgumentOfSpecialization,
     DefaultArgumentUsesLocal,
     CatchRValueReference,
     MemberIsType,
@@ -926,6 +931,9 @@ enum class DiagCode : u16 {
     VexingParse,
     MismatchedTags,
     DefaultedDeleted,
+    NoexceptMissing,
+    QualifierHasNoMembers,  // "T::x" where T is a type that has no members: "int", a pointer
+    ConstexprNoLiteral,
     Count,
 };
 struct SemaDiag {
@@ -934,6 +942,7 @@ struct SemaDiag {
     u16 code;     // DiagCode
     u32 note;     // the token of a second place it is about ("declared here"); 0 for none
     Str detail;   // what the text ends in, after ": "; empty for none
+    u32 among;    // NoMember: the class the name was looked for in; 0 if not known
 };
 UC_ASSERT_PLAIN_DATA(SemaDiag);
 constexpr u32 kMaxDiags = 256;  // errors, and as many warnings
@@ -1266,6 +1275,8 @@ struct Sema {
     u32 access_inside;                  // inside constructing_throws: a private constructor may be reachable (the code's own
                                         //   class or friends), not the outside's
     DefaultSite default_site;           // the default member initializer the generator puts in an object's image
+    // Whether "__builtin_is_constant_evaluated()" was asked for in a value worked out since this was cleared.
+    bool asked_whether_constant;
     u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
     u32 judged_operands;                // inside this many nested requirements of a function body: a "decltype" or "sizeof" operand is judged by the rules for calls
     bool types_default_argument;        // while a default argument is typed for a call of its function, whose type is known

@@ -1,0 +1,26 @@
+// "W w(Fn(&mul<5>));" is a variable: the name of a parameter has no template arguments.
+using Fn = int (*)(int);
+template <int K>
+int mul(int x) {
+    return x * K;
+}
+struct W {
+    Fn a;
+    W(Fn f) : a(f) {}
+};
+template <class T>
+struct B {
+    T v;
+};
+template <class T>
+B<T> b{T(4)};
+
+int run() {
+    W w(Fn(&mul<5>));
+    W v(Fn((mul<7>)));
+    struct Q {  // (a parameter in parentheses is one still)
+        int h(B<int>(x)) { return x.v; }
+    };
+    B<int> copy(B<int>(b<int>));
+    return w.a(3) + v.a(100) + copy.v + Q{}.h({6});
+}

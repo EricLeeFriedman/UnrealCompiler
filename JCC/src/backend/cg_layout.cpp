@@ -223,9 +223,11 @@ void find_cold(const FnCg* c, u32 own_blocks, const Turn* turns, u32 turn_count,
         if (turn < turn_count && c->pads[turns[turn].pad].offset < to) continue;
         const bool asks = is_jcc(a, over), goes_over = place_of(c, over) >= to && place_of(c, over) <= start(next);
         if (asks && !goes_over) continue;
+        // (The jump stays where a call returns to it: nothing else is to be at that address, see returns_at.)
+        const u8 before = !goes_over ? u8{0} : asks ? static_cast<u8>(JCC_SIZE) : returns_at(c, over.offset - 1) ? u8{0} : static_cast<u8>(JMP_SIZE);
         const u32 end = first_fixup(a.fixups.data, a.fixups.count, to);
         const bool returns = !(end > fix && is_jump(a.fixups[end - 1]) && a.fixups[end - 1].offset + 4 == to && !is_jcc(a, a.fixups[end - 1]));
-        cuts->push(Cut{fix - 1, from, to, 0, returns, next < own_blocks ? c->order[next] | JUMP_BIT : c->epilogue | JUMP_BIT, goes_over ? static_cast<u8>(asks ? JCC_SIZE : JMP_SIZE) : u8{0}, asks});
+        cuts->push(Cut{fix - 1, from, to, 0, returns, next < own_blocks ? c->order[next] | JUMP_BIT : c->epilogue | JUMP_BIT, before, asks});
     }
 }
 
@@ -316,7 +318,7 @@ void place_code(FnCg* c) {
             pad_nops(a, before->size);
             const u32 more = asm_label(a);
             asm_bind(a, more);
-            move_without_cuts(t, t.split, t.after - JMP_SIZE);
+            move_without_cuts(t, t.split, returns_at(c, t.after - JMP_SIZE) ? t.after : t.after - JMP_SIZE);
             move_without_cuts(t, t.head, t.split - JCC_SIZE);
             jcc_to(a, opposite(t.leaves), more);
             const u32 out = fixups[t.leaves].target & ~JUMP_BIT;

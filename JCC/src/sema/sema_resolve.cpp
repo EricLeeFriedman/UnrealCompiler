@@ -555,7 +555,6 @@ bool decl_is_dependent(const Sema* s, u32 decl) {
     return false;
 }
 
-static bool local_of_fixed_type(Sema* s, u32 decl, u32 depth);
 
 // Whether the tokens [first, end), but the one at `skip`, name only what depends on no template: fundamental types and classes,
 // enums and typedefs that are no template's or are written without its parameters, specializations of a class template that is
@@ -620,7 +619,7 @@ static bool names_fixed_types(Sema* s, u32 first, u32 end, u32 skip, bool* place
 
 // Whether a variable, parameter or structured binding of a template's function has a type that does not depend on the template:
 // the written one names nothing that does, and neither does what a placeholder or an array of unknown bound takes it from.
-static bool local_of_fixed_type(Sema* s, u32 decl, u32 depth) {
+bool local_of_fixed_type(Sema* s, u32 decl, u32 depth) {
     const Parser* p = s->p;
     if (depth > 16) return false;
     // (A binding is of what the whole is made of.)
@@ -1555,6 +1554,9 @@ Named read_name(Reader* r, bool* single_param) {
                     // or constraints they do not satisfy. Said where a declaration that is no template writes it.)
                     if (is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution && cur.ttp == 0 && cur.inst == 0 && template_args_known(s, args.data, args.count) &&
                         parameters_tell(s, cur.decl)) {
+                        s->bad_template_ids.put(name_tok, 1);
+                    } else if (!is_unresolved(s, type) && cur.ttp == 0 && cur.inst == 0 && s->p->decls.data[cur.decl].kind == DeclKind::ClassTemplate && template_args_known(s, args.data, args.count) &&
+                               template_value_refused(s, cur.decl, cur.inst, args.data, args.count)) {
                         s->bad_template_ids.put(name_tok, 1);
                     }
                     // ("X<Id<int&>*>": an argument that is no type, made through an alias or written so.)
@@ -2493,32 +2495,60 @@ struct Suffix {
     u32 noexcept_tok;  // "noexcept" written with a condition, whose value says if the type is
 };
 
+// Whether the parentheses that open at `open` begin a declarator of a pointer or a reference: "(*", "(__vectorcall S::*", "(&".
+static bool opens_pointer(const Sema* s, u32 open) {
+    u32 t = open + 1;
+    while (kw_of(tok_at(s, t)) == Kw::vectorcall_ || kw_of(tok_at(s, t)) == Kw::cdecl_) ++t;
+    while (tok_at(s, t).kind == Tok::Identifier && tok_at(s, t + 1).kind == Tok::ColonColon) t += 2;
+    const Tok kind = tok_at(s, t).kind;
+    return kind == Tok::Star || kind == Tok::Amp || kind == Tok::AmpAmp;
+}
+
 // Whether "__vectorcall" is written for the function whose parameters open at `open`: before it
 // back to where the declaration starts, "float __vectorcall f(", or in the parentheses of the
-// declarator before it, "(__vectorcall *p)(".
+// declarator before it, "(__vectorcall *p)(". Not one written in a type the declaration names,
+// "__typeof__(int (__vectorcall *)())* f(" or "S<int (__vectorcall *)()> f(". Of a declaration of several, the one written
+// before the first declarator is every one's, "float __vectorcall a(float), b(float);", and one written straight after a
+// comma, "int c(), __vectorcall d();", is nothing's, as clang has it.
 static bool written_vectorcall(const Sema* s, u32 open) {
     u32 depth = 0;
     u32 angles = 0;
+    bool declarator = false;  // in the parentheses just before `open`
+    bool found = false;
+    // A comma was passed: `found` is what was told before it, and `first` says whether one stands before the first declarator.
+    bool listed = false;
+    bool first = false;
     for (u32 t = open, steps = 0; t > 1 && steps < 64; ++steps) {
         const PpToken& tok = tok_at(s, --t);
-        if (depth == 0 && (tok.kind == Tok::Greater || tok.kind == Tok::GreaterGreater)) {
+        // ("operator>(" and "operator<(" are names.)
+        const bool named = kw_of(tok_at(s, t - 1)) == Kw::operator_;
+        if (depth == 0 && !named && (tok.kind == Tok::Greater || tok.kind == Tok::GreaterGreater)) {
             angles += tok.kind == Tok::Greater ? 1 : 2;
-        } else if (depth == 0 && tok.kind == Tok::Less) {
+        } else if (depth == 0 && !named && tok.kind == Tok::Less) {
             // (A template's argument starts here: what is before it is another type's.)
-            if (angles == 0) return false;
+            if (angles == 0) return found;
             --angles;
         } else if (tok.kind == Tok::RParen) {
+            if (depth == 0) declarator = t + 1 == open;
             ++depth;
         } else if (tok.kind == Tok::LParen) {
-            if (depth == 0) return false;
+            // ("(__vectorcall *d(int))(char)" and "(*__vectorcall d(int))(char)": it is of the pointer d returns, not of d.)
+            // (A comma that was passed before this was between parameters, not between declarators.)
+            if (depth == 0) return found && (listed || !opens_pointer(s, t));
             --depth;
-        } else if (depth == 0 && (tok.kind == Tok::Semi || tok.kind == Tok::LBrace || tok.kind == Tok::RBrace || tok.kind == Tok::Comma)) {
-            return false;
-        } else if (kw_of(tok) == Kw::vectorcall_) {
-            return true;
+        } else if (depth == 0 && angles == 0 && tok.kind == Tok::Comma && !named) {
+            listed = true;
+            first = false;
+        } else if (depth == 0 && (tok.kind == Tok::Semi || tok.kind == Tok::LBrace || tok.kind == Tok::RBrace || (tok.kind == Tok::Arrow && !named))) {
+            return found || first;
+        } else if (kw_of(tok) == Kw::vectorcall_ && angles == 0) {
+            const PpToken& after = tok_at(s, t + 1);
+            if (depth == 0 && tok_is(s, t - 1, Tok::Comma) && after.kind == Tok::Identifier && after.reserved == 0) continue;
+            if (depth != 0 && declarator) return true;
+            if (depth == 0) (listed ? first : found) = true;
         }
     }
-    return false;
+    return found || first;
 }
 
 // Whether what is read is of a template's instance, where a type that cannot be fails the substitution. (Not in a pattern a pack is
@@ -3438,6 +3468,13 @@ static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) 
             break;
         }
         default: break;
+    }
+    if (d.kind == DeclKind::Function && (d.name == kNameConstructor || d.name == kNameDestructor || d.name == kNameConversion) && result != 0 && !is_unresolved(s, result)) {
+        // (A constructor, destructor or conversion function has no "__vectorcall", whatever is written: clang ignores it.)
+        const Type made = canonical_type(s, result);
+        if (made.kind == TypeKind::Function && (made.flags & kTypeVectorcall)) {
+            result = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags & ~kTypeVectorcall));
+        }
     }
     if (d.kind == DeclKind::Function && result != 0 && is_unresolved(s, result) && decl != s->undeduced_fn) {
         // "auto f() { return x; }" and "decltype(auto) f() { ... }": what the body returns.

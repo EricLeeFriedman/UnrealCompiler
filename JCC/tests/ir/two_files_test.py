@@ -69,6 +69,10 @@ OWN = {
     "constant": ("constexpr int v = N;", "all_of_variable<&v>()"),
     "element": ("static int v[3] = {0, N, 5};", "all_of_variable<&v[1]>()"),
     "member": ("static struct { int a; int b; } v = {7, N};", "all_of_variable<&v.b>()"),
+    "constant_object_in_a_table": (
+        "struct Row { int a[3]; };\nconstexpr Row other = {{7, N, 5}}, v = {{7, N, 5}};\nconstexpr const int* t[] = {other.a, v.a + 1};",
+        "all_of_variable<&*(t[1] + 0)>()",
+    ),
     "unnamed_type": ("namespace { struct T { int get() const { return N; } }; }", "all_of_type<T>()"),
     "type_in_unnamed_type": ("namespace { struct S { struct T { int get() const { return N; } }; }; }", "all_of_type<S::T>()"),
     "template_of_unnamed_type": ("namespace { struct S { static int n() { return N; } }; }\ntemplate <class U> struct T { int get() const { return U::n(); } };", "all_of_type<T<S>>()"),
@@ -85,6 +89,36 @@ template <class T> auto in_template() { return [](auto v) { static int s; return
 #define ASK() plain()(1), generic()(1) + generic()((char)2) * 1000, in_mutable()(3), in_template<long>()(4)
 """
 SHARED_PRINTS = "first 11 12011 13 14\nsecond 21 22021 23 24\n"
+
+
+# Two files of one name in two folders, "a/util.cpp" and "b/util.cpp", as two libraries have them: what each class is given (its copy, move,
+# assignment and destructor) is that file's, though the classes have the same name.
+GIVEN = """\
+extern "C" int printf(const char*, ...);
+struct Part {
+    int v;
+    Part(int v) : v(v) {}
+    Part(const Part& o) : v(o.v * N) {}
+    Part& operator=(const Part& o) { v = o.v + N; return *this; }
+    ~Part() { printf(" %d", v); }
+};
+"""
+GIVEN_USE = """\
+template <class T> struct Holder { T made; Part a, b, c, d; };
+namespace { struct Own { Part a, b, c, d; int e[N]; }; struct Tag { char c; }; }
+static auto number = [] { return N; };
+int FUNCTION() {
+    Own x = {1, 2, 3, 4, {5}};
+    Own y = x;
+    y = x;
+    Holder<decltype(number)> h = {number, 5, 6, 7, 8};
+    Holder<decltype(number)> i = h;
+    Holder<Tag> j = {{0}, 9, 10, 11, 12};
+    Holder<Tag> k = j;
+    k = j;
+    return i.made() - N;
+}
+"""
 
 
 def compile_file(tools, work, name, source):
@@ -130,6 +164,27 @@ def check(job):
     return None
 
 
+def check_given(tools, work):
+    try:
+        files, alone = [], []
+        for n, function in ((1, "one"), (2, "two")):
+            folder = work / f"given_{function}"
+            folder.mkdir(exist_ok=True)
+            (folder / "predefines.h").write_text((work / "predefines.h").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+            source = (GIVEN.replace("Part", f"Part{n}") + GIVEN_USE.replace("Part", f"Part{n}")).replace("FUNCTION", function)
+            files.append(compile_file(tools, folder, "util", f"constexpr int N = {n};\n{source}"))
+            main = compile_file(tools, work, f"given_main_{function}", f"int {function}();\nint main() {{ return {function}(); }}\n")
+            alone.append(run(tools, [main, files[-1]]))
+        main = compile_file(tools, work, "given_main", "int one();\nint two();\nint main() { return one() + two(); }\n")
+        for order in (files, files[::-1]):
+            together = run(tools, [main, *order])
+            if together != alone[0] + alone[1]:
+                return f"given: linked together they print{together}, alone{alone[0]} and{alone[1]}"
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+        return str(error)
+    return None if alone[0] != alone[1] and alone[0] else f"given: the two files print the same,{alone[0]}"
+
+
 def check_shared(tools, work):
     try:
         second = compile_file(tools, work, "shared_second", SHARED + 'void second() { printf("second %d %d %d %d\\n", ASK()); }\n')
@@ -150,7 +205,7 @@ def main():
     (work / "predefines.h").write_text("#define _MSC_VER 1944\n#define _WIN64 1\n#define __cplusplus 202002L\n#define _MSVC_LANG 202002L\n", encoding="utf-8", newline="\n")
     with concurrent.futures.ThreadPoolExecutor(min(os.cpu_count() or 1, 16)) as pool:
         wrong = [answer for answer in pool.map(check, [(tools, work, name) for name in OWN]) if answer]
-    wrong += [answer for answer in [check_shared(tools, work)] if answer]
+    wrong += [answer for answer in [check_shared(tools, work), check_given(tools, work)] if answer]
     print("\n".join(wrong + [f"{len(OWN)} pairs of files linked and run, {len(wrong)} wrong"]))
     return 1 if wrong else 0
 

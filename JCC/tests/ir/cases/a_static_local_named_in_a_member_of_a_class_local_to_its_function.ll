@@ -143,5 +143,5 @@ declare dso_local void @_purecall()
 
 declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
-@"static.24.0" = internal global i64 6, align 8
+@"static.24.0" = internal constant i64 6, align 8
 

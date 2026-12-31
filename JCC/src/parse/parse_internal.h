@@ -249,6 +249,7 @@ struct DeclSpec {
     bool defines_tag;    // a class or enum with a body
     bool is_alias_target;     // set by the caller: the type after "using A ="
     bool is_virtual;
+    bool named_type;     // the type is one that a name says
     u32 type_decl;       // the declaration the type's name refers to, if it is a single name
     u32 tag_decl;        // the class or enum declared or defined in the specifiers
     u32 first_tok;
@@ -302,6 +303,8 @@ bool parse_declarator(Parser* p, Declarator* d, u32 flags);
 // Leaves the scope a qualified declarator-id entered.
 void declarator_leave(Parser* p, Declarator* d);
 bool parse_type_id(Parser* p, DeclCtx ctx);
+u32 elaborated_only_here(const Parser* p);  // Parser::elaborated_only for a type that starts here
+bool parse_return_type_after_arrow(Parser* p);  // one, where "struct S {" is S and the function's body
 bool parse_unary_expression(Parser* p);  // (an operand as "sizeof" takes: "typeof x")
 // "(" type-id ")" starts here, with only a known type inside.
 bool paren_holds_type(Parser* p);

@@ -180,5 +180,5 @@ $"?value@?1???$?BH@AnyRef@@QEBAAEAHXZ@4HA" = comdat any
 
 $"?value@?1???$?B$$CBM@AnyRef@@QEBAAEBMXZ@4MB" = comdat any
 
-@"?value@?1???$?B$$CBM@AnyRef@@QEBAAEBMXZ@4MB" = linkonce_odr dso_local global float 0x0000000000000000, comdat, align 4
+@"?value@?1???$?B$$CBM@AnyRef@@QEBAAEBMXZ@4MB" = linkonce_odr dso_local constant float 0x0000000000000000, comdat, align 4
 

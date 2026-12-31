@@ -92,6 +92,8 @@ u32 specialized_member_class(Sema* s, u32 cls, u32 inst);
 QualType enumerator_type(Sema* s, u32 enumeration, u32 inst);
 // Inside a template: what is declared there depends on its parameters.
 bool decl_is_dependent(const Sema* s, u32 decl);
+// Whether a local variable or parameter of a template has a type that depends on none of its parameters.
+bool local_of_fixed_type(Sema* s, u32 decl, u32 depth);
 // "false", "'\0'" or a constant number variable of value 0: a null pointer constant, as clang-cl has it (sema_expr.cpp).
 bool zero_constant(Sema* s, const Node& n);
 // Whether two explicit specializations of one class template have the same arguments (false if not certain).
@@ -104,6 +106,7 @@ QualType closure_pointed_function(Sema* s, QualType closure);  // the same, noex
 int closure_noexcept(Sema* s, QualType closure);  // the same of a closure's type, a condition worked out where it depends on no "auto" parameter
 int lambda_noexcept(Sema* s, u32 lambda);  // whether it is declared noexcept: 1, 0, or -1 for a condition
 QualType std_list_element(Sema* s, QualType type);
+Expr list_element(Sema* s, const Expr& list);  // the one initializer of a list, "{x}", as an argument itself
 bool is_character(const Type& c);
 int lambda_generic(Sema* s, u32 lambda, u32 env);
 bool lambda_is_mutable(Sema* s, u32 lambda);
@@ -115,6 +118,10 @@ int closure_base_converts(Sema* s, QualType cls, QualType to, u32 depth);
 bool read_class_template_name(Sema* s, u32 first, u32 end, Env env, u32* key, u32* owner);
 // The type a name at *pos stands for, with its qualifiers and template arguments.
 QualType read_type_name_at(Sema* s, u32* pos, u32 end, Env env);
+// Whether a value written for class template `tmpl` is certainly none of its parameter's values.
+bool template_value_refused(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count);
+// A type that is no class, whatever template arguments there are: a built-in one, a pointer, an enum.
+bool certainly_no_class(Sema* s, QualType type);
 // Whether `type` is one that cannot be: an array of references, a pointer to a reference, a function that returns one, and their like.
 bool cannot_be_formed(Sema* s, QualType type);
 // Whether instance `inst` is of a class template that is never defined and has no specialization.
@@ -565,7 +572,8 @@ bool constant_pointer_for_void(Sema* s, u32 node, Env env, QualType to, Value* v
 // makes the object its initializer does: by a constexpr constructor, say. False if it does not.
 // The pointers into string literals in it: up to `cap` of them in `strings`, their characters
 // copied into `keep`, and *count how many.
-bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
+bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count,
+                             bool run_time = false);  // (`run_time`: Eval::run_time)
 // The same for the object of class type `type` that expression or initializer `node` makes, read
 // in `env`: "GetCapabilities<T>()", "MakeTuple(Funcs...)" given to a member of an aggregate.
 bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
@@ -576,6 +584,8 @@ bool floating_at(Sema* s, u32 tok, double* out);
 // The same for a template's argument, which may be a floating number too; `v` as the argument it is; and argument `in`, a
 // floating number, as a parameter of type `type` holds it (false if either is no floating one).
 bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+bool may_be_narrow(const Parser* p, u32 node);     // whether a value that says no type may be of a small one
+bool number_as(Sema* s, QualType type, Value* v);  // number *v as one of type `type`, which it says then; false if it is none
 void note_lambdas_of_object(Sema* s, u32 object, Env env, u32 first, u32 end);
 TArg arg_of_value(Sema* s, const Value& v);
 bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out);
@@ -697,6 +707,10 @@ bool copied_from_nonconst(Sema* s, QualType type, bool assign);
 bool returned_as_lvalue(Sema* s, QualType type);
 // Whether class `type` is an aggregate, as __is_aggregate says. False where not told.
 bool class_not_aggregate(Sema* s, QualType type);  // (certainly none)
+// Whether an object of class `cls` would be made of `value`, which is of no class, by two of its constructors alike.
+bool made_by_several(Sema* s, QualType cls, const Expr& value);
+// Whether constructor `fn` (in `inst`), which class `made` inherits, is deleted in it for what else the class holds.
+bool inherited_constructor_deleted(Sema* s, QualType made, u32 fn, u32 inst);
 bool class_is_aggregate(Sema* s, QualType type);
 // Whether the class `type` has a default constructor, its own or the one it is given, deleted or not; false if that is not known.
 bool class_has_default_constructor(Sema* s, QualType type);
@@ -1025,6 +1039,8 @@ void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst);
 Expr body_expr(Typer* t, u32 node);
 void report_discarded_object(Typer* t, u32 node);
 void report_written_conversion(Typer* t, QualType type, u32 value_node, bool returned);
+// The names in a template's lambdas that no capture names, of locals of a fixed type.
+void check_templated_captures(Typer* t, u32 node, u32 depth);
 // Whether the list in braces at `list` holds an object of class `type` alone, "{a}", which a std::initializer_list is a copy of.
 bool body_list_of_itself(Typer* t, u32 list, QualType type);
 // Whether "return x;" at `node`, x typed as `value`, moves from x.
@@ -1475,9 +1491,13 @@ bool init_capture_by_reference(Sema* s, u32 decl);
 // Whether a lambda's parameters end in a C ellipsis, "[X](...) { ... }".
 bool lambda_c_variadic(Sema* s, u32 lambda);
 bool lambda_is_consteval(Sema* s, u32 lambda);
+// Whether the class `to` is, or refers to, declares a consteval constructor.
+bool has_consteval_constructor(Sema* s, QualType to);
 // The type of the string literal at `node`, an array of its characters ("const char[3]" of
 // "ab"); 0 for one with a suffix or one not read here.
 QualType string_literal_type(Sema* s, u32 node);
+// Whether "__is_literal_type(type)" is told and is false.
+bool certainly_no_literal_type(Sema* s, QualType type);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);

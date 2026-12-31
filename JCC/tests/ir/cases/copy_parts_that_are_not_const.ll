@@ -231,22 +231,13 @@ L0:
   %t11 = call ptr @"??0A@n0@@QEAA@H@Z"(ptr %t10, i32 0)
   %t12 = getelementptr inbounds i8, ptr %t10, i64 4
   %t13 = call ptr @"??0A@n0@@QEAA@H@Z"(ptr %t12, i32 0)
-  %t14 = call ptr @"??4B@n0@@QEAAAEAU01@AEAU01@@Z"(ptr %v96, ptr %v97)
-  %t15 = getelementptr inbounds i8, ptr %v96, i64 4
-  %t16 = getelementptr inbounds i8, ptr %v97, i64 4
-  %t17 = call ptr @"??4B@n0@@QEAAAEAU01@AEAU01@@Z"(ptr %t15, ptr %t16)
-  %t18 = getelementptr inbounds i8, ptr %v96, i64 8
-  %t19 = getelementptr inbounds i8, ptr %v97, i64 8
-  %t20 = call ptr @"??4A@n0@@QEAAAEAU01@AEAU01@@Z"(ptr %t18, ptr %t19)
-  %t21 = getelementptr inbounds i8, ptr %t18, i64 4
-  %t22 = getelementptr inbounds i8, ptr %t19, i64 4
-  %t23 = call ptr @"??4A@n0@@QEAAAEAU01@AEAU01@@Z"(ptr %t21, ptr %t22)
-  %t24 = getelementptr inbounds i8, ptr %v96, i64 8
-  %t25 = sext i32 1 to i64
-  %t26 = mul i64 %t25, 4
-  %t27 = getelementptr inbounds i8, ptr %t24, i64 %t26
-  %t28 = load i32, ptr %t27, align 4
-  ret i32 %t28
+  %t14 = call ptr @"??4D3@n0@@QEAAAEAU01@AEAU01@@Z"(ptr %v96, ptr %v97)
+  %t15 = getelementptr inbounds i8, ptr %v96, i64 8
+  %t16 = sext i32 1 to i64
+  %t17 = mul i64 %t16, 4
+  %t18 = getelementptr inbounds i8, ptr %t15, i64 %t17
+  %t19 = load i32, ptr %t18, align 4
+  ret i32 %t19
 }
 
 define internal i32 @"?t6@n0@@YAHXZ"() {
@@ -260,22 +251,13 @@ L0:
   %t4 = call ptr @"??0A@n0@@QEAA@H@Z"(ptr %t3, i32 0)
   %t5 = getelementptr inbounds i8, ptr %t3, i64 4
   %t6 = call ptr @"??0A@n0@@QEAA@H@Z"(ptr %t5, i32 0)
-  %t7 = call ptr @"??0B@n0@@QEAA@AEAU01@@Z"(ptr %v100, ptr %v99)
-  %t8 = getelementptr inbounds i8, ptr %v100, i64 4
-  %t9 = getelementptr inbounds i8, ptr %v99, i64 4
-  %t10 = call ptr @"??0B@n0@@QEAA@AEAU01@@Z"(ptr %t8, ptr %t9)
-  %t11 = getelementptr inbounds i8, ptr %v100, i64 8
-  %t12 = getelementptr inbounds i8, ptr %v99, i64 8
-  %t13 = call ptr @"??0A@n0@@QEAA@AEAU01@@Z"(ptr %t11, ptr %t12)
-  %t14 = getelementptr inbounds i8, ptr %t11, i64 4
-  %t15 = getelementptr inbounds i8, ptr %t12, i64 4
-  %t16 = call ptr @"??0A@n0@@QEAA@AEAU01@@Z"(ptr %t14, ptr %t15)
-  %t17 = getelementptr inbounds i8, ptr %v100, i64 8
-  %t18 = sext i32 1 to i64
-  %t19 = mul i64 %t18, 4
-  %t20 = getelementptr inbounds i8, ptr %t17, i64 %t19
-  %t21 = load i32, ptr %t20, align 4
-  ret i32 %t21
+  %t7 = call ptr @"??0D3@n0@@QEAA@AEAU01@@Z"(ptr %v100, ptr %v99)
+  %t8 = getelementptr inbounds i8, ptr %v100, i64 8
+  %t9 = sext i32 1 to i64
+  %t10 = mul i64 %t9, 4
+  %t11 = getelementptr inbounds i8, ptr %t8, i64 %t10
+  %t12 = load i32, ptr %t11, align 4
+  ret i32 %t12
 }
 
 define internal i32 @"?t7@n0@@YAHXZ"() {
@@ -717,28 +699,16 @@ L0:
   %t6 = call ptr @"??0A@n0@@QEAA@H@Z"(ptr %t5, i32 0)
   %t7 = getelementptr inbounds i8, ptr %t1, i64 12
   %t8 = call ptr @"??0A@n0@@QEAA@H@Z"(ptr %t7, i32 0)
-  %t9 = call ptr @"??0B@n0@@QEAA@AEAU01@@Z"(ptr %v240, ptr %v239)
+  %t9 = call ptr @"??0E6@n0@@QEAA@AEAU01@@Z"(ptr %v240, ptr %v239)
   %t10 = getelementptr inbounds i8, ptr %v240, i64 4
-  %t11 = getelementptr inbounds i8, ptr %v239, i64 4
-  %t12 = call ptr @"??0A@n0@@QEAA@AEAU01@@Z"(ptr %t10, ptr %t11)
-  %t13 = getelementptr inbounds i8, ptr %t10, i64 4
-  %t14 = getelementptr inbounds i8, ptr %t11, i64 4
-  %t15 = call ptr @"??0A@n0@@QEAA@AEAU01@@Z"(ptr %t13, ptr %t14)
-  %t16 = getelementptr inbounds i8, ptr %t10, i64 8
-  %t17 = getelementptr inbounds i8, ptr %t11, i64 8
-  %t18 = call ptr @"??0A@n0@@QEAA@AEAU01@@Z"(ptr %t16, ptr %t17)
-  %t19 = getelementptr inbounds i8, ptr %t10, i64 12
-  %t20 = getelementptr inbounds i8, ptr %t11, i64 12
-  %t21 = call ptr @"??0A@n0@@QEAA@AEAU01@@Z"(ptr %t19, ptr %t20)
-  %t22 = getelementptr inbounds i8, ptr %v240, i64 4
-  %t23 = sext i32 1 to i64
-  %t24 = mul i64 %t23, 8
-  %t25 = getelementptr inbounds i8, ptr %t22, i64 %t24
-  %t26 = sext i32 1 to i64
-  %t27 = mul i64 %t26, 4
-  %t28 = getelementptr inbounds i8, ptr %t25, i64 %t27
-  %t29 = load i32, ptr %t28, align 4
-  ret i32 %t29
+  %t11 = sext i32 1 to i64
+  %t12 = mul i64 %t11, 8
+  %t13 = getelementptr inbounds i8, ptr %t10, i64 %t12
+  %t14 = sext i32 1 to i64
+  %t15 = mul i64 %t14, 4
+  %t16 = getelementptr inbounds i8, ptr %t13, i64 %t15
+  %t17 = load i32, ptr %t16, align 4
+  ret i32 %t17
 }
 
 define internal i32 @"?t29@n0@@YAHXZ"() {
@@ -1139,6 +1109,44 @@ $"??0ByV@n0@@QEAA@AEBU01@@Z" = comdat any
 
 $"??_7Vr@n0@@6B@" = comdat any
 
+define linkonce_odr dso_local ptr @"??4D3@n0@@QEAAAEAU01@AEAU01@@Z"(ptr %this, ptr %other) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = call ptr @"??4B@n0@@QEAAAEAU01@AEAU01@@Z"(ptr %this, ptr %other)
+  %t1 = getelementptr inbounds i8, ptr %this, i64 4
+  %t2 = getelementptr inbounds i8, ptr %other, i64 4
+  %t3 = call ptr @"??4B@n0@@QEAAAEAU01@AEAU01@@Z"(ptr %t1, ptr %t2)
+  %t4 = getelementptr inbounds i8, ptr %this, i64 8
+  %t5 = getelementptr inbounds i8, ptr %other, i64 8
+  %t6 = call ptr @"??4A@n0@@QEAAAEAU01@AEAU01@@Z"(ptr %t4, ptr %t5)
+  %t7 = getelementptr inbounds i8, ptr %t4, i64 4
+  %t8 = getelementptr inbounds i8, ptr %t5, i64 4
+  %t9 = call ptr @"??4A@n0@@QEAAAEAU01@AEAU01@@Z"(ptr %t7, ptr %t8)
+  ret ptr %this
+}
+
+$"??4D3@n0@@QEAAAEAU01@AEAU01@@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??0D3@n0@@QEAA@AEAU01@@Z"(ptr %this, ptr %other) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = call ptr @"??0B@n0@@QEAA@AEAU01@@Z"(ptr %this, ptr %other)
+  %t1 = getelementptr inbounds i8, ptr %this, i64 4
+  %t2 = getelementptr inbounds i8, ptr %other, i64 4
+  %t3 = call ptr @"??0B@n0@@QEAA@AEAU01@@Z"(ptr %t1, ptr %t2)
+  %t4 = getelementptr inbounds i8, ptr %this, i64 8
+  %t5 = getelementptr inbounds i8, ptr %other, i64 8
+  %t6 = call ptr @"??0A@n0@@QEAA@AEAU01@@Z"(ptr %t4, ptr %t5)
+  %t7 = getelementptr inbounds i8, ptr %t4, i64 4
+  %t8 = getelementptr inbounds i8, ptr %t5, i64 4
+  %t9 = call ptr @"??0A@n0@@QEAA@AEAU01@@Z"(ptr %t7, ptr %t8)
+  ret ptr %this
+}
+
+$"??0D3@n0@@QEAA@AEAU01@@Z" = comdat any
+
 define linkonce_odr dso_local ptr @"??0V@n0@@QEAA@XZ"(ptr %this, i32 %is_most_derived) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -1213,6 +1221,28 @@ L2:
 }
 
 $"??0V@n0@@QEAA@AEAU01@@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??0E6@n0@@QEAA@AEAU01@@Z"(ptr %this, ptr %other) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = call ptr @"??0B@n0@@QEAA@AEAU01@@Z"(ptr %this, ptr %other)
+  %t1 = getelementptr inbounds i8, ptr %this, i64 4
+  %t2 = getelementptr inbounds i8, ptr %other, i64 4
+  %t3 = call ptr @"??0A@n0@@QEAA@AEAU01@@Z"(ptr %t1, ptr %t2)
+  %t4 = getelementptr inbounds i8, ptr %t1, i64 4
+  %t5 = getelementptr inbounds i8, ptr %t2, i64 4
+  %t6 = call ptr @"??0A@n0@@QEAA@AEAU01@@Z"(ptr %t4, ptr %t5)
+  %t7 = getelementptr inbounds i8, ptr %t1, i64 8
+  %t8 = getelementptr inbounds i8, ptr %t2, i64 8
+  %t9 = call ptr @"??0A@n0@@QEAA@AEAU01@@Z"(ptr %t7, ptr %t8)
+  %t10 = getelementptr inbounds i8, ptr %t1, i64 12
+  %t11 = getelementptr inbounds i8, ptr %t2, i64 12
+  %t12 = call ptr @"??0A@n0@@QEAA@AEAU01@@Z"(ptr %t10, ptr %t11)
+  ret ptr %this
+}
+
+$"??0E6@n0@@QEAA@AEAU01@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_GVr@n0@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:

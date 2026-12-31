@@ -163,9 +163,10 @@ python3 tools/conformance/random_programs.py run --seconds 600 --seed 7000 \
 ```
 
 `random_programs.py` makes valid C++ programs, each about one part of the language (overloads, copies, object
-lifetimes, structured bindings, constants, layouts and calls between two files, coroutines, ...), and compiles and
+lifetimes, structured bindings, constants, layouts, alignment, calls between two files, coroutines, ...), and compiles and
 runs them with our frontend and with clang. A program we refuse, cannot generate or run differently is a bug; it is saved, and
-`random_programs.py check FILE` runs it again. A new generator is one file in `tools/conformance/generators`. Use clang
+`random_programs.py check FILE` runs it again. A new generator is one file in `tools/conformance/generators`; a
+program with the line `// C++23` is compiled as C++23, the others as C++20. Use clang
 20.1.8 and no other: older versions differ from it in ways that look like our mistakes. Failures being worked on
 are in `known_failures.txt`, so that a new one stands out; take the line out with the fix.
 
@@ -174,33 +175,34 @@ They are part of `python3 build.py test`; after adding one, run
 `tests/sema/valid_near_errors_test.py <jcc-frontend> --clang /opt/clang20/bin/clang++` to see that clang accepts it. A
 change that adds an error adds the valid programs next to it.
 
-The workflow "Random programs" runs both every night with new seeds, and keeps the programs that failed.
+The workflow "Random programs" runs both every night with new seeds, and [the backend's generators](backend-testing.md) too,
+two hours before the day's release. It keeps the programs that failed.
 
 `tools/conformance/worklist.py` turns the results of `clang-verify` into a list of the tests left, by folder and nearest to
 passing first, with the messages each one misses.
 
 ## Where they stand
 
-For the code on `main` on 2026-12-28 (MSVC STL, `SingleSource` C++ and the rows marked Windows from CI's Windows runners):
+For the code on `main` on 2026-12-31 (MSVC STL, `SingleSource` C++ and the rows marked Windows from CI's Windows runners):
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
-| GCC torture (`gcc.c-torture/execute`) | 1,626 | 1,485 | 1,463 | 98.5% |
-| The same on Windows | 1,626 | 1,506 | 1,500 | 99.6% |
+| GCC torture (`gcc.c-torture/execute`) | 1,626 | 1,485 | 1,485 | 100% |
+| The same on Windows | 1,626 | 1,506 | 1,506 | 100% |
 | llvm-test-suite `SingleSource`, C | 391 | 292 | 291 | 99.7% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
 | llvm-test-suite `MultiSource`, C | 154 | 132 | 132 | 100% |
 | llvm-test-suite `MultiSource`, C++ | 25 | 22 | 22 | 100% |
 | MSVC STL `tests/std` (Windows) | 822 | 802 | 796 | 99.3% |
-| clang `-verify`, C and C++ | 4,963 | 3,498 | 994 | 28.4% |
-| clang, valid code compiled (`clang-accept`) | 4,963 | 567 | 566 | 99.8% |
-| clang, more valid code checked (`clang-valid`) | 8,985 | 2,652 | 2,641 | 99.6% |
-| lldb, compiler-rt and libc++abi test programs (`programs`) | 3,506 | 2,154 | 2,153 | 99.95% |
-| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,759 | 7,759 | 100% |
-| GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,325 | 587 | 563 | 95.9% |
-| The same on Windows | 1,325 | 851 | 819 | 96.2% |
-| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,968 | 7,052 | 6,993 | 99.2% |
-| GCC 14 `g++.dg`, errors (`gxx-errors`) | 11,968 | 2,558 | 1,118 | 43.7% |
+| clang `-verify`, C and C++ | 4,963 | 3,496 | 1,029 | 29.4% |
+| clang, valid code compiled (`clang-accept`) | 4,963 | 566 | 565 | 99.8% |
+| clang, more valid code checked (`clang-valid`) | 8,985 | 2,650 | 2,642 | 99.7% |
+| lldb, compiler-rt and libc++abi test programs (`programs`) | 3,506 | 2,149 | 2,149 | 100% |
+| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,756 | 7,756 | 100% |
+| GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,321 | 602 | 598 | 99.3% |
+| The same on Windows | 1,321 | 852 | 839 | 98.5% |
+| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,960 | 7,046 | 7,015 | 99.6% |
+| GCC 14 `g++.dg`, errors (`gxx-errors`) | 11,960 | 2,558 | 1,259 | 49.2% |
 
 A percentage is of the counted tests only. **Tests** is what the suite's folders hold that the runner looks at
 (`libcxx` looks only at `.pass.cpp` files).
@@ -223,20 +225,20 @@ which `conformance.py` prints after a run, with the most common reasons in each:
 | `SingleSource`, C | 99 | 3 | 90 | 0 | 6 |
 | `SingleSource`, C++ (Windows) | 21 | 0 | 17 | 0 | 4 |
 | MSVC STL (Windows) | 20 | 0 | 5 | 0 | 15 |
-| `MultiSource`, C | 22 | 0 | 7 | 0 | 15 |
+| `MultiSource`, C | 22 | 0 | 8 | 0 | 14 |
 | `MultiSource`, C++ | 3 | 0 | 3 | 0 | 0 |
-| clang `-verify` | 1,465 | 491 | 6 | 967 | 1 |
-| `clang-accept` | 4,396 | 103 | 10 | 4,276 | 7 |
-| `clang-valid` | 6,333 | 4,422 | 13 | 1,301 | 597 |
-| `programs` | 1,352 | 610 | 216 | 0 | 526 |
-| `libcxx` | 380 | 165 | 91 | 0 | 124 |
-| `gxx-run` | 738 | 7 | 338 | 0 | 393 |
-| `gxx-run` (Windows) | 474 | 7 | 336 | 0 | 131 |
-| `gxx-accept` | 4,916 | 5 | 768 | 0 | 4,143 |
-| `gxx-errors` | 9,410 | 1 | 1,293 | 7,959 | 157 |
+| clang `-verify` | 1,467 | 493 | 6 | 967 | 1 |
+| `clang-accept` | 4,397 | 103 | 12 | 4,275 | 7 |
+| `clang-valid` | 6,335 | 4,422 | 15 | 1,301 | 597 |
+| `programs` | 1,357 | 610 | 221 | 0 | 526 |
+| `libcxx` | 383 | 165 | 92 | 0 | 126 |
+| `gxx-run` | 719 | 7 | 340 | 0 | 372 |
+| `gxx-run` (Windows) | 469 | 7 | 335 | 0 | 127 |
+| `gxx-accept` | 4,914 | 5 | 766 | 0 | 4,143 |
+| `gxx-errors` | 9,402 | 1 | 1,293 | 7,951 | 157 |
 
 "Another suite's" does not mean that some suite counts the test: clang's three suites look at 13,443 files between
-them, and at least one of the three counts 5,596.
+them, and at least one of the three counts about 5,600.
 
 The largest of the runner's gaps:
 
@@ -245,21 +247,23 @@ The largest of the runner's gaps:
 - **Linking and running** (in the torture tests and `gxx-run`): on Linux, programs that need the Windows C++ runtime or
   read variable arguments as Windows lays them out. The Windows runs count most of them.
 - **Sanitizer and unit tests** of the LLVM projects (448 in `programs`).
-- **libc++'s conditions** (124): a `REQUIRES` the runner does not know.
+- **libc++'s conditions** (126): a `REQUIRES` the runner does not know.
 
 Two STL tests compile but are left out of the baseline because their results vary from run to run.
 GH_002431 passes only some of the time. GH_005315_destructor_tombstones runs 2 of its 23 death tests, picked
 at random, and the `weak_ptr::expired()` one discards a plain load, which optimization removes. That
-death test then exits cleanly, so it fails.
+death test then exits cleanly, so it fails. A third, P0980R1_constexpr_strings, wants exactly 1 or -1 from
+`basic_string::compare`, which may return any number of the right sign. It fails with clang-cl too.
 
-Of clang's `-verify` tests that fail, 1,766 expect an error we do not give and 694 a
+Of clang's `-verify` tests that fail, 1,731 expect an error we do not give and 704 a
 warning. The frontend's errors are being added most common first (#595; warnings are #167 and
 #174). It now reports parse errors on the line clang does and keeps parsing after one, and sema
 reports an undeclared identifier, an unknown type name, a name a namespace or class does not have,
 no matching function or constructor, an ambiguous call, a call of a deleted function, invalid
 operands, an invalid conversion, a redefinition, an assignment to a const variable, `this` outside
 a member function, a cast that is not allowed, a member declared twice, a special member or an
-overriding function of the wrong form, a specialization that matches no template or comes after its use, a value
+overriding function of the wrong form, a specialization that matches no template or comes after its use, a type used before it is
+declared, more template arguments than there are parameters, a value
 that is no constant where one is needed, and more. Where it cannot be sure the code is wrong it still says
 nothing. `jcc-frontend`, which the suites run, gives a warning only if a `-W` flag turns it on (see
 [frontend.md](frontend.md#diagnostics)); the clang-verify harness passes each test's own `-W` flags.

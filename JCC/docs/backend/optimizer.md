@@ -99,7 +99,8 @@ For each function:
    taken in, is not inlined: they would be there for as long as the caller runs. In a caller that handles exceptions, the callee's calls unwind to
    where the call did, and inside a funclet they are given that funclet. Not taken in: `noinline`,
    `optnone` and naked functions, variadic ones that ask for their arguments, those that call `setjmp`, those with another personality,
-   and recursion. Before that, an argument of a function that only this module can call (`static`, a lambda), and that every call of it passes the same constant
+   and recursion. A call that the callee makes itself counts for 12 more, but for the first and for those it seldom makes: next to what it calls, being
+   called costs such a function little, and its calls would be written again in each caller. (LLVM counts 5 instructions for each call.) Before that, an argument of a function that only this module can call (`static`, a lambda), and that every call of it passes the same constant
    for, is that constant in the function (`note_given`, `use_given` in `opt.cpp`): what a flag that is always `false` guards is not generated.
    Where the program seldom comes, only a callee that is no larger than the call is copied in. That is a block that ends the program, and one that
    every way to is seldom taken. A branch says so by its weights (`!prof`, one way at least 64 times as often as the other; `BR_SELDOM_YES` and
@@ -110,7 +111,7 @@ For each function:
    it goes it does, on each instruction as it is written:
    - *stack slots to values*: a slot, or a part of one (a member of a struct), that is only read and
      written as a scalar becomes values, with phis where paths meet. Copies of whole structs between
-     slots are split into their parts first, and so is a struct of up to 8 members that is loaded or stored as one value (`visit_members`), as a function that returns one ends. Uses that overlap share a part (`add_part`): integers give way, so those of
+     slots are split into their parts first, and so is a struct of up to 8 members that is loaded or stored as one value (`visit_members`), as a function that returns one ends. A slot may have up to 256 parts, and a copy to or from other memory up to 512 bytes: Unreal's allocator passes an object of over a thousand bytes by value that says how a heap works, and reads one number of it. Uses that overlap share a part (`add_part`): integers give way, so those of
      a few bytes (3, 5, 6 and 7 too, as bit-fields are read and written: `add_odd`) are put into and taken out of the larger one they are bytes of, one that is read over two floats is put
      together from them, and a number in a vector is an element of it. Left on the stack, a number written in pieces and
      read whole costs about 12 cycles, for which the processor waits until the pieces are in the cache. When an offset
@@ -207,7 +208,9 @@ again, so `x < low ? low : x > high ? high : x` has no branch. Two ranges in one
 each one test (`join_tests`), and `a != 0 || b != 0` is one test of `a | b`. A load that both sides of a branch start with is made once, before it
 (`load_early`): both ways would have made it, so it cannot fault where neither did.
 
-**Bit-fields.** What a bit-field is compared with is moved to where the field is, rather than the field down (`compare_in_place`,
+**Bit-fields.** Fields that are copied one after another from one number to another are copied at once (`join_masks`): a chain of `and` and `or` that takes some
+bits of one number and some of another becomes two masks and one `or`, or the number itself when all its bits are taken.
+What a bit-field is compared with is moved to where the field is, rather than the field down (`compare_in_place`,
 `opt_rebuild.cpp`), and `(x | some) & others` masks first, so that the constants of fields written one after another come
 together. A store that another one in its block writes over goes, when nothing between them can read what it wrote (`find_overwritten`,
 `opt_clean.cpp`; switched off with `l`), and so does one that is written over at the start of the block its own always goes on to: an array
@@ -240,6 +243,10 @@ that begins and ends (`SlotMark`): a store of an undefined value all over the sl
 nothing across it that reads or writes the slot. The code generator makes nothing of a mark, follows which slots are in use at the same time,
 and gives those that never are one place in the frame. Three calls that make a string each need room for one. What is stored just before
 a slot's end is not stored.
+
+**Joined clean-ups** (`next_clean_up`, `opt_clean.cpp`). A clean-up that goes on to another one, which nothing else leads to, is one with it: one funclet
+with one frame and one entry in the tables, as LLVM has it. A destructor is copied into a clean-up only where its object is in one of the function's own slots:
+that slot may then be registers. Elsewhere it would only be longer.
 
 **Addresses in clean-ups** (`find_addresses`, `opt_clean.cpp`). The clean-ups of an object that is half made get each member's address from the
 object's, rather than from a place in the frame where it was stored as the member was made. Small destructors are copied into

@@ -153,15 +153,7 @@ L18:
   %t48 = invoke ptr @"??0L@@QEAA@XZ"(ptr %t47)
           to label %L19 unwind label %L8
 L19:
-  %t49 = getelementptr inbounds i8, ptr %v58, i64 16
-  call void @"??1L@@QEAA@XZ"(ptr %t49)
-  %t50 = getelementptr inbounds i8, ptr %v58, i64 8
-  %t51 = getelementptr inbounds i8, ptr %t50, i64 4
-  call void @"??1L@@QEAA@XZ"(ptr %t51)
-  call void @"??1L@@QEAA@XZ"(ptr %t50)
-  %t52 = getelementptr inbounds i8, ptr %v58, i64 4
-  call void @"??1L@@QEAA@XZ"(ptr %t52)
-  call void @"??1L@@QEAA@XZ"(ptr %v58)
+  call void @"??1Rows@@QEAA@XZ"(ptr %v58)
   br label %L9
 L8:
   %cs8 = catchswitch within none [label %L10] unwind to caller
@@ -169,27 +161,45 @@ L10:
   %cp10 = catchpad within %cs8 [ptr @"??_R0H@8", i32 0, ptr null]
   catchret from %cp10 to label %L9
 L9:
-  %t53 = load i32, ptr @"?live@@3HA", align 4
-  %t54 = load i32, ptr %v54, align 4
-  %t55 = add nsw i32 %t54, %t53
-  store i32 %t55, ptr %v54, align 4
+  %t49 = load i32, ptr @"?live@@3HA", align 4
+  %t50 = load i32, ptr %v54, align 4
+  %t51 = add nsw i32 %t50, %t49
+  store i32 %t51, ptr %v54, align 4
   br label %L3
 L3:
-  %t56 = load i32, ptr %v55, align 4
-  %t57 = add nsw i32 %t56, 1
-  store i32 %t57, ptr %v55, align 4
+  %t52 = load i32, ptr %v55, align 4
+  %t53 = add nsw i32 %t52, 1
+  store i32 %t53, ptr %v55, align 4
   br label %L1
 L4:
-  %t58 = load i32, ptr %v53, align 4
-  %t59 = urem i32 %t58, 1000003
-  %t60 = mul nsw i32 %t59, 100
-  %t61 = load i32, ptr %v54, align 4
-  %t62 = mul nsw i32 %t61, 10
-  %t63 = add nsw i32 %t60, %t62
-  %t64 = load i32, ptr %v52, align 4
-  %t65 = add nsw i32 %t63, %t64
-  ret i32 %t65
+  %t54 = load i32, ptr %v53, align 4
+  %t55 = urem i32 %t54, 1000003
+  %t56 = mul nsw i32 %t55, 100
+  %t57 = load i32, ptr %v54, align 4
+  %t58 = mul nsw i32 %t57, 10
+  %t59 = add nsw i32 %t56, %t58
+  %t60 = load i32, ptr %v52, align 4
+  %t61 = add nsw i32 %t59, %t60
+  ret i32 %t61
 }
+
+define linkonce_odr dso_local void @"??1Rows@@QEAA@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  %t0 = getelementptr inbounds i8, ptr %this, i64 16
+  call void @"??1L@@QEAA@XZ"(ptr %t0)
+  %t1 = getelementptr inbounds i8, ptr %this, i64 8
+  %t2 = getelementptr inbounds i8, ptr %t1, i64 4
+  call void @"??1L@@QEAA@XZ"(ptr %t2)
+  call void @"??1L@@QEAA@XZ"(ptr %t1)
+  %t3 = getelementptr inbounds i8, ptr %this, i64 4
+  call void @"??1L@@QEAA@XZ"(ptr %t3)
+  call void @"??1L@@QEAA@XZ"(ptr %this)
+  ret void
+}
+
+$"??1Rows@@QEAA@XZ" = comdat any
 
 define linkonce_odr dso_local ptr @"??0L@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:

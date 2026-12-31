@@ -124,7 +124,7 @@ L1:
 
 $"??1N@@QEAA@XZ" = comdat any
 
-@llvm.global_ctors = appending global [7 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?computed@Holder@@2HA@@YAXXZ", ptr @"?computed@Holder@@2HA" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?computed@Exported@@2HA@@YAXXZ", ptr @"?computed@Exported@@2HA" }, { i32, ptr, ptr } { i32 65535, ptr @"??__Efirst@@3HA@@YAXXZ", ptr @"?first@@3HA" }, { i32, ptr, ptr } { i32 65535, ptr @"??__Eobject@@3UN@@A@@YAXXZ", ptr @"?object@@3UN@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.4", ptr @"?any@@3HA" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?defined@?$Of@H@@2HA@@YAXXZ", ptr @"?defined@?$Of@H@@2HA" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?value@?$Of@H@@2HA@@YAXXZ", ptr @"?value@?$Of@H@@2HA" }]
+@llvm.global_ctors = appending global [7 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?computed@Holder@@2HA@@YAXXZ", ptr @"?computed@Holder@@2HA" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?computed@Exported@@2HA@@YAXXZ", ptr @"?computed@Exported@@2HA" }, { i32, ptr, ptr } { i32 65535, ptr @"??__Efirst@@3HA@@YAXXZ", ptr @"?first@@3HA" }, { i32, ptr, ptr } { i32 65535, ptr @"??__Eobject@@3UN@@A@@YAXXZ", ptr @"?object@@3UN@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?defined@?$Of@H@@2HA@@YAXXZ", ptr @"?defined@?$Of@H@@2HA" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?value@?$Of@H@@2HA@@YAXXZ", ptr @"?value@?$Of@H@@2HA" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.4", ptr @"?any@@3HA" }]
 
 @llvm.used = appending global [7 x ptr] [ptr @"?computed@Holder@@2HA", ptr @"?computed@Exported@@2HA", ptr @"?first@@3HA", ptr @"?object@@3UN@@A", ptr @"?any@@3HA", ptr @"?defined@?$Of@H@@2HA", ptr @"?value@?$Of@H@@2HA"], section "llvm.metadata"
 

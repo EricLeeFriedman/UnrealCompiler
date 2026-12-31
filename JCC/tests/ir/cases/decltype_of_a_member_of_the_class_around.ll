@@ -123,24 +123,12 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v125, align 8
   %t0 = load ptr, ptr %v125, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v134, ptr align 4 %t0, i64 8, i1 false)
-  %t1 = getelementptr inbounds i8, ptr %v134, i64 8
-  %t2 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t3 = load i32, ptr %t2, align 4
-  store i32 %t3, ptr %t1, align 4
-  %t4 = load ptr, ptr %this.addr, align 8
-  %t5 = load ptr, ptr %v125, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t5, ptr align 4 %t4, i64 8, i1 false)
-  %t6 = getelementptr inbounds i8, ptr %t5, i64 8
-  %t7 = getelementptr inbounds i8, ptr %t4, i64 8
-  %t8 = load i32, ptr %t7, align 4
-  store i32 %t8, ptr %t6, align 4
-  %t9 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t9, ptr align 4 %v134, i64 8, i1 false)
-  %t10 = getelementptr inbounds i8, ptr %t9, i64 8
-  %t11 = getelementptr inbounds i8, ptr %v134, i64 8
-  %t12 = load i32, ptr %t11, align 4
-  store i32 %t12, ptr %t10, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v134, ptr align 4 %t0, i64 12, i1 false)
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = load ptr, ptr %v125, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t2, ptr align 4 %t1, i64 12, i1 false)
+  %t3 = load ptr, ptr %this.addr, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t3, ptr align 4 %v134, i64 12, i1 false)
   call void @"??1?$SV@H$01@@QEAA@XZ"(ptr %v134)
   ret void
 }

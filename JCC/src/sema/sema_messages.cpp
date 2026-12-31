@@ -310,6 +310,116 @@ void put_assert_message(Writer* w, u32 at) {
     }
 }
 
+// Whether `a` becomes `b` by one letter added, left out or changed, or two side by side exchanged.
+bool one_letter_off(Str a, Str b) {
+    const u64 shorter = a.len < b.len ? a.len : b.len;
+    if (shorter < 3 || (a.len > b.len ? a.len - b.len : b.len - a.len) > 1) return false;
+    u64 same = 0;
+    while (same < shorter && a.data[same] == b.data[same]) ++same;
+    u64 tail = 0;
+    while (tail < shorter - same && a.data[a.len - 1 - tail] == b.data[b.len - 1 - tail]) ++tail;
+    const u64 left_a = a.len - same - tail, left_b = b.len - same - tail;
+    if (left_a + left_b == 1) return true;
+    if (left_a == 1 && left_b == 1) return true;
+    return left_a == 2 && left_b == 2 && a.data[same] == b.data[same + 1] && a.data[same + 1] == b.data[same];
+}
+
+// Whether what `decl` declares can still be named at `tok`: no brace around the declaration has closed by then.
+bool in_reach(const Parser* p, const Decl& decl, u32 tok) {
+    if (decl.tok >= tok) return false;
+    const bool param = decl.kind == DeclKind::Param;
+    u32 depth = 0;
+    bool body = false;
+    for (u32 i = decl.tok + 1; i < tok; ++i) {
+        const Tok kind = p->toks.data[i].kind;
+        if (kind == Tok::LBrace) {
+            ++depth;
+            body = true;
+        } else if (kind == Tok::RBrace) {
+            if (depth == 0) return false;
+            if (--depth == 0 && param) return false;  // (the end of its function)
+        } else if (kind == Tok::Semi && param && !body && depth == 0) {
+            return false;  // (of a function only declared)
+        }
+    }
+    return true;
+}
+
+bool names_a_type(DeclKind kind) {
+    return kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Typedef || kind == DeclKind::ClassTemplate || kind == DeclKind::AliasTemplate;
+}
+
+bool names_a_value(DeclKind kind) {
+    return kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Function || kind == DeclKind::Enumerator || kind == DeclKind::Field ||
+           kind == DeclKind::FunctionTemplate || kind == DeclKind::VarTemplate || kind == DeclKind::Binding;
+}
+
+// The name of `decl` if `written` is one letter off it, else an empty one.
+Str near_name(const Parser* p, const Decl& decl, Str written) {
+    if (decl.name == 0 || decl.name >= kNameSpecial || (decl.flags & (kDeclHidden | kDeclFriend))) return Str{};
+    const Str name = strtab_get(&p->pp->session->idents, StrId{decl.name});
+    return name.len != 0 && name.data[0] != '_' && one_letter_off(written, name) ? name : Str{};
+}
+
+// The class whose member function's body `tok` is in, wherever that is written; 0 for none.
+u32 class_of_body(const Parser* p, u32 tok) {
+    for (u32 i = p->decls.count - 1; i != 0; --i) {
+        const Decl& d = p->decls.data[i];
+        if (d.kind != DeclKind::Function || d.tok >= tok || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) continue;
+        u32 depth = 0;
+        u32 at = p->nodes.data[d.init].tok;
+        for (; at < tok; ++at) {
+            const Tok kind = p->toks.data[at].kind;
+            if (kind == Tok::LBrace) ++depth;
+            else if (kind == Tok::RBrace && (depth == 0 || --depth == 0)) break;
+        }
+        if (at != tok || depth == 0) continue;
+        const Scope& home = p->scopes.data[d.scope];
+        if (home.kind == ScopeKind::Class && home.owner != 0 && p->decls.data[home.owner].kind == DeclKind::Class) return home.owner;
+    }
+    return 0;
+}
+
+// The first member of class `cls`, or of its bases, that `written` is one letter off.
+Str near_member(const Parser* p, u32 cls_decl, Str written) {
+    u32 classes[16] = {cls_decl};
+    u32 count = 1;
+    for (u32 at = 0; at < count; ++at) {
+        const Decl& cls = p->decls.data[classes[at]];
+        for (u32 i = cls.first_child; i != 0; i = p->decls.data[i].next) {
+            const Str name = near_name(p, p->decls.data[i], written);
+            if (name.len != 0 && names_a_value(p->decls.data[i].kind)) return name;
+        }
+        for (u32 link = p->scopes.data[cls.own_scope].first_link; link != 0 && count < 16; link = p->links.data[link].next) {
+            const u32 owner = p->scopes.data[p->links.data[link].scope].owner;
+            if (owner != 0 && p->decls.data[owner].kind == DeclKind::Class) classes[count++] = owner;
+        }
+    }
+    return Str{};
+}
+
+// The name written one letter off that was probably meant, or an empty one. Looked for only now, when there is an error.
+Str meant_name(const Parser* p, const SemaDiag& diag, DiagCode code) {
+    const PpToken& tok = p->toks.data[diag.tok];
+    const bool member = code == DiagCode::NoMember;
+    const bool type = code == DiagCode::UnknownTypeName;
+    if (tok.kind != Tok::Identifier || (!member && !type && code != DiagCode::UndeclaredIdentifier) || (member && diag.among == 0)) return Str{};
+    // (What "::" qualifies is looked for in one place, which the names around are not.)
+    if (!member && diag.tok != 0 && p->toks.data[diag.tok - 1].kind == Tok::ColonColon) return Str{};
+    const Str written = strtab_get(&p->pp->session->idents, StrId{tok.ident});
+    if (member) return near_member(p, diag.among, written);
+    // The one declared last of those that can be named there.
+    for (u32 i = p->decls.count - 1; i != 0; --i) {
+        const Decl& decl = p->decls.data[i];
+        if (decl.kind == DeclKind::Field || !(type ? names_a_type(decl.kind) : names_a_value(decl.kind))) continue;
+        const Str name = near_name(p, decl, written);
+        if (name.len != 0 && in_reach(p, decl, diag.tok)) return name;
+    }
+    // A member named with no object, in a member function: the class's, those declared further on too.
+    const u32 cls = type ? 0 : class_of_body(p, diag.tok);
+    return cls != 0 ? near_member(p, cls, written) : Str{};
+}
+
 void put_text(Writer* w, const SemaDiag& diag) {
     const DiagCode code = static_cast<DiagCode>(diag.code);
     const PpToken& tok = w->p->toks.data[diag.tok];
@@ -319,6 +429,12 @@ void put_text(Writer* w, const SemaDiag& diag) {
         else w->text.push(*c);
     }
     if (code == DiagCode::StaticAssertFailed) put_assert_message(w, diag.tok);
+    const Str meant = meant_name(w->p, diag, code);
+    if (meant.len != 0) {
+        put(w, str_lit("; did you mean '"));
+        put(w, meant);
+        put(w, str_lit("'?"));
+    }
     if (diag.detail.len == 0) return;
     put(w, str_lit(": "));
     // (One line, whatever a deprecation's text holds.)
@@ -602,6 +718,7 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::FloatToInteger: return str_lit("float-conversion");
         case DiagCode::IntegerPrecision: return str_lit("implicit-int-conversion");
         case DiagCode::Shorten64: return str_lit("shorten-64-to-32");
+        case DiagCode::IntToFloat: return str_lit("implicit-int-float-conversion");
         case DiagCode::LogicalOfConstant: return str_lit("constant-logical-operand");
         case DiagCode::MainReturnType: return str_lit("main-return-type");
         case DiagCode::WritableString: return str_lit("writable-strings");

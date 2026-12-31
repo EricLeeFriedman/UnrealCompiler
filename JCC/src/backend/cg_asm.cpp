@@ -504,9 +504,12 @@ void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, con
     // the frame.
     Mem results[MAX_OPERANDS] = {};
     u32 direct = ~0u;
+    // (Results that nothing looks at are left where they are: a crash report puts what it was called with in registers that way.)
+    const bool looked_at = c->values[i].uses != 0;
+    auto goes_nowhere = [&](const Piece& p) { return !looked_at && !p.indirect && p.place != PL_ST; };
     for (u32 k = 0; k < plan.count; k++) {
         const Piece& p = plan.pieces[k];
-        if (p.kind != AP_OUTPUT || p.place == PL_MEM) continue;
+        if (p.kind != AP_OUTPUT || p.place == PL_MEM || goes_nowhere(p)) continue;
         const TyInfo ti = type_info(c, p.type);
         if (p.place == PL_REG && !keep && plan.outputs == 1 && !p.indirect && plan.count - call->arg_count == 1 && p.reg != SCRATCH && p.reg != XSCRATCH &&
             !(reg_bit(p.reg) & CALLEE_SAVED) && ti.cls == (is_xmm(p.reg) ? C_XMM : C_GPR)) {
@@ -550,6 +553,10 @@ void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, con
         for (u32 k = 0; k < plan.count; k++) {
             const Piece& p = plan.pieces[k];
             if (p.kind != AP_OUTPUT || p.place == PL_MEM) continue;
+            if (goes_nowhere(p)) {
+                part++;
+                continue;
+            }
             const TyInfo ti = type_info(c, p.type);
             Mem to = {};
             if (p.indirect) {

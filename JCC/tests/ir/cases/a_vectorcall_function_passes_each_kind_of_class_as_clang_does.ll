@@ -424,137 +424,132 @@ L0:
   %t37 = load { float, float }, ptr %m3, align 4
   %t38 = call x86_vectorcallcc float @"?nt@@YQMUNT@@@Z"({ float, float } inreg %t37)
   %t39 = fadd float %t35, %t38
-  %t40 = load float, ptr %v182, align 4
-  store float %t40, ptr %m4, align 4
-  %t41 = getelementptr inbounds i8, ptr %m4, i64 4
-  %t42 = getelementptr inbounds i8, ptr %v182, i64 4
-  %t43 = load float, ptr %t42, align 4
-  store float %t43, ptr %t41, align 4
-  %t44 = load { float, float }, ptr %m4, align 4
-  %t45 = call x86_vectorcallcc float @"?dt@@YQMUDT@@@Z"({ float, float } inreg %t44)
-  %t46 = fadd float %t39, %t45
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m4, ptr align 4 %v182, i64 8, i1 false)
+  %t40 = load { float, float }, ptr %m4, align 4
+  %t41 = call x86_vectorcallcc float @"?dt@@YQMUDT@@@Z"({ float, float } inreg %t40)
+  %t42 = fadd float %t39, %t41
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m5, ptr align 4 %v183, i64 8, i1 false)
-  %t47 = load { float, float }, ptr %m5, align 4
-  %t48 = call x86_vectorcallcc float @"?der@@YQMUDer@@@Z"({ float, float } inreg %t47)
-  %t49 = fadd float %t46, %t48
+  %t43 = load { float, float }, ptr %m5, align 4
+  %t44 = call x86_vectorcallcc float @"?der@@YQMUDer@@@Z"({ float, float } inreg %t43)
+  %t45 = fadd float %t42, %t44
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m6, ptr align 4 %v184, i64 12, i1 false)
-  %t50 = load { float, float, float }, ptr %m6, align 4
+  %t46 = load { float, float, float }, ptr %m6, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m7, ptr align 4 %v184, i64 12, i1 false)
-  %t51 = load { float, float, float }, ptr %m7, align 4
-  %t52 = call x86_vectorcallcc float @"?arr@@YQMUArr@@0@Z"({ float, float, float } inreg %t51, { float, float, float } inreg %t50)
-  %t53 = fadd float %t49, %t52
+  %t47 = load { float, float, float }, ptr %m7, align 4
+  %t48 = call x86_vectorcallcc float @"?arr@@YQMUArr@@0@Z"({ float, float, float } inreg %t47, { float, float, float } inreg %t46)
+  %t49 = fadd float %t45, %t48
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m8, ptr align 4 %v185, i64 8, i1 false)
-  %t54 = load i64, ptr %m8, align 4
-  %t55 = call x86_vectorcallcc float @"?we@@YQMUWithEmpty@@@Z"(i64 %t54)
-  %t56 = fadd float %t53, %t55
+  %t50 = load i64, ptr %m8, align 4
+  %t51 = call x86_vectorcallcc float @"?we@@YQMUWithEmpty@@@Z"(i64 %t50)
+  %t52 = fadd float %t49, %t51
   call void @llvm.memset.p0.i64(ptr align 8 %m9, i8 0, i64 8, i1 false)
-  %t57 = sitofp i32 3 to double
-  store double %t57, ptr %m9, align 8
-  %t58 = load { double }, ptr %m9, align 8
-  %t59 = call x86_vectorcallcc double @"?one@@YQNUOne@@@Z"({ double } inreg %t58)
-  %t60 = fptrunc double %t59 to float
-  %t61 = fadd float %t56, %t60
+  %t53 = sitofp i32 3 to double
+  store double %t53, ptr %m9, align 8
+  %t54 = load { double }, ptr %m9, align 8
+  %t55 = call x86_vectorcallcc double @"?one@@YQNUOne@@@Z"({ double } inreg %t54)
+  %t56 = fptrunc double %t55 to float
+  %t57 = fadd float %t52, %t56
   call void @llvm.memset.p0.i64(ptr align 8 %m10, i8 0, i64 16, i1 false)
-  %t62 = sitofp i32 1 to float
-  store float %t62, ptr %m10, align 4
-  %t63 = getelementptr inbounds i8, ptr %m10, i64 8
-  %t64 = sitofp i32 2 to double
-  store double %t64, ptr %t63, align 8
-  %t65 = call x86_vectorcallcc double @"?mixed@@YQNUMixed@@@Z"(ptr %m10)
-  %t66 = fptrunc double %t65 to float
-  %t67 = fadd float %t61, %t66
+  %t58 = sitofp i32 1 to float
+  store float %t58, ptr %m10, align 4
+  %t59 = getelementptr inbounds i8, ptr %m10, i64 8
+  %t60 = sitofp i32 2 to double
+  store double %t60, ptr %t59, align 8
+  %t61 = call x86_vectorcallcc double @"?mixed@@YQNUMixed@@@Z"(ptr %m10)
+  %t62 = fptrunc double %t61 to float
+  %t63 = fadd float %t57, %t62
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m11, ptr align 4 %v186, i64 4, i1 false)
-  %t68 = load { float }, ptr %m11, align 4
-  %t69 = call x86_vectorcallcc float @"?un@@YQMTU@@@Z"({ float } inreg %t68)
-  %t70 = fadd float %t67, %t69
-  store float %t70, ptr %v188, align 4
-  %t71 = sitofp i32 2 to float
-  %t72 = call x86_vectorcallcc { float, float, float, float } @"?ret@@YQ?AUH4@@M@Z"(float %t71)
-  store { float, float, float, float } %t72, ptr %m12, align 4
-  %t73 = getelementptr inbounds i8, ptr %m12, i64 12
-  %t74 = load float, ptr %t73, align 4
-  %t75 = sitofp i32 4 to float
-  call x86_vectorcallcc void @"?retnt@@YQ?AUNT@@M@Z"(ptr sret([8 x i8]) align 4 %m13, float %t75)
-  %t76 = load float, ptr %m13, align 4
-  %t77 = fadd float %t74, %t76
-  %t78 = sitofp i32 3 to float
-  call x86_vectorcallcc void @"?retm@@YQ?AUMixed@@M@Z"(ptr sret([16 x i8]) align 8 %m14, float %t78)
-  %t79 = getelementptr inbounds i8, ptr %m14, i64 8
-  %t80 = load double, ptr %t79, align 8
-  %t81 = fptrunc double %t80 to float
-  %t82 = fadd float %t77, %t81
+  %t64 = load { float }, ptr %m11, align 4
+  %t65 = call x86_vectorcallcc float @"?un@@YQMTU@@@Z"({ float } inreg %t64)
+  %t66 = fadd float %t63, %t65
+  store float %t66, ptr %v188, align 4
+  %t67 = sitofp i32 2 to float
+  %t68 = call x86_vectorcallcc { float, float, float, float } @"?ret@@YQ?AUH4@@M@Z"(float %t67)
+  store { float, float, float, float } %t68, ptr %m12, align 4
+  %t69 = getelementptr inbounds i8, ptr %m12, i64 12
+  %t70 = load float, ptr %t69, align 4
+  %t71 = sitofp i32 4 to float
+  call x86_vectorcallcc void @"?retnt@@YQ?AUNT@@M@Z"(ptr sret([8 x i8]) align 4 %m13, float %t71)
+  %t72 = load float, ptr %m13, align 4
+  %t73 = fadd float %t70, %t72
+  %t74 = sitofp i32 3 to float
+  call x86_vectorcallcc void @"?retm@@YQ?AUMixed@@M@Z"(ptr sret([16 x i8]) align 8 %m14, float %t74)
+  %t75 = getelementptr inbounds i8, ptr %m14, i64 8
+  %t76 = load double, ptr %t75, align 8
+  %t77 = fptrunc double %t76 to float
+  %t78 = fadd float %t73, %t77
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m15, ptr align 8 %v180, i64 16, i1 false)
-  %t83 = load { double, double }, ptr %m15, align 8
-  call x86_vectorcallcc void @"?m@V@@UEAQ?AUH2@@U2@@Z"(ptr %v187, ptr sret([16 x i8]) align 8 %m16, { double, double } inreg %t83)
-  %t84 = load double, ptr %m16, align 8
-  %t85 = fptrunc double %t84 to float
-  %t86 = fadd float %t82, %t85
+  %t79 = load { double, double }, ptr %m15, align 8
+  call x86_vectorcallcc void @"?m@V@@UEAQ?AUH2@@U2@@Z"(ptr %v187, ptr sret([16 x i8]) align 8 %m16, { double, double } inreg %t79)
+  %t80 = load double, ptr %m16, align 8
+  %t81 = fptrunc double %t80 to float
+  %t82 = fadd float %t78, %t81
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m17, ptr align 8 %v180, i64 16, i1 false)
-  %t87 = load { double, double }, ptr %m17, align 8
-  %t88 = call x86_vectorcallcc { double, double } @"?s@V@@SQ?AUH2@@U2@@Z"({ double, double } inreg %t87)
-  store { double, double } %t88, ptr %m18, align 8
-  %t89 = load double, ptr %m18, align 8
-  %t90 = fptrunc double %t89 to float
-  %t91 = fadd float %t86, %t90
+  %t83 = load { double, double }, ptr %m17, align 8
+  %t84 = call x86_vectorcallcc { double, double } @"?s@V@@SQ?AUH2@@U2@@Z"({ double, double } inreg %t83)
+  store { double, double } %t84, ptr %m18, align 8
+  %t85 = load double, ptr %m18, align 8
+  %t86 = fptrunc double %t85 to float
+  %t87 = fadd float %t82, %t86
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m19, ptr align 4 %v179, i64 16, i1 false)
-  %t92 = load { float, float, float, float }, ptr %m19, align 4
-  %t93 = call x86_vectorcallcc { float, float, float, float } @"??$tmpl@UH4@@@@YQ?AUH4@@U0@@Z"({ float, float, float, float } inreg %t92)
-  store { float, float, float, float } %t93, ptr %m20, align 4
-  %t94 = getelementptr inbounds i8, ptr %m20, i64 8
-  %t95 = load float, ptr %t94, align 4
-  %t96 = fadd float %t91, %t95
+  %t88 = load { float, float, float, float }, ptr %m19, align 4
+  %t89 = call x86_vectorcallcc { float, float, float, float } @"??$tmpl@UH4@@@@YQ?AUH4@@U0@@Z"({ float, float, float, float } inreg %t88)
+  store { float, float, float, float } %t89, ptr %m20, align 4
+  %t90 = getelementptr inbounds i8, ptr %m20, i64 8
+  %t91 = load float, ptr %t90, align 4
+  %t92 = fadd float %t87, %t91
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m21, ptr align 4 %v179, i64 16, i1 false)
-  %t97 = load { float, float, float, float }, ptr %m21, align 4
-  %t98 = call x86_vectorcallcc float @"cname"({ float, float, float, float } inreg %t97, i32 3)
-  %t99 = fadd float %t96, %t98
-  %t100 = call float @"?through@@YAMP6Q?AUH4@@M@Z@Z"(ptr @"?ret@@YQ?AUH4@@M@Z")
-  %t101 = fadd float %t99, %t100
-  %t102 = call float @"?through@@YAMP6Q?AUH4@@M@Z@Z"(ptr @"?ret@@YQ?AUH4@@M@Z")
-  %t103 = fadd float %t101, %t102
+  %t93 = load { float, float, float, float }, ptr %m21, align 4
+  %t94 = call x86_vectorcallcc float @"cname"({ float, float, float, float } inreg %t93, i32 3)
+  %t95 = fadd float %t92, %t94
+  %t96 = call float @"?through@@YAMP6Q?AUH4@@M@Z@Z"(ptr @"?ret@@YQ?AUH4@@M@Z")
+  %t97 = fadd float %t95, %t96
+  %t98 = call float @"?through@@YAMP6Q?AUH4@@M@Z@Z"(ptr @"?ret@@YQ?AUH4@@M@Z")
+  %t99 = fadd float %t97, %t98
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m22, ptr align 4 %v179, i64 16, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m23, ptr align 4 %v179, i64 16, i1 false)
-  %t104 = load { float, float, float, float }, ptr %m23, align 4
-  %t105 = call x86_vectorcallcc float @"?variadicish@@YQMHUH4@@0@Z"(i32 2, { float, float, float, float } inreg %t104, ptr %m22)
-  %t106 = fadd float %t103, %t105
-  %t107 = load float, ptr %v188, align 4
-  %t108 = fadd float %t107, %t106
-  store float %t108, ptr %v188, align 4
-  %t109 = sitofp i32 3 to float
-  store float %t109, ptr %v189, align 4
-  %t110 = sext i32 0 to i64
+  %t100 = load { float, float, float, float }, ptr %m23, align 4
+  %t101 = call x86_vectorcallcc float @"?variadicish@@YQMHUH4@@0@Z"(i32 2, { float, float, float, float } inreg %t100, ptr %m22)
+  %t102 = fadd float %t99, %t101
+  %t103 = load float, ptr %v188, align 4
+  %t104 = fadd float %t103, %t102
+  store float %t104, ptr %v188, align 4
+  %t105 = sitofp i32 3 to float
+  store float %t105, ptr %v189, align 4
+  %t106 = sext i32 0 to i64
+  %t107 = mul i64 %t106, 4
+  %t108 = getelementptr inbounds i8, ptr %v190, i64 %t107
+  %t109 = sitofp i32 4 to float
+  store float %t109, ptr %t108, align 4
+  %t110 = sext i32 1 to i64
   %t111 = mul i64 %t110, 4
   %t112 = getelementptr inbounds i8, ptr %v190, i64 %t111
-  %t113 = sitofp i32 4 to float
+  %t113 = sitofp i32 5 to float
   store float %t113, ptr %t112, align 4
-  %t114 = sext i32 1 to i64
-  %t115 = mul i64 %t114, 4
-  %t116 = getelementptr inbounds i8, ptr %v190, i64 %t115
-  %t117 = sitofp i32 5 to float
-  store float %t117, ptr %t116, align 4
-  %t118 = call float @"?member@@YAMXZ"()
-  %t119 = call float @"?virtually@@YAMXZ"()
-  %t120 = fadd float %t118, %t119
+  %t114 = call float @"?member@@YAMXZ"()
+  %t115 = call float @"?virtually@@YAMXZ"()
+  %t116 = fadd float %t114, %t115
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m24, ptr align 4 %v189, i64 4, i1 false)
-  %t121 = load { float }, ptr %m24, align 4
-  %t122 = call x86_vectorcallcc float @"?empty_base@@YQMUEB@@@Z"({ float } inreg %t121)
-  %t123 = fadd float %t120, %t122
+  %t117 = load { float }, ptr %m24, align 4
+  %t118 = call x86_vectorcallcc float @"?empty_base@@YQMUEB@@@Z"({ float } inreg %t117)
+  %t119 = fadd float %t116, %t118
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m25, ptr align 4 %v190, i64 8, i1 false)
-  %t124 = load { float, float }, ptr %m25, align 4
-  %t125 = call x86_vectorcallcc float @"?of_union@@YQMUVec@@H@Z"({ float, float } inreg %t124, i32 1)
-  %t126 = fadd float %t123, %t125
-  %t127 = call float @"??$apply@MM@@YAMP6QMM@ZM@Z"(ptr @"??$tmpl@M@@YQMM@Z", float 0x4000000000000000)
-  %t128 = fadd float %t126, %t127
+  %t120 = load { float, float }, ptr %m25, align 4
+  %t121 = call x86_vectorcallcc float @"?of_union@@YQMUVec@@H@Z"({ float, float } inreg %t120, i32 1)
+  %t122 = fadd float %t119, %t121
+  %t123 = call float @"??$apply@MM@@YAMP6QMM@ZM@Z"(ptr @"??$tmpl@M@@YQMM@Z", float 0x4000000000000000)
+  %t124 = fadd float %t122, %t123
   call void @"??$apply@UH4@@M@@YA?AUH4@@P6Q?AU0@M@ZM@Z"(ptr sret([16 x i8]) align 4 %m26, ptr @"?ret@@YQ?AUH4@@M@Z", float 0x4000000000000000)
-  %t129 = getelementptr inbounds i8, ptr %m26, i64 12
-  %t130 = load float, ptr %t129, align 4
-  %t131 = fadd float %t128, %t130
-  %t132 = load float, ptr %v188, align 4
-  %t133 = fadd float %t132, %t131
-  store float %t133, ptr %v188, align 4
-  %t134 = load float, ptr %v188, align 4
-  %t135 = fptosi float %t134 to i32
+  %t125 = getelementptr inbounds i8, ptr %m26, i64 12
+  %t126 = load float, ptr %t125, align 4
+  %t127 = fadd float %t124, %t126
+  %t128 = load float, ptr %v188, align 4
+  %t129 = fadd float %t128, %t127
+  store float %t129, ptr %v188, align 4
+  %t130 = load float, ptr %v188, align 4
+  %t131 = fptosi float %t130 to i32
   call void @"??1DT@@QEAA@XZ"(ptr %v182)
-  ret i32 %t135
+  ret i32 %t131
 }
 
 define linkonce_odr dso_local void @"??1DT@@QEAA@XZ"(ptr %this) comdat {

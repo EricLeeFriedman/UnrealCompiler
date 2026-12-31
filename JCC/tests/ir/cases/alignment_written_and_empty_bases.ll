@@ -223,22 +223,7 @@ L1:
 L2:
   %t6 = getelementptr inbounds i8, ptr %this, i64 8
   %t7 = getelementptr inbounds i8, ptr %other, i64 8
-  %t8 = load i8, ptr %t7, align 1
-  %t9 = trunc i8 %t8 to i1
-  %t10 = zext i1 %t9 to i8
-  %t11 = load i8, ptr %t6, align 1
-  %t12 = and i8 %t11, -2
-  %t13 = and i8 %t10, 1
-  %t14 = shl i8 %t13, 0
-  %t15 = or i8 %t12, %t14
-  store i8 %t15, ptr %t6, align 1
-  %t16 = getelementptr inbounds i8, ptr %this, i64 10
-  %t17 = getelementptr inbounds i8, ptr %other, i64 10
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t16, ptr align 1 %t17, i64 80, i1 false)
-  %t18 = getelementptr inbounds i8, ptr %this, i64 90
-  %t19 = getelementptr inbounds i8, ptr %other, i64 90
-  %t20 = load i8, ptr %t19, align 1
-  store i8 %t20, ptr %t18, align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %t6, ptr align 2 %t7, i64 83, i1 false)
   ret ptr %this
 }
 
@@ -293,22 +278,7 @@ L1:
 L2:
   %t6 = getelementptr inbounds i8, ptr %this, i64 8
   %t7 = getelementptr inbounds i8, ptr %other, i64 8
-  %t8 = load i8, ptr %t7, align 1
-  %t9 = trunc i8 %t8 to i1
-  %t10 = zext i1 %t9 to i8
-  %t11 = load i8, ptr %t6, align 1
-  %t12 = and i8 %t11, -2
-  %t13 = and i8 %t10, 1
-  %t14 = shl i8 %t13, 0
-  %t15 = or i8 %t12, %t14
-  store i8 %t15, ptr %t6, align 1
-  %t16 = getelementptr inbounds i8, ptr %this, i64 10
-  %t17 = getelementptr inbounds i8, ptr %other, i64 10
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %t16, ptr align 1 %t17, i64 80, i1 false)
-  %t18 = getelementptr inbounds i8, ptr %this, i64 90
-  %t19 = getelementptr inbounds i8, ptr %other, i64 90
-  %t20 = load i8, ptr %t19, align 1
-  store i8 %t20, ptr %t18, align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %t6, ptr align 2 %t7, i64 83, i1 false)
   ret ptr %this
 }
 

@@ -1216,7 +1216,7 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 - Also not in templates: `-Wunknown-attributes` (in `[[ ]]`) and `-Wcall-to-pure-virtual-from-ctor-dtor`.
 - On with no flag, not in templates: `-Wfortify-source` (`memcpy` or `strcpy` of more than the variable holds), `-Wnonnull` (null for a
   parameter, or from a function, declared not to take or give it) and
-  `-Wtautological-constant-out-of-range-compare` (`c == 300` of an `unsigned char`).
+  `-Wtautological-constant-out-of-range-compare` (`c == 300` of an `unsigned char`, `flag < 2` of a `bool`, `(a < b) > 1`).
 - Also on with no flag: `-Winteger-overflow` (`1024 * 1024 * 4096`), C++20's `-Wdeprecated-enum-compare`,
   `-Wdeprecated-enum-enum-conversion`, `-Wdeprecated-anon-enum-enum-conversion`, `-Wdeprecated-enum-compare-conditional` and
   `-Wdeprecated-enum-float-conversion` (two enumerations, or one and a floating number, in one operator), and in C
@@ -1239,8 +1239,8 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 - Pointers and references to temporaries: `-Wdangling` (on with no flag; an error in Unreal's newest build settings) for
   a pointer or reference left pointing into a temporary: its array member, or what a member function marked
   `[[clang::lifetimebound]]` gives of it (as `*FString`), a pointer made with `new` or captured by a lambda that is kept, what a `[[clang::lifetimebound]]` parameter of a function or constructor keeps (a string view made of a temporary string), what `return` gives of a local through them, and what
-  `return` gives (`-Wreturn-stack-address`). Not yet: aggregates, lifetimebound parameters of operators, assignments to a view, `gsl` types, `operator->` of a
-  temporary, templates. `-Wno-dangling` turns both off, as in clang.
+  `return` gives (`-Wreturn-stack-address`). Braced lists for aggregates and the parameters of operators are looked at too.
+  Not yet: assignments to a view, `gsl` types, templates. `-Wno-dangling` turns both off, as in clang.
 - Bit-fields: `-Wbitfield-constant-conversion` (on with no flag) for a constant that does not fit, and `-Wbitfield-enum-conversion`
   (on in an Unreal build, as an error) for an enumeration whose values may not. Looked at where `=` assigns one, and where its
   declaration or a constructor initializes it; not in a braced list for the class, nor in templates.
@@ -1260,8 +1260,9 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   passes it. Not in templates or lambdas, nor `delete[]`.
 - **`-Wshadow`** (also under `-Weverything`): a local variable or parameter with the name of one of an
   enclosing block or function, of a member of the class its function is a member of, or of a variable of
-  the namespace around it. Not a constructor's parameter, not a handler's variable, not what a lambda's
-  body hides outside the lambda, and not in templates.
+  the namespace around it. What a lambda's body hides outside the lambda is told only where the lambda captures it (a field, where it
+  captures `this`). Not a constructor's parameter, unless it hides a field and is changed
+  (`-Wshadow-field-in-constructor-modified`), not a handler's variable, and not in templates.
 - **`-Wunused-parameter`**: a named parameter of a defined function (templates included) that is
   never used; not a pack, or a parameter with attributes. `#pragma unused(a, b)` marks parameters
   as used.
@@ -1816,8 +1817,8 @@ with the function's whole type, where the object is to be made included
 is written. In what a macro expands to, that is where the use of the macro ends, as with
 `__LINE__`. Unreal's `ensureMsgf` records them. `__builtin_assume(x)` is nothing.
 
-A lambda's static local variable is the module's own (one for each object file, where the
-language has one for the program). A cast of an object to a number or a pointer calls its
+A static local variable of a lambda is one for the program where other object files may define the function
+the lambda is in, and a generic lambda has one for each call's types. In any other function it is the module's own. A cast of an object to a number or a pointer calls its
 conversion function, an explicit one too.
 
 A member function that is not a template may have a requires-clause of its own, which
@@ -2205,7 +2206,9 @@ template given to a template template parameter is named as its class would be, 
 arguments ("UTLinkedListIterator@@"). A lambda in the initializer of a variable declared
 static is named after the variable as one of a variable not static is; what its closure is
 an argument of is then this object file's alone (internal), as another file may have a
-variable of that name.
+variable of that name. So is what a template makes of a static function or variable, of its
+address, of an object that holds that address, or of an enumeration with no name (`own_file_arg`):
+with `static int f()` in two files, each has a `call<f>` of its own.
 
 A function used as a value is its address also where it is reached through a reference,
 "Forward<FunctorType>(InFunc)" with FunctorType a reference to a function (a TFunction made
@@ -2660,6 +2663,15 @@ one, else by its copy. (They were copied, which is wrong for a member that only 
 bytes were shared.) "return x;" where x is a variable or a parameter of the function, not
 static and not an lvalue reference, makes the object returned from x as from something about to end;
 the copy clang leaves out there altogether is not left out.
+
+Such a member (a copy or move constructor, an assignment or a destructor that the class does not write) is written in place
+where it takes three steps at most: a call, or bytes that are copied. One that takes more is a function (`given_member`), as all of them
+are in clang: "??0X@@QEAA@AEBU0@@Z" and so on, defined in each file that uses it and one in the program, and exported with an exported class. The same
+hundred lines at each use made some constructors several times as long as clang's. Neighbouring members that are only bytes are copied with one
+memcpy, bit-fields among them, and not one by one (`copy_neighbours`). Whether such a function may throw is known from its members (`member_steps`).
+
+A static local of a number that is const, "static const bool Verbose = false;", is a constant of the module, as one of a class or an array
+is: what is read from it is known, and code it guards goes. (They were variables, and C code that logs that way kept all of it.)
 
 A function with a body that only this module can define (inline, a template's instance) is
 asked for wherever it is called; one that is called and was never asked for is reported as

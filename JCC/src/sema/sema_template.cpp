@@ -7802,12 +7802,12 @@ static bool copies_by_value(Sema* s, u32 fn, u32 parent, QualType made) {
     const QualType first = canonical(s, s->type_lists.data[ft.b]);
     const Type pc = type_of(s, first);
     if (pc.kind != TypeKind::Record) return false;
-    // (Each parameter after the first has a default argument.)
+    // (Each parameter after the first has a default argument, or is a pack of none.)
     u32 index = 0;
     for (u32 c = s->p->decls.data[fn].first_child; c != 0; c = s->p->decls.data[c].next) {
         const Decl& pd = s->p->decls.data[c];
         if (pd.kind != DeclKind::Param || s->p->scopes.data[pd.scope].owner != fn) continue;
-        if (index++ != 0 && pd.init == 0) return false;
+        if (index++ != 0 && pd.init == 0 && !(pd.flags & kDeclPack)) return false;
     }
     return pc.d == parent && tag_key(s, pc.a) == tag_key(s, s->p->scopes.data[scope].owner);
 }
@@ -8908,7 +8908,8 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
         }
         if (!params_known) return unresolved_why(s, made) == Why::Substitution ? 0 : -1;
     }
-    if (copies_by_value(s, fn, parent, made)) return 0;
+    // (From one value alone: "C(W... w)" takes a C and an int as any other two.)
+    if (argc == 1 && copies_by_value(s, fn, parent, made)) return 0;
     *inst_out = inst;
     return 1;
 }

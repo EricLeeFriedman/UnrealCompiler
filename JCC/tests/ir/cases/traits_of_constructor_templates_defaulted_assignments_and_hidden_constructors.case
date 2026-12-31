@@ -1,0 +1,498 @@
+// What overload resolution chooses may be a template, defaulted, private, or make an object that cannot be ended.
+namespace t0 {
+struct B {}; struct C : virtual B {};
+constexpr bool v = __is_constructible(C);
+}
+namespace t1 {
+struct B {}; struct C : virtual B {};
+constexpr bool v = __is_nothrow_constructible(C);
+}
+namespace t2 {
+struct B {}; struct C : virtual B {}; C c;
+constexpr bool v = __is_constructible(C);
+}
+namespace t3 {
+struct C { virtual void v(); };
+constexpr bool v = __is_constructible(C);
+}
+namespace t4 {
+struct C { virtual void v(); };
+constexpr bool v = __is_nothrow_assignable(C&, C&);
+}
+namespace t5 {
+struct C { volatile int v; };
+constexpr bool v = __is_nothrow_assignable(C&, C&);
+}
+namespace t6 {
+struct C { volatile int v; };
+constexpr bool v = __is_assignable(C&, C&);
+}
+namespace t7 {
+struct C { virtual void v(); C& operator=(const C&) = default; };
+constexpr bool v = __is_nothrow_assignable(C&, C&);
+}
+namespace t8 {
+struct A { A(); }; struct C { A a; };
+constexpr bool v = __is_constructible(C);
+}
+namespace t9 {
+struct A { A(); }; struct C { A a; C() = default; };
+constexpr bool v = __is_constructible(C);
+}
+namespace t10 {
+struct A { A(); }; struct C : A { };
+constexpr bool v = __is_constructible(C);
+}
+namespace t11 {
+struct A { A& operator=(const A&); }; struct C : A { };
+constexpr bool v = __is_nothrow_assignable(C&, C&);
+}
+namespace t12 {
+struct A { A& operator=(const A&) noexcept; }; struct C : A { };
+constexpr bool v = __is_nothrow_assignable(C&, C&);
+}
+namespace t13 {
+struct C { template <class W> C operator=(W); };
+constexpr bool v = __is_nothrow_assignable(C&, C);
+}
+namespace t14 {
+struct C { template <class W> C& operator=(W); };
+constexpr bool v = __is_nothrow_assignable(C&, C);
+}
+namespace t15 {
+struct C { template <class W> C& operator=(W&&); };
+constexpr bool v = __is_nothrow_assignable(C&, C);
+}
+namespace t16 {
+struct C { int n; template <class W> C& operator=(W); };
+constexpr bool v = __is_nothrow_assignable(C&, const C&);
+}
+namespace t17 {
+struct C { template <class... W> C(W...); };
+constexpr bool v = __is_nothrow_constructible(C, const C);
+}
+namespace t18 {
+struct C { template <class W> C(W); };
+constexpr bool v = __is_nothrow_constructible(C, const C);
+}
+namespace t19 {
+struct C { template <class... W> C(W...); }; struct D : C {};
+constexpr bool v = __is_nothrow_constructible(D, const D&);
+}
+namespace t20 {
+struct C { template <class... W> C(W...); }; struct D : C {};
+constexpr bool v = __is_constructible(D);
+}
+namespace t21 {
+struct C { template <class... W> C(W...); }; struct D { C c; };
+constexpr bool v = __is_constructible(D);
+}
+namespace t22 {
+struct C { template <class... W> C(W...) noexcept; }; struct D : C {};
+constexpr bool v = __is_nothrow_constructible(D);
+}
+namespace t23 {
+struct C { template <class... W> C(W...); }; struct D : C {};
+constexpr bool v = __is_nothrow_constructible(D);
+}
+namespace t24 {
+struct C { template <class... W> C(W&&...); }; struct D : C {};
+constexpr bool v = __is_constructible(D);
+}
+namespace t25 {
+struct C { template <class W = int> C(W = 3); }; struct D : C {};
+constexpr bool v = __is_constructible(D);
+}
+namespace t26 {
+struct M { M(M&&); }; struct C { template <class... W> C(W...); };
+constexpr bool v = __is_constructible(C, const M&);
+}
+namespace t27 {
+struct M { M(M&&); }; struct C { template <class W> C(W); };
+constexpr bool v = __is_constructible(C, const M&);
+}
+namespace t28 {
+struct M { M(M&); }; struct C { template <class... W> C(W...); };
+constexpr bool v = __is_constructible(C, M);
+}
+namespace t29 {
+struct M { M(M&); }; struct C { template <class W> C(W); };
+constexpr bool v = __is_convertible(M, C);
+}
+namespace t30 {
+struct M { M(M&&); }; struct C { template <class... W> C(W...); };
+constexpr bool v = __is_convertible(const M&, C);
+}
+namespace t31 {
+struct C { operator int() &; };
+constexpr bool v = __is_constructible(int, C);
+}
+namespace t32 {
+struct A {}; struct C { operator A() &; };
+constexpr bool v = __is_constructible(A, C);
+}
+namespace t33 {
+struct A { int n; }; struct C { operator A() &; };
+constexpr bool v = __is_constructible(A, C);
+}
+namespace t34 {
+class A { A(...); };
+constexpr bool v = __is_convertible(int, A);
+}
+namespace t35 {
+class A { A(...); };
+constexpr bool v = __is_constructible(A, int);
+}
+namespace t36 {
+class A { A(...); };
+constexpr bool v = __is_convertible(int, A&&);
+}
+namespace t37 {
+class A { A(int); };
+constexpr bool v = __is_convertible(int, A&&);
+}
+namespace t38 {
+class A { A(int); };
+constexpr bool v = __is_convertible(int, const A&);
+}
+namespace t39 {
+class A { public: int m; private: A(int); };
+constexpr bool v = __is_assignable(A, int);
+}
+namespace t40 {
+struct C { template <class... W> C(W...); };
+constexpr bool v = __is_constructible(C, C, int);
+}
+namespace t41 {
+struct C { template <class... W> C(W...); C(const C&); };
+constexpr bool v = __is_constructible(C, C, int);
+}
+namespace t42 {
+struct C { template <class A, class B> C(A, B); };
+constexpr bool v = __is_constructible(C, C, int);
+}
+namespace t43 {
+struct C { C(C, int); };
+constexpr bool v = __is_constructible(C, C, int);
+}
+namespace t44 {
+struct C { template <class... W> C(W&&...); };
+constexpr bool v = __is_constructible(C, C, int);
+}
+namespace t45 {
+struct C { template <class... W> C(W...); }; struct D { int n; };
+constexpr bool v = __is_constructible(C, D, int);
+}
+namespace t46 {
+struct C { template <class... W> C(W...); };
+constexpr bool v = __is_constructible(C, C&, int);
+}
+namespace t47 {
+struct C { template <class... W> C(W...); };
+constexpr bool v = __is_constructible(C, int, C);
+}
+namespace t48 {
+struct C { template <class... W> C(W...) noexcept; };
+constexpr bool v = __is_nothrow_constructible(C, C, int);
+}
+namespace t49 {
+struct B {}; struct C : virtual B { void operator=(char*); };
+constexpr bool v = __is_nothrow_assignable(C&, C);
+}
+namespace t50 {
+struct B {}; struct C : virtual B { void operator=(char*); };
+constexpr bool v = __is_nothrow_assignable(C&, const C&);
+}
+namespace t51 {
+struct B {}; struct C : virtual B { };
+constexpr bool v = __is_nothrow_assignable(C&, const C&);
+}
+namespace t52 {
+struct B {}; struct C : virtual B { };
+constexpr bool v = __is_nothrow_constructible(C, const C&);
+}
+namespace t53 {
+struct B {}; struct C : virtual B { C(const C&) = default; };
+constexpr bool v = __is_nothrow_constructible(C, const C&);
+}
+namespace t54 {
+struct B { B(const B&); }; struct C : virtual B { };
+constexpr bool v = __is_nothrow_constructible(C, const C&);
+}
+namespace t55 {
+struct B { B(); B& operator=(const B&); }; struct C : virtual B { C& operator=(const C&) = default; };
+constexpr bool v = __is_nothrow_assignable(C&, const C&);
+}
+namespace t56 {
+struct B { B(); B& operator=(const B&); }; struct C { B b; virtual void v(); C& operator=(C&&) = default; };
+constexpr bool v = __is_nothrow_assignable(C&, C);
+}
+namespace t57 {
+struct B { virtual ~B() = default; B& operator=(B&&) = default; };
+constexpr bool v = __is_nothrow_assignable(B&, B);
+}
+namespace t58 {
+struct B { virtual ~B() = default; B& operator=(B&&) = default; }; struct C { B b; };
+constexpr bool v = __is_nothrow_assignable(C&, C);
+}
+namespace t59 {
+struct B { virtual ~B() = default; B& operator=(B&&) noexcept = default; }; struct C { B b; };
+constexpr bool v = __is_nothrow_assignable(C&, C);
+}
+namespace t60 {
+struct B { virtual ~B() = default; B& operator=(B&&) = default; }; struct C : B { };
+constexpr bool v = __is_nothrow_assignable(C&, C);
+}
+namespace t61 {
+class A { A(...); }; class B {};
+constexpr bool v = __is_convertible(B, A);
+}
+namespace t62 {
+class A { public: A(...); }; class B {};
+constexpr bool v = __is_convertible(B, A);
+}
+namespace t63 {
+class A { A(...); }; class B {};
+constexpr bool v = __is_constructible(A, B);
+}
+namespace t64 {
+struct B { ~B() = delete; }; struct A : B { A(int, int = 0); };
+constexpr bool v = __is_convertible(int, A&&);
+}
+namespace t65 {
+struct A { A(int, int = 0); ~A() = delete; };
+constexpr bool v = __is_convertible(int, A&&);
+}
+namespace t66 {
+struct A { A(int, int = 0); ~A() = delete; };
+constexpr bool v = __is_convertible(int, const A&);
+}
+namespace t67 {
+struct A { A(int, int = 0); ~A() = delete; };
+constexpr bool v = __is_convertible(int, A);
+}
+namespace t68 {
+struct A { A(int, int = 0); private: ~A(); };
+constexpr bool v = __is_convertible(int, A&&);
+}
+namespace t69 {
+struct A { A(int, int = 0); private: ~A(); };
+constexpr bool v = __is_constructible(A&&, int);
+}
+namespace t70 {
+struct A { A(int, int = 0); private: ~A(); };
+constexpr bool v = __reference_binds_to_temporary(A&&, int);
+}
+namespace t71 {
+struct C0 { protected: template <class... W> C0(W...); }; struct C1 : protected C0 { };
+constexpr bool v = __is_constructible(C1);
+}
+namespace t72 {
+struct C0 { private: template <class... W> C0(W...); }; struct C1 : protected C0 { };
+constexpr bool v = __is_constructible(C1);
+}
+namespace t73 {
+struct C0 { protected: C0(int = 0); }; struct C1 : protected C0 { };
+constexpr bool v = __is_constructible(C1);
+}
+namespace t74 {
+struct C0 { protected: template <class... W> C0(W...); }; struct C1 { C0 a; };
+constexpr bool v = __is_constructible(C1);
+}
+namespace t75 {
+struct C0 { protected: template <class... W> C0(W...); }; struct C1 : C0 { }; struct C2 : C1 {};
+constexpr bool v = __is_constructible(C2);
+}
+namespace t76 {
+struct C0 { template <class... W> C0(W...); }; struct C2 : public virtual C0 { };
+constexpr bool v = __is_constructible(C2);
+}
+namespace t77 {
+struct C0 { template <class... W> C0(W...) noexcept; }; struct C2 : public virtual C0 { };
+constexpr bool v = __is_nothrow_constructible(C2);
+}
+namespace t78 {
+struct C0 { template <class... W> C0(W...); }; struct C2 : public virtual C0 { };
+constexpr bool v = __is_nothrow_constructible(C2);
+}
+namespace t79 {
+struct C0 { C0(int); }; struct C2 : public virtual C0 { };
+constexpr bool v = __is_constructible(C2);
+}
+namespace t80 {
+struct C0 { C0(int); }; struct C1 : public virtual C0 { C1(); }; struct C2 : C1 {};
+constexpr bool v = __is_constructible(C2);
+}
+namespace t81 {
+struct C0 { C0(int); }; struct C1 : public virtual C0 { C1(); virtual void f() = 0; }; struct C2 : C1 {void f(); };
+constexpr bool v = __is_constructible(C2);
+}
+namespace t82 {
+struct C0 { protected: ~C0(); }; struct C1 : protected C0 { };
+constexpr bool v = __is_nothrow_constructible(C1, const C1&);
+}
+namespace t83 {
+struct C0 { template <class... W> C0(W...); ~C0(); }; struct C1 : C0 { };
+constexpr bool v = __is_nothrow_constructible(C1, C1);
+}
+namespace t84 {
+struct C0 { template <class... W> C0(W...); };
+constexpr bool v = __is_nothrow_constructible(C0, C0);
+}
+namespace t85 {
+struct C0 { template <class... W> C0(W...); };
+constexpr bool v = __is_nothrow_constructible(C0, C0&);
+}
+namespace t86 {
+struct C0 { template <class W> C0(W); };
+constexpr bool v = __is_nothrow_constructible(C0, C0&);
+}
+namespace t87 {
+struct C0 { C0(const C0&) = default; template <class... W> C0(W...); };
+constexpr bool v = __is_trivially_constructible(C0, C0);
+}
+namespace t88 {
+struct C0 { }; struct C1 : public virtual C0 { }; struct C2 : C1 { template <class W> C2& operator=(W); };
+constexpr bool v = __is_nothrow_assignable(C2&, C2);
+}
+namespace t89 {
+struct C2 { ~C2(); template <class W> C2& operator=(W); };
+constexpr bool v = __is_nothrow_assignable(C2&, C2);
+}
+namespace t90 {
+union C2 { template <class W> C2& operator=(W); };
+constexpr bool v = __is_nothrow_assignable(C2&, C2);
+}
+namespace t91 {
+union C2 { int n; C2& operator=(int); };
+constexpr bool v = __is_nothrow_assignable(C2&, C2);
+}
+namespace t92 {
+union C2 { int n; C2& operator=(const C2&) = default; };
+constexpr bool v = __is_nothrow_assignable(C2&, C2);
+}
+namespace t93 {
+struct C { volatile int m; C& operator=(C&&) = default; };
+constexpr bool v = __is_nothrow_assignable(C&, C);
+}
+namespace t94 {
+struct C { volatile int m; C& operator=(C&&) = default; };
+constexpr bool v = __is_trivially_assignable(C&, C);
+}
+namespace t95 {
+struct C { volatile int m; C(C&&) = default; };
+constexpr bool v = __is_nothrow_constructible(C, C);
+}
+namespace t96 {
+struct C { volatile int m; C(C&&) = default; };
+constexpr bool v = __is_trivially_constructible(C, C);
+}
+namespace t97 {
+struct D { }; class C { template <class W> C(W); public: void operator=(int); };
+constexpr bool v = __is_assignable(C&, D&);
+}
+namespace t98 {
+struct D { }; class C { C(D); public: void operator=(int); };
+constexpr bool v = __is_assignable(C&, D&);
+}
+namespace t99 {
+struct D { }; class C { C(D); };
+constexpr bool v = __is_assignable(C&, D&);
+}
+namespace t100 {
+struct D { }; class C { C(...); };
+constexpr bool v = __is_assignable(C, D&&);
+}
+namespace t101 {
+struct D { }; class C { protected: C(...); };
+constexpr bool v = __is_assignable(C&, int);
+}
+namespace t102 {
+struct D { }; class C { protected: C(int); };
+constexpr bool v = __is_assignable(C&, int);
+}
+namespace t103 {
+struct D { }; class C { protected: template <class T> C(T); };
+constexpr bool v = __is_assignable(C&, int);
+}
+namespace t104 {
+struct D { }; class C { protected: template <class T> C(T); };
+constexpr bool v = __is_convertible(int, C);
+}
+namespace t105 {
+struct C5 { C5& operator=(C5&&); }; struct C2 { template <class... W> C2(W...); };
+constexpr bool v = __is_convertible(C5, C2&&);
+}
+namespace t106 {
+struct C5 { C5& operator=(C5&&); }; struct C2 { template <class... W> C2(W...); };
+constexpr bool v = __is_convertible(C5, const C2&);
+}
+namespace t107 {
+struct C2 { C2(C2&); }; class C4 { public: template <class... W> C4(W...); };
+constexpr bool v = __is_constructible(const C4&&, C2);
+}
+namespace t108 {
+struct C { explicit C(int); };
+constexpr bool v = __is_constructible(C&&, int);
+}
+namespace t109 {
+struct C { explicit C(int); };
+constexpr bool v = __is_convertible(int, C&&);
+}
+namespace t110 {
+struct A {}; struct C { operator A() &; };
+constexpr bool v = __is_constructible(A, C&);
+}
+namespace t111 {
+struct A {}; struct C { operator A() const &; };
+constexpr bool v = __is_constructible(A, C);
+}
+namespace t112 {
+struct A {}; struct C { operator A() &&; };
+constexpr bool v = __is_constructible(A, C);
+}
+namespace t113 {
+struct A {}; struct C { operator A() &&; };
+constexpr bool v = __is_constructible(A, C&);
+}
+namespace t114 {
+struct A {}; struct C { operator A(); };
+constexpr bool v = __is_constructible(A, const C&);
+}
+namespace t115 {
+struct A {}; struct C { operator A(); };
+constexpr bool v = __is_constructible(A, const C);
+}
+namespace t116 {
+struct A {}; struct C { explicit operator A(); };
+constexpr bool v = __is_constructible(A, C);
+}
+namespace t117 {
+struct A {}; struct C { template <class T> operator T(); };
+constexpr bool v = __is_constructible(A, C);
+}
+namespace t118 {
+struct A { int k; }; struct B {}; struct C : B { operator A() &; }; struct D : C {};
+constexpr bool v = __is_constructible(A, D);
+}
+
+int run() {
+    // (One digit for each group of eight: a wrong answer shows which.)
+    unsigned hash = 0;
+    hash = hash * 257 + (t0::v << 0 | t1::v << 1 | t2::v << 2 | t3::v << 3 | t4::v << 4 | t5::v << 5 | t6::v << 6 | t7::v << 7);
+    hash = hash * 257 + (t8::v << 0 | t9::v << 1 | t10::v << 2 | t11::v << 3 | t12::v << 4 | t13::v << 5 | t14::v << 6 | t15::v << 7);
+    hash = hash * 257 + (t16::v << 0 | t17::v << 1 | t18::v << 2 | t19::v << 3 | t20::v << 4 | t21::v << 5 | t22::v << 6 | t23::v << 7);
+    hash = hash * 257 + (t24::v << 0 | t25::v << 1 | t26::v << 2 | t27::v << 3 | t28::v << 4 | t29::v << 5 | t30::v << 6 | t31::v << 7);
+    hash = hash * 257 + (t32::v << 0 | t33::v << 1 | t34::v << 2 | t35::v << 3 | t36::v << 4 | t37::v << 5 | t38::v << 6 | t39::v << 7);
+    hash = hash * 257 + (t40::v << 0 | t41::v << 1 | t42::v << 2 | t43::v << 3 | t44::v << 4 | t45::v << 5 | t46::v << 6 | t47::v << 7);
+    hash = hash * 257 + (t48::v << 0 | t49::v << 1 | t50::v << 2 | t51::v << 3 | t52::v << 4 | t53::v << 5 | t54::v << 6 | t55::v << 7);
+    hash = hash * 257 + (t56::v << 0 | t57::v << 1 | t58::v << 2 | t59::v << 3 | t60::v << 4 | t61::v << 5 | t62::v << 6 | t63::v << 7);
+    hash = hash * 257 + (t64::v << 0 | t65::v << 1 | t66::v << 2 | t67::v << 3 | t68::v << 4 | t69::v << 5 | t70::v << 6 | t71::v << 7);
+    hash = hash * 257 + (t72::v << 0 | t73::v << 1 | t74::v << 2 | t75::v << 3 | t76::v << 4 | t77::v << 5 | t78::v << 6 | t79::v << 7);
+    hash = hash * 257 + (t80::v << 0 | t81::v << 1 | t82::v << 2 | t83::v << 3 | t84::v << 4 | t85::v << 5 | t86::v << 6 | t87::v << 7);
+    hash = hash * 257 + (t88::v << 0 | t89::v << 1 | t90::v << 2 | t91::v << 3 | t92::v << 4 | t93::v << 5 | t94::v << 6 | t95::v << 7);
+    hash = hash * 257 + (t96::v << 0 | t97::v << 1 | t98::v << 2 | t99::v << 3 | t100::v << 4 | t101::v << 5 | t102::v << 6 | t103::v << 7);
+    hash = hash * 257 + (t104::v << 0 | t105::v << 1 | t106::v << 2 | t107::v << 3 | t108::v << 4 | t109::v << 5 | t110::v << 6 | t111::v << 7);
+    hash = hash * 257 + (t112::v << 0 | t113::v << 1 | t114::v << 2 | t115::v << 3 | t116::v << 4 | t117::v << 5 | t118::v << 6);
+    return static_cast<int>(hash % 1000003);
+}

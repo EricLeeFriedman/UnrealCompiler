@@ -4313,6 +4313,12 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
 static bool later_declarators_declare(Parser* p) {
     bool listed = false;
     for (u32 steps = 0; steps < 4096; ++steps) {
+        // (Nothing follows an initializer in parentheses or braces: "T(a), f(0).b;" is an expression.)
+        if (at(p, Tok::LParen) || at(p, Tok::LBrace)) {
+            if (!skip_balanced(p)) return true;
+            const Tok k = tk(p);
+            if (k != Tok::Eof && k != Tok::Semi && k != Tok::Comma && k != Tok::RParen && k != Tok::RBrace && k != Tok::RSquare && k != Tok::Colon) return false;
+        }
         // To the "," or ";" that ends this declarator's initializer.
         for (u32 depth = 0;; bump(p)) {
             const Tok k = tk(p);

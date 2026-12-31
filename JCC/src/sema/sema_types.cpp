@@ -898,7 +898,7 @@ void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u3
     for (u32 i = 0; i < s->diags.count; ++i) {
         if (s->diags.data[i].tok == tok && s->diags.data[i].code == static_cast<u16>(code)) return;
     }
-    SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code), note, detail.len != 0 ? push_str(&s->arena, detail) : Str{}, 0, {}};
+    SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code), note, detail.len != 0 ? push_str(&s->arena, detail) : Str{}, 0, {}, {}, {}};
     for (u32 a = severity == DiagSeverity::Error ? s->current_ask : 0, k = 0; a != 0 && k < 3; a = s->asks.data[a - 1].from, ++k) diag.asked[k] = s->asks.data[a - 1].tok;
     s->diags.push(diag);
     s->error_count += severity == DiagSeverity::Error;

@@ -7544,7 +7544,7 @@ static bool deprecated_by_name(Sema* s, u32 named) {
     }
     for (u32 t = first; t < end; ++t) {
         const PpToken& word = tok_at(s, t);
-        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("deprecated"))) return true;
+        if (word.kind == Tok::Identifier && (str_eq(ident_text(s, word.ident), str_lit("deprecated")) || str_eq(ident_text(s, word.ident), str_lit("__deprecated__")))) return true;
     }
     return false;
 }
@@ -7572,9 +7572,18 @@ static void check_deprecated_class_written(Sema* s, DeprecatedClasses* known, u3
     // (clang says it where the class's name is written, and of a typedef of it where that is written.)
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr) return;
-    // ("using T = Old;" writes it after the name.)
-    const bool alias = d.kind == DeclKind::Typedef && tok_is(s, d.tok + 1, Tok::Equal);
-    report_typedefs_written(s, known, decl, alias ? d.tok + 2 : x->spec_first, alias ? d.tok + 24 : d.kind != DeclKind::Function ? d.tok : d.init != 0 ? p->nodes.data[d.init].tok : x->decl_end, alias);
+    // ("using T = Old;" writes it after the name, and after the name's attributes: "using T __attribute__((x)) = Old;".)
+    u32 equals = d.tok + 1;
+    while (d.kind == DeclKind::Typedef && equals < p->toks.count && (kw_at(s, equals) == Kw::attribute || (tok_is(s, equals, Tok::LSquare) && tok_is(s, equals + 1, Tok::LSquare)))) {
+        if (kw_at(s, equals) == Kw::attribute) ++equals;
+        for (u32 depth = 0; equals < p->toks.count; ++equals) {
+            if (tok_is(s, equals, Tok::LParen) || tok_is(s, equals, Tok::LSquare)) ++depth;
+            else if ((tok_is(s, equals, Tok::RParen) || tok_is(s, equals, Tok::RSquare)) && --depth == 0) break;
+        }
+        ++equals;
+    }
+    const bool alias = d.kind == DeclKind::Typedef && tok_is(s, equals, Tok::Equal);
+    report_typedefs_written(s, known, decl, alias ? equals + 1 : x->spec_first, alias ? equals + 24 : d.kind != DeclKind::Function ? d.tok : d.init != 0 ? p->nodes.data[d.init].tok : x->decl_end, alias);
     QualType type = under_declarators(s, decl_type(s, decl, 0));
     if (type == 0) return;
     const Type outer = canonical_type(s, type);
@@ -18867,15 +18876,18 @@ static int constant_fits(const Value& v, const Type& to) {
 // A number written in braces, "char c{300};", that is a constant the type does not hold, or a float made a whole number.
 static bool report_constant_narrowing(Sema* s, Typer* t, QualType type, u32 node) {
     const Parser* p = s->p;
-    if (p->lang_c || t->in_template || t->judging || s->unevaluated != 0 || (s->options.warnings.words[0] & kWarnNarrowingOff)) return false;
+    if (p->lang_c || t->in_template || t->judging || s->unevaluated != 0) return false;
     const Type to = canonical_type(s, type);
     const Expr value = type_expr(t, node, 0);
+    // (With -Wno-c++11-narrowing the value is still typed and evaluated, and nothing said of it: that instantiates what it
+    // names, "int a = v<int>;", whose errors stay.)
+    const bool off = (s->options.warnings.words[0] & kWarnNarrowingOff) != 0;
     if (to.kind != TypeKind::Builtin || value.type == 0 || is_unresolved(s, value.type) || value.is_list || value.is_null) return false;
     const Type from = canonical_type(s, value.type);
     // (A pointer made a bool narrows.)
     if (to.builtin == Builtin::Bool && (from.kind == TypeKind::Pointer || from.kind == TypeKind::MemberPointer || from.kind == TypeKind::Array || from.kind == TypeKind::Function)) {
-        sema_report_types(s, p->nodes.data[node].tok, DiagCode::NarrowingConversion, value.type, type);
-        return true;
+        if (!off) sema_report_types(s, p->nodes.data[node].tok, DiagCode::NarrowingConversion, value.type, type);
+        return !off;
     }
     if (from.kind != TypeKind::Builtin) return false;
     const bool from_floating = from.builtin == Builtin::Float || from.builtin == Builtin::Double || from.builtin == Builtin::LongDouble;
@@ -18894,6 +18906,7 @@ static bool report_constant_narrowing(Sema* s, Typer* t, QualType type, u32 node
     } else if (builtin_is_integer(from.builtin) && eval_number_node(s, node, t->env, &v, &why)) {
         narrows = constant_fits(v, to) == 0;
     }
+    if (off) return false;
     if (narrows) sema_report_types(s, p->nodes.data[node].tok, DiagCode::NarrowingConversion, value.type, type);
     return narrows;
 }

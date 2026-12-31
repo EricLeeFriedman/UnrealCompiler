@@ -2210,8 +2210,10 @@ def run_libcxx_verify_test(args, relative):
         return "not-counted", "a language, target or mode we do not compile"
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
-        write_libcxx_job(args, folder, path, std, flags)
-        warn_flags = ["--strict", "-Wdeprecated-declarations", "-Wunused-result", "-Wunused-value", "-Wunused-comparison"]
+        # (libc++'s runner compiles with its warnings on, and so that headers give theirs too.)
+        # (glibc's headers say a 64-bit type is "long", which is 32 bits for our target: not a mistake of the test.)
+        write_libcxx_job(args, folder, path, std, [*flags, "-D_LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER"])
+        warn_flags = ["--strict", "-Wall", "-Wextra", "-Wno-c++11-narrowing", "-Wdeprecated-declarations", "-Wunused-result", "-Wunused-value", "-Wunused-comparison"]
         warn_flags += CLANG_DEFAULT_WARNINGS + [f for f in flags if f.startswith("-W")]
         rc, out = run_frontend(args.jcc_frontend, folder, ir=False, check=True, warn_flags=warn_flags)
         if rc is None:

@@ -1503,6 +1503,14 @@ bool parse_primary(Parser* p) {
             u32 type_first = p->pos;
             bool ok = parse_type_id(p, DeclCtx::TypeOnly);
             p->no_greater = saved;
+            // ("static_cast<auto*>(p)": told by nothing. "static_cast<auto (*)(int) -> int>(f)" tells it.)
+            if (ok && !p->lang_c && p->tentative == 0) {
+                u32 word = type_first;
+                while (kw_of(p->toks.data[word]) == Kw::const_ || kw_of(p->toks.data[word]) == Kw::volatile_) ++word;
+                bool told = kw_of(p->toks.data[word]) != Kw::auto_;
+                for (u32 k = word; k < p->pos && !told; ++k) told = p->toks.data[k].kind == Tok::Arrow;
+                if (!told) fail(p, "'auto' is not allowed here");  // (and read on)
+            }
             if (ok) node_add(p, made, node_type(p, type_first));
             if (!ok || !close_angle(p)) return false;
             if (!expect(p, Tok::LParen, "expected '(' after a cast's type")) return false;

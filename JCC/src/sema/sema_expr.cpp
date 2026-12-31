@@ -14014,7 +14014,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         return got;
     };
     // (Where an error in the call can be told: written in no template, or one that is not judged, and named as a function is.)
-    const bool can_report = !p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 && callee.kind != NodeKind::Paren &&
+    // (A name in parentheses, "(f)(x)", is as good: only the arguments' namespaces are not looked in.)
+    const bool can_report = !p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 && (callee.kind != NodeKind::Paren || (target->kind == NodeKind::Name && found != 0 && block_using == 0)) &&
                             (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0));
     OverloadResult r = {};
     if (set_n == 0) {
@@ -14317,7 +14318,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         const bool may_be_provided = by_arguments != 0 && by_arguments < kNameSpecial && ident_text(s, by_arguments).data[0] == '_';
         // (Nor where a declaration that could not be parsed may be what declares it.)
         const bool lost = by_arguments != 0 && p->error_count != 0;
-        if (!lost && !may_be_provided && r.why == kWhyNoCandidate && !p->lang_c && callee.kind != NodeKind::Paren && !t->judging && !t->in_template && (s->unevaluated == 0 || (t->body_inst == 0 && t->auto_count == 0 && t->auto_pack == 0)) && instance_plain &&
+        if (!lost && !may_be_provided && r.why == kWhyNoCandidate && !p->lang_c && (callee.kind != NodeKind::Paren || (target->kind == NodeKind::Name && found != 0 && block_using == 0)) && !t->judging && !t->in_template && (s->unevaluated == 0 || (t->body_inst == 0 && t->auto_count == 0 && t->auto_pack == 0)) && instance_plain &&
             (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_n == 0 && templates_n == 0 && (!any_list || !list_unsure) && !written_dependent) {
             // (Lists: only where no candidate is a template, which deduction from a list may leave out.)
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
@@ -19705,6 +19706,11 @@ static void check_declaration_forms(Sema* s, u32 decl) {
         if (sx != nullptr && (sx->extra & kSyntaxVirtual) && p->decls.data[d.target].kind == DeclKind::Function && p->decls.data[d.target].name != kNameDestructor) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VirtualMemberTemplate);
         }
+        return;
+    }
+    // "template <class T> int main()": main is no template, [basic.start.main].
+    if (d.kind == DeclKind::FunctionTemplate && !p->lang_c && d.parent == p->global_decl && d.name != 0 && d.name < kNameSpecial && str_eq(ident_text(s, d.name), str_lit("main"))) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MainForm);
         return;
     }
     if ((d.flags & kDeclTemplated) || decl_is_dependent(s, decl)) return;

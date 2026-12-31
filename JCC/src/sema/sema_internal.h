@@ -566,7 +566,8 @@ bool constant_pointer_for_void(Sema* s, u32 node, Env env, QualType to, Value* v
 // makes the object its initializer does: by a constexpr constructor, say. False if it does not.
 // The pointers into string literals in it: up to `cap` of them in `strings`, their characters
 // copied into `keep`, and *count how many.
-bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
+bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count,
+                             bool run_time = false);  // (`run_time`: Eval::run_time)
 // The same for the object of class type `type` that expression or initializer `node` makes, read
 // in `env`: "GetCapabilities<T>()", "MakeTuple(Funcs...)" given to a member of an aggregate.
 bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
@@ -1482,6 +1483,8 @@ bool init_capture_by_reference(Sema* s, u32 decl);
 // Whether a lambda's parameters end in a C ellipsis, "[X](...) { ... }".
 bool lambda_c_variadic(Sema* s, u32 lambda);
 bool lambda_is_consteval(Sema* s, u32 lambda);
+// Whether the class `to` is, or refers to, declares a consteval constructor.
+bool has_consteval_constructor(Sema* s, QualType to);
 // The type of the string literal at `node`, an array of its characters ("const char[3]" of
 // "ab"); 0 for one with a suffix or one not read here.
 QualType string_literal_type(Sema* s, u32 node);

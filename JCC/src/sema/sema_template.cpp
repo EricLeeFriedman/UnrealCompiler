@@ -4407,7 +4407,7 @@ static bool constructor_guides(Sema* s, u32 tmpl, u32 parent, u32 cls, u32 scope
             if (args[i].type == 0 && !args[i].is_list) return false;
             if (args[i].is_list) {
                 // A list in braces, its elements all of one type: deduces only through a
-                // "std::initializer_list<E>" (by value or by const reference), E from each
+                // "std::initializer_list<E>" (by value, by const reference or by "&&"), E from each
                 // element, [temp.deduct.call]/1.
                 QualType held = canonical(s, param);
                 const Type ht = type_of(s, held);
@@ -4417,7 +4417,7 @@ static bool constructor_guides(Sema* s, u32 tmpl, u32 parent, u32 cls, u32 scope
                     fits = false;  // (no list is an lvalue)
                     continue;
                 }
-                if (ht.kind == TypeKind::LValueRef && (qt_quals(canonical(s, ht.a)) & kQualConst)) held = canonical(s, ht.a);
+                if (ht.kind == TypeKind::RValueRef || (ht.kind == TypeKind::LValueRef && (qt_quals(canonical(s, ht.a)) & kQualConst))) held = canonical(s, ht.a);
                 if (!args[i].list_whole && !is_unresolved(s, param)) {
                     // (A parameter that names none of the class's own: the list is converted to it.)
                     fits = expr_converts(s, args[i], param) != 0;
@@ -8398,14 +8398,14 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
         // (Unless every parameter is written, "MakeMemoryView<uint8>({1, 2})": nothing is deduced.)
         if (actual.is_list) {
             if (written_count >= d.count) continue;
-            // (A list of initializers all of one type, for "std::initializer_list<E>", by value
-            // or by const reference: E is deduced from them, each as an argument by value is,
+            // (A list of initializers all of one type, for "std::initializer_list<E>", by value,
+            // by const reference or by "&&": E is deduced from them, each as an argument by value is,
             // [temp.deduct.call]. "MakeArrayView({Info})".)
             QualType held = canonical(s, param);
             const Type ht = type_of(s, held);
-            if (ht.kind == TypeKind::LValueRef && (qt_quals(canonical(s, ht.a)) & kQualConst)) held = canonical(s, ht.a);
+            if (ht.kind == TypeKind::RValueRef || (ht.kind == TypeKind::LValueRef && (qt_quals(canonical(s, ht.a)) & kQualConst))) held = canonical(s, ht.a);
             const Type lt = type_of(s, held);
-            if (const QualType of = ht.kind != TypeKind::RValueRef ? initializer_list_element(s, held) : 0; of != 0) {
+            if (const QualType of = initializer_list_element(s, held); of != 0) {
                 // ("{}" says nothing of E: "operator=(std::initializer_list<U>)" for "a = {}".)
                 if (actual.list_count == 0) continue;
                 if (actual.list_uniform && actual.type != 0 && !is_unresolved(s, actual.type)) {

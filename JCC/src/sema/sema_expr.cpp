@@ -46024,6 +46024,30 @@ static void check_friends_defined_twice(Sema* s, HashMap<u32, u32>* first_made, 
     }
 }
 
+// "static const int value = F<N-1>::value;" of a class made: a constant's initializer is instantiated with its class, for what is
+// wrong there.
+static void check_instance_constants(Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    if (s->insts.data[inst].flags & (kInstDependent | kInstRaw)) return;
+    for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind != DeclKind::Var || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization))) continue;
+        // (Not an inline member's, "static constexpr int v = T::x;": it waits for the member to be used.)
+        const DeclSyntax* x = syntax_or_null(s, child);
+        bool waits = x == nullptr;
+        for (u32 tok = x != nullptr ? x->spec_first : 0; !waits && tok < d.tok && tok < p->toks.count; ++tok) {
+            const Kw kw = kw_at(s, tok);
+            waits = kw == Kw::constexpr_ || kw == Kw::inline_ || kw == Kw::auto_;
+        }
+        if (waits) continue;
+        const QualType type = decl_type(s, child, inst);
+        if (type == 0 || is_unresolved(s, type) || !(qt_quals(canonical(s, type)) & kQualConst)) continue;
+        Typer there = {};
+        typer_begin_inst(s, &there, child, inst);
+        if (!there.in_template) type_expr(&there, d.init, 0);
+    }
+}
+
 static void check_made_names_once(Sema* s, HashMap<u32, u32>* names, Array<MadeName>* kept, HashMap<u32, u32>* made, HashMap<u32, u32>* friends, u32 cls, u32 inst) {
     bool added = false;
     made->find_or_add(inst, 0, &added);
@@ -46139,8 +46163,22 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         *head = i + 1;
     }
     // (A member of type void leaves a class without a layout: its static_asserts are not met with the classes laid out.)
+    // (How many instances deep a constant's initializer made each, "F<N-1>::value" with nothing to end it.)
+    HashMap<u32, u32> constant_depth = {};
+    constant_depth.init(&s->arena);
+    bool too_deep = false;
     auto made_once = [&](u32 cls, u32 inst) {
         check_made_names_once(s, &names, &kept, &made, &friends, cls, inst);
+        const u32* above = constant_depth.find(inst);
+        const u32 depth = above != nullptr ? *above : 0;
+        if (depth < 1024) {
+            const u32 before = static_cast<u32>(s->looked_into.count);
+            check_instance_constants(s, cls, inst);
+            for (u32 i = before; i < s->looked_into.count; ++i) constant_depth.put(s->looked_into.data[i].inst, depth + 1);
+        } else if (!too_deep) {
+            too_deep = true;
+            sema_report(s, p->decls.data[cls].tok, DiagSeverity::Error, DiagCode::TemplateTooDeep);
+        }
         const u32* head = first.find(cls);
         if (head == nullptr || !has_void_field(s, cls, inst)) return;
         for (u32 at = head != nullptr ? *head : 0; at != 0; at = next[at - 1]) check_instance_assert(s, at - 1, Env{inst, cls});

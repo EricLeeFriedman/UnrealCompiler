@@ -397,6 +397,12 @@ static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType
 static bool report_given_base(Typer* t, u32 tok, const Expr& value, QualType to, bool direct);
 static void report_deleted_callee(Typer* t, u32 tok, u32 fn, u32 inst);
 static void check_variable_instance(Typer* t, u32 pattern, u32 inst, u32 depth);
+// Whether the instance is of a function template of a namespace: its body is one no explicit instantiation of a class leaves out.
+static bool of_namespace_function_template(Sema* s, u32 inst) {
+    const u32 tmpl = s->insts.data[inst].tmpl;
+    return tmpl != 0 && s->p->decls.data[tmpl].kind == DeclKind::FunctionTemplate && s->p->scopes.data[s->p->decls.data[tmpl].scope].kind == ScopeKind::Namespace;
+}
+
 static bool typed_for_code(const Typer* t);
 static bool only_member_functions(Sema* s, u32 found);
 // Whether functions `a` and `b` take the same: "f(int)" and "f(const int)" do. (Told by their types, or not at all.)
@@ -6483,6 +6489,11 @@ static bool resolve_name_of(Typer* t, const Node& n, u32* decl, u32* inst) {
                     if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef ||
                         c.kind == TypeKind::Array || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Function) {
                         t->invalid = true;
+                        // (In a constant of an instance or a function template's body, "return T::value;" of a T that is int: said, as a missing
+                        // member is. Not in a member's body, which may be one an explicit instantiation leaves out.)
+                        if (t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) && !t->judging && !t->in_template && s->unevaluated == 0 && !s->p->lang_c &&
+                            (s->typing_variables != 0 || of_namespace_function_template(s, t->body_inst)) && (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer) && !in_pack_expansion(s, n.tok))
+                            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::QualifierHasNoMembers);
                     }
                     return false;
                 }
@@ -24536,27 +24547,13 @@ static void report_trait_of_incomplete(Typer* t, const Node& n) {
     const Parser* p = s->p;
     if (p->lang_c || t->in_template || !typed_for_code(t) || n.first == 0 || p->nodes.data[n.first].kind != NodeKind::Type || tok_at(s, n.tok).kind != Tok::Identifier) return;
     const Str name = ident_text(s, tok_at(s, n.tok).ident);
-    // (The first eleven take an array of no bound of such a class; the first three of those, a union that is only declared.)
-    const Str traits[] = {str_lit("__is_empty"),
-                          str_lit("__is_polymorphic"),
-                          str_lit("__is_abstract"),
-                          str_lit("__is_constructible"),
-                          str_lit("__is_trivially_constructible"),
-                          str_lit("__is_nothrow_constructible"),
-                          str_lit("__is_trivially_destructible"),
-                          str_lit("__is_destructible"),
-                          str_lit("__is_nothrow_destructible"),
-                          str_lit("__is_aggregate"),
-                          str_lit("__is_final"),
-                          str_lit("__is_trivially_copyable"),
-                          str_lit("__is_assignable"),
-                          str_lit("__is_pod"),
-                          str_lit("__is_trivial"),
-                          str_lit("__has_virtual_destructor"),
-                          str_lit("__is_standard_layout"),
-                          str_lit("__is_literal_type"),
-                          str_lit("__has_unique_object_representations"),
-                          str_lit("__is_trivially_relocatable"),
+    // (The first eleven take an array of no bound of such a class; the first three and last two of those, one with a bound too, as what
+    // they ask of an array is known. The first three take a union that is only declared.)
+    const Str traits[] = {str_lit("__is_empty"), str_lit("__is_polymorphic"), str_lit("__is_abstract"), str_lit("__is_constructible"), str_lit("__is_trivially_constructible"),
+                          str_lit("__is_nothrow_constructible"), str_lit("__is_trivially_destructible"), str_lit("__is_destructible"), str_lit("__is_nothrow_destructible"),
+                          str_lit("__is_aggregate"), str_lit("__is_final"), str_lit("__is_trivially_copyable"), str_lit("__is_assignable"), str_lit("__is_pod"),
+                          str_lit("__is_trivial"), str_lit("__has_virtual_destructor"), str_lit("__is_standard_layout"), str_lit("__is_literal_type"),
+                          str_lit("__has_unique_object_representations"), str_lit("__is_trivially_relocatable"),
                           str_lit("__builtin_is_implicit_lifetime")};
     u32 at = 0;
     while (at < sizeof(traits) / sizeof(traits[0]) && !str_eq(name, traits[at])) ++at;
@@ -24564,7 +24561,7 @@ static void report_trait_of_incomplete(Typer* t, const Node& n) {
     const QualType type = node_type(t, n.first);
     if (type == 0 || is_unresolved(s, type) || !never_defined_class(s, type)) return;
     const Type c = canonical_type(s, type);
-    if (at < 11 && c.kind == TypeKind::Array && (c.flags & kTypeIncomplete)) return;
+    if (at < 11 && c.kind == TypeKind::Array && ((c.flags & kTypeIncomplete) || at < 3 || at >= 9)) return;
     if (at < 3 && c.kind == TypeKind::Record && (p->decls.data[c.a].flags & kDeclUnion)) return;
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteTrait);
 }
@@ -46098,6 +46095,33 @@ static void check_friends_defined_twice(Sema* s, HashMap<u32, u32>* first_made, 
     }
 }
 
+// "static const int value = F<N-1>::value;" of a class made: a constant's initializer is instantiated with its class, for what is
+// wrong there.
+static void check_instance_constants(Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    if (s->insts.data[inst].flags & (kInstDependent | kInstRaw)) return;
+    for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind != DeclKind::Var || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization))) continue;
+        // (Not an inline member's, "static constexpr int v = T::x;": it waits for the member to be used.)
+        const DeclSyntax* x = syntax_or_null(s, child);
+        bool waits = x == nullptr;
+        for (u32 tok = x != nullptr ? x->spec_first : 0; !waits && tok < d.tok && tok < p->toks.count; ++tok) {
+            const Kw kw = kw_at(s, tok);
+            waits = kw == Kw::constexpr_ || kw == Kw::inline_ || kw == Kw::auto_;
+        }
+        if (waits) continue;
+        const QualType type = decl_type(s, child, inst);
+        if (type == 0 || is_unresolved(s, type) || !(qt_quals(canonical(s, type)) & kQualConst)) continue;
+        Typer there = {};
+        typer_begin_inst(s, &there, child, inst);
+        if (there.in_template) continue;
+        ++s->typing_variables;
+        type_expr(&there, d.init, 0);
+        --s->typing_variables;
+    }
+}
+
 static void check_made_names_once(Sema* s, HashMap<u32, u32>* names, Array<MadeName>* kept, HashMap<u32, u32>* made, HashMap<u32, u32>* friends, u32 cls, u32 inst) {
     bool added = false;
     made->find_or_add(inst, 0, &added);
@@ -46213,8 +46237,22 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         *head = i + 1;
     }
     // (A member of type void leaves a class without a layout: its static_asserts are not met with the classes laid out.)
+    // (How many instances deep a constant's initializer made each, "F<N-1>::value" with nothing to end it.)
+    HashMap<u32, u32> constant_depth = {};
+    constant_depth.init(&s->arena);
+    bool too_deep = false;
     auto made_once = [&](u32 cls, u32 inst) {
         check_made_names_once(s, &names, &kept, &made, &friends, cls, inst);
+        const u32* above = constant_depth.find(inst);
+        const u32 depth = above != nullptr ? *above : 0;
+        if (depth < 1024) {
+            const u32 before = static_cast<u32>(s->looked_into.count);
+            check_instance_constants(s, cls, inst);
+            for (u32 i = before; i < s->looked_into.count; ++i) constant_depth.put(s->looked_into.data[i].inst, depth + 1);
+        } else if (!too_deep) {
+            too_deep = true;
+            sema_report(s, p->decls.data[cls].tok, DiagSeverity::Error, DiagCode::TemplateTooDeep);
+        }
         const u32* head = first.find(cls);
         if (head == nullptr || !has_void_field(s, cls, inst)) return;
         for (u32 at = head != nullptr ? *head : 0; at != 0; at = next[at - 1]) check_instance_assert(s, at - 1, Env{inst, cls});

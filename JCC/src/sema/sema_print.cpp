@@ -904,6 +904,7 @@ void put_args(Sema* s, Buf* out, u32 inst, u8 brief, bool own_name) {
 
 // A name in a qualifier ("X::") that names a class: clang prints it with its keyword.
 const char* qualifier_keyword(Sema* s, u32 tok, u32 end) {
+    if (s->printing_cxx) return nullptr;
     u32 n = tok + 1;
     if (n < end && tok_is(s, n, Tok::Less)) return nullptr;  // a specialization: no keyword
     if (n >= end || !tok_is(s, n, Tok::ColonColon)) return nullptr;
@@ -1483,7 +1484,10 @@ Str cl_function_full_name(Sema* s, u32 fn, u32 inst, Arena* arena) {
 u32 sema_print_type_cxx(Sema* s, QualType t, char* out, u32 cap) {
     Temp temp = temp_begin(&s->scratch);
     Buf b = buf_new(s);
+    const bool cxx = s->printing_cxx;
+    s->printing_cxx = true;
     put_type(s, &b, t, Str{}, 2);
+    s->printing_cxx = cxx;
     u32 len = b.len < cap ? b.len : cap;
     std::memcpy(out, b.data, len);
     temp_end(temp);

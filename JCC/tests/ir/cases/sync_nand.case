@@ -1,0 +1,8 @@
+// GCC's "__sync_fetch_and_nand" and "__sync_nand_and_fetch": "~(was & v)", the one giving what was there, the other what is.
+int run() {
+    int a = 0x0f0f;
+    int was = __sync_fetch_and_nand(&a, 0x00ff);
+    long long b = 12;
+    long long is = __sync_nand_and_fetch(&b, 10);
+    return was * 31 + a * 7 + (int)is * 5 + (int)b;
+}

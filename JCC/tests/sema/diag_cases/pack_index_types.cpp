@@ -9,12 +9,10 @@ static_assert(__is_same(mfront<char*, int>, char*));
 static_assert(__is_same(at<1, char, long long>, long long));
 static_assert(__is_same(at<0, char, long long>, long long)); // error
 template<class D> struct base {
-    struct sched { constexpr explicit sched(base* l) noexcept : loop(l) {} base* loop; };
+    struct sched { base* loop; };
 };
 struct run_loop : base<run_loop> {
-    struct scheduler : sched {
-        constexpr scheduler(base* l) noexcept : sched{l} {}
-    };
+    struct scheduler : sched { void set(base* l) { loop = l; } };
 };
 struct other : base<int> {
     struct scheduler : sched { base* q; };

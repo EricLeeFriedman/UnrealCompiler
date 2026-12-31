@@ -9178,7 +9178,7 @@ static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* q
         // (In an instance of a template: where the class is known whole, not a placeholder of arguments not known.)
         bool in_instance = t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
                            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)));
-        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && (class_defined(s, cls.decl, cls.inst) || (cls.inst == 0 && never_defined_class(s, type_record(s, cls.decl, 0)))) && (t->pack_at != 0 || !in_pack_expansion(s, n.tok)))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
+        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && (class_defined(s, cls.decl, cls.inst) || (cls.inst == 0 && never_defined_class(s, type_record(s, cls.decl, 0)) && !sema_member_imported(s, t->function, t->body_inst))) && (t->pack_at != 0 || !in_pack_expansion(s, n.tok)))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
         }
     }
@@ -42514,8 +42514,9 @@ static void check_parts_made(Sema* s, u32 decl) {
         report_constructor_base(s, &t, init.tok, r);
         if (init.ref != 0 && p->decls.data[init.ref].kind == DeclKind::Field) {
             report_private_constructor(s, &t, init.tok, canonical(s, made) & ~kQualMask, r);
-        } else if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0) {
-            // ("B() : A(1)" of a constructor A keeps to itself: a protected one is for this.)
+        } else if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && p->scopes.data[p->decls.data[r.decl].scope].owner == canonical_type(s, made).a) {
+            // ("B() : A(1)" of a constructor A keeps to itself: a protected one is for this. One inherited with "using" is
+            // reached as the class it is inherited into says.)
             const Entity base = {canonical_type(s, made).a, canonical_type(s, made).d};
             if (member_hidden(s, r.decl, base, &self, c)) sema_report(s, init.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
         }

@@ -166,7 +166,7 @@ static bool holds_constructor_template(Sema* s, u32 def, u32 inst);
 static bool declares_constructor_template(Sema* s, Entity cls);
 
 // Whether the default constructor that class `cls` declares is private or protected, and the class `user` may not use it for a member.
-static bool default_hidden(Sema* s, Entity cls, u32 user);
+static bool default_hidden(Sema* s, Entity cls, u32 user, bool as_base = false);
 static bool default_ambiguous(Sema* s, Entity cls);
 
 namespace {
@@ -3649,7 +3649,7 @@ bool made_by_conversion(Sema* s, const OverloadResult& r) {
 }
 
 static Answer aggregate_rest_made(Sema* s, QualType type, u32 count, QualType left_out = 0);
-static Answer made_from_nothing(Sema* s, QualType type, u32 user);
+static Answer made_from_nothing(Sema* s, QualType type, u32 user, bool as_base = false);
 static bool member_blocks_default(Sema* s, u32 cls, u32 inst);
 static Answer implicit_default_by_members(Sema* s, u32 decl, u32 inst, Why* why);
 
@@ -3669,7 +3669,7 @@ static bool virtual_base_not_made(Sema* s, u32 decl, u32 inst, const QualType* l
         if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) continue;
         bool made = bases[i].is_virtual;
         for (u32 k = 0; k < left && made; ++k) made = (canonical(s, type) & ~kQualMask) != (canonical(s, left_out[k]) & ~kQualMask);
-        if (made) refused = made_from_nothing(s, type, user) == Answer::No;
+        if (made) refused = made_from_nothing(s, type, user, true) == Answer::No;
         const Type t = canonical_type(s, type);
         if (!refused) refused = virtual_base_not_made(s, t.a, t.d, left_out, left, user, depth + 1);
     }
@@ -3859,7 +3859,7 @@ static Answer implicit_default_by_members_walk(Sema* s, u32 decl, u32 inst, Why*
     return result;
 }
 
-static bool default_hidden(Sema* s, Entity cls, u32 user) {
+static bool default_hidden(Sema* s, Entity cls, u32 user, bool as_base) {
     const Parser* p = s->p;
     u32 def = 0;
     u32 env = 0;
@@ -3878,7 +3878,7 @@ static bool default_hidden(Sema* s, Entity cls, u32 user) {
         }
         if (takes) continue;
         const u32 access = member.reserved & kDeclAccessMask;
-        if ((access != kDeclPrivate && access != kDeclProtected) || has_trailing_requires(s, c)) return false;
+        if ((access != kDeclPrivate && access != kDeclProtected) || (as_base && access == kDeclProtected) || has_trailing_requires(s, c)) return false;
         hidden = true;
     }
     return hidden && (user == 0 || !class_may_use(s, cls, user));
@@ -5993,16 +5993,19 @@ int making_throws(Sema* s, const Expr& from, QualType to) {
 
 // Whether a member or a base of `type` is value-initialized, as those are that an aggregate in parentheses is given no value for,
 // [dcl.init.general]/16.6.2.2: not a reference, and a class only by a default constructor that `user` may call.
-static Answer made_from_nothing(Sema* s, QualType type, u32 user) {
+// (`as_base`: as a base of `user`, which may use what is protected too, however far up the base is.)
+static Answer made_from_nothing(Sema* s, QualType type, u32 user, bool as_base) {
     if (type == 0 || is_unresolved(s, type)) return Answer::Unknown;
     u32 quals = 0;
     const Type c = element_type(s, type, &quals);
     if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return Answer::No;
     if (c.kind == TypeKind::Closure) return answer(lambda_captures_nothing(s, c.a));
     if (c.kind != TypeKind::Record) return is_scalar_type(c) ? Answer::Yes : Answer::Unknown;
-    if (class_end_barred(s, type, user)) return Answer::No;
     Why why = Why::None;
-    return class_value_init(s, type_record(s, c.a, c.d), c, Trait::IsConstructible, &why, default_hidden(s, Entity{c.a, c.d}, user));
+    u32 facts = 0;
+    const bool open_end = as_base && class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & kClassPrivateDtor);
+    if (open_end ? class_end_refused(s, type, false) : class_end_barred(s, type, user)) return Answer::No;
+    return class_value_init(s, type_record(s, c.a, c.d), c, Trait::IsConstructible, &why, default_hidden(s, Entity{c.a, c.d}, user, as_base));
 }
 
 // Whether the bases and members of the aggregate `type` past the first `count` are value-initialized, but for the base `left_out`. (Of a union none is.)
@@ -8702,6 +8705,13 @@ int const_default_inits(Sema* s, QualType type, u32 depth) {
     }
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
+        if (s->p->decls.data[field].kind == DeclKind::Class && s->p->decls.data[field].name == 0 && layout->inst == 0) {
+            // (An anonymous union or structure: its members are asked as those of any class.)
+            int one = is_union ? 1 : const_default_inits(s, type_record(s, field, 0), depth + 1);
+            if (one == 0) return 0;
+            if (one < 0) all = -1;
+            continue;
+        }
         if (s->p->decls.data[field].kind != DeclKind::Field) return -1;
         if (s->p->decls.data[field].name == 0 && canonical_type(s, decl_type(s, field, layout->inst)).kind != TypeKind::Record) continue;  // ("int : 8;" is no member)
         if (s->p->decls.data[field].init != 0) {

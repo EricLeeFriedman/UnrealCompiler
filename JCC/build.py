@@ -70,7 +70,7 @@ COMPONENTS = {
                                           "parse_stmt.cpp", "pch.cpp")], ["pp"]),
     "sema": (["src/sema/" + f for f in ("sema_c_init.cpp", "sema_const.cpp", "sema_print.cpp", "sema_layout.cpp",
                                         "sema_mangle.cpp", "sema_members.cpp", "sema_messages.cpp", "sema_statements.cpp",
-                                        "sema_resolve.cpp", "sema_template.cpp", "sema_expr.cpp", "x86_builtins.cpp",
+                                        "sema_resolve.cpp", "sema_template.cpp", "sema_expr.cpp", "x86_builtins.cpp", "sema_builtins.cpp",
                                         "sema_overload.cpp", "sema_traits.cpp", "sema_types.cpp")], ["parse"]),
     "ir": (["src/ir/ir_emit.cpp"], ["sema"]),
     "server_core": (["src/server/" + f for f in ("args.cpp", "cc_args.cpp", "config.cpp", "errf.cpp", "merge_messages.cpp", "os_posix.cpp",

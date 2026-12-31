@@ -78,6 +78,13 @@ VALID_NAME = re.compile(r"^(\"-W[\w+=#.-]*\"|[A-Za-z_]\w*(::[A-Za-z_]\w*)?)$")
 SOURCE_EXTENSIONS = (".h", ".hpp", ".hxx", ".inl", ".inc", ".c", ".cc", ".cpp", ".cxx", ".def", "")
 
 
+def warning_names(clang):
+    """Every word in clang's program that may be the name of a warning. Clang says which are: a pragma that is asked for this way
+    ("#if __has_warning(...)") and left out makes a warning, or an error, of ours that clang does not give."""
+    data = open(clang, "rb").read()
+    return {name.decode() for name in re.findall(rb"(?<![ -~])[#\w][\w+=#.-]{1,60}(?![ -~])", data, re.ASCII)}
+
+
 def scan_tree(tree, asked):
     for folder, _, names in os.walk(tree):
         for name in names:
@@ -128,6 +135,8 @@ def main():
         if name.startswith('"'):
             return False
         return "::" not in name or builtin in ("__has_cpp_attribute", "__has_c_attribute")
+    maybe = {("__has_warning", f'"-W{name}"') for name in warning_names(args.clang)} - asked
+    asked |= maybe
     # (And each type trait the frontend implements, whether or not a source asks for it: a header may.)
     traits_source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "sema", "sema_traits.cpp")
     with open(traits_source, encoding="utf-8") as f:
@@ -158,7 +167,8 @@ def main():
     for name in ("__builtin_is_implicit_lifetime", "__builtin_is_virtual_base_of"):
         values[("__has_builtin", name)] = 1
     values.update(((builtin, name), value) for builtin, answers in IMPLEMENTED.items() for name, value in answers.items())
-    missing = [a for a in asked if a not in values]
+    values = {a: value for a, value in values.items() if value != 0 or a not in maybe}
+    missing = [a for a in asked if a not in values and a not in maybe]
     if missing:
         print(f"clang gave no number for {len(missing)} names, for example {missing[:5]}; they are left out")
 

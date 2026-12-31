@@ -28,11 +28,14 @@ struct StatementWalk {
 // The case and default labels of one switch, not those of a switch in it.
 struct SwitchLabels {
     u64 values[kMaxCases];
+    u64 highs[kMaxCases];  // the last value of a range, else the value again
     u32 at[kMaxCases];  // each value's expression
     u32 count;
     u32 cases;          // the "case"s met
     bool has_default;
     bool unknown;       // a "case" whose value is not told, or a range
+    bool narrow;        // the condition is of 32 bits or fewer: a value of 64 is cut to them
+    bool is_unsigned;   // and of an unsigned type
 };
 
 // Whether the statement at `node`, "int x = 1;", declares a variable that a jump may not go past: one with an initializer, or one of a
@@ -52,41 +55,110 @@ bool declares_what_is_made(Sema* s, const Node& n) {
     return false;
 }
 
+// The call of a declared function that the expression at `node` of C makes where it is evaluated, which no constant has; else 0.
+u32 case_call(StatementWalk* w, u32 node, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return 0;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Call) {
+        const u32 callee = n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name ? p->nodes.data[n.first].ref : 0;
+        return callee != 0 && p->decls.data[callee].kind == DeclKind::Function ? node : 0;
+    }
+    const Tok op = static_cast<Tok>(n.op);
+    if (n.kind == NodeKind::Binary && (op == Tok::AmpAmp || op == Tok::PipePipe) && n.first != 0) {
+        // ("0 && g()" does not call.)
+        if (const u32 found = case_call(w, n.first, depth + 1)) return found;
+        Value left = {};
+        Why why = Why::None;
+        if (eval_number_node(s, n.first, w->t->env, &left, &why) && (left.bits != 0) == (op == Tok::PipePipe)) return 0;
+        return case_call(w, p->nodes.data[n.first].next, depth + 1);
+    }
+    if (n.kind == NodeKind::Conditional) return case_call(w, n.first, depth + 1);
+    // (Not in what is not evaluated, or may not be: "sizeof(g())", "_Generic(1, int: 3, default: g())", "__builtin_choose_expr(1, 2, g())".)
+    if (n.kind != NodeKind::Paren && n.kind != NodeKind::Unary && n.kind != NodeKind::Binary && n.kind != NodeKind::CStyleCast) return 0;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (const u32 found = case_call(w, child, depth + 1)) return found;
+    }
+    return 0;
+}
+
+// The value of the expression at `value_node`, a "case"'s, as the switch compares it. False where it has none here.
+bool case_value(StatementWalk* w, const SwitchLabels* labels, u32 value_node, u64* out) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    Value v = {};
+    Why why = Why::None;
+    // ("case g():": a call of a function is no constant in C.)
+    if (p->lang_c) {
+        if (const u32 call = case_call(w, value_node, 0)) {
+            sema_report(s, p->nodes.data[call].tok, DiagSeverity::Error, DiagCode::CaseNotConstant);
+            return false;
+        }
+    }
+    // ("case 1.5:" and 'case "a":' are no whole numbers.)
+    if (p->lang_c) {
+        const NodeKind kind = p->nodes.data[value_node].kind;
+        const QualType type = kind == NodeKind::String ? 0 : body_expr(w->t, value_node).type;
+        const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        if (kind == NodeKind::String || (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble))) {
+            sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::CaseNotConstant);
+            return false;
+        }
+    }
+    if (!eval_number_node(s, value_node, w->t->env, &v, &why)) {
+        const Node& value = p->nodes.data[value_node];
+        // (A variable that is neither const nor a reference has no value here, whatever is in it.)
+        if (value.kind != NodeKind::Name || value.ref == 0 || value.extra != value.tok) return false;
+        const Decl& d = p->decls.data[value.ref];
+        if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization)) || has_specifier(s, value.ref, Kw::constexpr_)) return false;
+        const QualType type = decl_type(s, value.ref, 0);
+        // (A parameter is no constant even when it is const.)
+        if (type == 0 || is_unresolved(s, type) || (d.kind == DeclKind::Var && (canonical(s, type) & kQualConst))) return false;
+        const TypeKind kind = canonical_type(s, type).kind;
+        if (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Complex) sema_report(s, value.tok, DiagSeverity::Error, DiagCode::CaseNotConstant);
+        return false;
+    }
+    if (v.object != 0) return false;
+    u64 bits = v.width == 32 ? (v.is_unsigned ? static_cast<u32>(v.bits) : static_cast<u64>(static_cast<i64>(static_cast<i32>(v.bits)))) : v.bits;
+    if (labels->narrow && v.width > 32) bits = labels->is_unsigned ? static_cast<u32>(bits) : static_cast<u64>(static_cast<i64>(static_cast<i32>(bits)));
+    *out = bits;
+    return true;
+}
+
 void case_label(StatementWalk* w, SwitchLabels* labels, u32 node) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
     ++labels->cases;
-    if (n.op != 0 || n.first == 0) {  // ("case 1 ... 3:")
+    if (n.first == 0) {
         labels->unknown = true;
         return;
     }
-    Value v = {};
-    Why why = Why::None;
-    if (!eval_number_node(s, n.first, w->t->env, &v, &why)) {
+    u64 low = 0;
+    u64 high = 0;
+    const bool known = case_value(w, labels, n.first, &low);
+    high = low;
+    if (n.op != 0) {  // ("case 1 ... 3:")
         labels->unknown = true;
-        // (A variable that is neither const nor a reference has no value here, whatever is in it.)
-        const Node& value = p->nodes.data[n.first];
-        if (value.kind != NodeKind::Name || value.ref == 0 || value.extra != value.tok) return;
-        const Decl& d = p->decls.data[value.ref];
-        if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization)) || has_specifier(s, value.ref, Kw::constexpr_)) return;
-        const QualType type = decl_type(s, value.ref, 0);
-        // (A parameter is no constant even when it is const.)
-        if (type == 0 || is_unresolved(s, type) || (d.kind == DeclKind::Var && (canonical(s, type) & kQualConst))) return;
-        const TypeKind kind = canonical_type(s, type).kind;
-        if (kind == TypeKind::Builtin || kind == TypeKind::Enum) sema_report(s, value.tok, DiagSeverity::Error, DiagCode::CaseNotConstant);
-        return;
-    }
-    if (v.object != 0) {
+        const u32 last = p->nodes.data[n.first].next;
+        if (last == 0 || !case_value(w, labels, last, &high) || !known) return;
+        // (An empty range names no value.)
+        if (static_cast<i64>(high) < static_cast<i64>(low)) return;
+    } else if (!known) {
         labels->unknown = true;
         return;
     }
-    const u64 bits = v.width == 32 ? (v.is_unsigned ? static_cast<u32>(v.bits) : static_cast<u64>(static_cast<i64>(static_cast<i32>(v.bits)))) : v.bits;
     for (u32 i = 0; i < labels->count; ++i) {
-        if (labels->values[i] == bits) return sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::CaseRepeated);
+        if (static_cast<i64>(low) <= static_cast<i64>(labels->highs[i]) && static_cast<i64>(high) >= static_cast<i64>(labels->values[i])) {
+            // (A single value within a range: the range is the one said to repeat it.)
+            const bool range_first = low == high && labels->values[i] != labels->highs[i];
+            return sema_report(s, p->nodes.data[range_first ? labels->at[i] : n.first].tok, DiagSeverity::Error, DiagCode::CaseRepeated);
+        }
     }
     if (labels->count < kMaxCases) {
-        labels->values[labels->count] = bits;
+        labels->values[labels->count] = low;
+        labels->highs[labels->count] = high;
         labels->at[labels->count++] = n.first;
     } else {
         labels->unknown = true;
@@ -275,6 +347,19 @@ void switch_statement(StatementWalk* w, const Node& n, u32 depth) {
     own->cases = 0;
     own->has_default = false;
     own->unknown = false;
+    own->narrow = false;
+    own->is_unsigned = false;
+    if (condition != 0 && !w->t->in_template && p->nodes.data[condition].kind != NodeKind::DeclStmt) {
+        const Expr value = body_expr(w->t, condition);
+        const Type c = value.type != 0 && !is_unresolved(s, value.type) ? canonical_type(s, value.type) : Type{};
+        if (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)) {
+            u64 size = 0;
+            u32 align = 0;
+            Why why = Why::None;
+            own->narrow = sema_size_align(s, value.type, &size, &align, &why) && size <= 4;
+            own->is_unsigned = size == 4 && !builtin_is_signed(c.builtin);
+        }
+    }
     statements(w, n.last, own, false, depth + 1);
     if (condition != 0 && (s->options.warnings.words[1] & kMoreSwitch) && !w->t->in_template && !p->lang_c) check_switch_values(w, n, condition, own);
 }
@@ -1372,6 +1457,21 @@ static bool leaves_64_bits(i64 x, i64 y, Tok op, i64* out) {
     return left != 0 && right > most / left;
 }
 
+// -Wstring-plus-char: "s + 'c'", where "s" points to characters, adds to the pointer and not to the text.
+static void check_string_plus_char(BugWalk* w, const Node& n) {
+    Sema* s = w->t->s;
+    const Parser* p = s->p;
+    const bool first_is = p->nodes.data[n.first].kind == NodeKind::Char;
+    if (first_is == (p->nodes.data[n.last].kind == NodeKind::Char)) return;
+    const Type type = value_type(w, first_is ? n.last : n.first);
+    if (type.kind != TypeKind::Pointer && type.kind != TypeKind::Array) return;
+    const Type to = canonical_type(s, type.a);
+    if (to.kind != TypeKind::Builtin) return;
+    const Builtin b = to.builtin;
+    if (b == Builtin::Char || b == Builtin::SChar || b == Builtin::UChar || b == Builtin::WChar || b == Builtin::Char8 || b == Builtin::Char16 || b == Builtin::Char32)
+        sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::StringPlusChar);
+}
+
 // "1024 * 1024 * 4096": a constant "+", "-" or "*" whose result its signed type does not hold. (Said at the operation that
 // overflows; what is made of its result is no constant, and is not said again.)
 static void check_constant_overflow(BugWalk* w, const Node& n, Tok op) {
@@ -1420,7 +1520,9 @@ void check_arithmetic(BugWalk* w, const Node& n) {
         // (Types smaller than int are promoted to it.)
         const u64 bytes = bytes_of(s, body_expr(w->t, n.first).type);
         if (bytes != 0 && by >= (bytes < 4 ? 32 : bytes * 8)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ShiftPastWidth);
-    } else if (op == Tok::Plus && n.kind == NodeKind::Binary && (s->options.warnings.words[0] & kWarnStringPlusInt)) {
+    } else if (op == Tok::Plus && n.kind == NodeKind::Binary) {
+        if (s->options.warnings.words[2] & kThirdStringPlusChar) check_string_plus_char(w, n);
+        if (!(s->options.warnings.words[0] & kWarnStringPlusInt)) return;
         const bool first_is = p->nodes.data[unparenthesized(p, n.first)].kind == NodeKind::String;
         const bool last_is = p->nodes.data[unparenthesized(p, n.last)].kind == NodeKind::String;
         if (first_is == last_is) return;
@@ -2204,6 +2306,11 @@ void check_operators(BugWalk* w, const Node& n) {
     const Tok op = static_cast<Tok>(n.op);
     if (!written_here(p, n.tok) || n.first == 0 || n.last == 0) return;
     const bool equality = op == Tok::EqualEqual || op == Tok::ExclaimEqual;
+    // (C++ compares the addresses of two arrays, whatever names them, and C++20 deprecates it.)
+    if ((equality || is_relational(op)) && !p->lang_c && (s->options.warnings.words[2] & kThirdArrayCompare) && value_type(w, n.first).kind == TypeKind::Array && value_type(w, n.last).kind == TypeKind::Array &&
+        p->nodes.data[unparenthesized(p, n.first)].kind != NodeKind::String && p->nodes.data[unparenthesized(p, n.last)].kind != NodeKind::String && built_in_operator(w, static_cast<u32>(&n - p->nodes.data))) {
+        sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ArrayCompare);
+    }
     if ((op == Tok::Amp || op == Tok::Pipe || op == Tok::Caret) && (s->options.warnings.words[0] & kWarnParentheses)) check_bitwise_beside_comparison(w, n);
     if (op == Tok::PipePipe && (s->options.warnings.words[1] & kMoreLogicalOpParentheses)) check_and_in_or(w, n);
     if ((equality || is_relational(op)) && (s->options.warnings.words[1] & kMoreOverloadedShiftParentheses)) {
@@ -5244,7 +5351,7 @@ void check_statement_mistakes(Sema* s, u32 decl) {
     statements(&w, d.init, nullptr, false, 0);
     if (t.in_template && !p->lang_c) check_templated_captures(&t, d.init, 0);
     if (t.in_template && !p->lang_c && ((s->options.warnings.words[1] & (kMoreConstantToFloat | kMoreConstantConversion | kMoreLiteralConversion | kMoreWritableStrings)) || (s->options.warnings.words[2] & kThirdConversions))) check_templated_locals(s, d.init, 0);
-    if ((s->options.warnings.words[0] & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum | kWarnShadow) || s->options.warnings.words[1] != 0 || (s->options.warnings.words[2] & kThirdConversions)) && !t.in_template && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
+    if ((s->options.warnings.words[0] & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum | kWarnShadow) || s->options.warnings.words[1] != 0 || (s->options.warnings.words[2] & kThirdWalked)) && !t.in_template && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
         BugWalk bugs = {};
         bugs.s = s;
         bugs.t = &t;
@@ -5387,7 +5494,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
 void check_instance_mistakes(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
     constexpr u64 wanted = kMoreWritableStrings | kMoreUnevaluated | kMoreConstantToFloat | kMoreConstantConversion | kMoreUnsequenced | kMoreIntToPointerCast | kMorePointerToIntCast | kMoreNullDereference | kMoreAbsoluteValue | kMoreTransposedMemset | kMoreMissingFieldInitializers | kMoreMissingBraces;
-    if (!((s->options.warnings.words[1] & wanted) || (s->options.warnings.words[2] & kThirdConversions) || (s->options.warnings.words[0] & (kWarnDivisionByZero | kWarnShiftCountOverflow))) || p->lang_c || inst == 0 || decl >= p->decls.count) return;
+    if (!((s->options.warnings.words[1] & wanted) || (s->options.warnings.words[2] & kThirdWalked) || (s->options.warnings.words[0] & (kWarnDivisionByZero | kWarnShiftCountOverflow))) || p->lang_c || inst == 0 || decl >= p->decls.count) return;
     const Decl d = p->decls.data[decl];
     if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || (d.flags & kDeclHidden)) return;
     // (Most instances are the standard library's, whose warnings are never given.)
@@ -5430,7 +5537,7 @@ void initializer_lambdas(BugWalk* w, u32 decl, u32 node, u32 depth) {
 void check_initializer_moves(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!(s->options.warnings.words[0] & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove | kWarnBitfieldEnum | kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnDangling | kWarnUninitialized | kWarnDivisionByZero | kWarnShiftCountOverflow) || s->options.warnings.words[1] != 0 || (s->options.warnings.words[2] & kThirdConversions)) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param) || d.init == 0) return;
+    if (!(s->options.warnings.words[0] & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove | kWarnBitfieldEnum | kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnDangling | kWarnUninitialized | kWarnDivisionByZero | kWarnShiftCountOverflow) || s->options.warnings.words[1] != 0 || (s->options.warnings.words[2] & kThirdWalked)) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param) || d.init == 0) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) {
         // (A number written for a member whose type no parameter changes is judged where it stands.)
         if (d.kind == DeclKind::Field && !(d.flags & kDeclHidden)) check_templated_member_number(s, decl);
@@ -5480,7 +5587,7 @@ void check_initializer_moves(Sema* s, u32 decl) {
         if (type != 0 && !is_unresolved(s, type) && value != 0 && p->nodes.data[value].kind != NodeKind::InitList) check_constant_conversion(&w, value, type);
     }
     // (What no function holds has its lists looked at here.)
-    if ((s->options.warnings.words[1] != 0 || (s->options.warnings.words[2] & kThirdConversions) || (s->options.warnings.words[0] & (kWarnBitfieldConstant | kWarnSingleBitfieldConstant))) && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {
+    if ((s->options.warnings.words[1] != 0 || (s->options.warnings.words[2] & kThirdWalked) || (s->options.warnings.words[0] & (kWarnBitfieldConstant | kWarnSingleBitfieldConstant))) && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {
         body_begin_variable(s, &t, decl);
         if (p->nodes.data[d.init].kind == NodeKind::InitList) check_listed(&w, d.init, decl_type(s, decl, 0));
         if (p->nodes.data[d.init].kind == NodeKind::ParenInit) check_constructed_arguments(&w, decl_type(s, decl, 0), d.init, p->nodes.data[d.init].first, true);

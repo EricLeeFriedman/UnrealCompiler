@@ -10321,6 +10321,12 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type) {
         return false;
     }
     QualType type = decl_type(s, decl, inst);
+    if (type != 0 && (d.flags & kDeclLocal) && unresolved_why(s, type) == Why::Auto && !declared_reference(s, decl, 0)) {
+        // ("static constexpr auto key = keys[1]; X<key>": the type it is deduced to.)
+        bool invalid = false;
+        const Expr named = unevaluated_expr(s, node, env, &invalid);
+        if (!invalid && named.type != 0) type = named.type;
+    }
     if (type == 0 || is_unresolved(s, type)) return false;
     TypeKind kind = canonical_type(s, type).kind;
     if (!address && kind == TypeKind::Pointer && !any_type) return inst == 0 && constexpr_pointer_arg(s, decl, out);

@@ -1185,6 +1185,7 @@ bool eval_char(Sema* s, u32 tok, Value* out) {
 // constexpr constructor). Its bits are no number: it is compared, copied and written as an address,
 // and nothing else.
 static bool variable_address(Eval* e, u32 node, Value* out);
+static bool stand_in_address(Eval* e, u32 node, Value* out);
 static bool element_address(Eval* e, u32 node, Value* out, u32 depth);
 static bool address_of_pointed(Eval* e, u32 node, Value* out, u32 depth);
 static QualType array_type_of(Eval* e, u32 node, u32 depth);
@@ -3943,7 +3944,8 @@ static bool addressable_in_instance(const Eval* e, u32 decl, u32 inst) {
     if (e->cells == nullptr || inst == 0 || decl == 0) return false;
     const Decl& d = s->p->decls.data[decl];
     const ScopeKind where = s->p->scopes.data[d.scope].kind;
-    return d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && where == ScopeKind::Class && !(s->insts.data[inst].flags & (kInstDependent | kInstRaw)) && !has_specifier(s, decl, Kw::thread_local_);
+    return d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && (where == ScopeKind::Class || (where == ScopeKind::Namespace && (d.flags & kDeclTemplated))) &&
+           !(s->insts.data[inst].flags & (kInstDependent | kInstRaw)) && !has_specifier(s, decl, Kw::thread_local_);
 }
 
 // Before what is in constexpr variable `decl` of type `type`, just made at `made`, is kept: where that points into itself ("p(this)", "p(&m)"), the
@@ -4428,7 +4430,8 @@ static bool hides_member(Sema* s, u32 cls, u32 inst, u32 name, u32* decl, u32* o
     u32 found = 0;
     u32 found_inst = 0;
     Why why = Why::None;
-    if (depth > 16 || lookup_in_class(s, cls, inst, name, &found, &found_inst, &why, 0) != Found::Yes) return false;
+    // (A name that is ambiguous in the class itself, "value" of two bases "elem<0, int>" and "elem<1, int>": several.)
+    if (depth > 16 || lookup_in_class(s, cls, inst, name, &found, &found_inst, &why, 0) != Found::Yes) return depth == 0;
     if (*decl != 0 && (*decl != found || *of != found_inst)) return true;
     *decl = found;
     *of = found_inst;
@@ -4488,6 +4491,20 @@ static u32 parts_of_class(Sema* s, QualType derived, u32 key, u32 depth) {
     for (u32 i = 0; layout != nullptr && i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
         count += parts_of_class(s, type_record(s, b.decl, b.inst), key, depth + 1);
+    }
+    return count;
+}
+
+// How many of them are of class `base` itself: one "elem<0, int>" beside an "elem<1, int>".
+static u32 parts_of_type(Sema* s, QualType derived, QualType base, u32 depth) {
+    if ((canonical(s, derived) & ~kQualMask) == (canonical(s, base) & ~kQualMask)) return 1;
+    const Type c = canonical_type(s, derived);
+    Why why = Why::None;
+    const RecordLayout* layout = c.kind == TypeKind::Record && depth < 8 ? layout_of(s, c.a, c.d, &why) : nullptr;
+    u32 count = 0;
+    for (u32 i = 0; layout != nullptr && i < layout->base_count; ++i) {
+        const BasePlace b = s->bases.data[layout->first_base + i];
+        count += parts_of_type(s, type_record(s, b.decl, b.inst), base, depth + 1);
     }
     return count;
 }
@@ -7104,6 +7121,27 @@ static Flow exec_range_for(Eval* e, u32 node, u32 first_kid, Value* result, u32 
     return Flow::Next;
 }
 
+// The pointer to what the object `node` names stands for, of a constant given by reference ("t" bound to "table<T>.value"): the variable's
+// address it has. False where it is no such object.
+static bool stand_in_address(Eval* e, u32 node, Value* out) {
+    if (e->cells == nullptr || e->frame == nullptr) return false;
+    bool invalid = false;
+    const Expr x = unevaluated_expr(e->s, node, e->env, &invalid);
+    if (x.type == 0 || invalid || is_unresolved(e->s, x.type)) return false;
+    const Why why = e->why;
+    const auto never = e->never;
+    const Value* place = place_of(e, node, 1);
+    e->why = why;
+    e->never = never;
+    const Cells* cells = e->cells;
+    if (place == nullptr || place < cells->data || place >= cells->data + cells->end || !cell_in_use(cells, static_cast<u32>(place - cells->data))) return false;
+    const u32 block = block_of(cells, static_cast<u32>(place - cells->data));
+    if (block == 0 || !is_stand_in(cells, block)) return false;
+    *out = cells->data[block + 1];
+    out->type = type_pointer(e->s, x.type);
+    return true;
+}
+
 // "&x" of a number or a pointer that this evaluation holds, where no pointer to it is had another way: of a local
 // variable, which moves into a box (boxed), or of an element or a member a reference or a call names. False, with nothing
 // failed, for anything else.
@@ -7548,6 +7586,9 @@ static bool declare_bindings(Eval* e, u32 whole, u32 depth) {
     const u32 living = e->cells->living_count;
     Value v = {};
     if (!eval(e, init, &v, depth + 1) || (!copies && !living_bound(e, init, v, living))) return false;
+    // (Names of the members of an object whose contents are not known, "auto& [a, b] = t;": none has a value, and each one's address is what
+    // bound_member_address gives.)
+    if (!copies && is_record_value(s, v) && opaque_variable_block(s, v.object)) return true;
     if (is_record_value(s, v)) {
         v = named_part(e, init, v);
         return (!copies || (object_from(e, init, v, &v, depth) && living_named(e, v, v.type))) && bind_names(e, whole, init, v, 0, 0, depth);
@@ -10159,6 +10200,32 @@ static bool union_given(Eval* e, const RecordLayout& layout, u32 object, u32 at,
     return true;
 }
 
+// The next element of the pack at *item, a base or member of type `type`: 1 if it was made, -1 if it could not be, 0 if
+// *item is no pack (or none is left: one without elements is passed over). `packed`: the elements used so far.
+static int fill_from_pack(Eval* e, QualType type, u32 object, u32 at, u32* item, u32* packed, u32 depth) {
+    const Parser* p = e->s->p;
+    while (*item != 0 && p->nodes.data[*item].kind == NodeKind::Pack) {
+        const Node& pack = p->nodes.data[*item];
+        Opened o = {};
+        if (!open_packs(e, pack.first, pack.tok, &o)) return fail(e, Why::Call), -1;
+        if (o.count == 0) {
+            *item = pack.next;
+            continue;
+        }
+        if (*packed >= o.count || !pack_step_begin(e, o, *packed)) return fail(e, Why::Call), -1;
+        u32 pattern = pack.first;
+        const bool made = fill_slots(e, type, object, at, &pattern, false, depth + 1);
+        pack_step_end(e, o);
+        if (!made) return -1;
+        if (++*packed == o.count) {
+            *item = pack.next;
+            *packed = 0;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 // The members of aggregate `record`, whose slots begin at `at` of block `object`, from the
 // initializers from *item on; a member they do not reach takes its default member initializer,
 // or stays zero.
@@ -10206,12 +10273,21 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
     }
     if (made != 0 && !union_given(e, *layout, object, at, made)) return fail(e, Why::Call);
     u32 offset = 0;
+    // "pattern..." among them, "{{ts}...}": an initializer for each element of its packs, each for the next base or member.
+    // `packed`: how many elements of the one at *item have made one.
+    u32 packed = 0;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
         const QualType base = type_record(s, b.decl, b.inst);
         const u32 slots = slot_count(s, base, 0);
         const RecordLayout* inner = layout_of(s, b.decl, b.inst, &why);
         if (inner == nullptr) return fail(e, Why::Call);
+        const int made_of_pack = fill_from_pack(e, base, object, at + offset, item, &packed, depth);
+        if (made_of_pack < 0) return false;
+        if (made_of_pack > 0) {
+            offset += slots;
+            continue;
+        }
         if (inner->field_count != 0 || inner->base_count != 0) {
             if (slots == 0 || !fill_slots(e, base, object, at + offset, item, false, depth + 1)) return fail(e, Why::Call);
         } else if (*item != 0) {
@@ -10243,6 +10319,15 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
             // (An unnamed bit-field takes no value from the list.)
             offset += slots;
             continue;
+        }
+        if (canonical_type(s, ft).kind != TypeKind::Array) {
+            const int made_of_pack = fill_from_pack(e, ft, object, at + offset, item, &packed, depth);
+            if (made_of_pack < 0) return false;
+            if (made_of_pack > 0) {
+                if (is_union) break;
+                offset += slots;
+                continue;
+            }
         }
         u32 designated = 0;
         if (*item != 0 && p->nodes.data[*item].kind == NodeKind::Designator) {
@@ -10333,6 +10418,7 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
         if (is_union) break;  // (one member of a union is given a value)
         offset += slots;
     }
+    if (packed != 0) return fail(e, Why::Call);  // (a pack with more elements than what was to take them)
     return true;
 }
 
@@ -17874,6 +17960,74 @@ static bool opaque_array_offset(Eval* e, u32 node, Value* out) {
     return true;
 }
 
+// "fake<Obj>", of variable template *decl in *inst: the variable made of the template with those arguments, and its instance.
+static bool variable_of_template(Eval* e, const Node& n, u32* decl, u32* inst) {
+    Sema* s = e->s;
+    u32 name = n.tok;
+    while (tok_is(s, name + 1, Tok::ColonColon)) name += 2;
+    if (!tok_is(s, name + 1, Tok::Less) || skip_template_args(s, name + 1) == 0) return false;
+    const Temp temp = temp_begin(&s->scratch);
+    Array<TArg> args = {};
+    args.init(&s->scratch, 8);
+    Why why = Why::None;
+    u32 pattern = 0;
+    u32 made = 0;
+    const bool ok = read_template_args(s, name + 1, e->env, &args, &why) &&
+                    variable_template_instance(s, template_key(s, *decl), *inst, args.data, args.count, &pattern, &made, &why);
+    temp_end(temp);
+    if (!ok || made == 0) return false;
+    *decl = pattern;
+    *inst = made;
+    return true;
+}
+
+// Where the member binding `name` names is, of a structured binding by reference of an object of a class in a variable's storage.
+static bool bound_member_address(Eval* e, u32 name, Value* out) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 whole = name;
+    while (whole > 1 && p->decls.data[whole].kind == DeclKind::Binding) --whole;
+    if (p->decls.data[whole].kind != DeclKind::Decomposition || declared_reference(s, whole, 0) == Tok::None) return false;
+    u32 init = p->decls.data[whole].init;
+    if (init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::ParenInit) && p->nodes.data[init].first == p->nodes.data[init].last)
+        init = p->nodes.data[init].first;
+    if (init == 0) return false;
+    Value base = {};
+    if (!variable_address(e, init, &base) && !stand_in_address(e, init, &base)) return false;
+    const Type pointer = canonical_type(s, base.type);
+    if (pointer.kind != TypeKind::Pointer || has_tuple_size(s, canonical(s, pointer.a) & ~kQualMask)) return false;
+    const Type c = canonical_type(s, pointer.a);
+    Why why = Why::None;
+    const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
+    if (layout == nullptr || layout->base_count != 0 || layout->vbase_count != 0 || (layout->flags & kLayoutUnion)) return false;
+    for (u32 i = 0, named = 0; i < layout->field_count; ++i) {
+        const u32 field = s->field_decls.data[layout->first_field + i];
+        if (p->decls.data[field].name == 0 || named++ != name - whole - 1) continue;
+        u64 bytes = 0;
+        QualType type = 0;
+        if (!field_byte_offset(s, canonical(s, pointer.a) & ~kQualMask, field, &bytes, &type, 0) || type == 0 || is_unresolved(s, type)) return false;
+        const Type held = canonical_type(s, type);
+        if (held.kind == TypeKind::LValueRef || held.kind == TypeKind::RValueRef) return false;
+        *out = base;
+        out->bits += bytes;
+        out->type = type_pointer(s, type | (qt_quals(canonical(s, pointer.a)) & kQualMask));
+        return true;
+    }
+    return false;
+}
+
+// `type`, the declared one of variable `decl`, which `node` names; or the deduced one of an object declared "auto" in a function,
+// "static constexpr auto key = keys[1];".
+static QualType deduced_object_type(Eval* e, u32 decl, u32 node, QualType type) {
+    Sema* s = e->s;
+    if (type == 0 || unresolved_why(s, type) != Why::Auto || !(s->p->decls.data[decl].flags & kDeclLocal) ||
+        declared_reference(s, decl, 0) != Tok::None)
+        return type;
+    bool invalid = false;
+    const Expr x = unevaluated_expr(s, node, e->env, &invalid);
+    return !invalid && x.type != 0 && !is_unresolved(s, x.type) ? x.type : type;
+}
+
 // "&fixed_address_empty_string" (protobuf's default string), "&_Vertex_default_instance_.
 // _instance", "&_table_.header": the address of a variable of static storage (an extern one,
 // defined in another file; one made with constants that point at each other), or of a member
@@ -17958,12 +18112,22 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
         offset = e->this_value.bits;
         at_type = e->this_value.type;
         members[member_count++] = root;
+    } else if (n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Binding && e->frame != nullptr) {
+        // ("&y" of "auto& [x, y] = t;", a member of an object whose contents are not known: the member of what "t" is.)
+        Value member = {};
+        if (!bound_member_address(e, n.ref, &member)) return false;
+        const Type pointer = canonical_type(s, member.type);
+        if (pointer.kind != TypeKind::Pointer) return false;
+        at = member.object;
+        offset = member.bits;
+        at_type = pointer.a;
     } else {
         u32 decl = 0;
         u32 inst = 0;
         Eval probe = *e;
         if (!resolve_name(&probe, n, &decl, &inst)) return false;
         decl = value_decl(s, decl);
+        if (decl != 0 && p->decls.data[decl].kind == DeclKind::VarTemplate && !variable_of_template(&probe, n, &decl, &inst)) return false;
         // (A reference parameter given such a variable: that one.)
         Value given = {};
         const bool parameter = e->frame != nullptr && e->cells != nullptr && e->cells->for_image && p->decls.data[decl].kind == DeclKind::Param && eval(&probe, root, &given, 1) &&
@@ -17972,6 +18136,7 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
         const bool in_instance = !parameter && !own && addressable_in_instance(e, decl, inst);
         if (!parameter && !own && !in_instance && !addressable_array_var(s, decl, inst)) return false;
         QualType type = parameter ? given.type : decl_type(s, decl, own || in_instance ? inst : 0);
+        if (!parameter && !own) type = deduced_object_type(e, decl, root, type);
         const bool any = own && e->cells->any_variable;
         if (any) type = any_variable_type(e, decl, root, type);
         if (parameter) {
@@ -18142,8 +18307,16 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
                 p->decls.data[n.ref].kind == DeclKind::Var || p->decls.data[n.ref].kind == DeclKind::Param ? array_type_of(e, node, depth + 1) : 0;
             return *type != 0;
         }
+        if (n.ref != 0 && e->frame != nullptr && p->decls.data[n.ref].kind == DeclKind::Binding) {
+            // (A name of a structured binding by reference: the member it names.)
+            if (!bound_member_address(e, n.ref, out)) return false;
+            *type = canonical_type(s, out->type).a;
+            if (canonical_type(s, *type).kind == TypeKind::Record) out->type = *type;
+            return true;
+        }
         if (n.ref == 0 || !resolve_name(e, n, &decl, &inst)) return false;
         decl = value_decl(s, decl);
+        if (decl != 0 && p->decls.data[decl].kind == DeclKind::VarTemplate && !variable_of_template(e, n, &decl, &inst)) return false;
         const bool own = own_static(e, decl);
         const bool in_instance = !own && addressable_in_instance(e, decl, inst);
         if ((p->decls.data[decl].kind != DeclKind::Var && !(own && e->cells->any_variable)) ||
@@ -18153,6 +18326,7 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
         const bool any = own && e->cells->any_variable;
         if (any) *type = any_variable_type(e, decl, node, *type);
         if (!any && (own || in_instance) && (*type == 0 || is_unresolved(s, *type))) *type = auto_reference_type(s, decl, inst);
+        if (!own) *type = deduced_object_type(e, decl, node, *type);
         // (What is in a const one of the function's may be known.)
         if (*type == 0 || is_unresolved(s, *type) || (own && (canonical(s, *type) & kQualConst) && !e->cells->any_variable)) return false;
         const TypeKind kind = canonical_type(s, *type).kind;
@@ -19216,7 +19390,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 Why base_why = Why::None;
                 if (from.kind != TypeKind::Record || !is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, &base_why, 0)) return fail(e, Why::Constant);
                 u32 at = 0;
-                if (derived && (!base_slot_of(s, v.type, target, &at, 0) || parts_of_class(s, v.type, tag_key(s, to.a), 0) != 1)) return fail(e, Why::Constant);
+                if (derived && (!base_slot_of(s, v.type, target, &at, 0) || parts_of_type(s, v.type, target, 0) != 1)) return fail(e, Why::Constant);
                 if (derived && tc.kind != TypeKind::Record) {
                     // A reference to a base of its class.
                     *out = as_named(s, type, v);

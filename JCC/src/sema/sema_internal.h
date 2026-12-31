@@ -568,6 +568,20 @@ struct ConstString {
     QualType pointer;  // and the type of the pointer
 };
 UC_ASSERT_PLAIN_DATA(ConstString);
+
+// A step into an object: a member, or an element of an array.
+struct PlaceStep {
+    u64 index;
+    u32 name;  // 0: an element
+    u32 pad;
+};
+UC_ASSERT_PLAIN_DATA(PlaceStep);
+enum : u32 { kMaxPlaceSteps = 16 };
+
+// The steps from an object of `type` to the one of type `to` at `offset` in it, put in `steps` from *count on. False if there is
+// none, or a base on the way is an instance of a class template (whose name is not followed here).
+bool object_place_steps(Sema* s, QualType type, u64 offset, QualType to, PlaceStep* steps, u32* count);
+
 // The bytes of an object (constant_object_bytes) that may hold addresses: each is put in `strings` (room for `cap`, characters copied to `keep`) with where it goes.
 bool constant_object_image(Sema* s, const Value& object, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
 // A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's

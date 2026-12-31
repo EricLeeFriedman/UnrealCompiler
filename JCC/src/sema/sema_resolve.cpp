@@ -1265,7 +1265,9 @@ static QualType inherited_specialization(Sema* s, Env env, u32 tmpl) {
         bool outside = false;
         u32 cls_inst = owner_inst(s, cls, env.inst, &outside);
         if (outside || cls_inst != 0 || decl_is_dependent(s, cls)) return 0;
-        return specialization_among_bases(s, cls, 0, tmpl, 0);
+        // (None among this class's bases: the classes around it are looked in next, "Base" in a member of a class nested in one.)
+        const QualType found = specialization_among_bases(s, cls, 0, tmpl, 0);
+        if (found != 0) return found;
     }
     return 0;
 }

@@ -6794,7 +6794,9 @@ static bool only_elsewhere(Typer* t, u32 ident, bool qualifier) {
         u32 found = 0;
         u32 found_inst = 0;
         Why why = Why::None;
-        if (sc.owner == 0 || lookup_in_class(s, sc.owner, 0, ident, &found, &found_inst, &why, 0) != Found::No) return false;
+        const Found in_class = sc.owner != 0 ? lookup_in_class(s, sc.owner, 0, ident, &found, &found_inst, &why, 0) : Found::Yes;
+        // (Before "::" a member that is no type is passed over, "ChildSlot::x" where "ChildSlot" is a field.)
+        if (in_class != Found::No && !(qualifier && sc.owner != 0 && in_class == Found::Yes && (p->decls.data[found].kind == DeclKind::Field || p->decls.data[found].kind == DeclKind::Var))) return false;
     }
     bool declared = false;
     for (u32 i = 1; i < p->decls.count; ++i) {
@@ -6806,6 +6808,8 @@ static bool only_elsewhere(Typer* t, u32 ident, bool qualifier) {
             continue;
         }
         const Scope& home = p->scopes.data[d.scope];
+        // (A template's parameter is seen in its template alone, which this is not in.)
+        if (home.kind == ScopeKind::TemplateParams) continue;
         if ((home.kind != ScopeKind::Class && home.kind != ScopeKind::Block && home.kind != ScopeKind::Function) || (d.flags & kDeclFriend)) return false;
         // (A member of a class or union without a name is a name of what is around it.)
         if (home.kind == ScopeKind::Class && (home.owner == 0 || p->decls.data[home.owner].name == 0)) return false;
@@ -6931,7 +6935,7 @@ static void report_undeclared_name(Typer* t, const Node& n) {
     // ("Entry::Div(1)" where the only "Entry" is a local or a nested class of some other function or class.)
     if (n.extra != 0 && n.extra < n.tok && n.ref == 0 && !t->in_template && !t->judging && t->body_inst == 0 && t->s->unevaluated == 0 && !t->s->p->lang_c && tok_is(t->s, n.extra + 1, Tok::ColonColon)) {
         const PpToken& first = tok_at(t->s, n.extra);
-        if (first.kind == Tok::Identifier && first.reserved == 0 && (t->s->p->tok_ref.data[n.extra] == 0 || t->s->p->decls.data[t->s->p->tok_ref.data[n.extra]].kind == DeclKind::Var) && only_elsewhere(t, first.ident, true))
+        if (first.kind == Tok::Identifier && first.reserved == 0 && (t->s->p->tok_ref.data[n.extra] == 0 || t->s->p->decls.data[t->s->p->tok_ref.data[n.extra]].kind == DeclKind::Var || t->s->p->decls.data[t->s->p->tok_ref.data[n.extra]].kind == DeclKind::Field) && only_elsewhere(t, first.ident, true))
             sema_report(t->s, n.extra, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
     }
     if (name_is_undeclared(t, n)) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
@@ -43798,6 +43802,8 @@ static bool only_in_classes_or_blocks(Sema* s, u32 ident, u32 scope) {
         const Decl& d = p->decls.data[i];
         if (d.name != ident) continue;
         const Scope& home = p->scopes.data[d.scope];
+        // (A template's parameter is seen in its template alone, which this is not in.)
+        if (home.kind == ScopeKind::TemplateParams) continue;
         if ((home.kind != ScopeKind::Class && home.kind != ScopeKind::Block && home.kind != ScopeKind::Function) || (d.flags & kDeclFriend)) return false;
         // (A member of a class or union without a name is a name of what is around it.)
         if (home.kind == ScopeKind::Class && (home.owner == 0 || p->decls.data[home.owner].name == 0)) return false;

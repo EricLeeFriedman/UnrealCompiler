@@ -421,6 +421,7 @@ void write_cxx_tables(FnCg* c, u32 shift, Words* w) {
         for (; next < c->eh_calls.count && c->eh_calls[next].start < part.end; next++) {
             const EhCall& call = c->eh_calls[next];
             if (call.state == state) continue;
+            if (next && c->eh_calls[next - 1].end == call.start) return cg_fail(c, "a call that returns to where one of another state starts");
             state = call.state;
             ranges.push(Range{shift + call.start, state});
         }

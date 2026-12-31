@@ -87,7 +87,11 @@ libcxx/numerics/rand/rand.dis/rand.dist.uni/rand.dist.uni.real/bad_engine.verify
 libcxx/numerics/rand/rand.req.urng/valid_int_type.verify.cpp
 libcxx/numerics/rand/rand.req.urng/valid_real_type.verify.cpp
 libcxx/ranges/no_specializations.verify.cpp
+libcxx/ranges/range.adaptors/range.all/all.nodiscard.verify.cpp
+libcxx/ranges/range.adaptors/range.common.view/adaptor.nodiscard.verify.cpp
 libcxx/ranges/range.adaptors/range.counted/adaptor.nodiscard.verify.cpp
+libcxx/ranges/range.adaptors/range.reverse/adaptor.nodiscard.verify.cpp
+libcxx/ranges/range.adaptors/range.transform/adaptor.nodiscard.verify.cpp
 libcxx/ranges/range.utility/range.utility.conv/to.internal_constraints.verify.cpp
 libcxx/ranges/range.utility/range.utility.conv/to.static_assert.verify.cpp
 libcxx/selftest/verify.cpp/no-diagnostics-unmarked.verify.cpp

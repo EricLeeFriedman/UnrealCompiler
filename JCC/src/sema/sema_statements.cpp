@@ -95,6 +95,16 @@ bool case_value(StatementWalk* w, const SwitchLabels* labels, u32 value_node, u6
             return false;
         }
     }
+    // ("case 1.5:" and 'case "a":' are no whole numbers.)
+    if (p->lang_c) {
+        const NodeKind kind = p->nodes.data[value_node].kind;
+        const QualType type = kind == NodeKind::String ? 0 : body_expr(w->t, value_node).type;
+        const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        if (kind == NodeKind::String || (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble))) {
+            sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::CaseNotConstant);
+            return false;
+        }
+    }
     if (!eval_number_node(s, value_node, w->t->env, &v, &why)) {
         const Node& value = p->nodes.data[value_node];
         // (A variable that is neither const nor a reference has no value here, whatever is in it.)
@@ -140,7 +150,9 @@ void case_label(StatementWalk* w, SwitchLabels* labels, u32 node) {
     }
     for (u32 i = 0; i < labels->count; ++i) {
         if (static_cast<i64>(low) <= static_cast<i64>(labels->highs[i]) && static_cast<i64>(high) >= static_cast<i64>(labels->values[i])) {
-            return sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::CaseRepeated);
+            // (A single value within a range: the range is the one said to repeat it.)
+            const bool range_first = low == high && labels->values[i] != labels->highs[i];
+            return sema_report(s, p->nodes.data[range_first ? labels->at[i] : n.first].tok, DiagSeverity::Error, DiagCode::CaseRepeated);
         }
     }
     if (labels->count < kMaxCases) {

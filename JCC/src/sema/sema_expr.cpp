@@ -3233,7 +3233,7 @@ static QualType list_deduced_class(Typer* t, u32 key, u32 owner, u32 list_node, 
         }
     }
     Expr list = list_argument(t, list_node, depth);
-    const bool some_lists = list.list_count > 1 && (list.list_deep_elems != 0 || list.list_items != 0);  // ("{a, {b}}")
+    const bool some_lists = (list.list_deep_elems != 0 || list.list_items != 0);  // ("{a, {b}}", "{{a, b}}")
     if (!some_lists && ((!list.list_uniform && list.list_elems == 0) || list.type == 0)) return 0;
     // (One element of the class's own specialization, or of a class derived from one, is a
     // copy of it, which the elements as arguments say.)

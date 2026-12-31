@@ -1,7 +1,7 @@
 // "Ts...[N]" where else a type stands.
 struct A { int a; using type = long long; };
 struct B { char b; using type = short; };
-template<class... T> struct S : T...[0] { T...[1] second; const T...[1] c{}; typename T...[0]::type t; static T...[1] st; };
+template<class... T> struct S : T...[0] { T...[1] second; const T...[1]* c; typename T...[0]::type t; static T...[1] st; };
 template<int N, class... T> T...[N] pick(T... t);
 template<class... T> auto last(T...) -> T...[sizeof...(T) - 1];
 static_assert(__is_base_of(A, S<A, int>));

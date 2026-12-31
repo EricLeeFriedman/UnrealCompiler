@@ -1152,7 +1152,9 @@ bool eval_char(Sema* s, u32 tok, Value* out) {
     Builtin b = Builtin::Char;
     switch (t.kind) {
         case Tok::WideCharConstant: b = Builtin::WChar; break;
-        case Tok::Utf8CharConstant: b = s->p->before_cxx20 ? Builtin::Char : Builtin::Char8; break;
+        case Tok::Utf8CharConstant:
+            b = s->p->before_cxx20 || s->p->lang_c ? Builtin::Char : Builtin::Char8;
+            break;
         case Tok::Utf16CharConstant: b = Builtin::Char16; break;
         case Tok::Utf32CharConstant: b = Builtin::Char32; break;
         default: break;
@@ -15372,7 +15374,9 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
     for (u32 t = n.tok; t < n.extra; ++t) {
         switch (tok_at(s, t).kind) {
             case Tok::WideStringLiteral: element = Builtin::WChar; break;
-            case Tok::Utf8StringLiteral: element = s->p->before_cxx20 ? Builtin::Char : Builtin::Char8; break;
+            case Tok::Utf8StringLiteral:
+                element = s->p->before_cxx20 || s->p->lang_c ? Builtin::Char : Builtin::Char8;
+                break;
             case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
             case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
             default: break;
@@ -21148,7 +21152,9 @@ bool string_arg(Sema* s, const Node& n, Env env, bool suffixed, TArg* out) {
     for (u32 t = n.tok; t < n.extra; ++t) {
         switch (tok_at(s, t).kind) {
             case Tok::WideStringLiteral: element = Builtin::WChar; break;
-            case Tok::Utf8StringLiteral: element = s->p->before_cxx20 ? Builtin::Char : Builtin::Char8; break;
+            case Tok::Utf8StringLiteral:
+                element = s->p->before_cxx20 || s->p->lang_c ? Builtin::Char : Builtin::Char8;
+                break;
             case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
             case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
             default: break;

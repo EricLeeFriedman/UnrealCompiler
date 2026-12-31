@@ -1658,7 +1658,8 @@ Expr char_type(Sema* s, u32 tok) {
     const PpToken& t = tok_at(s, tok);
     switch (t.kind) {
         case Tok::WideCharConstant: return prvalue(type_builtin(s, Builtin::WChar));
-        case Tok::Utf8CharConstant: return prvalue(type_builtin(s, s->p->before_cxx20 ? Builtin::Char : Builtin::Char8));
+        case Tok::Utf8CharConstant:
+            return prvalue(type_builtin(s, s->p->before_cxx20 || s->p->lang_c ? Builtin::Char : Builtin::Char8));
         case Tok::Utf16CharConstant: return prvalue(type_builtin(s, Builtin::Char16));
         case Tok::Utf32CharConstant: return prvalue(type_builtin(s, Builtin::Char32));
         default: break;
@@ -1799,7 +1800,9 @@ Expr string_type(Sema* s, const Node& n, u32* suffixed = nullptr) {
         switch (tok.kind) {
             case Tok::StringLiteral: break;
             case Tok::WideStringLiteral: element = Builtin::WChar; break;
-            case Tok::Utf8StringLiteral: element = s->p->before_cxx20 ? Builtin::Char : Builtin::Char8; break;
+            case Tok::Utf8StringLiteral:
+                element = s->p->before_cxx20 || s->p->lang_c ? Builtin::Char : Builtin::Char8;
+                break;
             case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
             case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
             default: return unknown();  // __FUNCTION__ and its kind
@@ -1811,7 +1814,8 @@ Expr string_type(Sema* s, const Node& n, u32* suffixed = nullptr) {
         if (!string_units(s, tok_at(s, t), builtin_size(element), &one)) return unknown();
         units += one;
     }
-    Expr result = lvalue(type_array(s, type_builtin(s, element) | kQualConst, units + 1, false));
+    // (C's are not const, though nothing may be stored in them.)
+    Expr result = lvalue(type_array(s, type_builtin(s, element) | (s->p->lang_c ? 0u : u32{kQualConst}), units + 1, false));
     result.is_string = element == Builtin::Char || element == Builtin::WChar || element == Builtin::Char16 || element == Builtin::Char32;
     return result;
 }
@@ -2103,7 +2107,9 @@ static Expr joined_name_type(Typer* t, const Node& n) {
     for (u32 at = n.tok; at < n.extra; ++at) {
         switch (tok_at(s, at).kind) {
             case Tok::WideStringLiteral: element = Builtin::WChar; break;
-            case Tok::Utf8StringLiteral: element = s->p->before_cxx20 ? Builtin::Char : Builtin::Char8; break;
+            case Tok::Utf8StringLiteral:
+                element = s->p->before_cxx20 || s->p->lang_c ? Builtin::Char : Builtin::Char8;
+                break;
             case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
             case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
             default: break;
@@ -2130,7 +2136,8 @@ static Expr joined_name_type(Typer* t, const Node& n) {
         if ((tok.flags & kTokHasUdSuffix) || !string_units(s, tok, builtin_size(element), &one)) return unknown();
         units += one;
     }
-    Expr result = lvalue(type_array(s, type_builtin(s, element) | kQualConst, units + 1, false));
+    // (C's are not const, though nothing may be stored in them.)
+    Expr result = lvalue(type_array(s, type_builtin(s, element) | (s->p->lang_c ? 0u : u32{kQualConst}), units + 1, false));
     result.is_string = element == Builtin::Char || element == Builtin::WChar || element == Builtin::Char16 || element == Builtin::Char32;
     return result;
 }
@@ -2707,7 +2714,16 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
     if (n.kind == NodeKind::InitList && chars && n.first != 0 && n.first == n.last && p->nodes.data[n.first].kind == NodeKind::String) {
         n = p->nodes.data[n.first];  // char a[] = {"abc"}
     }
-    if (n.kind == NodeKind::String && chars) {
+    if (p->lang_c && (n.kind == NodeKind::CompoundLiteral || n.kind == NodeKind::Paren)) {
+        // (GNU C's "int a[] = (int[]){1, 2};": as many as the literal has.)
+        while (n.kind == NodeKind::Paren && n.first != 0) n = p->nodes.data[n.first];
+        if (n.kind != NodeKind::CompoundLiteral || n.first == 0) return type;
+        const Node written = p->nodes.data[n.first];
+        const QualType literal = array_from_list(s, written.next, env, read_type_id(s, written.tok, written.extra, env));
+        const Type of = literal != 0 && !is_unresolved(s, literal) ? canonical_type(s, literal) : Type{};
+        if (of.kind != TypeKind::Array || (of.flags & kTypeIncomplete)) return type;
+        bound = of.b;
+    } else if (n.kind == NodeKind::String && chars) {
         Expr e = string_type(s, n);
         if (e.type == 0) return type;
         bound = type_of(s, e.type).b;
@@ -25147,12 +25163,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             u32 list = n.first != 0 ? p->nodes.data[n.first].next : 0;
             if (type != 0 && list != 0 && canonical_type(s, type).kind == TypeKind::Array && (canonical_type(s, type).flags & kTypeIncomplete) &&
                 p->nodes.data[list].kind == NodeKind::InitList) {
-                // ("(int[]){ 1, 2, 3 }": as many elements as the list has.)
-                u64 count = 0;
-                for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next, ++count) {
-                    if (p->nodes.data[item].kind == NodeKind::Designator || p->nodes.data[item].kind == NodeKind::Pack) return unknown();
-                }
-                type = type_array(s, canonical_type(s, type).a, count, false);
+                // ("(int[]){ 1, 2, 3 }": as many elements as the list makes.)
+                type = array_from_list(s, list, t->env, type);
             }
             if (type == 0 || (canonical_type(s, type).flags & kTypeIncomplete)) return unknown();
             if (p->lang_c && list != 0 && !t->judging) report_invalid_list(s, t, type, list, 0);

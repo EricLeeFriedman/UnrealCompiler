@@ -1791,6 +1791,12 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     for (u32 b = 1; b <= static_cast<u32>(Builtin::NullPtr); ++b) {
         s->builtin[b] = make(s, TypeKind::Builtin, static_cast<Builtin>(b), 0, 0, 0, 0, nullptr, 0, 0);
     }
+    if (p->lang_c) {
+        // (C has no types of their own for these: "wchar_t" and "char16_t" name unsigned short, "char32_t" unsigned int.)
+        s->builtin[static_cast<u32>(Builtin::WChar)] = s->builtin[static_cast<u32>(Builtin::Char16)] = type_builtin(s, Builtin::UShort);
+        s->builtin[static_cast<u32>(Builtin::Char32)] = type_builtin(s, Builtin::UInt);
+        s->builtin[static_cast<u32>(Builtin::Char8)] = type_builtin(s, Builtin::Char);
+    }
     templates_begin(s);
     if (p->lang_c || p->cxx_designator_chains) c_designated_inits(s);
     find_base_names(s);

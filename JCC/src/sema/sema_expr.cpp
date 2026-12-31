@@ -7331,6 +7331,36 @@ static bool token_in_lambda(Sema* s, u32 lambda, u32 tok) {
     return tok <= closing_bracket(s, s->p->nodes.data[n.last].tok, s->p->toks.count);
 }
 
+// Whether the variable's initializer reads a parameter or a variable that may change, of a number or pointer type: its
+// value is then known only when the program runs. (Not "a.size()" of an object, which need not read "a".)
+static bool reads_what_runs(Typer* t, u32 decl) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const u32 count = p->toks.count;
+    u32 tok = p->decls.data[decl].tok + 1;
+    if (!tok_is(s, tok, Tok::Equal)) return false;
+    for (++tok; tok + 1 < count && !tok_is(s, tok, Tok::Semi) && !tok_is(s, tok, Tok::LBrace) && !tok_is(s, tok, Tok::LSquare); ++tok) {
+        const Kw word = kw_at(s, tok);
+        if ((word == Kw::sizeof_ || word == Kw::decltype_ || word == Kw::noexcept_ || word == Kw::alignof_ || word == Kw::typeid_) && tok_is(s, tok + 1, Tok::LParen)) {
+            tok = skip_group(s, tok + 1, count) - 1;
+            continue;
+        }
+        const u32 named = p->tok_ref.data[tok];
+        if (named == 0 || named >= p->decls.count || named == decl || tok_is(s, tok + 1, Tok::Period) || tok_is(s, tok - 1, Tok::Amp)) continue;
+        const Decl& v = p->decls.data[named];
+        if ((v.kind != DeclKind::Var && v.kind != DeclKind::Param) || !(v.flags & kDeclLocal) || has_specifier(s, named, Kw::constexpr_) ||
+            has_specifier(s, named, Kw::static_) || tok_is(s, v.tok - 1, Tok::Amp)) {
+            continue;
+        }
+        const QualType type = decl_type(s, named, 0);
+        if (type == 0 || is_unresolved(s, type) || (canonical(s, type) & kQualConst)) continue;
+        const Type c = canonical_type(s, type);
+        // (And what a smart pointer's "->" reaches.)
+        if (c.kind == TypeKind::Pointer || (c.kind == TypeKind::Builtin && is_arithmetic(c)) || (c.kind == TypeKind::Record && tok_is(s, tok + 1, Tok::Arrow))) return true;
+    }
+    return false;
+}
+
 // A local variable or parameter used in a lambda declared inside its scope that neither names
 // it in its captures nor has a capture default ([expr.prim.lambda.capture]/7). Not a variable that
 // may be usable in a constant expression (const, constexpr, a reference), which needs no capture.
@@ -7356,13 +7386,18 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
                                     has_specifier(s, decl, Kw::constexpr_))) return;
     const QualType type = t->in_template ? decl_type_written(s, decl) : decl_type(s, decl, 0);
     if (type == 0) return;
-    // (A const object of a class is no constant, unlike a const one of an integer type: it is captured too.)
-    if (d.kind == DeclKind::Var && has_specifier(s, decl, Kw::const_)) {
-        if (!is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured);
+    // (A range-for's variable is no constant, whatever it is declared.)
+    const bool of_range = d.kind == DeclKind::Var && tok_is(s, d.tok + 1, Tok::Colon);
+    // (A const object of a class is no constant, and a const number only one whose value is known when compiled: they are
+    // captured too.)
+    if (!of_range && d.kind == DeclKind::Var && has_specifier(s, decl, Kw::const_)) {
+        if ((!is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record) || reads_what_runs(t, decl)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured);
         return;
     }
     // ("auto x = 1;" is no constant: only "const" before it would make one, seen above.)
-    if (!is_unresolved(s, type)) {
+    if (of_range) {
+        // (Falls through to the report.)
+    } else if (!is_unresolved(s, type)) {
         const Type c = canonical_type(s, type);
         if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || (canonical(s, type) & kQualConst) != 0) return;
     } else if (unresolved_why(s, type) != Why::Auto || has_specifier(s, decl, Kw::decltype_) || tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp)) {

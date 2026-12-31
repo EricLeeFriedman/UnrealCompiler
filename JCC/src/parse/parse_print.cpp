@@ -634,6 +634,12 @@ Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annot
     return Str{out.data, out.len};
 }
 
+void parse_visit_node(Parser* p, u32 function, u32 node, BodyAnnotation annotate, void* context, BodyBranch branch) {
+    Out out = {};
+    out.scratch = &p->arena;
+    put_body(p, &out, node, Annotator{annotate, context, function, branch});
+}
+
 void parse_visit_initializer(Parser* p, u32 decl, BodyAnnotation annotate, void* context, BodyBranch branch) {
     Out out = {};
     out.scratch = &p->arena;

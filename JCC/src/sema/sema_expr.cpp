@@ -47201,6 +47201,8 @@ static void check_generic_call(Sema* s, u64 call) {
     a.of_call = true;
     const u32 subs = s->pack_subs.count;
     if (body_closure_begin(s, &a.typer, closure, static_cast<QualType>(call)) && !a.typer.in_template) {
+        // (And the lambda itself, whose body is visited: what it captures, and whether it is "mutable", is its own.)
+        if (a.typer.lambda_count < kMaxLambdaDepth) a.typer.lambdas[a.typer.lambda_count++] = c.a;
         for (u32 i = 0; i < a.typer.lambda_count; ++i) a.around[i] = a.typer.lambdas[i];
         a.around_count = a.typer.lambda_count;
         bind_auto_subs(&a.typer);

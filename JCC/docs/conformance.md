@@ -175,7 +175,8 @@ They are part of `python3 build.py test`; after adding one, run
 `tests/sema/valid_near_errors_test.py <jcc-frontend> --clang /opt/clang20/bin/clang++` to see that clang accepts it. A
 change that adds an error adds the valid programs next to it.
 
-The workflow "Random programs" runs both every night with new seeds, and keeps the programs that failed.
+The workflow "Random programs" runs both every night with new seeds, and [the backend's generators](backend-testing.md) too,
+two hours before the day's release. It keeps the programs that failed.
 
 `tools/conformance/worklist.py` turns the results of `clang-verify` into a list of the tests left, by folder and nearest to
 passing first, with the messages each one misses.

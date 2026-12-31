@@ -602,6 +602,7 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::FloatToInteger: return str_lit("float-conversion");
         case DiagCode::IntegerPrecision: return str_lit("implicit-int-conversion");
         case DiagCode::Shorten64: return str_lit("shorten-64-to-32");
+        case DiagCode::IntToFloat: return str_lit("implicit-int-float-conversion");
         case DiagCode::LogicalOfConstant: return str_lit("constant-logical-operand");
         case DiagCode::MainReturnType: return str_lit("main-return-type");
         case DiagCode::WritableString: return str_lit("writable-strings");

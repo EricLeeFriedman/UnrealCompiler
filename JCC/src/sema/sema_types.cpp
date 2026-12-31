@@ -792,6 +792,7 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::FloatToInteger: return kThirdFloatToInt;
         case DiagCode::IntegerPrecision: return kThirdIntPrecision;
         case DiagCode::Shorten64: return kThirdShorten;
+        case DiagCode::IntToFloat: return kThirdIntToFloat;
         default: return 0;
     }
 }
@@ -1300,6 +1301,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FloatToInteger: return "this conversion turns a floating-point number into an integer";
         case DiagCode::IntegerPrecision: return "this conversion loses integer precision";
         case DiagCode::Shorten64: return "this conversion loses the upper half of a 64-bit integer";
+        case DiagCode::IntToFloat: return "this integer may lose precision as a floating-point number";
         case DiagCode::BitwiseOfTruths: return "both sides are evaluated: \"||\" or \"&&\" was likely meant";
         case DiagCode::UnqualifiedFriend: return "this friend is of a namespace outside, which its name should say";
         case DiagCode::InlineReopened: return "this namespace was declared inline and is opened again without \"inline\"";
@@ -1561,6 +1563,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::TypedefTakesClassName: return "a typedef gives the name of a class to another type";
         case DiagCode::MemberIsType: return "a member that is a type cannot be named after '.' or '->'";
         case DiagCode::CatchRValueReference: return "an exception cannot be caught by rvalue reference";
+        case DiagCode::NoexceptMissing: return "this function is declared again without the \"noexcept\" it was declared with";
         case DiagCode::ConstexprMismatch: return "one declaration of the function says \"constexpr\" and another does not";
         case DiagCode::ConstinitNotConstant: return "a constinit variable is not given a constant value";
         case DiagCode::ConstevalNotConstant: return "a call of a consteval function is given what is no constant";

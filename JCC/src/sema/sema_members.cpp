@@ -662,7 +662,8 @@ bool void_parameter_is_wrong(Sema* s, u32 fn, const Type& ft) {
         const QualType type = decl_type(s, c, 0);
         if (type == 0 || is_unresolved(s, type) || !is_void(canonical_type(s, type))) continue;
         found = true;
-        wrong = wrong || qt_quals(canonical(s, type)) != 0 || p->decls.data[c].name != 0;
+        // ("this void" says nothing is taken: an explicit object parameter cannot be that.)
+        wrong = wrong || qt_quals(canonical(s, type)) != 0 || p->decls.data[c].name != 0 || (p->decls.data[c].reserved & kParamExplicitObject) != 0;
     }
     return found && (wrong || variadic || params != 1);
 }
@@ -746,7 +747,15 @@ void check_type_of(Sema* s, u32 decl, const Specifiers& spec) {
         const u32 bare = p->lang_c ? 0 : parameter_without_default(s, decl);
         if (void_parameter_is_wrong(s, decl, c)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VoidParameter);
         if (bare != 0) sema_report(s, p->decls.data[bare].tok, DiagSeverity::Error, DiagCode::DefaultArgumentMissing);
-        if (main_is_wrong(s, decl, c, spec)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MainForm);
+        if (main_is_wrong(s, decl, c, spec)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MainForm);
+            // (A wrong result is said where it is written too, as clang says it, which may be a line above.)
+            const DeclSyntax* x = syntax_or_null(s, decl);
+            const Type result = canonical_type(s, c.a);
+            if (x != nullptr && (result.kind != TypeKind::Builtin || result.builtin != Builtin::Int) && p->toks.data[x->spec_first].loc != p->toks.data[d.tok].loc) {
+                sema_report(s, x->spec_first, DiagSeverity::Error, DiagCode::MainForm);
+            }
+        }
         return;
     }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field) return;
@@ -851,6 +860,37 @@ static void check_bases_defined(Sema* s, u32 cls) {
     }
 }
 
+// "struct A : decltype(f()) {}" and "struct B : Int {}" where that is no class. (What is not known here is left.)
+static void check_bases_are_classes(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, cls);
+    const Decl d = p->decls.data[cls];
+    if (p->lang_c || sx == nullptr || (d.flags & kDeclUnion) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    bool list = false;
+    u32 depth = 0;
+    for (u32 t = sx->spec_first; t < sx->spec_end;) {
+        if (tok_is(s, t, Tok::Less) || tok_is(s, t, Tok::LParen)) ++depth;
+        if ((tok_is(s, t, Tok::Greater) || tok_is(s, t, Tok::RParen)) && depth != 0) --depth;
+        const bool starts = depth == 0 && (tok_is(s, t, Tok::Colon) || (list && tok_is(s, t, Tok::Comma)));
+        list = list || starts;
+        ++t;
+        if (!starts) continue;
+        while (t < sx->spec_end && (kw_at(s, t) == Kw::public_ || kw_at(s, t) == Kw::private_ || kw_at(s, t) == Kw::protected_ || kw_at(s, t) == Kw::virtual_)) ++t;
+        u32 end = t;
+        QualType base = 0;
+        if (kw_at(s, t) == Kw::decltype_ && tok_is(s, t + 1, Tok::LParen)) {
+            end = skip_group(s, t + 1, sx->spec_end);
+            if (end <= sx->spec_end && !tok_is(s, end, Tok::ColonColon)) base = read_type_id(s, t, end, Env{});
+        } else if (end < sx->spec_end) {
+            base = read_type_name_at(s, &end, sx->spec_end, Env{});
+            if (tok_is(s, end, Tok::Less) || tok_is(s, end, Tok::ColonColon)) base = 0;
+        }
+        if (end == t || base == 0 || is_unresolved(s, base)) continue;
+        const TypeKind kind = canonical_type(s, base).kind;
+        if (kind == TypeKind::Builtin || kind == TypeKind::Pointer || kind == TypeKind::Enum) sema_report(s, t, DiagSeverity::Error, DiagCode::NoBaseClass);
+    }
+}
+
 // "friend class TA;" of a class template TA: a friend is one class of it, or all of them ("template <class T> friend class TA;").
 static void check_friends_have_arguments(Sema* s, u32 cls) {
     const Parser* p = s->p;
@@ -891,6 +931,7 @@ void check_bases(Sema* s, u32 cls) {
     const Decl d = p->decls.data[cls];
     if (!(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || decl_is_dependent(s, cls)) return;
     check_bases_have_arguments(s, cls);
+    check_bases_are_classes(s, cls);
     check_friends_have_arguments(s, cls);
     const BaseSpec* bases = nullptr;
     u32 count = 0;

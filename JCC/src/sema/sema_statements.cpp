@@ -582,6 +582,7 @@ struct BugWalk {
     bool keeping;     // looking at what a constructor's initializer keeps
     u32 read_back;    // the operand of the last "*", whose "&" takes no address that stays one
     u32 tries;        // the "try" statements around, their handlers too
+    u32 listed;       // the braced lists around: clang says nothing of an integer beside a floating number in one
     u32 changed[8];   // the parameters already said to be changed, the first of them
 };
 UC_ASSERT_PLAIN_DATA(BugWalk);
@@ -712,6 +713,8 @@ bool member_of_result(BugWalk* w, u32 node, u32 depth);
 bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth);
 bool value_dangles(BugWalk* w, u32 value, QualType to, bool reference);
 bool object_dangles(BugWalk* w, u32 value, QualType to);
+static bool check_aggregate_members(BugWalk* w, u32 list, QualType type, bool returned, u32 depth);
+void check_returned_address(BugWalk* w, u32 value);
 void check_dangling(BugWalk* w, u32 value, QualType to);
 void check_dangling_as(BugWalk* w, u32 value, QualType to, bool reference);
 void check_closure_captures(BugWalk* w, u32 value, QualType to, u32 depth);
@@ -843,7 +846,11 @@ void check_returned_address(BugWalk* w, u32 value) {
     u32 node = unparenthesized(p, value);
     if (node == 0) return;
     // ("return view;" of a class that keeps what a temporary held.)
-    if (kind == TypeKind::Record) return check_returned_temporary(w, node, kind);
+    if (kind == TypeKind::Record) {
+        // ("return {&local};". Of "return Agg{&local};" clang says nothing.)
+        if (check_aggregate_members(w, node, w->result, true, 0)) return;
+        return check_returned_temporary(w, node, kind);
+    }
     if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
         // ("static_cast<T&&>(local)" names the local still.)
         const Node& cast = p->nodes.data[node];
@@ -1490,12 +1497,39 @@ bool temporary_object(BugWalk* w, u32 node, u32 depth) {
     return type.kind == TypeKind::Record;
 }
 
+static bool named_one_of(Sema* s, u32 decl, const Str* names, u32 count) {
+    const PpToken& t = tok_at(s, s->p->decls.data[decl].tok);
+    if (t.kind != Tok::Identifier) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (str_eq(ident_text(s, t.ident), names[i])) return true;
+    }
+    return false;
+}
+
+// Whether `decl` is a member of a container of the standard library that gives what is inside the object, so that clang
+// takes it for marked "lifetimebound": "s.c_str()", "v.front()", and "operator std::string_view" of a string.
+static bool gives_inside_of_std(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Scope& home = p->scopes.data[p->decls.data[decl].scope];
+    if (home.owner == 0 || !expr_owner_class(s, home.owner)) return false;
+    static const Str owners[] = {str_lit("basic_string"), str_lit("vector"), str_lit("array"), str_lit("deque"), str_lit("list"), str_lit("forward_list"), str_lit("map"), str_lit("set"),
+                                 str_lit("multimap"), str_lit("multiset"), str_lit("unordered_map"), str_lit("unordered_set"), str_lit("unordered_multimap"), str_lit("unordered_multiset")};
+    if (!named_one_of(s, home.owner, owners, sizeof(owners) / sizeof(owners[0]))) return false;
+    static const Str members[] = {str_lit("c_str"), str_lit("data"), str_lit("begin"), str_lit("end"), str_lit("cbegin"), str_lit("cend"), str_lit("rbegin"), str_lit("rend"), str_lit("crbegin"),
+                                  str_lit("crend"), str_lit("find"), str_lit("lower_bound"), str_lit("upper_bound"), str_lit("front"), str_lit("back"), str_lit("at")};
+    if (named_one_of(s, decl, members, sizeof(members) / sizeof(members[0]))) return true;
+    if (p->decls.data[decl].name == kNameOperatorSubscript) return true;
+    // ("operator std::string_view()" of a string, which is the only conversion it has.)
+    static const Str strings[] = {str_lit("basic_string")};
+    return p->decls.data[decl].name == kNameConversion && named_one_of(s, home.owner, strings, 1);
+}
+
 // Whether the function `decl`, called on the object at `object`, gives what lives no longer than a temporary there.
 bool bound_to_temporary(BugWalk* w, u32 decl, u32 object, bool arrow, u32 depth) {
     Sema* s = w->s;
     const Parser* p = s->p;
     if (decl == 0 || decl >= p->decls.count || object == 0) return false;
-    if (p->scopes.data[p->decls.data[decl].scope].kind != ScopeKind::Class || is_static_member(s, decl) || !expr_says_lifetimebound(s, decl)) return false;
+    if (p->scopes.data[p->decls.data[decl].scope].kind != ScopeKind::Class || is_static_member(s, decl) || !(expr_says_lifetimebound(s, decl) || gives_inside_of_std(s, decl))) return false;
     return arrow ? points_into_temporary(w, object, false, depth + 1) : temporary_object(w, object, depth + 1);
 }
 
@@ -1537,6 +1571,18 @@ bool argument_dangles(BugWalk* w, u32 node, u32 depth) {
     if (callee == 0 || p->nodes.data[callee].next == 0 || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return false;
     // ("object(1)" calls a member, whose parameters are the arguments all the same.)
     return parameters_dangle(w, decl, inst, p->nodes.data[callee].next, 0, depth);
+}
+
+static bool operator_argument_dangles(BugWalk* w, u32 node, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    u32 decl = 0;
+    u32 inst = 0;
+    if (n.first == 0 || n.last == 0 || n.first == n.last || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count || body_operator_reversed(w->t, node)) return false;
+    // (A member's left side is its object, which its own attribute speaks of.)
+    const bool member = p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class && !is_static_member(s, decl);
+    return parameters_dangle(w, decl, inst, member ? n.last : n.first, member ? n.last : 0, depth);
 }
 
 // Whether the pointer (or, for `reference`, the reference's referee) that `node` gives is in such a temporary: an array
@@ -1621,6 +1667,8 @@ bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth) {
         const u32 moved = std_move_argument(w, node);
         if (moved != 0) return temporary_object(w, moved, depth + 1);
     }
+    // ("o << 1" and "a * b": what stands beside an operator that is a function goes into its parameters.)
+    if ((n.kind == NodeKind::Binary || n.kind == NodeKind::Assign) && (reference || e.category != kPrvalue || type.kind == TypeKind::Pointer) && operator_argument_dangles(w, node, depth)) return true;
     u32 object = 0;
     bool arrow = false;
     // (What a function gives by value is not of its arguments, unless it is a pointer.)
@@ -1750,7 +1798,11 @@ bool object_dangles(BugWalk* w, u32 value, QualType to) {
     }
     if (same) return false;
     const OverloadResult how = constructor_for(w->t, self, value, false, 0);
-    return how.kind == Overload::Chosen && parameters_dangle(w, how.decl, how.inst, node, node, 0);
+    if (how.kind == Overload::Chosen && parameters_dangle(w, how.decl, how.inst, node, node, 0)) return true;
+    // ("std::string_view v = make_string();", through a conversion function, whose result the class's own constructor takes.)
+    if (canonical_type(s, given.type).kind != TypeKind::Record) return false;
+    u32 inst = 0;
+    return bound_to_temporary(w, class_conversion_to(s, given.type, to, &inst, false), node, false, 0);
 }
 
 // A pointer, or for `reference` a reference, given `value`; `to` is its type, where that is known.
@@ -1776,7 +1828,7 @@ void check_dangling(BugWalk* w, u32 value, QualType to) {
     const Type type = to != 0 && !is_unresolved(s, to) ? canonical_type(s, to) : Type{};
     if (type.kind == TypeKind::Pointer || type.kind == TypeKind::Array) check_dangling_as(w, value, to, false);
     else if (type.kind == TypeKind::LValueRef || type.kind == TypeKind::RValueRef) check_dangling_as(w, value, to, true);
-    else if (type.kind == TypeKind::Record && value != 0 && (s->options.warnings.words[0] & kWarnDangling) && object_dangles(w, value, to)) {
+    else if (type.kind == TypeKind::Record && value != 0 && (s->options.warnings.words[0] & kWarnDangling) && !check_aggregate_members(w, value, to, false, 0) && object_dangles(w, value, to)) {
         sema_report(s, s->p->nodes.data[value].tok, DiagSeverity::Warning, DiagCode::DanglingTemporary);
     }
 }
@@ -3108,10 +3160,48 @@ static void check_integer_value(BugWalk* w, u32 node, QualType to) {
     sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, halved ? DiagCode::Shorten64 : DiagCode::IntegerPrecision);
 }
 
+// "float f = i;" and "i * 0.5f": the integer at `node` can need more bits than the mantissa of `to` holds. A constant is
+// -Wimplicit-const-int-float-conversion's.
+static void check_int_to_float(BugWalk* w, u32 node, QualType to) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings.words[2] & kThirdIntToFloat) || to == 0 || is_unresolved(s, to)) return;
+    Type wanted = canonical_type(s, to);
+    if (wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef) wanted = canonical_type(s, wanted.a);
+    const u32 rank = floating_rank(wanted);
+    const Type from = value_type(w, node);
+    if (rank == 0 || (from.kind != TypeKind::Enum && !(from.kind == TypeKind::Builtin && builtin_is_integer(from.builtin) && builtin_size(from.builtin) >= 4))) return;
+    const u32 held = rank == 1 ? 24u : 53u;
+    Value found = {};
+    Why why = Why::None;
+    if (!never_constant(w, node, 0) && eval_node(s, node, w->t->env, &found, &why)) return;
+    bool positive = false;
+    if (integer_width(w, node, 0, &positive) <= held) return;
+    sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::IntToFloat);
+}
+
+// "i * f" and "ll < d": the integer side is made a number of the other side's type.
+static void check_int_beside_float(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings.words[2] & kThirdIntToFloat) || p->lang_c || w->listed != 0 || n.first == 0 || n.last == 0 || !own_code(p, n.tok)) return;
+    const Tok op = p->toks.data[n.tok].kind;
+    if (op != Tok::Plus && op != Tok::Minus && op != Tok::Star && op != Tok::Slash && op != Tok::EqualEqual && op != Tok::ExclaimEqual && op != Tok::Less && op != Tok::Greater &&
+        op != Tok::LessEqual && op != Tok::GreaterEqual) return;
+    const u32 left = unparenthesized(p, n.first);
+    const u32 right = unparenthesized(p, n.last);
+    if (left == 0 || right == 0) return;
+    const Expr a = body_expr(w->t, left);
+    const Expr b = body_expr(w->t, right);
+    if (floating_type(s, a.type)) check_int_to_float(w, right, a.type);
+    else if (floating_type(s, b.type)) check_int_to_float(w, left, b.type);
+}
+
 // A value put in the type `to`, of the numbers that lose something on the way.
 static void check_number_value(BugWalk* w, u32 node, QualType to) {
     check_float_value(w, node, to);
     check_integer_value(w, node, to);
+    check_int_to_float(w, node, to);
 }
 
 // "F f = d;" and "g(d)" where "g" takes an "F": the value goes into the parameter of the constructor that makes the object.
@@ -3287,6 +3377,7 @@ static void check_constant_assigned(BugWalk* w, const Node& n) {
             }
         }
         check_constant_to_float(w, unparenthesized(p, n.last), body_expr(w->t, n.first).type);
+        check_int_to_float(w, unparenthesized(p, n.last), body_expr(w->t, n.first).type);
     }
 }
 
@@ -3557,6 +3648,41 @@ void report_missing_member(Sema* s, u32 list, u32 field, DiagCode code) {
     std::memcpy(text + 1, name.data, name.len);
     text[name.len + 1] = '\'';
     sema_report_more(s, closing_brace(s, list), DiagSeverity::Warning, code, 0, Str{text, name.len + 2});
+}
+
+// "Agg a{&x.n, make()};" and "return {&local};": what a braced list gives the members of an aggregate, each a pointer, or
+// where it is returned a reference, of its own. (A reference of a variable keeps its temporary alive.) False where the list
+// is not one for an aggregate's members.
+static bool check_aggregate_members(BugWalk* w, u32 list, QualType type, bool returned, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (depth > 8 || list == 0 || type == 0 || is_unresolved(s, type) || p->nodes.data[list].kind != NodeKind::InitList) return false;
+    const Type object = canonical_type(s, type);
+    if (object.kind != TypeKind::Record || object.a == 0 || object.a >= p->decls.count || (p->decls.data[object.a].flags & kDeclUnion) || !class_is_aggregate(s, type) || has_bases(s, object.a)) return false;
+    u32 field = p->decls.data[object.a].first_child;
+    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next, field = p->decls.data[field].next) {
+        while (field != 0 && (p->decls.data[field].kind != DeclKind::Field || unnamed_bitfield(s, field))) field = p->decls.data[field].next;
+        const NodeKind written = p->nodes.data[item].kind;
+        if (field == 0 || written == NodeKind::Designator || written == NodeKind::Pack) break;
+        const QualType member = decl_type(s, field, 0);
+        if (member == 0 || is_unresolved(s, member)) break;
+        const TypeKind kind = canonical_type(s, member).kind;
+        if (written == NodeKind::InitList && kind == TypeKind::Record) {
+            check_aggregate_members(w, item, member, returned, depth + 1);
+            continue;
+        }
+        // (A list whose inner braces are left out is followed no further.)
+        if (kind == TypeKind::Array || (kind == TypeKind::Record && value_type(w, item).kind != TypeKind::Record)) break;
+        if (returned) {
+            const QualType result = w->result;
+            w->result = member;
+            check_returned_address(w, item);
+            w->result = result;
+        } else if (kind == TypeKind::Pointer || kind == TypeKind::Record) {
+            check_dangling(w, item, member);
+        }
+    }
+    return true;
 }
 
 void check_listed(BugWalk* w, u32 list, QualType type) {
@@ -4682,7 +4808,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Body: check_empty_loops(w, n); break;
         case NodeKind::Binary:
             check_operator_arguments(w, node);
-            check_bitwise_of_truths(w, n); check_constant_beside_float(w, node); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
+            check_bitwise_of_truths(w, n); check_constant_beside_float(w, node); check_int_beside_float(w, n); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n);
             check_binary_types(w, node);
             check_null_dereference(w, n.first); check_null_dereference(w, n.last);
@@ -4718,7 +4844,9 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         w->tries += tried;
         const bool before = w->unreached;
         if (chosen >= 0 && never_taken(w, n, child, chosen, condition)) w->unreached = true;
+        w->listed += n.kind == NodeKind::InitList;
         bug_walk(w, child, guarded || left || (branches && child != n.first), depth + 1);
+        w->listed -= n.kind == NodeKind::InitList;
         w->unreached = before;
         w->tries -= tried;
         if (!w->unreached && minds_reach(s)) w->unreached = may_end_at(w, n, child, branches, chosen, condition);
@@ -5162,6 +5290,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
             break;
         case NodeKind::Binary:
             check_constant_beside_float(w, node);
+            check_int_beside_float(w, n);
             if (static_cast<Tok>(n.op) != Tok::Plus) check_arithmetic(w, n);
             else if ((w->s->options.warnings.words[1] & kMoreIntegerOverflow) && written_here(p, n.tok)) check_constant_overflow(w, n, Tok::Plus);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;
@@ -5187,7 +5316,9 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
             if (constexpr_if) continue;  // (not made in the instance at all)
             w->unreached = true;
         }
+        w->listed += n.kind == NodeKind::InitList;
         instance_walk(w, child, depth + 1);
+        w->listed -= n.kind == NodeKind::InitList;
         w->unreached = before;
         if (!w->unreached && minds_reach(w->s)) w->unreached = may_end_at(w, n, child, branches, chosen, condition);
     }

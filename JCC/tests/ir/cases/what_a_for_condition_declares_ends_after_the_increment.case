@@ -1,0 +1,65 @@
+// In a constant evaluation: the variable a for statement's condition declares is there for the increment and ends
+// after it, as at run time.
+namespace n0 {
+struct Buf { char buf[64] = {}; int n = 0; constexpr void operator+=(char c) { buf[n++] = c; } constexpr unsigned h() const { unsigned r = 7; for (int i = 0; i < n; ++i) r = r * 31 + buf[i]; return r; } };
+struct A { constexpr A(Buf &buf, char c) : buf(buf), c(c) { buf += c; } constexpr ~A() { buf += c; } constexpr operator bool() const { return true; } Buf &buf; char c; };
+constexpr void abnormal_termination(Buf &buf) {   A a(buf, 'a'); A(buf, 'b'); int n = 0; for (A &&c = A(buf, 'c'); A d = A(buf, 'd'); A(buf, 'e')) { switch (A f(buf, 'f'); A g = A(buf, 'g')) { case false: { A x(buf, 'x'); }  case true: { A h(buf, 'h'); switch (n++) { case 0: break; case 1: continue; case 2: return; } break; }   }  A j = (A(buf, 'i'), A(buf, 'j')); } }
+constexpr unsigned go() { Buf b = {}; abnormal_termination(b); return b.h(); }
+constexpr unsigned k = go();
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int run() { Buf b; abnormal_termination(b); printf("%s ", b.buf); return (b.h() == k) * 100000 + k % 10007; }
+}
+namespace n1 {
+struct Buf { char buf[64] = {}; int n = 0; constexpr void operator+=(char c) { buf[n++] = c; } constexpr unsigned h() const { unsigned r = 7; for (int i = 0; i < n; ++i) r = r * 31 + buf[i]; return r; } };
+struct A { constexpr A(Buf &buf, char c) : buf(buf), c(c) { buf += c; } constexpr ~A() { buf += c; } constexpr operator bool() const { return true; } Buf &buf; char c; };
+constexpr void abnormal_termination(Buf& buf) { int n = 0; for (A &&c = A(buf, 'c'); A d = A(buf, 'd'); A(buf, 'e')) { if (n++) break; } }
+constexpr unsigned go() { Buf b = {}; abnormal_termination(b); return b.h(); }
+constexpr unsigned k = go();
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int run() { Buf b; abnormal_termination(b); printf("%s ", b.buf); return (b.h() == k) * 100000 + k % 10007; }
+}
+namespace n2 {
+struct Buf { char buf[64] = {}; int n = 0; constexpr void operator+=(char c) { buf[n++] = c; } constexpr unsigned h() const { unsigned r = 7; for (int i = 0; i < n; ++i) r = r * 31 + buf[i]; return r; } };
+struct A { constexpr A(Buf &buf, char c) : buf(buf), c(c) { buf += c; } constexpr ~A() { buf += c; } constexpr operator bool() const { return true; } Buf &buf; char c; };
+constexpr void abnormal_termination(Buf& buf) { switch (A f(buf, 'f'); A g = A(buf, 'g')) { case false: { A x(buf, 'x'); } case true: { A h(buf, 'h'); break; } } }
+constexpr unsigned go() { Buf b = {}; abnormal_termination(b); return b.h(); }
+constexpr unsigned k = go();
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int run() { Buf b; abnormal_termination(b); printf("%s ", b.buf); return (b.h() == k) * 100000 + k % 10007; }
+}
+namespace n3 {
+struct Buf { char buf[64] = {}; int n = 0; constexpr void operator+=(char c) { buf[n++] = c; } constexpr unsigned h() const { unsigned r = 7; for (int i = 0; i < n; ++i) r = r * 31 + buf[i]; return r; } };
+struct A { constexpr A(Buf &buf, char c) : buf(buf), c(c) { buf += c; } constexpr ~A() { buf += c; } constexpr operator bool() const { return true; } Buf &buf; char c; };
+constexpr void abnormal_termination(Buf& buf) { A j = (A(buf, 'i'), A(buf, 'j')); }
+constexpr unsigned go() { Buf b = {}; abnormal_termination(b); return b.h(); }
+constexpr unsigned k = go();
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int run() { Buf b; abnormal_termination(b); printf("%s ", b.buf); return (b.h() == k) * 100000 + k % 10007; }
+}
+namespace n4 {
+constexpr int f() { int s = 0; for (int i = 0; int k = 5 - i; i += k > 2 ? 1 : 2, s += k) { int z = k; s = s * 3 + z; if (s % 2) continue; } return s; }
+static_assert(f() == f());
+constexpr int k = f();
+int run() { return k == f() ? k : -1; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n0::said;
+    h = h * 31 + n1::run();
+    h = h * 31 + n1::said;
+    h = h * 31 + n2::run();
+    h = h * 31 + n2::said;
+    h = h * 31 + n3::run();
+    h = h * 31 + n3::said;
+    h = h * 31 + n4::run();
+    return static_cast<int>(h);
+}

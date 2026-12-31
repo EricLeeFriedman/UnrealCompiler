@@ -7984,14 +7984,20 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                         break;
                     }
                 }
+                const u32 of_body = e->cells->living_count;
+                const u32 declared_before = e->frame != nullptr ? e->frame->count : 0;
                 Flow flow = exec(e, body, result, depth + 1);
                 if (flow == Flow::Return || flow == Flow::Fail) return flow;
-                if (e->frame != nullptr && n.kind != NodeKind::Do) e->frame->count = declared;
-                if (!end_objects(e, living, false, depth)) return Flow::Fail;
+                const bool steps = flow != Flow::Break && step != 0 && p->nodes.data[step].kind != NodeKind::None;
+                if (e->frame != nullptr && n.kind != NodeKind::Do) e->frame->count = steps ? declared_before : declared;
+                if (!end_objects(e, steps ? of_body : living, false, depth)) return Flow::Fail;
                 if (flow == Flow::Break) break;
-                if (step != 0 && p->nodes.data[step].kind != NodeKind::None) {
+                if (steps) {
+                    // (What the condition declares is there for the increment, and ends after it.)
                     Value ignored = {};
-                    if (!eval(e, step, &ignored, depth + 1) || !end_objects(e, living, false, depth)) {
+                    const bool ran = eval(e, step, &ignored, depth + 1) && end_objects(e, of_body, true, depth);
+                    if (e->frame != nullptr) e->frame->count = declared;
+                    if (!ran || !end_objects(e, living, false, depth)) {
                         fail(e, Why::Call);
                         return Flow::Fail;
                     }

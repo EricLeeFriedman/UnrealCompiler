@@ -416,6 +416,30 @@ static void specialize_in_template_namespace(Parser* p, u32 cls, u32 found) {
     p->decls.data[cls].scope = home;
 }
 
+// The "<" of the template arguments that the ">" at `close` ends. 0 if there is none (a name is before it, so it is never token 0).
+static u32 arguments_begin(const Parser* p, u32 close) {
+    u32 depth = 0;
+    for (u32 open = close; open != 0; --open) {
+        depth += angles_closed(p->toks.data[open]);
+        if (p->toks.data[open].kind == Tok::Less && --depth == 0) return open;
+    }
+    return 0;
+}
+
+// The ">" that ends the arguments the specialization `spec` is written with, from the "<" after its name on. 0 if it has none.
+static u32 own_arguments_end(const Parser* p, const Decl& spec) {
+    if (spec.tok + 1 >= p->toks.count || p->toks.data[spec.tok + 1].kind != Tok::Less) return 0;
+    u32 level = 0;
+    for (u32 end = spec.tok + 1; end < p->toks.count; ++end) {
+        if (p->toks.data[end].kind == Tok::Less) ++level;
+        if (const u32 closed = angles_closed(p->toks.data[end]); closed != 0) {
+            level -= level < closed ? level : closed;
+            if (level == 0) return end;
+        }
+    }
+    return 0;
+}
+
 // "template <class A> class E<Twice<A>, X>::It { ... }", where "E<...>::" leads to the scope of
 // one partial specialization of E, which links to the others: the class It declared in the
 // specialization whose arguments are written with these tokens, and the scope it is in. 0 if
@@ -424,14 +448,8 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, bool
     u32 t = n.name_tok;
     if (t < 3 || p->toks.data[t - 1].kind != Tok::ColonColon || p->toks.data[t - 2].kind != Tok::Greater) return 0;
     u32 close = t - 2;
-    u32 depth = 0;
-    u32 open = close;
-    for (;; --open) {
-        Tok kind = p->toks.data[open].kind;
-        depth += angles_closed(p->toks.data[open]);
-        if (kind == Tok::Less && --depth == 0) break;
-        if (open == 0) return 0;
-    }
+    const u32 open = arguments_begin(p, close);
+    if (open == 0) return 0;
     u32 candidates[65] = {};
     u32 count = 0;
     candidates[count++] = n.scope;
@@ -441,19 +459,10 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, bool
         const Scope& sc = p->scopes.data[candidates[i]];
         if (sc.kind != ScopeKind::Class || sc.owner == 0) continue;
         const Decl& spec = p->decls.data[sc.owner];
-        if (!(spec.flags & kDeclSpecialization) || spec.tok + 1 >= p->toks.count || p->toks.data[spec.tok + 1].kind != Tok::Less) continue;
-        u32 end = spec.tok + 1;
-        u32 level = 0;
-        for (; end < p->toks.count; ++end) {
-            Tok kind = p->toks.data[end].kind;
-            if (kind == Tok::Less) ++level;
-            if (u32 closed = angles_closed(p->toks.data[end]); closed != 0) {
-                level -= level < closed ? level : closed;
-                if (level == 0) break;
-            }
-        }
+        if (!(spec.flags & kDeclSpecialization)) continue;
+        const u32 end = own_arguments_end(p, spec);
         bool sure = false;
-        if (end >= p->toks.count || !written_so(p, spec, end, open + 1, close, n.template_qualifiers, &sure)) continue;
+        if (end == 0 || !written_so(p, spec, end, open + 1, close, n.template_qualifiers, &sure)) continue;
         if (!sure && (first != 0 || names_the_template(p, open + 1, close, n.template_qualifiers))) continue;
         const u32 found = find_tag(p, lookup_local(p, candidates[i], n.name), of_enum);
         if (found != 0) {
@@ -544,14 +553,8 @@ static u32 scope_around_nested(Parser* p, u32 qualifier_scope) {
 // The scope of the explicit specialization, of the class template whose scope is `qualifier_scope`, that is written with the
 // same tokens for arguments as those that end at the ">" `close`, whose names are looked up in the namespace around scope `from`. 0 if none.
 static u32 specialization_scope_written(Parser* p, u32 close, u32 qualifier_scope, u32 from) {
-    u32 depth = 0;
-    u32 open = close;
-    for (;; --open) {
-        Tok kind = p->toks.data[open].kind;
-        depth += angles_closed(p->toks.data[open]);
-        if (kind == Tok::Less && --depth == 0) break;
-        if (open == 0) return 0;
-    }
+    const u32 open = arguments_begin(p, close);
+    if (open == 0) return 0;
     while (from != 0 && p->scopes.data[from].kind != ScopeKind::Namespace) from = p->scopes.data[from].parent;
     u32 by_defaults = 0;
     // (The scope itself first: that of a template that is only declared is its first specialization's.)
@@ -560,26 +563,18 @@ static u32 specialization_scope_written(Parser* p, u32 close, u32 qualifier_scop
         const Scope& sc = p->scopes.data[candidate];
         if (sc.kind != ScopeKind::Class || sc.owner == 0) continue;
         const Decl& spec = p->decls.data[sc.owner];
-        if (!(spec.flags & kDeclSpecialization) || (spec.flags & kDeclTemplated) || spec.tok + 1 >= p->toks.count || p->toks.data[spec.tok + 1].kind != Tok::Less) continue;
-        u32 end = spec.tok + 1;
-        u32 level = 0;
-        for (; end < p->toks.count; ++end) {
-            Tok kind = p->toks.data[end].kind;
-            if (kind == Tok::Less) ++level;
-            if (u32 closed = angles_closed(p->toks.data[end]); closed != 0) {
-                level -= level < closed ? level : closed;
-                if (level == 0) break;
-            }
-        }
+        if (!(spec.flags & kDeclSpecialization) || (spec.flags & kDeclTemplated)) continue;
+        const u32 end = own_arguments_end(p, spec);
+        if (end == 0) continue;
         // (The specialization's arguments' names are looked up in the namespace around it.)
         u32 spec_scope = sc.parent;
         while (spec_scope != 0 && p->scopes.data[spec_scope].kind != ScopeKind::Namespace) spec_scope = p->scopes.data[spec_scope].parent;
         const u32 saved = p->scope;
         p->scope = from;  // (where an argument that is an alias's name is looked up)
-        bool same = end < p->toks.count && same_arguments(p, spec.tok + 2, end, spec_scope, open + 1, close, from, false);
+        bool same = same_arguments(p, spec.tok + 2, end, spec_scope, open + 1, close, from, false);
         // (Or, where no specialization is written with the same arguments, the one only whose
         // arguments differ by those defaults give.)
-        if (!same && end < p->toks.count && same_arguments(p, spec.tok + 2, end, spec_scope, open + 1, close, from, true)) {
+        if (!same && same_arguments(p, spec.tok + 2, end, spec_scope, open + 1, close, from, true)) {
             by_defaults = by_defaults == 0 ? candidate : ~0u;
         }
         p->scope = saved;
@@ -612,14 +607,10 @@ static bool written_args_of(Parser* p, u32 last, u32 scope, WrittenArgs* out) {
         scope = p->decls.data[named].scope;
     }
     if (p->toks.data[last].kind != Tok::Greater) return false;
-    u32 depth = 0;
-    for (u32 open = last; open != 0; --open) {
-        depth += angles_closed(p->toks.data[open]);
-        if (p->toks.data[open].kind != Tok::Less || --depth != 0) continue;
-        *out = WrittenArgs{open + 1, last, scope};
-        return true;
-    }
-    return false;
+    const u32 open = arguments_begin(p, last);
+    if (open == 0) return false;
+    *out = WrittenArgs{open + 1, last, scope};
+    return true;
 }
 
 // "template <> class R<int>::In { ... }; int R<int>::In::f() { ... }": the scope of the In of that instance alone, where `qualifier_scope`
@@ -706,14 +697,8 @@ static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qua
     }
     if (p->toks.data[t - 2].kind != Tok::Greater) return 0;
     u32 close = t - 2;
-    u32 depth = 0;
-    u32 open = close;
-    for (;; --open) {
-        Tok kind = p->toks.data[open].kind;
-        depth += angles_closed(p->toks.data[open]);
-        if (kind == Tok::Less && --depth == 0) break;
-        if (open == 0) return 0;
-    }
+    const u32 open = arguments_begin(p, close);
+    if (open == 0) return 0;
     if (open > 4 && p->toks.data[open - 2].kind == Tok::ColonColon) {
         // "template <> template <class U> int R<int>::In<U>::f()": in the template In of that instance alone.
         const u32 in = instance_class_scope(p, open - 3, qualifier_scope);
@@ -739,21 +724,10 @@ static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qua
         const Scope& sc = p->scopes.data[tried];
         if (sc.kind != ScopeKind::Class || sc.owner == 0) continue;
         const Decl& spec = p->decls.data[sc.owner];
-        if (!(spec.flags & kDeclSpecialization) || spec.tok + 1 >= p->toks.count ||
-            p->toks.data[spec.tok + 1].kind != Tok::Less)
-            continue;
-        u32 end = spec.tok + 1;
-        u32 level = 0;
-        for (; end < p->toks.count; ++end) {
-            Tok kind = p->toks.data[end].kind;
-            if (kind == Tok::Less) ++level;
-            if (u32 closed = angles_closed(p->toks.data[end]); closed != 0) {
-                level -= level < closed ? level : closed;
-                if (level == 0) break;
-            }
-        }
+        if (!(spec.flags & kDeclSpecialization)) continue;
+        const u32 end = own_arguments_end(p, spec);
         bool sure = false;
-        if (end >= p->toks.count || !written_so(p, spec, end, open + 1, close, template_qualifiers, &sure)) continue;
+        if (end == 0 || !written_so(p, spec, end, open + 1, close, template_qualifiers, &sure)) continue;
         if (sure) return tried;
         if (first == 0) first = tried;
     }

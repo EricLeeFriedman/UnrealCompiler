@@ -294,6 +294,18 @@ u64 type_member_offset(Module* m, TypeId id, u64 index) {
     return type_size(m, static_cast<TypeId>(t.elem)) * index;
 }
 
+GepStep gep_step(Module* m, TypeId* t, u32 k, i64 v) {
+    if (k == 0) return GepStep{type_size(m, *t), 0};
+    const u8 kind = m->types.data[*t].kind;
+    if (kind == TY_STRUCT) {
+        const i64 at = static_cast<i64>(type_member_offset(m, *t, static_cast<u64>(v)));
+        *t = type_member(m, *t, static_cast<u64>(v));
+        return GepStep{0, at};
+    }
+    *t = m->types.data[*t].elem;
+    return GepStep{kind == TY_VECTOR ? type_store_size(m, *t) : type_size(m, *t), 0};
+}
+
 TypeId inst_result_type(Module* m, const Function* f, const Inst* inst) {
     switch (inst->op) {
         case OP_ICMP:

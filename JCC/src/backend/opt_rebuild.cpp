@@ -496,16 +496,10 @@ void find_uses(Rebuild* r) {
                         i64 index = 0;
                         if (!int_value(m, x[2 + 2 * k], x[1 + 2 * k], &index)) {
                             at = ANYWHERE;
-                        } else if (k == 0) {
-                            at += index * static_cast<i64>(type_size(m, t));
-                        } else if (m->types.data[t].kind == TY_STRUCT) {
-                            at += static_cast<i64>(type_member_offset(m, t, static_cast<u64>(index)));
-                            t = type_member(m, t, static_cast<u64>(index));
-                        } else {
-                            bool vector = m->types.data[t].kind == TY_VECTOR;
-                            t = m->types.data[t].elem;
-                            at += index * static_cast<i64>(vector ? type_store_size(m, t) : type_size(m, t));
+                            break;
                         }
+                        const GepStep step = gep_step(m, &t, k, index);
+                        at += step.at + index * static_cast<i64>(step.size);
                     }
                     r->at[i] = at;
                     break;
@@ -2958,20 +2952,9 @@ bool write_index(Rebuild* r, u32 i) {
             const Operand index = get(r, x[2 + 2 * k]);
             i64 v = 0;
             const bool known = int_value(m, index, x[1 + 2 * k], &v);
-            u64 size = 0;
-            if (k == 0) {
-                size = type_size(m, t);
-            } else if (m->types.data[t].kind == TY_STRUCT) {
-                step(Operand{0}, T_I64, u64{0}, static_cast<i64>(type_member_offset(m, t, static_cast<u64>(v))));
-                t = type_member(m, t, static_cast<u64>(v));
-                continue;
-            } else {
-                const bool vector = m->types.data[t].kind == TY_VECTOR;
-                t = m->types.data[t].elem;
-                size = vector ? type_store_size(m, t) : type_size(m, t);
-            }
-            if (known) step(Operand{0}, T_I64, u64{0}, v * static_cast<i64>(size));
-            else step(index, static_cast<TypeId>(x[1 + 2 * k]), size, i64{0});
+            const GepStep by = gep_step(m, &t, k, v);
+            if (known) step(Operand{0}, T_I64, u64{0}, by.at + v * static_cast<i64>(by.size));
+            else step(index, static_cast<TypeId>(x[1 + 2 * k]), by.size, i64{0});
         }
     };
     bool multiplies = false, numbers = true;

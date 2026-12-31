@@ -289,6 +289,34 @@ static bool exists_in_instance(Parser* p, u32 first, u32 condition, NameExists w
 
 }  // namespace
 
+// Whether the '}' at p->pos is a stray one inside parentheses that the statement from `first` opened and that close soon
+// after it, "if (} <= x) {": it ends no block, and what follows is still in this one. ("f)(;" opens one that never closes.)
+static bool stray_in_parentheses(const Parser* p, u32 first) {
+    int open = 0;
+    u64 braces = 0;  // of the last 64 open, a bit for each, the innermost lowest: set for a '{'
+    u32 depth = 0;
+    for (u32 i = first; i < p->pos; ++i) {
+        const Tok kind = p->toks.data[i].kind;
+        if (kind == Tok::LParen || kind == Tok::LBrace) {
+            braces = braces << 1 | (kind == Tok::LBrace ? 1u : 0u);
+            ++depth;
+        } else if ((kind == Tok::RParen || kind == Tok::RBrace) && depth != 0) {
+            braces >>= 1;
+            --depth;
+        }
+        if (kind == Tok::LParen) ++open;
+        if (kind == Tok::RParen) --open;
+    }
+    if (depth == 0 || (braces & 1)) return false;
+    for (u32 i = p->pos + 1; open > 0 && i < p->pos + 40 && i < p->toks.count; ++i) {
+        const Tok kind = p->toks.data[i].kind;
+        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::Eof) return false;
+        if (kind == Tok::LParen) ++open;
+        if (kind == Tok::RParen && --open == 0) return true;
+    }
+    return false;
+}
+
 bool parse_compound_statement(Parser* p) {
     if (!at(p, Tok::LBrace)) return fail(p, "expected '{'");
     p->node = 0;
@@ -331,6 +359,7 @@ bool parse_compound_statement(Parser* p) {
             }
             p->pos = keyword;
         }
+        const u32 first = p->pos;
         ok = parse_statement(p);
         if (ok) {
             node_add(p, made, p->node);
@@ -350,8 +379,13 @@ bool parse_compound_statement(Parser* p) {
                 } else if (at(p, Tok::LBrace)) {
                     ++braces;
                 } else if (at(p, Tok::RBrace)) {
-                    if (braces == 0) break;
-                    --braces;
+                    if (braces == 0 && !stray_in_parentheses(p, first)) break;
+                    if (braces != 0 && --braces == 0 && depth == 0) {
+                        // (A block that the part skipped opened ends it, where a new statement follows: "if (x) ) { a(); } b();".)
+                        bump(p);
+                        if ((at(p, Tok::Identifier) && !at_kw(p, Kw::else_) && !at_kw(p, Kw::while_) && !at_kw(p, Kw::catch_))) break;
+                        continue;
+                    }
                 } else if (at(p, Tok::Semi) && depth == 0 && braces == 0) {
                     bump(p);
                     break;

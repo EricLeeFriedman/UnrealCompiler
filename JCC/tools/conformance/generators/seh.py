@@ -1,21 +1,35 @@
 # seh.py SEED COUNT: random structured exception handling: __try with __except and __finally, nested, in loops, switches,
 # templates, lambdas and member functions; filters that read the code and call functions; __leave, return, break, continue
 # and goto out of protected blocks; faults of the processor and C++ exceptions raised below them, through frames that have
-# destructors. Every step adds to a hash that run() returns.
+# destructors. Every step adds to a hash that run() returns. Half of the programs are two files, linked with clang's
+# object of one of them both ways.
 import random, sys
 
 PRE = '''extern "C" int printf(const char*, ...);
 extern "C" unsigned long _exception_code(void);
 extern "C" void* _exception_info(void);
 extern "C" int _abnormal_termination(void);
-static unsigned h = 0;
-static int budget = 0;
-static void note(int x) { h = h * 131 + static_cast<unsigned>(x) + 1; }
-int* volatile nowhere = nullptr;
-volatile int zero = 0;
+void note(int x);
 struct Info { unsigned long* record; void* context; };
 struct D { int v; D(int a) : v(a) { note(a); } ~D() { note(v + 1000); } };
 struct Big { int e[6]; };
+'''
+# (With two files these are declared in both and defined in the first.)
+DECLARATIONS = '''extern unsigned h;
+extern int budget;
+extern volatile int zero;
+void note(int x);
+void fail(int kind);
+void may(int k);
+void held(int k);
+int filter(unsigned long code, int want);
+int see(void* p, int want);
+'''
+DEFINITIONS = '''unsigned h = 0;
+int budget = 0;
+void note(int x) { h = h * 131 + static_cast<unsigned>(x) + 1; }
+int* volatile nowhere = nullptr;
+volatile int zero = 0;
 __declspec(noinline) void fail(int kind) {
     note(kind + 100);
     if (kind == 0) *nowhere = 1;
@@ -142,22 +156,33 @@ class Gen:
 def case(seed, i):
     r = random.Random(seed * 1000 + i)
     g = Gen(r, i)
-    lines, callee = [], None
+    made, callee = [], None
     for k in range(r.randrange(2, 5)):
-        made, callee = g.function(k, callee)
-        lines += made
-    lines += ['int run() {', '    for (int at = 1; at < 40; at += 1) {', '        budget = at;',
+        one, callee = g.function(k, callee)
+        made.append((one, callee))
+    lines = [line for one, _ in made for line in one] + ['int run() {', '    for (int at = 1; at < 40; at += 1) {', '        budget = at;',
               f'        __try {{ note({callee}(at)); }}', '        __except (filter(_exception_code(), 0)) { note(5); }', '    }',
               '    return static_cast<int>(h % 100000007);', '}']
     # (A call right before a protected range has its return address where the range begins, and LLVM's tables count it
     # as inside: clang's own code then runs the "__finally" for it, or runs one twice. A store between the two keeps them
     # apart: before each "__try", and at each one's end, where its "__finally" is called.)
-    text = []
-    for line in lines:
-        if line.strip() == '__try':
-            text.append(line.replace('__try', 'zero = 0;'))
-        text.append(line)
-    return '\n'.join(text)
+    def text(part):
+        out = []
+        for line in part:
+            if line.strip() == '__try':
+                out.append(line.replace('__try', 'zero = 0;'))
+            out.append(line)
+        return '\n'.join(out)
+    if r.random() < 0.5:
+        return DECLARATIONS + DEFINITIONS + text(lines)
+    # Two files: the first functions and what all of them use in one, the rest and run() in the other, so that exceptions
+    # and faults pass between frames that clang compiled and frames that ours did.
+    cut = r.randrange(1, len(made))
+    first = [line for one, _ in made[:cut] for line in one]
+    second = lines[len(first):]
+    shared = DECLARATIONS + ''.join(f'int {name}(int x);\n' for _, name in made[:cut])
+    main = 'int main() { int r = run(); printf("\\nrun() gave %d\\n", r); return 0; }'
+    return '\n'.join([shared + '%%A', DEFINITIONS + text(first), '%%B', text(second), main])
 
 
 seed, count = int(sys.argv[1]), int(sys.argv[2])

@@ -1066,6 +1066,9 @@ Scalar scalar_of(Sema* s, QualType type) {
     const Type c = canonical_type(s, type);
     switch (c.kind) {
         case TypeKind::Pointer:
+            // (One of 32 bits, "__ptr32", is a pointer like any other as a value: in memory alone it is narrow, see mem_type.)
+            if (c.flags & kTypePointer32) return Scalar{kPointer, 32, !(c.flags & kTypePointerUnsigned)};
+            return Scalar{kPointer, 64, false};
         case TypeKind::LValueRef:
         case TypeKind::RValueRef: return Scalar{kPointer, 64, false};
         case TypeKind::MemberPointer: {
@@ -1295,8 +1298,14 @@ const char* reg_type(Scalar sc) {
     }
 }
 
+// Whether `sc` is a pointer of 32 bits, "int* __ptr32".
+static bool narrow_pointer(Scalar sc) { return sc.kind == kPointer && sc.bits == 32; }
+
 // The type of a value in memory.
-const char* mem_type(Scalar sc) { return sc.kind == kBool ? "i8" : reg_type(sc); }
+const char* mem_type(Scalar sc) {
+    if (narrow_pointer(sc)) return sc.is_signed ? "ptr addrspace(270)" : "ptr addrspace(271)";
+    return sc.kind == kBool ? "i8" : reg_type(sc);
+}
 
 u32 scalar_align(Scalar sc) {
     // (Where it stands alone a vector is aligned to its size, see variable_align, but a member of a packed class
@@ -1304,7 +1313,7 @@ u32 scalar_align(Scalar sc) {
     if (sc.kind == kVector) return 1;
     if (sc.kind == kInt && sc.bits < 64 && sc.bits != 8 && sc.bits != 16 && sc.bits != 32) return sc.bits <= 8 ? 1 : sc.bits <= 16 ? 2 : sc.bits <= 32 ? 4 : 8;  // (a _BitInt)
     if (sc.kind == kMember) return sc.lane_float ? 8 : 4;
-    return sc.kind == kPointer || sc.kind == kPair ? 8 : sc.kind == kBool ? 1 : sc.bits / 8u;
+    return (sc.kind == kPointer && sc.bits != 32) || sc.kind == kPair ? 8 : sc.kind == kBool ? 1 : sc.bits / 8u;
 }
 
 // How many bytes a value of `sc` is in memory.
@@ -2313,6 +2322,20 @@ static bool ms_volatile_atomic(Scalar sc) {
     return (sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer || sc.kind == kFloat) && sc.bits <= 64;
 }
 
+// The pointer `text` as one of `sc`, of 32 bits, has it in memory.
+static Str narrowed(Emit* e, Scalar sc, Str text) {
+    Str made = temp_name(e);
+    putf(e->out, "  %.*s = addrspacecast ptr %.*s to %s\n", S(made), S(text), mem_type(sc));
+    return made;
+}
+
+// What was read of a pointer of 32 bits, as a pointer.
+static Str widened(Emit* e, Scalar sc, Str text) {
+    Str made = temp_name(e);
+    putf(e->out, "  %.*s = addrspacecast %s %.*s to ptr\n", S(made), mem_type(sc), S(text));
+    return made;
+}
+
 Val load(Emit* e, Val lvalue) {
     if (e->why != nullptr) return Val{};
     Val v = lvalue;
@@ -2391,6 +2414,7 @@ Val load(Emit* e, Val lvalue) {
         putf(e->out, "  %.*s = trunc i8 %.*s to i1\n", S(bit), S(loaded));
         loaded = bit;
     }
+    if (narrow_pointer(lvalue.scalar)) loaded = widened(e, lvalue.scalar, loaded);
     v.text = loaded;
     v.type = lvalue.type & ~kQualMask;
     return v;
@@ -2405,6 +2429,7 @@ void store(Emit* e, Val v, Str address) {
         text = temp_name(e);
         putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(text), S(v.text));
     }
+    if (narrow_pointer(v.scalar)) text = narrowed(e, v.scalar, text);
     putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", mem_type(v.scalar), S(text), S(address), scalar_align(v.scalar));
 }
 
@@ -2424,6 +2449,7 @@ void store_in(Emit* e, Val v, Val to) {
             text = temp_name(e);
             putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(text), S(v.text));
         }
+        if (narrow_pointer(v.scalar)) text = narrowed(e, v.scalar, text);
         putf(e->out, "  store atomic%s %s %.*s, ptr %.*s seq_cst, align %u\n", is_volatile(e, to) ? " volatile" : "", mem_type(v.scalar), S(text), S(to.text), scalar_align(v.scalar));
         return;
     }
@@ -2436,6 +2462,7 @@ void store_in(Emit* e, Val v, Val to) {
             text = temp_name(e);
             putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(text), S(v.text));
         }
+        if (narrow_pointer(v.scalar)) text = narrowed(e, v.scalar, text);
         bool atomic = ms_volatile_atomic(v.scalar);
         putf(e->out, "  store %s %s %.*s, ptr %.*s%s, align %u\n", atomic ? "atomic volatile" : "volatile", mem_type(v.scalar), S(text), S(to.text), atomic ? " release" : "",
              scalar_align(v.scalar));
@@ -2652,7 +2679,10 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
         return made;
     }
     if (to.kind == kPointer) {
-        if (from.kind == kPointer) return v.text;
+        if (from.kind == kPointer) {
+            if (!narrow_pointer(to) || (narrow_pointer(from) && from.is_signed == to.is_signed) || str_eq(v.text, str_lit("null"))) return v.text;
+            return widened(e, to, narrowed(e, to, v.text));
+        }
         if (from.kind == kInt && str_eq(v.text, str_lit("0"))) return str_lit("null");  // a null pointer constant
         // ("RetT(false)" of a pointer type, OpenVDB's ValueAccessor: the number the bool is. It is a null pointer constant too.)
         if (from.kind == kBool && str_eq(v.text, str_lit("false"))) return str_lit("null");
@@ -2661,7 +2691,13 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
             fail(e, "a conversion to a pointer");
             return Str{};
         }
-        Str wide = to_scalar(e, v, Scalar{kInt, 64, from.is_signed}, false);
+        Val whole = v;
+        if (narrow_pointer(to)) {
+            whole.text = to_scalar(e, v, Scalar{kInt, 32, to.is_signed}, false);
+            whole.scalar = Scalar{kInt, 32, to.is_signed};
+            whole.type = 0;
+        }
+        Str wide = to_scalar(e, whole, Scalar{kInt, 64, whole.scalar.is_signed}, false);
         Str made = temp_name(e);
         putf(e->out, "  %.*s = inttoptr i64 %.*s to ptr\n", S(made), S(wide));
         return made;
@@ -2676,6 +2712,14 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
             op = to.is_signed ? "fptosi" : "fptoui";
         } else if (is_explicit || e->s->p->lang_c) {
             op = "ptrtoint";
+            if (narrow_pointer(from) && to.bits > 32) {
+                // (A pointer of 32 bits is a number of 32, widened with zeros.)
+                Val low = v;
+                low.text = to_scalar(e, v, Scalar{kInt, 32, false}, true);
+                low.scalar = Scalar{kInt, 32, false};
+                low.type = 0;
+                return to_scalar(e, low, to, true);
+            }
             if (to.bits < 64) {
                 Str wide = temp_name(e);
                 putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(wide), S(v.text));
@@ -11732,11 +11776,17 @@ Val comparison(Emit* e, Tok op, Val a, Val b, QualType type) {
         default: return fail(e, "a comparison operator not generated yet");
     }
     ensure_block(e);
+    // (Two pointers of 32 bits are compared as such: a signed one and an unsigned one of the same bits are equal.)
+    const bool narrow = narrow_pointer(a.scalar) && narrow_pointer(b.scalar);
+    if (narrow) {
+        x = narrowed(e, a.scalar, x);
+        y = narrowed(e, a.scalar, y);
+    }
     Val v = {};
     v.type = type;
     v.scalar = Scalar{kBool, 8, false};
     v.text = temp_name(e);
-    putf(e->out, "  %.*s = %s %s %s %.*s, %.*s\n", S(v.text), fl ? "fcmp" : "icmp", how, reg_type(sc), S(x), S(y));
+    putf(e->out, "  %.*s = %s %s %s %.*s, %.*s\n", S(v.text), fl ? "fcmp" : "icmp", how, narrow ? mem_type(a.scalar) : reg_type(sc), S(x), S(y));
     return v;
 }
 
@@ -12210,6 +12260,13 @@ Val binary_expr(Emit* e, u32 node) {
         putf(e->out, "  %.*s = fptrunc float %.*s to half\n", S(rounded), S(v.text));
         v.text = rounded;
         made = want;
+    }
+    if (narrow_pointer(want) && made.kind == kPointer) {
+        // (Steps from a pointer of 32 bits: such a pointer again.)
+        ensure_block(e);
+        v.text = widened(e, want, narrowed(e, want, v.text));
+        made = want;
+        v.scalar = want;
     }
     if (want.kind != made.kind || want.bits != made.bits || want.lanes != made.lanes) return fail(e, "an operator whose type is not the operands' common type");
     v.scalar = want;
@@ -15046,6 +15103,8 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         // The integer is the object's bytes.
         putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", reg_type(result.scalar), S(v.text), S(made), result.align);
     }
+    // (Of a pointer of 32 bits, those of the register are told alone.)
+    if (made.len == 0 && narrow_pointer(v.scalar)) v.text = widened(e, v.scalar, narrowed(e, v.scalar, v.text));
     if (made.len != 0) {
         if (into.len == 0) push_temp(e, made, v.type & ~kQualMask);
         v.text = made;
@@ -36870,7 +36929,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             Value value = {};
             Why why = Why::None;
             NodeKind kind = p->nodes.data[item].kind;
-            Str address = sc.kind == kPointer ? address_constant(m, item, c.a) : Str{};
+            Str address = sc.kind == kPointer && !narrow_pointer(sc) ? address_constant(m, item, c.a) : Str{};
             ok = listed < c.b && kind != NodeKind::Designator && kind != NodeKind::InitList &&
                  (address.len != 0 || kind == NodeKind::Nullptr || scalar_node(s, item, Env{0, var}, &value, &why));
             u64 bits = constant_bits(value, sc);
@@ -36882,7 +36941,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             if (address.len != 0) {
                 putf(m->out, "ptr @\"%.*s\"", S(address));
             } else if (sc.kind == kPointer) {
-                put(m->out, str_lit("ptr null"));
+                putf(m->out, "%s null", mem_type(sc));
             } else {
                 Str text = wide_text(m->scratch, sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits, sc, constant_negative(value));
                 putf(m->out, "%s %.*s", mem_type(sc), S(text));
@@ -38525,6 +38584,13 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
     Sema* s = e->s;
     const Parser* p = s->p;
     Scalar sc = scalar_of(s, type);
+    if (narrow_pointer(sc)) {
+        // (Null, which the zero bytes are. The linker has no 32-bit address of a variable to fill in: made when the program starts.)
+        Value value = {};
+        Why why = Why::None;
+        return p->nodes.data[node].kind == NodeKind::Nullptr ||
+               (scalar_node(s, node, e->typer.env, &value, &why) && value.bits == 0 && value.object == 0);
+    }
     if (sc.kind == kVector && depth <= 8) {
         // A vector from a list, "(UV){1, 2, 3, 4}" or "{1, 2, 3, 4}": each element in its place,
         // the rest zero.
@@ -42750,7 +42816,8 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
     tc = canonical_type(s, type);
     // (A pointer's pointee is caught whatever its qualifiers: they are the ThrowInfo's, "_TIC".)
     u32 pointee_quals = 0;
-    if (tc.kind == TypeKind::Pointer && qt_quals(canonical(s, tc.a)) != 0) {
+    // (One of 32 bits is thrown as any other.)
+    if (tc.kind == TypeKind::Pointer && (qt_quals(canonical(s, tc.a)) != 0 || (tc.flags & kTypePointer32))) {
         pointee_quals = qt_quals(canonical(s, tc.a)) & (kQualConst | kQualVolatile);
         type = type_pointer(s, canonical(s, tc.a) & ~kQualMask);
         tc = canonical_type(s, type);

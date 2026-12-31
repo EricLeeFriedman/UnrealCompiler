@@ -4455,6 +4455,9 @@ bool parse_translation_unit_tokens(Parser* p) {
         if (t.kind != Tok::Identifier || t.reserved == 0) continue;
         Kw k = kw_of(t);
         if (k != Kw::uptr && k != Kw::sptr) continue;
+        // ("(void* __ptr32 __uptr)x": of that pointer.)
+        if (i != 0 && p->toks.data[i - 1].reserved != 0 && (kw_of(p->toks.data[i - 1]) == Kw::ptr32 || kw_of(p->toks.data[i - 1]) == Kw::ptr64))
+            continue;
         Tok next = p->toks.data[i + 1].kind;
         if (next == Tok::Semi || next == Tok::Comma || next == Tok::RParen || next == Tok::Equal || next == Tok::Colon) t.reserved = 0;
     }

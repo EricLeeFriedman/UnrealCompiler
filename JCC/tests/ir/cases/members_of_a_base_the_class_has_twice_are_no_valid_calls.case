@@ -1,0 +1,76 @@
+// Calls of a member of a base that the object's class has twice, where a requires-expression asks whether they are valid: only of one the class
+// itself names, unless the member is static. And the address of a member of a template's instance that a using-declaration brings, asked for there.
+struct A {
+    int id = 0;
+    constexpr int g(int x) { return id * 10 + x; }
+    constexpr int h() { return id; }
+    static constexpr int s() { return 3; }
+    constexpr int operator()(int) { return 4; }
+    constexpr operator int() { return 5; }
+    constexpr int operator+(int) { return 6; }
+};
+struct D0 : A { using A::g; };
+struct D1 : A, D0 { using D0::g; using D0::h; using D0::s; using A::operator(); using A::operator int; using A::operator+; };
+struct D2 : D1 { using D1::g; };
+struct V0 : virtual A {};
+struct V1 : virtual A, V0 { using V0::g; };
+struct V2 : V1 {};
+template <class T> struct O {
+    constexpr int k(T) { return 1; }
+    template <class U> constexpr int l(U) { return 2; }
+    static constexpr int st(T) { return 3; }
+    constexpr int operator[](int) { return 4; }
+    template <class U> constexpr int operator()(U) { return 5; }
+};
+template <class T> struct O<T*> {
+    constexpr int k(T) { return 6; }
+    template <class U> constexpr int l(U) { return 7; }
+};
+struct O0 : O<int> {};
+struct O1 : O<int>, O0 { using O<int>::operator[]; using O<int>::operator(); using O<int>::k; using O<int>::l; using O0::st; };
+struct O2 : O1 {};
+struct P0 : O<int*> {};
+struct P1 : O<int*>, P0 { using O<int*>::k; using O<int*>::l; };
+struct P2 : P1 {};
+
+template <class T> constexpr unsigned valid() {
+    unsigned r = 0;
+    r = r * 2 + requires(T t) { t.g(1); };
+    r = r * 2 + requires(T t) { t.h(); };
+    r = r * 2 + requires(T t) { t.s(); };
+    r = r * 2 + requires(T t) { t(1); };
+    r = r * 2 + requires(T t) { static_cast<int>(t); };
+    r = r * 2 + requires(T t) { t + 1; };
+    r = r * 2 + requires(T* p) { p->g(1); };
+    r = r * 2 + requires(T t) { t.A::g(1); };
+    r = r * 2 + requires(T t) { t.k(1); };
+    r = r * 2 + requires(T t) { t.l(1); };
+    r = r * 2 + requires(T t) { t.st(1); };
+    r = r * 2 + requires(T t) { t[1]; };
+    r = r * 2 + requires(T* p) { (*p).k(1); };
+    r = r * 2 + requires { &T::g; };
+    r = r * 2 + requires { &T::k; };
+    return r;
+}
+
+int run() {
+    D1 d;
+    d.D0::id = 2;
+    static_cast<D0&>(d).id = 3;
+    V2 v;
+    v.id = 4;
+    O1 o;
+    P1 p;
+    unsigned h = 7;
+    h = h * 31 + valid<D1>();
+    h = h * 31 + valid<D2>();
+    h = h * 31 + valid<V2>();
+    h = h * 31 + valid<O1>();
+    h = h * 31 + valid<O2>();
+    h = h * 31 + valid<P1>();
+    h = h * 31 + valid<P2>();
+    h = h * 31 + d.g(1) + d.h() * 100 + d(1) + v.g(2);
+    h = h * 31 + o.k(1) + o.l(1) * 10 + o[1] * 100 + o(1) * 1000;
+    h = h * 31 + p.k(1) + p.l(1) * 10;
+    return static_cast<int>(h);
+}

@@ -1,6 +1,6 @@
 // Coroutine statements in functions that cannot be coroutines, with the valid ones beside them.
 namespace std {
-template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };  // error
 template <class P = void> struct coroutine_handle { static coroutine_handle from_address(void*) noexcept; operator coroutine_handle<>() const noexcept; };
 template <> struct coroutine_handle<void> { static coroutine_handle from_address(void*) noexcept; };
 }

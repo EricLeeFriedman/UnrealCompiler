@@ -1680,7 +1680,8 @@ static QualType with_written(Deduction* d, QualType type, u32 depth) {
     switch (t.kind) {
         case TypeKind::LValueRef: case TypeKind::RValueRef: return type_reference(s, inner, t.kind == TypeKind::RValueRef);
         // (To a reference: no type, which the function's own says once it is made.)
-        case TypeKind::Pointer: return refers ? whole : type_pointer(s, inner) | quals;
+        case TypeKind::Pointer:
+            return refers ? whole : type_pointer(s, inner, t.flags & kPointerWidth) | quals;
         case TypeKind::Array: return refers ? whole : type_array(s, inner, t.b, (t.flags & kTypeIncomplete) != 0) | quals;
         case TypeKind::DependentArray: return refers ? whole : type_dependent_array(s, inner, t.b) | quals;
         case TypeKind::MemberPointer: return refers ? whole : type_member_pointer(s, inner, t.b) | quals;
@@ -2290,7 +2291,8 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 const TypeKind kind = written != 0 ? canonical_type(s, written).kind : TypeKind::Param;
                 if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return type_reference(s, canonical(s, written), pt.kind == TypeKind::RValueRef) == ca;
             }
-            return at.kind == pt.kind && pq == aq && deduce_type(d, pt.a, at.a, depth + 1);
+            // ("T*" takes a pointer of 32 bits too, "T* __ptr32" that alone.)
+            return at.kind == pt.kind && pq == aq && (pt.flags & ~at.flags & kPointerWidth) == 0 && deduce_type(d, pt.a, at.a, depth + 1);
         case TypeKind::Array:
             return at.kind == TypeKind::Array && at.b == pt.b && ((at.flags ^ pt.flags) & kTypeIncomplete) == 0 && deduce_type(d, add_quals(s, pt.a, pq), add_quals(s, at.a, aq), depth + 1);
         case TypeKind::DependentArray: {
@@ -9527,10 +9529,12 @@ u32 shown_args(Sema* s, u32 inst, u32* base, u32* cuts, u32 cap) {
         }
         TArg def = {};
         Why why = Why::None;
-        if (!default_arg(s, ti, in.parent, shown - 1, s->targs.data + in.first_arg, shown - 1, &def, &why) || arg_is_dependent(s, def) ||
-            !args_equal(s, &def, 1, &last, 1)) {
-            break;
-        }
+        // (The program need not have what a default says for the class to be named: "int N = trait<T>::value" where N is written.)
+        const bool described = s->describing;
+        s->describing = true;
+        const bool told = default_arg(s, ti, in.parent, shown - 1, s->targs.data + in.first_arg, shown - 1, &def, &why);
+        s->describing = described;
+        if (!told || arg_is_dependent(s, def) || !args_equal(s, &def, 1, &last, 1)) break;
         if (last.kind == ArgKind::Value && count < cap) cuts[count++] = shown;
         --shown;
     }

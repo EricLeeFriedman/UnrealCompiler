@@ -313,6 +313,11 @@ def retarget(source, target):
     if HOST_CLANG_MAJOR < 19:
         text = re.sub(r"@llvm\.va_(start|end|copy)\.p0\b", r"@llvm.va_\1", text)
     text = re.sub(r"= comdat (largest|exactmatch|samesize)$", "= comdat any", text, flags=re.M)
+    # (The Windows runtime's sized "operator delete" calls the one without a size, which may be the program's own.)
+    for op in ("??3", "??_V"):
+        if re.search(r'^define [^\n]*@"%s@YAXPEAX@Z"\(' % re.escape(op), text, re.M):
+            forward = 'define weak void @"%s@YAXPEAX_K@Z"(ptr %%p, i64 %%n) {\n  call void @"%s@YAXPEAX@Z"(ptr %%p)\n  ret void\n}' % (op, op)
+            text = re.sub(r'^declare [^\n]*@"%s@YAXPEAX_K@Z"\(ptr, i64\)[^\n]*$' % re.escape(op), lambda _: forward, text, flags=re.M)
     text = re.sub(r'%"[^"]*"|(?<![\w.$])c"[^"]*"|([@$])"([^"]*)"',
                   lambda m: m.group(0) if m.group(1) is None else m.group(1) + '"' + gen_ir_cases.host_name(m.group(2)) + '"', text)
     # (An operator delete the host has no such name for: a "new" whose constructor may throw calls it as the exception passes, which

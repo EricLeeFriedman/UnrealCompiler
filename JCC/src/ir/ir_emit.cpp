@@ -25369,6 +25369,13 @@ static Val co_made(Emit* e, u32 node, CoCall c, Expr result, const Val* operands
     QualType type = result.type;
     if (result.category == kPrvalue && canonical_type(s, type).kind == TypeKind::Record) {
         const RecordLayout* layout = plain_layout(s, type);
+        // ("co_await [&] {...}" whose awaiter holds the closure: that is laid out first.)
+        if (layout == nullptr && written != 0) {
+            const QualType given = body_expr(&e->typer, written).type;
+            u32 size = 0;
+            u32 align = 0;
+            if (given != 0 && canonical_type(s, given).kind == TypeKind::Closure && closure_size(e, given, &size, &align)) layout = plain_layout(s, type);
+        }
         if (layout == nullptr) {
             fail(e, "a coroutine's object of a class that is not plain");
             return Val{};
@@ -29058,6 +29065,22 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         // "auto [x, y](a)" and "{a}" copy the array "a", [dcl.struct.bind]; "a" is not its first element.
         init = in->first;
         in = &p->nodes.data[init];
+    }
+    if ((in->kind == NodeKind::ParenInit || in->kind == NodeKind::InitList) && in->first != in->last && canonical_type(s, type).kind != TypeKind::Array) {
+        // "T x(a, args...)" where the pack has nothing here: "T x(a)".
+        u32 only = 0;
+        u32 given = 0;
+        for (u32 item = in->first; item != 0; item = p->nodes.data[item].next) {
+            PackUse none = {};
+            if (p->nodes.data[item].kind == NodeKind::Pack && body_pack_use(&e->typer, item, &none) && none.count == 0) continue;
+            only = item;
+            ++given;
+        }
+        const NodeKind kind = p->nodes.data[only].kind;
+        if (given == 1 && kind != NodeKind::Pack && kind != NodeKind::Designator && kind != NodeKind::InitList) {
+            init = only;
+            in = &p->nodes.data[init];
+        }
     }
     if (in->kind == NodeKind::ParenInit || in->kind == NodeKind::InitList) {
         if (canonical_type(s, type).kind == TypeKind::Array) {

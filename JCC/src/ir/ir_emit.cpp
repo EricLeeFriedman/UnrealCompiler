@@ -16631,6 +16631,12 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                 after = true;
             }
         }
+        // (Not-and: "~(was & v)".)
+        if (str_eq(rest, str_lit("fetch_and_nand"))) operation = "nand";
+        if (str_eq(rest, str_lit("nand_and_fetch"))) {
+            operation = "nand";
+            after = true;
+        }
         if (sc.kind == kPointer && operation != nullptr) return fail(e, "an atomic operation on this");
         if (str_eq(rest, str_lit("lock_test_and_set"))) operation = "xchg";
         if (operation != nullptr && argc == 2) {
@@ -16643,7 +16649,13 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             if (after) {
                 Str was = v.text;
                 v.text = temp_name(e);
-                putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(v.text), operation, ty, S(was), S(operand.text));
+                const bool negated = operation[0] == 'n';
+                putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(v.text), negated ? "and" : operation, ty, S(was), S(operand.text));
+                if (negated) {
+                    const Str both = v.text;
+                    v.text = temp_name(e);
+                    putf(e->out, "  %.*s = xor %s %.*s, -1\n", S(v.text), ty, S(both));
+                }
             }
             return v;
         }

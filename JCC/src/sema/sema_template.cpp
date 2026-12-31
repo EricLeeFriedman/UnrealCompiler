@@ -6172,6 +6172,11 @@ bool type_deducible_from(Sema* s, u32 general, QualType general_type, QualType s
     bool non_deduced = false;
     u32 named = argc;  // how many of the function's parameters are compared
     for (u32 i = first; i < argc; ++i) {
+        // (Arguments that both take by "..." tell nothing: "f(const A<T>&, ...)" is ordered with "f(const U&, ...)" by the others.)
+        if (i >= gt.c && gt.c == st.c && (gt.flags & st.flags & kTypeVariadic)) {
+            named = i;
+            break;
+        }
         if (i >= gt.c || i >= st.c || (swap && st.c != 2)) return false;
         QualType pattern = canonical(s, s->type_lists.data[gt.b + i]);
         QualType from = canonical(s, s->type_lists.data[st.b + (swap ? 1 - i : i)]);

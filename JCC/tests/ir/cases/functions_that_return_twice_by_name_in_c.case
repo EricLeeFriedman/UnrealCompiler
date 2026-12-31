@@ -1,0 +1,11 @@
+typedef long long jump_buffer[64];
+int setjmp(jump_buffer);
+int __sigsetjmp(jump_buffer, int);
+int vfork(void);
+jump_buffer buffer;
+int run() {
+    int x = 1;
+    if (!setjmp(buffer)) x = 2;
+    if (x > 100) x += vfork();
+    return x + __sigsetjmp(buffer, 0);
+}

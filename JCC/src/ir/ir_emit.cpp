@@ -40602,7 +40602,17 @@ void declare_function(Module* m, const Used& used) {
     if (flagged && !(ft.flags & kTypeVariadic)) put(m->out, str_lit(", i32"));
     // (A C function with no prototype is declared as one that takes any arguments, as clang does.)
     if (ft.flags & (kTypeVariadic | kTypeNoProto)) put(m->out, first ? str_lit("...") : str_lit(", ..."));
-    put(m->out, str_lit(")\n\n"));
+    put(m->out, str_lit(")"));
+    // (The C library's functions that return twice, known by name as clang knows them: nothing
+    // may be kept in a register across a call of one.)
+    if (d.name != 0 && d.name < kNameSpecial && home_scope(s->p, used.decl).kind != ScopeKind::Class && (s->p->lang_c || (d.reserved & kDeclCLinkage))) {
+        static const char* const twice[] = {"setjmp", "_setjmp", "_setjmpex", "sigsetjmp", "__sigsetjmp", "savectx", "vfork", "getcontext"};
+        const Str text = ident_text(s, d.name);
+        for (const char* one : twice) {
+            if (str_eq(text, str_from_cstr(one))) put(m->out, str_lit(" returns_twice"));
+        }
+    }
+    put(m->out, str_lit("\n\n"));
 }
 
 }  // namespace

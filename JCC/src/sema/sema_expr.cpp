@@ -6782,6 +6782,11 @@ static void note_looked_in(Sema* s, u32 tok, u32 cls) {
 static bool class_has_no_member(Sema* s, QualType type, u32 name) {
     if (type == 0 || is_unresolved(s, type)) return false;
     const Type c = canonical_type(s, type);
+    // ("E::AsNumber(1)" of an enum with its enumerators at hand.)
+    if (c.kind == TypeKind::Enum && c.a != 0 && !decl_is_dependent(s, c.a)) {
+        const Decl& e = s->p->decls.data[c.a];
+        return (e.flags & kDeclDefinition) != 0 && e.own_scope != 0 && s->p->names.find((u64{e.own_scope} << 32) | name) == nullptr;
+    }
     if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0 || decl_is_dependent(s, c.a)) return false;
     u32 found = 0;
     u32 found_inst = 0;
@@ -6805,7 +6810,7 @@ static void report_missing_namespace_member(Typer* t, const Node& n) {
     if (!read_qualifier(s, n.extra, n.tok - 1, t->env, &type, &is_namespace, &why)) return;
     if (!is_namespace && !class_has_no_member(s, type, word.ident)) return;
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
-    if (!is_namespace) note_looked_in(s, n.tok, canonical_type(s, type).a);
+    if (!is_namespace && canonical_type(s, type).kind == TypeKind::Record) note_looked_in(s, n.tok, canonical_type(s, type).a);
 }
 
 static void report_undeclared_name(Typer* t, const Node& n) {

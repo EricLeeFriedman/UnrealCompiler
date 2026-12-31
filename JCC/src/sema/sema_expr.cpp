@@ -43627,6 +43627,10 @@ static void check_c_linkage(Sema* s, u32 decl, HashMap<u32, u32>* linked) {
     const QualType theirs = decl_type(s, before, 0);
     if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) return;
     if (apart && variable_types_conflict(s, mine, theirs, true, 0)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableConflicting);
+    // ("int __unaligned *p; int *p;": what is pointed to is another type.)
+    if (d.kind == DeclKind::Var && canonical_type(s, mine).kind == TypeKind::Pointer && has_specifier(s, decl, Kw::unaligned) != has_specifier(s, before, Kw::unaligned)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableConflicting);
+    }
     // (An array's length, once said, is kept.)
     const Type& m = canonical_type(s, mine);
     if (!(m.kind == TypeKind::Array && (m.flags & kTypeIncomplete))) *last = decl;

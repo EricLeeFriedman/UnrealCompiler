@@ -192,7 +192,11 @@ void go_past(Jumps* j, u32 block, u32 phis, u32 decider) {
             phi->b--;
             for (u32 w = 2 * gone; w < 2 * phi->b; w++) b->extra.data[phi->a + w] = b->extra.data[phi->a + w + 2];
         }
-        each_successor(b->extra.data, end_of(b, from), [&](u32* slot) {
+        // (It seldom goes this way if `block` seldom goes on to `to`.)
+        Inst* before = end_of(b, from);
+        const bool seldom = end.op == OP_CONDBR && (end.flags & (value & 1 ? BR_SELDOM_YES : BR_SELDOM_NO));
+        if (seldom && before->op == OP_CONDBR) before->flags = before->b == block ? BR_SELDOM_YES : BR_SELDOM_NO;
+        each_successor(b->extra.data, before, [&](u32* slot) {
             if (*slot == block) *slot = to;
         });
         forget_notes(o, b, block, to);
@@ -769,20 +773,23 @@ u32 count_tests(const View& v, Operand condition, u32 depth) {
 
 // The end of a block that goes to `yes` when a condition holds and to `no` when not. Either is a block of `in`, or one of
 // `out` that is about to be written, with IS_NEW, or one that ways share, with IS_SHARED.
-void put_tests(Split* s, u32 from, Operand condition, u32 yes, u32 no, u32 loc) {
+// `seldom`: the BR_SELDOM_* of the branch.
+void put_tests(Split* s, u32 from, Operand condition, u32 yes, u32 no, u16 seldom, u32 loc) {
     Body* out = s->out;
     const Inst inst = s->in.insts[op_payload(condition) - 1];
     if (inst.op == OP_AND || inst.op == OP_OR) {
         // (Each test takes a block.)
         const u32 next = IS_NEW | (out->blocks.count - 1 + count_tests(s->in, inst.a, MOST_TESTS));
-        put_tests(s, from, inst.a, inst.op == OP_OR ? yes : next, inst.op == OP_OR ? next : no, loc);
+        // (Where all of them seldom are, one may often be.)
+        put_tests(s, from, inst.a, inst.op == OP_OR ? yes : next, inst.op == OP_OR ? next : no, seldom & (inst.op == OP_OR ? BR_SELDOM_YES : BR_SELDOM_NO), loc);
         body_open(out);
-        put_tests(s, from, inst.b, yes, no, loc);
+        put_tests(s, from, inst.b, yes, no, seldom, loc);
         return;
     }
     const u32 test = body_copy(s->o, out, s->in, op_payload(condition) - 1, loc);
     if (out->from.arena) out->from.data[test] = 0;  // (not where it was)
-    const Inst branch = make_inst(OP_CONDBR, static_cast<TypeId>(no), op_value(test + 1), yes);
+    Inst branch = make_inst(OP_CONDBR, static_cast<TypeId>(no), op_value(test + 1), yes);
+    branch.flags = seldom;
     // (The first of them is where the block's end was.)
     const Block& end = s->in.blocks[from];
     s->conditions.push(s->ended ? body_put(out, branch, loc) : body_put_for(out, branch, loc, end.first_inst + end.inst_count - 1));
@@ -913,9 +920,11 @@ bool opt_split(Opt* o, const View& in, Body* out) {
         last[b] = OPT_NONE;
         if (todo[b] & TESTS) {
             s->ended = false;
-            put_tests(s, b, branch.a, yes, no, loc);
+            put_tests(s, b, branch.a, yes, no, branch.flags, loc);
         } else {
-            body_put_for(out, make_inst(OP_CONDBR, static_cast<TypeId>(no), branch.a, yes), loc, end);
+            Inst now = make_inst(OP_CONDBR, static_cast<TypeId>(no), branch.a, yes);
+            now.flags = branch.flags;
+            body_put_for(out, now, loc, end);
             if (!(yes & (IS_NEW | IS_SHARED))) s->edges.push(Split::Edge{b, yes, out->blocks.count - 1});
             if (!(no & (IS_NEW | IS_SHARED))) s->edges.push(Split::Edge{b, no, out->blocks.count - 1});
             body_close(out);

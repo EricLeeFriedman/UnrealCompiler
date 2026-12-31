@@ -2787,6 +2787,7 @@ void write_condbr(Rebuild* r, Operand condition, u32 yes, u32 no, u16 flags) {
             u32 t = yes;
             yes = no;
             no = t;
+            flags = br_turned(flags);
         }
         i64 when = 0;
         bool known = int_value(r->m, condition, T_I1, &when);

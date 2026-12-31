@@ -665,7 +665,8 @@ void order_blocks(FnCg* c) {
     LoopHeads loops = {};
     // Whether `to` is better not written right after `block`.
     auto leaves = [&](u32 block, u32 to) {
-        if (terminator(c, to).op == OP_UNREACHABLE) return true;
+        const Inst& end = terminator(c, block);
+        if (terminator(c, to).op == OP_UNREACHABLE || goes_seldom(end, to)) return true;
         if (!loops.head || loops.head[block] == NO_BLOCK) return false;
         u32 around = loops.head[to];
         while (around != NO_BLOCK && around != loops.head[block]) around = loops.outer[around];
@@ -859,12 +860,13 @@ void guess_runs(FnCg* c) {
     constexpr u32 WHOLE = 1024;
     runs[0] = WHOLE;
     const u8* failed = find_failed_checks(c);
+    for (u32 k = 1; k < c->order_count; k++) c->block_flags[c->order[k]] |= BF_COLD;  // (until something else leads there)
     for (u32 k = 0; k < c->order_count; k++) {
         const Inst& t = terminator(c, c->order[k]);
         const u32 depth = c->loop_depth[k], share = min_of(runs[k], WHOLE);
         auto is_rare = [&](u32 to) {
             const CallWords* call = t.op == OP_INVOKE ? reinterpret_cast<const CallWords*>(c->extra + t.a) : nullptr;
-            return terminator(c, to).op == OP_UNREACHABLE || (failed && failed[to]) || (call && to == call->unwind);
+            return terminator(c, to).op == OP_UNREACHABLE || goes_seldom(t, to) || (failed && failed[to]) || (call && to == call->unwind);
         };
         auto starts_loop = [&](u32 to) {
             const Inst& next = terminator(c, to);
@@ -874,6 +876,7 @@ void guess_runs(FnCg* c) {
         visit_successors(c, t, [&](u32 to) { ways += !is_rare(to) && c->loop_depth[c->position[to]] >= depth; });
         visit_successors(c, t, [&](u32 to) {
             const u32 at = c->position[to];
+            if (!is_rare(to) && !(c->block_flags[c->order[k]] & BF_COLD)) c->block_flags[to] &= static_cast<u8>(~BF_COLD);
             if (at > k && !is_rare(to)) runs[at] += c->loop_depth[at] < depth ? WHOLE : starts_loop(to) ? share : share / ways;
         });
         runs[k] = max_of((depth ? max_of(share, WHOLE / 8) : share) * ONE_RUN / WHOLE, 1u) << (3 * min_of(depth, 5u));

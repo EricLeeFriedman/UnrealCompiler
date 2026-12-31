@@ -1996,7 +1996,7 @@ void write_function(FnCg* c, const Array<Table>& tables, const Array<Case>& case
     if (c->keeps_places && c->aligned) pad_nops(&prologue, (0u - asm_at(&prologue)) & (LOOP_ALIGN - 1));
     u32 shift = asm_at(&prologue);
     if (!c->keeps_places) {
-        turn_loops(c);
+        place_code(c);
         if (!keeps_variables(c)) {
             follow_jumps(c);
             find_dead_jumps(c, tables, cases);

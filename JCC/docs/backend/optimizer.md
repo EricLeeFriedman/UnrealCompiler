@@ -101,6 +101,11 @@ For each function:
    `optnone` and naked functions, variadic ones that ask for their arguments, those that call `setjmp`, those with another personality,
    and recursion. Before that, an argument of a function that only this module can call (`static`, a lambda), and that every call of it passes the same constant
    for, is that constant in the function (`note_given`, `use_given` in `opt.cpp`): what a flag that is always `false` guards is not generated.
+   Where the program seldom comes, only a callee that is no larger than the call is copied in. That is a block that ends the program, and one that
+   every way to is seldom taken. A branch says so by its weights (`!prof`, one way at least 64 times as often as the other; `BR_SELDOM_YES` and
+   `BR_SELDOM_NO`). Our frontend writes them for `__builtin_expect` in a condition (Unreal's `LIKELY` and `UNLIKELY`, so `check` and `ensure`), for
+   `[[likely]]` and `[[unlikely]]`, and for the guard of a static local, whose setup runs once. Weights in a node of their own (`!prof !5`, as clang
+   writes them) are not read.
 2. **Rebuild.** One forward pass over the blocks in reverse postorder writes the function anew. While
    it goes it does, on each instruction as it is written:
    - *stack slots to values*: a slot, or a part of one (a member of a struct), that is only read and

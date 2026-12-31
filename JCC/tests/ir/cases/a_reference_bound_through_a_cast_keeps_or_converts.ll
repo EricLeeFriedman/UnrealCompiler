@@ -111,7 +111,7 @@ L0:
   %t5 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t6 = load i32, ptr %t5, align 4
   %t7 = icmp sgt i32 %t4, %t6
-  br i1 %t7, label %L1, label %L3
+  br i1 %t7, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
   call void @_Init_thread_header(ptr @"static.54.0.guard")
   %t8 = load atomic i32, ptr @"static.54.0.guard" unordered, align 4
@@ -129,7 +129,7 @@ L3:
   %t13 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t14 = load i32, ptr %t13, align 4
   %t15 = icmp sgt i32 %t12, %t14
-  br i1 %t15, label %L4, label %L6
+  br i1 %t15, label %L4, label %L6, !prof !{!"branch_weights", i32 1, i32 2000}
 L4:
   call void @_Init_thread_header(ptr @"static.55.1.guard")
   %t16 = load atomic i32, ptr @"static.55.1.guard" unordered, align 4

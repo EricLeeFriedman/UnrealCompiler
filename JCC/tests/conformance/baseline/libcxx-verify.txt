@@ -118,6 +118,7 @@ libcxx/utilities/memory/pointer.conversion/to_address_on_function.verify.cpp
 libcxx/utilities/memory/ptr.align/assume_aligned.power2.verify.cpp
 libcxx/utilities/memory/util.smartptr/util.smartptr.shared/function_type_default_deleter.verify.cpp
 libcxx/utilities/no_specializations.verify.cpp
+libcxx/utilities/utility/forward/lifetimebound.verify.cpp
 libcxx/utilities/utility/pairs/pairs.pair/pair.tuple_element.verify.cpp
 libcxx/utilities/variant/variant.variant/variant.helper/variant_alternative.verify.cpp
 std/algorithms/alg.modifying.operations/alg.random.sample/sample.verify.cpp

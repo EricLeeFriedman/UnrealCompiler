@@ -1845,7 +1845,8 @@ bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth) {
     }
     if (reference) {
         const u32 moved = std_move_argument(w, node);
-        if (moved != 0) return temporary_object(w, moved, depth + 1);
+        // (A value of a type that is no class too, "std::move(int{})": the parameter is bound to a temporary made of it.)
+        if (moved != 0) return body_expr(w->t, moved).category == kPrvalue || temporary_object(w, moved, depth + 1);
     }
     // ("o << 1" and "a * b": what stands beside an operator that is a function goes into its parameters.)
     if ((n.kind == NodeKind::Binary || n.kind == NodeKind::Assign) && (reference || e.category != kPrvalue || type.kind == TypeKind::Pointer) && operator_argument_dangles(w, node, depth)) return true;

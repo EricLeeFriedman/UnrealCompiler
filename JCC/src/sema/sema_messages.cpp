@@ -594,6 +594,8 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::DefaultedDeleted: return str_lit("defaulted-function-deleted");
         case DiagCode::BuiltinArgument: return str_lit("builtin-argument");
         case DiagCode::ArrayTooLarge: return str_lit("array-too-large");
+        case DiagCode::CStorageAtFileScope: return str_lit("storage-at-file-scope");
+        case DiagCode::CAtomicType: return str_lit("atomic-type");
         case DiagCode::DesignatorOutOfOrder: return str_lit("reorder-init-list");
         case DiagCode::AddressAlwaysTrue: return str_lit("pointer-bool-conversion");
         case DiagCode::ReferenceAlwaysTrue: case DiagCode::ThisAlwaysTrue: return str_lit("undefined-bool-conversion");

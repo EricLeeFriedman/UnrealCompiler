@@ -928,6 +928,8 @@ enum class DiagCode : u16 {
     DefaultedDeleted,
     BuiltinArgument,
     ArrayTooLarge,
+    CStorageAtFileScope,
+    CAtomicType,
     Count,
 };
 struct SemaDiag {

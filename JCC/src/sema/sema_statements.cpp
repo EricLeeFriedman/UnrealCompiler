@@ -74,7 +74,7 @@ void case_label(StatementWalk* w, SwitchLabels* labels, u32 node) {
         // (A parameter is no constant even when it is const.)
         if (type == 0 || is_unresolved(s, type) || (d.kind == DeclKind::Var && (canonical(s, type) & kQualConst))) return;
         const TypeKind kind = canonical_type(s, type).kind;
-        if (kind == TypeKind::Builtin || kind == TypeKind::Enum) sema_report(s, value.tok, DiagSeverity::Error, DiagCode::CaseNotConstant);
+        if (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Complex) sema_report(s, value.tok, DiagSeverity::Error, DiagCode::CaseNotConstant);
         return;
     }
     if (v.object != 0) {

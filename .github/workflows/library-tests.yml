@@ -79,7 +79,7 @@ jobs:
             printf("5 %s\n", fmt::format(loc, "{:L}", fmt::month(6)).c_str());
           }
           '@ | Set-Content probe.cpp
-          $f = "/nologo","/EHsc","/MD","/utf-8","/std:c++20","/Od","/Ilibrary-cache\fmt\include","/c"
+          $f = "/nologo","/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH","/EHsc","/MD","/utf-8","/std:c++20","/Od","/Ilibrary-cache\fmt\include","/c"
           $env:JCC_REAL_COMPILER = "$PWD\llvm\bin\clang-cl.exe"; $env:JCC_CLANG = "$PWD\llvm\bin\clang.exe"; $env:JCC_BACKEND = "llvm"; $env:JCC_CACHE_DIR = "$PWD\probe-cache"
           foreach ($s in "probe.cpp","library-cache\fmt\src\format.cc") {
             $n = [IO.Path]::GetFileNameWithoutExtension($s)

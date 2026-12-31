@@ -46252,8 +46252,8 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     check_names_declared(s);  // (last: what a check above says about a name says more)
     // (Only now is it known what was called.)
     for (u32 decl : checked.decls) check_member_specialized_after(s, decl);
-    drop_uses_of_undeclared_members(s);
     drop_errors_of_unowned(s);
+    drop_uses_of_undeclared_members(s);  // (after: that one looks for the undeclared names)
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 

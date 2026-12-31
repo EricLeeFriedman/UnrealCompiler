@@ -582,6 +582,7 @@ struct BugWalk {
     bool keeping;     // looking at what a constructor's initializer keeps
     u32 read_back;    // the operand of the last "*", whose "&" takes no address that stays one
     u32 tries;        // the "try" statements around, their handlers too
+    u32 listed;       // the braced lists around: clang says nothing of an integer beside a floating number in one
     u32 changed[8];   // the parameters already said to be changed, the first of them
 };
 UC_ASSERT_PLAIN_DATA(BugWalk);
@@ -3108,10 +3109,48 @@ static void check_integer_value(BugWalk* w, u32 node, QualType to) {
     sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, halved ? DiagCode::Shorten64 : DiagCode::IntegerPrecision);
 }
 
+// "float f = i;" and "i * 0.5f": the integer at `node` can need more bits than the mantissa of `to` holds. A constant is
+// -Wimplicit-const-int-float-conversion's.
+static void check_int_to_float(BugWalk* w, u32 node, QualType to) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings.words[2] & kThirdIntToFloat) || to == 0 || is_unresolved(s, to)) return;
+    Type wanted = canonical_type(s, to);
+    if (wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef) wanted = canonical_type(s, wanted.a);
+    const u32 rank = floating_rank(wanted);
+    const Type from = value_type(w, node);
+    if (rank == 0 || (from.kind != TypeKind::Enum && !(from.kind == TypeKind::Builtin && builtin_is_integer(from.builtin) && builtin_size(from.builtin) >= 4))) return;
+    const u32 held = rank == 1 ? 24u : 53u;
+    Value found = {};
+    Why why = Why::None;
+    if (!never_constant(w, node, 0) && eval_node(s, node, w->t->env, &found, &why)) return;
+    bool positive = false;
+    if (integer_width(w, node, 0, &positive) <= held) return;
+    sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::IntToFloat);
+}
+
+// "i * f" and "ll < d": the integer side is made a number of the other side's type.
+static void check_int_beside_float(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings.words[2] & kThirdIntToFloat) || p->lang_c || w->listed != 0 || n.first == 0 || n.last == 0 || !own_code(p, n.tok)) return;
+    const Tok op = p->toks.data[n.tok].kind;
+    if (op != Tok::Plus && op != Tok::Minus && op != Tok::Star && op != Tok::Slash && op != Tok::EqualEqual && op != Tok::ExclaimEqual && op != Tok::Less && op != Tok::Greater &&
+        op != Tok::LessEqual && op != Tok::GreaterEqual) return;
+    const u32 left = unparenthesized(p, n.first);
+    const u32 right = unparenthesized(p, n.last);
+    if (left == 0 || right == 0) return;
+    const Expr a = body_expr(w->t, left);
+    const Expr b = body_expr(w->t, right);
+    if (floating_type(s, a.type)) check_int_to_float(w, right, a.type);
+    else if (floating_type(s, b.type)) check_int_to_float(w, left, b.type);
+}
+
 // A value put in the type `to`, of the numbers that lose something on the way.
 static void check_number_value(BugWalk* w, u32 node, QualType to) {
     check_float_value(w, node, to);
     check_integer_value(w, node, to);
+    check_int_to_float(w, node, to);
 }
 
 // "F f = d;" and "g(d)" where "g" takes an "F": the value goes into the parameter of the constructor that makes the object.
@@ -3287,6 +3326,7 @@ static void check_constant_assigned(BugWalk* w, const Node& n) {
             }
         }
         check_constant_to_float(w, unparenthesized(p, n.last), body_expr(w->t, n.first).type);
+        check_int_to_float(w, unparenthesized(p, n.last), body_expr(w->t, n.first).type);
     }
 }
 
@@ -4682,7 +4722,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Body: check_empty_loops(w, n); break;
         case NodeKind::Binary:
             check_operator_arguments(w, node);
-            check_bitwise_of_truths(w, n); check_constant_beside_float(w, node); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
+            check_bitwise_of_truths(w, n); check_constant_beside_float(w, node); check_int_beside_float(w, n); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n);
             check_binary_types(w, node);
             check_null_dereference(w, n.first); check_null_dereference(w, n.last);
@@ -4718,7 +4758,9 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         w->tries += tried;
         const bool before = w->unreached;
         if (chosen >= 0 && never_taken(w, n, child, chosen, condition)) w->unreached = true;
+        w->listed += n.kind == NodeKind::InitList;
         bug_walk(w, child, guarded || left || (branches && child != n.first), depth + 1);
+        w->listed -= n.kind == NodeKind::InitList;
         w->unreached = before;
         w->tries -= tried;
         if (!w->unreached && minds_reach(s)) w->unreached = may_end_at(w, n, child, branches, chosen, condition);
@@ -5162,6 +5204,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
             break;
         case NodeKind::Binary:
             check_constant_beside_float(w, node);
+            check_int_beside_float(w, n);
             if (static_cast<Tok>(n.op) != Tok::Plus) check_arithmetic(w, n);
             else if ((w->s->options.warnings.words[1] & kMoreIntegerOverflow) && written_here(p, n.tok)) check_constant_overflow(w, n, Tok::Plus);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;
@@ -5187,7 +5230,9 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
             if (constexpr_if) continue;  // (not made in the instance at all)
             w->unreached = true;
         }
+        w->listed += n.kind == NodeKind::InitList;
         instance_walk(w, child, depth + 1);
+        w->listed -= n.kind == NodeKind::InitList;
         w->unreached = before;
         if (!w->unreached && minds_reach(w->s)) w->unreached = may_end_at(w, n, child, branches, chosen, condition);
     }

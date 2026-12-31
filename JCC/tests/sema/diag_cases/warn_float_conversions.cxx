@@ -49,7 +49,7 @@ struct S {
 float narrowed(double d) { return d; }  // error
 double widened(float f) { return f; }
 void captured(double d, float f) {
-    auto into = [&f](int k, float h) { f = h + k; };
+    auto into = [&f](int k, float h) { f = h + k; };  // error
     into(1, d);  // error
     auto same = [f](double h) { return h + f; };
     same(d);

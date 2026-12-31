@@ -9088,9 +9088,8 @@ int const_default_inits(Sema* s, QualType type, u32 depth) {
     }
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
-        // (Of an unnamed struct or union its members are asked; one in a union gives that a value where one of them has an initializer.)
+        // (Of an unnamed struct or union its members are asked; one in a union gives that no value, whatever its members' initializers.)
         if (s->p->decls.data[field].kind == DeclKind::Class) {
-            if (is_union && gives_initializer(s->p, field)) return 1;
             const int one = is_union ? 1 : const_default_inits(s, type_record(s, tag_key(s, field), layout->inst), depth + 1);
             if (one == 0) return 0;
             if (one < 0) all = -1;

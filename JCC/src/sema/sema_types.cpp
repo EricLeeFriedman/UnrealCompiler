@@ -1533,6 +1533,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::TemplateTemplateWithoutParams: return "a template template parameter needs parameters of its own";
         case DiagCode::SpecializationInFriend: return "a friend declaration cannot be or define a specialization";
         case DiagCode::QualifiedUnnamedBitField: return "an unnamed bit-field cannot be const or volatile";
+        case DiagCode::FriendTemplateDefault: return "a friend template that is not defined here takes no default argument";
         case DiagCode::ReferenceToReference: return "a reference to a reference is declared";
         case DiagCode::AutoInOwnInitializer: return "a variable declared \"auto\" is used in its own initializer";
         case DiagCode::JumpIntoHandler: return "a jump into a try block or a handler";

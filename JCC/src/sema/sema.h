@@ -897,6 +897,7 @@ enum class DiagCode : u16 {
     TemplateTemplateWithoutParams,
     SpecializationInFriend,
     QualifiedUnnamedBitField,
+    FriendTemplateDefault,
     ReferenceToReference,
     AutoInOwnInitializer,
     JumpIntoHandler,

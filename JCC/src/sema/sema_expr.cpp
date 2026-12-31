@@ -20147,6 +20147,7 @@ static bool written_noexcept(Sema* s, u32 tok) {
 // What two declarations of one name in one scope may not both be: a variable and a function, a namespace and anything else,
 // a union and a class, an enum that is scoped and one that is not. And a static member or a type alias named as its class.
 static bool is_other_kind(const Decl& a, const Decl& b) {
+    if (a.kind == DeclKind::Namespace && b.kind == DeclKind::NamespaceAlias) return true;
     const auto names_a_thing = [](DeclKind k) { return k == DeclKind::Var || k == DeclKind::Function || k == DeclKind::Typedef || k == DeclKind::Class || k == DeclKind::Enum; };
     if (a.kind == DeclKind::Namespace || a.kind == DeclKind::NamespaceAlias) return names_a_thing(b.kind);
     if (a.kind == DeclKind::Var) return b.kind == DeclKind::Function || b.kind == DeclKind::Typedef;
@@ -20155,6 +20156,17 @@ static bool is_other_kind(const Decl& a, const Decl& b) {
     if (a.kind == DeclKind::Class && b.kind == DeclKind::Class) return ((a.flags ^ b.flags) & kDeclUnion) != 0;
     if (a.kind == DeclKind::Enum && b.kind == DeclKind::Enum) return ((a.flags ^ b.flags) & kDeclScoped) != 0;
     return false;
+}
+
+// Whether two namespace aliases of one name stand for namespaces of different names, "namespace B = A; namespace B = N;".
+static bool aliases_differ(const Parser* p, const Decl& a, const Decl& b) {
+    if (a.kind != DeclKind::NamespaceAlias || b.kind != DeclKind::NamespaceAlias) return false;
+    u32 named[2] = {a.target, b.target};
+    for (u32& one : named) {
+        for (u32 steps = 0; one != 0 && steps < 16 && p->decls.data[one].kind == DeclKind::NamespaceAlias; ++steps) one = p->decls.data[one].target;
+        if (one == 0 || p->decls.data[one].kind != DeclKind::Namespace) return false;
+    }
+    return p->decls.data[named[0]].name != p->decls.data[named[1]].name;
 }
 
 // Whether the variable `decl` is certainly an object, not a function declared by a type that is one.
@@ -20193,10 +20205,21 @@ static void check_other_kind(Sema* s, u32 decl) {
     const Decl& d = p->decls.data[decl];
     if (shares_a_variables_name(s, decl)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeclaredAsAnotherKind);
     constexpr u32 kApart = kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal | kDeclTypedefName;
-    if (d.name == 0 || d.name >= kNameSpecial || (d.flags & (kApart & ~kDeclTemplated)) || d.scope == 0) return;
+    const bool in_block = d.scope != 0 && (p->scopes.data[d.scope].kind == ScopeKind::Block || p->scopes.data[d.scope].kind == ScopeKind::Function);
+    if (d.name == 0 || d.name >= kNameSpecial || (d.flags & (kApart & ~kDeclTemplated & (in_block ? ~kDeclLocal : ~0u))) || d.scope == 0) return;
     // (C's tags are names apart from all others: there only a variable and a function meet.)
     if (p->lang_c && d.kind != DeclKind::Var && d.kind != DeclKind::Function) return;
     const Scope& home = p->scopes.data[d.scope];
+    // ("void f() { int x; typedef int x; }": in a block a variable and a type alias are told apart too.)
+    if ((home.kind == ScopeKind::Block || home.kind == ScopeKind::Function) && !p->lang_c && (d.kind == DeclKind::Var || d.kind == DeclKind::Typedef)) {
+        for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 64; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (o.scope != d.scope || (o.flags & (kDeclFriend | kDeclHidden | kDeclPack | kDeclTypedefName)) || o.kind != (d.kind == DeclKind::Var ? DeclKind::Typedef : DeclKind::Var)) continue;
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeclaredAsAnotherKind);
+            return;
+        }
+        return;
+    }
     // (A class template's member has not its name either.)
     if (home.kind == ScopeKind::Class) {
         const u32 owner = home.owner;
@@ -20208,7 +20231,8 @@ static void check_other_kind(Sema* s, u32 decl) {
     for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
         const Decl& o = p->decls.data[before];
         if (p->lang_c && o.kind != DeclKind::Var && o.kind != DeclKind::Function) continue;
-        if (o.scope != d.scope || (o.flags & kApart) || declarator_is_qualified(s, o) || (!is_other_kind(d, o) && !is_other_kind(o, d))) continue;
+        if (o.scope != d.scope || (o.flags & kApart) || declarator_is_qualified(s, o)) continue;
+        if (!is_other_kind(d, o) && !is_other_kind(o, d) && !aliases_differ(p, d, o)) continue;
         // ("decltype(f) f;" declares the function again.)
         if (d.kind == DeclKind::Var && !is_object(s, decl)) return;
         if (o.kind == DeclKind::Var && !is_object(s, before)) continue;

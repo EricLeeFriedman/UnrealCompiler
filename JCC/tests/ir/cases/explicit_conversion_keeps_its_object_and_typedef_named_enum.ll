@@ -16,7 +16,13 @@ L0:
   %t7 = call i32 @"??$length@W4Named@@@@YAHXZ"()
   %t8 = mul nsw i32 %t7, 1000
   %t9 = add nsw i32 %t6, %t8
-  ret i32 %t9
+  %t10 = zext i1 false to i32
+  %t11 = mul nsw i32 %t10, 7
+  %t12 = add nsw i32 %t9, %t11
+  %t13 = zext i1 true to i32
+  %t14 = mul nsw i32 %t13, 13
+  %t15 = add nsw i32 %t12, %t14
+  ret i32 %t15
 }
 
 define linkonce_odr dso_local i32 @"??BKey@@QEHAA?AW4Z@@XZ"(ptr %this) comdat {
@@ -32,12 +38,12 @@ $"??BKey@@QEHAA?AW4Z@@XZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$length@W4Named@@@@YAHXZ"() comdat {
 L0:
-  %v24 = alloca i32, align 4
-  %v25 = alloca i32, align 4
-  store i32 0, ptr %v24, align 4
+  %v28 = alloca i32, align 4
+  %v29 = alloca i32, align 4
+  store i32 0, ptr %v28, align 4
   br label %L1
 L1:
-  %t0 = load i32, ptr %v24, align 4
+  %t0 = load i32, ptr %v28, align 4
   %t1 = sext i32 %t0 to i64
   %t2 = getelementptr inbounds i8, ptr @.str.0, i64 %t1
   %t3 = load i8, ptr %t2, align 1
@@ -45,15 +51,15 @@ L1:
   %t5 = icmp ne i32 %t4, 0
   br i1 %t5, label %L2, label %L3
 L2:
-  %t6 = load i32, ptr %v24, align 4
+  %t6 = load i32, ptr %v28, align 4
   %t7 = add nsw i32 %t6, 1
-  store i32 %t7, ptr %v24, align 4
+  store i32 %t7, ptr %v28, align 4
   br label %L1
 L3:
-  store i32 0, ptr %v25, align 4
+  store i32 0, ptr %v29, align 4
   br label %L4
 L4:
-  %t8 = load i32, ptr %v25, align 4
+  %t8 = load i32, ptr %v29, align 4
   %t9 = sext i32 %t8 to i64
   %t10 = getelementptr inbounds i8, ptr @.str.0, i64 %t9
   %t11 = load i8, ptr %t10, align 1
@@ -62,13 +68,13 @@ L4:
   %t14 = icmp ne i32 %t12, %t13
   br i1 %t14, label %L5, label %L6
 L5:
-  %t15 = load i32, ptr %v25, align 4
+  %t15 = load i32, ptr %v29, align 4
   %t16 = add nsw i32 %t15, 1
-  store i32 %t16, ptr %v25, align 4
+  store i32 %t16, ptr %v29, align 4
   br label %L4
 L6:
-  %t17 = load i32, ptr %v24, align 4
-  %t18 = load i32, ptr %v25, align 4
+  %t17 = load i32, ptr %v28, align 4
+  %t18 = load i32, ptr %v29, align 4
   %t19 = sub nsw i32 %t17, %t18
   ret i32 %t19
 }

@@ -676,6 +676,7 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::ShiftParentheses: return str_lit("shift-op-parentheses");
         case DiagCode::ShiftBesideComparison: return str_lit("overloaded-shift-op-parentheses");
         case DiagCode::LogicalAndInOr: return str_lit("logical-op-parentheses");
+        case DiagCode::ConditionalPrecedence: return str_lit("parentheses");
         case DiagCode::EqualityParentheses: return str_lit("parentheses-equality");
         case DiagCode::SizeofPointerDiv: return str_lit("sizeof-pointer-div");
         case DiagCode::SizeofArrayDiv: return str_lit("sizeof-array-div");

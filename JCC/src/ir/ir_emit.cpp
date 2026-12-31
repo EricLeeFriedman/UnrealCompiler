@@ -24763,7 +24763,23 @@ Val cast_expr(Emit* e, u32 node) {
                 // one of the type ("static_cast<T*&>(ObjectPtr)", by "explicit operator T*&()"):
                 // what it returns; or of one that returns a value: a temporary of the type.
                 if (canonical_type(s, from).kind != TypeKind::Record) return fail(e, "a static_cast to a reference to another type");
-                Val made = referent_for(e, object, type_reference(s, typed.type, typed.category == kXvalue), true);
+                Val made = {};
+                u32 converter_inst = 0;
+                // ("static_cast<F&>(box)" with F a lambda's closure, by "operator F&()": what it returns.)
+                const u32 converter = canonical_type(s, to).kind == TypeKind::Closure
+                                          ? class_converter(s, object_bound(s, object, bound_to(s, typed.type, typed.category == kXvalue)), canonical(s, typed.type), &converter_inst, true,
+                                                            bound_to(s, typed.type, typed.category == kXvalue))
+                                          : 0;
+                const QualType target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+                if (target != 0 && is_reference(s, target)) {
+                    made = call_given(e, 0, converter, converter_inst, target, &object, 1, Str{});
+                    if (e->why != nullptr) return Val{};
+                    made.type = canonical(s, canonical_type(s, target).a);
+                    made.text = reference_to(e, made, to);
+                    made.is_lvalue = true;
+                } else {
+                    made = referent_for(e, object, type_reference(s, typed.type, typed.category == kXvalue), true);
+                }
                 if (e->why != nullptr) return Val{};
                 if (!made.is_lvalue) {
                     if (typed.category != kXvalue && !(qt_quals(canonical(s, typed.type)) & kQualConst)) return fail(e, "a static_cast to a reference to another type");

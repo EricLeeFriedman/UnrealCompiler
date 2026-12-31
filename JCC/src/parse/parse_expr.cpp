@@ -1141,7 +1141,7 @@ static u32 literal_digit(char c) {
 
 // What is wrong inside the quotes of a character or string literal of `bits` to the unit, or nullptr. `*units` counts what it holds,
 // and `*wide` is set if one of them takes more than a unit of a narrow literal.
-static const char* quoted_error(const char* text, u64 length, u32 bits, u64* units, bool* wide, bool* astral) {
+static const char* quoted_error(const char* text, u64 length, u32 bits, u64* units, bool* wide, bool* astral, bool cpp) {
     const u64 limit = bits >= 32 ? 0xffffffffull : (1ull << bits) - 1;
     u64 n = 0;
     u64 i = 0;
@@ -1185,6 +1185,8 @@ static const char* quoted_error(const char* text, u64 length, u32 bits, u64* uni
         if (universal) {
             if (!braced && read != digits) return "a universal character name is cut short";
             if (value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return "a universal character name names no character";
+            // (C writes these as themselves, but for "$", "@" and "`".)
+            if (!cpp && value < 0xa0 && value != 0x24 && value != 0x40 && value != 0x60) return "a universal character name cannot name this character";
             if (value > 0x7f) *wide = true;
             if (value > 0xffff) *astral = true;
         } else {
@@ -1213,7 +1215,7 @@ static const char* literal_error(Str text, Tok kind, bool cpp) {
     u64 units = 0;
     bool wide = false;
     bool astral = false;  // a character past the first 65536, which takes two units of 16 bits
-    const char* wrong = quoted_error(text.data + first + 1, end - first - 2, bits, &units, &wide, &astral);
+    const char* wrong = quoted_error(text.data + first + 1, end - first - 2, bits, &units, &wide, &astral, cpp);
     if (wrong != nullptr || !character) return wrong;
     if (cpp && units > 1 && (kind != Tok::CharConstant)) return "a character literal with a prefix holds one character";
     if (wide && units == 1 && bits == 8 && cpp) return "the character does not fit in a narrow character literal";

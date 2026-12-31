@@ -6354,17 +6354,31 @@ static bool may_have_unnamed_member(Sema* s, u32 cls) {
     u32 tok = p->decls.data[def].tok;
     while (tok < p->tok_ref.count && !tok_is(s, tok, Tok::LBrace) && !tok_is(s, tok, Tok::Semi)) ++tok;
     if (!tok_is(s, tok, Tok::LBrace)) return true;
+    // (Lookup goes into "union { ... };" and "struct { ... };" without a tag. What it does not go into: "T;", "struct T;" and,
+    // for Microsoft, a tagged one written whole. Members within the unnamed ones are looked at too.)
     u32 first = ++tok;
-    for (u32 depth = 0; tok < p->tok_ref.count; ++tok) {
-        if (tok_is(s, tok, Tok::LBrace) || tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::LSquare)) ++depth;
-        if (tok_is(s, tok, Tok::RBrace) || tok_is(s, tok, Tok::RParen) || tok_is(s, tok, Tok::RSquare)) {
+    bool tagged[32] = {};
+    for (u32 depth = 0, round = 0; tok < p->tok_ref.count; ++tok) {
+        if (tok_is(s, tok, Tok::LBrace)) {
+            if (depth >= 32) return true;
+            const Kw before = kw_at(s, tok - 1);
+            tagged[depth++] = before != Kw::struct_ && before != Kw::union_;
+            first = tok + 1;
+            continue;
+        }
+        if (tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::LSquare)) ++round;
+        if (tok_is(s, tok, Tok::RParen) || tok_is(s, tok, Tok::RSquare)) --round;
+        if (tok_is(s, tok, Tok::RBrace)) {
             if (depth == 0) return false;
             --depth;
+            if (tok_is(s, tok + 1, Tok::Semi) && tagged[depth]) return true;
+            first = tok + 1;
+            continue;
         }
-        if (depth != 0 || !tok_is(s, tok, Tok::Semi)) continue;
+        if (round != 0 || !tok_is(s, tok, Tok::Semi)) continue;
         const u32 length = tok - first;
         const Kw kw = kw_at(s, first);
-        if (length == 1 || tok_is(s, tok - 1, Tok::RBrace) || (length == 2 && (kw == Kw::struct_ || kw == Kw::union_))) return true;
+        if ((length == 1 && !tok_is(s, first - 1, Tok::RBrace)) || (length == 2 && (kw == Kw::struct_ || kw == Kw::union_))) return true;
         first = tok + 1;
     }
     return true;
@@ -40180,6 +40194,11 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
                 // ("int c[__builtin_offsetof(struct s, x) ? 1 : -1];": the bound's names are looked up too.)
                 const u32* bound = p->decls.data[d].kind == DeclKind::Var && tok_is(s, p->decls.data[d].tok + 1, Tok::LSquare) ? p->bounds.find(p->decls.data[d].tok + 1) : nullptr;
                 if (bound != nullptr) check_c_expression(s, t, *bound, depth + 1);
+                // ("int r[f()];" of a function that gives nothing is no length.)
+                const QualType length = bound != nullptr ? type_expr(t, *bound, 0).type : 0;
+                if (length != 0 && !is_unresolved(s, length) && canonical_type(s, length).kind == TypeKind::Builtin && canonical_type(s, length).builtin == Builtin::Void) {
+                    sema_report(s, p->decls.data[d].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+                }
             }
             return;
         case NodeKind::Call: {

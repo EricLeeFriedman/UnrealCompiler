@@ -6,6 +6,7 @@ import random, sys
 
 PRE = r'''
 extern "C" int printf(const char*, ...);
+template<int N> inline constexpr int constant = N;  // (which only a constant can be given to)
 template<class T> inline constexpr int kind = 1; template<class T> inline constexpr int kind<const T> = 10 + kind<T>; template<class T> inline constexpr int kind<T&> = 100 + kind<T>;
 template<class T> inline constexpr int kind<T&&> = 200 + kind<T>; template<class T> inline constexpr int kind<T*> = 400 + kind<T>;
 constexpr int mix(int a, int b) { return (a * 31 + b * 7 + 3) % 100003; }
@@ -96,7 +97,7 @@ class Gen:
             else:
                 out.append('%s { %sreturn t; }' % (head, body))
                 call = '%s(3, Q{4})' % f
-            both = ['{ constexpr int k = %s; printf("%%d ", k); }' % call, 'printf("%%d ", %s);' % call]
+            both = ['printf("%%d ", constant<(%s)>);' % call, 'printf("%%d ", %s);' % call]
             if r.random() < .5: both.reverse()
             uses += both[:r.choice([1, 2, 2])]
         return PRE + '\n'.join(out) + '\nint run() {\n  ' + '\n  '.join(uses) + '\n  printf("\\n"); return 0;\n}\n'

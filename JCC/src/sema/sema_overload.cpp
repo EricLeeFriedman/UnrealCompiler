@@ -530,6 +530,13 @@ struct InheritedBase {
 UC_ASSERT_PLAIN_DATA(InheritedBase);
 enum : u32 { kMaxInheritedBases = 16 };
 
+static bool inherited_from(Sema* s, const BaseSpec& base, InheritedBase* out, Why* why) {
+    const BaseSpec of = base;
+    if (!class_pattern(s, of.decl, of.inst, &out->def, &out->env, why)) return false;
+    out->self = canonical(s, type_record(s, of.decl, of.inst)) & ~kQualMask;
+    return s->p->decls.data[out->def].own_scope != 0;
+}
+
 // The base that using-declaration `use` of class definition `def` (of `env`) inherits the constructors of: its one
 // base, or of several the one the declaration names. False where that is not known.
 static bool inherited_base(Sema* s, u32 def, u32 env, u32 use, InheritedBase* out, Why* why) {
@@ -571,11 +578,10 @@ static bool inherited_base(Sema* s, u32 def, u32 env, u32 use, InheritedBase* ou
             if (matches != 1) return false;
         }
     }
-    const BaseSpec base = bases[which];
-    if (!class_pattern(s, base.decl, base.inst, &out->def, &out->env, why)) return false;
-    out->self = canonical(s, type_record(s, base.decl, base.inst)) & ~kQualMask;
-    return p->decls.data[out->def].own_scope != 0;
+    return inherited_from(s, bases[which], out, why);
 }
+
+static bool pack_names_base(Sema* s, u32 first, u32 end, Env env, const BaseSpec& base);
 
 // Whether the class whose scope is `scope` (of `env`) declares a constructor, no template, of function type `type`.
 static bool declares_constructor(Sema* s, u32 scope, u32 env, QualType type) {
@@ -615,19 +621,57 @@ static bool inherited_bases(Sema* s, u32 def, u32 env, InheritedBase* out, u32* 
         const u32 of = from == 0 ? def : out[from - 1].def;
         const u32 of_env = from == 0 ? env : out[from - 1].env;
         for (u32 use = inheriting_using(s, of); use != 0; use = inheriting_using(s, of, use)) {
-            InheritedBase base = {};
-            if (*count == kMaxInheritedBases || !inherited_base(s, of, of_env, use, &base, why)) return false;
-            base.through = from;
-            // (One base written twice, or a base two bases have in common: its constructors are the same ones.)
-            bool again = false;
-            for (u32 i = 0; i < *count && !again; ++i) again = out[i].def == base.def && out[i].env == base.env;
-            if (!again) out[(*count)++] = base;
+            // ("using B<T>::B...;": each base the pack names.)
+            const bool pack = using_is_pack(s, use);
+            const u32 at = s->p->decls.data[use].tok;
+            const BaseSpec* bases = nullptr;
+            u32 base_count = 1;
+            if (pack && !class_bases(s, of, of_env, &bases, &base_count, why)) return false;
+            for (u32 k = 0; k < base_count; ++k) {
+                InheritedBase base = {};
+                if (*count == kMaxInheritedBases) return false;
+                if (pack) {
+                    // (Read again: reading a name may have read other classes' bases.)
+                    if (!class_bases(s, of, of_env, &bases, &base_count, why)) return false;
+                    const BaseSpec one = bases[k];
+                    if (!pack_names_base(s, using_qualifier_start(s, at), at - 1, Env{of_env, use}, one)) continue;
+                    if (!inherited_from(s, one, &base, why)) return false;
+                } else if (!inherited_base(s, of, of_env, use, &base, why)) {
+                    return false;
+                }
+                base.through = from;
+                // (One base written twice, or a base two bases have in common: its constructors are the same ones.)
+                bool again = false;
+                for (u32 i = 0; i < *count && !again; ++i) again = out[i].def == base.def && out[i].env == base.env;
+                if (!again) out[(*count)++] = base;
+            }
         }
     }
     return true;
 }
 
 }  // namespace
+
+bool using_is_pack(const Sema* s, u32 decl) {
+    const u32 at = s->p->decls.data[decl].tok + 1;
+    // (Of an operator, "using Bases::operator()...;", the "..." is not the token after the name, but the last of the declaration.)
+    for (u32 look = at; look < at + 7 && !tok_is(s, look, Tok::Semi) && !tok_is(s, look, Tok::Comma); ++look) {
+        if (tok_is(s, look, Tok::Ellipsis) && (tok_is(s, look + 1, Tok::Semi) || tok_is(s, look + 1, Tok::Comma))) return true;
+    }
+    return false;
+}
+
+Entity class_as_named(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    if (decl == 0) return Entity{0, inst};
+    Entity named = Entity{tag_key(s, decl), inst};
+    if (inst != 0) {
+        const Inst& in = s->insts.data[inst];
+        const Decl& td = p->decls.data[in.tmpl];
+        if (in.tmpl != 0 && td.kind == DeclKind::ClassTemplate && td.target != 0 && in.pattern == decl) named.decl = tag_key(s, td.target);
+    }
+    return named;
+}
 
 u32 params_needed(Sema* s, u32 fn, u32* count, bool* pack) { return required_params(s, fn, count, pack); }
 
@@ -4653,21 +4697,6 @@ bool null_not_deduced(Sema* s, QualType param, const Expr& arg) {
     return pt.kind == TypeKind::Pointer && type_names_deducible(s, param, 0);
 }
 
-// Class `decl` of instance `inst` as types name it: its first declaration, "template <class T>
-// struct TVector2;" before the definition a member is in, and a class template's own class
-// for an instance a partial specialization makes.
-static Entity class_as_named(Sema* s, u32 decl, u32 inst) {
-    const Parser* p = s->p;
-    if (decl == 0) return Entity{0, inst};
-    Entity named = Entity{tag_key(s, decl), inst};
-    if (inst != 0) {
-        const Inst& in = s->insts.data[inst];
-        const Decl& td = p->decls.data[in.tmpl];
-        if (in.tmpl != 0 && td.kind == DeclKind::ClassTemplate && td.target != 0 && in.pattern == decl) named.decl = tag_key(s, td.target);
-    }
-    return named;
-}
-
 // Whether operator function `ft` takes one of its operands, of an enumeration, as that
 // enumeration or a reference to it. (`swapped`: the operands are given the other way round.)
 static bool takes_enumeration(Sema* s, const Type& ft, const Expr* operands, u32 count, bool swapped) {
@@ -5363,12 +5392,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 const u32 head = using_qualifier_start(s, d.tok);
                 QualType named_base = 0;
                 bool is_namespace = false;
-                // (A pack, "using Bases::f...;" or of an operator, "using Bases::operator()...;": the
-                // "..." is the last token of the declaration.)
-                bool pack = tok_is(s, d.tok + 1, Tok::Ellipsis);
-                for (u32 look = d.tok + 1; !pack && look < d.tok + 8 && !tok_is(s, look, Tok::Semi) && !tok_is(s, look, Tok::Comma); ++look) {
-                    pack = tok_is(s, look, Tok::Ellipsis) && (tok_is(s, look + 1, Tok::Semi) || tok_is(s, look + 1, Tok::Comma));
-                }
+                const bool pack = using_is_pack(s, x);
                 if (!pack && head < d.tok && tok_is(s, d.tok - 1, Tok::ColonColon) && read_qualifier(s, head, d.tok - 1, Env{inst, x}, &named_base, &is_namespace, &why) &&
                     named_base != 0 && !is_unresolved(s, named_base) && canonical_type(s, named_base).kind == TypeKind::Record) {
                     const Type nb = canonical_type(s, named_base);
@@ -8451,16 +8475,33 @@ u32 member_chains(Sema* s, u32 decl, u32 inst, u32* heads, u32* insts) {
         const u32 scope = p->decls.data[heads[h]].scope;
         for (u32 x = heads[h], steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
             if (p->decls.data[x].scope != scope || p->decls.data[x].kind != DeclKind::UsingDecl) continue;
-            u32 found = 0;
-            u32 found_inst = 0;
-            if (used_base_member(s, x, insts[h], &found, &found_inst) != Found::Yes) return 0;
-            const u32* latest = p->names.find((u64{p->decls.data[found].scope} << 32) | d.name);
-            bool have = latest == nullptr || *latest == 0;
-            for (u32 k = 0; k < count && !have; ++k) have = heads[k] == *latest && insts[k] == found_inst;
-            if (have) continue;
-            if (count == kMostNamespaces) return 0;
-            heads[count] = *latest;
-            insts[count++] = found_inst;
+            // ("using T::f...;": what each base that the pack names has of that name.)
+            const bool pack = using_is_pack(s, x);
+            const u32 tok = p->decls.data[x].tok;
+            const BaseSpec* bases = nullptr;
+            u32 base_count = 1;
+            Why why = Why::None;
+            if (pack && !class_bases(s, p->scopes.data[scope].owner, insts[h], &bases, &base_count, &why)) return 0;
+            for (u32 b = 0; b < base_count; ++b) {
+                u32 found = 0;
+                u32 found_inst = 0;
+                if (pack) {
+                    // (Read again: reading a name may have read other classes' bases.)
+                    if (!class_bases(s, p->scopes.data[scope].owner, insts[h], &bases, &base_count, &why)) return 0;
+                    const BaseSpec one = bases[b];
+                    if (!pack_names_base(s, using_qualifier_start(s, tok), tok - 1, Env{insts[h], x}, one)) continue;
+                    if (lookup_in_class(s, one.decl, one.inst, d.name, &found, &found_inst, &why, 0) != Found::Yes) return 0;
+                } else if (used_base_member(s, x, insts[h], &found, &found_inst) != Found::Yes) {
+                    return 0;
+                }
+                const u32* latest = p->names.find((u64{p->decls.data[found].scope} << 32) | d.name);
+                bool have = latest == nullptr || *latest == 0;
+                for (u32 k = 0; k < count && !have; ++k) have = heads[k] == *latest && insts[k] == found_inst;
+                if (have) continue;
+                if (count == kMostNamespaces) return 0;
+                heads[count] = *latest;
+                insts[count++] = found_inst;
+            }
         }
     }
     return count;

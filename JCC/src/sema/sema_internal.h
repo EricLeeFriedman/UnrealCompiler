@@ -94,6 +94,10 @@ bool says_trivial_abi(const Sema* s, u32 def);
 const RecordLayout* vbptr_maker(Sema* s, const RecordLayout* layout);
 bool vbptr_maker_place(Sema* s, QualType cls, u32* at);
 QualType member_class_type(Sema* s, u32 cls, u32 inst);
+// Class `decl` of instance `inst` as types name it: its first declaration, "template <class T>
+// struct TVector2;" before the definition a member is in, and a class template's own class
+// for an instance a partial specialization makes.
+Entity class_as_named(Sema* s, u32 decl, u32 inst);
 u32 specialized_member_class(Sema* s, u32 cls, u32 inst);
 QualType enumerator_type(Sema* s, u32 enumeration, u32 inst);
 // Inside a template: what is declared there depends on its parameters.
@@ -363,6 +367,8 @@ Found lookup_super(Sema* s, Env env, u32 name, Entity* found, u32 cap, u32* coun
 // not among them.
 constexpr u32 kMostNamespaces = 32;
 u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out);
+// Whether using-declaration `decl` is a pack, "using Bases::f...;".
+bool using_is_pack(const Sema* s, u32 decl);
 // The chains of declarations that make up what a function's name stands for, `decl` what was found and `place` where the
 // name is (see name_place): a head for each scope, the ones using-declarations name among them. Walk a head by prev_named, taking
 // the declarations of its scope. How many, 0 where `decl` is no member of a namespace or a class. Of a namespace only what is

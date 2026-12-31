@@ -9172,8 +9172,11 @@ static bool checked_here(Typer* t);
 
 static void report_member_of_non_class(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
-    // (Nor in a lambda: a generic one's body is read for a call's types, where "if constexpr (requires { x.m; })" asks.)
-    if (!checked_here(t) || t->lambda_count != 0 || n.tok == 0 || tok_at(s, n.tok).kind != Tok::Identifier ||
+    // (Nor in a generic lambda: its body is read for a call's types, where "if constexpr (requires { x.m; })" asks.)
+    for (u32 i = 0; i < t->lambda_count; ++i) {
+        if (lambda_generic(s, t->lambdas[i], 0) != 0) return;
+    }
+    if (!checked_here(t) || n.tok == 0 || tok_at(s, n.tok).kind != Tok::Identifier ||
         !(tok_is(s, n.tok - 1, Tok::Period) || tok_is(s, n.tok - 1, Tok::Arrow))) {
         return;
     }

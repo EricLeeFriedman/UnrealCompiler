@@ -2267,7 +2267,10 @@ u32 read_pointer_quals(Reader* r, u16* width = nullptr) {
 QualType adjust_parameter(Sema* s, QualType t) {
     const Type& c = canonical_type(s, t);
     if (c.kind == TypeKind::Array) {
-        const Type& own = type_of(s, t);
+        // (The element as written: the name shows what qualifies the parameters of a function it points to.)
+        Type own = type_of(s, t);
+        for (u32 steps = 0; steps < 32 && (own.kind == TypeKind::Typedef || own.kind == TypeKind::Written); ++steps)
+            own = type_of(s, own.kind == TypeKind::Typedef ? own.b : own.a);
         QualType element = own.kind == TypeKind::Array ? own.a : c.a;
         // (Const, which a mangled name shows: "void f(int a[4])" is "?f@@YAXQEAH@Z".)
         return type_pointer(s, element) | kQualConst;

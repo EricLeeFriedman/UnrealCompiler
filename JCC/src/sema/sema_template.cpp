@@ -7834,6 +7834,19 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     return deduced;
 }
 
+// A type argument written for a function template, where it leads to a function's type: without the qualifiers its parameters are
+// written with, "f<void (*)(int* const)>", which a function's name keeps and an argument is told apart without.
+static void drop_parameter_qualifiers(Sema* s, TArg* arg) {
+    if (arg->kind != ArgKind::Type || arg->type == 0 || is_unresolved(s, arg->type)) return;
+    const QualType plain = canonical(s, arg->type);
+    if (plain == arg->type) return;
+    Type c = type_of(s, plain);
+    while (c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || c.kind == TypeKind::MemberPointer ||
+           c.kind == TypeKind::Array)
+        c = canonical_type(s, c.a);
+    if (c.kind == TypeKind::Function) arg->type = plain;
+}
+
 static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
     const Parser* p = s->p;
     // (kDeduceAddress: the function's address is taken, "&f<A>": nothing is deduced from a call,
@@ -7874,8 +7887,11 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
             for (u32 k = i + 1; k < d.count; ++k) others |= !(p->decls.data[d.params[k]].flags & kDeclPack);
             if (others) {
                 for (u32 k = i; k < written_count; ++k) {
-                    bool fits = (pack_kind == DeclKind::TemplateTypeParam && written[k].kind == ArgKind::Type) ||
-                                (pack_kind == DeclKind::TemplateValueParam && written[k].kind == ArgKind::Value && (written[k].reserved == 0 || written[k].reserved == kArgFloating));
+                    bool fits =
+                        (pack_kind == DeclKind::TemplateTypeParam && written[k].kind == ArgKind::Type) ||
+                        (pack_kind == DeclKind::TemplateValueParam &&
+                         (written[k].kind == ArgKind::Value || (written[k].kind == ArgKind::Dependent && written[k].reserved == kArgOverloads))) ||
+                        (pack_kind == DeclKind::TemplateTemplateParam && written[k].kind == ArgKind::Template);
                     if (!fits) return -1;
                 }
             }
@@ -7902,12 +7918,34 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
             for (u32 k = i; k < written_count && fits == 1; ++k) {
                 TArg& element = elements[k - i];
                 element = written[k];
-                if (pack_kind == DeclKind::TemplateValueParam) {
+                if (pack_kind == DeclKind::TemplateValueParam && written[k].reserved == kArgBraced) {
+                    // ("f<{1}, {2}>()": each list the object of the pack's class that its constructor makes of it.)
+                    const QualType record =
+                        pack_type == 0 || is_unresolved(s, pack_type) ? class_param_type(s, d.params[i], pack_type, written[k], parent) : pack_type;
+                    fits = braced_object_arg(s, record, written[k], &element) ? 1 : -1;
+                } else if (pack_kind == DeclKind::TemplateValueParam && written[k].kind == ArgKind::Value &&
+                           (written[k].reserved == kArgVariable || written[k].reserved == kArgSubobject || written[k].reserved == kArgUuid)) {
+                    // (A variable: itself for a reference or a pointer, else its value.)
+                    Why why = Why::None;
+                    fits = (written[k].reserved == kArgSubobject
+                                ? subobject_variable_arg(s, tmpl, parent, d.params[i], d.slots, i, pack_type, written[k], &element, &why)
+                                : variable_arg(s, tmpl, parent, d.params[i], d.slots, i, pack_type, written[k], &element, &why))
+                               ? 1
+                               : 0;
+                    if (fits == 1 && element.kind == ArgKind::Dependent) fits = -1;
+                } else if (pack_kind == DeclKind::TemplateValueParam && written[k].kind == ArgKind::Value &&
+                           (written[k].reserved == kArgLambda || written[k].reserved == kArgMember || written[k].reserved == kArgFunction ||
+                            (written[k].reserved == kArgObject && canonical_type(s, written[k].type).kind == TypeKind::Closure))) {
+                    Why why = Why::None;
+                    fits = convert_arg(s, tmpl, parent, d.params[i], d.slots, i, written[k], &element, &why) ? 1 : 0;
+                    if (fits == 1 && element.kind == ArgKind::Dependent) fits = -1;
+                } else if (pack_kind == DeclKind::TemplateValueParam) {
                     fits = written[k].kind == ArgKind::Dependent ? explicit_overloads_arg(s, tmpl, parent, d.params[i], d.slots, i, written[k], &element)
                                                                  : explicit_class_arg(s, tmpl, parent, d.params[i], d.slots, i, written[k], &element);
                     if (fits == 1) number_as_parameter(s, tmpl, parent, d.params[i], d.slots, i, written[k], &element);
                 }
                 keep_auto_type(s, d.params[i], &element);
+                drop_parameter_qualifiers(s, &element);
             }
             TArg pack = {};
             pack.kind = ArgKind::Pack;
@@ -7948,6 +7986,7 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
         }
         d.slots[i] = written[i];
         keep_auto_type(s, d.params[i], &d.slots[i]);
+        drop_parameter_qualifiers(s, &d.slots[i]);
         if (written[i].reserved == kArgBraced) {
             // A list in braces, "f<{10, 20}>()": the object of the parameter's class its constructor makes of it.
             QualType record = param_kind == DeclKind::TemplateValueParam ? value_param_type(s, tmpl, parent, d.params[i], d.slots, i) : 0;

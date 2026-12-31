@@ -14,7 +14,7 @@ L0:
   %t1 = load i32, ptr %m1, align 4
   %t2 = zext i1 true to i8
   store i8 %t2, ptr %m2, align 1
-  %t3 = call i32 @"??$counts@H_NDAEAH_N@@YAHAEAH$$QEA_N@Z"(ptr %v35, ptr %m2)
+  %t3 = call i32 @"??$counts@H_ND$$ZAEAH_N@@YAHAEAH$$QEA_N@Z"(ptr %v35, ptr %m2)
   %t4 = mul nsw i32 %t3, 100
   %t5 = add nsw i32 %t1, %t4
   ret i32 %t5
@@ -28,13 +28,13 @@ L0:
   store ptr %a1, ptr %v38, align 8
   %t0 = load ptr, ptr %v38, align 8
   %t1 = load ptr, ptr %v37, align 8
-  call void @"??$impl@AEAH_NAEAH_N@@YA?AU?$Tup@AEAH_N@@AEAH$$QEA_N@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t1, ptr %t0)
+  call void @"??$impl@AEAH_N$$ZAEAH_N@@YA?AU?$Tup@AEAH_N@@AEAH$$QEA_N@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %t1, ptr %t0)
   ret void
 }
 
 $"??$make@AEAH_N@@YA?AU?$Tup@AEAH_N@@AEAH$$QEA_N@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$counts@H_NDAEAH_N@@YAHAEAH$$QEA_N@Z"(ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local i32 @"??$counts@H_ND$$ZAEAH_N@@YAHAEAH$$QEA_N@Z"(ptr %a0, ptr %a1) comdat {
 L0:
   %v37 = alloca ptr, align 8
   %v38 = alloca ptr, align 8
@@ -47,9 +47,9 @@ L0:
   ret i32 %t3
 }
 
-$"??$counts@H_NDAEAH_N@@YAHAEAH$$QEA_N@Z" = comdat any
+$"??$counts@H_ND$$ZAEAH_N@@YAHAEAH$$QEA_N@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$impl@AEAH_NAEAH_N@@YA?AU?$Tup@AEAH_N@@AEAH$$QEA_N@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$impl@AEAH_N$$ZAEAH_N@@YA?AU?$Tup@AEAH_N@@AEAH$$QEA_N@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
 L0:
   %v37 = alloca ptr, align 8
   %v38 = alloca ptr, align 8
@@ -61,7 +61,7 @@ L0:
   ret void
 }
 
-$"??$impl@AEAH_NAEAH_N@@YA?AU?$Tup@AEAH_N@@AEAH$$QEA_N@Z" = comdat any
+$"??$impl@AEAH_N$$ZAEAH_N@@YA?AU?$Tup@AEAH_N@@AEAH$$QEA_N@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$?0AEAH_N@?$Tup@AEAH_N@@QEAA@AEAH$$QEA_N@Z"(ptr %this, ptr %a0, ptr %a1) comdat {
 L0:

@@ -2020,29 +2020,6 @@ bool vbtable_index(Sema* s, const RecordLayout* layout, const RecordLayout* vbas
     return false;
 }
 
-// The class the vbptr of an object of `layout`'s class was made for: the class itself, or the base it shares it with, whose own
-// place for it is what the vbtable's entry 0 says. Null if that base's layout is not known.
-const RecordLayout* vbptr_maker(Sema* s, const RecordLayout* layout) {
-    for (u32 steps = 0; layout != nullptr && layout->shared_vbptr_base.decl != 0; ++steps) {
-        Why why = Why::None;
-        layout = steps == kClassDepth ? nullptr : layout_of(s, layout->shared_vbptr_base.decl, layout->shared_vbptr_base.inst, &why);
-    }
-    return layout;
-}
-
-// How far into an object of class `cls`, of the virtual inheritance model, entry 0 of its vbtable leads: to the class its vbptr
-// was made for, not to the object's start. A pointer to a member that is in no virtual base is kept from there.
-bool vbptr_maker_place(Sema* s, QualType cls, u32* at) {
-    const Type c = canonical_type(s, cls);
-    Why why = Why::None;
-    const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
-    if (layout == nullptr || !(layout->flags & kLayoutVbptr)) return false;
-    const RecordLayout* maker = vbptr_maker(s, layout);
-    if (maker == nullptr || maker->vbptr_offset > layout->vbptr_offset) return false;
-    *at = static_cast<u32>(layout->vbptr_offset - maker->vbptr_offset);
-    return true;
-}
-
 // Where in an object of `layout`'s class the part of class `cls` (itself or a base, found the
 // way base_place finds one) is, when that part is in one of its virtual bases: the virtual
 // base, its vbtable entry, and the part's offset within it.
@@ -9828,6 +9805,15 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 // (Of the unspecified inheritance model: with its two other fields, both zero.)
                 char* fields = static_cast<char*>(arena_push(e->scratch, 48, 1));
                 len = std::snprintf(fields, 48, "{ i32 %lld, i32 0, i32 0 }", static_cast<long long>(given.value));
+                offset.text = Str{fields, static_cast<u64>(len)};
+                offset.scalar = held;
+            } else if (held.kind == kMember) {
+                // (Of the virtual one: from the base its vbptr was made for, and in no virtual base.)
+                u32 start = 0;
+                if (!vbptr_maker_place(s, canonical_type(s, given.type).b, &start))
+                    return fail(e, "a pointer to a member of a class whose layout is not known");
+                char* fields = static_cast<char*>(arena_push(e->scratch, 48, 1));
+                len = std::snprintf(fields, 48, "{ i32 %lld, i32 0 }", static_cast<long long>(given.value) - static_cast<long long>(start));
                 offset.text = Str{fields, static_cast<u64>(len)};
                 offset.scalar = held;
             }

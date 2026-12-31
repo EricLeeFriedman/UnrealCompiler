@@ -12428,7 +12428,10 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst) {
         u32 after = tok_is(s, end, Tok::Less) ? skip_template_args(s, end) : 0;
         // ("operator __attribute__((vector_size(16))) short ()": the attribute's parentheses
         // are part of the type.)
-        if (after == 0 && (kw_at(s, end) == Kw::attribute || kw_at(s, end) == Kw::declspec || kw_at(s, end) == Kw::decltype_) && tok_is(s, end + 1, Tok::LParen)) {
+        if (after == 0 &&
+            (kw_at(s, end) == Kw::attribute || kw_at(s, end) == Kw::declspec || kw_at(s, end) == Kw::decltype_ || kw_at(s, end) == Kw::typeof_ ||
+             kw_at(s, end) == Kw::underlying_type) &&
+            tok_is(s, end + 1, Tok::LParen)) {
             u32 close = skip_group(s, end + 1, limit);
             after = close > end + 1 ? close : 0;
         }

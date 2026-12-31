@@ -1,0 +1,9 @@
+struct R { int v[3] = {1, 2, 3}; constexpr int* begin() { return v; } constexpr const int* begin() const { return v + 1; } constexpr int* end() { return v + 3; } constexpr const int* end() const { return v + 3; } };
+constexpr int digits(R a) { int n = 0; for (int x : a) n = n * 10 + x; return n; }
+constexpr int digits_const(const R a) { int n = 0; for (int x : a) n = n * 10 + x; return n; }
+constexpr int written(R a) { for (int& x : a) x += 4; return a.v[0] * 100 + a.v[1] * 10 + a.v[2]; }
+constexpr int in_lambdas(R a) { return [&a] { return digits(a) + [a] { int n = 0; for (auto& x : a) n = n * 10 + x; return n; }(); }(); }
+struct M { R r; constexpr int f() { int n = 0; for (int x : r) n = n * 10 + x; return n; } constexpr int f() const { int n = 0; for (int x : r) n = n * 10 + x; return n; } };
+constexpr M m = {};
+constexpr int a = digits(R{}), b = digits_const(R{}), c = written(R{}), d = in_lambdas(R{}), e = M{}.f(), f = m.f();
+int run() { return (a == 123) + (b == 23) * 2 + (c == 567) * 4 + (d == 146) * 8 + (e == 123) * 16 + (f == 23) * 32 + digits(R{}) * 100; }

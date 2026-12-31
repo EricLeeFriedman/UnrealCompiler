@@ -3836,6 +3836,60 @@ static bool copy_is_const(Typer* t, u32 copier, u32 name, u32 from, bool made) {
     return !lambda_is_mutable(t->s, t->lambdas[copier]) || copies_const(t, copier, name, from, made);
 }
 
+// Whether the name at token `tok` is in an operand that is not evaluated, "decltype(f(a))", "sizeof(a)", "noexcept(f(a))" or an expression
+// of a requires-expression: there it names the variable itself, not a lambda's copy of it. (Not alone in parentheses, "decltype((a))",
+// [expr.prim.id.unqual].)
+static bool in_operand(Sema* s, u32 tok) {
+    if (tok == 0) return false;
+    if (kw_at(s, tok - 1) == Kw::sizeof_) return true;
+    bool alone = true;
+    u32 end = tok + 1;  // where the parentheses that hold nothing but the name end
+    for (u32 i = tok; i > 1; --i) {
+        const Tok kind = tok_at(s, i - 1).kind;
+        if (kind == Tok::Semi) return false;
+        if (kind == Tok::RParen || kind == Tok::RSquare || kind == Tok::RBrace) {
+            u32 depth = 1;
+            for (--i; i > 1 && depth != 0; --i) {
+                const Tok k = tok_at(s, i - 1).kind;
+                if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) ++depth;
+                if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) --depth;
+            }
+            ++i;
+            alone = false;
+            continue;
+        }
+        if (kind == Tok::LBrace) {
+            // (A list, "T{a}", or the body of a lambda, a function or a requires-expression.)
+            const Tok before = tok_at(s, i - 2).kind;
+            if (kw_at(s, i - 2) == Kw::requires_) return true;
+            if (before == Tok::RParen) {
+                u32 depth = 0;
+                u32 open = i - 2;
+                for (; open > 1; --open) {
+                    const Tok k = tok_at(s, open).kind;
+                    if (k == Tok::RParen) ++depth;
+                    if (k == Tok::LParen && --depth == 0) break;
+                }
+                return kw_at(s, open - 1) == Kw::requires_;
+            }
+            if (before != Tok::Identifier && before != Tok::Greater && before != Tok::LParen && before != Tok::Comma && before != Tok::LBrace)
+                return false;
+            alone = false;
+            continue;
+        }
+        if (kind != Tok::LParen) {
+            alone = false;
+            continue;
+        }
+        const Kw word = kw_at(s, i - 2);
+        if (word == Kw::sizeof_ || word == Kw::noexcept_) return true;
+        if (word == Kw::decltype_ || word == Kw::typeof_) return !alone || !tok_is(s, end, Tok::RParen);
+        if (alone && !tok_is(s, end, Tok::RParen)) alone = false;
+        ++end;
+    }
+    return false;
+}
+
 // A local variable or parameter named inside lambdas it was declared outside of: what the
 // name is there. Captured by copy, it names the closure's copy, which is const unless the
 // lambda is mutable; captured by reference, or not captured, the variable itself. `from` is
@@ -3860,7 +3914,7 @@ Expr captured(Typer* t, u32 decl, Expr e, u32 from) {
         if (d.tok > p->nodes.data[lambda].tok) break;  // declared inside it
         if (capture_mode(s, lambda, d.name) != 1) continue;
         while (from < i && d.tok > p->nodes.data[t->lambdas[from]].tok) ++from;
-        if (copy_is_const(t, i - 1, d.name, from, false)) {
+        if (copy_is_const(t, i - 1, d.name, from, false) && !in_operand(s, t->use_tok)) {
             e.type = add_quals(s, e.type, kQualConst);
             e.bit_width = 0;
         }
@@ -3918,7 +3972,7 @@ Expr init_capture(Typer* t, u32 decl, u32 depth) {
                 break;
             }
         }
-        if (copy_is_const(t, copier, d.name, owner, true)) type = add_quals(s, type, kQualConst);
+        if (copy_is_const(t, copier, d.name, owner, true) && !in_operand(s, t->use_tok)) type = add_quals(s, type, kQualConst);
         return lvalue(type);
     }
     return captured(t, decl, result, owner + 1);
@@ -6194,7 +6248,9 @@ static bool in_pack_expansion(Sema* s, u32 tok) {
 static QualType home_class_type(Typer* t, u32 owner) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (!decl_is_dependent(s, owner)) return type_record(s, tag_key(s, owner), 0);
+    // (A partial specialization, whose parameters are its own, is an instance's class too.)
+    const bool partial = (p->decls.data[owner].flags & kDeclSpecialization) != 0 && !is_explicit_specialization(s, owner);
+    if (!partial && !decl_is_dependent(s, owner)) return type_record(s, tag_key(s, owner), 0);
     if (t->body_inst == 0) return 0;
     if (t->cls == owner && t->this_known) return t->this_type;
     bool outside = false;
@@ -7830,9 +7886,10 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         if (home != 0 && t->s->p->scopes.data[home].kind == ScopeKind::Class && !(t->s->p->decls.data[decl].flags & kDeclFriend)) report_uncalled_member(t, n, decl);
     }
     if (named_kind == DeclKind::Var && inst != 0 && !t->judging && !t->in_template) check_used_static(t->s, decl, inst);
+    const u32 use_around = t->use_tok;
     t->use_tok = n.tok;
     Expr named = decl_expr(t, decl, inst, depth);
-    t->use_tok = 0;
+    t->use_tok = use_around;
     if (named.type != 0 && brought_functions_differ(t->s, decl, name_place(n))) return unknown();
     // (An unqualified function's name that using-directives bring functions of other types beside, "Foo(float)" here and a
     // used namespace's "Foo(int)": several functions, which have no type until one is wanted.)
@@ -31803,6 +31860,8 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
 // is none: in the function's own declaration, which the typer cannot begin in.
 static bool typed_in_its_lambda(Sema* s, u32 node, u32 depth);
 static bool emitted_lambda_typer(Sema* s, u32 node, Env env, Typer* t);
+static bool is_of_its_lambda(Sema* s, u32 node, u32 depth);
+static bool in_a_lambda(Sema* s, u32 tok);
 static bool names_local_variable(Sema* s, u32 node, u32 depth);
 static u32 lambdas_within(Sema* s, u32 decl, u32 tok, u32* out);
 
@@ -31880,7 +31939,8 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         t->called_all_the_same = s->judged_operands == 0;
         // (An expression in the body of a lambda in such an initializer, of a variable its capture list declares,
         // "auto y = [q = 5]() { return q + 1; }();": typed in that lambda, as its body is.)
-        if (typed_in_its_lambda(s, node, 0)) t->lambda_count = lambdas_within(s, env.of, p->nodes.data[node].tok, t->lambdas);
+        if (in_a_lambda(s, p->nodes.data[node].tok) && is_of_its_lambda(s, node, 0))
+            t->lambda_count = lambdas_within(s, env.of, p->nodes.data[node].tok, t->lambdas);
         // (In one with "auto" parameters being run: as below.)
         if (of.kind == DeclKind::Var || of.kind == DeclKind::Field) bind_call_types(t, env.of, p->nodes.data[node].tok);
         return true;
@@ -31902,7 +31962,7 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         t->body_inst = env.inst;
         t->judging = true;
         if (in_default) {
-            if (typed_in_its_lambda(s, node, 0)) t->lambda_count = lambdas_within(s, fn, tok, t->lambdas);
+            if (in_a_lambda(s, tok) && is_of_its_lambda(s, node, 0)) t->lambda_count = lambdas_within(s, fn, tok, t->lambdas);
             if (s->pack_subs.count != 0) bind_call_types(t, fn, tok);
         }
         return true;
@@ -31913,9 +31973,10 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         typer_begin(s, t, fn);
     }
     if (p->decls.data[env.of].kind == DeclKind::Enumerator) t->enumerator = env.of;
-    if (t->lambda_count == 0 && typed_in_its_lambda(s, node, 0)) {
+    if (t->lambda_count == 0 && in_a_lambda(s, tok) && is_of_its_lambda(s, node, 0)) {
         // An expression inside a lambda, of a variable its capture list declares, "const int a =
-        // M.GetFirst();" with "[M = V]": typed in that lambda, as its body is. (Or of the function it is in, by its name.)
+        // M.GetFirst();" with "[M = V]": typed in that lambda, as its body is. (Or of the function it is in, by its name. Or of a variable
+        // that it copies, const there, "[a] { auto& c = a; return g(c); }": the type is kept with the expression.)
         t->lambda_count = lambdas_within(s, fn, tok, t->lambdas);
     }
     // (In a lambda with "auto" parameters being run at compile time: they are of the types the call bound.)
@@ -32347,6 +32408,26 @@ static bool names_local_variable(Sema* s, u32 node, u32 depth) {
     return false;
 }
 
+// Whether what the expression is may depend on the lambda it is written in: on what that declares, or on what it captures, a local variable,
+// a part of one, "auto& [i, j] = w;", or "this", which a member's name alone stands for.
+static bool is_of_its_lambda(Sema* s, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return false;
+    if (depth == 0 && (typed_in_its_lambda(s, node, 0) || names_local_variable(s, node, 0))) return true;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Lambda) return false;
+    if (n.kind == NodeKind::Name && n.ref != 0) {
+        const Decl& d = p->decls.data[n.ref];
+        if (d.kind == DeclKind::Binding) return (d.flags & kDeclLocal) != 0;
+        if (d.kind == DeclKind::Field) return true;
+        return (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate) && p->scopes.data[d.scope].kind == ScopeKind::Class;
+    }
+    for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
+        if (is_of_its_lambda(s, c, depth + 1)) return true;
+    }
+    return false;
+}
+
 // The lambdas among the program's nodes, Sema::lambda_spans, up to date.
 void lambda_spans_fill(Sema* s) {
     const Parser* p = s->p;
@@ -32385,6 +32466,27 @@ u32 lambdas_around(Sema* s, u32 tok, u32* out) {
         out[at] = span.node;
     }
     return count;
+}
+
+// Whether token `tok` is in the body of a lambda. (Asked for many expressions of one function: the tokens around one that is in none are kept.)
+static bool in_a_lambda(Sema* s, u32 tok) {
+    lambda_spans_fill(s);
+    if (s->no_lambda_seen == s->lambda_spans.count && tok >= s->no_lambda_first && tok < s->no_lambda_end) return false;
+    u32 first = 0;
+    u32 end = ~0u;
+    for (const LambdaSpan& span : s->lambda_spans) {
+        if (tok <= span.open) {
+            end = min_of(end, span.open + 1);
+        } else if (tok >= span.close) {
+            first = max_of(first, span.close);
+        } else {
+            return true;
+        }
+    }
+    s->no_lambda_first = first;
+    s->no_lambda_end = end;
+    s->no_lambda_seen = static_cast<u32>(s->lambda_spans.count);
+    return false;
 }
 
 // Those of lambdas_around written in declaration `decl`: not one around it, as a class's in a lambda has around its members.
@@ -32849,10 +32951,16 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         typer_begin(s, &t, fn);
     }
     bind_call_types(&t, fn, tok);
-    if (t.lambda_count == 0 && (typed_in_its_lambda(s, *kept, 0) || names_local_variable(s, *kept, 0))) {
+    if (t.lambda_count == 0 && in_a_lambda(s, tok) && is_of_its_lambda(s, *kept, 0)) {
         // Inside a lambda, of a variable its capture list declares, "decltype(Callback(T{}, 0))"
         // of "[Callback = Forward<Func>(InCallback)]": typed in that lambda, as its body is.
         t.lambda_count = lambdas_around(s, tok, t.lambdas);
+    }
+    // ("decltype((i))" of a structured binding alone is of the binding, not of a lambda's copy of it, as clang has it.)
+    u32 alone = *kept;
+    while (p->nodes.data[alone].kind == NodeKind::Paren && p->nodes.data[alone].first != 0) alone = p->nodes.data[alone].first;
+    if (const Node& name = p->nodes.data[alone]; name.kind == NodeKind::Name && name.ref != 0 && p->decls.data[name.ref].kind == DeclKind::Binding) {
+        while (t.lambda_count != 0 && p->nodes.data[t.lambdas[t.lambda_count - 1]].tok > p->decls.data[name.ref].tok) --t.lambda_count;
     }
     // (In a nested requirement, "requires same<decltype(t.g()), int>": judged by the rules for calls.)
     const bool judged = s->judged_operands != 0;

@@ -1,0 +1,27 @@
+template<class T> inline constexpr int kind = 1; template<class T> inline constexpr int kind<T*> = 400 + kind<T>; template<> inline constexpr int kind<char> = 2; template<> inline constexpr int kind<short> = 3;
+// What the classes have too, and mean by it something else.
+struct Num { operator int() const { return 9999; } };
+constexpr int size = 8888;
+struct Plain { static constexpr int size = 7; enum class E : short; int f(); };
+enum class Plain::E : short { A = size, B };
+int Plain::f() { return static_cast<int>(E::A) * 10 + static_cast<int>(E::B); }
+template<class T> struct C { static constexpr int size = 6; enum class E : short; int f(int n = later(3)); static int later(int x) { return x + size; } };
+template<class U> enum class C<U>::E : short { A = size, B };
+template<class U> int C<U>::f(int n) { return static_cast<int>(E::B) * 100 + n; }
+template<class T> struct C<T*> { template<class A> static int w; template<class A, int J = 7> struct M { int g(A) const; }; int f(int n = later(3)); static int later(int x) { return x + 1; } };
+template<class U> template<class A> int C<U*>::w = kind<A>;
+template<class U> template<class A> int C<U*>::w<A*> = 1000 + kind<A> * 10 + kind<U>;
+template<class U> template<class B> struct C<U*>::M<B*, 4> { int g(B*) const; };
+template<class U> template<class Y, int J> int C<U*>::M<Y, J>::g(Y) const { return J * 10 + kind<Y>; }
+template<class U> template<class Y> int C<U*>::M<Y*, 4>::g(Y*) const { return kind<Y> * 100 + kind<U>; }
+template<class U> int C<U*>::f(int n) { return n; }
+template<> struct C<int> { using Num = short; static constexpr int size = 5; template<class A> static int w; template<class A> struct M { template<class B> static int t(B); int g(A) const; }; operator Num(); int n = 4; };
+template<class A> int C<int>::w = kind<A> + size;
+template<class A> int C<int>::w<A*> = kind<A> * size;
+template<class Y> template<class B> int C<int>::M<Y>::t(B) { return kind<Y> * 100 + kind<B> * 10 + size; }
+template<class Y> int C<int>::M<Y>::g(Y) const { return kind<Y> * 1000 + size; }
+C<int>::operator Num() { return static_cast<Num>(n + size); }
+int primary() { return Plain().f() + C<char>().f() * 3; }
+int partial() { return C<char*>::w<short> + C<char*>::w<short*> * 3 + C<char*>::M<short>().g(1) * 5 + C<char*>::M<short*, 4>().g(nullptr) * 7 + C<char*>().f() * 11; }
+int whole() { C<int> c; short s = c; return C<int>::w<char> + C<int>::w<short*> * 3 + C<int>::M<char>::t(s) * 5 + C<int>::M<short>().g(1) * 7 + s * 11; }
+int run() { return primary() + partial() * 3 + whole() * 5; }

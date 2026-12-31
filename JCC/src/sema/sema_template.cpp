@@ -131,6 +131,14 @@ u32 param_depth(Sema* s, u32 param) {
         depth += (p->decls.data[p->scopes.data[sc].owner].flags & (kDeclTemplated | kDeclSpecialization)) != 0 ? 1 : 0;
     }
     if (for_instance) through_home = true;
+    // (Past the templates in it, which have heads: "template <class U> void A<int>::B<U>::f()".)
+    for (u32 steps = 0; !through_home && level > 1 && steps < 64 && p->scopes.data[level].kind == ScopeKind::Class; ++steps) {
+        const u32 cls = p->scopes.data[level].owner;
+        if (cls == 0 || p->scopes.data[p->decls.data[cls].scope].kind != ScopeKind::Class || lends_scope(s, cls)) break;
+        const bool partial = (p->decls.data[cls].flags & kDeclSpecialization) != 0 && has_own_params(s, cls);
+        if (!partial && (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) != kDeclTemplated) break;
+        level = p->decls.data[cls].scope;
+    }
     for (u32 sc = level; !through_home && sc > 1 && p->scopes.data[sc].kind == ScopeKind::Class; sc = p->scopes.data[sc].parent) {
         u32 cls = p->scopes.data[sc].owner;
         // (Not one whose scope only stands in for a template that is never defined, reached by
@@ -1021,6 +1029,8 @@ static bool constexpr_pointer_arg(Sema* s, u32 decl, TArg* out) {
         if (made.kind == TypeKind::Pointer && part.kind == TypeKind::Record && canonical_type(s, made.a).kind == TypeKind::Record &&
             tag_key(s, part.a) != tag_key(s, canonical_type(s, made.a).a))
             return computed_address_arg(s, init, env, out, canonical(s, own) & ~kQualMask);
+        // (Another such pointer, "constexpr int* p = &a[1].x;" and "constexpr int* q = p;".)
+        if (made.kind == TypeKind::LValueRef) return computed_address_arg(s, init, env, out, canonical(s, own) & ~kQualMask);
         if (out->reserved != kArgVariable || (made.kind != TypeKind::Pointer && !(made.kind == TypeKind::Array && p->nodes.data[init].kind == NodeKind::Name))) return false;
     } else if ((!subobject_arg(s, init, env, false, out) || canonical_type(s, out->type).kind != TypeKind::Pointer) &&
                !computed_address_arg(s, init, env, out)) {

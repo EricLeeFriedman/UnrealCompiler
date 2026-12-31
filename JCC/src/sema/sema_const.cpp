@@ -6791,8 +6791,9 @@ static bool returned_as_declared(Eval* e, u32 node, Value* result, u32 depth) {
 }
 
 // "r.begin()" or "r.end()" of an object the evaluator holds, by the member of that name that
-// takes nothing (the const one, if there are two): the pointer it gives. *found_one says whether there is one that gives a pointer.
-static bool range_end_pointer(Eval* e, const Value& range, Str word, Value* out, QualType* returns, bool* found_one, u32 depth) {
+// takes nothing (of two the const one if the object is const in range-based for `node`): the pointer it gives. *found_one says whether there is
+// one that gives a pointer.
+static bool range_end_pointer(Eval* e, const Value& range, u32 node, Str word, Value* out, QualType* returns, bool* found_one, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Type c = canonical_type(s, range.type);
@@ -6804,13 +6805,20 @@ static bool range_end_pointer(Eval* e, const Value& range, Str word, Value* out,
     if (c.kind != TypeKind::Record || !strtab_find(&p->pp->session->idents, word, &id) || lookup_in_class(s, c.a, c.d, id.value, &found, &inst, &why, 0) != Found::Yes) return false;
     u32 chosen = 0;
     QualType fn_type = 0;
+    bool asked = false;
+    bool is_const = false;
     for (u32 x = found, steps = 0; x != 0 && steps < 16; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != p->decls.data[found].scope || d.name != id.value || d.kind != DeclKind::Function) continue;
         QualType type = decl_type(s, x, inst);
         const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
         if (ft.kind != TypeKind::Function || ft.c != 0) continue;
-        if (chosen != 0 && !(ft.flags & kTypeConst)) continue;
+        if (chosen != 0) {
+            if (RangeFor rf = {}; !asked && unevaluated_range_for(s, node, e->env, &rf))
+                is_const = (qt_quals(canonical(s, rf.over.type)) & kQualConst) != 0;
+            asked = true;
+            if (((ft.flags & kTypeConst) != 0) != is_const) continue;
+        }
         chosen = x;
         fn_type = type;
     }
@@ -7019,9 +7027,9 @@ static Flow exec_range_for(Eval* e, u32 node, u32 first_kid, Value* result, u32 
         QualType begin_type = 0;
         QualType end_type = 0;
         bool by_members = false;
-        bool ran = is_record_value(s, range) && range_end_pointer(e, range, str_lit("begin"), &first_at, &begin_type, &by_members, depth);
+        bool ran = is_record_value(s, range) && range_end_pointer(e, range, node, str_lit("begin"), &first_at, &begin_type, &by_members, depth);
         if (by_members) {
-            ran = ran && range_end_pointer(e, range, str_lit("end"), &end_at, &end_type, &by_members, depth) && by_members;
+            ran = ran && range_end_pointer(e, range, node, str_lit("end"), &end_at, &end_type, &by_members, depth) && by_members;
         } else if (is_record_value(s, range)) {
             // (Or by iterators of a class, or by a begin and an end that are no members.)
             ran = unevaluated_range_for(s, node, e->env, &rf) && range_end(e, rf, rf.begin_fn, rf.begin_inst, range, &first_at, depth) && range_end(e, rf, rf.end_fn, rf.end_inst, range, &end_at, depth);

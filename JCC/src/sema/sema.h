@@ -1378,6 +1378,9 @@ struct Sema {
                                        //   are always the same (sema_const.cpp keeps_result)
     Array<LambdaSpan> lambda_spans;  // the lambdas among the first lambda_nodes_seen nodes, in the nodes' order
     u32 lambda_nodes_seen;           //   (sema_expr.cpp lambdas_around)
+    u32 no_lambda_first;             // tokens that are in none of the first no_lambda_seen of them: from here
+    u32 no_lambda_end;               //   up to here (sema_expr.cpp in_a_lambda)
+    u32 no_lambda_seen;
     HashMap<u64, u32> lambdas_around_lambdas;  // a function's body << 32 | a Lambda node to the lambda in that body it is
                                                //   written in, + 1 (0: not in the body), as lambda_around finds it
     Array<u8> declared_once;      // by declaration: 1 for a function sema_redeclarations found no other declaration of

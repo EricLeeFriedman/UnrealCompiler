@@ -8983,6 +8983,7 @@ static u32 closure_param_count(const Typer* t, QualType closure);
 
 static bool range_has_member(Sema* s, const Expr& over, Str word);
 static void report_captures(Typer* t, u32 lambda);
+static void report_lambda_parameters(Typer* t, u32 lambda);
 static void report_jumps_out(Sema* s, u32 node, bool loop, bool in_switch, u32 depth);
 static void report_declared_returns(Typer* t, Typer* body, u32 lambda);
 
@@ -9177,7 +9178,7 @@ static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* q
         // (In an instance of a template: where the class is known whole, not a placeholder of arguments not known.)
         bool in_instance = t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
                            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)));
-        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && class_defined(s, cls.decl, cls.inst) && (t->pack_at != 0 || !in_pack_expansion(s, n.tok)))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
+        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && (class_defined(s, cls.decl, cls.inst) || (cls.inst == 0 && never_defined_class(s, type_record(s, cls.decl, 0)))) && (t->pack_at != 0 || !in_pack_expansion(s, n.tok)))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
         }
     }
@@ -9377,6 +9378,8 @@ static void report_no_range(Typer* t, const RangeFor& r) {
     if (c.kind == TypeKind::Record && c.a != 0 && (instance || (c.d == 0 && !decl_is_dependent(s, c.a) && !never_defined_class(s, r.over.type)))) {
         none = !free_begin && !range_has_member(s, r.over, str_lit("begin")) && !range_has_member(s, r.over, str_lit("end"));
     }
+    // ("for (auto x : *p)" of a class that is never defined.)
+    if (c.kind == TypeKind::Record && c.d == 0 && never_defined_class(s, r.over.type)) return sema_report(s, p->nodes.data[r.range].tok, DiagSeverity::Error, DiagCode::IncompleteCast);
     if (none) sema_report(s, p->nodes.data[r.range].tok, DiagSeverity::Error, DiagCode::NoRange);
 }
 
@@ -9399,6 +9402,13 @@ static void report_bindings(Typer* t, u32 whole) {
         }
     }
     const QualType declared = count != 0 ? body_auto_type(t, whole) : 0;
+    // ("auto [a, b] = *p;" and "auto& [a, b] = *p;" of a class that is never defined: no parts to name.)
+    if (count != 0) {
+        const Expr source = auto_source(t, whole, 0);
+        if (source.type != 0 && !is_unresolved(s, source.type) && canonical_type(s, source.type).kind == TypeKind::Record && never_defined_class(s, source.type)) {
+            return sema_report(s, p->decls.data[whole].tok, DiagSeverity::Error, DiagCode::IncompleteCast);
+        }
+    }
     if (declared == 0 || is_unresolved(s, declared)) return;
     Type c = canonical_type(s, declared);
     if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
@@ -19211,7 +19221,9 @@ static void check_incomplete_object(Sema* s, u32 decl) {
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack)) || d.name == 0 || d.name >= kNameSpecial) return;
     const Scope& home = p->scopes.data[d.scope];
-    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams || (d.kind == DeclKind::Var && home.kind == ScopeKind::Class && !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_))) return;
+    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams) return;
+    // (A static data member declared in its class may be of a class not yet defined, but not of an abstract one.)
+    const bool declared_static_member = d.kind == DeclKind::Var && home.kind == ScopeKind::Class && !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_);
     if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_))) return;
     // ('extern "C" struct S x;': a linkage specification without braces is "extern".)
     if (const DeclSyntax* x = d.kind == DeclKind::Var ? syntax_or_null(s, decl) : nullptr; x != nullptr) {
@@ -19239,6 +19251,22 @@ static void check_incomplete_object(Sema* s, u32 decl) {
         }
     }
     QualType type = decl_type(s, decl, 0);
+    // ("auto x = *p;" of a class that cannot be copied out: nothing is deduced, and what it is a copy of says which.)
+    if (d.kind == DeclKind::Var && (type == 0 || is_unresolved(s, type)) && value != 0 && !p->lang_c && p->nodes.data[value].kind == NodeKind::Unary && tok_is(s, p->nodes.data[value].tok, Tok::Star) &&
+        d.tok != 0 && kw_at(s, d.tok - 1) == Kw::auto_) {
+        Typer t = {};
+        typer_begin(s, &t, decl);
+        t.judging = true;
+        const Expr made = type_expr(&t, value, 0);
+        if (!t.in_template && made.type != 0 && !is_unresolved(s, made.type) && canonical_type(s, made.type).kind == TypeKind::Record) {
+            const Type m = canonical_type(s, made.type);
+            if (never_defined_class(s, made.type)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+            else if (m.a != 0 && (m.d != 0 || !decl_is_dependent(s, m.a)) && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, m.a), m.d)) & ~kQualMask)) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
+            }
+        }
+        return;
+    }
     if (type == 0 || is_unresolved(s, type)) return;
     // ("int a[];" of a local with nothing to count.)
     if (d.kind == DeclKind::Var && d.init == 0 && (d.flags & kDeclLocal) && !p->lang_c && canonical_type(s, type).kind == TypeKind::Array && (canonical_type(s, type).flags & kTypeIncomplete) &&
@@ -19249,6 +19277,7 @@ static void check_incomplete_object(Sema* s, u32 decl) {
     Type element = canonical_type(s, type);
     while (element.kind == TypeKind::Array && element.a != 0) element = canonical_type(s, element.a);
     if (element.kind == TypeKind::Record && specialized_after(s, element.d, d.tok)) return;
+    if (declared_static_member && never_defined_class(s, type)) return;
     if (!never_defined_class(s, type)) {
         // An object (or array of them) of an abstract class.
         Type c = canonical_type(s, type);
@@ -23659,6 +23688,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     report_return_types(s, &inside_body, n.last, &first, false, 0);
                 }
                 report_captures(t, node);
+                report_lambda_parameters(t, node);
                 report_jumps_out(s, n.last, false, false, 0);
                 report_declared_returns(t, &inside_body, node);
                 --s->reporting_lambda_count;
@@ -38734,6 +38764,7 @@ static void report_copy_captured(Typer* t, u32 tok, u32 decl) {
     Expr value = {};
     value.type = canonical(s, type);
     value.category = kLvalue;
+    if (never_defined_class(s, value.type)) return sema_report(s, tok, DiagSeverity::Error, DiagCode::IncompleteCast);
     report_deleted_copy(t, tok, value.type & ~kQualMask, value);
 }
 
@@ -38857,6 +38888,22 @@ static void report_captures(Typer* t, u32 lambda) {
         }
     }
     if (by_default == Tok::Equal || by_default == Tok::Amp) report_default_copies(t, lambda, end);
+}
+
+// "[](A a) {}" of a class that is never defined or is abstract: a lambda's parameter is an object, as a function's is.
+static void report_lambda_parameters(Typer* t, u32 lambda) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    u32 param = p->nodes.data[lambda].ref;
+    for (u32 i = 0; i < p->nodes.data[lambda].op && param != 0; ++i, param = p->decls.data[param].next) {
+        const QualType of = expr_decl_type(s, param, 0);
+        if (of == 0 || is_unresolved(s, of) || canonical_type(s, of).kind != TypeKind::Record) continue;
+        const Type c = canonical_type(s, of);
+        if (never_defined_class(s, of)) sema_report(s, p->decls.data[param].tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+        else if (c.a != 0 && (c.d != 0 || !decl_is_dependent(s, c.a)) && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, c.a), c.d)) & ~kQualMask)) {
+            sema_report(s, p->decls.data[param].tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
+        }
+    }
 }
 
 static bool is_fallthrough_statement(const Sema* s, u32 semi);
@@ -42444,6 +42491,8 @@ static void check_parts_made(Sema* s, u32 decl) {
     Typer t = {};
     typer_begin_body(s, &t, decl);
     if (t.in_template) return;
+    const Entity self = {cls, 0};
+    const AccessContext c = access_context(s, &t);
     // (Members and bases made from what no constructor of their class takes, "S(T t) : member(t) {}".)
     for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
         const Node& init = p->nodes.data[child];
@@ -42463,10 +42512,14 @@ static void check_parts_made(Sema* s, u32 decl) {
         if (!braces) report_narrowing_constructor(&t, made, child, r);
         if (r.implicit == kImplicitDefault) report_made_by_deleted(s, &t, init.tok, made, r);
         report_constructor_base(s, &t, init.tok, r);
-        if (init.ref != 0 && p->decls.data[init.ref].kind == DeclKind::Field) report_private_constructor(s, &t, init.tok, canonical(s, made) & ~kQualMask, r);
+        if (init.ref != 0 && p->decls.data[init.ref].kind == DeclKind::Field) {
+            report_private_constructor(s, &t, init.tok, canonical(s, made) & ~kQualMask, r);
+        } else if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0) {
+            // ("B() : A(1)" of a constructor A keeps to itself: a protected one is for this.)
+            const Entity base = {canonical_type(s, made).a, canonical_type(s, made).d};
+            if (member_hidden(s, r.decl, base, &self, c)) sema_report(s, init.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+        }
     }
-    const Entity self = {cls, 0};
-    const AccessContext c = access_context(s, &t);
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     Why why = Why::None;

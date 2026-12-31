@@ -6643,6 +6643,35 @@ static bool left_out_scope(Typer* t, const Node& n, u32 ident) {
 // argument-dependent lookup can find one), and it is not a name the compiler provides ("__builtin_FILE",
 // "_BitScanForward": every name that begins with an underscore is left out). In code as written: not in
 // a template, not where it is only judged.
+// Whether neither the class nor one around it, nor any base of those, has a member of the name. (False where that is not told.)
+static bool no_class_around_has(Sema* s, u32 cls, u32 ident) {
+    const Parser* p = s->p;
+    for (u32 steps = 0; cls != 0 && steps < 16; ++steps) {
+        const Decl& c = p->decls.data[cls];
+        if (c.kind != DeclKind::Class) return c.kind == DeclKind::Namespace;
+        if ((c.flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls)) return false;
+        u32 named = 0;
+        u32 inst = 0;
+        Why why = Why::None;
+        if (lookup_in_class(s, cls, 0, ident, &named, &inst, &why, 0) != Found::No) return false;
+        cls = c.parent;
+    }
+    return true;
+}
+
+// Whether everything of the name is a member of a class, or a local declared only further on.
+static bool only_members_or_later(Sema* s, u32 ident, u32 tok) {
+    const Parser* p = s->p;
+    if (p->module_unit != 0 || p->module_imported) return false;
+    for (u32 d = 1; d < p->decls.count; ++d) {
+        const Decl& decl = p->decls.data[d];
+        if (decl.name != ident) continue;
+        const ScopeKind home = p->scopes.data[decl.scope].kind;
+        if (home != ScopeKind::Class && !((home == ScopeKind::Block || home == ScopeKind::Function) && decl.tok > tok)) return false;
+    }
+    return true;
+}
+
 static bool name_is_undeclared(Typer* t, const Node& n) {
     Sema* s = t->s;
     if (n.ref != 0 || (n.extra != 0 && n.extra != n.tok) || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return false;
@@ -6676,6 +6705,8 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
     // function. Declared in a block, only that.)
     const Parser* p = s->p;
     if (left_out_scope(t, n, word.ident)) return true;
+    // (In a member function, a name that only other classes declare: "g(h); double h = 1;".)
+    if (t->cls != 0 && t->function != 0 && !tok_is(s, n.tok + 1, Tok::LParen) && only_members_or_later(s, word.ident, n.tok) && no_class_around_has(s, t->cls, word.ident)) return true;
     if (t->cls != 0 || t->function == 0 || t->this_known) return false;
     const Decl& fn = p->decls.data[t->function];
     if (fn.kind != DeclKind::Function || p->scopes.data[fn.scope].kind != ScopeKind::Namespace || (fn.flags & (kDeclTemplated | kDeclLambda | kDeclFriend)) || (p->scopes.data[fn.scope].flags & kScopeTemplated)) return false;

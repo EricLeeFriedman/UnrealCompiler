@@ -6108,6 +6108,11 @@ static bool resolve_name_of(Typer* t, const Node& n, u32* decl, u32* inst) {
                     if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef ||
                         c.kind == TypeKind::Array || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Function) {
                         t->invalid = true;
+                        // (An error where an instance's body writes it, as of a class that has no such member, below.)
+                        if (t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) && name.kind == Tok::Identifier && ident == name.ident &&
+                            !conversion && !t->judging && !t->in_template && s->unevaluated == 0 && !s->p->lang_c && !tok_is(s, n.tok + 1, Tok::Less) && !in_pack_expansion(s, n.tok)) {
+                            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMembersToName);
+                        }
                     }
                     return false;
                 }

@@ -862,6 +862,130 @@ bool is_apart(const Folder* f, Operand a, Operand b) {
     return slots && objects[0] != objects[1];
 }
 
+Operand fold_icmp(Folder* f);
+
+// Compares two numbers or addresses that are both not known.
+Operand fold_icmp_of_two(Folder* f) {
+    Module* m = f->m;
+    Inst* inst = f->inst;
+    const TypeId t = inst->type;
+    const u32 bits = int_bits(m, t);
+    if (t == T_PTR && (inst->sub == P_EQ || inst->sub == P_NE)) {
+        // Two addresses made from one are the same when what was added is.
+        Place p = {}, q = {};
+        if (!places_of(f, inst->a, inst->b, &p, &q)) {
+            if (is_apart(f, inst->a, inst->b)) return op_imm(inst->sub == P_NE);
+            // Two that are as far from two others are the same when those are, as the members of two objects.
+            const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
+            i64 far = 0, too = 0;
+            if (!x || !y || x->op != OP_PTRADD || y->op != OP_PTRADD || !int_value(m, x->b, x->type, &far) || !int_value(m, y->b, y->type, &too) || far != too) return 0;
+            inst->a = x->a;
+            inst->b = y->a;
+            return fold_icmp(f);
+        }
+        if (p.index == q.index && p.scale == q.scale) return op_imm((p.distance == q.distance) == (inst->sub == P_EQ));
+        if (p.distance != q.distance) return 0;
+        const Place& more = p.index ? p : q;
+        const Operand other = p.index ? q.index : 0;  // (0: none)
+        if ((more.scale != 1 && !more.inside) || (other && (q.scale != p.scale || (p.scale != 1 && !q.inside)))) return 0;
+        inst->type = T_I64;
+        inst->a = more.index;
+        inst->b = other;
+        if (!other) inst->b = op_imm(0);
+        return fold_icmp(f);
+    }
+    // Two numbers that were widened alike compare as they did before.
+    const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
+    // A number and the same with a constant added, or two of these, compare as the constants do when nothing went over the end.
+    auto with_added = [&](const Inst* made, Operand of, i64* added) {
+        if (!made || made->op != OP_ADD || !(made->flags & F_NSW) || !int_value(m, made->b, t, added)) return of;
+        return made->a;
+    };
+    i64 more = 0, less = 0;
+    const Operand of = with_added(x, inst->a, &more), other = with_added(y, inst->b, &less);
+    if (is_value(of) && of == other && bits > 1 && (inst->sub >= P_SGT || inst->sub == P_EQ || inst->sub == P_NE)) return op_imm(compare_ints(inst->sub, more, less));
+    if (!x || !y || x->op != y->op || x->b != y->b || (x->op != OP_ZEXT && x->op != OP_SEXT) || int_bits(m, x->b) < 8) return 0;
+    if (x->op == OP_ZEXT && inst->sub >= P_SGT) inst->sub = static_cast<u8>(inst->sub - P_SGT + P_UGT);
+    inst->a = x->a;
+    inst->b = y->a;
+    inst->type = x->b;
+    return fold_icmp(f);
+}
+
+// The comparison is whether what `x` makes, its first side, is the constant `b`, or is not: asked of what `x` is made from instead.
+// 0 when it stays a comparison, which may have changed in its place.
+Operand fold_equality(Folder* f, const Inst* x, i64 b) {
+    Module* m = f->m;
+    Inst* inst = f->inst;
+    const TypeId t = inst->type;
+    const u32 bits = int_bits(m, t);
+    i64 inner = 0;
+    if (t == T_I1) {
+        // x == true, x != false; and the two that are its opposite.
+        if ((inst->sub == P_EQ) == (b != 0)) return inst->a;
+        *inst = make_inst(OP_XOR, T_I1, inst->a, op_imm(1));
+        f->inst = inst;
+        return fold_int(f);
+    }
+    if (x->op == OP_ZEXT && int_bits(m, x->b)) {
+        u32 from = int_bits(m, x->b);
+        if (b < 0 || (static_cast<u64>(b) & ~mask_of(from))) return op_imm(inst->sub == P_NE);
+        inst->a = x->a;
+        inst->type = x->b;
+        inst->b = int_operand(m, x->b, b);
+        return fold_icmp(f);
+    }
+    if (x->op == OP_SEXT && int_bits(m, x->b) > 1 && extend(static_cast<u64>(b), int_bits(m, x->b)) == b) {
+        inst->a = x->a;
+        inst->type = x->b;
+        inst->b = int_operand(m, x->b, b);
+        return fold_icmp(f);
+    }
+    if (x->op == OP_ADD && int_value(m, x->b, t, &inner)) {
+        inst->a = x->a;
+        inst->b = int_operand(m, t, extend(static_cast<u64>(b) - static_cast<u64>(inner), bits));
+        return fold_icmp(f);
+    }
+    if (x->op == OP_LSHR && int_value(m, x->b, t, &inner) && inner > 0 && inner < static_cast<i64>(bits)) {
+        if (inner == static_cast<i64>(bits) - 1 && (b == 0 || b == 1)) {
+            // The sign.
+            inst->sub = (inst->sub == P_EQ) == (b == 1) ? P_SLT : P_SGE;
+            inst->a = x->a;
+            inst->b = op_imm(0);
+        } else if (b == 0 && inner <= 30) {
+            inst->sub = inst->sub == P_EQ ? P_ULT : P_UGE;
+            inst->a = x->a;
+            inst->b = int_operand(m, t, i64{1} << inner);
+        }
+        return 0;
+    }
+    if (x->op == OP_OR && b == 0) {
+        // A number and what is nothing when the number is: `m | m << 2`, as the sign bits of a vector's two halves are joined.
+        const Operand sides[2] = {x->a, x->b};
+        for (u32 k = 0; k < 2; k++) {
+            const Inst* other = made_by(f, sides[1 - k]);
+            if (!other || !is_value(sides[k]) || other->a != sides[k] || (other->op != OP_SHL && other->op != OP_LSHR && other->op != OP_ASHR && other->op != OP_AND && other->op != OP_MUL)) continue;
+            inst->a = sides[k];
+            return fold_icmp(f);
+        }
+    }
+    if (x->op == OP_SUB && b == 0) {
+        inst->b = x->b;
+        inst->a = x->a;
+        return 0;
+    }
+    i64 by = 0;
+    if (const Operand of = b == 0 ? times_what(f, x, &by) : 0) {
+        inst->a = of;
+        return fold_icmp(f);
+    }
+    if (x->op == OP_XOR && int_value(m, x->b, t, &inner)) {
+        inst->a = x->a;
+        inst->b = int_operand(m, t, b ^ inner);
+    }
+    return 0;
+}
+
 Operand fold_icmp(Folder* f) {
     Module* m = f->m;
     Inst* inst = f->inst;
@@ -887,48 +1011,7 @@ Operand fold_icmp(Folder* f) {
         u8 p = inst->sub;
         return op_imm(p == P_EQ || p == P_UGE || p == P_ULE || p == P_SGE || p == P_SLE);
     }
-    if (!has_b && t == T_PTR && (inst->sub == P_EQ || inst->sub == P_NE)) {
-        // Two addresses made from one are the same when what was added is.
-        Place p = {}, q = {};
-        if (!places_of(f, inst->a, inst->b, &p, &q)) {
-            if (is_apart(f, inst->a, inst->b)) return op_imm(inst->sub == P_NE);
-            // Two that are as far from two others are the same when those are, as the members of two objects.
-            const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
-            i64 far = 0, too = 0;
-            if (!x || !y || x->op != OP_PTRADD || y->op != OP_PTRADD || !int_value(m, x->b, x->type, &far) || !int_value(m, y->b, y->type, &too) || far != too) return 0;
-            inst->a = x->a;
-            inst->b = y->a;
-            return fold_icmp(f);
-        }
-        if (p.index == q.index && p.scale == q.scale) return op_imm((p.distance == q.distance) == (inst->sub == P_EQ));
-        if (p.distance != q.distance) return 0;
-        const Place& more = p.index ? p : q;
-        const Operand other = p.index ? q.index : 0;  // (0: none)
-        if ((more.scale != 1 && !more.inside) || (other && (q.scale != p.scale || (p.scale != 1 && !q.inside)))) return 0;
-        inst->type = T_I64;
-        inst->a = more.index;
-        inst->b = other;
-        if (!other) inst->b = op_imm(0);
-        return fold_icmp(f);
-    }
-    if (!has_b) {
-        // Two numbers that were widened alike compare as they did before.
-        const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
-        // A number and the same with a constant added, or two of these, compare as the constants do when nothing went over the end.
-        auto with_added = [&](const Inst* made, Operand of, i64* added) {
-            if (!made || made->op != OP_ADD || !(made->flags & F_NSW) || !int_value(m, made->b, t, added)) return of;
-            return made->a;
-        };
-        i64 more = 0, less = 0;
-        const Operand of = with_added(x, inst->a, &more), other = with_added(y, inst->b, &less);
-        if (is_value(of) && of == other && bits > 1 && (inst->sub >= P_SGT || inst->sub == P_EQ || inst->sub == P_NE)) return op_imm(compare_ints(inst->sub, more, less));
-        if (!x || !y || x->op != y->op || x->b != y->b || (x->op != OP_ZEXT && x->op != OP_SEXT) || int_bits(m, x->b) < 8) return 0;
-        if (x->op == OP_ZEXT && inst->sub >= P_SGT) inst->sub = static_cast<u8>(inst->sub - P_SGT + P_UGT);
-        inst->a = x->a;
-        inst->b = y->a;
-        inst->type = x->b;
-        return fold_icmp(f);
-    }
+    if (!has_b) return fold_icmp_of_two(f);
     bool equality = inst->sub == P_EQ || inst->sub == P_NE;
     if (b == 0) {
         if (inst->sub == P_ULT) return op_imm(0);
@@ -1024,72 +1107,7 @@ Operand fold_icmp(Folder* f) {
         inst->b = int_operand(m, x->b, extend(static_cast<u64>(b), from));
         return fold_icmp(f);
     }
-    if (!equality) return 0;
-    i64 inner = 0;
-    if (t == T_I1) {
-        // x == true, x != false; and the two that are its opposite.
-        if ((inst->sub == P_EQ) == (b != 0)) return inst->a;
-        *inst = make_inst(OP_XOR, T_I1, inst->a, op_imm(1));
-        f->inst = inst;
-        return fold_int(f);
-    }
-    if (x->op == OP_ZEXT && int_bits(m, x->b)) {
-        u32 from = int_bits(m, x->b);
-        if (b < 0 || (static_cast<u64>(b) & ~mask_of(from))) return op_imm(inst->sub == P_NE);
-        inst->a = x->a;
-        inst->type = x->b;
-        inst->b = int_operand(m, x->b, b);
-        return fold_icmp(f);
-    }
-    if (x->op == OP_SEXT && int_bits(m, x->b) > 1 && extend(static_cast<u64>(b), int_bits(m, x->b)) == b) {
-        inst->a = x->a;
-        inst->type = x->b;
-        inst->b = int_operand(m, x->b, b);
-        return fold_icmp(f);
-    }
-    if (x->op == OP_ADD && int_value(m, x->b, t, &inner)) {
-        inst->a = x->a;
-        inst->b = int_operand(m, t, extend(static_cast<u64>(b) - static_cast<u64>(inner), bits));
-        return fold_icmp(f);
-    }
-    if (x->op == OP_LSHR && int_value(m, x->b, t, &inner) && inner > 0 && inner < static_cast<i64>(bits)) {
-        if (inner == static_cast<i64>(bits) - 1 && (b == 0 || b == 1)) {
-            // The sign.
-            inst->sub = (inst->sub == P_EQ) == (b == 1) ? P_SLT : P_SGE;
-            inst->a = x->a;
-            inst->b = op_imm(0);
-        } else if (b == 0 && inner <= 30) {
-            inst->sub = inst->sub == P_EQ ? P_ULT : P_UGE;
-            inst->a = x->a;
-            inst->b = int_operand(m, t, i64{1} << inner);
-        }
-        return 0;
-    }
-    if (x->op == OP_OR && b == 0) {
-        // A number and what is nothing when the number is: `m | m << 2`, as the sign bits of a vector's two halves are joined.
-        const Operand sides[2] = {x->a, x->b};
-        for (u32 k = 0; k < 2; k++) {
-            const Inst* other = made_by(f, sides[1 - k]);
-            if (!other || !is_value(sides[k]) || other->a != sides[k] || (other->op != OP_SHL && other->op != OP_LSHR && other->op != OP_ASHR && other->op != OP_AND && other->op != OP_MUL)) continue;
-            inst->a = sides[k];
-            return fold_icmp(f);
-        }
-    }
-    if (x->op == OP_SUB && b == 0) {
-        inst->b = x->b;
-        inst->a = x->a;
-        return 0;
-    }
-    i64 by = 0;
-    if (const Operand of = b == 0 ? times_what(f, x, &by) : 0) {
-        inst->a = of;
-        return fold_icmp(f);
-    }
-    if (x->op == OP_XOR && int_value(m, x->b, t, &inner)) {
-        inst->a = x->a;
-        inst->b = int_operand(m, t, b ^ inner);
-    }
-    return 0;
+    return equality ? fold_equality(f, x, b) : 0;
 }
 
 }  // namespace

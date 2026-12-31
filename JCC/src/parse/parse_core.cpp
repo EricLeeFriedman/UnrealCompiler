@@ -1693,7 +1693,8 @@ u32 lookup_unqualified(Parser* p, u32 name) {
                     deferred.scope[i] = 0;
                     follow_deferred(p, &deferred);
                 }
-            } else if (u32 found = lookup_linked(p, scope, name)) {
+            // (In C a member is in another name space than the types and variables: "typedef int x; struct S { int x; x z; };".)
+            } else if (u32 found = lookup_linked(p, scope, name); found != 0 && !(p->lang_c && p->decls.data[found].kind == DeclKind::Field)) {
                 // (A member of a base that depends on the template's parameters is not found
                 // where a template parameter of that name is, [temp.local]: "IndexSize" in
                 // "template <int IndexSize> class TBufferArchive : public TMemoryWriter<IndexSize>,

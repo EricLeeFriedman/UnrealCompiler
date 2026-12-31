@@ -20675,16 +20675,19 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
         return;
     }
-    if (is_function && p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) {
+    if (is_function && p->lang_c && d.name != 0 && d.name < kNameSpecial && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) {
         // A function of a C file declared again with another type, "void f(int); void f(long);": the return type, the number of
         // parameters, whether they end in "...", or a parameter, between two declarations that both have a prototype.
-        const Scope& fhome = p->scopes.data[d.scope];
-        if (fhome.kind == ScopeKind::Namespace && !declared_with_attribute_list(s, decl)) {
+        // (One declared in a block, "void g(void) { int f(int); }", is the file's.)
+        const u32 file = enclosing_namespace(p, d.scope);
+        const u32* outer = file != d.scope ? p->names.find((u64{file} << 32) | d.name) : nullptr;
+        const u32 earlier = file != d.scope ? (outer != nullptr ? *outer : 0) : d.prev_named;
+        if (!declared_with_attribute_list(s, decl)) {
             QualType mine = decl_type(s, decl, 0);
             if (mine != 0 && !is_unresolved(s, mine) && canonical_type(s, mine).kind == TypeKind::Function) {
-                for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+                for (u32 before = earlier, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
                     const Decl& o = p->decls.data[before];
-                    if (o.scope != d.scope || o.kind != DeclKind::Function || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) continue;
+                    if (before >= decl || o.scope != file || o.kind != DeclKind::Function || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
                     if (declared_with_attribute_list(s, before)) continue;
                     QualType theirs = decl_type(s, before, 0);
                     if (theirs == 0 || is_unresolved(s, theirs) || canonical_type(s, theirs).kind != TypeKind::Function) continue;

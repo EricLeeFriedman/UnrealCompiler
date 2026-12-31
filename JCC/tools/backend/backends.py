@@ -73,18 +73,36 @@ def for_older_clang(text, major):
     return text
 
 
-def default_jcc_backend():
-    found = os.environ.get("JCC_BACKEND_EXE")
+def built_program(name, variable):
+    """The program `variable` of the environment names, else the one build.py built, else the one on the PATH."""
+    found = os.environ.get(variable)
     if found:
         return found
     for config in ("release", "relwithdebinfo", "debug", ""):
-        candidate = os.path.join(REPO, "build", config, "bin", "jcc-backend")
+        candidate = os.path.join(REPO, "build", config, "bin", name)
         if os.path.exists(candidate):
             return candidate
-    return "jcc-backend"
+    return name
+
+
+def default_jcc_backend():
+    return built_program("jcc-backend", "JCC_BACKEND_EXE")
+
+
+def default_objrun():
+    return built_program("jcc-objrun", "JCC_OBJRUN")
 
 
 CRASHED = "the compiler crashed (status"  # at the end of compile_module's log, when it did
+
+
+def failure_of_step(name, command, timeout):
+    """Runs one step that comes before the object. Gives why it failed, the step's name and what it said, or an empty string."""
+    try:
+        r = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return f"{name}: {e}"
+    return f"{name}: {r.stdout}{r.stderr}" if r.returncode != 0 else ""
 
 
 def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
@@ -92,47 +110,31 @@ def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
     opt_flags = shlex.split(os.environ.get("JCC_OPT_FLAGS", ""))
     if backend in OPTIMIZED_BACKENDS:
         optimized = obj_path + ".opt.ll"
-        try:
-            r = subprocess.run([default_jcc_backend(), "opt", *opt_flags, ll_path, "-o", optimized], capture_output=True, stdin=subprocess.DEVNULL,
-                               encoding="utf-8", errors="replace", timeout=timeout)
-        except (subprocess.TimeoutExpired, OSError) as e:
-            return False, f"jcc-backend opt: {e}"
-        if r.returncode != 0:
-            return False, "jcc-backend opt: " + (r.stdout + r.stderr)
+        failure = failure_of_step("jcc-backend opt", [default_jcc_backend(), "opt", *opt_flags, ll_path, "-o", optimized], timeout)
+        if failure:
+            return False, failure
         ll_path = optimized
         backend = OPTIMIZED_BACKENDS[backend]
     source = ll_path
     if backend == INTERP_BACKEND:
-        try:
-            r = subprocess.run([default_jcc_backend(), "check", ll_path], capture_output=True, stdin=subprocess.DEVNULL,
-                               encoding="utf-8", errors="replace", timeout=timeout)
-        except (subprocess.TimeoutExpired, OSError) as e:
-            return False, f"jcc-backend check: {e}"
-        if r.returncode != 0:
-            return False, "jcc-backend check: " + (r.stdout + r.stderr)
+        failure = failure_of_step("jcc-backend check", [default_jcc_backend(), "check", ll_path], timeout)
+        if failure:
+            return False, failure
         shutil.copyfile(ll_path, obj_path)
         return True, ""
     if backend in PRINTED_BACKENDS:
         # Through our IR first: read by our reader, written back by our printer, then LLVM.
         printed = obj_path + ".printed.ll"
-        try:
-            r = subprocess.run([default_jcc_backend(), "print", "--split-coroutines", ll_path, "-o", printed], capture_output=True, stdin=subprocess.DEVNULL,
-                               encoding="utf-8", errors="replace", timeout=timeout)
-        except (subprocess.TimeoutExpired, OSError) as e:
-            return False, f"jcc-backend print: {e}"
-        if r.returncode != 0:
-            return False, "jcc-backend print: " + (r.stdout + r.stderr)
+        failure = failure_of_step("jcc-backend print", [default_jcc_backend(), "print", "--split-coroutines", ll_path, "-o", printed], timeout)
+        if failure:
+            return False, failure
         ll_path = source = printed
         backend = PRINTED_BACKENDS[backend]
     if backend == OUR_BACKEND_ON_O2:
         source = obj_path + ".O2.ll"
-        try:
-            r = subprocess.run([clang, f"--target={TRIPLE}", "-S", "-emit-llvm", "-O2", "-w", "-x", "ir", ll_path, "-o", source], capture_output=True,
-                               stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=timeout)
-        except (subprocess.TimeoutExpired, OSError) as e:
-            return False, f"clang -O2: {e}"
-        if r.returncode != 0:
-            return False, "clang -O2: " + r.stderr
+        failure = failure_of_step("clang -O2", [clang, f"--target={TRIPLE}", "-S", "-emit-llvm", "-O2", "-w", "-x", "ir", ll_path, "-o", source], timeout)
+        if failure:
+            return False, failure
         ll_path = source
     if backend in LLVM_BACKENDS:
         major = clang_major(clang)
@@ -162,17 +164,6 @@ def compile_module(backend, ll_path, obj_path, clang="clang", timeout=600):
     if r.returncode < 0 or r.returncode > 0xFFFF:  # a signal, or an exception's code on Windows
         log += "\n%s %#x)" % (CRASHED, r.returncode & 0xFFFFFFFF)
     return r.returncode == 0 and os.path.exists(obj_path), log
-
-
-def default_objrun():
-    found = os.environ.get("JCC_OBJRUN")
-    if found:
-        return found
-    for config in ("release", "relwithdebinfo", "debug", ""):
-        candidate = os.path.join(REPO, "build", config, "bin", "jcc-objrun")
-        if os.path.exists(candidate):
-            return candidate
-    return "jcc-objrun"
 
 
 def run_objects(objects, timeout=60, args=(), entry=None, objrun=None, cwd=None):

@@ -8179,9 +8179,9 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
         if (all.count == sizeof(all.types) / sizeof(all.types[0])) return false;
         add_operand_type(&all, canonical(s, type_pointer(s, canonical(s, t.a) | pointee_quals)));
     }
-    // (No order of a pointer and a std::nullptr_t.)
+    // (No order of a pointer and a std::nullptr_t or 0: the built-in operator is weighed, and is no valid one where it is chosen.)
     const auto only_null = [&](const OperandTypes& side) { return side.count == 1 && type_of(s, side.types[0]).kind == TypeKind::Builtin && type_of(s, side.types[0]).builtin == Builtin::NullPtr; };
-    const bool no_order = compares && !equal && (only_null(sides[0]) || only_null(sides[1]));
+    const bool no_order = compares && !equal && (only_null(sides[0]) || only_null(sides[1]) || operands[0].is_null || operands[1].is_null);
     // (A number of no class keeps its type when the built-in operator is chosen, [over.match.oper]/11: a floating one counts
     // no pointer on, though the candidate is weighed. What a class gives is converted.)
     const auto counts = [&](u32 i) {
@@ -8205,7 +8205,10 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
         }
         if (only_functions && to.kind == TypeKind::Builtin && to.builtin == Builtin::Void) continue;
         if (compares && t.kind == TypeKind::Enum && compared_by_function(set, type)) continue;
-        if (compares && !(no_order && t.kind == TypeKind::Pointer) && (t.kind == TypeKind::Pointer || t.kind == TypeKind::Enum || (equal && (null || t.kind == TypeKind::MemberPointer)))) add_built_in(set, operands, type, type, false);
+        const u32 first = set->list.count;
+        if (compares && (t.kind == TypeKind::Pointer || t.kind == TypeKind::Enum || (equal && (null || t.kind == TypeKind::MemberPointer))))
+            add_built_in(set, operands, type, type, false);
+        if (set->list.count != first && no_order && t.kind == TypeKind::Pointer) set->list.data[set->list.count - 1].uncounted = true;
         if (op == Tok::Minus && objects(type)) add_built_in(set, operands, type, type, false);
         // (A pointer that the operand itself is or is made, as clang-cl has it: not the 0 of "k[0]".)
         const u32 before = set->list.count;

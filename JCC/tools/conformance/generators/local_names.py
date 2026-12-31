@@ -106,6 +106,10 @@ def program(r):
     decls, calls = [], []
     for n in range(r.randint(2, 4)):
         d, c = g.place(n)
+        # (In which order templates' variables are made beside others is not told, and "uid" counts: one of those stands alone.)
+        if d.startswith(f'template<class T> int p{n} = ') or 'static inline int a' in d and d.startswith('template'):
+            decls, calls = [d], c
+            break
         decls.append(d)
         calls += c
     if r.random() < .5: r.shuffle(calls)

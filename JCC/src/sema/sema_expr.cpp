@@ -31265,6 +31265,14 @@ void note_lambda_site(Sema* s, u32 node, Env env) {
     // (Inside other lambdas of a variable of a namespace, "auto add = [](auto a) { return [=](auto b) { return a + b; }; };": in those.)
     u32 around[kMaxLambdaDepth] = {};
     const u32 count = fn == 0 ? lambdas_around(s, tok, around) : 0;
+    if (count != 0 && (p->decls.data[env.of].flags & kDeclLocal)) {
+        // (In a variable of such a lambda's body, "int n = [](auto a) { int m = [](auto b) { ... }(1); ... }(2);": the namespace's variable is
+        // meant.)
+        const u64* outer = s->lambda_functions.find(around[0]);
+        u32 home = outer != nullptr ? static_cast<u32>(*outer) : env.of;
+        while (home != 0 && (p->decls.data[home].kind != DeclKind::Var || (p->decls.data[home].flags & kDeclLocal))) --home;
+        if (home != 0 && p->decls.data[home].init != 0 && p->decls.data[home].tok < p->nodes.data[around[0]].tok) env.of = home;
+    }
     u64 inside = 0;
     for (u32 i = 0; i < count; ++i) {
         if (s->lambda_functions.find(around[i]) == nullptr) s->lambda_functions.put(around[i], env.of | (inside << 32));

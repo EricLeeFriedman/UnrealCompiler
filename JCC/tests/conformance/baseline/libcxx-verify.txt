@@ -185,6 +185,9 @@ std/containers/unord/unord.set/empty.verify.cpp
 std/containers/unord/unord.set/unord.set.cnstr/deduct.verify.cpp
 std/containers/views/mdspan/default_accessor/element_type.verify.cpp
 std/containers/views/mdspan/extents/index_type.verify.cpp
+std/containers/views/mdspan/layout_left/extents.verify.cpp
+std/containers/views/mdspan/layout_right/extents.verify.cpp
+std/containers/views/mdspan/layout_stride/extents.verify.cpp
 std/containers/views/mdspan/mdspan/conversion.verify.cpp
 std/containers/views/mdspan/mdspan/element_type.verify.cpp
 std/containers/views/mdspan/mdspan/extents.verify.cpp

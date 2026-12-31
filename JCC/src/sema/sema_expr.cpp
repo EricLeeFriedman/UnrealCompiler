@@ -45283,7 +45283,14 @@ static u32 parameter_typed(Sema* s, u32 name, Tok* between) {
     const u32 ref = at < p->tok_ref.count ? p->tok_ref.data[at] : 0;
     if (ref == 0 || p->decls.data[ref].kind != DeclKind::TemplateTypeParam || (p->decls.data[ref].flags & kDeclPack)) return 0;
     u32 before = at - 1;
-    while (before > 0 && (kw_at(s, before) == Kw::const_ || kw_at(s, before) == Kw::static_ || kw_at(s, before) == Kw::typedef_ || kw_at(s, before) == Kw::mutable_)) --before;
+    for (;;) {
+        while (before > 0 && (kw_at(s, before) == Kw::const_ || kw_at(s, before) == Kw::static_ || kw_at(s, before) == Kw::typedef_ || kw_at(s, before) == Kw::mutable_)) --before;
+        // (Nor do attributes before them, "[[no_unique_address]] T t;".)
+        if (before < 4 || !tok_is(s, before, Tok::RSquare) || !tok_is(s, before - 1, Tok::RSquare)) break;
+        while (before > 1 && !(tok_is(s, before, Tok::LSquare) && tok_is(s, before - 1, Tok::LSquare))) --before;
+        if (before < 2) return 0;
+        before -= 2;
+    }
     if (!(before == 0 || tok_is(s, before, Tok::Semi) || tok_is(s, before, Tok::LBrace) || tok_is(s, before, Tok::RBrace) || tok_is(s, before, Tok::Colon))) return 0;
     return ref;
 }
@@ -45295,7 +45302,9 @@ static void check_instance_members(Sema* s, u32 cls, u32 inst) {
     for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         const bool object = d.kind == DeclKind::Field || d.kind == DeclKind::Var;
-        if ((!object && d.kind != DeclKind::Typedef) || d.name == 0 || d.name >= kNameSpecial || d.tok == 0 || !(tok_is(s, d.tok + 1, Tok::Semi) || tok_is(s, d.tok + 1, Tok::LSquare))) continue;
+        if ((!object && d.kind != DeclKind::Typedef) || d.name == 0 || d.name >= kNameSpecial || d.tok == 0) continue;
+        // (A member with an initializer, "T t{};", as one without.)
+        if (!(tok_is(s, d.tok + 1, Tok::Semi) || tok_is(s, d.tok + 1, Tok::LSquare) || (d.kind == DeclKind::Field && (tok_is(s, d.tok + 1, Tok::LBrace) || tok_is(s, d.tok + 1, Tok::Equal))))) continue;
         Tok between = Tok::None;
         if (parameter_typed(s, d.tok, &between) == 0) continue;
         const u32 written = d.tok - (between == Tok::None ? 1u : 2u);
@@ -45319,6 +45328,19 @@ static void check_instance_members(Sema* s, u32 cls, u32 inst) {
         }
         if (code != DiagCode::None) sema_report(s, d.tok, DiagSeverity::Error, code);
     }
+}
+
+// Whether a data member of the class is of type void in this instance, "extents_type __e{};" of "mapping<void>".
+static bool has_void_field(Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind != DeclKind::Field) continue;
+        const QualType type = decl_type(s, child, inst);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) return true;
+    }
+    return false;
 }
 
 // "friend void f(int) {}" in a class template whose second class defines the same function again: nothing in the declaration
@@ -45457,6 +45479,13 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         next_asked[i] = *head;
         *head = i + 1;
     }
+    // (A member of type void leaves a class without a layout: its static_asserts are not met with the classes laid out.)
+    auto made_once = [&](u32 cls, u32 inst) {
+        check_made_names_once(s, &names, &kept, &made, &friends, cls, inst);
+        const u32* head = first.find(cls);
+        if (head == nullptr || !has_void_field(s, cls, inst)) return;
+        for (u32 at = head != nullptr ? *head : 0; at != 0; at = next[at - 1]) check_instance_assert(s, at - 1, Env{inst, cls});
+    };
     const bool any = first.count != 0 || asked.count != 0;
     // (Where no code was generated, nothing is laid out yet: the classes of variables and of the members that are called.)
     for (u32 decl : checked) {
@@ -45483,7 +45512,7 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         u32 env = 0;
         Why why = Why::None;
         if (cls.inst == 0 || (s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)) || !class_defined(s, cls.decl, cls.inst) || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) continue;
-        check_made_names_once(s, &names, &kept, &made, &friends, def, env);
+        made_once(def, env);
     }
     // (Asking about one may lay out more.)
     for (u32 i = 0; i < s->layouts.count; ++i) {
@@ -45503,7 +45532,7 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
             while (open > 0 && !tok_is(s, open, Tok::LParen)) --open;
             if (tok_is(s, open, Tok::LParen)) check_qualified_names(s, Env{laid.inst, laid.decl}, start, skip_group(s, open, p->toks.count));
         }
-        check_made_names_once(s, &names, &kept, &made, &friends, laid.decl, laid.inst);
+        made_once(laid.decl, laid.inst);
     }
     // (And the classes of variables: one that could not be laid out for such a name is not among those.)
     for (u32 decl : checked) {
@@ -45516,7 +45545,7 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         u32 env = 0;
         Why why = Why::None;
         if (c.kind != TypeKind::Record || c.d == 0 || (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)) || !class_defined(s, c.a, c.d) || !class_pattern(s, c.a, c.d, &def, &env, &why)) continue;
-        check_made_names_once(s, &names, &kept, &made, &friends, def, env);
+        made_once(def, env);
         // ("W<S> w;" and "W<S> w(1);", not "= make()", which may construct nothing here.)
         if (canonical_type(s, type).kind == TypeKind::Record && !tok_is(s, p->decls.data[decl].tok + 1, Tok::Equal)) check_field_inits(s, decl, def, env);
     }

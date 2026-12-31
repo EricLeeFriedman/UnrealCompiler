@@ -9007,7 +9007,7 @@ static QualType object_qualifier_named(Typer* t, Entity cls, u32 ident) {
 static QualType member_qualifier_walked(Typer* t, Entity cls, u32 start, u32 end) {
     Sema* s = t->s;
     QualType type = 0;
-    for (u32 tok = start; tok + 1 < end; tok += 2) {
+    for (u32 tok = start; tok < end; tok += 2) {
         if (tok_at(s, tok).kind != Tok::Identifier || !tok_is(s, tok + 1, Tok::ColonColon)) return 0;
         if (tok == start) {
             type = object_qualifier_named(t, cls, tok_at(s, tok).ident);

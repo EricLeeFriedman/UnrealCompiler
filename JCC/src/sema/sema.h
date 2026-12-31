@@ -628,6 +628,8 @@ enum class DiagCode : u16 {
     BindingCount,
     TemplateArguments,
     BadCapture,
+    CaptureOfTemporary,
+    TypeAsValue,
     StaticOverride,
     StaticOutsideClass,
     AutoWithoutInitializer,
@@ -877,6 +879,7 @@ enum class DiagCode : u16 {
     NoCoroutineTraits,
     NotACoroutine,
     ReturnInCoroutine,
+    SehInCoroutine,
     AwaitNotAllowed,
     TypedefTakesClassName,
     EnumDefinedInType,
@@ -934,6 +937,8 @@ enum class DiagCode : u16 {
     NoexceptMissing,
     QualifierHasNoMembers,  // "T::x" where T is a type that has no members: "int", a pointer
     ConstexprNoLiteral,
+    OverloadedNameUnused,  // "f;" of several functions: nothing tells which, and none is called
+    ConditionalPrecedence,
     Count,
 };
 struct SemaDiag {

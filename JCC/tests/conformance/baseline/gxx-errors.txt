@@ -355,6 +355,7 @@ cpp0x/udlit-raw-op-string-neg.C
 cpp0x/udlit-suffix-neg.C
 cpp0x/variadic-crash2.C
 cpp0x/variadic-crash6.C
+cpp0x/variadic-diag1.C
 cpp0x/variadic-ex1.C
 cpp0x/variadic-ex10.C
 cpp0x/variadic-ex4.C
@@ -401,6 +402,7 @@ cpp1y/lambda-ice1.C
 cpp1y/lambda-init19.C
 cpp1y/lambda-init2.C
 cpp1y/lambda-init7.C
+cpp1y/lambda-init9.C
 cpp1y/pr58533.C
 cpp1y/pr59113.C
 cpp1y/pr59629.C
@@ -606,6 +608,7 @@ diagnostic/incomplete-type-1.C
 diagnostic/inconsistent-deduction-1.C
 diagnostic/inhibit-warn-2.C
 diagnostic/long-short.C
+diagnostic/main1.C
 diagnostic/member-decl-1.C
 diagnostic/method1.C
 diagnostic/nested-name-1.C
@@ -824,6 +827,7 @@ lookup/pr84426.C
 lookup/scoped12.C
 lookup/scoped13.C
 lookup/scoped2.C
+lookup/scoped6.C
 lookup/scoped8.C
 lookup/suggestions-scoped-enums.C
 lookup/suggestions-unscoped-enums.C
@@ -1005,6 +1009,7 @@ parse/new2.C
 parse/new3.C
 parse/new5.C
 parse/no-type-defn1.C
+parse/no-value1.C
 parse/non-dependent2.C
 parse/non-templ1.C
 parse/octal1.C
@@ -1045,6 +1050,7 @@ parse/template20.C
 parse/template22.C
 parse/template25.C
 parse/template27.C
+parse/template8.C
 parse/typedef1.C
 parse/typedef3.C
 parse/typedef4.C

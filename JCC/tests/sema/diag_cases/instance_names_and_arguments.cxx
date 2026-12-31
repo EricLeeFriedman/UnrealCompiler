@@ -41,3 +41,9 @@ Signed<-1> m;
 Signed<3000000000LL - 3000000000LL> n;
 Painted<red> o;
 Unsigned<sizeof(int)> p;
+
+// In a function's body a value of such a type is named no more than a type of it, but where "if constexpr" leaves it out.
+template<class T> int value_of() { return T::value; }  // error
+int value_of_int = value_of<int>();
+template<class T> int left_out() { if constexpr (sizeof(T) > 64) return T::value; else return 0; }
+int left_out_int = left_out<int>();

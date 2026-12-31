@@ -2382,7 +2382,8 @@ QualType read_function(Reader* r, u32 open, u32 close, QualType ret, u16 flags) 
     u32 first = open + 1;
     if (close == first) {
         // "()": in C, no prototype (C17 6.7.6.3): a call may pass any arguments, promoted.
-        if (s->p->lang_c) flags |= kTypeNoProto;
+        // In C23 it means "(void)".
+        if (s->p->lang_c && !s->p->c23) flags |= kTypeNoProto;
     } else if (close == first + 1 && kw_at(s, first) == Kw::void_) {
         // "(void)"
     } else {

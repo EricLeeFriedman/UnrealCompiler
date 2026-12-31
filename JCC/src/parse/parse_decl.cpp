@@ -3923,7 +3923,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             fail(p, "'constexpr' is only for the declaration of an object");  // (and read on)
             break;
         }
-        if ((ctx == DeclCtx::Class || ctx == DeclCtx::Block || (ctx == DeclCtx::Namespace && p->head_count == 0)) && ds.defines_tag && ds.tag_decl != 0 && p->tentative == 0) {
+        if ((ctx == DeclCtx::Class || ctx == DeclCtx::Block || (ctx == DeclCtx::Namespace && p->head_count == 0)) && ds.defines_tag && ds.tag_decl != 0 && p->tentative == 0 &&
+            !(p->lang_c && ctx != DeclCtx::Class)) {  // (C: "union { int a; };" outside a structure declares nothing)
             // "union { int a; float b; };" in a class is a member object of that type. (In a
             // block, a local object of it, "union { const void* as_void; T as_T; };".)
             Decl* tag = &p->decls.data[ds.tag_decl];

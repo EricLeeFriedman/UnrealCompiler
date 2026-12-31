@@ -226,7 +226,7 @@ C_STD = {"89": None, "90": None, "99": "199901L", "9x": "199901L", "11": "201112
 
 # Warnings that are on in clang without a flag, or that its driver turns on: jcc-frontend starts with all of them off.
 CLANG_DEFAULT_WARNINGS = [
-    "-Wparentheses-equality", "-Woverloaded-shift-op-parentheses", "-Wreorder", "-Wpointer-bool-conversion",
+    "-Wparentheses", "-Wno-logical-op-parentheses", "-Wno-bitwise-op-parentheses", "-Wvla-cxx-extension", "-Wincompatible-library-redeclaration", "-Wparentheses-equality", "-Woverloaded-shift-op-parentheses", "-Wreorder", "-Wpointer-bool-conversion",
     "-Wundefined-bool-conversion", "-Wconstant-conversion", "-Wliteral-conversion", "-Wconstant-logical-operand",
     "-Wexceptions", "-Wint-to-pointer-cast", "-Wpointer-to-int-cast", "-Wunknown-attributes",
     "-Wcall-to-pure-virtual-from-ctor-dtor", "-Wnull-dereference", "-Wunsequenced", "-Wxor-used-as-pow",
@@ -1095,6 +1095,8 @@ def run_verify_test(args, relative):
             # (Deprecated in C++20: not said of a run of an earlier standard, nor of clang -cc1's default, C++17.)
             if not re.search(r"-std=(c|gnu)\+\+(20|2a|23|2b|26|2c)\b", run):
                 warn_flags.remove("-Wdeprecated-volatile")
+            if re.search(r"\s-f(freestanding|no-builtin)", run):  # (the library's functions are the program's own then)
+                warn_flags.remove("-Wincompatible-library-redeclaration")
             # (A test run without -fms-compatibility wants the standard's errors.)
             if "-fms-compatibility" not in run:
                 warn_flags.append("--strict")

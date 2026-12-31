@@ -149,7 +149,7 @@ enum : u64 {
     kMoreExceptions = u64{1} << 12,              // a handler behind one of its base, a throw from what does not throw
     kMoreIntToPointerCast = u64{1} << 13,        // "(int*)i"
     kMorePointerToIntCast = u64{1} << 14,        // "(int)p"
-    kMoreUnknownAttributes = u64{1} << 15,       // "[[foo::bar]]"
+    kMoreUnknownAttributes = u64{1} << 15,       // "[[foo::bar]]" and "__attribute__((bogus))"
     kMorePureCall = u64{1} << 16,                // "f();" of a pure virtual in a constructor
     kMoreNullDereference = u64{1} << 17,         // "*(int*)0 = 1;"
     kMoreUnsequenced = u64{1} << 18,             // "i++ + i"
@@ -216,6 +216,9 @@ enum : u64 {
     kThirdIntPrecision = u64{1} << 3,    // "char c = i;"
     kThirdShorten = u64{1} << 4,         // "int i = wide;" of 64 bits
     kThirdIntToFloat = u64{1} << 5,      // "float f = i;"
+    kThirdVlaExtension = u64{1} << 6,    // "int a[n];" in C++
+    kThirdLibraryRedeclaration = u64{1} << 7,  // C's "char memset(void);"
+    kThirdClangDefault = kThirdVlaExtension | kThirdLibraryRedeclaration,
     kThirdConversions = kThirdFloatToInt | kThirdFloatPrecision | kThirdIntPrecision | kThirdShorten | kThirdIntToFloat,  // what the walk of a body is asked for
 };
 
@@ -226,8 +229,10 @@ inline u64 sema_apply_third_warning_flag(u64 third, Str flag) {
         u64 bits;
     };
     static const Named kNamed[] = {
-        {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdComment}, {"most", kThirdComment}, {"everything", kThirdComment | kThirdConversions},
+        {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdComment}, {"most", kThirdComment}, {"everything", kThirdComment | kThirdConversions | kThirdVlaExtension | kThirdLibraryRedeclaration},
         {"float-conversion", kThirdFloatToInt}, {"implicit-float-conversion", kThirdFloatPrecision | kThirdIntToFloat}, {"implicit-int-float-conversion", kThirdIntToFloat}, {"conversion", kThirdConversions}, {"implicit-int-conversion", kThirdIntPrecision | kThirdShorten}, {"shorten-64-to-32", kThirdShorten},
+        {"incompatible-library-redeclaration", kThirdLibraryRedeclaration},
+        {"vla-cxx-extension", kThirdVlaExtension}, {"vla-extension", kThirdVlaExtension}, {"vla", kThirdVlaExtension},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return third;
     Str name = {flag.data + 2, flag.len - 2};
@@ -354,7 +359,7 @@ inline void sema_apply_warning_flag(WarningSet* set, Str flag) {
 
 // What clang has on with no flag.
 inline WarningSet sema_default_warnings() {
-    return WarningSet{{kWarnClangDefault, kMoreClangDefault}};
+    return WarningSet{{kWarnClangDefault, kMoreClangDefault, kThirdClangDefault}};
 }
 
 // Which warnings are errors: "-Werror" (or /WX) and "-Werror=<name>", with "-Wno-error=<name>" for those it leaves out.

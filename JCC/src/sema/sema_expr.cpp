@@ -35146,7 +35146,9 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
     report_ambiguous_constructor(s, t, n.tok, r);
     if (!elements) report_constructor_called(s, t, n.tok, init, r);
     // ("T()" and "new T[3]", where nothing makes a part. "new T": judged where its type is.)
-    if (r.implicit == kImplicitDefault && (n.kind != NodeKind::New || array)) report_made_by_deleted(s, t, n.tok, type, r);
+    const DeclSyntax* written = r.implicit == kImplicitNone && r.decl != 0 ? syntax_or_null(s, r.decl) : nullptr;
+    const bool defaulted = written != nullptr && (written->extra & (kSyntaxDefaulted | kSyntaxDeleted)) == kSyntaxDefaulted;
+    if ((r.implicit == kImplicitDefault || defaulted) && (n.kind != NodeKind::New || array)) report_made_by_deleted(s, t, n.tok, type, r);
     report_private_constructor(s, t, n.tok, type, r);
     if (r.kind != Overload::Chosen) {
         const char* why = overload_why_name(r.why);

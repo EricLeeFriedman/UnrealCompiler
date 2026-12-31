@@ -3050,10 +3050,10 @@ bool parse_type_id(Parser* p, DeclCtx ctx) {
     if (!ds.has_type) return fail(p, "expected a type");
     // ("sizeof(struct S { int a; })", a cast or a template argument: C++ defines no type there.)
     if (ds.defines_tag && !p->lang_c && p->tentative == 0) p->odd_forms.push(ds.first_tok);
-    // ("sizeof(auto)", "static_cast<auto*>(p)", "U<auto>": nothing is there for "auto" to be told from.)
-    if (ds.is_auto && ctx == DeclCtx::TypeId && !p->lang_c && p->tentative == 0) fail(p, "'auto' is not allowed here");  // (and read on)
     Declarator d = {};
     bool ok = parse_declarator(p, &d, kDeclaratorAbstract);
+    // ("sizeof(auto)", "(auto*)p", "U<auto>": nothing is there for "auto" to be told from. "F<auto(int) -> int>" tells it.)
+    if (ok && ds.is_auto && !d.has_trailing_return && ctx == DeclCtx::TypeId && !p->lang_c && p->tentative == 0) fail(p, "'auto' is not allowed here");  // (and read on)
     give(p, &ds.orphans);
     give(p, &d.params);
     return ok;

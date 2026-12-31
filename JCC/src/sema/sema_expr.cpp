@@ -9273,6 +9273,7 @@ static bool outlives_the_try(Sema* s, u32 tok, u32 node);
 static void report_deleted_copy(Typer* t, u32 tok, QualType param, const Expr& arg);
 static bool copy_is_deleted(Sema* s, QualType to, const Expr& value);
 static void report_condition(Typer* t, u32 node, bool integral);
+static void report_no_condition(Typer* t, u32 tok, const Expr& value, bool integral);
 static void report_void_condition(Typer* t, u32 node);
 static void report_range_element(Typer* t, u32 node);
 // "n->m" of a number, or of an object of a class with no "operator->", where the member was not found through it.
@@ -15130,8 +15131,20 @@ static void report_condition(Typer* t, u32 node, bool integral) {
     // ("switch (A())" too: the class is what is written, and typing that is out of no turn.)
     const Node& w = p->nodes.data[written];
     const bool made_empty = integral && w.kind == NodeKind::Construct && w.first != 0 && p->nodes.data[w.first].next == 0;
+    if (w.kind == NodeKind::DeclStmt) {
+        // ("if (S x = s)", "while (auto x = f())": the variable.)
+        if (w.ref == 0 || p->decls.data[w.ref].kind != DeclKind::Var) return;
+        const QualType type = decl_type(s, w.ref, 0);
+        if (type != 0) report_no_condition(t, p->nodes.data[node].tok, lvalue(type), integral);
+        return;
+    }
     if (w.kind != NodeKind::Name && w.kind != NodeKind::Member && !made_empty) return;
-    const Expr value = type_expr(t, node, 0);
+    report_no_condition(t, p->nodes.data[node].tok, type_expr(t, node, 0), integral);
+}
+
+// Reports a value that is certainly no condition, or with `integral` nothing a "switch" takes.
+static void report_no_condition(Typer* t, u32 tok, const Expr& value, bool integral) {
+    Sema* s = t->s;
     if (value.type == 0 || is_unresolved(s, value.type) || value.is_list) return;
     const Type c = canonical_type(s, value.type);
     if (c.kind == TypeKind::Record) {
@@ -15148,7 +15161,7 @@ static void report_condition(Typer* t, u32 node, bool integral) {
     } else if (!(c.kind == TypeKind::Enum && expr_is_scoped_enum(s, c))) {
         return;
     }
-    sema_report_types(s, p->nodes.data[node].tok, DiagCode::NotACondition, value.type, 0);
+    sema_report_types(s, tok, DiagCode::NotACondition, value.type, 0);
 }
 
 // "if (f())" and "!f()" where "f" returns nothing: a value of type void is no condition. Told from the
@@ -22638,6 +22651,8 @@ static u32 object_qualifiers(Sema* s, QualType type) {
     return quals;
 }
 
+static void report_function_cast(Typer* t, u32 tok, Kw word, u32 operand, QualType target);
+
 // Whether a cast from a pointee of `from` to one of `to` drops const or volatile.
 static bool drops_qualifiers(Sema* s, QualType from, QualType to) {
     return (object_qualifiers(s, from) & ~object_qualifiers(s, to) & (kQualConst | kQualVolatile)) != 0;
@@ -23077,6 +23092,11 @@ Expr cast_expr(Typer* t, const Node& n) {
             (given.address_count == 0 || (c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && c.kind != TypeKind::LValueRef))) {
             sema_report_types(s, n.tok, DiagCode::CastNotAllowed, given.type, type);
         }
+    }
+    // ("static_cast<void (*)(double)>(f)" of no f that takes a double, and a reinterpret_cast of several f's, which picks none.)
+    if (n.kind == NodeKind::NamedCast && typed_for_code(t) && !t->in_template && value_node != 0 && s->p->nodes.data[value_node].next == 0 &&
+        s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack && !is_unresolved(s, type)) {
+        report_function_cast(t, n.tok, kw_at(s, n.tok), value_node, type);
     }
     // (C: "(struct S)1" and "(int)s" of a structure. A structure cast to itself and anything cast to a union are GNU extensions.)
     if (s->p->lang_c && n.kind == NodeKind::CStyleCast && !t->judging && s->unevaluated == 0 && value_node != 0 && s->p->nodes.data[value_node].next == 0 &&
@@ -24093,13 +24113,12 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                         t->invalid = true;
                     }
                     report_object_call(t, n.tok, chosen_decl, chosen_inst, qt_quals(canonical(s, object.type)), object.category);
-                    // (An enum class is no index of a class template's "operator[](int)": no conversion makes it one.)
-                    const Type given = index.type != 0 && !is_unresolved(s, index.type) ? canonical_type(s, index.type) : Type{};
-                    if (chosen_inst != 0 && checked_here(t) && given.kind == TypeKind::Enum && expr_is_scoped_enum(s, given)) {
-                        const QualType made = decl_type(s, chosen_decl, chosen_inst);
-                        const Type parameter_of = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
-                        if (parameter_of.kind == TypeKind::Function && parameter_of.c == 1 && !is_unresolved(s, s->type_lists.data[parameter_of.b]) &&
-                            expr_converts(s, index, canonical(s, s->type_lists.data[parameter_of.b])) == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+                    // ("s[k]" of an index the one operator[] does not take: an enum class of a class template's "operator[](int)" too.)
+                    if (index_refused && checked_here(t) && !t->in_template) {
+                        const u32 op_tok = t->op_tok;
+                        t->op_tok = n.tok;
+                        report_invalid_operands(t, Tok::LSquare, pair, 2);
+                        t->op_tok = op_tok;
                     }
                 }
                 if ((quick.type != 0 && chosen) || index.type == 0) return quick;
@@ -24136,6 +24155,14 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     // "template <random_access_range R = D> operator[]" of a view that is none.)
                     Expr pointer = {};
                     if (operators_tied(t, r) && class_operand_conversion(s, object, false, &pointer, OperandWanted{0, true, false}) == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
+                    // ("a[k]" of an index that no operator[] takes, and the object is no pointer either.)
+                    BestOperator any_fit = {};
+                    if (r.kind == Overload::None && checked_here(t) && !t->in_template && operator_fits(s, t->function, Tok::LSquare, kNameOperatorSubscript, operands, 2, &any_fit) == 0) {
+                        const u32 op_tok = t->op_tok;
+                        t->op_tok = n.tok;
+                        report_invalid_operands(t, Tok::LSquare, operands, 2);
+                        t->op_tok = op_tok;
+                    }
                     // (Nor a number, which a pointer alone may index.)
                     if (r.kind == Overload::None && t->judging &&
                         (class_operand_conversion(s, object, false, &pointer, OperandWanted{0, true, false}) == 0 ||
@@ -26337,6 +26364,35 @@ static int functions_convert(Typer* t, u32 operand, QualType target, bool cast) 
             return named_cast_judged(s, Kw::static_cast_, target, prvalue(found.pointers[i]));
     }
     return 0;
+}
+
+// Reports a static_cast that makes no pointer or reference to a function of the functions its operand names, and a
+// reinterpret_cast of a name of several, [expr.static.cast], [expr.reinterpret.cast]/1. Only what is certain.
+static void report_function_cast(Typer* t, u32 tok, Kw word, u32 operand, QualType target) {
+    Sema* s = t->s;
+    const Type tc = canonical_type(s, target);
+    if (word == Kw::reinterpret_cast_) {
+        NamedFunctions found = {};
+        Expr set = {};
+        if (functions_as_operand(t, operand, &found, &set) && !found.templates && set.address_count == 0 && found.count > 1)
+            sema_report(s, tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+        return;
+    }
+    if (word != Kw::static_cast_) return;
+    const bool of_function = (tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) &&
+                             canonical_type(s, tc.a).kind == TypeKind::Function;
+    if (!of_function) return;
+    const int picked = functions_convert(t, operand, target, true);
+    if (picked >= 0) {
+        if (picked == 0) sema_report(s, tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+        return;
+    }
+    const Expr given = type_expr(t, operand, 1);
+    if (given.type == 0 || is_unresolved(s, given.type) || given.address_count != 0 || given.address_set != 0) return;
+    Type from = canonical_type(s, given.type);
+    if (from.kind == TypeKind::Pointer || from.kind == TypeKind::MemberPointer) from = canonical_type(s, from.a);
+    if (from.kind != TypeKind::Function) return;
+    if (named_cast_judged(s, word, target, given) == 0) sema_report(s, tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
 }
 
 // Whether `node` names several functions or templates, which an argument of a call or an operand picks one of.
@@ -41297,9 +41353,12 @@ static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note,
         Why unread = Why::None;
         if (eval_number_node(s, note.node, t->env, &stated, &unread) && stated.object == 0 && stated.bits != 0) return;
     }
-    type_expr(t, note.node, 0);
+    const Expr stated_value = type_expr(t, note.node, 0);
     type_operands(t, note.node, 0);
     if (t->invalid) return;
+    if (!p->lang_c && written_here && stated_value.type != 0 && !is_unresolved(s, stated_value.type) && canonical_type(s, stated_value.type).kind == TypeKind::Record &&
+        !report_ambiguous_conversion(t, first_token(p, note.node, 0), stated_value, type_builtin(s, Builtin::Bool), true))
+        report_no_condition(t, first_token(p, note.node, 0), stated_value, false);
     bool had = false;
     if (!p->lang_c && (never_constant_node(s, note.node, t->env, 0, &had) || reads_runtime_object(s, note.node, t->env))) {
         sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);

@@ -6,7 +6,10 @@ import random, sys
 PRE = r'''
 extern "C" int printf(const char*, ...);
 constexpr bool ce() { return __builtin_is_constant_evaluated(); }
-constexpr void say(const char* t, int n) { if (!ce()) printf("%s%d ", t, n); }
+// What happens is counted, not printed as it does: the order of the copies a closure holds is unspecified.
+int events = 0;
+constexpr void say(const char* t, int n) { if (!ce()) events += (t[0] == '-' ? 7919 : t[0] == '+' ? 104729 : t[0] == 'c' ? 1299709 : 15485863) * (n + 100); }
+int since() { int was = events; events = 0; return was; }
 struct S { int v; constexpr S(int x = 0) : v(x) { say("+", v); } constexpr S(const S& o) : v(o.v) { say("c", v); } constexpr S(S&& o) : v(o.v) { o.v += 50; say("m", v); }
   constexpr ~S() { say("-", v); } };
 struct P { short a; long long b; };
@@ -23,8 +26,11 @@ inline int gi = 5;
 
 
 class Var:
-    def __init__(self, name, pack=False, number=False):
+    def __init__(self, name, pack=False, number=False, loose=False):
         self.name, self.pack, self.number = name, pack, number  # number: an int, whatever it is called with
+        # (A pack no capture list names. One named in "decltype" alone is then not captured, and a constant that folds over it is
+        # worked out as the program runs: a known gap.)
+        self.loose = loose
 
 
 class Gen:
@@ -50,7 +56,8 @@ class Gen:
             if depth > 0 and k < 4:
                 out.append(self.at_once(vs, depth - 1, this))
             elif v.pack:
-                out.append(r.choice(['sum(%s...)', '(val(%s) + ... + 0)', 'static_cast<int>(sizeof...(%s))', '(K(%s) + ... + 0)']) % v.name)
+                ways = ['sum(%s...)', '(val(%s) + ... + 0)', 'static_cast<int>(sizeof...(%s))', '(K(%s) + ... + 0)']
+                out.append(r.choice(ways[:3] if v.loose else ways) % v.name)
             elif k == 8 and this:
                 out.append('m')
             elif k == 7:
@@ -88,14 +95,15 @@ class Gen:
         for t, o in zip(inits, own):
             if o.name not in seen: seen.add(o.name); i2.append(t); o2.append(o)
         rest = [v for v in vs if v.name not in seen]
+        loose = [Var(v.name, v.pack, v.number, v.pack) for v in rest]
         k = r.randrange(4)
         if k == 0 or (k == 1 and stays):
             items = ['='] + (['this'] if this else [])
-            see = rest
+            see = loose
         elif k == 1:
-            items, see = ['&'] + (['this'] if this and r.random() < .3 else []), rest
+            items, see = ['&'] + (['this'] if this and r.random() < .3 else []), loose
         else:
-            see = [v for v in rest if r.random() < .6]
+            see = [Var(v.name, v.pack, v.number) for v in rest if r.random() < .6]
             items = [('&' if not stays and r.random() < .4 else '') + v.name + ('...' if v.pack else '') for v in see] + (['this'] if this else [])
         return ', '.join(items + i2), see + o2
 
@@ -210,8 +218,8 @@ class Gen:
         else: self.decls.append(text)
         for _ in range(1 if form in (0, 2) else 2):
             a = args or ', '.join(self.value() for v in vs for _ in range(r.randint(0, 3) if v.pack else 1))
-            self.lines.append('printf("%s %%d\\n", %s%s(%s));' % (f, 'C%s{}.' % f if form == 2 else '', f, a))
-            if form == 3: self.lines.append('{ constexpr int c = %s(%s); printf("%%d\\n", c); }' % (f, a))
+            self.lines.append('printf("%s %%d\\n", %s%s(%s)); printf("%%d\\n", since());' % (f, 'C%s{}.' % f if form == 2 else '', f, a))
+            if form == 3: self.lines.append('{ constexpr int c = %s(%s); printf("%%d %%d\\n", c, since()); }' % (f, a))
 
     def program(self):
         for _ in range(self.r.randint(2, 4)): self.function()

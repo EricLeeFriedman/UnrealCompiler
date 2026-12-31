@@ -1,0 +1,26 @@
+namespace std { template<class T> struct tuple_size; template<decltype(sizeof 0) I, class T> struct tuple_element; }
+template<class T> inline constexpr int kind = 1; template<class T> inline constexpr int kind<const T> = 10 + kind<T>; template<class T> inline constexpr int kind<T&> = 100 + kind<T>; template<> inline constexpr int kind<short> = 3;
+struct S { int v; constexpr S(int x = 0) : v(x) {} constexpr S(const S& o) : v(o.v) {} constexpr ~S() {} };
+constexpr int val(const S& s) { return s.v; } constexpr int val(int v) { return v; } constexpr int val(const char* t) { return t[0]; }
+template<class... T> constexpr int sum(const T&... t) { int r = 7; ((r = r * 3 + val(t)), ...); return r; }
+template<class A, class B> struct Two { A a; B b; };
+template<class T> struct One { T t; template<int I> constexpr T& get() { return t; } template<int I> constexpr const T& get() const { return t; } };
+namespace std { template<class T> struct tuple_size<One<T>> { static constexpr int value = 1; }; template<class T> struct tuple_element<0, One<T>> { using type = T; }; }
+// Captured packs, those with nothing in them too, in constants.
+template<class... T> constexpr int made(T... p) { return [...c = p] { return [=] { return static_cast<int>(sizeof...(c)) * 1000 + sum(c...); }; }()(); }
+template<class... T> constexpr int referred(T... p) { return [&...c = p] { ((c += 2), ...); return (c + ... + 0); }() * 100 + (p + ... + 0); }
+template<int... I> constexpr int of_values() { return [...c = I * 2] { return (c + ... + 0); }(); }
+constexpr int of_none(int n) { auto h = [](auto... p) { return [=] { return (val(p) + ... + 7); }; }; auto k = [](auto... p) { return [...c = p] { return [] { return sum(c...); }; }; }; return h()() * n + h(S(n), 2)() + k()()(); }
+static_assert(made(S(2), 3) == 2072 && made() == 7 && referred(1, 2) == 707 && of_values<1, 2, 3>() == 12 && of_none(4) == 48);
+// An element of each, copied by the lambda that is written in the expansion.
+template<class... T> constexpr int in_fold(T... t) { return ([&] { return [=] { return val(t); }() * 2; }() + ... + 0); }
+template<class... T> constexpr int bound_in_fold(T... t) { return ([=] { auto& [a] = t; return val(a); }() + ... + 0); }
+static_assert(in_fold(S(2), 3) == 10 && bound_in_fold(One<S>{3}, One<int>{4}) == 7);
+// The names' types in initializers and default arguments, where no function is around them.
+Two<int, short> pair{3, 4};
+int in_initializer = [] { auto& [a, b] = pair; const auto [c, d] = pair; return kind<decltype(b)> * 1000 + kind<decltype((d))>; }();
+int in_default(int n = [] { auto [a, b] = pair; return kind<decltype(b)> * 100 + b; }()) { return n; }
+// Two packs of two lambdas.
+int two_packs() { auto f = [](auto... a) { return [=](auto... b) { return [=](auto c) { return sum(a...) * 100 + sum(b...) + c; }; }; }; return f(S(1), 2)(3)(4) + f()(5, S(6), "a")(7); }
+template<class... T> int four_packs(T... t) { return [=](auto... a) { return [=](auto... b) { return [=, ...d = b](auto... c) { return [=] { return sum(t...) + sum(a...) * 2 + sum(b...) * 3 + sum(c...) * 5 + sum(d...) * 7; }(); }(4, 5); }(S(3)); }(2); }
+int run() { constexpr int c = made(1, S(2)); return c + made(S(5)) + referred(4) + of_none(2) + in_fold(1, S(9)) + bound_in_fold(One<int>{5}) + in_initializer + in_default() + two_packs() + four_packs(1, S(2)); }

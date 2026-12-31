@@ -1104,6 +1104,12 @@ static const char* wrong_number(Str text) {
     u32 base = 10;
     if (text.len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X')) base = 16, i = 2;
     else if (text.len > 1 && text.data[0] == '0' && (text.data[1] == 'b' || text.data[1] == 'B')) base = 2, i = 2;
+    // ("123'ms" and "1.'0": a digit separator stands between two digits.)
+    for (u64 k = 1; k < text.len; ++k) {
+        if (text.data[k] != '\'') continue;
+        const u32 digits = base == 16 ? 16 : 10;
+        if (!is_digit_of(text.data[k - 1], digits) || k + 1 >= text.len || !is_digit_of(text.data[k + 1], digits)) return "a digit separator is not between two digits";
+    }
     bool floating = false;
     bool eight = false;  // a digit that an octal number does not have
     for (; i < text.len && (is_digit_of(text.data[i], base == 2 ? 10 : base) || text.data[i] == '\'' || text.data[i] == '.'); ++i) {
@@ -1162,6 +1168,8 @@ static const char* wrong_number(Str text) {
     // ("1f": the suffixes of floating types want a point or an exponent.)
     const bool of_floating = low[0] == 'f' || (low[0] == 'b' && low[1] == 'f');  // ("if" of an integer is std::complex_literals')
     if (of_floating && !floating) return "invalid suffix on a number";
+    // (A floating number has no unsigned or size suffix, and one "l" alone: "0.1z".)
+    if (floating && (low[0] == 'u' || low[0] == 'z' || (length == 2 && ((low[0] == 'l' && (low[1] == 'l' || low[1] == 'u')))) || (length == 3 && low[0] == 'l'))) return "invalid suffix on a number";
     if (known({low, length})) return nullptr;
     // (GNU's imaginary numbers: an "i" or "j" before or after the rest, "1.0fi", "2ill".)
     if ((low[0] == 'i' || low[0] == 'j') && known({low + 1, length - 1})) return nullptr;

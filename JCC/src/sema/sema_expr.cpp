@@ -44719,6 +44719,8 @@ static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note,
         StrId version = {};
         c89 = !strtab_find(&p->pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= p->pp->macro_of.count || p->pp->macro_of.data[version.value] == 0;
     }
+    s->trivial_asked.push(Entity{});  // (a mark: what follows was asked for this one, not another; a file asks thousands)
+    const u32 asked_before = s->trivial_asked.count;
     const bool evaluated = !c89 && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && eval_truth_node(s, note.node, t->env, &v, &why);
     if (evaluated && v.object == 0 && v.bits == 0) {
         // (What is asked may have been worked out before: by the types that are named.)
@@ -44737,7 +44739,7 @@ static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note,
     if (evaluated && !s->asked_early && v.object == 0 && v.bits == 0 &&
         (!s->unsure || plainly_valued(s, note.node, t->env, 0)) &&
         (p->decls.data[owner].kind != DeclKind::Class || !holds_initialized_class(p, owner) || plainly_valued(s, note.node, t->env, 0)) &&
-        (s->trivial_asked.count == 0 || plainly_valued(s, note.node, t->env, 0) || !unusual_copies_asked(s))) {
+        (s->trivial_asked.count == asked_before || plainly_valued(s, note.node, t->env, 0) || !unusual_copies_asked(s, asked_before))) {
         sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::StaticAssertFailed);
     }
 }
@@ -44765,7 +44767,17 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note, bool writ
     if (t.in_template) return;
     if (casts_no_constant_takes(&t, note.node, 0)) return sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
     s->assert_scope = p->scopes.data[scope].kind == ScopeKind::Class ? scope : 0;
+    // (Silent where a guess was made for this one, not for another: a file asks thousands. Not of a concept or a function template,
+    // whose constraints clang answers once for the file and we again, later declarations and all.)
+    const bool unsure_before = s->unsure;
+    bool constrained = false;
+    for (u32 tok = first_token(p, note.node, 0); tok < p->tok_ref.count && !constrained && !tok_is(s, tok, Tok::Semi); ++tok) {
+        const u32 named = p->tok_ref.data[tok];
+        constrained = named != 0 && (p->decls.data[named].kind == DeclKind::Concept || p->decls.data[named].kind == DeclKind::FunctionTemplate);
+    }
+    if (!constrained) s->unsure = false;
     judge_static_assert(s, &t, note, owner, written_here);
+    s->unsure = s->unsure || unsure_before;
     if (p->lang_c && written_here) {
         check_c_nullptr_within(&t, note.node, 0);
         // ("static_assert(n)" of a "nullptr_t" variable: whatever holds it is null.)

@@ -9510,7 +9510,27 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
             as_evaluated(s, place, &frame.values[i]);
         }
         if (places == nullptr && i < argc && writes_a_number(s, param)) filled = false;
-        filled = filled && own_parameter(&inner, param, &frame.values[i], i < argc ? category_of(typed[i]) : u8{kPrvalue}, depth + 1);
+        u8 category = i < argc ? category_of(typed[i]) : u8{kPrvalue};
+        // ("P c("{}")" of a parameter that is a class: made by its constructor, as for a function's call.)
+        if (filled && i < argc && param != 0 && !is_unresolved(s, param) && !is_record_value(s, frame.values[i]) && !is_closure_value(s, frame.values[i]) && typed[i].type != 0 && !typed[i].is_list &&
+            !is_unresolved(s, typed[i].type)) {
+            Type pc = canonical_type(s, param);
+            QualType held = param;
+            if (pc.kind == TypeKind::RValueRef || (pc.kind == TypeKind::LValueRef && !is_unresolved(s, pc.a) && (canonical(s, pc.a) & kQualConst))) {
+                held = pc.a;
+                pc = canonical_type(s, held);
+            }
+            const TypeKind from = canonical_type(s, typed[i].type).kind;
+            if (pc.kind == TypeKind::Record && (from == TypeKind::Pointer || from == TypeKind::Array)) {
+                Eval convert = *e;
+                Value made = {};
+                if (construct(&convert, canonical(s, held) & ~kQualMask, &args[i], &typed[i], 1, &made, depth + 1)) {
+                    frame.values[i] = made;
+                    category = kPrvalue;
+                }
+            }
+        }
+        filled = filled && own_parameter(&inner, param, &frame.values[i], category, depth + 1);
     }
     frame.living = e->cells->living_count;
     Value result = {};

@@ -7486,6 +7486,14 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         return unknown();
     }
     const DeclKind kind_named = t->s->p->decls.data[decl].kind;
+    // ("g(V, 1)" of a class template "V": no value without its arguments, and nothing to deduce them from.)
+    if ((kind_named == DeclKind::ClassTemplate || kind_named == DeclKind::AliasTemplate) && !t->in_template && !t->judging && t->body_inst == 0 && t->s->unevaluated == 0 && !t->s->p->lang_c) {
+        const Tok next = tok_at(t->s, n.tok + 1).kind;
+        if (next != Tok::LParen && next != Tok::LBrace && next != Tok::Less && next != Tok::ColonColon && !pp_in_system_header(t->s->p->pp, t->s->p->toks.data[n.tok].loc)) {
+            sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::TypeAsValue);
+            return unknown();
+        }
+    }
     if (kind_named == DeclKind::Namespace || kind_named == DeclKind::NamespaceAlias) {
         if (!t->in_template && !t->judging && t->body_inst == 0) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::NamespaceAsValue);
         return unknown();

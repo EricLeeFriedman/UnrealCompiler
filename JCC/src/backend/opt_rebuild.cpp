@@ -1057,7 +1057,7 @@ bool join_masks(Rebuild* r, u32 at) {
     Module* m = r->m;
     const Inst joins = out->insts.data[at];
     const TypeId t = joins.type;
-    const u32 bits = m->types.data[t].kind == TY_INT ? m->types.data[t].count : 0;
+    const u32 bits = m->types.data[t].kind == TY_INT ? static_cast<u32>(m->types.data[t].count) : 0;
     if (bits < 8 || bits > 64 || !is_value(joins.a) || !is_value(joins.b)) return false;
     Masked all = {};
     all.steps = 16;

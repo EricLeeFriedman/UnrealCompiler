@@ -59,6 +59,8 @@ enum class TypeKind : u8 {
                     // call of that one), or 0. Nothing is known of it but how it is called.
     Complex,        // C's "_Complex T": a: T, a floating (or GNU's integer) type. Two of T, the
                     // real part first.
+    DependentVector,  // a: the element, b: the template parameter that says how many elements (with kTypeCountsBytes: bytes):
+                      // "__attribute__((ext_vector_type(N)))", deduced from a vector
 };
 
 enum class Builtin : u8 {
@@ -69,6 +71,7 @@ enum class Builtin : u8 {
 
 enum : u16 {
     kTypeIncomplete = 1 << 0,  // Array: no bound
+    kTypeCountsBytes = 1 << 0,  // DependentVector: of "vector_size(N)"
     kTypeVariadic = 1 << 1,    // Function
     kTypeConst = 1 << 2,       // Function: a const member function
     kTypeVolatile = 1 << 3,
@@ -1131,6 +1134,8 @@ struct Sema {
                                   //   expr_types, expr_info and expr_bits hold for a body outside every instance
     HashMap<u32, u32> closure_layouts;  // a lambda's closure type to its layout as a base in `layouts`, + 1: that one has no `decl`,
                                         //   and its type as its `inst`
+    HashMap<u64, u64> closure_told;     // the same key to size | alignment << 32 as told from the captures before the generator
+                                        // laid the closure out (closure_told_size), 0 while being told and for one not told
     HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
                                         //   as the generator lays the closure out (| kClosureHasObjects, | kClosureEndsObjects, | kClosureHoldsNothing)
     HashMap<u64, u32> plain_classes;    // a class definition | instance << 32 the generator has found plain
@@ -1374,6 +1379,9 @@ struct Sema {
                                        //   are always the same (sema_const.cpp keeps_result)
     Array<LambdaSpan> lambda_spans;  // the lambdas among the first lambda_nodes_seen nodes, in the nodes' order
     u32 lambda_nodes_seen;           //   (sema_expr.cpp lambdas_around)
+    u32 no_lambda_first;             // tokens that are in none of the first no_lambda_seen of them: from here
+    u32 no_lambda_end;               //   up to here (sema_expr.cpp in_a_lambda)
+    u32 no_lambda_seen;
     HashMap<u64, u32> lambdas_around_lambdas;  // a function's body << 32 | a Lambda node to the lambda in that body it is
                                                //   written in, + 1 (0: not in the body), as lambda_around finds it
     Array<u8> declared_once;      // by declaration: 1 for a function sema_redeclarations found no other declaration of

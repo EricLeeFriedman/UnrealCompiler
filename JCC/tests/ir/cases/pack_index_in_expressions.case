@@ -1,0 +1,84 @@
+// "t...[N]" (C++26) in expressions: values, lvalues, decltype, constants, lambdas, expansions.
+namespace n1 {
+template <class... T> constexpr int first(T... t) { return t...[0]; }
+static_assert(first(5, 6) == 5);
+template <int I, class... T> constexpr auto at(T... t) { return t...[I]; }
+static_assert(at<1>(5, 6, 7) == 6);
+template <int... V> int nv() { return V...[1]; }
+template <class... T> int sz(T&&... t) { t...[0] = 9; decltype(t...[1]) r = t...[1]; return t...[0] + r + (int)sizeof(t...[sizeof...(T) - 1]); }
+int run() { int a = 1; short b = 2; return first(3) * 1000 + at<0>(4, 5) * 100 + nv<1, 2, 3>() * 10 + sz(a, b) + a * 100000; }
+}
+namespace n2 {
+template <int... Is> struct seq {};
+struct S { int v; constexpr int get() const { return v; } };
+template <class... T> constexpr int memb(T... t) { return t...[1].v * 10 + t...[0].get(); }
+static_assert(memb(S{3}, S{4}) == 43);
+template <class... T> decltype(auto) ref(T&... t) { return t...[0]; }
+template <class... T> auto&& ref2(T&... t) { return (t...[1]); }
+template <int... Is, class... T> int rev(seq<Is...>, T... t) { int h = 0; ((h = h * 10 + t...[sizeof...(T) - 1 - Is]), ...); return h; }
+template <int... V> struct NV { static constexpr int second = V...[1]; static int get() { return V...[sizeof...(V) - 1]; } };
+template <class... T> struct C { int a; C(T... t) : a(t...[0] + t...[sizeof...(t) - 1]) {} };
+template <class... T> int lam(T... t) { auto f = [&] { return t...[1]; }; auto g = [=] { return t...[0]; }; return f() * 10 + g(); }
+template <class... T> int addr(T&... t) { auto* p = &t...[1]; *p += 1; return *p + (&t...[0] == &t...[0]); }
+template <class... T> int call(T... f) { return f...[0](2) + f...[1](3); }
+template <class... T> constexpr int loop(T... t) { int s = 0; constexpr int n = sizeof...(T); for (int i = 0; i < 1; ++i) { t...[n - 1] += 2; t...[0]++; s += t...[0] + t...[n - 1]; } return s; }
+static_assert(loop(1, 2, 3) == 7);
+template <int I, class... T> auto at(T&&... t) -> decltype(t...[I]) { return static_cast<T...[I]&&>(t...[I]); }
+int sq(int x) { return x * x; }
+int run() {
+  int a = 1, b = 2;
+  ref(a, b) = 5; ref2(a, b) += 1;
+  int h = a * 10 + b;
+  h = h * 100 + rev(seq<0, 1, 2>{}, 1, 2, 3);
+  h = h * 10 + NV<4, 5, 6>::second + NV<4, 5, 6>::get();
+  h = h * 10 + C<int, int, int>(1, 2, 3).a + lam(1, 2) + addr(a, b) + call(sq, sq) + loop(1, 2, 3);
+  h = h * 10 + at<1>(a, b) + memb(S{1}, S{2});
+  return h;
+}
+}
+namespace n3 {
+template <int N> struct K { static constexpr int v = N; };
+template <int... V> struct A { int arr[V...[0]] = {}; using First = K<V...[0]>; static constexpr int last = K<V...[sizeof...(V) - 1]>::v; };
+template <auto... V> constexpr auto pick() { return K<V...[1]>::v + sizeof(int[V...[0]]); }
+static_assert(pick<3, 4>() == 4 + 12);
+template <class... T> constexpr int sub(T... t) { return t...[0][1] + t...[1][0]; }
+constexpr int xs[2] = {7, 8};
+static_assert(sub(xs, xs) == 15);
+template <class... T> constexpr int cap(T... t) { auto f = [a = t...[1], b = t...[0]] { return a * 10 + b; }; return f(); }
+static_assert(cap(1, 2) == 21);
+template <class... T> constexpr int cidx(T... t) { constexpr int i = 1; int s = 0; if constexpr (sizeof...(T) > 1) s = t...[i]; return s; }
+static_assert(cidx(5, 6) == 6);
+template <class F, class... T> constexpr int ap(F f, T... t) { return f(t...[1], t...[0]); }
+static_assert(ap([](int a, int b) { return a - b; }, 1, 5) == 4);
+template <int... I> struct Sq {};
+template <int... I, class... T> constexpr int pickall(Sq<I...>, T... t) { int s = 0; ((s = s * 10 + t...[I]), ...); return s; }
+static_assert(pickall(Sq<2, 0, 1>{}, 1, 2, 3) == 312);
+struct P { int a; int b; };
+template <class... T> int mp(T... t) { P p = {t...[1], t...[0]}; int P::*m = &P::b; return p.*m + p.a * 10; }
+template <class... T> void sw(T&... t) { auto tmp = t...[0]; t...[0] = t...[1]; t...[1] = tmp; t...[0] += 100; ++t...[1]; }
+template <class... T> struct Holder { decltype(auto) f(T... t) { return t...[0]; } };
+template <class... T> int cond(bool c, T... t) { return (c ? t...[0] : t...[1]) + (t...[0], t...[1]); }
+int run() {
+  A<3, 5> a; a.arr[2] = 4;
+  int x = 1, y = 2; sw(x, y);
+  Holder<int, int> h;
+  return a.arr[2] * 100000 + A<3, 5>::First::v * 10000 + A<3, 5>::last * 1000 + mp(1, 2) * 10 + x + y + h.f(3, 4) + cond(true, 1, 2);
+}
+}
+namespace n4 {
+template <class... T> auto v1(T... t) { return t...[0]; }
+template <class... T> auto v2(T&... t) { return (t...[1]) + 1; }
+template <class... T> decltype(auto) v3(T&... t) { return t...[0]; }
+template <class... T> auto&& v4(T&... t) { return t...[1]; }
+template <class... T> int& v5(T&... t) { return t...[0]; }
+int run() { int a = 1, b = 2; int h = v1(a, b) * 10000 + v2(a, b) * 1000; v3(a, b) = 4; h += a * 100; v4(a, b) = 7; h += b * 10; v5(a, b) = 9; return h + a; }
+}
+namespace n5 {
+template <class A, class B> constexpr bool same = false;
+template <class A> constexpr bool same<A, A> = true;
+template <class... T> void by_value(T... t) { static_assert(same<decltype(t...[0]), int>); static_assert(same<decltype((t...[0])), int&>); }
+template <class... T> void forwarded(T&&... t) { static_assert(same<decltype(t...[0]), int&>); static_assert(same<decltype(t...[1]), int&&>); }
+template <class... T> auto at(T&&... t) -> decltype(t...[1]) { return t...[1]; }
+int run() { int a = 1, b = 2; by_value(a, b); forwarded(a, 2); static_assert(same<decltype(at(a, b)), int&>); at(a, b) = 6; return b + at(a, b); }
+}
+int run() { return n1::run() + n2::run() * 3 + n3::run() * 7 + n4::run() * 11 + n5::run() * 13; }

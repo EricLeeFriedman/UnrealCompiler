@@ -207,6 +207,9 @@ UC_ASSERT_PLAIN_DATA(NameInfo);
 // A possibly qualified name: [::] (name [<args>] ::)* name [<args>], also operator names and
 // destructor names. Does not move on failure while looking ahead.
 bool parse_name(Parser* p, NameInfo* out, u32 mode);
+// The scope of the explicit or partial specialization that the qualifier before the member name `name_tok` is written as, "C<int>::" or
+// "C<T*>::", in a definition outside it; `qualifier_scope` is what the qualifier leads to, the template's own class. 0 if it is none's.
+u32 written_member_scope(Parser* p, u32 name_tok, u32 qualifier_scope, const NameInfo& n);
 // parse_name without moving.
 bool peek_name(Parser* p, NameInfo* out, u32 mode, u32* end_pos);
 bool parse_template_args(Parser* p);

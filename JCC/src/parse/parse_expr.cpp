@@ -464,8 +464,11 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                 // A::operator T: T is looked up in A first.
                 u32 saved_scope = p->scope;
                 if (qualified && !dependent && ctx != 0) {
+                    // (Of a specialization, "C<int>::operator Num()": in that one, where the template has no Num or another.)
+                    const u32 written =
+                        (mode & kNameDeclarator) != 0 && out->template_qualifiers != 0 ? written_member_scope(p, p->pos, ctx, *out) : 0;
                     u32 redirect = scope_push(p, ScopeKind::Redirect, 0);
-                    p->scopes.data[redirect].parent = ctx;
+                    p->scopes.data[redirect].parent = written != 0 ? written : ctx;
                     p->scopes.data[redirect].lexical = saved_scope;
                 }
                 bool ok = parse_operator_id(p, out);
@@ -693,13 +696,37 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             }
         }
 
+        // "Ts...[N]" (C++26): a type of a pack, which is the whole name's component. The index is kept at its "[".
+        bool indexed = false;
+        // ("this->Ts...[1]::b": what follows "->" is not looked up, a pack's name before an index is.)
+        if (decl == 0 && (mode & kNameMember) && !qualified && at(p, Tok::Ellipsis) && peek(p).kind == Tok::LSquare) {
+            decl = lookup_unqualified(p, name);
+            if (decl != 0) p->tok_ref.data[p->pos - 1] = decl;
+        }
+        if (decl != 0 && at(p, Tok::Ellipsis) && peek(p).kind == Tok::LSquare && p->decls.data[decl].kind == DeclKind::TemplateTypeParam && (p->decls.data[decl].flags & kDeclPack)) {
+            bump(p);
+            const u32 open = p->pos;
+            bump(p);
+            const u32 node = p->node;
+            const u32 saved = nest_begin(p);
+            p->node = 0;
+            const bool ok = parse_assignment_expression(p);
+            if (ok && p->node != 0) p->bounds.put(open, p->node);
+            nest_end(p, saved);
+            p->node = node;
+            if (!ok || !expect(p, Tok::RSquare, "expected ']' after the pack's index")) return false;
+            indexed = true;
+        }
+
         bool more = at(p, Tok::ColonColon);
         if (more && (mode & kNameDeclarator) && peek(p).kind == Tok::Star) more = false;
         if (more) {
             // What the component names decides where the next one is looked up.
             bool dep = false;
             u32 next_ctx = 0;
-            if (decl != 0 && (kind == NameKind::Namespace || kind == NameKind::Type || kind == NameKind::ClassTemplate)) {
+            if (indexed) {
+                dep = true;
+            } else if (decl != 0 && (kind == NameKind::Namespace || kind == NameKind::Type || kind == NameKind::ClassTemplate)) {
                 next_ctx = qualifier_scope(p, decl, &dep);
                 if (next_ctx == 0 && has_args && name == p->keywords->words[kWord_make_integer_seq]) next_ctx = integer_seq_scope(p, out->name_tok);
                 // ("int R<int>::N::f() { ... }" where only R<int>, or R<T*>, defines the N it has: such a one's. Which, the declaration says.)
@@ -1846,6 +1873,27 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 if (ok && p->toks.data[p->pos - 1].kind != Tok::RSquare) ok = expect(p, Tok::RSquare, "expected ']'");
                 nest_end(p, saved);
                 if (!ok) return false;
+                node_add(p, made, p->node);
+                left = made;
+                break;
+            }
+            case Tok::Ellipsis: {
+                // "t...[N]" (C++26): the pack's N-th element, of a name that is a pack's: of types it is read with the name.
+                // (By the token before: a look ahead that makes no nodes reads this too, "decltype(t...[0]) r;".)
+                const PpToken& before = p->toks.data[p->pos - 1];
+                const u32 named = before.kind == Tok::Identifier ? lookup_unqualified(p, before.ident) : 0;
+                if (named == 0 || peek(p).kind != Tok::LSquare || !(p->decls.data[named].flags & kDeclPack) || p->decls.data[named].kind == DeclKind::TemplateTypeParam) {
+                    p->node = left;
+                    return true;
+                }
+                const u32 made = node_wrap(p, NodeKind::PackIndex, p->pos, left);
+                bump(p);
+                bump(p);
+                const u32 saved = nest_begin(p);
+                p->node = 0;
+                const bool ok = parse_assignment_expression(p);
+                nest_end(p, saved);
+                if (!ok || !expect(p, Tok::RSquare, "expected ']' after the pack's index")) return false;
                 node_add(p, made, p->node);
                 left = made;
                 break;

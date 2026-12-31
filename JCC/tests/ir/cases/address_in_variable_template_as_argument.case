@@ -1,0 +1,25 @@
+// The address of a member of an object in a variable template, "&fake<T>.value.beta", as a template argument: written, through a
+// structured binding, through references held by a tuple over two base classes.
+struct Obj { int alpha; int beta; };
+template <class T> union stor { mutable char init{}; T value; constexpr stor() noexcept {} constexpr ~stor() {} };
+template <class T> inline constexpr stor<T> fake{};
+template <class T> struct ptr_t { const T* p; };
+template <auto P> constexpr int k() { return 1; }
+template <int I, class T> struct elem { T value; };
+template <class... E> struct storage : E... {};
+template <class A, class B> struct tup : storage<elem<0, A>, elem<1, B>> {};
+template <class... Ts> constexpr auto tie(Ts&... ts) noexcept -> tup<Ts&...> { return {{{ts}...}}; }
+template <int I, class T> constexpr T& pick(elem<I, T>& e) { return e.value; }
+constexpr auto g1(const Obj& t) { auto& [x, y] = t; return ptr_t<int>{&y}; }
+constexpr auto g2(const Obj& t) { auto& [x, y] = t; auto q = tie(x, y); auto& p = pick<1>(static_cast<elem<1, const int&>&>(q)); return ptr_t<int>{&p}; }
+constexpr auto g3(const Obj& t) { auto q = tie(t.alpha, t.beta); return ptr_t<int>{&static_cast<elem<0, const int&>&>(q).value}; }
+constexpr auto g4(const Obj& t) { auto& [x, y] = t; const int& r = y; return ptr_t<int>{&r}; }
+// (And as __PRETTY_FUNCTION__ writes it.)
+template <auto P> int pn() { const char* s = __PRETTY_FUNCTION__; int h = 0; while (*s) h = (h * 31 + *s++) % 1000003; return h; }
+Obj om{1, 2};
+int arr[3];
+int names() { return pn<&fake<Obj>.value.beta>() + pn<ptr_t<int>{&fake<Obj>.value.beta}>() + pn<ptr_t<int>{&om.beta}>() + pn<ptr_t<int>{&arr[1]}>(); }
+int run() {
+  return k<&fake<Obj>.value.beta>() + k<g1(fake<Obj>.value)>() * 2 + k<g2(fake<Obj>.value)>() * 4 + k<g3(fake<Obj>.value)>() * 8 +
+         k<g4(fake<Obj>.value)>() * 16;
+}

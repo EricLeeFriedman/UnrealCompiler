@@ -1,0 +1,23 @@
+// A template base class named without arguments in a class nested in the derived class.
+template<class D> struct Base { int b; static constexpr int k = 3; };
+template<class D> struct Mid : Base<D> {};
+struct l1 : Base<l1> { struct s { Base* x; Base f(); void g(Base&); int h() { Base* q = nullptr; return sizeof(Base) + Base::k; } }; };
+struct l2 : Mid<l2> { struct s { Base* x; struct t { Base* y; Mid* z; }; }; };
+template<class U> struct l3 : Base<U> { struct s { Base<U>* x; int f() { return Base<U>::k; } }; };
+template<class U> struct l4 : Base<U> { struct s { typename l4::Base* x; }; };
+struct l5 : Base<int> { struct s : Base<char> { Base* x; }; };
+template<class A, class B> constexpr bool same = __is_same(A, B);
+static_assert(same<decltype(l1::s::x), Base<l1>*>);
+static_assert(same<decltype(l2::s::x), Base<l2>*>);
+static_assert(same<decltype(l2::s::t::y), Base<l2>*>);
+static_assert(same<decltype(l2::s::t::z), Mid<l2>*>);
+static_assert(same<decltype(l3<int>::s::x), Base<int>*>);
+static_assert(same<decltype(l5::s::x), Base<char>*>);
+template<class U> struct m2 : Base<U> { struct s { Base<U>* x; }; };
+struct m3 : Base<m3> { enum E { a = sizeof(Base) }; struct s { struct t { int f(Base const& b) { return b.b + Base::k; } }; }; };
+struct m4 : Base<m4> { struct s; };
+struct m4::s { Base* x; int f(Base* p) { x = p; return x->b; } };
+struct m5 : Base<m5> { struct s { Base* make() { return nullptr; } }; };
+m5::Base* m_dummy;
+int run2() { m3::s::t t; m3 o{}; o.b = 4; m4 q{}; q.b = 5; m4::s s; m5::s m; return t.f(o) * 10 + s.f(&q) * 100 + m3::a * 1000 + (m.make() == nullptr) * 10000; }
+int run() { l1::s a; l3<int>::s b{}; return run2() * 1000 + a.h() * 10 + b.f(); }

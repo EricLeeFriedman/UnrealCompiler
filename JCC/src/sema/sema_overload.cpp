@@ -4455,7 +4455,7 @@ bool type_names_deducible(Sema* s, QualType t, u32 depth) {
     switch (c.kind) {
         case TypeKind::Param: return true;
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array:
-        case TypeKind::DependentArray: case TypeKind::PackExpansion:
+        case TypeKind::DependentArray: case TypeKind::DependentVector: case TypeKind::PackExpansion:
             return type_names_deducible(s, c.a, depth + 1);
         case TypeKind::Unresolved: return false;
         case TypeKind::Record: {
@@ -4486,7 +4486,7 @@ bool type_expands_pack(Sema* s, QualType t, u32 depth) {
     const Type c = type_of(s, type_of(s, t).canonical);
     switch (c.kind) {
         case TypeKind::PackExpansion: return true;
-        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::DependentArray:
+        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::DependentArray: case TypeKind::DependentVector:
             return type_expands_pack(s, c.a, depth + 1);
         case TypeKind::MemberPointer: return type_expands_pack(s, c.a, depth + 1) || type_expands_pack(s, c.b, depth + 1);
         case TypeKind::Record: {

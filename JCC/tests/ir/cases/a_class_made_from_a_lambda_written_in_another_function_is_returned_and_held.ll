@@ -55,30 +55,6 @@ L0:
 
 $"??$on_thread@H@@YA?A_PH$$QEAH@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$forward@H@@YA$$QEAHAEAH@Z"(ptr %a0) comdat {
-L0:
-  %v12 = alloca ptr, align 8
-  store ptr %a0, ptr %v12, align 8
-  %t0 = load ptr, ptr %v12, align 8
-  ret ptr %t0
-}
-
-$"??$forward@H@@YA$$QEAHAEAH@Z" = comdat any
-
-define linkonce_odr dso_local void @"??$make_continuable@HV<lambda_1>@?1???$on_thread@H@@YA?A_PH$$QEAH@Z@@@YA?A_P$$QEAV<lambda_1>@?1???$on_thread@H@@YA?A_PH$$QEAH@Z@@Z"(ptr sret([12 x i8]) align 4 %ret, ptr %a0) comdat {
-L0:
-  %v23 = alloca ptr, align 8
-  store ptr %a0, ptr %v23, align 8
-  call void @llvm.memset.p0.i64(ptr align 4 %ret, i8 0, i64 12, i1 false)
-  %t0 = load ptr, ptr %v23, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %t0, i64 8, i1 false)
-  %t1 = getelementptr inbounds i8, ptr %ret, i64 8
-  store i32 1, ptr %t1, align 4
-  ret void
-}
-
-$"??$make_continuable@HV<lambda_1>@?1???$on_thread@H@@YA?A_PH$$QEAH@Z@@@YA?A_P$$QEAV<lambda_1>@?1???$on_thread@H@@YA?A_PH$$QEAH@Z@@Z" = comdat any
-
 define internal i32 @"lambda.2"(ptr %closure, i32 %a0) {
 L0:
   %v45 = alloca ptr, align 8
@@ -106,6 +82,30 @@ L0:
 }
 
 $"?make_overloaded@@YA@H@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??$forward@H@@YA$$QEAHAEAH@Z"(ptr %a0) comdat {
+L0:
+  %v12 = alloca ptr, align 8
+  store ptr %a0, ptr %v12, align 8
+  %t0 = load ptr, ptr %v12, align 8
+  ret ptr %t0
+}
+
+$"??$forward@H@@YA$$QEAHAEAH@Z" = comdat any
+
+define linkonce_odr dso_local void @"??$make_continuable@HV<lambda_1>@?1???$on_thread@H@@YA?A_PH$$QEAH@Z@@@YA?A_P$$QEAV<lambda_1>@?1???$on_thread@H@@YA?A_PH$$QEAH@Z@@Z"(ptr sret([12 x i8]) align 4 %ret, ptr %a0) comdat {
+L0:
+  %v23 = alloca ptr, align 8
+  store ptr %a0, ptr %v23, align 8
+  call void @llvm.memset.p0.i64(ptr align 4 %ret, i8 0, i64 12, i1 false)
+  %t0 = load ptr, ptr %v23, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %t0, i64 8, i1 false)
+  %t1 = getelementptr inbounds i8, ptr %ret, i64 8
+  store i32 1, ptr %t1, align 4
+  ret void
+}
+
+$"??$make_continuable@HV<lambda_1>@?1???$on_thread@H@@YA?A_PH$$QEAH@Z@@@YA?A_P$$QEAV<lambda_1>@?1???$on_thread@H@@YA?A_PH$$QEAH@Z@@Z" = comdat any
 
 define internal i32 @"lambda.3"(ptr %closure, ptr %a0) {
 L0:

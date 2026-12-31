@@ -1,0 +1,16 @@
+template<class T> inline constexpr int kind = 1; template<class T> inline constexpr int kind<const T> = 10 + kind<T>; template<class T> inline constexpr int kind<T&> = 100 + kind<T>;
+struct S { int v; int copies; constexpr S(int x = 0) : v(x), copies(0) {} constexpr S(const S& o) : v(o.v), copies(o.copies + 1) {} constexpr S(S&& o) : v(o.v), copies(o.copies) { o.v = 0; } constexpr ~S() {} };
+constexpr int val(const S& s) { return s.v; } constexpr int val(int v) { return v; } constexpr int val(double d) { return static_cast<int>(d * 4); }
+int pick(int&) { return 1; } int pick(const int&) { return 2; }
+// What a mutable lambda copies from a const copy, which a lambda around it refers to, is const.
+int of_const(int a) { return [a] { return [&] { return [=]() mutable { return pick(a) * 10 + pick(a); }(); }(); }(); }
+int of_const_made(int a) { return [b = a](auto) { return [&](auto) { return [=]() mutable { return pick(b); }(); }(1); }(2); }
+int of_own(int a) { return [a]() mutable { return [&] { return [=]() mutable { return pick(a); }(); }(); }(); }
+int moved(S a) { return [a] { return [&] { auto g = [a]() mutable { return a.copies; }; auto h = static_cast<decltype(g)&&>(g); return h() * 10 + g(); }(); }(); }
+// A reference declared before the lambda is what it is there, whatever the lambda copies.
+int declared(int a) { auto& l = a; [a, l](auto) { return kind<decltype(l)>; }(1); return [a, &l](auto) { decltype(l) r = l; r = 9; return kind<decltype(l)> + a; }(1) * 10 + a; }
+template<class T> int declared_in(T a) { auto& l = a; return [a, l](auto) { return kind<decltype(l)>; }(1) + [a](auto) { auto&& m = a; return [a, m](auto) { return kind<decltype(m)>; }(1); }(2); }
+// Each call's own type of what a capture list declares, in the lambdas inside.
+int each_call() { auto h = [](auto p) { return [b = p] { return [b](auto q) { return val(b) * q; }; }; }; return h(S(5))()(3) * 100 + h(2.5)()(2); }
+int each_call_deep() { auto h = [](auto p) { return [b = p] { auto l = b; return [=](auto q) { return [l](int z) { return val(l) * z; }; }; }; }; return h(S(5))()(3)(2) * 100 + h(1.5)()(2)(3); }
+int run() { return of_const(1) + of_const_made(1) * 100 + of_own(1) * 1000 + moved(S(4)) + declared(3) + declared_in(2.5) + declared_in(3) + each_call() + each_call_deep(); }

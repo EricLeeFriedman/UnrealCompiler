@@ -189,6 +189,7 @@ CXX/expr/expr.prim/expr.prim.lambda/p20.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p21.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p9.cpp
 CXX/expr/expr.prim/expr.prim.req/p3.cpp
+CXX/expr/expr.unary/expr.new/p17.cpp
 CXX/expr/expr.unary/expr.new/p2-cxx0x.cpp
 CXX/expr/expr.unary/expr.unary.noexcept/sema.cpp
 CXX/expr/expr.unary/expr.unary.op/p3.cpp
@@ -790,6 +791,7 @@ SemaCXX/decltype-pr4444.cpp
 SemaCXX/decltype-pr4448.cpp
 SemaCXX/decltype-this.cpp
 SemaCXX/default-argument-temporaries.cpp
+SemaCXX/defaulted-private-dtor.cpp
 SemaCXX/delete-non-virtual-dtor.cpp
 SemaCXX/deleted-function-access.cpp
 SemaCXX/deleted-operator.cpp

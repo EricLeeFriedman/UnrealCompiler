@@ -22990,6 +22990,23 @@ static CastsAway casts_away_qualifiers(Sema* s, QualType from, QualType to) {
 static int dynamic_cast_judged(Sema* s, QualType to, const Expr& from);
 
 // Whether `word`_cast<`to`>(value) is certainly not a cast the language has, the value's type and the target known.
+// Whether two similar types have the same array bounds at every level: a const_cast makes no "int[]" of an "int[3]" (CWG 330).
+static bool same_array_bounds(Sema* s, QualType a, QualType b) {
+    for (u32 depth = 0; depth < 32; ++depth) {
+        const Type at = canonical_type(s, a);
+        const Type bt = canonical_type(s, b);
+        if (at.kind != bt.kind) return true;
+        if (at.kind == TypeKind::Array) {
+            if (((at.flags ^ bt.flags) & kTypeIncomplete) != 0) return false;
+        } else if (at.kind != TypeKind::Pointer && at.kind != TypeKind::MemberPointer) {
+            return true;
+        }
+        a = at.a;
+        b = bt.a;
+    }
+    return true;
+}
+
 static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& from) {
     const Type tc = canonical_type(s, to);
     const bool to_ref = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
@@ -23003,11 +23020,13 @@ static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& fr
     if (tc.kind == TypeKind::LValueRef && !glvalue && (word == Kw::const_cast_ || word == Kw::reinterpret_cast_)) return true;
     // ("reinterpret_cast<int&&>(0)": only an object is read as another, though a function is what an rvalue reference may be of.)
     if (tc.kind == TypeKind::RValueRef && !glvalue && word == Kw::reinterpret_cast_ && canonical_type(s, tc.a).kind != TypeKind::Function) return true;
+    // ("const_cast<int&&>(0)": a number or a pointer has no object to refer to, though a class or an array prvalue is given one.)
+    if (tc.kind == TypeKind::RValueRef && !glvalue && word == Kw::const_cast_ && (is_arithmetic(dc) || dc.kind == TypeKind::Enum || (dc.kind == TypeKind::Pointer && fc.kind != TypeKind::Array))) return true;
     if (word == Kw::const_cast_) {
         if (tc.kind == TypeKind::MemberPointer) return canonical_type(s, tc.a).kind == TypeKind::Function;
-        if (to_ref) return canonical_type(s, tc.a).kind == TypeKind::Function || !similar_types(s, tc.a, from.type);
+        if (to_ref) return canonical_type(s, tc.a).kind == TypeKind::Function || !similar_types(s, tc.a, from.type) || !same_array_bounds(s, tc.a, from.type);
         if (tc.kind != TypeKind::Pointer || canonical_type(s, tc.a).kind == TypeKind::Function) return true;
-        return !from_null && (dc.kind != TypeKind::Pointer || !similar_types(s, to, source));
+        return !from_null && (dc.kind != TypeKind::Pointer || !similar_types(s, to, source) || !same_array_bounds(s, to, source));
     }
     if (word == Kw::reinterpret_cast_) {
         // (One that only adds const where that is not safe is told where validity is judged, not as an error.)
@@ -23015,6 +23034,9 @@ static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& fr
         if (tc.kind == TypeKind::Record || (tc.kind == TypeKind::Builtin && (tc.builtin == Builtin::Void || tc.builtin == Builtin::NullPtr || is_floating(tc.builtin)))) return true;
         // (An integer or an enumeration is only cast to its own type.)
         if (to_number && dc.kind == TypeKind::Record) return true;
+        // (std::nullptr_t is read as an integer that holds a pointer, and as no other number.)
+        if (to_number && dc.kind == TypeKind::Builtin && dc.builtin == Builtin::NullPtr)
+            return !(tc.kind == TypeKind::Builtin && builtin_is_integer(tc.builtin) && tc.builtin != Builtin::Bool && builtin_size(tc.builtin) >= 8);
         if (to_number) return from_number && (canonical(s, source) & ~kQualMask) != (canonical(s, to) & ~kQualMask);
         if (tc.kind == TypeKind::Pointer) {
             if (dc.kind == TypeKind::Record || (dc.kind == TypeKind::Builtin && (is_floating(dc.builtin) || dc.builtin == Builtin::NullPtr))) return true;
@@ -23768,6 +23790,8 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
     if (!global && as_written(t) && canonical_type(s, type).kind == TypeKind::Record) {
         report_function_access(t, n.tok, only_own_function(s, type, array ? kNameOperatorNewArray : kNameOperatorNew), type);
     }
+    // (The elements made are destroyed if a later one throws, [expr.new]/24.)
+    if (array && canonical_type(s, type).kind == TypeKind::Record) report_destructor_access(t, n.tok, type);
     if (t->judging && !array) {
         // ("new T" with no initializer, judged: void has no object, and a const number, enumeration or
         // pointer is default-initialized, which is ill-formed for it. default_initializable's "::new T".)
@@ -24907,6 +24931,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     // (A local that ends with the try is moved, as one returned is.)
                     if (!may_be_moved_out(s, n.first, t->body_inst != 0 ? t->env.inst : 0) || outlives_the_try(s, n.tok, n.first)) report_deleted_copy(t, n.tok, thrown, object);
                     else report_returned_copy(t, n.tok, thrown, n.first);
+                    // (The exception object is destroyed.)
+                    if (!t->in_template) report_destructor_access(t, n.tok, thrown);
                 }
                 if (n.kind == NodeKind::Delete && object.type != 0 && !is_unresolved(s, object.type)) {
                     if (class_conversion_several(s, object)) sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
@@ -32488,6 +32514,8 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
             report_invalid_initialization(s, t, decl, type);
             if (p->nodes.data[d.init].kind == NodeKind::InitList && made_for(s, type) != type) report_made_by_list(t, type, d.init, !tok_is(s, p->nodes.data[d.init].tok - 1, Tok::Equal));
             Expr value = type_expr(t, d.init, 0);
+            // (A temporary that lives as long as the reference is destroyed where the reference goes.)
+            if (value.type != 0 && value.category == kPrvalue && !is_unresolved(s, value.type) && canonical_type(s, value.type).kind == TypeKind::Record) report_destructor_access(t, d.tok, value.type);
             // (A temporary made of it, where the reference may be bound to one.)
             if (made_for(s, type) != type && p->nodes.data[d.init].kind != NodeKind::InitList && p->nodes.data[d.init].kind != NodeKind::ParenInit) report_class_not_made(t, canonical(s, c.a), d.init, value, false);
             const Type vc = value.type != 0 ? canonical_type(s, value.type) : Type{};
@@ -43689,6 +43717,40 @@ static void check_delegation(Sema* s, u32 ctor, u32 inst) {
     report_constructor_called(s, &t, init.tok, braces ? init.first : node, r);
 }
 
+// What destructor `decl` destroys: each base and member of a class needs a destructor that it may use, [class.dtor].
+static void check_parts_destroyed(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Function || d.name != kNameDestructor || (d.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization | kDeclFriend)) || d.scope == 0 || scope_is_templated(p, d.scope)) return;
+    if (d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
+    const u32 cls = p->scopes.data[d.scope].owner;
+    if (cls == 0 || (p->decls.data[cls].flags & (kDeclUnion | kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls)) return;
+    Typer t = {};
+    typer_begin_body(s, &t, decl);
+    if (t.in_template) return;
+    const Entity self = {cls, 0};
+    const AccessContext c = access_context(s, &t);
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (!class_bases(s, cls, 0, &bases, &count, &why)) return;
+    const bool abstract = class_is_abstract(s, type_record(s, cls, 0));
+    for (u32 i = 0; i < count; ++i) {
+        // (A virtual base is destroyed by the destructor of the whole object, which is never an abstract one's.)
+        const Entity base = {bases[i].decl, bases[i].inst};
+        if (base.decl == 0 || (bases[i].is_virtual && abstract)) continue;
+        const u32 destructor = only_own_function(s, type_record(s, base.decl, base.inst), kNameDestructor);
+        if (destructor != 0 && member_hidden(s, destructor, base, &self, c)) sema_report(s, p->decls.data[cls].tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+    }
+    for (u32 m = p->decls.data[cls].first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl field = p->decls.data[m];
+        if (field.kind != DeclKind::Field || field.name == 0) continue;
+        const QualType type = objects_in(s, decl_type(s, m, 0));
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) continue;
+        report_destructor_access(&t, field.tok, type);
+    }
+}
+
 // What constructor `decl` makes without saying so, the bases and members that neither it nor the class gives an initializer: an error
 // where they have no default constructor, or it or their destructor is not one it may use, and where a member must be given a value.
 static void check_parts_made(Sema* s, u32 decl) {
@@ -44348,6 +44410,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     }
     for (u32 decl : checked.decls) check_declared_expressions(s, decl);
     for (u32 decl : checked.decls) check_parts_made(s, decl);
+    for (u32 decl : checked.decls) check_parts_destroyed(s, decl);
     for (u32 decl : checked.decls) check_delegation(s, decl, 0);
     for (u32 decl : checked.decls) check_statement_mistakes(s, decl);
     for (u32 decl : checked.decls) check_hidden_virtual(s, decl);

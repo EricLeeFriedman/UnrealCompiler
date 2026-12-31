@@ -405,6 +405,7 @@ def single_source_includes(args, path):
 
 # Programs whose output says nothing about the compiler.
 SINGLE_SOURCE_NOT_COUNTED = {
+    "CodeGenCXX/reinterpret-cast.cpp": "needs an 8-byte long (REQUIRES: LP64): clang for Windows rejects a std::nullptr_t read as one of 4 bytes",
     "Benchmarks/Misc/flops.c": "not a test of the compiler: it runs as many loops as fit in a time, and prints the sign of a rounding error",
     "UnitTests/Integer/sign.c": "not a test of the compiler: with no argument it uses a number (num) that it never sets, and what it prints is computed from it",
     "UnitTests/Integer/trunc.c": "not a test of the compiler: with no argument it uses a number (num) that it never sets, and what it prints is computed from it",
@@ -953,6 +954,7 @@ OTHER_ABI = {
 
 # clang's tests that are not counted as valid programs for another reason, each with it. (Their expected errors still are looked at.)
 NOT_COUNTED = {
+    "CodeGenCXX/reinterpret-cast.cpp": "needs an 8-byte long (REQUIRES: LP64): clang for Windows rejects a std::nullptr_t read as one of 4 bytes",
     "Layout/no-unique-address.cpp": "a Linux target's sizes: [[no_unique_address]] is ignored for Windows, where clang says its static_asserts are false too",
     "CodeGenCXX/sanitize-dtor-zero-size-field.cpp": "sizes of a Linux target with [[no_unique_address]]: clang says its static_asserts are false for Windows too",
     "Preprocessor/cxx_true.cpp": "a file for the preprocessor alone (-E): what it leaves is no C++, which clang says too",
@@ -2040,6 +2042,8 @@ LIBCXX_NOT_COUNTED_LIKE = (
     (r"libcxx/type_traits/(datasizeof|is_trivially_comparable)\.compile\.pass\.cpp|std/depr/depr\.c\.headers/stdint_h\.pass\.cpp"
      r"|std/language\.support/cstdint/cstdint\.syn/cstdint\.pass\.cpp",
      "needs sizeof(std::int64_t) == 8, but the machine's C library says long for it: 4 bytes here"),
+    (r"std/utilities/format/format\.formatter/format\.formatter\.spec/formatter\.pointer\.pass\.cpp",
+     "reads a std::nullptr_t as a std::uintptr_t, which the machine's C library makes a long: 4 bytes here, too small for a pointer"),
 )
 # What the harness makes of the machine: not Windows, as libc++'s own configuration reads it.
 LIBCXX_PREDEFINES = """#undef _MSC_VER

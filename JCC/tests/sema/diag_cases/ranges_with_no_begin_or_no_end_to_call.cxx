@@ -14,3 +14,17 @@ namespace v3 { struct T {}; int* begin(const T&); int* end(T); void f(T t) { for
 namespace r5 { struct T { int* begin(); }; template <class U> void f(U t) {
  for (auto b : t) {}  // error
  } void g(T t) { f(t); } }
+// (Data members that can be called: valid.)
+struct Pointed { int* p; int* operator()() { return p; } };
+struct Objects { int a[3]; Pointed begin{a}, end{a + 3}; };
+int* first_of();
+int* last_of();
+struct Pointers { int* (*begin)() = first_of; int* (*end)() = last_of; };
+struct Brought : Pointers { using Pointers::begin; using Pointers::end; };
+int over_members(Objects& o, Pointers& p, Brought& b) {
+    int sum = 0;
+    for (int i : o) sum += i;
+    for (int i : p) sum += i;
+    for (int i : b) sum += i;
+    return sum;
+}

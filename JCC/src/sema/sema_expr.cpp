@@ -26239,10 +26239,14 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     if (got != 0 && !is_unresolved(s, got) && never_defined_class(s, got) && canonical_type(s, got).kind == TypeKind::Record) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
                 }
                 // ("sizeof(f())" of a function that returns nothing.)
+                // (And what the call is given has the members it names, "sizeof(f(((C*)0)->gone))", as GET_MEMBER_NAME_CHECKED asks.)
                 if (p->nodes.data[inner].kind == NodeKind::Call && !t->in_template && s->unevaluated == 0 && !p->lang_c) {
+                    const bool checked = t->names_checked;
+                    t->names_checked = t->body_inst == 0;
                     ++s->unevaluated;
                     const QualType got = type_expr(t, inner, depth + 1).type;
                     --s->unevaluated;
+                    t->names_checked = checked;
                     if (got != 0 && !is_unresolved(s, got) && canonical_type(s, got).kind == TypeKind::Builtin && canonical_type(s, got).builtin == Builtin::Void) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
                 }
                 // ("sizeof a" of "extern int a[];", or of what a pointer or reference to such an array gives.)
@@ -47241,7 +47245,12 @@ static void check_parts_made(Sema* s, u32 decl) {
         const Node& init = p->nodes.data[child];
         if (init.kind != NodeKind::MemInit || (init.ref != 0 && p->decls.data[init.ref].kind == DeclKind::Field)) continue;
         // (Not one that leaves it to another constructor. Which base an initializer is of is not looked at.)
-        const u32 named = p->tok_ref.data[init.tok];
+        u32 named = p->tok_ref.data[init.tok];
+        // (A base named through an alias, "typedef B Super; ... : Super(x)".)
+        if (named != 0 && p->decls.data[named].kind == DeclKind::Typedef) {
+            const QualType aliased = decl_type(s, named, 0);
+            if (aliased != 0 && !is_unresolved(s, aliased) && canonical_type(s, aliased).kind == TypeKind::Record && canonical_type(s, aliased).d == 0) named = canonical_type(s, aliased).a;
+        }
         if (named == 0 || p->decls.data[named].kind != DeclKind::Class || p->decls.data[named].name == p->decls.data[cls].name || !(tok_is(s, init.tok + 1, Tok::LParen) || tok_is(s, init.tok + 1, Tok::LBrace))) return;
         bases_given = true;
     }

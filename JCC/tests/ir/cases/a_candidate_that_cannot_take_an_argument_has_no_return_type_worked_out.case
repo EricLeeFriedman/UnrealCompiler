@@ -1,0 +1,13 @@
+// An "auto" function template whose class parameter cannot take the argument is no candidate, and its body is not looked into:
+// here that body would call the caller again, one level deeper each time, without end.
+struct take {}; struct skip {}; struct term {};
+template<class G> struct Parser {
+    template<int D, class T, class S> static constexpr auto move(take, T, S) { return D; }
+    template<int D, class T, class S> static constexpr auto move(skip, T, S s) { return walk<D + 1>(s); }
+    template<int D, class S> static constexpr auto walk(S s) {
+        auto rule = take();
+        return move<D>(rule, term(), s);
+    }
+};
+static_assert(Parser<int>::walk<0>(1) == 0);
+int run() { constexpr int n = Parser<int>::walk<3>(1); return n + Parser<int>::walk<4>(2) * 10; }

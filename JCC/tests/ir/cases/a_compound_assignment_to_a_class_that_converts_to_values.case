@@ -1,0 +1,11 @@
+// ("j += 1" of a class with an operator+= and a constrained conversion function template to a value: its own operator, no built-in one.)
+template<bool B, class T = void> struct en {}; template<class T> struct en<true, T> { using type = T; };
+struct J {
+    int n;
+    J(int x) : n(x) {}
+    template<class T, typename en<sizeof(T) == sizeof(int), int>::type = 0> operator T() const { return T(n); }
+    J& operator+=(J&& v) { n += v.n; return *this; }
+    J& operator++(int) { n += 100; return *this; }
+};
+void f(J& j) { j += 1; j++; }
+int run() { J j = 1; f(j); return j.n; }

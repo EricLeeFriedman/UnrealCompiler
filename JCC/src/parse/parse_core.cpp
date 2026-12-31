@@ -1484,6 +1484,10 @@ static u32 add_decl(Parser* p, DeclKind kind, u32 name, u32 tok, u32 scope, u16 
 }
 
 u32 declare(Parser* p, DeclKind kind, u32 name, u32 tok, u32 scope, u16 flags) {
+    // (Its name was looked up when it was read: what it hides is not named there, "[]<int... I>(...) {...}" inside another "I".)
+    if (name != 0 && (kind == DeclKind::Param || kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam)) {
+        p->tok_ref.data[tok] = 0;
+    }
     return add_decl(p, kind, name, tok, scope, flags, true);
 }
 

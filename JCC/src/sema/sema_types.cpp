@@ -1728,6 +1728,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->pack_subs.init(&s->arena);
     s->closure_binds.init(&s->arena, 1 << 4);
     s->closure_bind_list.init(&s->arena);
+    s->closure_elements.init(&s->arena);
     s->outer_packs.init(&s->arena);
     s->call_params.init(&s->arena);
     s->const_cells.init(&s->arena);
@@ -1818,6 +1819,12 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->types.push(none);
     for (u32 b = 1; b <= static_cast<u32>(Builtin::NullPtr); ++b) {
         s->builtin[b] = make(s, TypeKind::Builtin, static_cast<Builtin>(b), 0, 0, 0, 0, nullptr, 0, 0);
+    }
+    if (p->lang_c) {
+        // (C has no types of their own for these: "wchar_t" and "char16_t" name unsigned short, "char32_t" unsigned int.)
+        s->builtin[static_cast<u32>(Builtin::WChar)] = s->builtin[static_cast<u32>(Builtin::Char16)] = type_builtin(s, Builtin::UShort);
+        s->builtin[static_cast<u32>(Builtin::Char32)] = type_builtin(s, Builtin::UInt);
+        s->builtin[static_cast<u32>(Builtin::Char8)] = type_builtin(s, Builtin::Char);
     }
     templates_begin(s);
     if (p->lang_c || p->cxx_designator_chains) c_designated_inits(s);

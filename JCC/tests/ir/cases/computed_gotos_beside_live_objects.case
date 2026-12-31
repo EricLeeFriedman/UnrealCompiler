@@ -1,0 +1,42 @@
+// "goto *p" from where objects with destructors or variable-length arrays are alive, to labels where they still are, or out of the
+// scope of the array alone.
+int ended = 0;
+struct D { int i; ~D() { ended = ended * 3 + i; } };
+int inside(int n) {
+    static void* const to[] = {&&a, &&b, &&c};
+    D d = {n + 1};
+    int seen = 0;
+    goto *to[n];
+a: seen += 1;
+b: seen += 10;
+    if (++n < 3) { int k = n; goto *to[k]; }
+c: seen += 100;
+    return seen;
+}
+int around(int n) {
+    D d = {n + 1};
+    int seen = 0;
+    {
+        D e = {n + 2};
+        void* to[] = {&&a, &&b};
+        goto *to[n & 1];
+    a: seen += 1;
+    b: seen += 10;
+    }
+    if (n == 1) goto out;
+    seen += 100;
+out:
+    return seen;
+}
+int out_of_an_array(int n) {
+    static void* const to[] = {&&a, &&b};
+    int sum = 0;
+    { int v[n + 1]; v[n] = n; sum += v[n]; goto *to[n & 1]; }
+a: sum += 10;
+b: return sum;
+}
+int run() {
+    int total = 0;
+    for (int i = 0; i < 3; ++i) total = total * 5 + inside(i) + around(i) * 2 + out_of_an_array(i);
+    return total + ended;
+}

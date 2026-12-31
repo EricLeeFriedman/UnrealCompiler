@@ -1,0 +1,70 @@
+// clang's attribute trivial_abi: a class of 8 bytes or less is passed in a register although its copy constructor or
+// destructor is not trivial, as is a class that holds one; the function called ends it.
+namespace n0 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct [[clang::trivial_abi]] Shared {
+    int* count;
+    Shared(int* c) : count(c) { ++*count; }
+    Shared(const Shared& o) : count(o.count) { ++*count; }
+    Shared(Shared&& o) : count(o.count) { o.count = nullptr; }
+    Shared& operator=(const Shared& o) { if (o.count) ++*o.count; if (count) --*count; count = o.count; return *this; }
+    ~Shared() { if (count) --*count; }
+};
+struct Holds { Shared s; };
+// passed as its member is
+struct Ends { Shared s; ~Ends() { printf("e%d ", s.count ? *s.count : -1); } };
+// its own destructor is not trivial
+struct User { int i; User(int n) : i(n) {} User(const User& o) : i(o.i + 1) {} };
+struct __attribute__((trivial_abi)) Not { User u; Not(int n) : u(n) {} Not(const Not& o) : u(o.u) {} };
+// dropped: a member is not passed so
+template <class T> struct __attribute__((__trivial_abi__)) Box { T v; Box(T t) : v(t) {} Box(const Box& o) : v(o.v + 1) {} ~Box() { printf("b%d ", (int)v); } };
+struct [[clang::trivial_abi]] Big { Shared a; long long x, y; Big(int* c) : a(c), x(5), y(6) {} Big(const Big&) = default; ~Big() { x = 0; } };
+struct Derived : Shared { using Shared::Shared; };
+union [[clang::trivial_abi]] Either { int i; Box<short> b; Either(int n) : i(n) {} Either(const Either& o) : i(o.i + 100) {} ~Either() { printf("u%d ", i); } };
+int one(Shared s) { return *s.count; }
+int two(Holds h, Shared s) { return *h.s.count * 10 + *s.count; }
+int three(Ends e) { return *e.s.count; }
+int four(Not n) { return n.u.i; }
+int five(Box<int> b, Box<short> c) { return b.v * 100 + c.v; }
+int six(Big b) { return *b.a.count * 100 + (int)(b.x * b.y); }
+int seven(Derived d) { return *d.count; }
+int eight(Either e) { return e.i; }
+Shared back(Shared s) { return s; }
+struct Uses { int k; int take(Shared s, Box<int> b) const { return k + *s.count + b.v; } virtual int over(Holds h) { return *h.s.count; } };
+struct More : Uses { int over(Holds h) override { return -*h.s.count; } };
+int (*through)(Shared) = one;
+int run() {
+    int n = 0;
+    {
+        Shared s(&n);
+        printf("%d %d %d\n", one(s), one(Shared(&n)), n);
+        printf("%d %d\n", two(Holds{s}, s), n);
+        printf("%d %d\n", three(Ends{s}), n);
+        printf("%d\n", four(Not(3)));
+        Not no(5); printf("%d\n", four(no));
+        printf("%d\n", five(Box<int>(7), Box<short>(8)));
+        Box<int> kept(20); printf("%d\n", five(kept, 9));
+        Big big(&n); printf("%d %d\n", six(big), n);
+        Derived d(&n); printf("%d %d\n", seven(d), n);
+        Either e(4); printf("%d %d\n", eight(e), eight(6));
+        printf("%d %d\n", *back(s).count, n);
+        Uses u; u.k = 1; More m; m.k = 2; Uses* p = &m;
+        printf("%d %d %d %d\n", u.take(s, 3), p->over(Holds{s}), u.over({s}), n);
+        printf("%d %d\n", through(s), n);
+        int (Uses::*pm)(Holds) = &Uses::over; printf("%d %d\n", (p->*pm)(Holds{s}), n);
+        auto l = [s](Shared t) { return *s.count + *t.count; }; printf("%d %d\n", l(s), n);
+        s = back(back(s)); printf("%d\n", n);
+    }
+    printf("%d\n", n);
+    return 0;
+}
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n0::said;
+    return static_cast<int>(h);
+}

@@ -25,7 +25,7 @@ L0:
   %t12 = add nsw i32 %t10, %t11
   %t13 = call i32 @"??$by_type@$H??_9B@@$BA@AAA@@@YAHAEBUD@@@Z"(ptr %v41)
   %t14 = add nsw i32 %t12, %t13
-  %t15 = call i32 @"??$by_type@$HA@@@YAHAEBUD@@@Z"(ptr %v41)
+  %t15 = call i32 @"??$by_type@$0A@@@YAHAEBUD@@@Z"(ptr %v41)
   %t16 = add nsw i32 %t14, %t15
   store i32 %t16, ptr %v42, align 4
   %t17 = load i32, ptr %v42, align 4
@@ -122,7 +122,7 @@ L3:
 
 $"??$by_type@$H??_9B@@$BA@AAA@@@YAHAEBUD@@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$by_type@$HA@@@YAHAEBUD@@@Z"(ptr %a0) comdat {
+define linkonce_odr dso_local i32 @"??$by_type@$0A@@@YAHAEBUD@@@Z"(ptr %a0) comdat {
 L0:
   %v29 = alloca ptr, align 8
   store ptr %a0, ptr %v29, align 8
@@ -145,7 +145,7 @@ L3:
   ret i32 %t9
 }
 
-$"??$by_type@$HA@@@YAHAEBUD@@@Z" = comdat any
+$"??$by_type@$0A@@@YAHAEBUD@@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$by_auto@$MP8D@@EBAHXZH?g@B@@QEBAHXZA@@@YAHAEBUD@@@Z"(ptr %a0) comdat {
 L0:

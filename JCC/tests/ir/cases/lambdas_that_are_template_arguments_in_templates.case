@@ -1,0 +1,77 @@
+// A lambda that is a template argument is another in each instance of the function it is written in, and what its
+// body and the lambdas in it declare is that instance's.
+namespace n0 {
+template<auto F> constexpr int call(int x) { return F(x); }
+template<class T> int f(int q) { return call<[](int p) { return [&] { struct A { int a; int g() { return a; } }; A l{p}; return l.g(); }(); }>(3) + q; }
+int run() { return f<int>(2); }
+}
+namespace n1 {
+template<auto F> constexpr int call(int x) { return F(x); }
+template<class T> int f(int q) { return call<[](int p) { struct A { int a; int g() { return a; } }; A l{p}; return l.g(); }>(3) + q; }
+int run() { return f<int>(2); }
+}
+namespace n2 {
+template<auto F> constexpr int call(int x) { return F(x); }
+template<class T> int f(int q) { return call<[](int p) { union { int a; unsigned b; }; a = p; return a; }>(3) + q; }
+int run() { return f<int>(2); }
+}
+namespace n3 {
+template<auto F> constexpr int call(int x) { return F(x); }
+template<class T> int f(int q) { return call<[](int p) { struct A { int a; }; A l{p}; return l.a; }>(3) + q; }
+int run() { return f<int>(2); }
+}
+namespace n4 {
+template<auto F> constexpr int call(int x) { return F(x); }
+template<class T> int f(int q) { return call<[](int p) { return [&](auto) { struct A { int a; int g() { return a; } }; A l{p}; return l.g(); }(1); }>(3) + q; }
+int run() { return f<int>(2); }
+}
+namespace n5 {
+template<auto F> int call(int x) { static int n; ++n; return F(x) + n; }
+template<class T> int f(int q) { return call<[](int p) { return p; }>(3) + q; }
+int run() { return f<int>(2) * 100 + f<char>(1); }
+}
+namespace n6 {
+template<auto F> int call(int x) { return F(x); }
+int f(int q) { return call<[](int p) { return [&] { struct A { int a; int g() { return a; } }; A l{p}; return l.g(); }(); }>(3) + q; }
+int run() { return f(2); }
+}
+namespace n7 {
+template<auto F> int call(int x) { return F(x); }
+int run() { auto f = [](auto q) { return call<[](int p) { return [&] { struct A { int a; int g() { return a; } }; A l{p}; return l.g(); }(); }>(3) + q; };  return f(2) * 100 + f('a'); }
+}
+namespace n8 {
+template<auto F> int call(int x) { static int n; return F(x) + ++n; }
+int run() { auto f = [](auto q) { return call<[](int p) { return p; }>(3) + q; };  return f(2) * 100 + f('a'); }
+}
+namespace n9 {
+template<auto F> int call(int x) { static int n; return F(x) + ++n; }
+int run() { auto f = [](auto q) { return call<[](int p) { return p + sizeof(decltype(q)); }>(3) + q; };  return f(2) * 100 + f('a'); }
+}
+namespace n10 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template<auto F> int call(int x) { return F(x); }
+int run() { return call<[](int p) { return [&] { return [&] { struct A { int a; int g() { return a; } }; A l{p}; return l.g(); }(); }(); }>(3); }
+}
+namespace n11 {
+template<auto F> int call(int x) { return F(x); }
+int run() { return call<[](int p) { return [&] { return [&] { struct A { int& a; ~A() { ++a; } }; { A l{p}; } return p; }(); }(); }>(3); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n6::run();
+    h = h * 31 + n7::run();
+    h = h * 31 + n8::run();
+    h = h * 31 + n9::run();
+    h = h * 31 + n10::run();
+    h = h * 31 + n10::said;
+    h = h * 31 + n11::run();
+    return static_cast<int>(h);
+}

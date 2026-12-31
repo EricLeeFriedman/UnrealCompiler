@@ -54,7 +54,7 @@ L0:
   %t1 = call ptr @"??$fwd@AEAH@@YAAEAHAEAH@Z"(ptr %t0)
   %t2 = load ptr, ptr %v91, align 8
   %t3 = call ptr @"??$fwd@H@@YA$$QEAHAEAH@Z"(ptr %t2)
-  call void @"??$impl@HHHAEAH@@YA?AU?$Tup@HH@@$$QEAHAEAH@Z"(ptr sret([12 x i8]) align 4 %ret, ptr %t3, ptr %t1)
+  call void @"??$impl@HH$$ZHAEAH@@YA?AU?$Tup@HH@@$$QEAHAEAH@Z"(ptr sret([12 x i8]) align 4 %ret, ptr %t3, ptr %t1)
   ret void
 }
 
@@ -134,7 +134,7 @@ L0:
 
 $"??$fwd@H@@YA$$QEAHAEAH@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$impl@HHHAEAH@@YA?AU?$Tup@HH@@$$QEAHAEAH@Z"(ptr sret([12 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$impl@HH$$ZHAEAH@@YA?AU?$Tup@HH@@$$QEAHAEAH@Z"(ptr sret([12 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
 L0:
   %v91 = alloca ptr, align 8
   %v92 = alloca ptr, align 8
@@ -148,7 +148,7 @@ L0:
   ret void
 }
 
-$"??$impl@HHHAEAH@@YA?AU?$Tup@HH@@$$QEAHAEAH@Z" = comdat any
+$"??$impl@HH$$ZHAEAH@@YA?AU?$Tup@HH@@$$QEAHAEAH@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0?$Tup@HH@@QEAA@XZ"(ptr %this) comdat {
 L0:

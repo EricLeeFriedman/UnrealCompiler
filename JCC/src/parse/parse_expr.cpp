@@ -9,6 +9,14 @@ bool parse_cast_expression(Parser* p);
 bool parse_lambda(Parser* p);
 bool parse_requires_expression(Parser* p);
 
+// The lambdas among the Nodes made from `first_node` on: written in the pattern of an expansion.
+static void mark_pattern_lambdas(Parser* p, u32 first_node) {
+    if (p->tentative != 0) return;
+    for (u32 n = first_node; n < p->nodes.count; ++n) {
+        if (p->nodes.data[n].kind == NodeKind::Lambda) p->nodes.data[n].reserved |= kLambdaInPattern;
+    }
+}
+
 bool is_builtin_type_keyword(Kw k) {
     switch (k) {
         case Kw::void_:
@@ -1299,6 +1307,7 @@ bool parse_primary(Parser* p) {
         }
         case Tok::LParen: {
             u32 open = p->pos;
+            const u32 first_node = p->nodes.count;
             bump(p);
             u32 saved = nest_begin(p);
             bool ok = true;
@@ -1355,6 +1364,7 @@ bool parse_primary(Parser* p) {
                     made = node_wrap(p, NodeKind::Paren, open, inner);
                 }
             }
+            if (made != 0 && p->nodes.data[made].kind == NodeKind::Fold) mark_pattern_lambdas(p, first_node);
             nest_end(p, saved);
             p->node = made;
             return ok && expect(p, Tok::RParen, "expected ')'");
@@ -2655,6 +2665,7 @@ bool parse_braced_init_list(Parser* p) {
                 if (!ok) break;
             }
         }
+        const u32 first_node = p->nodes.count;
         ok = parse_initializer_clause(p);
         u32 element = p->node;
         if (designator != 0) {
@@ -2662,6 +2673,7 @@ bool parse_braced_init_list(Parser* p) {
             element = designator;
         }
         if (at(p, Tok::Ellipsis)) {
+            mark_pattern_lambdas(p, first_node);
             element = node_wrap(p, NodeKind::Pack, p->pos, element);
             bump(p);
         }
@@ -2679,9 +2691,11 @@ bool parse_expression_list(Parser* p, Tok closer) {
     u32 first = 0;
     u32 last = 0;
     for (;;) {
+        const u32 first_node = p->nodes.count;
         if (!parse_initializer_clause(p)) return false;
         u32 element = p->node;
         if (at(p, Tok::Ellipsis)) {
+            mark_pattern_lambdas(p, first_node);
             element = node_wrap(p, NodeKind::Pack, p->pos, element);
             bump(p);
         }

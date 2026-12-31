@@ -1,0 +1,59 @@
+// Built-in operators that order a pointer and a null pointer are candidates, though choosing one is no valid
+// expression: ambiguous beside a template that converts the null pointer.
+namespace n0 {
+struct S{operator void*()const{return 0;}};
+struct M{M(const char*){}};
+template<class T> int operator<=(T,const M&){return 0;}
+template<class T> int n(T s){ return requires{s<=nullptr;} + 2*requires(char* p){s<=p;} + 4*requires(void* p){s<=p;} + 8*requires{s<=0;} + 16*requires{T{}<=nullptr;}; }
+int run(){ return n(S{}); }
+}
+namespace n1 {
+struct S{operator int*()const{return 0;}};
+struct M{M(const char*){}};
+template<class T> int operator<(const M&,T){return 0;}
+template<class T> int operator>=(const M&,T){return 0;}
+template<class T> int n(T s){ return requires{nullptr<s;} + 2*requires(char* p){p<s;} + 4*requires{nullptr>=s;} + 8*requires{0>=s;} ; }
+int run(){ return n(S{}); }
+}
+namespace n2 {
+struct S{operator int*()const{return 0;}};
+struct M{M(const char*){} M(long*){}};
+template<class T> int operator<(T,const M&){return 0;}
+template<class T> int operator==(T,const M&){return 0;}
+template<class T> int operator-(T,const M&){return 0;}
+template<class T> int n(T s){ return requires{s<nullptr;} + 2*requires(char* p){s<p;} + 4*requires(long* p){s<p;} + 8*requires{s==nullptr;} + 16*requires{T{}<nullptr;}+32*requires(char* p){s==p;}+64*requires(int* p){s-nullptr;} + 128*requires{s-0;}; }
+int run(){ return n(S{}); }
+}
+namespace n3 {
+struct S{operator void*()const{return 0;}};
+template<class S> int n(S s){ return requires(S s){s<=nullptr;} + 2*requires(S s){s==nullptr;} + 4*requires(S s){nullptr>s;} + 8*requires(S s, void* p){s<=p;} + 16*requires(S s, char* p){s<=p;} + 32*requires(S s){s<s;}+64*requires(S s){s<=0;}+128*requires(S s){s==0;}; }
+int run(){return n(S{});}
+}
+namespace n4 {
+struct S{operator void*()const{return 0;}};
+struct M{M(int){}};
+template<class T> int operator<=(T,const M&){return 0;}
+template<class T> int operator==(T,const M&){return 0;}
+template<class T> int operator-(T,const M&){return 0;}
+template<class T> int n(T s){ return requires{s<=nullptr;} + 2*requires{s<=0;} + 4*requires{s==0;} + 8*requires{T{}<=0;} + 16*requires{s-0;}; }
+int run(){ return n(S{}); }
+}
+namespace n5 {
+struct S{operator int*()const{return 0;}};
+struct M{M(int*){}};
+template<class T> int operator<(T,const M&){return 0;}
+template<class T> int operator<=>(T,const M&){return 0;}
+template<class T> int operator>(const M&, T) {return 0;}
+template<class T> int n(T s, int* p){ return requires{s<nullptr;} + 2*requires{s<p;} + 4*requires{s>nullptr;} + 8*requires{s<=nullptr;} + 16*requires{nullptr<s;} + 32*requires{p<=s;}+64*requires{nullptr>s;}; }
+int run(){ return n(S{}, nullptr); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    return static_cast<int>(h);
+}

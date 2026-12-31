@@ -2269,7 +2269,10 @@ u32 read_pointer_quals(Reader* r, u16* width = nullptr) {
 QualType adjust_parameter(Sema* s, QualType t) {
     const Type& c = canonical_type(s, t);
     if (c.kind == TypeKind::Array) {
-        const Type& own = type_of(s, t);
+        // (The element as written: the name shows what qualifies the parameters of a function it points to.)
+        Type own = type_of(s, t);
+        for (u32 steps = 0; steps < 32 && (own.kind == TypeKind::Typedef || own.kind == TypeKind::Written); ++steps)
+            own = type_of(s, own.kind == TypeKind::Typedef ? own.b : own.a);
         QualType element = own.kind == TypeKind::Array ? own.a : c.a;
         // (Const, which a mangled name shows: "void f(int a[4])" is "?f@@YAXQEAH@Z".)
         return type_pointer(s, element) | kQualConst;
@@ -2510,6 +2513,11 @@ QualType read_function(Reader* r, u32 open, u32 close, QualType ret, u16 flags) 
     }
     QualType result = type_function(s, ret, params, count, flags);
     temp_end(temp);
+    // ("T (*)(U)" given an array or a function for T: no function returns one, [temp.deduct.general]/11.)
+    if (r->env.inst != 0 && ret != 0 && !is_unresolved(s, ret)) {
+        const TypeKind kind = canonical_type(s, ret).kind;
+        if (kind == TypeKind::Array || kind == TypeKind::Function) return type_unresolved(s, Why::Substitution, open);
+    }
     return result;
 }
 
@@ -2797,14 +2805,23 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
     for (u32 i = count; i-- > 0;) {
         const Suffix& one = suffixes[i];
         if (tok_is(s, one.open, Tok::LSquare)) {
-            // (An array of functions, of references or of void: in a substitution a failure, "const T(&)[3]" of a T that is a function.)
-            if (substituting(r) && no_element(s, base, true)) {
+            // (An array of functions, of references, of void or of an abstract class: in a substitution a failure, "const T(&)[3]" of a T that is a
+            // function.)
+            if (substituting(r) && (no_element(s, base, true) || (base != 0 && canonical_type(s, base).kind == TypeKind::Record &&
+                                                                  class_is_abstract(s, canonical(s, base) & ~kQualMask)))) {
                 base = type_unresolved(s, Why::Substitution, one.open);
                 continue;
             }
             const u32* node = s->p->bounds.find(one.open);
             if (node == nullptr) {
-                if (one.close == one.open + 2 || (s->p->lang_c && one.close == one.open + 3 && tok_is(s, one.open + 1, Tok::Star))) {  // ("[]", and C99's "[*]")
+                // ("[]", and C99's "[*]", "[const]" and "[restrict *]" of a parameter.)
+                bool none = true;
+                for (u32 t = one.open + 1; t + 1 < one.close && none; ++t) {
+                    const Kw k = kw_at(s, t);
+                    none = s->p->lang_c &&
+                           (k == Kw::const_ || k == Kw::volatile_ || k == Kw::restrict_ || (tok_is(s, t, Tok::Star) && t + 2 == one.close));
+                }
+                if (none) {
                     base = type_array(s, base, 0, true);
                 } else {
                     base = type_unresolved(s, Why::Constant, one.open);

@@ -32092,6 +32092,23 @@ static void report_object_not_made(Typer* t, u32 decl, QualType type, const Over
 // statement declares, "|" between them: the parameter types of the constructor that initializes
 // it, "(const~T~&)"; "-" if none does (not a class, a reference, an aggregate's braces, a value
 // that is the object); "?" if it is not known; "*" in a template that has no arguments.
+// "T x;" in an instance's body where T is a reference or const: a template's own are told where they are written.
+static void report_no_value_in_instance(Sema* s, u32 decl, QualType type) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    // (A plain declaration, "T x;" or "T x, y;": not the variable of a range-based for, and none that is defined elsewhere.)
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (p->lang_c || x == nullptr || x->decl_end <= d.tok || (!tok_is(s, x->decl_end, Tok::Semi) && !tok_is(s, x->decl_end, Tok::Comma))) return;
+    if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_) || has_specifier(s, decl, Kw::declspec) || has_specifier(s, decl, Kw::auto_)) return;
+    const Type written = canonical_type(s, type);
+    if (written.kind == TypeKind::LValueRef || written.kind == TypeKind::RValueRef) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ReferenceWithoutInitializer);
+        return;
+    }
+    while (!(canonical(s, type) & kQualConst) && canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
+    if ((canonical(s, type) & kQualConst) && const_default_inits(s, type, 0) == 0) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstWithoutValue);
+}
+
 static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena* scratch) {
     const Parser* p = s->p;
     const Node n = p->nodes.data[node];
@@ -32152,6 +32169,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
                 continue;
             }
         }
+        if (inst != 0 && d.init == 0 && !t->judging) report_no_value_in_instance(s, decl, type);
         Type c = canonical_type(s, type);
         if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && d.init != 0 && canonical_type(s, c.a).kind == TypeKind::Record) {
             // A reference to a class: bound to the object written, or, if that is not of the

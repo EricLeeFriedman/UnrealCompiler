@@ -1085,6 +1085,16 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
                 put(m, 'E');
                 return put_function_address(m, Type{}, v.bits, Str{});
             }
+            u32 decl = 0;
+            u32 inst = 0;
+            QualType closure = 0;
+            if (constant_address_named(s, v, &decl, &inst, &closure) && closure != 0) {
+                // (The function a lambda converts to, its closure's "__invoke".)
+                put(m, str_lit("E?__invoke@"));
+                if (!put_type(m, closure, false)) return false;
+                put(m, '@');
+                return true;
+            }
             if (v.object != 0 || v.bits != 0 || c.kind != TypeKind::Pointer) return false;
             put(m, str_lit("0A@"));
             return true;

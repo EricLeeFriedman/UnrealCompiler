@@ -1871,6 +1871,23 @@ inline void xpush_operand(Reader* r, TypeId type) {
     r->m->extra.data[at] = o;
 }
 
+// The way a conditional branch seldom goes, by the weights written after it: BR_SELDOM_*, or 0. (Those in a node by itself,
+// "!prof !5", say nothing: our frontend writes them here.)
+u16 branch_weights(const char* p) {
+    constexpr Str start = str_lit(", !prof !{!\"branch_weights\", i32 ");
+    if (*p != ',' || strncmp(p, start.data, start.len) != 0) return 0;
+    p += start.len;
+    u64 weights[2] = {};
+    for (u32 k = 0; k < 2; k++) {
+        for (; is_digit(*p) && weights[k] <= 0xFFFFFFFF; p++) weights[k] = weights[k] * 10 + static_cast<u64>(*p - '0');
+        if (k == 0 && strncmp(p, ", i32 ", 6) != 0) return 0;
+        if (k == 0) p += 6;
+    }
+    if (*p != '}') return 0;
+    constexpr u64 SELDOM = 64;  // one time in so many
+    return weights[0] * SELDOM <= weights[1] ? u16{BR_SELDOM_YES} : weights[1] * SELDOM <= weights[0] ? u16{BR_SELDOM_NO} : u16{0};
+}
+
 // `, align N` and metadata attachments after an instruction; then the line must end.
 inline void end_of_inst(Reader* r) {
     skip_inline(r);
@@ -2671,6 +2688,7 @@ void parse_inst(Reader* r, Local* result) {
                 inst.b = parse_label(r, next_inst_loc(r, FIELD_B));
                 expect(r, ',');
                 inst.type = parse_label(r, next_inst_loc(r, FIELD_TYPE));
+                inst.flags = branch_weights(r->p);
             }
             break;
         }

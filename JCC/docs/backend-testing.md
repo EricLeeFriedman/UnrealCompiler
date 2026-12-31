@@ -453,7 +453,7 @@ The optimizer may lose no test that passes without it. Where CI runs it:
 | Backend on optimized modules | the `backend-*` suites as whole modules, from clang's IR and ours, random programs and random exceptions |
 | Backend mixed objects | optimized functions beside LLVM `-O2`'s in one program (`backend-*.mixed.ours-opt.txt`) |
 | Backend self-host, Backend C++ programs, C programs and MSVC STL tests (Windows) | the same suites a second time with `JCC_BACKEND_OPT=--opt-check`, against the baselines of the run without it |
-| Backend optimizer passes (`backend-passes.yml`) | the Linux suites once for each pass, with that pass off (`JCC_OPT_FLAGS`) |
+| Backend optimizer passes (`backend-passes.yml`) | the Linux suites once for each pass, with that pass off (`JCC_OPT_FLAGS`), and once with `--random-hints`: about half the branches said to seldom go one way, so that much is left out of line and much code is moved |
 
 The last one takes about two hours of runners, so it is not part of a pull request: it runs after merges
 into `main`, two passes at a time, and only the newest merge waits its turn.

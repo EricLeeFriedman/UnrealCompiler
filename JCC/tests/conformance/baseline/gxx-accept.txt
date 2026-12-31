@@ -585,6 +585,7 @@ cpp0x/constexpr-cache1.C
 cpp0x/constexpr-cast3.C
 cpp0x/constexpr-comma1.C
 cpp0x/constexpr-compare1.C
+cpp0x/constexpr-compare2.C
 cpp0x/constexpr-complex.C
 cpp0x/constexpr-complex2.C
 cpp0x/constexpr-condition2.C
@@ -2511,6 +2512,7 @@ cpp1z/constexpr-if32.C
 cpp1z/constexpr-if33.C
 cpp1z/constexpr-if34.C
 cpp1z/constexpr-if35.C
+cpp1z/constexpr-if37.C
 cpp1z/constexpr-if38.C
 cpp1z/constexpr-if6.C
 cpp1z/constexpr-if7.C

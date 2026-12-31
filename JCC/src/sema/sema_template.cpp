@@ -680,6 +680,98 @@ static bool add_base_steps(Sema* s, Subobject* at, u32 field, u32 depth) {
     return false;
 }
 
+// Steps `at`, a variable, to the object of class or type `wanted` that is `offset` bytes into it: false where that names none, or more than one.
+static bool step_to_offset(Sema* s, Subobject* at, u64 offset, QualType wanted) {
+    for (u32 steps = 0; steps <= kMaxPlaceSteps; ++steps) {
+        if (offset == 0 && (canonical(s, at->type) & ~kQualMask) == wanted) return true;
+        const Type held = canonical_type(s, at->type);
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (held.kind == TypeKind::Array) {
+            if (!sema_size_align(s, held.a, &size, &align, &why) || size == 0) return false;
+            const bool last = (canonical(s, held.a) & ~kQualMask) == wanted;
+            if ((last && offset % size != 0) || !add_element_step(s, at, static_cast<i64>(offset / size), last)) return false;
+            if (last) return true;
+            offset %= size;
+            continue;
+        }
+        const RecordLayout* layout = held.kind == TypeKind::Record ? sema_type_layout(s, at->type, &why) : nullptr;
+        if (layout == nullptr || at->count == kMaxPlaceSteps) return false;
+        const u32 before = at->count;
+        const Subobject from = *at;
+        u64 inside = 0;
+        for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
+            const BasePlace base = s->bases.data[layout->first_base + i];
+            const QualType type = type_record(s, tag_key(s, base.decl), base.inst);
+            if (!sema_size_align(s, type, &size, &align, &why) || offset < base.offset || offset >= base.offset + size) continue;
+            if (base.inst != 0 || at->count != before) return false;
+            TArg& step = at->steps[at->count++];
+            step = {};
+            step.kind = ArgKind::Value;
+            step.reserved = kArgPlacePart;
+            step.reserved2 = 2;
+            step.value = base.decl;
+            at->type = type | qt_quals(from.type);
+            at->offset = from.offset + base.offset;
+            inside = offset - base.offset;
+        }
+        for (u32 i = 0; i < layout->field_count; ++i) {
+            const u32 field = s->field_decls.data[layout->first_field + i];
+            const QualType type = decl_type(s, field, layout->inst);
+            u64 place = 0;
+            bool bit_field = false;
+            field_bit_width(s, field, layout->inst, &bit_field);
+            if (bit_field || type == 0 || is_unresolved(s, type) || !field_place(s, layout, field, &place, 0) ||
+                !sema_size_align(s, type, &size, &align, &why) || offset < place || offset >= place + size) {
+                continue;
+            }
+            const TypeKind kind = canonical_type(s, type).kind;
+            if (at->count != before || kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return false;
+            TArg& step = at->steps[at->count++];
+            step = {};
+            step.kind = ArgKind::Value;
+            step.reserved = kArgPlacePart;
+            step.reserved2 = 1;
+            step.value = field;
+            at->type = canonical(s, type) | (has_specifier(s, field, Kw::mutable_) ? 0u : qt_quals(from.type));
+            at->offset = from.offset + place;
+            inside = offset - place;
+        }
+        if (at->count == before) return false;
+        offset = inside;
+    }
+    return false;
+}
+
+// What the pointer `node`, a constant, points to, `index` elements on: a variable, or an element or a member of one. *type: the pointer's type, where
+// it is known (else 0).
+static bool pointed_place(Sema* s, u32 node, Env env, i64 index, Subobject* at, QualType* type) {
+    bool invalid = false;
+    if (*type == 0) *type = unevaluated_type(s, node, env, &invalid);
+    if (*type == 0 || invalid || is_unresolved(s, *type) || canonical_type(s, *type).kind != TypeKind::Pointer) return false;
+    const QualType pointee = canonical(s, canonical_type(s, *type).a) & ~kQualMask;
+    ConstString place = {};
+    if (canonical_type(s, pointee).kind == TypeKind::Function || !constant_address_given(s, node, env, *type, &place) || place.variable == 0)
+        return false;
+    const QualType held = decl_type(s, place.variable, place.variable_inst);
+    if (held == 0 || is_unresolved(s, held)) return false;
+    u64 offset = place.element * place.unit;
+    if (index != 0) {
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (!sema_size_align(s, pointee, &size, &align, &why)) return false;
+        const i64 moved = static_cast<i64>(offset) + index * static_cast<i64>(size);
+        if (moved < 0) return false;
+        offset = static_cast<u64>(moved);
+    }
+    *at = {};
+    at->var = u64{place.variable} | (u64{place.variable_inst} << 32);
+    at->type = canonical(s, held) | (has_specifier(s, place.variable, Kw::constexpr_) ? u32{kQualConst} : 0u);
+    return step_to_offset(s, at, offset, pointee);
+}
+
 // The object expression `node` names: a variable of static storage, or an element or member of one, "arr[1]", "om.y".
 static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth, bool past_end = false) {
     const Parser* p = s->p;
@@ -725,8 +817,11 @@ static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth, b
             array = subscript;
             subscript = n.first;
         }
-        return subobject_of(s, array, env, at, depth + 1) && eval_number_node(s, subscript, env, &index, &why) && index.object == 0 &&
-               add_element_step(s, at, static_cast<i64>(arg_of_value(s, index).value), past_end);
+        if (!eval_number_node(s, subscript, env, &index, &why) || index.object != 0) return false;
+        const i64 by = static_cast<i64>(arg_of_value(s, index).value);
+        // (Or of a pointer, "&P[N]".)
+        QualType type = 0;
+        return (subobject_of(s, array, env, at, depth + 1) && add_element_step(s, at, by, past_end)) || pointed_place(s, array, env, by, at, &type);
     }
     if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star && n.first != 0) {
         // ("*arr" is "arr[0]", "*(arr + 2)" is "arr[2]".)
@@ -736,15 +831,23 @@ static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth, b
         Value index = {};
         Why why = Why::None;
         if (sum.kind != NodeKind::Binary || static_cast<Tok>(sum.op) != Tok::Plus || sum.first == 0) {
-            return subobject_of(s, operand, env, at, depth + 1) && add_element_step(s, at, 0, past_end);
+            QualType type = 0;
+            return (subobject_of(s, operand, env, at, depth + 1) && add_element_step(s, at, 0, past_end)) ||
+                   pointed_place(s, operand, env, 0, at, &type);
         }
         u32 pointer = 0;
         u32 number = 0;
         sum_operands(s, operand, env, &pointer, &number);
-        return subobject_of(s, pointer, env, at, depth + 1) && eval_number_node(s, number, env, &index, &why) && index.object == 0 &&
-               add_element_step(s, at, static_cast<i64>(arg_of_value(s, index).value), past_end);
+        QualType type = 0;
+        return (subobject_of(s, pointer, env, at, depth + 1) && eval_number_node(s, number, env, &index, &why) && index.object == 0 &&
+                add_element_step(s, at, static_cast<i64>(arg_of_value(s, index).value), past_end)) ||
+               pointed_place(s, operand, env, 0, at, &type);
     }
-    if (n.kind != NodeKind::Member || static_cast<Tok>(n.op) != Tok::Period || n.first == 0 || !subobject_of(s, n.first, env, at, depth + 1)) return false;
+    if (n.kind != NodeKind::Member || n.first == 0) return false;
+    QualType pointer = 0;
+    if (static_cast<Tok>(n.op) == Tok::Arrow ? !pointed_place(s, n.first, env, 0, at, &pointer)
+                                             : static_cast<Tok>(n.op) != Tok::Period || !subobject_of(s, n.first, env, at, depth + 1))
+        return false;
     const PpToken& word = tok_at(s, n.tok);
     u32 field = 0;
     u32 inst = 0;
@@ -837,6 +940,15 @@ static bool subobject_arg(Sema* s, u32 node, Env env, bool references, TArg* out
         }
         if (object ? !add_past_step(s, &at, by) : !add_element_step(s, &at, by, true)) return false;
     }
+    if (at.count == 0 && (star || kind == NodeKind::Subscript) && references && !address) {
+        // ("*P" and "P[0]": the variable P points to.)
+        *out = {};
+        out->kind = ArgKind::Value;
+        out->reserved = kArgVariable;
+        out->type = at.type & ~kQualMask;
+        out->value = at.var;
+        return true;
+    }
     if (at.count == 0 || (!address && !sum && !references && canonical_type(s, at.type).kind != TypeKind::Array)) return false;
     // ("&arr[0]" and "arr + 0" are what "arr" is to a pointer: one argument.)
     if ((address || sum) && at.count == 1 && at.steps[0].reserved2 == 0 && at.steps[0].value == 0) {
@@ -848,13 +960,35 @@ static bool subobject_arg(Sema* s, u32 node, Env env, bool references, TArg* out
         return true;
     }
     // ("arr + 3" is the address of an element.)
-    const QualType given = address || sum ? type_pointer(s, at.type) : at.type;
-    const u64 written = (sum ? node : operand) | (u64{env.inst} << 32);
+    // (An element or a member that is itself a pointer, "t[1]", is a reference to one: it is no address of the place.)
+    const bool holds_pointer = !address && !sum && canonical_type(s, at.type).kind == TypeKind::Pointer;
+    const QualType given = address || sum ? type_pointer(s, at.type) : holds_pointer ? type_reference(s, at.type, false) : at.type;
+    const u64 written = (sum ? node | kWrittenAddress : operand) | (u64{env.inst} << 32);
     *out = {};
     out->kind = ArgKind::Value;
     out->reserved = kArgSubobject;
     out->type = given;
     out->value = subobject_place(s, at.var, at.type, at.offset, written, at.steps, at.count);
+    return true;
+}
+
+// The address of a variable, or of an element or a member of one, that an expression works out, "ap<find(1)>", "ap<P + N>".
+static bool computed_address_arg(Sema* s, u32 node, Env env, TArg* out, QualType type = 0) {
+    const NodeKind kind = s->p->nodes.data[node].kind;
+    if (kind != NodeKind::Call && kind != NodeKind::Binary && kind != NodeKind::Unary && kind != NodeKind::Conditional &&
+        kind != NodeKind::NamedCast && kind != NodeKind::CStyleCast && kind != NodeKind::Member && kind != NodeKind::Subscript)
+        return false;
+    Subobject at = {};
+    if (!pointed_place(s, node, env, 0, &at, &type)) return false;
+    *out = {};
+    out->kind = ArgKind::Value;
+    out->reserved = kArgVariable;
+    out->type = canonical(s, type) & ~kQualMask;
+    out->value = at.var;
+    // ("&arr[0]" is what "arr" is to a pointer: one argument.)
+    if (at.count == 0 || (at.count == 1 && at.steps[0].reserved2 == 0 && at.steps[0].value == 0)) return true;
+    out->reserved = kArgSubobject;
+    out->value = subobject_place(s, at.var, at.type, at.offset, node | kWrittenAddress | (u64{env.inst} << 32), at.steps, at.count);
     return true;
 }
 
@@ -872,7 +1006,8 @@ static bool constexpr_pointer_arg(Sema* s, u32 decl, TArg* out) {
     if (static_variable_arg(s, init, env, out, true)) {
         const Type made = canonical_type(s, out->type);
         if (out->reserved != kArgVariable || (made.kind != TypeKind::Pointer && !(made.kind == TypeKind::Array && p->nodes.data[init].kind == NodeKind::Name))) return false;
-    } else if (!subobject_arg(s, init, env, false, out) || canonical_type(s, out->type).kind != TypeKind::Pointer) {
+    } else if ((!subobject_arg(s, init, env, false, out) || canonical_type(s, out->type).kind != TypeKind::Pointer) &&
+               !computed_address_arg(s, init, env, out)) {
         return false;
     }
     out->type = canonical(s, own) & ~kQualMask;
@@ -894,6 +1029,8 @@ static TArg address_of_given(Sema* s, const TArg& given) {
     return out;
 }
 
+static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, QualType type, const TArg& in, TArg* out, Why* why);
+
 // A kArgSubobject given to template value parameter `param` of type `type`, as variable_arg takes a variable.
 static bool subobject_variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, QualType type, const TArg& in, TArg* out, Why* why) {
     *out = in;
@@ -903,6 +1040,28 @@ static bool subobject_variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, con
     if (declared_reference(s, param, type)) {
         if (pointer) *out = dependent_arg(Why::Constant);
         return true;
+    }
+    if (canonical_type(s, in.type).kind == TypeKind::LValueRef) {
+        // (A pointer for a parameter that is no reference: the pointer it holds.)
+        const u64 place = s->targs.data[head + 2].value;
+        const u32 node = static_cast<u32>(place & ~kWrittenAddress);
+        const Env there = Env{static_cast<u32>(place >> 32), static_cast<u32>(s->targs.data[head].value)};
+        TArg held_pointer = {};
+        if (!(place & kWrittenAddress) && computed_address_arg(s, node, there, &held_pointer, canonical(s, canonical_type(s, in.type).a))) {
+            if (held_pointer.reserved == kArgSubobject)
+                return subobject_variable_arg(s, tmpl, parent, param, bound, count, type, held_pointer, out, why);
+            return variable_arg(s, tmpl, parent, param, bound, count, type, held_pointer, out, why);
+        }
+        Value v = {};
+        Why unknown = Why::None;
+        TArg value = {};
+        if (!(place & kWrittenAddress) && eval_arg_node(s, node, there, &v, &unknown)) value = arg_of_value(s, v);
+        if (value.kind != ArgKind::Value || (v.object != 0 && value.reserved != kArgLambda)) {
+            *out = dependent_arg(unknown == Why::None ? Why::Constant : unknown);
+            return true;
+        }
+        if (value.reserved == 0) value.type = canonical(s, canonical_type(s, in.type).a) & ~kQualMask;
+        return convert_arg(s, tmpl, parent, param, bound, count, value, out, why);
     }
     const bool known = type != 0 && !is_unresolved(s, type);
     const bool array = !pointer && canonical_type(s, held).kind == TypeKind::Array;
@@ -936,10 +1095,9 @@ static bool subobject_variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, con
         return true;  // ("template <auto P>" given "&om.x")
     }
     // Its value.
-    const u64 written = s->targs.data[head + 2].value;
     Value v = {};
     Why w = Why::None;
-    if (!eval_arg_node(s, static_cast<u32>(written), Env{static_cast<u32>(written >> 32), 0}, &v, &w) || v.object != 0) {
+    if (!value_of_place(s, in, &v, &w) || v.object != 0) {
         *out = dependent_arg(w == Why::None ? Why::Constant : w);
         return true;
     }
@@ -993,6 +1151,13 @@ static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* b
         }
         Value held = {};
         Why unknown = Why::None;
+        // (Or a lambda's function, "constexpr int (*f)() = [] { ... };".)
+        if (decl_value_any(s, var, static_cast<u32>(in.value >> 32), &held, &unknown)) {
+            const TArg lambda = arg_of_value(s, held);
+            if (lambda.reserved == kArgLambda) return convert_arg(s, tmpl, parent, param, bound, count, lambda, out, why);
+        }
+        held = {};
+        unknown = Why::None;
         if (!decl_value(s, static_cast<u32>(in.value), static_cast<u32>(in.value >> 32), &held, &unknown) || held.object != 0) {
             *out = dependent_arg(unknown == Why::None ? Why::Constant : unknown);
             return true;
@@ -10152,16 +10317,24 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why, u32
             if (same != 0) return read_one_arg(s, first, end, env, out, why, same);
         }
         if (evaluated && v.object != 0) {
+            if (computed_address_arg(s, *node, env, out)) return true;
             // An object of a class kept in Sema::const_cells: a parameter's argument passed on.
             if ((v.object & kValuePersist) && v.bits == 0 && v.type != 0) {
                 out->kind = ArgKind::Value;
                 out->reserved = kArgObject;
                 out->type = v.type;
                 out->value = v.object;
+                note_lambdas_of_object(s, v.object, env, first, end);
             } else {
                 *out = dependent_arg(Why::Constant);
             }
             return true;
+        }
+        if (evaluated && v.type == 0 && v.bits == 0 && v.width == 64 && v.is_unsigned) {
+            // (A null pointer that a function gives, "ap<pick(0)>", is no number: of the type the expression has.)
+            bool invalid = false;
+            const QualType type = unevaluated_type(s, *node, env, &invalid);
+            if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Pointer) v.type = canonical(s, type) & ~kQualMask;
         }
         if (evaluated) {
             *out = arg_of_value(s, v);
@@ -10196,8 +10369,12 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why, u32
         // A variable of a number that is no constant, for a parameter that is a reference to one,
         // "A<n>" of "template <int& V>": the variable itself.
         if (w != Why::Dependent && static_variable_arg(s, *node, env, out, true)) return true;
+        if (w != Why::Dependent && computed_address_arg(s, *node, env, out)) return true;
         // An object of a class made here, "V{3}": kept in Sema::const_cells.
-        if (w != Why::Dependent && object_value_arg(s, *node, env, out)) return true;
+        if (w != Why::Dependent && object_value_arg(s, *node, env, out)) {
+            note_lambdas_of_object(s, static_cast<u32>(out->value), env, first, end);
+            return true;
+        }
         const Node& n = p->nodes.data[*node];
         if (w == Why::Dependent && n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::TemplateValueParam &&
             n.extra == n.tok) {

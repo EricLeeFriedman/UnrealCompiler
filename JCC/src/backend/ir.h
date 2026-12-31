@@ -225,7 +225,10 @@ enum : u16 {
     GEP_INBOUNDS = 1, GEP_NUW = 2, GEP_NUSW = 4,
     // A call (beside its fast-math flags): a musttail call that passes on its caller's variable arguments (...).
     CALL_FORWARDS_VARARGS = 0x8000,
+    // A conditional branch: the program seldom goes to the block if true, or to the one if false (`!prof`, from __builtin_expect).
+    BR_SELDOM_YES = 1, BR_SELDOM_NO = 2,
 };
+inline u16 br_turned(u16 flags) { return static_cast<u16>((flags & BR_SELDOM_YES ? BR_SELDOM_NO : 0) | (flags & BR_SELDOM_NO ? BR_SELDOM_YES : 0)); }
 // Inst::sub of an alloca whose uses are between marks, and of the stores that are these marks: nobody has used the slot before
 // SLOT_STARTS, or on the way from a SLOT_ENDS to the next one. What such a store stores is the undefined value of the slot's
 // type, so to anyone who does not know of marks it is what it says. (The inliner makes them; the text has nothing of them.)
@@ -242,6 +245,9 @@ struct Inst {
 };
 UC_ASSERT_PLAIN_DATA(Inst);
 static_assert(sizeof(Inst) == 16);
+// Whether a branch seldom goes on to what is at `slot`, one of its two.
+inline bool is_seldom(const Inst& end, const u32* slot) { return end.op == OP_CONDBR && end.b != end.type && (end.flags & (slot == &end.b ? BR_SELDOM_YES : BR_SELDOM_NO)); }
+inline bool goes_seldom(const Inst& end, u32 to) { return is_seldom(end, end.b == to ? &end.b : &end.type); }
 inline bool is_slot_mark(const Inst& inst) { return inst.op == OP_STORE && inst.sub != 0; }
 
 // The header of a call's extra words; `arg_count` CallArg follow it.

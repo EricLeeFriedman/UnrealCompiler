@@ -505,9 +505,7 @@ $"?count@?$Hold@UTypedefed@@@@2HA" = comdat any
 
 @"?count@?$Hold@UTypedefed@@@@2HA" = linkonce_odr dso_local global [4 x i8] c"\02\00\00\00", comdat, align 4
 
-$"?count@?$Hold@W4<unnamed-enum-C>@?A0x74C3D617@@@@2HA" = comdat any
-
-@"?count@?$Hold@W4<unnamed-enum-C>@?A0x74C3D617@@@@2HA" = linkonce_odr dso_local global [4 x i8] c"\02\00\00\00", comdat, align 4
+@"?count@?$Hold@W4<unnamed-enum-C>@?A0x74C3D617@@@@2HA" = internal global [4 x i8] c"\02\00\00\00", align 4
 
 $"?count@?$Hold@W4NamedEnum@@@@2HA" = comdat any
 
@@ -549,13 +547,9 @@ $"?calls@?1???$call@V<lambda_1>@Member@Class@@@@YAHV<lambda_1>@Member@Class@@@Z@
 
 @"?calls@?1???$call@V<lambda_1>@Member@Class@@@@YAHV<lambda_1>@Member@Class@@@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
-$"?count@?$Hold@UL@?1??local@?A0x74C3D617@@YAHXZ@@@2HA" = comdat any
+@"?count@?$Hold@UL@?1??local@?A0x74C3D617@@YAHXZ@@@2HA" = internal global [4 x i8] c"\02\00\00\00", align 4
 
-@"?count@?$Hold@UL@?1??local@?A0x74C3D617@@YAHXZ@@@2HA" = linkonce_odr dso_local global [4 x i8] c"\02\00\00\00", comdat, align 4
-
-$"?count@?$Hold@PEAUL@?1??local@?A0x74C3D617@@YAHXZ@@@2HA" = comdat any
-
-@"?count@?$Hold@PEAUL@?1??local@?A0x74C3D617@@YAHXZ@@@2HA" = linkonce_odr dso_local global [4 x i8] c"\02\00\00\00", comdat, align 4
+@"?count@?$Hold@PEAUL@?1??local@?A0x74C3D617@@YAHXZ@@@2HA" = internal global [4 x i8] c"\02\00\00\00", align 4
 
 @__ImageBase = external dso_local constant i8
 

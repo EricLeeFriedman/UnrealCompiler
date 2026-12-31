@@ -1,0 +1,35 @@
+// "C<T>" of a concept with a default argument that cannot be formed for T is no answer, as with an argument written that cannot be: a constraint
+// "!C<T>" fails too, and so does "C<T> || true" in parentheses that is no disjunction of constraints. libc++'s std::format counts on it.
+struct Bare {};
+struct With {
+    using type = int;
+    template <class T> using of = T;
+};
+template <class T, class F = typename T::type> concept Able = sizeof(F) == sizeof(int);
+template <class T, class C, class F = typename C::template of<T>> concept AbleWith = sizeof(F) > 0;
+
+template <class C> int not_able() { return 1; }
+template <class C> requires(!Able<C>) int not_able() { return 2; }
+template <class C, class T> int not_with() { return 1; }
+template <class C, class T> requires(!AbleWith<T, C>) int not_with() { return 2; }
+template <class C> int or_true() { return 1; }
+template <class C> requires Able<C> || true int or_true() { return 2; }
+template <class C> int other_argument() { return 1; }
+template <class C> requires(!Able<C, char>) int other_argument() { return 2; }
+template <class C> int nested() { return 1; }
+template <class C> requires(!requires { requires Able<C>; }) int nested() { return 2; }
+template <class C> int as_argument(int) requires(sizeof(char[1 + Able<C>]) == 2) { return 1; }
+template <class C> int as_argument(long) { return 2; }
+template <class T, class C, class F = typename C::type> concept Given = sizeof(F) == sizeof(int);
+template <class C> int result(int) requires requires { { 1 } -> Given<C>; } { return 1; }
+template <class C> int result(long) { return 2; }
+
+int run() {
+    int r = not_able<Bare>() * 10 + not_able<With>();
+    r = r * 100 + not_with<Bare, int>() * 10 + not_with<With, int>();
+    r = r * 100 + or_true<Bare>() * 10 + or_true<With>();
+    r = r * 10 + other_argument<Bare>();
+    r = r * 10 + nested<Bare>();
+    r = r * 100 + as_argument<Bare>(0) * 10 + as_argument<With>(0);
+    return r % 1000003 + result<Bare>(0) * 10 + result<With>(0);
+}

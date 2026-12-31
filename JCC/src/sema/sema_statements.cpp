@@ -5484,7 +5484,18 @@ void check_const_variable_given_value(Sema* s, u32 decl) {
     // ('extern "C" const int x;' only declares it, [dcl.link]/8.)
     if (x->spec_first >= 2 && tok_is(s, x->spec_first - 1, Tok::StringLiteral) && kw_at(s, x->spec_first - 2) == Kw::extern_) return;
     // (With "__declspec(dllimport)" or "selectany" it may be defined elsewhere. "auto [a, b]" declares its names with no value of their own.)
-    if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_) || has_specifier(s, decl, Kw::declspec) || has_specifier(s, decl, Kw::auto_) || decl_is_dependent(s, decl)) return;
+    // (But "dllexport" alone defines it here.)
+    bool exported_only = false;
+    for (u32 t = x->spec_first; has_specifier(s, decl, Kw::declspec) && t < d.tok; ++t) {
+        if (tok_at(s, t).kind != Tok::Identifier) continue;
+        const Str word = ident_text(s, tok_at(s, t).ident);
+        if (str_eq(word, str_lit("dllexport"))) exported_only = true;
+        if (str_eq(word, str_lit("selectany")) || str_eq(word, str_lit("dllimport"))) {
+            exported_only = false;
+            break;
+        }
+    }
+    if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_) || (has_specifier(s, decl, Kw::declspec) && !exported_only) || has_specifier(s, decl, Kw::auto_) || decl_is_dependent(s, decl)) return;
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
     while (!(canonical(s, type) & kQualConst) && canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;

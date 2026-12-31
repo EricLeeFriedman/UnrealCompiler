@@ -8193,8 +8193,10 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             OverloadResult r = copies ? weighed : resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
             // (A base's own is hidden by those the class is given.)
             if (r.kind == Overload::Chosen && r.decl != 0 && !copies) {
-                const u32 owner = s->p->scopes.data[s->p->decls.data[r.decl].scope].owner;
-                if (owner != 0 && tag_key(s, owner) != tag_key(s, to.a) &&
+                u32 def = 0;
+                u32 env = 0;
+                Why unknown = Why::None;
+                if (class_pattern(s, to.a, to.d, &def, &env, &unknown) && s->p->scopes.data[s->p->decls.data[r.decl].scope].owner != def &&
                     !class_uses_base_assignment(s, canonical(s, operands[0].type) & ~kQualMask))
                     r = {};
             }

@@ -852,8 +852,24 @@ struct ConversionsHidden {
 };
 UC_ASSERT_PLAIN_DATA(ConversionsHidden);
 
-// Whether "using Base::operator int;" in class `cls` changes nothing about which functions convert it: its bases stand in one line, so it
-// chooses between none of theirs, and those are looked at with the bases.
+// Whether class `cls` or a base of it declares a conversion function, or may.
+static bool may_convert(Sema* s, Entity cls, u32 depth) {
+    u32 def = 0;
+    u32 env = 0;
+    u32 count = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    if (depth > 64 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return true;
+    const u32 scope = s->p->decls.data[def].own_scope;
+    if (scope == 0 || s->p->names.find((u64{scope} << 32) | kNameConversion) != nullptr) return true;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].decl == 0 || may_convert(s, Entity{bases[i].decl, bases[i].inst}, depth + 1)) return true;
+    }
+    return false;
+}
+
+// Whether "using Base::operator int;" in class `cls` changes nothing about which functions convert it: its bases that have any stand in
+// one line, so it chooses between none of theirs, and those are looked at with the bases.
 static bool brings_the_only_ones(Sema* s, Entity cls) {
     for (u32 steps = 0; steps < 64; ++steps) {
         u32 def = 0;
@@ -861,10 +877,19 @@ static bool brings_the_only_ones(Sema* s, Entity cls) {
         u32 count = 0;
         Why why = Why::None;
         const BaseSpec* bases = nullptr;
-        if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why) || count > 1) return false;
-        if (count == 0) return true;
-        if (bases[0].decl == 0) return false;
-        cls = Entity{bases[0].decl, bases[0].inst};
+        if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+        Entity next = {};
+        u32 converting = 0;
+        for (u32 i = 0; i < count; ++i) {
+            if (bases[i].decl == 0) return false;
+            const Entity base = {bases[i].decl, bases[i].inst};
+            if (count > 1 && !may_convert(s, base, 0)) continue;
+            next = base;
+            ++converting;
+        }
+        if (converting > 1) return false;
+        if (converting == 0) return true;
+        cls = next;
     }
     return false;
 }

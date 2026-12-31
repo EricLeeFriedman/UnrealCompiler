@@ -627,6 +627,7 @@ enum class DiagCode : u16 {
     BindingCount,
     TemplateArguments,
     BadCapture,
+    CaptureOfTemporary,
     StaticOverride,
     StaticOutsideClass,
     AutoWithoutInitializer,

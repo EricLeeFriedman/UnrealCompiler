@@ -1354,6 +1354,11 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             n.name_tok >= 3 && p->toks.data[n.name_tok - 3].kind != Tok::ColonColon)
             fail(p, "no class of that name is declared in the scope that qualifies it");  // (and read on)
     }
+    // ("class Foo::Bar {};" with no Foo anywhere.)
+    if (qualified && n.scope == 0 && p->tentative == 0 && !p->lang_c && n.name_tok >= 2 && p->toks.data[n.name_tok - 1].kind == Tok::ColonColon && p->toks.data[n.name_tok - 2].kind == Tok::Identifier &&
+        p->toks.data[n.name_tok - 2].reserved == 0 && (n.name_tok == 2 || p->toks.data[n.name_tok - 3].kind != Tok::ColonColon) && lookup_unqualified(p, p->toks.data[n.name_tok - 2].ident) == 0) {
+        fail(p, "no namespace or class of the name before '::' is declared");  // (and read on)
+    }
     p->parent = outer.parent;
     p->orphans = outer.orphans;
     Claim c = claim_heads(p, n.template_qualifiers, n.fixed_qualifiers, has_args);

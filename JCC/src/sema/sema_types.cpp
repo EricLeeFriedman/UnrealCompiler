@@ -1392,6 +1392,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::CaseNotConstant: return "the value of a case is not a constant";
         case DiagCode::CaseNotInteger: return "the value of a case must be an integer or an enumerator";
         case DiagCode::JumpIntoConstexprIf: return "a jump cannot enter a branch of 'if constexpr' or 'if consteval'";
+        case DiagCode::CaptureOfTemporary: return "a capture by reference that is not const cannot be bound to a temporary";
         case DiagCode::CaseNarrowed: return "a negative value cannot be a case of a switch on an unsigned number";
         case DiagCode::CaseBypassesVariable: return "the switch jumps to this label past the declaration of a variable that is initialized or has a non-trivial constructor or destructor";
         case DiagCode::SwitchNotOnInteger: return "a switch needs a value of an integer or enumeration type";

@@ -39560,6 +39560,8 @@ static void report_declared_returns(Typer* t, Typer* body, u32 lambda) {
     const QualType made = closure_result(t, lambda);
     if (made == 0 || is_unresolved(s, made)) return;
     const Type r = canonical_type(s, made);
+    // ("-> int[]", "-> void()": nothing returns an array or a function.)
+    if (r.kind == TypeKind::Array || r.kind == TypeKind::Function) return sema_report(s, p->nodes.data[lambda].tok, DiagSeverity::Error, DiagCode::TypeCannotBe);
     if (r.kind == TypeKind::Record || r.kind == TypeKind::Enum || r.kind == TypeKind::Pointer || r.kind == TypeKind::Builtin) check_return_values(s, body, made, n.last, false, 0);
 }
 
@@ -39667,6 +39669,17 @@ static void report_captures(Typer* t, u32 lambda) {
         if ((kw_at(s, tok) == Kw::this_ || (tok_is(s, tok, Tok::Star) && kw_at(s, tok + 1) == Kw::this_)) && ++thises == 2 && t->body_inst == 0) sema_report(s, tok, DiagSeverity::Error, DiagCode::BadCapture);
         const bool amp = tok_is(s, tok, Tok::Amp);
         const u32 name = amp || tok_is(s, tok, Tok::Ellipsis) ? tok + 1 : tok;
+        // ("[&x = 1]": a reference that is not const to what no variable holds.)
+        if (amp && name + 2 < next && tok_is(s, name + 1, Tok::Equal) && !t->in_template && t->body_inst == 0) {
+            const u32 decl = p->tok_ref.data[name];
+            const u32 init = decl != 0 && decl < p->decls.count ? p->decls.data[decl].init : 0;
+            if (init != 0 && p->nodes.data[init].kind != NodeKind::InitList && p->nodes.data[init].kind != NodeKind::ParenInit) {
+                const Expr value = type_expr(t, init, 0);
+                if (value.type != 0 && !is_unresolved(s, value.type) && value.category != kLvalue && !(canonical(s, value.type) & kQualConst)) {
+                    sema_report(s, name, DiagSeverity::Error, DiagCode::CaptureOfTemporary);
+                }
+            }
+        }
         if (tok == open + 1 && next == tok + 1 && (amp || tok_is(s, tok, Tok::Equal))) {
             by_default = tok_at(s, tok).kind;
         } else if (name < next) {

@@ -11212,11 +11212,12 @@ static void report_list_operator(Typer* t, u32 tok, const OverloadResult& r) {
 
 // For the error just said at `tok`, that no function of a name takes the arguments: up to four of the functions, the latest
 // declared first, and why each does not. Asked only once the error is there, so that code without one pays nothing.
-static void note_candidates(Sema* s, u32 tok, u32 found, u32 inst, const Expr* args, u32 argc) {
+// `have` of the `argc` arguments are in `args`. The error is the one just reported at `tok`, of `code`.
+static void note_candidates(Sema* s, u32 tok, u32 found, u32 inst, const Expr* args, u32 argc, u32 have, DiagCode code) {
     const Parser* p = s->p;
     if (s->diags.count == 0 || found == 0) return;
     SemaDiag* diag = &s->diags.data[s->diags.count - 1];
-    if (diag->tok != tok || diag->code != static_cast<u16>(DiagCode::NoMatchingFunction) || diag->considered[0] != 0) return;
+    if (diag->tok != tok || diag->code != static_cast<u16>(code) || diag->considered[0] != 0) return;
     u32 n = 0;
     QualType seen[4] = {};
     for (u32 x = found, steps = 0; x != 0 && steps < 64 && n < 4; x = p->decls.data[x].prev_named, ++steps) {
@@ -11246,7 +11247,7 @@ static void note_candidates(Sema* s, u32 tok, u32 found, u32 inst, const Expr* a
                 why = static_cast<u32>(range && argc < needed ? CandidateRefused::TooFew : CandidateRefused::Count) | ((argc < needed ? needed : ft.c) << 4) | (argc << 16);
             } else {
                 why = static_cast<u32>(CandidateRefused::Other);
-                for (u32 k = 0; k < argc && k < ft.c; ++k) {
+                for (u32 k = 0; k < have && k < ft.c; ++k) {
                     if (args[k].is_list || args[k].type == 0 || expr_converts(s, args[k], s->type_lists.data[ft.b + k]) != 0) continue;
                     why = static_cast<u32>(CandidateRefused::Argument) | ((k + 1) << 4);
                     break;
@@ -11255,10 +11256,29 @@ static void note_candidates(Sema* s, u32 tok, u32 found, u32 inst, const Expr* a
         } else {
             continue;
         }
+        const UnmetText unmet = d.kind == DeclKind::FunctionTemplate ? unmet_of(s, x) : UnmetText{};
         diag = &s->diags.data[s->diags.count - 1];
+        diag->unmet[n] = unmet;
         diag->considered[n] = d.tok;
         diag->considered_why[n++] = why;
     }
+}
+
+// After "no constructor can take these arguments" at `tok`: the class's own constructors and why each was not taken, from
+// what resolve_constructor last found no constructor for.
+static void note_constructors(Sema* s, u32 tok) {
+    const Parser* p = s->p;
+    if (s->refused_cls == 0) return;
+    const Type c = canonical_type(s, s->refused_cls);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
+    if (found == nullptr) return;
+    const u32 have = s->refused_argc < kRefusedArgs ? s->refused_argc : kRefusedArgs;
+    note_candidates(s, tok, *found, env, s->refused_args, s->refused_argc, have, DiagCode::NoMatchingConstructor);
 }
 
 // Whether `object` is of a class, known whole, that has no conversion function to a number or a pointer.
@@ -15506,7 +15526,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_n == 0 && templates_n == 0 && (!any_list || !list_unsure) && !written_dependent) {
             // (Lists: only where no candidate is a template, which deduction from a list may leave out.)
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
-            note_candidates(s, target->tok, found, inst, args, argc);
+            note_candidates(s, target->tok, found, inst, args, argc, argc, DiagCode::NoMatchingFunction);
         }
     }
     if (tied && !p->lang_c && !t->judging && !t->in_template && (s->unevaluated == 0 || (t->body_inst == 0 && t->auto_count == 0 && t->auto_pack == 0)) && instance_plain && !written_dependent &&
@@ -19055,6 +19075,7 @@ static void report_no_constructor(Sema* s, Typer* t, u32 tok, const OverloadResu
     report_ambiguous_constructor(s, t, tok, r);
     if (!r.surely_none || r.kind == Overload::Chosen || s->p->lang_c || t->in_template || t->judging || s->unevaluated != 0) return;
     sema_report(s, tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
+    note_constructors(s, tok);
 }
 
 // An object made by a call of its class's constructors where two are certainly equally good and better than the rest.
@@ -42979,6 +43000,11 @@ static bool report_bad_template_id(Sema* s, u32 tok) {
     const u32* bad = s->bad_template_ids.find(tok);
     if (bad == nullptr) return false;
     sema_report(s, tok, DiagSeverity::Error, *bad == 2 ? DiagCode::TypeCannotBe : DiagCode::TemplateArguments);
+    SemaDiag* diag = s->diags.count != 0 ? &s->diags.data[s->diags.count - 1] : nullptr;
+    if (*bad != 2 && diag != nullptr && diag->tok == tok && diag->code == static_cast<u16>(DiagCode::TemplateArguments)) {
+        const UnmetText unmet = unmet_of_class_at(s, tok);
+        s->diags.data[s->diags.count - 1].unmet[0] = unmet;
+    }
     return true;
 }
 

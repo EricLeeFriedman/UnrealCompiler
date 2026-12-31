@@ -565,6 +565,29 @@ struct IncompleteClass {
 UC_ASSERT_PLAIN_DATA(IncompleteClass);
 constexpr u32 kMaxIncomplete = 16;
 
+// A template's constraint that was not met, kept for the notes of the error that follows: which template, with which
+// arguments, and the constraint's expression (or, of "template <C T>", the parameter).
+struct Unmet {
+    u32 tmpl;    // 0: none
+    u32 parent;
+    u32 of;      // the declaration the clause is read for
+    u32 node;    // the clause's expression, 0 for a parameter's concept
+    u32 param;   // then: which parameter
+    u32 count;
+    TArg args[6];
+};
+UC_ASSERT_PLAIN_DATA(Unmet);
+constexpr u32 kUnmetKept = 8;
+
+// The part of a constraint that is false, to be quoted: the tokens [first, end), and what is wrong with them.
+enum class UnmetPart : u8 { None, False, NoType, Invalid, NotMet };
+struct UnmetText {
+    u32 first;
+    u32 end;
+    UnmetPart how;
+};
+UC_ASSERT_PLAIN_DATA(UnmetText);
+
 // A diagnostic sema is certain of: the token it is about, how severe, and which one (its text is
 // sema_diag_text's). Reported only where the program is surely wrong; where sema cannot tell it
 // says nothing, as for everything else it does not follow.
@@ -981,11 +1004,13 @@ struct SemaDiag {
     u32 asked[3]; // an error in a template's instance or a generic lambda's body: the tokens of what asked for it, innermost first; 0 where no more
     u32 considered[4];     // NoMatchingFunction: the names of the functions that were considered, 0 where no more
     u32 considered_why[4]; // and why each was refused: CandidateRefused | the number in it << 4 | the number given << 16
+    UnmetText unmet[4];    // and of a template whose constraint was not met, the part that is false (of a class template: the first)
 };
 UC_ASSERT_PLAIN_DATA(SemaDiag);
 constexpr u32 kMaxDiags = 256;  // errors, and as many warnings
 
 enum class CandidateRefused : u8 { Count, TooFew, Argument, Template, Other };
+constexpr u32 kRefusedArgs = 6;  // how many arguments Sema::refused_args keeps
 
 // What asked for a body to be read: the token, and what asked for the body that token is in (1 + its place in Sema::asks; 0 for the file's own code).
 struct Ask {
@@ -1212,6 +1237,11 @@ struct Sema {
     u32 asking_tok;               // the token of the expression the checks are typing
     u32 current_ask;              // 1 + the place in asks of the body being checked, 0 in the file's own
     HashMap<u64, u32> generic_call_index;  // those in generic_calls
+    QualType refused_cls;          // the class resolve_constructor last found no constructor of, 0 if it found one
+    u32 refused_argc;              // how many arguments it was given
+    Expr refused_args[kRefusedArgs];  // and the first of them
+    Unmet unmet[kUnmetKept];          // the constraints last found not met, a ring
+    u32 unmet_next;
     u32 lambdas_of_call;          // while one of those bodies is checked: how many of the lambdas around it have their types
     HashMap<u32, u64> decltype_lambdas; // a Lambda node written in "decltype(...)" to that decltype's place in
                                         //   decltype_roots << 32 | how many lambdas are written in it up to this one

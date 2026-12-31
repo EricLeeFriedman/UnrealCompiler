@@ -717,6 +717,10 @@ bool noexcept_narrows(Sema* s, QualType from, QualType to);
 // The concept that `decl` names: itself, or the concept a using-declaration brings in. 0 when
 // it names no concept.
 u32 named_concept(const Parser* p, u32 decl);
+bool requirement_fails(Sema* s, u32 node, Env env);
+u32 param_concept(const Sema* s, u32 param);
+UnmetText unmet_of(Sema* s, u32 tmpl);
+UnmetText unmet_of_class_at(Sema* s, u32 tok);
 // Whether function `fn` is declared with an explicit object parameter, "f(this S self)".
 bool has_explicit_object_param(const Parser* p, u32 fn);
 // The Node of the condition of `fn`'s "noexcept(condition)", or 0.

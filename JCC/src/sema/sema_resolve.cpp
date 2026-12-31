@@ -2763,7 +2763,14 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
             }
             const u32* node = s->p->bounds.find(one.open);
             if (node == nullptr) {
-                if (one.close == one.open + 2 || (s->p->lang_c && one.close == one.open + 3 && tok_is(s, one.open + 1, Tok::Star))) {  // ("[]", and C99's "[*]")
+                // ("[]", and C99's "[*]", "[const]" and "[restrict *]" of a parameter.)
+                bool none = true;
+                for (u32 t = one.open + 1; t + 1 < one.close && none; ++t) {
+                    const Kw k = kw_at(s, t);
+                    none = s->p->lang_c &&
+                           (k == Kw::const_ || k == Kw::volatile_ || k == Kw::restrict_ || (tok_is(s, t, Tok::Star) && t + 2 == one.close));
+                }
+                if (none) {
                     base = type_array(s, base, 0, true);
                 } else {
                     base = type_unresolved(s, Why::Constant, one.open);

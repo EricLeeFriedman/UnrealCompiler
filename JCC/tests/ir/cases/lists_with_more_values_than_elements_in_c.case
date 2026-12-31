@@ -1,0 +1,24 @@
+// C leaves out the values a list has too many of (with a warning), takes a number in braces for a bit-field, a string in parentheses
+// for an array, and a compound literal whose inner braces are left out.
+struct Bits { unsigned long long wide : 37; struct { unsigned short a; unsigned char b; }; };
+struct Outer { int x; struct Bits in; };
+union U { int a; int b; };
+static int global[2] = {1, 2, 3};
+static struct Bits first = {4, {5, 6, 7}, {8}};
+static union U u = {1, 2};
+static union U* q = &(union U){sizeof(int)};
+static struct Outer* outer = &(struct Outer){3, 4, 5, 6};
+static signed char text[] = ("abc");
+int run(void) {
+    int v = 3;
+    int number = {v, 2};
+    int row[2][2] = {{v, 2, 3}, {4}};
+    int flat[2] = {v, 6, 7};
+    struct Outer s = {.in = {v, {(0 ? 9 : 5u)}, {v}}};
+    union U w = {v, 2};
+    static unsigned short wide[] = (L"xy");
+    unsigned char local[] = ("de");
+    int sum = number + row[0][1] * 2 + row[1][0] * 3 + flat[1] * 5 + (int)s.in.wide * 7 + s.in.a * 11 + w.a * 13;
+    sum += global[1] * 17 + (int)first.wide * 19 + first.b * 23 + u.a * 29 + q->a * 31 + outer->in.b * 37;
+    return sum + (int)sizeof text + text[2] + (int)sizeof wide + wide[1] + (int)sizeof local + local[1];
+}

@@ -58,6 +58,20 @@ def case(seed, i):
              'int free_one(int x) { return x + counter; }', 'Widget make(int x) { Widget w; w.w += x; return w; }',
              'Base* create(int x) { Widget* w = new Widget(); w->b += x; return w; }', 'template struct __declspec(dllexport) Box<int>;',
              'template struct __declspec(dllexport) Box<short>;']
+    # Exported classes of exported or plain templates, operator new and delete of its own, abstract bases, defaults.
+    header.append(f'template <class T> struct API Held {{ T t = T({num()}); virtual T value() const {{ return t + T(1); }} virtual ~Held() {{ mix((u64)t); }} }};')
+    header.append(f'struct API Pooled : Held<int> {{ int q = {num()}; static void* operator new(u64 n); static void operator delete(void* p, u64 n); int value() const override; }};')
+    header.append('struct API Face { virtual int face() const = 0; virtual ~Face() = default; };')
+    header.append(f'struct API Both : Held<short>, Face {{ int z = {num()}; int face() const override; }};')
+    header.append(f'struct API Plain {{ int a = {num()}; int c[3] = {{{num()}, {num()}}}; }};')
+    header.append('API Face* face_of(int x);')
+    defs += ['extern "C" void* malloc(u64);', 'extern "C" void free(void*);', 'void* Pooled::operator new(u64 n) { mix(n); return malloc(n); }',
+             'void Pooled::operator delete(void* p, u64 n) { mix(n + 1); free(p); }', 'int Pooled::value() const { return t + q; }',
+             'int Both::face() const { return t + z; }', 'Face* face_of(int x) { Both* b = new Both(); b->z += x; return b; }']
+    ops_of_these = [f'{{ Pooled* p = new Pooled(); mix(p->value()); delete p; }}', f'{{ Held<int>* p = new Pooled(); mix(p->value()); delete p; }}',
+                    f'{{ Both b; mix(b.face() + b.value()); }}', f'{{ Face* f = face_of({num()}); mix(f->face()); delete f; }}',
+                    '{ Held<short> s; mix(s.value()); }', '{ Plain a, b = a; b = a; mix(b.a + b.c[0] + b.c[1]); }',
+                    '{ Both* b = new Both[2]; mix(b[1].face()); delete[] b; }']
     uses += ['extern template struct __declspec(dllimport) Box<int>;', 'extern template struct __declspec(dllimport) Box<short>;']
     derive = r.choice(['Widget', 'Base', 'none'])
     if derive != 'none':
@@ -80,6 +94,7 @@ def case(seed, i):
     if derive != 'none':
         ops += [f'{{ Mine mine; Base& as = mine; mix(as.id() + as.twice({num()})); }}', '{ Base* p = new Mine(); mix(p->id()); delete p; }'] * 2
 
+    ops += ops_of_these
     run = ['int run() {', '    {', '        Widget w;'] + ['        ' + r.choice(ops) for _ in range(r.randrange(6, 20))] + [
         '    }', '    return (int)((h ^ (h >> 32)) & 0x7fffffff);', '}', 'int main() { int r = run(); printf("\\nrun() gave %d\\n", r); return 0; }']
     text = '\n'.join(header)

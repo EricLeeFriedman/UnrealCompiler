@@ -2487,6 +2487,11 @@ QualType read_function(Reader* r, u32 open, u32 close, QualType ret, u16 flags) 
     }
     QualType result = type_function(s, ret, params, count, flags);
     temp_end(temp);
+    // ("T (*)(U)" given an array or a function for T: no function returns one, [temp.deduct.general]/11.)
+    if (r->env.inst != 0 && ret != 0 && !is_unresolved(s, ret)) {
+        const TypeKind kind = canonical_type(s, ret).kind;
+        if (kind == TypeKind::Array || kind == TypeKind::Function) return type_unresolved(s, Why::Substitution, open);
+    }
     return result;
 }
 
@@ -2746,8 +2751,10 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
     for (u32 i = count; i-- > 0;) {
         const Suffix& one = suffixes[i];
         if (tok_is(s, one.open, Tok::LSquare)) {
-            // (An array of functions, of references or of void: in a substitution a failure, "const T(&)[3]" of a T that is a function.)
-            if (substituting(r) && no_element(s, base, true)) {
+            // (An array of functions, of references, of void or of an abstract class: in a substitution a failure, "const T(&)[3]" of a T that is a
+            // function.)
+            if (substituting(r) && (no_element(s, base, true) || (base != 0 && canonical_type(s, base).kind == TypeKind::Record &&
+                                                                  class_is_abstract(s, canonical(s, base) & ~kQualMask)))) {
                 base = type_unresolved(s, Why::Substitution, one.open);
                 continue;
             }

@@ -1,0 +1,169 @@
+// Which expressions are valid for a type, as requires, decltype and noexcept ask: what operators, casts, lists, new,
+// delete, destructors and names of members take, each compared with clang.
+namespace n0 {
+template <class T> T&& val() noexcept;
+template <class T> constexpr int q = [] { if constexpr (requires { requires noexcept(val<T>().~T()); }) return 2; else return 0; }
+();
+struct A {};
+int run() { return q<int> * 10 + q<A>; }
+}
+namespace n1 {
+template <class T> T&& val() noexcept;
+template <class T> constexpr int q = [] { return noexcept(val<T>().~T()) ? 2 : 1; }
+();
+struct A {};
+int run() { return q<double> * 10 + q<A>; }
+}
+namespace n2 {
+template <class T> T&& val() noexcept;
+template <class T> constexpr int f() { return noexcept(val<T>().~T()) ? 2 : 1; }
+struct A {};
+int run() { return f<double> () * 10 + f<A>(); }
+}
+namespace n3 {
+template <class T> T&& val() noexcept;
+template <class T, class U> constexpr int q = [] { if constexpr (requires { requires noexcept(val<T>() = {val<U>()}); }) return 2; else return 0; }
+();
+struct A {};
+int run() { return q<int&, int> * 10 + q<A, A>; }
+}
+namespace n4 {
+template <class T> T&& val() noexcept;
+template <class T, class U> constexpr int f() { return noexcept(val<T>() = {val<U>()}) ? 2 : 1; }
+struct A {};
+struct B { B& operator=(const B&); };
+struct C { C& operator=(const C&) noexcept; };
+enum E { e0 };
+int run() { return f<int&, int>() * 1000 + f<A, A>() * 100 + f<B, B>() * 10 + f<C, C>() + f<int&, E>() * 10000; }
+}
+namespace n5 {
+template <class T> T&& val() noexcept;
+template <class T> constexpr int f() { return noexcept(val<T>() = {1}) ? 2 : 1; }
+struct A { int v; };
+struct B { B(int); };
+struct C { C(int) noexcept; };
+int run() { return f<int&>() * 1000 + f<A>() * 100 + f<B>() * 10 + f<C&>(); }
+}
+namespace n6 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template<class T> T&& val() noexcept;
+struct C2 { int v; };
+template<class T> constexpr int q1 = [](auto x) { return requires(T& a) { a.~T(); } ? 1 : 0; }
+(0);
+template<class T> constexpr int q2 = requires(T& a) { a.~T(); };
+template<class T> constexpr int f3() { return requires(T& a) { a.~T(); }; }
+template<class T> struct S4 { static constexpr int v = requires(T& a) { a.~T(); }; };
+template<class T, class = void> struct S5 { static constexpr int v = 0; };
+template<class T> struct S5<T, decltype(void(val<T&>().~T()))> { static constexpr int v = 1; };
+template<class T> struct S6 { template<class V> static constexpr int g() { return requires(T& a) { a.~T(); }; } };
+template<class T> concept K7 = requires(T& a) { a.~T(); };
+template<class T> concept K8 = requires(T& a) { { a.~T() } noexcept; };
+template<class T> concept K9 = requires(T a) { a.~T(); };
+template<class T> constexpr int qa = [] { return requires { requires noexcept(val<T>().~T()); } ? 1 : 0; }
+();
+template<class T> constexpr int qb = [] { return requires { val<T>().~T(); } ? 1 : 0; }
+();
+template<class T> constexpr int qc = [] { if constexpr (requires { requires noexcept(val<T>().~T()); }) return 2; else return 0; }
+();
+int run() {
+printf("%s: ","C2&"); printf("%d", int(q1<C2&>)); printf("%d", int(q2<C2&>)); printf("%d", int(f3<C2&>())); printf("%d", int(S4<C2&>::v)); printf("%d", int(S5<C2&>::v)); printf("%d", int(S6<C2&>::template g<int>())); printf("%d", int(K7<C2&>)); printf("%d", int(K8<C2&>)); printf("%d", int(K9<C2&>)); printf("%d", int(qa<C2&>)); printf("%d", int(qb<C2&>)); printf("%d", int(qc<C2&>)); printf("\n");
+printf("%s: ","double&&"); printf("%d", int(q1<double&&>)); printf("%d", int(q2<double&&>)); printf("%d", int(f3<double&&>())); printf("%d", int(S4<double&&>::v)); printf("%d", int(S5<double&&>::v)); printf("%d", int(S6<double&&>::template g<int>())); printf("%d", int(K7<double&&>)); printf("%d", int(K8<double&&>)); printf("%d", int(K9<double&&>)); printf("%d", int(qa<double&&>)); printf("%d", int(qb<double&&>)); printf("%d", int(qc<double&&>)); printf("\n");
+printf("%s: ","const C2&&"); printf("%d", int(q1<const C2&&>)); printf("%d", int(q2<const C2&&>)); printf("%d", int(f3<const C2&&>())); printf("%d", int(S4<const C2&&>::v)); printf("%d", int(S5<const C2&&>::v)); printf("%d", int(S6<const C2&&>::template g<int>())); printf("%d", int(K7<const C2&&>)); printf("%d", int(K8<const C2&&>)); printf("%d", int(K9<const C2&&>)); printf("%d", int(qa<const C2&&>)); printf("%d", int(qb<const C2&&>)); printf("%d", int(qc<const C2&&>)); printf("\n");
+printf("%s: ","C2"); printf("%d", int(q1<C2>)); printf("%d", int(q2<C2>)); printf("%d", int(f3<C2>())); printf("%d", int(S4<C2>::v)); printf("%d", int(S5<C2>::v)); printf("%d", int(S6<C2>::template g<int>())); printf("%d", int(K7<C2>)); printf("%d", int(K8<C2>)); printf("%d", int(K9<C2>)); printf("%d", int(qa<C2>)); printf("%d", int(qb<C2>)); printf("%d", int(qc<C2>)); printf("\n");
+printf("%s: ","int"); printf("%d", int(q1<int>)); printf("%d", int(q2<int>)); printf("%d", int(f3<int>())); printf("%d", int(S4<int>::v)); printf("%d", int(S5<int>::v)); printf("%d", int(S6<int>::template g<int>())); printf("%d", int(K7<int>)); printf("%d", int(K8<int>)); printf("%d", int(K9<int>)); printf("%d", int(qa<int>)); printf("%d", int(qb<int>)); printf("%d", int(qc<int>)); printf("\n");
+printf("%s: ","const C2"); printf("%d", int(q1<const C2>)); printf("%d", int(q2<const C2>)); printf("%d", int(f3<const C2>())); printf("%d", int(S4<const C2>::v)); printf("%d", int(S5<const C2>::v)); printf("%d", int(S6<const C2>::template g<int>())); printf("%d", int(K7<const C2>)); printf("%d", int(K8<const C2>)); printf("%d", int(K9<const C2>)); printf("%d", int(qa<const C2>)); printf("%d", int(qb<const C2>)); printf("%d", int(qc<const C2>)); printf("\n");
+printf("%s: ","int[2]"); printf("%d", int(q1<int[2]>)); printf("%d", int(q2<int[2]>)); printf("%d", int(f3<int[2]>())); printf("%d", int(S4<int[2]>::v)); printf("%d", int(S5<int[2]>::v)); printf("%d", int(S6<int[2]>::template g<int>())); printf("%d", int(K7<int[2]>)); printf("%d", int(K8<int[2]>)); printf("%d", int(K9<int[2]>)); printf("%d", int(qa<int[2]>)); printf("%d", int(qb<int[2]>)); printf("%d", int(qc<int[2]>)); printf("\n");
+printf("%s: ","int()"); printf("%d", int(q1<int()>)); printf("%d", int(q2<int()>)); printf("%d", int(f3<int()>())); printf("%d", int(S4<int()>::v)); printf("%d", int(S5<int()>::v)); printf("%d", int(S6<int()>::template g<int>())); printf("%d", int(K7<int()>)); printf("%d", int(K8<int()>)); printf("%d", int(K9<int()>)); printf("%d", int(qa<int()>)); printf("%d", int(qb<int()>)); printf("%d", int(qc<int()>)); printf("\n");
+return 0; }
+}
+namespace n7 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct A { static int m() = delete; };
+struct B1 { int m(double) const = delete; };
+template<class T> constexpr bool q1 = requires { &T::m; };
+template<class T, class = void> constexpr bool q2 = false;
+template<class T> constexpr bool q2<T, decltype(void(&T::m))> = true;
+template<class T, class = decltype(&T::m)> char t12(int);
+template <class T> long long t12(...);
+int run() { printf("%d%d%d%d %d%d%d%d %d%d\n", q1<A>, q1<const A>, q2<A>, q2<const A>, q1<B1>, q1<const B1>, q2<B1>, q2<const B1>, sizeof(t12<A>(0)) == 1, sizeof(t12<const A>(0)) == 1); return 0; }
+}
+namespace n8 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template <class T> T&& val() noexcept;
+struct C1 { int m(); struct B { int x; }; };
+struct C0 {};
+struct B2 { int m(); int x; };
+struct D : B2 { using B = B2; };
+struct E { using B = int; };
+struct F { private: struct B {}; };
+template<class T> constexpr bool q1 = requires(T&& a) { a.B::m(); };
+template<class T> constexpr bool q2 = requires(T&& a) { a.B::x; };
+template<class T> int f(long) { return 0; }
+template<class T> auto f(int) -> decltype(val<T>().B::m(), 1) { return 1; }
+template<class T> void p() { printf("%d%d%d ", q1<T>, q2<T>, f<T>(0)); }
+int run() { p<C1>(); p<C1&>(); p<C0>(); p<D>(); p<const D&>(); p<E>(); p<F>(); p<int>(); p<int&>(); return 0; }
+}
+namespace n9 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template <class T> T&& val() noexcept;
+struct C1 { };
+struct S0 { int v; };
+struct S1 { S1(double); };
+struct S2 { explicit S2(int(*)(int)); };
+struct K { operator S0(); operator int(); };
+template<class T, class U> constexpr bool q1 = requires(U&& b) { static_cast<const T&>(b); };
+template<class T, class U> constexpr bool q2 = requires(T&& a) { static_cast<U&>(a); };
+template<class T, class U> constexpr bool q3 = requires(U&& b) { (T)b; };
+template<class T, class U> constexpr bool q4 = requires(U&& b) { T(b); };
+template<class T, class U> void p() { printf("%d%d%d%d ", q1<T, U>, q2<T, U>, q3<T, U>, q4<T, U>); }
+int run() { p<C1&&, int(int)>(); p<C1, int(int)>(); p<int(), C1&>(); p<C1&, int()>(); p<S0&, const double&>(); p<S0&, const int&>(); p<const S0&&, C1>(); p<const S1&&, double>(); p<const S1&, double>(); p<S1&&, C1>(); p<const S2&, int(int)>(); p<S2&&, int(int)>(); p<S0&&, S1>(); p<S0&, S1>(); return 0; }
+}
+namespace n10 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template <class T> T&& val() noexcept;
+struct C3 { C3(C3&); };
+struct C4 { C4(const C4&); C4& operator=(const C4&) = delete; };
+struct C5 { C5(int); C5& operator=(int); };
+struct C6 { int a; const int b; };
+template<class T, class U> constexpr bool q1 = requires(T&& a, U&& b) { a = {b}; };
+template<class T, class U> constexpr bool q2 = requires(T&& a, U&& b) { val<T>() = {val<U>()}; };
+template<class T, class U> constexpr int q3 = [] { if constexpr (requires { requires noexcept(val<T>() = {val<U>()}); }) return 2; else if constexpr (requires { val<T>() = {val<U>()}; }) return 1; else return 0; }
+();
+template<class T, class U> void p() { printf("%d%d%d ", q1<T, U>, q2<T, U>, q3<T, U>); }
+int run() { p<C3&, C3>(); p<C3&, C3&>(); p<C3, C3>(); p<const C3, C3&>(); p<C4, C4>(); p<C5, int>(); p<C5, C5>(); p<const C5&, C5>(); p<C6, C6>(); p<C6, int>(); p<int&, int>(); p<int, int>(); p<int&, C5>(); p<int*&, int*>(); return 0; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n6::run();
+    h = h * 31 + n6::said;
+    h = h * 31 + n7::run();
+    h = h * 31 + n7::said;
+    h = h * 31 + n8::run();
+    h = h * 31 + n8::said;
+    h = h * 31 + n9::run();
+    h = h * 31 + n9::said;
+    h = h * 31 + n10::run();
+    h = h * 31 + n10::said;
+    return static_cast<int>(h);
+}

@@ -12254,6 +12254,11 @@ u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too,
         // (Nor does a constructor make anything where a reference is bound to what a conversion function refers to: "T&" of a T that is not copied.)
         const bool bound = refers && oc.kind == TypeKind::Record && reference_from_temporary(s, value, to, explicit_too) == 0;
         if (made.kind == Overload::Chosen && !made.tied && made.implicit == kImplicitNone && made.worst != 3 && !bound) maker = made.decl;
+        // (Whatever constructor it is by: no object of an abstract class is made.)
+        if (made.kind == Overload::Chosen && !bound && class_is_abstract(s, target)) {
+            *deleted = true;
+            return made.decl;
+        }
     }
     if (maker == 0) {
         if (oc.kind != TypeKind::Record) return 0;

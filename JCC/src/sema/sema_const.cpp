@@ -18629,6 +18629,8 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
         }
         case NodeKind::Noexcept: {
             // "noexcept(e)": whether e certainly throws nothing, where that is told.
+            // (Judged, "requires noexcept(t + 1);": no expression is no answer of false but a failed substitution.)
+            if (s->judged_operands != 0 && unevaluated_invalid(s, n.first, e->env)) return fail(e, Why::Substitution);
             int throws = noexcept_operand(s, n.first, e->env);
             if (throws < 0) return fail(e, Why::Constant);
             *out = bool_value(s, throws == 0);

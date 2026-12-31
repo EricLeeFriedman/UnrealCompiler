@@ -7079,7 +7079,18 @@ static bool only_elsewhere(Typer* t, u32 ident, bool qualifier) {
 // a template, not where it is only judged.
 static bool name_is_undeclared(Typer* t, const Node& n) {
     Sema* s = t->s;
-    if (n.ref != 0 || (n.extra != 0 && n.extra != n.tok) || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return false;
+    if (n.ref != 0 || (n.extra != 0 && n.extra != n.tok) || t->in_template || t->judging || s->unevaluated != 0) return false;
+    if (t->body_inst != 0) {
+        // (In an instance, only a name that no declaration anywhere has, in a member of a class with a base that depends
+        // on the parameters: until the instance that base might have had it.)
+        const PpToken& named = tok_at(s, n.tok);
+        if ((s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) || s->p->lang_c || named.kind != Tok::Identifier || named.reserved != 0 ||
+            tok_is(s, n.tok + 1, Tok::LParen) || tok_is(s, n.tok + 1, Tok::Less) || tok_is(s, n.tok + 1, Tok::ColonColon)) {
+            return false;
+        }
+        const Str written = ident_text(s, named.ident);
+        return written.len != 0 && written.data[0] != '_' && !sema_name_is_declared(s, named.ident) && name_place(s, n.tok).dependent_base;
+    }
     const PpToken& word = tok_at(s, n.tok);
     if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, n.tok + 1, Tok::Less) || tok_is(s, n.tok + 1, Tok::ColonColon)) return false;
     Str text = ident_text(s, word.ident);
@@ -43853,6 +43864,32 @@ static void check_names_in_reach(Sema* s, u32 end) {
     }
 }
 
+static u32 definition_end(Sema* s, u32 tok, u32* body);
+
+// Whether the token is in a lambda written in a static member function. Such a lambda has no "this" for a base that is not known
+// yet to be looked in through, and clang for this target says at once that a name in it is not declared.
+static bool in_lambda_of_static_member(Sema* s, u32 tok) {
+    const Parser* p = s->p;
+    u32 lambda = 0;
+    for (u32 node = 1; node < p->nodes.count && lambda == 0; ++node) {
+        const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::Lambda && n.last != 0 && tok > n.tok && token_in_lambda(s, node, tok)) lambda = node;
+    }
+    if (lambda == 0) return false;
+    // (The member function defined last before it, whose body it has to be in.)
+    const u32 at = p->nodes.data[lambda].tok;
+    u32 home = 0;
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind != DeclKind::Function || d.tok >= at || d.scope == 0 || (d.flags & kDeclLambda) || p->scopes.data[d.scope].kind != ScopeKind::Class) continue;
+        if (home == 0 || d.tok >= p->decls.data[home].tok) home = decl;
+    }
+    if (home == 0 || !is_static_member(s, home)) return false;
+    u32 body = 0;
+    const u32 end = definition_end(s, p->decls.data[home].tok, &body);
+    return body != 0 && at > body && at < end;
+}
+
 // A name that no declaration of the file declares, wherever it stands: in the parameters of a prototype, in the body of
 // a template that nothing uses, in an array's bound... What is no name to look up is left alone: a member after "."
 // or "->", a label, an attribute, the words of an asm statement, what follows "::" where the scope is not known.
@@ -43972,7 +44009,7 @@ static void check_names_declared(Sema* s) {
             if (place.templated && t == offset_member) continue;
             // A base that is not known until the template is used may have the name (clang takes it so for this target);
             // a function may be found by the types of the arguments then.
-            if (place.templated && (place.dependent_base || call)) continue;
+            if (place.templated && (call || (place.dependent_base && !in_lambda_of_static_member(s, t)))) continue;
         }
         // ("template <class T = B>" of a B that nothing declares: an error only where the default is asked for.)
         bool type_default = false;

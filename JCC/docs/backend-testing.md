@@ -373,6 +373,10 @@ of an integer of more than 64 bits, and two shapes of code that we refused to co
 exception, pass it on or let the program go on; ways out of a block with a `__finally`; hardware and C++ exceptions through
 both, and functions with C++ objects between them. CI gives it half a minute.
 
+A fault may show in one program of thousands: of the 7,034 programs that found a missed `catch` in 2026, one did. So before a change to an
+optimizer pass, the layout of blocks or register allocation is merged, run `wide_fuzz.py --seconds 1800` on it. The workflow
+"Random programs" runs these generators on `main` for over an hour each night, before the day's release.
+
 An hour of fuzzing (4,367 programs from Csmith and YARPGen, most of them as clang's module and as
 our frontend's) found no difference: 7,889 modules did the same, 5 were too slow to tell, and 840 were not
 counted, because LLVM's build did not end in time or our frontend did not generate the module.

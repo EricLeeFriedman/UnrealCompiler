@@ -44947,6 +44947,13 @@ static void check_instance_objects(Sema* s, u32 fn, u32 inst) {
         const Decl& d = p->decls.data[decl];
         if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param) || d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclPack | kDeclHidden))) continue;
         if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_))) continue;
+        // ("int a[N - 2];" of an instance where that is less than nothing.)
+        const u32* bound = d.kind == DeclKind::Var && tok_is(s, d.tok + 1, Tok::LSquare) ? p->bounds.find(d.tok + 1) : nullptr;
+        Value v = {};
+        Why why = Why::None;
+        if (bound != nullptr && eval_number_node(s, *bound, Env{inst, fn}, &v, &why) && v.object == 0 && !v.is_unsigned && value_signed(v) < 0) {
+            sema_report(s, d.tok + 1, DiagSeverity::Error, DiagCode::NegativeArraySize);
+        }
         QualType type = expr_decl_type(s, decl, inst);
         if (type == 0 || is_unresolved(s, type)) continue;
         Type c = canonical_type(s, type);

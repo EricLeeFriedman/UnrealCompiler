@@ -93,7 +93,14 @@ Dir directive_kind(u32 ident) {
 // Lexes `text` and converts the tokens to the preprocessor's form, interning identifiers.
 void make_tokens(PpSession* session, Arena* tables, Str text, PpFile* file) {
     session->lex_tokens.clear();
-    lex_file(&session->lex_tokens, text);
+    CommentWarnings comments = {};
+    lex_file(&session->lex_tokens, text, &comments);
+    if (comments.count != 0) {
+        u32* at = push_array<u32>(tables, comments.count);
+        std::memcpy(at, comments.at, u64{comments.count} * sizeof(u32));
+        file->comment_warnings = at;
+        file->comment_warning_count = comments.count;
+    }
     u32 count = session->lex_tokens.count;
     PpToken* tokens = push_array<PpToken>(tables, count);
     const Token* raw = session->lex_tokens.data;

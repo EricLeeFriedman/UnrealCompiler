@@ -12,6 +12,30 @@
 
 namespace uc {
 
+// The warnings that are on, turned off or made errors: a bit each. Word 0 has the kWarn bits, word 1 the kMore bits, and what
+// comes after is for the flags to come, which need no change outside of sema and this file.
+constexpr u32 kWarningWords = 3;
+
+struct WarningSet {
+    u64 words[kWarningWords];
+};
+UC_ASSERT_PLAIN_DATA(WarningSet);
+
+// Whether any warning is in both.
+inline bool warnings_any(const WarningSet& set, const WarningSet& of) {
+    u64 found = 0;
+    for (u32 i = 0; i < kWarningWords; ++i) found |= set.words[i] & of.words[i];
+    return found != 0;
+}
+
+inline void warnings_turn_on(WarningSet* set, const WarningSet& which) {
+    for (u32 i = 0; i < kWarningWords; ++i) set->words[i] |= which.words[i];
+}
+
+inline void warnings_turn_off(WarningSet* set, const WarningSet& which) {
+    for (u32 i = 0; i < kWarningWords; ++i) set->words[i] &= ~which.words[i];
+}
+
 enum : u64 {
     kWarnUnusedVariable = u64{1} << 0,
     // The implicit copy constructor of a class that declares a copy assignment operator or a destructor
@@ -184,6 +208,34 @@ enum : u64 {
     kMoreExtra = kMoreAll | kMoreMissingFieldInitializers | kMoreMissingDesignated,
 };
 
+// The third word, for which there is no room in the two above.
+enum : u64 {
+    kThirdComment = u64{1} << 0,         // "/*" inside a comment, a "//" comment that goes on (the preprocessor's)
+    kThirdFloatToInt = u64{1} << 1,      // "int x = d;"
+    kThirdFloatPrecision = u64{1} << 2,  // "float f = d;"
+    kThirdConversions = kThirdFloatToInt | kThirdFloatPrecision,  // what the walk of a body is asked for
+};
+
+// The same of the third word: returns `third` with the flag applied.
+inline u64 sema_apply_third_warning_flag(u64 third, Str flag) {
+    struct Named {
+        const char* name;
+        u64 bits;
+    };
+    static const Named kNamed[] = {
+        {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdComment}, {"most", kThirdComment}, {"everything", kThirdComment | kThirdConversions},
+        {"float-conversion", kThirdFloatToInt}, {"implicit-float-conversion", kThirdFloatPrecision}, {"conversion", kThirdConversions},
+    };
+    if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return third;
+    Str name = {flag.data + 2, flag.len - 2};
+    const bool off = name.len > 3 && name.data[0] == 'n' && name.data[1] == 'o' && name.data[2] == '-';
+    if (off) name = Str{name.data + 3, name.len - 3};
+    for (const Named& n : kNamed) {
+        if (str_eq(name, str_from_cstr(n.name))) return off ? (third & ~n.bits) : (third | n.bits);
+    }
+    return third;
+}
+
 // The name of the warning MSVC's number stands for in "/wd<number>" and "#pragma warning(disable : <number>)"; empty for a
 // number clang gives no meaning.
 inline Str sema_msvc_warning(Str number) {
@@ -194,9 +246,11 @@ inline Str sema_msvc_warning(Str number) {
     return Str{};
 }
 
-// The preprocessor's warnings among `warnings` and `more` (PpOptions::warnings).
-inline u32 sema_pp_warnings(u64 warnings, u64 more) {
-    return ((more & kMoreWarningDirective) ? kPpWarnDirective : 0u) | ((more & kMorePragmaMessage) ? kPpWarnPragmaMessage : 0u) | ((warnings & kWarnUndef) ? kPpWarnUndef : 0u) | ((warnings & kWarnMacroRedefined) ? kPpWarnMacroRedefined : 0u) | ((warnings & kWarnExtraTokens) ? kPpWarnExtraTokens : 0u);
+// The preprocessor's warnings among `set` (PpOptions::warnings).
+inline u32 sema_pp_warnings(const WarningSet& set) {
+    const u64 warnings = set.words[0];
+    const u64 more = set.words[1];
+    return ((more & kMoreWarningDirective) ? kPpWarnDirective : 0u) | ((more & kMorePragmaMessage) ? kPpWarnPragmaMessage : 0u) | ((set.words[2] & kThirdComment) ? kPpWarnComment : 0u) | ((warnings & kWarnUndef) ? kPpWarnUndef : 0u) | ((warnings & kWarnMacroRedefined) ? kPpWarnMacroRedefined : 0u) | ((warnings & kWarnExtraTokens) ? kPpWarnExtraTokens : 0u);
 }
 
 // The same of the second word: returns `more` with the flag applied.
@@ -288,12 +342,22 @@ inline u64 sema_apply_warning_flag(u64 warnings, Str flag) {
     return warnings;
 }
 
+// Applies one command-line argument to `set`.
+inline void sema_apply_warning_flag(WarningSet* set, Str flag) {
+    set->words[0] = sema_apply_warning_flag(set->words[0], flag);
+    set->words[1] = sema_apply_more_warning_flag(set->words[1], flag);
+    set->words[2] = sema_apply_third_warning_flag(set->words[2], flag);
+}
+
+// What clang has on with no flag.
+inline WarningSet sema_default_warnings() {
+    return WarningSet{{kWarnClangDefault, kMoreClangDefault}};
+}
+
 // Which warnings are errors: "-Werror" (or /WX) and "-Werror=<name>", with "-Wno-error=<name>" for those it leaves out.
 struct WarningsAsErrors {
-    u64 errors;  // the kWarn and kMore bits made errors by name
-    u64 errors_more;
-    u64 kept;    // and those that stay warnings by name
-    u64 kept_more;
+    WarningSet errors;  // made errors by name
+    WarningSet kept;    // and those that stay warnings by name
     bool all;
 };
 UC_ASSERT_PLAIN_DATA(WarningsAsErrors);
@@ -314,19 +378,17 @@ inline Str sema_apply_error_flag(WarningsAsErrors* as, Str flag, char (&buffer)[
     buffer[1] = 'W';
     memcpy(buffer + 2, name.data, name.len);
     const Str plain = {buffer, name.len + 2};
-    const u64 bits = sema_apply_warning_flag(0, plain);
-    const u64 more = sema_apply_more_warning_flag(0, plain);
-    as->errors = on ? as->errors | bits : as->errors & ~bits;
-    as->errors_more = on ? as->errors_more | more : as->errors_more & ~more;
-    as->kept = on ? as->kept & ~bits : as->kept | bits;
-    as->kept_more = on ? as->kept_more & ~more : as->kept_more | more;
+    WarningSet named = {};
+    sema_apply_warning_flag(&named, plain);
+    warnings_turn_on(on ? &as->errors : &as->kept, named);
+    warnings_turn_off(on ? &as->kept : &as->errors, named);
     return on ? plain : flag;
 }
 
-// Whether a warning with these bits (one of the two is 0) is an error.
-inline bool sema_warning_is_error(const WarningsAsErrors& as, u64 bit, u64 more) {
-    if ((as.errors & bit) || (as.errors_more & more)) return true;
-    return as.all && !(as.kept & bit) && !(as.kept_more & more) && !(more & kMorePragmaMessage);
+// Whether the warning with the bit `of` is an error.
+inline bool sema_warning_is_error(const WarningsAsErrors& as, const WarningSet& of) {
+    if (warnings_any(as.errors, of)) return true;
+    return as.all && !warnings_any(as.kept, of) && !(of.words[1] & kMorePragmaMessage);
 }
 
 }  // namespace uc

@@ -88,8 +88,7 @@ int main(int argc, char** argv) {
     bool pch_obj = false;           // the prefix's exported functions are in its own object
     u32 prefix_includes = 0;        // --prefix-includes: the prefix is the first n forced includes
     bool share = false;             // with --ir, write <output file>.share (--share-index)
-    u64 warnings = 0;               // -W flags: the sema warnings that are on
-    u64 warnings_more = 0;
+    WarningSet warnings = {};               // -W flags: the sema warnings that are on
     MessageOptions messages = {};
     bool write_messages = false;    // --messages: the errors and warnings as jcc.exe writes them, after the job's lines
     u32 strict = 0;                 // --strict: the standard's rules, not clang-cl's (SemaOptions::strict)
@@ -141,8 +140,7 @@ int main(int argc, char** argv) {
         } else if (argv[i][0] == '-' && argv[i][1] == 'W') {
             char buffer[80];  // plain-data-ok: sema_apply_error_flag fills what it uses
             const Str flag = sema_apply_error_flag(&messages.as_errors, str_from_cstr(argv[i]), buffer);
-            warnings = sema_apply_warning_flag(warnings, flag);
-            warnings_more = sema_apply_more_warning_flag(warnings_more, flag);
+            sema_apply_warning_flag(&warnings, flag);
         } else {
             list_path = nullptr;
             break;
@@ -261,7 +259,6 @@ int main(int argc, char** argv) {
             options.default_pack = job.pack;
             options.mark_defaulted_values = 1;
             options.warnings = warnings;
-            options.warnings_more = warnings_more;
             options.strict = strict;
             sema_begin(&sema, &parser, options);
             IrOptions object_options = ir_options;
@@ -303,7 +300,7 @@ int main(int argc, char** argv) {
                 job_ir_options.share_index = &share_arena;
             }
             PpOptions job_options = job.options;
-            job_options.warnings = sema_pp_warnings(warnings, warnings_more);
+            job_options.warnings = sema_pp_warnings(warnings);
             job_ir_options.default_libs = job.default_libs;
             if (pch_in != nullptr && pass == 0 && &job == &jobs.data[0] && image_ok) {
                 bool torn = false;
@@ -359,7 +356,6 @@ int main(int argc, char** argv) {
             if (trace_path != nullptr && last) options.trace = &trace_arena;
             options.mark_defaulted_values = types ? 0 : 1;
             options.warnings = warnings;
-            options.warnings_more = warnings_more;
             options.strict = strict;
             options.source_files_only = check_sources ? 1 : 0;
             options.main_file = job.options.main_file;

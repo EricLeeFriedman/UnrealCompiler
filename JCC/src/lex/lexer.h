@@ -14,12 +14,21 @@
 
 namespace uc {
 
+// What -Wcomment says of a file's comments, by their offsets: a "/*" inside a block comment, and, with kCommentGoesOn set, the
+// backslash by which a "//" comment goes on to a line that does not start one. The first of them only, of a file with more.
+struct CommentWarnings {
+    u32 count;
+    u32 at[64];
+};
+UC_ASSERT_PLAIN_DATA(CommentWarnings);
+constexpr u32 kCommentGoesOn = 0x80000000u;
+
 // The byte after the text must be readable and zero: `text.data[text.len] == 0`. The lexer
 // relies on it instead of checking for the end at every character. The text may be at most
 // 4 GiB - 1 bytes.
 //
-// Appends the file's tokens to `out`, ending with one Tok::Eof. Nothing else is allocated.
-void lex_file(Array<Token>* out, Str text);
+// Appends the file's tokens to `out`, ending with one Tok::Eof. Nothing else is allocated. `comments`, if given, is filled.
+void lex_file(Array<Token>* out, Str text, CommentWarnings* comments = nullptr);
 
 // Writes the token's spelling, which is its span with backslash-newlines removed, to `out` and
 // returns the number of bytes written. `out` needs room for `token.length` bytes. For a token

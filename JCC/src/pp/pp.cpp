@@ -812,10 +812,11 @@ void pragma_warnings(Pp* pp, const PpToken* tokens, u32 count, u32 loc_add) {
     } else if (count > 3 && tokens[3].kind == Tok::StringLiteral) {
         const Str flag = string_content(pp, tokens[3], loc_add);
         const bool all = str_eq(flag, str_lit("-Weverything"));
-        u32 others = all ? kPpWarnMacroRedefined | kPpWarnExtraTokens | kPpWarnDirective : 0u;
+        u32 others = all ? kPpWarnMacroRedefined | kPpWarnExtraTokens | kPpWarnDirective | kPpWarnComment : 0u;
         if (str_eq(flag, str_lit("-Wmacro-redefined"))) others = kPpWarnMacroRedefined;
         if (str_eq(flag, str_lit("-Wextra-tokens"))) others = kPpWarnExtraTokens;
         if (str_eq(flag, str_lit("-W#warnings")) || str_eq(flag, str_lit("-Wcpp"))) others = kPpWarnDirective;
+        if (str_eq(flag, str_lit("-Wcomment")) || str_eq(flag, str_lit("-Wcomments")) || str_eq(flag, str_lit("-Wall")) || str_eq(flag, str_lit("-Wmost"))) others = kPpWarnComment;
         pp->warnings_off = str_eq(verb, str_lit("ignored")) ? pp->warnings_off | others : pp->warnings_off & ~others;
         if (!all && !str_eq(flag, str_lit("-Wundef"))) return;
         if (str_eq(verb, str_lit("ignored"))) pp->undef_says = kPpUndefIgnored;
@@ -1589,6 +1590,19 @@ void check_closed(Pp* pp, PpContext* c, const Directive& d) {
     }
 }
 
+// -Wcomment: passes the comment warnings of the file up to `offset`, saying them where `read`: a group that is skipped
+// has none.
+void pass_comments(Pp* pp, PpContext* c, u32 offset, bool read) {
+    const PpFile* file = c->file;
+    while (c->comment_next < file->comment_warning_count) {
+        const u32 mark = file->comment_warnings[c->comment_next];
+        const u32 at = mark & ~kCommentGoesOn;
+        if (at >= offset) return;
+        ++c->comment_next;
+        if (read) pp_warn(pp, c->loc_base + at, 1, kPpWarnComment, (mark & kCommentGoesOn) ? "this '//' comment goes on to the next line" : "'/*' is written inside this comment", Str{}, "", 0);
+    }
+}
+
 // The group that the conditional directive `index` opens is not taken: go to the next branch
 // that is.
 // -Wextra-tokens: what stands after "#else" or "#endif" on its line.
@@ -1615,6 +1629,7 @@ void skip_group(Pp* pp, PpContext* c, u32 index) {
         c->dir = next + 1;
         c->tok = d.end_tok;
         set_stop(c);
+        if (c->file->comment_warning_count != 0) pass_comments(pp, c, c->file->tokens[d.hash_tok].loc, false);
         bool taken = true;
         if (d.kind == Dir::Elif) {
             taken = eval_line(pp, c, d);
@@ -1644,6 +1659,7 @@ void skip_to_endif(Pp* pp, PpContext* c, u32 index) {
     c->dir = index + 1;
     c->tok = directives[index].end_tok;
     set_stop(c);
+    if (c->file->comment_warning_count != 0) pass_comments(pp, c, c->file->tokens[directives[index].hash_tok].loc, false);
 }
 
 void do_include(Pp* pp, PpContext* c, const Directive& d) {
@@ -1792,6 +1808,7 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
     c->tok = d.end_tok;
     set_stop(c);
     u32 loc = c->loc_base + c->file->tokens[d.hash_tok].loc;
+    if (c->file->comment_warning_count != 0) pass_comments(pp, c, c->file->tokens[d.hash_tok].loc, true);
 
     switch (d.kind) {
         case Dir::Define:
@@ -2015,6 +2032,7 @@ void pp_lex(Pp* pp, PpToken* out, bool expand) {
             }
             t = c->file->tokens[c->tok];
             if (t.kind == Tok::Eof) {
+                if (c->file->comment_warning_count != 0) pass_comments(pp, c, ~0u, true);
                 if (pp->context_count == 1) {
                     t.loc += c->loc_base;
                     *out = t;

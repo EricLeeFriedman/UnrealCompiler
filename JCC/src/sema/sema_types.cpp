@@ -782,6 +782,18 @@ u64 sema_more_warning_bit(DiagCode code) {
     }
 }
 
+WarningSet sema_warning_bits(DiagCode code) {
+    return WarningSet{{sema_warning_bit(code), sema_more_warning_bit(code), sema_third_warning_bit(code)}};
+}
+
+u64 sema_third_warning_bit(DiagCode code) {
+    switch (code) {
+        case DiagCode::FloatPrecision: return kThirdFloatPrecision;
+        case DiagCode::FloatToInteger: return kThirdFloatToInt;
+        default: return 0;
+    }
+}
+
 u64 sema_warning_bit(DiagCode code) {
     switch (code) {
         case DiagCode::UnusedVariable: return kWarnUnusedVariable;
@@ -867,7 +879,7 @@ void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u3
     // A warning in a system header is not the project's to fix (clang does the same).
     // (Narrowing is a warning of clang's that is an error unless told otherwise.)
     if ((severity == DiagSeverity::Warning || code == DiagCode::NarrowingConversion) && tok < s->p->toks.count && pp_in_system_header(s->p->pp, s->p->toks.data[tok].loc)) return;
-    if (severity == DiagSeverity::Warning && ((parse_warnings_off_at(s->p, tok) & sema_warning_bit(code)) || (parse_more_warnings_off_at(s->p, tok) & sema_more_warning_bit(code)))) return;
+    if (severity == DiagSeverity::Warning && warnings_any(parse_warnings_off_at(s->p, tok), sema_warning_bits(code))) return;
     if (s->diags.arena == nullptr) s->diags.init(&s->arena);
     // (Counted apart: an error is not lost for the warnings before it.)
     if ((severity == DiagSeverity::Error ? s->error_count : s->diags.count - s->error_count) >= kMaxDiags) return;
@@ -1282,6 +1294,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NothingDeclared: return "this declaration declares nothing";
         case DiagCode::TypedefNoName: return "this typedef names nothing";
         case DiagCode::ConstantNotExact: return "this constant changes value as a floating number";
+        case DiagCode::FloatPrecision: return "this conversion loses floating-point precision";
+        case DiagCode::FloatToInteger: return "this conversion turns a floating-point number into an integer";
         case DiagCode::BitwiseOfTruths: return "both sides are evaluated: \"||\" or \"&&\" was likely meant";
         case DiagCode::UnqualifiedFriend: return "this friend is of a namespace outside, which its name should say";
         case DiagCode::InlineReopened: return "this namespace was declared inline and is opened again without \"inline\"";
@@ -1355,6 +1369,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ReturnTypesDiffer: return "this 'return' deduces another type than an earlier one does";
         case DiagCode::MemberOfFunction: return "a function has no members; to use what it returns, call it";
         case DiagCode::MemberNotCalled: return "a member function is named and not called";
+        case DiagCode::NoCoroutineTraits: return "a coroutine needs std::coroutine_traits; include <coroutine>";
+        case DiagCode::NotACoroutine: return "this function cannot be a coroutine";
+        case DiagCode::ReturnInCoroutine: return "a coroutine cannot use 'return'; use 'co_return'";
+        case DiagCode::AwaitNotAllowed: return "'co_await' and 'co_yield' cannot be used here";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
         case DiagCode::NoRange: return "there is no \"begin\" for a range-based for over this";
         case DiagCode::AutoArray: return "an array cannot be declared with 'auto'";

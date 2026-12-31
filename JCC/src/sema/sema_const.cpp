@@ -4618,7 +4618,13 @@ static u32 pointed_stride(Eval* e, u32 node, QualType* element, TypeKind* as, bo
             const bool pointed = (of.kind == NodeKind::Unary && static_cast<Tok>(of.op) == Tok::Star) || of.kind == NodeKind::Subscript;
             const u32 stride = pointed ? pointed_stride(e, of.first, element, as, rows, depth + 1) : 0;
             if (stride != 0 && as != nullptr) *as = TypeKind::Pointer;
-            return stride;
+            if (stride != 0 || pointed) return stride;
+        }
+        if (named == 0) {
+            // ("&static_cast<B&>(d)", "&(b ? x : y)": as typing has it.)
+            bool invalid = false;
+            named = unevaluated_expr(s, p->nodes.data[node].first, e->env, &invalid).type;
+            if (invalid) return 0;
         }
         if (named == 0 || is_unresolved(s, named)) return 0;
         Type nc = canonical_type(s, named);
@@ -19045,7 +19051,8 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     const Expr operand = unevaluated_expr(s, taken, e->env, &invalid);
                     if (conditional_operand_becomes_const(s, operand, unevaluated_expr(s, left_out, e->env, &invalid)) && !invalid) category |= kNamedConst;
                 }
-                return copy_constructed(e, out->type, *out, category, out, depth) || fail(e, Why::Call);
+                const Value part = named_part(e, taken, *out);  // ("static_cast<B&&>(d)": the B of d)
+                return copy_constructed(e, part.type, part, category, out, depth) || fail(e, Why::Call);
             }
             if (out->object == 0 && (out->type == 0 || canonical_type(s, out->type).kind != TypeKind::Record)) {
                 bool invalid = false;

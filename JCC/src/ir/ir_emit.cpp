@@ -43026,8 +43026,10 @@ static void eh_end(Emit* e) {
         }
         if (code != 0 && eh_call(line, len, &call_at, false) && (any || eh_may_throw(e, line, len, call_at))) {
             put(e->out, Str{line, call_at});
-            putf(e->out, "invoke %.*s\n          to label %%L%u unwind label %%L%u\nL%u:\n", static_cast<int>(len - call_at - 5), line + call_at + 5, label,
-                 eh_label_of(e, code), label);
+            // (A call in a "__try" stays a call, as clang has it: what it was inlined into the block, a fault there
+            // would not be an exception of an "invoke", and the handler would be gone.)
+            putf(e->out, "invoke %.*s%s\n          to label %%L%u unwind label %%L%u\nL%u:\n", static_cast<int>(len - call_at - 5), line + call_at + 5,
+                 any && line[len - 1] == ')' ? " noinline" : "", label, eh_label_of(e, code), label);
             ++label;
             ++used;
             continue;
@@ -43162,7 +43164,7 @@ static void eh_end(Emit* e) {
             if (n.next != 0 && line[len - 1] == ')' && eh_call(line, len, &call_at, false) && eh_in_seh(e, n.next)) {
                 // (Any call may throw there.)
                 put(e->out, Str{line, call_at});
-                putf(e->out, "invoke %.*s [ \"funclet\"(token %%cl%u) ]\n          to label %%L%u unwind label %%L%u\nL%u:\n", static_cast<int>(len - call_at - 5),
+                putf(e->out, "invoke %.*s noinline [ \"funclet\"(token %%cl%u) ]\n          to label %%L%u unwind label %%L%u\nL%u:\n", static_cast<int>(len - call_at - 5),
                      line + call_at + 5, n.label, e->labels, eh_label_of(e, n.next), e->labels);
                 ++e->labels;
             } else if (eh_call(line, len, &call_at, true) && line[len - 1] == ')') {

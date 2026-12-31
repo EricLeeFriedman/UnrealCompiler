@@ -65,12 +65,12 @@ L0:
   store i32 %a0, ptr %v21, align 4
   store i32 0, ptr %v23, align 4
   %t0 = load i32, ptr %v21, align 4
-  %t1 = invoke i32 @"?calm@@YAHH@Z"(i32 %t0)
+  %t1 = invoke i32 @"?calm@@YAHH@Z"(i32 %t0) noinline
           to label %L5 unwind label %L1
 L5:
   store i32 %t1, ptr %v23, align 4
   %t2 = load i32, ptr %v21, align 4
-  invoke void @"?boom@@YAXH@Z"(i32 %t2)
+  invoke void @"?boom@@YAXH@Z"(i32 %t2) noinline
           to label %L6 unwind label %L1
 L6:
   %t3 = load i32, ptr %v23, align 4
@@ -98,7 +98,7 @@ L0:
   store i32 %a0, ptr %v24, align 4
   store i32 0, ptr %v26, align 4
   %t0 = load i32, ptr %v24, align 4
-  %t1 = invoke i32 @"?calm@@YAHH@Z"(i32 %t0)
+  %t1 = invoke i32 @"?calm@@YAHH@Z"(i32 %t0) noinline
           to label %L7 unwind label %L1
 L7:
   store i32 %t1, ptr %v26, align 4
@@ -109,7 +109,7 @@ L3:
   br label %L2
 L4:
   %t4 = load i32, ptr %v26, align 4
-  %t5 = invoke i32 @"?calm@@YAHH@Z"(i32 %t4)
+  %t5 = invoke i32 @"?calm@@YAHH@Z"(i32 %t4) noinline
           to label %L8 unwind label %L1
 L8:
   %t6 = load i32, ptr %v26, align 4
@@ -135,7 +135,7 @@ L0:
   %v27 = alloca i32, align 4
   store i32 %a0, ptr %v27, align 4
   %t0 = load i32, ptr %v27, align 4
-  invoke void @"?boom@@YAXH@Z"(i32 %t0)
+  invoke void @"?boom@@YAXH@Z"(i32 %t0) noinline
           to label %L5 unwind label %L1
 L5:
   br label %L2

@@ -978,9 +978,17 @@ struct SemaDiag {
     u32 note;     // the token of a second place it is about ("declared here"); 0 for none
     Str detail;   // what the text ends in, after ": "; empty for none
     u32 among;    // NoMember: the class the name was looked for in; 0 if not known
+    u32 asked[3]; // an error in a template's instance or a generic lambda's body: the tokens of what asked for it, innermost first; 0 where no more
 };
 UC_ASSERT_PLAIN_DATA(SemaDiag);
 constexpr u32 kMaxDiags = 256;  // errors, and as many warnings
+
+// What asked for a body to be read: the token, and what asked for the body that token is in (1 + its place in Sema::asks; 0 for the file's own code).
+struct Ask {
+    u32 tok;
+    u32 from;
+};
+UC_ASSERT_PLAIN_DATA(Ask);
 
 // Sema::class_words: what going over a class definition's tokens found, and what they were gone over for.
 constexpr u32 kClassWordsPackedAsked = 1;
@@ -1193,6 +1201,11 @@ struct Sema {
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body: the bodies to
                                   //   instantiate, in the order they were asked for
     Array<u64> generic_calls;     // the calls of generic lambdas whose bodies are still to be checked: the closure's type, then the type of the call
+    Array<Ask> asks;              // what asked for bodies (for the notes of errors in them)
+    Array<u32> body_inst_asked;   // for each of body_insts, 1 + its place in asks
+    Array<u32> generic_call_asked; // the same for each of generic_calls
+    u32 asking_tok;               // the token of the expression the checks are typing
+    u32 current_ask;              // 1 + the place in asks of the body being checked, 0 in the file's own
     HashMap<u64, u32> generic_call_index;  // those in generic_calls
     u32 lambdas_of_call;          // while one of those bodies is checked: how many of the lambdas around it have their types
     HashMap<u32, u64> decltype_lambdas; // a Lambda node written in "decltype(...)" to that decltype's place in

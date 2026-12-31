@@ -47,6 +47,7 @@ QualType type_bit_int(Sema* s, u32 width, bool is_signed);
 QualType type_unresolved(Sema* s, Why why, u32 tok);
 QualType type_param(Sema* s, u32 param);
 QualType type_dependent_array(Sema* s, QualType element, u32 param);
+QualType type_dependent_vector(Sema* s, QualType element, u32 param, bool counts_bytes);
 QualType type_variable_array(Sema* s, QualType element, u32 bound_node);
 QualType type_pack_expansion(Sema* s, QualType pattern);
 QualType type_closure(Sema* s, u32 lambda, u32 inst, u32 bind = 0);

@@ -1238,6 +1238,11 @@ void put_type_inner(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
                 put_quals(out, quals);
             }
             break;
+        case TypeKind::DependentVector: {
+            put(out, "__attribute__((__ext_vector_type__)) ");
+            put_type(s, out, ty.a, Str{}, brief);
+            break;
+        }
         case TypeKind::Vector: {
             // A GNU vector, as clang spells one: the element count is of its size in bytes.
             u64 element = 0;

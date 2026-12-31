@@ -61,7 +61,7 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::Vector: case TypeKind::Complex:
             unresolved = part_unresolved(s, a);
             break;
-        case TypeKind::Param: case TypeKind::DependentArray: case TypeKind::PackExpansion: unresolved = true; break;
+        case TypeKind::Param: case TypeKind::DependentArray: case TypeKind::DependentVector: case TypeKind::PackExpansion: unresolved = true; break;
         case TypeKind::Record:
         case TypeKind::Enum: unresolved = d != 0 && (s->insts.data[d].flags & kInstDependent) != 0; break;
         case TypeKind::MemberPointer: unresolved = part_unresolved(s, a) || part_unresolved(s, b); break;
@@ -185,6 +185,12 @@ QualType type_dependent_array(Sema* s, QualType element, u32 param) {
     return make(s, TypeKind::DependentArray, Builtin::None, 0, element, param, 0, nullptr, 0, c);
 }
 
+QualType type_dependent_vector(Sema* s, QualType element, u32 param, bool counts_bytes) {
+    QualType canon = canonical(s, element);
+    QualType c = canon == element ? 0 : type_dependent_vector(s, canon, param, counts_bytes);
+    return make(s, TypeKind::DependentVector, Builtin::None, counts_bytes ? kTypeCountsBytes : 0, element, param, 0, nullptr, 0, c);
+}
+
 QualType type_pack_expansion(Sema* s, QualType pattern) {
     QualType canon = canonical(s, pattern);
     QualType c = canon == pattern ? 0 : type_pack_expansion(s, canon);
@@ -264,9 +270,9 @@ Why unresolved_why(const Sema* s, QualType t) {
                 }
                 return Why::None;
             }
-            case TypeKind::DependentArray: case TypeKind::PackExpansion:
+            case TypeKind::DependentArray: case TypeKind::DependentVector: case TypeKind::PackExpansion:
             case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::Vector: case TypeKind::Complex:
-                if ((ty.kind == TypeKind::DependentArray || ty.kind == TypeKind::PackExpansion) && !part_unresolved(s, ty.a)) return Why::Dependent;
+                if ((ty.kind == TypeKind::DependentArray || ty.kind == TypeKind::DependentVector || ty.kind == TypeKind::PackExpansion) && !part_unresolved(s, ty.a)) return Why::Dependent;
                 t = ty.a;
                 break;
             case TypeKind::MemberPointer: t = part_unresolved(s, ty.a) ? ty.a : ty.b; break;
@@ -676,6 +682,7 @@ static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, W
         }
         case TypeKind::Param:
         case TypeKind::DependentArray:
+        case TypeKind::DependentVector:
         case TypeKind::PackExpansion:
             *why = Why::Dependent;
             return false;

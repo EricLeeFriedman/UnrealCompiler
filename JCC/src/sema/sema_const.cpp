@@ -2926,6 +2926,16 @@ static bool pack_step_begin(Eval* e, Opened& o, u32 index) {
     return true;
 }
 
+// The N-th element of the packs named before "...[N]", `n` a PackIndex: as pack_step_begin makes it.
+static bool pack_index_begin(Eval* e, const Node& n, Opened* o, u32 depth) {
+    Value index = {};
+    if (!eval(e, n.last, &index, depth + 1)) return false;
+    if (index.object != 0 || !open_packs(e, n.first, n.tok, o) || (!index.is_unsigned && value_signed(index) < 0) || index.bits >= o->count ||
+        !pack_step_begin(e, *o, static_cast<u32>(index.bits)))
+        return fail(e, Why::Constant);
+    return true;
+}
+
 // Whether `node` is "pattern..." of packs with no elements.
 static bool is_empty_pack(Eval* e, u32 node) {
     const Node& n = e->s->p->nodes.data[node];
@@ -6087,6 +6097,13 @@ static Value* find_place(Eval* e, u32 node, u32 depth) {
         // "x += 2", "++x": x, once that is done.
         Value written = {};
         if (eval(e, node, &written, depth + 1)) return place_of(e, n.first, depth + 1);
+    }
+    if (n.kind == NodeKind::PackIndex) {
+        Opened o = {};
+        if (!pack_index_begin(e, n, &o, depth)) return nullptr;
+        Value* place = find_place(e, n.first, depth + 1);
+        pack_step_end(e, o);
+        return place;
     }
     if ((n.kind == NodeKind::NamedCast || n.kind == NodeKind::CStyleCast) && n.last != 0) {
         // "static_cast<T&&>(x)": x, of the same type.
@@ -18168,6 +18185,14 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             // "value(args...)" of a number: the one element.
             Opened o = {};
             if (!open_packs(e, n.first, n.tok, &o) || o.count != 1 || !pack_step_begin(e, o, 0)) return fail(e, Why::Constant);
+            const bool ok = eval(e, n.first, out, depth + 1);
+            pack_step_end(e, o);
+            return ok;
+        }
+        case NodeKind::PackIndex: {
+            // "t...[N]": the pack's name, for its N-th element.
+            Opened o = {};
+            if (!pack_index_begin(e, n, &o, depth)) return false;
             const bool ok = eval(e, n.first, out, depth + 1);
             pack_step_end(e, o);
             return ok;

@@ -25613,6 +25613,16 @@ static Val expr_here(Emit* e, u32 node) {
             body_pack_end(&e->typer, use, before);
             return only;
         }
+        case NodeKind::PackIndex: {
+            // "t...[N]": the pack's name, for its N-th element.
+            PackUse use = {};
+            u32 element = 0;
+            if (body_pack_index(&e->typer, n, &use, &element) <= 0) return fail(e, "an element of a pack that is not known");
+            const u32 before = body_pack_begin(&e->typer, use, element);
+            const Val one = expr(e, n.first);
+            body_pack_end(&e->typer, use, before);
+            return one;
+        }
         case NodeKind::Builtin: {
             if (kw_at(s, n.tok) == Kw::builtin_types_compatible_p) {
                 Value value = {};

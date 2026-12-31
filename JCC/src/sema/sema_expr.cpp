@@ -2421,13 +2421,15 @@ QualType array_from_initializer(Sema* s, u32 decl, u32 inst, QualType type) {
 static void inner_expansions(const Parser* p, u32 node, u32* firsts, u32* ends, u32* count, u32 cap, u32 depth) {
     if (node == 0 || depth > 64) return;
     for (u32 c = p->nodes.data[node].first; c != 0; c = p->nodes.data[c].next) {
-        if (p->nodes.data[c].kind == NodeKind::Pack) {
+        // (Or the name before an index, "t...[0]": the whole pack is what that names.)
+        const bool indexed = p->nodes.data[c].kind == NodeKind::PackIndex;
+        if (p->nodes.data[c].kind == NodeKind::Pack || indexed) {
             if (*count < cap) {
                 firsts[*count] = first_token(p, p->nodes.data[c].first, 0);
                 ends[*count] = p->nodes.data[c].tok + 1;
             }
             ++*count;
-            continue;
+            if (!indexed) continue;
         }
         inner_expansions(p, c, firsts, ends, count, cap, depth + 1);
     }
@@ -5015,6 +5017,18 @@ static void inner_expansions(Sema* s, u32 node, InnerExpansions* out, u32 depth)
         const Node& c = p->nodes.data[child];
         u32 end = 0;
         if (c.kind == NodeKind::Pack && c.first != 0) end = c.tok + 1;
+        if (c.kind == NodeKind::PackIndex) {
+            // ("t...[I]": the name is the whole pack's; what the index names is stepped as anything else is.)
+            if (out->count == 8) {
+                out->overflow = true;
+                return;
+            }
+            out->first[out->count] = first_token(p, child, 0);
+            out->end[out->count] = c.tok + 1;
+            ++out->count;
+            inner_expansions(s, child, out, depth + 1);
+            continue;
+        }
         if (c.kind == NodeKind::Fold) {
             u32 close = skip_group(s, c.tok, p->toks.count);
             if (close == 0) {
@@ -5107,6 +5121,20 @@ bool body_pack_use(Typer* t, u32 pack_node, PackUse* out) {
     template_argument_expansions(t->s, first_token(p, n.first, 0), n.tok, &inner);
     if (inner.overflow) return false;
     return pack_use_between(t, first_token(p, n.first, 0), n.tok, out, &inner);
+}
+
+int body_pack_index(Typer* t, const Node& n, PackUse* use, u32* element) {
+    Sema* s = t->s;
+    *use = {};
+    *element = 0;
+    Value index = {};
+    Why why = Why::None;
+    InnerExpansions inner = {};
+    if (n.first == 0 || n.last == 0 || !pack_use_between(t, first_token(s->p, n.first, 0), n.tok, use, &inner)) return 0;
+    if (!eval_number_node(s, n.last, t->env, &index, &why)) return 0;
+    if ((!index.is_unsigned && value_signed(index) < 0) || index.bits >= use->count) return -1;
+    *element = static_cast<u32>(index.bits);
+    return 1;
 }
 
 // The packs a fold's operand from `first` to `end` steps: not those an expansion written in it
@@ -25659,6 +25687,18 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             body_pack_end(t, use, before);
             return only;
         }
+        case NodeKind::PackIndex: {
+            // "t...[N]": what the pack's name is for its N-th element.
+            PackUse use = {};
+            u32 element = 0;
+            const int found = body_pack_index(t, n, &use, &element);
+            if (found < 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
+            if (found <= 0) return unknown();
+            const u32 before = body_pack_begin(t, use, element);
+            const Expr one = type_expr(t, n.first, depth + 1);
+            body_pack_end(t, use, before);
+            return one;
+        }
         default: return unknown();
     }
 }
@@ -28969,7 +29009,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             }
             return -1;
         }
-        case NodeKind::SizeofPack: return 1;
+        case NodeKind::SizeofPack: case NodeKind::PackIndex: return 1;
         case NodeKind::Typeid: {
             if (kw_at(s, n.tok) != Kw::typeid_ || n.first == 0) return -1;
             if (p->nodes.data[n.first].kind != NodeKind::Type) return expr_valid(t, n.first, depth + 1);
@@ -29104,7 +29144,10 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
         Expr e = type_expr(&t, operand, 0);
         if (e.type != 0 && !is_unresolved(s, e.type)) {
             // A name alone is its declared type; anything else a reference by its category.
-            bool name_alone = n.kind == NodeKind::Name || n.kind == NodeKind::Member;
+            // (Or "t...[I]", the element's declared type.)
+            const QualType element = n.kind == NodeKind::PackIndex ? declared_type_of_name(&t, n) : 0;
+            bool name_alone = n.kind == NodeKind::Name || n.kind == NodeKind::Member || element != 0;
+            if (element != 0) out = element;
             if (!name_alone) out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
             u32 named = 0;
             u32 named_inst = 0;
@@ -31036,6 +31079,25 @@ static QualType declared_type_of_name(Typer* t, const Node& n) {
     Sema* s = t->s;
     u32 decl = 0;
     u32 inst = 0;
+    if (n.kind == NodeKind::PackIndex) {
+        PackUse use = {};
+        u32 element = 0;
+        if (body_pack_index(t, n, &use, &element) <= 0) return 0;
+        // (Of a function parameter pack: the element's parameter type, as written for it.)
+        u32 first = 0;
+        u32 count = 0;
+        u32 types = 0;
+        if (use.param != 0 && lambda_pack(t, use.param, &types, &count)) {
+            return element < count ? s->type_lists.data[types + element] : 0;
+        }
+        if (use.param != 0 && param_pack_range(s, use.param, t->env.inst, &first, &count, &types) && element < count) {
+            return s->type_lists.data[types + first + element];
+        }
+        const u32 before = body_pack_begin(t, use, element);
+        const QualType one = declared_type_of_name(t, s->p->nodes.data[n.first]);
+        body_pack_end(t, use, before);
+        return one;
+    }
     if (n.kind == NodeKind::Member) {
         // (A member access, "decltype(std::declval<T>().Value)": the data member's declared type.)
         u32 quals = 0;
@@ -31746,6 +31808,9 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
                 if (e.type != 0 && !is_unresolved(s, e.type)) out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
             }
         }
+    } else if (const QualType element = n.kind == NodeKind::PackIndex ? declared_type_of_name(&t, n) : 0; element != 0) {
+        // "decltype(t...[0])": the declared type of the element, as of a name.
+        out = element;
     } else {
         // Any other expression: its type, as a reference if it is an lvalue or an xvalue.
         Expr e = type_expr(&t, *kept, 0);
@@ -35273,7 +35338,7 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
             if ((declared == 0 || is_unresolved(s, declared)) && kind == DeclKind::Var && (p->decls.data[named].flags & kDeclLocal)) declared = body_auto_type(&t, named);
             return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
         }
-        if (returned == NodeKind::Member) {
+        if (returned == NodeKind::Member || returned == NodeKind::PackIndex) {
             // (A data member, "return InValue.X;": its declared type.)
             return declared_type_of_name(&t, p->nodes.data[value]);
         }

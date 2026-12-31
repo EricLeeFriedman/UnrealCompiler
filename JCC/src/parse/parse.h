@@ -186,6 +186,7 @@ enum class NodeKind : u8 {
     Fold,
     StmtExpr,      // GNU ({ ... })
     Pack,          // "x..." as an argument
+    PackIndex,     // "x...[N]" (C++26): the pack's Name, then the index; `tok` is the "..."
     Extension,     // __extension__ x, __real x, __imag x
     Type,          // a type as written: tokens [tok, extra)
     // Statements.

@@ -1626,7 +1626,10 @@ bool parse_primary(Parser* p) {
                     bump(p);
                 } else {
                     u32 type_first = p->pos;
+                    const u32 saved_key = p->elaborated_only;
+                    p->elaborated_only = elaborated_only_here(p);  // ("struct S: 1": the ':' is the association's)
                     ok = parse_type_id(p, DeclCtx::TypeOnly);
+                    p->elaborated_only = saved_key;
                     if (ok) node_add(p, made, node_type(p, type_first));
                 }
                 ok = ok && expect(p, Tok::Colon, "expected ':' after a _Generic association's type") && parse_assignment_expression(p);

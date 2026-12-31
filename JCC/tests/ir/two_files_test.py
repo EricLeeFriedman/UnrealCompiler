@@ -75,6 +75,17 @@ OWN = {
     "template_of_function": ("static int f() { return N; }\ntemplate <int (*F)()> struct T { int get() const { return F(); } };", "all_of_type<T<f>>()"),
 }
 
+# The other way round: what both files have from a header is the program's one, so the second file to ask finds what the first left there.
+SHARED = """\
+extern "C" int printf(const char*, ...);
+inline auto plain() { return [](int v) { static int s; return ++s * 10 + v; }; }
+inline auto generic() { return [](auto v) { static int s; return ++s * 10 + (int)v; }; }
+inline auto in_mutable() { return [](int v) mutable { static int s; return ++s * 10 + v; }; }
+template <class T> auto in_template() { return [](auto v) { static int s; return ++s * 10 + (int)v; }; }
+#define ASK() plain()(1), generic()(1) + generic()((char)2) * 1000, in_mutable()(3), in_template<long>()(4)
+"""
+SHARED_PRINTS = "first 11 12011 13 14\nsecond 21 22021 23 24\n"
+
 
 def compile_file(tools, work, name, source):
     (work / f"{name}.cpp").write_text(source, encoding="utf-8", newline="\n")
@@ -119,6 +130,16 @@ def check(job):
     return None
 
 
+def check_shared(tools, work):
+    try:
+        second = compile_file(tools, work, "shared_second", SHARED + 'void second() { printf("second %d %d %d %d\\n", ASK()); }\n')
+        first = compile_file(tools, work, "shared_first", SHARED + 'void second();\nint main() { printf("first %d %d %d %d\\n", ASK()); second(); return 0; }\n')
+        together = run(tools, [first, second])
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+        return str(error)
+    return None if together == SHARED_PRINTS else f"shared: the two files print {together!r}, one program prints {SHARED_PRINTS!r}"
+
+
 def main():
     tools = [os.path.abspath(tool) for tool in sys.argv[1:4]]
     work = pathlib.Path(sys.argv[4]).resolve()
@@ -129,6 +150,7 @@ def main():
     (work / "predefines.h").write_text("#define _MSC_VER 1944\n#define _WIN64 1\n#define __cplusplus 202002L\n#define _MSVC_LANG 202002L\n", encoding="utf-8", newline="\n")
     with concurrent.futures.ThreadPoolExecutor(min(os.cpu_count() or 1, 16)) as pool:
         wrong = [answer for answer in pool.map(check, [(tools, work, name) for name in OWN]) if answer]
+    wrong += [answer for answer in [check_shared(tools, work)] if answer]
     print("\n".join(wrong + [f"{len(OWN)} pairs of files linked and run, {len(wrong)} wrong"]))
     return 1 if wrong else 0
 

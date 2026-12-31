@@ -1055,6 +1055,58 @@ bool may_be_out_of_range(BugWalk* w, u32 node) {
     return node != 0 && integer_literal(w, node, &value) && (negated ? value != 0 : value > 127);
 }
 
+// Whether what `node` gives is 0 or 1 by what it is written as: "!a", "a < b", "a && b". (Not where a class's operator
+// is what it calls.)
+static bool gives_truth(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    node = unparenthesized(p, node);
+    if (node == 0) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name || n.kind == NodeKind::Member) {
+        const Expr held = body_expr(w->t, node);  // (a "bool" variable or member)
+        if (held.type == 0 || is_unresolved(s, held.type) || held.bit_width != 0) return false;
+        const Type t = canonical_type(s, held.type);
+        return t.kind == TypeKind::Builtin && t.builtin == Builtin::Bool;
+    }
+    const Tok op = static_cast<Tok>(n.op);
+    const bool truth = (n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Exclaim)) ||
+                       (n.kind == NodeKind::Binary && (op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual ||
+                                                       op == Tok::GreaterEqual || op == Tok::AmpAmp || op == Tok::PipePipe));
+    if (!truth) return false;
+    u32 decl = 0;
+    u32 inst = 0;
+    return !(body_callee(w->t, node, &decl, &inst) && decl != 0);
+}
+
+// "(a < b) > 1", "2 > !a": a truth value beside a number with which the comparison comes out the same for 0 and for 1.
+static bool check_truth_compare(BugWalk* w, const Node& n, u32 left, u32 right) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    for (u32 side = 0; side < 2; ++side) {
+        const u32 held = side == 0 ? left : right;
+        u32 constant = unparenthesized(p, side == 0 ? right : left);
+        bool negated = false;
+        if (constant != 0 && p->nodes.data[constant].kind == NodeKind::Unary && tok_is(s, p->nodes.data[constant].tok, Tok::Minus)) {
+            negated = true;
+            constant = unparenthesized(p, p->nodes.data[constant].first);
+        }
+        u64 bits = 0;
+        if (constant == 0 || !integer_literal(w, constant, &bits) || bits > 0x7FFFFFFF || !gives_truth(w, held)) continue;
+        const i64 value = negated ? -static_cast<i64>(bits) : static_cast<i64>(bits);
+        const Tok op = static_cast<Tok>(n.op);
+        bool result[2] = {};
+        for (i64 truth = 0; truth < 2; ++truth) {
+            const i64 a = side == 0 ? truth : value;
+            const i64 b = side == 0 ? value : truth;
+            result[truth] = op == Tok::EqualEqual ? a == b : op == Tok::ExclaimEqual ? a != b : op == Tok::Less ? a < b : op == Tok::Greater ? a > b : op == Tok::LessEqual ? a <= b : a >= b;
+        }
+        if (result[0] == result[1]) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::OutOfRangeCompare);
+        return true;
+    }
+    return false;
+}
+
 // The warning of what a comparison is given, where no function of the program's is the operator.
 void check_binary_types(BugWalk* w, u32 node) {
     Sema* s = w->s;
@@ -1064,6 +1116,7 @@ void check_binary_types(BugWalk* w, u32 node) {
     const u32 right = p->nodes.data[n.first].next;
     const Tok op = static_cast<Tok>(n.op);
     if (op != Tok::EqualEqual && op != Tok::ExclaimEqual && op != Tok::Less && op != Tok::Greater && op != Tok::LessEqual && op != Tok::GreaterEqual) return;
+    if (!w->unreached && !w->t->in_template && w->t->body_inst == 0 && written_here(p, n.tok) && check_truth_compare(w, n, n.first, right)) return;
     // (Only beside a number written here that some type could not hold: typing the sides costs too much to ask of every comparison.)
     if (!may_be_out_of_range(w, n.first) && !may_be_out_of_range(w, right)) return;
     u32 decl = 0;
@@ -4594,7 +4647,7 @@ void check_statement_mistakes(Sema* s, u32 decl) {
     if (t.in_template && d.name == kNameConstructor && !p->lang_c) check_scalar_member_initializers(&t, d.init);
     statements(&w, d.init, nullptr, false, 0);
     if (t.in_template && !p->lang_c && (s->options.warnings_more & (kMoreConstantToFloat | kMoreConstantConversion | kMoreLiteralConversion | kMoreWritableStrings))) check_templated_locals(s, d.init, 0);
-    if ((s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum) || s->options.warnings_more != 0) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
+    if ((s->options.warnings & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum | kWarnShadow) || s->options.warnings_more != 0) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
         BugWalk bugs = {};
         bugs.s = s;
         bugs.t = &t;

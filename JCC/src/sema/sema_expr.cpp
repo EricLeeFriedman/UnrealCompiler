@@ -10147,6 +10147,7 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
     u32 best = ~0u;
     u32 best_ranks[kMaxCallArgs] = {};
     bool best_generic = false;
+    bool best_pack = false;
     bool ambiguous = false;
     QualType best_function = 0;
     for (u32 i = 0; i < set.count; ++i) {
@@ -10183,9 +10184,12 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
             QualType declared = expr_decl_type(s, param, cc.d);
             generic = generic || declared == 0 || (is_unresolved(s, declared) && unresolved_why(s, declared) == Why::Auto);
         }
+        // ("[](auto... a)" beside "[](auto i)": the one with no pack is the more specialized.)
+        const bool pack = own_fn == 0 && lambda_pack_param(s, cc.a) != 0;
         if (best == ~0u) {
             best = i;
             best_generic = generic;
+            best_pack = pack;
             best_function = function;
             for (u32 k = 0; k < argc; ++k) best_ranks[k] = ranks[k];
             continue;
@@ -10200,9 +10204,14 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
             better = best_generic && !generic;
             worse = !best_generic && generic;
         }
+        if (!better && !worse && generic && best_generic) {
+            better = best_pack && !pack;
+            worse = !best_pack && pack;
+        }
         if (better && !worse) {
             best = i;
             best_generic = generic;
+            best_pack = pack;
             best_function = function;
             ambiguous = false;
             for (u32 k = 0; k < argc; ++k) best_ranks[k] = ranks[k];
@@ -11052,7 +11061,8 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         if (of_pointer && str_eq(rest, str_lit("bool_compare_and_swap"))) return prvalue(type_builtin(s, Builtin::Bool));
         if (pc.kind != TypeKind::Builtin || !builtin_is_integer(pc.builtin) || pc.builtin == Builtin::Bool) return unknown();
         static const char* const gives_value[] = {"fetch_and_add", "fetch_and_sub", "fetch_and_and", "fetch_and_or", "fetch_and_xor", "add_and_fetch",
-                                                  "sub_and_fetch", "and_and_fetch", "or_and_fetch", "xor_and_fetch", "val_compare_and_swap", "lock_test_and_set"};
+                                                  "sub_and_fetch", "and_and_fetch", "or_and_fetch", "xor_and_fetch", "val_compare_and_swap", "lock_test_and_set",
+                                                  "fetch_and_nand", "nand_and_fetch"};
         for (const char* known : gives_value) {
             if (str_eq(rest, str_from_cstr(known))) return prvalue(pointee);
         }
@@ -35937,6 +35947,23 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
     const QualType type = function_type_declared(s, fn);
     const Type ft = type != 0 ? canonical_type(s, type) : Type{};
     if (ft.kind != TypeKind::Function || (!structor && ft.a == 0)) return Str{};
+    // (The types as they are written, by an alias's name too.)
+    const Type written = type_of(s, type);
+    const bool as_spelled = written.kind == TypeKind::Function && written.c == ft.c;
+    // (An array parameter is kept as a "const" pointer, which clang writes without it.)
+    auto spelled = [&](QualType one, QualType plain) {
+        if (one == 0 || is_unresolved(s, one)) return plain;
+        const QualType whole = canonical(s, one);
+        if ((whole & kQualConst) && canonical_type(s, whole).kind == TypeKind::Pointer) return plain;
+        char as_one[kPrintedType];  // plain-data-ok: filled up to `len`
+        const u32 len = sema_print_type_cxx(s, one, as_one, sizeof(as_one));
+        // (A function type in a template's arguments prints without clang's space, "TFunction<void(int)>".)
+        for (u32 c = 1; c < len && c < kPrintedType; ++c) {
+            const char before = as_one[c - 1];
+            if (as_one[c] == '(' && (before == '>' || before == '_' || (before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z') || (before >= '0' && before <= '9'))) return plain;
+        }
+        return one;
+    };
     const Why result_why = !structor && is_unresolved(s, ft.a) ? unresolved_why(s, ft.a) : Why::None;
     const bool deduced = result_why == Why::Auto || result_why == Why::Decltype;
     u32 chain[32] = {};
@@ -35984,7 +36011,7 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
         if (placeholder.len != 0) {
             put(placeholder);
         } else {
-            put_type(conversion ? canonical(s, conversion_target(s, fn, 0)) : ft.a);
+            put_type(conversion ? canonical(s, conversion_target(s, fn, 0)) : as_spelled ? spelled(written.a, ft.a) : ft.a);
         }
         const char last = arena->pos != start ? static_cast<char>(arena->base[arena->pos - 1]) : 0;
         if (result_why == Why::Decltype) put(str_lit("(auto)"));
@@ -36038,7 +36065,8 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
     put(signature && ft.c == 0 && !(ft.flags & kTypeVariadic) ? str_lit("(void") : str_lit("("));
     for (u32 i = 0; i < ft.c; ++i) {
         if (i != 0) put(str_lit(", "));
-        put_type(canonical(s, s->type_lists.data[ft.b + i]));
+        const QualType plain = canonical(s, s->type_lists.data[ft.b + i]);
+        put_type(as_spelled ? spelled(s->type_lists.data[written.b + i], plain) : plain);
     }
     put_after_parameters(ft, arena);
     if (!ok) {
@@ -37085,6 +37113,8 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     for (u32 parent = owner; qualified && parent != 0 && count < 32; parent = around(parent)) {
         const Decl& d = p->decls.data[parent];
         if (d.kind == DeclKind::Namespace && d.parent == 0 && d.name == 0) break;
+        // (clang's own names leave an inline namespace out.)
+        if (t->clang_names && is_inline_namespace(p, parent)) continue;
         chain[count++] = d.kind == DeclKind::Namespace && d.name == kNameAnonNamespace ? 0 : d.name;
     }
     u64 start = arena->pos;

@@ -1256,6 +1256,26 @@ static bool string_does_not_fit(Sema* s, QualType record, const TArg& in) {
     return resolve_constructor(s, record, &string, 1, false, false).surely_none;
 }
 
+// Whether template value parameter `param`, declared by a class template's name alone ("template <Str S>"), is surely not filled by `in`, a string
+// or a number: no arguments of the template are deduced from it, L"ab" for "template <int N> struct Str { Str(const char (&)[N]); };".
+static bool placeholder_not_deduced(Sema* s, u32 param, QualType type, const TArg& in, u32 parent) {
+    if (type != 0 && !is_unresolved(s, type)) return false;
+    if (in.reserved == kArgObject ? in.type == 0 || is_unresolved(s, in.type) || canonical_type(s, in.type).kind != TypeKind::Array : in.reserved != 0) return false;
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    if (sx == nullptr || sx->spec_end <= sx->spec_first || (sx->decl_first < sx->decl_end && tok_at(s, sx->decl_first).kind != Tok::Identifier)) return false;
+    const u32 name_tok = sx->spec_end - 1;
+    const u32 named = name_tok < p->tok_ref.count && tok_at(s, name_tok).kind == Tok::Identifier ? p->tok_ref.data[name_tok] : 0;
+    if (named == 0 || p->decls.data[named].kind != DeclKind::ClassTemplate) return false;
+    bool outside = false;
+    const u32 owner = owner_inst(s, named, parent, &outside);
+    if (outside) return false;
+    Expr arg = {};
+    arg.type = in.type != 0 ? in.type : type_builtin(s, Builtin::Int);
+    arg.category = in.reserved == kArgObject ? kLvalue : kPrvalue;
+    return class_deduction_fails(s, template_key(s, named), owner, &arg, 1, false);
+}
+
 // A number given to a value parameter declared "auto" has the type it was written with: val<0> and val<0u> are two types, and f<0>
 // and f<0LL> two functions. (Marked, so that args_equal compares the types; for any other parameter they are the parameter's.)
 static void keep_auto_type(Sema* s, u32 param, TArg* arg) {
@@ -1369,7 +1389,7 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 QualType record = class_param_type(s, param, type, in, parent);
                 TArg made = {};
                 const bool ok = record != 0 && object_arg(s, record, in, &made);
-                if (!ok && string_does_not_fit(s, record, in)) {
+                if (!ok && (record == 0 ? placeholder_not_deduced(s, param, type, in, parent) : string_does_not_fit(s, record, in))) {
                     *why = Why::Substitution;
                     return false;
                 }
@@ -6177,6 +6197,11 @@ bool type_deducible_from(Sema* s, u32 general, QualType general_type, QualType s
     bool non_deduced = false;
     u32 named = argc;  // how many of the function's parameters are compared
     for (u32 i = first; i < argc; ++i) {
+        // (Arguments that both take by "..." tell nothing: "f(const A<T>&, ...)" is ordered with "f(const U&, ...)" by the others.)
+        if (i >= gt.c && gt.c == st.c && (gt.flags & st.flags & kTypeVariadic)) {
+            named = i;
+            break;
+        }
         if (i >= gt.c || i >= st.c || (swap && st.c != 2)) return false;
         QualType pattern = canonical(s, s->type_lists.data[gt.b + i]);
         QualType from = canonical(s, s->type_lists.data[st.b + (swap ? 1 - i : i)]);
@@ -7607,6 +7632,7 @@ static int explicit_class_arg(Sema* s, u32 tmpl, u32 parent, u32 param, TArg* bo
     QualType type = value_param_type(s, tmpl, parent, param, bound, count);
     if (in.reserved == 0) {
         // A number: the object the class's constructor makes of it.
+        if (placeholder_not_deduced(s, param, type, in, parent)) return 0;
         if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return 1;
         Why why = Why::None;
         if (!convert_arg(s, tmpl, parent, param, bound, count, in, out, &why)) return 0;
@@ -7616,7 +7642,7 @@ static int explicit_class_arg(Sema* s, u32 tmpl, u32 parent, u32 param, TArg* bo
     // An object for a parameter of class type: the class's object made from it.
     QualType record = class_param_type(s, param, type, in, parent);
     if (record != 0 && object_arg(s, record, in, out)) return 1;
-    return record != 0 && string_does_not_fit(s, record, in) ? 0 : -1;
+    return (record != 0 ? string_does_not_fit(s, record, in) : placeholder_not_deduced(s, param, type, in, parent)) ? 0 : -1;
 }
 
 // Functions of several types by one name written for a parameter that is a pointer to a function, or is declared as a function: *out the

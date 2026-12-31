@@ -1,0 +1,9 @@
+// Of two generic lambdas a class takes its operator() from, the one with no pack is the more specialized, as two
+// templates are ordered ("overloaded{[](auto x) {...}, [](auto... rest) {...}}").
+template <class... Ts> struct Over : Ts... { using Ts::operator()...; };
+template <class... Ts> Over(Ts...) -> Over<Ts...>;
+int run() {
+    Over m{ [] { return 1; }, [](auto) { return 2; }, [](auto... rest) { return 3 + (int)sizeof...(rest); } };
+    Over back{ [](auto... rest) { return 50 + (int)sizeof...(rest); }, [](auto, auto) { return 60; } };
+    return m() + m(1) * 10 + m(1, 2) * 100 + back(1) * 1000 + back(1, 2) * 100000;
+}

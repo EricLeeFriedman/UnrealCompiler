@@ -573,7 +573,7 @@ bool constant_pointer_for_void(Sema* s, u32 node, Env env, QualType to, Value* v
 // The pointers into string literals in it: up to `cap` of them in `strings`, their characters
 // copied into `keep`, and *count how many.
 bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count,
-                             bool run_time = false);  // (`run_time`: Eval::run_time)
+                             bool run_time = false, bool* left = nullptr);  // (`run_time`: Eval::run_time; *left: a part of it has no value)
 // The same for the object of class type `type` that expression or initializer `node` makes, read
 // in `env`: "GetCapabilities<T>()", "MakeTuple(Funcs...)" given to a member of an aggregate.
 bool constant_node_image(Sema* s, u32 node, Env env, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);

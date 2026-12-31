@@ -1,0 +1,29 @@
+// A member template defined outside its class, its return type "auto": what it returns is
+// what its body returns, though the body has lambdas, whose parameters are not the function's
+// (TFutureBase<R>::Next calling Then with a lambda, in Async/Future.h).
+template <class R> struct Fut {
+    R v;
+    template <class F> auto Then(F c);
+    template <class F> auto Next(F c);
+};
+template <class R> template <class F> auto Fut<R>::Then(F c) {
+    using RV = decltype(c(*this));
+    Fut<RV> f;
+    f.v = c(*this);
+    return f;
+}
+template <class R> template <class F> auto Fut<R>::Next(F c) {
+    return Then([c](Fut<R> self) { return c(self.v) * 3; });
+}
+struct S {
+    template <class F> auto Twice(F c);
+};
+template <class F> auto S::Twice(F c) { return [c](int s) { return c(s) + c(s); }(5); }
+
+int run() {
+    Fut<int> f;
+    f.v = 7;
+    Fut<long long> g = f.Next([](const int& v) { return v + 1LL; });
+    S s;
+    return static_cast<int>(g.v) + s.Twice([](int x) { return x * 10; });
+}

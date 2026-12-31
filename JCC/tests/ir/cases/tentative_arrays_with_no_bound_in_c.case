@@ -1,0 +1,16 @@
+// "int a[];" in C with no bound anywhere else in the file defines an array of one element, C11 6.9.2; one of elements of
+// no bytes is defined too.
+int one[];
+int rows[][3];
+int nothing[][1][0];
+int flat[2][0];
+int later[];
+int later[4];
+struct S { int x, y; } pairs[];
+int run(void) {
+    one[0] = 5;
+    rows[0][2] = 7;
+    later[3] = 2;
+    pairs[0].y = 4;
+    return one[0] * 1000 + rows[0][2] * 100 + later[3] * 10 + pairs[0].y + (&nothing[0][0][1] != 0) * 10000 + (int)sizeof(flat);
+}

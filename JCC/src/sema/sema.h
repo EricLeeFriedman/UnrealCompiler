@@ -1370,6 +1370,7 @@ struct Sema {
     u32 open_made_count;
     bool declared_names_built;         //   asked about (sema_name_is_declared)
     bool printing_function_class;  // the class a function is named a member of is being printed
+    bool printing_cxx;             // a type is being printed as C++ has it: no "enum" or "struct" that is not written, "E::a"
 };
 UC_ASSERT_PLAIN_DATA(Sema);
 

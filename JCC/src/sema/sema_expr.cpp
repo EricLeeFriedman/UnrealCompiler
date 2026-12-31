@@ -44649,6 +44649,27 @@ static void want_instantiated(Sema* s, Slice<u32> decls) {
     }
 }
 
+// "void C::Renamed() {}" of a class that declares no such member is told where it stands. What names it afterwards is not told
+// again: clang takes the definition for the member's declaration from there on.
+static void drop_uses_of_undeclared_members(Sema* s) {
+    for (u32 i = 0; i < s->diags.count; ++i) {
+        const SemaDiag& told = s->diags.data[i];
+        if (told.code != static_cast<u16>(DiagCode::DefinesNoMember) || tok_at(s, told.tok).kind != Tok::Identifier) continue;
+        const u32 name = tok_at(s, told.tok).ident;
+        u32 kept = 0;
+        for (u32 j = 0; j < s->diags.count; ++j) {
+            const SemaDiag& other = s->diags.data[j];
+            const DiagCode code = static_cast<DiagCode>(other.code);
+            const bool uses = (code == DiagCode::NoMember || code == DiagCode::NoMatchingFunction || code == DiagCode::UndeclaredIdentifier) &&
+                              ((tok_at(s, other.tok).kind == Tok::Identifier && tok_at(s, other.tok).ident == name) ||
+                               (other.tok > 0 && tok_at(s, other.tok - 1).kind == Tok::Identifier && tok_at(s, other.tok - 1).ident == name));
+            if (uses && other.severity == static_cast<u8>(DiagSeverity::Error)) --s->error_count;
+            else s->diags.data[kept++] = other;
+        }
+        s->diags.count = kept;
+    }
+}
+
 static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     const Parser* p = s->p;
     expression_tables_begin(s);
@@ -44925,6 +44946,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     check_names_declared(s);  // (last: what a check above says about a name says more)
     // (Only now is it known what was called.)
     for (u32 decl : checked.decls) check_member_specialized_after(s, decl);
+    drop_uses_of_undeclared_members(s);
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
 

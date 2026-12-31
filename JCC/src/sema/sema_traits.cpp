@@ -4257,7 +4257,8 @@ static Answer parts_taken(Sema* s, Trait trait, u32 def, u32 env, bool rvalue, b
         QualType part = 0;
         const bool is_base = i < base_count;
         if (is_base) {
-            if (bases[i].is_virtual) return Answer::Unknown;
+            // (Each base is assigned by the class that names it, a virtual one too.)
+            if (bases[i].is_virtual && trait != Trait::IsAssignable) return Answer::Unknown;
             part = type_of_base(s, bases[i]);
             ++i;
             // (Made as a part of the class where no object of it may be, which is what is asked below.)
@@ -4269,7 +4270,7 @@ static Answer parts_taken(Sema* s, Trait trait, u32 def, u32 env, bool rvalue, b
             const u32 at = field;
             field = p->decls.data[field].next;
             const bool anonymous = p->decls.data[at].kind == DeclKind::Class && (p->decls.data[at].reserved & kClassAnonymousMember);
-            if (anonymous && trait != Trait::IsTriviallyConstructible) return Answer::Unknown;
+            if (anonymous && trait != Trait::IsTriviallyConstructible && trait != Trait::IsAssignable) return Answer::Unknown;
             if (!anonymous && p->decls.data[at].kind != DeclKind::Field) continue;
             part = anonymous ? type_record(s, tag_key(s, at), env) : decl_type(s, at, env);
             if (part == 0 || is_unresolved(s, part)) return Answer::Unknown;
@@ -8174,7 +8175,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 (r.implicit == kImplicitCopy || r.implicit == kImplicitMove) &&
                 (canonical(s, r.value.type) & ~kQualMask) == (canonical(s, operands[0].type) & ~kQualMask) &&
                 class_pattern(s, cls.a, cls.d, &def, &env, why) && !(s->p->decls.data[def].flags & kDeclUnion)) {
-                result = parts_taken(s, trait, def, env, r.implicit == kImplicitMove);
+                const bool moved = r.implicit == kImplicitMove;
+                result = parts_taken(s, trait, def, env, moved, !moved && copy_assigned_from_non_const(s, Entity{cls.a, cls.d}, 0));
             }
         }
     }

@@ -61,7 +61,7 @@ jobs:
         shell: pwsh
         run: python tools/conformance/library_tests.py --only ${{ matrix.library }} --jcc build\bin\jcc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe"
       - name: probe (temporary)
-        if: matrix.library == 'fmt'
+        if: always() && matrix.library == 'fmt'
         shell: pwsh
         run: |
           @'

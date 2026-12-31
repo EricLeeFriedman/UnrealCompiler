@@ -27,7 +27,8 @@ def programs(library, root):
     join = lambda *parts: os.path.join(root, *parts)
     if library == "doctest":
         folder = join("examples", "all_features")
-        sources = [os.path.join(folder, f) for f in sorted(os.listdir(folder)) if f.endswith(".cpp")]
+        # (assert_returns_disabled_evaluate.cpp is a program of its own: it implements doctest too.)
+        sources = [os.path.join(folder, f) for f in sorted(os.listdir(folder)) if f.endswith(".cpp") and f != "assert_returns_disabled_evaluate.cpp"]
         flags = ["/std:c++20", "/DDOCTEST_CONFIG_COLORS_NONE", "/DDOCTEST_CONFIG_NO_POSIX_SIGNALS", "/DDOCTEST_CONFIG_NO_WINDOWS_SEH"]
         # (What threads print has no order.)
         return [("all_features", sources, [root, join("doctest", "parts")], flags, ["--no-version", "--no-skipped-summary", "-sfe=*concurrency.cpp"])]

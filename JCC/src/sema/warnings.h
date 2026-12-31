@@ -223,6 +223,8 @@ enum : u64 {
     kThirdShadowField = u64{1} << 10,          // a member named as an inherited one
     kThirdArrayCompare = u64{1} << 11,         // "a == b" of two arrays
     kThirdArrayParameter = u64{1} << 12,       // "f(int a[2])" declared as "f(int a[])"
+    kThirdInvalidSpecialization = u64{1} << 13,  // named only so that "#pragma clang diagnostic ignored" can turn the error off
+    kThirdInvalidSpecializationOff = u64{1} << 14,  // -Wno-invalid-specialization: that is no error in the whole file
     kThirdClangDefault = kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdArrayCompare,
     kThirdConversions = kThirdFloatToInt | kThirdFloatPrecision | kThirdIntPrecision | kThirdShorten | kThirdIntToFloat,  // what the walk of a body is asked for
     kThirdWalked = kThirdConversions | (u64{1} << 8) | (u64{1} << 11),  // what a walk of the statements finds (bits 8 and 11: kThirdStringPlusChar, kThirdArrayCompare)
@@ -240,14 +242,17 @@ inline u64 sema_apply_third_warning_flag(u64 third, Str flag) {
         {"incompatible-library-redeclaration", kThirdLibraryRedeclaration},
         {"string-plus-char", kThirdStringPlusChar}, {"array-compare", kThirdArrayCompare}, {"array-parameter", kThirdArrayParameter},
         {"missing-prototypes", kThirdMissingPrototypes}, {"shadow-field", kThirdShadowField}, {"shadow-all", kThirdShadowField},
-        {"vla-cxx-extension", kThirdVlaExtension}, {"vla-extension", kThirdVlaExtension}, {"vla", kThirdVlaExtension},
+        {"invalid-specialization", kThirdInvalidSpecialization}, {"vla-cxx-extension", kThirdVlaExtension}, {"vla-extension", kThirdVlaExtension}, {"vla", kThirdVlaExtension},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return third;
     Str name = {flag.data + 2, flag.len - 2};
     const bool off = name.len > 3 && name.data[0] == 'n' && name.data[1] == 'o' && name.data[2] == '-';
     if (off) name = Str{name.data + 3, name.len - 3};
     for (const Named& n : kNamed) {
-        if (str_eq(name, str_from_cstr(n.name))) return off ? (third & ~n.bits) : (third | n.bits);
+        if (!str_eq(name, str_from_cstr(n.name))) continue;
+        third = off ? (third & ~n.bits) : (third | n.bits);
+        if (n.bits == kThirdInvalidSpecialization) third = off ? (third | kThirdInvalidSpecializationOff) : (third & ~kThirdInvalidSpecializationOff);
+        return third;
     }
     return third;
 }

@@ -40223,6 +40223,31 @@ static bool says_nodiscard(Sema* s, u32 decl, bool warn_too = true) {
     return false;
 }
 
+// "[[clang::no_specializations]]" (libc++'s _LIBCPP_NO_SPECIALIZATIONS) on the class or variable a template declares: a program may
+// not specialize it. A class's stands between its key and its name.
+bool expr_says_unspecializable(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& r = p->decls.data[decl];
+    u32 first = 0;
+    u32 end = r.tok;
+    if (r.kind == DeclKind::Class) {
+        first = end > 32 ? end - 32 : 0;
+        for (u32 t = end; t > first; --t) {
+            const Kw key = kw_at(s, t - 1);
+            if (key == Kw::struct_ || key == Kw::class_ || key == Kw::union_) {
+                first = t;
+                break;
+            }
+        }
+    } else {
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x == nullptr) return false;
+        first = x->spec_first;
+        end = x->decl_end;
+    }
+    return attribute_names(s, first, end, str_lit("no_specializations"), str_lit("__no_specializations__"), r.tok);
+}
+
 bool expr_says_overloadable(Sema* s, u32 decl) {
     const Parser* p = s->p;
     for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {

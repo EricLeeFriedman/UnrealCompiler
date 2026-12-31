@@ -62,6 +62,7 @@ undefined_behavior_sanitizer underlying_type
 # Answers for what we implement or may safely pass over, where the clang asked says 0 or is not asked (a compile of the engine asks
 # none of these): clang 20.1.8's answers for the same target.
 IMPLEMENTED = {
+    "__has_cpp_attribute": {n: 1 for n in "_Clang::__no_specializations__ clang::no_specializations".split()},
     "__has_attribute": {n: 1 for n in "__const counted_by dllexport error warning tls_model nonblocking no_sanitize_address no_sanitize_memory "
                         "no_sanitize_thread lockable scoped_lockable exclusive_lock_function exclusive_trylock_function shared_lock_function "
                         "shared_trylock_function unlock_function".split()},

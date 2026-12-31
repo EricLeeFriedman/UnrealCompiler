@@ -584,6 +584,7 @@ enum class DiagCode : u16 {
     MemberBoundToTemporary,
     NewReference,
     SpecializedElsewhere,
+    CannotBeSpecialized,
     MemberTemplateHeaders,
     NoTemplateToSpecialize,
     SpecializedAfterUse,

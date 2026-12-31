@@ -12640,6 +12640,23 @@ void check_specialized_where_declared(Sema* s, u32 decl) {
     }
 }
 
+// A specialization, explicit or partial, of a template that says it may have none of a program's: "[[clang::no_specializations]]".
+static void check_may_be_specialized(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!(d.flags & kDeclSpecialization) || (d.reserved & kClassInstantiation) || d.name == 0 || d.tok >= p->toks.count || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    if ((s->options.warnings.words[2] & kThirdInvalidSpecializationOff) || (parse_warnings_off_at(p, d.tok).words[2] & kThirdInvalidSpecialization)) return;
+    if (d.kind != DeclKind::Class && d.kind != DeclKind::ClassTemplate && d.kind != DeclKind::Var && d.kind != DeclKind::VarTemplate) return;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& t = p->decls.data[x];
+        if (x != decl && (t.kind == DeclKind::ClassTemplate || t.kind == DeclKind::VarTemplate) && t.target != 0 && !(p->decls.data[t.target].flags & kDeclSpecialization) &&
+            expr_says_unspecializable(s, t.target)) {
+            return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CannotBeSpecialized);
+        }
+    }
+}
+
 // The template headers written before the declaration whose name is at `name`: how many, the parameters of the first, and
 // whether an empty "template<>" comes after one with parameters.
 struct Headers {
@@ -13194,6 +13211,7 @@ void check_template_declaration(Sema* s, u32 decl) {
     check_default_added_to_member(s, decl);
     check_guide(s, decl);
     check_specialized_where_declared(s, decl);
+    check_may_be_specialized(s, decl);
     check_member_headers(s, decl);
     check_defined_member_class(s, decl);
     check_instantiated_undefined(s, decl);

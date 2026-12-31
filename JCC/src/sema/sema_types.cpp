@@ -1636,6 +1636,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::SpecializedAfterUse: return "a template is specialized after it is used";
         case DiagCode::InstantiatedUndefined: return "a function template that is never defined is explicitly instantiated";
         case DiagCode::MemberTemplateHeaders: return "the template parameter lists do not match those of the member being defined";
+        case DiagCode::CannotBeSpecialized: return "the template cannot be specialized: its declaration says that a program may not";
         case DiagCode::SpecializedElsewhere: return "a template is specialized or instantiated in a namespace that is not its own";
         case DiagCode::NewReference: return "a reference cannot be made by 'new'";
         case DiagCode::NoFinalOverrider: return "two bases override a virtual function of a virtual base, and this class does not";

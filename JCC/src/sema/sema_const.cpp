@@ -2880,7 +2880,7 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                 return ok || fail(e, why == Why::None ? Why::Constant : why);
             }
             default:
-                return object_of_nothing(e, decl, inst, out) || fail(e, Why::Constant);
+                return (d.kind == DeclKind::Param && object_of_nothing(e, decl, inst, out)) || fail(e, Why::Constant);
         }
     }
     (void)depth;

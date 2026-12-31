@@ -42252,6 +42252,40 @@ static void drop_errors_of_unowned(Sema* s) {
     s->diags.count = kept;
 }
 
+// A parse error in a definition whose class nothing declares ("new C(this)" of such a C) is for that too: taken out, so that
+// the names of the file are still checked, which says that C is not declared.
+static void forget_parse_errors_of_unowned(Sema* s) {
+    Parser* p = s->p;
+    if (p->diags.count == 0 || p->lang_c || p->module_unit != 0 || p->module_imported) return;
+    const u32 idents = p->pp->session->idents.entries.count;
+    u8* declared = static_cast<u8*>(arena_push_zero(&s->arena, idents, 1));
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        if (p->decls.data[decl].name < idents) declared[p->decls.data[decl].name] = 1;
+    }
+    for (u32 decl = 1; decl < p->decls.count && p->diags.count != 0; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if ((d.kind != DeclKind::Function && d.kind != DeclKind::Var) || d.tok < 3) continue;
+        const u32 name = tok_is(s, d.tok - 1, Tok::Tilde) ? d.tok - 1 : d.tok;
+        if (!tok_is(s, name - 1, Tok::ColonColon)) continue;
+        // (The first of its qualifier's names that nothing declares.)
+        u32 first = 0;
+        for (u32 q = name - 2; q >= 1 && tok_at(s, q).kind == Tok::Identifier && tok_at(s, q).reserved == 0 && tok_is(s, q + 1, Tok::ColonColon); q -= 2) {
+            const u32 ident = tok_at(s, q).ident;
+            if (ident < idents && !declared[ident] && p->tok_ref.data[q] == 0) first = q;
+            if (q < 3 || !tok_is(s, q - 1, Tok::ColonColon)) break;
+        }
+        if (first == 0) continue;
+        u32 body = 0;
+        const u32 end = definition_end(s, d.tok, &body);
+        if (body == 0) continue;
+        u32 kept = 0;
+        for (u32 i = 0; i < p->diags.count; ++i) {
+            if (p->diags.data[i].tok <= first || p->diags.data[i].tok > end) p->diags.data[kept++] = p->diags.data[i];
+        }
+        p->diags.count = kept;
+    }
+}
+
 // -Wunused-function: a "static" function, or one in an unnamed namespace, of the file compiled, whose name stands nowhere else
 // in the whole translation unit. (A use through a template that is never instantiated, a second declaration and an overload
 // of the name all count, so some that clang tells are not.)
@@ -46436,6 +46470,7 @@ static void drop_uses_of_undeclared_members(Sema* s) {
 static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     const Parser* p = s->p;
     expression_tables_begin(s);
+    forget_parse_errors_of_unowned(s);
     // A string literal that initializes an array of characters is not the array the literal
     // would otherwise be: it is a value of the type of the array it fills.
     for (u32 decl = checks_begin(s); decl < p->decls.count; ++decl) {

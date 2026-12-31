@@ -685,13 +685,32 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             }
         }
 
+        // "Ts...[N]" (C++26): a type of a pack, which is the whole name's component. The index is kept at its "[".
+        bool indexed = false;
+        if (decl != 0 && at(p, Tok::Ellipsis) && peek(p).kind == Tok::LSquare && p->decls.data[decl].kind == DeclKind::TemplateTypeParam && (p->decls.data[decl].flags & kDeclPack)) {
+            bump(p);
+            const u32 open = p->pos;
+            bump(p);
+            const u32 node = p->node;
+            const u32 saved = nest_begin(p);
+            p->node = 0;
+            const bool ok = parse_assignment_expression(p);
+            if (ok && p->node != 0) p->bounds.put(open, p->node);
+            nest_end(p, saved);
+            p->node = node;
+            if (!ok || !expect(p, Tok::RSquare, "expected ']' after the pack's index")) return false;
+            indexed = true;
+        }
+
         bool more = at(p, Tok::ColonColon);
         if (more && (mode & kNameDeclarator) && peek(p).kind == Tok::Star) more = false;
         if (more) {
             // What the component names decides where the next one is looked up.
             bool dep = false;
             u32 next_ctx = 0;
-            if (decl != 0 && (kind == NameKind::Namespace || kind == NameKind::Type || kind == NameKind::ClassTemplate)) {
+            if (indexed) {
+                dep = true;
+            } else if (decl != 0 && (kind == NameKind::Namespace || kind == NameKind::Type || kind == NameKind::ClassTemplate)) {
                 next_ctx = qualifier_scope(p, decl, &dep);
                 if (next_ctx == 0 && has_args && name == p->keywords->words[kWord_make_integer_seq]) next_ctx = integer_seq_scope(p, out->name_tok);
                 // ("int R<int>::N::f() { ... }" where only R<int>, or R<T*>, defines the N it has: such a one's. Which, the declaration says.)

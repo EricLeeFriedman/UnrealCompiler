@@ -1315,6 +1315,28 @@ static bool names_own_constructor(Sema* s, u32 member, u32 cls, u32 of) {
     return (in == DeclKind::Function || in == DeclKind::FunctionTemplate) && d.kind == DeclKind::Class && (d.flags & kDeclHidden) && d.target != 0 && tag_key(s, d.target) == tag_key(s, cls);
 }
 
+// "Ts...[N]" (C++26), `dots` at the "..." after the name of a pack: the pack's N-th type in `cur`, in place of the pack.
+// The token after the "]", or `dots` where the name before them is no pack.
+static u32 read_pack_index(Reader* r, u32 dots, Named* cur) {
+    Sema* s = r->s;
+    const Parser* p = s->p;
+    const u32 param = p->tok_ref.data[dots - 1];
+    if (param == 0 || p->decls.data[param].kind != DeclKind::TemplateTypeParam || !(p->decls.data[param].flags & kDeclPack)) return dots;
+    const u32 close = skip_group(s, dots + 1, r->end);
+    const u32* node = p->bounds.find(dots + 1);
+    TArg pack = {};
+    Value index = {};
+    Why why = Why::None;
+    if (node == nullptr || !eval_number_node(s, *node, r->env, &index, &why) || !find_binding(s, r->env.inst, param, &pack) || pack.kind != ArgKind::Pack) {
+        *cur = named_none(s, why == Why::None ? Why::Dependent : why, dots);
+        return close;
+    }
+    // (An index past the end, or a negative one: a substitution that fails.)
+    const TArg* one = index.bits < pack_count(pack) ? &s->targs.data[pack_first(pack) + static_cast<u32>(index.bits)] : nullptr;
+    *cur = one != nullptr && one->kind == ArgKind::Type ? named_type(s, one->type, dots - 1) : named_none(s, Why::Substitution, dots);
+    return close;
+}
+
 Named read_name(Reader* r, bool* single_param) {
     Sema* s = r->s;
     u32 first = r->pos;
@@ -1574,6 +1596,10 @@ Named read_name(Reader* r, bool* single_param) {
             }
         }
         have = true;
+        if (t + 1 < r->end && t > first && tok_is(s, t, Tok::Ellipsis) && tok_is(s, t + 1, Tok::LSquare)) {
+            t = read_pack_index(r, t, &cur);
+            *single_param = false;
+        }
         if (t + 1 < r->end && tok_is(s, t, Tok::ColonColon) && (is_name_at(s, t + 1) || kw_at(s, t + 1) == Kw::template_)) {
             // If what is before "::" is not known, the rest of the name is only stepped over.
             ++t;
@@ -2569,30 +2595,8 @@ static bool no_element(const Sema* s, QualType type, bool element) {
     return t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef || (t.kind == TypeKind::Builtin && t.builtin == Builtin::Void) || (element && t.kind == TypeKind::Function);
 }
 
-// "Ts...[N]" (C++26), `r` at the "..." after the name of a pack: the pack's N-th type in place of `base`.
-static void read_pack_index(Reader* r, QualType* base) {
-    Sema* s = r->s;
-    const Parser* p = s->p;
-    const u32 dots = r->pos;
-    const u32 param = dots != 0 ? p->tok_ref.data[dots - 1] : 0;
-    if (param == 0 || p->decls.data[param].kind != DeclKind::TemplateTypeParam || !(p->decls.data[param].flags & kDeclPack)) return;
-    r->pos = skip_group(s, dots + 1, r->end);
-    const u32* node = p->bounds.find(dots + 1);
-    TArg pack = {};
-    Value index = {};
-    Why why = Why::None;
-    if (node == nullptr || !eval_number_node(s, *node, r->env, &index, &why) || !find_binding(s, r->env.inst, param, &pack) || pack.kind != ArgKind::Pack) {
-        *base = type_unresolved(s, why == Why::None ? Why::Dependent : why, dots);
-        return;
-    }
-    // (An index past the end, or a negative one: a substitution that fails.)
-    const TArg* one = index.bits < pack_count(pack) ? &s->targs.data[pack_first(pack) + static_cast<u32>(index.bits)] : nullptr;
-    *base = one != nullptr && one->kind == ArgKind::Type ? add_quals(s, one->type, qt_quals(*base)) : type_unresolved(s, Why::Substitution, dots);
-}
-
 QualType read_declarator(Reader* r, QualType base, bool* has_name) {
     Sema* s = r->s;
-    if (r->pos + 1 < r->end && tok_is(s, r->pos, Tok::Ellipsis) && tok_is(s, r->pos + 1, Tok::LSquare)) read_pack_index(r, &base);
     // Pointer operators, applied in order.
     while (r->pos < r->end) {
         u32 t = r->pos;

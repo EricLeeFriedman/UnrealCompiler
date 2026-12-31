@@ -1,0 +1,15 @@
+// "decltype(auto) x = e;" is a reference where "e" is an lvalue or an xvalue, in a constant and in a range-based for too.
+struct It { int v; constexpr It& operator--() { --v; return *this; } };
+constexpr int& same(int& r) { return r; }
+constexpr int calls() { int x = 5; decltype(auto) u = same(x); --u; return x; }
+constexpr int cast() { int x = 5; decltype(auto) u = static_cast<int&&>(x); --u; return x; }
+constexpr int object() { It i{5}; decltype(auto) u = (i); --u; return i.v; }
+constexpr int bare() { int x = 5; decltype(auto) u = x; --u; return x; }
+constexpr int elements() { int x[2] = {5, 6}; for (decltype(auto) v : x) v += 1; return x[0] * 100 + x[1]; }
+static_assert(calls() == 4 && cast() == 4 && object() == 4 && bare() == 5 && elements() == 607);
+int run() {
+    constexpr int a = calls(), b = cast(), c = object(), d = bare(), e = elements();
+    int x[2] = {1, 2};
+    for (decltype(auto) v : x) v *= 3;
+    return (a == 4) + (b == 4) * 2 + (c == 4) * 4 + (d == 5) * 8 + (e == 607) * 16 + x[0] * 100 + x[1] * 1000;
+}

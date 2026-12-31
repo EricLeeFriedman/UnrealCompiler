@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?log@@3HA" = dso_local global i32 0, align 4
 
-define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
 L0:
   %v39 = alloca i32, align 4
   store i32 %a0, ptr %v39, align 4
@@ -11,7 +11,7 @@ L0:
   ret i32 %t0
 }
 
-define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
 L0:
   %v38 = alloca ptr, align 8
   %v40 = alloca i32, align 4
@@ -124,7 +124,7 @@ L0:
   store i32 %a0, ptr %v34, align 4
   %t0 = load ptr, ptr %v30, align 8
   %t1 = load i32, ptr %v34, align 4
-  %t2 = call i32 @"lambda.0"(ptr %t0, i32 %t1)
+  %t2 = call i32 @"lambda.1"(ptr %t0, i32 %t1)
   ret i32 %t2
 }
 
@@ -178,7 +178,7 @@ L0:
   store i32 %a0, ptr %v34, align 4
   %t0 = load ptr, ptr %v30, align 8
   %t1 = load i32, ptr %v34, align 4
-  %t2 = call i32 @"lambda.1"(ptr %t0, i32 %t1)
+  %t2 = call i32 @"lambda.0"(ptr %t0, i32 %t1)
   ret i32 %t2
 }
 

@@ -1,0 +1,42 @@
+// What a braced list leaves out is made as if from "{}": the default arguments of its constructor are made first to last. Where a
+// constructor makes a base, a member or an element of an array, the temporaries of its default arguments end before the next is made.
+static int log;
+struct Temp { int v; Temp(int x) : v(x) { log = log * 7 + v; } ~Temp() { log = log * 5 + v; } int get() const { return v; } };
+struct Made { int n; Made(int a = Temp(1).get(), int b = Temp(2).get()) : n(a * 3 + b) {} };
+struct Base { Made a, b; };
+struct Whole : Base { Made c[2]; int z; };
+struct Given { int k; Made m; };
+
+static int take() { int was = log; log = 0; return was; }
+
+int lists() {
+    Whole x{};
+    int sum = take();
+    Given g{1};
+    sum = sum * 3 + take();
+    Made some[3] = {{4}};
+    return sum * 3 + take() + x.c[1].n + g.m.n + some[2].n;
+}
+int constructors() {
+    Whole y;
+    int sum = take();
+    Whole z = Whole();
+    sum = sum * 3 + take();
+    static Made kept[2];
+    return sum * 3 + take() + y.b.n + z.c[0].n + kept[1].n;
+}
+
+template<int N> struct Num { static constexpr int v = N; };
+constexpr int same(int x) { return x; }
+int sizes(int a = Num<sizeof(same(1)) + 6>::v, int b = [](auto v) { auto w = v; return Num<sizeof(w) + 5>::v; }('a')) { return a * 10 + b; }
+struct Sizes { int k = []<class T = short>(int v) { T t = Num<sizeof(v) + 5>::v; return t; }(3); };
+
+struct Which { int v; constexpr int get() const& { return v; } constexpr int get() && { return v + 100; } };
+constexpr int constant(int a = Which{1}.get(), int b = [](Which w) { return w.get(); }(Which{2})) { return a * 10 + b; }
+static_assert(constant() == 1012);
+
+int run() {
+    int sum = lists();
+    sum = sum * 3 + constructors();
+    return sum * 3 + sizes() + Sizes{}.k + constant();
+}

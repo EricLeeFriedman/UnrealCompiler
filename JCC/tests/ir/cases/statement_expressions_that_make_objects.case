@@ -1,0 +1,73 @@
+// What a statement expression ends with is the object itself, wherever it is written: in a structured binding, a
+// condition's branch, a call's argument.
+namespace n0 {
+template<int N> struct Num {};
+template<class A, class B> struct Pair { A a; B b; };
+template<class A, class B> Pair(A, B) -> Pair<A, B>;
+struct L { int v; L(int x) : v(x) {} ~L() {} };
+int run() { int q = 5, p = 3; return [&] { auto [x1, x2] = Pair{q, ({ int x4 = q + p; [&] { L x(q); return x4; }(); })}; return x2; }(); }
+}
+namespace n1 {
+template<class A, class B> struct Pair { A a; B b; };
+template<class A, class B> Pair(A, B) -> Pair<A, B>;
+struct L { int v; L(int x) : v(x) {} ~L() {} };
+int run() { int q = 5; auto [x1, x2] = Pair{q, ({ int x4 = q; x4 + 1; })}; return x2; }
+}
+namespace n2 {
+template<class A, class B> struct Pair { A a; B b; };
+template<class A, class B> Pair(A, B) -> Pair<A, B>;
+int run() { int q = 5; Pair x = Pair{q, ({ int x4 = q; x4 + 1; })}; auto [a, b] = Pair<int, int>{q, ({ int x4 = q; x4 + 1; })}; return x.b + b; }
+}
+namespace n3 {
+template<class A> struct Box { A x; constexpr Box(A y) : x(y) {} };
+int run() { int q = 5; Box x(({ int x4 = q; x4 + 1; })); auto y = Box{({ int x4 = q; x4 + 1; })}; return x.x + y.x; }
+}
+namespace n4 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct L { int v; L(int a) : v(a) { printf("c%d ", v); } L(const L& o) : v(o.v + 1) { printf("k%d ", v); } ~L() { printf("d%d ", v); } int get() const { return v; } };
+int f(int p) { return p > 4 ? ({ L x(4); L(7); }).get() : 3; }
+int run() { return f(5) + f(2); }
+}
+namespace n5 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct L { int v; L(int a) : v(a) { printf("c%d ", v); } L(const L& o) : v(o.v + 1) { printf("k%d ", v); } ~L() { printf("d%d ", v); } int get() const { return v; } };
+int f(int p) { return p > 4 && ({ L x(4); L(7); }).get() ? 1 : 3; }
+int run() { return f(5) + f(2); }
+}
+namespace n6 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct L { int v; L(int a) : v(a) { printf("c%d ", v); } L(const L& o) : v(o.v + 1) { printf("k%d ", v); } ~L() { printf("d%d ", v); } int get() const { return v; } };
+int g(const L& l) { return l.v; }
+int f(int p) { return p > 4 ? g(({ L x(4); L(7); })) : 3; }
+int run() { return f(5) + f(2); }
+}
+namespace n7 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct L { int v; L(int a) : v(a) { printf("c%d ", v); } L(const L& o) : v(o.v + 1) { printf("k%d ", v); } ~L() { printf("d%d ", v); } int get() const { return v; } };
+int f(int p) { return p > 4 ? ({ L x(4); p > 6 ? L(7) : L(8); }).get() : 3; }
+int run() { return f(5) + f(2) + f(9); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n4::said;
+    h = h * 31 + n5::run();
+    h = h * 31 + n5::said;
+    h = h * 31 + n6::run();
+    h = h * 31 + n6::said;
+    h = h * 31 + n7::run();
+    h = h * 31 + n7::said;
+    return static_cast<int>(h);
+}

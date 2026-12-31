@@ -30,6 +30,8 @@ struct Mangler {
     u32 type_count;
     u32 inst;            // the instance the declaration being named is a member of, or 0
     bool auto_value;     // the template argument being written is for a parameter declared "auto"
+    bool auto_inside;    // ... or "auto*", "auto&" or "auto C::*"
+    bool of_function;    // that argument is one of a function template
     Str literal_suffix;  // the suffix of the literal operator template being named
     // A thunk's name (sema_mangle_thunk): what is written in place of the function's access
     // letter, and the function whose type is written after it.
@@ -517,6 +519,22 @@ bool mangle_function_part(Mangler* m, u32 fn, u32 inst);
 bool put_array_of_arrays(Mangler* m, QualType type);
 bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened, u32* found, u32 depth);
 
+// The initializer of the first init-capture after token *tok, a lambda's "[" or an earlier one's name, "[x = f()]", or 0; *tok is moved to its name.
+static u32 next_init_capture(const Parser* p, u32* tok) {
+    u32 depth = 0;
+    for (u32 at = *tok + 1; at < p->toks.count; ++at) {
+        const Tok kind = p->toks.data[at].kind;
+        if (kind == Tok::RSquare && depth == 0) break;
+        if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++depth;
+        if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) --depth;
+        const u32 decl = depth == 0 && kind == Tok::Identifier ? p->tok_ref.data[at] : 0;
+        if (decl == 0 || p->decls.data[decl].kind != DeclKind::Var || p->decls.data[decl].tok != at || p->decls.data[decl].init == 0) continue;
+        *tok = at;
+        return p->decls.data[decl].init;
+    }
+    return 0;
+}
+
 // How many lambdas are written in the tree at `node` before the one at `lambda`, itself
 // counted: *count is that when it is found. With `own`, not those inside another lambda,
 // which are numbered in its body (nor the one at `lambda` if it is inside one). Each one counted is
@@ -525,6 +543,11 @@ bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth
     if (depth > 256) return false;
     for (u32 at = node; at != 0; at = p->nodes.data[at].next) {
         if (p->nodes.data[at].kind == NodeKind::Lambda) {
+            // (Those that what it captures is made of come before it, "[x = [] {...}()] {...}".)
+            u32 tok = p->nodes.data[at].tok;
+            for (u32 init = next_init_capture(p, &tok); init != 0; init = next_init_capture(p, &tok)) {
+                if (lambda_ordinal(p, init, lambda, count, depth + 1, own, all)) return true;
+            }
             ++*count;
             if (all != nullptr) all->push(at);
         }
@@ -608,7 +631,11 @@ static bool lambda_scope_walk(const Parser* p, u32 node, u32 lambda, u32* counte
         }
         switch (n.kind) {
             case NodeKind::Lambda: {
-                // (Its parameters' defaults are written where it is; its body is numbered on its own.)
+                // (Its parameters' defaults, and what its captures are made of, are written where it is; its body is numbered on its own.)
+                u32 tok = n.tok;
+                for (u32 init = next_init_capture(p, &tok); init != 0; init = next_init_capture(p, &tok)) {
+                    if (lambda_scope_walk(p, init, lambda, counter, scope, found, depth + 1)) return true;
+                }
                 u32 param = n.ref;
                 for (u32 i = 0; i < n.op && param != 0; ++i, param = p->decls.data[param].next) {
                     if (p->decls.data[param].kind == DeclKind::Param && p->decls.data[param].init != 0 &&
@@ -712,6 +739,9 @@ static u64 closure_mark(Mangler* m, u32 at) {
     const u64 begin = m->out->pos;
     const u64 word = (u64{bind.pack_at} << 32) | (bind.count << 16) | bind.pack_count;
     put(m, Str{reinterpret_cast<const char*>(&word), sizeof(word)});
+    for (u32 at_element = bind.element; at_element != 0; at_element = s->closure_elements.data[at_element - 1].outer) {
+        put(m, Str{reinterpret_cast<const char*>(&s->closure_elements.data[at_element - 1].pack_at), sizeof(u32)});
+    }
     // (Each with names and types numbered of its own.)
     const auto write = [&](const TArg& arg) {
         Mangler own = {};
@@ -796,7 +826,11 @@ bool lambda_around(const Parser* p, u32 node, u32 lambda, u32 outer, u32* around
         }
         const Node& n = p->nodes.data[at];
         if (n.kind == NodeKind::Lambda) {
-            // (A lambda in its parameters' default arguments is around it, not in it.)
+            // (A lambda in its parameters' default arguments or in what a capture is made of is around it, not in it.)
+            u32 tok = n.tok;
+            for (u32 init = next_init_capture(p, &tok); init != 0; init = next_init_capture(p, &tok)) {
+                if (lambda_around(p, init, lambda, outer, around, depth + 1)) return true;
+            }
             u32 param = n.ref;
             for (u32 i = 0; i < n.op && param != 0; ++i, param = p->decls.data[param].next) {
                 if (p->decls.data[param].kind == DeclKind::Param && p->decls.data[param].init != 0 &&
@@ -1245,12 +1279,15 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 } else {
                     put(m, '$');
                 }
-                // (In the unspecified inheritance model "G", and the pointer's other fields, both zero.)
+                // (In the virtual inheritance model "F", in the unspecified one "G", and the pointer's other fields, each zero.)
                 u32 model = 0;
-                const bool unspecified = vt.kind == TypeKind::MemberPointer && inheritance_model(s, vt.b, &model) && model == 3;
-                put(m, unspecified ? 'G' : '0');
-                put_number(m, static_cast<i64>(arg.value));
-                if (unspecified) put(m, str_lit("A@A@"));
+                if (vt.kind != TypeKind::MemberPointer || !inheritance_model(s, vt.b, &model) || model < 2) model = 0;
+                put(m, model == 0 ? '0' : model == 2 ? 'F' : 'G');
+                // (Kept from the base its vbptr was made for.)
+                u32 maker_at = 0;
+                if (model == 2 && !vbptr_maker_place(s, vt.b, &maker_at)) return false;
+                put_number(m, static_cast<i64>(arg.value) - maker_at);
+                if (model != 0) put(m, model == 2 ? str_lit("A@") : str_lit("A@A@"));
                 return true;
             }
             if (arg.reserved == kArgUuid) {
@@ -1296,7 +1333,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 const TArg* steps = s->targs.data + head + 3;
                 // (Past an object, "&om.x + 1": "5E" and the variable's name alone, as clang writes it.)
                 const bool past = count != 0 && steps[count - 1].reserved2 == 3;
-                if (m->auto_value) {
+                if (m->auto_inside) {
                     put(m, str_lit("$M"));
                     // (A parameter declared "auto&": the reference's type.)
                     const QualType written = vt.kind == TypeKind::Pointer ? canonical(s, arg.type) : type_reference(s, canonical(s, arg.type), false);
@@ -1342,7 +1379,18 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                     put(m, '$');
                 }
                 put(m, "1HIJ"[model]);
-                const Str fields = Str{"A@A@A@", u64{model} * 2};
+                Str fields = Str{"A@A@A@", u64{model} * 2};
+                u32 maker_at = 0;
+                if (model == 2 && !vbptr_maker_place(s, vt.b, &maker_at)) return false;
+                if (maker_at != 0) {
+                    // (What leads from the base its vbptr was made for to the object, in 32 bits.)
+                    char* digits = static_cast<char*>(arena_push(&s->scratch, 16, 1));
+                    u32 count = 0;
+                    const u32 back = 0u - maker_at;
+                    for (u32 shift = 32; shift != 0; shift -= 4) digits[count++] = static_cast<char>('A' + ((back >> (shift - 4)) & 15));
+                    std::memcpy(digits + count, "@A@", 3);
+                    fields = Str{digits, count + 3};
+                }
                 return put_function_address(m, vt, arg.value, fields);
             }
             if (m->auto_value && (vt.kind == TypeKind::Builtin || vt.kind == TypeKind::Enum || arg.type == 0) && arg.reserved != kArgFloating) {
@@ -1396,25 +1444,23 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
             }
             if (vt.kind == TypeKind::MemberPointer && arg.reserved == 0) {
                 // A null pointer to a member: a data member's is -1 ("$0?0") but for some classes, a member function's zero ("$0A@").
-                // (Of a class with the multiple or the virtual inheritance model "$HA@" and "$IA@A@".)
+                // (An argument of a class or a variable template has the fields the class's inheritance model gives such a pointer, "$HA@", "$IA@A@",
+                // "$JA@A@?0", "$FA@?0" or "$GA@A@?0", and no type before it where the parameter is declared "auto".)
                 u32 model = 0;
                 const bool function = type_of(s, canonical(s, vt.a)).kind == TypeKind::Function;
                 const bool told = inheritance_model(s, vt.b, &model);
-                if (told && model == 3) {
-                    // (Of the unspecified one: every field, the last of them -1.)
-                    put(m, m->auto_value ? str_lit("$M") : str_lit("$"));
-                    if (m->auto_value && !put_type(m, canonical(s, arg.type) & ~kQualMask, false)) return false;
-                    put(m, function ? str_lit("JA@A@?0") : str_lit("GA@A@?0"));
+                if (!m->of_function && told && (model >= 2 || (model == 1 && function))) {
+                    put(m, function ? (model == 1   ? str_lit("$HA@")
+                                       : model == 2 ? str_lit("$IA@A@")
+                                                    : str_lit("$JA@A@?0"))
+                                    : (model == 2 ? str_lit("$FA@?0") : str_lit("$GA@A@?0")));
                     return true;
                 }
-                if (function && !m->auto_value && told && (model == 1 || model == 2)) {
-                    put(m, model == 1 ? str_lit("$HA@") : str_lit("$IA@A@"));
-                    return true;
-                }
-                const bool zero = function || null_data_member_is_zero(s, arg.type);
-                // (For a parameter declared "auto", "$M" and its type first.)
-                put(m, m->auto_value ? str_lit("$M") : str_lit("$0"));
-                if (m->auto_value) {
+                const bool zero = function || (told && model >= 2) || null_data_member_is_zero(s, arg.type);
+                // (For a parameter of a function template declared "auto", "$M" and its type first.)
+                const bool typed = m->auto_value && m->of_function;
+                put(m, typed ? str_lit("$M") : str_lit("$0"));
+                if (typed) {
                     if (!put_type(m, canonical(s, arg.type) & ~kQualMask, false)) return false;
                     put(m, '0');
                 }
@@ -1512,12 +1558,20 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function) {
             if (param == 0 || kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam) break;
             param = s->p->decls.data[param].next;
         }
-        m->auto_value = false;
+        m->auto_value = m->auto_inside = false;
+        m->of_function = own;
         if (param != 0 && s->p->decls.data[param].kind == DeclKind::TemplateValueParam) {
             const DeclSyntax* sx = syntax_or_null(s, param);
             for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end && !m->auto_value; ++tok) m->auto_value = kw_at(s, tok) == Kw::auto_;
+            m->auto_inside = m->auto_value;
+            for (u32 tok = m->auto_value ? sx->decl_first : 0; m->auto_value && tok < sx->decl_end; ++tok) {
+                const Tok kind = tok_at(s, tok).kind;
+                if (kind == Tok::Star || kind == Tok::Amp || kind == Tok::AmpAmp) m->auto_value = false;
+            }
         }
         const TArg& arg = s->targs.data[first + i];
+        // (One pack after another, "template <class... A, class... B>": which argument is whose.)
+        if (arg.kind == ArgKind::Pack && i != 0 && s->targs.data[first + i - 1].kind == ArgKind::Pack) put(m, str_lit("$$Z"));
         if (arg.kind == ArgKind::Pack && static_cast<u32>(arg.value) == 0 && param != 0 && s->p->decls.data[param].kind == DeclKind::TemplateValueParam) {
             // An empty pack of values is "$S" ("$$V" is one of types or templates).
             put(m, str_lit("$S"));
@@ -1527,6 +1581,8 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function) {
         if (param != 0) param = s->p->decls.data[param].next;
     }
     m->auto_value = outer.auto_value;
+    m->auto_inside = outer.auto_inside;
+    m->of_function = outer.of_function;
     put(m, '@');
     std::memcpy(static_cast<void*>(m->names), outer.names, sizeof(outer.names));
     std::memcpy(static_cast<void*>(m->name_insts), outer.name_insts, sizeof(outer.name_insts));
@@ -1669,6 +1725,8 @@ static void put_written_result(Mangler* m, const WrittenResult& w) {
     put(m, w.placeholder == 1 ? 'P' : 'T');
 }
 
+static QualType written_sugar_off(Sema* s, QualType type);
+
 // A function type after "P6" or the function's kind: calling convention, return type, the
 // parameters and "Z". `special` for a constructor or destructor, which returns nothing: "@".
 // `fn` is the declaration, where there is one: a parameter that is a pointer keeps the
@@ -1753,6 +1811,10 @@ bool put_function(Mangler* m, const Type& ft, bool special, u32 fn, bool templat
             if (pc.kind == TypeKind::Array) {
                 param = canonical(s, type_pointer(s, pc.a));
                 own |= kQualConst;
+            }
+            if (canonical_type(s, raw).kind == TypeKind::Array) {
+                const Type array = type_of(s, written_sugar_off(s, raw));
+                if (array.kind == TypeKind::Array) raw = type_pointer(s, array.a);
             }
             if (pc.kind == TypeKind::Function) param = canonical(s, type_pointer(s, param));
             // An earlier parameter of the same type is named by its place. The same type as it
@@ -2090,10 +2152,17 @@ static Type written_function(Sema* s, QualType type, TypeKind kind, const Type& 
 // The element of the array `type`, whose canonical element is `element`, as written: a pointer to a function, whose
 // parameters keep their own qualifiers.
 static QualType written_element(Sema* s, QualType type, QualType element) {
-    if (canonical_type(s, element).kind != TypeKind::Pointer) return element;
+    const TypeKind kind = canonical_type(s, element).kind;
+    if (kind != TypeKind::Pointer && kind != TypeKind::MemberPointer) return element;
     QualType at = written_sugar_off(s, type);
     while (type_of(s, at).kind == TypeKind::Array) at = written_sugar_off(s, type_of(s, at).a);
     return canonical(s, at & ~kQualMask) == (element & ~kQualMask) ? (at & ~kQualMask) | qt_quals(element) : element;
+}
+
+// What `type`, a pointer, a reference or a pointer to a member (`kind`), leads to as written, where its canonical one is `pointee`.
+static QualType written_pointee(Sema* s, QualType type, TypeKind kind, QualType pointee) {
+    const Type outer = type_of(s, written_sugar_off(s, type));
+    return outer.kind == kind && canonical(s, outer.a) == pointee ? outer.a : pointee;
 }
 
 // What qualifies a member a pointer to a member points to: an array's are its element's.
@@ -2115,8 +2184,8 @@ bool put_array_element(Mangler* m, QualType element, u32 quals) {
 }
 
 // An array pointed to: "AY", how many bounds it has, each bound, the element, with "$$C" and its
-// qualifiers before one that has them. ("A" is not written for a member's: its own letter is.)
-bool put_array_pointed(Mangler* m, QualType array, bool of_member) {
+// qualifiers before one that has them. ("A" is not written for a member's: its own letter is.) `written`: the array as written.
+bool put_array_pointed(Mangler* m, QualType array, QualType written, bool of_member) {
     Sema* s = m->s;
     u64 bounds[8] = {};
     u32 count = 0;
@@ -2132,7 +2201,7 @@ bool put_array_pointed(Mangler* m, QualType array, bool of_member) {
     put(m, of_member ? str_lit("Y") : str_lit("AY"));
     put_number(m, count);
     for (u32 i = 0; i < count; ++i) put_number(m, static_cast<i64>(bounds[i]));
-    return put_array_element(m, element, qt_quals(element));
+    return put_array_element(m, written_element(s, written, element), qt_quals(element));
 }
 
 bool put_type(Mangler* m, QualType type, bool is_parameter) {
@@ -2204,13 +2273,11 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             }
             if (!(c.flags & kTypePointer32)) put(m, 'E');  // a 64-bit pointer
             if (qt_quals(q) & kQualRestrict) put(m, 'I');  // __restrict
-            if (pc.kind == TypeKind::Array) return put_array_pointed(m, pointee, false);
+            // (What it points to as written: see written_function.)
+            const QualType at = written_pointee(s, type, c.kind, pointee);
+            if (pc.kind == TypeKind::Array) return put_array_pointed(m, pointee, at, false);
             put(m, qualifier_code(qt_quals(pointee)));
             // A pointer pointed to says its own qualifiers again, in its letter.
-            // (What it points to as written, with the same qualifiers: see written_function.)
-            QualType at = pointee;
-            QualType outer = written_sugar_off(s, type);
-            if (type_of(s, outer).kind == c.kind && canonical(s, type_of(s, outer).a) == pointee) at = type_of(s, outer).a;
             return put_type(m, pc.kind == TypeKind::Pointer || pc.kind == TypeKind::MemberPointer ? at : at & ~kQualMask, false);
         }
         case TypeKind::MemberPointer: {
@@ -2240,9 +2307,11 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
             char* text = reinterpret_cast<char*>(m->out->base) + at;
             std::memmove(text, text + 1, end - at - 1);
             arena_reset_to(m->out, end - 1);
-            if (mc.kind == TypeKind::Array) return put_array_pointed(m, member, true);
+            const QualType leads_to = function ? member : written_pointee(s, type, c.kind, member);
+            if (mc.kind == TypeKind::Array) return put_array_pointed(m, member, leads_to, true);
             // (A pointer says its own qualifiers again, in its letter: "int* const S::*" is "PERS@@QEAH".)
-            if (!function) return put_type(m, mc.kind == TypeKind::Pointer || mc.kind == TypeKind::MemberPointer ? member : member & ~kQualMask, false);
+            if (!function)
+                return put_type(m, mc.kind == TypeKind::Pointer || mc.kind == TypeKind::MemberPointer ? leads_to : member & ~kQualMask, false);
             put(m, 'E');
             // (A reference qualifier, "void (C::*)() const&": 'G' for &, 'H' for &&, before how "this" is qualified.)
             if (mc.flags & kTypeRefLValue) put(m, 'G');
@@ -2427,6 +2496,38 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 if (!ok) return false;
                 put(m, '@');
                 return true;
+            }
+            u32 outer = static_cast<u32>(*fn >> 32);
+            if (outer == 0 && c.b == 0 && (fd.kind != DeclKind::Function || fd.init == 0 || p->nodes.data[c.a].tok < p->nodes.data[fd.init].tok)) {
+                // (Typed by itself first, as a constant's part is: the one it is in is looked for.)
+                u32 around[kMaxLambdaDepth] = {};
+                const u32 count = lambdas_around(s, p->nodes.data[c.a].tok, around);
+                if (count != 0 && p->nodes.data[around[count - 1]].tok > fd.tok) outer = around[count - 1];
+            }
+            bool in_argument = false;
+            for (u32 around = outer, steps = 0; around != 0 && !in_argument && steps < kMaxLambdaDepth; ++steps) {
+                in_argument = s->argument_lambdas.find(around) != nullptr;
+                const u64* further = s->lambda_functions.find(around);
+                around = further != nullptr ? static_cast<u32>(*further >> 32) : 0;
+            }
+            // (Or is in the initializer of a variable or a member, or in a default argument: "int q = [](auto v) { return [&] { struct S { ... }; ...
+            // }(); }(1);", whose S is another for each call.)
+            const bool in_body = fd.kind == DeclKind::Function && fd.init != 0 && lambda_in_body_around(s, fd.init, c.a) != 0;
+            if (outer != 0 && (in_argument || !in_body) && c.b == 0) {
+                // In one that is a template argument, "call<[](int x) { return [&] { ... }(); }>(1)": counted in the body of the one it is in.
+                const Mangler before = *m;
+                const u64 before_pos = m->out->pos;
+                u32 number = 0;
+                if (lambda_ordinal(p, p->nodes.data[outer].last, c.a, &number, 0, true)) {
+                    put_lambda_name(m, 0, number, 0);
+                    put_lambda_scope(m, p->nodes.data[outer].last, c.a);
+                    if (put_lambda_call(m, outer, c.d)) {
+                        put(m, '@');
+                        return true;
+                    }
+                }
+                *m = before;
+                m->out->pos = before_pos;
             }
             if (fd.kind == DeclKind::Var && fd.init != 0) {
                 // In a variable of a namespace's initializer: "<lambda_N>" counted in that

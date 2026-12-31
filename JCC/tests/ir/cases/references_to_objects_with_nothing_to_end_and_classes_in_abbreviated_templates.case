@@ -1,0 +1,47 @@
+// A reference bound to an object that nothing is run for when it ends keeps no other temporary of its initializer; one bound into an arm
+// of a conditional in a loop ends that once; a class with member functions in "f(auto p)" is one for each instance.
+static int live, log;
+struct Counted { int v; Counted(int x) : v(x) { ++live; } Counted(const Counted& o) : v(o.v) { ++live; } ~Counted() { --live; log = log * 3 + v; } };
+struct Pair { int a; int b; int get() const { return a + live * 100; } };
+struct Holder { const Pair& r; int k; };
+struct Kept { int a; const Counted& r; };
+struct First { Counted c; int b; };
+struct Second { int z; Counted c; };
+static Pair make(const Counted& c) { return {c.v, 2}; }
+
+int plain() {
+    const Pair& p = Pair{Counted(5).v, 1};
+    auto&& q = Pair{1, Counted(6).v};
+    const Pair& m = make(Counted(7));
+    const int& b = Pair{Counted(8).v, 9}.b;
+    return p.get() + q.get() + m.get() + b;
+}
+int members() {
+    Holder h{Pair{Counted(1).v, 2}, Counted(3).v};
+    const Kept& k = Kept{Counted(4).v, Counted(5)};  // (this one lives as long as k)
+    return h.r.get() + h.k + k.a + k.r.v + live * 1000;
+}
+int arms() {
+    int sum = 0;
+    for (int k = 0; k < 4; ++k) {
+        const Counted& r = k & 1 ? static_cast<const Counted&>(First{Counted(k), 1}.c) : static_cast<const Counted&>(Second{1, Counted(k + 10)}.c);
+        sum = sum * 5 + r.v + live * 100;
+    }
+    return sum + live;
+}
+int abbreviated(auto p, auto q) {
+    struct Local {
+        decltype(p) a;
+        int times(int k) const { static int calls; return static_cast<int>(a) * k + static_cast<int>(sizeof(q)) + ++calls; }
+        virtual int kind() { return 5; }
+    };
+    struct Derived : Local { int kind() override { return 6; } } d;
+    d.a = p;
+    Local& l = d;
+    return l.times(3) + l.kind();
+}
+int run() {
+    int sum = plain() + members() * 3 + arms() + log;
+    sum = sum * 7 + abbreviated(1, 'a') + abbreviated(2, 'a') * 3 + abbreviated('b', 4ll);
+    return sum + live * 1000003;
+}

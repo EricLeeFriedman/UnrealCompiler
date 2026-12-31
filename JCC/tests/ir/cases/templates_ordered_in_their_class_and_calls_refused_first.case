@@ -1,0 +1,124 @@
+// Two member templates of one class template are ordered as that class's instance has them; and a parameter that
+// cannot take its argument takes a template away before its result is worked out.
+namespace n0 {
+template <class A, class B> struct pair { A first; B second; };
+template <typename T> struct node { typedef pair<T*, bool> nb; template <typename S> static int collect(const nb& b, S& d) { return 1; } template <typename A, typename S> static int collect(const pair<T*, A>& l, S& d) { return l.size(); } };
+int f(node<int>::nb p, int d) { return node<int>::collect(p, d); }
+int run() { return f({}, 1); }
+}
+namespace n1 {
+template <class A, class B> struct pair { A first; B second; };
+template <typename T> struct node { typedef pair<T*, bool> nb; template <typename S> static int collect(const pair<T*, bool>& b, S& d) { return 1; } template <typename A, typename S> static int collect(const pair<T*, A>& l, S& d) { return 2; } };
+int f(node<int>::nb p, int d) { return node<int>::collect(p, d); }
+int run() { return f({}, 1); }
+}
+namespace n2 {
+template <class A, class B> struct pair { A first; B second; };
+template <typename T> struct node { typedef pair<T*, bool> nb; template <typename S> int collect(const nb& b, S d) { return 1; } template <typename A, typename S> int collect(const pair<T*, A>& l, S d) { return 2; } int go() { return collect(nb{}, 3); } };
+int run() { return node<int>{}.go(); }
+}
+namespace n3 {
+template <class A, class B> struct pair { A first; B second; };
+template <typename T> struct node { typedef T* tp; using bb = bool; template <typename S> static int collect(tp b, S& d) { return 1; } template <typename A, typename S> static int collect(A* l, S& d) { return 2; } };
+int run() { int d = 1; return node<int>::collect(&d, d); }
+}
+namespace n4 {
+template <class A, class B> struct pair { A first; B second; };
+template <typename T> struct node { struct in { T t; }; template <typename S> static int collect(const pair<in, bool>& b, S& d) { return 1; } template <typename A, typename S> static int collect(const pair<in, A>& l, S& d) { return 2; } };
+int run() { int d = 1; return node<int>::collect(pair<node<int>::in, bool>{}, d); }
+}
+namespace n5 {
+template <class A, class B> struct pair { A first; B second; };
+template <typename T> struct node { typedef pair<T*, bool> nb; template <typename S> static int collect(const nb& b, S& d) { return 1; } template <typename P, typename S> static int collect(const P& l, S& d) { return 2; } };
+int f(node<int>::nb p, int d) { return node<int>::collect(p, d); }
+int run() { return f({}, 1); }
+}
+namespace n6 {
+template <class A, class B> struct pair { A first; B second; };
+template <typename T> struct node { template<class X> using nb = pair<T*, X>; template <typename S> static int collect(const nb<bool>& b, S& d) { return 1; } template <typename A, typename S> static int collect(const nb<A>& l, S& d) { return 2; } };
+int f(node<int>::nb<bool> p, int d) { return node<int>::collect(p, d); }
+int run() { return f({}, 1); }
+}
+namespace n7 {
+template <class A, class B> struct pair { A first; B second; };
+template <typename T> struct node { using nb = pair<T*, bool>; int v; template <class S> friend int g(const nb&, node, S) { return 1; } template <class A, class S> friend int g(const pair<T*, A>&, node, S) { return 2; } };
+int run() { return g(pair<int*, bool>{}, node<int>{}, 3); }
+}
+namespace n8 {
+template <class A, class B> struct pair { A first; B second; };
+template <typename T> struct base { using nb = pair<T*, bool>; template <class S> int g(const nb&, S) { return 1; } template <class A, class S> int g(const pair<T*, A>&, S) { return 2; } };
+template <class T> struct node : base<T> { using base<T>::g; int go() { return this->g(pair<T*, bool>{}, 1) + this->template g<char>(pair<T*, bool>{}, 1) * 10; } };
+int run() { return node<int>{}.g(pair<int*, bool>{}, 3) + node<int>{}.go() * 10; }
+}
+namespace n9 {
+template <typename T> struct node { typedef T* tp; template <typename S> static int f(const T& b, S&& d) { return 1; } template <typename A, typename S> static int f(A&& l, S& d) { return 2; } template <class S> static int g(T, S) { return 1; } template <class S> static int g(int, S*) { return 3; } };
+int run() { int d = 1; const int c = 2; return node<int>::f(3, 4) + node<int>::g(d, 'c') * 10 + node<char>::g(d, &d) * 1000 ; }
+}
+namespace n10 {
+template <class A, class B> struct pair { A first; B second; };
+template <typename T> struct node { typedef pair<T*, bool> nb; using tp = T*; template <typename S> node(const nb& b, S d) : v(1) {} template <typename A, typename S> node(const pair<T*, A>& l, S d) : v(2) {} int v; template <class S> int operator+(S* p) { return 1; } template <class S> int operator+(pair<S, T> p) { return 2; } template <class S> int operator+(pair<S, S> p) { return 4; } };
+int run() { return node<int>(pair<int*, bool>{}, 3).v + (node<int>(pair<int*, bool>{}, 3) + (int*)0) * 10; }
+}
+namespace n11 {
+struct eps {};
+struct pop {};
+template<class... T> struct list {};
+template<int P, bool D> struct result { static constexpr int position = P; };
+template<class T, class... U> auto tail(list<T, U...>) -> list<U...>;
+struct P {
+  template<int N, class S> static constexpr auto move(eps, S s) { return decide<N>(s); }
+  template<int N, class S> static constexpr auto move(pop, S) { return result<N + 1, true>(); }
+  template<int N, class S> static constexpr auto decide(S s) { return move<N>(pop{}, list<S, int>{}); }
+};
+struct Q {
+  template<int N, class S> static constexpr auto move(eps, S s) { return decide<N>(s); }
+  template<int N, class S> static constexpr auto move(pop, S) { return result<N + 1, true>(); }
+  template<int N, class S> static constexpr auto decide(S s) { return move<N>(pop{}, list<S>{}); }
+};
+int run() { return decltype(Q::decide<4>(list<>{}))::position * 10 + decltype(P::move<1>(pop{}, list<char>{}))::position; }
+}
+namespace n12 {
+template<class T> auto f(T t, int* p) { return t.missing; }
+template<class T> auto f(T t, int p) { return p + 1; }
+int run() { return f(3, 4); }
+}
+namespace n13 {
+struct S { template<class T> auto operator()(T t, S*) const { return t.missing; } template<class T> auto operator()(T t, S) const { return 7; } };
+int run() { return S{}(3, S{}); }
+}
+namespace n14 {
+template<class... T> auto f(int* p, T... t) { return (t.missing + ...); }
+template<class... T> auto f(int p, T... t) { return (p + ... + t); }
+int run() { return f(3, 4, 5); }
+}
+namespace n15 {
+template<class T> auto f(T t, long p) { return t.missing; }
+template<class T> auto f(T t, int p) { return p + 1; }
+int run() { return f(3, 4); }
+}
+namespace n16 {
+template<class T> auto f(T t) { return t.missing; }
+int f(int p) { return p + 1; }
+int run() { return f(3); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n6::run();
+    h = h * 31 + n7::run();
+    h = h * 31 + n8::run();
+    h = h * 31 + n9::run();
+    h = h * 31 + n10::run();
+    h = h * 31 + n11::run();
+    h = h * 31 + n12::run();
+    h = h * 31 + n13::run();
+    h = h * 31 + n14::run();
+    h = h * 31 + n15::run();
+    h = h * 31 + n16::run();
+    return static_cast<int>(h);
+}

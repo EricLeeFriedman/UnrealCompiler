@@ -9,6 +9,14 @@ bool parse_cast_expression(Parser* p);
 bool parse_lambda(Parser* p);
 bool parse_requires_expression(Parser* p);
 
+// The lambdas among the Nodes made from `first_node` on: written in the pattern of an expansion.
+static void mark_pattern_lambdas(Parser* p, u32 first_node) {
+    if (p->tentative != 0) return;
+    for (u32 n = first_node; n < p->nodes.count; ++n) {
+        if (p->nodes.data[n].kind == NodeKind::Lambda) p->nodes.data[n].reserved |= kLambdaInPattern;
+    }
+}
+
 bool is_builtin_type_keyword(Kw k) {
     switch (k) {
         case Kw::void_:
@@ -1297,6 +1305,7 @@ bool parse_primary(Parser* p) {
         }
         case Tok::LParen: {
             u32 open = p->pos;
+            const u32 first_node = p->nodes.count;
             bump(p);
             u32 saved = nest_begin(p);
             bool ok = true;
@@ -1353,6 +1362,7 @@ bool parse_primary(Parser* p) {
                     made = node_wrap(p, NodeKind::Paren, open, inner);
                 }
             }
+            if (made != 0 && p->nodes.data[made].kind == NodeKind::Fold) mark_pattern_lambdas(p, first_node);
             nest_end(p, saved);
             p->node = made;
             return ok && expect(p, Tok::RParen, "expected ')'");
@@ -1710,7 +1720,17 @@ static constexpr CLibraryFunction kCMath[] = {
     {"atan2", "ddd"},          {"atan2f", "fff"},         {"atan2l", "eee"},         {"hypot", "ddd"},
     {"hypotf", "fff"},         {"hypotl", "eee"},         {"fdim", "ddd"},           {"fdimf", "fff"},
     {"fdiml", "eee"},          {"remainder", "ddd"},      {"remainderf", "fff"},     {"remainderl", "eee"},
-    {"nextafter", "ddd"},      {"nextafterf", "fff"},     {"nextafterl", "eee"},
+    {"nextafter", "ddd"},      {"nextafterf", "fff"},     {"nextafterl", "eee"},     {"nexttoward", "dde"},
+    {"nexttowardf", "ffe"},    {"nexttowardl", "eee"},    {"frexp", "ddi*"},         {"frexpf", "ffi*"},
+    {"frexpl", "eei*"},        {"modf", "ddd*"},          {"modff", "fff*"},         {"modfl", "eee*"},
+    {"ldexpf", "ffi"},         {"ldexpl", "eei"},         {"scalbn", "ddi"},         {"scalbnf", "ffi"},
+    {"scalbnl", "eei"},        {"scalbln", "ddl"},        {"scalblnf", "ffl"},       {"scalblnl", "eel"},
+    {"ilogb", "id"},           {"ilogbf", "if"},          {"ilogbl", "ie"},          {"lround", "ld"},
+    {"lroundf", "lf"},         {"lroundl", "le"},         {"llround", "Ld"},         {"llroundf", "Lf"},
+    {"llroundl", "Le"},        {"lrint", "ld"},           {"lrintf", "lf"},          {"lrintl", "le"},
+    {"llrint", "Ld"},          {"llrintf", "Lf"},         {"llrintl", "Le"},         {"remquo", "dddi*"},
+    {"remquof", "fffi*"},      {"remquol", "eeei*"},      {"vprintf", "icC*c*"},     {"vsprintf", "ic*cC*c*"},
+    {"vsnprintf", "ic*zcC*c*"},
 };
 
 static constexpr auto kCLibraryLengths = name_lengths(kCLibrary);
@@ -1838,17 +1858,26 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 u32 made = node_wrap(p, NodeKind::Member, p->pos, left);
                 if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
                 bump(p);
+                // ("p->N::A::f()" with N a namespace, or "p->::N::A::f()": a member of no class, so the names are looked up as they are
+                // anywhere else.)
+                bool from_namespace = at(p, Tok::ColonColon);
                 if (at_ident(p) && peek(p, 1).kind == Tok::ColonColon) {
                     // A qualifier the function itself gives a name, "using Base = Redeclarable<T>; Prev->Base::Common": for semantic
                     // analysis, which looks in the object's class first.
                     const u32 found = lookup_unqualified(p, cur(p).ident);
-                    if (p->decls.data[found].kind == DeclKind::Typedef && (p->decls.data[found].flags & kDeclLocal)) p->tok_ref.data[p->pos] = found;
+                    const DeclKind kind = p->decls.data[found].kind;
+                    if (kind == DeclKind::Typedef && (p->decls.data[found].flags & kDeclLocal)) p->tok_ref.data[p->pos] = found;
+                    from_namespace = kind == DeclKind::Namespace || kind == DeclKind::NamespaceAlias;
                 }
                 NameInfo n = {};
                 u32 saved_object = p->member_object;
                 p->member_object = made;
-                bool named = parse_name(p, &n, kNameMember);
+                bool named = parse_name(p, &n, from_namespace ? u32{0} : u32{kNameMember});
                 p->member_object = saved_object;
+                // (What is found there must be a class's: "p->N::f" with f the namespace's own is an error. The member itself is what
+                // semantic analysis finds in the class.)
+                if (from_namespace && n.decl != 0 && p->scopes.data[p->decls.data[n.decl].scope].kind == ScopeKind::Namespace) return fail(p, "not a class member");
+                if (from_namespace) n.decl = 0;
                 if (!named) return false;
                 if (made != 0) {
                     p->nodes.data[made].extra = p->nodes.data[made].tok;
@@ -2645,6 +2674,7 @@ bool parse_braced_init_list(Parser* p) {
                 if (!ok) break;
             }
         }
+        const u32 first_node = p->nodes.count;
         ok = parse_initializer_clause(p);
         u32 element = p->node;
         if (designator != 0) {
@@ -2652,6 +2682,7 @@ bool parse_braced_init_list(Parser* p) {
             element = designator;
         }
         if (at(p, Tok::Ellipsis)) {
+            mark_pattern_lambdas(p, first_node);
             element = node_wrap(p, NodeKind::Pack, p->pos, element);
             bump(p);
         }
@@ -2669,9 +2700,11 @@ bool parse_expression_list(Parser* p, Tok closer) {
     u32 first = 0;
     u32 last = 0;
     for (;;) {
+        const u32 first_node = p->nodes.count;
         if (!parse_initializer_clause(p)) return false;
         u32 element = p->node;
         if (at(p, Tok::Ellipsis)) {
+            mark_pattern_lambdas(p, first_node);
             element = node_wrap(p, NodeKind::Pack, p->pos, element);
             bump(p);
         }

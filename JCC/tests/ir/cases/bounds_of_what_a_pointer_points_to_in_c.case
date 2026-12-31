@@ -1,0 +1,22 @@
+// C: how long the arrays are that a pointer, a parameter or a typedef of one points to is worked out once, where it is declared:
+// a change of the variable after that changes nothing, and a call in a bound is made once.
+static int calls;
+static int bound(int k) { calls = calls * 10 + k; return k; }
+static int parameter(int n, int rows[][n]) { n = 9; return (int)((char*)&rows[1][0] - (char*)rows) + (int)sizeof rows[0]; }
+static int called(int p[bound(2)][bound(3)][bound(4)], int (*q)[bound(5)]) { return (int)(sizeof *p + sizeof p[0][0] + sizeof *q); }
+int run(void) {
+    static int data[4][5];
+    int n = 5;
+    int (*p)[n] = data, (*q)[n] = &data[3];
+    typedef int (*Row)[n];
+    static int (*kept[2])[5];
+    n = 7;
+    Row r = data;
+    int sum = (int)(q - p) + (int)sizeof *p * 3 + (int)((char*)(r + 1) - (char*)r) * 5;
+    for (int i = 1; i < 4; ++i) {
+        int (*each)[i] = (int (*)[i])data;
+        sum = sum * 3 + (int)((char*)(each + 2) - (char*)each);
+    }
+    kept[1] = p;
+    return sum + parameter(5, data) * 7 + called(0, 0) * 11 + calls + (int)sizeof *kept[1];
+}

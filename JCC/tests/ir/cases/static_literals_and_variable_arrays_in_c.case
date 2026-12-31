@@ -1,0 +1,36 @@
+// C: wide characters have the types of numbers, a compound literal in static data is an object whose members and elements have
+// constant addresses, an array takes the bound of the literal it is given, pointers to variable-length arrays are subtracted.
+#define KIND(x) _Generic((x), int: 1, unsigned short: 2, unsigned: 3, char*: 4, unsigned short*: 5, unsigned*: 6, default: 0)
+static int kinds[] = {KIND(L'b'), KIND(u'b'), KIND(U'b'), KIND('b'), KIND(u8"b"), KIND(L"b"), KIND(u"b"), KIND(U"b")};
+struct Inner { short s[3]; };
+struct T { int a[2]; struct Inner in; };
+static int* element = &((int[]){1, [3] = 4, 5})[3];
+static short* member = &((struct T){{1, 2}, {{3, 4, 5}}}).in.s[1];
+static int* array = ((struct T){{6, 7}}).a;
+static struct T* elided = &(struct T){8, 9, 1, 2, 3};
+static short counted[] = (short[]){1, 0, [4] = 6};
+static unsigned long size = sizeof((char[]){"abc"});
+struct Bits { int first : 3; long second; int third : 10; int : 0; };
+static struct Bits bits = {.second = 7};
+static int sum(int n, int a[static const 2], int b[const], int c[restrict]) { return n + a[0] + b[1] + c[2]; }
+static int apart(int n) {
+    int rows[4][n];
+    int (*p)[n] = rows + 3;
+    rows[3][0] = 2;
+    return (int)(p - rows) * 10 + (int)(&rows[4] - &p[-1]) + p[0][0];
+}
+static int atomic(void) {
+    static _Atomic _Bool b;
+    b |= 1;
+    int was = b;
+    b ^= 1;
+    return was * 10 + b;
+}
+int run(void) {
+    int local[] = (int[]){[2] = 9};
+    int total = 0;
+    for (int i = 0; i < 8; ++i) total = total * 3 + kinds[i];
+    total += element[0] + element[1] * 10 + member[0] * 100 + array[1] * 1000 + elided->in.s[2] * 10000;
+    total += counted[4] + (int)sizeof counted + (int)size + bits.second + bits.first + local[2] + (int)sizeof local;
+    return total + sum(3, local, local, local) + apart(5) * 7 + atomic();
+}

@@ -186,8 +186,28 @@ u32 literal_list(Sema* s, u32 value, QualType type, Env env) {
     if (type == 0 || is_unresolved(s, type) || !is_aggregate(s, type)) return 0;
     const Node t = p->nodes.data[n.first];
     QualType of = read_type_id(s, t.tok, t.extra, env);
-    if (of == 0 || is_unresolved(s, of) || (canonical_type(s, of).flags & kTypeIncomplete)) return 0;
+    if (of == 0 || is_unresolved(s, of)) return 0;
+    const Type oc = canonical_type(s, of);
+    // ("(int[]){1, 2}" has the bound its list gives it, which is the array's: clang takes no other.)
+    if (oc.kind == TypeKind::Array && (oc.flags & kTypeIncomplete))
+        return canonical_type(s, type).kind == TypeKind::Array && canonical(s, oc.a) == canonical(s, canonical_type(s, type).a) ? n.last : 0;
+    if (oc.flags & kTypeIncomplete) return 0;
     return (canonical(s, of) & ~kQualMask) == (canonical(s, type) & ~kQualMask) ? n.last : 0;
+}
+
+// Whether an object of `type` takes one value: a number or a pointer, not a vector or a complex number.
+bool takes_one_value(Sema* s, QualType type) {
+    const TypeKind kind = canonical_type(s, type).kind;
+    return kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer;
+}
+
+// A number's list in C, "int a = {1, 2};": the values after the first are left out.
+void keep_first(Sema* s, u32 list, QualType type) {
+    Parser* p = s->p;
+    Node* n = &p->nodes.data[list];
+    if (!p->lang_c || n->first == n->last || !takes_one_value(s, type)) return;
+    p->nodes.data[n->first].next = 0;
+    n->last = n->first;
 }
 
 // Gives `value` to the current object: the element the top of the stack is at, or, past the end
@@ -199,7 +219,7 @@ bool assign(CInit* c, u32 value) {
         if (c->depth == 0) return false;
         CFrame* top = &c->stack[c->depth - 1];
         if (exhausted(c, *top)) {
-            if (c->depth == 1) return false;  // more values than elements
+            if (c->depth == 1) return s->p->lang_c;  // more values than elements: C leaves them out, with a warning
             --c->depth;
             advance(c, &c->stack[c->depth - 1]);
             continue;
@@ -222,6 +242,7 @@ bool assign(CInit* c, u32 value) {
                 c->depth = saved_depth;
                 if (!ok) return false;
             } else {
+                keep_first(s, value, type);
                 put(c, top->agg, top->index, value, 0);
             }
             advance(c, &c->stack[c->depth - 1]);
@@ -517,6 +538,30 @@ bool elides_braces(Sema* s, u32 list, QualType type) {
     return false;
 }
 
+// Whether C's `list`, of an object of `type`, may have more values than there are elements for: rewrite_list leaves them out.
+bool has_excess(Sema* s, u32 list, QualType type, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > 16 || type == 0 || is_unresolved(s, type)) return false;
+    const u32 first = p->nodes.data[list].first;
+    if (first == p->nodes.data[list].last && (first == 0 || p->nodes.data[first].kind != NodeKind::InitList)) return false;
+    if (!is_aggregate(s, type)) return first != p->nodes.data[list].last && takes_one_value(s, type);
+    const Temp temp = temp_begin(&s->scratch);
+    CInit c = {};
+    c.s = s;
+    c.aggs.init(&s->scratch, 1);
+    const u32 made = agg_new(&c, type, list);
+    const CAgg a = made != ~0u ? c.aggs.data[made] : CAgg{};
+    bool excess = made != ~0u && a.is_union && first != p->nodes.data[list].last;
+    u32 index = made != ~0u ? next_member(s, a, 0) : 0;
+    for (u32 item = made != ~0u ? first : 0; item != 0 && !excess; item = p->nodes.data[item].next) {
+        excess =
+            index >= a.count || (p->nodes.data[item].kind == NodeKind::InitList && has_excess(s, item, element_type(&c, made, index), depth + 1));
+        index = next_member(s, a, index + 1);
+    }
+    temp_end(temp);
+    return excess;
+}
+
 // Whether rewrite_list has something to do for `list`.
 bool needs_rewrite(Sema* s, u32 list, QualType type, Env env) {
     if (!s->p->lang_c) {
@@ -525,13 +570,28 @@ bool needs_rewrite(Sema* s, u32 list, QualType type, Env env) {
         c.env = env;
         return has_c_designators(&c, list);
     }
-    return has_designator(s->p, list) || elides_braces(s, list, type);
+    return has_designator(s->p, list) || elides_braces(s, list, type) || has_excess(s, list, type, 0);
 }
 
-// Rewrites `list`, the initializer of an object of `type`, if it has designators.
-void rewrite_list(Sema* s, u32 list, QualType type, Env env) {
+// Whether `list`, of a struct or union of `type`, may leave out the braces of a member that is an aggregate, or of one in it.
+bool elides_member_braces(Sema* s, u32 list, QualType type) {
+    const Parser* p = s->p;
+    const u32 only = p->nodes.data[list].first;
+    if (only == 0 || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return false;
+    for (u32 item = only; item != 0; item = p->nodes.data[item].next) {
+        const Node& n = p->nodes.data[unparen(p, item)];
+        if (n.kind != NodeKind::InitList || n.first != 0) return true;
+    }
+    return false;
+}
+
+// Rewrites `list`, the initializer of an object of `type`, if it has designators. (`constant`: one of static storage that the
+// emitter reads as it is written, with all its braces.)
+void rewrite_list(Sema* s, u32 list, QualType type, Env env, bool constant) {
     Parser* p = s->p;
-    if (list == 0 || p->nodes.data[list].kind != NodeKind::InitList || !needs_rewrite(s, list, type, env)) return;
+    if (list == 0 || p->nodes.data[list].kind != NodeKind::InitList ||
+        !(needs_rewrite(s, list, type, env) || (constant && elides_member_braces(s, list, type))))
+        return;
     if (type == 0 || is_unresolved(s, type) || !is_aggregate(s, type)) return;
     CInit c = {};
     c.s = s;
@@ -543,16 +603,16 @@ void rewrite_list(Sema* s, u32 list, QualType type, Env env) {
     write_agg(&c, root, p->nodes.data[list].tok);
 }
 
-void rewrite_literals(Sema* s, u32 node, Env env, u32 depth) {
+void rewrite_literals(Sema* s, u32 node, Env env, bool constant, u32 depth) {
     Parser* p = s->p;
     if (depth > 512) return;
     const Node n = p->nodes.data[node];
-    if (n.kind == NodeKind::CompoundLiteral && n.first != 0 && n.last != 0 && n.first != n.last &&
-        p->nodes.data[n.last].kind == NodeKind::InitList && p->nodes.data[n.first].kind == NodeKind::Type && has_designator(p, n.last)) {
+    if (n.kind == NodeKind::CompoundLiteral && n.first != 0 && n.last != 0 && n.first != n.last && p->nodes.data[n.last].kind == NodeKind::InitList &&
+        p->nodes.data[n.first].kind == NodeKind::Type) {
         const Node t = p->nodes.data[n.first];
-        rewrite_list(s, n.last, read_type_id(s, t.tok, t.extra, env), env);
+        rewrite_list(s, n.last, read_type_id(s, t.tok, t.extra, env), env, constant);
     }
-    for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) rewrite_literals(s, child, env, depth + 1);
+    for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) rewrite_literals(s, child, env, constant, depth + 1);
 }
 
 }  // namespace
@@ -563,14 +623,20 @@ void c_designated_inits(Sema* s) {
     for (u32 decl = 1; decl < decl_count; ++decl) {
         const Decl& d = p->decls.data[decl];
         if (d.kind != DeclKind::Var || d.init == 0) continue;
-        NodeKind kind = p->nodes.data[unparen(p, d.init)].kind;
+        if (p->lang_c && p->nodes.data[d.init].kind == NodeKind::Paren && p->nodes.data[unparen(p, d.init)].kind == NodeKind::String) {
+            // (GNU C's "char a[] = ("abc");": the string itself.)
+            const QualType of = decl_type_fresh(s, decl, 0);
+            if (of != 0 && !is_unresolved(s, of) && canonical_type(s, of).kind == TypeKind::Array) p->decls.data[decl].init = unparen(p, d.init);
+        }
+        NodeKind kind = p->nodes.data[unparen(p, p->decls.data[decl].init)].kind;
         if (kind != NodeKind::InitList && kind != NodeKind::CompoundLiteral) continue;
         QualType type = decl_type_fresh(s, decl, 0);
         if (p->lang_c) {
             if (u32 list = literal_list(s, d.init, type, Env{0, decl})) p->decls.data[decl].init = list;
         }
+        if (p->lang_c && kind == NodeKind::InitList && type != 0 && !is_unresolved(s, type)) keep_first(s, p->decls.data[decl].init, type);
         if (p->nodes.data[p->decls.data[decl].init].kind != NodeKind::InitList || !needs_rewrite(s, p->decls.data[decl].init, type, Env{0, decl})) continue;
-        rewrite_list(s, p->decls.data[decl].init, type, Env{0, decl});
+        rewrite_list(s, p->decls.data[decl].init, type, Env{0, decl}, false);
     }
     // "(T){...}": the type is written in the node before the list. Each is read where it is
     // written: in the body of a function or the initializer of a variable.
@@ -578,7 +644,7 @@ void c_designated_inits(Sema* s) {
     for (u32 decl = 1; decl < decl_count; ++decl) {
         const Decl& d = p->decls.data[decl];
         if ((d.kind != DeclKind::Var && d.kind != DeclKind::Function) || d.init == 0) continue;
-        rewrite_literals(s, d.init, Env{0, decl}, 0);
+        rewrite_literals(s, d.init, Env{0, decl}, d.kind == DeclKind::Var && !(d.flags & kDeclLocal), 0);
     }
 }
 

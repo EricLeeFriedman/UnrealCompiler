@@ -1,0 +1,91 @@
+// Statics of lambdas made from a pack of the function around them.
+namespace n0 {
+template<class... As> constexpr int sum(As... a) { return (0 + ... + a); }
+template<class... As> int f(int p, As... a) { int q = p + 4; return [&] { static int x25 = [&] { int z = 0; z += sum([&] { return a + q; }()...); return z; }(); return x25++; }(); }
+int run() { return f(2, 4, 0); }
+}
+namespace n1 {
+template<class... As> constexpr int sum(As... a) { return (0 + ... + a); }
+template<class... As> int f(int p, As... a) { int q = p + 4; static int x25 = [&] { int z = 0; z += sum([&] { return a + q; }()...); return z; }(); return x25++; }
+int run() { return f(2, 4, 0); }
+}
+namespace n2 {
+template<class... As> constexpr int sum(As... a) { return (0 + ... + a); }
+template<class... As> int f(int p, As... a) { int q = p + 4; return [&] { static int x25 = sum([&] { return a + q; }()...); return x25++; }(); }
+int run() { return f(2, 4, 0); }
+}
+namespace n3 {
+template<class... As> constexpr int sum(As... a) { return (0 + ... + a); }
+template<class... As> int f(int p, As... a) { int q = p + 4; return [&] { static int x25 = [&] { int z = 0; do { z += sum([&] { return a + q; }()...); } while (z < 3); return z; }(); return x25++; }(); }
+int run() { return f(2, 4, 0); }
+}
+namespace n4 {
+template<class... As> int f(int p, As... a) { int q = p + 4; return [&] { static int x25 = [&] { int z = 0; int k = 2; do { if (k-- < 0) break; z += q; } while (z < 3); return z; }(); return x25++; }(); }
+int run() { return f(2, 4, 0); }
+}
+namespace n5 {
+int f(int p) { int q = p + 4; static int x25 = [&] { int z = 0; int k = 2; do { if (k-- < 0) break; z += q; } while (z < 3); return z; }(); return x25++; }
+int run() { return f(2); }
+}
+namespace n6 {
+int f(int p) { static int x25 = [&] { int z = 0; do { if (p < 0) break; z += p; } while (z < 3); return z; }(); return x25++; }
+int run() { return f(2); }
+}
+namespace n7 {
+int f(int p) { static int x25 = [&] { int z = 0; do { if (z > 90) break; z += p; } while (z < 3); return z; }(); return x25++; }
+int run() { return f(2); }
+}
+namespace n8 {
+template<class... As> constexpr int sum(As... a) { return (0 + ... + a); }
+template<class... As> int f(int p, As... a) { int q = p + 4; return [&] { static int x25 = [&] { int z = 0; do { if (z > 90) break;  z += sum([&] { return a + q; }()...); } while (z < 3); return z; }(); return x25++; }(); }
+int run() { return f(2, 4, 0); }
+}
+namespace n9 {
+template<class... As> constexpr int sum(As... a) { return (0 + ... + a); }
+template<class... As> int f(int p, As... a) { int q = p + 4; int x = [&] { int z = 0; z += sum([&] { return a + q; }()...); return z; }(); return x; }
+int run() { return f(2, 4, 0); }
+}
+namespace n10 {
+template<class... As> constexpr int sum(As... a) { return (0 + ... + a); }
+template<class... As> int f(int p, As... a) { static int x25 = [&] { return sum([&] { return a; }()...); }(); return x25++; }
+int run() { return f(2, 4, 0); }
+}
+namespace n11 {
+template<class... As> constexpr int sum(As... a) { return (0 + ... + a); }
+template<class... As> int f(int p, As... a) { static int x25 = [&] { return sum(a...); }(); return x25++; }
+int run() { return f(2, 4, 0); }
+}
+namespace n12 {
+template<class... As> constexpr int sum(As... a) { return (0 + ... + a); }
+template<class... As> int f(int p, As... a) { static int x25 = [&] { return (0 + ... + [&] { return a; }()); }(); return x25++; }
+int run() { return f(2, 4, 0); }
+}
+namespace n13 {
+template<class... As> constexpr int sum(As... a) { return (0 + ... + a); }
+template<class... As> constexpr int g(int p, As... a) { return [&] { return sum([&] { return a; }()...); }(); }
+int run() { constexpr int x = g(2, 4, 0); return g(2, 4, 0) * 100 + x; }
+}
+namespace n14 {
+template<class... As> constexpr int sum(As... a) { return (0 + ... + a); }
+template<class... As> constexpr int g(int p, As... a) { return [&] { return sum([&] { return 3; }() + a...); }(); }
+int run() { constexpr int x = g(2, 4, 0); return g(2, 4, 0) * 100 + x; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n6::run();
+    h = h * 31 + n7::run();
+    h = h * 31 + n8::run();
+    h = h * 31 + n9::run();
+    h = h * 31 + n10::run();
+    h = h * 31 + n11::run();
+    h = h * 31 + n12::run();
+    h = h * 31 + n13::run();
+    h = h * 31 + n14::run();
+    return static_cast<int>(h);
+}

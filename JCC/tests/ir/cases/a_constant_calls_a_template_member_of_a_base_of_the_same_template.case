@@ -1,0 +1,26 @@
+// "C<R...>::template sel<N - 1>()" in a constant: the function works on that base, not on the derived class's member of the
+// same name.
+template<class H, class... R> struct C : C<R...> {
+    H head{};
+    template<int N> constexpr H& sel() { if constexpr (N == 0) return head; else return C<R...>::template sel<N - 1>(); }
+};
+template<class H> struct C<H> { H head{}; template<int N> constexpr H& sel() { return head; } };
+constexpr int three() {
+    C<int, int, int> d;
+    d.sel<0>() = 1;
+    d.sel<1>() = 2;
+    d.sel<2>() = 3;
+    return d.sel<0>() * 100 + d.sel<1>() * 10 + d.sel<2>();
+}
+static_assert(three() == 123);
+int run() {
+    constexpr int a = three();
+    C<int, int, int> d;
+    d.sel<1>() = 4;
+    return a + d.sel<0>() * 1000 + d.sel<1>() * 10000;
+}
+// The same of an object that is written, "this->B::template get<int>(3)" and "t.B::template get<int>(3)".
+struct B { int x = 1; template<class T> constexpr T get(T a) const { return a + x; } };
+struct D : B { int x = 5; template<class T> constexpr T get(T a) const { return a * x; } constexpr int own() const { return this->B::template get<int>(3); } };
+template<class T> constexpr int of(const T& t) { return t.B::template get<int>(3) + t.template get<int>(3) * 100; }
+static_assert(D().own() == 4 && of(D()) == 1504);

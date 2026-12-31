@@ -14,7 +14,7 @@ L0:
   %t7 = zext i1 %t6 to i32
   %t8 = mul nsw i32 %t7, 4
   %t9 = add nsw i32 %t5, %t8
-  %t10 = call i32 @"??$with_pack@HDHHH@@YAHHHH@Z"(i32 1, i32 2, i32 3)
+  %t10 = call i32 @"??$with_pack@HD$$ZHHH@@YAHHHH@Z"(i32 1, i32 2, i32 3)
   %t11 = mul nsw i32 %t10, 8
   %t12 = add nsw i32 %t9, %t11
   store i32 %t12, ptr %v41, align 4
@@ -66,7 +66,7 @@ L1:
 
 $"??$all@US@@H@@YA_NXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$with_pack@HDHHH@@YAHHHH@Z"(i32 %a0, i32 %a1, i32 %a2) comdat {
+define linkonce_odr dso_local i32 @"??$with_pack@HD$$ZHHH@@YAHHHH@Z"(i32 %a0, i32 %a1, i32 %a2) comdat {
 L0:
   %v43 = alloca i32, align 4
   %v44 = alloca i32, align 4
@@ -85,5 +85,5 @@ L1:
   ret i32 %t1
 }
 
-$"??$with_pack@HDHHH@@YAHHHH@Z" = comdat any
+$"??$with_pack@HD$$ZHHH@@YAHHHH@Z" = comdat any
 

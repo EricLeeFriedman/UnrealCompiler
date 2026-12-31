@@ -91,7 +91,7 @@ class Flow(lf.Gen):
             v = n()
             head = r.choice([f'switch (L {v} = {e()}; {v}.v % 4) {{', f'switch (touch({e()}) % 4) {{', f'switch (L {v} = {e()}; {s.b(vs)} ? {v}.v % 4 : touch({e()}) % 4) {{'])
             def case(label):
-                return [f'{label}: {{'] + blk() + [r.choice(['} break;', '} [[fallthrough]];', '} break;'] + (['} continue;'] if loop else []))]
+                return [f'{label}: {{'] + blk() + [r.choice(['} break;', '} break;' if label == 'default' else '} [[fallthrough]];', '} break;'] + (['} continue;'] if loop else []))]
             return [head] + case('case 0') + case('case 1') + [f'case 2: {{ L {n()} = {e()}; if ({s.b(vs)}) break; }} [[fallthrough]];'] + case('default') + ['}']
         def got():
             c, l = n('n'), n('again')

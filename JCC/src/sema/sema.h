@@ -526,6 +526,7 @@ struct ClosureBind {
     u64 variants[kMaxAutoBound];
     u64 variant;
     u32 pack_at;  // written in "pattern...": the element it is made for, + 1 (each its own class)
+    u32 element;  // Typer::element there
     u32 pack_param;  // the "auto... xs" of a lambda around it that it names, 0 for none:
     u32 pack_types;  //   where its elements' types are in Sema::type_lists, and how many
     u32 pack_count;
@@ -537,6 +538,14 @@ struct ClosureBind {
     bool own_mark;  //   with the file's mark: another file cannot tell that it is the same
 };
 UC_ASSERT_PLAIN_DATA(ClosureBind);
+
+// The body of a lambda written in "pattern...", for one element of the expansion: what is declared there is that element's own.
+struct ClosureElement {
+    u32 lambda;
+    u32 pack_at;  // the element, + 1
+    u32 outer;    // 1 + that of such a lambda around it in Sema::closure_elements, or 0
+};
+UC_ASSERT_PLAIN_DATA(ClosureElement);
 
 enum : u32 { kMaxReturnsDeducing = 256 };
 // How many template arguments a call of a lambda's own template parameters may write,
@@ -1246,6 +1255,7 @@ struct Sema {
                                         //   cl.exe and clang-cl leave such a call for the instance. Taken and cleared by it
     QualType adl_extra[8];              // for the next unqualified call's lookup: more types whose namespaces are looked in too (the
     u32 adl_extra_count;                //   function types of an overloaded name given as an argument), taken and cleared by it
+    u8 unrelated_object;                // a call of a member function on "*this", which is no object of its class: 1 once one was met, 2 to leave such out
     bool contrived_object;              // a call with no object, "T::f(x)" where there is no "this": a member function that takes one fits it as any
     u8 local_operator_usings;           // whether any using-declaration of an operator is written in a block: 0 not known yet,
                                         // 1 none, 2 some
@@ -1291,6 +1301,8 @@ struct Sema {
     u32 taken_depth;                    // how many taken_without_throwing ask one another: two classes made of each other never end
     u32 access_inside;                  // inside constructing_throws: a private constructor may be reachable (the code's own
                                         //   class or friends), not the outside's
+    DefaultSite call_site;              // while the generator has a call worked out in a default argument or a default member initializer: what
+                                        // that is written in (Env::of, in `member`), and where the outermost call or object is that takes it
     DefaultSite default_site;           // the default member initializer the generator puts in an object's image
     // Whether "__builtin_is_constant_evaluated()" was asked for in a value worked out since this was cleared.
     bool asked_whether_constant;
@@ -1339,6 +1351,7 @@ struct Sema {
                                          //   instance it is typed in and the types they had (hashed), to 1 + its
                                          //   ClosureBind in closure_bind_list
     Array<ClosureBind> closure_bind_list;
+    Array<ClosureElement> closure_elements;
     Array<OuterPack> outer_packs;
     Array<Value> const_cells;     // objects of classes and arrays that constants hold, past the call that
                                   //   made them: each a cell holding its length and type, then its slots

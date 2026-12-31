@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
 L0:
   %v49 = alloca ptr, align 8
   %v51 = alloca i32, align 4
@@ -15,7 +15,7 @@ L0:
   ret i32 %t3
 }
 
-define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
 L0:
   %v49 = alloca ptr, align 8
   %v50 = alloca ptr, align 8
@@ -71,7 +71,7 @@ L0:
   %t5 = load i32, ptr %v50, align 4
   store i32 %t5, ptr %t4, align 4
   %t6 = call i32 @"??$apply@V<lambda_2>@?2??run@@YAHXZ@@@YAHAEBV<lambda_2>@?2??run@@YAHXZ@H@Z"(ptr %v52, i32 5)
-  %t7 = call i32 @"lambda.0"(ptr %v52, i32 1)
+  %t7 = call i32 @"lambda.1"(ptr %v52, i32 1)
   %t8 = add nsw i32 %t6, %t7
   %t9 = load i32, ptr %v50, align 4
   %t10 = add nsw i32 %t9, %t8
@@ -298,7 +298,7 @@ L0:
   store i32 %a1, ptr %v31, align 4
   %t0 = load ptr, ptr %v30, align 8
   %t1 = load i32, ptr %v31, align 4
-  %t2 = call i32 @"lambda.1"(ptr %t0, i32 %t1)
+  %t2 = call i32 @"lambda.0"(ptr %t0, i32 %t1)
   ret i32 %t2
 }
 
@@ -336,7 +336,7 @@ L0:
   store i32 %a1, ptr %v31, align 4
   %t0 = load ptr, ptr %v30, align 8
   %t1 = load i32, ptr %v31, align 4
-  %t2 = call i32 @"lambda.0"(ptr %t0, i32 %t1)
+  %t2 = call i32 @"lambda.1"(ptr %t0, i32 %t1)
   ret i32 %t2
 }
 
@@ -363,7 +363,7 @@ L0:
 
 $"??$apply@V<lambda_3>@?1??run@@YAHXZ@@@YAHAEBV<lambda_3>@?1??run@@YAHXZ@H@Z" = comdat any
 
-define internal i32 @"lambda.3"(ptr %closure) {
+define internal i32 @"lambda.4"(ptr %closure) {
 L0:
   %v44 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -449,7 +449,7 @@ L0:
   %t1 = call i32 @"lambda.5"(ptr %t0, ptr %v40)
   %t2 = mul nsw i32 %t1, 10
   %t3 = load ptr, ptr %v37, align 8
-  %t4 = call i32 @"lambda.3"(ptr %t3)
+  %t4 = call i32 @"lambda.4"(ptr %t3)
   %t5 = add nsw i32 %t2, %t4
   ret i32 %t5
 }

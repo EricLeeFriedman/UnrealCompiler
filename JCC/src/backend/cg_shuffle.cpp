@@ -535,25 +535,31 @@ bool part_of_vector(FnCg* c, const Inst& inst, VectorPart* out) {
     return out->low || has_feature(c, FA_SSSE3);
 }
 
-bool widens_half(FnCg* c, const Inst& inst) {
+// Whether it lays out the elements of a half over 16 bytes, in lanes that SSE has and that are as wide as before. `from`, `to`: the lanes of both.
+static bool is_from_half(FnCg* c, const Inst& inst, VecInfo* from, VecInfo* to) {
     const u32* x = c->extra + inst.a;
     const TyInfo ti = type_info(c, inst.type);
     if (!is_half(c, x[2]) || ti.cls != C_XMM || ti.size != 16 || is_mask(ti) || !is_value(x[0])) return false;
-    const VecInfo from = lanes_of(c, x[2]), to = lanes_of(c, inst.type);
-    if (!has_sse_lanes(to) || from.stride != to.stride) return false;
+    *from = lanes_of(c, x[2]);
+    *to = lanes_of(c, inst.type);
+    return has_sse_lanes(*to) && from->stride == to->stride;
+}
+
+bool widens_half(FnCg* c, const Inst& inst) {
+    const u32* x = c->extra + inst.a;
+    VecInfo from = {}, to = {};
+    if (!is_from_half(c, inst, &from, &to)) return false;
     for (u32 k = 0; k < to.count; k++) {
         if (x[3 + k] != ~0u && (x[3 + k] != k || k >= from.count)) return false;
     }
     return true;
 }
 
-// Whether it is them twice.
+// Whether it is those elements twice.
 static bool doubles_half(FnCg* c, const Inst& inst) {
     const u32* x = c->extra + inst.a;
-    const TyInfo ti = type_info(c, inst.type);
-    if (!is_half(c, x[2]) || ti.cls != C_XMM || ti.size != 16 || is_mask(ti) || !is_value(x[0])) return false;
-    const VecInfo from = lanes_of(c, x[2]), to = lanes_of(c, inst.type);
-    if (!has_sse_lanes(to) || from.stride != to.stride) return false;
+    VecInfo from = {}, to = {};
+    if (!is_from_half(c, inst, &from, &to)) return false;
     for (u32 k = 0; k < to.count; k++) {
         if (x[3 + k] != ~0u && x[3 + k] != k % from.count) return false;
     }

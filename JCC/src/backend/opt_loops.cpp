@@ -854,38 +854,29 @@ Operand count_rounds(Vectors* v) {
     return v->of_next ? n : reckon(v, OP_ADD, T_I64, n, int_operand(v->m, T_I64, 1));
 }
 
-// Writes what comes before the loop. The loop itself and all else is in `out` already, its values and blocks as they were.
-void write_loop(Vectors* v, const Array<Question>& questions) {
+// The blocks written before the loop, by their numbers in `out`.
+struct NewBlocks {
+    u32 first, count;       // the questions, each in a block of its own
+    u32 whole, prepare;     // where a "no" goes, and from there to the loop as it was; and where the last "yes" does
+    u32 vectors, after;     // the vectors' loop, and what follows it
+    u32 straight;           // straight on behind the loop: only when `straight_out`
+};
+
+// The questions, and the block a "no" goes to. Returns the rounds there are, of which `known` is the number when that is not 0.
+// `orders`: that the counter starts below its limit is asked too.
+Operand write_questions(Vectors* v, const Array<Question>& questions, const NewBlocks& at, u64 known, bool orders) {
     Module* m = v->m;
     Body* out = v->out;
     const u32 chunk = v->lanes * v->copies;
-    v->loc = v->in.locs ? v->in.locs[v->first + v->count - 1] : 0;
-    v->lined.clear();
-    const Inst& counter = inst_at(v, v->counter);
-
-    // The questions, each in a block of its own; a "no" goes to `whole`, and from there to the loop as it was.
-    const u32 first_question = out->blocks.count;
-    const Operand start = given(v, v->counter, false);
-    // (Of a known number either some are left or none.)
-    const u64 known = known_rounds(v);
-    const bool none_left = known && v->straight_out && known % chunk == 0;
-    if (known && !none_left) v->straight_out = false;
-    i64 known_start = 0;
-    const bool from_nothing = int_value(m, start, counter.type, &known_start) && !known_start;
-    // (That the counter starts below its limit: for "not equal" only of a number of 32 bits that is widened.)
-    const bool orders = !known && (v->stay != P_NE || (counter.type == T_I32 && !from_nothing)) && !is_ordered(v);
-    u32 count = !known + orders + questions.count;
-    for (const Question& q : questions) count += q.store_size != q.other_size;
-    const u32 whole = first_question + count, prepare = whole + 1, vectors = whole + 2, after = whole + 3, straight = whole + 4;
     u32 asked = 0;
     auto ask = [&](Operand condition) {
         asked++;
-        put_question(v, condition, asked == count ? prepare : first_question + asked, whole);
+        put_question(v, condition, asked == at.count ? at.prepare : at.first + asked, at.whole);
         body_close(out);
         body_open(out);
     };
     body_open(out);
-    if (orders) ask(compare(v, v->stay == P_SLT ? P_SGT : P_UGT, counter.type, v->limit, start));
+    if (orders) ask(compare(v, v->stay == P_SLT ? P_SGT : P_UGT, inst_at(v, v->counter).type, v->limit, given(v, v->counter, false)));
     const Operand rounds = known ? int_operand(m, T_I64, static_cast<i64>(known)) : count_rounds(v);
     if (!known) ask(compare(v, v->straight_out ? P_UGE : P_UGT, T_I64, rounds, int_operand(m, T_I64, chunk)));
     for (const Question& q : questions) {
@@ -902,61 +893,44 @@ void write_loop(Vectors* v, const Array<Question>& questions) {
         };
         // (Behind each other in either order: a "no" to the first is asked the second.)
         asked += 2;
-        put_question(v, compare(v, P_ULE, T_I64, end_of(to, q.store_size), other), asked == count ? prepare : first_question + asked, first_question + asked - 1);
+        put_question(v, compare(v, P_ULE, T_I64, end_of(to, q.store_size), other), asked == at.count ? at.prepare : at.first + asked, at.first + asked - 1);
         body_close(out);
         body_open(out);
-        put_question(v, compare(v, P_ULE, T_I64, end_of(other, q.other_size), to), asked == count ? prepare : first_question + asked, whole);
+        put_question(v, compare(v, P_ULE, T_I64, end_of(other, q.other_size), to), asked == at.count ? at.prepare : at.first + asked, at.whole);
         body_close(out);
         body_open(out);
     }
-    UC_CHECK(asked == count && out->blocks.count - 1 == whole);
+    UC_CHECK(asked == at.count && out->blocks.count - 1 == at.whole);
     body_put(out, make_inst(OP_BR, T_VOID, v->b, 0), v->loc);
     body_close(out);
+    return rounds;
+}
 
-    // What the vectors need that does not change.
-    body_open(out);
-    for (u32 k = 0; k + 1 < v->count; k++) {
-        if (v->parts[k].kind != K_VECTOR && inst_at(v, k).op != OP_STORE) continue;
-        visit_vectors(v, k, [&](Operand o, TypeId type) { line_up(v, o, type); });
-        visit_vectors(v, k, [&](Operand o, TypeId) {
-            if (is_inside(v, o) && part_of(v, o)->kind == K_STEADY) want_round(v, o);
-        });
+// Where the steady phi `k` is when `done` rounds are.
+Operand steady_after(Vectors* v, u32 k, Operand done) {
+    Module* m = v->m;
+    const TypeId type = inst_at(v, k).type, number = type == T_PTR ? T_I64 : type;
+    i64 is = 0;
+    Operand n = done;
+    if (number != T_I64) n = int_value(m, done, T_I64, &is) ? int_operand(m, number, is) : put(v, OP_TRUNC, number, done, T_I64);
+    const i64 step = v->parts[k].step;
+    const u64 size = static_cast<u64>(step);
+    if (size && !(size & (size - 1))) {
+        u32 log = 0;
+        while (u64{1} << log != size) log++;
+        if (log < int_bits(m, number)) n = reckon(v, OP_SHL, number, n, int_operand(m, number, log));
+        else n = int_operand(m, number, 0);
+    } else {
+        n = reckon(v, OP_MUL, number, n, int_operand(m, number, step));
     }
-    const Operand most = v->straight_out ? rounds : reckon(v, OP_SUB, T_I64, rounds, int_operand(m, T_I64, 1));
-    const Operand done = reckon(v, OP_AND, T_I64, most, int_operand(m, T_I64, -i64{chunk}));
-    // Where a steady phi is when the vectors are done.
-    auto behind = [&](u32 k) {
-        const TypeId type = inst_at(v, k).type, number = type == T_PTR ? T_I64 : type;
-        i64 is = 0;
-        Operand n = done;
-        if (number != T_I64) n = int_value(m, done, T_I64, &is) ? int_operand(m, number, is) : put(v, OP_TRUNC, number, done, T_I64);
-        const i64 step = v->parts[k].step;
-        const u64 size = static_cast<u64>(step);
-        if (size && !(size & (size - 1))) {
-            u32 log = 0;
-            while (u64{1} << log != size) log++;
-            if (log < int_bits(m, number)) n = reckon(v, OP_SHL, number, n, int_operand(m, number, log));
-            else n = int_operand(m, number, 0);
-        } else {
-            n = reckon(v, OP_MUL, number, n, int_operand(m, number, step));
-        }
-        return moved(v, type, steady(v, op_value(v->first + k + 1), true), n);
-    };
-    // The vectors' loop ends by a phi it has in any case, or by the counter.
-    u32 ends_by = v->counter;
-    for (u32 k = 0; k < v->count && !v->parts[v->counter].wanted; k++) {
-        const Part& p = v->parts[k];
-        if (p.kind == K_STEADY && p.wanted && p.step && is_counted(inst_at(v, k)) && (inst_at(v, k).type == T_PTR || inst_at(v, k).type == T_I64)) ends_by = k;
-    }
-    v->parts[ends_by].wanted = true;
-    const Operand end = behind(ends_by);
-    for (u32 k = 0; k < v->count; k++) {
-        if (v->parts[k].kind == K_STEADY && v->parts[k].wanted && is_counted(inst_at(v, k))) steady(v, op_value(v->first + k + 1), true);
-    }
-    body_put(out, make_inst(OP_BR, T_VOID, vectors, 0), v->loc);
-    body_close(out);
+    return moved(v, type, steady(v, op_value(v->first + k + 1), true), n);
+}
 
-    // The vectors' loop.
+// The vectors' loop, which ends when the steady `ends_by` is at `end`.
+void write_vectors_loop(Vectors* v, const NewBlocks& at, u32 ends_by, Operand end) {
+    Module* m = v->m;
+    Body* out = v->out;
+    const u32 chunk = v->lanes * v->copies;
     body_open(out);
     struct Given { u32 inst, k, copy; };
     Array<Given> phis = {};
@@ -965,9 +939,9 @@ void write_loop(Vectors* v, const Array<Question>& questions) {
         const u32 x = out->extra.count;
         u32* words = out->extra.push_n(4);
         words[0] = before;
-        words[1] = prepare;
+        words[1] = at.prepare;
         words[2] = 0;  // (when it is known)
-        words[3] = vectors;
+        words[3] = at.vectors;
         const Operand phi = put(v, OP_PHI, type, x, 2);
         phis.push(Given{op_payload(phi) - 1, k, c});
         return phi;
@@ -1004,60 +978,41 @@ void write_loop(Vectors* v, const Array<Question>& questions) {
         }
         out->extra.data[out->insts.data[phi.inst].a + 2] = next;
     }
-    put_question(v, compare(v, P_NE, inst_at(v, ends_by).type, last, end), vectors, after);
+    put_question(v, compare(v, P_NE, inst_at(v, ends_by).type, last, end), at.vectors, at.after);
     body_close(out);
+}
 
-    // After it: what the loop goes on from, or what it would have come to.
-    body_open(out);
-    Operand* reached = push_array_zero<Operand>(v->o->scratch, v->count);
-    for (u32 k = 0; k < v->count && inst_at(v, k).op == OP_PHI; k++) {
-        const Part& p = v->parts[k];
-        if (p.kind == K_STEADY) {
-            reached[k] = p.next ? p.next : behind(k);
-            continue;
-        }
-        const TypeId type = inst_at(v, k).type, of = p.flag ? int_lane(p.size) : type, vector = vector_of(v, of);
-        const u8 op = p.flag ? u8{OP_OR} : p.op;
-        const Part& next = *part_of(v, given(v, k, true));
-        Operand sum = next.vec[0];
-        for (u32 c = 1; c < v->copies; c++) sum = put(v, op, vector, sum, next.vec[c]);
-        // (Halves onto each other, as numbers of 32 bits at least, which any processor moves around in one step.)
-        for (u32 n = v->lanes / 2; n; n /= 2) sum = put(v, op, vector, sum, shuffle(v, vector, sum, n, v->lanes, n, 1));
-        const u32 x = out->extra.count;
-        u32* words = out->extra.push_n(3);
-        words[0] = vector;
-        words[1] = op_imm(0);
-        words[2] = T_I64;
-        reached[k] = put(v, OP_EXTRACTELEMENT, of, sum, x);
-        i64 is = 0;
-        if (p.flag) {
-            reached[k] = put(v, OP_ZEXT, type, compare(v, P_NE, of, reached[k], int_operand(m, of, 0)), T_I1);
-            const Operand start_flag = reckon(v, OP_AND, type, given(v, k, false), int_operand(m, type, 1));
-            reached[k] = reckon(v, OP_OR, type, reached[k], start_flag);
-            continue;
-        }
-        if (!int_value(m, given(v, k, false), type, &is) || is != (p.op == OP_AND ? -1 : 0)) reached[k] = put(v, p.op, type, reached[k], given(v, k, false));
+// What the sum `k` has come to behind the vectors' loop: its vectors put together, and what it started from.
+Operand write_sum(Vectors* v, u32 k) {
+    Module* m = v->m;
+    Body* out = v->out;
+    const Part& p = v->parts[k];
+    const TypeId type = inst_at(v, k).type, of = p.flag ? int_lane(p.size) : type, vector = vector_of(v, of);
+    const Operand start = given(v, k, false);
+    const u8 op = p.flag ? u8{OP_OR} : p.op;
+    const Part& next = *part_of(v, given(v, k, true));
+    Operand sum = next.vec[0];
+    for (u32 c = 1; c < v->copies; c++) sum = put(v, op, vector, sum, next.vec[c]);
+    // (Halves onto each other, as numbers of 32 bits at least, which any processor moves around in one step.)
+    for (u32 n = v->lanes / 2; n; n /= 2) sum = put(v, op, vector, sum, shuffle(v, vector, sum, n, v->lanes, n, 1));
+    const u32 x = out->extra.count;
+    u32* words = out->extra.push_n(3);
+    words[0] = vector;
+    words[1] = op_imm(0);
+    words[2] = T_I64;
+    sum = put(v, OP_EXTRACTELEMENT, of, sum, x);
+    if (p.flag) {
+        const Operand found = put(v, OP_ZEXT, type, compare(v, P_NE, of, sum, int_operand(m, of, 0)), T_I1);
+        return reckon(v, OP_OR, type, found, reckon(v, OP_AND, type, start, int_operand(m, type, 1)));
     }
-    if (v->straight_out && !known) put_question(v, compare(v, P_EQ, T_I64, done, rounds), straight, v->b);
-    else if (none_left) body_put(out, make_inst(OP_BR, T_VOID, straight, 0), v->loc);
-    else body_put(out, make_inst(OP_BR, T_VOID, v->b, 0), v->loc);
-    body_close(out);
+    i64 is = 0;
+    const bool from_nothing = int_value(m, start, type, &is) && is == (p.op == OP_AND ? -1 : 0);
+    return from_nothing ? sum : put(v, p.op, type, sum, start);
+}
 
-    // The loop as it was goes on from there, or starts.
-    for (u32 k = 0; k < v->count && inst_at(v, k).op == OP_PHI; k++) {
-        Inst* phi = &out->insts.data[v->first + k];
-        u32* x = out->extra.data + phi->a;
-        for (u32 e = 0; e < phi->b; e++) {
-            if (x[2 * e + 1] != v->b) x[2 * e + 1] = whole;
-        }
-        if (!none_left) put_phi_entry(out, phi, reached[k], after);
-    }
-    Inst* way = &out->insts.data[v->in.blocks[v->before].first_inst + v->in.blocks[v->before].inst_count - 1];
-    each_successor(out->extra.data, way, [&](u32* slot) {
-        if (*slot == v->b) *slot = count ? first_question : prepare;
-    });
-    if (!v->straight_out) return;
-    // Straight on, with what is known now.
+// Goes straight on behind the loop, with what is known now.
+void write_straight(Vectors* v, const Operand* reached, u32 straight) {
+    Body* out = v->out;
     const Block& leave = v->in.blocks[v->leave];
     const Inst& only = v->in.insts[leave.first_inst];
     const u32 at = v->g.place[v->leave];
@@ -1078,6 +1033,91 @@ void write_loop(Vectors* v, const Array<Question>& questions) {
             break;
         }
     }
+}
+
+// Writes what comes before the loop. The loop itself and all else is in `out` already, its values and blocks as they were.
+void write_loop(Vectors* v, const Array<Question>& questions) {
+    Module* m = v->m;
+    Body* out = v->out;
+    const u32 chunk = v->lanes * v->copies;
+    v->loc = v->in.locs ? v->in.locs[v->first + v->count - 1] : 0;
+    v->lined.clear();
+    const Inst& counter = inst_at(v, v->counter);
+    const Operand start = given(v, v->counter, false);
+    // (Of a known number either some are left or none.)
+    const u64 known = known_rounds(v);
+    const bool none_left = known && v->straight_out && known % chunk == 0;
+    if (known && !none_left) v->straight_out = false;
+    i64 known_start = 0;
+    const bool from_nothing = int_value(m, start, counter.type, &known_start) && !known_start;
+    // (That the counter starts below its limit: for "not equal" only of a number of 32 bits that is widened.)
+    const bool orders = !known && (v->stay != P_NE || (counter.type == T_I32 && !from_nothing)) && !is_ordered(v);
+
+    NewBlocks at = {};
+    at.first = out->blocks.count;
+    at.count = !known + orders + questions.count;
+    for (const Question& q : questions) at.count += q.store_size != q.other_size;
+    at.whole = at.first + at.count;
+    at.prepare = at.whole + 1;
+    at.vectors = at.whole + 2;
+    at.after = at.whole + 3;
+    at.straight = at.whole + 4;
+    const Operand rounds = write_questions(v, questions, at, known, orders);
+
+    // What the vectors need that does not change.
+    body_open(out);
+    for (u32 k = 0; k + 1 < v->count; k++) {
+        if (v->parts[k].kind != K_VECTOR && inst_at(v, k).op != OP_STORE) continue;
+        visit_vectors(v, k, [&](Operand o, TypeId type) { line_up(v, o, type); });
+        visit_vectors(v, k, [&](Operand o, TypeId) {
+            if (is_inside(v, o) && part_of(v, o)->kind == K_STEADY) want_round(v, o);
+        });
+    }
+    const Operand most = v->straight_out ? rounds : reckon(v, OP_SUB, T_I64, rounds, int_operand(m, T_I64, 1));
+    const Operand done = reckon(v, OP_AND, T_I64, most, int_operand(m, T_I64, -i64{chunk}));
+    // The vectors' loop ends by a phi it has in any case, or by the counter.
+    u32 ends_by = v->counter;
+    for (u32 k = 0; k < v->count && !v->parts[v->counter].wanted; k++) {
+        const Part& p = v->parts[k];
+        if (p.kind == K_STEADY && p.wanted && p.step && is_counted(inst_at(v, k)) && (inst_at(v, k).type == T_PTR || inst_at(v, k).type == T_I64)) ends_by = k;
+    }
+    v->parts[ends_by].wanted = true;
+    const Operand end = steady_after(v, ends_by, done);
+    for (u32 k = 0; k < v->count; k++) {
+        if (v->parts[k].kind == K_STEADY && v->parts[k].wanted && is_counted(inst_at(v, k))) steady(v, op_value(v->first + k + 1), true);
+    }
+    body_put(out, make_inst(OP_BR, T_VOID, at.vectors, 0), v->loc);
+    body_close(out);
+
+    write_vectors_loop(v, at, ends_by, end);
+
+    // After it: what the loop goes on from, or what it would have come to.
+    body_open(out);
+    Operand* reached = push_array_zero<Operand>(v->o->scratch, v->count);
+    for (u32 k = 0; k < v->count && inst_at(v, k).op == OP_PHI; k++) {
+        const Part& p = v->parts[k];
+        if (p.kind == K_STEADY) reached[k] = p.next ? p.next : steady_after(v, k, done);
+        else reached[k] = write_sum(v, k);
+    }
+    if (v->straight_out && !known) put_question(v, compare(v, P_EQ, T_I64, done, rounds), at.straight, v->b);
+    else if (none_left) body_put(out, make_inst(OP_BR, T_VOID, at.straight, 0), v->loc);
+    else body_put(out, make_inst(OP_BR, T_VOID, v->b, 0), v->loc);
+    body_close(out);
+
+    // The loop as it was goes on from there, or starts.
+    for (u32 k = 0; k < v->count && inst_at(v, k).op == OP_PHI; k++) {
+        Inst* phi = &out->insts.data[v->first + k];
+        u32* x = out->extra.data + phi->a;
+        for (u32 e = 0; e < phi->b; e++) {
+            if (x[2 * e + 1] != v->b) x[2 * e + 1] = at.whole;
+        }
+        if (!none_left) put_phi_entry(out, phi, reached[k], at.after);
+    }
+    Inst* way = &out->insts.data[v->in.blocks[v->before].first_inst + v->in.blocks[v->before].inst_count - 1];
+    each_successor(out->extra.data, way, [&](u32* slot) {
+        if (*slot == v->b) *slot = at.count ? at.first : at.prepare;
+    });
+    if (v->straight_out) write_straight(v, reached, at.straight);
 }
 
 }  // namespace

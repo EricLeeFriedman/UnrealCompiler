@@ -5,4 +5,4 @@ constdata           a call of a function with no mangled name yet        # a cla
 constdata           a call of a function template whose arguments are not deduced  # ... with a function pointer made from a lambda
 coro                clang refuses our module: .*exit code 139            # LLVM's optimizer crashes on a valid module (correlated-propagation)
 coro                u2 gives .*live -\d                               # LLVM's optimizer destroys the temporaries of an earlier co_await again after a throw: clang's own -O1 too
-overset             .                                                    # overload sets as arguments: several rare ones
+coro                u2 gives exit code -11 .*\.destroy              # ... which can crash in the frame's destroy function: clang's own -O1 too

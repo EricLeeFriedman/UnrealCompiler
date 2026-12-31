@@ -48033,6 +48033,69 @@ static void check_bases_accessible(Sema* s, u32 decl) {
     }
 }
 
+// Whether the class `decl` is written "__interface".
+static bool written_interface(Sema* s, u32 decl) {
+    u32 at = s->p->decls.data[decl].tok;
+    for (u32 back = 0; at > 0 && back < 64; ++back, --at) {
+        const Kw k = kw_at(s, at - 1);
+        if (k == Kw::interface_) return true;
+        if (k == Kw::class_ || k == Kw::struct_ || k == Kw::union_) return false;
+    }
+    return false;
+}
+
+// Whether an "__interface" may derive from the class: one itself, "::IUnknown" or "::IDispatch" with its uuid and no bases, or a class
+// with no state and no defined member whose one base, public and not virtual, is such a class and no "__interface".
+static bool like_interface(Sema* s, u32 decl, u32 inst, u32 before, u32 depth) {
+    const Parser* p = s->p;
+    if (written_interface(s, decl)) return true;
+    if (depth > 16) return true;
+    bool named = false;
+    const Str name = strtab_get(&p->pp->session->idents, StrId{p->decls.data[decl].name});
+    if (p->decls.data[decl].scope == 1 && (str_eq(name, str_lit("IUnknown")) || str_eq(name, str_lit("IDispatch")))) {
+        u8 guid[16] = {};
+        named = class_uuid(s, decl, guid);
+    }
+    for (u32 child = p->decls.data[decl].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& c = p->decls.data[child];
+        if (c.flags & kDeclFriend) return false;
+        if (c.kind == DeclKind::Field) return false;
+        if (c.kind != DeclKind::Function) continue;
+        if (c.name == kNameConstructor || c.name == kNameDestructor || c.name == kNameConversion || (c.flags & kDeclDefinition)) return false;
+        // (Or defined outside the class, ahead of what derives from it.)
+        outside_definitions(s);
+        const u32* head = s->outside_defs.find((u64{c.scope} << 32) | c.name);
+        for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+            if (p->decls.data[s->outside_list.data[at - 1].decl].tok < before) return false;
+        }
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (!class_bases(s, decl, inst, &bases, &count, &why)) return true;
+    if (named) return count == 0;
+    if (count != 1 || bases[0].is_virtual || bases[0].access != kBaseSpecPublic) return false;
+    const BaseSpec b = bases[0];
+    return b.decl == 0 || (!written_interface(s, b.decl) && like_interface(s, b.decl, b.inst, before, depth + 1));
+}
+
+// "__interface I : S {};" where "S" is no interface.
+static void check_interface_bases(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Class || !(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclUnion)) || p->lang_c || decl_is_dependent(s, decl) || !written_interface(s, decl)) return;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (!class_bases(s, decl, 0, &bases, &count, &why)) return;
+    for (u32 i = 0; i < count; ++i) {
+        // (Copied: asking about a base may read other classes' bases, and the list may move.)
+        if (!class_bases(s, decl, 0, &bases, &count, &why)) return;
+        const BaseSpec b = bases[i];
+        if (b.decl != 0 && (b.access != kBaseSpecPublic || !like_interface(s, b.decl, b.inst, d.tok, 0))) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InterfaceBase);
+    }
+}
+
 // "A() : A(1, 2) {}": there is a constructor for what constructor `ctor`, of a class or of its instance `inst`, leaves its work to.
 static void check_delegation(Sema* s, u32 ctor, u32 inst) {
     const Parser* p = s->p;
@@ -48675,6 +48738,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     }
     for (u32 decl : checked.decls) check_global_initializer(s, decl);
     for (u32 decl : checked.decls) check_floating_template_parameter(s, decl);
+    for (u32 decl : checked.decls) check_interface_bases(s, decl);
     for (const NameRival& rival : p->rivals) {
         if (rival.tok >= checks_begin_tokens(s)) check_name_rival(s, rival);
     }

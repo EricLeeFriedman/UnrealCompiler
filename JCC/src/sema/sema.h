@@ -828,6 +828,7 @@ enum class DiagCode : u16 {
     TemplateDefaultRepeated,
     TemplateParamsDiffer,
     FloatingTemplateParameter,
+    InterfaceBase,
     TemplateKindRedeclared,
     TemplateArgumentsNeeded,
     PartialDefaultArgument,

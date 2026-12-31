@@ -166,6 +166,7 @@ CXX/expr/expr.post/expr.call/p4.cpp
 CXX/expr/expr.post/expr.ref/p3.cpp
 CXX/expr/expr.post/expr.reinterpret.cast/p1-0x.cpp
 CXX/expr/expr.post/expr.static.cast/p3-0x.cpp
+CXX/expr/expr.post/expr.static.cast/p7.cpp
 CXX/expr/expr.post/expr.static.cast/p9-0x.cpp
 CXX/expr/expr.post/expr.type.conv/p1-0x.cpp
 CXX/expr/expr.post/expr.type.conv/p1.cpp
@@ -987,6 +988,7 @@ SemaTemplate/instantiate-overloaded-arrow.cpp
 SemaTemplate/instantiate-partial-spec.cpp
 SemaTemplate/instantiate-requires-clause.cpp
 SemaTemplate/instantiate-static-local.cpp
+SemaTemplate/instantiate-subscript.cpp
 SemaTemplate/instantiate-template-argument.cpp
 SemaTemplate/instantiate-type.cpp
 SemaTemplate/instantiate-typedef.cpp

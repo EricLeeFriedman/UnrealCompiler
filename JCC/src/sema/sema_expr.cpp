@@ -45740,12 +45740,63 @@ static void check_qualified_names(Sema* s, Env env, u32 tok, u32 end, bool in_bo
 }
 
 // "static constexpr int v = T::nothing;", or an inline one: what the initializer names must be there once the member is used.
+// "template <class T> T X<T>::value = 0;": a static member defined outside its class template is made, with what initializes it, for
+// each use of the member that needs it, and what is wrong there is said then. Not where the program says the member of this
+// instance itself, "template <> int X<int>::value;".
+static void check_static_definition(Sema* s, u32 var, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[var];
+    outside_definitions(s);
+    const u32* head = s->outside_defs.find((u64{d.scope} << 32) | d.name);
+    u32 definition = 0;
+    for (u32 at = head != nullptr ? *head : 0; at != 0; at = s->outside_list.data[at - 1].inst) {
+        const u32 x = s->outside_list.data[at - 1].decl;
+        if (p->decls.data[x].kind != DeclKind::Var) continue;
+        const u32 specialized = specialized_member_inst(s, x);
+        if (specialized == inst) return;
+        if (specialized == 0 && x != var) definition = x;
+    }
+    // (Not where an "extern template struct X<int>;" says the member is made by another file.)
+    if (definition == 0 || (sema_instantiated_extern(s, inst) && !has_specifier(s, definition, Kw::inline_))) return;
+    bool added = false;
+    s->static_definitions_typed.find_or_add((u64{definition} << 32) | inst, 0, &added);
+    if (!added || s->typing_variables >= 32) return;
+    const Decl& o = p->decls.data[definition];
+    if (pp_in_system_header(p->pp, p->toks.data[o.tok].loc)) return;
+    Typer t = {};
+    typer_begin_inst(s, &t, definition, inst);
+    if (t.in_template) return;
+    const QualType type = decl_type(s, definition, inst);
+    if (type == 0 || is_unresolved(s, type)) return;
+    ++s->typing_variables;
+    QualType element = type;
+    while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+    const bool object = canonical_type(s, element).kind == TypeKind::Record;
+    if (o.init == 0) {
+        if (object && !is_unresolved(s, element)) report_no_constructor(s, &t, o.tok, constructor_for(&t, element, 0, true, 0));
+    } else if (const NodeKind how = p->nodes.data[o.init].kind; how != NodeKind::InitList && how != NodeKind::Body) {
+        if (how == NodeKind::ParenInit) {  // ("T X<T>::value(1, 2);": the constructor the values choose.)
+            if (canonical_type(s, type).kind == TypeKind::Record) report_no_constructor(s, &t, o.tok, constructor_for(&t, type, o.init, true, 0));
+        } else {
+            type_expr(&t, o.init, 0);
+            if (canonical_type(s, type).kind == TypeKind::Record) report_object_not_made(&t, definition, type, constructor_for(&t, type, o.init, false, 0));
+            else report_invalid_initialization(s, &t, definition, type);
+        }
+    }
+    --s->typing_variables;
+}
+
 void check_used_static(Sema* s, u32 var, u32 inst) {
     const Parser* p = s->p;
     if (p->lang_c || inst == 0 || s->report_muted != 0 || s->returns_asked != 0 || s->unevaluated != 0 || (s->insts.data[inst].flags & (kInstDependent | kInstRaw))) return;
     const Decl& d = p->decls.data[var];
     const Scope& scope = p->scopes.data[d.scope];
-    if (d.kind != DeclKind::Var || d.init == 0 || scope.kind != ScopeKind::Class || scope.owner == 0 || !has_specifier(s, var, Kw::static_) || (!has_specifier(s, var, Kw::constexpr_) && !has_specifier(s, var, Kw::inline_))) return;
+    if (d.kind != DeclKind::Var || scope.kind != ScopeKind::Class || scope.owner == 0 || !has_specifier(s, var, Kw::static_)) return;
+    if (!has_specifier(s, var, Kw::constexpr_) && !has_specifier(s, var, Kw::inline_)) {
+        if (d.init == 0) check_static_definition(s, var, inst);
+        return;
+    }
+    if (d.init == 0) return;
     const DeclSyntax* sx = syntax_or_null(s, var);
     if (sx == nullptr || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
     // ("template <> int W<S>::k = 3;": a member also declared outside its class may have its own definition for this instance, whose

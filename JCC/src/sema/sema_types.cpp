@@ -1801,6 +1801,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->operator_usings.init(&s->arena);
     s->using_directives.init(&s->arena);
     s->outside_defs.init(&s->arena, 1 << 8);
+    s->static_definitions_typed.init(&s->arena, 1 << 6);
     s->outside_list.init(&s->arena, 64);
     s->member_class_next.init(&s->arena, 1 << 4);
     s->member_class_next_all.init(&s->arena, 1 << 4);

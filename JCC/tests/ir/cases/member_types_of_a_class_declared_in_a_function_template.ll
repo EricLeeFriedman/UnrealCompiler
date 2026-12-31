@@ -48,7 +48,7 @@ L0:
   ret i32 %t17
 }
 
-define linkonce_odr dso_local i32 @"?Get@?$Inner@UFStat_Y@?1??Plain@@YAHXZ@$00@@QEBAHXZ"(ptr %this) comdat {
+define internal i32 @"?Get@?$Inner@UFStat_Y@?1??Plain@@YAHXZ@$00@@QEBAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -63,8 +63,6 @@ L3:
   %t2 = add nsw i32 %t0, %t1
   ret i32 %t2
 }
-
-$"?Get@?$Inner@UFStat_Y@?1??Plain@@YAHXZ@$00@@QEBAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat {
 L0:
@@ -134,12 +132,10 @@ L0:
 
 $"??$A8@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?Value@FStat_Y@?1??Plain@@YAHXZ@SAHXZ"() comdat {
+define internal i32 @"?Value@FStat_Y@?1??Plain@@YAHXZ@SAHXZ"() {
 L0:
   ret i32 6
 }
-
-$"?Value@FStat_Y@?1??Plain@@YAHXZ@SAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?Get@?$Inner@UFStat_X@?1???$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z@$00@@QEBAHXZ"(ptr %this) comdat {
 L0:

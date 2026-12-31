@@ -336,7 +336,7 @@ L0:
   ret i32 %t0
 }
 
-define linkonce_odr dso_local i32 @"?f@S@?1???$?RFM@<lambda_1>@?1??t2@?A0x74C3D617@n0@@YAHXZ@QEBA@FM@Z@SAHPEAFPEAM@Z"(ptr %a0, ptr %a1) comdat {
+define internal i32 @"?f@S@?1???$?RFM@<lambda_1>@?1??t2@?A0x74C3D617@n0@@YAHXZ@QEBA@FM@Z@SAHPEAFPEAM@Z"(ptr %a0, ptr %a1) {
 L0:
   %v141 = alloca ptr, align 8
   %v142 = alloca ptr, align 8
@@ -353,16 +353,12 @@ L0:
   ret i32 %t7
 }
 
-$"?f@S@?1???$?RFM@<lambda_1>@?1??t2@?A0x74C3D617@n0@@YAHXZ@QEBA@FM@Z@SAHPEAFPEAM@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"?f@S@?1???$?R$$V@<lambda_1>@?1??t2@?A0x74C3D617@n0@@YAHXZ@QEBA@XZ@SAHXZ"() comdat {
+define internal i32 @"?f@S@?1???$?R$$V@<lambda_1>@?1??t2@?A0x74C3D617@n0@@YAHXZ@QEBA@XZ@SAHXZ"() {
 L0:
   ret i32 0
 }
 
-$"?f@S@?1???$?R$$V@<lambda_1>@?1??t2@?A0x74C3D617@n0@@YAHXZ@QEBA@XZ@SAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?g@S@?1???$?RUP@n0@@H@<lambda_1>@?1??t3@?A0x74C3D617@n0@@YAHXZ@QEBA@UP@4@0H@Z@QEAAH0@Z"(ptr %this, i64 %a0) comdat {
+define internal i32 @"?g@S@?1???$?RUP@n0@@H@<lambda_1>@?1??t3@?A0x74C3D617@n0@@YAHXZ@QEBA@UP@4@0H@Z@QEAAH0@Z"(ptr %this, i64 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v40 = alloca [8 x i8], align 4
@@ -376,9 +372,7 @@ L0:
   ret i32 %t4
 }
 
-$"?g@S@?1???$?RUP@n0@@H@<lambda_1>@?1??t3@?A0x74C3D617@n0@@YAHXZ@QEBA@UP@4@0H@Z@QEAAH0@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"?g@S@?1???$?R$$V@<lambda_1>@?1??t3@?A0x74C3D617@n0@@YAHXZ@QEBA@UP@4@@Z@QEAAH0@Z"(ptr %this, i64 %a0) comdat {
+define internal i32 @"?g@S@?1???$?R$$V@<lambda_1>@?1??t3@?A0x74C3D617@n0@@YAHXZ@QEBA@UP@4@@Z@QEAAH0@Z"(ptr %this, i64 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v40 = alloca [8 x i8], align 4
@@ -392,9 +386,7 @@ L0:
   ret i32 %t4
 }
 
-$"?g@S@?1???$?R$$V@<lambda_1>@?1??t3@?A0x74C3D617@n0@@YAHXZ@QEBA@UP@4@@Z@QEAAH0@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"?g@S@?1???$?RDH@<lambda_1>@?1??t4@?A0x74C3D617@n0@@YAHXZ@QEBA@DH@Z@QEAAHXZ"(ptr %this) comdat {
+define internal i32 @"?g@S@?1???$?RDH@<lambda_1>@?1??t4@?A0x74C3D617@n0@@YAHXZ@QEBA@DH@Z@QEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -408,9 +400,7 @@ L0:
   ret i32 %t6
 }
 
-$"?g@S@?1???$?RDH@<lambda_1>@?1??t4@?A0x74C3D617@n0@@YAHXZ@QEBA@DH@Z@QEAAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?g@S@?1???$?RN@<lambda_1>@?1??t4@?A0x74C3D617@n0@@YAHXZ@QEBA@N@Z@QEAAHXZ"(ptr %this) comdat {
+define internal i32 @"?g@S@?1???$?RN@<lambda_1>@?1??t4@?A0x74C3D617@n0@@YAHXZ@QEBA@N@Z@QEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -420,8 +410,6 @@ L0:
   %t3 = add nsw i32 %t2, %t1
   ret i32 %t3
 }
-
-$"?g@S@?1???$?RN@<lambda_1>@?1??t4@?A0x74C3D617@n0@@YAHXZ@QEBA@N@Z@QEAAHXZ" = comdat any
 
 define internal i32 @"lambda.19"(ptr %closure, i1 zeroext %a0) {
 L0:

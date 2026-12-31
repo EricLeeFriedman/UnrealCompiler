@@ -1,0 +1,268 @@
+// Pointers a constant's constructors keep to the object they make, or to another part of it: they are where it stays,
+// and the object is a constant. And constants that name themselves in their initializer.
+namespace n0 {
+struct C { int m, n; constexpr C(C* t) : m(42), n(t->m) {} };
+struct D { C c; constexpr D() : c(&c) {} };
+static_assert(D().c.n == 42);
+int run() { return D().c.n; }
+}
+namespace n1 {
+struct C { int m, n; constexpr C(C* t) : m(42), n(t->m) {} };
+struct D { C c; constexpr D() : c(&c) {} };
+D gd;
+int run() { return gd.c.n; }
+}
+namespace n2 {
+struct C { int m, n; constexpr C(int v, C* t) : m(v), n(t->m + 1) {} };
+struct D { C c[2]; constexpr D() : c{{1, c}, {2, &c[0]}} {} };
+constexpr D gd;
+int run() { D h; return gd.c[1].n + 10 * h.c[0].n + 100 * gd.c[0].n; }
+}
+namespace n3 {
+struct C { int m, n; constexpr C(C* t) : m(42), n(t->m) {} };
+struct D : C { constexpr D() : C(this) {} };
+constexpr D gd;
+int run() { D h; return gd.n + h.n; }
+}
+namespace n4 {
+struct C { int m, n; constexpr C(C* t) : m(42), n(t->m) {} };
+struct D { C c = C(&c); };
+constexpr D gd;
+int run() { D h; return gd.c.n + h.c.n; }
+}
+namespace n5 {
+struct D { int m, n; constexpr D() : m(42), n(this->m) {} };
+constexpr D gd;
+int run() { return gd.n; }
+}
+namespace n6 {
+struct C { int m, n; constexpr C(C* t) : m(42), n(0) { n = t->m; } };
+struct D { C c; constexpr D() : c(&c) {} };
+constexpr D gd{};
+int run() { return gd.c.n; }
+}
+namespace n7 {
+struct N;
+struct L { N* head = nullptr; int n = 0; };
+struct N { N* next; int v; constexpr N(L& l, int v) : next(l.head), v(v) { l.head = this; ++l.n; } };
+struct D { L l; N a, b; N c[2]; constexpr D() : a(l, 1), b(l, 2), c{{l, 3}, {l, 4}} {} constexpr int sum() const { int r = 0; for (N* p = l.head; p; p = p->next) r = r * 10 + p->v; return r; } };
+static_assert(D().sum() == 4321);
+constinit D gd;
+int run() { gd.a.v = 7; return gd.sum() + gd.l.n; }
+}
+namespace n8 {
+struct L { const void* p = nullptr; };
+struct B { int x; constexpr B(L* l) : x(3) { l->p = this; } };
+struct A { int q = 1; };
+struct D : A, B { L* l; constexpr D(L* l) : B(l), l(l) {} constexpr bool ok() const { return l->p == static_cast<const B*>(this); } };
+constexpr bool f() { L l; D d(&l); return d.ok(); }
+static_assert(f());
+int run() { return f(); }
+}
+namespace n9 {
+struct B { int r; constexpr B() : r(0) { r = who(); } constexpr virtual int who() const { return 1; } };
+struct M : B { int s; constexpr M() : s(who()) {} constexpr int who() const override { return 2; } };
+struct D { M m; int t; constexpr D() : t(m.who()) {} };
+struct E : M { int u = who(); constexpr int who() const override { return 5; } };
+struct F : E { int w; constexpr F() : w(who()) {} constexpr int who() const override { return 7; } };
+constexpr D d;
+constexpr F f;
+static_assert(f.u == 5 && f.r == 1 && f.s == 2 && f.w == 7);
+int run() { return d.m.r + 10 * d.m.s + 100 * d.t + 1000 * f.u + 10000 * f.w; }
+}
+namespace n10 {
+struct T { int* c; int k; constexpr T(int* c, int k) : c(c), k(k) {} constexpr ~T() { *c = *c * 10 + k; } };
+struct B { T t; constexpr B(int* c) : t(c, 1) {} };
+struct D : B { T u; T v[2]; constexpr D(int* c) : B(c), u(T(c, 2)), v{{c, 3}, {c, 4}} {} };
+constexpr int f() { int n = 0; { D d(&n); } return n; }
+static_assert(f() == 4321);
+int run() { return f(); }
+}
+namespace n11 {
+struct S { char buf[8]; char* p; int n; constexpr S(const char* t) : buf{}, p(buf), n(0) { for (; *t; ++t) p[n++] = *t; } constexpr S(const S& o) : buf{}, p(buf), n(o.n) { for (int i = 0; i < n; ++i) p[i] = o.p[i]; } };
+struct P { S a, b; constexpr P(S x, S y) : a(x), b(y) {} };
+struct Q { P p; S c = "zz"; constexpr Q() : p("ab", "cd") {} };
+constinit Q q;
+int run() { q.p.a.p[1] = 'x'; q.c.p[0] = 'y'; return q.p.a.buf[1] + 1000 * (q.c.buf[0]) + (q.p.b.p == q.p.b.buf); }
+}
+namespace n12 {
+struct C { int m, n; constexpr C(C* t) : m(4), n(t->m) {} };
+struct U { union { int i; C c; }; int k; constexpr U() : c(&c), k(c.n) {} };
+constexpr U u;
+int run() { return u.k + u.c.n; }
+}
+namespace n13 {
+struct C { int m; const C* self; constexpr C(int a, int) : m(a), self(this) {} constexpr C() : C(5, 6) {} };
+struct D { int z; C c; C e{7, 8}; constexpr D() : z(1) {} };
+constexpr D d;
+static_assert(d.c.self == &d.c && d.e.self == &d.e);
+int run() { return d.c.self->m + 10 * d.e.self->m; }
+}
+namespace n14 {
+struct C { int m; const C* self; constexpr C(int a) : m(a), self(this) {} };
+struct A { int q; C c; C d[2]; };
+struct D { A a{1, {2}, {3, 4}}; A b = {5, 6, {7, 8}}; };
+constexpr D d;
+constexpr A e{1, {2}, {3, 4}};
+int run() { return d.a.c.self->m + d.a.d[1].self->m * 10 + d.b.c.self->m * 100 + d.b.d[0].self->m * 1000 + e.d[1].self->m * 10000; }
+}
+namespace n15 {
+struct C { int m, n; constexpr C(C* t, int) : m(4), n(t->m) {} };
+struct D { int a = 3; int* p = &a; C c = {&c, 1}; C d = C(&d, 2); int z = d.n + *p; };
+constinit D d;
+int run() { return d.c.n + 10 * d.d.n + 100 * d.z; }
+}
+namespace n16 {
+struct R { const void* p = 0; };
+struct B { int v; constexpr B(R* r, int v) : v(v) { r->p = this; } };
+struct D : B { using B::B; int w = v + 1; };
+struct E { R r; int k = 2; D d{&r, 5}; };
+constexpr E e;
+static_assert(e.r.p == &e.d);
+int run() { return e.d.w; }
+}
+namespace n17 {
+struct C { int m, n; constexpr C(const C* t) : m(42), n(t->m) {} };
+constexpr C gc(&gc);
+static_assert(gc.n == 42);
+int run() { constexpr static C lc(&lc); return gc.n + lc.n; }
+}
+namespace n18 {
+struct Node { const Node* next; int v; };
+constexpr Node one{&one, 5};
+static_assert(one.next == &one && one.next->v == 5);
+struct Two { Node a, b; };
+constexpr Two two{{&two.b, 1}, {&two.a, 2}};
+static_assert(two.a.next == &two.b && two.a.next->next->v == 1);
+int run() { static constexpr Node l{&l, 6}; return one.next->v + two.a.next->v * 10 + l.next->v * 100; }
+}
+namespace n19 {
+struct A { int x; int* p; const void* q; int y; };
+constinit A a = {3, &a.x, &a, a.x + 4};
+const A b = {3, nullptr, &b, b.x + 4};
+int run() { *a.p = 9; return a.x + a.y * 10 + (a.q == &a) * 100 + b.y * 1000 + (b.q == &b) * 10000; }
+}
+namespace n20 {
+template <class T> struct S { T v; const S* me; static const S self; constexpr S(T v, const S* m) : v(v), me(m) {} };
+template <class T> constexpr S<T> S<T>::self(7, &S<T>::self);
+template <class T> constexpr S<T> var(8, &var<T>);
+static_assert(var<int>.me->v == 8);
+int run() { return S<int>::self.me->v + 10 * var<long>.me->v + (S<int>::self.me == &S<int>::self) * 100; }
+}
+namespace n21 {
+struct L { L* n; L* p; constexpr L() : n(this), p(this) {} constexpr L(L* a) : n(a), p(a->p) { a->p = this; } };
+constinit L head;
+struct R { L h, a, b; constexpr R() : a(&h), b(&h) {} };
+constinit R r;
+int run() { return (head.n == &head) + 2 * (r.h.p == &r.b) + 4 * (r.b.n == &r.h) + 8 * (r.b.p == &r.a); }
+}
+namespace n22 {
+struct V { int k; constexpr V(int k) : k(k) {} constexpr virtual int f() const { return k; } };
+struct W : V { const V* o; constexpr W(const V* o, int k) : V(k), o(o) {} constexpr int f() const override { return 10 * k; } };
+constexpr W w(&w, 3);
+static_assert(w.o->f() == 30);
+int run() { return w.o->f(); }
+}
+namespace n23 {
+struct T { const T* p; int n; T(const T* p) : p(p), n(1) {} T(const T&) = default; };
+T t(&t);
+static T u = T(&u);
+const T v = &v;
+int run() { return (t.p == &t) + 2 * (u.p == &u) + 4 * (v.p == &v); }
+}
+namespace n24 {
+constexpr int size(const void*) { return 3; }
+struct B { int n; constexpr B(int n) : n(n) {} };
+constexpr B b(size(&b) + (int)sizeof(b));
+static_assert(b.n == 7);
+int run() { const B c(size(&c) + sizeof c); return b.n * 10 + c.n; }
+}
+namespace n25 {
+struct F { const int* p; int a[3]; int s; };
+constexpr F f{f.a + 1, {4, 5, 6}, f.a[0] + f.a[2]};
+static_assert(*f.p == 5 && f.s == 10);
+int run() { return *f.p * 100 + f.s; }
+}
+namespace n26 {
+int g() { return 4; }
+struct F { const F* p; int s, t; };
+const F f{&f, g(), f.s + 2};
+int run() { return f.p->s + 10 * f.t; }
+}
+namespace n27 {
+int g() { return 4; }
+struct F { const F* p; int s, t; };
+extern const F b;
+const F a{&b, g(), 3};
+const F b{&a, a.t + 1, g()};
+int run() { return a.p->s + 10 * b.p->s; }
+}
+namespace n28 {
+struct N { const N* me; int k; constexpr N(int k) : me(this), k(k) {} ~N() { } };
+struct M { int z; N a; N b[2]; const int* p; constexpr M() : z(4), a(5), b{6, 7}, p(&b[1].k) {} };
+extern M m;
+int early = m.b[1].me->k + *m.p;
+M m;
+int run() { return early + (m.b[1].me == &m.b[1]) * 100; }
+}
+namespace n29 {
+struct B0 { int x = 1; virtual ~B0() {} };
+struct L { L* n; L* p; constexpr L() : n(this), p(this) {} };
+struct D : B0, L { int q; constexpr D() : q(3) {} };
+extern D d;
+bool early = d.n == &d && d.p->n == &d;
+D d;
+int run() { return early + 2 * (d.n == static_cast<L*>(&d)) + d.q * 10; }
+}
+namespace n30 {
+struct A { int v; const int& r; constexpr A(int v) : v(v), r(this->v) {} };
+extern const A a;
+int early = a.r;
+constexpr A a(9);
+template <class T> struct H { static const A s; static inline A i{12}; };
+template <class T> constexpr A H<T>::s(11);
+int run() { return early + a.r * 10 + H<int>::s.r * 100 + H<char>::i.r * 1000 + (&H<char>::i.r == &H<char>::i.v); }
+}
+namespace n31 {
+struct U { union { int i; float f; }; int* p; constexpr U() : i(3), p(&i) {} };
+U u;
+struct V { void* v; V* w; int tail; constexpr V() : v(&tail), w(this + 1), tail(2) {} };
+V v;
+int run() { return *u.p + 10 * *(int*)v.v + 100 * (v.w == &v + 1); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n6::run();
+    h = h * 31 + n7::run();
+    h = h * 31 + n8::run();
+    h = h * 31 + n9::run();
+    h = h * 31 + n10::run();
+    h = h * 31 + n11::run();
+    h = h * 31 + n12::run();
+    h = h * 31 + n13::run();
+    h = h * 31 + n14::run();
+    h = h * 31 + n15::run();
+    h = h * 31 + n16::run();
+    h = h * 31 + n17::run();
+    h = h * 31 + n18::run();
+    h = h * 31 + n19::run();
+    h = h * 31 + n20::run();
+    h = h * 31 + n21::run();
+    h = h * 31 + n22::run();
+    h = h * 31 + n23::run();
+    h = h * 31 + n24::run();
+    h = h * 31 + n25::run();
+    h = h * 31 + n26::run();
+    h = h * 31 + n27::run();
+    h = h * 31 + n28::run();
+    h = h * 31 + n29::run();
+    h = h * 31 + n30::run();
+    h = h * 31 + n31::run();
+    return static_cast<int>(h);
+}

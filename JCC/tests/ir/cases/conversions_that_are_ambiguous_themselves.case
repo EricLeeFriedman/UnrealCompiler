@@ -1,0 +1,59 @@
+// A conversion two constructors do alike ties with any other; members that are const and volatile are not ordered by
+// constraints.
+namespace n0 {
+struct C0 { int m; C0(int x, int) : m(x) {} C0(int x) : m(x) {} C0(char x, ...) : m(x + 1000) {} };
+struct C1 : C0 { C1(int x) : C0(x) {} C1(char x, ...) : C0(x) {} using C0::operator=; using C0::C0; };
+template <class T> int g(T& x) { if constexpr (requires { x = 2.5f; }) { x = 2.5f; return x.m; } else return -5; }
+int run() { C1 a(3); return g(a); }
+}
+namespace n1 {
+struct O { int m; O(int x = 4) : m(x) {} O(O&& o) : m(o.m) {} O& operator=(O&& o) { m = o.m; return *this; } };
+struct C0 { int m; C0(int x) : m(x) {} C0(char x, ...) : m(x + 1000) {} };
+struct C1 : C0 { C1(int x) : C0(x) {} C1(char x, ...) : C0(x) {} using C0::operator=; using C0::C0; virtual ~C1() {} O f1; };
+template <class T> int g(T& x) { if constexpr (requires { x = 2.5f; }) { x = 2.5f; return x.m; } else return -5; }
+int run() { C1 a(3); return g(a); }
+}
+namespace n2 {
+struct C0 { int m; C0(int x) : m(x) {} C0(char x, ...) : m(x + 1000) {} };
+struct C1 : C0 { C1(int x) : C0(x) {} C1(char x, ...) : C0(x) {} using C0::operator=; using C0::C0; C1(const C1&) = delete; C1& operator=(const C1&) = delete; };
+template <class T> int g(T& x) { if constexpr (requires { x = 2.5f; }) { x = 2.5f; return x.m; } else return -5; }
+int run() { C1 a(3); return g(a); }
+}
+namespace n3 {
+struct C0 { int m; C0(int x) : m(x) {} C0(char x, ...) : m(x + 1000) {} };
+struct C1 : C0 { C1(int x) : C0(x) {} C1(char x, ...) : C0(x) {} using C0::operator=; using C0::C0; C1& operator=(const C1&) = delete; };
+template <class T> constexpr int g(T* x) { return requires(T t) { t = 2.5f; }; }
+int run() { C1* a = 0; return g(a); }
+}
+namespace n4 {
+struct C0 { int m; C0(int x) : m(x) {} C0(char x, ...) : m(x + 1000) {} };
+struct C1 : C0 { C1(int x) : C0(x) {} C1(char x, ...) : C0(x) {} using C0::C0; };
+void f(const C1&);
+void f(const C0&);
+void f(C0&&);
+template <class T> constexpr int g(T x) { return requires { f(x); }; }
+int run() { return g(2.5f); }
+}
+namespace n5 {
+struct C0 { int m; C0(int x) : m(x) {} C0(char x, ...) : m(x + 1000) {} };
+struct C1 { int m; C1& operator=(const C1&) = delete; void operator=(const C0&); void operator=(C0&&);};
+template <class T> constexpr int g(T* x) { return requires(T t) { t = 2.5f; }; }
+int run() { C1* a = 0; return g(a); }
+}
+namespace n6 {
+template <class T> concept S = sizeof(T) <= 4;
+struct B { template <class T> requires (S<T> && sizeof(T) == 4) int g(T) volatile { return 1; } template <class T> int g(T) const requires (S<T>) { return 2; } template <S T> int h(T) volatile { return 3; } template <class T> int h(T) const { return 4; } template <class T> int k(T*) volatile { return 5; } template <class T> int k(T) const { return 6; } };
+template <class O> int f(O& o, int i) { int r = 0; if constexpr (requires { o.g(i); }) r += o.g(i); if constexpr (requires { o.h(i); }) r += 10 * o.h(i); if constexpr (requires { o.k(&i); }) r += 100 * o.k(&i); return r; }
+int run() { B b; const B c; volatile B v; return f(b, 1) + 1000 * f(c, 1); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n6::run();
+    return static_cast<int>(h);
+}

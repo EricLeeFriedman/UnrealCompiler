@@ -1,0 +1,18 @@
+// Range-based for loops over classes that have a member of only one of the names begin and end: the functions beside
+// the class are called.
+namespace n0 {
+struct T { int begin; int a[3] = {1, 2, 3}; };
+int* begin(T& t) { return t.a; }
+int* end(T& t) { return t.a + 3; }
+struct U { int* end() { return 0; } int a[3] = {4, 5, 6}; };
+int* begin(U& t) { return t.a; }
+int* end(U& t) { return t.a + 3; }
+namespace n { template<class T> struct V { T* begin() { return 0; } T a[2] = {7, 8}; }; template<class T> T* begin(V<T>& t) { return t.a; } template<class T> T* end(V<T>& t) { return t.a + 2; } }
+template<class T> int sum(T& t) { int r = 0; for (auto x : t) r = r * 10 + x; return r; }
+int run() { T t{}; U u; n::V<int> v; int r = 0; for (int x : t) r = r * 10 + x; for (int x : u) r = r * 10 + x; for (int x : v) r = r * 10 + x; return r + sum(t) + sum(u) + sum(v); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    return static_cast<int>(h);
+}

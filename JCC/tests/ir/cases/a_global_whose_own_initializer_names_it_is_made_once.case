@@ -1,0 +1,10 @@
+// "const int V = f(&V);" makes V once: one definition, and one call of f when the program starts.
+static int calls;
+static int count(const int* p) { return ++calls + *p; }
+static int count(const int& r, int) { return ++calls + r; }
+const int by_address = count(&by_address);
+namespace {
+static const int unnamed = count(&unnamed);
+const int by_reference = count(by_reference, 0);
+}
+int run() { return calls * 1000 + by_address * 100 + unnamed * 10 + by_reference; }

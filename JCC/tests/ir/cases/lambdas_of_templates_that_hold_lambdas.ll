@@ -1460,7 +1460,7 @@ L0:
 
 $"?ig@@YA@XZ" = comdat any
 
-define linkonce_odr dso_local void @"??RL@?1??t49@@YAHXZ@QEBA@XZ"(ptr %this, ptr sret([1 x i8]) align 1 %ret) comdat {
+define internal void @"??RL@?1??t49@@YAHXZ@QEBA@XZ"(ptr %this, ptr sret([1 x i8]) align 1 %ret) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
@@ -1473,8 +1473,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m2, i64 1, i1 false)
   ret void
 }
-
-$"??RL@?1??t49@@YAHXZ@QEBA@XZ" = comdat any
 
 define linkonce_odr dso_local void @"?g@M@@QEAA@XZ"(ptr %this, ptr sret([8 x i8]) align 8 %ret) comdat {
 L0:

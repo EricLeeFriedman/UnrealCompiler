@@ -2202,7 +2202,7 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 // parameter's own qualifiers in it, "void (*)(void* const)" is "P6AXQEAX@Z".)
                 return put_function(m, written_function(s, type, c.kind, pc), false, 0, false, true);
             }
-            put(m, 'E');  // a 64-bit pointer
+            if (!(c.flags & kTypePointer32)) put(m, 'E');  // a 64-bit pointer
             if (qt_quals(q) & kQualRestrict) put(m, 'I');  // __restrict
             if (pc.kind == TypeKind::Array) return put_array_pointed(m, pointee, false);
             put(m, qualifier_code(qt_quals(pointee)));

@@ -120,7 +120,7 @@ L0:
 
 $"?twice@?$Box@J@@QEBAHXZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??$?6W4EVersion@?1??versions@@YAHAEAUAr@@@Z@@@YAAEAUAr@@AEAU0@AEAW4EVersion@?1??versions@@YAH0@Z@@Z"(ptr %a0, ptr %a1) comdat {
+define internal ptr @"??$?6W4EVersion@?1??versions@@YAHAEAUAr@@@Z@@@YAAEAUAr@@AEAU0@AEAW4EVersion@?1??versions@@YAH0@Z@@Z"(ptr %a0, ptr %a1) {
 L0:
   %v55 = alloca ptr, align 8
   %v56 = alloca ptr, align 8
@@ -137,9 +137,7 @@ L0:
   ret ptr %t6
 }
 
-$"??$?6W4EVersion@?1??versions@@YAHAEAUAr@@@Z@@@YAAEAUAr@@AEAU0@AEAW4EVersion@?1??versions@@YAH0@Z@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$size_of_it@W4EVersion@?1??versions@@YAHAEAUAr@@@Z@@@YAHW4EVersion@?1??versions@@YAHAEAUAr@@@Z@@Z"(i8 %a0) comdat {
+define internal i32 @"??$size_of_it@W4EVersion@?1??versions@@YAHAEAUAr@@@Z@@@YAHW4EVersion@?1??versions@@YAHAEAUAr@@@Z@@Z"(i8 %a0) {
 L0:
   %v60 = alloca i8, align 1
   store i8 %a0, ptr %v60, align 1
@@ -150,9 +148,7 @@ L0:
   ret i32 %t3
 }
 
-$"??$size_of_it@W4EVersion@?1??versions@@YAHAEAUAr@@@Z@@@YAHW4EVersion@?1??versions@@YAHAEAUAr@@@Z@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$size_of_it@W4Plain@?1??versions@@YAHAEAUAr@@@Z@@@YAHW4Plain@?1??versions@@YAHAEAUAr@@@Z@@Z"(i32 %a0) comdat {
+define internal i32 @"??$size_of_it@W4Plain@?1??versions@@YAHAEAUAr@@@Z@@@YAHW4Plain@?1??versions@@YAHAEAUAr@@@Z@@Z"(i32 %a0) {
 L0:
   %v60 = alloca i32, align 4
   store i32 %a0, ptr %v60, align 4
@@ -161,8 +157,6 @@ L0:
   %t2 = add nsw i32 %t0, %t1
   ret i32 %t2
 }
-
-$"??$size_of_it@W4Plain@?1??versions@@YAHAEAUAr@@@Z@@@YAHW4Plain@?1??versions@@YAHAEAUAr@@@Z@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"?f@S@NS@@QEAAHXZ"(ptr %this) comdat {
 L0:

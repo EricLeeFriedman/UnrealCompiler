@@ -1,0 +1,18 @@
+// (The range is held by "auto&& __range", so begin and end are given an lvalue: "begin(Free&)" can take what "make()" returns.)
+int gone;
+struct Free { int v[3]; ~Free() { ++gone; } };
+int* begin(Free& f) { return f.v; }
+int* end(Free& f) { return f.v + 3; }
+int* begin(Free&& f) { return f.v + 2; }
+int* end(Free&& f) { return f.v + 3; }
+struct Only { int v[2]; };
+int* begin(Only& f) { return f.v; }
+int* end(Only& f) { return f.v + 2; }
+struct Member { int v[2]; int* begin() & { return v; } int* begin() && { return v + 1; } int* end() & { return v + 2; } int* end() && { return v + 2; } };
+int run() {
+    int sum = 0;
+    for (int x : Free{{1, 2, 3}}) sum = sum * 10 + x;
+    for (int x : Only{{4, 5}}) sum = sum * 10 + x;
+    for (int x : Member{{6, 7}}) sum = sum * 10 + x;
+    return sum * 10 + gone;
+}

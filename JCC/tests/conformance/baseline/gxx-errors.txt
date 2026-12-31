@@ -120,6 +120,7 @@ cpp0x/decltype-err1.C
 cpp0x/decltype-incomplete1.C
 cpp0x/decltype10.C
 cpp0x/decltype13.C
+cpp0x/decltype2.C
 cpp0x/decltype37.C
 cpp0x/decltype43.C
 cpp0x/decltype63.C
@@ -314,6 +315,7 @@ cpp0x/range-for19.C
 cpp0x/range-for23.C
 cpp0x/range-for28.C
 cpp0x/range-for29.C
+cpp0x/range-for3.C
 cpp0x/range-for30.C
 cpp0x/ref-bind2.C
 cpp0x/ref-bind3.C
@@ -832,6 +834,7 @@ lookup/pr83287-2.C
 lookup/pr84426.C
 lookup/scoped12.C
 lookup/scoped13.C
+lookup/scoped14.C
 lookup/scoped2.C
 lookup/scoped6.C
 lookup/scoped8.C
@@ -969,6 +972,8 @@ parse/error29.C
 parse/error3.C
 parse/error30.C
 parse/error31.C
+parse/error34.C
+parse/error35.C
 parse/error38.C
 parse/error4.C
 parse/error40.C
@@ -1154,6 +1159,7 @@ template/crash64.C
 template/crash70.C
 template/crash73.C
 template/crash74.C
+template/crash75.C
 template/crash77.C
 template/crash78.C
 template/crash81.C
@@ -1234,6 +1240,7 @@ template/qualttp19.C
 template/qualttp21.C
 template/qualttp5.C
 template/qualttp6.C
+template/qualttp7.C
 template/redecl1.C
 template/redecl3.C
 template/redecl4.C

@@ -1,0 +1,39 @@
+// Class template argument deduction through an alias template: only a guide that makes a class the alias can name
+// takes part.
+namespace n0 {
+template <class T> struct Foo { T t; Foo(T t) : t(t) {} };
+struct X { X(int); X(const X&); int q; };
+X::X(int) {}
+X::X(const X&) {}
+template <class T> using AF = Foo<T>;
+int i = 0;
+Foo(int) -> Foo<X>;
+template <class T> struct A { A(T) {} };
+A(int) -> A<char>;
+template <class U> using B1 = A<U>;
+template <class U> requires (!__is_same(U, char)) using B2 = A<U>;
+template <class V> using B3 = B2<V>;
+int run() { AF s2{i}; B1 b1(100); B2 b2(100); B3 b3(100); return __is_same(decltype(s2.t), int) + 2 * __is_same(decltype(s2.t), X) + 4 * __is_same(decltype(b1), A<char>) + 8 * __is_same(decltype(b2), A<int>) + 16 * __is_same(decltype(b3), A<int>); }
+}
+namespace n1 {
+template <class T, class V = int> struct P { T t; V v; };
+template <class T> using Q = P<T, T>;
+template <class T> using R = P<T>;
+template <class T> requires __is_same(T, long) using L = P<T, char>;
+int run() { Q q{1, 2}; Q q2 = {1.0, 2.0}; L l{3L, 'c'}; R r{2.0, 3}; return sizeof(q) + sizeof(q2) + sizeof(l) * 100 + sizeof(r) * 1000; }
+}
+namespace n2 {
+template <class T, int N> struct Ar { T d[N]; };
+template <class T, class... U> Ar(T, U...) -> Ar<T, 1 + sizeof...(U)>;
+template <class T> using A3 = Ar<T, 3>;
+template <class T> struct Sp { T* p; int n; template <int N> Sp(T (&a)[N]) : p(a), n(N) {} };
+template <class T> using S = Sp<T>;
+int run() { A3 a{1, 2, 3}; long z[4]; S s(z); S s2 = s; return sizeof(a) + 100 * s.n + 1000 * s2.n; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    return static_cast<int>(h);
+}

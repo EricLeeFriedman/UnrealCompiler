@@ -1,0 +1,96 @@
+// A union's first member is the first that has a name, or is an unnamed struct: what a list with no designator gives
+// a value.
+namespace n0 {
+union U { int : 3; int n; };
+int run() { U u{5}; return u.n; }
+}
+namespace n1 {
+union U { int : 3; int n; };
+U gu{7};
+int run() { return gu.n; }
+}
+namespace n2 {
+union V { int : 0; int n; double d; };
+V gv = {8};
+int run() { V v = {6}; V z = {}; return gv.n * 10 + v.n + z.n; }
+}
+namespace n3 {
+union U { int : 3; int n; };
+constexpr U cu{1};
+static_assert(cu.n == 1);
+static_assert(U{1}.n == 1);
+int run() { return cu.n + U{3}.n; }
+}
+namespace n4 {
+union U { int : 3; int n; };
+struct S { U u; int k; };
+S gs{4, 5};
+S gt{{4}, 5};
+int run() { S s{4, 5}; S t{{6}, 7}; return s.u.n + 10 * s.k + 100 * t.u.n + 1000 * gs.u.n + 10000 * gt.k; }
+}
+namespace n5 {
+struct S { int : 3; union { int : 4; int a; float b; }; int c; };
+S g{3, 4};
+int run() { S s{1, 2}; return s.a + 10 * s.c + 100 * g.a + 1000 * g.c; }
+}
+namespace n6 {
+struct S { int : 3; int a; };
+union T { int : 5; S s; long long q; };
+T g{2};
+T h{{3}};
+int run() { T t{4}; T u{{5}}; T v = {{}}; return g.s.a + 10 * h.s.a + 100 * t.s.a + 1000 * u.s.a + v.s.a; }
+}
+namespace n7 {
+union U { int : 3; int n = 4; };
+U g{};
+int run() { U u; U v{}; U w{6}; return u.n + 10 * v.n + 100 * w.n + 1000 * g.n; }
+}
+namespace n8 {
+struct S { int : 3; int a; };
+union T { int : 5; S s; long long q; };
+T g{2};
+int run() { return g.s.a; }
+}
+namespace n9 {
+struct S { int a; };
+union T { int : 5; S s; long long q; };
+T g{2};
+int run() { return g.s.a; }
+}
+namespace n10 {
+struct S { int : 3; int a; int b; };
+struct T { int q; S s; int r; };
+T g{2, 3, 4, 5};
+T h{2, 3};
+int run() { return g.s.a + 10 * g.s.b + h.s.a * 100 + 1000 * g.r; }
+}
+namespace n11 {
+struct S { int a; };
+union T { int : 5; S s; long long q; };
+constexpr int f() { T g{2}; return g.s.a; }
+static_assert(f() == 2);
+int run() { return f(); }
+}
+namespace n12 {
+union T { int : 5; int s[2]; long long q; };
+T g{2, 3};
+T h{{4, 5}};
+int run() { return g.s[0] + 10 * g.s[1] + 100 * h.s[0] + 1000 * h.s[1]; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n6::run();
+    h = h * 31 + n7::run();
+    h = h * 31 + n8::run();
+    h = h * 31 + n9::run();
+    h = h * 31 + n10::run();
+    h = h * 31 + n11::run();
+    h = h * 31 + n12::run();
+    return static_cast<int>(h);
+}

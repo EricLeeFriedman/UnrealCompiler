@@ -1680,7 +1680,8 @@ static QualType with_written(Deduction* d, QualType type, u32 depth) {
     switch (t.kind) {
         case TypeKind::LValueRef: case TypeKind::RValueRef: return type_reference(s, inner, t.kind == TypeKind::RValueRef);
         // (To a reference: no type, which the function's own says once it is made.)
-        case TypeKind::Pointer: return refers ? whole : type_pointer(s, inner) | quals;
+        case TypeKind::Pointer:
+            return refers ? whole : type_pointer(s, inner, t.flags & kPointerWidth) | quals;
         case TypeKind::Array: return refers ? whole : type_array(s, inner, t.b, (t.flags & kTypeIncomplete) != 0) | quals;
         case TypeKind::DependentArray: return refers ? whole : type_dependent_array(s, inner, t.b) | quals;
         case TypeKind::MemberPointer: return refers ? whole : type_member_pointer(s, inner, t.b) | quals;
@@ -2290,7 +2291,8 @@ bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth) {
                 const TypeKind kind = written != 0 ? canonical_type(s, written).kind : TypeKind::Param;
                 if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return type_reference(s, canonical(s, written), pt.kind == TypeKind::RValueRef) == ca;
             }
-            return at.kind == pt.kind && pq == aq && deduce_type(d, pt.a, at.a, depth + 1);
+            // ("T*" takes a pointer of 32 bits too, "T* __ptr32" that alone.)
+            return at.kind == pt.kind && pq == aq && (pt.flags & ~at.flags & kPointerWidth) == 0 && deduce_type(d, pt.a, at.a, depth + 1);
         case TypeKind::Array:
             return at.kind == TypeKind::Array && at.b == pt.b && ((at.flags ^ pt.flags) & kTypeIncomplete) == 0 && deduce_type(d, add_quals(s, pt.a, pq), add_quals(s, at.a, aq), depth + 1);
         case TypeKind::DependentArray: {
@@ -4600,11 +4602,24 @@ static QualType class_of_defaults(Sema* s, u32 tmpl, u32 parent, u32 params, u32
     return made != 0 && !is_unresolved(s, made) ? made : 0;
 }
 
+// Whether alias template `alias`, which stands for `pattern`, names class `made` for some arguments that its requires-clause takes.
+static bool alias_names(Sema* s, u32 alias, QualType pattern, QualType made, u32 tok) {
+    Deduction d = {};
+    deduction_begin(s, &d, alias);
+    if (made == 0 || is_unresolved(s, made) || d.count == 0 || !deduce_type(&d, pattern, made, 0)) return false;
+    for (u32 i = 0; i < d.count; ++i) {
+        if (d.slots[i].kind == ArgKind::None) return false;
+    }
+    const QualType named = apply_template(s, alias, 0, d.slots, d.count, tok);
+    return named != 0 && !is_unresolved(s, named) && ((canonical(s, named) ^ canonical(s, made)) & ~kQualMask) == 0;
+}
+
 // (`preset`: arguments already given for some of the template's parameters, by position, the
 // rest ArgKind::None; nullptr for none.)
 // (`taken_by`: the copy of a specialization is left out, and this set to the type of the guide or constructor chosen, as deduced.)
+// `alias`: the alias template that names the class, `pattern` the class as it names it: only a guide that makes one it can name is a candidate.
 static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, const TArg* preset, u32 preset_count,
-                                  u32 guides_before, const u32* names = nullptr, Type* taken_by = nullptr) {
+                                  u32 guides_before, const u32* names = nullptr, Type* taken_by = nullptr, u32 alias = 0, QualType pattern = 0) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
     if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return 0;
@@ -4663,6 +4678,14 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 known = true;
             }
         }
+        const u32 all = guides.count;
+        if (alias != 0 && known) {
+            guides.count = 0;
+            for (u32 i = 0; i < all; ++i) {
+                const ClassGuide guide = guides.data[i];
+                if (alias_names(s, alias, pattern, guide.made, tok)) guides.data[guides.count++] = guide;
+            }
+        }
         // The one better than each other one. (Two that make one class need no choice between them.)
         QualType made = 0;
         for (u32 i = 0; i < guides.count && known && made == 0; ++i) {
@@ -4678,9 +4701,8 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             if (taken_by != nullptr && guides.data[i].bound != 0) *taken_by = canonical_type(s, guides.data[i].bound);
         }
         --s->deducing;
-        const bool none = guides.count == 0;
         temp_end(temp);
-        if (!known || !none) return made;
+        if (!known || all != 0) return made;
     }
     QualType result = 0;
     if (argc == 1 && args[0].is_list && !args[0].list_whole && names == nullptr && (steps != 0 || has_written_guide(s, tmpl, guides_before))) {
@@ -4886,15 +4908,8 @@ static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Exp
         if (given.kind == ArgKind::Type && given.type != 0 && !is_unresolved(s, given.type)) preset[i] = given;
         if (given.kind == ArgKind::Value) preset[i] = given;
     }
-    QualType made = deduce_class_with(s, in.tmpl, 0, args, argc, tok, preset, in.arg_count, guides_before);
-    if (made == 0 || is_unresolved(s, made)) return 0;
-    Deduction d = {};
-    deduction_begin(s, &d, alias);
-    if (d.count == 0 || !deduce_type(&d, pattern, made, 0)) return 0;
-    for (u32 i = 0; i < d.count; ++i) {
-        if (d.slots[i].kind == ArgKind::None) return 0;
-    }
-    return made;
+    QualType made = deduce_class_with(s, in.tmpl, 0, args, argc, tok, preset, in.arg_count, guides_before, nullptr, nullptr, alias, pattern);
+    return made != 0 && !is_unresolved(s, made) && alias_names(s, alias, pattern, made, tok) ? made : 0;
 }
 
 // Whether class `decl` of instance `inst` may derive from a specialization of class template
@@ -6644,6 +6659,29 @@ bool qualifiers_hide(u32 own, u32 brought, bool one_static) {
     return ((own ^ brought) & kCompared) == 0 && ((own & kRefs) == 0 || (brought & kRefs) == 0 || (own & kRefs) == (brought & kRefs));
 }
 
+// Whether two constraints as written are certainly not the same expression: other operators, or the names of two concepts, at one place.
+static bool constraints_written_apart(const Parser* p, u32 a, u32 b, u32 depth) {
+    while (a != 0 && p->nodes.data[a].kind == NodeKind::Paren) a = p->nodes.data[a].first;
+    while (b != 0 && p->nodes.data[b].kind == NodeKind::Paren) b = p->nodes.data[b].first;
+    if (a == 0 || b == 0 || depth > 32) return false;
+    const Node& x = p->nodes.data[a];
+    const Node& y = p->nodes.data[b];
+    const u32 x_concept = x.kind == NodeKind::Name ? named_concept(p, x.ref) : 0;
+    const u32 y_concept = y.kind == NodeKind::Name ? named_concept(p, y.ref) : 0;
+    if (x_concept != 0 && y_concept != 0) return x_concept != y_concept;
+    if (x.kind == NodeKind::Binary && y.kind == NodeKind::Binary) {
+        return x.op != y.op || constraints_written_apart(p, x.first, y.first, depth + 1) || constraints_written_apart(p, x.last, y.last, depth + 1);
+    }
+    return (x_concept != 0 && y.kind == NodeKind::Binary) || (y_concept != 0 && x.kind == NodeKind::Binary);
+}
+
+// The same of two requires-clauses, each given by its "requires" token.
+static bool clauses_written_apart(const Parser* p, u32 a_clause, u32 b_clause) {
+    const u32* a_node = p->requires_clauses.find(a_clause);
+    const u32* b_node = p->requires_clauses.find(b_clause);
+    return a_node != nullptr && b_node != nullptr && constraints_written_apart(p, *a_node, *b_node, 0);
+}
+
 // Whether a function template `own` of a class (in instance `own_inst`) has the parameters and qualifiers of `brought`, a base's
 // (in `inst`) that a using-declaration of the class names, and so hides it, [namespace.udecl]/14: 1, 0, or -1 where that is not known.
 // (What the two return is not compared, nor the template parameters except where one is constrained, as clang-cl has it.)
@@ -6682,7 +6720,7 @@ int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst
     if ((a_trailing != 0) != (b_trailing != 0)) return 0;
     if (a_trailing != 0 &&
         !clauses_alike(s, a_trailing, clause_expression_end(s, a_trailing), da, b_trailing, clause_expression_end(s, b_trailing), db))
-        return -1;
+        return clauses_written_apart(p, a_trailing, b_trailing) ? 0 : -1;
     if (!constrained && a_clause == 0 && b_clause == 0) return 1;
     if ((a_clause != 0) != (b_clause != 0) || da.count != db.count) return 0;
     if (!same_template_params(s, own, brought)) return 0;
@@ -6691,7 +6729,7 @@ int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst
     const DeclSyntax* b_syntax = syntax_or_null(s, b_fn);
     const u32 a_end = a_syntax != nullptr && a_syntax->spec_first > a_clause ? a_syntax->spec_first : p->decls.data[a_fn].tok;
     const u32 b_end = b_syntax != nullptr && b_syntax->spec_first > b_clause ? b_syntax->spec_first : p->decls.data[b_fn].tok;
-    if (a_clause != 0 && !clauses_alike(s, a_clause, a_end, da, b_clause, b_end, db)) return -1;
+    if (a_clause != 0 && !clauses_alike(s, a_clause, a_end, da, b_clause, b_end, db)) return clauses_written_apart(p, a_clause, b_clause) ? 0 : -1;
     return 1;
 }
 
@@ -7013,6 +7051,14 @@ static bool value_type_may_order(Sema* s, Deduction* d, u32 fn, u32 argc) {
 // Whether two function templates are not compared by their constraints, [temp.func.order]/6: their parameters, the template's or the
 // function's, differ in number, kind or type ("f(T)" and "f(T&&)"), so that neither is the more specialized whatever is required.
 static bool constraints_not_compared(Sema* s, u32 a_fn, const Deduction* da, u32 b_fn, const Deduction* db) {
+    // ("g(T) const" beside "g(T) volatile": the object is a parameter of another type in each.)
+    const QualType a_type = decl_type_written(s, a_fn);
+    const QualType b_type = decl_type_written(s, b_fn);
+    if (a_type != 0 && b_type != 0) {
+        const u32 a_quals = canonical_type(s, a_type).flags & (kTypeConst | kTypeVolatile);
+        const u32 b_quals = canonical_type(s, b_type).flags & (kTypeConst | kTypeVolatile);
+        if ((a_quals & ~b_quals) != 0 && (b_quals & ~a_quals) != 0) return true;
+    }
     if (parameter_lists_differ(s, da, db)) return true;
     const Type at = canonical_type(s, decl_type_written(s, a_fn));
     const Type bt = canonical_type(s, decl_type_written(s, b_fn));
@@ -7149,7 +7195,7 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     for (u32 i = 0; i < argc && same; ++i) same = same_by_position(s, canonical(s, s->type_lists.data[at.b + i]), canonical(s, s->type_lists.data[bt.b + i]), da, db, 0);
     if (!same && (value_type_may_order(s, &da, a_fn, argc) || value_type_may_order(s, &db, b_fn, argc))) return false;
     if (!(from_a && from_b) || constraints_not_compared(s, a_fn, &da, b_fn, &db)) return true;
-    if (constrained && has_constraints(s, a_fn, da) && has_constraints(s, b_fn, db) && classes_around(s, a) != classes_around(s, b)) return true;
+    if (has_constraints(s, a_fn, da) && has_constraints(s, b_fn, db) && classes_around(s, a) != classes_around(s, b)) return true;
     if (constrained) return function_constraints_apart(s, a_fn, &da, b_fn, &db);
     // Neither constrained, or each by a requires-clause with a part of its own, which the
     // other's does not imply.
@@ -7217,8 +7263,11 @@ int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap) {
         // (Not where a parameter that each is deduced from the other's has the more qualified reference in the other one, "f(T&, U)" and
         // "f(T&&, A<U>)": neither is at least as specialized in all, [temp.deduct.partial]/9 to /11.)
         const int better = b_from_a ? -1 : 1;
-        for (u32 i = 0; i < argc && argc > 1 && !swap; ++i) {
-            if (reference_qualifier_order(s, a, b, i + 1, false, i) == -better && deducible_from(s, a, b, i + 1, false, 0, 0, i) && deducible_from(s, b, a, i + 1, false, 0, 0, i)) return 0;
+        for (u32 i = 0; i < argc && argc > 1 && (!swap || argc == 2); ++i) {
+            const u32 other = swap ? 1 - i : i;  // (the parameter of `b` beside that of `a`)
+            if (reference_qualifier_order(s, a, b, i + 1, swap, i) == -better && deducible_from(s, a, b, i + 1, swap, 0, 0, i) &&
+                deducible_from(s, b, a, other + 1, swap, 0, 0, other))
+                return 0;
         }
         return better;
     }
@@ -9505,10 +9554,12 @@ u32 shown_args(Sema* s, u32 inst, u32* base, u32* cuts, u32 cap) {
         }
         TArg def = {};
         Why why = Why::None;
-        if (!default_arg(s, ti, in.parent, shown - 1, s->targs.data + in.first_arg, shown - 1, &def, &why) || arg_is_dependent(s, def) ||
-            !args_equal(s, &def, 1, &last, 1)) {
-            break;
-        }
+        // (The program need not have what a default says for the class to be named: "int N = trait<T>::value" where N is written.)
+        const bool described = s->describing;
+        s->describing = true;
+        const bool told = default_arg(s, ti, in.parent, shown - 1, s->targs.data + in.first_arg, shown - 1, &def, &why);
+        s->describing = described;
+        if (!told || arg_is_dependent(s, def) || !args_equal(s, &def, 1, &last, 1)) break;
         if (last.kind == ArgKind::Value && count < cap) cuts[count++] = shown;
         --shown;
     }

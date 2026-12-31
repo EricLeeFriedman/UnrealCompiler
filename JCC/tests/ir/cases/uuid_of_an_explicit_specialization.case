@@ -1,0 +1,9 @@
+struct _GUID { unsigned long Data1; unsigned short Data2, Data3; unsigned char Data4[8]; };
+template <class T> struct Tagged {};
+template <> struct __declspec(uuid("aaaaaaaa-2222-3333-4444-555555555555")) Tagged<int> {};
+template <> struct __declspec(uuid("{bbbbbbbb-2222-3333-4444-555555555555}")) Tagged<char> {};
+template <class I> unsigned long of() { return __uuidof(I).Data1; }
+int run() {
+    return __uuidof(Tagged<int>).Data1 == 0xaaaaaaaa && __uuidof(Tagged<char>*).Data1 == 0xbbbbbbbb
+        && of<Tagged<int>>() != of<Tagged<char>>() && of<Tagged<char>&>() == 0xbbbbbbbb;
+}

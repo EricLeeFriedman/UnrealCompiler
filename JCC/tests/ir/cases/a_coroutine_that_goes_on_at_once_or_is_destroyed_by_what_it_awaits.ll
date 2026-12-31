@@ -1301,7 +1301,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"?each@M@?1??run@@YAHXZ@QEAA?AUGen@@H@Z"(ptr %this, ptr sret([8 x i8]) align 8 %ret, i32 %a0) presplitcoroutine comdat {
+define internal void @"?each@M@?1??run@@YAHXZ@QEAA?AUGen@@H@Z"(ptr %this, ptr sret([8 x i8]) align 8 %ret, i32 %a0) presplitcoroutine {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [1 x i8], align 1
@@ -1402,8 +1402,6 @@ L3:
   %coro.end = call i1 @llvm.coro.end(ptr null, i1 false, token none)
   ret void
 }
-
-$"?each@M@?1??run@@YAHXZ@QEAA?AUGen@@H@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"?finish@@YAHXZ"() comdat {
 L0:

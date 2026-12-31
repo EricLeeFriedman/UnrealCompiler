@@ -3463,6 +3463,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     if (is_builtin_type(k)) {
                         // ("V int x;": a type named and then a type written.)
                         if (ds->named_type && !p->lang_c && p->tentative == 0) fail(p, "a type cannot follow another type");  // (and read on)
+                        // ("typedef int T; T signed x;": a named type is neither signed nor unsigned.)
+                        if (ds->named_type && p->lang_c && (k == Kw::signed_ || k == Kw::unsigned_)) p->odd_forms.push(p->pos);
                         if (k == Kw::bool_ || k == Kw::signed_ || k == Kw::unsigned_) {
                             const Kw after = kw_of(peek(p));
                             if (after == Kw::bool_ || after == Kw::signed_ || after == Kw::unsigned_) p->odd_forms.push(p->pos);

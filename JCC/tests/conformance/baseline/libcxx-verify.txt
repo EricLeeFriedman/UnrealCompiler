@@ -18,6 +18,7 @@ libcxx/depr/depr.default.allocator/allocator.members/allocate.cxx20.verify.cpp
 libcxx/depr/depr.default.allocator/allocator.members/allocate.depr_in_cxx17.verify.cpp
 libcxx/depr/depr.default.allocator/allocator.members/construct.cxx20.verify.cpp
 libcxx/depr/depr.default.allocator/allocator.members/max_size.cxx20.verify.cpp
+libcxx/depr/depr.func.adaptor.typedefs/typedefs.depr_in_cxx17.verify.cpp
 libcxx/depr/depr.function.objects/adaptors.depr_in_cxx11.verify.cpp
 libcxx/depr/depr.rel_ops/rel_ops.depr_in_cxx20.verify.cpp
 libcxx/depr/exception.unexpected/unexpected_disabled_cpp17.verify.cpp
@@ -88,6 +89,7 @@ libcxx/ranges/range.utility/range.utility.conv/to.static_assert.verify.cpp
 libcxx/selftest/verify.cpp/no-diagnostics-unmarked.verify.cpp
 libcxx/selftest/verify.cpp/no-diagnostics.verify.cpp
 libcxx/selftest/verify.cpp/no-werror.verify.cpp
+libcxx/thread/futures/futures.task/type.depr.verify.cpp
 libcxx/utilities/expected/expected.expected/and_then.mandates.verify.cpp
 libcxx/utilities/expected/expected.expected/error_or.mandates.verify.cpp
 libcxx/utilities/expected/expected.expected/or_else.mandates.verify.cpp
@@ -173,6 +175,11 @@ std/containers/views/views.span/span.sub/last.verify.cpp
 std/containers/views/views.span/span.sub/subspan.verify.cpp
 std/depr.cerro/system.error.syn.verify.cpp
 std/depr/depr.atomics/depr.atomics.nonmembers/atomic_init.depr_in_cxx20.verify.cpp
+std/depr/depr.cpp.headers/ccomplex.verify.cpp
+std/depr/depr.cpp.headers/ciso646.verify.cpp
+std/depr/depr.cpp.headers/cstdalign.verify.cpp
+std/depr/depr.cpp.headers/cstdbool.verify.cpp
+std/depr/depr.cpp.headers/ctgmath.verify.cpp
 std/depr/depr.function.objects/depr.base/binary_function.depr.verify.cpp
 std/depr/depr.function.objects/depr.base/unary_function.depr.verify.cpp
 std/depr/depr.lib.binders/depr.lib.bind.1st/bind1st.depr_in_cxx11.verify.cpp
@@ -213,6 +220,7 @@ std/language.support/support.dynamic/new.delete/new.delete.single/nodiscard.veri
 std/language.support/support.dynamic/nothrow_t.verify.cpp
 std/language.support/support.dynamic/ptr.launder/launder.types.verify.cpp
 std/language.support/support.exception/uncaught/uncaught_exeption.depr_in_cxx17.verify.cpp
+std/localization/locale.stdcvt/depr.verify.cpp
 std/localization/locale.stdcvt/remove.verify.cpp
 std/localization/locales/locale.convenience/conversions/conversions.buffer/depr.verify.cpp
 std/localization/locales/locale.convenience/conversions/conversions.string/depr.verify.cpp

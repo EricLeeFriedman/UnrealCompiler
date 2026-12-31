@@ -220,7 +220,7 @@ $"?seen@?1??from@@YAHH@Z@4_NA" = comdat any
 
 $"?step@?1??from@@YAHH@Z@4HB" = comdat any
 
-@"?step@?1??from@@YAHH@Z@4HB" = linkonce_odr dso_local global i32 5, comdat, align 4
+@"?step@?1??from@@YAHH@Z@4HB" = linkonce_odr dso_local constant i32 5, comdat, align 4
 
 $"?p@?1??object@@YAAEAUP@@XZ@4U2@A" = comdat any
 

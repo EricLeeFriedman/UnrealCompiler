@@ -262,7 +262,7 @@ $"??0Name@@QEAA@PEBD@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"a\00", align 1
 
-@"static.38.0" = internal global double 0x4000000000000000, align 8
+@"static.38.0" = internal constant double 0x4000000000000000, align 8
 
 $"?max@?$Range@$01$0DC@@@2NB" = comdat any
 

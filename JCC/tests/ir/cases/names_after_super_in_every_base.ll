@@ -390,26 +390,21 @@ L0:
   %t17 = getelementptr inbounds i8, ptr %v178, i64 16
   %t18 = getelementptr inbounds i8, ptr %t16, i64 8
   %t19 = getelementptr inbounds i8, ptr %t17, i64 8
-  %t20 = load i64, ptr %t19, align 8
-  store i64 %t20, ptr %t18, align 8
-  %t21 = getelementptr inbounds i8, ptr %t16, i64 16
-  %t22 = getelementptr inbounds i8, ptr %t17, i64 16
-  %t23 = load i32, ptr %t22, align 4
-  store i32 %t23, ptr %t21, align 4
-  %t24 = getelementptr inbounds i8, ptr %v177, i64 40
-  %t25 = getelementptr inbounds i8, ptr %v178, i64 40
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %t18, ptr align 8 %t19, i64 12, i1 false)
+  %t20 = getelementptr inbounds i8, ptr %v177, i64 40
+  %t21 = getelementptr inbounds i8, ptr %v178, i64 40
+  %t22 = load i32, ptr %t21, align 4
+  store i32 %t22, ptr %t20, align 4
+  %t23 = getelementptr inbounds i8, ptr %v177, i64 8
+  %t24 = load i32, ptr %t23, align 4
+  %t25 = getelementptr inbounds i8, ptr %v177, i64 40
   %t26 = load i32, ptr %t25, align 4
-  store i32 %t26, ptr %t24, align 4
-  %t27 = getelementptr inbounds i8, ptr %v177, i64 8
-  %t28 = load i32, ptr %t27, align 4
-  %t29 = getelementptr inbounds i8, ptr %v177, i64 40
-  %t30 = load i32, ptr %t29, align 4
-  %t31 = add nsw i32 %t28, %t30
-  %t32 = getelementptr inbounds i8, ptr %v178, i64 16
-  call void @"??1B@n1@@UEAA@XZ"(ptr %t32)
-  %t33 = getelementptr inbounds i8, ptr %v177, i64 16
-  call void @"??1B@n1@@UEAA@XZ"(ptr %t33)
-  ret i32 %t31
+  %t27 = add nsw i32 %t24, %t26
+  %t28 = getelementptr inbounds i8, ptr %v178, i64 16
+  call void @"??1B@n1@@UEAA@XZ"(ptr %t28)
+  %t29 = getelementptr inbounds i8, ptr %v177, i64 16
+  call void @"??1B@n1@@UEAA@XZ"(ptr %t29)
+  ret i32 %t27
 }
 
 define internal i32 @"?t7@n1@@YAHXZ"() {
@@ -1072,21 +1067,16 @@ L0:
   %t1 = load ptr, ptr %v204, align 8
   %t2 = getelementptr inbounds i8, ptr %t0, i64 8
   %t3 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t4 = load i64, ptr %t3, align 8
-  store i64 %t4, ptr %t2, align 8
-  %t5 = getelementptr inbounds i8, ptr %t0, i64 16
-  %t6 = getelementptr inbounds i8, ptr %t1, i64 16
-  %t7 = load i32, ptr %t6, align 4
-  store i32 %t7, ptr %t5, align 4
-  %t8 = load ptr, ptr %v204, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %t2, ptr align 8 %t3, i64 12, i1 false)
+  %t4 = load ptr, ptr %v204, align 8
+  %t5 = getelementptr inbounds i8, ptr %t4, i64 24
+  %t6 = load i32, ptr %t5, align 4
+  %t7 = add nsw i32 %t6, 1
+  %t8 = load ptr, ptr %this.addr, align 8
   %t9 = getelementptr inbounds i8, ptr %t8, i64 24
-  %t10 = load i32, ptr %t9, align 4
-  %t11 = add nsw i32 %t10, 1
-  %t12 = load ptr, ptr %this.addr, align 8
-  %t13 = getelementptr inbounds i8, ptr %t12, i64 24
-  store i32 %t11, ptr %t13, align 4
-  %t14 = load ptr, ptr %this.addr, align 8
-  ret ptr %t14
+  store i32 %t7, ptr %t9, align 4
+  %t10 = load ptr, ptr %this.addr, align 8
+  ret ptr %t10
 }
 
 $"??4J@n1@@QEAAAEAU01@AEBU01@@Z" = comdat any

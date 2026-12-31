@@ -296,5 +296,5 @@ $"??$f18@H$0A@$0A@@@YAHXZ" = comdat any
 
 $"?z@?1???$f3@H$0A@$0A@@@YAHXZ@4HB" = comdat any
 
-@"?z@?1???$f3@H$0A@$0A@@@YAHXZ@4HB" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"?z@?1???$f3@H$0A@$0A@@@YAHXZ@4HB" = linkonce_odr dso_local constant i32 0, comdat, align 4
 

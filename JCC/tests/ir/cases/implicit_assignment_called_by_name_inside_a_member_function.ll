@@ -65,18 +65,10 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = call ptr @"??0R@@QEAA@XZ"(ptr %m0)
-  %t2 = load ptr, ptr %m0, align 8
-  store ptr %t2, ptr %t0, align 8
-  %t3 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t4 = getelementptr inbounds i8, ptr %m0, i64 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t3, ptr align 4 %t4, i64 8, i1 false)
-  %t5 = getelementptr inbounds i8, ptr %t0, i64 16
-  %t6 = getelementptr inbounds i8, ptr %m0, i64 16
-  %t7 = load i32, ptr %t6, align 4
-  store i32 %t7, ptr %t5, align 4
-  %t8 = getelementptr inbounds i8, ptr %t0, i64 20
-  %t9 = getelementptr inbounds i8, ptr %m0, i64 20
-  %t10 = call ptr @"??4Moved@@QEAAAEAU0@$$QEAU0@@Z"(ptr %t8, ptr %t9)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %t0, ptr align 8 %m0, i64 20, i1 false)
+  %t2 = getelementptr inbounds i8, ptr %t0, i64 20
+  %t3 = getelementptr inbounds i8, ptr %m0, i64 20
+  %t4 = call ptr @"??4Moved@@QEAAAEAU0@$$QEAU0@@Z"(ptr %t2, ptr %t3)
   ret void
 }
 
@@ -90,18 +82,10 @@ L0:
   store ptr %a0, ptr %v35, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v35, align 8
-  %t2 = load ptr, ptr %t1, align 8
-  store ptr %t2, ptr %t0, align 8
-  %t3 = getelementptr inbounds i8, ptr %t0, i64 8
-  %t4 = getelementptr inbounds i8, ptr %t1, i64 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t3, ptr align 4 %t4, i64 8, i1 false)
-  %t5 = getelementptr inbounds i8, ptr %t0, i64 16
-  %t6 = getelementptr inbounds i8, ptr %t1, i64 16
-  %t7 = load i32, ptr %t6, align 4
-  store i32 %t7, ptr %t5, align 4
-  %t8 = getelementptr inbounds i8, ptr %t0, i64 20
-  %t9 = getelementptr inbounds i8, ptr %t1, i64 20
-  %t10 = call ptr @"??4Moved@@QEAAAEAU0@AEBU0@@Z"(ptr %t8, ptr %t9)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %t0, ptr align 8 %t1, i64 20, i1 false)
+  %t2 = getelementptr inbounds i8, ptr %t0, i64 20
+  %t3 = getelementptr inbounds i8, ptr %t1, i64 20
+  %t4 = call ptr @"??4Moved@@QEAAAEAU0@AEBU0@@Z"(ptr %t2, ptr %t3)
   ret void
 }
 

@@ -1103,24 +1103,16 @@ L5:
   store i64 %t26, ptr %t24, align 8
   %t27 = mul i64 %t25, 528
   %t28 = getelementptr inbounds i8, ptr %t22, i64 %t27
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t28, ptr align 4 %t21, i64 512, i1 false)
-  %t29 = getelementptr inbounds i8, ptr %t28, i64 512
-  %t30 = getelementptr inbounds i8, ptr %t21, i64 512
-  %t31 = load i64, ptr %t30, align 8
-  store i64 %t31, ptr %t29, align 8
-  %t32 = getelementptr inbounds i8, ptr %t28, i64 520
-  %t33 = getelementptr inbounds i8, ptr %t21, i64 520
-  %t34 = load i32, ptr %t33, align 4
-  store i32 %t34, ptr %t32, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %t28, ptr align 8 %t21, i64 524, i1 false)
   br label %L6
 L6:
-  %t35 = load i64, ptr %v38, align 8
-  %t36 = add i64 %t35, 1
-  store i64 %t36, ptr %v38, align 8
+  %t29 = load i64, ptr %v38, align 8
+  %t30 = add i64 %t29, 1
+  store i64 %t30, ptr %v38, align 8
   br label %L4
 L7:
-  %t37 = load ptr, ptr %this.addr, align 8
-  ret ptr %t37
+  %t31 = load ptr, ptr %this.addr, align 8
+  ret ptr %t31
 }
 
 $"??0?$Vec@U?$Vec@H@@@@QEAA@V?$initializer_list@U?$Vec@H@@@std@@AEBUAlloc@@@Z" = comdat any

@@ -152,6 +152,7 @@ struct Used {
     bool by_address;  // a table of virtual functions or a pointer holds its address
     bool unwanted;    // noted only by a definition that was taken back: neither defined nor declared unless used again
     u8 throws;        // 1: declared not to throw, 2: it may, 0: not asked yet
+    bool listed;      // a special member that is among Module::specials
 };
 UC_ASSERT_PLAIN_DATA(Used);
 
@@ -339,6 +340,7 @@ struct Module {
     Array<Entity> wanted;          // functions that are called and that only this module can define (static,
                                    //   inline, in a template's instance): generated after the rest
     HashMap<u64, u32> is_wanted;   // by instance << 32 | declaration
+    HashMap<u64, u32> member_steps;  // how much an implicit special member does, by class << 3 | kind: see member_steps
     HashMap<u64, u32> instantiated_names;  // the hash of each function template instance's name that the
                                            //   translation unit instantiates explicitly: 2 if it is exported, else 1
     HashMap<u64, Str> bound_references;    // the hash of the name of each reference made bound to a constant
@@ -867,6 +869,8 @@ static void eh_pop(Emit* e);
 Str type_descriptor(Emit* e, QualType type);
 // Whether the class's special member `kind` is trivial (defined with the special members).
 static bool special_trivial(Sema* s, const RecordLayout* layout, u32 kind, u32 depth);
+static bool destructor_virtual(Sema* s, const RecordLayout* layout, u32 depth);
+static bool takes_nonconst(Sema* s, u32 fn, u32 inst);
 static bool default_is_zeros(Sema* s, const RecordLayout* layout, u32 depth);
 static bool default_leaves_indeterminate(Sema* s, const RecordLayout* layout, u32 depth);
 
@@ -4857,6 +4861,41 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
     }
 }
 
+// A call of the special member `kind` that class `layout`, `type`, is given (`decl`: declared "= default"), which the module then defines.
+// `quiet`: it does not throw. False, and nothing is written, where it has no name.
+static bool given_member(Emit* e, const RecordLayout* layout, QualType type, u32 kind, u32 decl, Str to, Str from, bool part, bool quiet) {
+    Sema* s = e->s;
+    Module* m = e->m;
+    const QualType self = canonical(s, type) & ~kQualMask;
+    const bool destructor = kind == kSpecialDestructor;
+    const u32 vbases = layout->vbase_count;
+    const u32 inst = layout->inst;
+    const u64 name_at = arena_pos(m->scratch);
+    if (!(decl != 0 ? sema_mangle(s, decl, inst, m->scratch) : sema_mangle_special(s, self, kind, destructor && destructor_virtual(s, layout, 0), m->scratch))) return false;
+    Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
+    const u32 index = note_used(m, name, decl, decl != 0 ? inst : 0, true);
+    Used* used = &m->used.data[index];
+    if (quiet) used->throws = 1;
+    if (!used->listed) {
+        used->listed = true;
+        m->specials.push(self);
+        m->special_kinds.push(kind);
+        m->special_decls.push(decl);
+    }
+    ensure_block(e);
+    if (destructor) {
+        putf(e->out, "  call void @\"%.*s\"(ptr %.*s)\n", S(name), S(to));
+        return true;
+    }
+    Str ignored = temp_name(e);
+    putf(e->out, "  %.*s = call ptr @\"%.*s\"(ptr %.*s", S(ignored), S(name), S(to));
+    if (kind != kSpecialDefault) putf(e->out, ", ptr %.*s", S(from));
+    // (Only a constructor of a class with virtual bases is told whether the object is whole.)
+    if (kind != kSpecialCopyAssign && kind != kSpecialMoveAssign && vbases != 0) putf(e->out, ", i32 %d", part ? 0 : 1);
+    put(e->out, str_lit(")\n"));
+    return true;
+}
+
 // A call of the special member `kind` (a constructor that is the default, a copy or a move, or
 // an assignment that copies or moves) of class `type`, which has virtual bases, for the object at
 // `to` (with the one at `from` for those that take one): the class's own by its name, or the one
@@ -4864,7 +4903,6 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
 // so by its last argument.
 void call_special(Emit* e, QualType type, u32 kind, Str to, Str from, bool part) {
     Sema* s = e->s;
-    Module* m = e->m;
     if (e->why != nullptr) return;
     const RecordLayout* found = plain_layout(s, type);
     if (found == nullptr) {
@@ -4913,29 +4951,7 @@ void call_special(Emit* e, QualType type, u32 kind, Str to, Str from, bool part)
         if (any && declared.decl[kind] == 0) kind = assign ? kSpecialCopyAssign : kSpecialCopy;
     }
     const u32 decl = chosen ? choice.defaulted : declared.defaulted[kind] ? declared.decl[kind] : 0;
-    QualType self = canonical(s, type) & ~kQualMask;
-    u64 name_at = arena_pos(m->scratch);
-    bool named = decl != 0 ? sema_mangle(s, decl, layout.inst, m->scratch) : sema_mangle_special(s, self, kind, false, m->scratch);
-    if (!named) {
-        fail(e, "a special member with no mangled name yet");
-        return;
-    }
-    Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + name_at, arena_pos(m->scratch) - name_at};
-    note_used(m, name, decl, 0, true);
-    bool listed = false;
-    for (u32 i = 0; i < m->specials.count && !listed; ++i) listed = m->specials.data[i] == self && m->special_kinds.data[i] == kind && m->special_decls.data[i] == decl;
-    if (!listed) {
-        m->specials.push(self);
-        m->special_kinds.push(kind);
-        m->special_decls.push(decl);
-    }
-    ensure_block(e);
-    Str ignored = temp_name(e);
-    putf(e->out, "  %.*s = call ptr @\"%.*s\"(ptr %.*s", S(ignored), S(name), S(to));
-    if (kind != kSpecialDefault) putf(e->out, ", ptr %.*s", S(from));
-    // (Only a constructor of a class with virtual bases is told whether the object is whole.)
-    if (!assign && layout.vbase_count != 0) putf(e->out, ", i32 %d", part ? 0 : 1);
-    put(e->out, str_lit(")\n"));
+    if (!given_member(e, &layout, type, kind, decl, to, from, part, false)) fail(e, "a special member with no mangled name yet");
 }
 
 void destroy_object(Emit* e, Str address, QualType type, u32 depth);
@@ -5007,11 +5023,20 @@ static u32 closure_objects(Emit* e, const LambdaInfo* info, ClosureObject* objec
     return count;
 }
 
+static bool call_given(Emit* e, const RecordLayout* layout, QualType type, u32 kind, u32 decl, Str to, Str from);
+
+static bool call_given_destructor(Emit* e, const RecordLayout* layout, QualType type, Str address) {
+    const DeclaredSpecials declared = declared_specials(e->s, layout);
+    return call_given(e, layout, type, kSpecialDestructor, declared.defaulted[kSpecialDestructor] ? declared.decl[kSpecialDestructor] : 0, address, Str{});
+}
+
 void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     bool part = e->part;
+    const bool body = e->special_body;
     e->part = false;
+    e->special_body = false;
     if (e->why != nullptr) return;
     if (const LambdaInfo* held = closure_with_objects(e->m, s, type)) {
         // A closure: the objects it holds copies of, last captured first.
@@ -5087,6 +5112,8 @@ void destroy_object(Emit* e, Str address, QualType type, u32 depth) {
     if (own != 0) {
         special_call(e, own, layout.inst, address, Str{});
         if (e->why == nullptr && ending_throws(s, type) == 1) note_destructor_throws(e, own, layout.inst);
+    } else if (!body && !may_throw && call_given_destructor(e, &layout, type, address)) {
+        return;
     } else {
         // (Before each, the bases and members that are ended after it.)
         const bool listing = may_throw && !e->flushing_over_parts;
@@ -5167,6 +5194,99 @@ static bool closure_copied_from_nonconst(Emit* e, QualType type, u32 depth) {
 
 // Whether `type`, a closure's, is const: it is copied where another would be moved, as its move constructor takes "F&&".
 static bool is_const_closure(Sema* s, QualType type) { return (canonical(s, type) & kQualConst) != 0; }
+
+// What the special member `kind` that a class is given does: so many steps, each a call or a copy of the bytes of neighbouring members,
+// and whether one may throw. (kStepsUnknown: something in it is not known yet.)
+enum : u32 { kStepsMost = 0xFFFF, kStepsThrow = 1 << 16, kStepsUnknown = 1 << 17 };
+// A member that does more than this is called, as clang has it, and one that does no more is written out where it is used.
+constexpr u32 kStepsInPlace = 3;
+// (A destructor is written out more than once: where the object ends, and for each exception that ends it.)
+constexpr u32 kStepsEndInPlace = 3;
+static u32 steps_in_place(u32 kind) { return kind == kSpecialDestructor ? kStepsEndInPlace : kStepsInPlace; }
+
+static u32 member_steps(Emit* e, const RecordLayout* of, u32 kind, u32 depth);
+
+// The same for an object of `type` that is a base or a member. `*bytes`: whether the one before was copied as bytes.
+static u32 part_steps(Emit* e, QualType type, u32 kind, bool* bytes, u32 depth) {
+    Sema* s = e->s;
+    const bool destroys = kind == kSpecialDestructor;
+    if (type == 0 || is_unresolved(s, type) || depth > kMaxObjectNesting) return kStepsUnknown;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) {
+        const u32 each = part_steps(e, c.a, kind, bytes, depth + 1);
+        const u32 steps = min_of(each & kStepsMost, u32{kStepsMost / 2}) * (c.b < 2 ? 1 : 2);
+        return *bytes ? each : (each & ~u32{kStepsMost}) | steps;
+    }
+    if (c.kind == TypeKind::Closure) {
+        *bytes = false;
+        if (s->closure_sizes.find(closure_key(c.a, c.d, c.b)) == nullptr) return kStepsUnknown;
+        return destroys ? (needs_destruction(s, type, 0) ? 1u : 0u) : 1u | kStepsThrow;
+    }
+    if (destroys && !needs_destruction(s, type, 0)) return 0;
+    if (c.kind != TypeKind::Record) {
+        const u32 steps = *bytes ? 0 : 1;
+        *bytes = true;
+        return steps;
+    }
+    Why why = Why::None;
+    const RecordLayout* found = sema_type_layout(s, type, &why);
+    if (found == nullptr) return kStepsUnknown;
+    const RecordLayout layout = *found;
+    if (!destroys && bytes_class(s, &layout, 0)) {
+        const u32 steps = *bytes ? 0 : 1;
+        *bytes = true;
+        return steps;
+    }
+    *bytes = false;
+    const bool assign = kind == kSpecialCopyAssign || kind == kSpecialMoveAssign;
+    const u32 own = own_special(s, &layout, destroys ? u32{kNameDestructor} : assign ? kAssigns : u32{kNameConstructor}, kind == kSpecialMove || kind == kSpecialMoveAssign);
+    if (own != 0) return 1 | (destroys || function_never_throws(s, own, layout.inst) ? 0u : u32{kStepsThrow});
+    const u32 steps = member_steps(e, &layout, kind, depth + 1);
+    return (steps & kStepsMost) > steps_in_place(kind) ? (steps & ~u32{kStepsMost}) | 1 : steps;
+}
+
+static u32 member_steps(Emit* e, const RecordLayout* of, u32 kind, u32 depth) {
+    Sema* s = e->s;
+    const RecordLayout layout = *of;
+    const u64 key = (u64{layout_type(s, &layout)} << 3) | kind;
+    if (const u32* known = e->m->member_steps.find(key)) return *known;
+    u32 steps = 0;
+    u32 flags = 0;
+    bool bytes = false;
+    const auto add = [&](u32 more) {
+        steps = min_of(steps + (more & kStepsMost), u32{kStepsMost});
+        flags |= more & ~u32{kStepsMost};
+    };
+    if (kind != kSpecialDestructor && special_shape(s, &layout, kind == kSpecialCopyAssign || kind == kSpecialMoveAssign) != kShapeKnown) flags |= kStepsThrow;
+    if (layout.vbase_count != 0) flags |= kStepsThrow;
+    for (u32 i = 0; i + layout.vbase_count < layout.base_count; ++i) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        const RecordLayout* bl = base.decl != 0 ? layout_of_base(s, base) : nullptr;
+        add(part_steps(e, base.decl == 0 ? base.inst & ~kQualMask : bl != nullptr ? layout_type(s, bl) : 0, kind, &bytes, depth + 1));
+    }
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        if (!is_object_member(s->p, field)) continue;
+        add(part_steps(e, object_member_type(s, field, layout.inst), kind, &bytes, depth + 1));
+    }
+    if (!(flags & kStepsUnknown)) e->m->member_steps.put(key, steps | flags);
+    return steps | flags;
+}
+
+// Calls the special member `kind` that class `layout`, `type`, is given, where it does too much to be written out here. (`decl`: declared "= default".)
+static bool call_given(Emit* e, const RecordLayout* layout, QualType type, u32 kind, u32 decl, Str to, Str from) {
+    if (layout->vbase_count != 0 || (layout->flags & kLayoutUnion) || layout->decl == 0 || e->s->p->decls.data[layout->decl].name == 0) return false;
+    const u32 steps = member_steps(e, layout, kind, 0);
+    if ((steps & kStepsUnknown) || (steps & kStepsMost) <= steps_in_place(kind)) return false;
+    return given_member(e, layout, type, kind, decl, to, from, false, !(steps & kStepsThrow));
+}
+
+// Copies or moves (Emit::moving) an object by the member its class is given for that, where call_given calls it: false where it is to be written out.
+static bool given_copy(Emit* e, const RecordLayout* layout, QualType type, bool assign, bool nonconst, u32 decl, Str to, Str from) {
+    // (Not one that takes another kind of object than the member says it does.)
+    if (nonconst != (!e->moving && (decl != 0 ? takes_nonconst(e->s, decl, layout->inst) : copied_from_nonconst(e->s, type, assign)))) return false;
+    return call_given(e, layout, type, assign ? (e->moving ? kSpecialMoveAssign : kSpecialCopyAssign) : (e->moving ? kSpecialMove : kSpecialCopy), decl, to, from);
+}
 
 // Copies the object of `type` at `from` to `to` where that is not copying bytes: by the
 // class's own copy constructor (or, for `assign`, its copy assignment), or with none of its
@@ -5325,6 +5445,10 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
     if (chosen && e->moving && !choice.moving) {
         // (A move that is a copy of each base and member.)
         e->moving = false;
+        if (given_copy(e, &layout, type, assign, choice.nonconst, choice.defaulted, to, from)) {
+            e->moving = true;
+            return;
+        }
         copy_members(e, to, from, type, &layout, assign, choice.nonconst, depth);
         e->moving = true;
         return;
@@ -5359,7 +5483,81 @@ void copy_object(Emit* e, Str to, Str from, QualType type, bool assign, u32 dept
             return;
         }
     }
-    copy_members(e, to, from, type, &layout, assign, !e->moving && (chosen ? choice.nonconst : (body && source_nonconst) || copied_from_nonconst(s, type, assign)), depth);
+    const bool nonconst = !e->moving && (chosen ? choice.nonconst : (body && source_nonconst) || copied_from_nonconst(s, type, assign));
+    if (!body) {
+        const u32 kind = assign ? (e->moving ? kSpecialMoveAssign : kSpecialCopyAssign) : (e->moving ? kSpecialMove : kSpecialCopy);
+        const DeclaredSpecials declared = declared_specials(s, &layout);
+        if (given_copy(e, &layout, type, assign, nonconst, chosen ? choice.defaulted : declared.defaulted[kind] ? declared.decl[kind] : 0, to, from)) return;
+    }
+    copy_members(e, to, from, type, &layout, assign, nonconst, depth);
+}
+
+// Whether member `i` of class `layout` is copied by copying its bytes, which are before `*end`, or none (`*end` is 0). `nonconst`: from an object that is not const.
+static bool member_is_bytes(Emit* e, const RecordLayout* layout, u32 i, bool assign, bool nonconst, u64* end) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const u32 field = s->field_decls.data[layout->first_field + i];
+    const u64 bits = s->field_offsets.data[layout->first_field + i];
+    if (p->decls.data[field].kind != DeclKind::Field) return false;
+    const QualType type = decl_type(s, field, layout->inst);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    QualType held = canonical(s, type);
+    u32 quals = qt_quals(held);
+    while (canonical_type(s, held).kind == TypeKind::Array) {
+        held = canonical(s, canonical_type(s, held).a);
+        quals |= qt_quals(held);
+    }
+    const TypeKind kind = canonical_type(s, held).kind;
+    if ((quals & kQualVolatile) || kind == TypeKind::Closure) return false;
+    Why why = Why::None;
+    if (kind == TypeKind::Record) {
+        const RecordLayout* found = sema_type_layout(s, held & ~kQualMask, &why);
+        if (found == nullptr || (found->flags & kLayoutPolymorphic) || !bytes_class(s, found, 0) || special_shape(s, found, assign) != kShapeKnown) return false;
+        const bool mutable_ = nonconst || has_specifier(s, field, Kw::mutable_);
+        if (holds_forwarding_constructor_template(s, found, 0, e->moving || mutable_, e->moving || mutable_, e->moving, assign ? kAssigns : kNameConstructor)) return false;
+        *end = 0;
+        if ((found->flags & kLayoutEmpty) && canonical_type(s, type).kind == TypeKind::Record) return true;
+    }
+    bool is_bit_field = false;
+    const u32 width = field_bit_width(s, field, layout->inst, &is_bit_field);
+    if (is_bit_field) {
+        *end = width != 0 ? (bits + width + 7) / 8 : 0;
+        return width != 0 || p->decls.data[field].name == 0;
+    }
+    if (is_reference(s, type)) {
+        *end = bits / 8 + 8;
+        return true;
+    }
+    u64 size = 0;
+    u32 align = 0;
+    if (!sema_size_align(s, type, &size, &align, &why)) return false;
+    *end = bits / 8 + size;
+    return true;
+}
+
+// Copies the members of class `layout` from member `i` on that are plain bytes and follow each other at once, bit-fields included: so many members,
+// or none where there are not two.
+static u32 copy_neighbours(Emit* e, Str to, Str from, const RecordLayout* layout, u32 i, bool assign, bool nonconst) {
+    const u64 bits = e->s->field_offsets.data[layout->first_field + i];
+    const u64 start = bits / 8;
+    u64 until = 0;
+    u32 count = 0;
+    u32 copied = 0;
+    if (bits % 8 != 0) return 0;  // (its byte is another member's too)
+    for (u64 end = 0; i + count < layout->field_count && member_is_bytes(e, layout, i + count, assign, nonconst, &end); ++count) {
+        copied += end != 0;
+        if (end > until) until = end;
+    }
+    if (copied < 2) return 0;
+    const u64 low = start & (~start + 1);
+    const u32 align = low != 0 && low < layout->align ? static_cast<u32>(low) : layout->align;
+    const Str a = offset_address(e, to, start);
+    const Str b = offset_address(e, from, start);
+    ensure_block(e);
+    e->m->uses_memcpy = true;
+    putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u %.*s, i64 %llu, i1 false)\n", address_align(e, to, align), S(a), address_align(e, from, align),
+         S(b), static_cast<unsigned long long>(until - start));
+    return count;
 }
 
 // The copy or the move of an object of class `whole`, `type`, base by base and member by member. `nonconst`: they are copied from ones
@@ -5455,6 +5653,10 @@ static void copy_members(Emit* e, Str to, Str from, QualType type, const RecordL
     const bool moving = e->moving;
     for (u32 i = 0; i < layout.field_count && e->why == nullptr; ++i) {
         e->moving = moving;
+        if (const u32 count = copy_neighbours(e, to, from, &layout, i, assign, nonconst)) {
+            i += count - 1;
+            continue;
+        }
         u32 field = s->field_decls.data[layout.first_field + i];
         u64 offset = s->field_offsets.data[layout.first_field + i] / 8;
         Str a = offset_address(e, to, offset);
@@ -8303,7 +8505,10 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     // { std::is_same_v<Ts, T>... };": those bytes from the start, as clang has it, with nothing
     // made the first time through.)
     Str constant_text = {};
-    bool is_constant = false;
+    // (A number that is const is one too, "static const bool Verbose = false;": what is loaded from it is known.)
+    const bool plain_number = sc.kind == kInt || sc.kind == kBool || sc.kind == kFloat;
+    const u32 own_quals = qt_quals(canonical(s, type));
+    bool is_constant = ok && !reference && !per_thread && plain_number && ((own_quals & kQualConst) != 0 || has_specifier(s, decl, Kw::constexpr_)) && (own_quals & kQualVolatile) == 0;
     // (Or with none, of a class with virtual functions that its implicit constructor makes:
     // "static const FNoneDecoder Decoder;".)
     const RecordLayout* polymorphic = d.init == 0 && c.kind == TypeKind::Record ? plain_layout(s, type) : nullptr;
@@ -8489,7 +8694,7 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     // (One in an exported function is exported with it, as MSVC does: the program has one.)
     bool exported = shared && std::strstr(function_linkage, "dllexport") != nullptr;
     putf(e->scratch, "%.*s = %s %s%s ", S(name), exported ? "weak_odr dso_local dllexport" : shared ? "linkonce_odr dso_local" : "internal", per_thread ? "thread_local " : "",
-         constant_text.len != 0 && is_constant ? "constant" : "global");
+         is_constant && !(guarded && constant_text.len == 0) ? "constant" : "global");
     if (constant_text.len != 0) {
         put(e->scratch, constant_text);
     } else if (sc.kind != kNone && sc.kind != kVoid) {
@@ -31542,6 +31747,14 @@ static u32 value_in_class(Sema* s, u32 decl) {
 }
 static bool member_of_explicit_specialization(Sema* s, u32 decl, u32 inst);
 
+// Whether a mangled name names what only this file can: its "?A0x" and the hash of the file's name (sema_mangle.cpp).
+static bool names_this_file(Str name) {
+    for (u64 i = 0; i + 4 <= name.len; ++i) {
+        if (name.data[i] == '?' && std::memcmp(name.data + i, "?A0x", 4) == 0) return true;
+    }
+    return false;
+}
+
 // Whether `decl` is declared in an unnamed namespace, "namespace { T Instance; }", or in a class
 // inside one: nothing outside this translation unit can name it, so it is this object file's
 // alone, as clang makes it.
@@ -41633,6 +41846,60 @@ static bool takes_nonconst(Sema* s, u32 fn, u32 inst) {
     return taken.kind == TypeKind::LValueRef && !(qt_quals(canonical(s, taken.a)) & kQualConst);
 }
 
+// Whether the destructors of `type`, a member's, all do nothing as they are written: "~E() {}", or given or "= default", and so for each member
+// and base. One whose body is not seen counts as doing something.
+static bool ends_with_empty_bodies(Emit* e, QualType type, u32 depth) {
+    Sema* s = e->s;
+    if (type == 0 || is_unresolved(s, type) || depth > kMaxObjectNesting) return false;
+    if (!needs_destruction(s, type, 0)) return true;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return ends_with_empty_bodies(e, c.a, depth + 1);
+    if (const LambdaInfo* held = closure_with_objects(e->m, s, type)) {
+        const LambdaInfo info = *held;
+        ClosureObject objects[kMaxClosureObjects] = {};
+        for (u32 i = closure_objects(e, &info, objects); i-- > 0;) {
+            if (!ends_with_empty_bodies(e, objects[i].type, depth + 1)) return false;
+        }
+        return e->why == nullptr;
+    }
+    if (c.kind != TypeKind::Record) return false;
+    Why why = Why::None;
+    const RecordLayout* found = sema_type_layout(s, type, &why);
+    if (found == nullptr) return false;
+    const RecordLayout layout = *found;
+    if (const u32 own = own_special(s, &layout, kNameDestructor)) {
+        const Parser* p = s->p;
+        const u32 body = p->decls.data[definition_of(s, own, layout.inst)].init;
+        if (body == 0 || p->nodes.data[body].kind != NodeKind::Body || p->nodes.data[body].op != 0) return false;
+        const u32 block = p->nodes.data[body].first;
+        if (block == 0 || p->nodes.data[block].kind != NodeKind::Compound || p->nodes.data[block].first != 0) return false;
+    }
+    for (u32 i = 0; i < layout.base_count; ++i) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        const RecordLayout* bl = base.decl != 0 ? layout_of_base(s, base) : nullptr;
+        if (!ends_with_empty_bodies(e, base.decl == 0 ? base.inst & ~kQualMask : bl != nullptr ? layout_type(s, bl) : 0, depth + 1)) return false;
+    }
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        if (is_object_member(s->p, field) && !ends_with_empty_bodies(e, object_member_type(s, field, layout.inst), depth + 1)) return false;
+    }
+    return true;
+}
+
+// Whether a destructor that nobody wrote, of the class laid out as `layout`, stores the class's table: what its members' destructors do may call a
+// virtual function of it. Where they do nothing, or the class is final and the table is there already, it is left out, as clang does: a store
+// names every virtual function of the class, and this DLL may not have them.
+static bool given_destructor_stores_table(Emit* e, const RecordLayout layout) {
+    Sema* s = e->s;
+    const DeclSyntax* syntax = syntax_or_null(s, layout.decl);
+    if (syntax != nullptr && (syntax->extra & kSyntaxFinal) != 0) return false;
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        if (is_object_member(s->p, field) && !ends_with_empty_bodies(e, object_member_type(s, field, layout.inst), 0)) return true;
+    }
+    return false;
+}
+
 // (`complete`: the name of the function that ends a whole object of a class with virtual bases, "??_D", to be made in
 // the destructor's place.)
 static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_virtual, IrStats* stats, bool exported, bool strong = false, Str complete = Str{}) {
@@ -41689,9 +41956,12 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     // (Kept for other object files where an explicit instantiation asks for it.)
     bool comdat = false;
     const bool kept = decl != 0 && decl_inst != 0 && linkage_of(s, decl, decl_inst, true, &comdat)[0] == 'w';
+    // (Of a class that is this object file's alone, as its other members are, or of an instance given one, "TArray<FMine>": another file may give
+    // another class the same name.)
+    const bool own_file = names_this_file(name) || (layout != nullptr && layout->decl != 0 && (in_unnamed_namespace(s, layout->decl) || object_file_class(s, layout->decl, layout->inst)));
     putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) %s{\nL0:\n",
-         strong ? (exported ? "dso_local dllexport" : "dso_local") : exported ? "weak_odr dso_local dllexport" : kept ? "weak_odr dso_local" : "linkonce_odr dso_local",
-         destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "", strong ? "" : "comdat ");
+         own_file ? "internal" : strong ? (exported ? "dso_local dllexport" : "dso_local") : exported ? "weak_odr dso_local dllexport" : kept ? "weak_odr dso_local" : "linkonce_odr dso_local",
+         destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "", strong || own_file ? "" : "comdat ");
     if (shift != 0) putf(m->out, "  %%this = getelementptr i8, ptr %%this.in, i64 -%llu\n", static_cast<unsigned long long>(shift));
     e->slots_at = arena_pos(e->out);
     if (!destructor) {
@@ -41761,11 +42031,12 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
                 break;
             }
             // (Not the virtual bases: "??_D" ends those.)
-            e->special_body = false;
+            e->special_body = !closure;
             e->part = true;
             // (The object is one of this class again while its members end, as a destructor
             // written for it has it: its table, for virtual calls made meanwhile.)
-            if (!closure && (plain_layout(s, type)->flags & kLayoutPolymorphic)) store_table(e, str_lit("%this"), plain_layout(s, type));
+            if (!closure && (plain_layout(s, type)->flags & kLayoutPolymorphic) && given_destructor_stores_table(e, *plain_layout(s, type)))
+                store_table(e, str_lit("%this"), plain_layout(s, type));
             destroy_object(e, str_lit("%this"), type, 0);
             break;
         default: fail(e, "a special member of this kind"); break;
@@ -41795,7 +42066,8 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
         putf(m->out, "; not generated: %.*s: %s\n\n", S(name), e->why);
         return;
     }
-    putf(m->out, "}\n\n$\"%.*s\" = comdat any\n\n", S(name));
+    put(m->out, str_lit("}\n\n"));
+    if (!own_file) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
     m->used.data[index].defined = true;
     ++stats->generated;
 }
@@ -42964,6 +43236,7 @@ static bool eh_may_throw(const Emit* e, const char* line, u64 len, u64 call_at) 
     if (n != 0 && name[n - 1] == '"') --n;
     if (n == 0 || name[0] != '?') return true;
     Used* used = find_used(e->m, Str{name, n});
+    if (used != nullptr && used->throws == 1) return false;
     if (used == nullptr || !used->is_function || used->decl == 0) return true;
     if (used->throws == 0) used->throws = function_never_throws(e->s, used->decl, used->inst) ? 1 : 2;
     return used->throws == 2;
@@ -44144,6 +44417,26 @@ static void emit_exported_specials(Module* m, IrStats* stats) {
     if (m->look_over != nullptr && walk.count != 0) look_note(m, stats, walk_decl(walk, walk.count - 1), &mark, &m->look_over->look_classes);
 }
 
+// Whether instance `decl` (its layout's class) of class template `target` is exported.
+static bool instance_is_exported(Sema* s, u32 decl, u32 target) {
+    // (An explicit specialization, "template<> class X<int> {...};", is exported only where it
+    // says so itself, as clang-cl does: not because its primary template is.)
+    const Decl& ld = s->p->decls.data[decl];
+    const bool explicit_specialization = (ld.flags & kDeclSpecialization) && !(ld.flags & kDeclTemplated) && is_explicit_specialization(s, decl);
+    if (!class_is_exported(s, decl) && (explicit_specialization || !class_is_exported(s, target))) return false;
+    return !class_has_declspec(s, decl, str_lit("dllimport"));
+}
+
+// Defines a special member that something calls by name (Module::specials).
+static void emit_given(Module* m, QualType type, u32 kind, u32 decl, IrStats* stats) {
+    Sema* s = m->s;
+    const RecordLayout* layout = plain_layout(s, type);
+    const u32 inst = layout != nullptr ? layout->inst : 0;
+    const u32 target = inst != 0 ? s->p->decls.data[s->insts.data[inst].tmpl].target : 0;
+    const bool exported = target != 0 && s->p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::ClassTemplate && instance_is_exported(s, layout->decl, target);
+    emit_special(m, type, kind, decl, kind == kSpecialDestructor && decl == 0 && layout != nullptr && destructor_virtual(s, layout, 0), stats, exported);
+}
+
 // The special members of each instance of an exported class template made here, "template
 // <class T> struct __declspec(dllexport) C {...};" and a "C<int>" laid out: exported, as an
 // exported class's are, as clang-cl does when it instantiates one (its other members only where
@@ -44169,12 +44462,7 @@ static bool export_instance_specials(Module* m, IrStats* stats, u32* scanned) {
         // (Only one laid out already: one only named is not made here.)
         const RecordLayout* layout = sema_layout_if_done(s, type_record(s, tag_key(s, td.target), i));
         if (layout == nullptr || layout->inst != i) continue;
-        // (An explicit specialization, "template<> class X<int> {...};", is exported only where it
-        // says so itself, as clang-cl does: not because its primary template is.)
-        const Decl& ld = p->decls.data[layout->decl];
-        bool explicit_specialization = (ld.flags & kDeclSpecialization) && !(ld.flags & kDeclTemplated) && is_explicit_specialization(s, layout->decl);
-        if (!class_is_exported(s, layout->decl) && (explicit_specialization || !class_is_exported(s, td.target))) continue;
-        if (class_has_declspec(s, layout->decl, str_lit("dllimport"))) continue;
+        if (!instance_is_exported(s, layout->decl, td.target)) continue;
         export_class_specials(m, layout_type(s, layout), stats, 0);
         any = true;
     }
@@ -44681,6 +44969,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->captures.init(scratch, 32);
     m->deleters.init(scratch, 64);
     m->specials.init(scratch, 16);
+    m->member_steps.init(scratch);
     m->special_kinds.init(scratch, 16);
     m->special_decls.init(scratch, 16);
     m->thunks.init(scratch, 16);
@@ -44967,7 +45256,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
                specials_done < m->specials.count) {
             note_asked(m, &depths, 0);
             for (; specials_done < m->specials.count; ++specials_done) {
-                emit_special(m, m->specials.data[specials_done], m->special_kinds.data[specials_done], m->special_decls.data[specials_done], false, stats, false);
+                emit_given(m, m->specials.data[specials_done], m->special_kinds.data[specials_done], m->special_decls.data[specials_done], stats);
                 note_asked(m, &depths, depths.specials.data[specials_done] + 1);
             }
             for (; deleters_done < m->deleters.count; ++deleters_done) {

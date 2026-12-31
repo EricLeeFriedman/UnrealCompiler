@@ -1,0 +1,23 @@
+// A destructor that nobody wrote names its class's table only where what a member's destructor does could see it: not where those do nothing, nor in a final class. The table names every virtual function
+// of the class, and the program may lack them: Quiet::missing and Last::missing have no definition here.
+int seen = 0;
+struct Empty { ~Empty() {} };
+struct Holder { Empty e[2]; Empty f; };
+struct Base { virtual ~Base() = default; virtual int f() { return 1; } virtual int missing() { return 0; } };
+struct Part { Base* of; ~Part() { seen = seen * 10 + of->f(); } };
+struct Quiet : Base { Empty a, b, c, d; Holder h; int f() override { return 2; } int missing() override; };
+struct Loud : Base { Empty a, b, c; Part p; Holder h; int f() override { return 3; } };
+struct Louder : Loud { Empty q, r; Part s, t; int f() override { return 4; } };
+struct Last final : Base { Part a, b, c, d; int f() override { return 5; } int missing() override; };
+template <class T> struct Of : Base { T a, b, c, d; int f() override { return 6; } int missing() override; };
+void end(Quiet* q) { q->Quiet::~Quiet(); }
+void end(Last* l) { l->Last::~Last(); }
+void end(Of<Empty>* o) { o->Of<Empty>::~Of(); }
+int run() {
+    {
+        Louder x;
+        x.p.of = x.s.of = x.t.of = &x;
+    }
+    void (*ends[])(Quiet*) = {end};
+    return seen * 10 + (ends[0] != nullptr);
+}

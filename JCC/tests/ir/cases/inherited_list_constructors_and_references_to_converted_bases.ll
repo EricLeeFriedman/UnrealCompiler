@@ -474,13 +474,7 @@ L0:
   %t18 = getelementptr inbounds i8, ptr %v352, i64 24
   %t19 = call i32 @"?f@B@@UEAAHXZ"(ptr %t18)
   %t20 = add nsw i32 %t17, %t19
-  %t21 = getelementptr inbounds i8, ptr %v352, i64 24
-  %t22 = getelementptr inbounds i8, ptr %t21, i64 20
-  call void @"??1M@@QEAA@XZ"(ptr %t22)
-  call void @"??1A@@QEAA@XZ"(ptr %t21)
-  %t23 = getelementptr inbounds i8, ptr %v352, i64 20
-  call void @"??1M@@QEAA@XZ"(ptr %t23)
-  call void @"??1A@@QEAA@XZ"(ptr %v352)
+  call void @"??1?$TB@UB@@@@QEAA@XZ"(ptr %v352)
   ret i32 %t20
 }
 
@@ -3893,21 +3887,16 @@ L0:
   store i32 2, ptr %t2, align 4
   %t3 = getelementptr inbounds i8, ptr %m0, i64 8
   %t4 = call ptr @"??0As@@QEAA@AEBU0@@Z"(ptr %t3, ptr %v497)
-  %t5 = load i32, ptr %m0, align 4
-  store i32 %t5, ptr %v498, align 4
-  %t6 = getelementptr inbounds i8, ptr %v498, i64 4
-  %t7 = getelementptr inbounds i8, ptr %m0, i64 4
-  %t8 = load i32, ptr %t7, align 4
-  store i32 %t8, ptr %t6, align 4
-  %t9 = getelementptr inbounds i8, ptr %v498, i64 8
-  %t10 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t11 = call ptr @"??4As@@QEAAAEAU0@$$QEAU0@@Z"(ptr %t9, ptr %t10)
-  %t12 = getelementptr inbounds i8, ptr %v498, i64 8
-  %t13 = load i32, ptr %t12, align 4
-  %t14 = getelementptr inbounds i8, ptr %v498, i64 4
-  %t15 = load i32, ptr %t14, align 4
-  %t16 = add nsw i32 %t13, %t15
-  ret i32 %t16
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v498, ptr align 4 %m0, i64 8, i1 false)
+  %t5 = getelementptr inbounds i8, ptr %v498, i64 8
+  %t6 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t7 = call ptr @"??4As@@QEAAAEAU0@$$QEAU0@@Z"(ptr %t5, ptr %t6)
+  %t8 = getelementptr inbounds i8, ptr %v498, i64 8
+  %t9 = load i32, ptr %t8, align 4
+  %t10 = getelementptr inbounds i8, ptr %v498, i64 4
+  %t11 = load i32, ptr %t10, align 4
+  %t12 = add nsw i32 %t9, %t11
+  ret i32 %t12
 }
 
 define internal i32 @"lambda.157"(ptr %closure) {
@@ -3950,21 +3939,16 @@ L0:
   store i32 2, ptr %t2, align 4
   %t3 = getelementptr inbounds i8, ptr %m0, i64 8
   %t4 = call ptr @"??0As@@QEAA@AEBU0@@Z"(ptr %t3, ptr %v500)
-  %t5 = load i32, ptr %m0, align 4
-  store i32 %t5, ptr %v501, align 4
-  %t6 = getelementptr inbounds i8, ptr %v501, i64 4
-  %t7 = getelementptr inbounds i8, ptr %m0, i64 4
-  %t8 = load i32, ptr %t7, align 4
-  store i32 %t8, ptr %t6, align 4
-  %t9 = getelementptr inbounds i8, ptr %v501, i64 8
-  %t10 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t11 = call ptr @"??4As@@QEAAAEAU0@$$QEAU0@@Z"(ptr %t9, ptr %t10)
-  %t12 = getelementptr inbounds i8, ptr %v501, i64 8
-  %t13 = load i32, ptr %t12, align 4
-  %t14 = getelementptr inbounds i8, ptr %v501, i64 4
-  %t15 = load i32, ptr %t14, align 4
-  %t16 = add nsw i32 %t13, %t15
-  ret i32 %t16
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v501, ptr align 4 %m0, i64 8, i1 false)
+  %t5 = getelementptr inbounds i8, ptr %v501, i64 8
+  %t6 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t7 = call ptr @"??4As@@QEAAAEAU0@$$QEAU0@@Z"(ptr %t5, ptr %t6)
+  %t8 = getelementptr inbounds i8, ptr %v501, i64 8
+  %t9 = load i32, ptr %t8, align 4
+  %t10 = getelementptr inbounds i8, ptr %v501, i64 4
+  %t11 = load i32, ptr %t10, align 4
+  %t12 = add nsw i32 %t9, %t11
+  ret i32 %t12
 }
 
 define internal i32 @"lambda.159"(ptr %closure) {
@@ -5200,6 +5184,23 @@ $"?f@DV@@$4PPPPPPPM@A@EAAHXZ" = comdat any
 @"??_7DV@@6BA@@@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"?f@DV@@$4PPPPPPPM@A@EAAHXZ"], comdat, align 8
 
 $"??_7DV@@6BA@@@" = comdat any
+
+define linkonce_odr dso_local void @"??1?$TB@UB@@@@QEAA@XZ"(ptr %this) comdat {
+L0:
+  %this.addr = alloca ptr, align 8
+  store ptr %this, ptr %this.addr, align 8
+  store ptr @"??_7?$TB@UB@@@@6B@", ptr %this, align 8
+  %t0 = getelementptr inbounds i8, ptr %this, i64 24
+  %t1 = getelementptr inbounds i8, ptr %t0, i64 20
+  call void @"??1M@@QEAA@XZ"(ptr %t1)
+  call void @"??1A@@QEAA@XZ"(ptr %t0)
+  %t2 = getelementptr inbounds i8, ptr %this, i64 20
+  call void @"??1M@@QEAA@XZ"(ptr %t2)
+  call void @"??1A@@QEAA@XZ"(ptr %this)
+  ret void
+}
+
+$"??1?$TB@UB@@@@QEAA@XZ" = comdat any
 
 define internal void @"static.end.0"() {
 L0:

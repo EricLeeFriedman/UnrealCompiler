@@ -248,5 +248,5 @@ L0:
 
 $"??$made@N@@YAHN@Z" = comdat any
 
-@"static.52.0" = internal global float 0x3FF8000000000000, align 4
+@"static.52.0" = internal constant float 0x3FF8000000000000, align 4
 

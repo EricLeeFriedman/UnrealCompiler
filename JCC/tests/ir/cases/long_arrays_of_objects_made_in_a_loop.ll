@@ -141,5 +141,5 @@ L1:
 
 $"??1Str@@QEAA@XZ" = comdat any
 
-@"static.27.0" = internal global i32 200, align 4
+@"static.27.0" = internal constant i32 200, align 4
 

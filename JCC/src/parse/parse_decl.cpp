@@ -3007,6 +3007,8 @@ bool parse_type_id(Parser* p, DeclCtx ctx) {
     DeclSpec ds = {};
     if (!parse_decl_specifiers(p, &ds, ctx)) return false;
     if (!ds.has_type) return fail(p, "expected a type");
+    // ("sizeof(struct S { int a; })", a cast or a template argument: C++ defines no type there.)
+    if (ds.defines_tag && !p->lang_c && p->tentative == 0) p->odd_forms.push(ds.first_tok);
     Declarator d = {};
     bool ok = parse_declarator(p, &d, kDeclaratorAbstract);
     give(p, &ds.orphans);

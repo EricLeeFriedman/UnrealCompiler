@@ -20110,6 +20110,12 @@ static void check_written_forms(Sema* s) {
         } else if (kw == Kw::operator_ && kw_at(s, t + 1) == Kw::auto_ && tok_is(s, t + 2, Tok::LParen) && tok_is(s, t + 3, Tok::RParen) && tok_is(s, t + 4, Tok::LParen)) {
             at = t + 1;
             code = DiagCode::ConversionReturnType;
+        } else if ((class_key || kw == Kw::enum_) && t > 0 && (tok_is(s, t - 1, Tok::LParen) || tok_is(s, t - 1, Tok::Less))) {
+            // (Pushed for a definition alone, see parse_type_id; after "->" it is a result type's, which is told elsewhere.)
+            u32 open = t + 1;
+            while (open < end && !tok_is(s, open, Tok::LBrace) && !tok_is(s, open, Tok::RParen) && !tok_is(s, open, Tok::Greater)) ++open;
+            at = open < end && tok_is(s, open, Tok::LBrace) ? t : 0;
+            code = DiagCode::TypeDefinedInExpression;
         }
         if (at == 0 || noted_before(p, i) || (s->options.source_files_only && pp_in_system_header(p->pp, p->toks.data[at].loc, &near))) continue;
         sema_report(s, at, DiagSeverity::Error, code);
@@ -20334,7 +20340,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         // (Not a reserved name, "__add_rvalue_reference(T) f()": a type trait this parser does not know is read as a function.)
         Str name = d.name < kNameSpecial ? ident_text(s, d.name) : Str{};
         bool reserved = name.len >= 2 && name.data[0] == '_' && name.data[1] == '_';
-        if (x != nullptr && (x->extra & kSyntaxNoType) && !reserved && !(p->scopes.data[d.scope].flags & kScopeTemplated)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionWithoutType);
+        if (x != nullptr && (x->extra & kSyntaxNoType) && !reserved) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionWithoutType);
     }
     bool is_class = d.kind == DeclKind::Class;
     bool is_function = d.kind == DeclKind::Function;

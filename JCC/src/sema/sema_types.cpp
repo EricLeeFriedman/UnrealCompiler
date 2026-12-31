@@ -1539,6 +1539,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::IncompleteTypeid: return "\"typeid\" of a class that is only declared";
         case DiagCode::IncompleteTrait: return "a type trait asks about a class that is only declared";
         case DiagCode::ClassDefinedInType: return "a class cannot be defined in a parameter or a result type (is a ';' missing after it?)";
+        case DiagCode::TypeDefinedInExpression: return "a type cannot be defined in a cast, a template argument, \"sizeof\" or the like";
         case DiagCode::EnumDefinedInType: return "an enumeration cannot be defined in a parameter or a result type";
         case DiagCode::BindingNoValue: return "a structured binding needs an initializer";
         case DiagCode::BindingConstexpr: return "a structured binding cannot be declared \"constexpr\"";

@@ -255,7 +255,7 @@ void place_code(FnCg* c) {
         turns[count++] = t;
     }
     const u32 of_turns = cuts.count;
-    if (any_cold) find_cold(c, own_blocks, turns, count, &cuts);
+    if (any_cold && !keeps_variables(c)) find_cold(c, own_blocks, turns, count, &cuts);
     if (!count && cuts.count == of_turns) return;
     c->is_turned = true;
 

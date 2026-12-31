@@ -16441,11 +16441,13 @@ static void check_pointer_integer(Typer* t, const Node& n, const Expr* operands)
         const Type one = canonical_type(s, operands[i].type);
         const Type other = canonical_type(s, operands[1 - i].type);
         if (one.kind != TypeKind::Pointer && one.kind != TypeKind::Array) continue;
+        // ("p == 1.0": no comparison at all.)
+        if (other.kind == TypeKind::Builtin && !builtin_is_integer(other.builtin) && is_arithmetic(other)) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
         if (!(other.kind == TypeKind::Enum || (other.kind == TypeKind::Builtin && builtin_is_integer(other.builtin)))) continue;
         Value v = {};
         Why why = Why::None;
         if (eval_number_node(s, sides[1 - i], t->env, &v, &why) && v.object == 0 && (v.width < 64 ? v.bits & ((u64{1} << v.width) - 1) : v.bits) == 0) continue;
-        sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::PointerIntegerCompare);
+        if (s->options.warnings.words[1] & kMorePointerInteger) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::PointerIntegerCompare);
     }
 }
 
@@ -16655,7 +16657,7 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     u32 right_node = s->p->nodes.data[n.first].next;
     Expr operands[2] = {type_expr(t, n.first, depth + 1), type_expr(t, right_node, depth + 1)};
     if ((s->options.warnings.words[0] & kWarnSignCompare) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) check_sign_compare(t, n, operands);
-    if (s->p->lang_c && (s->options.warnings.words[1] & kMorePointerInteger) && !t->judging && s->unevaluated == 0) check_pointer_integer(t, n, operands);
+    if (s->p->lang_c && !t->judging && s->unevaluated == 0) check_pointer_integer(t, n, operands);
     if (!s->p->lang_c && (s->options.warnings.words[1] & (kMoreEnumCompare | kMoreAnonEnumConversion | kMoreEnumEnumConversion | kMoreEnumFloatConversion)) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0)
         check_enum_operator(t, n, operands);
     if (operands[0].type != 0 && operands[1].type == 0 && op != Tok::ArrowStar && op != Tok::PeriodStar && canonical_type(s, operands[0].type).kind == TypeKind::Record) {
@@ -23215,7 +23217,10 @@ Expr cast_expr(Typer* t, const Node& n) {
             const Type from = canonical_type(s, decayed(s, given));
             const bool to_struct = c.kind == TypeKind::Record && !(s->p->decls.data[c.a].flags & kDeclUnion) && (canonical(s, type) & ~kQualMask) != (canonical(s, given.type) & ~kQualMask);
             const bool to_scalar = c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && is_arithmetic(c));
-            if (to_struct || (to_scalar && from.kind == TypeKind::Record)) sema_report_types(s, n.tok, DiagCode::CastNotAllowed, given.type, type);
+            // ("(int*)1.0" and "(float)p": no cast goes between a floating-point number and a pointer.)
+            const auto floating = [](const Type& x) { return x.kind == TypeKind::Builtin && is_arithmetic(x) && !builtin_is_integer(x.builtin); };
+            const bool floats = (c.kind == TypeKind::Pointer && floating(from)) || (from.kind == TypeKind::Pointer && floating(c));
+            if (to_struct || (to_scalar && from.kind == TypeKind::Record) || floats) sema_report_types(s, n.tok, DiagCode::CastNotAllowed, given.type, type);
         }
     }
     const Kw word = n.kind == NodeKind::NamedCast ? kw_at(s, n.tok) : Kw::static_cast_;
@@ -39050,7 +39055,7 @@ static void type_c_statements(Sema* s, Typer* t, u32 node, u32 depth, bool retur
                             sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
                         }
                     }
-                } else if (returns_value && (s->options.warnings.words[0] & kWarnReturnType)) {
+                } else if (returns_value && !((s->options.warnings.words[1] | parse_warnings_off_at(p, n.tok).words[1]) & kMoreReturnMismatchOff)) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ReturnWithoutValue);
                 }
                 continue;

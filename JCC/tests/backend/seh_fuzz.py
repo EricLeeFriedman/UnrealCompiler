@@ -11,14 +11,12 @@ destroy or a C++ try; hardware exceptions in a function that is called; C++ exce
 printed in order, with the variables. How programs are compared is wide_fuzz.py's.
 """
 
-import argparse
-import concurrent.futures
 import os
 import random
 import shutil
 import sys
-import time
 
+import seeds
 import wide_fuzz
 
 HEAD = """extern "C" int printf(const char*, ...);
@@ -150,36 +148,20 @@ class Program:
 
 def check(args, seed):
     folder = os.path.join(args.work, str(seed))
-    verdict = wide_fuzz.compare(args, folder, Program(seed).text(), args.backends.split(","), ["clang"] + (["jcc"] if args.jcc_frontend else []), wraps=True)
-    if verdict[0] == "same":
+    verdict, why, frontend, backend = wide_fuzz.compare(args, folder, Program(seed).text(), args.backends.split(","), ["clang"] + (["jcc"] if args.jcc_frontend else []), wraps=True)
+    if verdict == "same":
         shutil.rmtree(folder, ignore_errors=True)
-    return verdict
+    return verdict, f"{frontend} {backend}: {why}"
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("backend")
-    p.add_argument("objrun")
-    p.add_argument("--seeds", type=int, nargs=2, default=(1, 1001), metavar=("A", "B"))
-    p.add_argument("--seconds", type=float, default=0, help="go on past B for so long")
-    p.add_argument("-j", type=int, default=os.cpu_count())
-    p.add_argument("--clang", default="clang")
+    p = seeds.options(__doc__, 1001, "seh-fuzz-work")
     p.add_argument("--jcc-frontend")
     p.add_argument("--backends", default="ours-opt,ours,ours-on-O2")
-    p.add_argument("--work", default="seh-fuzz-work")
     args = p.parse_args()
     args.opt_flags = []
     wide_fuzz.prepare(args)
-    counts, seed, end, deadline = {}, args.seeds[0], args.seeds[1], time.monotonic() + args.seconds
-    with concurrent.futures.ThreadPoolExecutor(args.j) as pool:
-        while seed < end or time.monotonic() < deadline:
-            some = range(seed, seed + 8 * args.j if args.seconds else min(end, seed + 8 * args.j))
-            for s, (verdict, why, frontend, backend) in zip(some, pool.map(lambda s: check(args, s), some)):
-                counts[verdict] = counts.get(verdict, 0) + 1
-                if verdict != "same":
-                    print(f"seed {s}: {verdict}: {frontend} {backend}: {why}".rstrip(), flush=True)
-            seed = some.stop
-    print(f"seeds {args.seeds[0]} to {seed - 1}: " + ", ".join(f"{n} {v}" for v, n in sorted(counts.items())))
+    counts = seeds.run(args, check)
     return 1 if counts.get("different") or counts.get("not compiled") else 0
 
 

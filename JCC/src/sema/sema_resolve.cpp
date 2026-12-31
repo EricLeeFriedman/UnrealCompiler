@@ -2833,7 +2833,11 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
             }
             Value v = {};
             Why why = Why::None;
-            if (!eval_number_node(s, *node, r->env, &v, &why)) {
+            // (A bound is a number, so the addresses of a block's own arrays may be met on the way, "int b[end(a) - a];".)
+            ++s->local_addresses;
+            const bool bounded = eval_number_node(s, *node, r->env, &v, &why);
+            --s->local_addresses;
+            if (!bounded) {
                 if (why == Why::Dependent) {
                     // "T[N]" with N a parameter: what a partial specialization matches.
                     const Node& n = s->p->nodes.data[*node];

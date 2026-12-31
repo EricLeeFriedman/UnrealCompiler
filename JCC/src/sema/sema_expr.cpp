@@ -44126,7 +44126,10 @@ static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note,
         StrId version = {};
         c89 = !strtab_find(&p->pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= p->pp->macro_of.count || p->pp->macro_of.data[version.value] == 0;
     }
+    // (A condition is a bool, so the addresses of a block's own arrays may be met on the way.)
+    ++s->local_addresses;
     const bool evaluated = !c89 && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && eval_truth_node(s, note.node, t->env, &v, &why);
+    --s->local_addresses;
     if (evaluated && v.object == 0 && v.bits == 0) {
         // (What is asked may have been worked out before: by the types that are named.)
         for (u32 tok = s->assert_at; tok < p->tok_ref.count && !tok_is(s, tok, Tok::Semi); ++tok) {

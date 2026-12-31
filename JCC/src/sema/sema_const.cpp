@@ -2833,7 +2833,7 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                     if ((type == 0 || is_unresolved(s, type)) && placeholder_object(e, decl, out, depth)) return true;
                 }
                 // (An array whose elements are not known, "Buffer + 2": the address of its first is.)
-                if (QualType whole = 0; d.kind == DeclKind::Var && e->cells != nullptr && opaque_array(s, decl, inst, out, &whole)) {
+                if (QualType whole = 0; d.kind == DeclKind::Var && (e->cells != nullptr || s->local_addresses != 0) && opaque_array(s, decl, inst, out, &whole)) {
                     out->type = type_pointer(s, canonical(s, canonical_type(s, whole).a));
                     return true;
                 }
@@ -3885,9 +3885,13 @@ static bool variable_block(const Sema* s, u32 object) {
 // a namespace or a class's static member, in no template's instance, and not one each thread has.
 static bool addressable_array_var(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
-    if (inst != 0 || decl == 0 || p->decls.data[decl].kind != DeclKind::Var || (p->decls.data[decl].flags & (kDeclTemplated | kDeclLocal))) return false;
+    if (inst != 0 || decl == 0 || p->decls.data[decl].kind != DeclKind::Var || (p->decls.data[decl].flags & kDeclTemplated)) return false;
     ScopeKind where = p->scopes.data[p->decls.data[decl].scope].kind;
-    if (where != ScopeKind::Namespace && where != ScopeKind::Class) return false;
+    if (p->decls.data[decl].flags & kDeclLocal) {
+        if (s->local_addresses == 0 || (where != ScopeKind::Block && where != ScopeKind::Function) || has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_)) return false;
+    } else if (where != ScopeKind::Namespace && where != ScopeKind::Class) {
+        return false;
+    }
     const DeclSyntax* syntax = syntax_or_null(s, decl);
     for (u32 t = syntax != nullptr ? syntax->spec_first : 0; syntax != nullptr && t < syntax->spec_end; ++t) {
         if (kw_at(s, t) == Kw::thread_local_) return false;
@@ -19499,7 +19503,24 @@ bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
         *why = Why::Cycle;
         return false;
     }
+    // (A constant of a block's whose value can hold no address: what is worked out on the way may hold those of the block's arrays.)
+    u32 local = 0;
+    if (s->p->decls.data[decl].kind == DeclKind::Var && (s->p->decls.data[decl].flags & kDeclLocal) && has_specifier(s, decl, Kw::constexpr_)) {
+        QualType type = expr_decl_type(s, decl, inst);
+        if ((type == 0 || is_unresolved(s, type)) && s->p->decls.data[decl].init != 0) {
+            // ("constexpr auto n = ...": what its initializer is.)
+            u32 around = s->p->decls.data[decl].scope;
+            while (around != 0 && s->p->scopes.data[around].kind != ScopeKind::Function) around = s->p->scopes.data[around].parent;
+            bool invalid = false;
+            type = unevaluated_type(s, s->p->decls.data[decl].init, Env{inst, around != 0 ? s->p->scopes.data[around].owner : 0}, &invalid);
+        }
+        const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        local = c.kind == TypeKind::Builtin && (c.builtin == Builtin::Bool || builtin_is_integer(c.builtin)) ? 1 : 0;
+    }
+    const u32 around_it = s->local_addresses;
+    s->local_addresses = local;  // (kept for every asker, its value is the same whoever asks)
     const bool known = variable_value_in(s, decl, inst, out, why);
+    s->local_addresses = around_it;
     if (inst != 0) instance_end(s);
     return known;
 }

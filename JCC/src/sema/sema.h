@@ -1326,6 +1326,8 @@ struct Sema {
     bool instances_too_deep;            // more than may be: reported, and nothing after it is
     u64 instances_stack;                // where the stack was at the outermost of them
     u32 depth_cuts;                     // how many times the limit on that nesting cut an operand short
+    u32 local_addresses;                // inside the value of a constant that can hold no address (an integer, a bool): a
+                                        // block's own array has one there, "constexpr auto n = (a + 3) - a;"
     HashMap<u64, u64> argument_lambdas;  // the Lambda nodes whose closures are template arguments (closure_value_arg), and how: ArgumentLambda
     HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and
                                          //   << 32 the Lambda whose body it is in, if any

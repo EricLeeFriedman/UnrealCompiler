@@ -9002,6 +9002,25 @@ static QualType object_qualifier_named(Typer* t, Entity cls, u32 ident) {
     return qualifier != 0 ? qualifier : template_param_named(t, ident);
 }
 
+// The class that "A::B::" from token `start` to before `end` names after "." or "->", where each is a name alone and every one is
+// found: "A" as one name is (object_qualifier_named), each next a member type, a base or the name of the class before it. 0 if not.
+static QualType member_qualifier_walked(Typer* t, Entity cls, u32 start, u32 end) {
+    Sema* s = t->s;
+    QualType type = 0;
+    for (u32 tok = start; tok + 1 < end; tok += 2) {
+        if (tok_at(s, tok).kind != Tok::Identifier || !tok_is(s, tok + 1, Tok::ColonColon)) return 0;
+        if (tok == start) {
+            type = object_qualifier_named(t, cls, tok_at(s, tok).ident);
+        } else {
+            const Type c = canonical_type(s, type);
+            if (c.kind != TypeKind::Record) return 0;
+            type = class_or_base_named(s, Entity{c.a, c.d}, tok_at(s, tok).ident);
+        }
+        if (type == 0 || is_unresolved(s, type)) return 0;
+    }
+    return type;
+}
+
 }  // namespace
 
 // Where the qualifier of a member that ends before token `after` begins, "A" of "a.A::B<T>::x": only one of names, with arguments or not.
@@ -9071,6 +9090,9 @@ static bool qualified_member_class(Typer* t, const Node& n, u32 after, Entity* c
         const u32 ident = tok_at(s, start).ident;
         qualifier = s->p->tok_ref.data[start] != 0 ? class_or_base_named(s, *cls, ident) : object_qualifier_named(t, *cls, ident);
     }
+    // ("p->Alias::Base::f()": the parser looks up no name after "." or "->", so the first is found as one name is, and each
+    // after it in the class before.)
+    if (qualifier == 0 && start + 1 < after - 1) qualifier = member_qualifier_walked(t, *cls, start, after - 1);
     if (qualifier == 0 && !read_qualifier(s, start, after - 1, t->env, &qualifier, &is_namespace, &qualifier_why)) {
         // "this->V<T>::k()" in V itself: its own name with arguments, which no base brings in, is the object's class.
         // (With the arguments it has: "p->W<char>::s" in a W<int> names another class.)

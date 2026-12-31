@@ -1,0 +1,15 @@
+// "p->Alias::Base::f()": the first name of the qualifier is a type alias or the class itself, and the next is found in it.
+template<class T> struct mixin { T c{}; T& get() { return c; } };
+using Global = mixin<int>;
+template<class T> struct iter : mixin<T> {
+    using mixin_t = mixin<T>;
+    T& pos() { return this->mixin_t::mixin::get(); }
+    T held() { return this->mixin_t::mixin::c; }
+    T again() { return this->iter::mixin_t::get(); }
+};
+int of(iter<int>& it) { return it.Global::mixin::get() + it.iter<int>::mixin_t::get(); }
+int run() {
+    iter<int> it;
+    it.pos() = 4;
+    return it.held() + it.again() * 10 + of(it) * 100;
+}

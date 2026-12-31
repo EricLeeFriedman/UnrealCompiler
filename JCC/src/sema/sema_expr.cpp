@@ -20710,6 +20710,16 @@ static void check_redefinition(Sema* s, u32 decl) {
         if (lhome.kind != ScopeKind::Block && lhome.kind != ScopeKind::Function) return;
         // (In C, "static int i;" after "extern int i;" in one block is declared twice too.)
         const bool static_c = p->lang_c && has_specifier(s, decl, Kw::static_);
+        if (p->lang_c && has_specifier(s, decl, Kw::extern_)) {
+            const u32* around = lhome.kind == ScopeKind::Block && lhome.reserved != kScopeOfStatement && lhome.parent != 0 && p->scopes.data[lhome.parent].kind == ScopeKind::Function ? p->names.find((u64{lhome.parent} << 32) | d.name) : nullptr;
+            for (u32 before = d.prev_named != 0 ? d.prev_named : around != nullptr ? *around : 0, steps = 0; before != 0 && steps < 64; before = p->decls.data[before].prev_named, ++steps) {
+                const Decl& o = p->decls.data[before];
+                if ((o.kind == DeclKind::Param || (o.kind == DeclKind::Var && o.scope == d.scope && !variable_is_extern(s, before))) && !has_specifier(s, before, Kw::typedef_)) {
+                    sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined, o.tok, Str{});
+                    return;
+                }
+            }
+        }
         if ((!static_c && variable_is_extern(s, decl)) || has_specifier(s, decl, Kw::typedef_) || declared_with_attribute_list(s, decl)) return;
         // (And those of the region around the outermost block of a function, "void f(int a) { int a; }", or of
         // a statement's substatement, "if (int x = f()) { int x; }": C has the second only for none of them.)
@@ -39278,6 +39288,21 @@ static bool c_casts_to_no_member(Typer* t, u32 node) {
     return true;
 }
 
+// Whether a structure or union of C has a member, or a member of a member, that is const: an object of it cannot be assigned.
+static bool c_has_const_member(Sema* s, QualType type, u32 depth) {
+    const Parser* p = s->p;
+    for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && steps < 16 && canonical_type(s, type).kind == TypeKind::Array; ++steps) type = canonical_type(s, type).a;
+    if (type == 0 || is_unresolved(s, type) || depth > 16 || canonical_type(s, type).kind != TypeKind::Record) return false;
+    for (u32 child = p->decls.data[canonical_type(s, type).a].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind != DeclKind::Field) continue;
+        const QualType member = decl_type(s, child, 0);
+        if (member == 0 || is_unresolved(s, member)) continue;
+        if (qt_quals(canonical(s, member)) & kQualConst) return true;
+        if (c_has_const_member(s, member, depth + 1)) return true;
+    }
+    return false;
+}
+
 static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
     const Parser* p = s->p;
     if (node == 0 || depth > 120) return;
@@ -39384,6 +39409,7 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
                 (c_points_to_no_size(t, n.first) || c_points_to_no_size(t, p->nodes.data[n.first].next))) {
                 sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
             }
+            if (n.kind == NodeKind::Assign && op == Tok::Equal && n.first != 0 && c_has_const_member(s, type_expr(t, n.first, 0).type, 0)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
             if (op == Tok::Comma || op == Tok::Equal || n.first == 0) break;
             const u32 right = p->nodes.data[n.first].next;
             if (right != 0 && (c_no_scalar(t, n.first) || c_no_scalar(t, right))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
@@ -42474,6 +42500,87 @@ static void check_c_atomic_written(Sema* s, u32 decl) {
     }
 }
 
+// The variables and functions of a C file that have linkage, one name one thing: "int f(int); void g(void) { extern int f; }",
+// "void g(void) { extern float x; } int x;". `linked` has, by name, the last declaration with linkage seen.
+static void check_c_linkage(Sema* s, u32 decl, HashMap<u32, u32>* linked) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!p->lang_c || d.name == 0 || d.name >= kNameSpecial || (d.kind != DeclKind::Var && d.kind != DeclKind::Function) || (d.flags & kDeclHidden)) return;
+    const ScopeKind home = p->scopes.data[d.scope].kind;
+    if (home != ScopeKind::Namespace && d.kind == DeclKind::Var && !has_specifier(s, decl, Kw::extern_)) return;
+    if (home != ScopeKind::Namespace && home != ScopeKind::Block && home != ScopeKind::Function) return;
+    if (has_specifier(s, decl, Kw::typedef_) || declared_with_attribute_list(s, decl)) return;
+    bool added = false;
+    u32* last = linked->find_or_add(d.name, decl, &added);
+    if (added) return;
+    const u32 before = *last;
+    const Decl& o = p->decls.data[before];
+    // (Two of one scope are compared elsewhere.)
+    const bool apart = o.scope != d.scope;
+    if (d.kind == DeclKind::Function && o.kind == DeclKind::Function) return;
+    if (d.kind != o.kind) {
+        if (apart) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableConflicting);
+        return;
+    }
+    const QualType mine = decl_type(s, decl, 0);
+    const QualType theirs = decl_type(s, before, 0);
+    if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) return;
+    if (apart && variable_types_conflict(s, mine, theirs, true, 0)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableConflicting);
+    // (An array's length, once said, is kept.)
+    const Type& m = canonical_type(s, mine);
+    if (!(m.kind == TypeKind::Array && (m.flags & kTypeIncomplete))) *last = decl;
+}
+
+// Whether the structure or union `record` of C has no complete definition yet where the member `field` is declared: its definition
+// comes later, or is the one around the member.
+static bool c_still_incomplete(Sema* s, u32 record, u32 field) {
+    const Parser* p = s->p;
+    const Decl& r = p->decls.data[record];
+    if (r.name == 0) return false;
+    const u32* named = p->names.find((u64{r.scope} << 32) | r.name);
+    for (u32 one = named != nullptr ? *named : 0, steps = 0; one != 0 && steps < 64; one = p->decls.data[one].prev_named, ++steps) {
+        const Decl& o = p->decls.data[one];
+        if (o.kind == DeclKind::Class && (o.flags & kDeclDefinition) && o.scope == r.scope && one < field && one != p->decls.data[field].parent) return false;
+    }
+    return true;
+}
+
+// The members of the structure or union `cls`, those of its unnamed members among them, into `into`; returns whether it has such.
+static bool c_member_names(Sema* s, u32 cls, Array<u32>* into, u32 depth) {
+    const Parser* p = s->p;
+    bool unnamed = false;
+    for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember) && d.name == 0 && depth < 16) {
+            unnamed = true;
+            c_member_names(s, child, into, depth + 1);
+        } else if (d.kind == DeclKind::Field && d.name != 0 && d.name < kNameSpecial) {
+            into->push(child);
+        }
+    }
+    return unnamed;
+}
+
+// "struct S { int x; union { int x; float y; }; };": the members of an unnamed member are the structure's own, named once.
+static void check_c_unnamed_members(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!p->lang_c || d.kind != DeclKind::Class || !(d.flags & kDeclDefinition) || (d.reserved & kClassAnonymousMember)) return;
+    Temp temp = temp_begin(&s->scratch);
+    Array<u32> members = {};
+    members.init(&s->scratch, 32);
+    if (c_member_names(s, decl, &members, 0)) {
+        HashMap<u32, u32> seen = {};
+        seen.init(&s->scratch, 64);
+        for (u32 member : members) {
+            bool added = false;
+            seen.find_or_add(p->decls.data[member].name, member, &added);
+            if (!added) sema_report(s, p->decls.data[member].tok, DiagSeverity::Error, DiagCode::MemberRedeclared);
+        }
+    }
+    temp_end(temp);
+}
+
 static void check_c_declaration(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -42490,6 +42597,11 @@ static void check_c_declaration(Sema* s, u32 decl) {
     }
     if (d.kind == DeclKind::Function && home == ScopeKind::Class) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CMemberFunction);
     check_c_atomic_written(s, decl);
+    // ("struct L { struct L field; };", and a member of a struct never defined.)
+    if (d.kind == DeclKind::Field && d.parent != 0 && !tok_is(s, d.tok + 1, Tok::LSquare)) {
+        const QualType type = decl_type(s, decl, 0);
+        if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record && c_still_incomplete(s, canonical_type(s, type).a, decl)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
+    }
     // ("void f(struct s z[])" where "struct s" is never defined, "void g(void l[])": an array's elements have a size.)
     if (d.kind == DeclKind::Param && tok_is(s, d.tok + 1, Tok::LSquare)) {
         const QualType type = decl_type(s, decl, 0);
@@ -44239,6 +44351,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_consteval_initializer(s, decl);
     for (u32 decl : checked.decls) check_c_static_variable(s, decl);
     for (u32 decl : checked.decls) check_c_declaration(s, decl);
+    for (u32 decl : checked.decls) check_c_unnamed_members(s, decl);
     for (u32 decl : checked.decls) check_array_size(s, decl);
     for (u32 decl : checked.decls) check_unknown_type(s, decl);
     for (u32 decl : checked.decls) check_written_types_in_scope(s, decl);
@@ -44274,6 +44387,13 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_specifier_use(s, decl);
     for (u32 decl : checked.decls) check_declaration_forms(s, decl);
     for (u32 decl : checked.decls) check_redefinition(s, decl);
+    if (p->lang_c) {
+        Temp temp = temp_begin(&s->scratch);
+        HashMap<u32, u32> linked = {};
+        linked.init(&s->scratch);
+        for (u32 decl : checked.decls) check_c_linkage(s, decl, &linked);
+        temp_end(temp);
+    }
     for (u32 decl : checked.decls) check_other_kind(s, decl);
     for (u32 decl : checked.decls) check_declaration_form(s, decl);
     check_written_forms(s);

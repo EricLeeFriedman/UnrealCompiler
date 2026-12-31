@@ -2123,7 +2123,8 @@ void find_address_taken_blocks(Module* m, Codegen* cg) {
 }
 
 bool returns_twice_name(Str name) {
-    return name_is(name, "setjmp") || name_is(name, "_setjmp") || name_is(name, "_setjmpex") || name_is(name, "sigsetjmp");
+    return name_is(name, "setjmp") || name_is(name, "_setjmp") || name_is(name, "_setjmpex") || name_is(name, "sigsetjmp") ||
+           name_is(name, "__sigsetjmp") || name_is(name, "savectx") || name_is(name, "vfork") || name_is(name, "getcontext");
 }
 
 // What decides the shape of the frame, looked for before anything is placed in it.

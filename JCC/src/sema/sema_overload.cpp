@@ -6487,6 +6487,10 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
     // A function that is not a template before one that is; of two templates, the more
     // specialized, where that can be told.
     if (a.is_template != b.is_template) return a.is_template ? 1 : -1;
+    // (Two conversion function templates by what they return alone, [temp.deduct.partial]/3.)
+    if (a.is_template && a.implicit == kImplicitConversion && b.implicit == kImplicitConversion && a.decl != 0 && b.decl != 0) {
+        return conversion_template_order(s, s->p->decls.data[a.decl].parent, a.tmpl_owner, s->p->decls.data[b.decl].parent, b.tmpl_owner);
+    }
     // Of two functions that are not templates, alike in what they take, one with a
     // requires-clause (which holds, or it is no candidate) and one with none: the constrained
     // one, [over.match.best]/2.6 ("operator--() & requires at_least<bidi>" beside an
@@ -6801,12 +6805,14 @@ static bool functions_tied(Sema* s, const Candidate& a, const Candidate& b) {
 // Whether a conversion function that gives an object of a class and a constructor of the class, or another such function, take an object of
 // another class alike, "X::operator Y()" beside "Y(X&&)": neither is better, where both are templates or neither is.
 static bool function_and_maker_tied(Sema* s, const Candidate& a, const Candidate& b) {
-    const auto taken = [](const Candidate& c) {
-        return (c.implicit == kImplicitConversion || (c.implicit == kImplicitNone && c.decl != 0)) && !c.loses_ties && c.conv_count == 1 && c.conv[0].rank == Rank::Exact;
+    const bool conversions = a.implicit == kImplicitConversion && b.implicit == kImplicitConversion;
+    const auto taken = [conversions](const Candidate& c) {
+        return (c.implicit == kImplicitConversion || (c.implicit == kImplicitNone && c.decl != 0)) && (!c.loses_ties || conversions) &&
+               c.conv_count == 1 && c.conv[0].rank == Rank::Exact;
     };
     if (!taken(a) || !taken(b) || a.is_template != b.is_template || compare_conv(a.conv[0], b.conv[0]) != 0) return false;
     if (a.implicit != b.implicit) return true;
-    if (a.implicit != kImplicitConversion || a.is_template) return false;
+    if (!conversions || a.decl == 0 || b.decl == 0) return false;
     QualType gives[2] = {conversion_target(s, a.decl, a.inst), conversion_target(s, b.decl, b.inst)};
     for (QualType& given : gives) {
         if (given == 0 || is_unresolved(s, given)) return false;
@@ -9060,6 +9066,7 @@ static int add_conversions(Set* set, const Expr& arg, QualType self, bool copy_i
         made.decl = f.fn;
         made.inst = conversion_for_object(s, f.fn, f.inst, type_reference(s, arg.type, !lvalue));
         made.is_template = f.is_template;
+        made.tmpl_owner = f.env;
         const Type gives = canonical_type(s, f.gives);
         const QualType whole = canonical(s, gives.kind == TypeKind::LValueRef || gives.kind == TypeKind::RValueRef ? gives.a : f.gives) & ~kQualMask;
         made.result = whole == self ? type_builtin(s, Builtin::Void) : whole;  // (what nearer_conversion compares)
@@ -9736,7 +9743,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         if (ambiguous) out.deleted_arg = true;
     }
     // (A function that returns an object of the class is a candidate itself in direct-initialization, as clang has it, CWG 2327.)
-    if (!copy_init && argc == 1 && out.surely_ambiguous && returns_object(s, args[0], self, !any_declared)) out.surely_ambiguous = false;
+    if (!told && !copy_init && argc == 1 && out.surely_ambiguous && returns_object(s, args[0], self, !any_declared)) out.surely_ambiguous = false;
     if (out.kind == Overload::AllReturn) out.kind = Overload::Unknown;  // they all return nothing: which one is the question
     if (told && out.kind != Overload::Chosen && !out.surely_ambiguous) {
         // (Not decided so: by the constructors alone, and what makes the object looks at the functions then.)

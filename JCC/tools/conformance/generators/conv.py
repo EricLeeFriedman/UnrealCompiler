@@ -13,6 +13,7 @@ def make(r):
     n = r.randint(2, 4)
     out = []
     bases = [None] * n
+    templates = set()
     for i in range(n):
         out.append('struct C%d;' % i)
     later = []
@@ -24,7 +25,8 @@ def make(r):
         bases[i] = base
         out.append('struct %s%s {' % (c, ' : %s' % base if base else ''))
         out.append('    int v%d = %d;' % (i, r.randint(1, 9)))
-        inherit = base and r.random() < 0.6
+        # (Not of a class with a constructor template: clang gives an inherited one the symbol of the class's own of the same parameters.)
+        inherit = base and r.random() < 0.6 and base not in templates
         if inherit:
             out.append('    using %s::%s;' % (base, base))
         if base and r.random() < 0.4:
@@ -43,6 +45,7 @@ def make(r):
         if r.random() < 0.3:
             out.append('    %s%s(std::initializer_list<int> l) : v%d(static_cast<int>(l.size()) * 7) { note(%d); }' % (ex(), c, i, i * 100 + 7))
         if r.random() < 0.15:
+            templates.add(c)
             out.append('    template <class T> %s%s(T t) : v%d(static_cast<int>(sizeof(t)) + 40) { note(%d); }' % (ex(), c, i, i * 100 + 8))
         if i and r.random() < 0.3:
             j = r.randrange(i)

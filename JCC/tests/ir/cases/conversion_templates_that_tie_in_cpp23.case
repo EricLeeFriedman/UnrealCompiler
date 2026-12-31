@@ -1,0 +1,23 @@
+// Direct-initialization where a class has several conversion functions, templates with an explicit object parameter among them:
+// two templates that return the same are as good as each other, whatever they bind the object by.
+struct Other { int v; constexpr explicit Other(int a) : v(a) {} };
+template <class T> int t(T&& x) { if constexpr (requires { static_cast<Other>(static_cast<T&&>(x)).v; }) return static_cast<Other>(static_cast<T&&>(x)).v; return -1; }
+template <class T> int u(T&& x) { if constexpr (requires { [](Other o) { return o.v; }(static_cast<T&&>(x)); }) return [](Other o) { return o.v; }(static_cast<T&&>(x)); return -1; }
+unsigned h = 7;
+void said(int a, int b, int c, int d) { h = ((((h * 31 + a) * 31) + b) * 31 + c) * 31 + d; }
+template <class T> void row() { T x{}; const T c{}; said(t(x), t(c), t(T{}), t(static_cast<const T&&>(c))); said(u(x), u(c), u(T{}), u(static_cast<const T&&>(c))); }
+struct A15 { template <class S> constexpr explicit operator Other(this S const& s) { return Other(2); } template <class S> constexpr explicit operator Other(this S&& s) { return Other(3); } }; struct B15 : A15 { int w; };
+struct A17 { template <class S> constexpr explicit operator Other(this S const& s) { return Other(2); } template <class S> constexpr operator Other(this S s) { return Other(5); } }; struct B17 : A17 { int w; };
+struct A20 { template <class S> constexpr explicit operator Other(this S const& s) { return Other(2); } template <class T, class = void> constexpr operator T() const { return T(8); } }; struct B20 : A20 { int w; };
+struct A41 { constexpr operator Other(this A41 const& s) { return Other(1); } template <class S> constexpr explicit operator Other(this S&& s) { return Other(3); } template <class S> constexpr operator Other(this S s) { return Other(5); } }; struct B41 : A41 { int w; };
+struct A61 { template <class S> constexpr explicit operator Other(this S const& s) { return Other(2); } template <class S> constexpr operator Other(this S s) { return Other(5); } constexpr explicit operator Other(this A61&) { return Other(7); } }; struct B61 : A61 { int w; };
+struct A66 { template <class S> constexpr explicit operator Other(this S&& s) { return Other(3); } constexpr operator Other() const { return Other(4); } template <class S> constexpr operator Other(this S s) { return Other(5); } }; struct B66 : A66 { int w; };
+int run() {
+    row<A15>(); row<B15>();
+    row<A17>(); row<B17>();
+    row<A20>(); row<B20>();
+    row<A41>(); row<B41>();
+    row<A61>(); row<B61>();
+    row<A66>(); row<B66>();
+    return static_cast<int>(h);
+}

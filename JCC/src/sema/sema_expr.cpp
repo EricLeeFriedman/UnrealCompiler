@@ -31511,7 +31511,8 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         // (Or an enumerator's value.)
         const Decl& of = p->decls.data[env.of];
         const bool typed = of.kind == DeclKind::Var || of.kind == DeclKind::Decomposition || of.kind == DeclKind::Namespace ||
-                           of.kind == DeclKind::Class || of.kind == DeclKind::Enumerator || of.kind == DeclKind::Field;
+                           of.kind == DeclKind::Class || of.kind == DeclKind::Enumerator || of.kind == DeclKind::Field ||
+                           (p->lang_c && of.kind == DeclKind::Typedef);  // ("typedef char x[sizeof(((P*)0)->d)];")
         if (env.inst == 0 && !typed) return false;
         t->s = s;
         t->env = env;
@@ -41103,6 +41104,10 @@ static void check_c_flexible_init(Sema* s, u32 record, u32 list, bool allowed, u
 // The member of the structure or union `cls` named `name`, its unnamed members looked into; `direct` says it is its own.
 static u32 c_member_named(Sema* s, u32 cls, u32 name, bool* direct, u32 depth) {
     const Parser* p = s->p;
+    // ("typedef struct O O;" before "struct O { ... };": the members are the definition's.)
+    if (depth == 0) {
+        if (const u32 defined = tag_definition(s, cls); defined != 0) cls = defined;
+    }
     for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::Field && d.name == name) return child;
@@ -44978,6 +44983,7 @@ static void check_c_declaration(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Var && d.init != 0) {
         check_c_flexible_object(s, decl_type(s, decl, 0), d.init, home == ScopeKind::Namespace || has_specifier(s, decl, Kw::static_));
     }
+    if (d.kind == DeclKind::Typedef) check_c_negative_bound(s, decl);
     // ("typedef int A[n];" at file scope: only a block's array may have a length found as the program runs.)
     if (d.kind == DeclKind::Typedef && home == ScopeKind::Namespace) {
         const QualType type = decl_type(s, decl, 0);

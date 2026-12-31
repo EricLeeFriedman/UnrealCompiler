@@ -1354,6 +1354,12 @@ u32 integer_rank(Builtin b) {
     }
 }
 
+// What the characters of u8'a' and u8"a" are: "char8_t" of C++20, "unsigned char" of C23, and "char" before either.
+static Builtin u8_element(const Sema* s) {
+    if (s->p->lang_c) return s->p->c23 ? Builtin::UChar : Builtin::Char;
+    return s->p->before_cxx20 ? Builtin::Char : Builtin::Char8;
+}
+
 Builtin unsigned_of(Builtin b) {
     switch (b) {
         case Builtin::Int: return Builtin::UInt;
@@ -1601,7 +1607,7 @@ Expr char_type(Sema* s, u32 tok) {
     const PpToken& t = tok_at(s, tok);
     switch (t.kind) {
         case Tok::WideCharConstant: return prvalue(type_builtin(s, Builtin::WChar));
-        case Tok::Utf8CharConstant: return prvalue(type_builtin(s, s->p->before_cxx20 ? Builtin::Char : Builtin::Char8));
+        case Tok::Utf8CharConstant: return prvalue(type_builtin(s, u8_element(s)));
         case Tok::Utf16CharConstant: return prvalue(type_builtin(s, Builtin::Char16));
         case Tok::Utf32CharConstant: return prvalue(type_builtin(s, Builtin::Char32));
         default: break;
@@ -1742,7 +1748,7 @@ Expr string_type(Sema* s, const Node& n, u32* suffixed = nullptr) {
         switch (tok.kind) {
             case Tok::StringLiteral: break;
             case Tok::WideStringLiteral: element = Builtin::WChar; break;
-            case Tok::Utf8StringLiteral: element = s->p->before_cxx20 ? Builtin::Char : Builtin::Char8; break;
+            case Tok::Utf8StringLiteral: element = u8_element(s); break;
             case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
             case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
             default: return unknown();  // __FUNCTION__ and its kind
@@ -2046,7 +2052,7 @@ static Expr joined_name_type(Typer* t, const Node& n) {
     for (u32 at = n.tok; at < n.extra; ++at) {
         switch (tok_at(s, at).kind) {
             case Tok::WideStringLiteral: element = Builtin::WChar; break;
-            case Tok::Utf8StringLiteral: element = s->p->before_cxx20 ? Builtin::Char : Builtin::Char8; break;
+            case Tok::Utf8StringLiteral: element = u8_element(s); break;
             case Tok::Utf16StringLiteral: element = Builtin::Char16; break;
             case Tok::Utf32StringLiteral: element = Builtin::Char32; break;
             default: break;
@@ -18597,7 +18603,7 @@ static bool string_of_other_characters(Sema* s, QualType type, u32 node) {
     if (p->lang_c && ((element.builtin == Builtin::UShort && (of.builtin == Builtin::Char16 || of.builtin == Builtin::WChar)) || (element.builtin == Builtin::UInt && of.builtin == Builtin::Char32))) return false;
     const bool bytes = element.builtin == Builtin::Char || element.builtin == Builtin::SChar || element.builtin == Builtin::UChar;
     // (In C and before C++20 any array of bytes takes a u8 string.)
-    return !(bytes && (of.builtin == Builtin::Char || (of.builtin == Builtin::Char8 && (element.builtin != Builtin::SChar || p->before_cxx20 || p->lang_c))));
+    return !(bytes && (of.builtin == Builtin::Char || (p->lang_c && of.builtin == Builtin::UChar) || (of.builtin == Builtin::Char8 && (element.builtin != Builtin::SChar || p->before_cxx20 || p->lang_c))));
 }
 
 // The elements of the array or the members of the aggregate `type`, made of the initializers from `*item` on, which is left at the first

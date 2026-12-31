@@ -1151,7 +1151,7 @@ bool eval_char(Sema* s, u32 tok, Value* out) {
     Builtin b = Builtin::Char;
     switch (t.kind) {
         case Tok::WideCharConstant: b = Builtin::WChar; break;
-        case Tok::Utf8CharConstant: b = s->p->before_cxx20 ? Builtin::Char : Builtin::Char8; break;
+        case Tok::Utf8CharConstant: b = s->p->lang_c ? (s->p->c23 ? Builtin::UChar : Builtin::Char) : s->p->before_cxx20 ? Builtin::Char : Builtin::Char8; break;
         case Tok::Utf16CharConstant: b = Builtin::Char16; break;
         case Tok::Utf32CharConstant: b = Builtin::Char32; break;
         default: break;

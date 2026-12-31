@@ -1301,6 +1301,13 @@ u64 parse_c_string(Reader* r, u64* size) {
 
 void parse_init(Reader* r, TypeId type, u64 base, u64 offset);
 
+// The whole number of `width` bits (up to 64) that begins at bit `at` of `bytes`.
+u64 bits_at(const u8* bytes, u64 at, u64 width) {
+    u64 bits = 0;
+    for (u64 i = 0; i < width; ++i) bits |= u64{(bytes[(at + i) / 8] >> ((at + i) % 8)) & 1u} << i;
+    return bits;
+}
+
 // `bytes` as a constant of `type`: a number, or a vector of numbers.
 Operand constant_of_bytes(Reader* r, TypeId type, const u8* bytes) {
     Module* m = r->m;
@@ -1312,7 +1319,14 @@ Operand constant_of_bytes(Reader* r, TypeId type, const u8* bytes) {
         c.kind = CK_AGG;
         c.bits = m->const_elems.count;
         const u64 each = type_size(m, static_cast<TypeId>(t.elem));
+        const Type elem = m->types.data[t.elem];
+        // (Elements that are no whole bytes, "<128 x i1>", stand side by side.)
+        const bool packed = elem.kind == TY_INT && elem.count <= 64 && elem.count % 8 != 0;
         for (u64 i = 0; i < t.count && !r->failed; i++) {
+            if (packed) {
+                m->const_elems.push(int_operand(r, static_cast<TypeId>(t.elem), bits_at(bytes, i * elem.count, elem.count), static_cast<u32>(elem.count)));
+                continue;
+            }
             m->const_elems.push(constant_of_bytes(r, static_cast<TypeId>(t.elem), bytes + i * each));
         }
         return op_const(m->consts.push(c));

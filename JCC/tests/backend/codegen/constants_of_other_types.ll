@@ -43,7 +43,13 @@ sixth:
   store double bitcast (<2 x i32> <i32 0, i32 1072693248> to double), ptr @out, align 16
   %f = load volatile double, ptr @out, align 16
   %f.ok = fcmp oeq double %f, 1.0
-  br i1 %f.ok, label %good, label %bad6
+  br i1 %f.ok, label %seventh, label %bad6
+seventh:
+  %some = icmp sgt i64 %a, 0
+  %g = select i1 %some, <16 x i1> bitcast (<2 x i8> <i8 5, i8 -127> to <16 x i1>), <16 x i1> zeroinitializer
+  %g.bits = bitcast <16 x i1> %g to i16
+  %g.ok = icmp eq i16 %g.bits, -32507
+  br i1 %g.ok, label %good, label %bad7
 good:
   ret i32 0
 bad1:
@@ -58,4 +64,6 @@ bad5:
   ret i32 5
 bad6:
   ret i32 6
+bad7:
+  ret i32 7
 }

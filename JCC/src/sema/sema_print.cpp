@@ -959,7 +959,7 @@ void put_written(Sema* s, Buf* out, u32 first, u32 end, u32 inst, u32 depth) {
                     continue;
                 }
             }
-            const char* keyword = s->printing_plain_qualifiers ? nullptr : qualifier_keyword(s, t, end);
+            const char* keyword = qualifier_keyword(s, t, end);
             if (keyword != nullptr) {
                 if (space) put(out, " ");
                 put(out, keyword);
@@ -1249,11 +1249,7 @@ void put_type_inner(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
                     put(out, ")");
                 }
             } else {
-                // (C++'s printing adds no "struct" to a qualifier written without one, "T::E".)
-                const bool had = s->printing_plain_qualifiers;
-                s->printing_plain_qualifiers = had || brief == 2;
                 put_written(s, out, ty.b, ty.c, ty.d, 0);
-                s->printing_plain_qualifiers = had;
             }
             break;
         }

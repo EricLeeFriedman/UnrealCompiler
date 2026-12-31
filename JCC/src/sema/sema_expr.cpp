@@ -31086,8 +31086,6 @@ u32 expr_operator_name(Sema* s, u32 tok) { return operator_name_at(s, tok); }
 Builtin expr_promoted(Sema* s, const Expr& e) { return promoted(s, e); }
 bool expr_is_scoped_enum(Sema* s, const Type& c) { return is_scoped_enum(s, c); }
 
-// The argument at `arg`, typed and added to `args`: one, or for "pattern..." one for each
-// element of the packs the pattern names. False if one has no type or there are too many.
 // "&C::operator=" as the argument `arg`, where C declares no assignment, or one that takes no C: a name of that and of the copy assignment C
 // is given, and of the move assignment where it has one, for the parameter to pick from.
 static void offer_given_assignments(Typer* t, u32 node, Expr* arg) {
@@ -31134,6 +31132,8 @@ static void offer_given_assignments(Typer* t, u32 node, Expr* arg) {
     for (u32 i = 0; i < count; ++i) s->type_lists.push(offered[i]);
 }
 
+// The argument at `arg`, typed and added to `args`: one, or for "pattern..." one for each
+// element of the packs the pattern names. False if one has no type or there are too many.
 bool typed_arguments(Typer* t, u32 arg, Expr* args, u32* argc, u32 depth) {
     const Parser* p = t->s->p;
     if (p->nodes.data[arg].kind != NodeKind::Pack) {

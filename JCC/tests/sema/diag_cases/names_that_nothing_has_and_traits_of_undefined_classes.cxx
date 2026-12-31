@@ -23,3 +23,6 @@ bool b10 = __is_standard_layout(I[]);                            // error
 union U;
 bool b11 = __is_empty(U) || __is_polymorphic(U) || __is_abstract(U);
 bool b12 = __is_final(U);                                        // error
+struct Declared_only;
+bool array_is_known = __is_aggregate(Declared_only);  // error
+static_assert(__is_aggregate(Declared_only[2]) && !__is_empty(Declared_only[2]) && !__is_final(Declared_only[2]));

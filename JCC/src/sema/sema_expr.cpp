@@ -24530,7 +24530,8 @@ static void report_trait_of_incomplete(Typer* t, const Node& n) {
     const Parser* p = s->p;
     if (p->lang_c || t->in_template || !typed_for_code(t) || n.first == 0 || p->nodes.data[n.first].kind != NodeKind::Type || tok_at(s, n.tok).kind != Tok::Identifier) return;
     const Str name = ident_text(s, tok_at(s, n.tok).ident);
-    // (The first eleven take an array of no bound of such a class; the first three of those, a union that is only declared.)
+    // (The first eleven take an array of no bound of such a class; the first three and last two of those, one with a bound too, as what
+    // they ask of an array is known. The first three take a union that is only declared.)
     const Str traits[] = {str_lit("__is_empty"), str_lit("__is_polymorphic"), str_lit("__is_abstract"), str_lit("__is_constructible"), str_lit("__is_trivially_constructible"),
                           str_lit("__is_nothrow_constructible"), str_lit("__is_trivially_destructible"), str_lit("__is_destructible"), str_lit("__is_nothrow_destructible"),
                           str_lit("__is_aggregate"), str_lit("__is_final"), str_lit("__is_trivially_copyable"), str_lit("__is_assignable"), str_lit("__is_pod"),
@@ -24542,7 +24543,7 @@ static void report_trait_of_incomplete(Typer* t, const Node& n) {
     const QualType type = node_type(t, n.first);
     if (type == 0 || is_unresolved(s, type) || !never_defined_class(s, type)) return;
     const Type c = canonical_type(s, type);
-    if (at < 11 && c.kind == TypeKind::Array && (c.flags & kTypeIncomplete)) return;
+    if (at < 11 && c.kind == TypeKind::Array && ((c.flags & kTypeIncomplete) || at < 3 || at >= 9)) return;
     if (at < 3 && c.kind == TypeKind::Record && (p->decls.data[c.a].flags & kDeclUnion)) return;
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteTrait);
 }

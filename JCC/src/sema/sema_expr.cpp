@@ -45578,6 +45578,41 @@ static void report_no_global_name(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMember);
 }
 
+static bool written_extern(Sema* s, u32 tok) {
+    for (u32 at = tok, steps = 0; at > 0 && steps < 32; --at, ++steps) {
+        const Tok before = tok_at(s, at - 1).kind;
+        if (before == Tok::Semi || before == Tok::LBrace || before == Tok::RBrace) return false;
+        if (kw_at(s, at - 1) == Kw::extern_) return true;
+    }
+    return false;
+}
+
+// "int x; using N::x;", "namespace N { struct S {}; } struct S {}; using N::S;": two different things by one name in a
+// scope. (Functions may overload each other, and a class or enum may share its name with what is no type.)
+static void check_using_conflict(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::UsingDecl || d.target == 0 || d.name == 0 || d.name >= kNameSpecial || p->lang_c || p->module_unit != 0 || p->module_imported) return;
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclInheriting | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    const ScopeKind home = p->scopes.data[d.scope].kind;
+    if (home != ScopeKind::Namespace && home != ScopeKind::Class && home != ScopeKind::Block && home != ScopeKind::Function) return;
+    u32 target = d.target;
+    for (u32 steps = 0; steps < 8 && p->decls.data[target].kind == DeclKind::UsingDecl && p->decls.data[target].target != 0; ++steps) target = p->decls.data[target].target;
+    const Decl& named = p->decls.data[target];
+    const auto tag = [](DeclKind k) { return k == DeclKind::Class || k == DeclKind::Enum; };
+    const auto object = [](DeclKind k) { return k == DeclKind::Var || k == DeclKind::Field || k == DeclKind::Enumerator; };
+    if (!object(named.kind) && !tag(named.kind) && named.kind != DeclKind::Function) return;
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    // (What the name brings may be of this very scope, "struct S; namespace N { using ::S; } using N::S;".)
+    for (u32 other = latest != nullptr ? *latest : 0, steps = 0; other != 0 && steps < 256; other = p->decls.data[other].prev_named, ++steps) {
+        const Decl& o = p->decls.data[other];
+        if (other == decl || o.scope != d.scope || o.scope == named.scope || o.tok >= d.tok || (o.flags & (kDeclHidden | kDeclFriend | kDeclTemplated))) continue;
+        const bool clash = tag(o.kind) ? tag(named.kind) : object(o.kind) && (object(named.kind) || named.kind == DeclKind::Function);
+        // (The same variable again, "extern int x;" or "extern \"C\"".)
+        if (clash && !(o.kind == DeclKind::Var && (written_extern(s, o.tok) || written_extern(s, named.tok)))) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingConflicts);
+    }
+}
+
 static void check_using_declaration(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -46279,6 +46314,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     if (s->options.warnings.words[1] & kMoreUnusedFunction) check_unused_functions(s, checked.decls);
     for (u32 decl : checked.decls) check_ignored_attributes(s, decl);
     for (u32 decl : checked.decls) check_using_declaration(s, decl);
+    for (u32 decl : checked.decls) check_using_conflict(s, decl);
     for (u32 decl : checked.decls) check_using_of_private(s, decl);
     for (u32 decl : checked.decls) check_using_in_template_class(s, decl);
     for (u32 decl : checked.decls) check_using_repeated(s, decl);

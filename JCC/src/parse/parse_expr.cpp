@@ -696,13 +696,37 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             }
         }
 
+        // "Ts...[N]" (C++26): a type of a pack, which is the whole name's component. The index is kept at its "[".
+        bool indexed = false;
+        // ("this->Ts...[1]::b": what follows "->" is not looked up, a pack's name before an index is.)
+        if (decl == 0 && (mode & kNameMember) && !qualified && at(p, Tok::Ellipsis) && peek(p).kind == Tok::LSquare) {
+            decl = lookup_unqualified(p, name);
+            if (decl != 0) p->tok_ref.data[p->pos - 1] = decl;
+        }
+        if (decl != 0 && at(p, Tok::Ellipsis) && peek(p).kind == Tok::LSquare && p->decls.data[decl].kind == DeclKind::TemplateTypeParam && (p->decls.data[decl].flags & kDeclPack)) {
+            bump(p);
+            const u32 open = p->pos;
+            bump(p);
+            const u32 node = p->node;
+            const u32 saved = nest_begin(p);
+            p->node = 0;
+            const bool ok = parse_assignment_expression(p);
+            if (ok && p->node != 0) p->bounds.put(open, p->node);
+            nest_end(p, saved);
+            p->node = node;
+            if (!ok || !expect(p, Tok::RSquare, "expected ']' after the pack's index")) return false;
+            indexed = true;
+        }
+
         bool more = at(p, Tok::ColonColon);
         if (more && (mode & kNameDeclarator) && peek(p).kind == Tok::Star) more = false;
         if (more) {
             // What the component names decides where the next one is looked up.
             bool dep = false;
             u32 next_ctx = 0;
-            if (decl != 0 && (kind == NameKind::Namespace || kind == NameKind::Type || kind == NameKind::ClassTemplate)) {
+            if (indexed) {
+                dep = true;
+            } else if (decl != 0 && (kind == NameKind::Namespace || kind == NameKind::Type || kind == NameKind::ClassTemplate)) {
                 next_ctx = qualifier_scope(p, decl, &dep);
                 if (next_ctx == 0 && has_args && name == p->keywords->words[kWord_make_integer_seq]) next_ctx = integer_seq_scope(p, out->name_tok);
                 // ("int R<int>::N::f() { ... }" where only R<int>, or R<T*>, defines the N it has: such a one's. Which, the declaration says.)
@@ -1113,6 +1137,9 @@ static const char* wrong_number(Str text) {
         if (digits == 0) return "a hexadecimal number needs a digit";
         if (point && !exponent_written) return "a hexadecimal floating number needs an exponent";
     }
+    u32 points = 0;
+    for (u64 k = 0; k < i; ++k) points += text.data[k] == '.' ? 1 : 0;
+    if (points > 1) return "a number has two decimal points";
     if (base == 10 && !floating && eight && text.data[0] == '0') return "a number that starts with 0 is octal, which has no digit 8 or 9";
     if (i < text.len && text.data[i] == '_') return nullptr;  // (a raw literal operator takes any number)
     // ("wb": a "_BitInt" as wide as its number.)
@@ -1152,7 +1179,7 @@ static u32 literal_digit(char c) {
 
 // What is wrong inside the quotes of a character or string literal of `bits` to the unit, or nullptr. `*units` counts what it holds,
 // and `*wide` is set if one of them takes more than a unit of a narrow literal.
-static const char* quoted_error(const char* text, u64 length, u32 bits, u64* units, bool* wide, bool* astral) {
+static const char* quoted_error(const char* text, u64 length, u32 bits, u64* units, bool* wide, bool* astral, bool cpp) {
     const u64 limit = bits >= 32 ? 0xffffffffull : (1ull << bits) - 1;
     u64 n = 0;
     u64 i = 0;
@@ -1196,6 +1223,8 @@ static const char* quoted_error(const char* text, u64 length, u32 bits, u64* uni
         if (universal) {
             if (!braced && read != digits) return "a universal character name is cut short";
             if (value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return "a universal character name names no character";
+            // (C writes these as themselves, but for "$", "@" and "`".)
+            if (!cpp && value < 0xa0 && value != 0x24 && value != 0x40 && value != 0x60) return "a universal character name cannot name this character";
             if (value > 0x7f) *wide = true;
             if (value > 0xffff) *astral = true;
         } else {
@@ -1224,7 +1253,7 @@ static const char* literal_error(Str text, Tok kind, bool cpp) {
     u64 units = 0;
     bool wide = false;
     bool astral = false;  // a character past the first 65536, which takes two units of 16 bits
-    const char* wrong = quoted_error(text.data + first + 1, end - first - 2, bits, &units, &wide, &astral);
+    const char* wrong = quoted_error(text.data + first + 1, end - first - 2, bits, &units, &wide, &astral, cpp);
     if (wrong != nullptr || !character) return wrong;
     if (cpp && units > 1 && (kind != Tok::CharConstant)) return "a character literal with a prefix holds one character";
     if (wide && units == 1 && bits == 8 && cpp) return "the character does not fit in a narrow character literal";
@@ -1513,6 +1542,14 @@ bool parse_primary(Parser* p) {
             u32 type_first = p->pos;
             bool ok = parse_type_id(p, DeclCtx::TypeOnly);
             p->no_greater = saved;
+            // ("static_cast<auto*>(p)": told by nothing. "static_cast<auto (*)(int) -> int>(f)" tells it.)
+            if (ok && !p->lang_c && p->tentative == 0) {
+                u32 word = type_first;
+                while (kw_of(p->toks.data[word]) == Kw::const_ || kw_of(p->toks.data[word]) == Kw::volatile_) ++word;
+                bool told = kw_of(p->toks.data[word]) != Kw::auto_;
+                for (u32 k = word; k < p->pos && !told; ++k) told = p->toks.data[k].kind == Tok::Arrow;
+                if (!told) fail(p, "'auto' is not allowed here");  // (and read on)
+            }
             if (ok) node_add(p, made, node_type(p, type_first));
             if (!ok || !close_angle(p)) return false;
             if (!expect(p, Tok::LParen, "expected '(' after a cast's type")) return false;
@@ -1749,7 +1786,7 @@ namespace {
 // declared in the translation unit's scope, so later calls find it too. And in C or C++,
 // "__builtin_abort()" and the like call the C library's function: the one declared, or one
 // declared here with its type (kCLibrary), which lookup does not find. The other built-ins are
-// typed where they are called.
+// typed where they are called, "_alloca" among them.
 static void implicit_c_declaration(Parser* p, u32 callee) {
     if (p->tentative != 0 || callee == 0) return;
     const Node& n = p->nodes.data[callee];
@@ -1777,7 +1814,7 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
             p->nodes.data[callee].ref = declared;
             return;
         }
-    } else if (!p->lang_c || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0) ||
+    } else if (!p->lang_c || str_eq(text, str_lit("_alloca")) || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0) ||
                (text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0)) {
         return;
     } else {
@@ -1840,6 +1877,27 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 left = made;
                 break;
             }
+            case Tok::Ellipsis: {
+                // "t...[N]" (C++26): the pack's N-th element, of a name that is a pack's: of types it is read with the name.
+                // (By the token before: a look ahead that makes no nodes reads this too, "decltype(t...[0]) r;".)
+                const PpToken& before = p->toks.data[p->pos - 1];
+                const u32 named = before.kind == Tok::Identifier ? lookup_unqualified(p, before.ident) : 0;
+                if (named == 0 || peek(p).kind != Tok::LSquare || !(p->decls.data[named].flags & kDeclPack) || p->decls.data[named].kind == DeclKind::TemplateTypeParam) {
+                    p->node = left;
+                    return true;
+                }
+                const u32 made = node_wrap(p, NodeKind::PackIndex, p->pos, left);
+                bump(p);
+                bump(p);
+                const u32 saved = nest_begin(p);
+                p->node = 0;
+                const bool ok = parse_assignment_expression(p);
+                nest_end(p, saved);
+                if (!ok || !expect(p, Tok::RSquare, "expected ']' after the pack's index")) return false;
+                node_add(p, made, p->node);
+                left = made;
+                break;
+            }
             case Tok::LParen: {
                 drop_builtin_qualifier(p, left);
                 implicit_c_declaration(p, left);
@@ -1858,6 +1916,9 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 u32 made = node_wrap(p, NodeKind::Member, p->pos, left);
                 if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
                 bump(p);
+                // ("p->N::A::f()" with N a namespace, or "p->::N::A::f()": a member of no class, so the names are looked up as they are
+                // anywhere else.)
+                bool from_namespace = at(p, Tok::ColonColon);
                 if (at_ident(p) && peek(p, 1).kind == Tok::ColonColon) {
                     // A qualifier the function itself gives a name, "using Base = Redeclarable<T>; Prev->Base::Common": for semantic
                     // analysis, which looks in the object's class first.
@@ -1866,12 +1927,17 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                     const DeclKind kind = p->decls.data[found].kind;
                     if ((kind == DeclKind::Typedef && (p->decls.data[found].flags & kDeclLocal)) || kind == DeclKind::TemplateTypeParam)
                         p->tok_ref.data[p->pos] = found;
+                    from_namespace = kind == DeclKind::Namespace || kind == DeclKind::NamespaceAlias;
                 }
                 NameInfo n = {};
                 u32 saved_object = p->member_object;
                 p->member_object = made;
-                bool named = parse_name(p, &n, kNameMember);
+                bool named = parse_name(p, &n, from_namespace ? u32{0} : u32{kNameMember});
                 p->member_object = saved_object;
+                // (What is found there must be a class's: "p->N::f" with f the namespace's own is an error. The member itself is what
+                // semantic analysis finds in the class.)
+                if (from_namespace && n.decl != 0 && p->scopes.data[p->decls.data[n.decl].scope].kind == ScopeKind::Namespace) return fail(p, "not a class member");
+                if (from_namespace) n.decl = 0;
                 if (!named) return false;
                 if (made != 0) {
                     p->nodes.data[made].extra = p->nodes.data[made].tok;

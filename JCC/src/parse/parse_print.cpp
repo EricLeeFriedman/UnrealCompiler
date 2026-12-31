@@ -352,6 +352,7 @@ const char* body_word(NodeKind kind) {
         case NodeKind::Delete: return "Delete";
         case NodeKind::Sizeof: return "Sizeof";
         case NodeKind::SizeofPack: return "SizeofPack";
+        case NodeKind::PackIndex: return "PackIndex";
         case NodeKind::Alignof: return "Alignof";
         case NodeKind::Noexcept: return "Noexcept";
         case NodeKind::Typeid: return "Typeid";

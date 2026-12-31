@@ -292,6 +292,15 @@ TEST(pp_features_of_cxx_and_of_c) {
     fixture_end(&f);
 }
 
+TEST(pp_warnings_clang_has) {
+    // Every one of clang's, not only those the engine asks about.
+    Fixture f = {};
+    fixture_begin(&f);
+    CHECK_TOKENS(run_text(&f, "__has_warning(\"-Wfloat-conversion\") __has_warning(\"-Wall\") __has_warning(\"-Wc++98-compat\") __has_warning(\"-W#warnings\") __has_warning(\"-Wuc-no-such\")\n"),
+                 "1 1 1 1 0");
+    fixture_end(&f);
+}
+
 TEST(pp_predefines_and_command_line_macros) {
     Fixture f = {};
     fixture_begin(&f);

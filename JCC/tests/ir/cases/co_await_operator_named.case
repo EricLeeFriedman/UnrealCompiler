@@ -1,0 +1,11 @@
+// "a.operator co_await()" and "operator co_await(x)" written as calls, and asked for in a requires-expression.
+template<class T> T&& declval() noexcept;
+struct env {};
+struct Y { int operator co_await() { return 0; } };
+struct Z {}; int operator co_await(Z) { return 1; }
+namespace N { struct W {}; char operator co_await(W&&) { return 1; } }
+template<class A> auto g2(A a) { if constexpr (requires { a.operator co_await(); }) return 1; else return 2.0; }
+template<class A> auto g4(A a) { if constexpr (requires { operator co_await(static_cast<A&&>(a)); }) return 1; else return 2.0; }
+template<class A> concept C = requires (A a) { a.operator co_await(); };
+static_assert(!C<env>, ""); static_assert(C<Y>, "");
+int run() { Y y; Z z; N::W w; return y.operator co_await() + operator co_await(z) * 10 + operator co_await(static_cast<N::W&&>(w)) * 100 + sizeof(decltype(g2(Y{})))*1000; }

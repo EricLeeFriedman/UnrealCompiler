@@ -1,0 +1,23 @@
+// The element and the count of a vector are deduced: by a partial specialization, by a function's parameter.
+template <class T, unsigned long long N> using Vec __attribute__((__ext_vector_type__(N))) = T;
+template <class V> inline constexpr int variable_size = -1;
+template <class T, unsigned long long N> inline constexpr int variable_size<Vec<T, N>> = N;
+template <class V> struct Size { static constexpr int v = -1; };
+template <class T, unsigned long long N> struct Size<Vec<T, N>> { static constexpr int v = N + 100 * sizeof(T); };
+template <class T, unsigned long long N> int counted(Vec<T, N>) { return N + 100 * sizeof(T); }
+template <class V> inline constexpr int written_in_place = -1;
+template <class T, int N> inline constexpr int written_in_place<T __attribute__((__ext_vector_type__(N)))> = N;
+typedef float Float4 __attribute__((ext_vector_type(4)));
+template <class V> V load(const int* from) {
+    V v{};
+    for (int k = 0; k < variable_size<V>; ++k) v[k] = from[k];
+    return v;
+}
+int run() {
+    int sum = variable_size<Vec<int, 4>> + 10 * variable_size<Vec<char, 16>> + variable_size<int>;
+    sum = sum * 7 + Size<Vec<int, 4>>::v + Size<Vec<char, 16>>::v + Size<int>::v;
+    sum = sum * 7 + counted(Vec<int, 4>{}) + counted(Vec<short, 8>{}) + written_in_place<Float4>;
+    int from[4] = {1, 2, 3, 4};
+    auto v = load<Vec<int, 4>>(from);
+    return sum * 100 + v[1] * 10 + v[3];
+}

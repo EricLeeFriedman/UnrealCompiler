@@ -1,0 +1,27 @@
+// Templates that ask how large a closure is, or choose by it, before the generator has laid it out: the size is told from
+// what the closure captures.
+template <class F> requires (sizeof(F) <= 8) int p(F f) { return 1; }
+template <class F> requires (sizeof(F) > 8) long p(F f) { return 2; }
+template <class F> requires (sizeof(F) == 24) int q(F f) { return f(1); }
+template <class F> requires (sizeof(F) != 24) int q(F f) { return f(100); }
+template <class T> concept small = sizeof(T) == 4;
+template <class F> struct Box { F f; };
+template <small F> Box<F> make(F f) { return {f}; }
+template <class T> struct is_small { static constexpr bool value = sizeof(T) == 4; };
+template <class F, bool = is_small<F>::value> struct Held { F f; int size() { return f(1) + sizeof(Held) * 10 + is_small<F>::value * 1000; } };
+template <class F> Held<F> held(F f) { return {f}; }
+template <class F> auto pick(F f) { if constexpr (is_small<F>::value) return f(1); else return 7L + sizeof(F); }
+template <class F, int = sizeof(F)> int apply(F f) { return f(1) * (int)sizeof(F); }
+auto h(int n) { return p([n](int m) { return m + n; }); }
+int run() {
+    auto g = [](auto x) { double d = 1; return p([x, d](int) { return x + d; }); };
+    auto i = [](int n) { int a = 1; double b = 2; char c = 3; return q([=](int m) { return n + c + (int)b + a + m; }); };
+    auto j = [](int n) { char c = 'x'; double d = 2; return apply([&c, n, d](int m) { return m + n + (int)d + c; }); };
+    auto k = [](int n) { auto r = make([n](int m) { return m + n; }); return r.f(1); };
+    auto l = [](int n) { auto r = held([n](int m) { return m + n; }).size(); return r; };
+    auto m = [](int n) { short s = 2; return pick([n, s](int q) { return q + n + s; }); };
+    auto o = [](int n) { return pick([n](int q) { return q + n; }); };
+    int x = 5; double y = 1;
+    auto r = [&](int n) { return apply([&](int q) { return q + n + x + (int)y; }); };
+    return static_cast<int>(h(1)) + static_cast<int>(g(2)) * 10 + i(2) * 100 + j(3) * 10000 + k(2) + l(3) + static_cast<int>(m(2)) * 7 + static_cast<int>(o(2)) + r(4);
+}

@@ -1,0 +1,24 @@
+// "{{ts}...}" for the base classes and the members of an aggregate, at run time and as a constant.
+struct E0 { int v; }; struct E1 { int v; }; struct E2 { int v; };
+struct B2 : E0, E1 {};
+struct B2m : E0, E1 { int m; int n; };
+struct B3 : E0, E1, E2 {};
+template <class... T> constexpr B2 a(T... t) { return {{t}...}; }
+template <class... T> constexpr B2m b(T... t) { return {{t}..., 7}; }
+template <class... T> constexpr B2m c(T... t) { return {{t}..., t...}; }
+template <class... T> constexpr B3 d(int x, T... t) { return {{x}, {t * 2}...}; }
+template <class... T> constexpr B3 e(T... t) { return {{t}..., {50}}; }
+template <class... T> constexpr B2m f(T... t) { return {{1}, {2}, t...}; }
+template <class... T> constexpr B2m g(T... t) { return {{t}...}; }
+static_assert(b(3, 4).E1::v == 4 && b(3, 4).m == 7, "");
+static_assert(c(5, 6).m == 5 && c(5, 6).n == 6, "");
+static_assert(e(1, 2).E2::v == 50, "");
+struct P { int m, n, o; };
+template <class... T> constexpr P p(T... t) { return {t..., 9}; }
+static_assert(p(5, 7).n == 7 && p(5, 7).o == 9, "");
+int run() {
+  B2 x = a(1, 2); B2m y = b(3, 4); B2m z = c(5, 6); B3 w = d(1, 2, 3); B3 v = e(1, 2); B2m u = f(8, 9); B2m s = g(); B2m r = b();
+  long long h = 0; auto add = [&](int n) { h = h * 11 + n; };
+  add(x.E0::v); add(x.E1::v); add(y.E0::v); add(y.E1::v); add(y.m); add(z.E1::v); add(z.m); add(z.n); add(w.E0::v); add(w.E1::v); add(w.E2::v); add(v.E2::v); add(v.E1::v); add(u.m); add(u.n); add(s.E1::v + s.m); add(r.m); add(r.E0::v);
+  return (int)(h % 1000000007);
+}

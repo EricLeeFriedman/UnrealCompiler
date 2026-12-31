@@ -1,0 +1,18 @@
+// A constexpr template that gives a consteval function its own constants is no consteval function: its calls have their effects.
+consteval int twice(int a) { return a * 2; }
+template <class T> constexpr void add(T& to, int x) {
+    enum class Kind { three = 3 };
+    const int five = 5;
+    const T seven = five + 2;
+    const Kind kind = Kind::three;
+    const bool yes = true;
+    to += twice(five) + twice(seven) + twice(int(kind)) + twice(yes ? 1 : 2);
+    to += x;
+}
+int run() {
+    int sum = 1;
+    int given = sum + 4;
+    add(sum, given);
+    add(sum, given);
+    return sum;
+}

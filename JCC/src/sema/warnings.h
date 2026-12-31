@@ -149,7 +149,7 @@ enum : u64 {
     kMoreExceptions = u64{1} << 12,              // a handler behind one of its base, a throw from what does not throw
     kMoreIntToPointerCast = u64{1} << 13,        // "(int*)i"
     kMorePointerToIntCast = u64{1} << 14,        // "(int)p"
-    kMoreUnknownAttributes = u64{1} << 15,       // "[[foo::bar]]"
+    kMoreUnknownAttributes = u64{1} << 15,       // "[[foo::bar]]" and "__attribute__((bogus))"
     kMorePureCall = u64{1} << 16,                // "f();" of a pure virtual in a constructor
     kMoreNullDereference = u64{1} << 17,         // "*(int*)0 = 1;"
     kMoreUnsequenced = u64{1} << 18,             // "i++ + i"
@@ -216,7 +216,16 @@ enum : u64 {
     kThirdIntPrecision = u64{1} << 3,    // "char c = i;"
     kThirdShorten = u64{1} << 4,         // "int i = wide;" of 64 bits
     kThirdIntToFloat = u64{1} << 5,      // "float f = i;"
+    kThirdVlaExtension = u64{1} << 6,    // "int a[n];" in C++
+    kThirdLibraryRedeclaration = u64{1} << 7,  // C's "char memset(void);"
+    kThirdStringPlusChar = u64{1} << 8,        // "s + 'c'"
+    kThirdMissingPrototypes = u64{1} << 9,     // "void f() {}" that nothing declared
+    kThirdShadowField = u64{1} << 10,          // a member named as an inherited one
+    kThirdArrayCompare = u64{1} << 11,         // "a == b" of two arrays
+    kThirdArrayParameter = u64{1} << 12,       // "f(int a[2])" declared as "f(int a[])"
+    kThirdClangDefault = kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdArrayCompare,
     kThirdConversions = kThirdFloatToInt | kThirdFloatPrecision | kThirdIntPrecision | kThirdShorten | kThirdIntToFloat,  // what the walk of a body is asked for
+    kThirdWalked = kThirdConversions | (u64{1} << 8) | (u64{1} << 11),  // what a walk of the statements finds (bits 8 and 11: kThirdStringPlusChar, kThirdArrayCompare)
 };
 
 // The same of the third word: returns `third` with the flag applied.
@@ -226,8 +235,12 @@ inline u64 sema_apply_third_warning_flag(u64 third, Str flag) {
         u64 bits;
     };
     static const Named kNamed[] = {
-        {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdComment}, {"most", kThirdComment}, {"everything", kThirdComment | kThirdConversions},
+        {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdComment | kThirdArrayParameter}, {"most", kThirdComment | kThirdArrayParameter}, {"everything", kThirdComment | kThirdConversions | kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdMissingPrototypes | kThirdShadowField | kThirdArrayCompare | kThirdArrayParameter},
         {"float-conversion", kThirdFloatToInt}, {"implicit-float-conversion", kThirdFloatPrecision | kThirdIntToFloat}, {"implicit-int-float-conversion", kThirdIntToFloat}, {"conversion", kThirdConversions}, {"implicit-int-conversion", kThirdIntPrecision | kThirdShorten}, {"shorten-64-to-32", kThirdShorten},
+        {"incompatible-library-redeclaration", kThirdLibraryRedeclaration},
+        {"string-plus-char", kThirdStringPlusChar}, {"array-compare", kThirdArrayCompare}, {"array-parameter", kThirdArrayParameter},
+        {"missing-prototypes", kThirdMissingPrototypes}, {"shadow-field", kThirdShadowField}, {"shadow-all", kThirdShadowField},
+        {"vla-cxx-extension", kThirdVlaExtension}, {"vla-extension", kThirdVlaExtension}, {"vla", kThirdVlaExtension},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return third;
     Str name = {flag.data + 2, flag.len - 2};
@@ -321,7 +334,7 @@ inline u64 sema_apply_warning_flag(u64 warnings, Str flag) {
         {"self-move", kWarnSelfMove}, {"move", kWarnSelfMove | kWarnPessimizingMove | kWarnRedundantMove}, {"pessimizing-move", kWarnPessimizingMove}, {"redundant-move", kWarnRedundantMove}, {"char-subscripts", kWarnCharSubscripts}, {"bool-operation", kWarnBoolOperation}, {"delete-incomplete", kWarnDeleteIncomplete}, {"self-assign-field", kWarnSelfAssignField}, {"reorder", kWarnReorder}, {"reorder-ctor", kWarnReorder}, {"macro-redefined", kWarnMacroRedefined}, {"extra-tokens", kWarnExtraTokens},
         {"return-stack-address", kWarnReturnStackAddress}, {"sizeof-pointer-memaccess", kWarnSizeofPointerMemaccess}, {"dynamic-class-memaccess", kWarnDynamicClassMemaccess}, {"mismatched-new-delete", kWarnMismatchedNewDelete}, {"division-by-zero", kWarnDivisionByZero}, {"shift-count-overflow", kWarnShiftCountOverflow}, {"string-plus-int", kWarnStringPlusInt}, {"empty-body", kWarnEmptyBody}, {"infinite-recursion", kWarnInfiniteRecursion}, {"self-assign", kWarnSelfAssign | kWarnSelfAssignField}, {"self-assign-overloaded", kWarnSelfAssign}, {"range-loop-construct", kWarnRangeLoopConstruct}, {"overloaded-virtual", kWarnOverloadedVirtual},
         {"conversion", kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnBitfieldEnum}, {"constant-conversion", kWarnBitfieldConstant | kWarnSingleBitfieldConstant}, {"bitfield-constant-conversion", kWarnBitfieldConstant | kWarnSingleBitfieldConstant}, {"single-bit-bitfield-constant-conversion", kWarnSingleBitfieldConstant}, {"bitfield-enum-conversion", kWarnBitfieldEnum},
-        {"array-bounds", kWarnArrayBounds}, {"uninitialized", kWarnUninitialized}, {"dangling", kWarnDangling | kWarnReturnStackAddress}, {"dangling-field", kWarnDangling}, {"dangling-assignment", kWarnDangling}, {"dangling-gsl", kWarnDangling},
+        {"array-bounds", kWarnArrayBounds}, {"uninitialized", kWarnUninitialized}, {"dangling", kWarnDangling | kWarnReturnStackAddress}, {"dangling-field", kWarnDangling}, {"dangling-assignment", kWarnDangling}, {"dangling-gsl", kWarnDangling}, {"dangling-assignment-gsl", kWarnDangling},
         {"delete-non-virtual-dtor", kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor},
         {"delete-non-abstract-non-virtual-dtor", kWarnDeleteNonVirtualDtor}, {"delete-abstract-non-virtual-dtor", kWarnDeleteAbstractNonVirtualDtor}, {"ignored-attributes", kWarnIgnoredAttributes}, {"inaccessible-base", kWarnInaccessibleBase},
         {"deprecated", kWarnDeprecated}, {"deprecated-declarations", kWarnDeprecatedDeclarations}, {"deprecated-copy", kWarnDeprecatedCopyDeclared | kWarnDeprecatedCopyProvided},
@@ -354,7 +367,7 @@ inline void sema_apply_warning_flag(WarningSet* set, Str flag) {
 
 // What clang has on with no flag.
 inline WarningSet sema_default_warnings() {
-    return WarningSet{{kWarnClangDefault, kMoreClangDefault}};
+    return WarningSet{{kWarnClangDefault, kMoreClangDefault, kThirdClangDefault}};
 }
 
 // Which warnings are errors: "-Werror" (or /WX) and "-Werror=<name>", with "-Wno-error=<name>" for those it leaves out.

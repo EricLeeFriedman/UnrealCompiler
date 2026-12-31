@@ -47,6 +47,7 @@ QualType type_bit_int(Sema* s, u32 width, bool is_signed);
 QualType type_unresolved(Sema* s, Why why, u32 tok);
 QualType type_param(Sema* s, u32 param);
 QualType type_dependent_array(Sema* s, QualType element, u32 param);
+QualType type_dependent_vector(Sema* s, QualType element, u32 param, bool counts_bytes);
 QualType type_variable_array(Sema* s, QualType element, u32 bound_node);
 QualType type_pack_expansion(Sema* s, QualType pattern);
 QualType type_closure(Sema* s, u32 lambda, u32 inst, u32 bind = 0);
@@ -574,6 +575,20 @@ struct ConstString {
     QualType pointer;  // and the type of the pointer
 };
 UC_ASSERT_PLAIN_DATA(ConstString);
+
+// A step into an object: a member, or an element of an array.
+struct PlaceStep {
+    u64 index;
+    u32 name;  // 0: an element
+    u32 pad;
+};
+UC_ASSERT_PLAIN_DATA(PlaceStep);
+enum : u32 { kMaxPlaceSteps = 16 };
+
+// The steps from an object of `type` to the one of type `to` at `offset` in it, put in `steps` from *count on. False if there is
+// none, or a base on the way is an instance of a class template (whose name is not followed here).
+bool object_place_steps(Sema* s, QualType type, u64 offset, QualType to, PlaceStep* steps, u32* count);
+
 // The bytes of an object (constant_object_bytes) that may hold addresses: each is put in `strings` (room for `cap`, characters copied to `keep`) with where it goes.
 bool constant_object_image(Sema* s, const Value& object, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
 // A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's
@@ -969,6 +984,12 @@ struct Typer {
 UC_ASSERT_PLAIN_DATA(Typer);
 // For a check of a function's statements (sema_statements.cpp): the typer of its body.
 void body_typer_begin(Sema* s, Typer* t, u32 function);
+// What an argument of such a call is (sema_expr.cpp).
+Expr builtin_argument(Typer* t, u32 node, u32 depth);
+// The arguments of a call of a function of the compiler's own (sema_builtins.cpp).
+void check_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth);
+// The type a node that names a type stands for, where `t` is.
+QualType builtin_type_argument(Typer* t, u32 type_node);
 
 // The name an unnamed class or enum gets from what is declared with it, "<unnamed-type-Table>", on Sema::arena; empty if
 // nothing is. (An unnamed class's members in a class are numbered, "<unnamed-type-$S1>".)
@@ -1102,6 +1123,9 @@ UC_ASSERT_PLAIN_DATA(PackUse);
 // The packs that the initializer of an init-capture pack names, "[...xs = f(args)]".
 bool body_capture_pack(Typer* t, u32 init, PackUse* out);
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
+// "t...[N]" (C++26), `n` a PackIndex: the pack the name is of and in *element N. 1 if so; -1 if it has no element N; 0 if
+// the pack or N is not known here.
+int body_pack_index(Typer* t, const Node& n, PackUse* use, u32* element);
 // "throw x", in parentheses or not.
 bool is_throw_operand(const Parser* p, u32 node);
 // Whether the parameter type `pattern` certainly cannot be made the type `given`, whatever its
@@ -1131,6 +1155,9 @@ bool body_closure_site(Sema* s, Typer* t, QualType closure);
 // The types of the objects (classes, arrays and other closures) the closure `closure` holds copies of, up to `cap` in `types`: what
 // decides how it is copied and ended. False if not known. (It is asked before the generator lays the closure out.)
 bool body_closure_copies(Sema* s, QualType closure, QualType* types, u32 cap, u32* count);
+// The size and alignment of a closure the generator has not laid out, told from its captures: only for one all of whose
+// captures are the local variables it names, by copy or by reference. False for any other.
+bool closure_told_size(Sema* s, QualType closure, u64* size, u32* align);
 // The types of all the closure holds, a reference for what it captures by reference. False if not known, as of "[=]" and "[&]".
 bool body_closure_members(Sema* s, QualType closure, QualType* types, u32 cap, u32* count);
 // The typer for the body of the lambda `closure` is the class of, called as `function`
@@ -1577,6 +1604,8 @@ bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index);
 bool expr_says_noreturn(Sema* s, u32 decl);
 bool expr_says_own_return(Sema* s, u32 decl);
 bool expr_owner_class(Sema* s, u32 decl);
+bool expr_class_marked(Sema* s, u32 d, Str name);
+bool expr_says_no_effects(Sema* s, u32 decl);
 bool expr_says_weak(Sema* s, u32 decl);
 // Whether `type` is std::align_val_t.
 bool is_alignment_type(Sema* s, QualType type);

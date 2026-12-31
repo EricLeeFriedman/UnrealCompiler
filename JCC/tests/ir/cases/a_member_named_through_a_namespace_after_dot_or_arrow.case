@@ -1,0 +1,17 @@
+namespace N {
+struct A { int x = 100; int f() { return 1; } };
+template <class T> struct V { int x = 200; int f() { return 2; } };
+namespace M { struct C { int f() { return 3; } template <int I> int g() { return I; } }; }
+}
+namespace NA = N;
+struct B : N::A, N::V<int>, N::M::C { int x = 7; int f() { return 9; } };
+template <class T> int through(T* p) { return p->N::A::f() * 10 + p->N::M::C::f(); }
+int run() {
+    B b;
+    B* p = &b;
+    int r = p->N::A::f() + b.N::A::f() * 10 + p->N::V<int>::f() * 100 + b.N::M::C::f() * 1000;
+    r = r * 10 + p->::N::A::f() + b.::N::M::C::f() + p->NA::A::f();
+    r = r * 1000 + p->N::A::x + b.N::V<int>::x + p->f() + p->x;
+    r = r + p->N::M::C::g<4>() + through(p);
+    return r;
+}

@@ -4499,7 +4499,7 @@ bool type_names_deducible(Sema* s, QualType t, u32 depth) {
     switch (c.kind) {
         case TypeKind::Param: return true;
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array:
-        case TypeKind::DependentArray: case TypeKind::PackExpansion:
+        case TypeKind::DependentArray: case TypeKind::DependentVector: case TypeKind::PackExpansion:
             return type_names_deducible(s, c.a, depth + 1);
         case TypeKind::Unresolved: return false;
         case TypeKind::Record: {
@@ -4530,7 +4530,7 @@ bool type_expands_pack(Sema* s, QualType t, u32 depth) {
     const Type c = type_of(s, type_of(s, t).canonical);
     switch (c.kind) {
         case TypeKind::PackExpansion: return true;
-        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::DependentArray:
+        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::DependentArray: case TypeKind::DependentVector:
             return type_expands_pack(s, c.a, depth + 1);
         case TypeKind::MemberPointer: return type_expands_pack(s, c.a, depth + 1) || type_expands_pack(s, c.b, depth + 1);
         case TypeKind::Record: {
@@ -5246,6 +5246,15 @@ static int hides_brought(Sema* s, u32 first, u32 scope, u32 inst, u32 brought, u
     return hides;
 }
 
+// Whether function `fn` is written with a result that depends on more than its class's arguments say at once: "auto", "decltype(auto)" or a decltype.
+static bool result_not_written(Sema* s, u32 fn) {
+    const QualType written = decl_type_written(s, fn);
+    const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
+    if (ft.kind != TypeKind::Function || ft.a == 0 || !is_unresolved(s, ft.a)) return false;
+    const Why why = unresolved_why(s, ft.a);
+    return why == Why::Auto || why == Why::Decltype;
+}
+
 void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed, bool friends_too,
                           const u32* friend_defs, u32 friend_def_count) {
     Sema* s = set->s;
@@ -5337,6 +5346,12 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 }
                 continue;
             }
+        }
+        if (d.kind == DeclKind::Function && inst != 0 && result_not_written(s, x) && has_trailing_requires(s, x) && trailing_clause_holds(s, x, inst) == 0) {
+            // (No candidate, and its body is not read for what it returns: that may be wrong where the clause does not hold.)
+            ++set->declared;
+            if (!is_friend || friends_too) ++set->visible;
+            continue;
         }
         if (d.kind == DeclKind::Function) {
             // Declared before in this scope with the same type? (Not a base's function a
@@ -5895,7 +5910,8 @@ static u32 block_directives(Sema* s, u32 from, u32 before, u32* out, u32 cap) {
     // (Few, where `from` may have the whole translation unit's declarations.)
     for (u32 i = 0; i < s->using_directives.count && count < cap; ++i) {
         const Decl& d = p->decls.data[s->using_directives.data[i].decl];
-        if (d.parent != from || d.target == 0 || d.tok >= before) continue;
+        // (Not asked whose body it is in, a lambda's in the function or its own: the block it is written in tells where it reaches.)
+        if (d.target == 0 || d.tok >= before) continue;
         if (using_reaches(s, &s->using_directives.data[i], before)) out[count++] = d.target;
     }
     return count;
@@ -5940,7 +5956,7 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 limit, u32 n
     u32 count = 0;
     for (u32 i = 0; i < s->operator_usings.count && count < cap; ++i) {
         const Decl& d = p->decls.data[s->operator_usings.data[i].decl];
-        if (d.parent != from || d.name != name || d.tok >= before) continue;
+        if (d.name != name || d.tok >= before) continue;
         if (suffix.len != 0 && !has_literal_suffix(s, s->operator_usings.data[i].decl, suffix)) continue;
         if (!using_reaches(s, &s->operator_usings.data[i], before)) continue;
         if (d.kind != DeclKind::Function) {

@@ -1,0 +1,12 @@
+// "Ts...[N]" with an index that uses another pack and is expanded, of bases, and in a member named after "->".
+extern "C" int printf(const char*, ...);
+template<int...I> struct Is {};
+template<class...A> struct Tup { static constexpr int n = (0 + ... + (int)sizeof(A)); };
+template<class I, class...T> struct Rev;
+template<int...I, class...T> struct Rev<Is<I...>, T...> { using type = Tup<T...[sizeof...(T) - 1 - I]...>; };
+struct A { int a = 1; static int k() { return 7; } };
+struct B { int b = 2; };
+template<class...T> struct S : T...[1], T...[0] { int f() { return T...[0]::k() + this->T...[1]::b + this->T...[0]::a; } };
+template<class...T> int h(T...x) { return (0 + ... + (int)x); }
+template<class...T> int g(T...t) { return h(T...[0](t)...); }
+int run() { using R = Rev<Is<0, 1, 2>, char, short, double>::type; S<A, B> s; return R::n * 1000 + s.f() * 10 + g(1, 2.5); }

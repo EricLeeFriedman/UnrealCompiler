@@ -59,6 +59,8 @@ enum class TypeKind : u8 {
                     // call of that one), or 0. Nothing is known of it but how it is called.
     Complex,        // C's "_Complex T": a: T, a floating (or GNU's integer) type. Two of T, the
                     // real part first.
+    DependentVector,  // a: the element, b: the template parameter that says how many elements (with kTypeCountsBytes: bytes):
+                      // "__attribute__((ext_vector_type(N)))", deduced from a vector
 };
 
 enum class Builtin : u8 {
@@ -69,6 +71,7 @@ enum class Builtin : u8 {
 
 enum : u16 {
     kTypeIncomplete = 1 << 0,  // Array: no bound
+    kTypeCountsBytes = 1 << 0,  // DependentVector: of "vector_size(N)"
     kTypeVariadic = 1 << 1,    // Function
     kTypeConst = 1 << 2,       // Function: a const member function
     kTypeVolatile = 1 << 3,
@@ -721,7 +724,7 @@ enum class DiagCode : u16 {
     HandlerOfBaseFirst,
     ThrowFromNoexcept, UnqualifiedStdCast, SwitchMissesValue, MissingOverride, BufferOverflow, EnumCompare, AnonEnumConversion, EnumEnumConversion, EnumCompareConditional, EnumFloatConversion, OutOfRangeCompare, NullToNonnull, NullReturned, UnusedFunction, PointerIntegerCompare, SwitchValueNotListed, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
     ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
-    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, FloatPrecision, FloatToInteger, IntegerPrecision, Shorten64, IntToFloat, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString,
+    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, FloatPrecision, FloatToInteger, IntegerPrecision, Shorten64, IntToFloat, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString, VariableArrayExtension, LibraryRedeclared, StringPlusChar, MissingPrototype, ShadowedField, ArrayCompare, ArrayParameter, ClassOnlyAttribute,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,
@@ -859,6 +862,12 @@ enum class DiagCode : u16 {
     NoreturnNotFirst,
     FallthroughOutsideSwitch,
     FallthroughOnDeclaration,
+    AttributeNotOfDeclaration,
+    BuiltinRedeclared,
+    OffsetOfBitField,
+    NoPrototypeConvention,
+    AutoCannotBeWritten,
+    FlexibleArrayInitialized,
     AlignasTooSmall,
     AlignasCannotBeWritten,
     AttributeBeforeFriend,
@@ -895,6 +904,7 @@ enum class DiagCode : u16 {
     SehInCoroutine,
     AwaitNotAllowed,
     TypedefTakesClassName,
+    MemberWithTemplateArguments,
     EnumDefinedInType,
     ClassDefinedInType,
     TypeDefinedInExpression,
@@ -912,6 +922,7 @@ enum class DiagCode : u16 {
     TemplateTemplateWithoutParams,
     SpecializationInFriend,
     QualifiedUnnamedBitField,
+    FriendTemplateDefault,
     ReferenceToReference,
     AutoInOwnInitializer,
     JumpIntoHandler,
@@ -952,6 +963,11 @@ enum class DiagCode : u16 {
     ConstexprNoLiteral,
     OverloadedNameUnused,  // "f;" of several functions: nothing tells which, and none is called
     ConditionalPrecedence,
+    UsingConflicts,  // "int x; using N::x;": the scope already has another thing by the name
+    BuiltinArgument,
+    ArrayTooLarge,
+    CStorageAtFileScope,
+    CAtomicType,
     Count,
 };
 struct SemaDiag {
@@ -1117,6 +1133,8 @@ struct Sema {
                                   //   expr_types, expr_info and expr_bits hold for a body outside every instance
     HashMap<u32, u32> closure_layouts;  // a lambda's closure type to its layout as a base in `layouts`, + 1: that one has no `decl`,
                                         //   and its type as its `inst`
+    HashMap<u64, u64> closure_told;     // the same key to size | alignment << 32 as told from the captures before the generator
+                                        // laid the closure out (closure_told_size), 0 while being told and for one not told
     HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
                                         //   as the generator lays the closure out (| kClosureHasObjects, | kClosureEndsObjects, | kClosureHoldsNothing)
     HashMap<u64, u32> plain_classes;    // a class definition | instance << 32 the generator has found plain
@@ -1318,6 +1336,8 @@ struct Sema {
     bool instances_too_deep;            // more than may be: reported, and nothing after it is
     u64 instances_stack;                // where the stack was at the outermost of them
     u32 depth_cuts;                     // how many times the limit on that nesting cut an operand short
+    u32 local_addresses;                // inside the value of a constant that can hold no address (an integer, a bool): a
+                                        // block's own array has one there, "constexpr auto n = (a + 3) - a;"
     HashMap<u64, u64> argument_lambdas;  // the Lambda nodes whose closures are template arguments (closure_value_arg), and how: ArgumentLambda
     HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and
                                          //   << 32 the Lambda whose body it is in, if any

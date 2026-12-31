@@ -1,0 +1,34 @@
+// __PRETTY_FUNCTION__ and __FUNCSIG__ keep the "typename" of a parameter or result type that depends
+// on a template parameter, and have it where C++20 lets it be left out ("T::type n(int);" in a class).
+template<class T> struct Id { typedef T type; };
+struct X { typedef int type; template<class U> struct R { typedef U type; }; };
+template<int N> struct Sz {};
+int total = 0;
+void add(const char* s) { while (*s) total = total * 7 + *s++; }
+#define P add(__PRETTY_FUNCTION__); add(__FUNCSIG__);
+template<class T> void a(typename Id<T>::type) { P }
+template<class T> void b(const typename Id<T>::type&) { P }
+template<class T> typename T::type d() { P return 0; }
+template<class T> auto e() -> typename T::type { P return 0; }
+template<class T> void f(typename T::template R<int>::type) { P }
+template<class T> void g(Id<typename T::type>) { P }
+template<class T> void h(Sz<1>, void (*)(typename T::type)) { P }
+template<class T> struct S {
+    void m(typename T::type) { P }
+    T::type n(int) { P return 0; }
+    template<class U> void q(typename U::type, typename T::type) { P }
+};
+int run() {
+    a<int>(1);
+    b<int>(1);
+    d<X>();
+    e<X>();
+    f<X>(1);
+    g<X>({});
+    h<X>(Sz<1>{}, nullptr);
+    S<X> s;
+    s.m(1);
+    s.n(1);
+    s.q<X>(1, 1);
+    return total;
+}

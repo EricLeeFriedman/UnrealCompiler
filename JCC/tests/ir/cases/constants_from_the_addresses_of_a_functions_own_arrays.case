@@ -1,0 +1,30 @@
+// A constant that is a number may be worked out from the addresses of a block's own arrays: a constexpr variable, an array
+// bound, a static_assert condition. In constexpr functions too.
+template <class T, int N> constexpr T* last(T (&a)[N]) { return a + N; }
+struct Size { template <class T, int N> constexpr long long operator()(T (&a)[N]) const { return last(a) - a; } };
+constexpr Size size_of{};
+constexpr int sum(const int* b, const int* e) { int s = 0; for (; b != e; ++b) s += *b; return s; }
+constexpr int* beg(int (&a)[4]) { return a; }
+constexpr int f() {
+    int a[4] = {1, 2, 3, 4};
+    int* p = a; int* q = a + 4;
+    return sum(p, q) * 1000 + (q - p) * 100 + (p < q) * 10 + sum(beg(a), &a[3]);
+}
+static_assert(f() == 10*1000 + 4*100 + 10 + 6, "");
+struct It { const int* p; constexpr int operator*() const { return *p; } constexpr It& operator++() { ++p; return *this; } };
+constexpr bool operator!=(It a, It b) { return a.p != b.p; }
+constexpr long long dist(It a, It b) { return b.p - a.p; }
+constexpr int g() { int a[3] = {5, 6, 7}; int s = 0; for (It i{a}; i != It{a + 3}; ++i) s += *i; return s * 10 + (int)dist(It{a}, It{a + 3}); }
+static_assert(g() == 183, "");
+int run() {
+    int ia[] = {0, 1, 2};
+    constexpr auto n = (ia + 3) - ia;
+    constexpr auto m = &ia[2] - &ia[0];
+    constexpr bool lt = ia < ia + 1;
+    constexpr auto k = dist(It{ia}, It{ia + 3});
+    int ib[n] = {1, 2, 3};
+    int ic[m + k] = {4};
+    static_assert(n == 3 && m == 2 && lt && k == 3, "");
+    int id[size_of(ia) + 2] = {};
+    return ib[2] + ic[0] + sizeof(ib) + sizeof(ic) + sizeof(id) * 100 + static_cast<int>(size_of(ic)) * 10000;
+}

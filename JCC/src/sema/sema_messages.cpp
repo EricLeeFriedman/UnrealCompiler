@@ -237,12 +237,14 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::UninitializedSelf: return "'%' is used within its own initialization, before it has a value";
         case DiagCode::UninitializedMember: return "the member '%' is used before it has a value";
         case DiagCode::DesignatorOutOfOrder: return "the member '%' is named out of the order the class declares it in";
+        case DiagCode::BuiltinArgument: return "'%' cannot take these arguments";
         case DiagCode::VexingParse: return "this declares '%' as a function, not a variable";
         case DiagCode::UnknownAttribute: return "the attribute '%' is not known, and is ignored";
         case DiagCode::InfiniteRecursion: return "every way through '%' calls it again";
         case DiagCode::ArrayIndexPast: return "the index is past the end of the array '%'";
         case DiagCode::ArrayIndexBefore: return "the index is before the beginning of the array '%'";
         case DiagCode::UndeclaredIdentifier: return "'%' is not declared";
+        case DiagCode::TypeAsValue: return "'%' is a type, and a value is wanted";
         case DiagCode::UnknownTypeName: return "there is no type named '%'";
         case DiagCode::NoMember: return "there is no member named '%'";
         case DiagCode::NoMatchingFunction: return "no function '%' can take these arguments";
@@ -668,6 +670,12 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::ShiftPastWidth: return str_lit("shift-count-overflow");
         case DiagCode::ShiftCountNegative: return str_lit("shift-count-negative");
         case DiagCode::StringPlusInt: return str_lit("string-plus-int");
+        case DiagCode::StringPlusChar: return str_lit("string-plus-char");
+        case DiagCode::MissingPrototype: return str_lit("missing-prototypes");
+        case DiagCode::ShadowedField: return str_lit("shadow-field");
+        case DiagCode::ArrayCompare: return str_lit("array-compare");
+        case DiagCode::ArrayParameter: return str_lit("array-parameter");
+        case DiagCode::ClassOnlyAttribute: return str_lit("ignored-attributes");
         case DiagCode::EmptyBody: return str_lit("empty-body");
         case DiagCode::UnreachableCode: return str_lit("unreachable-code");
         case DiagCode::UnreachableJump: return str_lit("unreachable-code-aggressive");
@@ -708,6 +716,10 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::VexingParse: return str_lit("vexing-parse");
         case DiagCode::MismatchedTags: return str_lit("mismatched-tags");
         case DiagCode::DefaultedDeleted: return str_lit("defaulted-function-deleted");
+        case DiagCode::BuiltinArgument: return str_lit("builtin-argument");
+        case DiagCode::ArrayTooLarge: return str_lit("array-too-large");
+        case DiagCode::CStorageAtFileScope: return str_lit("storage-at-file-scope");
+        case DiagCode::CAtomicType: return str_lit("atomic-type");
         case DiagCode::DesignatorOutOfOrder: return str_lit("reorder-init-list");
         case DiagCode::AddressAlwaysTrue: return str_lit("pointer-bool-conversion");
         case DiagCode::ReferenceAlwaysTrue: case DiagCode::ThisAlwaysTrue: return str_lit("undefined-bool-conversion");
@@ -717,6 +729,8 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::ConstantNotExact: return str_lit("implicit-const-int-float-conversion");
         case DiagCode::FloatPrecision: return str_lit("implicit-float-conversion");
         case DiagCode::FloatToInteger: return str_lit("float-conversion");
+        case DiagCode::VariableArrayExtension: return str_lit("vla-cxx-extension");
+        case DiagCode::LibraryRedeclared: return str_lit("incompatible-library-redeclaration");
         case DiagCode::IntegerPrecision: return str_lit("implicit-int-conversion");
         case DiagCode::Shorten64: return str_lit("shorten-64-to-32");
         case DiagCode::IntToFloat: return str_lit("implicit-int-float-conversion");

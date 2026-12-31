@@ -235,7 +235,7 @@ void pragma_unused(Parser* p, const PpToken* t, u32 count) {
     const u32* words = p->keywords->words;
     if (count < 3 || t[0].kind != Tok::Identifier || t[0].ident != words[kWord_unused_pragma] || t[1].kind != Tok::LParen) return;
     for (u32 i = 2; i < count; ++i) {
-        if (t[i].kind == Tok::Identifier) p->pragma_unused.push(t[i].ident);
+        if (t[i].kind == Tok::Identifier) p->pragma_unused.push(PragmaUnused{t[i].ident, static_cast<u32>(p->toks.count)});
     }
 }
 
@@ -526,6 +526,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->ptms.init(&p->arena);
     p->early_members.init(&p->arena);
     p->pragma_unused.init(&p->arena);
+    p->class_only_declspecs.init(&p->arena);
     p->vtordisp_value = 0;
     p->vtordisp_depth = 0;
     p->linker_pragmas.init(&p->arena);
@@ -679,6 +680,16 @@ void parse_token_use(Parser* p, u32 tok, Str* file, u32* line) {
 void parse_token_error_place(Parser* p, u32 tok, Str* file, u32* line) {
     if (tok < p->toks.count && parse_token_is_argument(p, tok)) parse_token_place(p, tok, file, line);
     else parse_token_use(p, tok, file, line);
+}
+
+Str parse_token_macro_name(Parser* p, u32 tok) {
+    const PpCall* call = tok < p->toks.count && !parse_token_is_argument(p, tok) ? token_macro_call(p, tok) : nullptr;
+    u32 column = 0;
+    if (call == nullptr || !pp_column(p->pp, call->loc, &column) || column == 0) return {};
+    const Str line = pp_line_text(p->pp, call->loc);
+    u64 end = column - 1;
+    while (end < line.len && (line.data[end] == '_' || (line.data[end] >= '0' && line.data[end] <= '9') || ((line.data[end] | 32) >= 'a' && (line.data[end] | 32) <= 'z'))) ++end;
+    return end > column - 1 ? Str{line.data + column - 1, end - (column - 1)} : Str{};
 }
 
 u32 parse_token_error_loc(const Parser* p, u32 tok) { return parse_token_is_argument(p, tok) ? p->toks.data[tok].loc : token_use_loc(p, tok); }
@@ -839,7 +850,7 @@ bool close_angle(Parser* p) {
 // alignas(...) at the current token: its operand is parsed, so semantic analysis can evaluate
 // it, and kept in Parser::bounds under the alignas token. Looked at first, so that an operand
 // this cannot parse is only stepped over, as it was before.
-static bool number_is_alignment(Str digits);
+static bool number_is_alignment(Str digits, u64 most);
 static bool parse_alignas(Parser* p) {
     if (p->tentative != 0 || peek(p).kind != Tok::LParen) return false;
     u32 keyword = p->pos;
@@ -870,7 +881,7 @@ static bool parse_alignas(Parser* p) {
     if (ok && is_value) {
         const bool negated = p->toks.data[first].kind == Tok::Minus && first + 1 < p->pos && p->toks.data[first + 1].kind == Tok::Number && p->toks.data[first + 2].kind == Tok::RParen;
         const bool alone = p->toks.data[first].kind == Tok::Number && p->toks.data[first + 1].kind == Tok::RParen;
-        if (negated || (alone && !number_is_alignment(pp_spelling(p->pp, &p->arena, p->toks.data[first])))) {
+        if (negated || (alone && !number_is_alignment(pp_spelling(p->pp, &p->arena, p->toks.data[first]), 8192))) {
             const u32 saved_pos = p->pos;
             p->pos = first;
             fail(p, "the requested alignment is not a power of two, or is too large");
@@ -893,7 +904,7 @@ struct AttrArity {
 static constexpr AttrArity kAttrArity[] = {
     // takes no arguments
     {"align", 1, 1}, {"noreturn", 0, 0}, {"cdecl", 0, 0}, {"fastcall", 0, 0}, {"stdcall", 0, 0}, {"thiscall", 0, 0}, {"vectorcall", 0, 0},
-    {"noinline", 0, 0}, {"nomerge", 0, 0}, {"always_inline", 0, 0}, {"unused", 0, 0}, {"loader_uninitialized", 0, 0},
+    {"noinline", 0, 0}, {"malloc", 0, 0}, {"nomerge", 0, 0}, {"always_inline", 0, 0}, {"unused", 0, 0}, {"loader_uninitialized", 0, 0},
     {"mig_server_routine", 0, 0}, {"nocf_check", 0, 0}, {"internal_linkage", 0, 0}, {"xray_always_instrument", 0, 0},
     {"xray_never_instrument", 0, 0}, {"flatten", 0, 0}, {"no_speculative_load_hardening", 0, 0}, {"no_split_stack", 0, 0},
     {"speculative_load_hardening", 0, 0}, {"guarded_var", 0, 0}, {"pt_guarded_var", 0, 0}, {"const", 0, 0},
@@ -928,12 +939,13 @@ static constexpr auto kAttrArityLengths = name_lengths(kAttrArity);
 // Whether every argument of the attribute is a string literal in Attr.td.
 static bool attribute_takes_strings(Str name) {
     return str_eq(name, str_lit("alias")) || str_eq(name, str_lit("section")) || str_eq(name, str_lit("visibility")) ||
-           str_eq(name, str_lit("tls_model")) || str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("unavailable"));
+           str_eq(name, str_lit("tls_model")) || str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("unavailable")) || str_eq(name, str_lit("warning")) || str_eq(name, str_lit("error"));
 }
 
-// Whether a number written as an alignment is one: a power of two no larger than 2^32 (0 is left
-// to mean the default).
-static bool number_is_alignment(Str digits) {
+// Whether a number written as an alignment is one: a power of two no larger than `most` (0 is left
+// to mean the default). "alignas" and __declspec(align) take 8192, the most an object file for
+// Windows can ask for; GNU's "aligned" is let pass to 2^32, which clang refuses for Windows too but takes for other targets.
+static bool number_is_alignment(Str digits, u64 most) {
     u64 base = 10;
     u64 i = 0;
     if (digits.len > 1 && digits.data[0] == '0') {
@@ -947,9 +959,9 @@ static bool number_is_alignment(Str digits) {
         if (c == '\'') continue;
         u64 digit = c >= '0' && c <= '9' ? u64(c - '0') : c >= 'a' && c <= 'f' ? u64(c - 'a' + 10) : c >= 'A' && c <= 'F' ? u64(c - 'A' + 10) : base;
         if (digit >= base) break;  // (the suffix)
-        if (value <= 0x100000000ull) value = value * base + digit;
+        if (value <= most) value = value * base + digit;
     }
-    return value <= 0x100000000ull && (value & (value - 1)) == 0;
+    return value <= most && (value & (value - 1)) == 0;
 }
 
 static bool is_underscored(Str s) { return s.len > 4 && s.data[0] == '_' && s.data[1] == '_' && s.data[s.len - 1] == '_' && s.data[s.len - 2] == '_'; }
@@ -974,10 +986,75 @@ static bool attribute_is_known(Parser* p, bool scoped, u32 name_tok, Str name) {
     return false;
 }
 
+// Every name clang 20 has an "__attribute__" of on x86_64 Windows (what __has_attribute says yes to), in order.
+static const char* const kGnuAttributes[] = {
+    "NSObject", "__const", "aarch64_sve_pcs", "aarch64_vector_pcs", "abi_tag", "acquire_capability", "acquire_handle", "acquire_shared_capability", "acquired_after",
+    "acquired_before", "address_space", "alias", "align_value", "aligned", "alloc_align", "alloc_size", "allocating", "always_destroy", "always_inline",
+    "amdgpu_flat_work_group_size", "amdgpu_kernel", "amdgpu_max_num_work_groups", "amdgpu_num_sgpr", "amdgpu_num_vgpr", "amdgpu_waves_per_eu", "analyzer_noreturn",
+    "annotate", "argument_with_type_tag", "arm_sve_vector_bits", "artificial", "assert_capability", "assert_exclusive_lock", "assert_shared_capability",
+    "assert_shared_lock", "assume", "assume_aligned", "availability", "available_only_in_default_eval_method", "blocking", "blocks", "bounded", "btf_decl_tag",
+    "btf_type_tag", "callable_when", "callback", "called_once", "capability", "carries_dependency", "cdecl", "cf_audited_transfer", "cf_consumed",
+    "cf_returns_not_retained", "cf_returns_retained", "cf_unknown_transfer", "cfi_canonical_jump_table", "clang_builtin_alias", "cleanup", "clspv_libclc_builtin",
+    "code_align", "cold", "common", "const", "constant", "constructor", "consumable", "consumable_auto_cast_state", "consumable_set_state_on_read", "convergent",
+    "coro_await_elidable", "coro_await_elidable_argument", "coro_disable_lifetimebound", "coro_lifetimebound", "coro_only_destroy_when_complete", "coro_return_type",
+    "coro_wrapper", "counted_by", "counted_by_or_null", "cpu_dispatch", "cpu_specific", "cudart_builtin", "deprecated", "destructor", "device", "device_builtin",
+    "device_builtin_surface_type", "device_builtin_texture_type", "diagnose_as_builtin", "diagnose_if", "disable_sanitizer_instrumentation", "disable_tail_calls",
+    "dllexport", "dllimport", "enable_if", "enforce_read_only_placement", "enforce_tcb", "enforce_tcb_leaf", "enum_extensibility", "error",
+    "exclude_from_explicit_instantiation", "exclusive_lock_function", "exclusive_locks_required", "exclusive_trylock_function", "ext_vector_type",
+    "external_source_symbol", "fallthrough", "fastcall", "flag_enum", "flatten", "force_align_arg_pointer", "format", "format_arg", "function_return", "global",
+    "gnu_inline", "grid_constant", "guard", "guarded_by", "guarded_var", "host", "hot", "ibaction", "iboutlet", "iboutletcollection", "init_priority", "intel_ocl_bicc",
+    "intel_reqd_sub_group_size", "internal_linkage", "launch_bounds", "leaf", "lifetime_capture_by", "lifetimebound", "loader_uninitialized", "lock_returned", "lockable",
+    "locks_excluded", "lto_visibility_public", "m68k_rtd", "malloc", "managed", "matrix_type", "may_alias", "maybe_undef", "mig_server_routine", "min_vector_width",
+    "minsize", "mode", "ms_abi", "ms_struct", "musttail", "naked", "neon_polyvector_type", "neon_vector_type", "no_address_safety_analysis", "no_builtin",
+    "no_caller_saved_registers", "no_destroy", "no_instrument_function", "no_profile_instrument_function", "no_randomize_layout", "no_sanitize", "no_sanitize_address",
+    "no_sanitize_memory", "no_sanitize_thread", "no_specializations", "no_speculative_load_hardening", "no_split_stack", "no_stack_protector",
+    "no_thread_safety_analysis", "nocf_check", "nocommon", "noconvergent", "nodebug", "noderef", "noduplicate", "noescape", "noinline", "nomerge", "nonallocating",
+    "nonblocking", "nonnull", "noreturn", "nosvm", "not_tail_called", "nothrow", "nouwtable", "ns_consumed", "ns_consumes_self", "ns_error_domain",
+    "ns_returns_autoreleased", "ns_returns_not_retained", "ns_returns_retained", "nv_weak", "objc_arc_weak_reference_unavailable", "objc_boxable", "objc_bridge",
+    "objc_bridge_mutable", "objc_bridge_related", "objc_class_stub", "objc_designated_initializer", "objc_direct", "objc_direct_members", "objc_exception",
+    "objc_externally_retained", "objc_gc", "objc_independent_class", "objc_method_family", "objc_non_runtime_protocol", "objc_nonlazy_class", "objc_ownership",
+    "objc_precise_lifetime", "objc_protocol_requires_explicit_implementation", "objc_requires_property_definitions", "objc_requires_super", "objc_returns_inner_pointer",
+    "objc_root_class", "objc_runtime_name", "objc_runtime_visible", "objc_subclassing_restricted", "opencl_constant", "opencl_generic", "opencl_global",
+    "opencl_global_device", "opencl_global_host", "opencl_local", "opencl_private", "opencl_unroll_hint", "optnone", "os_consumed", "os_consumes_this",
+    "os_returns_not_retained", "os_returns_retained", "os_returns_retained_on_non_zero", "os_returns_retained_on_zero", "overloadable", "ownership_holds",
+    "ownership_returns", "ownership_takes", "packed", "param_typestate", "pascal", "pass_dynamic_object_size", "pass_object_size", "patchable_function_entry", "pcs",
+    "pointer_with_type_tag", "preferred_name", "preferred_type", "preserve_all", "preserve_most", "preserve_none", "pt_guarded_by", "pt_guarded_var",
+    "ptrauth_vtable_pointer", "pure", "randomize_layout", "regcall", "regparm", "reinitializes", "release_capability", "release_generic_capability", "release_handle",
+    "release_shared_capability", "reqd_work_group_size", "require_constant_initialization", "require_explicit_initialization", "requires_capability",
+    "requires_shared_capability", "retain", "return_typestate", "returns_nonnull", "returns_twice", "riscv_rvv_vector_bits", "scoped_lockable", "section", "selectany",
+    "sentinel", "set_typestate", "shared", "shared_capability", "shared_lock_function", "shared_locks_required", "shared_trylock_function", "sized_by",
+    "sized_by_or_null", "speculative_load_hardening", "standalone_debug", "stdcall", "suppress", "swift_async", "swift_async_context", "swift_async_error",
+    "swift_async_name", "swift_attr", "swift_bridge", "swift_bridged_typedef", "swift_context", "swift_error", "swift_error_result", "swift_indirect_result",
+    "swift_name", "swift_newtype", "swift_objc_members", "swift_private", "swift_wrapper", "swiftasynccall", "swiftcall", "sycl_kernel", "sycl_kernel_entry_point",
+    "sycl_special_class", "sysv_abi", "target", "target_clones", "test_typestate", "thiscall", "tls_model", "transparent_union", "trivial_abi", "try_acquire_capability",
+    "try_acquire_shared_capability", "type_tag_for_datatype", "type_visibility", "unavailable", "uninitialized", "unlock_function", "unsafe_buffer_usage", "unused",
+    "use_handle", "used", "using_if_exists", "vec_type_hint", "vecreturn", "vector_size", "vectorcall", "visibility", "warn_unused", "warn_unused_result", "warning",
+    "weak", "weak_import", "weakref", "work_group_size_hint", "xray_always_instrument", "xray_log_args", "xray_never_instrument", "zero_call_used_regs",
+};
+
+static bool gnu_attribute_is_known(Parser* p, u32 ident, Str name) {
+    u32* const seen = &p->known_gnu_attributes[ident & 63];
+    if (*seen == ident && ident != 0) return true;
+    if (is_underscored(name)) name = Str{name.data + 2, name.len - 4};
+    u32 low = 0, high = static_cast<u32>(sizeof(kGnuAttributes) / sizeof(kGnuAttributes[0]));
+    while (low < high) {
+        const u32 middle = (low + high) / 2;
+        const Str known = str_from_cstr(kGnuAttributes[middle]);
+        const int order = std::memcmp(known.data, name.data, min_of<u64>(known.len, name.len));
+        if (order == 0 && known.len == name.len) {
+            *seen = ident;
+            return true;
+        }
+        if (order < 0 || (order == 0 && known.len < name.len)) low = middle + 1;
+        else high = middle;
+    }
+    return false;
+}
+
 // The tokens [first, last) are an attribute list ("a, gnu::b(1, 2)", the inside of [[ ]] or of
 // __attribute__(( ))): reports one whose argument count is not what the attribute takes. Only
 // names this knows are looked at, and only in the spellings clang gives them.
-static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) {
+static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, bool gnu = false) {
     if (p->tentative != 0) return;
     u32 i = first;
     while (i < last) {
@@ -997,7 +1074,7 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
             name_tok = i;
             name = pp_spelling(p->pp, &p->arena, p->toks.data[i]);
         }
-        if (brackets && !p->lang_c && !attribute_is_known(p, scoped, name_tok, name)) {
+        if (gnu ? kw_of(t) == Kw::none && !gnu_attribute_is_known(p, p->toks.data[name_tok].ident, name) : brackets && !p->lang_c && !attribute_is_known(p, scoped, name_tok, name)) {
             bool noted = false;
             for (u32 k = 0; k < p->unknown_attribute_count && !noted; ++k) noted = p->unknown_attributes[k] == name_tok;
             if (!noted && p->unknown_attribute_count < 64) p->unknown_attributes[p->unknown_attribute_count++] = name_tok;
@@ -1006,6 +1083,7 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
         u32 count = 0;
         bool has_args = false;
         u32 not_string = 0;  // the first argument that does not start with a string literal, parentheses aside
+        u32 first_argument = 0;  // the first token of the first argument, parentheses aside
         bool judged = false;
         if (i < last && p->toks.data[i].kind == Tok::LParen) {
             has_args = true;
@@ -1028,6 +1106,7 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
                 }
                 if (!judged && k != Tok::LParen) {
                     judged = true;
+                    if (first_argument == 0) first_argument = i;
                     if (not_string == 0 && (k < Tok::StringLiteral || k > Tok::Utf32StringLiteral)) not_string = i;
                 }
                 any = true;
@@ -1051,12 +1130,12 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets) 
                 if (count < a.min || count > a.max + (replacement ? 1u : 0u)) {
                     p->pos = name_tok;
                     fail(p, has_args || a.min == 0 ? "attribute has the wrong number of arguments" : "attribute needs arguments");
-                } else if (not_string != 0 && attribute_takes_strings(name)) {
+                } else if (not_string != 0 && (attribute_takes_strings(name) || (str_eq(name, str_lit("annotate")) && not_string == first_argument))) {
                     p->pos = not_string;
                     fail(p, "the argument of this attribute must be a string literal");
                 }
                 if ((str_eq(name, str_lit("aligned")) || (!brackets && str_eq(name, str_lit("align")))) && count == 1 && not_string != 0 && p->toks.data[not_string].kind == Tok::Number &&
-                    p->toks.data[not_string + 1].kind == Tok::RParen && p->toks.data[not_string - 1].kind == Tok::LParen && p->toks.data[not_string - 2].kind == Tok::Identifier && !number_is_alignment(pp_spelling(p->pp, &p->arena, p->toks.data[not_string]))) {
+                    p->toks.data[not_string + 1].kind == Tok::RParen && p->toks.data[not_string - 1].kind == Tok::LParen && p->toks.data[not_string - 2].kind == Tok::Identifier && !number_is_alignment(pp_spelling(p->pp, &p->arena, p->toks.data[not_string]), str_eq(name, str_lit("align")) ? 8192 : 0x100000000ull)) {
                     p->pos = not_string;
                     fail(p, "the requested alignment is not a power of two, or is too large");
                 }
@@ -1131,7 +1210,14 @@ static bool gnu_brackets_to_attribute(Parser* p, u32 start, u32 end) {
 }
 
 // Notes a "property(get=..., put=...)" among the tokens [first, end) of a __declspec's parentheses.
+// Or, alone in them, a word that is of classes only.
 static void note_property_clause(Parser* p, u32 first, u32 end) {
+    if (first + 3 == end) {
+        const PpToken& word = p->toks.data[first + 1];
+        if (word.kind == Tok::Identifier && (word.flags & kPpFileLoc) &&
+            (word.ident == p->keywords->words[kWord_novtable] || word.ident == p->keywords->words[kWord_empty_bases])) p->class_only_declspecs.push(first + 1);
+        return;
+    }
     for (u32 i = first + 1; i + 1 < end; ++i) {
         const PpToken& t = p->toks.data[i];
         if (t.kind == Tok::Identifier && t.ident == p->keywords->words[kWord_property] && p->toks.data[i + 1].kind == Tok::LParen) {
@@ -1182,7 +1268,7 @@ bool skip_attributes(Parser* p) {
             u32 start = p->pos;
             if (!at(p, Tok::LParen) || !skip_balanced(p)) return any;
             if (gnu && p->pos >= start + 4) parse_aligned_operands(p, start + 2, p->pos - 2);
-            if (gnu && p->pos >= start + 4 && p->toks.data[start + 1].kind == Tok::LParen) check_attribute_list(p, start + 2, p->pos - 2, false);
+            if (gnu && p->pos >= start + 4 && p->toks.data[start + 1].kind == Tok::LParen) check_attribute_list(p, start + 2, p->pos - 2, false, true);
             if (declspec && p->pos >= start + 3) parse_aligned_operands(p, start + 1, p->pos - 1);
             if (declspec) note_property_clause(p, start, p->pos);
             // (__declspec(empty_bases(1)): the names in it are read as an attribute list, without the second pair of parentheses.)
@@ -1698,7 +1784,8 @@ u32 lookup_unqualified(Parser* p, u32 name) {
                     deferred.scope[i] = 0;
                     follow_deferred(p, &deferred);
                 }
-            } else if (u32 found = lookup_linked(p, scope, name)) {
+            // (In C a member is in another name space than the types and variables: "typedef int x; struct S { int x; x z; };".)
+            } else if (u32 found = lookup_linked(p, scope, name); found != 0 && !(p->lang_c && p->decls.data[found].kind == DeclKind::Field)) {
                 // (A member of a base that depends on the template's parameters is not found
                 // where a template parameter of that name is, [temp.local]: "IndexSize" in
                 // "template <int IndexSize> class TBufferArchive : public TMemoryWriter<IndexSize>,

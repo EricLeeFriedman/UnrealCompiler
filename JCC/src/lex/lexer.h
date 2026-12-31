@@ -22,6 +22,8 @@ struct CommentWarnings {
 };
 UC_ASSERT_PLAIN_DATA(CommentWarnings);
 constexpr u32 kCommentGoesOn = 0x80000000u;
+constexpr u32 kCommentConflict = 0x20000000u;  // a version control conflict marker
+constexpr u32 kCommentOpen = 0x40000000u;  // a block comment that the file ends in
 
 // The byte after the text must be readable and zero: `text.data[text.len] == 0`. The lexer
 // relies on it instead of checking for the end at every character. The text may be at most

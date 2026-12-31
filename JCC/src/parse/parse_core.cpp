@@ -816,7 +816,9 @@ static bool closes_after_brace(const Parser* p) {
 bool skip_balanced(Parser* p) {
     u32 depth = 0;
     u64 braces = 0;  // of the last 64 brackets open, a bit for each, the innermost lowest: set for a '{'
+    bool told = true;  // whether `braces` has them all: deeper than that, every closer is taken to match
     for (;;) {
+        told = told && depth <= 64;
         if (depth != 0 && at_kw(p, Kw::asm_)) {
             bump(p);
             if (!at_gnu_asm(p) && !skip_ms_asm(p)) return false;
@@ -832,12 +834,12 @@ bool skip_balanced(Parser* p) {
             case Tok::RParen:
             case Tok::RSquare:
                 if (depth == 0) return false;
-                if (depth <= 64 && (braces & 1)) break;
+                if (told && (braces & 1)) break;
                 --depth;
                 braces >>= 1;
                 break;
             case Tok::RBrace:
-                if (depth != 0 && depth <= 64 && !(braces & 1)) {
+                if (depth != 0 && told && !(braces & 1)) {
                     if (closes_after_brace(p)) break;
                     for (; depth != 0 && !(braces & 1); braces >>= 1) --depth;
                 }

@@ -18,3 +18,9 @@ struct S {
     void g() { a = 1; }
 };
 void after(S& s) { s.g(); }
+// (Brackets that match, more of them than are kept apart.)
+struct Deep {
+    int f(int x) { return ((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((x)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))); }
+    int g() { return f(1); }
+};
+int deep() { return Deep().g(); }

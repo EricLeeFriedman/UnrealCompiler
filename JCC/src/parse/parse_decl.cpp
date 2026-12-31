@@ -1202,7 +1202,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     u32 my_parent = p->parent;
 
     // (A class with no name may have bases: "struct : public TArray<int> { ... } Members;".)
-    if (!at(p, Tok::LBrace) && !at(p, Tok::Colon)) {
+    if ((!at(p, Tok::LBrace) && !at(p, Tok::Colon)) || (named && key_tok + 1 == p->elaborated_only)) {
         // No body: a forward declaration, a friend, or a use of the name.
         if (!named) return fail(p, "expected a class name or '{'");
         u32 found = find_tag(p, n.decl, false);
@@ -1213,7 +1213,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             found = tag_behind(p, n.name, false);
         }
         // ("struct N::A;" declares nothing: a class is first declared by its own name.)
-        if (qualified && at(p, Tok::Semi) && !has_args && !ds->is_friend && n.template_qualifiers == 0 && p->head_count == 0 && p->explicit_instantiation == 0 && !p->lang_c && p->tentative == 0) {
+        if (qualified && at(p, Tok::Semi) && !has_args && !ds->is_friend && !ds->is_alias_target && n.template_qualifiers == 0 && p->head_count == 0 && p->explicit_instantiation == 0 && !p->lang_c && p->tentative == 0) {
             fail(p, "a class cannot be declared ahead by a qualified name");  // (and read on)
         }
         // ("friend class Alias;": an elaborated name is a class's own.)
@@ -1560,7 +1560,7 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     u32 my_parent = p->parent;
     u16 flags = scoped ? kDeclScoped : 0;
 
-    if (!at(p, Tok::LBrace)) {
+    if (!at(p, Tok::LBrace) || (named && key_tok + 1 == p->elaborated_only)) {
         if (!named) return fail(p, "expected an enum name or '{'");
         if (found == 0 && (n.kind == NameKind::Value || n.kind == NameKind::FuncTemplate) && !qualified && n.name != 0) {
             // ("enum E E()": a function of the name hides the enum from ordinary lookup but not from "enum E".)
@@ -2094,7 +2094,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                         d->params = {};
                         p->orphans = &d->params;
                     }
-                    bool ok = parse_type_id(p, DeclCtx::TypeOnly);
+                    bool ok = parse_return_type_after_arrow(p);
                     if (p->tentative == 0) {
                         p->orphans = saved_orphans;
                         append_list(p, &d->params, &own);
@@ -3004,6 +3004,20 @@ void refuse_star_bound(Parser* p, const Declarator* d) {
 }
 
 bool parse_parameter_clause(Parser* p, Declarator* d, bool type_only) { return parameter_clause(p, d, !type_only, nullptr); }
+
+u32 elaborated_only_here(const Parser* p) {
+    u32 at_key = p->pos;
+    while (kw_of(p->toks.data[at_key]) == Kw::const_ || kw_of(p->toks.data[at_key]) == Kw::volatile_) ++at_key;
+    return at_key + 1;
+}
+
+bool parse_return_type_after_arrow(Parser* p) {
+    const u32 saved = p->elaborated_only;
+    p->elaborated_only = elaborated_only_here(p);
+    const bool ok = parse_type_id(p, DeclCtx::TypeOnly);
+    p->elaborated_only = saved;
+    return ok;
+}
 
 bool parse_type_id(Parser* p, DeclCtx ctx) {
     DeclSpec ds = {};

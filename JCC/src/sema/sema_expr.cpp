@@ -8317,7 +8317,13 @@ static bool member_hidden(Sema* s, u32 member, Entity named, const Entity* objec
     if (m->scope == 0 || p->scopes.data[m->scope].kind != ScopeKind::Class) return false;
     u32 owner = p->scopes.data[m->scope].owner;
     if (owner == 0) return false;
-    // A member of an unnamed union or struct in the class is one of the class, with the access that union is declared with.
+    // A member of an unnamed union or struct in the class is one of the class, with the access that union is declared with. One the
+    // class named brings in by "using Base::x;" has that declaration's access, which is not looked at here.
+    if (p->decls.data[owner].name == 0 && named.decl != 0) {
+        for (u32 x = p->decls.data[definition_of(s, named)].first_child; x != 0; x = p->decls.data[x].next) {
+            if (p->decls.data[x].kind == DeclKind::UsingDecl && p->decls.data[x].name == m->name) return false;  // (clang takes it wherever it is declared)
+        }
+    }
     while (p->decls.data[owner].name == 0 && (named.decl == 0 || definition_of(s, named) != owner)) {
         member = owner;
         m = &p->decls.data[member];

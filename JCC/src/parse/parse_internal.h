@@ -302,6 +302,8 @@ bool parse_declarator(Parser* p, Declarator* d, u32 flags);
 // Leaves the scope a qualified declarator-id entered.
 void declarator_leave(Parser* p, Declarator* d);
 bool parse_type_id(Parser* p, DeclCtx ctx);
+u32 elaborated_only_here(const Parser* p);  // Parser::elaborated_only for a type that starts here
+bool parse_return_type_after_arrow(Parser* p);  // one, where "struct S {" is S and the function's body
 bool parse_unary_expression(Parser* p);  // (an operand as "sizeof" takes: "typeof x")
 // "(" type-id ")" starts here, with only a known type inside.
 bool paren_holds_type(Parser* p);

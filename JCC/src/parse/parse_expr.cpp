@@ -975,7 +975,10 @@ bool parse_new(Parser* p) {
     if (ok && !typed) {
         u32 first = p->pos;
         DeclSpec ds = {};
+        const u32 saved_key = p->elaborated_only;
+        p->elaborated_only = elaborated_only_here(p);  // ("new struct A{1}": the braces are A's initializer)
         ok = parse_decl_specifiers(p, &ds, DeclCtx::TypeOnly);
+        p->elaborated_only = saved_key;
         if (ok && !ds.has_type) ok = fail(p, "expected a type after new");
         if (ok && ds.is_constexpr && p->tentative == 0) fail(p, "a type name cannot be 'constexpr'");  // (and read on)
         Declarator d = {};
@@ -2193,7 +2196,7 @@ bool parse_lambda(Parser* p) {
             bump(p);
             u32 saved_scope = p->scope;
             if (d.proto_scope != 0) p->scope = d.proto_scope;
-            ok = parse_type_id(p, DeclCtx::TypeOnly);
+            ok = parse_return_type_after_arrow(p);
             p->scope = saved_scope;
         } else if (at_kw(p, Kw::requires_) && parenthesized) {
             // (It may name the parameters, "[](auto& a) requires requires { a.f(); } {...}".)
